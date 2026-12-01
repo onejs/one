@@ -94,8 +94,15 @@ export function createReactNativeDevServerPlugin(
     Pick<VXRNOptionsFilled, 'cacheDir' | 'debugBundle' | 'debugBundlePaths' | 'entries'>
   >
 ): Plugin {
+  let closeDevEngines = async () => {}
+
   return {
     name: 'vite-plugin-react-native-server',
+
+    // each engine watches files itself, so a closed or restarted server must close its own
+    closeServer() {
+      return closeDevEngines()
+    },
 
     configureServer(server: ViteDevServer) {
       const { host } = server.config.server
@@ -114,6 +121,9 @@ export function createReactNativeDevServerPlugin(
         Awaited<ReturnType<typeof createNativeDevEngine>> | null
       > = {}
       const devEngineCreating: Record<string, Promise<unknown> | null> = {}
+      closeDevEngines = async () => {
+        await Promise.all(Object.values(devEngines).map((engine) => engine?.close()))
+      }
       const warnedProdBundleRequest = new Set<string>()
       const pendingReloadPlatforms = new Set<NativePlatform>()
       const compileBytecode: Partial<
