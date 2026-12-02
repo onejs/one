@@ -15,7 +15,7 @@ import {
 import { Button } from '~/components/Button'
 import { Community } from '~/components/Community'
 import { Team } from '~/components/Team'
-import { OneLogo } from '~/features/brand/Logo'
+import { OneWordmark } from '~/features/brand/Logo'
 import { useClipboard } from '~/features/docs/useClipboard'
 import { ContainerSm } from '~/features/site/Containers'
 import { HeadInfo } from '~/features/site/HeadInfo'
@@ -38,33 +38,22 @@ export default function HomePage() {
         description="The faster, easier and more complete way to build React Native apps: works with what you use, with 100% native API coverage built in."
       />
 
-      {/* the whole page sits on one's yellow, so it stays light in dark mode */}
-      <Theme name="light">
-        <style>{`:root:root { --bodyBgLight: ${YELLOW}; --bodyBgDark: ${YELLOW}; --logoColorDark: var(--logoColorLight); }`}</style>
+      <style>{HOME_LOOKS}</style>
+
+      <View position="relative" overflow="clip">
+        <div className="home-ball" />
 
         <Spacer size="8 gtSm:4" />
 
         <ContainerSm maxWidth={1040}>
           <XStack justifyContent="space-between" mb="2">
-            <View
-              group
-              containerType="normal"
-              scale="0.9 sm:0.75"
-              ml={-10}
-              mt={-5}
-              mx="sm:-32px"
-              my="sm:-28px"
-              pos="relative"
-            >
-              <OneLogo size={0.8} animate />
-            </View>
+            <OneWordmark height={40} color={INK} />
 
             <View
               justifyContent="center"
               flexDirection="row-reverse"
               gap="4 sm:2"
               contain="paint layout"
-              mt="sm:-20px"
               alignItems="center"
             >
               <XStack alignItems="center" gap="3 sm:3" justifyContent="sm:center">
@@ -115,13 +104,13 @@ export default function HomePage() {
             </View>
           </XStack>
 
-          <View theme="gray" gap="4" pt="5 sm:8">
+          <View theme="gray" gap="4" pt="170px sm:90px">
             <Link href="/blog/version-two" asChild>
               <View
                 render="a"
                 className="text-underline-none"
                 als="flex-start"
-                bg={INK}
+                bg={TAG}
                 px="3"
                 py="1"
                 rotate="-2deg"
@@ -131,14 +120,14 @@ export default function HomePage() {
                 transition="quickest"
                 y="hover:-2px"
               >
-                <Text fontFamily="mono" fontSize="13px" color={YELLOW} textTransform="uppercase">
+                <Text fontFamily="mono" fontSize="13px" color={TAG_INK} textTransform="uppercase">
                   One v2 is out →
                 </Text>
               </View>
             </Link>
 
             <H1
-              fontFamily="heading"
+              style={HEADING_FACE}
               fontSize="104px sm:56px"
               lineHeight="100px sm:58px"
               letterSpacing={0}
@@ -174,7 +163,7 @@ export default function HomePage() {
               <YStack gap="3" mt="2">
                 {BUNDLE_TIMES.map((lane) => (
                   <XStack key={lane.name} alignItems="center" gap="4">
-                    <Text fontFamily="mono" w={80} color={INK} fontWeight="600">
+                    <Text fontFamily="mono" w={80} color={TEXT} fontWeight="600">
                       {lane.name}
                     </Text>
                     <div
@@ -188,7 +177,7 @@ export default function HomePage() {
                           : `radial-gradient(${INK} 1.6px, transparent 2.2px) 0 0 / 7px 7px`,
                       }}
                     />
-                    <Text fontFamily="mono" color={INK}>
+                    <Text fontFamily="mono" color={TEXT}>
                       {lane.seconds}s
                     </Text>
                   </XStack>
@@ -216,7 +205,7 @@ export default function HomePage() {
                 {INCLUDED.map((item) => (
                   <YStack key={item.title} w="calc(50% - 16px) sm:100%" gap="1">
                     <Text
-                      fontFamily="heading"
+                      style={HEADING_FACE}
                       fontWeight="800"
                       fontSize="20px"
                       color={INK}
@@ -234,8 +223,8 @@ export default function HomePage() {
             <Section label="No lock-in" title="And it works with what you use.">
               <XStack flexWrap="wrap" gap="3" mt="2">
                 {WORKS_WITH.map((name) => (
-                  <View key={name} bg={INK} br="6" px="4" py="2">
-                    <Text fontFamily="mono" fontSize="15px" color={YELLOW}>
+                  <View key={name} bg={TAG} br="6" px="4" py="2">
+                    <Text fontFamily="mono" fontSize="15px" color={TAG_INK}>
                       {name}
                     </Text>
                   </View>
@@ -252,7 +241,7 @@ export default function HomePage() {
             <Team />
           </View>
         </ContainerSm>
-      </Theme>
+      </View>
     </>
   )
 }
@@ -260,7 +249,11 @@ export default function HomePage() {
 // cold dev bundle of the contrast app on ios, four interleaved runs
 // (one session m13021, 2026-09-06): rolldown ~3.6s, metro + babel ~19.5s
 const YELLOW = '#F5CA05'
-const INK = '#141208'
+const INK = 'var(--home-ink)'
+const TEXT = 'var(--home-text)'
+const TAG = 'var(--home-tag)'
+const TAG_INK = 'var(--home-tag-ink)'
+const PANEL = '#0b0a06'
 
 const BUNDLE_TIMES = [
   { name: 'One', seconds: 3.6, lead: true },
@@ -300,7 +293,7 @@ const WORKS_WITH = [
 // the launch film, inline; nothing loads until play
 const Film = () => {
   return (
-    <View br="12" overflow="hidden" bg={INK} mt="4" aspectRatio={16 / 9}>
+    <View br="12" overflow="hidden" bg={PANEL} mt="4" aspectRatio={16 / 9}>
       <video
         title="One v2"
         poster="/one-v2-poster.webp"
@@ -322,20 +315,20 @@ const Body = styled(Paragraph, {
   fontSize: '19px',
   lineHeight: '28px',
   fontWeight: '400',
-  color: INK,
+  color: TEXT,
 })
 
 // an eyebrow as an ink tag, tilted a touch
 const Section = ({ label, title, children }) => {
   return (
     <YStack gap="3" py="6">
-      <View als="flex-start" bg={INK} px="3" py="1" rotate="-2deg" mb="1">
-        <Text fontFamily="mono" fontSize="13px" color={YELLOW} textTransform="uppercase">
+      <View als="flex-start" bg={TAG} px="3" py="1" rotate="-2deg" mb="1">
+        <Text fontFamily="mono" fontSize="13px" color={TAG_INK} textTransform="uppercase">
           {label}
         </Text>
       </View>
       <H2
-        fontFamily="heading"
+        style={HEADING_FACE}
         fontSize="48px sm:34px"
         lineHeight="52px sm:38px"
         letterSpacing={0}
@@ -355,7 +348,7 @@ const CODE_COLOR = { string: '#fff3b0', quiet: '#a8921f', text: YELLOW }
 
 const CodeBlock = ({ code }: { code: string }) => {
   return (
-    <View bg={INK} br="8" p="5" overflow="hidden">
+    <View bg={PANEL} br="8" p="5" overflow="hidden">
       <Text fontFamily="mono" fontSize="15px" lineHeight="26px" whiteSpace="pre">
         {code.split(CODE_TOKEN).map((part, i) => {
           const color =
@@ -475,3 +468,23 @@ const CopyCommand = () => {
     </Tooltip>
   )
 }
+
+const HEADING_FACE = { fontFamily: 'var(--home-heading)' }
+
+// each scheme is a ball on a field: black on soft black, white on gray
+const HOME_LOOKS = `
+@font-face { font-family: "Console Square"; src: url(/fonts/console-square-latin-bold.woff2) format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Console Square"; src: url(/fonts/console-square-latin-extrabold.woff2) format("woff2"); font-weight: 800; font-display: swap; }
+@font-face { font-family: "Console Square"; src: url(/fonts/console-square-latin-black.woff2) format("woff2"); font-weight: 900; font-display: swap; }
+:root:root {
+  --bodyBgLight: #e5e4df; --bodyBgDark: #1c1b18;
+  --home-heading: -apple-system, Inter, system-ui, sans-serif;
+  --home-ball: #fff; --home-ink: #141208; --home-text: #141208; --home-tag: #141208; --home-tag-ink: ${YELLOW};
+}
+:root:root.t_dark {
+  --home-ball: #000; --home-ink: ${YELLOW}; --home-text: #e4dfcb; --home-tag: ${YELLOW}; --home-tag-ink: #141208;
+}
+${LOOK_OVERRIDES}
+.home-ball { position: absolute; top: 120px; left: 50%; width: 1560px; height: 1560px; margin-left: -780px; border-radius: 50%; background: var(--home-ball); }
+@media (max-width: 800px) { .home-ball { top: 96px; } }
+`
