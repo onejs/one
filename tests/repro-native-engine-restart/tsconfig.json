@@ -1,0 +1,33 @@
+{
+"compilerOptions": {
+  "baseUrl": ".",
+  "paths": {
+    "~/*": ["./*"]
+  },
+  "strict": true,
+  "rootDir": ".",
+  "module": "Preserve",
+  // allows react-native style imports without path extensions, for compat with platform-specific files
+  "moduleResolution": "Bundler",
+  "preserveSymlinks": true,
+  "skipLibCheck": true,
+  "jsx": "react-jsx",
+  "noImplicitAny": false,
+  "types": [
+    "node",
+    "react",
+    "vite/client"
+  ],
+  "lib": [
+    "dom",
+    "esnext"
+  ]
+},
+"exclude": [
+  "node_modules",
+  "**/test",
+  "**/dist",
+  "**/types",
+  "**/__tests__"
+],
+}
