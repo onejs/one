@@ -41,7 +41,11 @@ rebuilds the tree natively. No Fabric view exists per menu item.
 (`OneNativeTab`), and `OneNativeSlot` re-parents that child's UIView into SwiftUI,
 with SwiftUI allocating bounds and reporting them back to Fabric state for Yoga
 (`OneNativeSlotShadowNode.h`). Sheets do the same in `presented` mode with a local
-origin and their own touch handler.
+origin and their own touch handler. Presented content commits the size SwiftUI gives it
+on the main thread (an immediate state update), so children mounted before the sheet
+opens are laid out at the sheet's size from the first frame of the slide. Apps choose
+when content mounts through React alone: render the sheet before opening it to have
+its content ready, or render it on open to mount it lazily.
 
 ## Option A: extend the flattened data-prop tree
 
