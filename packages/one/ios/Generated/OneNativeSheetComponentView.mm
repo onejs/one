@@ -124,7 +124,10 @@ using namespace facebook::react;
   const facebook::react::Size size{(Float)frame.size.width, (Float)frame.size.height};
   if (old.measured && old.size == size) return;
   OneNativeSlotState state = old; state.size = size; state.measured = true;
-  _slotState->updateState(std::move(state));
+  // commit on the main thread, inside the layout that gave this size: the presentation's
+  // first frame and a rotation's new size then show content laid out at that size
+  // without waiting on the javascript thread.
+  _slotState->updateState(std::move(state), EventQueue::UpdateMode::unstable_Immediate);
 }
 - (void)updateLayoutMetrics:(LayoutMetrics const &)layoutMetrics oldLayoutMetrics:(LayoutMetrics const &)oldLayoutMetrics {
   [super updateLayoutMetrics:layoutMetrics oldLayoutMetrics:oldLayoutMetrics];
