@@ -115,10 +115,6 @@ export function identity(ios) {
     unknown.length === 0,
     `one-link-set.json names unknown groups: ${unknown.join(', ')}`
   )
-  // the podspec excludes cpp/zero and defines ONE_ZERO_SQLITE=0 for these.
-  const opSqlite = app['op-sqlite'] ?? {}
-  const sqlite =
-    opSqlite['libsql'] === true || opSqlite['turso'] === true ? 'external' : 'zero'
   return {
     format: 3,
     source: digestTree(one, [
@@ -139,7 +135,6 @@ export function identity(ios) {
       .split('\n')[0],
     workletsFlags,
     releaseGroups,
-    sqlite,
   }
 }
 

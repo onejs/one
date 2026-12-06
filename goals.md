@@ -1,10 +1,7 @@
-# Native Zero experiment
+# Native Zero
 
-Build a shared C++20 client through Nitro, reusing One's OP-SQLite library.
-The generic engine and `one/zero/native` facade remain an opt-in draft in PR #1217.
-Team Machine is the first consumer; Contrast mobile follows after the client is
-useful there. Stable publication and full upstream protocol compatibility remain
-unapproved and unproven, respectively.
+The C++ client and its Nitro module ship with Lime Sync. Apps import
+`limesync/zero/native`. The ordinary SQLite APIs in One use OP-SQLite.
 
 The actual Team Machine iOS simulator loaded daemon rows, sent a real command,
 and delivered a queued send after an offline app restart. The journal and client
@@ -13,12 +10,9 @@ Orez's provider supports an externally owned client and isolates materialized
 views when a durable identity reopens. The app integration remains on its branch
 until published package pins and the matching native SDK build are validated.
 
-The desktop integration command is documented in
-`packages/one/tests/zero-native/README.md`. It covers durable mutations, rebase,
-acknowledgement, query lifetimes, network cancellation and reference queries.
-Android consumer compilation passed; Android runtime, encrypted cloud transport,
-upstream WebSocket protocol, Contrast adoption and production mobile performance
-remain open.
+The desktop experiment covered durable mutations, rebase, acknowledgement,
+query lifetimes, network cancellation and reference queries. Android consumer
+compilation passed.
 
 An isolated desktop comparison used 200 sessions and 20,000 messages, with the same
 20-session/50-message relationship query and visible mutation. Alternating runs
