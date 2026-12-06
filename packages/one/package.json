@@ -432,7 +432,6 @@
     "@types/react-test-renderer": "^19.1.0",
     "@types/xxhashjs": "^0.2.4",
     "@vxrn/emitter": "workspace:*",
-    "abort-controller": "3.0.0",
     "depcheck": "^1.4.7",
     "esbuild": "^0.28.1",
     "immer": "^10.1.1",
@@ -461,8 +460,7 @@
     "babel-dead-code-elimination": "1.0.10",
     "babel-plugin-module-resolver": "^5.0.2",
     "@vxrn/vite-plugin-metro": "workspace:*",
-    "react-native-css-interop": "^0.2.6",
-    "zod": "4.6.6"
+    "react-native-css-interop": "^0.2.6"
   },
   "publishConfig": {
     "access": "public"
