@@ -96,24 +96,6 @@ Pod::Spec.new do |s|
     load 'nitrogen/generated/ios/One+autolinking.rb'
     add_nitrogen_files(s)
   end
-  op_manifest = IO.popen(['node', '--print', "require.resolve('@op-engineering/op-sqlite/package.json', {paths: [process.argv[1]]})", Pod::Config.instance.installation_root.to_s], &:read).strip
-  raise 'One requires the installed @op-engineering/op-sqlite package' if op_manifest.empty?
-  app_directory = File.dirname(File.dirname(op_manifest))
-  loop do
-    break if File.file?(File.join(app_directory, 'package.json'))
-    parent = File.dirname(app_directory)
-    raise 'op-sqlite application package.json not found' if parent == app_directory
-    app_directory = parent
-  end
-  op_config = JSON.parse(File.read(File.join(app_directory, 'package.json')))['op-sqlite'] || {}
-  if op_config['libsql'] == true || op_config['turso'] == true
-    s.exclude_files = Array(s.attributes_hash['exclude_files']) + ['cpp/zero/**/*']
-    zero_config = s.attributes_hash['pod_target_xcconfig'].dup
-    ['GCC_PREPROCESSOR_DEFINITIONS', 'GCC_PREPROCESSOR_DEFINITIONS[config=Debug]'].each do |key|
-      zero_config[key] += ' ONE_ZERO_SQLITE=0'
-    end
-    s.pod_target_xcconfig = zero_config
-  end
   # objc++ units build without clang modules, so One-Swift.h skips its
   # own @import lines (React, UserNotifications, Social) and never sees the
   # nitro bridge types its c++ section names; every unit gets them first.
