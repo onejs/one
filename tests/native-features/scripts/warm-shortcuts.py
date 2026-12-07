@@ -35,11 +35,14 @@ def has_control(node):
     return has_control(node.get("children", []))
 
 
-while time.monotonic() < deadline:
-    described = subprocess.run(
-        ["axe", "describe-ui", "--udid", udid], text=True, capture_output=True,
-        timeout=remaining(),
-    )
+def describe_ui():
+    try:
+        described = subprocess.run(
+            ["axe", "describe-ui", "--udid", udid], text=True, capture_output=True,
+            timeout=min(15, remaining()),
+        )
+    except subprocess.TimeoutExpired:
+        return None
     if described.returncode != 0:
         # a freshly booted simulator can launch apps before its automation
         # session is ready; one-native-conformance.ts waits the same way.
@@ -49,9 +52,16 @@ while time.monotonic() < deadline:
             raise subprocess.CalledProcessError(
                 described.returncode, described.args,
                 described.stdout, described.stderr)
+        return None
+    return json.loads(described.stdout)
+
+
+while time.monotonic() < deadline:
+    tree = describe_ui()
+    if tree is None:
         time.sleep(0.25)
         continue
-    if has_control(json.loads(described.stdout)):
+    if has_control(tree):
         break
     time.sleep(0.1)
 else:
@@ -74,13 +84,13 @@ def shortcuts_pid_alive():
 
 
 def shortcuts_foregrounded():
-    described = subprocess.run(
-        ["axe", "describe-ui", "--udid", udid], text=True, capture_output=True,
-        timeout=remaining(),
-    )
-    if described.returncode != 0:
+    try:
+        tree = describe_ui()
+    except subprocess.CalledProcessError:
         return True
-    return has_control(json.loads(described.stdout))
+    if tree is None:
+        return True
+    return has_control(tree)
 
 
 # leave shortcuts warm but backgrounded (queryAppState 3): terminating it here
