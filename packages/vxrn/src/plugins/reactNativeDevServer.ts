@@ -94,8 +94,16 @@ export function createReactNativeDevServerPlugin(
     Pick<VXRNOptionsFilled, 'cacheDir' | 'debugBundle' | 'debugBundlePaths' | 'entries'>
   >
 ): Plugin {
+  // one plugin instance serves every server across vite restarts, which
+  // creates the new server before closing the old one, so closers queue oldest first
+  const serverClosers: Array<() => Promise<void>> = []
+
   return {
     name: 'vite-plugin-react-native-server',
+
+    async closeServer() {
+      await serverClosers.shift()?.()
+    },
 
     configureServer(server: ViteDevServer) {
       const { host } = server.config.server
@@ -114,6 +122,13 @@ export function createReactNativeDevServerPlugin(
         Awaited<ReturnType<typeof createNativeDevEngine>> | null
       > = {}
       const devEngineCreating: Record<string, Promise<unknown> | null> = {}
+      serverClosers.push(async () => {
+        // let an in-flight creation land so its engine is closed too
+        await Promise.allSettled(Object.values(devEngineCreating))
+        const engines = Object.values(devEngines)
+        for (const platform in devEngines) delete devEngines[platform]
+        await Promise.allSettled(engines.map((engine) => engine?.close()))
+      })
       const warnedProdBundleRequest = new Set<string>()
       const pendingReloadPlatforms = new Set<NativePlatform>()
       const compileBytecode: Partial<
