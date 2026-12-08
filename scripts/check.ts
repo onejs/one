@@ -35,13 +35,14 @@ for (const path of targets(pkg.bin))
 for (const path of [...targets(pkg.exports), ...targets(pkg.bin), ...pkg.files])
   if (!path.includes('*') && !existsSync(join(root, path)))
     failures.push(`packages/one is missing ${path}`)
-const [packed] = JSON.parse(
+const packResult = JSON.parse(
   execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
     cwd: root,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
   }),
 )
+const packed = Array.isArray(packResult) ? packResult[0] : packResult
 const files: string[] = packed.files.map((file: { path: string }) => file.path)
 for (const file of files) if (file.endsWith('.map')) failures.push(`packs ${file}`)
 for (const peer of ['react', 'react-dom', 'scheduler'])
