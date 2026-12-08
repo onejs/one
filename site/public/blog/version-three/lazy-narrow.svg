@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 284" width="360" height="284" role="img">
+<rect x="0.5" y="0.5" width="359" height="51" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="12" y="23" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Startup module</text>
+<text x="12" y="40" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">about 0.7 MB compressed</text>
+<text x="0" y="78" font-size="12.5" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">shared function table</text>
+<rect x="0.5" y="88.5" width="35" height="29" rx="5" fill="#f5f5f7" stroke="#c7c7cc"/>
+<rect x="36.5" y="88.5" width="35" height="29" rx="5" fill="#f5f5f7" stroke="#c7c7cc"/>
+<rect x="72.5" y="88.5" width="35" height="29" rx="5" fill="none" stroke="#c7c7cc" stroke-dasharray="4 3"/>
+<rect x="108.5" y="88.5" width="35" height="29" rx="5" fill="#f5f5f7" stroke="#c7c7cc"/>
+<rect x="144.5" y="88.5" width="35" height="29" rx="5" fill="#fff3d1" stroke="#e0a41a"/>
+<rect x="180.5" y="88.5" width="35" height="29" rx="5" fill="none" stroke="#c7c7cc" stroke-dasharray="4 3"/>
+<rect x="216.5" y="88.5" width="35" height="29" rx="5" fill="#f5f5f7" stroke="#c7c7cc"/>
+<rect x="252.5" y="88.5" width="35" height="29" rx="5" fill="none" stroke="#c7c7cc" stroke-dasharray="4 3"/>
+<rect x="288.5" y="88.5" width="35" height="29" rx="5" fill="#f5f5f7" stroke="#c7c7cc"/>
+<rect x="324.5" y="88.5" width="35" height="29" rx="5" fill="none" stroke="#c7c7cc" stroke-dasharray="4 3"/>
+<line x1="162" y1="122" x2="162" y2="142" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M162 148 L165.3 142.0 L158.7 142.0 Z" fill="#6e6e73"/>
+<rect x="0.5" y="150.5" width="359" height="65" rx="8" fill="#fff3d1" stroke="#e0a41a"/>
+<text x="12" y="172" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">First call to an empty slot</text>
+<text x="12" y="189" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">fetch that slot’s slice, instantiate it,</text>
+<text x="12" y="205" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">patch the table</text>
+<rect x="0.5" y="230.5" width="359" height="51" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="12" y="253" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">160+ deferred slices</text>
+<text x="12" y="270" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">about 256 KiB each, loaded when called</text>
+</svg>

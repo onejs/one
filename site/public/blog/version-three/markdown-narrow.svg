@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 199" width="360" height="199" role="img">
+<rect x="0.5" y="0.5" width="359" height="33" rx="6" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="12" y="21.5" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">## Setup</text>
+<rect x="0.5" y="40.5" width="359" height="33" rx="6" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="12" y="61.5" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">Install the package and run the dev se…</text>
+<rect x="0.5" y="80.5" width="359" height="33" rx="6" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="12" y="101.5" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">```sh … ```</text>
+<rect x="0.5" y="120.5" width="359" height="33" rx="6" fill="#fff3d1" stroke="#e0a41a"/>
+<text x="12" y="141.5" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">The second step is to open the **sim</text>
+<text x="0" y="172" font-size="12.5" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">sealed blocks: parsed once, nodes kept</text>
+<text x="0" y="192" font-size="12.5" font-weight="400" fill="#b97a00" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">open tail: parsed again on each token</text>
+</svg>

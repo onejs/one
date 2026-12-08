@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     branches: [main]
+    paths-ignore: [site/**, .github/**]
   workflow_dispatch:
 
 permissions: {}

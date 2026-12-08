@@ -1,0 +1,35 @@
+/* ascii subset; other latin glyphs load only when used */
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-display: fallback;
+  font-weight: 100 800;
+  unicode-range: U+0020-007E, U+00A0, U+00B7, U+2013-2014, U+2018-2019, U+201C-201D, U+2022, U+2026;
+  src: url(/fonts/jetbrains-mono-ascii-wght.woff2) format("woff2-variations");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-display: fallback;
+  font-weight: 100 800;
+  unicode-range: U+00A1-00B6, U+00B8-024F, U+02BC-02DC, U+0300-0323, U+201A, U+201E, U+2032-2044, U+20AC, U+2122, U+2191-2193, U+2212-2215, U+FEFF;
+  src: url(/fonts/jetbrains-mono-latin-wght.woff2) format("woff2-variations");
+}
+
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-display: fallback;
+  font-weight: 300 900;
+  src: url(/fonts/figtree-latin-wght.woff2) format("woff2-variations");
+}
+
+@font-face {
+  font-family: "Console Square";
+  font-style: normal;
+  font-display: block;
+  font-weight: 600 700;
+  unicode-range: U+00A0-00D6, U+00D8-024F;
+  src: url(/fonts/console-square-latin-bold.woff2) format("woff2");
+}

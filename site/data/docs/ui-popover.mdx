@@ -1,0 +1,54 @@
+---
+title: "Popover, Tooltip, and Toast"
+description: "Anchored popovers, hover and focus tooltips, and swipeable toast notifications."
+---
+
+Import `{ Popover, Tooltip, Toast }` from `one/ui`. On the web they render in the native top layer; on macOS popovers and tooltips use the system controls; on iOS and Android tooltips populate system tooltips and screen-reader hints.
+
+<DocExample name="popover" />
+
+## Controls
+
+| Control | Parts | Behavior |
+| --- | --- | --- |
+| `Popover` | `Root`, `Trigger`, `Viewport`, `Popup`, `Arrow`, `Title`, `Description`, `Close` | Anchored to its trigger, an element, or any object with `getBoundingClientRect()`. |
+| `Tooltip` | `Provider`, `Root`, `Trigger`, `Viewport`, `Popup`, `Arrow` | Shows on hover or focus. On iOS, Android, and macOS the popup's text becomes the system tooltip and screen-reader hint. |
+| `Toast` | `Provider`, `Viewport`, `List`, `Root`, `Content`, `Title`, `Description`, `Action`, `Close`, `createToastManager`, `useToastManager` | A swipeable stack of toasts driven by `useToastManager()`. |
+
+## Popover placement
+
+`Popover.Root` takes `open` and `onOpenChange` to control it, and an `anchor` to place it against something other than its trigger: an element or any object with `getBoundingClientRect()`. `side` and `align` on `Popup` set placement, and `presentation` accepts `'popup'`, `'sheet'`, or `'adaptive'` on the web.
+
+On the web a popup that doesn't fit on its `side` flips to the opposite side and stays `collisionPadding` (5 px by default) inside the viewport. Set `flip={false}` on `Popover.Popup` to keep the requested side regardless.
+
+## Toast notifications
+
+Wrap the app or a layout in `UI.Toast.Provider`, render the stack in `UI.Toast.Viewport`, and call `UI.Toast.useToastManager()` from any component inside to add or update a toast:
+
+```tsx fileName=components/SaveWithToast.tsx
+import * as UI from 'one/ui'
+
+export function SaveWithToast() {
+  const toast = UI.Toast.useToastManager()
+
+  return (
+    <UI.Button
+      onClick={() => {
+        toast.add({
+          title: 'Saved',
+          description: 'Changes synced to the server.',
+        })
+      }}
+    >
+      Save
+    </UI.Button>
+  )
+}
+```
+
+## Related
+
+- [Dialog](/docs/ui-dialog)
+- [Sheet](/docs/ui-sheet)
+- [Menu](/docs/ui-menu)
+- [Form controls](/docs/ui-controls)

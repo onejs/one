@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 360" width="360" height="360" role="img">
+<rect x="0.5" y="0.5" width="359" height="75" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="12" y="27" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Stylesheets</text>
+<text x="12" y="44" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">CSS files, Tailwind,</text>
+<text x="12" y="60" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">style() calls</text>
+<line x1="20" y1="78" x2="20" y2="86" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M20 92 L23.3 86.0 L16.7 86.0 Z" fill="#6e6e73"/>
+<rect x="0.5" y="94.5" width="359" height="75" rx="8" fill="#fff3d1" stroke="#e0a41a"/>
+<text x="12" y="121" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Binary rule set</text>
+<text x="12" y="138" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">compiled by Bun</text>
+<text x="12" y="154" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">at build time</text>
+<line x1="20" y1="172" x2="20" y2="180" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M20 186 L23.3 180.0 L16.7 180.0 Z" fill="#6e6e73"/>
+<rect x="0.5" y="188.5" width="359" height="75" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="12" y="215" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Match and compute</text>
+<text x="12" y="232" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">in the core: buckets,</text>
+<text x="12" y="248" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Bloom filter, sharing</text>
+<line x1="20" y1="266" x2="20" y2="274" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M20 280 L23.3 274.0 L16.7 274.0 Z" fill="#6e6e73"/>
+<rect x="0.5" y="282.5" width="359" height="75" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="12" y="309" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Style records</text>
+<text x="12" y="326" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">the same records an</text>
+<text x="12" y="342" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">inline style writes</text>
+</svg>

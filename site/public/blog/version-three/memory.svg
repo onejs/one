@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 374" width="720" height="374" role="img">
+<text x="0" y="12" font-size="12.5" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Photo list, MB five seconds after launch</text>
+<text x="0" y="38" font-size="12.5" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">One, before</text>
+<rect x="0.5" y="45.5" width="607.1" height="15" rx="4" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="615.1351351351352" y="57.5" font-size="12.5" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">35 to 37 MB</text>
+<text x="0" y="84" font-size="12.5" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">One, now</text>
+<rect x="0.5" y="91.5" width="509.3" height="15" rx="4" fill="#e0a41a" stroke="#e0a41a"/>
+<text x="517.3189189189189" y="103.5" font-size="12.5" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">30.2 MB</text>
+<text x="0" y="130" font-size="12.5" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">UIKit</text>
+<rect x="0.5" y="137.5" width="568.3" height="15" rx="4" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="576.3459459459459" y="149.5" font-size="12.5" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">33.7 MB</text>
+<text x="0" y="182" font-size="12.5" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">5,000-row list, MB five seconds after launch</text>
+<text x="0" y="208" font-size="12.5" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">One, before</text>
+<rect x="0.5" y="215.5" width="511.0" height="15" rx="4" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="519.0054054054054" y="227.5" font-size="12.5" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">30.3 MB</text>
+<text x="0" y="254" font-size="12.5" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">One, now</text>
+<rect x="0.5" y="261.5" width="477.3" height="15" rx="4" fill="#e0a41a" stroke="#e0a41a"/>
+<text x="485.2756756756757" y="273.5" font-size="12.5" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">28.0 to 28.6 MB</text>
+<text x="0" y="300" font-size="12.5" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Exact</text>
+<rect x="0.5" y="307.5" width="328.9" height="15" rx="4" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="336.86486486486484" y="319.5" font-size="12.5" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">19.5 MB</text>
+<text x="0" y="346" font-size="12.5" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">UIKit</text>
+<rect x="0.5" y="353.5" width="229.4" height="15" rx="4" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="237.36216216216215" y="365.5" font-size="12.5" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">13.3 to 13.9 MB</text>
+</svg>

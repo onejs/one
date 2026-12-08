@@ -1,0 +1,126 @@
+---
+title: "Testing"
+description: "Write tests once for every target, audit full web builds, and give coding agents the docs over MCP."
+---
+
+`one/test` writes tests once for every target, `one test` runs them, `one verify` audits a production web build, and `one mcp` serves the docs and checks to coding agents.
+
+## Writing tests
+
+Tests live in `*.one.test.ts` files in the project root or `tests/`, and import `test`, `open` and `expect` from `one/test`.
+
+```ts fileName=tests/home.one.test.ts
+import { expect, open, test } from 'one/test'
+
+test('the counter increments', async () => {
+  const app = await open('/')
+  await app.getByRole('button', { name: 'Count 0' }).tap()
+  await expect(app.getByRole('button', { name: 'Count 1' })).toExist()
+})
+```
+
+### `open` options and locators
+
+`open(pathOrOptions)` takes a path or an `OpenOptions` object:
+
+- `path`, `width`, `height`, `appearance` (`'light' | 'dark'`)
+- `storage` (`Record<string, string>`), `clipboard`, `confirm`, `prompt`
+- `fetch` (`Record<string, { body?: string; status?: number; headers?: Record<string, string> }>`), keyed by URL or path. The headless target rejects any request without a stub.
+
+These locators each have `tap()`, `fill(text)`, `count()` and `text()`:
+- `app.getByRole(role, { name? })`
+- `app.getByTestId(id)`
+- `app.getByText(text)`
+
+`expect(locator)` has `toExist()`, `toHaveCount(n)` and `toHaveText(str)`; `toBe` and `toEqual` compare values.
+
+### iOS gestures and state
+
+Use `test(name, run, { targets: ['headless', 'ios'] })` to select both iOS testing lanes. Omit the options to run a case on every target. Use `{ targets: ['ios'] }` when the assertion depends on UIKit.
+
+`app.touch(steps)` takes viewport points and times in milliseconds. Start with `down` at zero, add any `move` steps, and finish with `up` or `cancel`. A point can be `{ x, y }` or `{ locator, x?, y? }`, with offsets from the locator's top-left corner. Omit an offset to use the center on that axis. `drag` and `swipe` take two points and optional `durationMs` (300 and 150 ms by default). `longPress` takes a point and optional `durationMs` (600 ms). `doubleTap` takes a point and optional `intervalMs` (100 ms between taps).
+
+```ts tests/composer.one.test.ts
+import { expect, open, test } from 'one/test'
+
+test('a downward drag closes the keyboard', async () => {
+  const app = await open('/fixtures/composer')
+  const draft = app.getByTestId('draft')
+  await draft.fill('Short draft')
+  await app.clock.settle()
+  expect((await app.native()).keyboardFrame !== null).toBe(true)
+
+  await app.drag({ locator: draft, x: 20, y: 12 }, { x: 60, y: 660 })
+  await app.clock.settle()
+  expect((await app.native()).keyboardFrame).toBe(null)
+}, { targets: ['headless', 'ios'] })
+```
+
+`app.native(testId?)` reads the route, keyboard frame, presented menu, and, when requested, an element's focus, selection and scroll offset. Selection uses UTF-16 offsets with an exclusive end. Frames and selection rectangles use viewport points. Scroll offsets use content points. Absent or unavailable values are `null`. Duplicate test IDs throw. `app.events()` reads ordered navigation and haptic events since `open()`. Call `app.clock.settle()` to wait for the work triggered by an action.
+
+### Deterministic clock
+
+- `await app.clock.advance(ms)` steps the 60 Hz clock exactly in headless runs, and waits that long on a real target.
+- `await app.clock.settle()` runs pending one-shot timers and frames. A screen that animates continuously needs `advance(ms)`.
+
+## Running `one test`
+
+| Target | Command |
+| --- | --- |
+| Headless (default) | `one test` (downloads the Stage runtime on first use, or `--runtime <dir>` for an unpacked one; add `--trace` for native-core commit traces) |
+| Headless iOS bundle | `one test --platform ios` (compiles with the One native compiler and runs on the Stage runtime, with a virtual clock and a modeled keyboard) |
+| Web (Chromium) | `one test --target web --fps` (uses Playwright Chromium; pass `--url http://...` to test a running server) |
+| iOS Simulator | `one test --target ios --device <UDID> --app <app bundle>` (or `--bundle-id <id>`; requires a One development app and the One-enabled AXe build on a booted simulator) |
+| macOS | `one test --target macos --app <app bundle>` (requires Accessibility permission) |
+| Android | `one test --target android --device <ADB serial> --bundle-id <app ID>` (optional `--app <APK>`) |
+| Linux | `one test --target linux --app <built launcher>` (optional `--bundle-id <app ID>`; runs on Linux under Wayland/Sway) |
+
+Add `--json` for machine-readable output, `--fps` on a real target for frame rate, p95 and CPU, and `--scheme <scheme>` when a native test opens a deep link.
+
+For a compiled simulator test app, set `native.app.ios.diagnostics` to `true` in the test build. Put an AXe executable built with One test input on your PATH. In the One workspace, `bash scripts/lib/axe-input.sh --prepare` builds that executable and prints its path. Use `--scheme` with fixture deep links to keep the app running across cases.
+
+## Auditing with `one verify`
+
+`one verify` builds the production web app once, runs every `*.one.test.ts` file in Chromium, and audits `/` at `390px` and `1024px` in light and dark:
+
+- Interactive controls without an accessible name, from Chromium's accessibility tree
+- Horizontal overflow and clipped text, at 100% and 200% text size
+- Uncaught page errors
+- Wheel scrolling: passes when the page moves and at most 10% of frames exceed the refresh budget
+
+Pass `--json` for structured output, and `--fps` to also sample frame rate during your tests.
+
+## Coding-agent MCP server
+
+`one mcp [--root <app-directory>]` starts an MCP server over stdio.
+
+| MCP tool / resource | Purpose |
+| --- | --- |
+| `one://docs/<slug>` | Read any bundled One markdown guide as an MCP resource. |
+| `one_docs_list` | List all bundled One documentation topics. |
+| `one_docs_read` | Read a bundled doc by slug (e.g. `app-model`, `routing`, `testing`, `native`). |
+| `one_docs_search` | Search bundled One docs by API name or keyword. |
+| `one_check` | Run `one check` on the project and return structured `{ errors, fixed, diagnostics }`. |
+| `one_verify` | Run `one verify` on the project and return structured build, test, accessibility, overflow, and scroll audit results. |
+| `one_feedback_list` | List open dev menu feedback reports (`all: true` includes resolved ones). |
+| `one_feedback_get` | Read one report as JSON plus its marked screenshot. |
+| `one_feedback_resolve` | Mark a report resolved with a short note. |
+
+## Profiling, render highlights, and concurrency
+
+Keep the main thread clear for input and scrolling across web and native:
+
+| Technique | How it helps |
+| --- | --- |
+| Web Dev Tools | Captures slow and synchronous renders with component name and hook cause so blocking commits stand out during `one dev`. |
+| Native iOS render highlights | Draws a pass-through `CALayer` overlay when profiling is enabled: **Sync** (red) flags blocking commits, **Slow** flags frame-budget overruns with timings, and **Transition** marks interruptible `startTransition` updates. Read timings via `One.Profiler.snapshot().topReactComponents`. |
+| Off-thread workers (`'use background'`) | Moves parsing, filtering, sorting, diffing, and heavy transforms into top-level `export async function` declarations that run in a dedicated worker on web and native. |
+| Concurrent React updates | Keep direct controls synchronous while wrapping derived list updates, search results, and worker outputs in `startTransition`. Use `useValue` + `motion` for continuous animations, split fast state from action contexts, defer mounting closed sheets and dialogs, and keep layout keys stable. |
+
+Run `one profile` for a five-second capture of a running iOS app. Use `--start` and `--stop` around a scripted gesture, and pass `--source-maps <build-dir>` to resolve stacks to source (the CLI warns if the running binary's `executableUUID` does not match the build directory). Summaries print top native phases, top JS functions, top React components with trigger breakdowns, the top 5 heaviest React commits with root trigger and lane attribution, reparented subtrees, and the worst stall stack.
+
+For iOS performance work:
+- Iterate on hot JS/React changes with the dev server first, then validate before/after numbers on paired Release AOT simulator builds (wait for `xcrun simctl bootstatus <udid> -b` before installing, and verify `executableUUID` and route on every capture).
+- **Simulator-only cold keyboard stall**: On the iOS Simulator, the first focus of a text input in a fresh app process can stall for 500–1000 ms inside `UIKeyboardImpl` / `TextInputUILibrary` (`_sl_dlopen` or `BKSHIDKeyboardService`). Physical iOS devices do not pay this cost; `one profile` tags it on the worst-stall line so you do not chase simulator-only noise.
+
+See [Dev tools, profiling, and concurrency](/docs/dev-tools) for `One.Profiler`, iOS dev menu feedback, and Source Inspector details.

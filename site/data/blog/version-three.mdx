@@ -1,0 +1,670 @@
+---
+title: 'How One v3 works'
+publishedAt: '2026-12-04'
+description: 'One v3 replaces every layer under React. A walk down the stack: the C++ core, the frame loop, compiled JavaScript and a native CSS engine.'
+by: nate
+draft: true
+---
+
+<IntroParagraph>
+  One v3 replaces every layer under React. The renderer is our own C++ core. JavaScript is compiled to machine code at build time. Stylesheets run in a native CSS engine. This post walks down that stack and says how each layer works, what we measured, and what we tried and threw away.
+</IntroParagraph>
+
+The feature tour is in the [docs](/docs/introduction). This is the engineering behind it, picked from a few thousand changes. More than 4,000 of the commits behind v3 are performance work, and a lot of the interesting ones are routes we closed.
+
+<Figure name="version-three/stack" alt="One v2 and One v3 compared layer by layer">
+  What changed under React between v2 and v3. Only the platform's own views survive.
+</Figure>
+
+One v2 ran on React Native. Fabric kept the view tree, Hermes ran JavaScript as bytecode, and there was one bundler for the web and another for native. Every commit paid for a shadow tree and a second layout pass, iOS could only interpret our JavaScript, and web and native did not share a build.
+
+In v3 a C++ core owns the tree, styles, layout, hit testing and gestures. React stays the way you write apps, and Bun is the bundler and the JavaScript engine on every platform. Controls are still the platform's own, so a switch on iOS is the system switch.
+
+## The core is a C ABI
+
+The core's whole public surface is one C header. It opens with this comment:
+
+```c
+// plain c, handles and structs only, so zig, rust, swift and kotlin/native bind
+// it directly. no call here throws or unwinds; every failure returns a status.
+```
+
+An app never holds a pointer into the core. It holds handles and writes transactions.
+
+### A node handle is a number
+
+Fabric's shadow nodes are reference-counted C++ objects, and JavaScript reaches them through wrapper objects. In the core a node is a `uint64_t` with the table slot in the low 32 bits and a generation above it.
+
+<Figure name="version-three/handle" alt="Bit layout of a node handle: 32 bits of slot, 21 bits of generation, 11 unused">
+  The generation is capped at 21 bits so that the whole handle fits in the 53 bits a JavaScript number holds exactly.
+</Figure>
+
+JavaScript keeps a node as a plain number, with no wrapper object and no reference count crossing the boundary. Releasing a node bumps its slot's generation, so an old handle no longer matches and the call returns `PEACH_E_STALE_HANDLE` without touching the node that now lives in that slot.
+
+A slot that has been through all 2,097,152 generations is retired. It never goes back on the free list, so a handle cannot wrap around and alias a newer node:
+
+```cpp fileName=node_table.cpp
+entry.generation = generation < PEACH_HANDLE_GENERATIONS ? generation : 0;
+// ...
+if (entry.generation) free_.push_back(slot);
+```
+
+### A commit crosses into native once
+
+React's host config does not call into native for each mutation. It appends rows to a `Uint32Array` and bytes to a payload buffer, and hands both over in one call when the commit is done. Each row is twelve 32-bit words.
+
+<Figure name="version-three/commit" alt="A React commit becomes one buffer of 12-word rows, crosses into native in one call, is validated on an overlay and then written">
+  One React commit is one buffer and one call. Text, styles and other variable-length data sit in the payload, aligned to eight bytes.
+</Figure>
+
+A node created in this commit has no handle yet, so later rows name it by its index in the commit with generation zero. The core returns the real handles in creation order and React patches its references before any ref or layout effect runs. iOS, the Mac and the Wasm build all decode the buffer with the same C++.
+
+The core applies the buffer as a transaction. It first walks every row against a staging overlay and checks for a stale handle, a parent that is gone, a parent that is a leaf, a sibling that is not a child of that parent, and a cycle. Only when the whole batch passes does it write the node table. A commit that fails changes nothing and reports which row failed and why. A half-applied React commit is not a state the tree can be in.
+
+### One core, linked three ways
+
+The same C++ links as WebAssembly for the browser, as a static library for desktop apps, and into an iOS or Android app. A host is a thin loop that supplies a display callback, surfaces and input.
+
+When the core needs something from its host it goes through one macro. In the Wasm build the macro expands to a JavaScript import. In a packaged app we set `PEACH_HOST_DIRECT_DISPATCH`, and the same line expands to a direct C call:
+
+```cpp fileName=host_import.h
+#define PEACH_HOST_IMPORT(ret, name, params, args)                            \
+  extern "C" double peach_host_import__##name(const double* argv, int argc);  \
+  static ret name params {                                                    \
+    return peach::host::invokeDirect<ret>(&peach_host_import__##name PEACH_HOST_ARGUMENTS args); \
+  }
+```
+
+Every host call is now a symbol the linker has to resolve. If some part of the core still depends on a callback that only exists in JavaScript, the app does not link. We wanted "no JavaScript below the app" to be something the build checks.
+
+### The core decides, the platform does
+
+On a phone the operating system is real, so the core does not imitate it. The core owns the tree, styles, layout, gesture arbitration and what changed in each commit. iOS does the rest: scrolling is a `UIScrollView`, text is laid out by TextKit, and a CSS animation becomes a Core Animation object. Nothing on the device runs a simulation and then hands its answer to UIKit.
+
+## One frame
+
+Everything below your app's code on the frame path is native. That is a rule we hold ourselves to, and we measure it by counting the JavaScript that still runs inside a frame during a real scroll or navigation.
+
+### A 128-byte frame record
+
+Every thread that takes part in a frame has to agree which frame it is and what time it is. In v3 they read that from one struct in shared memory.
+
+```cpp fileName=frame_record.h
+struct alignas(64) FrameRecord {
+  // Cache line 0 (bytes 0..63): tick owner writes, all workers read.
+  // ...
+  std::atomic<uint64_t> frame_number{0u};
+  std::atomic<uint64_t> display_time_bits{0u};
+  std::atomic<uint64_t> deadline_bits{0u};
+  // ...
+  // Even-odd seqlock sequence guarding coherent (frame_number, display_time_bits) snapshots.
+  std::atomic<uint32_t> publish_seq{0u};
+
+  // Cache line 1 (bytes 64..127): producers & demand requesters write, tick owner reads.
+  std::atomic<uint32_t> demand_reasons{kDemandNone};
+  // ...
+  std::atomic<uint32_t> late_count{0u};
+  std::atomic<uint64_t> answered[kMaxFrameProducers]{};
+  // ...
+};
+
+static_assert(sizeof(FrameRecord) == kFrameRecordBytes, "FrameRecord must be 128 bytes");
+```
+
+The display tick is the only writer of the first cache line and the producers write the second, so the two sides never contend for a line. The seqlock closes a real hole. One worker used to read the frame number and the time with two separate atomic loads, which could pair a number from one frame with a time from the next.
+
+<Figure name="version-three/frame" alt="The frame record's two cache lines, and the fixed order of one frame: tick, input, app and shell, animation and scroll, layout, paint, present">
+  One tick source per display writes the record. Every step of frame N reads the same N and T.
+</Figure>
+
+There is one tick source per display and one fixed order. Nothing on the frame path reads a wall clock. Any code that wants a frame calls one function with a reason (input, animation, scroll, a React commit, layout, paint). When nothing has asked, the tick is not armed and an idle app runs zero frames.
+
+### Present in the refresh that asked
+
+In the browser build the app, the shell and the compositor are separate workers. At each display callback the compositor begins the next frame, waits for the producers to answer for up to 30% of the refresh interval, then paints and presents in that same callback. A producer that misses the window is counted in `late_count` and shows one refresh later. Before this change, input that arrived just before a refresh reached the screen a full refresh later than it does on a device.
+
+Tests and replay run the same loop in deterministic mode. The only difference is that the compositor waits for every producer with no deadline, so a recorded run produces the same frames on any machine.
+
+### React yields to the display
+
+One has its own concurrent renderer behind React's public API. More on it [below](#the-renderer). On the frame path the part that matters is how it yields. Transitions and background work render in slices, and a slice that runs out of budget resumes on the next display frame, never in the same turn.
+
+The renderer learns the display's refresh interval from the gaps between frames and gives a resumed slice the rest of that frame minus a 3 ms margin. The first version stopped after a fixed 2 ms and waited for the next frame, so a navigation rendered about 2 ms per frame while the main thread sat idle.
+
+### Values that skip React
+
+Continuous motion should not render React on every sample. A value in v3 is a slot in the core. JavaScript can set it, or it can follow a spring, a timeline, a scroll offset or a gesture.
+
+```tsx fileName=components/Reveal.tsx
+import { One, useInterpolate, useValue } from 'one'
+
+export function Reveal() {
+  const progress = useValue(0)
+  const opacity = useInterpolate(progress, [0, 0.4], [0, 1], { right: 'clamp' })
+
+  return (
+    <section>
+      <button type="button" onClick={() => progress.setSource(One.Values.spring(1))}>
+        Show details
+      </button>
+      <p motion={{ opacity }}>Details</p>
+    </section>
+  )
+}
+```
+
+The `motion` prop binds a style to a value, and the core applies each change without a React render. `useInterpolate` and the arithmetic operators run in the core and never call back into JavaScript. A gesture recognizer writes its samples straight into values. React hears about a value only where a component asks for it with `useCurrent`.
+
+On iOS a value driven by a spring or a timeline is handed to Core Animation as one animation object, and that includes a timeline that repeats forever. The render server plays it and our code does not run per frame.
+
+## JavaScript as machine code
+
+iOS does not allow a JIT. React Native's answer is Hermes, which compiles JavaScript to bytecode at build time and interprets it on the phone. v3 uses Bun's ahead-of-time compiler instead. `bun compile` turns the app's JavaScript into machine code inside Bun's build of JavaScriptCore, and a release build ships that code in the signed binary. Nothing is generated at run time.
+
+<Figure name="version-three/aot" alt="TypeScript with its types goes through Bun's compiler at build time and ships as machine code inside the signed binary">
+  The release build. Development still runs the same engine with fast refresh, interpreted on a device and with the JIT on a simulator or desktop.
+</Figure>
+
+A compiled image is tied to the runtime it was built against: the WebKit commit, struct layouts, the platform and a hash of the runtime's native function table. Only the matching Bun can write it. For Android that means a Linux builder runs the Android build of Bun under user-mode QEMU to compile the app.
+
+### What compiling buys
+
+We ran One's renderer and stock React through one workload on a Mac with the JIT switched off, which is the configuration iOS forces. One arm interpreted the program in JavaScriptCore and the other ran the same program compiled ahead of time with the flags a device build uses.
+
+<Figure name="version-three/aot-speed" alt="Mounting and unmounting a 1,000-row list: 4.93 ms interpreted, 0.49 ms compiled ahead of time, 0.58 ms with the JIT on">
+  Median of 10 alternating rounds on an M5 Max Mac, December 4. Every run produced the same rendered output, checked by hash.
+</Figure>
+
+Across mounts, updates and reorders, for both renderers, the compiled program ran 6.5 to 24 times faster than the interpreter. With the JIT off it was also as fast as the JIT, or faster, on five of the six operations.
+
+Three things this does not say. It is a Mac, not a phone. The baseline is JavaScriptCore's interpreter, not Hermes. And the host was an in-memory tree, so it measures renderer JavaScript and nothing else. In a whole app the gain is much smaller, because most of a frame is not JavaScript. When we profiled a chat replay in November, 191 ms of 5,527 ms of main-thread time was inside compiled JavaScript. The rest was native work below the commit, which is why most of this post is about the core.
+
+### Types reach the compiler
+
+Most toolchains erase TypeScript at the first transform. An ahead-of-time compiler can use annotations, so the v3 build keeps the app's TypeScript sources all the way to `bun compile`. React, the reconciler and the scheduler ship as plain JavaScript, so we register typed copies of them, keyed by package version and file hash. The build refuses a typed copy unless erasing its types gives back exactly the JavaScript the package published:
+
+```ts fileName=aot-typed-packages.ts
+if (
+  transpileJS.transformSync(transpileTS.transformSync(contents)) !==
+  transpileJS.transformSync(module.contents)
+)
+  throw new Error(`AoT full types change the published JavaScript in ${sourcePath}`)
+```
+
+We expected the types to make the compiled app faster. On a phone they did not, in any way we could measure. The difference between typed and erased builds changed sign when we swapped the launch order, so we do not claim one.
+
+What did change the compiler's output was module format. React ships CommonJS shims, and a call through an `exports` object is an indirect call the compiler cannot resolve. Every JSX element and every hook call went through one. The build now rewrites those modules as ES modules with named exports, while the original CommonJS wrapper delegates to the same instance so there is still one React. A release build prints how many call sites the compiler proved. For the benchmark program above it was 1,763 of 2,662.
+
+### Three App Store refusals
+
+App Store validation refused the first three uploads of an app built this way. Each refusal was a rule we could not find written down.
+
+- **One executable segment per binary.** `bun compile` adds its own executable segment. We now link the compiled program into a framework as a section of `__TEXT`.
+- **Encryption info with Apple's extents.** The binary needs an `LC_ENCRYPTION_INFO_64` load command whose offsets match what Apple's linker writes. LLVM's linker writes no such command and starts code right after the load commands, so we link with header padding and add it.
+- **No private ICU.** This one arrives after the upload succeeds, during processing. Apple's ICU is private on iOS, so the runtime links its own, with its data filtered from 24.1 MB to 9.7 MB.
+
+### Address space is the budget
+
+A normal iOS app cannot reserve address space freely. JavaScriptCore's structure heap reserves 4 GiB by default, and an iOS process cannot have it.
+
+```objc fileName=PeachJSC.mm
+// bun's jsc defaults its structure heap to 4 GiB, which exhausts iOS virtual address space
+// without extended-virtual-addressing; cap to 256 MiB unless overridden.
+setenv("BUN_JSC_structureHeapSizeInKB", "262144", 0);
+```
+
+The same limit decided how the compiler lays out references. Compressed references need the heap inside a region aligned to 32 GiB, however small the heap is, and the phone refused that reservation. Device builds use full-width references.
+
+### Updates run beside compiled code
+
+An over-the-air update cannot replace machine code in a signed binary. Running the whole app as source after an update would throw away the compiled build for a one-line change.
+
+Now the build records each compiled module's content hash and its imports. An update moves the changed modules into a source set, then everything that imports them, and so on up to the entry:
+
+```ts fileName=iosModuleUpdates.ts
+const source = new Set<string>()
+while (pending.length) {
+  const key = pending.pop()!
+  if (source.has(key)) continue
+  source.add(key)
+  pending.push(...(importers.get(key) ?? []))
+}
+```
+
+<Figure name="version-three/ota" alt="A module graph after an update: the changed module and its importers run as source, every other module stays compiled">
+  One changed file. Its importers have to move with it, because compiled code holds direct references to the old module.
+</Figure>
+
+Unchanged modules that the source imports bind to the compiled graph and load in their original order, so side effects keep their order. Launching an update is a trial. The router reports when the first route has rendered, and an update that never gets that far is rolled back on the next launch.
+
+### Background work is a build-time split
+
+Put `'use background'` as the first statement of an exported async function and the bundler cuts that function into its own worker graph, the way `'use client'` splits a server graph. On iOS the worker entries are compiled into the same signed image. The camera uses the same mechanism: a frame processor is a worker that asks for the next frame, and the camera fills one only while that request is pending. Frames that arrive while the processor is busy are dropped and never queue.
+
+## CSS is a native engine
+
+In v3 you write real stylesheets: selectors, the cascade, custom properties, media and container queries, Tailwind. On the web the browser runs them. On native something has to, and we built it twice.
+
+### The first cascade was JavaScript
+
+The first version ran beside React, in TypeScript. On November 18 we put a 10,000-element Tailwind page through it and through Chromium on the same Mac.
+
+| Operation | TypeScript cascade | Chromium |
+| --- | ---: | ---: |
+| Mount | 1,175 ms | 22.4 ms |
+| Toggle `.dark` on the root | 449 ms | 9.9 ms |
+| Change a root custom property | 500 ms | 9.4 ms |
+| Resize inside a breakpoint | 677 ms | 5.1 ms |
+| Change one class on one leaf | 42.1 ms | 0.15 ms |
+
+Almost all of the per-element cost was computing values from CSS text, repeated for every identical row. One `h-screen` anywhere turned a resize into a full restyle. Tuning was not going to close a gap of 50 times or more, so we rebuilt the style system inside the core, in the shape browser engines use.
+
+### Stylesheets compile at build time
+
+Bun compiles each stylesheet to a binary rule set. The core does not parse CSS text on the default path.
+
+<Figure name="version-three/css" alt="A stylesheet is compiled at build time to a binary rule set, then matched, computed and written as style records inside the core">
+  The cascade's output is the same style record React writes for an inline style, so there is one style path below it.
+</Figure>
+
+A rule set holds interned strings, declarations that are already tokenized, selectors as right-to-left opcodes, and media and container conditions as bytecode that records which inputs it reads. Each declaration carries flags for what it contains: a `var()`, a relative unit, a `light-dark()`. Shorthands stay shorthands, because `padding: var(--x)` can only be expanded after substitution. Static `style()` calls compile the same way, so an app's startup does not run a CSS compiler either.
+
+### Matching, and knowing what to restyle
+
+Rules are bucketed by the rightmost part of their selector, so an element only meets rules that could end at it. Ancestor conditions are checked against a counting Bloom filter that is pushed and popped as the walk descends:
+
+```cpp fileName=match.cpp
+void AncestorFilter::update(const Element& element, int step, const AncestorFeatureMask* mask) {
+  eachFeature(element, [&](Feature feature) {
+    const auto hash = ancestorFilterHash(feature);
+    if (mask && !((*mask)[(hash >> 6) & 15] & (uint64_t(1) << (hash & 63)))) return;
+    counts_[hash & 511] = static_cast<uint16_t>(counts_[hash & 511] + step);
+    counts_[(hash >> 9) & 511] = static_cast<uint16_t>(counts_[(hash >> 9) & 511] + step);
+  });
+}
+
+bool AncestorFilter::contains(Feature feature) const {
+  if (!feature) return true;
+  const auto hash = ancestorFilterHash(feature);
+  return counts_[hash & 511] && counts_[(hash >> 9) & 511];
+}
+```
+
+The `mask` line is a later fix. In a deep tree the filter filled up with classes no selector ever asks about, and at around 14 levels it was saturated. It now counts only the features that some ancestor selector references.
+
+The larger win is knowing what not to restyle. When rules load, the core records for every class and attribute in any selector what a change to it can affect. Tailwind's `dark:` variants compile to selectors on `.dark`, so toggling `.dark` on the root visits only elements that carry a `dark:` class. Media conditions, viewport units, container sizes and custom properties each keep a list of their readers. A resize inside a breakpoint restyles the elements that read the viewport, and a custom property change stops at the nearest descendant that redeclares it.
+
+Identical rows share one immutable computed style, compared by pointer. Element state such as hover and focus lives in the core, so a state change restyles without a round trip through React.
+
+### What the rebuild changed
+
+We measured the same page again for this post, on the Wasm build of the core under Bun, with Chromium on the same machine. All times are medians in milliseconds.
+
+| Operation | TypeScript cascade, November 18 | Native cascade, December 4 | Chromium, December 4 |
+| --- | ---: | ---: | ---: |
+| Mount | 1,175 | 604 | 17.3 |
+| Toggle `.dark` on the root | 449 | 108 | 9.1 |
+| Change a root custom property | 500 | 1.8 | 8.3 |
+| Resize inside a breakpoint | 677 | 99 | 6.0 |
+| Change one class on one leaf | 42.1 | 1.1 | under 0.01 |
+
+The November column comes from an earlier copy of the fixture, so treat the first two columns as an approximate before and after. The last two were measured together, alternating.
+
+Invalidation does what it was built to do. A root custom property now restyles only its readers, 1,186 avatars and a button, in 1.8 ms. That is faster than Chromium. A resize inside a breakpoint spends under a millisecond on style. The 99 ms that remain are layout, and about half of that is reshaping every paragraph at the new width. A leaf class change costs the engine about 0.1 ms, and the other millisecond is React re-rendering the list around it.
+
+Mount and a full theme toggle are still a long way from a browser. Computing values is 70% of the mount, and `.dark` restyles 5,695 elements on this page. A width change that only affects one grid should not lay out the whole tree either. Those come next.
+
+### Graded against a browser
+
+A feature list does not say whether CSS works. Each feature row has a fixture that runs in headless Chromium and on the native core, and the runner compares resolved values, geometry and pixels. For Tailwind it compiles the v4 defaults and compares every utility. 22,201 of 22,685 match Chromium.
+
+### The DOM, where it is cheap to be right
+
+The same document answers DOM questions, because once the cascade is native it is cheaper to be correct than to approximate.
+
+- `getComputedStyle` reads the core's computed record. The user-agent defaults are a baked copy of Chromium's `html.css`.
+- `inert` and a disabled `fieldset` are cascade facts, so hit testing and focus follow them the way they do in a browser, including the exemption for the fieldset's legend.
+- `IntersectionObserver` is a core event. It fires from a native scroll view without a scroll handler in JavaScript.
+- Hit slop is a registered custom property. On the web a pseudo-element extends the pointer target. On native the hit test reads the same computed value.
+- Event dispatch is a native walk. Elements register which event types they handle, and a tap returns only the nodes that handle it, in capture, target and bubble order. JavaScript calls those handlers and does not test each ancestor.
+
+Touch needed the most care. A browser sends `pointercancel` when a touch becomes a scroll, and a jittery tap must still produce a cancelable `touchend`. The core holds a touch inside the platform's slop, 10 points on iOS and 8 dp on Android, and reports moves inside it as their own phase. We grade this by running one page under React DOM in Chromium and on the core, and comparing the event logs.
+
+## Layout and text
+
+### One arena, three layout algorithms
+
+A v3 tree can mix three layout models. Flexbox is Yoga's own code, vendored and kept bit-compatible. SwiftUI stacks run a native implementation of SwiftUI's proposal protocol, where a parent proposes a size and the child chooses. CSS block, inline, float and grid are their own modules. All of them work over the same node arena with one pass driver, and one size request (exact, at most, or unspecified) maps onto each model's own terms. A flex container inside a block is an atomic box that a nested Yoga pass lays out at the width the block resolved.
+
+The CSS modules were not written from the spec and trusted. A script records Chromium's boxes for a Web Platform Test, replays the same document through the core, and compares geometry to within 1/64 of a pixel.
+
+Before settling on Yoga for flex we tried Taffy, the Rust layout engine, linked directly over our node slots. On our navigation benchmark, layout took 17.4 ms with Taffy against 12.4 ms with Yoga, slower in every alternating pair, and 164 of 627 Yoga conformance cases gave different answers. We closed that route in November and kept what it taught us about dispatching per container kind over a tree the host owns.
+
+### Text is measured once
+
+Text is the largest layout cost on most screens, and layout engines ask about the same text many times. A stack probes a label at several heights for one width. The core noticed that a height limit can only cut lines off:
+
+```cpp fileName=layout.cpp
+// swiftui stacks probe a text at many heights. a height bound only cuts lines,
+// so a text that fits a bound unbounded measures the same under it: such texts
+// ask javascript once without a bound and again only for a bound they overflow
+```
+
+So one unbounded measurement answers every probe it fits under.
+
+Wrapping at a new width is the other repeated question. On iOS a paragraph is shaped once by Core Text, on a job pool off the main thread. For a run of plain ASCII the core keeps the glyph origins and the legal break positions. Rewrapping is then a binary search over those breaks, and a line's width is the difference of two origins. It goes back to Core Text's own line breaker only when an advance lands on a rounding boundary.
+
+## Scrolling, lists and motion
+
+### A scroll with no JavaScript in it
+
+On iOS a scroll view is a real `UIScrollView`. When it moves, the core updates layers and the visible window natively. If no JavaScript is observing the offset and no animation-frame callback is pending, that display frame does not enter the JavaScript engine at all.
+
+Where the core draws everything itself, on the desktop and in a browser, it also owns scroll physics. That code began as JavaScript, and the C++ port keeps JavaScript's arithmetic where it differs from the C library, because a scroll that rounds differently comes to rest somewhere else:
+
+```cpp fileName=scroll_physics.cpp
+// javascript's Math semantics where they differ from <cmath>: NaN propagates
+// through min and max, round takes halves toward +infinity, sign keeps zero
+double jround(double value) {
+  const double floor = std::floor(value);
+  return value - floor >= 0.5 ? floor + 1 : floor;
+}
+```
+
+UIKit integrates momentum in whole display periods, so the core does too. It rounds elapsed time to whole periods and carries the remainder into the next frame:
+
+```cpp fileName=scroll_physics.cpp
+const double owed = elapsed_ms + lag_ms;
+const double periods = jround(owed / period);
+// ...
+lag_ms = owed - periods * period;
+return periods * period;
+```
+
+### Lists mount what you can see
+
+A long list is a scrolling container, and one C++ policy decides which rows are mounted on every host. Given the scroll offset, velocity, viewport and a frame budget, it returns the window. Rows that are visible and missing mount together, right away. Overscan grows by one row per frame while the list is scrolling, so no frame mounts a burst.
+
+We measure this by flinging a 10,000-row list of photos and text at 24,000 points per second on an iPad Pro at 120 Hz, with the same native probe driving every app. Exact is Expo's native framework, and it is our main comparison.
+
+<Figure name="version-three/fling" alt="Frame callback p95 during a fling at 120 Hz: One 8.5 ms in both directions, Exact 14.7 to 16.0 ms forward and 11.6 to 11.8 ms backward">
+  Display callback interval, 95th percentile, both run orders, December 4. One refresh at 120 Hz is 8.33 ms. One missed no refreshes.
+</Figure>
+
+The harness has also caught us. A startup optimization once reset the image decode budget on every display frame, and a fling started doing synchronous JPEG decodes on the main thread. The fling benchmark flagged it before the next change landed.
+
+### An idle app runs nothing
+
+With a demand-driven frame loop, a resting screen runs zero frames. A profile of a resting iPad app still showed a wakeup every second. It was Bun's heap-check timer. The host already sweeps the heap when the app goes quiet, so on iOS we turn the timer off. CPU for a resting scene fell from about 31 ms to about 8 ms per half minute.
+
+The opposite shortcut is not available to us. The cheap way to cut the cost of perpetual motion is to tick less often, and we have built that several ways and thrown each one out. A second hand sweeps. Motion presents on every display frame while it is visible, and the work goes into making a frame cheaper.
+
+## Link only what the app reaches
+
+React Native links every native module into every app. A v3 release build reads the production JavaScript after tree shaking and links only the native feature groups and SDK bindings that code can reach. An app that never names the photo picker does not carry the photo picker. It works like a tree shaker that keeps going past the JavaScript boundary into the native binary.
+
+Development builds keep everything, so nothing needs a setting. The analysis is conservative where it has to be: a computed member read or a namespace that escapes keeps every group, and `eval` is outside the contract.
+
+Some groups are linked but not loaded. Passkeys load AuthenticationServices on the first passkey request. AVKit loads the first time a video goes fullscreen.
+
+The first version of this prune taught us something. It dropped the GPU stack from any app that did not call a GPU API. CSS `mix-blend-mode` does not look like a GPU call, so an app that used it lost its only fast path, and every frame rastered the whole viewport on the CPU. Nothing failed. The app was only slower. The scan now treats blend modes and canvases as reasons to link the GPU.
+
+### The first frame
+
+Launch time on iOS is mostly page faults and engine startup, so that is where the work went.
+
+The linker lays code out in the order it is given. We replaced a hand-written list of 122 startup symbols with a profile of about 8,400, recorded from real apps. Cold code compiles for size, and the layout, text and mount units are promoted back to speed.
+
+The compiled program sits in the binary past what the kernel reads ahead by default. `main` asks for it before UIKit starts:
+
+```objc fileName=host.mm
+static void prefetchEmbeddedProgram(void) {
+  // let the kernel read ahead the startup-ordered text prefix, LLInt bytecode handlers, builtins, and program
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    prefetchSection("__text", 6 * 1024 * 1024);
+    prefetchSection("__jsc_int", 0);
+    prefetchSection("__jsc_bytecode", 0);
+    prefetchSection("__bun_builtins", 0);
+    prefetchSection("__bun", 0);
+  });
+}
+```
+
+An earlier version touched every page from 18 threads, which burned CPU at the moment the app needed it most. A `madvise` hint does the same job in the kernel.
+
+The JavaScript context is created before iOS delivers the scene, so engine startup overlaps the launch animation. We also tried running the app itself that early. On an iPad it crashed reading device metrics that did not exist yet, sometimes hung, and sometimes mounted twice, so the app's entry waits for the window.
+
+On our lab iPad Pro, a 5,000-row list with charts reaches its first full frame 214 to 223 ms after the process starts. The same screen written directly in UIKit takes 239 to 243 ms.
+
+## The same core in a browser
+
+Because the core is one C++ library behind a C ABI, it also compiles to WebAssembly. That gives the web more than one way to run a One app.
+
+By default a One web app renders to the DOM and downloads no engine. The same transaction contract exists at three weights: about 22 KB of JavaScript that maps nodes onto DOM elements, a core without a renderer capped at 165 KB, and the full engine with Skia and our text stack at 2.9 MB. Every tier checks a fingerprint of the style schema before it writes a style, so a client built against a different core fails at startup.
+
+### Stage
+
+`one/stage` runs a whole app in a canvas. Layout, the CSS cascade, painting, text, gestures and motion run as Wasm in a worker and draw into an `OffscreenCanvas`, so the pixels match across browsers and match native.
+
+Canvas UI usually fails at accessibility and text input. Stage mirrors the core's accessibility tree onto the page as transparent DOM elements with roles and ARIA, so a screen reader reads and activates them while the core keeps focus order. Text fields are real browser inputs, so IME, dictation, paste and mobile keyboards work, and the page keeps value and selection in step with the core.
+
+### Paging code into WebAssembly
+
+Native routes and controls in One are compiled Swift. In our browser simulator that Swift runs as WebAssembly, linked against a Swift SDK image of more than 40 MB. Nobody should download that to see a first screen, and Wasm has no demand paging.
+
+So we built it. The SDK image is split into a small startup module and more than 160 slices of about 256 KiB that share one memory and one function table. A custom section in the startup module maps each function-table slot to the slice that owns it, by hash. Calling an empty slot fetches and instantiates that one slice and patches the table. After that the call is an ordinary table lookup.
+
+<Figure name="version-three/lazy" alt="A function table where filled slots call directly and an empty slot loads its slice on first call">
+  One linked image, loaded by function-table slot. Route-level code splitting loads a file. This loads the code one call needs.
+</Figure>
+
+The details took longer than the idea.
+
+- **Data.** Code is the easy half. A tool reads the address constants in each deferred slice to find static data that startup never touches, and moves it out with the slices that use it.
+- **Unicode.** ICU's 34 MB of data ships as one packed file. Startup reads a 64 KiB header, and each item is fetched with an HTTP range request the first time ICU opens it.
+- **`dlsym`.** Swift and Objective-C look functions up by name. Giving each such function a table slot bloats the startup table, so they get a lazy index, and the slot is allocated on first lookup.
+- **Function types.** Wasm traps on an indirect call whose type does not match. Code written for arm64 gets away with that all the time, so the loader adapts the call the way arm64 registers would.
+- **What is startup.** The build launches a cold copy of the app and records the functions that run through first paint. A launch that never paints fails the build. We do not split on a partial profile.
+
+### A heap that cannot grow
+
+The threaded Wasm core shares one memory with the compositor, and growing a shared memory rebases the heap under every native pointer. So the heap is a fixed size. We pinned it at 512 MiB and reverted the next day, when a feed of images at 3x needed more. We tried per-thread allocator heaps and reverted that too. It is now 768 MiB with growth off, and the GPU upload path had to learn not to hold a staging copy of each texture until the frame was submitted.
+
+## Every platform is a thin host
+
+A host supplies a display callback, surfaces and input, and the core does the rest. UIKit, AppKit, Android, GTK and a browser worker are all hosts. Each one had something to teach.
+
+**Android** draws through Dawn on Vulkan. Android swapchains offer RGBA8 and never BGRA8, and our frames were composed into a BGRA8 texture and then copied in a second submit. Rendering in RGBA8 straight into the swapchain image removed the copy. The shader worker and the host thread share one GPU device, which needs Dawn's implicit synchronization turned on. Without it one of our apps crashed inside `vkQueueSubmit`.
+
+**Linux** is a GTK 4 host. GTK reports pointer motion with no timestamp after every buffer it presents, even when the pointer has not moved, which woke an idle app on every frame until we collapsed the repeats. For a unified title bar, One hides the GTK header bar, floats the window controls, and reports the strip they occupy through the CSS `env(titlebar-area-*)` variables that browsers use for window controls overlay. The layout code for a custom title bar is the same on the web and on Linux.
+
+**Desktop commands** are declared once. A `_commands.ts` file beside your routes exports a command table, and `useCommand` registers a handler for a window, a subtree or the app. A command resolves by walking up from the focused element. The one declaration builds the AppKit menu bar, key commands on iPad, Android's shortcut list and web shortcuts.
+
+### GPU content is an element
+
+A WebGPU canvas or a WGSL shader is an element in the layout tree. It clips, scrolls and hit-tests like its siblings. `One.UI.Shader` runs a `shade(uv)` function in an element's box and can sample what is behind it or its own children. The same WGSL runs on Metal, on Vulkan and on the GTK host's device, and every surface in an app submits on one shared device, so the platform compositor mixes 3D and ordinary views without a copy between them.
+
+`one/game` builds on that. Components are contiguous typed columns, so native code reads the memory JavaScript writes. The frame itself (culling, shadow cascades, light assignment) is freestanding C++ over buffers the caller owns, with no allocation on the hot path. That one file compiles into the native core and into a Wasm module for the web that is 62 KB compressed, so there is not a second renderer to keep in step.
+
+### Skins are data
+
+A theme swaps colors. A skin swaps what a control is drawn from. `defineSkin` maps a control's parts to sprites, strips whose frame follows a numeric state such as a volume level, nine-slice frames, decoration layers, and shapes that clip painting and pointer input together. A skin compiles once to a stylesheet, so the native cascade applies it like any other CSS. It is safe to accept from users because it is data and never code.
+
+## Routes
+
+A route is a file. One package owns route matching, and from the same manifest the build generates TypeScript route unions and parameter types plus Swift and Kotlin bindings, so a typed `href` and a typed Swift route come from one source.
+
+### A Swift file is a native route
+
+Put `settings.swift` beside `settings.tsx` and that route is native from the top. If the root layout is Swift, the build generates a SwiftUI `NavigationStack` that owns the navigation path, and TypeScript screens mount into it where the path asks for them. A covered screen stays mounted and hidden. A pop retires it and aborts its pending work. On iOS and the Mac the navigators are the real controllers, so a split view is an `NSSplitView` and a stack is a stack. Mounting Kotlin routes the same way is not finished.
+
+### Loaders stay on the server
+
+Route files are shared by web and native, and their loaders are not. Client builds replace server exports and drop imports only a loader used. A native screen sees that a loader exists and fetches its result from the server, with cookies and abort support, so server-only code and credentials never enter the app.
+
+A loader can return a component tree as well as data. The server resolves its function components and emits a JSON envelope of host elements and references to client components, and the client revives it. This page arrived that way. The figures in it are components that ran on the server, and only plain elements reached your browser.
+
+### Hydration is a setting
+
+`web.hydrate` is `'load'`, `'paint'` or `'intent'`, per app or per route. With `'intent'` the page does not start React until you touch it. That makes an obvious bug possible, where a tap lands before the router exists and the link does a full document load. A small inline script holds clicks on One links until the router connects, then replays them.
+
+On a touch screen there is no hover to prefetch on, because `mouseover` arrives when the finger lifts. One starts preparing a route at pointer down, so the time your finger spends on the glass is spent loading.
+
+### A hidden screen has three costs
+
+A screen you navigated away from can keep rendering, keep its state while doing nothing, or be thrown away. v3 makes that an explicit choice of `keep`, `pause` or `unmount`. `pause` uses React's Activity, so effects clean up and updates drop to background priority while state survives. When iOS sends a memory warning, hidden paused screens are released oldest first.
+
+### Streaming markdown seals the past
+
+A chat answer arrives a few tokens at a time, and markdown is awkward to parse incrementally because the next line can change what the current block is. The usual approach re-parses the whole message on every token.
+
+<Figure name="version-three/markdown" alt="A streamed message as a column of blocks: finished blocks are sealed, and only the open tail is parsed again when a token arrives">
+  Each token re-parses the open tail. Finished blocks keep their nodes and never move.
+</Figure>
+
+The markdown document lives in the core. It frames complete top-level blocks, keeps them, and re-parses only the open tail with an unmodified MD4C. An unfinished emphasis or code span is closed provisionally so the stream reads cleanly, and an image whose URL is still arriving is held back so the app never requests half a URL. The document writes text and image nodes directly, so a token does not re-render the React row around it.
+
+### When you do need the DOM
+
+Some components need a browser. A file that starts with `'use dom'` is built as a separate browser graph and replaced on native by a small proxy that hosts it in a web view. Only that component pays for a web view.
+
+## The renderer
+
+One ships its own concurrent renderer behind React's public API. Your components, hooks and libraries use the same `react` package, and React Compiler output runs unchanged. What One replaces is the reconciler underneath: fibers, hooks, lanes and commit.
+
+Owning it let us shape it around the host.
+
+- **Context.** React finds the consumers of a changed context by walking descendants. One keeps the set of readers on the provider's value and schedules those components directly, and the tree between them is not visited.
+- **Yielding.** The renderer checks whether it should yield every sixteenth unit of work, not on every fiber. Asking the host on every fiber was a visible share of opening a chat.
+- **Commit.** Keyed moves are decided while reconciling, and an unchanged host or text node never enters the commit list.
+- **Memory.** A component with no hooks and no context reads shares one empty record with every other such component.
+
+It is smaller. Bundled and minified with the same in-memory host, One's renderer is 58 KB and React 19.3's reconciler is 139 KB. It is not faster at everything. This is the compiled-ahead-of-time run from earlier, JIT off:
+
+| Operation | One | React 19.3 |
+| --- | ---: | ---: |
+| Sparse state update, 1 of 128 | 2.0 µs | 5.6 µs |
+| Deep state update, 50 levels | 3.2 µs | 5.5 µs |
+| Keyed reorder, 128 rows | 28.1 µs | 43.3 µs |
+| Mount and unmount, 128 nodes | 25.0 µs | 19.1 µs |
+| Mount and unmount, 1,000 rows | 0.49 ms | 0.28 ms |
+| Re-render all of 1,000 rows | 0.31 ms | 0.20 ms |
+
+One wins where little changed, which is most updates in a running app. Stock React is still faster at mounting and at re-rendering every row of a long list, and that is the next thing to fix.
+
+## Memory on a phone
+
+For a while our memory numbers looked better than they were, for a reason covered [below](#how-we-measure). Measured honestly on an iPad, a One list used more memory at rest than the same list in UIKit. Before changing anything we attributed the bytes, with live malloc logging and VM tags, against the UIKit build of the same screen.
+
+The small-allocation heap was 19.3 MB against UIKit's 8.4 MB. Inside that: 3.3 MB of text bitmaps across 639 rasters, up to three TextKit layouts kept per paragraph, and a node table whose every column was allocated out to capacity. Three changes came out of it.
+
+**Black and white text is stored in two channels.** A paragraph raster whose every pixel is black or white ink converts losslessly to 16-bit gray plus alpha, half the bytes of BGRA. Colored ink stays BGRA.
+
+**A drawn paragraph drops its TextKit stack.** Once a passive paragraph's ink is on screen it keeps only its string. A hit test, a selection or a redraw rebuilds TextKit lazily. The release runs on the next main-queue turn so the frame that shows the ink commits first.
+
+**The node table stops doubling.** Each slot costs about 570 bytes across all columns, used or not, so doubling from 2,048 to 4,096 slots during a scroll left most of that empty.
+
+```cpp fileName=node_table.cpp
+constexpr size_t kQuarterGrowthSlots = 2048;
+
+size_t Table::grownCapacity() const {
+  const size_t from = slots_.size();
+  return from >= kQuarterGrowthSlots ? from + from / 4 : std::max<size_t>(64, from * 2);
+}
+```
+
+A fourth came from looking at what a resting list keeps mounted. It was holding a second lead of overscan, about 88 rows mounted with 19 visible.
+
+<Figure name="version-three/memory" alt="Memory five seconds after launch on an iPad: the photo list fell from 35 to 37 MB to 30.2 MB, under UIKit's 33.7 MB, and the 5,000-row list fell from 30.3 to 28.3 MB, still above Exact at 19.5 and UIKit at 13.6">
+  Footprint five seconds after launch, iPad Pro, December 4. Launch time and fling pacing were unchanged by all three fixes.
+</Figure>
+
+The photo list now rests below UIKit. The 5,000-row list is still well above both UIKit and Exact, and we say so.
+
+The list of things we stopped is as useful. Packing the node record more densely was worth under half a megabyte. Two-channel rasters for colored text were worth under one, and needed a mask layer per label. Growing by a quarter below 2,048 slots made relaunch 9 ms slower for no gain at rest. What remains is mostly the JavaScript heap, which is the app's own data plus a runtime floor of a few megabytes.
+
+## What we tried and closed
+
+We measure performance changes in alternating order, A then B then B then A, and again reversed. A result that flips with the order is not a result. That rule closed a lot of routes that looked obviously right.
+
+- **Decoding style records natively.** The native decoder matched the JavaScript encoder on 27,801 cases, and a screen push got slower, from 5.93 ms to 6.46 ms. The JavaScript encode was only 1.1 ms to begin with, and moving it added encodes for styles that changed again before they were used.
+- **Nine GPU wire micro-optimizations.** Smaller flush thresholds, recycled command blocks, cached interface pointers, type-guard shortcuts. Each one matched on correctness and then vanished or reversed when the run order flipped. More than one apparent win was a background process, such as Spotlight indexing, running during the other arm.
+- **One combined fragment shader.** Fewer pipelines should compile faster. The combined set took 21.2 s to compile cold against 10.2 s for the separate shaders.
+- **Animation curves on the GPU.** We built a compute-shader runner for the animation kernel format. Evaluating every curve plus the whole layer composite already cost 0.1 to 0.4 ms a frame on the CPU, so there was nothing to save.
+- **Numeric kernels for gesture callbacks.** A whole gesture callback took 0.283 ms in JavaScript and 0.371 ms with kernels substituted in.
+- **Cheaper glass.** Holding each glass surface's backdrop for a few frames cut GPU passes from 50 to 38 and frame production from 16.6 ms to only 15.8 ms, with too many edge cases to keep.
+- **Whole-module optimization for the Swift frameworks.** It changed 290 of 9,062 function signatures, grew the startup image, lengthened the SDK build from 511 s to 746 s, and missed its target.
+- **Parallel restyle by tree depth.** Slower than serial, from locking.
+- **A lower or higher cap on in-flight GPU submissions.** Four added latency without fewer hitches. Two cut latency 14% and doubled hitches. It stays at three.
+
+There is one more thing in this category that is not a closed route. When the engine's frame path moved from TypeScript to C++, the port deleted a path that carried about a thousand earlier performance commits, and some of those wins did not survive. That the code exists is not proof it runs. So there is a ledger with one row per mechanism, and a row counts as live only when a native counter on its own code path moves during a real interaction. Some rows came back as lost and were rebuilt. Others came back as moot: prewarming paint boundaries had mattered when recording one cost 41 to 50 ms in TypeScript, and it costs about 1 ms natively.
+
+## Bugs worth writing down
+
+**A tail call freed its own argument.** Layout saw a height of 0 whenever a fresh font provider was bound. A function passed an 80-byte struct by value in a tail call. In wasm32, the compiler restored the stack pointer before the jump, so the callee read a dead stack slot, and the next function to run wrote over it.
+
+```cpp fileName=layout_driver.cpp
+// pass by const ref: wasm tail-call emission frees a caller's byval stack copy before return_call.
+int runYogaPass(peach_node root, const YogaPassInput& input, int mode) {
+  const YogaPassInput pass = input;
+```
+
+**Two flags shared bit 25.** The paint walk packs its modes into a flag word, and "isolated" and "prewarming" had both been given `1 << 25`. A subtree recorded while prewarming painted its `opacity: 0` children at full opacity into a cached picture, where they stayed. Isolation is now a function argument.
+
+**The clock counted sleep.** Apple's display link and Core Animation run on a clock that stops while the machine sleeps. Between frames we read `std::chrono::steady_clock`, which does not stop. After a Mac woke, a 140 ms timer that ends a trackpad scroll could not come due, and every later scroll gesture kept driving the first pane you had scrolled. Between frames we now read `mach_absolute_time`.
+
+**Pointers arrived a frame late.** In the browser build one worker routes touches and another consumes them. Both were woken together, so the app drained frame N's pointers on frame N+1 and scrolling trailed the finger by a frame. The app now waits, for up to 4 ms, for the router's answer before it drains input.
+
+**Kerning lost to an integer.** One letter in a name sat a pixel away from where iOS draws it. HarfBuzz was shaping primary fonts at a scale of one font unit, which rounds variable-font kerning to whole units before positions accumulate. Shaping at 1/64 of a unit matches Core Text.
+
+**Half a pixel under a half.** Yoga computes in 32-bit floats. A row at 53/6 points on a 3x screen came out as 26.499999 pixels, rounded down, and sat one pixel high. Rounding now treats a float32 that equals the exact half as a half.
+
+**A 1 ms floor made text update at 30 Hz.** Zero-delay scheduler work was going through `setTimeout(fn, 0)`, and Bun's timers have a 1 ms floor. That was enough to miss the frame being mounted, every time, so a text scene that should update 60 times a second updated 30. Due work now drains inside the frame's own turn.
+
+## How we measure
+
+A benchmark between frameworks is only worth reading if every arm does the same work. Ours come from one harness.
+
+- **One probe in every app.** The same native probe is linked into One, Exact, React Native and UIKit builds of each screen, as signed private copies with their own bundle IDs.
+- **First frame means the real screen.** The clock runs from process creation to the first frame that shows named content regions, such as both photo tiles or both ends of a chart, so a splash screen or an empty list does not count.
+- **Order alternates.** Every pair runs in both orders, each arm in its own quiet window with the device held exclusively. A result that flips with order is reported as inconclusive.
+- **Callbacks are not frames.** Display-link callbacks and frames observed on screen are recorded separately, so a late callback counts as a missed refresh.
+
+The harness has been wrong, and we count that against ourselves. A CSS test regression was the probe's clock. A table benchmark was rejected twice for timers in our own driver. Two app labels were once swapped, and we found out by checking the signed binaries on the device.
+
+The largest correction was ours to make. Early startup numbers came from builds that embedded a snapshot of the first screen and drew it before the JavaScript engine had started. `one build` never did that, so the numbers described an app nobody could build. We deleted the feature, and nothing in this post comes from those builds.
+
+### Where it stands
+
+What we can show today, each on a device or machine named in its figure:
+
+- A 120 Hz fling holds 8.5 ms at the 95th percentile, against 11.6 to 16.0 ms for Exact.
+- A 5,000-row list reaches first frame in 214 to 223 ms, against 239 to 243 ms for the same screen in UIKit.
+- A photo list rests at 30.2 MB, against 33.7 MB in UIKit.
+- Compiled JavaScript runs renderer work 6.5 to 24 times faster than the interpreter with the JIT off.
+
+<Figure name="version-three/quotes" alt="CPU for a live quote table on a Mac at 1,000 updates a second: One 32% of a core, a Rust native UI 85%">
+  A live quote table re-rendered by React on every batch, against the same table in Native Shell, a UI toolkit written in Rust. MacBook Air, three alternating rounds, December 4. Both applied every batch. One presents at the display's 60 Hz and the Rust app drew about 100 frames a second, so it is doing more drawing.
+</Figure>
+
+What we lose today:
+
+- **App size.** A One app carries JavaScriptCore, the compiler's runtime support, the parts of Bun it needs and ICU. In our last size table the same storefront app was 98 MB in One, 24 MB in React Native and 21 MB in Exact. We trimmed the engine from 92.5 MB to 52.6 MB as an app links it and stopped there.
+- **Memory against the leanest native lists.** 28 MB against 19.5 MB for Exact and 13.6 MB for UIKit on the 5,000-row list.
+- **Mounting.** Stock React mounts faster than our renderer, as the table above shows.
+- **CSS at scale.** Mounting a 10,000-element styled page takes 35 times as long as Chromium, and a full theme toggle 12 times.
+- **Browser parity in the hard cases.** On a 224-case sample of Web Platform Tests for app CSS, native One and Chromium each pass 200. Running MotionMark's stages natively against WKWebView on an iPhone simulator, One wins 8 or 9 of 14 and still loses the heaviest composite scenes.
+
+### The tools that came out of it
+
+A lot of this work only moved once we could see it.
+
+`one test` runs a test file against a headless build of the core in process, with a virtual clock, and records every transaction in commit order. The same file then drives the built app on iOS, Android, macOS and in a browser through platform input and accessibility.
+
+The profiler costs nothing when it is off. JavaScript sampling uses JavaScriptCore's own sampling profiler, so no sampling thread exists until you start it. Layout and CSS phases are timed through one null-checked callback in the core. Time inside Core Animation is measured by a run-loop observer ordered right after Core Animation's own.
+
+A hitch report on a phone carries a main-thread backtrace taken at the 32 ms mark. Later it is symbolicated across both worlds: native frames against the build's symbols, and compiled JavaScript frames through a table that maps machine-code offsets back to source lines.
+
+Accessibility is graded against React Native on one fixture, comparing the labels, traits, values and actions iOS reports. That found bugs on the other side, such as a magic-tap handler that React Native registers under one name and reads under another. HTML events are graded against Chromium by running the same page in both and comparing event logs.
+
+And the CLI is one file. `one` is a single 97 MB executable that creates, checks, runs and serves an app on a machine with an empty `PATH`, with no Node and no separate Bun.

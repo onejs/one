@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 159" width="720" height="159" role="img">
+<rect x="0.5" y="0.5" width="429" height="33" rx="6" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="12" y="21.5" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">## Setup</text>
+<rect x="0.5" y="40.5" width="429" height="33" rx="6" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="12" y="61.5" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">Install the package and run the dev server.</text>
+<rect x="0.5" y="80.5" width="429" height="33" rx="6" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="12" y="101.5" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">```sh … ```</text>
+<rect x="0.5" y="120.5" width="429" height="33" rx="6" fill="#fff3d1" stroke="#e0a41a"/>
+<text x="12" y="141.5" font-size="12" font-weight="400" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">The second step is to open the **sim</text>
+<line x1="450" y1="4" x2="450" y2="110" stroke="#6e6e73" stroke-width="1.25"/>
+<text x="462" y="50" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">sealed</text>
+<text x="462" y="68" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">parsed once, nodes kept</text>
+<line x1="450" y1="124" x2="450" y2="150" stroke="#b97a00" stroke-width="1.25"/>
+<text x="462" y="134" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">open tail</text>
+<text x="462" y="152" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">parsed again on each token</text>
+</svg>

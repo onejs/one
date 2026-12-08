@@ -1,0 +1,54 @@
+{
+  "version-three/stack": {
+    "height": 308,
+    "narrowHeight": 636
+  },
+  "version-three/handle": {
+    "height": 131,
+    "narrowHeight": 199
+  },
+  "version-three/commit": {
+    "height": 164,
+    "narrowHeight": 594
+  },
+  "version-three/frame": {
+    "height": 184,
+    "narrowHeight": 554
+  },
+  "version-three/aot": {
+    "height": 78,
+    "narrowHeight": 360
+  },
+  "version-three/aot-speed": {
+    "height": 158,
+    "narrowHeight": 158
+  },
+  "version-three/ota": {
+    "height": 202,
+    "narrowHeight": 242
+  },
+  "version-three/fling": {
+    "height": 225,
+    "narrowHeight": 225
+  },
+  "version-three/lazy": {
+    "height": 158,
+    "narrowHeight": 284
+  },
+  "version-three/markdown": {
+    "height": 159,
+    "narrowHeight": 199
+  },
+  "version-three/memory": {
+    "height": 374,
+    "narrowHeight": 374
+  },
+  "version-three/quotes": {
+    "height": 112,
+    "narrowHeight": 112
+  },
+  "version-three/css": {
+    "height": 78,
+    "narrowHeight": 360
+  }
+}

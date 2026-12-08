@@ -1,0 +1,110 @@
+---
+title: "Platform Support"
+description: "What every One UI control and One.* service does across iOS, macOS, Android, Linux, and web."
+---
+
+Every One API type-checks for all five targets, so one shared codebase compiles everywhere. What runs differs by platform: a native implementation, a safe fallback, or nothing at all.
+
+## Reading the tables
+
+- **Yes** means the API runs on that platform's native implementation.
+- **Missing** means the platform has no implementation: `One.Foo` is `undefined` there, so calling it throws a `TypeError`. Keep the call behind `process.env.ONE_PLATFORM` or in a platform file (`.ios.tsx`, `.android.tsx`).
+- **Throws** means rendering the view or calling the method throws an error.
+- **Rejects** means the async call returns a rejected promise, so a `catch` handles it.
+- **No-op** / **Empty** means the call succeeds without side effects or returns an empty result.
+
+During server-side rendering there is no device or browser host, so device services report unavailable there.
+
+## Shared `one/ui` controls
+
+| Control | iOS | macOS | Android | Linux | Web |
+| --- | --- | --- | --- | --- | --- |
+| [Form controls](/docs/ui-controls) | Native core / UIKit | Native core / AppKit | Native core / Material | Native core / GTK | Accessible DOM |
+| [Dialog](/docs/ui-dialog) & [Sheet](/docs/ui-sheet) | UIKit sheets & alerts | AppKit panels | Material 3 dialogs & sheets | GTK dialogs | Top-layer `<dialog>` |
+| [Menu](/docs/ui-menu) & [Popover](/docs/ui-popover) | `UIMenu` & tooltips | `NSMenu` & popovers | `PopupMenu` | GTK menus & popovers | Top-layer `[popover]` |
+| [VirtualList and scrolling](/docs/ui-virtual-list) | UIKit scroll / table host | AppKit scroll host | Compose scroll host | GTK scroll host | DOM virtualizer |
+| [Tabs, Presence, and Glass](/docs/ui-disclosure) | Native tabs & `Glass` | Native tabs | Material `TabLayout` & `Glass` | Native core | Accessible DOM & CSS |
+| [Code and Diff](/docs/ui-code) | 13-scope scanner | 13-scope scanner | 13-scope scanner | 13-scope scanner | 13-scope scanner |
+| [Shaders, Canvas, and 3D](/docs/graphics) | Skia & Metal | Skia & Metal | Skia & Vulkan | Vulkan shaders; no Canvas | Canvas 2D & WebGPU |
+| [Image](/native/image) | Yes | Yes | Yes | Yes | `<img>` |
+| [Icons](/native/icons) | SF Symbols | SF Symbols | Material Icons | SVG / custom | Custom element |
+| [Effects](/native/effects) | UIKit blur & masks | Core Animation | RenderEffect (API 31+) | CSS / fallback | CSS `backdrop-filter` |
+| [Safe area](/native/safe-area) | Yes | Yes | Yes | Yes | CSS `env()` insets |
+| [Adaptive layout](/native/adaptive-layout) | Size classes | Window width | Foldable & size classes | Window width | Responsive viewport |
+| [Map](/native/map) | MapKit | Missing | Missing | Missing | Renders nothing |
+| [Pager](/native/ui-pager) | Paging `UIScrollView` | Missing | `ViewPager2` | Missing | CSS scroll snap |
+| [Text Input (`UI.TextInput`)](/native/text-input) | SwiftUI `TextField` | Missing (use `UI.Input`) | Missing (use `UI.Input`) | Missing (use `UI.Input`) | `<input>` / `<textarea>` |
+| [Portal](/native/portal) | Yes | Missing | Yes | Yes | Yes |
+| [Picture in Picture](/native/picture-in-picture) | Yes | Missing | Missing | Missing | Children render inline |
+| [Camera preview](/native/camera) | Yes | Unsupported | Yes | Unsupported | MediaDevices and BarcodeDetector |
+
+## Platform-specific views
+
+| API | iOS | macOS | Android | Linux | Web |
+| --- | --- | --- | --- | --- | --- |
+| [SwiftUI views (`iOS.*`)](/native/ios-stacks) | Yes | Missing | Missing | Missing | Throws |
+| [Compose views (`Android.*`)](/native/android-compose) | Throws | Missing | Yes | Missing | Throws |
+| [Desktop windows (`one/desktop`)](/docs/guides-desktop-native) | N/A | Multi-window AppKit | N/A | GTK host | N/A |
+| [Toolbar](/native/toolbar) | Yes | Header items as window toolbar items | No-op | No-op | Header pickers only |
+| [Zoom transitions](/native/zoom-transitions) | iOS 18+ | No-op | No-op | No-op | Drawn by One |
+| [Split view](/native/split-view) | iPad / iOS | Native split view | Single column | Single column | Column layout |
+
+## App, lifecycle, and runtime
+
+| API | iOS | macOS | Android | Linux | Web |
+| --- | --- | --- | --- | --- | --- |
+| [App State, Keyboard, Focus](/native/app-state) | Yes | Yes | Yes | Yes | Yes |
+| [Gestures and Animation](/native/gestures-and-animation) | `one/values` + `Gestures` | `one/values` + `Gestures` | `one/values` + `Gestures` | `one/values` + `Gestures` | `one/values` + `Gestures` |
+| [Background work (`'use background'`)](/native/background-computation) | Native JS worker | Native JS worker | Native JS worker | Native JS worker | Module Web Worker |
+| [Updates (OTA)](/native/updates) | Signed whole-app and module updates | Rejects | Rejects | Reload refreshes, the rest rejects | Reload refreshes, the rest rejects |
+| [Profiler](/native/profiler) | Yes (dev & release) | No-op | No-op | No-op | No-op (use Dev Tools) |
+| [App Info](/native/app-info) | Yes | Yes | Yes | Yes | Version only |
+| [Background Tasks](/native/background-tasks) | Yes | Rejects | Missing | Missing | No-op |
+| [App Intents](/native/app-intents) | Shortcuts | Rejects | Missing | Missing | No-op |
+| [Widgets & Live Activities](/native/ios-widgets) | Yes | Rejects | Missing | Missing | Rejects |
+| [App Icon](/native/app-icon) | Yes | Yes | Yes | Missing | Rejects |
+| [Launch Screen](/native/launch-screen) | Yes | Yes | Yes | No-op | No-op |
+| [Quick Actions](/native/quick-actions) | Yes | Rejects | Missing | Missing | No-op |
+| [Store Review](/native/store-review) | Yes | Rejects | Missing | Missing | No-op |
+| [Keep Awake](/native/keep-awake) | Yes | Yes | Missing | Missing | Wake Lock |
+
+## Identity, AI, and commerce
+
+| API | iOS | macOS | Android | Linux | Web |
+| --- | --- | --- | --- | --- | --- |
+| [LanguageModel](/native/language-model) | Foundation Models (iOS 26+) | Foundation Models (macOS 26+) | Gemini Nano (AICore) | Missing | Unsupported |
+| [Passkeys](/native/passkeys) | `ASAuthorization` | `ASAuthorization` | Credential Manager (API 34+) | Missing | WebAuthn |
+| [Local Authentication](/native/local-authentication) | Face ID / Touch ID | Touch ID | BiometricPrompt (API 30+) | Missing | Rejects |
+| [Purchases](/native/purchases) | StoreKit 2 | Rejects | Play Billing | Missing | Empty products, the rest rejects |
+| [Sign in with Apple](/native/auth) | Yes | Rejects | Missing | Missing | Rejects |
+| [Device Attestation](/native/device-attestation) | App Attest | App Attest | Missing | Missing | Rejects |
+| [Crypto](/native/crypto) | Native | Native | Missing | Missing | Web Crypto |
+
+## Storage, media, sensors, and sharing
+
+| API | iOS | macOS | Android | Linux | Web |
+| --- | --- | --- | --- | --- | --- |
+| [Storage](/native/storage) | C++ log | C++ log | `SharedPreferences` | `localStorage` | `localStorage` |
+| [SecureStore](/native/secure-store) | Keychain | Keychain | Encrypted Keystore | Missing | Rejects |
+| [ProtectedStore](/native/protected-store) | Biometric Keychain | Keychain | Missing | Missing | Rejects |
+| [Database (SQLite)](/native/database) | Sync & `openAsync` | Sync & `openAsync` | Sync & `openAsync` | Missing | Key-value fallback |
+| [FileSystem](/native/file-system) | Yes | Yes | Yes | Missing | Browser storage |
+| [DocumentPicker](/native/document-picker) | Yes | Yes | Yes | GTK chooser | File dialog |
+| [Clipboard](/native/clipboard) | Yes | Yes | Yes | Yes | Clipboard API |
+| [ImagePicker](/native/image-picker) | Yes | Yes | Yes | Missing | File dialog |
+| [ImageManipulator](/native/image-manipulator) | Yes | Rejects | Missing | Missing | Canvas |
+| [PhotoLibrary](/native/photo-library) | Yes | Rejects | Missing | Missing | Empty |
+| [Audio](/native/audio) | Yes | Yes | Missing | Yes | Browser APIs |
+| [Speech](/native/speech), [SpeechSynthesis](/native/speech-synthesis) | Yes | Yes | Yes | Missing | Browser APIs |
+| [Notifications](/native/notifications) | Local & APNs | Local & APNs | Local & FCM | Missing | Browser Notifications |
+| [Share](/native/share) | Yes | Yes | Missing (use `openShare`) | Missing | Web Share API |
+| [Share Target](/native/share-target) | iOS Share Extension | Rejects | Missing | Missing | Rejects |
+| [Location](/native/location) & [Geofencing](/native/geofencing) | Yes | Rejects | Missing | Missing | Geolocation API |
+| [Map Services](/native/map-services) | Search, autocomplete, directions | Rejects | Missing | Missing | Empty search, the rest rejects |
+| [Haptics](/native/haptics) | Yes | Yes | Yes | No-op | Browser API / No-op |
+| [Motion](/native/motion) | Yes | Rejects | Yes | Missing | Browser API |
+| [Device](/native/device), [Network](/native/network), [Battery](/native/battery), [Brightness](/native/brightness) | Yes | Yes | Missing | Missing | Browser API / No-op |
+| [Contacts](/native/contacts) | Yes | Rejects | Missing | Missing | Browser / Picker |
+| [Calendar](/native/calendar), [Print](/native/print), [Localization](/native/localization) | Yes | Yes | Missing | Missing | Browser / Picker |
+| [Browser](/native/browser) | Yes | Yes | Yes | Missing | Browser |
+| [Open URL](/native/open-url) | Yes | Yes | Yes | `Linking.open` only | Browser |

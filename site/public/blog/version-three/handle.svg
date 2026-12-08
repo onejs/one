@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 131" width="720" height="131" role="img">
+<text x="0" y="12" font-size="12.5" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">peach_node (uint64)</text>
+<rect x="0.5" y="24.5" width="131" height="43" rx="8" fill="none" stroke="#c7c7cc" stroke-dasharray="4 3"/>
+<text x="12" y="51" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">unused</text>
+<text x="120" y="51" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">63 … 53</text>
+<text x="12" y="88" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">11 bits, always zero</text>
+<rect x="132.5" y="24.5" width="231" height="43" rx="8" fill="#fff3d1" stroke="#e0a41a"/>
+<text x="144" y="51" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">generation</text>
+<text x="352" y="51" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">52 … 32</text>
+<text x="144" y="88" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">21 bits, bumped on release</text>
+<rect x="364.5" y="24.5" width="355" height="43" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="376" y="51" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">slot</text>
+<text x="708" y="51" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">31 … 0</text>
+<text x="376" y="88" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">32 bits, index into the node table</text>
+<line x1="132" y1="104" x2="720" y2="104" stroke="#b97a00" stroke-width="1.25"/>
+<line x1="132" y1="100" x2="132" y2="108" stroke="#b97a00" stroke-width="1.25"/>
+<line x1="719.5" y1="100" x2="719.5" y2="108" stroke="#b97a00" stroke-width="1.25"/>
+<text x="132" y="124" font-size="12.5" font-weight="400" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">53 bits: every handle is an exact JavaScript number</text>
+</svg>

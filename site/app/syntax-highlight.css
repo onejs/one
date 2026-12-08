@@ -1,0 +1,146 @@
+/* High-contrast syntax palette inspired by Shiki / GitHub Light & Dark */
+:root {
+  --token-keyword: #cf222e;
+  --token-function: #6639ba;
+  --token-string: #0a3069;
+  --token-number: #0550ae;
+  --token-type: #0550ae;
+  --token-property: #116329;
+  --token-attr: #0550ae;
+  --token-punctuation: #57606a;
+  --token-operator: #cf222e;
+  --token-comment: #6e7781;
+  --token-tag: #116329;
+  --token-deleted: #cf222e;
+  --token-inserted: #116329;
+  --token-bg-hover: rgba(234, 179, 8, 0.14);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.t_light) {
+    --token-keyword: #ff7b72;
+    --token-function: #d2a8ff;
+    --token-string: #a5d6ff;
+    --token-number: #79c0ff;
+    --token-type: #ffa657;
+    --token-property: #7ee787;
+    --token-attr: #79c0ff;
+    --token-punctuation: #8b949e;
+    --token-operator: #ff7b72;
+    --token-comment: #8b949e;
+    --token-tag: #7ee787;
+    --token-deleted: #ffa198;
+    --token-inserted: #7ee787;
+    --token-bg-hover: rgba(234, 179, 8, 0.1);
+  }
+}
+
+:root.t_dark {
+  --token-keyword: #ff7b72;
+  --token-function: #d2a8ff;
+  --token-string: #a5d6ff;
+  --token-number: #79c0ff;
+  --token-type: #ffa657;
+  --token-property: #7ee787;
+  --token-attr: #79c0ff;
+  --token-punctuation: #8b949e;
+  --token-operator: #ff7b72;
+  --token-comment: #8b949e;
+  --token-tag: #7ee787;
+  --token-deleted: #ffa198;
+  --token-inserted: #7ee787;
+  --token-bg-hover: rgba(234, 179, 8, 0.1);
+}
+
+.token.comment,
+.token.prolog,
+.token.doctype,
+.token.cdata {
+  color: var(--token-comment);
+  font-style: italic;
+}
+
+.token.punctuation {
+  color: var(--token-punctuation);
+}
+
+.token.keyword,
+.token.rule,
+.token.atrule,
+.token.important,
+.token.operator,
+.token.boolean {
+  color: var(--token-keyword);
+}
+
+.token.function,
+.token.method,
+.token.macro {
+  color: var(--token-function);
+}
+
+.token.class-name,
+.token.builtin,
+.token.maybe-class-name,
+.token.constant,
+.token.number,
+.token.unit {
+  color: var(--token-type);
+}
+
+.token.string,
+.token.template-string,
+.token.char,
+.token.regex,
+.token.attr-value {
+  color: var(--token-string);
+}
+
+.token.tag,
+.token.selector,
+.token.property,
+.token.symbol,
+.token.variable {
+  color: var(--token-property);
+}
+
+.token.attr-name,
+.token.parameter {
+  color: var(--token-attr);
+}
+
+.token.deleted:not(.prefix),
+.token.inserted:not(.prefix) {
+  display: block;
+  padding-left: 20px;
+  padding-right: 20px;
+  margin-left: -20px;
+  margin-right: -20px;
+}
+
+.token.deleted:not(.prefix) {
+  color: var(--token-deleted);
+}
+
+.token.inserted:not(.prefix) {
+  color: var(--token-inserted);
+}
+
+.token.deleted.prefix,
+.token.inserted.prefix {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.highlight-line:hover {
+  background-color: var(--token-bg-hover);
+}
+
+.highlight-line {
+  white-space: pre;
+  word-wrap: initial;
+}
+
+.typewriter {
+  opacity: 0;
+}

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 202" width="720" height="202" role="img">
+<line x1="183" y1="80" x2="261.6334368540005" y2="40.683281572999746" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M267 38 L260.2 37.7 L263.1 43.6 Z" fill="#6e6e73"/>
+<line x1="183" y1="80" x2="261.6334368540005" y2="119.31671842700025" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M267 122 L263.1 116.4 L260.2 122.3 Z" fill="#6e6e73"/>
+<line x1="453" y1="38" x2="531.1631627118878" y2="19.389723163836237" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M537 18 L530.4 16.2 L531.9 22.6 Z" fill="#6e6e73"/>
+<line x1="453" y1="38" x2="531.6334368540005" y2="77.31671842700025" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M537 80 L533.1 74.4 L530.2 80.3 Z" fill="#6e6e73"/>
+<line x1="453" y1="122" x2="531.6334368540005" y2="82.68328157299975" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M537 80 L530.2 79.7 L533.1 85.6 Z" fill="#6e6e73"/>
+<line x1="453" y1="122" x2="531.1631627118878" y2="140.61027683616376" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M537 142 L531.9 137.4 L530.4 143.8 Z" fill="#6e6e73"/>
+<rect x="0.5" y="62.5" width="179" height="35" rx="8" fill="#fff3d1" stroke="#e0a41a"/>
+<text x="12" y="84.5" font-size="12.5" font-weight="400" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">app.tsx</text>
+<rect x="270.5" y="20.5" width="179" height="35" rx="8" fill="#fff3d1" stroke="#e0a41a"/>
+<text x="282" y="42.5" font-size="12.5" font-weight="400" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">feed.tsx</text>
+<rect x="270.5" y="104.5" width="179" height="35" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="282" y="126.5" font-size="12.5" font-weight="400" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">settings.tsx</text>
+<rect x="540.5" y="0.5" width="179" height="35" rx="8" fill="#fff3d1" stroke="#e0a41a"/>
+<text x="552" y="22.5" font-size="12.5" font-weight="700" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">row.tsx</text>
+<text x="708" y="22.5" font-size="11.5" font-weight="400" fill="#6e6e73" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">changed</text>
+<rect x="540.5" y="62.5" width="179" height="35" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="552" y="84.5" font-size="12.5" font-weight="400" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">format.ts</text>
+<rect x="540.5" y="124.5" width="179" height="35" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="552" y="146.5" font-size="12.5" font-weight="400" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">theme.ts</text>
+<rect x="0.5" y="184.5" width="13" height="13" rx="4" fill="#fff3d1" stroke="#e0a41a"/>
+<text x="22" y="195.5" font-size="12.5" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">runs as source after the update</text>
+<rect x="250.5" y="184.5" width="13" height="13" rx="4" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="272" y="195.5" font-size="12.5" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">stays compiled</text>
+</svg>

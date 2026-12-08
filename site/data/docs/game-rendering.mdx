@@ -1,0 +1,256 @@
+---
+title: "Game rendering"
+description: "Entity-driven lights, cascades and shadow atlas, multi-camera viewports, resolution scale and quality tiers, look volumes, standard PBR material hooks, post-processing, and GPU particles."
+---
+
+`one/game` renders on the GPU: WebGPU in browsers and Metal on iOS. It has no WebGL or software fallback.
+
+Every light, camera, environment volume, reflection probe, and post effect in `one/game` is an entity with numeric components. The native C++ Frame Core reads the shared ECS columns every frame, computes hierarchy transforms, blends volumes, fits shadow cascades, packs the shadow atlas, clusters lights on the GPU, culls every view, and issues indirect draws.
+
+## Layers and shadow tags
+
+```typescript
+Scene.Layers({ mask: number })             // default when absent: layer 0 (mask 1)
+Scene.layers(...indices: number[]): number // Scene.layers(0, 3) === 0b1001
+Scene.Hidden()                             // cascades to descendants
+Scene.Billboard()
+Scene.NoShadowCast()
+Scene.NoShadowReceive()
+```
+
+## Lights and shadows
+
+Lights aim along their `GlobalTransform` forward (`+z`, matching `Scene.turn`). Units are physical by default (lux for directional lights, lumens for point and spot lights). Clustered Forward+ on the GPU supports any number of point and spot lights with GGX/Lambert PBR shading.
+
+```typescript
+Scene.DirectionalLight({
+  color?: Vec3,          // linear rgb, default [1, 1, 1]
+  illuminance?: number,  // lux, default 10_000 (full sun ~100_000, moon ~0.3)
+  angularSize?: number,  // radians; > 0 draws a sky disc and softens PCSS (sun ~0.0093)
+  layers?: number,
+})
+Scene.PointLight({
+  color?: Vec3, intensity?: number, // lumens, default 800
+  range?: number,                   // metres to zero influence, default 10
+  radius?: number,                  // emitter size for highlights & soft shadows
+  layers?: number,
+})
+Scene.SpotLight({
+  color?: Vec3, intensity?: number, range?: number, radius?: number,
+  inner?: number, outer?: number,   // half-angles in radians (default 0, π/4)
+  layers?: number,
+})
+Scene.AreaLight({ color?: Vec3, intensity?: number, size: Vec2, twoSided?: boolean, layers?: number })
+
+Scene.Shadow({
+  size?: 256 | 512 | 1024 | 2048 | 4096, // default 1024 (2048 directional)
+  bias?: number,                         // depth bias in texels, default 1
+  normalBias?: number,                   // normal bias in texels, default 1.5
+  softness?: number,                     // filter radius in texels, default 1
+  filter?: 'hard' | 'pcf' | 'pcss',      // default 'pcf'
+  casters?: number,                      // layer mask, default all
+  update?: 'always' | 'moved' | 'once',  // default 'always'; 'moved' caches static shadows
+  priority?: number,                     // atlas eviction priority, default 0
+})
+Scene.Cascades({ count?: 1 | 2 | 3 | 4, distance?: number, split?: number, blend?: number })
+Scene.ShadowBounds({ center: Vec3, radius: number }) // stable sphere bounds instead of cascades
+```
+
+Helpers: `Scene.lookAt(eye, target, up?)`, `Scene.aim(direction, up?)`, `Scene.turn(yaw, pitch?, roll?)`, `Scene.kelvin(temperature)`, `Scene.color(hex, alpha?)`, `Scene.relativeTo(world, dst, src, entry, exit)`.
+
+An area light emits from a rectangle in its local XY plane. `size` is its width and height in metres before transform scale. `intensity` defaults to 800 lumens, and `color` defaults to white. Emission points along local +Z by default. `twoSided: true` splits the flux across both faces.
+
+## Cameras, render targets, and `Scene.View`
+
+```typescript
+Scene.PerspectiveCamera({ fov?: number, near?: number, far?: number, viewOffset?: Vec2, clipPlane?: Vec4 })
+Scene.OrthographicCamera({ height: number, near?: number, far?: number })
+Scene.Camera({
+  order?: number,            // lower renders first, default 0
+  target?: number,           // renderTarget asset id; 0 presents on View
+  viewport?: Vec4,           // [x, y, w, h] fractions, default [0, 0, 1, 1]
+  renderScale?: number,      // per-camera resolution scale multiplier
+  layers?: number,
+  volumes?: number,
+  clear?: 'sky' | 'color' | 'depth' | 'none',
+  clearColor?: Vec4,
+  every?: number,            // render every nth display frame, default 1
+  shadowsFrom?: number,      // camera entity whose cascades to reuse
+})
+
+Scene.renderTarget(options?: {
+  size?: Vec2, scale?: number, hdr?: boolean, depth?: boolean, mipmaps?: boolean,
+} & AssetOptions): number
+
+Scene.ray(world: World, camera: number, viewport: Vec2): Ray | null
+Scene.project(world: World, camera: number, point: Vec3): Vec2 | null
+
+<Scene.View
+  world={world}
+  cameras={main | [main, minimap]}
+  quality={Scene.quality.high}
+  present="continuous" | "on-demand"
+  onFrame={(stats: FrameStats) => void}
+  onReady={() => void}
+  onError={(error: Error) => void}
+/>
+```
+
+With `present="on-demand"`, an idle view draws zero frames until a render column changes, pointer/input arrives, an animation ticks, or `world.requestRender()` is called.
+
+`onReady` fires once per mount, on the first presented frame drawn after a tick in which every asset the world reaches had loaded and no renderer feature (environment, reflection probes, post passes) was still loading. Use it to swap a placeholder image for the live view without a flash. A world that is empty at mount is ready on its first frame, so spawn its contents before mounting. `onError` receives a missing WebGPU, a renderer that fails to start or loses its device, a lazy renderer feature that fails, and the first asset that fails to load, which also ends the wait for `onReady`. Without `onError` the view logs these to the console.
+
+A render target is a texture asset. Pass its ID to `Camera.target` to write it and to a material texture field or slot to sample it. A camera sees the last completed draw to the target, so order the writer before the reader to sample the current frame. `size` defaults to the View's backing size, and `scale` multiplies it. HDR targets store exposed linear values before tonemapping. `depth` defaults to `true` and lets cameras sharing a target retain its depth between draws. A skipped camera leaves its target available for sampling, and `mipmaps` updates the smaller levels when the camera renders.
+
+## Quality tiers and resolution scaling
+
+```typescript
+type Quality = {
+  dpr?: number | readonly [number, number]
+  renderScale?: number
+  pixelBudget?: number
+  dynamicScale?: { min: number; max?: number; frameMs: number }
+  msaa?: 1 | 4
+  antialias?: 'none' | 'fxaa' | 'taa'
+  shadowAtlas?: 1024 | 2048 | 4096 | 8192
+  shadowScale?: number
+  maxCascades?: 1 | 2 | 3 | 4
+  lightsPerCluster?: number
+  effects?: 'low' | 'medium' | 'high'
+  frameRate?: 'display' | 30 | 60 | 120
+}
+
+Scene.quality.low | .medium | .high | .ultra
+Scene.quality.forDevice(): Quality
+```
+
+`FrameStats` reports `draws`, `instances`, `interval`, `sim`, `render`, `renderScale`, `dpr`, `backingSize`, `passes`, `shadowAtlas`, and `assets`.
+
+## Environment and look volumes
+
+Look components attach to a camera entity or to a `Scene.Volume` entity. Native code blends active volumes by priority and weight each frame and applies the camera's own look components last.
+
+```typescript
+Scene.Volume({ shape?: 'global' | 'box' | 'sphere', extent?: Vec3, blend?: number, weight?: number, priority?: number, layers?: number })
+Scene.Sky({ zenith?: Vec3, horizon?: Vec3, ground?: Vec3, clouds?: number, cloudSpeed?: Vec2 })
+Scene.Atmosphere({ rayleigh?: Vec3, mie?: number, mieAnisotropy?: number,
+  ozone?: Vec3, groundAlbedo?: Vec3, planetRadius?: number, height?: number })
+Scene.Skybox({ texture: number, intensity?: number, rotation?: number })
+Scene.Ambient({ color?: Vec3, intensity?: number, hemisphere?: boolean })
+Scene.EnvironmentLight({ diffuse?: number, specular?: number, intensity?: number }) // the Sky as diffuse and roughness-filtered specular light
+Scene.Fog({ color?: Vec3, near?: number, far?: number, density?: number, height?: number, falloff?: number, sunScatter?: number })
+Scene.VolumetricFog({ density: number, anisotropy: number, steps: number })
+Scene.ReflectionProbe({ extent?: Vec3, blend?: number, intensity?: number,
+  size?: number, update?: 'once' | 'moved' | 'always', layers?: number, volumes?: number })
+Scene.PlanarReflection({ scale?: number, layers?: number, clipBias?: number })
+```
+
+`Skybox` takes a cube texture. `rotation` is yaw in radians, and `intensity` scales its linear color. The camera's own skybox takes precedence over volumes. Otherwise the highest active volume priority selects the skybox, with weight breaking ties and blending it over the resolved sky.
+
+`Atmosphere` uses the first directional light as its sun. Rayleigh, Mie and ozone coefficients are per metre. The defaults describe an Earth-sized planet with an 80 km atmosphere. The world Y axis is up, and the camera's Y coordinate is the altitude. Enable `EnvironmentLight` to let skyboxes and atmosphere light materials.
+
+Volumetric fog integrates light and shadows between the camera and opaque scene depth before transparents draw. `density` is extinction per metre. Positive `anisotropy` scatters light forward, negative values scatter it backward, and zero scatters evenly. `steps` is rounded and clamped to 1–64. The look blends through `Scene.Volume` and can be overridden on the camera.
+
+A reflection probe's `Transform` position is its capture origin. `extent` is the half-size of its world-space box, and `blend` is the distance the probe fades outside that box. The renderer captures up to four active probes in entity order. Each captures opaque geometry and sky on its `layers` under the look volumes on its `volumes`, as a camera does, and lights the cameras that see the probe entity's own `Layers`, so a probe can capture a set no camera draws. `EnvironmentLight.specular` samples the result with box projection and roughness filtering. `size` defaults to 128 and is rounded down to a power of two between 32 and 512. `'once'` caches the capture, `'moved'` refreshes when the probe or its shadow casters move, and `'always'` refreshes each scene frame.
+
+## Materials, textures, and shader hooks
+
+One metallic-roughness PBR material with composable TypeGPU `vertex` and `surface` hooks. Water, ocean, and volumetric shaders live in `Scene.materials.water`, `Scene.materials.ocean`, and `Scene.materials.volume`.
+
+```typescript
+Scene.material(options?: {
+  shading?: 'lit' | 'unlit',
+  color?: Vec4, colorTexture?: number,
+  roughness?: number, metalness?: number,
+  ormTexture?: number, normalTexture?: number, normalScale?: number,
+  emissive?: Vec3, emissiveTexture?: number,
+  clearcoat?: number, clearcoatRoughness?: number,
+  transmission?: number, ior?: number, thickness?: number,
+  attenuationColor?: Vec3, attenuationDistance?: number,
+  specular?: number, environmentIntensity?: number, tonemapped?: boolean,
+  alpha?: 'opaque' | 'mask' | 'blend' | 'premultiplied' | 'add' | 'multiply',
+  alphaCutoff?: number, doubleSided?: boolean, depthWrite?: boolean, sort?: number,
+  vertex?: TgpuFn<(input: typeof Scene.VertexInput) => typeof Scene.VertexOutput>,
+  surface?: TgpuFn<(input: typeof Scene.SurfaceInput) => typeof Scene.Surface>,
+  textures?: readonly TextureBinding[],
+}, asset?: AssetOptions): number
+
+Scene.setMaterial(id: number, update: Partial<MaterialUpdate>): void
+Scene.texture(source: TextureSource | (() => Promise<TextureSource>), options?: TextureOptions & AssetOptions): number
+Scene.textureSlot(kind?: '2d' | 'cube' | '3d'): TextureSlot
+Scene.Model({ mesh: number, material: number, color?: Vec4, emissive?: number, custom?: Vec4 })
+Scene.materials.water(options?: WaterOptions, asset?: AssetOptions): number
+Scene.materials.ocean(options?: WaterOptions & { ocean?: TgpuFn }, asset?: AssetOptions): number
+Scene.materials.volume(options: { volume: TgpuFn, color?: Vec4, sort?: number, vertex?: TgpuFn,
+  doubleSided?: boolean, alpha?: 'blend' | 'premultiplied' | 'add' }, asset?: AssetOptions): number
+```
+
+```typescript
+type TextureSource = string | Uint8Array | { width: number; height: number; depth?: number; data: Uint8Array }
+type TextureOptions = {
+  kind?: '2d' | 'cube' | '3d'
+  colorSpace?: 'linear' | 'srgb'
+  mipmaps?: boolean
+  sampler?: { addressModeU?, addressModeV?, addressModeW?, minFilter?, magFilter?, mipmapFilter? }
+}
+type TextureBinding = { slot: TextureSlot; texture: number }
+```
+
+Texture strings are URLs. Bytes can contain a PNG or JPEG, and the object form accepts tightly packed RGBA8 pixels. `kind` defaults to `'2d'`. Cube textures use six consecutive square layers in `+X`, `-X`, `+Y`, `-Y`, `+Z`, `-Z` order. For 3D textures, `depth` is the number of slices. Mipmaps default on for 2D and cube textures. Sampler fields use WebGPU values.
+
+Color and emissive maps default to sRGB. ORM maps use occlusion, roughness and metalness in R, G and B. ORM, normal and custom maps default to linear. `colorSpace` overrides the default. `Scene.textureSlot` returns a `kind`, a typed `texture` slot and a typed `sampler` slot. Read the slots as `slot.texture.$` and `slot.sampler.$` in a TypeGPU hook, and assign the texture asset through the material's `textures` array. `Scene.glb` imports glTF 2.0 material factors, textures and samplers, with `TEXCOORD_0` and `TEXCOORD_1`.
+
+The vertex hook receives world position and normal after hierarchy and billboard placement, the `local` position in the mesh's own space (after skinning), and the `transform` matrix that takes `local` to `world`, composed with any `Instances` placement. Displace `local` and multiply by `transform` to move a vertex in the model's own space. `instance` contains the model's `custom` value. Blended materials draw after opaque and masked geometry while testing depth. Depth writes default to off for blends, and lower `sort` values draw earlier within the transparent pass. Premultiplied output multiplies the shaded RGB by alpha before blending.
+
+Clearcoat and transmission follow glTF's `KHR_materials_clearcoat`, `KHR_materials_transmission`, `KHR_materials_ior` and `KHR_materials_volume`, and `Scene.glb` imports them. `clearcoat` adds a dielectric layer with its own `clearcoatRoughness` over the base surface. `transmission` lets light through the surface: the material draws after opaque geometry and refracts what is behind it by `ior` over `thickness` world units, blurs it with roughness, and tints it toward `attenuationColor` once light has travelled `attenuationDistance` (unset means no tint). Transmission is independent of `alpha`, never writes depth (`depthWrite: true` throws), and sees only opaque and masked geometry, not other transparent surfaces. `specular` follows `KHR_materials_specular`'s `specularFactor`: it scales a non-metal's reflectance, which `ior` sets at normal incidence (0.04 at the default 1.5). `environmentIntensity` scales the environment light a material receives, diffuse and specular.
+
+Set `tonemapped: false` for screens, UI and video inside a lit scene. Exposure still applies, so an unlit colour or texture comes out exactly as authored, but tone mapping, grading, bloom, vignette and grain don't. These materials draw after post into a display layer, depth-tested against the scene, which the camera lays over its image. Anything drawn over them must also be `tonemapped: false`, because tone-mapped transparent surfaces sit under the layer. Cameras that write a render target or capture a probe draw them tone-mapped. Transmissive, water and `multiply` materials can't skip tone mapping.
+
+Water materials accept the surface, texture and vertex options of `Scene.material` and use alpha blending. They refract opaque color through the scene depth and sample a `PlanarReflection` when one is present. An optional `liquid(color: vec4f, world: vec3f, normal: vec3f, view: vec3f, time: f32, depth: f32) -> vec4f` hook tints the final water or adds foam. The ocean uses spectral displacement and takes an optional `ocean(world: vec3f, time: f32) -> vec3f` hook that returns swell scale, chop scale and additional height.
+
+Use a proxy mesh for a volumetric material. The `volume(color: vec4f, entry: vec3f, ray: vec3f, time: f32) -> vec4f` hook integrates the local-space ray from the proxy surface and returns linear color and opacity. Volumes default to alpha blending. Set `alpha: 'add'` for emissive light beams.
+
+## Post-processing and GPU particles
+
+Fixed physical pass order: lighting (AO) → fog → transparents → motion blur → depth of field → custom `'hdr'` effects → bloom → exposure → tonemap → grade/LUT → custom `'display'` effects → vignette/grain → AA → present.
+
+```typescript
+Scene.AmbientOcclusion({ radius?: number, intensity?: number })
+Scene.Exposure({ ev100?: number, auto?: { min: number; max: number; speed?: number }, compensation?: number })
+Scene.Bloom({ intensity?: number, threshold?: number, knee?: number, radius?: number })
+Scene.Tonemap({ curve?: 'aces' | 'agx' | 'khronos' | 'reinhard' | 'none' })
+Scene.ColorGrade({ temperature?: number, tint?: number, saturation?: number, contrast?: number, lift?: Vec3, gamma?: Vec3, gain?: Vec3, lut?: number })
+Scene.Vignette({ intensity?: number, smoothness?: number, color?: Vec3 })
+Scene.FilmGrain({ intensity?: number, size?: number })
+Scene.DepthOfField({ focus: number, aperture: number })
+Scene.MotionBlur({ intensity?: number })
+
+Scene.effect({
+  stage: 'hdr' | 'display', reads?: { sceneDepth?: boolean },
+  uniforms?: { schema: AnyWgslStruct, value: unknown },
+  textures?: readonly TextureBinding[], fragment: TgpuFn,
+}, asset?: AssetOptions): number
+Scene.Effect({ effect: number, camera?: number, order?: number, weight?: number, params?: Vec4 })
+Scene.EffectInput // { color: vec4f, uv: vec2f, depth: f32, params: vec4f, time: f32, eye: vec3f, ray: vec3f }
+
+Scene.Instances({ mesh: number, material: number, count: number, place: TgpuFn })
+Scene.Particles({
+  mesh?: number, material: number, maxCount: number,
+  rate?: number, burst?: number, lifetime?: number, space?: 'local' | 'world',
+  spawn: TgpuFn, step: TgpuFn,
+})
+```
+
+Ambient occlusion uses opaque depth and a radius in world units. It preserves the fog contribution. Color grading works in linear color after tonemapping. Temperature and tint are centered at zero, saturation and contrast at one, and lift, gamma and gain apply per channel. Use a linear 3D texture for the LUT, with red, green and blue along X, Y and Z. The camera blends the selected LUT from identity by its resolved volume weight. Vignette intensity and smoothness range from zero to one, and film grain size is in backing pixels.
+
+Depth of field uses `focus` as the distance along the camera axis in metres. A larger `aperture` increases foreground and background blur. Set `aperture` to zero for a sharp image. Both settings blend through look volumes and can be overridden on the camera.
+
+Motion blur samples in the direction of camera and opaque model motion. `intensity` is a multiplier on motion between frames. The default is 1 and zero disables the pass. Intensity blends through look volumes and can be overridden on the camera.
+
+Declare the fragment with `GPU.fn([Scene.EffectInput], GPU.vec4f)`. Include the uniform schema as the second argument when supplying `uniforms`. Uniform values belong to the effect asset. Change `Effect.params` for per-entity animation. UVs are local to the camera viewport. `eye` is the camera's world position, and `ray` is the normalized world direction obtained by unprojecting the pixel with the current view projection, including `viewOffset`. Enable `reads.sceneDepth` to receive WebGPU depth in `[0, 1]` with `1` for the sky. HDR effects receive scene-light color, and display effects receive display-encoded color after grading. Sample custom textures with a `Scene.textureSlot` as with a material. Effects run in ascending `order` within each stage. Attach an `Effect` to a `Volume` to multiply its `weight` by that volume's contribution to the camera. HDR render targets run the HDR stage only.
+
+`Instances.place` takes the zero-based instance index (`u32`) and returns a local transform matrix (`mat4x4f`). The GPU composes it with the entity's `Transform` and uses the same placements for shadows. The instances share the mesh and material in one instanced draw per pass.
+
+Particles use a camera-facing quad when `mesh` is omitted. Add a `Transform` to the emitter entity. `rate` defaults to 20 particles per second, `burst` to zero, and `lifetime` to one second. Use `rate: 0` for a one-shot burst. `maxCount` limits the emitter's GPU slots, and new particles replace the oldest when the emitter reaches capacity. In `'local'` space, particles move with the emitter. In `'world'` space, the emitter transforms their starting position and velocity once at spawn.
+
+Declare a shared TypeGPU struct with `position: vec3f`, `velocity: vec3f`, `size: f32` and `color: vec4f`. `spawn(index: u32, seed: u32)` returns a particle. `step(particle, dt: f32, age: f32)` returns its updated state. `dt` is world time in seconds and `age` is the fraction of the particle's lifetime. Integrate velocity in `step` to move the particle. The GPU advances each emitter once per scene frame, then uses the same state for every camera.

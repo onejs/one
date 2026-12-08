@@ -1,0 +1,115 @@
+---
+title: "Coming from Expo"
+description: "Map Expo and React Native community packages onto One built-in HTML, one/ui controls, and One.* device services."
+---
+
+One does not need Expo, Metro or React Native UI packages. Most device features that took separate `expo-*` packages are built into `one` under `One.*`, and layouts and controls move to semantic HTML, CSS and `UI.*`. Not every service runs on every platform; [Platform Support](/native/platform-support) lists which do.
+
+## Key shifts from Expo to One
+
+| Area | Shift in One |
+| --- | --- |
+| UI and styling | Replace `<View>`, `<Text>`, `<Pressable>`, `<FlatList>`, and `StyleSheet` with semantic HTML (`main`, `section`, `button`, `p`, `span`), CSS (`One.CSSProperties`, `style()`, `light-dark()`), and `one/ui` (`VirtualList`, `Dialog`, `Sheet`, `Popover`, `Tabs`, `Presence`). |
+| Config and CLI | Replace `app.json`, `metro.config.js`, and `babel.config.js` with `one.config.ts`, and use `one dev`, `one check`, `one test`, `one verify`, and `one build`. |
+| Service conventions | Methods drop the `Async` suffix, cheap checks like `isAvailable()` are synchronous, enums become lowercase string unions (`'charging'`, `'wifi'`, `'light'`), and listeners return `{ remove() }` or an unsubscribe function. |
+| Environment variables | Prefix client-visible variables with `ONE_PUBLIC_` instead of `EXPO_PUBLIC_`. |
+
+```tsx
+import { One } from 'one'
+
+export async function copy(text: string) {
+  // was: await Clipboard.setStringAsync(text) from expo-clipboard
+  await One.Clipboard.setString(text)
+}
+```
+
+## Package map
+
+| Expo / community package | One equivalent |
+| --- | --- |
+| `expo-router` | Built-in file routing, `routes.ts`, `Link`, `Stack`, `Tabs`, `useRouter`, `loader` |
+| `expo-application` | [One.AppInfo](/native/app-info) |
+| `expo-apple-authentication` | [One.Auth.Apple](/native/auth) |
+| `expo-audio` | [One.Audio](/native/audio) |
+| `expo-background-task` | [One.BackgroundTasks](/native/background-tasks) (and [`'use background'`](/native/background-computation) for in-app workers) |
+| `expo-battery` | [One.Battery](/native/battery) & `useBatteryLevel` / `usePowerState` |
+| `expo-blur` | [UI.Blur / UI.ShaderEffect](/native/effects) |
+| `expo-brightness` | [One.Brightness](/native/brightness) |
+| `expo-calendar` | [One.Calendar](/native/calendar) |
+| `expo-camera` | [UI.Camera](/native/camera) |
+| `expo-clipboard` | [One.Clipboard](/native/clipboard) |
+| `expo-contacts` | [One.Contacts](/native/contacts) |
+| `expo-crypto` | [One.Crypto / one/crypto](/native/crypto) |
+| `expo-device` | [One.Device](/native/device) |
+| `expo-document-picker` | [One.DocumentPicker](/native/document-picker) |
+| `expo-file-system` | [One.FileSystem](/native/file-system) |
+| `expo-font` | [UI.Fonts / useFonts](/native/fonts) |
+| `expo-haptics` | [One.Haptics](/native/haptics) |
+| `expo-image` | `<img>` & [UI.Image](/native/image) |
+| `expo-image-manipulator` | [One.ImageManipulator](/native/image-manipulator) |
+| `expo-image-picker` | [One.ImagePicker](/native/image-picker) |
+| `expo-keep-awake` | [One.KeepAwake / useKeepAwake](/native/keep-awake) |
+| `expo-linear-gradient` | CSS `linear-gradient()` & [Gradients](/native/gradients) |
+| `expo-local-authentication` | [One.LocalAuthentication](/native/local-authentication) |
+| `expo-location` | [One.Location](/native/location) & [Geofencing](/native/geofencing) |
+| `expo-mail-composer`, `expo-sms` | [MessageUI](/native/message-ui) |
+| `expo-media-library` | [One.PhotoLibrary](/native/photo-library) |
+| `expo-network` | [One.Network / useNetworkState](/native/network) |
+| `expo-notifications` | [One.Notifications](/native/notifications) |
+| `expo-print` | [One.Print](/native/print) |
+| `expo-screen-capture` | [One.ScreenCapture / usePreventScreenCapture](/native/screen-capture) |
+| `expo-screen-orientation` | [One.ScreenOrientation](/native/screen-orientation) |
+| `expo-secure-store` | [One.SecureStore](/native/secure-store) |
+| `expo-sensors` | [One.Motion](/native/motion), [Barometer](/native/barometer), [LightSensor](/native/light-sensor), [Pedometer](/native/pedometer) |
+| `expo-sharing` | [One.Share](/native/share) |
+| `expo-speech` | [One.SpeechSynthesis](/native/speech-synthesis) |
+| `expo-splash-screen` | [One.LaunchScreen](/native/launch-screen) |
+| `expo-sqlite` | [one/database](/native/database) |
+| `expo-store-review` | [One.StoreReview](/native/store-review) |
+| `expo-symbols` | [UI.Icon](/native/icons) |
+| `expo-tracking-transparency` | [One.AppTracking](/native/app-tracking) |
+| `expo-updates` | [One.Updates](/native/updates) |
+| `expo-web-browser` | [One.Browser](/native/browser) |
+| `react-native-maps` | [UI.Map](/native/map) |
+| `react-native-pager-view` | [UI.Pager](/native/ui-pager) |
+| `react-native-safe-area-context` | [UI.SafeArea / useSafeAreaInsets](/native/safe-area) |
+| `react-native-reanimated` | [`one/values` + `motion`](/docs/styling#reactive-values) & [`UI.Presence`](/docs/app-model#exit-transitions) |
+| `react-native-gesture-handler` | [`useGesture`](/docs/styling#gestures) |
+| `@shopify/flash-list` / `FlatList` | [`UI.VirtualList`](/docs/app-model#virtualized-lists) |
+
+## Common API renames
+
+### Clipboard, Haptics, and SecureStore
+
+| Expo | One |
+| --- | --- |
+| `Clipboard.getStringAsync()` | `One.Clipboard.getString()` |
+| `Clipboard.setStringAsync(text)` | `One.Clipboard.setString(text)` |
+| `Haptics.selectionAsync()` | `One.Haptics.selection()` |
+| `Haptics.impactAsync(ImpactFeedbackStyle.Light)` | `One.Haptics.impact('light')` |
+| `Haptics.notificationAsync(NotificationFeedbackType.Success)` | `One.Haptics.notification('success')` |
+| `SecureStore.getItemAsync(k)` / `setItemAsync(k, v)` | `One.SecureStore.getItem(k)` / `setItem(k, v)` |
+
+### ImagePicker, DocumentPicker, and Share
+
+| Expo | One |
+| --- | --- |
+| `ImagePicker.launchImageLibraryAsync()` | `One.ImagePicker.launchLibrary()` |
+| `ImagePicker.launchCameraAsync()` | `One.ImagePicker.launchCamera()` |
+| `DocumentPicker.getDocumentAsync()` | `One.DocumentPicker.getDocument()` |
+| `Sharing.shareAsync(uri)` | `One.Share.share([{ type: 'file', value: uri }])` |
+
+### Location and Geofencing
+
+| Expo | One |
+| --- | --- |
+| `Location.getForegroundPermissionsAsync()` | `One.Location.getPermissionStatus()` |
+| `Location.requestForegroundPermissionsAsync()` | `One.Location.requestWhenInUsePermission()` |
+| `Location.getCurrentPositionAsync()` | `One.Location.getCurrentPosition()` |
+| `Location.watchPositionAsync(opts, fn)` | `One.Location.watchPosition(fn, onError, opts)` |
+| `Location.startGeofencingAsync(task, regions)` | `One.Location.startMonitoring(region)` |
+
+### Launch screen and OTA updates
+
+- Call `One.LaunchScreen.preventAutoHide()` at module startup and `One.LaunchScreen.hide()` when your first screen is ready.
+- Configure `native.app.updates` in `one.config.ts` and call `One.Updates.fetch()` / `One.Updates.reload()` instead of `expo-updates`.

@@ -1,0 +1,150 @@
+---
+title: "Swift and Kotlin"
+description: "Import Swift and Kotlin source files from TypeScript as typed async functions, SwiftUI views and Jetpack Compose components."
+---
+
+A TypeScript file can import a Swift (`.swift`) or Kotlin (`.kt`) source file. One reads its declarations, writes a declaration file beside it (`Device.d.swift.ts`, `Device.d.kt.ts`), and compiles the bindings into the app: Swift into iOS and macOS apps, Kotlin into Android apps. There is no bridge code to write.
+
+```tsx
+import { Device } from './native/Showcase/Device.swift'
+
+const hash = await Device.sha256('hello')
+```
+
+A route file can also be `.swift` or `.kt`. See [Native screens](/docs/native-screens) and [Routing, loaders, and deployment](/docs/routing#native-routes).
+
+## Swift functions
+
+Swift sources live in a Swift package: a directory with a `Package.swift`. The directory name is the package's name, so keep it unique and different from your app's name. The package cannot depend on other packages (`.package(...)`).
+
+```swift fileName=native/Showcase/Package.swift
+// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+  name: "Showcase",
+  platforms: [.iOS(.v17)],
+  targets: [
+    .executableTarget(name: "Showcase", path: ".", swiftSettings: [.swiftLanguageMode(.v6)]),
+  ]
+)
+```
+
+A type conforming to `PeachModule` becomes a named export. It needs an initializer that takes no arguments, and each of its methods that is not `private` or `fileprivate` becomes a typed async function:
+
+```swift fileName=native/Showcase/Device.swift
+import CryptoKit
+import UIKit
+
+@MainActor final class Device: PeachModule {
+  init() {}
+
+  func info() -> [String: String] {
+    ["model": UIDevice.current.model, "system": UIDevice.current.systemVersion]
+  }
+
+  func sha256(_ text: String) -> String {
+    SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+  }
+}
+```
+
+```ts
+import { Device } from './native/Showcase/Device.swift'
+
+await Device.info()
+await Device.sha256('hello')
+```
+
+A method may be `async` and `throws`; a thrown error rejects the promise. A method whose only parameter is a callback is a subscription instead: see [Native events](/docs/native-source-events).
+
+## SwiftUI views
+
+A `public struct` conforming to `View` becomes a named React component. Its stored properties without a value are props, and closures are callbacks, which must return `Void`:
+
+```swift fileName=native/Showcase/Level.swift
+import SwiftUI
+
+public struct Level: View {
+  let value: Double
+  let onChange: (Double) -> Void
+
+  public var body: some View {
+    Slider(value: Binding(get: { value }, set: onChange))
+  }
+}
+```
+
+```tsx
+import { Level } from './native/Showcase/Level.swift'
+
+<Level value={value} onChange={setValue} />
+```
+
+A view is built with its memberwise initializer, so a custom `init` is an error. A property with a value stays inside the view: a `let` constant, or a property wrapper such as `@State` with its initial value. A wrapper without a value, such as `@Binding`, is an error. An optional prop is `T?`, and a `var` may only default to `nil`.
+
+On iOS, a package's `@main` type is its default export, a component that takes untyped props. macOS rejects a package with a `@main` view.
+
+## Kotlin functions and Compose views
+
+App-authored Kotlin requires building the app and its Android host together from source. The installed CLI supports the built-in [Compose controls](/native/android-compose). A source build finds Kotlin files anywhere in the app outside `android/`, `ios/`, `node_modules/`, `dist/`, `build/` and `types/`. An app that lists its Kotlin files under `native.androidModules.sources` in `one.config.ts` imports only those, and they cannot export Compose views.
+
+An `object` implementing `OneModule` becomes a named export whose methods are async functions; a `suspend` function is awaited. A `@Composable` function that is not `private` or `internal`, has a capitalized name and returns `Unit` becomes a React component. Its `Modifier` parameter must default to `Modifier`, and other parameters may only default to `null`:
+
+```kotlin fileName=native/Device.kt
+import android.os.Build
+import androidx.compose.material3.Slider
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import dev.onejs.one.source.OneModule
+import java.security.MessageDigest
+
+object Device : OneModule {
+    fun info(): Map<String, String> =
+        mapOf("model" to Build.MODEL, "system" to Build.VERSION.RELEASE)
+
+    fun sha256(text: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+}
+
+@Composable
+fun Level(value: Double, onChange: (Double) -> Unit, modifier: Modifier = Modifier) {
+    Slider(value = value.toFloat(), onValueChange = { onChange(it.toDouble()) }, modifier = modifier)
+}
+```
+
+## Boundary types
+
+| Swift | Kotlin | TypeScript |
+| --- | --- | --- |
+| `String` | `String` | `string` |
+| `Bool` | `Boolean` | `boolean` |
+| `Double`, `Float`, `Int` | `Double`, `Float`, `Int`, `Long` | `number` |
+| `[T]` | `List<T>` | `T[]` |
+| `[String: T]` | `Map<String, T>` | `Record<string, T>` |
+| `T?` | `T?` | `T \| null` |
+| `Void` | `Unit` | `void` |
+| `Date` | `Date` (`java.util.Date`) | `Date` |
+| `Data` | `ByteArray` | `Uint8Array` |
+| `Codable` struct, enum | `data class`, `enum class` | object type, string or number |
+
+Structs, enums, `Date` and `Data` are described in [Native payload types](/docs/native-source-payloads). A Swift `Int` result beyond JavaScript's safe integer range rejects rather than lose precision.
+
+Overloads, generics, static methods and default arguments are errors that name the file and line. The defaults allowed are the view and struct ones above and on the payload page.
+
+## One import on every platform
+
+Re-export each platform's native code from platform files, so shared screens import one name:
+
+```text
+features/device.ios.tsx      export { Device } from '../native/Showcase/Device.swift'
+                             export { Level } from '../native/Showcase/Level.swift'
+features/device.android.tsx  export { Device, Level } from '../native/Device.kt'
+features/device.tsx          export const Device = { ... } // web
+```
+
+## Rebuilding
+
+Rebuild the app binary after adding or editing a Swift or Kotlin file. Each generated call carries a hash of its native contract. When reloaded JavaScript no longer matches the binary, the call rejects with `E_NATIVE_SOURCE_REBUILD`.

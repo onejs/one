@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 184" width="720" height="184" role="img">
+<text x="0" y="12" font-size="12.5" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">FrameRecord, 128 bytes of shared memory</text>
+<rect x="0.5" y="24.5" width="351" height="75" rx="8" fill="#fff3d1" stroke="#e0a41a"/>
+<text x="12" y="51" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">cache line 0</text>
+<text x="12" y="68" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">written by the display tick</text>
+<text x="12" y="84" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">frame N, time T, deadline, seqlock</text>
+<rect x="368.5" y="24.5" width="351" height="75" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="380" y="51" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">cache line 1</text>
+<text x="380" y="68" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">written by producers</text>
+<text x="380" y="84" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">demand bits, answers, late count</text>
+<text x="0" y="134" font-size="12.5" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">frame N, the same order every time</text>
+<rect x="0.5" y="146.5" width="57" height="35" rx="8" fill="#fff3d1" stroke="#e0a41a"/>
+<text x="29" y="169" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">tick</text>
+<line x1="61" y1="164" x2="70" y2="164" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M76 164 L70.0 160.7 L70.0 167.3 Z" fill="#6e6e73"/>
+<rect x="79.5" y="146.5" width="63" height="35" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="111" y="169" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">input</text>
+<line x1="146" y1="164" x2="155" y2="164" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M161 164 L155.0 160.7 L155.0 167.3 Z" fill="#6e6e73"/>
+<rect x="164.5" y="146.5" width="115" height="35" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="222" y="169" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">app and shell</text>
+<line x1="283" y1="164" x2="292" y2="164" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M298 164 L292.0 160.7 L292.0 167.3 Z" fill="#6e6e73"/>
+<rect x="301.5" y="146.5" width="137" height="35" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="370" y="169" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">animation, scroll</text>
+<line x1="442" y1="164" x2="451" y2="164" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M457 164 L451.0 160.7 L451.0 167.3 Z" fill="#6e6e73"/>
+<rect x="460.5" y="146.5" width="71" height="35" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="496" y="169" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">layout</text>
+<line x1="535" y1="164" x2="544" y2="164" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M550 164 L544.0 160.7 L544.0 167.3 Z" fill="#6e6e73"/>
+<rect x="553.5" y="146.5" width="65" height="35" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="586" y="169" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">paint</text>
+<line x1="622" y1="164" x2="631" y2="164" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M637 164 L631.0 160.7 L631.0 167.3 Z" fill="#6e6e73"/>
+<rect x="640.5" y="146.5" width="79" height="35" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="680" y="169" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">present</text>
+</svg>

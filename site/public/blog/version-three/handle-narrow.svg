@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 199" width="360" height="199" role="img">
+<rect x="0.5" y="0.5" width="359" height="51" rx="8" fill="none" stroke="#c7c7cc" stroke-dasharray="4 3"/>
+<text x="12" y="23" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">unused</text>
+<text x="12" y="40" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">bits 63 … 53 · 11 bits, always zero</text>
+<rect x="0.5" y="60.5" width="359" height="51" rx="8" fill="#fff3d1" stroke="#e0a41a"/>
+<text x="12" y="83" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">generation</text>
+<text x="12" y="100" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">bits 52 … 32 · 21 bits, bumped on release</text>
+<rect x="0.5" y="120.5" width="359" height="51" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="12" y="143" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">slot</text>
+<text x="12" y="160" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">bits 31 … 0 · 32 bits, index into the node table</text>
+<text x="0" y="192" font-size="12.5" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">generation + slot = 53 bits, exact in a JavaScript number</text>
+</svg>

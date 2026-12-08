@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 164" width="720" height="164" role="img">
+<rect x="0.5" y="0.5" width="162.5" height="75" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="12" y="35" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">React commit</text>
+<text x="12" y="52" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">hundreds of mutations</text>
+<line x1="166.5" y1="38" x2="176.5" y2="38" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M182.5 38 L176.5 34.7 L176.5 41.3 Z" fill="#6e6e73"/>
+<rect x="186" y="0.5" width="162.5" height="75" rx="8" fill="#fff3d1" stroke="#e0a41a"/>
+<text x="197.5" y="27" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">One buffer</text>
+<text x="197.5" y="44" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">12-word rows and a payload,</text>
+<text x="197.5" y="60" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">handed over in one call</text>
+<line x1="352" y1="38" x2="362" y2="38" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M368 38 L362.0 34.7 L362.0 41.3 Z" fill="#6e6e73"/>
+<rect x="371.5" y="0.5" width="162.5" height="75" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="383" y="27" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Checked</text>
+<text x="383" y="44" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">the whole batch,</text>
+<text x="383" y="60" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">against an overlay</text>
+<line x1="537.5" y1="38" x2="547.5" y2="38" stroke="#6e6e73" stroke-width="1.25"/>
+<path d="M553.5 38 L547.5 34.7 L547.5 41.3 Z" fill="#6e6e73"/>
+<rect x="557" y="0.5" width="162.5" height="75" rx="8" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="568.5" y="35" font-size="13" font-weight="600" fill="#1d1d1f" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">Written</text>
+<text x="568.5" y="52" font-size="12" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">or nothing changes</text>
+<text x="0" y="110" font-size="12.5" font-weight="400" fill="#6e6e73" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">one row, twelve 32-bit words</text>
+<rect x="0.5" y="122.5" width="59" height="39" rx="6" fill="#fff3d1" stroke="#e0a41a"/>
+<text x="30" y="140" font-size="11.5" font-weight="400" fill="#6e6e73" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">0</text>
+<text x="30" y="155" font-size="11.5" font-weight="400" fill="#1d1d1f" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">op</text>
+<rect x="60.5" y="122.5" width="119" height="39" rx="6" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="120" y="140" font-size="11.5" font-weight="400" fill="#6e6e73" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">1–2</text>
+<text x="120" y="155" font-size="11.5" font-weight="400" fill="#1d1d1f" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">node</text>
+<rect x="180.5" y="122.5" width="119" height="39" rx="6" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="240" y="140" font-size="11.5" font-weight="400" fill="#6e6e73" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">3–4</text>
+<text x="240" y="155" font-size="11.5" font-weight="400" fill="#1d1d1f" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">parent</text>
+<rect x="300.5" y="122.5" width="119" height="39" rx="6" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="360" y="140" font-size="11.5" font-weight="400" fill="#6e6e73" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">5–6</text>
+<text x="360" y="155" font-size="11.5" font-weight="400" fill="#1d1d1f" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">previous sibling</text>
+<rect x="420.5" y="122.5" width="119" height="39" rx="6" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="480" y="140" font-size="11.5" font-weight="400" fill="#6e6e73" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">7–8</text>
+<text x="480" y="155" font-size="11.5" font-weight="400" fill="#1d1d1f" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">next sibling</text>
+<rect x="540.5" y="122.5" width="119" height="39" rx="6" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="600" y="140" font-size="11.5" font-weight="400" fill="#6e6e73" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">9–10</text>
+<text x="600" y="155" font-size="11.5" font-weight="400" fill="#1d1d1f" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">payload</text>
+<rect x="660.5" y="122.5" width="59" height="39" rx="6" fill="#f5f5f7" stroke="#c7c7cc"/>
+<text x="690" y="140" font-size="11.5" font-weight="400" fill="#6e6e73" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">11</text>
+<text x="690" y="155" font-size="11.5" font-weight="400" fill="#1d1d1f" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">value</text>
+</svg>
