@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { readManifest } from './release'
 
@@ -35,15 +37,26 @@ for (const path of targets(pkg.bin))
 for (const path of [...targets(pkg.exports), ...targets(pkg.bin), ...pkg.files])
   if (!path.includes('*') && !existsSync(join(root, path)))
     failures.push(`packages/one is missing ${path}`)
-const packResult = JSON.parse(
-  execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+const packDir = await mkdtemp(join(tmpdir(), 'one-check-pack-'))
+let files: string[]
+try {
+  execFileSync('npm', ['pack', '--ignore-scripts', '--pack-destination', packDir], {
     cwd: root,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
-  }),
-)
-const packed = Array.isArray(packResult) ? packResult[0] : packResult
-const files: string[] = packed.files.map((file: { path: string }) => file.path)
+  })
+  const tarball = (await readdir(packDir)).find((entry) => entry.endsWith('.tgz'))
+  if (!tarball) throw new Error('npm pack produced no tarball')
+  files = execFileSync('tar', ['-tzf', join(packDir, tarball)], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  })
+    .trim()
+    .split('\n')
+    .map((entry) => entry.replace(/^package\//, ''))
+} finally {
+  await rm(packDir, { recursive: true, force: true })
+}
 for (const file of files) if (file.endsWith('.map')) failures.push(`packs ${file}`)
 for (const peer of ['react', 'react-dom', 'scheduler'])
   if (!files.includes(`dist-lib/node_modules/${peer}/package.json`))
