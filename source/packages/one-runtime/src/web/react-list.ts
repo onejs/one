@@ -1,0 +1,570 @@
+import {
+  createElement as h,
+  memo,
+  startTransition,
+  useCallback,
+  useContext,
+  useMemo,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+  type ComponentType,
+  type Ref,
+} from 'react'
+import { style, type StyleEntry } from './client'
+import {
+  AccessibilityFlag,
+  type ListProps as CoreListProps,
+  type PeachFrameEvent,
+  type PeachListRangeEvent,
+  type PeachListProjectionEvent,
+} from './coreContract'
+import {
+  CoreContext,
+  ListContent,
+  ListRow,
+  ScrollView,
+  runWithDiscreteEventPriority,
+  type ListContentProps,
+  type ListRowProps,
+  type ScrollViewProps,
+  type PeachInstance,
+} from './react-client'
+
+export type ListProps<T> = Omit<ScrollViewProps, 'children'> & {
+  data: readonly T[]
+  keyExtractor: (item: T, index: number) => string
+  renderItem: (item: T, index: number) => ReactNode
+  estimate: number
+  lead?: number
+  followEnd?: boolean
+  pinnedIndices?: readonly number[]
+  initialCount?: number
+  rowStyle?: readonly StyleEntry[]
+}
+
+const CONTENT = [style.number('flexShrink', 0)]
+const ACCESSIBILITY = { container: 1 }
+const NO_PINS: readonly number[] = []
+const PLAN_ONLY = 0x80000000
+
+type Model<T> = {
+  data: readonly T[]
+  keyExtractor: (item: T, index: number) => string
+  keys: string[]
+  identities?: Map<string, number>
+  positions: Map<string, number>
+  next: number
+  props: {
+    keys: Uint32Array
+    estimate: number
+    lead: number
+    followEnd: boolean
+  }
+}
+
+function listModel<T>(
+  data: readonly T[],
+  keyExtractor: (item: T, index: number) => string,
+  estimate: number,
+  lead: number,
+  followEnd: boolean,
+  previous?: Model<T>,
+): Model<T> {
+  const keys = data.map(keyExtractor)
+  if (
+    previous &&
+    previous.keys.length === keys.length &&
+    keys.every((key, i) => key === previous.keys[i])
+  ) {
+    const props = previous.props
+    return {
+      ...previous,
+      data,
+      keyExtractor,
+      props:
+        estimate === props.estimate &&
+        lead === props.lead &&
+        followEnd === props.followEnd
+          ? props
+          : { keys: props.keys, estimate, lead, followEnd },
+    }
+  }
+  const positions = new Map<string, number>(),
+    identities = previous ? new Map<string, number>() : undefined,
+    ids = new Uint32Array(keys.length)
+  let next = previous?.next ?? keys.length
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!
+    if (positions.has(key)) throw new Error(`duplicate list key ${key}`)
+    positions.set(key, i)
+    let id = i + 1
+    if (identities) {
+      const p = previous!.identities?.get(key)
+      id =
+        p ??
+        (previous!.identities || !previous!.positions.has(key)
+          ? ++next
+          : previous!.positions.get(key)! + 1)
+      identities.set(key, id)
+    }
+    ids[i] = id
+  }
+  return {
+    data,
+    keyExtractor,
+    keys,
+    identities,
+    positions,
+    next,
+    props: { keys: ids, estimate, lead, followEnd },
+  }
+}
+
+export function List<T>({
+  data,
+  keyExtractor,
+  renderItem,
+  estimate,
+  lead,
+  followEnd,
+  pinnedIndices,
+  initialCount,
+  rowStyle,
+  ...scroll
+}: ListProps<T>) {
+  return h(
+    ScrollView,
+    scroll,
+    h(ListItems<T>, {
+      data,
+      keyExtractor,
+      renderItem,
+      estimate,
+      lead,
+      followEnd,
+      pinnedIndices,
+      initialCount,
+      rowStyle,
+    }),
+  )
+}
+
+type ItemsProps<T> = Pick<
+  ListProps<T>,
+  | 'data'
+  | 'keyExtractor'
+  | 'renderItem'
+  | 'estimate'
+  | 'lead'
+  | 'followEnd'
+  | 'pinnedIndices'
+  | 'initialCount'
+  | 'rowStyle'
+> & {
+  onWindowCommit?: (indices: readonly number[]) => void
+  measureIndices?: readonly number[]
+  contentRef?: Ref<PeachInstance>
+  nativeContainer?: ListContentProps['nativeContainer']
+  initialIndex?: number
+  retainInitialCount?: number
+  prefetchLookahead?: number
+  onPrefetch?: (indices: readonly number[]) => void
+  onRange?: (event: PeachListRangeEvent) => void
+  onRowFrame?: (index: number, event: PeachFrameEvent) => void
+  windowed?: boolean
+  motion?: CoreListProps['motion']
+  followThreshold?: CoreListProps['followThreshold']
+  decorateRow?: ComponentType<{
+    children: ReactNode
+    getHost: () => PeachInstance | null
+  }>
+  onProjection?: (
+    event: PeachListProjectionEvent,
+    host: PeachInstance,
+    release?: () => void,
+  ) => void
+  retainExits?: boolean
+}
+
+export function ListItems<T>({
+  data,
+  keyExtractor,
+  renderItem,
+  estimate,
+  lead = 2,
+  followEnd = false,
+  pinnedIndices = NO_PINS,
+  initialCount = 0,
+  rowStyle,
+  contentRef,
+  measureIndices,
+  onWindowCommit,
+  nativeContainer,
+  initialIndex = 0,
+  retainInitialCount = 0,
+  prefetchLookahead = 0,
+  onPrefetch,
+  onRange,
+  onRowFrame,
+  windowed = true,
+  motion,
+  followThreshold,
+  decorateRow,
+  onProjection,
+  retainExits,
+}: ItemsProps<T>) {
+  if (!Number.isInteger(initialCount) || initialCount < 0)
+    throw new Error('initialCount must be a nonnegative integer')
+  if (!Number.isInteger(initialIndex) || initialIndex < 0)
+    throw new Error('initialIndex must be a nonnegative integer')
+  const [current, setCurrent] = useState(() =>
+    listModel(data, keyExtractor, estimate, lead, followEnd),
+  )
+  let model = current
+  if (
+    data !== current.data ||
+    keyExtractor !== current.keyExtractor ||
+    estimate !== current.props.estimate ||
+    lead !== current.props.lead ||
+    followEnd !== current.props.followEnd
+  ) {
+    model = listModel(data, keyExtractor, estimate, lead, followEnd, current)
+    setCurrent(model)
+  }
+  return h(ListWindow<T>, {
+    model,
+    renderItem,
+    rowStyle,
+    onRowFrame,
+    initialCount,
+    initialIndex,
+    contentRef,
+    measureIndices,
+    onWindowCommit,
+    nativeContainer,
+    retainInitialCount,
+    prefetchLookahead,
+    onPrefetch,
+    pinnedIndices,
+    onRange,
+    windowed,
+    motion,
+    followThreshold,
+    decorateRow,
+    onProjection,
+    retainExits,
+  })
+}
+
+const WindowRow = memo(function WindowRow<T>({
+  item,
+  index,
+  pinned,
+  renderItem,
+  rowStyle,
+  onRowFrame,
+  decorateRow,
+  onProjection,
+  release,
+}: {
+  item: T
+  index: number
+  pinned: boolean
+  // memo erases the generic; listwindow pairs each item with its renderer.
+  renderItem(item: T, index: number): ReactNode
+  rowStyle?: readonly StyleEntry[]
+  onRowFrame?: (index: number, event: PeachFrameEvent) => void
+  decorateRow?: ItemsProps<T>['decorateRow']
+  onProjection?: ItemsProps<T>['onProjection']
+  release?: () => void
+}) {
+  const [{ attach, getHost }] = useState(() => {
+    let node: PeachInstance | null = null
+    return {
+      attach(next: PeachInstance | null) {
+        node = next
+      },
+      getHost: () => node,
+    }
+  })
+  const onFrame = useMemo(
+    () => (onRowFrame ? (event: PeachFrameEvent) => onRowFrame(index, event) : undefined),
+    [index, onRowFrame],
+  )
+  const reportProjection = useCallback(
+    (event: PeachListProjectionEvent) => {
+      const node = getHost()
+      if (node) onProjection?.(event, node, release)
+    },
+    [getHost, onProjection, release],
+  )
+  const child = renderItem(item, index)
+  return h<ListRowProps>(
+    ListRow,
+    {
+      ref: decorateRow ? attach : undefined,
+      listIndex: index + (release ? 0x40000000 : pinned ? 0x80000000 : 0),
+      style: rowStyle,
+      onFrame: release ? undefined : onFrame,
+      focusInert: Boolean(release),
+      accessibility: release ? { flags: AccessibilityFlag.hidden } : undefined,
+      onListProjection: onProjection ? reportProjection : undefined,
+    },
+    decorateRow ? h(decorateRow, { getHost, children: child }) : child,
+  )
+})
+
+function ListWindow<T>({
+  model,
+  renderItem,
+  rowStyle,
+  onRowFrame,
+  initialCount,
+  contentRef,
+  measureIndices,
+  onWindowCommit,
+  nativeContainer,
+  initialIndex,
+  retainInitialCount,
+  prefetchLookahead,
+  onPrefetch,
+  onRange,
+  windowed,
+  motion,
+  followThreshold,
+  decorateRow,
+  onProjection,
+  retainExits,
+  pinnedIndices = NO_PINS,
+}: {
+  model: Model<T>
+  renderItem: (item: T, index: number) => ReactNode
+  rowStyle?: readonly StyleEntry[]
+  onRowFrame?: (index: number, event: PeachFrameEvent) => void
+  initialCount: number
+  contentRef?: Ref<PeachInstance>
+  onWindowCommit?: (indices: readonly number[]) => void
+  measureIndices?: readonly number[]
+  nativeContainer?: ItemsProps<T>['nativeContainer']
+  initialIndex: number
+  retainInitialCount: number
+  prefetchLookahead: number
+  onPrefetch?: (indices: readonly number[]) => void
+  pinnedIndices?: readonly number[]
+  onRange?: (event: PeachListRangeEvent) => void
+  windowed: boolean
+  motion?: CoreListProps['motion']
+  followThreshold?: CoreListProps['followThreshold']
+  decorateRow?: ItemsProps<T>['decorateRow']
+  onProjection?: ItemsProps<T>['onProjection']
+  retainExits?: boolean
+}) {
+  const core = useContext(CoreContext)
+  const pinned = useMemo(() => {
+    const indices = new Set<number>()
+    for (let index = 0; index < Math.min(model.keys.length, retainInitialCount); ++index)
+      indices.add(index)
+    for (const index of pinnedIndices) {
+      if (!Number.isInteger(index) || index < 0)
+        throw new Error('invalid pinned list index')
+      if (index < model.keys.length) indices.add(index)
+    }
+    return indices
+  }, [model.keys.length, pinnedIndices, retainInitialCount])
+  const listProps = useMemo(
+    () => ({
+      ...model.props,
+      motion,
+      followThreshold,
+      window: windowed
+        ? {
+            pinned: [...pinned].sort((a, b) => a - b),
+            prefetchLookahead:
+              Math.floor(Math.min(model.keys.length, Math.max(0, prefetchLookahead))) ||
+              0,
+            reserve: process.env.VXRN_PLATFORM === 'ios',
+          }
+        : undefined,
+    }),
+    [
+      model.props,
+      model.keys.length,
+      motion,
+      followThreshold,
+      pinned,
+      prefetchLookahead,
+      windowed,
+    ],
+  )
+  const [mounted, setMounted] = useState(() => {
+    const rows = new Set(pinned)
+    const end = Math.min(model.keys.length, initialIndex + initialCount)
+    for (let index = initialIndex; index < end; ++index) rows.add(index)
+    const indices: readonly number[] = [...rows].sort((a, b) => a - b)
+    return { model: model.keys, rows: indices, first: initialIndex, end }
+  })
+  const [lastModel, setLastModel] = useState(model)
+  const [removed, setRemoved] = useState(new Map<string, { item: T; index: number }>())
+  if (!retainExits && removed.size) setRemoved(new Map())
+  if (retainExits && lastModel !== model) {
+    if (lastModel.keys !== model.keys) {
+      const exiting = new Map(removed)
+      for (let index = mounted.first; index < mounted.end; index++) {
+        const key = mounted.model[index]
+        const oldIndex = key === undefined ? undefined : lastModel.positions.get(key)
+        if (key !== undefined && oldIndex !== undefined && !model.positions.has(key))
+          exiting.set(key, { item: lastModel.data[oldIndex]!, index: oldIndex })
+      }
+      if (exiting.size !== removed.size) setRemoved(exiting)
+    }
+    setLastModel(model)
+  }
+  const onListRange = useCallback(
+    (event: PeachListRangeEvent) => {
+      const planOnly = (event.sequence & PLAN_ONLY) !== 0
+      let plan
+      if (windowed && core) {
+        if (!core.listPlan) throw new Error('the scene list host must provide row plans')
+        plan = core.listPlan(event.node, event.sequence & ~PLAN_ONLY)
+      }
+      if (plan?.prefetch) onPrefetch?.(plan.prefetch)
+      if (!planOnly) onRange?.(event)
+      const publish = (rows?: readonly number[]) => {
+        setMounted((current) => {
+          const first = planOnly ? current.first : event.visibleFirst
+          const end = planOnly ? current.end : event.visibleEnd
+          if (!rows && first === current.first && end === current.end) return current
+          return {
+            model: rows ? model.keys : current.model,
+            rows: rows ?? current.rows,
+            first,
+            end,
+          }
+        })
+        if (rows && retainExits)
+          setRemoved((current) => {
+            let next = current
+            for (const key of current.keys()) {
+              if (!model.positions.has(key)) continue
+              if (next === current) next = new Map(current)
+              next.delete(key)
+            }
+            return next
+          })
+      }
+      const { urgent, rows } = plan ?? {}
+      if (urgent) runWithDiscreteEventPriority(() => publish(urgent), false)
+      if (rows) startTransition(() => publish(rows))
+      if (!urgent && !rows && !planOnly) publish()
+    },
+    [core, model, onPrefetch, onRange, retainExits, windowed],
+  )
+  let indices = mounted.rows
+  if (windowed && mounted.model !== model.keys) {
+    const remapped = new Set<number>()
+    for (const previous of indices) {
+      const index = model.positions.get(mounted.model[previous]!)
+      if (index !== undefined) remapped.add(index)
+    }
+    // fill the slots the core already put on screen before native layout measures
+    // this update. a large batch adds at most one visible window of new rows.
+    const { model: keys, first, end } = mounted
+    let low = model.keys.length
+    let high = 0
+    for (let old = first; old < end; old++) {
+      const index = model.positions.get(keys[old]!)
+      if (index === undefined) continue
+      low = Math.min(low, index)
+      high = Math.max(high, index + 1)
+    }
+    if (model.props.followEnd && end === keys.length && low < high) {
+      high = model.keys.length
+      low = Math.max(low, high - (end - first))
+    }
+    const span = end - first
+    const limit = Math.min(high, low + span)
+    for (let index = low; index < limit; index++) remapped.add(index)
+    // the core anchors on the row at the viewport's edge when the update lands, up
+    // to a window from the last published one; rows inserted after a kept row
+    // there, or before the first row of a reader at the start, come on screen with it.
+    const reach = Math.max(0, first - span)
+    const head = reach === 0 && keys.length ? model.positions.get(keys[0]!) : undefined
+    if (head !== undefined)
+      for (let index = Math.max(0, head - span); index < head; index++)
+        remapped.add(index)
+    for (let old = reach; old + 1 < Math.min(keys.length, end + span); old++) {
+      const at = model.positions.get(keys[old]!)
+      const next = model.positions.get(keys[old + 1]!)
+      if (at === undefined || next === undefined) continue
+      for (let index = at + 1; index < Math.min(next, at + 1 + span); index++)
+        remapped.add(index)
+    }
+    for (const key of removed.keys()) {
+      const index = model.positions.get(key)
+      if (index !== undefined) remapped.add(index)
+    }
+    indices = [...remapped].sort((a, b) => a - b)
+  }
+  const planned = indices
+  useLayoutEffect(() => {
+    onWindowCommit?.(planned)
+  }, [planned, onWindowCommit])
+  if (measureIndices?.length)
+    indices = [...new Set([...indices, ...measureIndices])].sort((a, b) => a - b)
+  const rows: ReactNode[] = []
+  const count = windowed ? indices.length : model.keys.length
+  for (let row = 0; row < count; row++) {
+    const index = windowed ? indices[row]! : row
+    const key = model.keys[index]
+    if (key === undefined) continue
+    rows.push(
+      h(WindowRow, {
+        key,
+        item: model.data[index]!,
+        index,
+        pinned: pinned.has(index),
+        renderItem,
+        rowStyle,
+        onRowFrame,
+        decorateRow,
+        onProjection,
+      }),
+    )
+  }
+  if (retainExits)
+    for (const [key, retired] of removed) {
+      if (model.positions.has(key)) continue
+      rows.push(
+        h(WindowRow, {
+          key,
+          item: retired.item,
+          index: retired.index,
+          pinned: false,
+          renderItem,
+          rowStyle,
+          decorateRow,
+          onProjection,
+          release: () =>
+            setRemoved((current) => {
+              if (current.get(key) !== retired) return current
+              const next = new Map(current)
+              next.delete(key)
+              return next
+            }),
+        }),
+      )
+    }
+  return h(
+    ListContent,
+    {
+      ref: contentRef,
+      nativeContainer,
+      list: listProps,
+      style: CONTENT,
+      accessibility: ACCESSIBILITY,
+      onListRange,
+    },
+    rows,
+  )
+}

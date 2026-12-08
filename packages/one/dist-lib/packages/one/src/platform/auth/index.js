@@ -1,0 +1,1 @@
+var e=Object.freeze({isAvailable:!1,signIn:()=>Promise.reject(new Error("Auth.Apple.signIn needs an iOS build")),getCredentialState:t=>Promise.reject(new Error("Auth.Apple.getCredentialState needs an iOS build"))}),p=Object.freeze({Apple:e});export{p as Auth};

@@ -1,0 +1,357 @@
+import { execFileSync } from 'node:child_process'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+import { writeNativeAssets } from '../../../one-native-engine/src/nativeAssets'
+import {
+  compileIOSAppImageTool,
+  writePlist,
+} from '../../../one-v3/src/build/ios/iosAppShell'
+import { appleToolchainInfo } from '../../../one-v3/src/build/ios/iosArchive'
+import { linkAppleProgram } from '../apple/link'
+import { prepareBunProgram } from '../closure/bun-program'
+import type { MacRelease } from './distribute'
+import type { bundleCoreApp } from '@one/native-engine/bundle-app'
+import type { NativeAppManifest } from 'one/native'
+
+export const minimumMacOS = '27.0'
+
+export function prepareMacOSLink({
+  output,
+  entry,
+  aot,
+  bunCompiler,
+  engineObject,
+  sdkPath,
+  development = false,
+  keepNames = false,
+}: {
+  output: string
+  entry: string
+  aot?: Awaited<ReturnType<typeof bundleCoreApp>>['aot']
+  bunCompiler: string
+  engineObject: string
+  sdkPath: string
+  development?: boolean
+  keepNames?: boolean
+}) {
+  const program = prepareBunProgram({
+    engineObject,
+    compiler: bunCompiler,
+    sdk: 'macosx',
+    sdkPath,
+    aot: true,
+    keepNames,
+    entry,
+    workerEntries: aot?.workerEntries,
+    work: join(output, 'bun'),
+    define: aot?.graph.define ?? {},
+    tsconfig: development ? undefined : join(output, 'aot/tsconfig.json'),
+    cacheSources:
+      aot && !development ? join(output, 'aot/node_modules/one-native-aot') : undefined,
+  })
+  return (binary: string, inputs: string[]) => {
+    linkAppleProgram({
+      sdk: 'macosx',
+      sdkPath,
+      deploymentTarget: minimumMacOS,
+      program: program.program,
+      binary,
+      inputs,
+    })
+    program.stamp(binary)
+  }
+}
+
+export function assembleMacOSApp({
+  output,
+  appName,
+  bundleId,
+  notifications,
+  calendar,
+  audio,
+  faceUsage,
+  trackingUsage,
+  cameraUsage,
+  speech,
+  urlSchemes,
+  icon,
+  projectRoot,
+  nativeRoutePackage,
+  category,
+  signingIdentity,
+  entitlements,
+  provisioningProfile,
+  extraResources,
+  nativeAssets,
+  devURL,
+  aot,
+  bunCompiler,
+  engineObject,
+  hostScript,
+  sdkPath,
+  inputs,
+  swiftDylibs,
+  release,
+  developmentEntry,
+}: {
+  output: string
+  appName: string
+  bundleId: string
+  notifications?: NativeAppManifest['notifications']
+  calendar?: NativeAppManifest['calendar']
+  audio?: NativeAppManifest['audio']
+  faceUsage?: string
+  trackingUsage?: NonNullable<NonNullable<NativeAppManifest['ios']>['infoPlist']>[string]
+  cameraUsage?: string
+  speech?: NativeAppManifest['speech']
+  urlSchemes?: readonly string[]
+  icon?: NativeAppManifest['icon']
+  projectRoot: string
+  nativeRoutePackage?: string
+  category?: string
+  signingIdentity: string
+  entitlements: string
+  provisioningProfile?: string
+  extraResources?: string
+  nativeAssets?: Awaited<ReturnType<typeof bundleCoreApp>>['nativeAssets']
+  devURL: URL | null
+  aot?: Awaited<ReturnType<typeof bundleCoreApp>>['aot']
+  bunCompiler: string
+  engineObject: string
+  hostScript: string
+  sdkPath: string
+  inputs: string[]
+  swiftDylibs: string[]
+  release?: MacRelease
+  developmentEntry?: string
+}) {
+  if (!appName.trim() || /[/:\u0000-\u001f]/.test(appName))
+    throw new Error('invalid app name')
+  if (!/^[A-Za-z0-9.-]+$/.test(bundleId)) throw new Error('invalid bundle identifier')
+  for (const scheme of urlSchemes ?? [])
+    if (!/^[A-Za-z][A-Za-z0-9+.-]*$/.test(scheme))
+      throw new Error(`invalid URL scheme ${scheme}`)
+  if (provisioningProfile && signingIdentity === '-')
+    throw new Error('a provisioning profile requires a signing identity')
+  const entry = devURL ? (developmentEntry ?? join(output, 'entry.js')) : aot?.entry
+  if (!entry) throw new Error('macOS app needs an AoT graph')
+  const bundle = join(output, appName + '.app')
+  rmSync(bundle, { recursive: true, force: true })
+  const resources = join(bundle, 'Contents/Resources')
+  const binary = join(bundle, 'Contents/MacOS/One')
+  const signingFlags = ['-f', '-s', signingIdentity]
+  if (signingIdentity !== '-') signingFlags.push('--options', 'runtime', '--timestamp')
+  const profile = join(bundle, 'Contents/embedded.provisionprofile')
+  mkdirSync(resources, { recursive: true })
+  mkdirSync(dirname(binary), { recursive: true })
+  if (extraResources) cpSync(resolve(extraResources), resources, { recursive: true })
+  if (nativeAssets !== undefined) writeNativeAssets(resources, nativeAssets)
+  if (icon)
+    writeMacIcon(
+      output,
+      resolve(projectRoot, icon.source),
+      icon.backgroundColor,
+      resources,
+    )
+  const bundledHost = join(resources, 'host.js')
+  if (devURL && !developmentEntry) cpSync(hostScript, bundledHost)
+  else rmSync(bundledHost, { force: true })
+  rmSync(join(resources, 'app.js'), { force: true })
+  if (devURL && entry && !developmentEntry) writeFileSync(entry, "eval('void 0');\n")
+  const bunStarted = performance.now()
+  const link = prepareMacOSLink({
+    output,
+    entry,
+    aot,
+    bunCompiler,
+    engineObject,
+    sdkPath,
+    development: devURL !== null,
+    keepNames: !release,
+  })
+  console.error(
+    `[mac-build] Bun AOT ${((performance.now() - bunStarted) / 1000).toFixed(2)}s`,
+  )
+  writePlist(join(bundle, 'Contents/Info.plist'), {
+    CFBundleExecutable: 'One',
+    CFBundleIdentifier: bundleId,
+    CFBundleName: appName,
+    CFBundleDisplayName: appName,
+    CFBundlePackageType: 'APPL',
+    NSHighResolutionCapable: true,
+    LSMinimumSystemVersion: minimumMacOS,
+    ...(nativeRoutePackage && { PeachNativeRoutePackage: nativeRoutePackage }),
+    ...(icon && { CFBundleIconFile: 'AppIcon' }),
+    ...(category && { LSApplicationCategoryType: category }),
+    ...(notifications && { OneNativeNotificationsEnabled: true }),
+    ...(notifications?.push && { OneNativeNotificationsPush: true }),
+    ...(calendar?.usage && { NSCalendarsFullAccessUsageDescription: calendar.usage }),
+    ...(calendar?.remindersUsage && {
+      NSRemindersFullAccessUsageDescription: calendar.remindersUsage,
+    }),
+    ...(cameraUsage !== undefined && { NSCameraUsageDescription: cameraUsage }),
+    ...((audio?.microphone ?? speech?.microphone) && {
+      NSMicrophoneUsageDescription: audio?.microphone ?? speech?.microphone,
+    }),
+    ...(speech && { NSSpeechRecognitionUsageDescription: speech.recognition }),
+    ...(faceUsage && { NSFaceIDUsageDescription: faceUsage }),
+    ...(typeof trackingUsage === 'string' && {
+      NSUserTrackingUsageDescription: trackingUsage,
+    }),
+    ...(urlSchemes?.length && {
+      CFBundleURLTypes: [
+        { CFBundleURLName: bundleId, CFBundleURLSchemes: [...urlSchemes] },
+      ],
+    }),
+    ...(devURL && {
+      PeachBundleURL: devURL.href,
+      NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
+    }),
+    ...(release && {
+      CFBundleShortVersionString: release.version,
+      CFBundleVersion: release.buildNumber,
+    }),
+    ...(release?.sparkle && {
+      SUFeedURL: release.sparkle.feed.href,
+      ...(release.sparkle.publicKey && { SUPublicEDKey: release.sparkle.publicKey }),
+      ...(release.desktopChannel
+        ? {
+            PeachUpdateChannel: release.desktopChannel,
+            SUEnableAutomaticChecks: true,
+            SUAutomaticallyUpdate: true,
+            SUAllowsAutomaticUpdates: true,
+            NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
+            ...(release.desktopChannel === 'production' && {
+              CFBundleURLTypes: [
+                {
+                  CFBundleURLName: bundleId,
+                  CFBundleURLSchemes: ['peach'],
+                  CFBundleTypeRole: 'Viewer',
+                },
+              ],
+            }),
+          }
+        : {
+            SUVerifyUpdateBeforeExtraction: true,
+            SURequireSignedFeed: true,
+          }),
+    }),
+    ...(release &&
+      !release.sparkle && {
+        CFBundleInfoDictionaryVersion: '6.0',
+        CFBundleSupportedPlatforms: ['MacOSX'],
+        ...appleToolchainInfo('macosx'),
+      }),
+  })
+  const swiftFrameworks = join(bundle, 'Contents/Frameworks')
+  mkdirSync(swiftFrameworks, { recursive: true })
+  rmSync(join(swiftFrameworks, 'ReactNativeDependencies.framework'), {
+    recursive: true,
+    force: true,
+  })
+  const swiftLibraryNames = new Set(swiftDylibs.map((library) => basename(library)))
+  for (const name of readdirSync(swiftFrameworks)) {
+    if (/^OneSwiftPackage_\w+\.dylib$/.test(name) && !swiftLibraryNames.has(name))
+      rmSync(join(swiftFrameworks, name))
+  }
+  if (swiftDylibs.length) {
+    for (const library of swiftDylibs) {
+      const installed = join(swiftFrameworks, basename(library))
+      cpSync(library, installed)
+      codesign([...signingFlags, installed])
+    }
+  }
+  const embeddedSparkle = join(swiftFrameworks, 'Sparkle.framework')
+  rmSync(embeddedSparkle, { recursive: true, force: true })
+  if (release?.sparkle) {
+    mkdirSync(swiftFrameworks, { recursive: true })
+    // runner-toolchain-platform: darwin
+    execFileSync(
+      'ditto',
+      [join(release.sparkle.dir, 'Sparkle.framework'), embeddedSparkle],
+      {
+        stdio: 'inherit',
+      },
+    )
+    const version = join(embeddedSparkle, 'Versions/Current')
+    for (const component of [
+      'Autoupdate',
+      'Updater.app',
+      'XPCServices/Installer.xpc',
+      'XPCServices/Downloader.xpc',
+    ])
+      codesign([...signingFlags, join(version, component)])
+    codesign([...signingFlags, version])
+    inputs = [
+      ...inputs,
+      '-F' + swiftFrameworks,
+      '-framework',
+      'Sparkle',
+      ...(!swiftDylibs.length ? ['-Wl,-rpath,@executable_path/../Frameworks'] : []),
+    ]
+  }
+  const linkStarted = performance.now()
+  link(binary, inputs)
+  console.error(
+    `[mac-build] link and stamp ${((performance.now() - linkStarted) / 1000).toFixed(2)}s`,
+  )
+  const extractedDsym = !devURL || !release
+  if (extractedDsym) {
+    // runner-toolchain-platform: darwin
+    execFileSync(
+      'xcrun',
+      ['dsymutil', binary, '-o', join(output, basename(bundle) + '.dSYM')],
+      {
+        stdio: 'inherit',
+      },
+    )
+  }
+  if (release || extractedDsym)
+    // runner-toolchain-platform: darwin
+    execFileSync('xcrun', ['strip', '-S', '-x', binary], { stdio: 'inherit' })
+  if (provisioningProfile) cpSync(resolve(provisioningProfile), profile)
+  else rmSync(profile, { force: true })
+  const signStarted = performance.now()
+  codesign([...signingFlags, '--entitlements', entitlements, bundle])
+  console.error(
+    `[mac-build] sign ${((performance.now() - signStarted) / 1000).toFixed(2)}s`,
+  )
+  return bundle
+}
+
+function codesign(args: string[]) {
+  // runner-toolchain-platform: darwin
+  execFileSync('codesign', args, { stdio: 'inherit' })
+}
+
+// a squircle on the macOS icon grid at every size an .icns carries
+export function writeMacIcon(
+  output: string,
+  source: string,
+  background: string,
+  resources: string,
+) {
+  const tool = join(output, 'prepare-image')
+  if (!existsSync(tool)) compileIOSAppImageTool(tool)
+  const iconset = join(output, 'AppIcon.iconset')
+  rmSync(iconset, { recursive: true, force: true })
+  mkdirSync(iconset)
+  for (const points of [16, 32, 128, 256, 512])
+    for (const scale of [1, 2])
+      execFileSync(tool, [
+        source,
+        join(iconset, `icon_${points}x${points}${scale === 2 ? '@2x' : ''}`),
+        'mac',
+        background,
+        String(points * scale),
+      ])
+  // runner-toolchain-platform: darwin
+  execFileSync('iconutil', ['-c', 'icns', iconset, '-o', join(resources, 'AppIcon.icns')])
+}

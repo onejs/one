@@ -1,0 +1,121 @@
+import { createHash } from 'node:crypto'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { readFile, readdir } from 'node:fs/promises'
+import { basename, dirname, extname, join, relative } from 'node:path'
+import { isReactNativeImageAsset } from './assets'
+import { imageDimensions } from './imageDimensions'
+
+function assetName(path: string) {
+  const extension = extname(path)
+  const match = /^(.*?)(?:@(\d+(?:\.\d+)?)x)?(?:\.(ios|macos|android|native))?$/.exec(
+    basename(path, extension),
+  )!
+  return {
+    name: match[1],
+    scale: Number(match[2] ?? 1),
+    platform: match[3],
+    type: extension.slice(1).toLowerCase(),
+  }
+}
+
+export async function nativeAssetModule(
+  path: string,
+  root: string,
+  platform: string,
+  reactNative = true,
+  nativeAssets?: Map<string, Uint8Array>,
+) {
+  const directory = dirname(path),
+    requested = assetName(path)
+  const variants = new Map<number, string>()
+  for (const file of (await readdir(directory)).sort()) {
+    const item = assetName(file)
+    if (
+      item.name !== requested.name ||
+      item.type !== requested.type ||
+      (item.platform && item.platform !== platform && item.platform !== 'native')
+    )
+      continue
+    const previous = variants.get(item.scale)
+    if (
+      !previous ||
+      item.platform === platform ||
+      (item.platform === 'native' && !assetName(previous).platform)
+    )
+      variants.set(item.scale, join(directory, file))
+  }
+  const scales = [...variants.keys()].sort((a, b) => a - b)
+  const files = scales.map((scale) => variants.get(scale)!)
+  if (!files.length) throw new Error(`no native asset variants: ${path}`)
+  const bytes = await Promise.all(files.map((file) => readFile(file)))
+  const hash = createHash('md5')
+  for (const content of bytes) hash.update(content)
+  const digest = hash.digest('hex')
+  const sources = bytes.map((content, index) => {
+    const name = `${digest}@${scales[index]}x.${requested.type}`
+    if (!nativeAssets) return [name, content.toString('base64')]
+    nativeAssets.set(name, content)
+    return [name]
+  })
+  if (!reactNative || !isReactNativeImageAsset(path)) {
+    if (sources.length === 1) {
+      return {
+        contents: `module.exports = globalThis.__peachCall('assetURL', ...${JSON.stringify(sources[0])});`,
+        loader: 'js' as const,
+        watchFiles: files,
+      }
+    }
+    const scale =
+      platform === 'ios'
+        ? "globalThis.__peachCall('assetScale')"
+        : "globalThis.__peachCall('deviceMetrics').screen.scale"
+    return {
+      contents: `const assets = ${JSON.stringify(sources)};
+const scales = ${JSON.stringify(scales)};
+const scale = ${scale};
+const index = scales.findIndex(candidate => candidate >= scale);
+const asset = assets[index === -1 ? assets.length - 1 : index];
+module.exports = globalThis.__peachCall('assetURL', ...asset);`,
+      loader: 'js',
+      watchFiles: files,
+    } satisfies { contents: string; loader: 'js'; watchFiles: string[] }
+  }
+  const size = await imageDimensions(bytes[0]!)
+  if (!size) throw new Error(`Cannot read native image dimensions: ${files[0]}`)
+  const asset = {
+    __packager_asset: true,
+    fileSystemLocation: directory,
+    httpServerLocation: '/assets/' + relative(root, directory).replaceAll('..', '_'),
+    name: requested.name,
+    type: requested.type,
+    scales,
+    hash: digest,
+    width: size.width / scales[0]!,
+    height: size.height / scales[0]!,
+  }
+  return {
+    contents: `const { AssetRegistry } = require('react-native/src/private/assets/AssetRegistry');
+const { default: resolveAssetSource } = require('react-native/Libraries/Image/resolveAssetSource');
+const asset = ${JSON.stringify(asset)};
+const uris = ${JSON.stringify(sources)}.map(asset => globalThis.__peachCall('assetURL', ...asset));
+resolveAssetSource.addCustomSourceTransformer(resolver => {
+  if (resolver.asset !== asset) return null;
+  const scale = resolveAssetSource.pickScale(asset.scales);
+  return { __packager_asset: true, width: asset.width, height: asset.height, scale, uri: uris[asset.scales.indexOf(scale)] };
+});
+module.exports = AssetRegistry.registerAsset(asset);`,
+    loader: 'js',
+    watchFiles: files,
+  } satisfies { contents: string; loader: 'js'; watchFiles: string[] }
+}
+
+export function writeNativeAssets(
+  resources: string,
+  assets: ReadonlyMap<string, Uint8Array> | undefined,
+) {
+  const directory = join(resources, 'one-native-assets')
+  rmSync(directory, { recursive: true, force: true })
+  if (!assets?.size) return
+  mkdirSync(directory, { recursive: true })
+  for (const [name, bytes] of assets) writeFileSync(join(directory, name), bytes)
+}

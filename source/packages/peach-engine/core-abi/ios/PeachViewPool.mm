@@ -1,0 +1,197 @@
+#import "PeachViewPool.h"
+#import "PeachAccessibility.h"
+#import "PeachLayerStyle.h"
+#import <objc/runtime.h>
+#include <unordered_map>
+
+BOOL PeachIsHitView(UIView* view) {
+  if (!view) return NO;
+  Class cls = object_getClass(view);
+  if (cls == PeachBoxView.class) return YES;
+  static auto* cache = new std::unordered_map<const void*, BOOL>();
+  if (const auto it = cache->find((__bridge const void*)cls); it != cache->end()) return it->second;
+  const BOOL conforms = [cls conformsToProtocol:@protocol(PeachHitView)];
+  cache->emplace((__bridge const void*)cls, conforms);
+  return conforms;
+}
+
+@implementation PeachBoxView {
+  BOOL _peachAccessibilityElementsHidden;
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    _peachHit = PEACH_MOUNT_HIT_SELF | PEACH_MOUNT_HIT_CHILDREN;
+    self.insetsLayoutMarginsFromSafeArea = NO;
+  }
+  return self;
+}
+- (BOOL)peachAccessibilityElementsHidden { return _peachAccessibilityElementsHidden; }
+- (void)setAccessibilityElementsHidden:(BOOL)hidden {
+  _peachAccessibilityElementsHidden = hidden;
+  [super setAccessibilityElementsHidden:hidden];
+}
+- (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
+  if (_ancestorClip && ![_ancestorClip containsPoint:point]) return nil;
+  return PeachHitTest(self, _peachHit, point, event, _hitLifetime ? _hitCore : nullptr, _peachNode, _hitChildren);
+}
+- (BOOL)canBecomeFocused { return self.canFocus && self.canFocus(self.peachNode); }
+- (NSString*)accessibilityLabel { return self.accessibilityName ? self.accessibilityName() : super.accessibilityLabel; }
+- (NSString*)accessibilityHint { return self.accessibilityDescription ? self.accessibilityDescription() : super.accessibilityHint; }
+- (id)accessibilityContainer { return PeachAccessibilityContainer(self, super.accessibilityContainer); }
+- (NSArray*)accessibilityElements {
+  if (self.accessibilityOrder) {
+    NSArray* order = self.accessibilityOrder();
+    return PeachAccessibilityFlattenContents(order) ?: order;
+  }
+  if (self.isAccessibilityElement) return @[];
+  return super.accessibilityElements ?: PeachAccessibilityChildren(self);
+}
+- (BOOL)accessibilityActivate {
+  return (self.performAccessibilityAction && self.performAccessibilityAction(PEACH_ACCESSIBILITY_ACTION_ACTIVATE)) ||
+    [super accessibilityActivate];
+}
+- (BOOL)accessibilityPerformEscape {
+  return (self.performAccessibilityAction && self.performAccessibilityAction(PEACH_ACCESSIBILITY_ACTION_ESCAPE)) ||
+    [super accessibilityPerformEscape];
+}
+- (BOOL)accessibilityPerformMagicTap {
+  return (self.performAccessibilityAction && self.performAccessibilityAction(PEACH_ACCESSIBILITY_ACTION_MAGIC_TAP)) ||
+    [super accessibilityPerformMagicTap];
+}
+- (void)accessibilityIncrement {
+  if (self.performAccessibilityAction) self.performAccessibilityAction(PEACH_ACCESSIBILITY_ACTION_INCREMENT);
+}
+- (void)accessibilityDecrement {
+  if (self.performAccessibilityAction) self.performAccessibilityAction(PEACH_ACCESSIBILITY_ACTION_DECREMENT);
+}
+
+- (void)resetForReuse {
+  PeachResetMountedLayer(self.layer);
+  self.backgroundColor = nil;
+  self.userInteractionEnabled = YES;
+  self.peachHit = PEACH_MOUNT_HIT_SELF | PEACH_MOUNT_HIT_CHILDREN;
+  self.peachNode = 0;
+  self.hitCore = nullptr;
+  self.hitLifetime = nil;
+  self.canFocus = nil;
+  self.ancestorClip = nil;
+  self.hitChildren = nil;
+  self.multipleTouchEnabled = NO;
+  self.exclusiveTouch = NO;
+  self.tag = 0;
+  self.tintColor = nil;
+  self.accessibilityOrder = nil;
+  PeachResetBoxAccessibility(self);
+}
+@end
+
+void PeachResetMountedLayer(CALayer* layer) {
+  // a reset inside a uikit animation would hand its animations to the layer's next owner.
+  PeachDisableActionsScope noActions;
+  PeachResetLayerStyle(layer);
+  if (layer.animationKeys.count) [layer removeAllAnimations];
+  if (!CATransform3DIsIdentity(layer.transform)) layer.transform = CATransform3DIdentity;
+  if (!CATransform3DIsIdentity(layer.sublayerTransform)) layer.sublayerTransform = CATransform3DIdentity;
+  if (!CGPointEqualToPoint(layer.anchorPoint, CGPointMake(0.5, 0.5))) layer.anchorPoint = CGPointMake(0.5, 0.5);
+  if (layer.anchorPointZ != 0) layer.anchorPointZ = 0;
+  if (layer.zPosition != 0) layer.zPosition = 0;
+  if (!CGPointEqualToPoint(layer.position, CGPointZero)) layer.position = CGPointZero;
+  if (!CGRectEqualToRect(layer.bounds, CGRectZero)) layer.bounds = CGRectZero;
+  if (layer.contents) layer.contents = nil;
+  if (layer.opacity != 1) layer.opacity = 1;
+  if (layer.speed != 1) layer.speed = 1;
+  if (layer.timeOffset != 0) layer.timeOffset = 0;
+  if (layer.beginTime != 0) layer.beginTime = 0;
+}
+
+static __weak UIResponder* peachCurrentFirstResponder = nil;
+
+@interface UIResponder (PeachFirstResponderLookup)
+- (void)peach_captureFirstResponder:(id)sender;
+@end
+
+@implementation UIResponder (PeachFirstResponderLookup)
+- (void)peach_captureFirstResponder:(id)sender {
+  peachCurrentFirstResponder = self;
+}
+@end
+
+BOOL PeachViewContainsFirstResponder(UIView* view) {
+  if (!view || !view.window) return NO;
+  peachCurrentFirstResponder = nil;
+  [UIApplication.sharedApplication sendAction:@selector(peach_captureFirstResponder:) to:nil from:nil forEvent:nil];
+  UIResponder* first = peachCurrentFirstResponder;
+  peachCurrentFirstResponder = nil;
+  if ([first isKindOfClass:UIView.class]) return [static_cast<UIView*>(first) isDescendantOfView:view];
+  if ([first isKindOfClass:UIViewController.class]) return [static_cast<UIViewController*>(first).view isDescendantOfView:view];
+  return NO;
+}
+
+static void detachRow(id root) {
+  if ([root isKindOfClass:UIView.class]) [root removeFromSuperview];
+  else [root removeFromSuperlayer];
+}
+
+@implementation PeachViewPool {
+  NSMutableArray<PeachBoxView*>* _views;
+  NSMutableDictionary<NSData*, NSMutableArray<NSArray*>*>* _rows;
+  NSUInteger _pooledRowNodes;
+}
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    _views = [NSMutableArray array];
+    _rows = [NSMutableDictionary dictionary];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(clear)
+      name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
+  }
+  return self;
+}
+- (NSUInteger)count { return _views.count; }
+- (void)clear {
+  [_views removeAllObjects];
+  [_rows removeAllObjects];
+  _pooledRowNodes = 0;
+}
+- (PeachBoxView*)take {
+  PeachBoxView* view = _views.lastObject;
+  if (view) { [_views removeLastObject]; ++_reused; }
+  else { view = [PeachBoxView new]; ++_created; }
+  return view;
+}
+- (void)put:(PeachBoxView*)view {
+  if (_views.count >= 256 || UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning() ||
+      PeachViewContainsFirstResponder(view) || view.gestureRecognizers.count || view.interactions.count) return;
+  [view removeFromSuperview];
+  while (UIView* child = view.subviews.lastObject) [child removeFromSuperview];
+  while (CALayer* layer = view.layer.sublayers.lastObject) [layer removeFromSuperlayer];
+  [view resetForReuse];
+  if (view.hidden) view.hidden = NO;
+  [_views addObject:view];
+}
+- (NSArray*)takeRow:(NSData*)shape {
+  if (UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()) return nil;
+  NSMutableArray<NSArray*>* rows = _rows[shape];
+  NSArray* row = rows.lastObject;
+  if (!row) return nil;
+  [rows removeLastObject];
+  if (!rows.count) [_rows removeObjectForKey:shape];
+  _pooledRowNodes -= row.count;
+  ++_reusedRows;
+  return row;
+}
+- (BOOL)putRow:(NSArray*)backings shape:(NSData*)shape {
+  if (_pooledRowNodes + backings.count > 512) return NO;
+  NSMutableArray<NSArray*>* rows = _rows[shape];
+  if (rows.count >= 8) return NO;
+  if (!rows) _rows[shape] = rows = [NSMutableArray array];
+  detachRow(backings.firstObject);
+  [rows addObject:backings];
+  _pooledRowNodes += backings.count;
+  return YES;
+}
+- (void)dealloc {
+  [NSNotificationCenter.defaultCenter removeObserver:self];
+  [self clear];
+}
+@end

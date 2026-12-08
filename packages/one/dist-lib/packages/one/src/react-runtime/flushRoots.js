@@ -1,0 +1,1 @@
+import{flushSync as c}from"react-dom";var r=new Set;function s(){for(let e of r)e.flushSyncWork()}function u(e){let n=e;for(let o of r){let t=n;n=()=>o.flushSync(t)}return c(n)}function d(e){return r.add(e),()=>{r.delete(e)}}export{s as flushDOMEventWork,u as flushDOMRoots,d as registerDOMRenderer};

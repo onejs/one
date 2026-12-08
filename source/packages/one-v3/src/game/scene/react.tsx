@@ -1,0 +1,405 @@
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from 'react'
+import {
+  attachWorldAssets,
+  syncAssetLifetimes,
+  watchAssets,
+  worldAssetStatus,
+} from '../assets'
+import { sceneHooks } from './input'
+import {
+  bindSceneCameraReader,
+  type NativeScene,
+  readNativePointers,
+  prepareScene,
+  updateSceneLabels,
+  writeNativeSceneSettings,
+} from './nativeScene'
+import {
+  computeBackingSize,
+  resolveQuality,
+  type FrameStats,
+  type Quality,
+} from './quality'
+import { asError, Renderer } from './renderer'
+import type { Message, Resource, World } from '../world'
+
+const mountedViews = new WeakMap<World, number>()
+
+export type PresentMode = 'continuous' | 'on-demand'
+
+export type ViewProps = {
+  world: World
+  cameras: number | readonly number[]
+  quality?: Quality
+  present?: PresentMode
+  onFrame?: (stats: FrameStats) => void
+  /** once per mount: the first presented frame with every asset the world reaches loaded and nothing the renderer requested pending */
+  onReady?: () => void
+  /** WebGPU missing, the renderer failing to start or losing its device, or an asset failing to load; replaces the default console error */
+  onError?: (error: Error) => void
+  style?: CSSProperties
+}
+
+/** presents one or more cameras of a World onto a WebGPU canvas (Web) or Peach AOT native compositor (iOS/macOS) */
+export function View({
+  world,
+  cameras,
+  quality,
+  present = 'continuous',
+  onFrame,
+  onReady,
+  onError,
+  style,
+}: ViewProps) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const rendererRef = useRef<Renderer | null>(null)
+  const nativeSceneRef = useRef<NativeScene | null>(null)
+  const latest = useRef({ onFrame, onReady, onError, present })
+  const cameraKey = Array.isArray(cameras) ? cameras.join(',') : String(cameras)
+  const nativeCameraList = useMemo(() => {
+    const ids = new Uint32Array(64)
+    if (cameraKey) {
+      const parts = cameraKey.split(',')
+      for (let i = 0; i < parts.length && i < ids.length; i++) ids[i] = Number(parts[i])
+    }
+    return ids
+  }, [cameraKey])
+  const nativeCameraListRef = useRef(nativeCameraList)
+  const {
+    dprMin,
+    dprMax,
+    renderScale,
+    pixelBudget,
+    msaa,
+    antialias,
+    shadowAtlas,
+    shadowScale,
+    maxCascades,
+    lightsPerCluster,
+    effects,
+    frameRate,
+  } = resolveQuality(quality)
+  const resolvedQuality = useMemo(
+    () => ({
+      dprMin,
+      dprMax,
+      renderScale,
+      pixelBudget,
+      msaa,
+      antialias,
+      shadowAtlas,
+      shadowScale,
+      maxCascades,
+      lightsPerCluster,
+      effects,
+      frameRate,
+    }),
+    [
+      dprMin,
+      dprMax,
+      renderScale,
+      pixelBudget,
+      msaa,
+      antialias,
+      shadowAtlas,
+      shadowScale,
+      maxCascades,
+      lightsPerCluster,
+      effects,
+      frameRate,
+    ],
+  )
+  const qualityRef = useRef(resolvedQuality)
+  const backingRef = useRef({
+    width: 0,
+    height: 0,
+    logicalW: 0,
+    logicalH: 0,
+    dpr: 1,
+    renderScale: 1,
+  })
+
+  useLayoutEffect(() => {
+    latest.current = { onFrame, onReady, onError, present }
+  })
+
+  useLayoutEffect(() => {
+    nativeCameraListRef.current = nativeCameraList
+    qualityRef.current = resolvedQuality
+    nativeSceneRef.current?.(10, present === 'on-demand')
+    world.requestRender()
+  }, [world, nativeCameraList, resolvedQuality, present])
+
+  useLayoutEffect(() => {
+    const element = canvas.current
+    if (!element) return
+    const resize = () => {
+      const cssW = element.clientWidth || globalThis.innerWidth || 1
+      const cssH = element.clientHeight || globalThis.innerHeight || 1
+      const sized = computeBackingSize(
+        cssW,
+        cssH,
+        globalThis.devicePixelRatio || 1,
+        qualityRef.current,
+      )
+      if (element.width !== sized.width) element.width = sized.width
+      if (element.height !== sized.height) element.height = sized.height
+      backingRef.current = {
+        width: sized.width,
+        height: sized.height,
+        logicalW: cssW,
+        logicalH: cssH,
+        dpr: sized.dpr,
+        renderScale: sized.renderScale,
+      }
+      if (nativeSceneRef.current && rendererRef.current) {
+        nativeSceneRef.current(
+          0,
+          sized.width,
+          sized.height,
+          rendererRef.current.nativeTargets(sized.width, sized.height),
+        )
+      }
+      world.requestRender()
+    }
+    resize()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(resize)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [world, resolvedQuality])
+
+  useEffect(() => {
+    mountedViews.set(world, (mountedViews.get(world) ?? 0) + 1)
+    return () => {
+      const remaining = (mountedViews.get(world) ?? 1) - 1
+      if (remaining) mountedViews.set(world, remaining)
+      else {
+        mountedViews.delete(world)
+        sceneHooks.unmount?.(world)
+      }
+    }
+  }, [world])
+
+  useEffect(() => {
+    const element = canvas.current
+    if (!element) return
+    const detachAssets = attachWorldAssets(world)
+    const unwatchAssets = watchAssets(() => {
+      world.requestRender()
+      if (nativeSceneRef.current && rendererRef.current) {
+        nativeSceneRef.current(6, rendererRef.current.nativeAssets())
+      }
+    })
+    let live = true
+    const inputListeners = new AbortController()
+    let timer: ReturnType<typeof setInterval> | undefined
+    let nativeScene: NativeScene | undefined
+    let unwatchWorld: (() => void) | undefined
+    let unbindCameraReader: (() => void) | undefined
+    const fail = (error: Error) => {
+      if (!live) return
+      const report = latest.current.onError
+      if (report) report(error)
+      else console.error('one/game renderer failed', error)
+    }
+    // onReady: unsettled, then settled after a tick, then fired on a frame drawn after it
+    let readiness: 'waiting' | 'settled' | 'fired' = 'waiting'
+
+    void prepareScene(element, world)
+      .then(async (mount) => {
+        if (!live) return
+        world.advance(0)
+        world.consumeRenderDirty()
+        const scene = await Renderer.create(world, qualityRef.current)
+        if (!live) return scene.dispose()
+        let player: NativeScene
+        try {
+          player = mount(scene)
+        } catch (error) {
+          scene.dispose()
+          throw error
+        }
+        rendererRef.current = scene
+        scene.onError = fail
+        nativeScene = nativeSceneRef.current = player
+        unbindCameraReader = bindSceneCameraReader(world, player)
+        const readInput = sceneHooks.native?.(world, inputListeners.signal)
+        player(10, latest.current.present === 'on-demand')
+        const settingsBuf = new Float32Array(6)
+        let labels = new Map<number, string>()
+        const pushSettings = (acknowledged: boolean) => {
+          const backing = backingRef.current
+          writeNativeSceneSettings(
+            settingsBuf,
+            world,
+            qualityRef.current.shadowScale,
+            backing.logicalW,
+            backing.logicalH,
+          )
+          player(1, settingsBuf, nativeCameraListRef.current, acknowledged)
+          labels = updateSceneLabels(world, player, labels)
+        }
+        pushSettings(false)
+        const backing = backingRef.current
+        if (backing.width > 0 && backing.height > 0) {
+          player(
+            0,
+            backing.width,
+            backing.height,
+            scene.nativeTargets(backing.width, backing.height),
+          )
+        }
+        let lastTickAt = performance.now()
+        const stepMs = Math.max(4, Math.round(world.dt * 1000))
+        const reportFrames = (sim: number) => {
+          const report = latest.current.onFrame
+          if (report || readiness === 'settled') {
+            const rows = player(2)
+            if (rows.length >= 9 && readiness === 'settled') {
+              readiness = 'fired'
+              latest.current.onReady?.()
+            }
+            if (rows.length >= 9 && report) {
+              const assetStats = syncAssetLifetimes()
+              const b = backingRef.current
+              for (let i = 0; i < rows.length; i += 9) {
+                report({
+                  interval: rows[i],
+                  sim,
+                  render: rows[i + 1],
+                  draws: rows[i + 2],
+                  instances: rows[i + 3],
+                  timestamp: performance.now(),
+                  backingSize: [b.width, b.height],
+                  renderScale: b.renderScale,
+                  dpr: b.dpr,
+                  shadowAtlas: {
+                    size: qualityRef.current.shadowAtlas,
+                    tilesUsed: rows[i + 6],
+                    lightsDropped: rows[i + 7],
+                    cachedSkips: rows[i + 8],
+                  },
+                  assets: assetStats,
+                })
+              }
+            }
+          }
+        }
+        const armWake = () =>
+          player(11, receive, Boolean(latest.current.onFrame) || readiness !== 'fired')
+        const receive = () => {
+          if (!live || timer !== undefined) return
+          reportFrames(0)
+          if (world.needsFrame || !armWake()) wake()
+        }
+        const tick = () => {
+          if (!live) return
+          readNativePointers(world, player)
+          readInput?.(() => player(14))
+          const now = performance.now()
+          const delta = Math.min(0.1, (now - lastTickAt) / 1000)
+          lastTickAt = now
+          // assets that land mid-tick reach systems (prefab spawns, material swaps) next advance
+          const loadedBefore = readiness !== 'fired' && !worldAssetStatus(world).loading
+          world.advanceFrame(delta)
+          if (!live) return
+          const sim = performance.now() - now
+          const requested = player(13)
+          if (requested && scene.requestNativeAssets(requested)) {
+            syncAssetLifetimes()
+            player(6, scene.nativeAssets())
+          }
+          pushSettings(true)
+          reportFrames(sim)
+          if (readiness !== 'fired') {
+            const assets = worldAssetStatus(world)
+            if (assets.failed) {
+              readiness = 'fired'
+              fail(new Error(`one/game asset failed to load: ${assets.failed}`))
+            } else
+              readiness =
+                loadedBefore && !requested?.length && !assets.loading && !scene.loading
+                  ? 'settled'
+                  : 'waiting'
+          }
+          if (
+            live &&
+            (latest.current.present === 'on-demand' || world.paused) &&
+            !world.needsFrame &&
+            armWake()
+          ) {
+            clearInterval(timer)
+            timer = undefined
+          }
+        }
+        const wake = () => {
+          if (!live || timer !== undefined) return
+          player(11)
+          lastTickAt = performance.now()
+          timer = setInterval(tick, stepMs)
+        }
+        unwatchWorld = world.watchFrameRequests(wake)
+        wake()
+      })
+      .catch((error: unknown) => fail(asError(error)))
+
+    return () => {
+      live = false
+      inputListeners.abort()
+      unwatchWorld?.()
+      if (timer !== undefined) clearInterval(timer)
+      unwatchAssets()
+      detachAssets()
+      unbindCameraReader?.()
+      nativeScene?.(3)
+      nativeSceneRef.current = null
+      rendererRef.current?.dispose()
+      rendererRef.current = null
+    }
+  }, [world, resolvedQuality])
+
+  return (
+    <canvas
+      ref={canvas}
+      style={{
+        display: 'block',
+        width: '100%',
+        height: '100%',
+        touchAction: 'none',
+        ...style,
+      }}
+    />
+  )
+}
+
+/** a resource's value; re-renders only when a tick changes it */
+export function useResource<T>(world: World, resource: Resource<T>): T {
+  const getSnapshot = () => world.get(resource)
+  return useSyncExternalStore(
+    useCallback((change: () => void) => world.watch(resource, change), [world, resource]),
+    getSnapshot,
+    getSnapshot,
+  )
+}
+
+/** call `listen` for each event the world emits, in order, after the tick that emitted it */
+export function useWorldEvent<T>(
+  world: World,
+  event: Message<T>,
+  listen: (data: T) => void,
+) {
+  const latest = useRef(listen)
+  useLayoutEffect(() => {
+    latest.current = listen
+  })
+  useEffect(() => world.listen(event, (data) => latest.current(data)), [world, event])
+}

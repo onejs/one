@@ -1,0 +1,1 @@
+export { configureDevMenu } from './config'

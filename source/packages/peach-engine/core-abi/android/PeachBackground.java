@@ -1,0 +1,362 @@
+package dev.peach.core;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.DashPathEffect;
+import android.graphics.LinearGradient;
+import android.graphics.Outline;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.function.IntFunction;
+
+final class PeachBackground extends LayerDrawable {
+  private static final int DASHED = 1;
+  private static final int DOTTED = 2;
+  private static final int BORDER = 2;
+  private static final int DOUBLE = 3;
+  private static final int GRADIENT = 8;
+  private static final int IMAGE = 15;
+  private static final int TEXT_CLIP = 1 << 8;
+  private static final int BORDER_AREA_CLIP = 1 << 9;
+  private static final int NEAREST = 1 << 10;
+  private static native double[] read(long core, long node);
+  private final Path shape = new Path();
+  private float[] radii;
+  private Paint outlinePaint;
+  private float outlineWidth, outlineOffset;
+  private int outlineStyle;
+  private final double[] border;
+  private final float density;
+  private Path[] borderPaths;
+  private Paint[] borderPaints;
+
+  static PeachBackground create(long core, long node, boolean painted, float density,
+                                IntFunction<PeachImageLoader.Picture> images) {
+    double[] layers = painted ? read(core, node) : null;
+    double[] border = null;
+    ArrayList<Drawable> children = new ArrayList<>();
+    children.add(new ColorDrawable());
+    for (int index = 0; layers != null && index < layers.length;) {
+      int flags = (int) layers[index++];
+      int length = (int) layers[index++];
+      int offset = index;
+      index += length;
+      if ((flags & (TEXT_CLIP | BORDER_AREA_CLIP)) != 0) continue;
+      if (flags == BORDER && length == 21) {
+        border = Arrays.copyOfRange(layers, offset, index);
+        continue;
+      }
+      if ((flags & ~NEAREST) == IMAGE) {
+        PeachImageLoader.Picture picture = images.apply((int) layers[offset]);
+        if (picture != null && picture.bitmap != null)
+          children.add(new TileLayer(layers, offset + 1, length == 13 ? offset + 9 : -1,
+              picture.bitmap, (flags & NEAREST) == 0, null, null, -1));
+      } else if (flags == GRADIENT) {
+        int count = (int) layers[offset + 4];
+        int extra = length - 5 - count * 5;
+        if ((extra & 1) != 0) continue;
+        int[] colors = new int[count];
+        float[] positions = new float[count];
+        int stopOffset = offset + 5;
+        for (int stop = 0; stop < count; stop++, stopOffset += 5) {
+          positions[stop] = (float) layers[stopOffset];
+          colors[stop] = Color.argb((float) layers[stopOffset + 4], (float) layers[stopOffset + 1],
+              (float) layers[stopOffset + 2], (float) layers[stopOffset + 3]);
+        }
+        children.add(new TileLayer(layers, (extra & 8) != 0 ? stopOffset : -1,
+            (extra & 4) != 0 ? index - 4 : -1, null, false, colors, positions, offset));
+      }
+    }
+    return new PeachBackground(children.toArray(new Drawable[0]), border, density);
+  }
+
+  private static final class TileLayer extends Drawable {
+    private final double[] values;
+    private final int tile, clip, gradient;
+    private final Bitmap bitmap;
+    private final int[] colors;
+    private final float[] positions;
+    private final Paint paint = new Paint();
+    private final RectF clipped = new RectF();
+    private final RectF destination = new RectF();
+    private float firstX, firstY, tileWidth, tileHeight, stepX, stepY;
+    private int columns, rows;
+
+    TileLayer(double[] values, int tile, int clip, Bitmap bitmap, boolean filter,
+              int[] colors, float[] positions, int gradient) {
+      this.values = values;
+      this.tile = tile;
+      this.clip = clip;
+      this.bitmap = bitmap;
+      this.colors = colors;
+      this.positions = positions;
+      this.gradient = gradient;
+      paint.setFilterBitmap(filter);
+    }
+
+    @Override protected void onBoundsChange(Rect bounds) {
+      float width = bounds.width();
+      float height = bounds.height();
+      clipped.set(bounds);
+      if (clip >= 0) {
+        clipped.top += height * values[clip];
+        clipped.right -= width * values[clip + 1];
+        clipped.bottom -= height * values[clip + 2];
+        clipped.left += width * values[clip + 3];
+      }
+      if (tile < 0) {
+        firstX = bounds.left;
+        firstY = bounds.top;
+        tileWidth = width;
+        tileHeight = height;
+        columns = rows = 1;
+      } else {
+        firstX = bounds.left + width * (float) values[tile];
+        firstY = bounds.top + height * (float) values[tile + 1];
+        tileWidth = width * (float) values[tile + 2];
+        tileHeight = height * (float) values[tile + 3];
+        columns = (int) values[tile + 4];
+        rows = (int) values[tile + 5];
+        stepX = width * (float) values[tile + 6];
+        stepY = height * (float) values[tile + 7];
+      }
+      if (gradient < 0) return;
+      float x0 = tileWidth * (float) values[gradient];
+      float y0 = tileHeight * (float) values[gradient + 1];
+      float x1 = tileWidth * (float) values[gradient + 2];
+      float y1 = tileHeight * (float) values[gradient + 3];
+      if (colors.length == 1 || (x0 == x1 && y0 == y1)) {
+        paint.setShader(null);
+        paint.setColor(colors[colors.length - 1]);
+      } else {
+        paint.setColor(Color.BLACK);
+        paint.setShader(new LinearGradient(x0, y0, x1, y1, colors, positions, Shader.TileMode.CLAMP));
+      }
+    }
+
+    @Override public void draw(Canvas canvas) {
+      int restore = canvas.save();
+      canvas.clipRect(clipped);
+      for (int row = 0; row < rows; row++) {
+        float y = firstY + row * stepY;
+        for (int column = 0; column < columns; column++) {
+          float x = firstX + column * stepX;
+          if (bitmap != null) {
+            destination.set(x, y, x + tileWidth, y + tileHeight);
+            canvas.drawBitmap(bitmap, null, destination, paint);
+          } else {
+            int saved = canvas.save();
+            canvas.translate(x, y);
+            canvas.drawRect(0, 0, tileWidth, tileHeight, paint);
+            canvas.restoreToCount(saved);
+          }
+        }
+      }
+      canvas.restoreToCount(restore);
+    }
+
+    @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+    @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); }
+    @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+  }
+
+  private PeachBackground(Drawable[] layers, double[] border, float density) {
+    super(layers);
+    this.border = border;
+    this.density = density;
+  }
+
+  void setColor(int color) { ((ColorDrawable) getDrawable(0)).setColor(color); }
+
+  void setRadii(float[] next, float density) {
+    if (next != null) for (int i = 0; i < 4; i++) next[i] *= density;
+    if (Arrays.equals(radii, next)) return;
+    radii = next;
+    updateShape(getBounds());
+    invalidateSelf();
+  }
+
+  void setOutline(float width, float offset, int color, int style) {
+    if (width <= 0 || Color.alpha(color) == 0) {
+      if (outlinePaint != null) {
+        outlinePaint = null;
+        invalidateSelf();
+      }
+      return;
+    }
+    if (outlinePaint != null && outlineWidth == width && outlineOffset == offset
+        && outlinePaint.getColor() == color && outlineStyle == style) return;
+    if (outlinePaint == null) outlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    outlineWidth = width;
+    outlineOffset = offset;
+    outlineStyle = style;
+    outlinePaint.setStyle(Paint.Style.STROKE);
+    outlinePaint.setColor(color);
+    strokeStyle(outlinePaint, style, style == DOUBLE && width >= 3 ? Math.round(width / 3) : width);
+    invalidateSelf();
+  }
+
+  @Override protected void onBoundsChange(Rect bounds) {
+    super.onBoundsChange(bounds);
+    updateShape(bounds);
+  }
+
+  private void updateShape(Rect bounds) {
+    shape.rewind();
+    if (radii != null) shape.addRoundRect(new RectF(bounds), new float[] {
+        radii[0], radii[0], radii[1], radii[1], radii[2], radii[2], radii[3], radii[3]
+    }, Path.Direction.CW);
+    updateBorder(bounds);
+  }
+
+  private void updateBorder(Rect bounds) {
+    borderPaths = null;
+    borderPaints = null;
+    if (border == null || bounds.isEmpty()) return;
+    float[] widths = new float[4];
+    for (int side = 0; side < 4; side++) widths[side] = (float) border[side] * density;
+    RectF outer = new RectF(bounds);
+    float[] corners = new float[8];
+    if (radii != null) {
+      // overlapping radii shrink by one factor, as css and Skia round rects do
+      float scale = Math.min(1, Math.min(
+          Math.min(outer.width() / (radii[0] + radii[1]), outer.width() / (radii[3] + radii[2])),
+          Math.min(outer.height() / (radii[0] + radii[3]), outer.height() / (radii[1] + radii[2]))));
+      for (int corner = 0; corner < 4; corner++) corners[corner * 2] = corners[corner * 2 + 1] = radii[corner] * scale;
+    }
+    boolean sameWidths = widths[0] == widths[1] && widths[0] == widths[2] && widths[0] == widths[3];
+    boolean sameColors = true;
+    for (int channel = 4; channel < 8; channel++)
+      sameColors &= border[channel] == border[channel + 4] && border[channel] == border[channel + 8]
+          && border[channel] == border[channel + 12];
+    int style = (int) border[20];
+    if (style != 0 && sameWidths && sameColors) {
+      float width = widths[0];
+      int lines = style == DOUBLE && width >= 3 ? 2 : 1;
+      float stroke = lines == 2 ? Math.round(width / 3) : width;
+      borderPaths = new Path[lines];
+      borderPaints = new Paint[lines];
+      for (int line = 0; line < lines; line++) {
+        float inset = line == 0 ? stroke / 2 : width - stroke / 2;
+        RectF centerline = new RectF(outer);
+        centerline.inset(inset, inset);
+        float[] curve = new float[8];
+        for (int index = 0; index < 8; index++) curve[index] = Math.max(0, corners[index] - inset);
+        borderPaths[line] = new Path();
+        borderPaths[line].addRoundRect(centerline, curve, Path.Direction.CW);
+        borderPaints[line] = new Paint(Paint.ANTI_ALIAS_FLAG);
+        borderPaints[line].setStyle(Paint.Style.STROKE);
+        borderPaints[line].setColor(sideColor(0));
+        strokeStyle(borderPaints[line], style, stroke);
+      }
+      return;
+    }
+    RectF inner = new RectF(outer.left + widths[3], outer.top + widths[0],
+        outer.right - widths[1], outer.bottom - widths[2]);
+    Path ring = new Path();
+    ring.addRoundRect(outer, corners, Path.Direction.CW);
+    if (inner.width() > 0 && inner.height() > 0) {
+      float[] innerCorners = new float[8];
+      for (int corner = 0; corner < 4; corner++) {
+        innerCorners[corner * 2] = Math.max(0, corners[corner * 2] - widths[corner == 0 || corner == 3 ? 3 : 1]);
+        innerCorners[corner * 2 + 1] = Math.max(0, corners[corner * 2 + 1] - widths[corner < 2 ? 0 : 2]);
+      }
+      Path hole = new Path();
+      hole.addRoundRect(inner, innerCorners, Path.Direction.CW);
+      ring.op(hole, Path.Op.DIFFERENCE);
+    }
+    if (sameColors) {
+      borderPaths = new Path[] {ring};
+      borderPaints = new Paint[] {new Paint(Paint.ANTI_ALIAS_FLAG)};
+      borderPaints[0].setColor(sideColor(0));
+      return;
+    }
+    float[] outside = {outer.left, outer.top, outer.right, outer.top, outer.right, outer.bottom, outer.left, outer.bottom};
+    float[] inside = {inner.left, inner.top, inner.right, inner.top, inner.right, inner.bottom, inner.left, inner.bottom};
+    ArrayList<Path> paths = new ArrayList<>();
+    ArrayList<Paint> paints = new ArrayList<>();
+    for (int side = 0; side < 4; side++) {
+      if (widths[side] <= 0) continue;
+      int next = (side + 1) % 4;
+      Path face = new Path();
+      face.moveTo(outside[side * 2], outside[side * 2 + 1]);
+      face.lineTo(outside[next * 2], outside[next * 2 + 1]);
+      face.lineTo(inside[next * 2], inside[next * 2 + 1]);
+      face.lineTo(inside[side * 2], inside[side * 2 + 1]);
+      face.close();
+      face.op(ring, Path.Op.INTERSECT);
+      Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+      paint.setColor(sideColor(side));
+      paths.add(face);
+      paints.add(paint);
+    }
+    borderPaths = paths.toArray(new Path[0]);
+    borderPaints = paints.toArray(new Paint[0]);
+  }
+
+  private int sideColor(int side) {
+    int at = 4 + side * 4;
+    return Color.argb((float) border[at + 3], (float) border[at], (float) border[at + 1], (float) border[at + 2]);
+  }
+
+  private static void strokeStyle(Paint paint, int style, float width) {
+    paint.setStrokeWidth(width);
+    paint.setStrokeCap(style == DOTTED ? Paint.Cap.ROUND : Paint.Cap.BUTT);
+    paint.setPathEffect(style == DASHED ? new DashPathEffect(new float[] {3 * width, 3 * width}, 0)
+        : style == DOTTED ? new DashPathEffect(new float[] {0, 2 * width}, 0) : null);
+  }
+
+  @Override public void draw(Canvas canvas) {
+    if (radii == null) {
+      super.draw(canvas);
+    } else {
+      int restore = canvas.save();
+      canvas.clipPath(shape);
+      super.draw(canvas);
+      canvas.restoreToCount(restore);
+    }
+    if (borderPaths != null)
+      for (int index = 0; index < borderPaths.length; index++) canvas.drawPath(borderPaths[index], borderPaints[index]);
+    if (outlinePaint == null) return;
+    float halfStroke = outlinePaint.getStrokeWidth() / 2;
+    drawOutline(canvas, outlineOffset + halfStroke);
+    if (outlinePaint.getStrokeWidth() < outlineWidth)
+      drawOutline(canvas, outlineOffset + outlineWidth - halfStroke);
+  }
+
+  private void drawOutline(Canvas canvas, float outset) {
+    RectF contour = new RectF(getBounds());
+    contour.inset(-outset, -outset);
+    if (contour.isEmpty()) return;
+    if (radii == null) {
+      canvas.drawRect(contour, outlinePaint);
+      return;
+    }
+    float[] corners = new float[8];
+    for (int corner = 0; corner < 4; corner++) {
+      float radius = radii[corner] == 0 ? 0 : Math.max(0, radii[corner] + outset);
+      corners[corner * 2] = corners[corner * 2 + 1] = radius;
+    }
+    Path outline = new Path();
+    outline.addRoundRect(contour, corners, Path.Direction.CW);
+    canvas.drawPath(outline, outlinePaint);
+  }
+
+  @Override public void getOutline(Outline outline) {
+    if (radii == null) outline.setRect(getBounds());
+    else if (radii[0] == radii[1] && radii[0] == radii[2] && radii[0] == radii[3])
+      outline.setRoundRect(getBounds(), radii[0]);
+    else outline.setConvexPath(shape);
+  }
+}

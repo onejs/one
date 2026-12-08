@@ -1,0 +1,1 @@
+function c(t,l,n){return new Promise(i=>{let e=document.createElement("input");e.type="file",e.accept=t,e.multiple=l,n&&(e.capture=n),e.onchange=()=>i(e.files?[...e.files]:[]),e.addEventListener("cancel",()=>i(null)),e.click()})}export{c as pickFiles};

@@ -1,0 +1,1 @@
+function t(e){if(!Number.isInteger(e)||e<1||e>2147483647)throw new TypeError("ScreenCapture.captureView requires a positive 32-bit integer view tag")}var n="default";function i(e,r){if(typeof e!="string"||e.length===0)throw new TypeError(`ScreenCapture.${r} requires a non-empty string key`)}export{i as assertPreventKey,n as preventDefaultKey,t as validateViewTag};

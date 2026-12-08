@@ -1,0 +1,1 @@
+import{getLoaderTimingHistory as i}from"./router/loaderStore.js";function t(e){return e}function o(e={}){return null}export{o as SourceInspector,t as defineDevtoolsPlugin,i as getLoaderTimingHistory};

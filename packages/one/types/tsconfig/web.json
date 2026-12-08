@@ -1,0 +1,21 @@
+{
+  "extends": "./app.json",
+  "exclude": [
+    "${configDir}/node_modules"
+  ],
+  "files": [
+    "../packages/one/env/web.d.ts"
+  ],
+  "include": [
+    "${configDir}/**/*"
+  ],
+  "compilerOptions": {
+    "lib": [
+      "ESNext",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "jsxImportSource": "react",
+    "types": []
+  }
+}

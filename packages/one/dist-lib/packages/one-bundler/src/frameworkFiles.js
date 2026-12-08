@@ -1,0 +1,1 @@
+import{join as r}from"node:path";var e=r(import.meta.dir,"../../..");function n(o){return r(e,o.startsWith("packages/one-v3/")?"packages/one"+o.slice(15):o)}function i(o){return Bun.resolveSync(n(o),e)}export{n as frameworkFile,i as frameworkModule};

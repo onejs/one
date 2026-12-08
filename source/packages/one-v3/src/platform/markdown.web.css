@@ -1,0 +1,4 @@
+.one-markdown code:not(pre code) {
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}

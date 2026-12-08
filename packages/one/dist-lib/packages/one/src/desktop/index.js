@@ -1,0 +1,1 @@
+import{defineDesktop as i}from"./definitions.js";import{openWindow as t,quitApp as p,useAppEvent as d,useDesktopCapabilities as s,useWindow as r,useWindows as w}from"./runtime.js";export{i as defineDesktop,t as openWindow,p as quitApp,d as useAppEvent,s as useDesktopCapabilities,r as useWindow,w as useWindows};

@@ -1,0 +1,6 @@
+dependencyResolutionManagement {
+    repositories { google(); mavenCentral() }
+}
+rootProject.name = 'OneAndroidNativeSources'
+include ':native-sources'
+if (providers.gradleProperty('oneReactNativeVersion').isPresent()) include ':one-api'

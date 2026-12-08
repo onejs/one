@@ -1,0 +1,1 @@
+import{validateCallback as n}from"../validateCallback.js";var o=Object.freeze({getOrientation:()=>Promise.resolve("unknown"),lock:e=>Promise.resolve("unknown"),unlock:()=>Promise.resolve("unknown"),addChangeListener:e=>(n(e,"ScreenOrientation.addChangeListener requires a function"),()=>{})});export{o as ScreenOrientation};

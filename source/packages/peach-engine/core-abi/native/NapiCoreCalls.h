@@ -1,0 +1,212 @@
+#pragma once
+
+#include "../core/calls.h"
+
+#include <node_api.h>
+
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+// the node-api side of the core call table (specs/peach/core-abi/core-calls.md): a host's
+// operate entry hands every op the core answers to callCore and keeps the rest
+namespace peach::napi {
+
+using CoreValue = peach::services::Value;
+
+struct HeldFunction {
+  napi_env env;
+  napi_ref function;
+};
+inline void releaseFunction(void* held) {
+  auto* function = static_cast<HeldFunction*>(held);
+  napi_delete_reference(function->env, function->function);
+  delete function;
+}
+inline napi_value heldFunction(napi_env env, const CoreValue& value) {
+  if (value.kind != PEACH_SERVICE_RESOURCE || !value.resource || value.resource->release != releaseFunction)
+    return nullptr;
+  napi_value function = nullptr;
+  napi_get_reference_value(env, static_cast<HeldFunction*>(value.resource->user)->function, &function);
+  return function;
+}
+
+inline std::string utf8(napi_env env, napi_value value) {
+  size_t length = 0;
+  if (napi_get_value_string_utf8(env, value, nullptr, 0, &length) != napi_ok) return {};
+  std::string text(length, '\0');
+  napi_get_value_string_utf8(env, value, text.data(), length + 1, &length);
+  return text;
+}
+
+inline const char* typedArrayName(napi_typedarray_type type) {
+  switch (type) {
+    case napi_int8_array: return "Int8Array";
+    case napi_uint8_array: return "Uint8Array";
+    case napi_uint8_clamped_array: return "Uint8ClampedArray";
+    case napi_int16_array: return "Int16Array";
+    case napi_uint16_array: return "Uint16Array";
+    case napi_int32_array: return "Int32Array";
+    case napi_uint32_array: return "Uint32Array";
+    case napi_float32_array: return "Float32Array";
+    case napi_float64_array: return "Float64Array";
+    default: return "";
+  }
+}
+
+inline size_t elementSize(napi_typedarray_type type) {
+  switch (type) {
+    case napi_int16_array:
+    case napi_uint16_array: return 2;
+    case napi_int32_array:
+    case napi_uint32_array:
+    case napi_float32_array: return 4;
+    case napi_float64_array:
+    case napi_bigint64_array:
+    case napi_biguint64_array: return 8;
+    default: return 1;
+  }
+}
+
+// a javascript argument as the core reads it: typed arrays are lent for the call, functions held
+inline CoreValue coreValue(napi_env env, napi_value value, int depth = 0) {
+  napi_valuetype type;
+  if (napi_typeof(env, value, &type) != napi_ok) return {};
+  switch (type) {
+    case napi_undefined: return {};
+    case napi_null: return CoreValue::null();
+    case napi_boolean: {
+      bool result = false;
+      napi_get_value_bool(env, value, &result);
+      return result;
+    }
+    case napi_number: {
+      double result = 0;
+      napi_get_value_double(env, value, &result);
+      return result;
+    }
+    case napi_string: return CoreValue(utf8(env, value));
+    case napi_function: {
+      napi_ref reference = nullptr;
+      napi_create_reference(env, value, 1, &reference);
+      CoreValue result(PEACH_SERVICE_RESOURCE);
+      result.text = "function";
+      result.resource = std::shared_ptr<peach_service_resource>(
+          new peach_service_resource{new HeldFunction{env, reference}, releaseFunction});
+      return result;
+    }
+    case napi_object: break;
+    default: return {};
+  }
+  if (depth > 24) return {};
+  bool flag = false;
+  if (napi_is_typedarray(env, value, &flag) == napi_ok && flag) {
+    napi_typedarray_type kind;
+    size_t length = 0;
+    void* data = nullptr;
+    napi_get_typedarray_info(env, value, &kind, &length, &data, nullptr, nullptr);
+    return peach::value::lent(typedArrayName(kind), static_cast<uint8_t*>(data), data ? length * elementSize(kind) : 0);
+  }
+  if (napi_is_arraybuffer(env, value, &flag) == napi_ok && flag) {
+    void* data = nullptr;
+    size_t length = 0;
+    napi_get_arraybuffer_info(env, value, &data, &length);
+    return peach::value::lent("ArrayBuffer", static_cast<uint8_t*>(data), length);
+  }
+  if (napi_is_array(env, value, &flag) == napi_ok && flag) {
+    uint32_t length = 0;
+    napi_get_array_length(env, value, &length);
+    CoreValue result = CoreValue::array();
+    result.items.reserve(length);
+    for (uint32_t index = 0; index < length; ++index) {
+      napi_value item;
+      napi_get_element(env, value, index, &item);
+      result.items.push_back(coreValue(env, item, depth + 1));
+    }
+    return result;
+  }
+  napi_value names;
+  uint32_t count = 0;
+  napi_get_property_names(env, value, &names);
+  napi_get_array_length(env, names, &count);
+  CoreValue result = CoreValue::object();
+  for (uint32_t index = 0; index < count; ++index) {
+    napi_value name, item;
+    napi_get_element(env, names, index, &name);
+    napi_get_property(env, value, name, &item);
+    result.set(utf8(env, name), coreValue(env, item, depth + 1));
+  }
+  return result;
+}
+
+inline napi_value jsValue(napi_env env, const CoreValue& value) {
+  napi_value result = nullptr;
+  switch (value.kind) {
+    case PEACH_SERVICE_NULL: napi_get_null(env, &result); return result;
+    case PEACH_SERVICE_BOOLEAN: napi_get_boolean(env, value.truthy(), &result); return result;
+    case PEACH_SERVICE_NUMBER: napi_create_double(env, value.number, &result); return result;
+    case PEACH_SERVICE_TEXT:
+      napi_create_string_utf8(env, value.text.data(), value.text.size(), &result);
+      return result;
+    case PEACH_SERVICE_ARRAY:
+      napi_create_array_with_length(env, value.items.size(), &result);
+      for (size_t index = 0; index < value.items.size(); ++index)
+        napi_set_element(env, result, index, jsValue(env, value.items[index]));
+      return result;
+    case PEACH_SERVICE_OBJECT:
+      napi_create_object(env, &result);
+      for (size_t index = 0; index < value.items.size(); ++index)
+        napi_set_named_property(env, result, value.keys[index].c_str(), jsValue(env, value.items[index]));
+      return result;
+    case PEACH_SERVICE_RESOURCE: {
+      if (const auto function = heldFunction(env, value)) return function;
+      if (const auto* bytes = peach::value::bytesOf(value)) {
+        void* storage = nullptr;
+        napi_value buffer;
+        napi_create_arraybuffer(env, bytes->size(), &storage, &buffer);
+        if (storage && !bytes->empty()) std::memcpy(storage, bytes->data(), bytes->size());
+        napi_create_typedarray(env, napi_uint8_array, bytes->size(), buffer, 0, &result);
+        return result;
+      }
+      break;
+    }
+    default: break;
+  }
+  napi_get_undefined(env, &result);
+  return result;
+}
+
+// answers one core call from javascript arguments; a failure throws the core's detail
+inline napi_value callCore(napi_env env, peach_core* core, peach_surface surface, uint32_t op,
+                           std::span<const napi_value> args) {
+  std::vector<CoreValue> values;
+  values.reserve(args.size());
+  for (const auto arg : args) values.push_back(coreValue(env, arg));
+  CoreValue result;
+  const auto status = peach::core_calls::call(core, surface, op, values, result);
+  if (status == PEACH_OK) return jsValue(env, result);
+  char detail[256]{};
+  if (const auto refused = peach::core_calls::refused(); !refused.empty())
+    std::snprintf(detail, sizeof detail, "%.*s", int(refused.size()), refused.data());
+  else peach_core_last_error(core, detail, sizeof detail);
+  const auto message = std::string(peach::core_calls::name(op)) + " failed with status " + std::to_string(status) + ": " + detail;
+  napi_throw_error(env, nullptr, message.c_str());
+  return nullptr;
+}
+
+// calls a function the app handed the core; false when it threw, leaving the exception pending
+inline bool invokeHeld(napi_env env, const CoreValue& function, std::span<const CoreValue> args, CoreValue& result) {
+  const auto callable = heldFunction(env, function);
+  if (!callable) return false;
+  std::vector<napi_value> values;
+  values.reserve(args.size());
+  for (const auto& arg : args) values.push_back(jsValue(env, arg));
+  napi_value receiver, reply;
+  napi_get_undefined(env, &receiver);
+  if (napi_call_function(env, receiver, callable, values.size(), values.data(), &reply) != napi_ok) return false;
+  result = coreValue(env, reply);
+  return true;
+}
+
+}  // namespace peach::napi

@@ -1,0 +1,1 @@
+var e=Object.freeze({getInfo:()=>Promise.resolve({model:"",systemName:"",systemVersion:"",interfaceIdiom:"",isSimulator:!1}),getLocalizationInfo:()=>Promise.resolve({localeIdentifier:"",preferredLanguages:[],calendarIdentifier:"",timeZoneIdentifier:"",timeZoneOffsetSeconds:0})});export{e as Device};

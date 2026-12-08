@@ -1,0 +1,9 @@
+{
+  "extends": "./app.json",
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "jsxImportSource": "react",
+    "types": ["one/env/web"]
+  },
+  "exclude": ["${configDir}/node_modules"]
+}

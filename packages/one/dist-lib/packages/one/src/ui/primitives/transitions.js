@@ -1,0 +1,1 @@
+async function s(i){for(;;){let t=i.getAnimations({subtree:!0}).filter(e=>{if(e.playState!=="running"||e.timeline&&"source"in e.timeline)return!1;let n=e.effect?.getComputedTiming().endTime;return typeof n=="number"&&Number.isFinite(n)});if(!t.length||(await Promise.allSettled(t.map(e=>e.finished))).every(e=>e.status==="fulfilled"))return}}export{s as animationsFinished};

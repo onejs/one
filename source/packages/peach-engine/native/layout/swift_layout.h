@@ -1,0 +1,281 @@
+// swiftui's proposal layout: a parent proposes a size, the child chooses its
+// own, and the parent places it. the algorithms follow OpenSwiftUI (MIT,
+// Sources/OpenSwiftUICore/Layout) and native probes; the host owns the tree,
+// the leaf measures and where frames are written.
+#pragma once
+
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+
+namespace peach_swift {
+
+// per axis, NaN is unspecified (swiftui's nil); 0 and infinity are values
+struct Proposal {
+  double width;
+  double height;
+  bool operator==(const Proposal& other) const;
+};
+
+struct Size {
+  double width;
+  double height;
+};
+
+enum Kind : uint8_t {
+  kNone = 0,
+  // a react native node whose children lay out as swiftui inside its bounds
+  kHost = 1,
+  kHStack = 2,
+  kVStack = 3,
+  kZStack = 4,
+  kSpacer = 5,
+  // sized by the host: text, or a react native subtree in a native slot
+  kLeaf = 6,
+  // takes its parent's final size and lies over it, as .background does
+  kBackground = 7,
+  // columns of its GridRow children's cells; any other child spans them
+  kGrid = 8,
+  kGridRow = 9,
+  // a Shape takes its whole proposal, 10 on an unspecified axis; a Circle is
+  // the square of that size's shorter side. the host lays out what it paints
+  kShape = 10,
+  kCircle = 11,
+  kLazyVGrid = 12,
+  kLazyHGrid = 13,
+  kViewThatFits = 14,
+  kFitCandidate = 15,
+  kCustom = 16,
+  kGeometryReader = 17,
+  kScroll = 18,
+  kWindowRoot = 19,
+  kListRow = 20,
+  kUIKitHosting = 21,
+  kKindCount = 22,
+};
+
+// whether the host lays out the node's children, as it does a leaf's
+inline bool hostLaysOutChildren(uint8_t kind) {
+  return kind == kLeaf || kind == kShape || kind == kCircle;
+}
+
+// a node's parameters, in the order its modifiers wrap its content:
+// content, padding, flexible frame, fixed frame, fixedSize
+enum Param : uint8_t {
+  kSpacing,         // a stack's uniform spacing; NaN spaces each pair as its views ask
+  kSpaceKind,       // how a view spaces in a stack: 0 by its kind, 1 text, 2 a bare symbol image, 3 plain
+  kStackAlignment,  // the minor axis guide as a fraction; kFirstLine centers on first lines
+  kFrameAlignX,     // where a frame puts its content, as a fraction
+  kFrameAlignY,
+  kPriority,
+  kMinWidth = 10,  // flexible frame; NaN unset
+  kIdealWidth,
+  kMaxWidth,
+  kMinHeight,
+  kIdealHeight,
+  kMaxHeight,
+  kFixedSize = 18,  // 1 horizontal, 2 vertical
+  kSpacerMin,  // a spacer's minimum length
+  kAxis,       // a spacer's stack axis: 0 none, 1 horizontal, 2 vertical
+  kGuideX,     // an .alignmentGuide position for the horizontal guide at kGuideXAt; NaN unset
+  kGuideXAt,
+  kGuideY,     // the same for a vertical guide
+  kGuideYAt,
+  kSpaceTop,      // a text leaf's distance from a plain view above it
+  kSpaceBottom,   // and below it
+  kSpaceLeading,  // its top leading, the distance from a text above it
+  kRowSpacing,    // a grid's spacing between rows; NaN spaces each pair as its views ask
+  kBoundsProposal,  // 1 for a ZStack, which proposes each child its bounds when placing it
+  kHostMatchContents,  // expo host content-sized axes (1 horizontal, 2 vertical); NaN for One
+  kExplicitFirstBaseline,
+  kExplicitLastBaseline,
+  kHostRowScale,  // a list cell ceilings its fitted height at this device scale
+  kGridCellColumns,
+  kGridUnsizedAxes,
+  kGridAnchorX,
+  kGridAnchorY,
+  kGridColumnAlignment,
+  kFitAxes,
+  kIgnoresSafeAreaEdges,    // Edge.Set raw value (top 1, leading 2, bottom 4, trailing 8); NaN unset
+  kIgnoresSafeAreaRegions,  // SafeAreaRegions raw value: bit 0 container, bit 1 keyboard
+  kAspectRatio,             // positive explicit ratio; NaN uses the child's ideal size
+  kAspectRatioContentMode,  // 0 absent, 1 fit, 2 fill
+  kDefaultListSectionMarginEdges,
+  kDefaultListRowInsetEdges,
+  kPositionX,  // a .position point a geometry reader centers its child on; NaN unset
+  kPositionY,
+  kZStackAlignX,
+  kZStackAlignY,
+  kContainerAxes,     // a .containerRelativeFrame's axes: 1 horizontal, 2 vertical; NaN unset
+  kContainerCount,    // the columns it divides its container into; NaN takes the whole container
+  kContainerSpan,
+  kContainerSpacing,
+  kLazyContent,  // 1 for a lazy stack or a list, which instantiates no children when it has no room
+  kListSectionSafeAreaEdges,
+  kParamCount,
+};
+
+constexpr double kFirstLine = -1;
+constexpr double kFirstBaseline = -2;
+constexpr double kLastBaseline = -3;
+struct Baselines { double first = NAN; double last = NAN; };
+
+constexpr int kCacheEntries = 8;
+
+struct ListMargins {
+  uint8_t section = 16;
+  uint8_t row = 16;
+  bool operator==(const ListMargins&) const = default;
+};
+
+struct ListWindow {
+  double width = 0;
+  double scale = 1;
+  double safeLeading = 0;
+  double safeTrailing = 0;
+  bool inOpenDuoSheet = false;
+};
+
+// the safe area still ahead of a node on each side: what a view that ignores
+// the safe area grows into. a child inherits the part its edge has not moved past.
+struct Insets {
+  double top = 0;
+  double leading = 0;
+  double bottom = 0;
+  double trailing = 0;
+  double keyboardBottom = 0;
+  bool operator==(const Insets&) const = default;
+};
+
+struct Cache {
+  struct PlacedState {
+    bool valid = false;
+    Size size{};
+    Proposal proposal{};
+    Insets inherited{};
+    Insets bleed{};
+    ListMargins listMargins{};
+    double x = 0;
+    double y = 0;
+  };
+  Proposal proposals[kCacheEntries];
+  Size sizes[kCacheEntries];
+  uint8_t count = 0;
+  uint8_t next = 0;
+  uint8_t guides = 0xff;
+  ListMargins listMargins;
+  Size container{NAN, NAN};
+  PlacedState placed;
+  void clear() { count = next = 0; guides = 0xff; placed.valid = false; }
+};
+
+struct GridTrack {
+  double kind, minimum, maximum, value, spacing, alignX, alignY;
+};
+
+struct CustomPlacement {
+  int32_t slot;
+  double x, y;
+  Size size;
+  Proposal proposal;
+  bool visible;
+};
+
+struct CustomPlacementSink {
+  const void* context;
+  void (*write)(const void*, const CustomPlacement&);
+};
+
+struct Padding {
+  double top = NAN, leading = NAN, bottom = NAN, trailing = NAN;
+};
+
+class Tree {
+ public:
+  ListMargins listMargins;
+  // the size a .containerRelativeFrame divides: the nearest scroll viewport, else
+  // the window's safe region; NaN on an axis nothing has sized
+  Size container{NAN, NAN};
+  // the safe area beyond the window's content, or a hosting view's: how far a view whose edge lies
+  // in it may grow to the window edge
+  Insets band;
+  virtual ~Tree() = default;
+  virtual ListWindow listWindow(int32_t node) = 0;
+  virtual uint8_t kind(int32_t node) = 0;
+  virtual const float* params(int32_t node) = 0;
+  virtual Size fixedFrame(int32_t node) = 0;
+  virtual const Padding& padding(int32_t node) = 0;
+  // the children that lay out: display contents passes its own through and
+  // hidden or absolute children are left out
+  virtual int32_t childCount(int32_t node) = 0;
+  virtual int32_t child(int32_t node, int32_t index) = 0;
+  virtual Size measureLeaf(int32_t node, Proposal proposal) = 0;
+  virtual Size measureCustom(int32_t, Proposal) { std::abort(); }
+  virtual void placeCustom(int32_t, double, double, Size, Proposal, CustomPlacementSink) { std::abort(); }
+  // a leaf's first text line guide; NaN when it has no guide
+  virtual double firstLineCenter(int32_t node, Proposal proposal) = 0;
+  virtual Baselines textBaselines(int32_t node, Proposal proposal) = 0;
+  virtual Cache& cache(int32_t node) = 0;
+  virtual bool canSkipCleanPlacement(int32_t) { return false; }
+  virtual double placementScale(int32_t) { return 0; }
+  virtual const GridTrack* gridTracks(int32_t node, int32_t& count) = 0;
+  virtual void gridTrackCount(int32_t node, int32_t count) = 0;
+  virtual void selectChild(int32_t node, int32_t index) = 0;
+  virtual double gridAvailable(int32_t node, bool horizontal, double available, bool placing) = 0;
+  // origin relative to the node's swiftui parent
+  virtual void place(int32_t node, double x, double y, Size size, Proposal proposal, Insets insets) = 0;
+};
+
+class ListMarginScope {
+ public:
+  ListMarginScope(Tree& tree, int32_t node, double viewportWidth);
+  ~ListMarginScope() { tree_.listMargins = previous_; }
+  ListMarginScope(const ListMarginScope&) = delete;
+  ListMarginScope& operator=(const ListMarginScope&) = delete;
+
+ private:
+  Tree& tree_;
+  ListMargins previous_;
+};
+
+class ContainerScope {
+ public:
+  // an axis the viewport leaves unsized keeps the outer container's length
+  ContainerScope(Tree& tree, Size viewport) : tree_(tree), previous_(tree.container) {
+    if (std::isfinite(viewport.width)) tree.container.width = viewport.width;
+    if (std::isfinite(viewport.height)) tree.container.height = viewport.height;
+  }
+  ~ContainerScope() { tree_.container = previous_; }
+  ContainerScope(const ContainerScope&) = delete;
+  ContainerScope& operator=(const ContainerScope&) = delete;
+
+ private:
+  Tree& tree_;
+  Size previous_;
+};
+
+// the parameters of a node that sets none: no frame, padding or priority,
+// centered, and the stack spacing left to the stack
+void defaultParams(float* params);
+
+// swiftui's _FlexFrameLayout initializer: min is at least 0, ideal at least
+// min and max at least ideal
+void normalizeParams(float* params);
+
+Size sizeThatFits(Tree& tree, int32_t node, Proposal proposal);
+struct ContentBounds {
+  double x, y;
+  Size size;
+  Proposal proposal;
+};
+ContentBounds contentBounds(Tree& tree, int32_t node, Size size, Proposal proposal);
+
+// lays out node's children inside node at size, as proposed; inherited is the
+// safe area at node's own edges and bleed the safe area beyond them, out to the window edge
+void placeChildren(Tree& tree, int32_t node, Size size, Proposal proposal, Insets inherited = {},
+                   Insets bleed = {});
+void placeWindowRoot(Tree& tree, int32_t node, Size size, Insets insets);
+Baselines explicitBaselines(Tree& tree, int32_t node, Size size, Proposal proposal);
+double explicitAlignment(Tree& tree, int32_t node, Size size, Proposal proposal, double guide, bool horizontal);
+
+}  // namespace peach_swift

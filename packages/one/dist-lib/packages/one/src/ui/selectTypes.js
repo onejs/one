@@ -1,0 +1,1 @@
+function o(e){return Array.isArray(e)}function n(e){return o(e)?e:Object.entries(e).map(([t,l])=>({value:t,label:l}))}function a(e,t){if(e)return o(e)?e.find(l=>l.value===t)?.label:Object.hasOwn(e,t)?e[t]:void 0}function r(e){if(e!==void 0)return e===null?[]:Array.isArray(e)?e:[e]}export{n as listSelectItems,a as lookupItem,r as toValueList};

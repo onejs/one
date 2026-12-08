@@ -1,0 +1,490 @@
+import { existsSync, readdirSync, watch, type FSWatcher } from 'node:fs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { projectRouteKey } from '@one/route-manifest'
+import { matchRoute } from '@one/route-manifest/match'
+import { build } from 'bun'
+import { createBunPlugin } from './bun'
+import { environmentAliases } from './environmentAliases'
+import { environmentGuard } from './environmentGuard'
+import { imageData } from './imageData'
+import { importMetaGlob } from './importMetaGlob'
+import { loaderClient } from './loaderClient'
+import { loaderSearchSchemas } from './loaderSearchSchemas'
+import { createModuleGraph, trackModuleGraph } from './moduleGraph'
+import { createModuleResolver } from './moduleResolver'
+import { rawResource } from './rawResource'
+import { createRouteDiscovery } from './routeDiscovery'
+import { createServerFileUrls } from './serverFileUrls'
+import { sourceInspector } from './sourceInspector'
+import { mapSpaDocuments, renderSpaDocument, spaDocumentPath } from './spaDocument'
+import { watchTypedRoutes } from './typedRoutes'
+import { createUrlResource } from './urlResource'
+import { userBunPlugins } from './userBunPlugins'
+import { webAliases } from './webAliases'
+import { createWebBackground } from './webBackground'
+import { createWebCss } from './webCss'
+import { resolveWebRenderer } from './webEntry'
+import { webEnvironment } from './webEnvironment'
+import { webPlatform } from './webPlatform'
+import { createWebServer } from './webServer'
+import type { OneLinkingConfig } from '../../one-v3/src/router/nativeLinks'
+import type { OneProjectOptions, WebAppFlags } from './projectOptions'
+import type { CompilerPlugin, WebClientAssets } from './types'
+import type { ReadStaticHtml, WebServerModules, WorkerContext } from './webServerContract'
+import type { PageRoute } from '@one/route-manifest'
+import type { ProjectRoutes } from '@one/route-manifest/project'
+
+// one's loader URL decoder recognizes numeric cache keys
+export const developmentCacheKey = '0'
+
+type ServerFactory = typeof import('../../one-v3/src/router/web').createServerApp
+type ServerGraph = {
+  createServerApp: ServerFactory
+  modules: WebServerModules
+  getSetupPromise?: () => Promise<unknown>
+}
+
+function hotRoutePattern(route: PageRoute) {
+  const parts = route.segments.map((segment) => {
+    switch (segment.kind) {
+      case 'static':
+        return '/' + segment.value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      case 'group':
+        return `(?:/\\(${segment.value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\))?`
+      case 'param':
+        return segment.optional ? '(?:/[^/]+)?' : '/[^/]+'
+      case 'catchAll':
+        return segment.optional ? '(?:/.+)?' : '/.+'
+      case 'notFound':
+        return '(?:/.*)?'
+    }
+  })
+  return '^' + parts.join('') + '/?$'
+}
+
+export async function createDevSsr(options: {
+  root: string
+  projectRoutes: ProjectRoutes
+  watch?: boolean
+  request?: (request: Request) => Response | undefined | Promise<Response | undefined>
+  oneOptions: OneProjectOptions
+  client?: WebClientAssets
+  flags?: WebAppFlags
+  linking?: OneLinkingConfig
+  environment?: Record<string, string>
+  serverUrl?: string
+  publicDir?: string
+  plugins?: readonly CompilerPlugin[]
+  renderer?: string
+  beforeBuild?: () => Promise<void>
+  onUpdate?: (
+    affected: ReadonlySet<string>,
+    routes: { refetch: string[]; reload: string[]; routeFilesChanged: boolean },
+  ) => void
+}) {
+  const root = resolve(options.root)
+  const { routerRoot } = options.projectRoutes
+  const appDir = options.projectRoutes.directory
+  const renderer = resolveWebRenderer(root, options.renderer)
+  const resources = createUrlResource(root, options.publicDir)
+  const environment = webEnvironment({
+    ...options,
+    target: 'ssr',
+    mode: 'development',
+  })
+  for (const [key, value] of Object.entries(environment.files)) {
+    process.env[key] ??= value
+  }
+  const setup = options.oneOptions.setupFile
+  const serverSetup = typeof setup === 'string' ? setup : setup?.server
+  const watchedFiles = new Map<string, Set<string>>()
+  const watchedDirectories = new Set<string>()
+  // keep subscriptions through invalidation because restarting the macOS stream can drop queued events
+  const watchers = new Map<string, FSWatcher>()
+  let watching = false
+  function isRoutePath(path: string) {
+    const offset = relative(appDir, path)
+    return offset !== '..' && !offset.startsWith(`..${sep}`) && !isAbsolute(offset)
+  }
+  const graph = createModuleGraph({
+    onDependency(path, isDirectory) {
+      if (path.startsWith('/$bunfs/')) return
+      if (isDirectory) {
+        watchedDirectories.add(path)
+        if (watching) watchDirectory(path)
+        return
+      }
+      if (!isAbsolute(path) || isRoutePath(path)) return
+      const directory = dirname(path)
+      let files = watchedFiles.get(directory)
+      if (!files) watchedFiles.set(directory, (files = new Set()))
+      files.add(path)
+      if (watching) watchDirectory(directory)
+    },
+    onDependencyRemoved(path, isDirectory) {
+      if (isDirectory) {
+        watchedDirectories.delete(path)
+        return
+      }
+      const directory = dirname(path)
+      const files = watchedFiles.get(directory)
+      if (!files) return
+      files.delete(path)
+      if (files.size) return
+      watchedFiles.delete(directory)
+    },
+  })
+  const discoverRoutes = createRouteDiscovery({
+    projectRoutes: options.projectRoutes,
+    oneOptions: options.oneOptions,
+    development: true,
+    cacheKey: developmentCacheKey,
+    client: options.client,
+  })
+  const devtools = options.oneOptions.devtools ?? true
+  const inspector =
+    devtools === true || (devtools !== false && devtools.inspector !== false)
+  // bun's runtime resolver fails inside a compiled one and then fails the bundle that
+  // follows, so edges resolve like the client engine's
+  const resolveImport = createModuleResolver()({
+    conditionNames: [
+      ...(options.oneOptions.bun?.conditions ?? []),
+      'bun',
+      'node',
+      'import',
+      'default',
+    ],
+    extensions: ['.tsx', '.ts', '.jsx', '.js', '.mjs', '.cjs', '.json'],
+    mainFields: ['module', 'main'],
+  })
+  const platformFiles = webPlatform(
+    root,
+    options.oneOptions.config?.tsConfigPaths !== false,
+  )
+  const plugins = trackModuleGraph(
+    [
+      ...(await userBunPlugins(options.oneOptions.bun?.plugins, root, 'bun')),
+      ...(options.plugins ?? []),
+      ...(inspector ? [sourceInspector(root)] : []),
+      environmentAliases(root, options.oneOptions.alias),
+      loaderClient(root, routerRoot, options.oneOptions.alias, platformFiles),
+      createWebBackground({ root, development: true }).plugin,
+      createWebCss(root, options.publicDir).plugin,
+      loaderSearchSchemas(root, routerRoot, () => discoverRoutes().info.manifest),
+      environmentGuard(options.oneOptions.environmentGuards),
+      imageData(root, options.publicDir ?? 'public'),
+      importMetaGlob(root, options.oneOptions.config?.tsConfigPaths !== false),
+      rawResource(root, options.publicDir),
+      resources.plugin,
+      createServerFileUrls(true).plugin,
+      webAliases(renderer),
+      platformFiles,
+      ...environment.plugins,
+    ],
+    graph,
+    (specifier, importer) => {
+      const { path, error } = resolveImport(importer, specifier)
+      if (!path) throw new Error(error ?? `${specifier} is ignored in ${importer}`)
+      return path
+    },
+  )
+  const scratch = join(root, '.one')
+  await mkdir(scratch, { recursive: true })
+  const outdir = await mkdtemp(join(scratch, 'dev-ssr-'))
+  const serverEntry = 'one-virtual:one-server-entry'
+  graph.record(serverEntry, renderer)
+  const setupPath = serverSetup ? resolve(root, serverSetup) : undefined
+  if (setupPath) graph.record(serverEntry, setupPath)
+  globalThis.requestAnimationFrame ??= setTimeout
+  const activeBuilds = new Set<Promise<ServerGraph>>()
+
+  function discover() {
+    const { renderPaths, info } = discoverRoutes()
+    const hasSpaDocuments = options.client ? mapSpaDocuments(info) : false
+    const manifest = info.manifest
+    const apiPaths = manifest.api.map(({ file }) => file)
+    const middlewarePaths = manifest.middleware
+    const importFile = (path: string) => `()=>import(${JSON.stringify(path)})`
+    const imports = (files: readonly string[]) =>
+      files
+        .map((path) => `${JSON.stringify(path)}:${importFile(resolve(appDir, path))}`)
+        .join(',')
+    const source = `export {createServerApp} from ${JSON.stringify(renderer)};
+export const getSetupPromise=${setupPath ? importFile(setupPath) : 'undefined'};
+export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}},middlewares:{${imports(middlewarePaths)}}};`
+    const generatedEntry: CompilerPlugin = {
+      name: 'one:dev-server-entry',
+      resolve(specifier) {
+        if (specifier === 'virtual:one-server-entry')
+          return { kind: 'virtual', id: 'one-server-entry' }
+      },
+      load: {
+        filter: /^one-server-entry$/,
+        run() {
+          return { contents: source, loader: 'js' }
+        },
+      },
+    }
+    async function bundle(): Promise<ServerGraph> {
+      // bun serializes in-process builds, so give queued browser edits priority
+      await options.beforeBuild?.()
+      const host = createBunPlugin([generatedEntry, ...plugins], {
+        name: 'ssr',
+        consumer: 'server',
+        mode: 'development',
+        platform: 'web',
+      })
+      const result = await build({
+        entrypoints: ['virtual:one-server-entry'],
+        outdir,
+        naming: { entry: 'entry-[hash].mjs', chunk: 'chunk-[hash].mjs' },
+        target: 'bun',
+        format: 'esm',
+        splitting: true,
+        sourcemap: 'linked',
+        env: 'disable',
+        conditions: options.oneOptions.bun?.conditions,
+        define: { __DEV__: 'true', ...environment.define },
+        external: [...(options.oneOptions.ssr?.external ?? [])],
+        plugins: [host.plugin],
+      })
+      const entry = result.outputs.find((output) => output.kind === 'entry-point')
+      if (!entry) throw new Error('One development server bundle did not emit an entry')
+      await Promise.all(
+        result.outputs
+          .filter((output) => output.kind === 'sourcemap')
+          .map(async (output) => {
+            const map = host.mapOutput(await output.json(), output.path)
+            await writeFile(output.path, JSON.stringify(map))
+          }),
+      )
+      return import(pathToFileURL(entry.path).href)
+    }
+    let loaded: Promise<ServerGraph> | undefined
+    function serverGraph() {
+      if (!loaded) {
+        const pending = bundle()
+        loaded = pending
+        activeBuilds.add(pending)
+        const release = () => activeBuilds.delete(pending)
+        void pending.then(release, release)
+      }
+      return loaded
+    }
+    function lazyModules<T>(
+      select: (modules: WebServerModules) => Record<string, () => Promise<T>>,
+      files: readonly string[],
+    ) {
+      return Object.fromEntries(
+        files.map((path) => [
+          path,
+          async () => select((await serverGraph()).modules)[path](),
+        ]),
+      )
+    }
+    const pages = lazyModules((modules) => modules.pages, renderPaths)
+    const routes = Object.fromEntries(
+      Object.entries(pages).map(([path, entry]) => [
+        projectRouteKey(routerRoot, path),
+        entry,
+      ]),
+    )
+    const api = lazyModules((modules) => modules.api, apiPaths)
+    const middlewares = lazyModules((modules) => modules.middlewares, middlewarePaths)
+    const modules: WebServerModules = { pages, api, middlewares }
+    const getSetupPromise = setupPath
+      ? async () => (await serverGraph()).getSetupPromise?.()
+      : undefined
+    const loadServerRenderer = async () => {
+      const rendererOptions = {
+        routes,
+        manifest,
+        routerRoot,
+        flags: options.flags,
+        linking: options.linking ?? options.oneOptions.router?.linking,
+        getSetupPromise,
+      }
+      const app = await (await serverGraph()).createServerApp(rendererOptions)
+      if (!app || !('render' in app))
+        throw new Error('One renderer did not return a server renderer')
+      return app
+    }
+    const handler = createWebServer(
+      info,
+      modules,
+      loadServerRenderer,
+      getSetupPromise,
+      (file, dependency) => {
+        graph.record(resolve(appDir, file), resolve(root, dependency))
+      },
+    )
+    return {
+      handler,
+      invalidate() {
+        loaded = undefined
+        handler.invalidate()
+      },
+      info,
+      hasSpaDocuments,
+    }
+  }
+
+  let current = discover()
+  const typedRoutesId = 'one-virtual:typed-routes'
+  const typedRoutes = watchTypedRoutes({
+    root,
+    projectRoutes: options.projectRoutes,
+    router: options.oneOptions.router,
+    app: options.oneOptions.app,
+    onFiles(files) {
+      graph.invalidate(typedRoutesId)
+      for (const file of files) graph.record(typedRoutesId, file)
+    },
+  })
+  function update(changed: readonly string[] | undefined, routeFilesChanged: boolean) {
+    let relevant = routeFilesChanged || !changed
+    const affected = new Set<string>()
+    if (changed) {
+      for (const path of changed) {
+        const invalidated = graph.invalidate(path)
+        if (invalidated.size > 1 || isRoutePath(path)) relevant = true
+        for (const id of invalidated) affected.add(id)
+      }
+    } else {
+      for (const id of graph.invalidateAll()) affected.add(id)
+    }
+    if (!relevant) return
+    if (routeFilesChanged) current = discover()
+    else current.invalidate()
+    const refetch: string[] = []
+    const reload: string[] = []
+    const rendererChanged = affected.has(serverEntry)
+    if (rendererChanged) {
+      graph.record(serverEntry, renderer)
+      if (setupPath) graph.record(serverEntry, setupPath)
+    }
+    for (const route of current.info.manifest.pages) {
+      if (
+        rendererChanged ||
+        route.layouts.some(({ file }) => affected.has(resolve(appDir, file)))
+      )
+        reload.push(hotRoutePattern(route))
+      else if (route.file && affected.has(resolve(appDir, route.file)))
+        refetch.push(hotRoutePattern(route))
+    }
+    options.onUpdate?.(affected, { refetch, reload, routeFilesChanged })
+  }
+  // a watched directory's dependents read the entries it lists; macOS also
+  // reports metadata-only events on it, which must not invalidate them.
+  const directoryListings = new Map<string, string>()
+  const listing = (directory: string) =>
+    existsSync(directory) ? readdirSync(directory).sort().join('\0') : ''
+  function listingChanged(directory: string) {
+    const next = listing(directory)
+    if (next === directoryListings.get(directory)) return false
+    directoryListings.set(directory, next)
+    return true
+  }
+  function watchDirectory(directory: string) {
+    if (watchers.has(directory)) return
+    if (watchedDirectories.has(directory))
+      directoryListings.set(directory, listing(directory))
+    watchers.set(
+      directory,
+      watch(directory, (event, filename) => {
+        const files = watchedFiles.get(directory)
+        const changed: string[] =
+          watchedDirectories.has(directory) && listingChanged(directory)
+            ? [directory]
+            : []
+        if (!filename) return update([...changed, ...(files ?? [])], false)
+        const file = resolve(directory, filename.toString())
+        typedRoutes.changed(file, event === 'rename')
+        if (files?.has(file)) changed.push(file)
+        if (changed.length) update(changed, false)
+      }),
+    )
+  }
+  let routeChanges = Promise.resolve()
+  const routeWatcher =
+    options.watch === false
+      ? undefined
+      : watch(appDir, { recursive: true }, (event, filename) => {
+          const path = filename ? resolve(appDir, filename.toString()) : undefined
+          if (
+            path &&
+            (path === typedRoutes.output || !options.projectRoutes.watches(path))
+          )
+            return
+          routeChanges = routeChanges
+            .then(async () => {
+              if (!watching) return
+              const reloaded = await options.projectRoutes.reload(path)
+              const rediscover = reloaded || !path || event === 'rename'
+              if (rediscover) typedRoutes.schedule()
+              else if (/\.[cm]?[jt]sx?$/.test(path)) typedRoutes.schedule(path)
+              update(path ? [path] : undefined, rediscover)
+            })
+            .catch((error: unknown) => console.error('[one] route update failed', error))
+        })
+  if (routeWatcher) {
+    watching = true
+    for (const directory of watchedFiles.keys()) watchDirectory(directory)
+    for (const directory of watchedDirectories) watchDirectory(directory)
+  }
+  const client = options.client
+  let spaDocument: string | undefined
+  return {
+    async fetch(
+      request: Request,
+      env?: WorkerContext['env'],
+      context?: WorkerContext['executionCtx'],
+      readStaticHtml?: ReadStaticHtml,
+    ) {
+      const response = await options.request?.(request)
+      if (response) return response
+      await routeChanges
+      const readHtml =
+        current.hasSpaDocuments && client
+          ? async (path: string) =>
+              path === spaDocumentPath
+                ? new Response((spaDocument ??= renderSpaDocument(client)))
+                : (readStaticHtml?.(path) ?? null)
+          : readStaticHtml
+      const { handler } = current
+      return handler.fetch(request, env, context, readHtml)
+    },
+    async fetchWorker(request: Request, read: () => Promise<Response>) {
+      await routeChanges
+      return current.handler.fetchWorker(request, read)
+    },
+    urlAssets: resources.assets,
+    stylesheet: environment.oneStyles.stylesheet,
+    clientModules(pathname: string) {
+      const { manifest } = current.info
+      const route = matchRoute(
+        manifest.pages.filter((route) => !route.slot && !route.intercept),
+        pathname,
+        { encodedParams: true },
+      )?.route
+      if (!route) return []
+      return [
+        ...(manifest.document ? [manifest.document] : []),
+        ...route.layouts.map(({ file }) => file),
+        route.file,
+      ].map((file) => resolve(appDir, file))
+    },
+    async close() {
+      watching = false
+      typedRoutes.close()
+      routeWatcher?.close()
+      await routeChanges
+      for (const watcher of watchers.values()) watcher.close()
+      watchers.clear()
+      await Promise.allSettled(activeBuilds)
+      await rm(outdir, { recursive: true, force: true })
+    },
+  }
+}

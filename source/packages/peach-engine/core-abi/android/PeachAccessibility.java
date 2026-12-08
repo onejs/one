@@ -1,0 +1,187 @@
+package dev.peach.core;
+
+import android.os.Build;
+import android.os.Bundle;
+import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.RadioButton;
+import android.widget.SeekBar;
+import android.widget.Switch;
+import android.widget.TextView;
+import java.nio.charset.StandardCharsets;
+import java.util.function.LongFunction;
+import java.util.function.LongSupplier;
+
+final class PeachAccessibility extends View.AccessibilityDelegate {
+  static final int ELEMENT = 1, HIDDEN = 2, DISABLED = 4, SELECTED = 8,
+      CHECKED = 16, MIXED = 32, GROUP = 256, EXCLUDED = 512, ACTIVATE = 1024;
+  private static final int ADJUST = 8192, UNCHECKED = 16384, EXPANDED = 32768, COLLAPSED = 65536,
+      LIVE_POLITE = 1048576, LIVE_ASSERTIVE = 2097152;
+  private static final int ACTION_START = 5;
+  private static final int ACTION_ACTIVATE = -1, ACTION_INCREMENT = -4, ACTION_DECREMENT = -5;
+  static final int ACTION_UNHANDLED = Integer.MIN_VALUE;
+
+  static final class Description {
+    final int flags;
+    final int role;
+    final byte[][] fields;
+    final float[] range;
+    final long[] labels;
+
+    Description(int flags, int role, byte[][] fields, float[] range, long[] labels) {
+      this.flags = flags;
+      this.role = role;
+      this.fields = fields;
+      this.range = range;
+      this.labels = labels;
+    }
+
+    String field(int index) {
+      byte[] value = fields[index];
+      return value == null ? null : new String(value, StandardCharsets.UTF_8);
+    }
+  }
+
+  private final LongSupplier core;
+  private final LongFunction<View> findView;
+  private final long node;
+
+  PeachAccessibility(LongSupplier core, long node, LongFunction<View> findView) {
+    this.core = core;
+    this.node = node;
+    this.findView = findView;
+  }
+
+  static void setImportance(View view, int flags) {
+    int importance = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO;
+    if ((flags & HIDDEN) != 0) importance = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS;
+    else if ((flags & EXCLUDED) != 0) importance = View.IMPORTANT_FOR_ACCESSIBILITY_NO;
+    else if ((flags & ELEMENT) != 0) importance = View.IMPORTANT_FOR_ACCESSIBILITY_YES;
+    if (view.getImportantForAccessibility() != importance)
+      view.setImportantForAccessibility(importance);
+    boolean group = (flags & (ELEMENT | GROUP)) != 0 && (flags & (HIDDEN | EXCLUDED)) == 0;
+    if (view.isScreenReaderFocusable() != group) view.setScreenReaderFocusable(group);
+    int live = (flags & LIVE_ASSERTIVE) != 0 ? View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
+        : (flags & LIVE_POLITE) != 0 ? View.ACCESSIBILITY_LIVE_REGION_POLITE
+        : View.ACCESSIBILITY_LIVE_REGION_NONE;
+    if (view.getAccessibilityLiveRegion() != live) view.setAccessibilityLiveRegion(live);
+  }
+
+  @Override public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfo info) {
+    super.onInitializeAccessibilityNodeInfo(view, info);
+    Description description = read(core.getAsLong(), node);
+    if (description == null) return;
+    populate(info, description);
+    if (description.labels != null) for (long handle : description.labels) {
+      View labelView = findView.apply(handle);
+      if (labelView == null || !labelView.isAttachedToWindow()) continue;
+      if (Build.VERSION.SDK_INT >= 36) info.addLabeledBy(labelView);
+      else { info.setLabeledBy(labelView); break; }
+    }
+  }
+
+  static void populate(AccessibilityNodeInfo info, Description description) {
+    int flags = description.flags;
+    String label = description.field(0);
+    String hint = description.field(1);
+    String value = description.field(2);
+    String id = description.field(3);
+    String role = description.field(4);
+    if (label != null) info.setContentDescription(label);
+    if (hint != null) info.setHintText(hint);
+    if (id != null) info.setViewIdResourceName(id);
+    if (Build.VERSION.SDK_INT >= 30 && value != null) info.setStateDescription(value);
+    if ((flags & DISABLED) != 0) info.setEnabled(false);
+    if ((flags & SELECTED) != 0) info.setSelected(true);
+    if (description.range != null) {
+      float[] range = description.range;
+      info.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(
+          AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT, range[0], range[1], range[2]));
+    }
+    if (Build.VERSION.SDK_INT >= 36 && (flags & (EXPANDED | COLLAPSED)) != 0)
+      info.setExpandedState((flags & EXPANDED) != 0 ? AccessibilityNodeInfo.EXPANDED_STATE_FULL
+          : AccessibilityNodeInfo.EXPANDED_STATE_COLLAPSED);
+    switch (description.role) {
+      case 1:
+      case 9:
+      case 10: info.setClassName(Button.class.getName()); break;
+      case 3: info.setClassName(ImageView.class.getName()); break;
+      case 4: info.setClassName(TextView.class.getName()); break;
+      case 5: info.setHeading(true); break;
+      case 6: info.setClassName(EditText.class.getName()); break;
+      case 7: info.setClassName(SeekBar.class.getName()); break;
+      case 8:
+      case 12:
+      case 13:
+        info.setClassName(description.role == 8 ? Switch.class.getName()
+            : description.role == 12 ? CheckBox.class.getName() : RadioButton.class.getName());
+        info.setCheckable(true);
+        break;
+    }
+    if ("menuitemcheckbox".equals(role)) info.setClassName(CheckBox.class.getName());
+    if ("menuitemradio".equals(role)) info.setClassName(RadioButton.class.getName());
+    if ((flags & (CHECKED | UNCHECKED | MIXED)) != 0) {
+      info.setCheckable(true);
+      if (Build.VERSION.SDK_INT >= 36)
+        info.setChecked((flags & MIXED) != 0 ? AccessibilityNodeInfo.CHECKED_STATE_PARTIAL
+            : (flags & CHECKED) != 0 ? AccessibilityNodeInfo.CHECKED_STATE_TRUE
+            : AccessibilityNodeInfo.CHECKED_STATE_FALSE);
+      else info.setChecked((flags & CHECKED) != 0);
+    }
+    if (!info.isEnabled()) return;
+    if ((flags & ACTIVATE) != 0) {
+      info.setClickable(true);
+      info.addAction(AccessibilityAction.ACTION_CLICK);
+    }
+    if ((flags & ADJUST) != 0) {
+      info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD);
+      info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD);
+    }
+    for (int index = ACTION_START; index < description.fields.length; index += 2) {
+      String name = description.field(index);
+      String actionLabel = description.field(index + 1);
+      int action = actionId(name, (index - ACTION_START) / 2);
+      if (action == AccessibilityAction.ACTION_CLICK.getId()) info.setClickable(true);
+      if (action == AccessibilityAction.ACTION_LONG_CLICK.getId()) info.setLongClickable(true);
+      info.addAction(new AccessibilityAction(action, actionLabel));
+    }
+  }
+
+  @Override public boolean performAccessibilityAction(View view, int action, Bundle arguments) {
+    long handle = core.getAsLong();
+    int index = actionIndex(read(handle, node), action);
+    return index == ACTION_UNHANDLED ? super.performAccessibilityAction(view, action, arguments)
+        : perform(handle, node, index);
+  }
+
+  static int actionIndex(Description description, int action) {
+    if (description == null || (description.flags & DISABLED) != 0) return ACTION_UNHANDLED;
+    for (int field = ACTION_START; field < description.fields.length; field += 2) {
+      int index = (field - ACTION_START) / 2;
+      if (actionId(description.field(field), index) == action) return index;
+    }
+    if (action == AccessibilityAction.ACTION_CLICK.getId() && (description.flags & ACTIVATE) != 0)
+      return ACTION_ACTIVATE;
+    if ((description.flags & ADJUST) != 0) {
+      if (action == AccessibilityAction.ACTION_SCROLL_FORWARD.getId()) return ACTION_INCREMENT;
+      if (action == AccessibilityAction.ACTION_SCROLL_BACKWARD.getId()) return ACTION_DECREMENT;
+    }
+    return ACTION_UNHANDLED;
+  }
+
+  private static int actionId(String name, int index) {
+    if ("activate".equals(name)) return AccessibilityAction.ACTION_CLICK.getId();
+    if ("longpress".equals(name)) return AccessibilityAction.ACTION_LONG_CLICK.getId();
+    if ("increment".equals(name)) return AccessibilityAction.ACTION_SCROLL_FORWARD.getId();
+    if ("decrement".equals(name)) return AccessibilityAction.ACTION_SCROLL_BACKWARD.getId();
+    return 0x7f130000 + index;
+  }
+
+  static native Description read(long core, long node);
+  static native boolean perform(long core, long node, int action);
+}

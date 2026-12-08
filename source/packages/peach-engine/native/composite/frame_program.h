@@ -1,0 +1,1637 @@
+#ifndef PEACH_COMPOSITE_FRAME_PROGRAM_H_
+#define PEACH_COMPOSITE_FRAME_PROGRAM_H_
+
+#include <webgpu/webgpu.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <unordered_map>
+#include <vector>
+
+#include "layer_types.h"
+#include "glass_input.h"
+#include "glass_rows.h"
+
+// the fixed frame programs of the gpu render server (plans/peach/perf/gpu-render-server.md, design
+// item 3): a layer's backing drawn as a textured quad under its transform and opacity, masked by
+// its corner shape, with its shadow under it. portable against webgpu.h so the mac render thread
+// and the browser compositor worker compile the same program. the caller owns the device, the
+// thread and how backings reach it, and passes the proc table its thread calls through (dawn.node
+// routes the global webgpu entry points to its wire client, so its render thread passes dawn's
+// native procs); any type with DawnProcTable's member names serves.
+namespace peach_composite {
+
+// reads a commit table; false when it is malformed
+bool readTable(const double* table, size_t length, Commit& out);
+
+// samples the program at epochMs into its kernel's values and each layer's bound fields into a
+// copy of its fields; true while the program can still move them
+bool sampleLayers(Commit& commit, double epochMs, std::vector<Layer>& sampled);
+
+// the core animation continuous corner of continuous_shape.h's kContinuousSdf, the same operations
+// in wgsl
+constexpr const char* kFrameShader = R"(
+struct Quad {
+  matrix: mat4x4f,
+  source: vec4f,
+)"
+  // top left, top right, bottom right, bottom left
+R"(
+  radii: vec4f,
+  size: vec2f,
+  continuous: f32,
+  opacity: f32,
+  shadow: f32,
+  sigma: f32,
+  screen: f32,
+  offset: vec2f,
+  shift: vec2f,
+  color: vec4f,
+  inkPoint: vec4f,
+  inkTransfer: vec4f,
+}
+@group(0) @binding(0) var<uniform> quad: Quad;
+@group(0) @binding(1) var backing: texture_2d<f32>;
+@group(0) @binding(2) var linear: sampler;
+@group(0) @binding(3) var platter: texture_2d<f32>;
+
+struct Varyings {
+  @builtin(position) position: vec4f,
+  @location(0) local: vec2f,
+}
+
+@vertex fn vertexMain(@builtin(vertex_index) index: u32) -> Varyings {
+  let corner = vec2f(f32(index & 1u), f32(index >> 1u));
+  let margin = select(0.0, 3.0 * quad.sigma, quad.shadow > 0.5);
+  let offset = select(vec2f(0.0), quad.offset, quad.shadow > 0.5);
+  let p = corner * (quad.size + 2.0 * margin) - margin;
+  var out: Varyings;
+  out.position = quad.matrix * vec4f(p + offset, 0.0, 1.0);
+  out.local = p;
+  return out;
+}
+
+fn toHalf(v: f32) -> f32 {
+  let a = abs(v);
+  if (a < 6.1e-5) { return 0.0; }
+  var e = floor(log2(a));
+  if (exp2(e) > a) { e -= 1.0; }
+  if (exp2(e + 1.0) <= a) { e += 1.0; }
+  let s = exp2(10.0 - e);
+  return sign(v) * floor(a * s + 0.5) / s;
+}
+
+fn continuousSdf(p: vec2f, halfSize: vec2f, radius: f32) -> f32 {
+  let ap = abs(p);
+  if (radius <= 0.0) {
+    let dd = ap - halfSize;
+    return max(dd.x, dd.y);
+  }
+  let cornerS = clamp(1.891557216644287 * (vec2f(1.5286649465560913) - halfSize / radius),
+                      vec2f(0.0), vec2f(1.0));
+  let rs = radius * 1.5286649465560913;
+  let rm = rs + (radius - rs) * max(cornerS.x, cornerS.y);
+  let q = ap - halfSize + rm;
+  let u = max(vec2f(0.0), (ap - halfSize + rs) / rs);
+  let L = length(u);
+  let mx = max(u.x, u.y);
+  let t = select(clamp(min(u.x, u.y) / mx, 0.0, 1.0), 0.0, mx == 0.0);
+  let poly = (((-0.9260540008544922 * t + 3.1560099124908447) * t - 3.6412200927734375) * t +
+              1.268030047416687) * t + 0.2685309946537018;
+  let f = (L + 1.0) - 1.0 / (1.0 - t * t * clamp(L, 0.0, 1.0) * poly);
+  let g = length(max(vec2f(0.0), u * 1.5286649 - 0.528665)) * 0.6541655659675598 + 0.3458344340324402;
+  let a = f + (g - f) * cornerS.x;
+  let b = f + (g - f) * cornerS.y;
+  let sgn = select(-1.0, 1.0, u.y > u.x);
+  let w = clamp(0.5 - sgn + sgn * t, 0.0, 1.0);
+  return min(max(q.x, q.y), 0.0) + rs * toHalf(a + (b - a) * w - 1.0);
+}
+
+fn circularSdf(p: vec2f, halfSize: vec2f, radius: f32) -> f32 {
+  let q = abs(p) - halfSize + radius;
+  return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+)"
+// abramowitz and stegun 7.1.26
+R"(
+fn erf(x: f32) -> f32 {
+  let s = sign(x);
+  let a = abs(x);
+  let t = 1.0 / (1.0 + 0.3275911 * a);
+  let y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t +
+                 0.254829592) * t * exp(-a * a);
+  return s * y;
+}
+
+@fragment fn fragmentMain(in: Varyings) -> @location(0) vec4f {
+)"
+  // a group samples its offscreen where the fragment lands; a backing samples its source rectangle
+R"(
+  let dimensions = vec2f(textureDimensions(backing));
+  let uv = select((quad.source.xy + clamp(in.local, vec2f(0.0), quad.size) / quad.size * quad.source.zw) /
+                  dimensions, (in.position.xy + quad.shift) / dimensions, quad.screen > 0.5);
+  var texel = textureSample(backing, linear, uv);
+  if (quad.inkPoint.z > 0.0 && quad.shadow < 0.5) {
+    let rgb = textureSampleLevel(platter, linear, quad.inkPoint.xy, 0.0).rgb;
+    let luma = dot(rgb, vec3f(0.299, 0.587, 0.114));
+    let level = quad.inkTransfer.x + quad.inkTransfer.y * luma;
+    let ink = clamp(vec3f(level) + (rgb - vec3f(luma)) * quad.inkTransfer.z, vec3f(0.0), vec3f(1.0));
+    texel = vec4f(ink * texel.a, texel.a);
+  }
+  if (quad.shadow < 0.5 && all(quad.radii == vec4f(0.0))) {
+    let pixel = max(vec2f(length(vec2f(dpdx(in.local.x), dpdy(in.local.x))),
+                          length(vec2f(dpdx(in.local.y), dpdy(in.local.y)))), vec2f(1e-4));
+)"
+    // independent edges retain full coverage at a pixel-aligned square corner
+R"(
+    let edge = clamp(min(in.local, quad.size - in.local) / pixel + vec2f(0.5), vec2f(0.0), vec2f(1.0));
+    return texel * (quad.opacity * edge.x * edge.y);
+  }
+  let halfSize = quad.size * 0.5;
+  let p = in.local - halfSize;
+)"
+  // each quadrant takes its corner, and the field is the same along both axes whichever it takes
+R"(
+  let pair = select(quad.radii.wz, quad.radii.xy, p.y < 0.0);
+  let radius = min(select(pair.y, pair.x, p.x < 0.0), min(halfSize.x, halfSize.y));
+  let d = select(circularSdf(p, halfSize, radius), continuousSdf(p, halfSize, radius),
+                 quad.continuous > 0.5);
+  if (quad.shadow > 0.5) {
+    let alpha = select(step(d, 0.0), 0.5 * (1.0 - erf(d / (quad.sigma * 1.4142135))), quad.sigma > 0.0);
+    return quad.color * (alpha * quad.opacity);
+  }
+  let coverage = clamp(0.5 - d / max(length(vec2f(dpdx(d), dpdy(d))), 1e-4), 0.0, 1.0);
+  return texel * (quad.opacity * coverage);
+}
+)";
+
+// one axis of a group's gaussian blur over its offscreen, two texels a sample through the linear
+// filter
+constexpr const char* kBlurShader = R"(
+struct Blur {
+  direction: vec2f,
+  sigma: f32,
+  taps: f32,
+  origin: vec2f,
+  invSize: vec2f,
+}
+@group(0) @binding(0) var<uniform> blur: Blur;
+@group(0) @binding(1) var source: texture_2d<f32>;
+@group(0) @binding(2) var linear: sampler;
+
+@vertex fn vertexMain(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+  let p = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
+  return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
+  let dimensions = vec2f(textureDimensions(source));
+  if (blur.sigma < 0.0) {
+    if (blur.sigma < -1.5) {
+      let uv = (position.xy - blur.origin) * blur.invSize;
+      return textureSampleLevel(source, linear, uv, 0.0);
+    }
+    let u = position.xy * blur.invSize;
+    let at = (blur.direction + u * blur.origin) / dimensions;
+    let minUv = (blur.direction + vec2f(0.5)) / dimensions;
+    let maxUv = (blur.direction + blur.origin - vec2f(0.5)) / dimensions;
+    let h = 0.5 / dimensions;
+    return 0.25 * (
+      textureSampleLevel(source, linear, clamp(at + vec2f(-h.x, -h.y), minUv, maxUv), 0.0) +
+      textureSampleLevel(source, linear, clamp(at + vec2f( h.x, -h.y), minUv, maxUv), 0.0) +
+      textureSampleLevel(source, linear, clamp(at + vec2f(-h.x,  h.y), minUv, maxUv), 0.0) +
+      textureSampleLevel(source, linear, clamp(at + vec2f( h.x,  h.y), minUv, maxUv), 0.0)
+    );
+  }
+  let at = position.xy / dimensions;
+  let normalize = blur.taps < 0.0;
+  let taps = abs(blur.taps);
+  var sum = textureSampleLevel(source, linear, at, 0.0);
+  var total = 1.0;
+  let k = -0.5 / (blur.sigma * blur.sigma);
+  for (var i = 1.0; i <= taps; i += 2.0) {
+    let w0 = exp(k * i * i);
+    let w1 = exp(k * (i + 1.0) * (i + 1.0));
+    let w = w0 + w1;
+    let d = blur.direction * ((i * w0 + (i + 1.0) * w1) / w) / dimensions;
+    let p0 = at + d;
+    let p1 = at - d;
+    if (!normalize || (p0.x >= 0.0 && p0.x <= 1.0 && p0.y >= 0.0 && p0.y <= 1.0)) {
+      sum += textureSampleLevel(source, linear, p0, 0.0) * w;
+      total += w;
+    }
+    if (!normalize || (p1.x >= 0.0 && p1.x <= 1.0 && p1.y >= 0.0 && p1.y <= 1.0)) {
+      sum += textureSampleLevel(source, linear, p1, 0.0) * w;
+      total += w;
+    }
+  }
+  return sum / total;
+}
+)";
+
+// a uikit material's recipe over its group's offscreen, blur.ts UI_MATERIAL_SKSL's operations
+constexpr const char* kMaterialShader = R"(
+struct Recipe {
+  curve: vec4f,
+  tint: vec4f,
+)"
+  // amount, saturation, brightness
+R"(
+  params: vec4f,
+}
+@group(0) @binding(0) var<uniform> recipe: Recipe;
+@group(0) @binding(1) var source: texture_2d<f32>;
+@group(0) @binding(2) var linear: sampler;
+
+@vertex fn vertexMain(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+  let p = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
+  return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fn f(t: f32) -> f32 {
+  let u = 1.0 - t;
+  return dot(recipe.curve, vec4f(u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t));
+}
+
+@fragment fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
+  let s = textureSampleLevel(source, linear, position.xy / vec2f(textureDimensions(source)), 0.0);
+  var c = s.rgb;
+  var l = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+  let v = f(l);
+  let amount = recipe.params.x;
+  c = mix(c, vec3f(v), amount);
+  l = mix(l, v, amount);
+  c = l + recipe.params.y * (c - l) + recipe.params.z;
+  if (recipe.tint.a > 0.0) { c = clamp(c, vec3f(0.0), vec3f(1.0)); }
+  return vec4f(mix(c, recipe.tint.rgb, recipe.tint.a), s.a);
+}
+)";
+
+// a color matrix group's recolor: what is under the group, unpremultiplied, through the matrix,
+// mixed in by the group's coverage, keeping what is under it's alpha. where what is under it is no
+// lighter than alt.w, alt's biases stand in for the rows' own
+constexpr const char* kColorMatrixShader = R"(
+struct Matrix {
+  r: vec4f,
+  g: vec4f,
+  b: vec4f,
+  alt: vec4f,
+  weight: vec4f,
+}
+@group(0) @binding(0) var<uniform> m: Matrix;
+@group(0) @binding(1) var coverage: texture_2d<f32>;
+@group(0) @binding(2) var under: texture_2d<f32>;
+
+@vertex fn vertexMain(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+  let p = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
+  return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
+  let at = vec2i(position.xy);
+  let dst = textureLoad(under, at, 0);
+  let src = textureLoad(coverage, at, 0);
+  let d = select(vec3f(0.0), dst.rgb / dst.a, dst.a > 0.0);
+  let bias = select(vec3f(m.r.w, m.g.w, m.b.w), m.alt.xyz,
+                    dot(d, vec3f(0.2126, 0.7152, 0.0722)) <= m.alt.w);
+  let v = clamp(vec3f(dot(m.r.xyz, d), dot(m.g.xyz, d), dot(m.b.xyz, d)) + bias, vec3f(0.0),
+                vec3f(1.0));
+  let weight = clamp(dot(m.weight, vec4f(d, 1.0)), 0.0, 1.0);
+  let factor = select(weight * src.a, 1.0, m.alt.w < -1.5);
+  return vec4f(mix(dst.rgb, v * dst.a, factor), dst.a);
+}
+)";
+
+// one quad's uniforms, as the shader's Quad lays them out
+struct QuadUniforms {
+  float matrix[16];
+  float source[4];
+  float radii[4];
+  float size[2];
+  float continuous, opacity, shadow, sigma, screen;
+  float unused;
+  float offset[2];
+  float shift[2];
+  float color[4];
+  float inkPoint[4];
+  float inkTransfer[4];
+};
+static_assert(sizeof(QuadUniforms) == 192, "the shader's Quad");
+constexpr uint64_t kQuadStride = 256;
+
+// the layer's layer-pixel to clip-space matrix on a width by height surface
+inline void layerToClip(const Layer& layer, uint32_t width, uint32_t height, double* out, double ox = 0,
+                        double oy = 0) {
+  const double* f = layer.fields;
+  const double s = f[kScale], ax = f[kAnchorX], ay = f[kAnchorY];
+  // scale about the anchor, then the base matrix, then the translation
+  const double local[16] = {s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, ax - s * ax, ay - s * ay, 0, 1};
+  const double moved[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, f[kTranslateX] - ox, f[kTranslateY] - oy, 0, 1};
+  const double clip[16] = {2.0 / width, 0, 0, 0, 0, -2.0 / height, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1};
+  double m[16];
+  multiply(f + kMatrix, local, m);
+  multiply(moved, m, m);
+  multiply(clip, m, out);
+}
+
+template <class Procs>
+class FrameProgram {
+ public:
+  FrameProgram(const Procs& procs, WGPUDevice device, WGPUTextureFormat target)
+      : procs_(procs), device_(device), glass_(procs, device, target), format_(target) {
+    procs_.deviceAddRef(device_);
+    queue_ = procs_.deviceGetQueue(device_);
+  }
+
+  ~FrameProgram() {
+    releaseOffscreens();
+    releaseBound();
+    if (uniforms_) procs_.bufferRelease(uniforms_);
+    if (colorMatrixPipeline_) procs_.renderPipelineRelease(colorMatrixPipeline_);
+    if (matrixLayout_) procs_.bindGroupLayoutRelease(matrixLayout_);
+    for (auto pipeline : quadPipelines_) {
+      if (pipeline) procs_.renderPipelineRelease(pipeline);
+    }
+    if (sampler_) procs_.samplerRelease(sampler_);
+    if (layout_) procs_.bindGroupLayoutRelease(layout_);
+    procs_.queueRelease(queue_);
+    procs_.deviceRelease(device_);
+  }
+  // drops the bind group of a view its owner is about to release. emdawnwebgpu's bind group holds
+  // the javascript view, not the handle, so a freed handle's address can name the next view made
+  void forget(WGPUTextureView view) {
+    const auto found = bound_.find(view);
+    if (found == bound_.end()) return;
+    procs_.bindGroupRelease(found->second.group);
+    bound_.erase(found);
+  }
+  // lets go of the offscreens, bind groups and glass captures, which the next encode makes again
+  void trim() {
+    releaseOffscreens();
+    glass_.trim();
+  }
+
+  FrameProgram(const FrameProgram&) = delete;
+  FrameProgram& operator=(const FrameProgram&) = delete;
+
+  // encodes the layers into the target texture (width by height pixels, usable as a copy
+  // source and a texture binding), clearing it. textures[i] is the backing of layers[i], null to skip it. a group draws
+  // the rows up to its end into an offscreen around its bounds, blurs it for a blur group,
+  // then draws it through its own shape. a material row draws the published glass its kTexture
+  // names over what is drawn under it. `content` moves whenever a backing's pixels may have changed.
+  void encode(WGPUCommandEncoder encoder, WGPUTexture texture, uint32_t width, uint32_t height,
+              const std::vector<Layer>& layers, const std::vector<WGPUTextureView>& textures,
+              const GlassMaterials& materials, uint64_t content, WGPUTexture singleBacking) {
+    if (offscreenWidth_ != width || offscreenHeight_ != height) trim();
+    offscreenWidth_ = width;
+    offscreenHeight_ = height;
+    glass_.frame();
+    if (copyFullBacking(encoder, texture, width, height, layers, singleBacking)) {
+      finishFrame();
+      return;
+    }
+    const auto view = procs_.textureCreateView(texture, nullptr);
+    ops_.clear();
+    staging_.clear();
+    materialOps_.clear();
+    inkRows_.clear();
+    displacementOps_.clear();
+    colorMatrixOps_.clear();
+    materials_ = &materials;
+    layers_ = &layers;
+    textures_ = &textures;
+    content_ = content;
+    prefixHash_ = 1469598103934665603ull ^ content_;
+    prefixHashed_ = 0;
+    root_ = view;
+    rootTexture_ = texture;
+    // a group takes an offscreen the size of the surface where it or a group in it draws glass, a
+    // displacement or a color matrix, whose programs read and write surface-sized targets
+    whole_.assign(layers.size(), false);
+    std::vector<size_t> open;
+    for (size_t i = 0; i < layers.size(); i++) {
+      const double kind = layers[i].fields[kKind], effect = layers[i].fields[kTexture];
+      if (kind == kBackingLayer && layers[i].fields[kInkMaterial] > 0)
+        inkRows_.try_emplace(static_cast<uint32_t>(layers[i].fields[kInkMaterial]), SIZE_MAX);
+      if (kind == kGroupLayer) open.push_back(i);
+      if (kind == kGroupEnd && !open.empty()) open.pop_back();
+      if (kind == kMaterialLayer ||
+          (kind == kGroupLayer && (effect == kDisplacementGroup || effect == kUIMaterialGroup ||
+                                   effect == kBackdropFilterGroup || recolors(effect))))
+        for (size_t group : open) whole_[group] = true;
+    }
+    spaceWidth_ = width;
+    spaceHeight_ = height;
+    seeds_.clear();
+    captureRows_.clear();
+    size_t at = 0;
+    build(layers, textures, at, layers.size(), Target{texture, view, 0, 0, width, height}, true,
+          {0, 0, width, height});
+    bound();
+
+    if (staging_.size() > capacity_) {
+      releaseBound();
+      if (uniforms_) procs_.bufferRelease(uniforms_);
+      capacity_ = std::max<uint64_t>(staging_.size(), 8 * kQuadStride);
+      WGPUBufferDescriptor bufferDesc = WGPU_BUFFER_DESCRIPTOR_INIT;
+      bufferDesc.size = capacity_;
+      bufferDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+      uniforms_ = procs_.deviceCreateBuffer(device_, &bufferDesc);
+    }
+    if (!staging_.empty()) procs_.queueWriteBuffer(queue_, uniforms_, 0, staging_.data(), staging_.size());
+
+    // merge consecutive plain draw passes that share the same target and scissor
+    size_t outOps = 0;
+    for (size_t i = 0; i < ops_.size(); ++i) {
+      Op& op = ops_[i];
+      const bool plain = op.material < 0 && !op.seed && op.displacement < 0 && op.colorMatrix < 0 &&
+                         !op.blur && !op.mask && !op.recipe;
+      if (plain && op.draws.empty() && !op.clear) continue;
+      if (plain && !op.clear && outOps > 0) {
+        Op& prev = ops_[outOps - 1];
+        const bool prevPlain = prev.material < 0 && !prev.seed && prev.displacement < 0 &&
+                               prev.colorMatrix < 0 && !prev.blur && !prev.mask && !prev.recipe;
+        if (prevPlain && prev.target == op.target &&
+            std::memcmp(prev.scissor, op.scissor, sizeof(prev.scissor)) == 0) {
+          prev.draws.insert(prev.draws.end(), op.draws.begin(), op.draws.end());
+          continue;
+        }
+      }
+      if (outOps != i) ops_[outOps] = std::move(op);
+      ++outOps;
+    }
+    ops_.resize(outOps);
+
+    for (const Op& op : ops_) {
+      if (op.material >= 0) {
+        const MaterialOp& m = materialOps_[op.material];
+        glass_.encode(encoder, m.ordinal, m.generation, *m.material, layers[m.row].fields, m.affine, m.clip,
+                      m.under, m.underTexture, m.target, op.target, m.width, m.height, m.layered,
+                      m.material->capture ? m.reads : m.area);
+        if (m.ink.texture) {
+          WGPUTexelCopyTextureInfo source = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+          source.texture = m.target;
+          source.origin = {m.ink.x, m.ink.y, 0};
+          WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+          destination.texture = m.ink.texture;
+          WGPUExtent3D extent = {m.ink.width, m.ink.height, 1};
+          procs_.commandEncoderCopyTextureToTexture(encoder, &source, &destination, &extent);
+        }
+        continue;
+      }
+      if (op.seed) {
+        if (op.scissor[2] == 0 || op.scissor[3] == 0) continue;
+        WGPUTexelCopyTextureInfo source = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        source.texture = op.seedFrom;
+        source.origin = {op.seedOrigin[0] + op.scissor[0], op.seedOrigin[1] + op.scissor[1], 0};
+        WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        destination.texture = op.seed;
+        destination.origin = {op.scissor[0], op.scissor[1], 0};
+        const WGPUExtent3D extent = {op.scissor[2], op.scissor[3], 1};
+        procs_.commandEncoderCopyTextureToTexture(encoder, &source, &destination, &extent);
+        continue;
+      }
+      if (op.displacement >= 0) {
+        const DisplacementOp& d = displacementOps_[op.displacement];
+        glass_.displace(encoder, op.target, d.content, d.width, d.height,
+                        layers[d.row].fields, d.affine, d.clip);
+        continue;
+      }
+      if (op.colorMatrix >= 0) {
+        recolor(encoder, op, colorMatrixOps_[op.colorMatrix]);
+        continue;
+      }
+      const bool draws = !op.draws.empty();
+      if (!draws && !op.clear) continue;
+      const auto pipeline = draws ? drawPipeline(op) : nullptr;
+      WGPURenderPassColorAttachment attachment = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+      attachment.view = op.target;
+      attachment.loadOp = op.clear ? WGPULoadOp_Clear : WGPULoadOp_Load;
+      attachment.storeOp = WGPUStoreOp_Store;
+      attachment.clearValue = {0, 0, 0, 0};
+      WGPURenderPassDescriptor passDesc = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+      passDesc.colorAttachmentCount = 1;
+      passDesc.colorAttachments = &attachment;
+      WGPURenderPassEncoder pass = procs_.commandEncoderBeginRenderPass(encoder, &passDesc);
+      procs_.renderPassEncoderSetScissorRect(pass, op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]);
+      if (draws) procs_.renderPassEncoderSetPipeline(pass, pipeline);
+      for (const Draw& draw : op.draws) {
+        const auto group = draw.ink ? createBindGroup(draw.texture, draw.ink) : bindGroup(draw.texture);
+        procs_.renderPassEncoderSetBindGroup(pass, 0, group, 1, &draw.offset);
+        procs_.renderPassEncoderDraw(pass, op.blur || op.recipe ? 3 : 4, 1, 0, 0);
+        if (draw.ink) procs_.bindGroupRelease(group);
+      }
+      procs_.renderPassEncoderEnd(pass);
+      procs_.renderPassEncoderRelease(pass);
+    }
+    finishFrame();
+    procs_.textureViewRelease(view);
+  }
+
+ private:
+  enum class QuadKind : size_t { plain, mask, blur, material };
+
+  bool copyFullBacking(WGPUCommandEncoder encoder, WGPUTexture target, uint32_t width, uint32_t height,
+                       const std::vector<Layer>& layers, WGPUTexture source) {
+    if (!source || source == target || layers.size() != 1) return false;
+    const double* f = layers.front().fields;
+    if (f[kKind] != kBackingLayer || f[kOpacity] != 1 || f[kScale] != 1 ||
+        f[kTranslateX] != 0 || f[kTranslateY] != 0 || f[kWidth] != width || f[kHeight] != height ||
+        f[kSource] != 0 || f[kSource+1] != 0 || f[kSource+2] != width || f[kSource+3] != height ||
+        f[kRadius] != 0 || f[kCornerRadii] != 0 || f[kCornerRadii+1] != 0 || f[kCornerRadii+2] != 0 ||
+        f[kShadowColor+3] != 0 || f[kInkMaterial] > 0)
+      return false;
+    static constexpr double identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    if (!std::equal(identity, identity + 16, f + kMatrix)) return false;
+    if (!(procs_.textureGetUsage(source) & WGPUTextureUsage_CopySrc) ||
+        !(procs_.textureGetUsage(target) & WGPUTextureUsage_CopyDst) ||
+        procs_.textureGetFormat(source) != procs_.textureGetFormat(target) ||
+        procs_.textureGetWidth(source) != width || procs_.textureGetHeight(source) != height ||
+        procs_.textureGetSampleCount(source) != 1 || procs_.textureGetSampleCount(target) != 1 ||
+        procs_.textureGetDepthOrArrayLayers(source) != 1 || procs_.textureGetDepthOrArrayLayers(target) != 1)
+      return false;
+    WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+    src.texture = source;
+    WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+    dst.texture = target;
+    const WGPUExtent3D size = {width, height, 1};
+    procs_.commandEncoderCopyTextureToTexture(encoder, &src, &dst, &size);
+    return true;
+  }
+
+  void finishFrame() {
+    glass_.flush();
+    // a bind group holds its view, so a view no draw used this encode lets go of its texture
+    for (auto it = bound_.begin(); it != bound_.end();) {
+      if (it->second.used) {
+        it->second.used = false;
+        ++it;
+      } else {
+        procs_.bindGroupRelease(it->second.group);
+        it = bound_.erase(it);
+      }
+    }
+    // an offscreen no group drew into for a while goes; its bind group went with the encode it
+    // last drew in
+    for (auto it = pool_.begin(); it != pool_.end();) {
+      if (it->used) {
+        it->busy = false;
+        it->used = false;
+        it->idle = 0;
+        ++it;
+      } else if (++it->idle > kPoolIdleEncodes) {
+        procs_.textureViewRelease(it->offscreen.view);
+        procs_.textureRelease(it->offscreen.texture);
+        it = pool_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+
+  struct Draw {
+    uint32_t offset;
+    WGPUTextureView texture;
+    WGPUTextureView ink = nullptr;
+  };
+  // a render pass: its target, whether it clears it, its scissor and its draws, or a material
+  // row's glass (materialOps_[material]) drawn into its target
+  struct Op {
+    WGPUTextureView target;
+    bool clear;
+    bool blur;
+    uint32_t scissor[4];
+    std::vector<Draw> draws;
+    int material = -1;
+    int displacement = -1;
+    int colorMatrix = -1;
+    // a copy of seedFrom as it stands into this texture, in place of a pass: its scissor in
+    // this texture, read from seedOrigin on in seedFrom
+    WGPUTexture seed = nullptr;
+    WGPUTexture seedFrom = nullptr;
+    uint32_t seedOrigin[2] = {0, 0};
+    // a mask's dst-in draws or a material recipe's pass, in place of quads or a blur
+    bool mask = false;
+    bool recipe = false;
+  };
+  struct ColorMatrixOp {
+    WGPUTexture target;
+    WGPUTextureView coverage;
+    uint32_t uniforms;
+    // non-null to read directly from this view instead of copying target into under_
+    WGPUTextureView sourceView = nullptr;
+  };
+  struct DisplacementOp {
+    size_t row;
+    WGPUTexture content;
+    uint32_t width, height;
+    double affine[6], clip[4];
+  };
+  struct Target {
+    WGPUTexture texture = nullptr;
+    WGPUTextureView view = nullptr;
+    uint32_t x = 0, y = 0, width = 0, height = 0;
+    WGPUTextureView reads = nullptr;
+    WGPUTexture readsTexture = nullptr;
+    // seeds_ entries filling this texture and the one it reads; -1 for one whole by construction
+    int seed = -1, readsSeed = -1;
+  };
+  struct MaterialOp {
+    size_t row, ordinal;
+    uint64_t generation;
+    const GlassMaterial* material;
+    WGPUTexture target;
+    // what it samples: the target it draws into as the rows before it leave it
+    WGPUTextureView under;
+    WGPUTexture underTexture;
+    uint32_t width, height;
+    double affine[6], clip[4];
+    bool layered;
+    // the target pixels the glass draws (left, top, right, bottom)
+    int area[4];
+    Target ink;
+    // a capture's pixels of what is under it that its variable blurs sample
+    int reads[4] = {0, 0, 0, 0};
+  };
+  // a seeded group's copy of what is under it, brought over only where its readers sample it:
+  // its own quad, the glass in it and the seeded groups in it (left, top, right, bottom)
+  struct Seed {
+    size_t op;
+    // the seed filling the texture it copies from
+    int parent;
+    uint32_t width, height;
+    bool whole = false;
+    int region[4] = {0, 0, 0, 0};
+    std::vector<size_t> captures;
+  };
+  struct Offscreen {
+    WGPUTexture texture = nullptr;
+    WGPUTextureView view = nullptr;
+  };
+  struct Pooled {
+    Offscreen offscreen;
+    uint32_t width, height;
+    bool busy = false, used = false;
+    int idle = 0;
+  };
+  struct Bound {
+    WGPUBindGroup group = nullptr;
+    bool used = false;
+  };
+
+  // the rows from `at` up to `end` (or their group's end) into `target`, as passes in ops_;
+  // `scissor` is in surface pixels
+  void build(const std::vector<Layer>& layers, const std::vector<WGPUTextureView>& textures, size_t& at,
+             size_t end, const Target& target, bool clear, const std::array<uint32_t, 4>& scissor) {
+    const std::array<uint32_t, 4> own = local(target, scissor);
+    Op current{target.view, clear, false, {own[0], own[1], own[2], own[3]}, {}};
+    for (; at < end; at++) {
+      const Layer& layer = layers[at];
+      const double kind = layer.fields[kKind];
+      if (kind == kGroupEnd) break;
+      if (kind == kBackingLayer && textures[at]) {
+        quad(current, layer, textures[at], target, false);
+      } else if (kind == kMaterialLayer) {
+        material(current, at, target, scissor);
+      } else if (kind == kGroupLayer) {
+        const double effect = layer.fields[kTexture];
+        if (effect == kPlainGroup && (!whole_[at] || !target.reads || target.reads == target.view)) {
+          Layer plainQuad = layer;
+          if (plainQuad.fields[kEffectParams + 2] > 0 && plainQuad.fields[kEffectParams + 3] > 0) {
+            const double ox = plainQuad.fields[kEffectParams], oy = plainQuad.fields[kEffectParams + 1];
+            const double s = plainQuad.fields[kScale], ax = plainQuad.fields[kAnchorX], ay = plainQuad.fields[kAnchorY];
+            const double lx = ox * s + ax - s * ax, ly = oy * s + ay - s * ay;
+            plainQuad.fields[kMatrix + 12] += plainQuad.fields[kMatrix] * lx + plainQuad.fields[kMatrix + 4] * ly;
+            plainQuad.fields[kMatrix + 13] += plainQuad.fields[kMatrix + 1] * lx + plainQuad.fields[kMatrix + 5] * ly;
+            plainQuad.fields[kAnchorX] = plainQuad.fields[kAnchorY] = 0;
+            plainQuad.fields[kWidth] = plainQuad.fields[kEffectParams + 2];
+            plainQuad.fields[kHeight] = plainQuad.fields[kEffectParams + 3];
+          }
+          std::array<uint32_t, 4> childScissor{};
+          if (passthroughPlainGroup(plainQuad, scissor, childScissor)) {
+            ++at;
+            if (childScissor[2] == 0 || childScissor[3] == 0) {
+              int depth = 1;
+              while (at < end && depth > 0) {
+                const double k = layers[at].fields[kKind];
+                if (k == kGroupLayer) ++depth;
+                else if (k == kGroupEnd) { --depth; if (depth == 0) break; }
+                ++at;
+              }
+              continue;
+            }
+            const bool passClear = current.clear && current.draws.empty() && childScissor == scissor;
+            if (passClear) {
+              current.clear = false;
+            } else if (!current.draws.empty() || current.clear) {
+              ops_.push_back(std::move(current));
+              current = Op{target.view, false, false, {own[0], own[1], own[2], own[3]}, {}};
+            }
+            build(layers, textures, at, end, target, passClear, childScissor);
+            continue;
+          }
+        }
+        ops_.push_back(std::move(current));
+        current = Op{target.view, false, false, {own[0], own[1], own[2], own[3]}, {}};
+        // a color matrix or displacement reads its target wherever it draws
+        if (target.seed >= 0 && effect != kPlainGroup && effect != kMaskGroup && effect != kBlurGroup &&
+            effect != kSurfaceGroup && effect != kBackdropFilterGroup && effect != kUIMaterialGroup)
+          seeds_[target.seed].whole = true;
+        if (effect == kBackdropFilterGroup) {
+          const size_t group = at++;
+          int depth = 1;
+          while (at < end && depth > 0) {
+            const double k = layers[at].fields[kKind];
+            if (k == kGroupLayer) ++depth;
+            else if (k == kGroupEnd) { --depth; if (depth == 0) break; }
+            ++at;
+          }
+          const std::array<uint32_t, 4> bounds = groupBounds(layer, 0);
+          const std::array<uint32_t, 4> srcRect = local(target, bounds);
+          if (srcRect[2] > 0 && srcRect[3] > 0) {
+            const uint32_t bx = target.x + srcRect[0], by = target.y + srcRect[1];
+            const uint32_t bw = srcRect[2], bh = srcRect[3];
+            Target content = take(bw, bh, bx, by);
+            Target spare = take(bw, bh, bx, by);
+            sample(target.seed, {static_cast<int>(srcRect[0]), static_cast<int>(srcRect[1]),
+                                 static_cast<int>(srcRect[0] + bw), static_cast<int>(srcRect[1] + bh)});
+            Op seed{content.view, false, false, {0, 0, bw, bh}, {}};
+            seed.seed = content.texture;
+            seed.seedFrom = target.texture;
+            seed.seedOrigin[0] = srcRect[0];
+            seed.seedOrigin[1] = srcRect[1];
+            ops_.push_back(std::move(seed));
+            const double bSigma = layer.fields[kEffectParams];
+            const int flags = static_cast<int>(layer.fields[kEffectParams + 1]);
+            const bool hasMatrix = (flags & 1) != 0;
+            const bool matrixBefore = (flags & 2) != 0;
+            const std::array<uint32_t, 4> full{0, 0, bw, bh};
+            Target* cur = &content;
+            Target* next = &spare;
+            auto runMatrix = [&]() {
+              float uniforms[20] = {};
+              for (int k = 0; k < 12; k++) uniforms[k] = static_cast<float>(layer.fields[kRecolor + k]);
+              uniforms[15] = -2.0f;
+              Op mat{next->view, true, false, {0, 0, bw, bh}, {}};
+              mat.colorMatrix = static_cast<int>(colorMatrixOps_.size());
+              colorMatrixOps_.push_back({cur->texture, cur->view, stage(uniforms, sizeof(uniforms)), cur->view});
+              ops_.push_back(std::move(mat));
+              std::swap(cur, next);
+            };
+            if (hasMatrix && matrixBefore) runMatrix();
+            if (bSigma > 0) {
+              blurRegion(*cur, *next, full, bSigma, true);
+            }
+            if (hasMatrix && !matrixBefore) runMatrix();
+            quad(current, layers[group], cur->view, target, true,
+                 static_cast<double>(target.x) - cur->x, static_cast<double>(target.y) - cur->y);
+            release(content);
+            release(spare);
+          }
+          continue;
+        }
+        const bool surface = effect == kSurfaceGroup;
+        const double scale = surface ? std::hypot(layer.fields[kMatrix], layer.fields[kMatrix + 1]) : 1;
+        const double sigma = surface ? (scale > 0 ? layer.fields[kEffectParams] / scale : 0)
+                                    : effect == kBlurGroup || effect == kUIMaterialGroup ? layer.fields[kEffectParams] : 0;
+        Layer groupQuad = layer;
+        if (effect == kPlainGroup && groupQuad.fields[kEffectParams + 2] > 0 && groupQuad.fields[kEffectParams + 3] > 0) {
+          const double ox = groupQuad.fields[kEffectParams], oy = groupQuad.fields[kEffectParams + 1];
+          const double s = groupQuad.fields[kScale], ax = groupQuad.fields[kAnchorX], ay = groupQuad.fields[kAnchorY];
+          const double lx = ox * s + ax - s * ax, ly = oy * s + ay - s * ay;
+          groupQuad.fields[kMatrix + 12] += groupQuad.fields[kMatrix] * lx + groupQuad.fields[kMatrix + 4] * ly;
+          groupQuad.fields[kMatrix + 13] += groupQuad.fields[kMatrix + 1] * lx + groupQuad.fields[kMatrix + 5] * ly;
+          groupQuad.fields[kAnchorX] = groupQuad.fields[kAnchorY] = 0;
+          groupQuad.fields[kWidth] = groupQuad.fields[kEffectParams + 2];
+          groupQuad.fields[kHeight] = groupQuad.fields[kEffectParams + 3];
+        }
+        const std::array<uint32_t, 4> bounds = surface
+            ? std::array<uint32_t, 4>{0, 0, static_cast<uint32_t>(layer.fields[kWidth]), static_cast<uint32_t>(layer.fields[kHeight])}
+            : groupBounds(groupQuad, 3 * sigma + 1);
+        const size_t group = at++;
+        const bool masked = effect == kMaskGroup && at < end && layers[at].fields[kKind] == kBackingLayer;
+        const size_t mask = masked ? at++ : 0;
+        const bool tinted = layer.fields[kRecolor + 10] > 0;
+        Target content = surface ? take(bounds[2], bounds[3], 0, 0) : acquire(group, bounds, sigma);
+        const bool spared = sigma > 0 || recolors(effect) || effect == kUIMaterialGroup;
+        const Target spare = !spared ? content : surface ? take(bounds[2], bounds[3], 0, 0) : acquire(group, bounds, sigma);
+        // a group that holds a backdrop reader, or whose effect reads what is under it, starts as
+        // that: its readers sample it as the rows before them leave it, as they would the root
+        // target, and its quad puts the same pixels back wherever no row drew
+        const bool seeded = !surface && seeds(effect) && whole_[group];
+        content.reads = surface || seeded ? content.view : target.reads;
+        content.readsTexture = surface || seeded ? content.texture : target.readsTexture;
+        if (seeded) {
+          content.seed = static_cast<int>(seeds_.size());
+          seeds_.push_back({ops_.size(), target.seed, content.width, content.height});
+          // its quad reads its bounds; a shadow or another effect reads past them
+          const double* own = layers[group].fields;
+          if ((effect == kPlainGroup || effect == kMaskGroup) && own[kShadowSigma] <= 0 && own[kShadowColor + 3] <= 0) {
+            const std::array<uint32_t, 4> drawn = local(content, bounds);
+            sample(content.seed, {static_cast<int>(drawn[0]), static_cast<int>(drawn[1]),
+                                  static_cast<int>(drawn[0] + drawn[2]), static_cast<int>(drawn[1] + drawn[3])});
+          } else {
+            seeds_[content.seed].whole = true;
+          }
+        }
+        content.readsSeed = seeded ? content.seed : surface ? -1 : target.readsSeed;
+        if (seeded) {
+          Op seed{content.view, false, false, {0, 0, content.width, content.height}, {}};
+          seed.seed = content.texture;
+          seed.seedFrom = target.texture;
+          ops_.push_back(std::move(seed));
+        }
+        // a surface's rows are in its own pixels: its groups size and clamp to it, not the frame
+        const uint32_t outerWidth = spaceWidth_, outerHeight = spaceHeight_;
+        if (surface) {
+          spaceWidth_ = bounds[2];
+          spaceHeight_ = bounds[3];
+        }
+        build(layers, textures, at, end, content, !seeded, bounds);
+        spaceWidth_ = outerWidth;
+        spaceHeight_ = outerHeight;
+        const std::array<uint32_t, 4> area = local(content, bounds);
+        if (effect == kUIMaterialGroup) {
+          // the walk blurs a tinting material's capture before its recipe, any other's after
+          if (tinted) {
+            blurRegion(content, spare, area, sigma, false);
+            recipe(layer, content.view, spare.view, area);
+          } else {
+            recipe(layer, content.view, spare.view, area);
+            blurRegion(spare, content, area, sigma, false);
+          }
+        } else if (sigma > 0) {
+          blurRegion(content, spare, area, sigma, false);
+        }
+        if (surface) {
+          Layer backing = layers[group];
+          backing.fields[kSource] = backing.fields[kSource + 1] = 0;
+          backing.fields[kSource + 2] = content.width;
+          backing.fields[kSource + 3] = content.height;
+          quad(current, backing, content.view, target, false);
+        } else if (effect == kMaskGroup) {
+          // a mask not yet rastered keeps nothing
+          if (masked && textures[mask]) {
+            Op keep{content.view, false, false, {area[0], area[1], area[2], area[3]}, {}};
+            keep.mask = true;
+            quad(keep, layers[mask], textures[mask], content, false);
+            ops_.push_back(std::move(keep));
+            quad(current, layers[group], content.view, target, true, static_cast<double>(target.x) - content.x,
+                 static_cast<double>(target.y) - content.y);
+          }
+        } else if (effect == kUIMaterialGroup) {
+          quad(current, layers[group], spare.view, target, true, static_cast<double>(target.x) - spare.x,
+               static_cast<double>(target.y) - spare.y);
+        } else if (effect == kDisplacementGroup) {
+          displacement(current, group, content.texture, target, scissor);
+        } else if (recolors(effect)) {
+          colorMatrix(current, group, content, spare, target.texture, target.view, scissor, bounds);
+        } else {
+          quad(current, groupQuad, content.view, target, true, static_cast<double>(target.x) - content.x,
+               static_cast<double>(target.y) - content.y);
+        }
+        release(content);
+        if (spared) release(spare);
+      }
+    }
+    ops_.push_back(std::move(current));
+  }
+
+  // `scissor` (surface pixels: left, top, width, height) within `target`, in its pixels
+  static std::array<uint32_t, 4> local(const Target& target, const std::array<uint32_t, 4>& scissor) {
+    const uint32_t l = std::clamp(scissor[0], target.x, target.x + target.width);
+    const uint32_t t = std::clamp(scissor[1], target.y, target.y + target.height);
+    const uint32_t r = std::clamp(scissor[0] + scissor[2], l, target.x + target.width);
+    const uint32_t b = std::clamp(scissor[1] + scissor[3], t, target.y + target.height);
+    return {l - target.x, t - target.y, r - l, b - t};
+  }
+
+  // a group's offscreen: its bounds with a cleared margin the blur and the linear filter read as
+  // they would in the surface-sized offscreen, placed flush with a surface edge it reaches so a
+  // clamped read there matches too; the surface's size where the group needs it whole
+  Target acquire(size_t group, const std::array<uint32_t, 4>& bounds, double sigma) {
+    const uint32_t width = spaceWidth_, height = spaceHeight_;
+    if (whole_[group]) return take(width, height, 0, 0);
+    const double pad = std::ceil(3 * sigma) + 2;
+    const double l = std::max(0.0, bounds[0] - pad), t = std::max(0.0, bounds[1] - pad);
+    const double r = std::min<double>(width, bounds[0] + bounds[2] + pad);
+    const double b = std::min<double>(height, bounds[1] + bounds[3] + pad);
+    const auto bucket = [](double size, uint32_t limit) {
+      const uint32_t whole = static_cast<uint32_t>(std::max(1.0, size));
+      return std::min(limit, (whole + kPoolBucket - 1) / kPoolBucket * kPoolBucket);
+    };
+    const uint32_t w = bucket(r - l, width), h = bucket(b - t, height);
+    return take(w, h, std::min(static_cast<uint32_t>(l), width - w), std::min(static_cast<uint32_t>(t), height - h));
+  }
+
+  Target take(uint32_t w, uint32_t h, uint32_t x, uint32_t y) {
+    for (Pooled& pooled : pool_)
+      if (!pooled.busy && pooled.width == w && pooled.height == h) {
+        pooled.busy = pooled.used = true;
+        return {pooled.offscreen.texture, pooled.offscreen.view, x, y, w, h};
+      }
+    pool_.push_back({createOffscreen(w, h), w, h, true, true, 0});
+    const Offscreen& made = pool_.back().offscreen;
+    return {made.texture, made.view, x, y, w, h};
+  }
+
+  void release(const Target& target) {
+    for (Pooled& pooled : pool_)
+      if (pooled.offscreen.texture == target.texture) pooled.busy = false;
+  }
+
+  // one quad, its shadow first, sampling `texture` in its source rectangle or, for a group,
+  // where the fragment lands
+  // into `target`; a screen read samples where the fragment lands, `shiftX` and `shiftY` from
+  // the target's pixels to the texture's
+  void quad(Op& op, const Layer& layer, WGPUTextureView texture, const Target& target, bool screen,
+            double shiftX = 0, double shiftY = 0) {
+    const double* f = layer.fields;
+    QuadUniforms u = {};
+    double clip[16];
+    layerToClip(layer, target.width, target.height, clip, target.x, target.y);
+    for (int k = 0; k < 16; k++) u.matrix[k] = static_cast<float>(clip[k]);
+    for (int k = 0; k < 4; k++) u.source[k] = static_cast<float>(f[kSource + k]);
+    u.size[0] = static_cast<float>(f[kWidth]);
+    u.size[1] = static_cast<float>(f[kHeight]);
+    u.radii[0] = static_cast<float>(f[kRadius]);
+    for (int k = 0; k < 3; k++) u.radii[k + 1] = static_cast<float>(f[kCornerRadii + k]);
+    u.continuous = static_cast<float>(f[kContinuous]);
+    u.opacity = static_cast<float>(f[kOpacity]);
+    u.sigma = static_cast<float>(f[kShadowSigma]);
+    u.screen = screen ? 1 : 0;
+    u.shift[0] = static_cast<float>(shiftX);
+    u.shift[1] = static_cast<float>(shiftY);
+    u.offset[0] = static_cast<float>(f[kShadowX]);
+    u.offset[1] = static_cast<float>(f[kShadowY]);
+    for (int k = 0; k < 4; k++) u.color[k] = static_cast<float>(f[kShadowColor + k]);
+    if (f[kShadowSigma] > 0 || f[kShadowColor + 3] > 0) {
+      u.shadow = 1;
+      op.draws.push_back({stage(&u, sizeof(u)), texture});
+      u.shadow = 0;
+    }
+    WGPUTextureView ink = nullptr;
+    if (f[kKind] == kBackingLayer && f[kInkMaterial] > 0) {
+      const auto row = inkRows_.find(static_cast<uint32_t>(f[kInkMaterial]));
+      if (row != inkRows_.end() && row->second != SIZE_MAX) {
+        const auto& m = materialOps_[row->second];
+        const auto& a = m.affine;
+        const auto& crop = m.ink;
+        const auto& v = m.material->values;
+        u.inkPoint[0] = (a[0] * f[kInkPoint] + a[1] * f[kInkPoint + 1] + a[2] - crop.x) / crop.width;
+        u.inkPoint[1] = (a[3] * f[kInkPoint] + a[4] * f[kInkPoint + 1] + a[5] - crop.y) / crop.height;
+        u.inkPoint[2] = 1;
+        const int transfer = v[1] == 0 ? 0 : 3;
+        for (int i = 0; i < 3; ++i)
+          u.inkTransfer[i] = v[peach_glass_input::kUIKitInkFields[transfer + i]];
+        ink = crop.view;
+      }
+    }
+    op.draws.push_back({stage(&u, sizeof(u)), texture, ink});
+  }
+
+  // `rect` (left, top, right, bottom) grows `region` to cover it
+  static void grow(int* region, const int* rect) {
+    if (rect[2] <= rect[0] || rect[3] <= rect[1]) return;
+    if (region[2] <= region[0] || region[3] <= region[1]) {
+      std::copy(rect, rect + 4, region);
+      return;
+    }
+    region[0] = std::min(region[0], rect[0]);
+    region[1] = std::min(region[1], rect[1]);
+    region[2] = std::max(region[2], rect[2]);
+    region[3] = std::max(region[3], rect[3]);
+  }
+
+  // a reader samples `rect` of the texture seed `seed` fills
+  void sample(int seed, const std::array<int, 4>& rect) {
+    if (seed >= 0) grow(seeds_[seed].region, rect.data());
+  }
+
+  // each seed copies what its readers sample, its captures' reads included, and an inner seed's
+  // copy is a read of the texture it copies from; inner seeds come later, so they settle first
+  void bound() {
+    for (size_t i = seeds_.size(); i-- > 0;) {
+      Seed& seed = seeds_[i];
+      for (size_t capture : seed.captures) grow(seed.region, materialOps_[capture].reads);
+      const int w = static_cast<int>(seed.width), h = static_cast<int>(seed.height);
+      int* r = seed.region;
+      if (seed.whole) {
+        r[0] = r[1] = 0;
+        r[2] = w;
+        r[3] = h;
+      }
+      r[0] = std::clamp(r[0], 0, w);
+      r[1] = std::clamp(r[1], 0, h);
+      r[2] = std::clamp(r[2], r[0], w);
+      r[3] = std::clamp(r[3], r[1], h);
+      uint32_t* scissor = ops_[seed.op].scissor;
+      scissor[0] = r[0];
+      scissor[1] = r[1];
+      scissor[2] = r[2] - r[0];
+      scissor[3] = r[3] - r[1];
+      if (seed.parent < 0) continue;
+      if (seed.whole) seeds_[seed.parent].whole = true;
+      else grow(seeds_[seed.parent].region, r);
+    }
+  }
+
+  // a material row: what is drawn so far, then its glass over what its target reads, then, below
+  // full opacity, the glass's scratch layer at its opacity as the walk's seeded material layer
+  // composites
+  void material(Op& current, size_t row, const Target& into, const std::array<uint32_t, 4>& scissor) {
+    const WGPUTexture texture = into.texture;
+    const WGPUTextureView target = into.view;
+    const Layer& layer = (*layers_)[row];
+    const auto found = materials_->find(static_cast<uint32_t>(layer.fields[kTexture]));
+    if (found == materials_->end() || layer.fields[kOpacity] <= 0) return;
+    // the rows under it and the backings they draw; build walks rows in ascending order
+    for (; prefixHashed_ < row; ++prefixHashed_) {
+      const auto* bytes = reinterpret_cast<const uint8_t*>((*layers_)[prefixHashed_].fields);
+      constexpr size_t fieldBytes = sizeof((*layers_)[prefixHashed_].fields);
+      for (size_t offset = 0; offset + sizeof(uint64_t) <= fieldBytes; offset += sizeof(uint64_t)) {
+        uint64_t word = 0;
+        std::memcpy(&word, bytes + offset, sizeof(word));
+        prefixHash_ = (prefixHash_ ^ word) * 1099511628211ull;
+      }
+      const uint64_t textureWord = static_cast<uint64_t>(reinterpret_cast<uintptr_t>((*textures_)[prefixHashed_]));
+      prefixHash_ = (prefixHash_ ^ textureWord) * 1099511628211ull;
+    }
+    const uint64_t generation = prefixHash_;
+    MaterialOp m{row, materialOps_.size(), generation, found->second.get(), texture,
+                 into.reads ? into.reads : root_, into.reads ? into.readsTexture : rootTexture_,
+                 into.width, into.height, {}, {},
+                 layer.fields[kOpacity] < 1, {}};
+    if (m.material->capture) {
+      // a capture draws nothing: it keeps what is under it where the ops reach it
+      m.layered = false;
+      captureRows_[static_cast<uint32_t>(layer.fields[kMaterialId])] = m.ordinal;
+      if (into.readsSeed >= 0) seeds_[into.readsSeed].captures.push_back(m.ordinal);
+      Op capture{target, false, false, {scissor[0], scissor[1], scissor[2], scissor[3]}, {}};
+      capture.material = static_cast<int>(m.ordinal);
+      materialOps_.push_back(m);
+      ops_.push_back(std::move(current));
+      ops_.push_back(std::move(capture));
+      current = Op{target, false, false, {scissor[0], scissor[1], scissor[2], scissor[3]}, {}};
+      return;
+    }
+    placement(layer, scissor, m.affine, m.clip);
+    if (!glass_.area(*m.material, layer.fields, m.affine, m.clip, m.width, m.height, m.area)) return;
+    // what it samples: a variable blur its crop of its own target's reads or of its group's
+    // capture, other glass the capture's whole pyramid; and the target where it draws, which its
+    // layers and ink copy
+    sample(into.seed, {m.area[0], m.area[1], m.area[2], m.area[3]});
+    if (m.material->variable.empty()) {
+      if (into.readsSeed >= 0) seeds_[into.readsSeed].whole = true;
+    } else if (const double group = m.material->variable[kVariableGroup]; group != 0) {
+      const auto captured = captureRows_.find(static_cast<uint32_t>(group));
+      int crop[4];
+      if (captured != captureRows_.end()) {
+        MaterialOp& capture = materialOps_[captured->second];
+        if (glass_.crop(*m.material, layer.fields, m.affine, capture.width, capture.height, crop)) grow(capture.reads, crop);
+      }
+    } else if (int crop[4]; glass_.crop(*m.material, layer.fields, m.affine, m.width, m.height, crop)) {
+      sample(into.readsSeed, {crop[0], crop[1], crop[2], crop[3]});
+    }
+    const auto ink = inkRows_.find(found->first);
+    if (ink != inkRows_.end() && !m.layered && m.material->values[peach_glass_input::kUIKitHasInk] == 1) {
+      const uint32_t w = m.area[2] - m.area[0], h = m.area[3] - m.area[1];
+      m.ink = take(w, h, m.area[0], m.area[1]);
+      ink->second = m.ordinal;
+    }
+    Op glass{target, false, false, {scissor[0], scissor[1], scissor[2], scissor[3]}, {}};
+    glass.material = static_cast<int>(m.ordinal);
+    const bool layered = m.layered;
+    const size_t ordinal = m.ordinal;
+    materialOps_.push_back(m);
+    ops_.push_back(std::move(current));
+    ops_.push_back(std::move(glass));
+    current = Op{target, false, false, {scissor[0], scissor[1], scissor[2], scissor[3]}, {}};
+    if (!layered) return;
+    // the scratch layer where the glass drew, at its opacity
+    const int* area = materialOps_.back().area;
+    Layer over;
+    over.fields[kOpacity] = layer.fields[kOpacity];
+    over.fields[kScale] = 1;
+    for (int k = 0; k < 4; k++) over.fields[kMatrix + k * 5] = 1;
+    over.fields[kMatrix + 12] = area[0];
+    over.fields[kMatrix + 13] = area[1];
+    over.fields[kWidth] = area[2] - area[0];
+    over.fields[kHeight] = area[3] - area[1];
+    quad(current, over, glass_.layer(ordinal, m.width, m.height), into, true);
+  }
+
+  // a color matrix group: what is drawn so far, the group's coverage through its shape and opacity
+  // into its spare offscreen, then what is under it recolored where that coverage falls
+  void colorMatrix(Op& current, size_t row, const Target& content, const Target& spare,
+                   WGPUTexture texture, WGPUTextureView target, const std::array<uint32_t, 4>& scissor,
+                   const std::array<uint32_t, 4>& bounds) {
+    const Layer& layer = (*layers_)[row];
+    ops_.push_back(std::move(current));
+    Op mask{spare.view, true, false, {bounds[0], bounds[1], bounds[2], bounds[3]}, {}};
+    quad(mask, layer, content.view, spare, true);
+    ops_.push_back(std::move(mask));
+    float uniforms[20] = {};
+    if (layer.fields[kTexture] == kPlusVibrancyGroup) {
+      for (int c = 0; c < 3; c++) {
+        uniforms[c * 5] = 1;
+        uniforms[c * 4 + 3] = static_cast<float>(layer.fields[kRecolor + c]) - 1;
+        uniforms[12 + c] = static_cast<float>(layer.fields[kRecolor + 3 + c]);
+      }
+      uniforms[15] = static_cast<float>(layer.fields[kRecolor + 6]);
+      uniforms[19] = 1;
+    } else {
+      for (int k = 0; k < 12; k++) uniforms[k] = static_cast<float>(layer.fields[kRecolor + k]);
+      uniforms[15] = -1;
+      for (int k = 0; k < 4; k++) uniforms[16 + k] = static_cast<float>(layer.fields[kEffectParams + k]);
+    }
+    const uint32_t rl = std::max(bounds[0], scissor[0]), rt = std::max(bounds[1], scissor[1]);
+    const uint32_t rr = std::min(bounds[0] + bounds[2], scissor[0] + scissor[2]);
+    const uint32_t rb = std::min(bounds[1] + bounds[3], scissor[1] + scissor[3]);
+    Op recolor{target, false, false, {rl, rt, rr > rl ? rr - rl : 0, rb > rt ? rb - rt : 0}, {}};
+    recolor.colorMatrix = static_cast<int>(colorMatrixOps_.size());
+    colorMatrixOps_.push_back({texture, spare.view, stage(uniforms, sizeof(uniforms))});
+    ops_.push_back(std::move(recolor));
+    current = Op{target, false, false, {scissor[0], scissor[1], scissor[2], scissor[3]}, {}};
+  }
+
+  static constexpr WGPUBlendState kSourceOver{
+      {WGPUBlendOperation_Add, WGPUBlendFactor_One, WGPUBlendFactor_OneMinusSrcAlpha},
+      {WGPUBlendOperation_Add, WGPUBlendFactor_One, WGPUBlendFactor_OneMinusSrcAlpha}};
+  static constexpr WGPUBlendState kKeepByAlpha{
+      {WGPUBlendOperation_Add, WGPUBlendFactor_Zero, WGPUBlendFactor_SrcAlpha},
+      {WGPUBlendOperation_Add, WGPUBlendFactor_Zero, WGPUBlendFactor_SrcAlpha}};
+
+  WGPURenderPipeline makePipeline(WGPUBindGroupLayout layout, const char* shader,
+                                  WGPUPrimitiveTopology topology = WGPUPrimitiveTopology_TriangleList,
+                                  const WGPUBlendState* blend = nullptr) {
+    WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
+    wgsl.code = {shader, WGPU_STRLEN};
+    WGPUShaderModuleDescriptor moduleDesc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+    moduleDesc.nextInChain = &wgsl.chain;
+    const auto module = procs_.deviceCreateShaderModule(device_, &moduleDesc);
+    WGPUPipelineLayoutDescriptor layoutDesc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+    layoutDesc.bindGroupLayoutCount = 1;
+    layoutDesc.bindGroupLayouts = &layout;
+    const auto pipelineLayout = procs_.deviceCreatePipelineLayout(device_, &layoutDesc);
+
+    WGPUColorTargetState color = WGPU_COLOR_TARGET_STATE_INIT;
+    color.format = format_;
+    color.blend = blend;
+    WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
+    fragment.module = module;
+    fragment.entryPoint = {"fragmentMain", WGPU_STRLEN};
+    fragment.targetCount = 1;
+    fragment.targets = &color;
+    WGPURenderPipelineDescriptor desc = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+    desc.layout = pipelineLayout;
+    desc.vertex.module = module;
+    desc.vertex.entryPoint = {"vertexMain", WGPU_STRLEN};
+    desc.primitive.topology = topology;
+    desc.fragment = &fragment;
+    const auto pipeline = procs_.deviceCreateRenderPipeline(device_, &desc);
+    procs_.pipelineLayoutRelease(pipelineLayout);
+    procs_.shaderModuleRelease(module);
+    return pipeline;
+  }
+
+  void prepareQuadLayout() {
+    WGPUBindGroupLayoutEntry entries[4] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
+                                           WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
+                                           WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
+                                           WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT};
+    entries[0].binding = 0;
+    entries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+    entries[0].buffer.type = WGPUBufferBindingType_Uniform;
+    entries[0].buffer.hasDynamicOffset = true;
+    entries[0].buffer.minBindingSize = sizeof(QuadUniforms);
+    entries[1].binding = 1;
+    entries[1].visibility = WGPUShaderStage_Fragment;
+    entries[1].texture.sampleType = WGPUTextureSampleType_Float;
+    entries[1].texture.viewDimension = WGPUTextureViewDimension_2D;
+    entries[2].binding = 2;
+    entries[2].visibility = WGPUShaderStage_Fragment;
+    entries[2].sampler.type = WGPUSamplerBindingType_Filtering;
+    entries[3] = entries[1];
+    entries[3].binding = 3;
+    WGPUBindGroupLayoutDescriptor layoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    layoutDesc.entryCount = 4;
+    layoutDesc.entries = entries;
+    layout_ = procs_.deviceCreateBindGroupLayout(device_, &layoutDesc);
+
+    WGPUSamplerDescriptor samplerDesc = WGPU_SAMPLER_DESCRIPTOR_INIT;
+    samplerDesc.magFilter = WGPUFilterMode_Linear;
+    samplerDesc.minFilter = WGPUFilterMode_Linear;
+    sampler_ = procs_.deviceCreateSampler(device_, &samplerDesc);
+  }
+
+  WGPURenderPipeline quadPipeline(QuadKind kind) {
+    struct Program {
+      const char* shader;
+      WGPUPrimitiveTopology topology;
+      const WGPUBlendState* blend;
+    };
+    static constexpr std::array<Program, 4> programs{{
+        {kFrameShader, WGPUPrimitiveTopology_TriangleStrip, &kSourceOver},
+        {kFrameShader, WGPUPrimitiveTopology_TriangleStrip, &kKeepByAlpha},
+        {kBlurShader, WGPUPrimitiveTopology_TriangleList, nullptr},
+        {kMaterialShader, WGPUPrimitiveTopology_TriangleList, nullptr},
+    }};
+    const size_t index = static_cast<size_t>(kind);
+    auto& pipeline = quadPipelines_[index];
+    if (!pipeline) {
+      if (!layout_) prepareQuadLayout();
+      const auto& program = programs[index];
+      pipeline = makePipeline(layout_, program.shader, program.topology, program.blend);
+    }
+    return pipeline;
+  }
+
+  WGPURenderPipeline drawPipeline(const Op& op) {
+    if (op.blur) return quadPipeline(QuadKind::blur);
+    if (op.recipe) return quadPipeline(QuadKind::material);
+    if (op.mask) return quadPipeline(QuadKind::mask);
+    return quadPipeline(QuadKind::plain);
+  }
+
+  void makeColorMatrixPipeline() {
+    WGPUBindGroupLayoutEntry matrixEntries[3] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
+                                                 WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
+                                                 WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT};
+    matrixEntries[0].binding = 0;
+    matrixEntries[0].visibility = WGPUShaderStage_Fragment;
+    matrixEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
+    matrixEntries[0].buffer.hasDynamicOffset = true;
+    matrixEntries[0].buffer.minBindingSize = 80;
+    for (int k = 1; k < 3; k++) {
+      matrixEntries[k].binding = k;
+      matrixEntries[k].visibility = WGPUShaderStage_Fragment;
+      matrixEntries[k].texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;
+      matrixEntries[k].texture.viewDimension = WGPUTextureViewDimension_2D;
+    }
+    WGPUBindGroupLayoutDescriptor layoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    layoutDesc.entryCount = 3;
+    layoutDesc.entries = matrixEntries;
+    matrixLayout_ = procs_.deviceCreateBindGroupLayout(device_, &layoutDesc);
+    colorMatrixPipeline_ = makePipeline(matrixLayout_, kColorMatrixShader);
+  }
+
+  // copies what is under a color matrix group out of its target, then recolors it in place
+  void recolor(WGPUCommandEncoder encoder, const Op& op, const ColorMatrixOp& c) {
+    if (op.scissor[2] == 0 || op.scissor[3] == 0) return;
+    if (!colorMatrixPipeline_) makeColorMatrixPipeline();
+    WGPUTextureView underView = c.sourceView;
+    if (!underView) {
+      // a surface larger than the frame recolors past the frame's edge
+      const uint32_t needWidth = std::max(offscreenWidth_, op.scissor[0] + op.scissor[2]);
+      const uint32_t needHeight = std::max(offscreenHeight_, op.scissor[1] + op.scissor[3]);
+      if (under_.texture && (underWidth_ < needWidth || underHeight_ < needHeight)) {
+        procs_.textureViewRelease(under_.view);
+        procs_.textureRelease(under_.texture);
+        under_ = {};
+      }
+      if (!under_.texture) {
+        underWidth_ = needWidth;
+        underHeight_ = needHeight;
+        WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
+        descriptor.size = {needWidth, needHeight, 1};
+        descriptor.format = format_;
+        descriptor.usage = WGPUTextureUsage_CopyDst | WGPUTextureUsage_TextureBinding;
+        under_.texture = procs_.deviceCreateTexture(device_, &descriptor);
+        under_.view = procs_.textureCreateView(under_.texture, nullptr);
+      }
+      WGPUTexelCopyTextureInfo source = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+      source.texture = c.target;
+      source.origin = {op.scissor[0], op.scissor[1], 0};
+      WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+      destination.texture = under_.texture;
+      destination.origin = source.origin;
+      WGPUExtent3D extent = {op.scissor[2], op.scissor[3], 1};
+      procs_.commandEncoderCopyTextureToTexture(encoder, &source, &destination, &extent);
+      underView = under_.view;
+    }
+    WGPUBindGroupEntry entries[3] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
+                                     WGPU_BIND_GROUP_ENTRY_INIT};
+    entries[0].binding = 0;
+    entries[0].buffer = uniforms_;
+    entries[0].size = 80;
+    entries[1].binding = 1;
+    entries[1].textureView = c.coverage;
+    entries[2].binding = 2;
+    entries[2].textureView = underView;
+    WGPUBindGroupDescriptor groupDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    groupDesc.layout = matrixLayout_;
+    groupDesc.entryCount = 3;
+    groupDesc.entries = entries;
+    WGPUBindGroup group = procs_.deviceCreateBindGroup(device_, &groupDesc);
+    WGPURenderPassColorAttachment attachment = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+    attachment.view = op.target;
+    attachment.loadOp = op.clear ? WGPULoadOp_Clear : WGPULoadOp_Load;
+    attachment.storeOp = WGPUStoreOp_Store;
+    attachment.clearValue = {0, 0, 0, 0};
+    WGPURenderPassDescriptor passDesc = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+    passDesc.colorAttachmentCount = 1;
+    passDesc.colorAttachments = &attachment;
+    WGPURenderPassEncoder pass = procs_.commandEncoderBeginRenderPass(encoder, &passDesc);
+    procs_.renderPassEncoderSetScissorRect(pass, op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]);
+    procs_.renderPassEncoderSetPipeline(pass, colorMatrixPipeline_);
+    procs_.renderPassEncoderSetBindGroup(pass, 0, group, 1, &c.uniforms);
+    procs_.renderPassEncoderDraw(pass, 3, 1, 0, 0);
+    procs_.renderPassEncoderEnd(pass);
+    procs_.renderPassEncoderRelease(pass);
+    procs_.bindGroupRelease(group);
+  }
+
+  // a displacement group: what is drawn so far, then its content warped through the group's
+  // union field
+  void displacement(Op& current, size_t row, WGPUTexture content, const Target& target,
+                    const std::array<uint32_t, 4>& scissor) {
+    DisplacementOp d{row, content, target.width, target.height, {}, {}};
+    placement((*layers_)[row], scissor, d.affine, d.clip);
+    Op warp{target.view, false, false, {scissor[0], scissor[1], scissor[2], scissor[3]}, {}};
+    warp.displacement = static_cast<int>(displacementOps_.size());
+    displacementOps_.push_back(d);
+    ops_.push_back(std::move(current));
+    ops_.push_back(std::move(warp));
+    current = Op{target.view, false, false, {scissor[0], scissor[1], scissor[2], scissor[3]}, {}};
+  }
+
+  // a layer's layer pixel to target pixel affine (a, b, tx, c, d, ty) and the scissor as left,
+  // top, right, bottom
+  static void placement(const Layer& layer, const std::array<uint32_t, 4>& scissor, double* affine, double* clip) {
+    const double* f = layer.fields;
+    const double s = f[kScale], ax = f[kAnchorX], ay = f[kAnchorY];
+    const double local[16] = {s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, ax - s * ax, ay - s * ay, 0, 1};
+    double toTarget[16];
+    multiply(f + kMatrix, local, toTarget);
+    affine[0] = toTarget[0];
+    affine[1] = toTarget[4];
+    affine[2] = toTarget[12] + f[kTranslateX];
+    affine[3] = toTarget[1];
+    affine[4] = toTarget[5];
+    affine[5] = toTarget[13] + f[kTranslateY];
+    clip[0] = scissor[0];
+    clip[1] = scissor[1];
+    clip[2] = scissor[0] + scissor[2];
+    clip[3] = scissor[1] + scissor[3];
+  }
+
+  void blur(WGPUTextureView from, WGPUTextureView to, float x, float y, double sigma,
+            const std::array<uint32_t, 4>& bounds, bool normalize = false) {
+    double taps = std::ceil(3 * sigma);
+    if (normalize) {
+      taps = -std::min(taps, static_cast<double>(x != 0 ? bounds[2] : bounds[3]));
+    }
+    const float uniforms[8] = {x, y, static_cast<float>(sigma), static_cast<float>(taps), 0, 0, 0, 0};
+    ops_.push_back(Op{to, true, true, {bounds[0], bounds[1], bounds[2], bounds[3]},
+                      {{stage(uniforms, sizeof(uniforms)), from}}});
+  }
+
+  void resample(WGPUTextureView from, WGPUTextureView to, const std::array<float, 4>& srcRect,
+                const std::array<uint32_t, 4>& dstRect, bool downsample) {
+    const std::array<float, 8> uniforms = downsample
+        ? std::array<float, 8>{srcRect[0], srcRect[1], -1.0f, 0.0f, srcRect[2], srcRect[3],
+                               1.0f / static_cast<float>(dstRect[2]),
+                               1.0f / static_cast<float>(dstRect[3])}
+        : std::array<float, 8>{0.0f, 0.0f, -2.0f, 0.0f,
+                               static_cast<float>(dstRect[0]), static_cast<float>(dstRect[1]),
+                               1.0f / static_cast<float>(dstRect[2]),
+                               1.0f / static_cast<float>(dstRect[3])};
+    ops_.push_back(Op{to, true, true, {dstRect[0], dstRect[1], dstRect[2], dstRect[3]},
+                      {{stage(uniforms.data(), sizeof(uniforms)), from}}});
+  }
+
+  // downsample large blurs into a pyramid so wide retina blurs stay bounded in gpu taps
+  void blurRegion(const Target& src, const Target& scratch, const std::array<uint32_t, 4>& bounds,
+                  double sigma, bool normalize) {
+    const uint32_t bw = bounds[2], bh = bounds[3];
+    if (sigma <= 4.0 || bw < 16 || bh < 16) {
+      blur(src.view, scratch.view, 1, 0, sigma, bounds, normalize);
+      blur(scratch.view, src.view, 0, 1, sigma, bounds, normalize);
+      return;
+    }
+    std::vector<Target> levels;
+    uint32_t curW = std::max<uint32_t>(4, (bw + 1) / 2);
+    uint32_t curH = std::max<uint32_t>(4, (bh + 1) / 2);
+    levels.push_back(take(curW, curH, 0, 0));
+    resample(src.view, levels.back().view,
+             {static_cast<float>(bounds[0]), static_cast<float>(bounds[1]),
+              static_cast<float>(bw), static_cast<float>(bh)},
+             {0, 0, curW, curH}, true);
+    while (levels.size() < 4 && curW >= 16 && curH >= 16 &&
+           sigma / (static_cast<double>(bw) / curW) > 4.0 &&
+           sigma / (static_cast<double>(bh) / curH) > 4.0) {
+      const uint32_t prevW = curW, prevH = curH;
+      curW = std::max<uint32_t>(4, (curW + 1) / 2);
+      curH = std::max<uint32_t>(4, (curH + 1) / 2);
+      Target next = take(curW, curH, 0, 0);
+      resample(levels.back().view, next.view,
+               {0.0f, 0.0f, static_cast<float>(prevW), static_cast<float>(prevH)},
+               {0, 0, curW, curH}, true);
+      levels.push_back(next);
+    }
+    const double sigmaX = sigma / (static_cast<double>(bw) / curW);
+    const double sigmaY = sigma / (static_cast<double>(bh) / curH);
+    Target tmp = take(curW, curH, 0, 0);
+    const std::array<uint32_t, 4> small{0, 0, curW, curH};
+    blur(levels.back().view, tmp.view, 1, 0, sigmaX, small, normalize);
+    blur(tmp.view, levels.back().view, 0, 1, sigmaY, small, normalize);
+    release(tmp);
+    resample(levels.back().view, src.view,
+             {0.0f, 0.0f, static_cast<float>(curW), static_cast<float>(curH)},
+             bounds, false);
+    for (const Target& level : levels) release(level);
+  }
+
+  // a material group's recipe from `from` into `to` over `bounds`
+  void recipe(const Layer& layer, WGPUTextureView from, WGPUTextureView to, const std::array<uint32_t, 4>& bounds) {
+    const double* r = layer.fields + kRecolor;
+    const float uniforms[12] = {
+        static_cast<float>(r[0]), static_cast<float>(r[1]), static_cast<float>(r[2]),  static_cast<float>(r[3]),
+        static_cast<float>(r[7]), static_cast<float>(r[8]), static_cast<float>(r[9]),  static_cast<float>(r[10]),
+        static_cast<float>(r[4]), static_cast<float>(r[5]), static_cast<float>(r[6]), 0};
+    Op pass{to, true, false, {bounds[0], bounds[1], bounds[2], bounds[3]}, {{stage(uniforms, sizeof(uniforms)), from}}};
+    pass.recipe = true;
+    ops_.push_back(std::move(pass));
+  }
+
+  uint32_t stage(const void* data, size_t size) {
+    const uint32_t offset = static_cast<uint32_t>(staging_.size());
+    staging_.resize(offset + kQuadStride, 0);
+    std::memcpy(staging_.data() + offset, data, size);
+    return offset;
+  }
+
+  // an opaque axis-aligned rectangular plain group with integer edges draws directly into its target
+  bool passthroughPlainGroup(const Layer& layer, const std::array<uint32_t, 4>& scissor,
+                             std::array<uint32_t, 4>& out) const {
+    const double* f = layer.fields;
+    if (f[kOpacity] != 1.0) return false;
+    if (f[kShadowSigma] != 0.0 || f[kShadowColor + 3] != 0.0) return false;
+    if (f[kRadius] != 0.0 || f[kCornerRadii] != 0.0 || f[kCornerRadii + 1] != 0.0 ||
+        f[kCornerRadii + 2] != 0.0)
+      return false;
+    const double* m = f + kMatrix;
+    const double s = f[kScale];
+    if (m[1] != 0.0 || m[4] != 0.0 || m[3] != 0.0 || m[7] != 0.0 || m[15] != 1.0) return false;
+    const double sx = m[0] * s, sy = m[5] * s;
+    if (!(sx > 0.0 && sy > 0.0)) return false;
+    const double ax = f[kAnchorX], ay = f[kAnchorY];
+    const double l = m[12] + m[0] * (ax - s * ax) + f[kTranslateX];
+    const double t = m[13] + m[5] * (ay - s * ay) + f[kTranslateY];
+    const double r = l + sx * f[kWidth];
+    const double b = t + sy * f[kHeight];
+    const double sl = scissor[0], st = scissor[1];
+    const double sr = sl + scissor[2], sb = st + scissor[3];
+    const auto aligned = [](double v, double lo, double hi) {
+      return v <= lo || v >= hi || std::fabs(v - std::round(v)) < 1e-3;
+    };
+    if (!aligned(l, sl, sr) || !aligned(r, sl, sr) || !aligned(t, st, sb) || !aligned(b, st, sb))
+      return false;
+    const double cl = std::clamp(std::round(l), sl, sr);
+    const double ct = std::clamp(std::round(t), st, sb);
+    const double cr = std::clamp(std::round(r), cl, sr);
+    const double cb = std::clamp(std::round(b), ct, sb);
+    out = {static_cast<uint32_t>(cl), static_cast<uint32_t>(ct),
+           static_cast<uint32_t>(cr - cl), static_cast<uint32_t>(cb - ct)};
+    return true;
+  }
+
+  // the surface pixels a group's shape covers, grown by `margin`, as a scissor
+  std::array<uint32_t, 4> groupBounds(const Layer& layer, double margin) const {
+    double clip[16];
+    layerToClip(layer, spaceWidth_, spaceHeight_, clip);
+    double left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
+    for (int corner = 0; corner < 4; corner++) {
+      const double x = (corner & 1) * layer.fields[kWidth], y = (corner >> 1) * layer.fields[kHeight];
+      const double w = clip[3] * x + clip[7] * y + clip[15];
+      const double px = (clip[0] * x + clip[4] * y + clip[12]) / w;
+      const double py = (clip[1] * x + clip[5] * y + clip[13]) / w;
+      const double sx = (px + 1) * 0.5 * spaceWidth_, sy = (1 - py) * 0.5 * spaceHeight_;
+      left = std::min(left, sx);
+      right = std::max(right, sx);
+      top = std::min(top, sy);
+      bottom = std::max(bottom, sy);
+    }
+    const double l = std::clamp(std::floor(left - margin), 0.0, static_cast<double>(spaceWidth_));
+    const double t = std::clamp(std::floor(top - margin), 0.0, static_cast<double>(spaceHeight_));
+    const double r = std::clamp(std::ceil(right + margin), l, static_cast<double>(spaceWidth_));
+    const double b = std::clamp(std::ceil(bottom + margin), t, static_cast<double>(spaceHeight_));
+    return {static_cast<uint32_t>(l), static_cast<uint32_t>(t), static_cast<uint32_t>(r - l),
+            static_cast<uint32_t>(b - t)};
+  }
+
+  // a texture's quad bind group, kept while encodes keep drawing it
+  WGPUBindGroup bindGroup(WGPUTextureView texture) {
+    Bound& bound = bound_[texture];
+    bound.used = true;
+    if (!bound.group) bound.group = createBindGroup(texture, texture);
+    return bound.group;
+  }
+
+  WGPUBindGroup createBindGroup(WGPUTextureView texture, WGPUTextureView ink) {
+    WGPUBindGroupEntry entries[4] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
+                                     WGPU_BIND_GROUP_ENTRY_INIT,
+                                     WGPU_BIND_GROUP_ENTRY_INIT};
+    entries[0].binding = 0;
+    entries[0].buffer = uniforms_;
+    entries[0].size = sizeof(QuadUniforms);
+    entries[1].binding = 1;
+    entries[1].textureView = texture;
+    entries[2].binding = 2;
+    entries[2].sampler = sampler_;
+    entries[3].binding = 3;
+    entries[3].textureView = ink;
+    WGPUBindGroupDescriptor groupDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    groupDesc.layout = layout_;
+    groupDesc.entryCount = 4;
+    groupDesc.entries = entries;
+    return procs_.deviceCreateBindGroup(device_, &groupDesc);
+  }
+
+  void releaseBound() {
+    for (const auto& [_, bound] : bound_) procs_.bindGroupRelease(bound.group);
+    bound_.clear();
+  }
+
+  Offscreen createOffscreen(uint32_t width, uint32_t height) {
+    WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    descriptor.size = {width, height, 1};
+    descriptor.format = format_;
+    descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding |
+                       WGPUTextureUsage_CopySrc | WGPUTextureUsage_CopyDst;
+    Offscreen out;
+    out.texture = procs_.deviceCreateTexture(device_, &descriptor);
+    out.view = procs_.textureCreateView(out.texture, nullptr);
+    return out;
+  }
+
+  void releaseOffscreens() {
+    releaseBound();
+    for (const Pooled& pooled : pool_) {
+      procs_.textureViewRelease(pooled.offscreen.view);
+      procs_.textureRelease(pooled.offscreen.texture);
+    }
+    pool_.clear();
+    if (under_.texture) {
+      procs_.textureViewRelease(under_.view);
+      procs_.textureRelease(under_.texture);
+      under_ = {};
+    }
+  }
+
+  const Procs& procs_;
+  WGPUDevice device_;
+  GlassRows<Procs> glass_;
+  // this encode's material rows and what they read
+  std::vector<MaterialOp> materialOps_;
+  std::unordered_map<uint32_t, size_t> inkRows_;
+  std::vector<DisplacementOp> displacementOps_;
+  const GlassMaterials* materials_ = nullptr;
+  const std::vector<Layer>* layers_ = nullptr;
+  const std::vector<WGPUTextureView>* textures_ = nullptr;
+  uint64_t content_ = 0;
+  uint64_t prefixHash_ = 0;
+  size_t prefixHashed_ = 0;
+  WGPUTextureView root_ = nullptr;
+  WGPUTexture rootTexture_ = nullptr;
+  WGPUQueue queue_ = nullptr;
+  std::array<WGPURenderPipeline, 4> quadPipelines_{};
+  WGPURenderPipeline colorMatrixPipeline_ = nullptr;
+  WGPUBindGroupLayout matrixLayout_ = nullptr;
+  // what is under a color matrix group, copied out of its target
+  Offscreen under_;
+  std::vector<ColorMatrixOp> colorMatrixOps_;
+  WGPUTextureFormat format_ = WGPUTextureFormat_Undefined;
+  WGPUBindGroupLayout layout_ = nullptr;
+  WGPUSampler sampler_ = nullptr;
+  WGPUBuffer uniforms_ = nullptr;
+  uint64_t capacity_ = 0;
+  std::vector<uint8_t> staging_;
+  std::vector<Op> ops_;
+  std::unordered_map<WGPUTextureView, Bound> bound_;
+  // group offscreens by size, each drawn by one group at a time
+  std::vector<Pooled> pool_;
+  static constexpr uint32_t kPoolBucket = 64;
+  static constexpr int kPoolIdleEncodes = 120;
+  // the groups this encode draws into a surface-sized offscreen, by row
+  std::vector<bool> whole_;
+  std::vector<Seed> seeds_;
+  // the capture material ops this frame by material id, which variable blurs name as their group
+  std::unordered_map<uint32_t, size_t> captureRows_;
+  uint32_t offscreenWidth_ = 0;
+  uint32_t offscreenHeight_ = 0;
+  // the pixel space the walk is in: the frame, or the surface whose rows it is building
+  uint32_t spaceWidth_ = 0;
+  uint32_t spaceHeight_ = 0;
+  uint32_t underWidth_ = 0;
+  uint32_t underHeight_ = 0;
+};
+
+}  // namespace peach_composite
+
+#endif  // PEACH_COMPOSITE_FRAME_PROGRAM_H_

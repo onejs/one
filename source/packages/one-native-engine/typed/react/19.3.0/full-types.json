@@ -1,0 +1,15 @@
+{
+  "format": 2,
+  "name": "react",
+  "version": "19.3.0",
+  "when": {
+    "process.env.NODE_ENV": "production"
+  },
+  "basis": {},
+  "lay": {
+    "cjs/react-compiler-runtime.production.js": "f7d518f5c043cd008514b4fd8c665a9d2fa5686bd36c6e7d44d78187c0438700",
+    "cjs/react-jsx-runtime.production.js": "1e46f15002696985e80c61d47aaa30dabb03c954270a690f5f7dfbbacfa9002b",
+    "cjs/react.production.js": "6b28feb9dbe9781ab1e1b64dea7b29a7c70f03d2dc10eaa966363053d8a9b4e5"
+  },
+  "needs": []
+}

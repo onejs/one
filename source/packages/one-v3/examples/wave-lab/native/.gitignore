@@ -1,0 +1,6 @@
+/generated/
+/.one-native-source.json
+/.one-native-source.swift.txt
+/app/*.d.swift.ts
+/app/routes.d.ts
+/WaveLab.xcodeproj/

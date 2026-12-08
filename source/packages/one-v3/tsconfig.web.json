@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "moduleSuffixes": [".web", ""],
+    "types": ["node", "vite/client", "bun", "@webgpu/types"],
+    "lib": ["dom", "dom.iterable", "esnext", "webworker"],
+    "allowArbitraryExtensions": true
+  },
+  "files": ["src/index.tsx", "env.d.ts"],
+  "include": []
+}

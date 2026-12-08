@@ -1,0 +1,3 @@
+#!/bin/sh
+unset BUN_BE_BUN
+exec "${ONE_CLI_PREFIX:-$HOME/.local}/bin/one" "$@"

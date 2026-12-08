@@ -1,0 +1,1668 @@
+import { execFileSync } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, dirname, join, relative, resolve } from 'node:path'
+import { frameworkFile } from '@one/bundler/framework-files'
+import { defaultIOSPurposeStrings } from './iosPurposeStrings'
+import type { OneNativeApp } from '@one/bundler/project-options'
+import type { NativeAppManifest } from 'one/native'
+
+type PlistValue = string | number | boolean | Date | PlistValue[] | Plist
+type Plist = { [key: string]: PlistValue }
+
+const portrait = [
+  'UIInterfaceOrientationPortrait',
+  'UIInterfaceOrientationPortraitUpsideDown',
+]
+const landscape = [
+  'UIInterfaceOrientationLandscapeLeft',
+  'UIInterfaceOrientationLandscapeRight',
+]
+const widgetsDirectory = frameworkFile('packages/one-v3/native/ios-widgets/')
+const shareTargetDirectory = frameworkFile(
+  'packages/one-v3/native/apple/ios/ShareTarget/',
+)
+
+function appIconPreviewName(name?: string) {
+  return `AppIconPreview${name ?? 'Primary'}`
+}
+
+export const DEFAULT_LAUNCH_SCREEN_WIDTH = 200
+
+export function iosLaunchScreenConfig(splash?: NonNullable<NativeAppManifest['splash']>) {
+  if (!splash) return null
+  return {
+    width: splash.width ?? DEFAULT_LAUNCH_SCREEN_WIDTH,
+    cover: splash.resizeMode === 'cover',
+    backgroundImage: Boolean(splash.backgroundImage),
+    backgroundColor: splash.backgroundColor,
+    darkBackgroundColor: splash.dark?.backgroundColor ?? splash.backgroundColor,
+  }
+}
+
+export function iosAppIconPreviews(app?: NativeAppManifest) {
+  if (!app?.icon || !app.alternateIcons) return
+  return [undefined, ...Object.keys(app.alternateIcons)].map((name) => ({
+    name,
+    ios: appIconPreviewName(name),
+  }))
+}
+
+function xml(text: string): string {
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
+
+function plistNode(value: PlistValue, productName?: string): string {
+  if (typeof value === 'string') {
+    const text = productName ? value.replaceAll('$(PRODUCT_NAME)', productName) : value
+    return `<string>${xml(text)}</string>`
+  }
+  if (typeof value === 'boolean') return value ? '<true/>' : '<false/>'
+  if (typeof value === 'number') {
+    const tag = Number.isInteger(value) ? 'integer' : 'real'
+    return `<${tag}>${value}</${tag}>`
+  }
+  if (value instanceof Date)
+    return `<date>${value.toISOString().replace(/\.\d{3}Z$/, 'Z')}</date>`
+  if (Array.isArray(value))
+    return `<array>${value.map((child) => plistNode(child, productName)).join('')}</array>`
+  return `<dict>${Object.entries(value)
+    .map(([key, child]) => `<key>${xml(key)}</key>${plistNode(child, productName)}`)
+    .join('')}</dict>`
+}
+
+export function writePlist(path: string, value: Plist, productName?: string) {
+  const contents = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+${plistNode(value, productName)}
+</plist>
+`
+  writeText(path, contents)
+}
+
+function writeText(path: string, contents: string) {
+  if (!existsSync(path) || readFileSync(path, 'utf8') !== contents) {
+    writeFileSync(path, contents)
+  }
+}
+
+export function simulatorEntitlementLinkFlags(
+  output: string,
+  bundleId: string,
+  appGroups: readonly string[] = [],
+  pushEnvironment?: 'development' | 'production',
+) {
+  // the simulator reads iOS entitlements from the Mach-O section.
+  const entitlements = join(output, 'OneSimulator.entitlements')
+  writePlist(entitlements, {
+    'application-identifier': bundleId,
+    'keychain-access-groups': [bundleId],
+    ...(appGroups.length
+      ? { 'com.apple.security.application-groups': [...appGroups] }
+      : {}),
+    ...(pushEnvironment ? { 'aps-environment': pushEnvironment } : {}),
+  })
+  return [
+    '-Xlinker',
+    '-sectcreate',
+    '-Xlinker',
+    '__TEXT',
+    '-Xlinker',
+    '__entitlements',
+    '-Xlinker',
+    entitlements,
+  ]
+}
+
+export function iosAppGroups(app?: OneNativeApp): string[] {
+  const ios = app?.ios
+  const configured = ios?.entitlements?.['com.apple.security.application-groups']
+  const groups = Array.isArray(configured)
+    ? configured.filter((group): group is string => typeof group === 'string')
+    : []
+  if (ios?.widgets) groups.push(ios.widgets.appGroup)
+  if (ios?.shareExtension) groups.push(ios.shareExtension.appGroup)
+  return [...new Set(groups)]
+}
+
+export function iosPushEnvironment(app?: NativeAppManifest) {
+  if (app?.notifications?.push || app?.ios?.widgets?.pushNotifications)
+    return app.notifications?.apsEnvironment ?? 'development'
+}
+
+export function validateIOSAppManifest(app: NativeAppManifest) {
+  if (typeof app.name !== 'string' || !/^[a-z][a-z0-9_]*$/i.test(app.name)) {
+    throw new Error(
+      'app.name must start with a letter: its letters, digits and underscores name the executable',
+    )
+  }
+  if (!app.ios || !/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/i.test(app.ios.bundleId)) {
+    throw new Error('native.app.ios.bundleId must be a reverse-DNS identifier')
+  }
+  if (
+    app.ios.deploymentTarget !== undefined &&
+    !/^\d+\.\d+$/.test(app.ios.deploymentTarget)
+  ) {
+    throw new Error('native.app.ios.deploymentTarget must look like 18.0')
+  }
+  if (
+    app.orientation &&
+    !['default', 'portrait', 'landscape'].includes(app.orientation)
+  ) {
+    throw new Error('native.app.orientation must be default, portrait or landscape')
+  }
+}
+
+function swiftString(value: string) {
+  return (
+    '"' +
+    value.replace(/["\\\p{Cc}]/gu, (char) => {
+      if (char === '"' || char === '\\') return '\\' + char
+      return `\\u{${char.charCodeAt(0).toString(16)}}`
+    }) +
+    '"'
+  )
+}
+
+export function prepareIOSHeadlessServices(app: NativeAppManifest, output: string) {
+  const intents = app.ios?.appIntents?.actions
+  const background = app.ios?.backgroundTasks
+  if (!intents?.length && !background) return
+  const work = join(output, 'app-shell-intents')
+  mkdirSync(work, { recursive: true })
+  const sources = [join(work, 'OneHeadlessServices.swift')]
+  const services = [
+    ...(intents?.length ? ['OneAppIntents'] : []),
+    ...(background ? ['OneBackgroundTasks'] : []),
+  ]
+  writeText(
+    sources[0],
+    `import PeachOneControls
+
+@_cdecl("PeachRegisterOneHeadlessServices")
+func registerOneHeadlessServices(_ start: @convention(block) @escaping () -> Void) {
+${intents?.length ? '  OneAppIntentsCoordinator.shared.register(startHost: start)\n' : ''}${background ? '  OneBackgroundTasksCoordinator.shared.register(startHost: start)\n' : ''}}
+`,
+  )
+  if (!intents?.length) return { sources, services }
+  const intentSource = join(work, 'OneAppIntents.swift')
+  const types = intents.map((action, index) => {
+    const text = action.textParameterTitle
+    return `struct OneAppIntent${index}: AppIntent {
+  static let title: LocalizedStringResource = ${swiftString(action.title)}
+${action.description ? `  static let description = IntentDescription(${swiftString(action.description)})\n` : ''}${action.openAppWhenRun ? '  static let openAppWhenRun = true\n' : ''}${
+      text
+        ? `  @Parameter(title: ${swiftString(text)}) var text: String
+  static var parameterSummary: some ParameterSummary {
+    Summary("${swiftString(action.title).slice(1, -1)} \\(\\.$text)")
+  }
+`
+        : ''
+    }
+  func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+    let result = try await runOneAppIntent(${swiftString(action.id)}, ${text ? 'text' : 'nil'})
+    return .result(value: result, dialog: IntentDialog(stringLiteral: result))
+  }
+}`
+  })
+  const shortcuts = intents.map((action, index) => {
+    const phrases = [
+      ...new Set([action.shortcutPhrase, ...(action.shortcutPhrases ?? [])]),
+    ].map(
+      (phrase) =>
+        '"' +
+        phrase
+          .split('{app}')
+          .map((part) => swiftString(part).slice(1, -1))
+          .join('\\(.applicationName)') +
+        '"',
+    )
+    return `    AppShortcut(
+      intent: OneAppIntent${index}(),
+      phrases: [${phrases.join(', ')}],
+      shortTitle: ${swiftString(action.title)},
+      systemImageName: ${swiftString(action.systemImageName ?? 'bolt.fill')}
+    )`
+  })
+  writeText(
+    intentSource,
+    `import AppIntents
+import Foundation
+import PeachOneControls
+
+private func runOneAppIntent(_ id: String, _ text: String?) async throws -> String {
+  try await withCheckedThrowingContinuation { continuation in
+    OneAppIntentsCoordinator.shared.perform(identifier: id, text: text) { result, error in
+      if let error { continuation.resume(throwing: error) }
+      else if let result { continuation.resume(returning: result) }
+      else { continuation.resume(throwing: NSError(domain: "OneAppIntents", code: 3)) }
+    }
+  }
+}
+
+${types.join('\n\n')}
+
+struct OneAppShortcuts: AppShortcutsProvider {
+  static var appShortcuts: [AppShortcut] {
+${shortcuts.join('\n')}
+  }
+}
+`,
+  )
+  const protocolList = join(work, 'intent-protocols.json')
+  writeText(protocolList, JSON.stringify(['AppIntent', 'AppShortcutsProvider']))
+  return {
+    sources: [...sources, intentSource],
+    services,
+    intent: {
+      work,
+      intentSource,
+      protocolList,
+      constValues: join(work, 'PeachApp.swiftconstvalues'),
+    },
+  }
+}
+
+export function prepareIOSWidgetSources(app: NativeAppManifest, output: string) {
+  const widgets = app.ios?.widgets
+  if (!widgets) return
+  const work = join(output, 'app-shell-widgets')
+  mkdirSync(work, { recursive: true })
+  const config = join(work, 'OneWidgetConfiguration.swift')
+  const families = widgets.families ?? ['systemSmall', 'systemMedium']
+  if (
+    families.some(
+      (family) =>
+        ![
+          'systemSmall',
+          'systemMedium',
+          'systemLarge',
+          'accessoryCircular',
+          'accessoryRectangular',
+          'accessoryInline',
+        ].includes(family),
+    )
+  )
+    throw new Error(
+      'native.app.ios.widgets.families must name supported WidgetKit families',
+    )
+  const source = `import WidgetKit
+
+enum OneWidgetConfiguration {
+  static let appGroup = ${swiftString(widgets.appGroup)}
+  static let kind = ${swiftString(widgets.kind)}
+  static let displayName = ${swiftString(widgets.displayName)}
+  static let description = ${swiftString(widgets.description)}
+  static let families: [WidgetFamily] = [${families.map((family) => '.' + family).join(', ')}]
+}
+`
+  writeText(config, source)
+  const contract = join(widgetsDirectory, 'OneWidgetContract.swift')
+  return {
+    work,
+    extensionSources: [config, contract, join(widgetsDirectory, 'OneWidget.swift')],
+    hostSwift: [config, contract, join(widgetsDirectory, 'OneWidgetsService.swift')],
+  }
+}
+
+function compileAppIntentsMetadata({
+  module,
+  sdk,
+  sdkPath,
+  deploymentTarget,
+  work,
+  staging,
+  sources,
+  constValues,
+}: {
+  module: string
+  sdk: string
+  sdkPath: string
+  deploymentTarget: string
+  work: string
+  staging: string
+  sources: string[]
+  constValues: string
+}) {
+  const findTool = (tool: string) =>
+    // runner-toolchain-platform: darwin
+    execFileSync('xcrun', ['--sdk', sdk, '--find', tool], { encoding: 'utf8' }).trim()
+  const swift = findTool('swiftc')
+  // runner-toolchain-platform: darwin
+  const version = execFileSync('xcodebuild', ['-version'], { encoding: 'utf8' }).match(
+    /^Build version (\S+)$/m,
+  )?.[1]
+  if (!version) throw new Error('xcodebuild did not report a build version')
+  const files = join(work, 'metadata-sources.txt')
+  const values = join(work, 'metadata-constants.txt')
+  writeFileSync(files, sources.join('\n') + '\n')
+  writeFileSync(values, constValues + '\n')
+  const target = `arm64-apple-ios${deploymentTarget}${sdk === 'iphonesimulator' ? '-simulator' : ''}`
+  execFileSync(
+    findTool('appintentsmetadataprocessor'),
+    [
+      '--output',
+      staging,
+      '--toolchain-dir',
+      dirname(dirname(dirname(swift))),
+      '--module-name',
+      module,
+      '--sdk-root',
+      sdkPath,
+      '--xcode-version',
+      version,
+      '--platform-family',
+      'iOS',
+      '--deployment-target',
+      deploymentTarget,
+      '--target-triple',
+      target,
+      '--source-file-list',
+      files,
+      '--swift-const-vals-list',
+      values,
+    ],
+    { stdio: 'inherit' },
+  )
+}
+
+export function buildIOSAppIntentsMetadata({
+  bundle,
+  sdk,
+  sdkPath,
+  deploymentTarget,
+  intent,
+}: {
+  bundle: string
+  sdk: string
+  sdkPath: string
+  deploymentTarget: string
+  intent: NonNullable<ReturnType<typeof prepareIOSHeadlessServices>>['intent']
+}) {
+  if (!intent) {
+    rmSync(join(bundle, 'Metadata.appintents'), { recursive: true, force: true })
+    return
+  }
+  const { work, intentSource, constValues } = intent
+  const key = createHash('sha256').update(
+    JSON.stringify([sdk, sdkPath, deploymentTarget]),
+  )
+  for (const path of [intentSource, constValues, join(sdkPath, 'SDKSettings.json')]) {
+    key.update(readFileSync(path))
+  }
+  installShellStep(bundle, join(work, 'metadata'), key.digest('hex'), (staging) => {
+    compileAppIntentsMetadata({
+      module: 'PeachApp',
+      sdk,
+      sdkPath,
+      deploymentTarget,
+      work,
+      staging,
+      sources: [intentSource],
+      constValues,
+    })
+  })
+}
+
+export function buildIOSWidgetExtension({
+  app,
+  bundle,
+  sdk,
+  sdkPath,
+  deploymentTarget,
+  sources,
+}: {
+  app?: NativeAppManifest
+  bundle: string
+  sdk: string
+  sdkPath: string
+  deploymentTarget: string
+  sources: ReturnType<typeof prepareIOSWidgetSources>
+}) {
+  const widgets = app?.ios?.widgets
+  const extension = join(bundle, 'PlugIns/OneWidgets.appex')
+  if (!sources || !app?.ios || !widgets) {
+    if (existsSync(extension)) rmSync(extension, { recursive: true })
+    return
+  }
+  mkdirSync(extension, { recursive: true })
+  const simulator = sdk === 'iphonesimulator'
+  const bundleId = `${app.ios.bundleId}.widgets`
+  const binary = join(extension, 'OneWidgets')
+  const target = `arm64-apple-ios${deploymentTarget}${simulator ? '-simulator' : ''}`
+  const args = [
+    '--sdk',
+    sdk,
+    'swiftc',
+    '-sdk',
+    sdkPath,
+    '-target',
+    target,
+    '-O',
+    '-whole-module-optimization',
+    '-application-extension',
+    ...((widgets.families?.length ?? 1) > 0 ? ['-D', 'ONE_TIMELINE_WIDGET'] : []),
+    '-Xlinker',
+    '-e',
+    '-Xlinker',
+    '_NSExtensionMain',
+    ...(simulator
+      ? simulatorEntitlementLinkFlags(sources.work, bundleId, [widgets.appGroup])
+      : []),
+    '-module-name',
+    'OneWidgets',
+    ...sources.extensionSources,
+  ]
+  const key = createHash('sha256').update(JSON.stringify(args))
+  key.update(readFileSync(join(sdkPath, 'SDKSettings.json')))
+  key.update(readFileSync(frameworkFile('packages/one-v3/src/build/ios/iosAppShell.ts')))
+  if (simulator) key.update(widgets.appGroup).update(bundleId)
+  for (const source of sources.extensionSources) key.update(readFileSync(source))
+  installShellStep(
+    extension,
+    join(sources.work, 'compile'),
+    key.digest('hex'),
+    (staging) => {
+      const constValues = join(sources.work, 'OneWidgets.swiftconstvalues')
+      const protocols = join(sources.work, 'intent-protocols.json')
+      writeFileSync(protocols, JSON.stringify(['AppIntent']))
+      // runner-toolchain-platform: darwin
+      execFileSync(
+        'xcrun',
+        [
+          ...args,
+          '-emit-const-values-path',
+          constValues,
+          '-const-gather-protocols-list',
+          protocols,
+          '-o',
+          join(staging, 'OneWidgets'),
+        ],
+        { stdio: 'inherit' },
+      )
+      compileAppIntentsMetadata({
+        module: 'OneWidgets',
+        sdk,
+        sdkPath,
+        deploymentTarget,
+        work: sources.work,
+        staging,
+        sources: sources.extensionSources,
+        constValues,
+      })
+    },
+  )
+  writePlist(join(extension, 'Info.plist'), {
+    CFBundleDevelopmentRegion: 'en',
+    CFBundleDisplayName: widgets.displayName,
+    CFBundleExecutable: 'OneWidgets',
+    CFBundleIdentifier: bundleId,
+    CFBundleInfoDictionaryVersion: '6.0',
+    CFBundleName: 'OneWidgets',
+    CFBundlePackageType: 'XPC!',
+    CFBundleShortVersionString: app.version ?? '1.0',
+    CFBundleVersion: app.ios.buildNumber ?? '1',
+    CFBundleSupportedPlatforms: [simulator ? 'iPhoneSimulator' : 'iPhoneOS'],
+    MinimumOSVersion: deploymentTarget,
+    UIDeviceFamily: app.ios.tablet ? [1, 2] : [1],
+    UIRequiredDeviceCapabilities: ['arm64'],
+    NSExtension: { NSExtensionPointIdentifier: 'com.apple.widgetkit-extension' },
+  })
+  const entitlements = simulator
+    ? undefined
+    : join(sources.work, 'OneWidgets.entitlements')
+  if (entitlements) {
+    writePlist(entitlements, {
+      'com.apple.security.application-groups': [widgets.appGroup],
+    })
+  }
+  signIOSApp({ bundle: extension, output: sources.work, binary, entitlements })
+}
+
+export function buildIOSShareExtension({
+  app,
+  bundle,
+  output,
+  root,
+  sdk,
+  sdkPath,
+  deploymentTarget,
+}: {
+  app?: OneNativeApp
+  bundle: string
+  output: string
+  root: string
+  sdk: string
+  sdkPath: string
+  deploymentTarget: string
+}) {
+  const share = app?.ios?.shareExtension
+  const extension = join(bundle, 'PlugIns/OneShareExtension.appex')
+  if (!share || !app?.ios) {
+    if (existsSync(extension)) rmSync(extension, { recursive: true })
+    return
+  }
+  const field = 'native.app.ios.shareExtension'
+  if (!/^group\.[a-z0-9-]+(?:\.[a-z0-9-]+)*$/i.test(share.appGroup))
+    throw new Error(`${field}.appGroup must be an App Group identifier`)
+  if (!/^[a-z_][a-z0-9_]*$/i.test(share.principalClass))
+    throw new Error(`${field}.principalClass must be a Swift class name`)
+  if (
+    !Array.isArray(share.sources) ||
+    !share.sources.length ||
+    !share.sources.every((file) => typeof file === 'string' && file.endsWith('.swift'))
+  )
+    throw new Error(`${field}.sources must name Swift source files`)
+  const activation: Plist = {}
+  if (share.accepts?.text === true) activation.NSExtensionActivationSupportsText = true
+  for (const [name, key] of [
+    ['webURLs', 'NSExtensionActivationSupportsWebURLWithMaxCount'],
+    ['images', 'NSExtensionActivationSupportsImageWithMaxCount'],
+    ['videos', 'NSExtensionActivationSupportsMovieWithMaxCount'],
+    ['files', 'NSExtensionActivationSupportsFileWithMaxCount'],
+  ] as const) {
+    const count = share.accepts?.[name]
+    if (count === undefined) continue
+    if (!Number.isSafeInteger(count) || count < 1)
+      throw new Error(`${field}.accepts.${name} must be a positive integer`)
+    activation[key] = count
+  }
+  if (!Object.keys(activation).length)
+    throw new Error(`${field}.accepts must declare at least one supported type`)
+
+  const work = join(output, 'app-shell-share-extension')
+  mkdirSync(work, { recursive: true })
+  mkdirSync(extension, { recursive: true })
+  const simulator = sdk === 'iphonesimulator'
+  const executable = 'OneShareExtension'
+  const bundleId = `${app.ios.bundleId}.share`
+  const sources = [
+    'OneShareComposeViewController',
+    'OneShareTargetConfiguration',
+    'OneShareTargetIntake',
+    'OneShareTargetSubmissionCoordinator',
+    'OneShareTargetViewController',
+    '../ShareTargetStore/OneShareTargetAdapter',
+    '../ShareTargetStore/OneShareTargetDraftStore',
+  ].map((name) => join(shareTargetDirectory, name + '.swift'))
+  sources.push(...share.sources.map((file) => resolve(root, file)))
+  const args = [
+    '--sdk',
+    sdk,
+    'swiftc',
+    '-sdk',
+    sdkPath,
+    '-target',
+    `arm64-apple-ios${deploymentTarget}${simulator ? '-simulator' : ''}`,
+    '-O',
+    '-whole-module-optimization',
+    '-application-extension',
+    '-Xlinker',
+    '-e',
+    '-Xlinker',
+    '_NSExtensionMain',
+    ...(simulator ? simulatorEntitlementLinkFlags(work, bundleId, [share.appGroup]) : []),
+    '-module-name',
+    executable,
+    ...sources,
+  ]
+  const key = createHash('sha256').update(JSON.stringify(args))
+  key.update(readFileSync(join(sdkPath, 'SDKSettings.json')))
+  key.update(readFileSync(frameworkFile('packages/one-v3/src/build/ios/iosAppShell.ts')))
+  if (simulator) key.update(bundleId).update(share.appGroup)
+  for (const source of sources) key.update(readFileSync(source))
+  installShellStep(extension, join(work, 'compile'), key.digest('hex'), (staging) => {
+    // runner-toolchain-platform: darwin
+    execFileSync('xcrun', [...args, '-o', join(staging, executable)], {
+      stdio: 'inherit',
+    })
+  })
+  writePlist(join(extension, 'Info.plist'), {
+    CFBundleDevelopmentRegion: 'en',
+    CFBundleDisplayName: share.displayName ?? app.name,
+    CFBundleExecutable: executable,
+    CFBundleIdentifier: bundleId,
+    CFBundleInfoDictionaryVersion: '6.0',
+    CFBundleName: executable,
+    CFBundlePackageType: 'XPC!',
+    CFBundleShortVersionString: app.version ?? '1.0',
+    CFBundleVersion: app.ios.buildNumber ?? '1',
+    CFBundleSupportedPlatforms: [simulator ? 'iPhoneSimulator' : 'iPhoneOS'],
+    MinimumOSVersion: deploymentTarget,
+    UIDeviceFamily: app.ios.tablet ? [1, 2] : [1],
+    UIRequiredDeviceCapabilities: ['arm64'],
+    NSExtension: {
+      NSExtensionPointIdentifier: 'com.apple.share-services',
+      NSExtensionPrincipalClass: `${executable}.${share.principalClass}`,
+      NSExtensionAttributes: { NSExtensionActivationRule: activation },
+    },
+  })
+  const entitlements = simulator
+    ? undefined
+    : join(work, 'OneShareExtension.entitlements')
+  if (entitlements)
+    writePlist(entitlements, {
+      'com.apple.security.application-groups': [share.appGroup],
+    })
+  signIOSApp({
+    bundle: extension,
+    output: work,
+    binary: join(extension, executable),
+    entitlements,
+  })
+}
+
+export function writeIOSAppMetadata({
+  app,
+  schemes = [app?.scheme ?? []].flat(),
+  fontFiles = (app?.fonts ?? []).map((file) => basename(file)),
+  bundle,
+  output,
+  executable,
+  sdk,
+  deploymentTarget,
+  react,
+  devURL,
+  moduleContract,
+  assetInfo,
+  launchScreen,
+  embeddedProgram,
+  images,
+}: {
+  app?: OneNativeApp
+  schemes?: string[]
+  fontFiles?: string[]
+  bundle: string
+  output: string
+  executable: string
+  // the linked Mach-O images whose privacy frameworks need purpose strings
+  images?: readonly string[]
+  sdk: 'iphoneos' | 'iphonesimulator'
+  deploymentTarget: string
+  react: boolean
+  devURL: URL | null
+  // hash of the compiled modules a module update may bind to
+  moduleContract?: string
+  assetInfo?: Plist
+  launchScreen?: boolean
+  embeddedProgram?: string
+}) {
+  const ios = app?.ios
+  const phoneOrientations = {
+    default: [...portrait, ...landscape],
+    portrait,
+    landscape,
+  }
+  const info: Plist = {
+    CFBundleDevelopmentRegion: 'en',
+    CFBundleExecutable: executable,
+    CFBundleIdentifier:
+      ios?.bundleId ?? (react ? 'dev.peach.react-host' : 'dev.peach.core-host'),
+    CFBundleInfoDictionaryVersion: '6.0',
+    CFBundleName: app?.name ?? executable,
+    CFBundlePackageType: 'APPL',
+    CFBundleShortVersionString: app?.version ?? '1.0',
+    CFBundleSupportedPlatforms: [sdk === 'iphoneos' ? 'iPhoneOS' : 'iPhoneSimulator'],
+    CFBundleVersion: ios?.buildNumber ?? '1',
+    CADisableMinimumFrameDurationOnPhone: true,
+    LSRequiresIPhoneOS: true,
+    UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false },
+    UIDeviceFamily: ios?.tablet ? [1, 2] : [1],
+    UIRequiredDeviceCapabilities: app ? ['arm64'] : ['arm64', 'metal'],
+    ...(launchScreen
+      ? { UILaunchStoryboardName: 'LaunchScreen' }
+      : { UILaunchScreen: {} }),
+  }
+  if (app) {
+    info.CFBundleDisplayName = app.displayName ?? app.name
+    info.UISupportedInterfaceOrientations = app.orientation
+      ? phoneOrientations[app.orientation]
+      : [portrait[0]!]
+    info['UISupportedInterfaceOrientations~ipad'] = [...landscape, ...portrait]
+    info.NSAppTransportSecurity = ios?.appTransportSecurity ?? {
+      NSAllowsArbitraryLoads: false,
+      NSAllowsLocalNetworking: true,
+    }
+  }
+  if (schemes.length) {
+    if (schemes.some((scheme) => !/^[a-z][a-z0-9+.-]*$/i.test(scheme))) {
+      throw new Error('native and router linking schemes must be valid URL schemes')
+    }
+    info.CFBundleURLTypes = [{ CFBundleTypeRole: 'Editor', CFBundleURLSchemes: schemes }]
+  }
+  if (ios?.usesNonExemptEncryption !== undefined)
+    info.ITSAppUsesNonExemptEncryption = ios.usesNonExemptEncryption
+  if (ios?.accentColor) info.NSAccentColorName = 'AccentColor'
+  if (ios?.fileSharing) {
+    info.UIFileSharingEnabled = true
+    info.LSSupportsOpeningDocumentsInPlace = true
+  }
+  if (app?.notifications) info.OneNativeNotificationsEnabled = true
+  if (app?.notifications?.push) info.OneNativeNotificationsPush = true
+  if (ios?.widgets) info.NSSupportsLiveActivities = true
+  if (fontFiles.length) info.UIAppFonts = fontFiles
+  if (app?.userInterfaceStyle) {
+    info.UIUserInterfaceStyle = {
+      automatic: 'Automatic',
+      light: 'Light',
+      dark: 'Dark',
+    }[app.userInterfaceStyle]
+  }
+  if (app?.photoLibrary?.readWrite !== undefined)
+    info.PHPhotoLibraryPreventAutomaticLimitedAccessAlert = true
+
+  const refresh = ios?.backgroundTasks?.refresh ?? []
+  const processing = ios?.backgroundTasks?.processing ?? []
+  const modes = [
+    ...(app?.pictureInPicture || app?.audio?.background ? ['audio'] : []),
+    ...(app?.location?.background ? ['location'] : []),
+    ...(refresh.length ? ['fetch'] : []),
+    ...(processing.length ? ['processing'] : []),
+  ]
+  if (modes.length) info.UIBackgroundModes = modes
+  if (refresh.length || processing.length) {
+    info.BGTaskSchedulerPermittedIdentifiers = [...refresh, ...processing]
+    info.OneBackgroundRefreshTaskIdentifiers = refresh
+    info.OneBackgroundProcessingTaskIdentifiers = processing
+  }
+  if (ios?.appIntents)
+    info.OneAppIntentIdentifiers = ios.appIntents.actions.map(({ id }) => id)
+
+  if (app?.updates) info.OneUpdatesRuntimeVersion = app.updates.runtimeVersion
+  const updatesKey = process.env.ONE_UPDATES_PUBLIC_KEY
+  if (react && !devURL && app?.updates?.url && updatesKey) {
+    const address = new URL(app.updates.url)
+    const simulatorLoopback =
+      sdk === 'iphonesimulator' &&
+      address.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(address.hostname)
+    if (
+      (address.protocol !== 'https:' && !simulatorLoopback) ||
+      address.username ||
+      address.password ||
+      address.search ||
+      address.hash
+    ) {
+      throw new Error('the iOS update server requires an HTTPS base URL')
+    }
+    if (
+      !/^[A-Za-z0-9._-]+$/.test(app.updates.runtimeVersion) ||
+      /^\.{1,2}$/.test(app.updates.runtimeVersion)
+    )
+      throw new Error('the iOS update runtime version must be a URL path segment')
+    const rawKey = Buffer.from(updatesKey, 'base64')
+    if (rawKey.length !== 32 || rawKey.toString('base64') !== updatesKey)
+      throw new Error('ONE_UPDATES_PUBLIC_KEY must be a base64 Ed25519 public key')
+    if (!embeddedProgram) throw new Error('One updates require the embedded program')
+    const key = createHash('sha256')
+      .update(
+        JSON.stringify([
+          ios?.bundleId,
+          app.version,
+          ios?.buildNumber,
+          app.updates.runtimeVersion,
+          moduleContract,
+          address.href,
+          updatesKey,
+        ]),
+      )
+      .update(readFileSync(embeddedProgram))
+      .digest('hex')
+    const receipt = join(output, 'app-shell-embedded-update.json')
+    const previous: { key: string; id: string; createdAt: string } | undefined =
+      existsSync(receipt) ? JSON.parse(readFileSync(receipt, 'utf8')) : undefined
+    const embedded =
+      previous?.key === key
+        ? previous
+        : { key, id: randomUUID(), createdAt: new Date().toISOString() }
+    writeText(receipt, JSON.stringify(embedded))
+    info.OneUpdatesURL = address.href
+    info.OneUpdatesPublicKey = updatesKey
+    info.OneUpdatesEmbeddedId = embedded.id
+    info.OneUpdatesEmbeddedCreatedAt = embedded.createdAt
+    if (moduleContract) info.OneUpdatesModuleContract = moduleContract
+  }
+
+  const descriptions = {
+    NSCameraUsageDescription: app?.imagePicker?.camera,
+    NSMicrophoneUsageDescription:
+      app?.audio?.microphone ?? app?.speech?.microphone ?? app?.imagePicker?.microphone,
+    NSPhotoLibraryAddUsageDescription: app?.photoLibrary?.addOnly,
+    NSPhotoLibraryUsageDescription: app?.photoLibrary?.readWrite,
+    NSContactsUsageDescription: app?.contacts?.usage,
+    NSCalendarsFullAccessUsageDescription: app?.calendar?.usage,
+    NSRemindersFullAccessUsageDescription: app?.calendar?.remindersUsage,
+    NSLocationWhenInUseUsageDescription: app?.location?.whenInUse,
+    NSLocationAlwaysAndWhenInUseUsageDescription: app?.location?.alwaysAndWhenInUse,
+    NSMotionUsageDescription: app?.pedometer?.usage,
+    NSFaceIDUsageDescription: ios?.faceIdUsageDescription,
+    NSSpeechRecognitionUsageDescription: app?.speech?.recognition,
+  }
+  for (const [key, value] of Object.entries(descriptions)) {
+    if (value !== undefined) info[key] = value
+  }
+
+  Object.assign(info, assetInfo, ios?.infoPlist)
+  if (images)
+    defaultIOSPurposeStrings(info, images, app?.displayName ?? app?.name ?? executable)
+  info.MinimumOSVersion = deploymentTarget
+  if (react) info.OneV3App = true
+  if (ios?.diagnostics === true) info.OneV3InternalDiagnostics = true
+  else delete info.OneV3InternalDiagnostics
+  if (devURL) {
+    info.PeachBundleURL = devURL.href
+    info.NSLocalNetworkUsageDescription ??=
+      'Connect to your development server for live updates.'
+    if (!info.NSAppTransportSecurity)
+      info.NSAppTransportSecurity = { NSAllowsLocalNetworking: true }
+  }
+  writePlist(join(bundle, 'Info.plist'), info, app?.name)
+
+  const entitlements: Plist = {}
+  const pushEnvironment = iosPushEnvironment(app)
+  if (pushEnvironment) entitlements['aps-environment'] = pushEnvironment
+  if (ios?.associatedDomains?.length)
+    entitlements['com.apple.developer.associated-domains'] = ios.associatedDomains
+  if (ios?.usesAppleSignIn) entitlements['com.apple.developer.applesignin'] = ['Default']
+  Object.assign(entitlements, ios?.entitlements)
+  const appGroups = iosAppGroups(app)
+  if (appGroups.length) entitlements['com.apple.security.application-groups'] = appGroups
+  if (sdk === 'iphonesimulator') {
+    delete entitlements['com.apple.developer.kernel.extended-virtual-addressing']
+    delete entitlements['com.apple.developer.kernel.increased-memory-limit']
+  }
+  if (Object.keys(entitlements).length) {
+    const file = join(output, 'App.entitlements')
+    writePlist(file, entitlements)
+    return file
+  }
+}
+
+type ShellStep = { key: string; files: string[] }
+
+function installShellStep(
+  bundle: string,
+  cache: string,
+  key: string,
+  build: (staging: string) => void,
+  retainedFiles?: ReadonlySet<string>,
+) {
+  const receipt = join(cache, 'receipt.json')
+  const previous: ShellStep | undefined = existsSync(receipt)
+    ? JSON.parse(readFileSync(receipt, 'utf8'))
+    : undefined
+  if (
+    previous?.key === key &&
+    previous.files.every((file) => existsSync(join(bundle, file)))
+  )
+    return
+  const staging = join(cache, 'staging')
+  rmSync(staging, { recursive: true, force: true })
+  mkdirSync(staging, { recursive: true })
+  build(staging)
+  const files = readdirSync(staging)
+  for (const file of previous?.files ?? []) {
+    if (!retainedFiles?.has(file.toLowerCase()))
+      rmSync(join(bundle, file), { recursive: true, force: true })
+  }
+  for (const file of files) {
+    const destination = join(bundle, file)
+    rmSync(destination, { recursive: true, force: true })
+    renameSync(join(staging, file), destination)
+  }
+  writeFileSync(receipt, JSON.stringify({ key, files } satisfies ShellStep))
+}
+
+export function installIOSAppFramework({
+  source,
+  name,
+  bundle,
+  output,
+}: {
+  source?: string
+  name: string
+  bundle: string
+  output: string
+}) {
+  const frameworks = join(bundle, 'Frameworks')
+  if (!source) {
+    rmSync(join(frameworks, name), { recursive: true, force: true })
+    return
+  }
+  const key = createHash('sha256')
+  hashDirectory(key, source, true)
+  installShellStep(
+    frameworks,
+    join(output, 'app-shell-frameworks', name),
+    key.digest('hex'),
+    (staging) => {
+      const framework = join(staging, name)
+      cpSync(source, framework, { recursive: true, verbatimSymlinks: true })
+      // runner-toolchain-platform: darwin
+      execFileSync('codesign', ['-f', '-s', '-', framework])
+    },
+  )
+}
+
+export function installIOSAppDeferredFrameworks(
+  sources: string[],
+  bundle: string,
+  output: string,
+) {
+  const key = createHash('sha256')
+  for (const source of sources) {
+    key.update(basename(source))
+    hashDirectory(key, source, true)
+  }
+  installShellStep(
+    join(bundle, 'Frameworks'),
+    join(output, 'app-shell-deferred-frameworks.json'),
+    key.digest('hex'),
+    (staging) => {
+      for (const source of sources) {
+        const target = join(staging, basename(source))
+        cpSync(source, target, { recursive: true, verbatimSymlinks: true })
+        // runner-toolchain-platform: darwin
+        execFileSync('codesign', ['-f', '-s', '-', target])
+      }
+    },
+  )
+}
+
+function colorSet(light: string, dark?: string) {
+  const colors = [light, dark].flatMap((hex, index) => {
+    if (!hex) return []
+    if (!/^#[a-f\d]{6}$/i.test(hex)) throw new Error(`invalid sRGB color ${hex}`)
+    const components = [1, 3, 5].map(
+      (offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255,
+    )
+    return [
+      {
+        idiom: 'universal',
+        ...(index ? { appearances: [{ appearance: 'luminosity', value: 'dark' }] } : {}),
+        color: {
+          'color-space': 'srgb',
+          components: {
+            // actool treats integer strings as bytes and decimal strings as normalized channels.
+            red: components[0].toFixed(8),
+            green: components[1].toFixed(8),
+            blue: components[2].toFixed(8),
+            alpha: '1.00000000',
+          },
+        },
+      },
+    ]
+  })
+  return colors
+}
+
+function writeAsset(folder: string, entries: Record<string, unknown>) {
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(
+    join(folder, 'Contents.json'),
+    JSON.stringify({
+      ...entries,
+      info: { author: 'xcode', version: 1 },
+    }),
+  )
+}
+
+function launchStoryboard(
+  width: number,
+  height: number,
+  cover: boolean,
+  background: boolean,
+) {
+  const fill = (item: string) =>
+    ['top', 'bottom', 'leading', 'trailing']
+      .map(
+        (edge) =>
+          `<constraint firstItem="${item}" firstAttribute="${edge}" secondItem="root" secondAttribute="${edge}" id="${item}-${edge}"/>`,
+      )
+      .join('')
+  const centered = ['centerX', 'centerY']
+    .map(
+      (axis) =>
+        `<constraint firstItem="artwork" firstAttribute="${axis}" secondItem="root" secondAttribute="${axis}" id="artwork-${axis}"/>`,
+    )
+    .join('')
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="15702" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="launch-controller">
+  <device id="retina6_12" orientation="portrait" appearance="light"/>
+  <dependencies>
+    <deployment identifier="iOS"/>
+    <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="15704"/>
+    <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+  </dependencies>
+  <scenes>
+    <scene sceneID="launch-scene">
+      <objects>
+        <viewController id="launch-controller" sceneMemberID="viewController">
+          <view key="view" contentMode="scaleToFill" id="root">
+            <rect key="frame" x="0" y="0" width="390" height="844"/>
+            <subviews>
+              ${background ? '<imageView userInteractionEnabled="NO" contentMode="scaleAspectFill" image="SplashBackgroundImage" translatesAutoresizingMaskIntoConstraints="NO" id="background"/>' : ''}
+              <imageView userInteractionEnabled="NO" contentMode="${cover ? 'scaleAspectFill' : 'scaleAspectFit'}" image="Splash" translatesAutoresizingMaskIntoConstraints="NO" id="artwork"/>
+            </subviews>
+            <color key="backgroundColor" name="SplashBackground"/>
+            <constraints>
+              ${background ? fill('background') : ''}
+              ${
+                cover
+                  ? fill('artwork')
+                  : `${centered}
+              <constraint firstItem="artwork" firstAttribute="width" constant="${width}" id="artwork-width"/>
+              <constraint firstItem="artwork" firstAttribute="height" constant="${height}" id="artwork-height"/>`
+              }
+            </constraints>
+          </view>
+        </viewController>
+        <placeholder placeholderIdentifier="IBFirstResponder" id="launch-responder" sceneMemberID="firstResponder"/>
+      </objects>
+    </scene>
+  </scenes>
+  <resources>
+    <image name="Splash" width="${width}" height="${height}"/>
+    ${background ? '<image name="SplashBackgroundImage" width="390" height="844"/>' : ''}
+    <namedColor name="SplashBackground"><color red="0" green="0" blue="0" alpha="1" colorSpace="custom" customColorSpace="sRGB"/></namedColor>
+  </resources>
+</document>
+`
+}
+
+export function compileIOSAppImageTool(output: string) {
+  const source = frameworkFile('packages/one-v3/src/build/ios/ios-app-image.swift')
+  // runner-toolchain-platform: darwin
+  execFileSync('xcrun', ['--sdk', 'macosx', 'swiftc', '-O', source, '-o', output], {
+    stdio: 'inherit',
+  })
+  return output
+}
+
+export function buildIOSAppResources({
+  app,
+  expoFonts = [],
+  root,
+  bundle,
+  output,
+  sdk,
+  deploymentTarget,
+  toolchainKey,
+  imageTool,
+}: {
+  app?: NativeAppManifest
+  expoFonts?: string[]
+  root: string
+  bundle: string
+  output: string
+  sdk: 'iphoneos' | 'iphonesimulator'
+  deploymentTarget: string
+  toolchainKey: string
+  imageTool?: string
+}) {
+  const ios = app?.ios
+  const icon = app?.icon
+  const alternates = app?.alternateIcons
+  const splash = app?.splash
+  const accent = ios?.accentColor
+  const customCatalog = ios?.assetCatalog && resolve(root, ios.assetCatalog)
+  const cache = join(output, 'app-shell-assets')
+  const partial = join(cache, 'Info.json')
+  const storyboardFile = join(cache, 'LaunchScreen.storyboard')
+  const devices = [
+    '--target-device',
+    'iphone',
+    ...(ios?.tablet ? ['--target-device', 'ipad'] : []),
+  ]
+  const imageSource =
+    imageTool ?? frameworkFile('packages/one-v3/src/build/ios/ios-app-image.swift')
+  const assets = createHash('sha256').update(
+    JSON.stringify([
+      toolchainKey,
+      sdk,
+      deploymentTarget,
+      devices,
+      icon,
+      alternates,
+      splash,
+      accent,
+      customCatalog,
+      readFileSync(frameworkFile('packages/one-v3/src/build/ios/iosAppShell.ts'), 'utf8'),
+    ]),
+  )
+  const iconSources = Object.values({ AppIcon: icon, ...alternates }).flatMap((item) => [
+    item?.source,
+    item?.dark?.source,
+    item?.tinted?.source,
+  ])
+  if (icon || alternates || splash) assets.update(readFileSync(imageSource))
+  for (const file of [
+    ...iconSources,
+    splash?.source,
+    splash?.dark?.source,
+    splash?.backgroundImage,
+    splash?.dark?.backgroundImage,
+  ])
+    if (file) assets.update(file).update(readFileSync(resolve(root, file)))
+  if (customCatalog) hashDirectory(assets, customCatalog)
+  const assetKey = assets.digest('hex')
+  installShellStep(bundle, cache, assetKey, (staging) => {
+    const catalog = join(cache, 'Images.xcassets')
+    rmSync(catalog, { recursive: true, force: true })
+    rmSync(storyboardFile, { force: true })
+    writeFileSync(partial, '{}')
+    if (!icon && !splash && !accent && !customCatalog && !alternates) return
+    if (customCatalog) cpSync(customCatalog, catalog, { recursive: true })
+    else writeAsset(catalog, {})
+
+    const compiler = imageTool ?? join(cache, 'prepare-image')
+    if (!imageTool && (icon || alternates || splash)) {
+      const compilerKey = createHash('sha256')
+        .update(toolchainKey)
+        .update(readFileSync(imageSource))
+        .digest('hex')
+      const compilerReceipt = compiler + '.key'
+      if (
+        !existsSync(compiler) ||
+        !existsSync(compilerReceipt) ||
+        readFileSync(compilerReceipt, 'utf8') !== compilerKey
+      ) {
+        compileIOSAppImageTool(compiler)
+        writeFileSync(compilerReceipt, compilerKey)
+      }
+    }
+
+    for (const [name, config] of Object.entries({ AppIcon: icon, ...alternates })) {
+      if (!config) continue
+      if (!/^[a-z][a-z0-9_-]*$/i.test(name)) throw new Error(`invalid icon name ${name}`)
+      const directory = join(catalog, `${name}.appiconset`)
+      if (existsSync(directory)) throw new Error(`asset catalog already contains ${name}`)
+      mkdirSync(directory, { recursive: true })
+      if (icon && alternates) {
+        const preview = appIconPreviewName(name === 'AppIcon' ? undefined : name)
+        const images = join(catalog, `${preview}.imageset`)
+        if (existsSync(images))
+          throw new Error(`asset catalog already contains ${preview}`)
+        mkdirSync(images, { recursive: true })
+        execFileSync(compiler, [
+          resolve(root, config.source),
+          join(images, 'preview'),
+          'preview',
+          config.backgroundColor,
+          '64',
+        ])
+        writeAsset(images, {
+          images: [1, 2, 3].map((scale) => ({
+            filename: scale === 1 ? 'preview.png' : `preview@${scale}x.png`,
+            idiom: 'universal',
+            scale: `${scale}x`,
+          })),
+        })
+      }
+      if (!config.dark && !config.tinted) {
+        const sizes = [
+          ...[20, 29, 40, 60].flatMap((points) =>
+            [2, 3].map((scale) => ({ idiom: 'iphone', points, scale })),
+          ),
+          ...(ios?.tablet
+            ? [
+                ...[20, 29, 40, 76].flatMap((points) =>
+                  [1, 2].map((scale) => ({ idiom: 'ipad', points, scale })),
+                ),
+                { idiom: 'ipad', points: 83.5, scale: 2 },
+              ]
+            : []),
+          { idiom: 'ios-marketing', points: 1024, scale: 1 },
+        ]
+        const rendered = new Set<number>()
+        const images = sizes.map(({ idiom, points, scale }) => {
+          const pixels = points * scale
+          const file = `icon-${pixels}`
+          if (!rendered.has(pixels)) {
+            execFileSync(compiler, [
+              resolve(root, config.source),
+              join(directory, file),
+              'icon',
+              config.backgroundColor,
+              String(pixels),
+            ])
+            rendered.add(pixels)
+          }
+          return {
+            idiom,
+            scale: `${scale}x`,
+            size: `${points}x${points}`,
+            filename: file + '.png',
+          }
+        })
+        writeAsset(directory, { images })
+        continue
+      }
+      const images = [
+        { mode: 'icon', from: config.source, color: config.backgroundColor },
+        ...(config.dark
+          ? [
+              {
+                mode: 'dark',
+                from: config.dark.source ?? config.source,
+                color: config.dark.backgroundColor,
+              },
+            ]
+          : []),
+        ...(config.tinted
+          ? [
+              {
+                mode: 'tinted',
+                from: config.tinted.source ?? config.source,
+                color: config.tinted.backgroundColor ?? '#000000',
+              },
+            ]
+          : []),
+      ].map(({ mode, from, color }) => {
+        execFileSync(compiler, [
+          resolve(root, from),
+          join(directory, mode),
+          mode,
+          color ?? '',
+          '1024',
+        ])
+        return {
+          idiom: 'universal',
+          platform: 'ios',
+          size: '1024x1024',
+          filename: mode + '.png',
+          ...(mode === 'icon'
+            ? {}
+            : { appearances: [{ appearance: 'luminosity', value: mode }] }),
+        }
+      })
+      writeAsset(directory, { images })
+    }
+    if (accent)
+      writeAsset(join(catalog, 'AccentColor.colorset'), {
+        colors: colorSet(accent.light, accent.dark),
+      })
+    if (splash) {
+      const cover = splash.resizeMode === 'cover'
+      const width = splash.width ?? DEFAULT_LAUNCH_SCREEN_WIDTH
+      function imageSet(
+        name: string,
+        light: string,
+        dark: string | undefined,
+        resize: string,
+      ) {
+        const directory = join(catalog, name + '.imageset')
+        if (existsSync(directory))
+          throw new Error(`asset catalog already contains ${name}`)
+        mkdirSync(directory, { recursive: true })
+        const images = []
+        let size = ''
+        for (const { source, appearance } of [
+          { source: light, appearance: 'light' },
+          { source: dark, appearance: 'dark' },
+        ]) {
+          if (!source) continue
+          const dimensions = execFileSync(
+            compiler,
+            [
+              resolve(root, source),
+              join(directory, appearance),
+              resize,
+              appearance === 'dark' ? darkColor : lightColor,
+              String(resize === 'contain' ? width : 0),
+            ],
+            { encoding: 'utf8' },
+          ).trim()
+          if (appearance === 'light') size = dimensions
+          for (const scale of resize === 'contain' ? [1, 2, 3] : [1]) {
+            images.push({
+              idiom: 'universal',
+              filename: appearance + (scale === 1 ? '' : `@${scale}x`) + '.png',
+              scale: `${scale}x`,
+              ...(appearance === 'dark'
+                ? { appearances: [{ appearance: 'luminosity', value: 'dark' }] }
+                : {}),
+            })
+          }
+        }
+        writeAsset(directory, { images })
+        return size.split(' ').map(Number)
+      }
+      const lightColor = splash.backgroundColor
+      const darkColor = splash.dark?.backgroundColor ?? lightColor
+      const [artWidth, artHeight] = imageSet(
+        'Splash',
+        splash.source,
+        splash.dark?.source,
+        cover ? 'cover' : 'contain',
+      )
+      if (splash.backgroundImage)
+        imageSet(
+          'SplashBackgroundImage',
+          splash.backgroundImage,
+          splash.dark?.backgroundImage,
+          'cover',
+        )
+      writeAsset(join(catalog, 'SplashBackground.colorset'), {
+        colors: colorSet(splash.backgroundColor, splash.dark?.backgroundColor),
+      })
+      writeFileSync(
+        storyboardFile,
+        launchStoryboard(artWidth, artHeight, cover, Boolean(splash.backgroundImage)),
+      )
+    }
+
+    const partialPlist = join(cache, 'actool.plist')
+    // runner-toolchain-platform: darwin
+    execFileSync('xcrun', [
+      '--sdk',
+      sdk,
+      'actool',
+      '--compile',
+      staging,
+      '--platform',
+      sdk,
+      '--minimum-deployment-target',
+      deploymentTarget,
+      ...devices,
+      ...(icon
+        ? [
+            '--app-icon',
+            'AppIcon',
+            ...Object.keys(alternates ?? {}).flatMap((name) => [
+              '--alternate-app-icon',
+              name,
+            ]),
+          ]
+        : []),
+      ...(accent ? ['--accent-color', 'AccentColor'] : []),
+      '--output-partial-info-plist',
+      partialPlist,
+      catalog,
+    ])
+    writeFileSync(
+      partial,
+      // runner-toolchain-platform: darwin
+      execFileSync('plutil', ['-convert', 'json', '-o', '-', partialPlist]),
+    )
+  })
+
+  const storyboard = splash ? readFileSync(storyboardFile) : ''
+  const storyboardKey = createHash('sha256')
+    .update(toolchainKey)
+    .update(sdk)
+    .update(deploymentTarget)
+    .update(JSON.stringify(devices))
+    .update(storyboard)
+    .digest('hex')
+  installShellStep(
+    bundle,
+    join(output, 'app-shell-storyboard'),
+    storyboardKey,
+    (staging) => {
+      if (!splash) return
+      // runner-toolchain-platform: darwin
+      execFileSync('xcrun', [
+        '--sdk',
+        sdk,
+        'ibtool',
+        '--compile',
+        join(staging, 'LaunchScreen.storyboardc'),
+        '--minimum-deployment-target',
+        deploymentTarget,
+        ...devices,
+        storyboardFile,
+      ])
+    },
+  )
+
+  const fonts: [string, string][] = (app?.fonts ?? []).map((file) => [
+    resolve(root, file),
+    basename(file),
+  ])
+  const resources: [string, string][] = (ios?.resources ?? []).map((file) => [
+    resolve(root, file),
+    basename(file),
+  ])
+  if (ios?.googleServicesFile)
+    resources.push([resolve(root, ios.googleServicesFile), 'GoogleService-Info.plist'])
+  // the app's Bun trusts only NODE_EXTRA_CA_CERTS, so a simulator build carries
+  // the CA its build machine trusts and reaches that machine's local https stack
+  // from any launch. device builds never carry it.
+  const extraCA = process.env.NODE_EXTRA_CA_CERTS
+  if (sdk === 'iphonesimulator' && extraCA) {
+    if (!existsSync(extraCA))
+      throw new Error(`NODE_EXTRA_CA_CERTS names a missing file: ${extraCA}`)
+    resources.push([resolve(extraCA), 'OneExtraCACerts.pem'])
+  }
+  for (const [index, source] of expoFonts.entries())
+    fonts.push([source, join('PeachAppFonts', String(index), basename(source))])
+  const names = new Set([
+    'info.plist',
+    'assets.car',
+    'launchscreen.storyboardc',
+    '_codesignature',
+    'app.js',
+    'host.js',
+    'peachcorehost',
+    'frameworks',
+    'plugins',
+    'metadata.appintents',
+  ])
+  if (expoFonts.length) names.add('peachappfonts')
+  for (const [, file] of [...fonts, ...resources]) {
+    if (names.has(file.toLowerCase()))
+      throw new Error(`duplicate or reserved native.app resource name ${file}`)
+    names.add(file.toLowerCase())
+  }
+  const fontFiles = fonts.map(([, file]) => file)
+  const fontRoots = new Set(fontFiles.map((file) => file.split('/')[0]!.toLowerCase()))
+  const resourceNames = new Set(resources.map(([, file]) => file.toLowerCase()))
+  installShellFiles(bundle, join(output, 'app-shell-resources'), resources, fontRoots)
+  installShellFiles(bundle, join(output, 'app-shell-fonts'), fonts, resourceNames)
+  const assetInfo: Plist = JSON.parse(readFileSync(partial, 'utf8'))
+  return { assetInfo, fontFiles, launchScreen: Boolean(splash) }
+}
+
+function installShellFiles(
+  bundle: string,
+  cache: string,
+  inputs: [string, string][],
+  retainedFiles: ReadonlySet<string>,
+) {
+  const files = inputs.map(([source, name]) => ({ name, contents: readFileSync(source) }))
+  const key = createHash('sha256')
+  for (const { name, contents } of files) {
+    key.update(JSON.stringify([name, contents.byteLength])).update(contents)
+  }
+  installShellStep(
+    bundle,
+    cache,
+    key.digest('hex'),
+    (staging) => {
+      for (const { name, contents } of files) {
+        const path = join(staging, name)
+        mkdirSync(dirname(path), { recursive: true })
+        writeFileSync(path, contents)
+      }
+    },
+    retainedFiles,
+  )
+}
+
+function fileNames(directory: string) {
+  return readdirSync(directory, { recursive: true, withFileTypes: true })
+    .filter((entry) => !entry.isDirectory())
+    .map((entry) => relative(directory, join(entry.parentPath, entry.name)))
+    .sort()
+}
+
+function hashDirectory(
+  hash: ReturnType<typeof createHash>,
+  directory: string,
+  preserveLinks = false,
+) {
+  for (const file of fileNames(directory)) {
+    const path = join(directory, file)
+    const link = preserveLinks && lstatSync(path).isSymbolicLink()
+    const contents = link ? Buffer.from(readlinkSync(path)) : readFileSync(path)
+    hash.update(JSON.stringify([file, link, contents.byteLength])).update(contents)
+  }
+}
+
+type SigningFile = { identity: string; digest: string }
+type IOSAppLink = { key: string; imageUUID: string }
+type SigningReceipt = {
+  key: string
+  files: Record<string, SigningFile>
+  linkedDigest?: string
+  link?: IOSAppLink
+}
+
+function signingFile(path: string, cached?: SigningFile): SigningFile {
+  const stat = lstatSync(path, { bigint: true })
+  const identity = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
+  if (cached?.identity === identity) return cached
+  const digest = createHash('sha256')
+    .update(stat.isSymbolicLink() ? readlinkSync(path) : readFileSync(path))
+    .digest('hex')
+  return { identity, digest }
+}
+
+export function iosAppDebugFiles(output: string, imageUUID: string) {
+  return {
+    maps: join(output, `OneJavaScriptSourceMaps-${imageUUID}.json`),
+    symbols: join(output, `OneNativeSymbols-${imageUUID}.dSYM`),
+  }
+}
+
+function appSigningReceipt(output: string): SigningReceipt | undefined {
+  const receipt = join(output, 'app-shell-signing.json')
+  if (existsSync(receipt)) return JSON.parse(readFileSync(receipt, 'utf8'))
+}
+
+export function hasIOSAppLink(
+  bundle: string,
+  output: string,
+  binary: string,
+  key: string,
+) {
+  const previous = appSigningReceipt(output)
+  if (previous?.link?.key !== key) return false
+  const { maps, symbols } = iosAppDebugFiles(output, previous.link.imageUUID)
+  const executable = previous.files['bundle/' + relative(bundle, binary)]
+  return (
+    executable &&
+    existsSync(maps) &&
+    existsSync(join(symbols, 'Contents/Resources/DWARF', basename(binary))) &&
+    existsSync(binary) &&
+    signingFile(binary, executable).digest === executable.digest
+  )
+}
+
+export function signIOSApp({
+  bundle,
+  output,
+  binary,
+  linkedBinary,
+  link,
+  entitlements,
+  simulatorIdentity,
+}: {
+  bundle: string
+  output: string
+  binary: string
+  linkedBinary?: string
+  link?: IOSAppLink
+  entitlements?: string
+  simulatorIdentity?: string
+}) {
+  const receipt = join(output, 'app-shell-signing.json')
+  const previous = appSigningReceipt(output)
+  const linkedDigest = linkedBinary
+    ? signingFile(linkedBinary).digest
+    : previous?.linkedDigest
+  if (linkedBinary) {
+    // keep the signed executable when the linker emits identical bytes.
+    const name = simulatorIdentity ? 'executable' : 'bundle/' + relative(bundle, binary)
+    const installed = previous?.files[name]
+    if (
+      previous?.linkedDigest === linkedDigest &&
+      installed &&
+      existsSync(binary) &&
+      signingFile(binary, installed).digest === installed.digest
+    ) {
+      rmSync(linkedBinary)
+    } else {
+      renameSync(linkedBinary, binary)
+    }
+  }
+  const inputs = (prior?: SigningReceipt) => {
+    const hash = createHash('sha256')
+    const files: Record<string, SigningFile> = {}
+    const add = (name: string, path: string) => {
+      const file = signingFile(path, prior?.files[name])
+      files[name] = file
+      hash.update(name).update('\0').update(file.digest)
+    }
+    if (simulatorIdentity) {
+      hash.update(simulatorIdentity)
+      add('executable', binary)
+    } else {
+      if (entitlements) add('entitlements', entitlements)
+      for (const file of fileNames(bundle)) add('bundle/' + file, join(bundle, file))
+    }
+    return {
+      key: hash.digest('hex'),
+      files,
+      linkedDigest,
+      link: linkedBinary ? link : prior?.link,
+    }
+  }
+  const unsigned = inputs(previous)
+  if (previous?.key === unsigned.key) {
+    if (
+      previous.linkedDigest !== linkedDigest ||
+      previous.link?.key !== unsigned.link?.key ||
+      previous.link?.imageUUID !== unsigned.link?.imageUUID
+    )
+      writeFileSync(receipt, JSON.stringify(unsigned))
+    return
+  }
+  if (simulatorIdentity) {
+    // simulator development leaves the cached engine framework alone.
+    const executable = join(output, 'react-dev-executable')
+    rmSync(join(bundle, '_CodeSignature'), { recursive: true, force: true })
+    renameSync(binary, executable)
+    try {
+      // runner-toolchain-platform: darwin
+      execFileSync('codesign', ['-f', '-s', '-', '-i', simulatorIdentity, executable])
+    } finally {
+      renameSync(executable, binary)
+    }
+  } else {
+    // runner-toolchain-platform: darwin
+    execFileSync('codesign', [
+      '-f',
+      '-s',
+      '-',
+      ...(entitlements
+        ? ['--entitlements', entitlements, '--generate-entitlement-der']
+        : []),
+      bundle,
+    ])
+  }
+  writeFileSync(receipt, JSON.stringify(inputs(unsigned)))
+}

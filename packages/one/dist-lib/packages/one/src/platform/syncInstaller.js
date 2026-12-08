@@ -1,0 +1,1 @@
+import{createMemorySyncFactory as t}from"./syncMemoryHost.js";function n(){return{install:()=>(Reflect.get(globalThis,"__OneNativeSyncState")===void 0&&Reflect.set(globalThis,"__OneNativeSyncState",t()),!0)}}export{n as getSyncStateInstaller};

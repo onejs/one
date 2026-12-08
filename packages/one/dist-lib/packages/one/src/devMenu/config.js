@@ -1,0 +1,1 @@
+import{useSyncExternalStore as r}from"react";var n={},o=new Set;function p(e){n={...n,...e};for(let u of o)u()}function t(){return n}function v(e=n){return e.enabled??process.env.NODE_ENV==="development"}function i(e){return o.add(e),()=>{o.delete(e)}}function c(){return r(i,t,t)}export{p as configureDevMenu,v as devMenuEnabled,c as useDevMenuOptions};

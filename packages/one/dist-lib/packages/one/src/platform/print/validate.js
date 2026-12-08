@@ -1,0 +1,1 @@
+function t(n){if(typeof n!="string"||n.length===0)throw new Error("Print.printPdf: fileUri must be a non-empty string")}function r(n){if(n!==void 0&&(typeof n!="string"||n.length===0))throw new Error("Print.printPdf: jobName must be a non-empty string when provided")}export{t as assertPrintFileUri,r as assertPrintJobName};

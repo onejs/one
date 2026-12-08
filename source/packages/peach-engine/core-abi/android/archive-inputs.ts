@@ -1,0 +1,178 @@
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { storedModule } from '../build/store'
+
+export const androidArchiveInputsFile = fileURLToPath(import.meta.url)
+
+export const androidEffectSources = ['OneNativeBlurView.kt', 'OneNativeMaskView.kt'].map(
+  (file) => join(import.meta.dirname, 'effects', file),
+)
+
+export async function androidEffectArchives() {
+  const sdk = process.env.ANDROID_HOME
+  if (!sdk) throw new Error('source the Android SDK environment first')
+  const templates = [
+    'native-sources/settings.gradle',
+    'services/build.gradle',
+    'services/gradle.properties',
+    'native-sources/standalone.gradle',
+  ].map((file) => join(import.meta.dirname, file))
+  const key = createHash('sha256')
+  for (const path of [...androidEffectSources, ...templates])
+    key.update(readFileSync(path)).update('\0')
+  const built = await storedModule(
+    'android-host-effects',
+    key.digest('hex'),
+    ['files'],
+    async (cache) => {
+      const project = mkdtempSync(join(cache, 'gradle-'))
+      try {
+        const library = join(project, 'native-sources')
+        mkdirSync(join(library, 'authored'), { recursive: true })
+        mkdirSync(join(library, 'src/main'), { recursive: true })
+        for (const template of templates) {
+          const name = basename(template)
+          const target =
+            name === 'standalone.gradle'
+              ? join(library, 'build.gradle')
+              : join(project, name)
+          copyFileSync(template, target)
+        }
+        writeFileSync(join(library, 'src/main/AndroidManifest.xml'), '<manifest />\n')
+        writeFileSync(join(library, 'dependencies.json'), '[]\n')
+        for (const source of androidEffectSources)
+          copyFileSync(source, join(library, 'authored', basename(source)))
+        execFileSync(
+          'gradle',
+          [
+            '--no-daemon',
+            '--max-workers',
+            process.env.TM_EXEC_CPU_CORES ?? '8',
+            '-p',
+            project,
+            '-PoneAndroidNdk=' +
+              basename(process.env.ANDROID_NDK_ROOT ?? '27.1.12297006'),
+            '-PoneAndroidNamespace=dev.onejs.onenative.effects',
+            '-Pandroid.aapt2FromMavenOverride=' + join(sdk, 'build-tools/37.0.0/aapt2'),
+            ':native-sources:assembleRelease',
+          ],
+          { stdio: 'inherit' },
+        )
+        const archive = 'one-android-host-effects.aar'
+        copyFileSync(
+          join(library, 'build/outputs/aar/native-sources-release.aar'),
+          join(cache, archive),
+        )
+        return { files: [archive] }
+      } finally {
+        rmSync(project, { force: true, recursive: true })
+      }
+    },
+  )
+  return built.files.map((file) => join(built.directory, file))
+}
+
+export async function androidCredentialArchives(includeBiometric: boolean) {
+  const base = 'https://dl.google.com/dl/android/maven2/androidx'
+  const credentials = [
+    base + '/credentials/credentials/1.5.0/credentials-1.5.0.aar',
+    '00162f3d0244a42a8b9527f3cc6fb3bf36d655960c65b979bef250e5116f1453',
+  ] as const
+  const biometric = [
+    base + '/biometric/biometric/1.1.0/biometric-1.1.0.aar',
+    '270c7b7d99942d5ec1dd88594e4648feb33d8e31d8c3c2ab2321d49d9abdfc1f',
+  ] as const
+  return downloadAndroidLibraries(
+    includeBiometric ? [credentials, biometric] : [credentials],
+  )
+}
+
+async function downloadAndroidLibraries(
+  libraries: readonly (readonly [string, string])[],
+) {
+  const key = createHash('sha256').update(JSON.stringify(libraries)).digest('hex')
+  const module = await storedModule(
+    'one-android-host-archives',
+    key,
+    ['files'],
+    async (directory) => {
+      const files = await Promise.all(
+        libraries.map(async ([path, digest]) => {
+          const result = await fetch(path)
+          if (!result.ok)
+            throw new Error(`Android library request failed (${result.status}): ${path}`)
+          const bytes = Buffer.from(await result.arrayBuffer())
+          if (createHash('sha256').update(bytes).digest('hex') !== digest)
+            throw new Error(`Android library checksum mismatch: ${path}`)
+          const file = basename(path)
+          writeFileSync(join(directory, file), bytes)
+          return file
+        }),
+      )
+      return { files }
+    },
+  )
+  return module.files.map((file) => join(module.directory, file))
+}
+
+export function unpackAndroidArchives(paths: string[], staging: string) {
+  return paths.map((path, index) => {
+    const directory = join(staging, `archive-${index}`)
+    const unzip = (file: string) =>
+      execFileSync('unzip', ['-p', path, file], { maxBuffer: 64 * 1024 * 1024 })
+    const manifest = unzip('AndroidManifest.xml').toString('utf8')
+    const name = manifest.match(/\bpackage\s*=\s*"([a-z][\w]*(?:\.[a-z][\w]*)+)"/i)?.[1]
+    if (!name) throw new Error(`Android archive missing a package name: ${path}`)
+    const files = execFileSync('unzip', ['-Z1', path], { encoding: 'utf8' }).split('\n')
+    const jarFiles = files.filter((file) =>
+      /^(?:classes\.jar|libs\/[\w.-]+\.jar)$/.test(file),
+    )
+    const resourceFiles = files.filter((file) =>
+      /^res\/[\w+-]+\/[\w.-]+\.[\w]+$/.test(file),
+    )
+    const assetFiles = files.filter((file) =>
+      /^assets(?:\/(?!\.{1,2}(?:\/|$))[\w.+ -]+)+$/.test(file),
+    )
+    const nativeLibraries = files.filter((file) =>
+      /^jni\/[\w-]+\/lib[\w.+-]+\.so$/.test(file),
+    )
+    // the archive's consumer rules keep what its classes reach by reflection
+    const rules = files.includes('proguard.txt') ? join(directory, 'proguard.txt') : null
+    const resources = join(directory, 'res')
+    const manifestFile = join(directory, 'AndroidManifest.xml')
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(manifestFile, manifest)
+    const entries = [
+      ...jarFiles,
+      ...resourceFiles,
+      ...assetFiles,
+      ...nativeLibraries,
+      ...(rules ? ['proguard.txt'] : []),
+    ]
+    if (entries.length) {
+      execFileSync('unzip', ['-q', path, ...entries, '-d', directory])
+    }
+    return {
+      name,
+      manifest: manifestFile,
+      jars: jarFiles.map((file) => join(directory, file)),
+      rules,
+      resources: resourceFiles.length ? resources : null,
+      assets: assetFiles.length ? join(directory, 'assets') : null,
+      nativeLibraries: nativeLibraries.map((file) => ({
+        path: join(directory, file),
+        location: file.slice('jni/'.length),
+      })),
+    }
+  })
+}

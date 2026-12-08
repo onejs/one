@@ -1,0 +1,61 @@
+export type Vec2Tuple = readonly [number, number];
+export type Vec3Tuple = readonly [number, number, number];
+export type Vec4Tuple = readonly [number, number, number, number];
+export declare function clamp(value: number, min: number, max: number): number;
+export declare function lerp(a: number, b: number, t: number): number;
+export declare function damp(current: number, target: number, lambda: number, dt: number): number;
+export declare function smoothstep(edge0: number, edge1: number, x: number): number;
+export declare function color(hex: string, alpha?: number): [number, number, number, number];
+export declare function kelvin(temperature: number): [number, number, number];
+export declare function turn(yaw: number, pitch?: number, roll?: number): [number, number, number, number];
+export declare function normalize3(v: Vec3Tuple): [number, number, number];
+export declare function dot3(a: Vec3Tuple, b: Vec3Tuple): number;
+export declare function cross3(a: Vec3Tuple, b: Vec3Tuple): [number, number, number];
+export declare function aim(direction: Vec3Tuple, up?: Vec3Tuple): [number, number, number, number];
+export declare function lookAt(eye: Vec3Tuple, target: Vec3Tuple, up?: Vec3Tuple): {
+    position: [number, number, number];
+    rotation: [number, number, number, number];
+};
+export declare function quatFromBasis(r: Vec3Tuple, u: Vec3Tuple, f: Vec3Tuple): [number, number, number, number];
+export declare function quatMul(ax: number, ay: number, az: number, aw: number, bx: number, by: number, bz: number, bw: number, out: Float32Array | number[], offset?: number): void;
+export declare function quatRotateVec(qx: number, qy: number, qz: number, qw: number, vx: number, vy: number, vz: number, out: Float32Array | number[], offset?: number): void;
+export declare function quatConjugate(q: Vec4Tuple): [number, number, number, number];
+export declare function quatSlerp(a: Vec4Tuple, b: Vec4Tuple, t: number): [number, number, number, number];
+export declare function mat4Identity(): Float32Array;
+export declare function mat4Multiply(a: ArrayLike<number>, b: ArrayLike<number>, out?: Float32Array<ArrayBuffer>): Float32Array;
+export declare function mat4ViewFromPose(position: Vec3Tuple, q: Vec4Tuple, out?: Float32Array<ArrayBuffer>): {
+    view: Float32Array;
+    right: [number, number, number];
+    up: [number, number, number];
+    forward: [number, number, number];
+};
+export declare function mat4Perspective(fov: number, aspect: number, near: number, far: number, viewOffset?: Vec2Tuple, clipPlane?: Vec4Tuple, out?: Float32Array<ArrayBuffer>): Float32Array;
+export declare function mat4Ortho(height: number, aspect: number, near: number, far: number, out?: Float32Array<ArrayBuffer>): Float32Array;
+export declare const Vec3: Readonly<{
+    normalize: typeof normalize3;
+    dot: typeof dot3;
+    cross: typeof cross3;
+    add: (a: Vec3Tuple, b: Vec3Tuple) => [number, number, number];
+    sub: (a: Vec3Tuple, b: Vec3Tuple) => [number, number, number];
+    scale: (v: Vec3Tuple, s: number) => [number, number, number];
+    length: (v: Vec3Tuple) => number;
+    distance: (a: Vec3Tuple, b: Vec3Tuple) => number;
+    lerp: (a: Vec3Tuple, b: Vec3Tuple, t: number) => [number, number, number];
+}>;
+export declare const Quat: Readonly<{
+    identity: readonly [0, 0, 0, 1];
+    turn: typeof turn;
+    aim: typeof aim;
+    fromBasis: typeof quatFromBasis;
+    conjugate: typeof quatConjugate;
+    slerp: typeof quatSlerp;
+    multiply: (a: Vec4Tuple, b: Vec4Tuple) => [number, number, number, number];
+    rotate: (q: Vec4Tuple, v: Vec3Tuple) => [number, number, number];
+}>;
+export declare const Mat4: Readonly<{
+    identity: typeof mat4Identity;
+    multiply: typeof mat4Multiply;
+    viewFromPose: typeof mat4ViewFromPose;
+    perspective: typeof mat4Perspective;
+    ortho: typeof mat4Ortho;
+}>;

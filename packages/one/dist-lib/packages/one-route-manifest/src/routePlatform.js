@@ -1,0 +1,1 @@
+function n(e){return e==="web"?["web"]:e==="macos"||e==="linux"||e==="windows"?[e,"desktop","native"]:e==="desktop"?["desktop","native"]:e==="native"?["native"]:[e,"native"]}export{n as platformSuffixes};

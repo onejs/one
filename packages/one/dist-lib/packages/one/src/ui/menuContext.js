@@ -1,0 +1,1 @@
+import{createContext as n,use as t}from"react";var o=n(null);function r(){let e=t(o);if(!e)throw new Error("Menu parts must be inside Menu.Root");return e}var p=n(null);export{o as MenuContext,p as MenubarContext,r as useMenu};

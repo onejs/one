@@ -1,0 +1,29 @@
+{
+  "oxc": {
+    "repository": "https://github.com/natew/oxc",
+    "commit": "a7b092c298c753f3371b78f34b77dd3eff9c44f9"
+  },
+  "emnapi": {
+    "core": "2.0.0-alpha.6",
+    "runtime": "2.0.0-alpha.6"
+  },
+  "files": {
+    "binding.d.ts": "b4397ee25db1f0bed7fd6a823925baba70a1e7a1f38cceefd7195478e91c0e81",
+    "emnapi.d.ts": "791360dec40d1ad5139c67ec0cc130c3658c1554d588359e36a6fb5574f1426e",
+    "emnapi.js": "c137346636c914c5d1a4b9c81e537515d67991dd044945c404c0cdf5c3fae3c4",
+    "generated/visit/keys.d.ts": "f546a2a7d72337007a17ea62555907ff271fb48d11f4739b15c5d63a3a62176d",
+    "generated/visit/keys.js": "7845365183841507f3a7e1dadc7e22af7bfc621a9a9a0c2184efc575c80515cd",
+    "generated/visit/type_ids.js": "71b4a1858e88319291abf36fe8de500e650a580849b90645af642124c27ae2e9",
+    "generated/visit/visitor.d.ts": "7616b3497746c0afc9ae67e128b336eb88a774d6a60178009a50fb9d5e57e6f9",
+    "generated/visit/walk.d.ts": "baf26b33bf048f64a1557c9295713f8d7fd50ec034467e13a5ae08d3d7fb7241",
+    "generated/visit/walk.js": "d30ca69129f089064e2049c270d5844558356c2590377b169f57e15c8bed58e2",
+    "licenses/emnapi-core.txt": "2088f55c6731498410b20c95ebd345ed4a4a800bf74c0fba4d282fd2a021daaa",
+    "licenses/emnapi-runtime.txt": "2088f55c6731498410b20c95ebd345ed4a4a800bf74c0fba4d282fd2a021daaa",
+    "licenses/emnapi-wasi-threads.txt": "2088f55c6731498410b20c95ebd345ed4a4a800bf74c0fba4d282fd2a021daaa",
+    "licenses/oxc.txt": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3",
+    "licenses/tslib.txt": "210b19e543130388c68654b7497e967119ce17145f66ab7d85688fbd70f08751",
+    "oxc.wasm.br": "35af0bd207323c67a8cc982b8f7655773d7582eefa856b2c3a1b95753d72a7a0",
+    "types.d.ts": "f76d2226b20ec0d3e884114cfbbb933cb4d25d26cc306e8315e21a0e3afafc39",
+    "visit/visitor.js": "991588c5f776e5c2568dbe92a16f69c0bc3bde2029d88c3fcddc40e44b4c896e"
+  }
+}

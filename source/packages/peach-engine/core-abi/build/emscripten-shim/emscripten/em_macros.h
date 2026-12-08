@@ -1,0 +1,6 @@
+#ifndef PEACH_DESKTOP_EM_MACROS_H_
+#define PEACH_DESKTOP_EM_MACROS_H_
+
+#define EMSCRIPTEN_KEEPALIVE
+
+#endif

@@ -1,0 +1,10 @@
+import{markUploaded as M}from"../assets.js";import{hdrFormat as g}from"./post.js";import{renderTargetStore as T}from"./renderTarget.js";var y=`
+@fragment fn linearOutput(in: Screen) -> @location(0) vec4f {
+  let source = textureSampleLevel(scene, linearSampler, in.uv, 0.0);
+  return vec4f(source.rgb * post.exposure + bloomAt(in.uv), source.a);
+}
+
+@fragment fn blit(in: Screen) -> @location(0) vec4f {
+  return textureSampleLevel(scene, linearSampler, in.uv, 0.0);
+}
+`,h=class{constructor(e,a,t){this.device=e;this.post=a;this.sampleCount=t}targets=new Map;pipelines=new Map;assets(e,a){let t=[],m=this.device.limits.maxTextureDimension2D;for(let o of e){let r=T.get(o);if(!r)continue;let[n,p]=r.size??a,l=Math.min(m,Math.max(1,Math.round(n*r.scale))),i=Math.min(m,Math.max(1,Math.round(p*r.scale))),s=this.targets.get(o);(s?.width!==l||s.height!==i)&&(s=this.create(l,i,r),this.targets.set(o,s),M(o,s.bytes)),t.push({id:o,...s.native})}return t}evict(e){this.targets.delete(e)}dispose(){for(let e of this.targets.values())e.dispose()}create(e,a,{hdr:t,depth:m,mipmaps:o}){let r=t?g:"rgba8unorm",n=t?g:"rgba8unorm-srgb",p=o?1+Math.floor(Math.log2(Math.max(e,a))):1,l=t?8:4,i=this.pipelines.get(r);i||(i=this.post.createPipeline(r,t?"linearOutput":"composite",y),this.pipelines.set(r,i));let s=this.post.createTargets(e,a,this.sampleCount,i),c=this.device.createTexture({size:[e,a],format:r,mipLevelCount:p,viewFormats:t?[]:[n],usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING}),v=[],f=s.bytes+e*a*l;if(p>1){let x=this.post.createPipeline(n,"blit",y,!0),b=c.createView({format:n,mipLevelCount:1});for(let u=1;u<p;u++){let d=c.createView({format:n,baseMipLevel:u,mipLevelCount:1});v.push({pipeline:x,bindings:this.post.filterGroup(b),target:d}),f+=Math.max(1,e>>u)*Math.max(1,a>>u)*l,b=d}}return{width:e,height:a,bytes:f,native:{...s.native,output:c.createView({mipLevelCount:1}),sample:c.createView({format:n}),mips:v,depthRetained:m,linear:t},dispose(){s.dispose(),c.destroy()}}}};export{h as RenderTargetGpu};

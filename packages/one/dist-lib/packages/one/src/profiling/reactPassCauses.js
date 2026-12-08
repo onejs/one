@@ -1,0 +1,1 @@
+var r=["useSyncExternalStore","useState","useReducer","root.render","other","store consistency","input","flushSync","useLayoutEffect"];function n(e){return r.filter((s,t)=>e&1<<t)}export{n as reactPassCauses};

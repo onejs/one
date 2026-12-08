@@ -1,0 +1,1 @@
+var t=new Map;function a(r,e){let n=e.endsWith(".tsx")?"tsx":/\.[cm]?ts$/.test(e)?"ts":"jsx",s=t.get(n);return s||t.set(n,s=new Bun.Transpiler({loader:n})),Reflect.apply(s.scan,s,[r,"estree"])}export{a as parseShader};

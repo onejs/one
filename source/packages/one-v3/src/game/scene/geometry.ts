@@ -1,0 +1,313 @@
+import { color } from '../math'
+import type { Geometry } from './components'
+
+type Rgb = readonly [number, number, number]
+type Paint = string | Rgb
+type Builder = { vertices: number[]; indices: number[] }
+
+function rgb(paint: Paint): Rgb {
+  if (typeof paint !== 'string') return paint
+  const [r, g, b] = color(paint)
+  return [r, g, b]
+}
+
+function finish({ vertices, indices }: Builder): Geometry {
+  let radius = 0
+  for (let i = 0; i < vertices.length; i += 9)
+    radius = Math.max(radius, Math.hypot(vertices[i], vertices[i + 1], vertices[i + 2]))
+  return {
+    vertices: new Float32Array(vertices),
+    indices: new Uint32Array(indices),
+    radius,
+  }
+}
+
+function vertex(b: Builder, p: Rgb, n: Rgb, c: Rgb) {
+  b.vertices.push(p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2])
+  return b.vertices.length / 9 - 1
+}
+
+/** a flat-shaded quad from four corners in counter-clockwise order seen from outside */
+function quad(b: Builder, a: Rgb, b1: Rgb, c: Rgb, d: Rgb, paint: Rgb) {
+  // from the diagonals, so a quad with one collapsed edge (a cone's side) still gets its normal
+  const n = cross(
+    [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+    [d[0] - b1[0], d[1] - b1[1], d[2] - b1[2]],
+  )
+  const i = vertex(b, a, n, paint)
+  vertex(b, b1, n, paint)
+  vertex(b, c, n, paint)
+  vertex(b, d, n, paint)
+  b.indices.push(i, i + 1, i + 2, i, i + 2, i + 3)
+}
+
+function triangle(b: Builder, a: Rgb, b1: Rgb, c: Rgb, paint: Rgb) {
+  const n = normal(a, b1, c)
+  const i = vertex(b, a, n, paint)
+  vertex(b, b1, n, paint)
+  vertex(b, c, n, paint)
+  b.indices.push(i, i + 1, i + 2)
+}
+
+function normal(a: Rgb, b: Rgb, c: Rgb): Rgb {
+  return cross(
+    [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+    [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+  )
+}
+
+/** the unit cross product */
+function cross(u: Rgb, v: Rgb): Rgb {
+  const x = u[1] * v[2] - u[2] * v[1],
+    y = u[2] * v[0] - u[0] * v[2],
+    z = u[0] * v[1] - u[1] * v[0]
+  const l = Math.hypot(x, y, z) || 1
+  return [x / l, y / l, z / l]
+}
+
+/** a prism or frustum with `sides` faces; six sides makes a hex column. y runs from 0 to height */
+export function prism({
+  sides = 6,
+  radius = 1,
+  top = radius,
+  height = 1,
+  paint = '#ffffff',
+  cap = paint,
+  angle = Math.PI / 6,
+  smooth = false,
+}: {
+  sides?: number
+  radius?: number
+  top?: number
+  height?: number
+  paint?: Paint
+  cap?: Paint
+  angle?: number
+  smooth?: boolean
+}) {
+  const b: Builder = { vertices: [], indices: [] }
+  const side = rgb(paint)
+  const capPaint = rgb(cap)
+  const ring = (r: number, y: number, i: number): Rgb => {
+    const a = angle + (i / sides) * Math.PI * 2
+    return [Math.cos(a) * r, y, Math.sin(a) * r]
+  }
+  for (let i = 0; i < sides; i++) {
+    const a0 = ring(radius, 0, i),
+      a1 = ring(radius, 0, i + 1)
+    const b0 = ring(top, height, i),
+      b1 = ring(top, height, i + 1)
+    if (smooth) {
+      const outward = (t: number): Rgb => {
+        const a = angle + t * Math.PI * 2
+        const slope = (radius - top) / height
+        const l = Math.hypot(1, slope)
+        return [Math.cos(a) / l, slope / l, Math.sin(a) / l]
+      }
+      const s = b.vertices.length / 9
+      vertex(b, a0, outward(i / sides), side)
+      vertex(b, a1, outward((i + 1) / sides), side)
+      vertex(b, b1, outward((i + 1) / sides), side)
+      vertex(b, b0, outward(i / sides), side)
+      b.indices.push(s, s + 3, s + 2, s, s + 2, s + 1)
+    } else quad(b, a0, b0, b1, a1, side)
+    if (top > 0) triangle(b, [0, height, 0], b1, b0, capPaint)
+    triangle(b, [0, 0, 0], a0, a1, capPaint)
+  }
+  return finish(b)
+}
+
+export function box({
+  size = [1, 1, 1],
+  paint = '#ffffff',
+}: {
+  size?: Rgb
+  paint?: Paint
+}) {
+  const b: Builder = { vertices: [], indices: [] }
+  const [x, y, z] = [size[0] / 2, size[1] / 2, size[2] / 2]
+  const c = rgb(paint)
+  const p = (sx: number, sy: number, sz: number): Rgb => [sx * x, sy * y, sz * z]
+  quad(b, p(-1, -1, 1), p(1, -1, 1), p(1, 1, 1), p(-1, 1, 1), c)
+  quad(b, p(1, -1, -1), p(-1, -1, -1), p(-1, 1, -1), p(1, 1, -1), c)
+  quad(b, p(1, -1, 1), p(1, -1, -1), p(1, 1, -1), p(1, 1, 1), c)
+  quad(b, p(-1, -1, -1), p(-1, -1, 1), p(-1, 1, 1), p(-1, 1, -1), c)
+  quad(b, p(-1, 1, 1), p(1, 1, 1), p(1, 1, -1), p(-1, 1, -1), c)
+  quad(b, p(-1, -1, -1), p(1, -1, -1), p(1, -1, 1), p(-1, -1, 1), c)
+  return finish(b)
+}
+
+/** a uv sphere with smooth normals; `flat` facets it for a low-poly look */
+export function sphere({
+  radius = 1,
+  segments = 12,
+  rings = 8,
+  paint = '#ffffff',
+  flat = false,
+}: {
+  radius?: number
+  segments?: number
+  rings?: number
+  paint?: Paint
+  flat?: boolean
+}) {
+  const b: Builder = { vertices: [], indices: [] }
+  const c = rgb(paint)
+  const at = (i: number, j: number): Rgb => {
+    const theta = (j / rings) * Math.PI
+    const phi = (i / segments) * Math.PI * 2
+    return [
+      Math.sin(theta) * Math.cos(phi) * radius,
+      Math.cos(theta) * radius,
+      Math.sin(theta) * Math.sin(phi) * radius,
+    ]
+  }
+  for (let j = 0; j < rings; j++)
+    for (let i = 0; i < segments; i++) {
+      const a = at(i, j),
+        b1 = at(i + 1, j),
+        c1 = at(i + 1, j + 1),
+        d1 = at(i, j + 1)
+      if (flat) {
+        if (j > 0) triangle(b, a, b1, d1, c)
+        if (j < rings - 1) triangle(b, b1, c1, d1, c)
+        continue
+      }
+      const n = (p: Rgb): Rgb => [p[0] / radius, p[1] / radius, p[2] / radius]
+      const s = b.vertices.length / 9
+      for (const p of [a, b1, c1, d1]) vertex(b, p, n(p), c)
+      b.indices.push(s, s + 1, s + 3, s + 1, s + 2, s + 3)
+    }
+  return finish(b)
+}
+
+export function torus({
+  radius = 1,
+  tube = 0.1,
+  segments = 24,
+  sides = 6,
+  paint = '#ffffff',
+}: {
+  radius?: number
+  tube?: number
+  segments?: number
+  sides?: number
+  paint?: Paint
+}) {
+  const b: Builder = { vertices: [], indices: [] }
+  const c = rgb(paint)
+  for (let i = 0; i < segments; i++)
+    for (let j = 0; j < sides; j++) {
+      const s = b.vertices.length / 9
+      for (const [di, dj] of [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+        [0, 1],
+      ]) {
+        const u = ((i + di) / segments) * Math.PI * 2
+        const v = ((j + dj) / sides) * Math.PI * 2
+        const n: Rgb = [Math.cos(v) * Math.cos(u), Math.sin(v), Math.cos(v) * Math.sin(u)]
+        vertex(
+          b,
+          [
+            (radius + tube * Math.cos(v)) * Math.cos(u),
+            tube * Math.sin(v),
+            (radius + tube * Math.cos(v)) * Math.sin(u),
+          ],
+          n,
+          c,
+        )
+      }
+      b.indices.push(s, s + 3, s + 2, s, s + 2, s + 1)
+    }
+  return finish(b)
+}
+
+/** a flat grid in x and z, `segments` squares on a side, for water and ground */
+export function plane({
+  size = 1,
+  segments = 1,
+  paint = '#ffffff',
+}: {
+  size?: number
+  segments?: number
+  paint?: Paint
+}) {
+  const b: Builder = { vertices: [], indices: [] }
+  const c = rgb(paint)
+  for (let j = 0; j <= segments; j++)
+    for (let i = 0; i <= segments; i++)
+      vertex(
+        b,
+        [(i / segments - 0.5) * size, 0, (j / segments - 0.5) * size],
+        [0, 1, 0],
+        c,
+      )
+  const row = segments + 1
+  for (let j = 0; j < segments; j++)
+    for (let i = 0; i < segments; i++) {
+      const a = j * row + i
+      b.indices.push(a, a + row, a + row + 1, a, a + row + 1, a + 1)
+    }
+  return finish(b)
+}
+
+export type Place = {
+  position?: Rgb
+  /** euler angles in radians, applied y then x then z */
+  rotation?: Rgb
+  scale?: Rgb | number
+}
+
+/** a copy of the geometry moved, turned and scaled */
+export function place(
+  geometry: Geometry,
+  { position = [0, 0, 0], rotation = [0, 0, 0], scale = 1 }: Place,
+): Geometry {
+  const [px, py, pz] = position
+  const [rx, ry, rz] = rotation
+  const [sx, sy, sz] = typeof scale === 'number' ? [scale, scale, scale] : scale
+  const turn = (x: number, y: number, z: number): Rgb => {
+    const x1 = Math.cos(ry) * x + Math.sin(ry) * z
+    const z1 = -Math.sin(ry) * x + Math.cos(ry) * z
+    const y2 = Math.cos(rx) * y - Math.sin(rx) * z1
+    const z2 = Math.sin(rx) * y + Math.cos(rx) * z1
+    return [
+      Math.cos(rz) * x1 - Math.sin(rz) * y2,
+      Math.sin(rz) * x1 + Math.cos(rz) * y2,
+      z2,
+    ]
+  }
+  const v = geometry.vertices
+  const vertices: number[] = []
+  for (let i = 0; i < v.length; i += 9) {
+    const [x, y, z] = turn(v[i] * sx, v[i + 1] * sy, v[i + 2] * sz)
+    const [nx, ny, nz] = turn(v[i + 3] / sx, v[i + 4] / sy, v[i + 5] / sz)
+    const l = Math.hypot(nx, ny, nz) || 1
+    vertices.push(
+      x + px,
+      y + py,
+      z + pz,
+      nx / l,
+      ny / l,
+      nz / l,
+      v[i + 6],
+      v[i + 7],
+      v[i + 8],
+    )
+  }
+  return finish({ vertices, indices: Array.from(geometry.indices) })
+}
+
+/** combine parts into one mesh, so a whole tower is one draw */
+export function merge(...parts: Geometry[]) {
+  const vertices: number[] = []
+  const indices: number[] = []
+  for (const part of parts) {
+    const base = vertices.length / 9
+    for (const value of part.vertices) vertices.push(value)
+    for (const index of part.indices) indices.push(index + base)
+  }
+  return finish({ vertices, indices })
+}

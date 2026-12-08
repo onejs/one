@@ -1,0 +1,24 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "~/*": ["../src/*"],
+      "@peach/compat": ["../../peach-compat/src/index.ts"],
+      "@peach/compat/*": ["../../peach-compat/src/*"],
+      "peach-kit": ["../../peach-kit/src/index.ts"],
+      "peach-kit/*": ["../../peach-kit/src/*"],
+      "react-native/Libraries/Components/TextInput/TextInputState": [
+        "./react-native/text-input-state.d.ts"
+      ],
+      "react-native/Libraries/*": [
+        "../../../node_modules/react-native/types_generated/Libraries/*"
+      ],
+      "react-native/src/*": ["../../../node_modules/react-native/types_generated/src/*"],
+      "@react-native/virtualized-lists/*": [
+        "../../../node_modules/@react-native/virtualized-lists/types_generated/*"
+      ],
+      "one/src/platform/specs/*": ["../../one-v3/src/platform/specs/*.native.ts"]
+    }
+  },
+  "include": ["**/*.ts", "**/*.tsx"]
+}

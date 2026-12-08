@@ -1,0 +1,22 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+android {
+    namespace 'dev.onejs.one.app'
+    compileSdkVersion rootProject.ext.compileSdkVersion
+    defaultConfig.minSdkVersion rootProject.ext.minSdkVersion
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    buildFeatures.compose true
+    sourceSets.main.java.srcDirs 'authored', 'generated'
+}
+// the One services runtime supplies compose, react and One's interfaces, so
+// the archive holds only the app's classes, their glue and the registry.
+dependencies {
+    compileOnly project(':one-api')
+    rootProject.ext.composeLibraries.each { compileOnly it }
+    compileOnly "com.facebook.react:react-android:${providers.gradleProperty('oneReactNativeVersion').get()}"
+}

@@ -1,0 +1,1 @@
+var a={ok:0,invalid:1,staleHandle:2,noMemory:3,schema:4,state:5,host:6},n=class extends Error{constructor(s,o){super(o);this.status=s}};function r(t){return Object.values(a).find(e=>e===t)??a.invalid}function u(t,e){return Object.values(t).find(s=>s===e)}export{n as PeachError,a as PeachStatus,u as codeOf,r as statusOf};

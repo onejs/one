@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "lib": ["ESNext"],
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "jsxImportSource": "one",
+    "types": ["one/env/universal"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "allowArbitraryExtensions": true
+  },
+  "exclude": [
+    "${configDir}/node_modules",
+    "${configDir}/**/+html.tsx",
+    "${configDir}/**/*.web.tsx",
+    "${configDir}/**/*.web.ts"
+  ]
+}

@@ -1,0 +1,1 @@
+import{missingNativeBuild as t}from"../nativeError.js";var i=Object.freeze({search:(e,r,o=5e3)=>Promise.resolve([]),autocomplete:(e,r,o=5e3)=>Promise.resolve([]),resolveSuggestion:e=>Promise.reject(t("MapServices.resolveSuggestion")),directions:(e,r,o="driving")=>Promise.reject(t("MapServices.directions"))});export{i as MapServices};

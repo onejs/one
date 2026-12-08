@@ -1,0 +1,72 @@
+import { Assets } from "./assets.js";
+import * as input from "./input.js";
+import * as math from "./math.js";
+export * as World from "./worldExports.js";
+export type { World } from "./world.js";
+export { Assets };
+export * as Scene from "./sceneExports.js";
+export * as Animation from "./animation/index.js";
+export * as Audio from "./audio.js";
+export * as Debug from "./debug.js";
+export declare const Input: Readonly<{
+    Key: import("./world.js").Message<input.KeyEvent>;
+    keys: import("./world.js").Resource<input.Keys>;
+    Gamepad: import("./world.js").DataComponent<{
+        index: import("typegpu/data").U32;
+        deadzone: import("typegpu/data").F32;
+        axes: import("typegpu/data").Vec4f;
+        triggers: import("typegpu/data").Vec2f;
+        buttons: import("typegpu/data").U32;
+        connected: import("./world.js").BoolField;
+    }>;
+    actions: typeof input.actions;
+}>;
+export declare const Math3D: Readonly<{
+    Vec3: Readonly<{
+        normalize: typeof math.normalize3;
+        dot: typeof math.dot3;
+        cross: typeof math.cross3;
+        add: (a: math.Vec3Tuple, b: math.Vec3Tuple) => [number, number, number];
+        sub: (a: math.Vec3Tuple, b: math.Vec3Tuple) => [number, number, number];
+        scale: (v: math.Vec3Tuple, s: number) => [number, number, number];
+        length: (v: math.Vec3Tuple) => number;
+        distance: (a: math.Vec3Tuple, b: math.Vec3Tuple) => number;
+        lerp: (a: math.Vec3Tuple, b: math.Vec3Tuple, t: number) => [number, number, number];
+    }>;
+    Quat: Readonly<{
+        identity: readonly [0, 0, 0, 1];
+        turn: typeof math.turn;
+        aim: typeof math.aim;
+        fromBasis: typeof math.quatFromBasis;
+        conjugate: typeof math.quatConjugate;
+        slerp: typeof math.quatSlerp;
+        multiply: (a: math.Vec4Tuple, b: math.Vec4Tuple) => [number, number, number, number];
+        rotate: (q: math.Vec4Tuple, v: math.Vec3Tuple) => [number, number, number];
+    }>;
+    Mat4: Readonly<{
+        identity: typeof math.mat4Identity;
+        multiply: typeof math.mat4Multiply;
+        viewFromPose: typeof math.mat4ViewFromPose;
+        perspective: typeof math.mat4Perspective;
+        ortho: typeof math.mat4Ortho;
+    }>;
+    clamp: typeof math.clamp;
+    lerp: typeof math.lerp;
+    damp: typeof math.damp;
+    smoothstep: typeof math.smoothstep;
+}>;
+export * as GPU from "./shaders.js";
+export { ModelViewer } from "./scene/ModelViewer.js";
+export { useResource, useWorldEvent } from "./scene/react.js";
+export type { AssetInfo, AssetMemoryStats, AssetOptions, PoolBudget } from "./assets.js";
+export type { ActionMap, ActionValues, ButtonState, GamepadAxis, GamepadButton, KeyEvent, Keys, } from "./input.js";
+export type { FlyControlsOptions, FollowCameraOptions } from "./scene/controls.js";
+export type { GlbNode, GlbOptions, GlbPart } from "./scene/glb.js";
+export type { Hit, OrbitControlsOptions, PointerEventData, Ray } from "./scene/input.js";
+export type { ModelViewerPart, ModelViewerProps } from "./scene/ModelViewer.js";
+export type { FrameStats, Quality, ShadowAtlasStats } from "./scene/quality.js";
+export type { RenderTargetOptions } from "./scene/renderTarget.js";
+export type { PresentMode, ViewProps } from "./scene/react.js";
+export type { TextureBinding, TextureOptions, TextureSlot, TextureSource, } from "./scene/texture.js";
+export type { AlphaMode, Geometry, MaterialOptions, MaterialUpdate, PickableInit, } from "./scene/components.js";
+export type { Bundle, Cursor, Plugin, Row, RunCondition, ScheduleName, Spawnable, State, System, SystemOptions, SystemSet, Vec2, Vec3, Vec4, WorldOptions, WorldSnapshot, } from "./world.js";

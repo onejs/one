@@ -1,0 +1,1 @@
+function o(r){if(!r)return;let e=Reflect.get(r,Symbol.for("one.background"));if(typeof e!="string")throw new TypeError("Camera.frameProcessor must be a 'use background' function");return e}function n(r){if(!Number.isInteger(r)||r<=0)throw new RangeError("Camera.frameWidth must be a positive integer")}export{n as checkFrameWidth,o as processorWorker};

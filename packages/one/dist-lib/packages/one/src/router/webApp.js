@@ -1,0 +1,1 @@
+import{seedInitialBackStack as e}from"./initialRoute.js";import{createRouterRuntime as p}from"./routeContext.js";import{getWarmState as o}from"./warmState.js";import{mount as m}from"./webMount.js";import{render as d}from"./webMount.js";function u(r,t){return r.flags?.warmStart!==void 0&&o(),m(r,t,p,e)}export{u as mountWebApp,d as render};

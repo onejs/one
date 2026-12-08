@@ -1,0 +1,1 @@
+import{createContext as i,use as n}from"react";var o=i(null);function r(t){let e=n(o);if(!e)throw new Error(`Fieldset.${t} must be inside Fieldset.Root`);return e}export{o as FieldsetContext,r as useFieldsetPart};

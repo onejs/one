@@ -1,0 +1,1 @@
+import{useSyncExternalStore as r}from"react";var o="(prefers-reduced-motion: reduce)",d;function t(){if(!(typeof window>"u"||!window.matchMedia))return d??=window.matchMedia(o)}function i(e){let n=t();return n?.addEventListener("change",e),()=>n?.removeEventListener("change",e)}var c=()=>t()?.matches??!1,s=()=>!1;function u(){return r(i,c,s)}export{u as useReducedMotion};

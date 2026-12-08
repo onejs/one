@@ -1,0 +1,1 @@
+import{validateDefinition as o,validateSubmission as a,validateCancellation as r}from"./validate.js";var t=Object.freeze({defineTask:(e,n)=>(o(e,n),()=>{}),submit:(e,n={})=>(a(e,n.earliestBeginDateMs),Promise.resolve()),getPending:()=>Promise.resolve([]),cancel:e=>{r(e)}});export{t as BackgroundTasks};

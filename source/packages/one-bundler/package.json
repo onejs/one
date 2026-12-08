@@ -1,0 +1,87 @@
+{
+  "name": "@one/bundler",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/types.ts",
+    "./bun": "./src/bun.ts",
+    "./bun-process": "./src/bunProcess.ts",
+    "./pipeline": "./src/pipeline.ts",
+    "./postcss": "./src/postcss.ts",
+    "./css-syntax": "./src/cssSyntax.ts",
+    "./user-bun-plugins": "./src/userBunPlugins.ts",
+    "./project-options": "./src/projectOptions.ts",
+    "./build-app": "./src/buildApp.ts",
+    "./build-client": "./src/buildClient.ts",
+    "./build-server": "./src/buildServer.ts",
+    "./dom-bundle": "./src/domBundle.ts",
+    "./client-tree-shake": "./src/clientTreeShake.ts",
+    "./dev-ssr": "./src/devSsr.ts",
+    "./image-data": "./src/imageData.ts",
+    "./ios-link-set": "./src/iosLinkSet.ts",
+    "./import-meta-environment": "./src/importMetaEnvironment.ts",
+    "./import-meta-glob": "./src/importMetaGlob.ts",
+    "./react-compiler": "./src/reactCompiler.ts",
+    "./style-compiler": "./src/oneStyleCompiler.ts",
+    "./typegpu": "./src/typegpu.ts",
+    "./flow-syntax": "./src/flowSyntax.ts",
+    "./loader-search-schemas": "./src/loaderSearchSchemas.ts",
+    "./loader-client": "./src/loaderClient.ts",
+    "./raw-resource": "./src/rawResource.ts",
+    "./source-inspector": "./src/sourceInspector.ts",
+    "./source-edits": "./src/sourceEdits.ts",
+    "./url-resource": "./src/urlResource.ts",
+    "./web-entry": "./src/webEntry.ts",
+    "./web-stage": "./src/webStage.ts",
+    "./web-server": "./src/webServer.ts",
+    "./request-context": {
+      "types": "./src/requestContext.ts",
+      "browser": "./src/clientRequestContext.ts",
+      "default": "./src/requestContext.ts"
+    },
+    "./web-environment": "./src/webEnvironment.ts",
+    "./web-platform": "./src/webPlatform.ts",
+    "./web-background": "./src/webBackground.ts",
+    "./web-aliases": "./src/webAliases.ts",
+    "./web-css": "./src/webCss.ts",
+    "./native-source": "./src/nativeSource.ts",
+    "./native-source-contract": "./src/nativeSourceContract.ts",
+    "./swift-package-id": "./src/swiftPackageId.ts",
+    "./module-graph": "./src/moduleGraph.ts",
+    "./module-resolver": "./src/moduleResolver.ts",
+    "./framework-files": "./src/frameworkFiles.ts",
+    "./workspace-root": "./src/workspaceRoot.ts",
+    "./environment-guard": "./src/environmentGuard.ts",
+    "./environment-aliases": "./src/environmentAliases.ts",
+    "./typed-routes": "./src/typedRoutes.ts",
+    "./file-assets": "./src/fileAssets.ts",
+    "./loader-jsx-transform": "./src/loaderJSXTransform.ts",
+    "./module-syntax": "./src/moduleSyntax.ts",
+    "./oxc-worker": "./src/oxcWorker.ts",
+    "./project-environment": "./src/projectEnvironment.ts",
+    "./tree-shake-server-exports": "./src/treeShakeServerExports.ts",
+    "./tsconfig-paths": "./src/tsconfigPaths.ts",
+    "./oxc": "./src/oxc.ts"
+  },
+  "dependencies": {
+    "@one/route-manifest": "workspace:*",
+    "tinyest-for-wgsl": "0.4.3"
+  },
+  "peerDependencies": {
+    "one": "workspace:*",
+    "postcss": "^8.5.0",
+    "sharp": "^0.35.4"
+  },
+  "peerDependenciesMeta": {
+    "one": {
+      "optional": true
+    },
+    "postcss": {
+      "optional": true
+    },
+    "sharp": {
+      "optional": true
+    }
+  }
+}

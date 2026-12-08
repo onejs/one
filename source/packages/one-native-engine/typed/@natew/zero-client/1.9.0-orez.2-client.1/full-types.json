@@ -1,0 +1,16 @@
+{
+  "format": 2,
+  "name": "@natew/zero-client",
+  "version": "1.9.0-orez.2-client.1",
+  "when": {},
+  "lay": {
+    "out/shared/src/asserts.js": "5c1cd0c8feb22b7c618b61309ad45fad513f26cb6ccf1a0a2fed96f78e5e754b",
+    "out/shared/src/must.js": "9cfea773e196fd0d3479722d72a8df28ce0c37a2b598adfd65d52b642e4246e4",
+    "out/shared/src/record-proxy.js": "b25bd83502a2f317032d6d56289cd241667454e98d3065c0315370e4c8fc0ed4",
+    "out/shared/src/resolved-promises.js": "9b05d40fcaa845ffc4d252ed1e4307e9cff83cba45cc955454fa50e20fb8f6b9",
+    "out/shared/src/sentinels.js": "b231ec112bd484f676dfce6c6c0ab925fbe879e5829aa2385720f5b7f4e35aa0",
+    "out/shared/src/string-compare.js": "8db90a6137304da017e3c2e3601a885e8a83a7cfa6bfd3c30f9e447631502c7e",
+    "out/zql/src/query/escape-like.js": "431f27a21472936f2cfd937e76bb1eed24fc2a5752618284463086ec2d3c859d"
+  },
+  "needs": []
+}

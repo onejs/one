@@ -1,0 +1,261 @@
+import { lstatSync } from 'node:fs'
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rename,
+  rm,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { buildClient } from './buildClient'
+import { buildServer } from './buildServer'
+import { writeNodeListener, writeVercelOutput } from './deployment'
+import {
+  loadOneOptions,
+  loadProjectRoutes,
+  type OneProjectOptions,
+  type WebAppFlags,
+} from './projectOptions'
+import { scanBundleForSecrets } from './securityScan'
+import { emitUrlAssets } from './urlResource'
+import { createWebBackground } from './webBackground'
+import type { CompilerPlugin } from './types'
+
+type BuildAppOptions = {
+  root: string
+  routerRoot?: string
+  outdir: string
+  target: 'node' | 'bun' | 'workerd' | 'static'
+  basePath?: string
+  oneOptions?: OneProjectOptions
+  cacheKey: string
+  keepComponentNames?: boolean
+  flags?: WebAppFlags
+  clientEnvironment?: Record<string, string>
+  serverEnvironment?: Record<string, string>
+  publicDir?: string
+  clientPlugins?: readonly CompilerPlugin[]
+  serverPlugins?: readonly CompilerPlugin[]
+  renderer?: string
+}
+
+function checkAssetsDirectory(publicRoot: string, assets: string) {
+  const publicToAssets = relative(publicRoot, assets)
+  if (
+    publicToAssets === '' ||
+    (publicToAssets !== '..' &&
+      !publicToAssets.startsWith(`..${sep}`) &&
+      !isAbsolute(publicToAssets))
+  ) {
+    throw new Error('build assets directory must be outside the public directory')
+  }
+}
+
+export async function buildApp(options: BuildAppOptions) {
+  const root = resolve(options.root)
+  const oneOptions = options.oneOptions ?? (await loadOneOptions(root))
+  const deploy = oneOptions.web?.deploy
+  const platform = typeof deploy === 'string' ? deploy : deploy?.target
+  const staticExport = options.target === 'static'
+  const target = staticExport
+    ? 'static'
+    : platform === 'cloudflare'
+      ? 'workerd'
+      : platform
+        ? 'node'
+        : options.target
+  const basePath = (options.basePath ?? '').replace(/\/$/, '')
+  if (
+    basePath &&
+    (!staticExport ||
+      !/^(?:\/[\w.~%-]+)+$/.test(basePath) ||
+      new URL(basePath, 'https://one.local').pathname !== basePath)
+  ) {
+    throw new Error('the static base path must be a URL path such as /app')
+  }
+  const assets = staticExport
+    ? resolve(options.outdir)
+    : resolve(options.outdir, 'assets')
+  const server = resolve(options.outdir, 'server')
+  const publicRoot = resolve(root, options.publicDir ?? 'public')
+  checkAssetsDirectory(publicRoot, assets)
+  const common = {
+    root,
+    projectRoutes: await loadProjectRoutes(root, oneOptions, options.routerRoot),
+    oneOptions,
+    cacheKey: options.cacheKey,
+    flags: options.flags,
+    publicDir: options.publicDir,
+    renderer: options.renderer,
+    basePath,
+  }
+  const background = createWebBackground({ root, development: false, basePath })
+  const client = await buildClient(
+    {
+      ...common,
+      outdir: assets,
+      keepComponentNames: options.keepComponentNames,
+      environment: options.clientEnvironment,
+      plugins: options.clientPlugins,
+    },
+    background,
+  )
+  if (!client.result.success)
+    throw new AggregateError(client.result.logs, 'client build failed')
+  const { outputPaths } = client
+  const builtServer = await buildServer(
+    {
+      ...common,
+      outdir: server,
+      target,
+      environment: options.serverEnvironment,
+      plugins: options.serverPlugins,
+      client: client.assets,
+      staticAssets: {
+        directory: assets,
+        reserved: new Set([...outputPaths, ...client.urlAssets]),
+      },
+    },
+    background,
+  )
+  if (builtServer.result && !builtServer.result.success)
+    throw new AggregateError(builtServer.result.logs, 'server build failed')
+  const generatedPaths = new Set([...outputPaths, ...builtServer.staticPaths])
+  const serverUrlAssets = await emitUrlAssets(
+    assets,
+    builtServer.urlAssets,
+    generatedPaths,
+  )
+  const versionPath = join(assets, 'version.json')
+  if (
+    [...generatedPaths, ...client.urlAssets, ...serverUrlAssets].includes(versionPath)
+  ) {
+    throw new Error('version.json collides with generated output')
+  }
+  const generated = [
+    ...generatedPaths,
+    ...client.urlAssets,
+    ...serverUrlAssets,
+    versionPath,
+  ]
+  async function copyPublic(source: string, destination: string) {
+    const entries = await readdir(source, { withFileTypes: true }).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (source === publicRoot && error.code === 'ENOENT') return []
+        throw error
+      },
+    )
+    await mkdir(destination, { recursive: true })
+    for (const entry of entries) {
+      const from = join(source, entry.name)
+      const to = join(destination, entry.name)
+      if (
+        generated.some(
+          (path) =>
+            path === to || (!entry.isDirectory() && path.startsWith(`${to}${sep}`)),
+        )
+      ) {
+        throw new Error(`public asset collides with generated output: ${from}`)
+      }
+      if (entry.isDirectory()) {
+        await copyPublic(from, to)
+      } else if (entry.isSymbolicLink()) {
+        if (lstatSync(to, { throwIfNoEntry: false })?.isSymbolicLink()) await unlink(to)
+        await cp(from, to, { dereference: true, recursive: true })
+      } else {
+        await cp(from, to, { force: true })
+      }
+    }
+  }
+  await copyPublic(publicRoot, assets)
+  await writeFile(versionPath, JSON.stringify({ version: options.cacheKey }))
+  const scan = oneOptions.build?.securityScan
+  if (scan !== false) {
+    const level =
+      typeof scan === 'string' ? scan : (typeof scan === 'object' && scan.level) || 'warn'
+    const safePatterns = typeof scan === 'object' ? scan.safePatterns : undefined
+    const findings = await scanBundleForSecrets(assets, safePatterns)
+    if (findings.length) {
+      const locations = findings.map(
+        ({ file, line, label }) => `  ${file}:${line} ${label}`,
+      )
+      const message = ['Possible secrets in client bundles:', ...locations].join('\n')
+      if (level === 'error') throw new Error(message)
+      console.warn(message)
+    }
+  }
+  if (target === 'bun' || target === 'node') await writeNodeListener(server)
+  if (!staticExport && platform === 'vercel') {
+    await writeVercelOutput({
+      root,
+      assets,
+      server,
+      staticPaths: builtServer.staticPaths,
+      loaderPaths: builtServer.loaderPaths,
+    })
+  }
+  return {
+    assets,
+    server: staticExport ? undefined : join(server, 'server.mjs'),
+    client,
+    builtServer,
+  }
+}
+
+export async function exportStaticApp(options: Omit<BuildAppOptions, 'target'>) {
+  const destination = resolve(options.outdir)
+  checkAssetsDirectory(resolve(options.root, options.publicDir ?? 'public'), destination)
+  const parent = dirname(destination)
+  await mkdir(parent, { recursive: true })
+  const work = await mkdtemp(join(parent, '.one-export-'))
+  const staged = join(work, 'new')
+  const previous = join(work, 'previous')
+  const merged = destination !== resolve(options.root, 'dist/static')
+  const undo: (() => Promise<void>)[] = []
+
+  async function publish(source: string, to: string, backup: string) {
+    const existing = lstatSync(to, { throwIfNoEntry: false })
+    if (merged && existing?.isDirectory() && lstatSync(source).isDirectory()) {
+      const entries = await readdir(source)
+      // publish the version marker after its assets
+      for (const name of entries.sort(
+        (a, b) => Number(a === 'version.json') - Number(b === 'version.json'),
+      )) {
+        await publish(join(source, name), join(to, name), join(backup, name))
+      }
+      return
+    }
+    if (merged && existing && existing.isDirectory() !== lstatSync(source).isDirectory())
+      throw new Error(`export output conflicts with existing path: ${to}`)
+    if (existing) {
+      await mkdir(dirname(backup), { recursive: true })
+      await rename(to, backup)
+      undo.push(() => rename(backup, to))
+    }
+    await rename(source, to)
+    undo.push(() => rename(to, source))
+  }
+
+  let recovered = true
+  try {
+    await buildApp({ ...options, outdir: staged, target: 'static' })
+    await publish(staged, destination, previous)
+  } catch (error) {
+    try {
+      for (const restore of undo.reverse()) await restore()
+    } catch (rollbackError) {
+      recovered = false
+      throw new AggregateError(
+        [error, rollbackError],
+        `export recovery files are in ${work}`,
+      )
+    }
+    throw error
+  } finally {
+    if (recovered) await rm(work, { recursive: true, force: true })
+  }
+  return destination
+}

@@ -1,0 +1,1 @@
+import*as t from"react/jsx-runtime";import{motionProps as r}from"./motionProps.js";var{Fragment:c}=t,a=(o,s,e)=>t.jsx(o,r(o,s),e),j=(o,s,e)=>t.jsxs(o,r(o,s),e);export{c as Fragment,a as jsx,j as jsxs};

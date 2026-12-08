@@ -1,0 +1,1 @@
+var s={bits:0,length:0,overflow:""};function b(d,i,l){let o=32-Math.clz32(i),{bits:t,length:e,overflow:r}=d;if(e+o>30){let n=e-e%5;r=(t&(1<<n)-1).toString(32)+r,t>>>=n,e-=n}return{bits:t|l+1<<e,length:e+o,overflow:r}}export{b as childTreeId,s as rootTreeId};

@@ -1,0 +1,1 @@
+import{ZoomPresentation as r}from"./layer.js";import{useZoomSource as t}from"./registry.js";function m({id:o,children:e}){return t(o,e)}var u=Object.freeze({Source:m,Presentation:r});export{u as Zoom,m as ZoomSource};

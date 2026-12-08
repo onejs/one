@@ -1,0 +1,9 @@
+{
+  "name": "@one-v3/control-generator",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "bun generate.ts",
+    "generate:check": "bun generate.ts --check"
+  }
+}

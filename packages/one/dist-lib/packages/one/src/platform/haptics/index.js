@@ -1,0 +1,1 @@
+import{assertAndroidHaptic as i,assertImpact as p,assertNotification as a}from"./validation.js";var o=Object.freeze({selection(){},impact(t){p(t)},notification(t){a(t)},performAndroidHaptics(t){i(t)}});export{o as Haptics};

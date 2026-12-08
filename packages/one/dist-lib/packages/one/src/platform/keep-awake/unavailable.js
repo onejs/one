@@ -1,0 +1,1 @@
+import{assertKeepAwakeEnabled as o,assertKeepAwakeTag as r}from"./validate.js";function t(){return Promise.resolve(!1)}function i(e){return o(e),Promise.resolve()}function s(e){return r(e,"activate"),Promise.resolve()}function a(e){return r(e,"deactivate"),Promise.resolve()}var v=Object.freeze({isEnabled:t,setEnabled:i,activate:s,deactivate:a});export{v as KeepAwake};

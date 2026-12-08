@@ -1,0 +1,1 @@
+import{assertBarometerListener as r,assertUpdateInterval as t}from"./validate.js";function o(){return!1}function a(e){t(e)}function n(e){return r(e),{remove:()=>{}}}var s=Object.freeze({isAvailable:o,setUpdateInterval:a,addListener:n});export{s as Barometer};

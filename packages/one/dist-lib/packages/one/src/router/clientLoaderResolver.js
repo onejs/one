@@ -1,0 +1,1 @@
+var o,a;function r(e){if(a)throw new Error("Register onClientLoaderResolve in the root layout before the first render");o=e}function n(e={}){return a??=Promise.resolve().then(()=>o?.(e))}export{r as onClientLoaderResolve,n as resolveClientLoader};

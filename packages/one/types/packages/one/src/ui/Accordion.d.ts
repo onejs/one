@@ -1,0 +1,14 @@
+import { type ReactElement } from 'react';
+import { type PartProps } from "./parts.js";
+import type { AccordionItemOwnProps, AccordionItemState, AccordionPanelOwnProps, AccordionPanelState, AccordionRootOwnProps, AccordionState } from "./accordionTypes.js";
+export type { AccordionItemState, AccordionOrientation, AccordionPanelState, AccordionState, AccordionValueChangeDetails, AccordionValueChangeReason, } from "./accordionTypes.js";
+export type AccordionRootProps = Omit<PartProps<AccordionState>, keyof AccordionRootOwnProps> & AccordionRootOwnProps;
+export type AccordionItemProps = Omit<PartProps<AccordionItemState>, keyof AccordionItemOwnProps> & AccordionItemOwnProps;
+export type AccordionHeaderProps = PartProps<AccordionItemState>;
+export type AccordionTriggerProps = PartProps<AccordionItemState>;
+export type AccordionPanelProps = PartProps<AccordionPanelState> & AccordionPanelOwnProps;
+export declare function Root({ value: valueProp, defaultValue, onValueChange, multiple, disabled, orientation, loopFocus, keepMounted, ...props }: AccordionRootProps): ReactElement;
+export declare function Item({ value: valueProp, disabled: disabledProp, onOpenChange, ...props }: AccordionItemProps): ReactElement;
+export declare function Header(props: AccordionHeaderProps): ReactElement;
+export declare function Trigger({ id, ...props }: AccordionTriggerProps): ReactElement;
+export declare function Panel({ keepMounted: keepMountedProp, id, ...props }: AccordionPanelProps): ReactElement | null;

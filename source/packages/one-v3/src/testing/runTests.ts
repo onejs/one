@@ -1,0 +1,167 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { frameworkModule } from '@one/bundler/framework-files'
+import { testSession } from './sdk'
+import type {
+  Driver,
+  OpenOptions,
+  PerformanceResult,
+  TestTarget,
+  TraceCommit,
+} from './types'
+
+export type TestResult = {
+  file: string
+  name: string
+  ms: number
+  error?: string
+  trace?: TraceCommit[]
+  performance?: PerformanceResult[]
+}
+
+export type TestSuite = {
+  open(options: OpenOptions, trace?: (entry: TraceCommit) => void): Promise<Driver>
+  close(): Promise<void>
+}
+
+function validate(options: OpenOptions) {
+  const path = options.path ?? '/'
+  if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\'))
+    throw new Error('open requires an app-relative path beginning with /')
+  for (const size of [options.width, options.height])
+    if (size !== undefined && (!Number.isSafeInteger(size) || size <= 0))
+      throw new RangeError('Viewport dimensions must be positive integers')
+}
+
+export function discoverTests(root: string, paths: string[]) {
+  if (paths.length) return [...new Set(paths)]
+  return [
+    ...new Bun.Glob('*.one.test.{ts,tsx,js,mjs}').scanSync(root),
+    ...new Bun.Glob('tests/**/*.one.test.{ts,tsx,js,mjs}').scanSync(root),
+  ].sort()
+}
+
+export async function runTests(
+  root: string,
+  files: string[],
+  suite: TestSuite,
+  target: TestTarget,
+  trace: boolean,
+  fps = false,
+  grep?: RegExp,
+): Promise<TestResult[]> {
+  const sdk = frameworkModule('packages/one-v3/src/testing/sdk')
+  const wallNow = performance.now.bind(performance)
+  const results: TestResult[] = []
+  const outdir = await mkdtemp(join(tmpdir(), 'one-authored-tests-'))
+  try {
+    for (const [index, file] of files.entries()) {
+      const registration = testSession({ tests: [] })
+      const built = await Bun.build({
+        entrypoints: [resolve(root, file)],
+        outdir,
+        naming: { entry: `${index}.mjs` },
+        target: 'bun',
+        sourcemap: 'inline',
+        plugins: [
+          {
+            name: 'one:test-sdk',
+            setup(builder) {
+              builder.onResolve({ filter: /^one\/test$/ }, () => ({
+                path: sdk,
+                external: true,
+              }))
+            },
+          },
+        ],
+      })
+      if (!built.success) throw new AggregateError(built.logs, `Unable to load ${file}`)
+      await import(pathToFileURL(built.outputs[0].path).href)
+      if (!registration.tests.length) throw new Error(`No tests declared in ${file}`)
+      for (const { name, run, targets } of registration.tests) {
+        if (targets && !targets.includes(target)) continue
+        if (grep && !grep.test(name)) continue
+        const start = wallNow()
+        const events: TraceCommit[] = []
+        const samples: PerformanceResult[] = []
+        const drivers: Driver[] = []
+        testSession({
+          tests: registration.tests,
+          target,
+          async open(options) {
+            validate(options)
+            const driver = await suite.open(
+              options,
+              trace ? (event) => events.push(event) : undefined,
+            )
+            drivers.push(driver)
+            return driver
+          },
+        })
+        let error: string | undefined
+        try {
+          await run()
+        } catch (cause) {
+          error = cause instanceof Error ? (cause.stack ?? cause.message) : String(cause)
+        }
+        for (const driver of drivers.reverse()) {
+          try {
+            try {
+              if (fps) {
+                if (!driver.performance)
+                  throw new Error('The target has no frame sampler')
+                samples.push(await driver.performance())
+              }
+            } finally {
+              await driver.close()
+            }
+          } catch (cause) {
+            error = [error, String(cause)].filter(Boolean).join('\n')
+          }
+        }
+        testSession({ tests: [] })
+        results.push({
+          file,
+          name,
+          ms: wallNow() - start,
+          error,
+          trace: trace ? events : undefined,
+          performance: fps ? samples : undefined,
+        })
+      }
+    }
+    return results
+  } finally {
+    await rm(outdir, { recursive: true, force: true })
+  }
+}
+
+export function printTestResults(
+  target: TestTarget,
+  results: TestResult[],
+  json = false,
+) {
+  const passed = results.every((test) => !test.error)
+  if (json) console.log(JSON.stringify({ target, passed, tests: results }, null, 2))
+  else {
+    for (const test of results) {
+      console.log(
+        `${test.error ? 'FAIL' : 'PASS'} ${test.name} (${test.ms.toFixed(1)} ms)`,
+      )
+      if (test.error) console.error(test.error)
+      for (const entry of test.trace ?? [])
+        console.log(
+          `  ${entry.atMs.toFixed(2)} virtual ms · ${entry.commitMs.toFixed(2)} ms commit · ${entry.operations.join(', ')}`,
+        )
+      for (const sample of test.performance ?? [])
+        console.log(`  ${formatPerformance(sample)}`)
+    }
+  }
+  return passed
+}
+
+export function formatPerformance(sample: PerformanceResult) {
+  return `${sample.fps.toFixed(1)} fps · p95 ${sample.p95FrameMs.toFixed(1)} ms · ${sample.overRefreshPct.toFixed(1)}% over refresh · ${sample.cpuPct.toFixed(1)}% CPU`
+}

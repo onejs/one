@@ -1,0 +1,644 @@
+#include "css_vector.h"
+
+#ifndef PEACH_NO_CSS_CASCADE
+
+#include "../style/cascade/computed_style.h"
+#include "../style/style_entries.h"
+#include "../style/transform_matrix.h"
+#include "css_host.h"
+#include "../vector/drawing_commands.h"
+#include "../style/peach_core_closure_fields.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+#include <ranges>
+#include <cstring>
+
+namespace peach_core_impl {
+namespace {
+
+using namespace peach::css;
+
+void applyVectorTransform(const ComputedStyle& style, std::span<const double> geometry, double* save) {
+  const auto* origin = style.entry(StyleGroup::Rare, PEACH_FIELD_transformOrigin);
+  if (!origin && std::ranges::none_of(style.transforms, [](const auto& value) { return bool(value); })) return;
+  const auto* mode = style.entry(StyleGroup::Rare, PEACH_FIELD_transformBox);
+  double x = 0, y = 0, width = geometry[1], height = geometry[2];
+  if (mode && mode->value[0] != PEACH_ENUM_transformBox_view_box) {
+    if (geometry.size() != 8) return;
+    double inset = 0;
+    if (mode->value[0] == PEACH_ENUM_transformBox_stroke_box || mode->value[0] == PEACH_ENUM_transformBox_border_box) {
+      inset = geometry[7];
+      if (const auto& paint = style.svgPaint; paint && paint->stroke) {
+        if (paint->stroke->color[3] == 0) inset = 0;
+        else if (paint->strokeWidth)
+          inset = std::max(0.0, paint->strokeWidth->points +
+              paint->strokeWidth->percent * std::hypot(width, height) / std::sqrt(2.0) / 100);
+        else if (inset == 0) inset = 1;
+      }
+      inset *= 0.5;
+    }
+    x = geometry[3] - inset;
+    y = geometry[4] - inset;
+    width = geometry[5] + inset * 2;
+    height = geometry[6] + inset * 2;
+  }
+  Records entries;
+  for (const auto& operations : style.transforms)
+    if (operations) entries.insert(entries.end(), operations->begin(), operations->end());
+  if (!style.transforms.back()) {
+    entries.insert(entries.end(), {
+      {PEACH_FIELD_transform, PEACH_TRANSFORM_MATRIX_0, {save[1], save[2], 0, 0}},
+      {PEACH_FIELD_transform, PEACH_TRANSFORM_MATRIX_1, {save[3], save[4], 0, 0}},
+      {PEACH_FIELD_transform, PEACH_TRANSFORM_MATRIX_2, {0, 0, 1, 0}},
+      {PEACH_FIELD_transform, PEACH_TRANSFORM_MATRIX_3, {save[5], save[6], 0, 1}},
+    });
+  }
+  const auto matrix = peach_transform::operationsMatrix(std::span<const peach_style_entry>(entries), width, height);
+  if (matrix[3] || matrix[7] || matrix[15] != 1) return;
+  if (origin) {
+    x += origin->value[0] * (origin->value[2] == 2 ? width / 100 : 1);
+    y += origin->value[1] * (origin->value[3] == 2 ? height / 100 : 1);
+    const auto& records = style.group(StyleGroup::Rare).entries;
+    if (origin + 1 < records.data() + records.size() && origin[1].field == PEACH_FIELD_transformOrigin) {
+      x += origin[1].value[1];
+      y += origin[1].value[2];
+    }
+  }
+  save[1] = matrix[0]; save[2] = matrix[1]; save[3] = matrix[4]; save[4] = matrix[5];
+  save[5] = matrix[12] + x - matrix[0] * x - matrix[4] * y;
+  save[6] = matrix[13] + y - matrix[1] * x - matrix[5] * y;
+}
+
+using peach_vector::ViewBox;
+using Words = std::span<const double>;
+
+struct SvgSourceNode {
+  Words words;
+  const Element* element;
+
+  Words payload() const { return words.subspan(peach_vector::kSvgNodeHeader, size_t(words[21])); }
+  Words children() const { return words.subspan(peach_vector::kSvgNodeHeader + size_t(words[21])); }
+};
+
+class SvgRenderer : private peach_vector::DrawingCommands {
+ public:
+  SvgRenderer(const StyleDocument& document, const std::unordered_map<uint32_t, Node>& references,
+              Words source, std::vector<double>& output,
+              const std::unordered_map<int, LengthPair>* dashOffsets = nullptr)
+      : DrawingCommands(output), document(document), references(references), source(source), dashOffsets(dashOffsets),
+        viewport{source[1], source[2], source[3] ? source[3] : source[8], source[4] ? source[4] : source[9]} {
+    collect(source.subspan(peach_vector::kSvgSourceHeader));
+  }
+
+  void render(const Element* root) {
+    output.assign(source.begin(), source.begin() + 8);
+    output[0] = 1;
+    const auto* style = root ? root->computed.get() : nullptr;
+    const auto mask = style ? beginMask(*style, viewport) : Mask{};
+    const auto* offset = style && style->svgPaint ? animatedDashOffset(*root, nullptr) : nullptr;
+    draw(source.subspan(peach_vector::kSvgSourceHeader), viewport, false, 0, nullptr, offset);
+    finishMask(mask, viewport, 0);
+  }
+
+  void collectClips(std::unordered_map<std::string, std::string>& clips);
+
+ private:
+  const StyleDocument& document;
+  const std::unordered_map<uint32_t, Node>& references;
+  Words source;
+  const std::unordered_map<int, LengthPair>* dashOffsets;
+  ViewBox viewport;
+
+  const LengthPair* animatedDashOffset(const Element& element, const LengthPair* inherited) const {
+    if (!dashOffsets || dashOffsets->empty()) return nullptr;
+    if (const auto found = dashOffsets->find(element.node.slot); found != dashOffsets->end()) return &found->second;
+    return element.computed->svgPaint->specified & (1u << SvgPaint::StrokeDashoffset) ? nullptr : inherited;
+  }
+  std::unordered_map<std::string_view, SvgSourceNode> definitions;
+  std::unordered_set<const double*> active;
+
+  template <typename Function> void visit(Words nodes, Function&& function) {
+    while (!nodes.empty()) {
+      const size_t size = size_t(nodes[0]);
+      const auto ref = references.find(uint32_t(nodes[1]));
+      if (ref != references.end()) {
+        const auto* element = document.element(ref->second);
+        if (element && element->computed && element->computed->svgPaint)
+          function(SvgSourceNode{nodes.first(size), element});
+      }
+      nodes = nodes.subspan(size);
+    }
+  }
+
+  std::string_view tag(const SvgSourceNode& node) const { return document.atoms().text(node.element->tag); }
+  std::string_view attr(const SvgSourceNode& node, std::string_view name) const {
+    for (const auto& attr : node.element->attributes)
+      if (document.atoms().text(attr.name) == name) return document.atoms().text(attr.value);
+    return {};
+  }
+  void collect(Words nodes) {
+    visit(nodes, [&](const SvgSourceNode& node) {
+      if (node.element->id) definitions.try_emplace(document.atoms().text(node.element->id), node);
+      collect(node.children());
+    });
+  }
+  const SvgSourceNode* resource(std::string_view ref, std::string_view kind = {}) const {
+    if (!ref.starts_with('#')) return nullptr;
+    const auto entry = definitions.find(ref.substr(1));
+    return entry != definitions.end() && (kind.empty() || tag(entry->second) == kind) ? &entry->second : nullptr;
+  }
+
+  void filter(const ComputedStyle& style) {
+    const auto* entry = style.entry(StyleGroup::Rare, PEACH_FIELD_filter);
+    if (!entry || entry->unit == PEACH_STYLE_UNSET) return;
+    const auto text = peach_style_store::styleText(*entry);
+    if (text.empty()) return;
+    const size_t count = output.size() - 8;
+    output.push_back(text.size());
+    packed(text);
+    output[count] = output.size() - count - 1;
+  }
+  static double points(const LengthPair& length, double basis) {
+    return length.points + length.percent * basis / 100;
+  }
+  static double size(const SvgPaint& paint, SvgPaint::Geometry key, double basis, double fallback = 0) {
+    return paint.geometry[key] ? points(*paint.geometry[key], basis) : fallback;
+  }
+  static double diagonal(const ViewBox& box) { return std::hypot(box.width, box.height) / std::sqrt(2.0); }
+  static bool displayed(const ComputedStyle& style) {
+    const auto* value = style.entry(StyleGroup::Box, PEACH_FIELD_display);
+    return !value || value->value[0] != PEACH_ENUM_display_none;
+  }
+  void draw(Words nodes, ViewBox box, bool clipping, unsigned depth = 0, const SvgPaint* instance = nullptr,
+            const LengthPair* offset = nullptr);
+  void drawNode(const SvgSourceNode& node, ViewBox box, bool clipping, unsigned depth,
+                const SvgPaint* instance, const LengthPair* offset, bool referenced = false);
+  void geometry(const SvgSourceNode&, const ViewBox&);
+  void brush(const SvgPaint& paint, bool stroke, const ViewBox& box);
+  struct Mask {
+    const SvgSourceNode* node = nullptr;
+    size_t position = 0;
+  };
+  Mask beginMask(const ComputedStyle&, const ViewBox&);
+  void finishMask(Mask, const ViewBox&, unsigned depth);
+  size_t effect(const SvgSourceNode&, bool clip, std::string_view mode, const ViewBox& box);
+  void finishEffect(size_t, const SvgSourceNode&, bool clip, const ViewBox& box, unsigned depth);
+};
+
+void SvgRenderer::geometry(const SvgSourceNode& node, const ViewBox& box) {
+  const auto kind = tag(node);
+  const auto& paint = *node.element->computed->svgPaint;
+  const auto x = [&](SvgPaint::Geometry key, double fallback = 0) { return size(paint, key, box.width, fallback); };
+  const auto y = [&](SvgPaint::Geometry key, double fallback = 0) { return size(paint, key, box.height, fallback); };
+  if (kind == "rect") {
+    rectangle(x(SvgPaint::X), y(SvgPaint::Y), x(SvgPaint::Width), y(SvgPaint::Height),
+              x(SvgPaint::Rx, x(SvgPaint::Ry)), y(SvgPaint::Ry, y(SvgPaint::Rx)));
+  } else if (kind == "circle" || kind == "ellipse") {
+    const double r = size(paint, SvgPaint::R, diagonal(box));
+    ellipse(x(SvgPaint::Cx), y(SvgPaint::Cy),
+            kind == "circle" ? r : x(SvgPaint::Rx, x(SvgPaint::Ry)),
+            kind == "circle" ? r : y(SvgPaint::Ry, y(SvgPaint::Rx)), true);
+  } else if (kind == "line") {
+    emit(PEACH_VECTOR_BEGIN);
+    emit(PEACH_VECTOR_MOVE, {x(SvgPaint::X1), y(SvgPaint::Y1)});
+    emit(PEACH_VECTOR_LINE, {x(SvgPaint::X2), y(SvgPaint::Y2)});
+  } else if ((kind == "path" || kind == "polyline" || kind == "polygon") && !node.words[20] && !node.payload().empty()) {
+    emit(PEACH_VECTOR_BEGIN);
+    output.insert(output.end(), node.payload().begin(), node.payload().end());
+  }
+}
+
+void SvgRenderer::brush(const SvgPaint& paint, bool stroke, const ViewBox& box) {
+  const auto* gradient = resource(stroke ? paint.strokeResource : paint.fillResource);
+  const auto& value = stroke ? paint.stroke : paint.fill;
+  const auto kind = gradient ? tag(*gradient) : std::string_view{};
+  const bool radial = kind == "radialGradient";
+  if (radial || kind == "linearGradient") {
+    const auto& values = *gradient->element->computed->svgPaint;
+    const bool user = attr(*gradient, "gradientUnits") == "userSpaceOnUse";
+    const double width = user ? box.width : 1, height = user ? box.height : 1;
+    const double radiusBasis = user ? diagonal(box) : 1;
+    const double radius = size(values, SvgPaint::R, radiusBasis, radiusBasis * .5);
+    size_t start;
+    if (radial) {
+      const double cx = size(values, SvgPaint::Cx, width, width * .5);
+      const double cy = size(values, SvgPaint::Cy, height, height * .5);
+      start = emit(PEACH_VECTOR_RADIAL, {double(user), size(values, SvgPaint::Fx, width, cx),
+          size(values, SvgPaint::Fy, height, cy), cx, cy,
+          size(values, SvgPaint::Fr, radiusBasis), radius});
+    } else {
+      start = emit(PEACH_VECTOR_LINEAR, {double(user), size(values, SvgPaint::X1, width),
+          size(values, SvgPaint::Y1, height), size(values, SvgPaint::X2, width, width),
+          size(values, SvgPaint::Y2, height)});
+    }
+    output.insert(output.end(), gradient->words.begin() + 8, gradient->words.begin() + 14);
+    const size_t stopCount = output.size();
+    output.push_back(0);
+    double offset = 0;
+    visit(gradient->children(), [&](const SvgSourceNode& stop) {
+      if (tag(stop) != "stop") return;
+      const auto& style = *stop.element->computed->svgPaint;
+      offset = std::clamp(size(style, SvgPaint::Offset, 1), offset, 1.0);
+      const auto& color = style.stopColor;
+      output.insert(output.end(), {offset, color[0], color[1], color[2], color[3] * style.stopOpacity});
+      ++output[stopCount];
+    });
+    if (output[stopCount]) {
+      if (radial && radius == 0) {
+        const auto last = output.size() - 4;
+        const Color color{output[last], output[last + 1], output[last + 2], output[last + 3]};
+        output.resize(start);
+        emit(PEACH_VECTOR_SOLID, {color[0], color[1], color[2], color[3]});
+      } else {
+        finish(start);
+      }
+      return;
+    }
+    output.resize(start);
+  }
+  const Color color = value ? value->color : Color{0, 0, 0, stroke ? 0.0 : 1.0};
+  emit(PEACH_VECTOR_SOLID, {color[0], color[1], color[2], color[3]});
+}
+
+SvgRenderer::Mask SvgRenderer::beginMask(const ComputedStyle& style, const ViewBox& box) {
+  if (!style.paint || active.size() >= 64) return {};
+  const auto* mask = resource(style.paint->fragmentMask(), "mask");
+  if (!mask || !active.insert(mask->words.data()).second) return {};
+  const auto& modes = style.paint->mask[ComputedPaint::MaskMode];
+  return {mask, effect(*mask, false, modes.size() == 1 ? modes.front() : std::string_view{}, box)};
+}
+
+void SvgRenderer::finishMask(Mask mask, const ViewBox& box, unsigned depth) {
+  if (!mask.node) return;
+  finishEffect(mask.position, *mask.node, false, box, depth);
+  active.erase(mask.node->words.data());
+}
+
+size_t SvgRenderer::effect(const SvgSourceNode& def, bool clip, std::string_view mode, const ViewBox& box) {
+  const auto& paint = *def.element->computed->svgPaint;
+  const bool object = !clip && attr(def, "maskUnits") != "userSpaceOnUse";
+  const bool content = attr(def, clip ? "clipPathUnits" : "maskContentUnits") == "objectBoundingBox";
+  const double w = object ? 1 : box.width, h = object ? 1 : box.height;
+  const auto start = output.size();
+  emit(PEACH_VECTOR_MASK, {double(clip || mode == "alpha" || (mode != "luminance" && paint.alphaMask.value_or(false))),
+    double(clip ? peach_vector::kUnboundedRegion : object ? peach_vector::kObjectRegion : peach_vector::kUserRegion),
+    double(content ? (clip ? peach_vector::kTransformedObjectContent : peach_vector::kObjectContent) : peach_vector::kUserContent),
+    size(paint, SvgPaint::X, w, -.1 * w), size(paint, SvgPaint::Y, h, -.1 * h),
+    size(paint, SvgPaint::Width, w, 1.2 * w), size(paint, SvgPaint::Height, h, 1.2 * h), 0});
+  return start;
+}
+
+void SvgRenderer::finishEffect(size_t start, const SvgSourceNode& def, bool clip, const ViewBox& box, unsigned depth) {
+  output[start + 9] = output.size() - start - 10;
+  const auto content = int(output[start + 4]);
+  const auto matrix = def.words.subspan(2, 6);
+  if (content == peach_vector::kTransformedObjectContent) output.insert(output.end(), matrix.begin(), matrix.end());
+  else save(1, matrix);
+  draw(def.children(), content ? ViewBox{0, 0, 1, 1} : box, clip, depth + 1);
+  if (content != peach_vector::kTransformedObjectContent) emit(PEACH_VECTOR_RESTORE);
+  output[start + 1] = output.size() - start - 2;
+}
+
+void SvgRenderer::draw(Words nodes, ViewBox box, bool clipping, unsigned depth, const SvgPaint* instance,
+                       const LengthPair* offset) {
+  visit(nodes, [&](const SvgSourceNode& node) { drawNode(node, box, clipping, depth, instance, offset); });
+}
+
+void SvgRenderer::drawNode(const SvgSourceNode& node, ViewBox box, bool clipping, unsigned depth,
+                           const SvgPaint* instance, const LengthPair* inheritedOffset, bool referenced) {
+  if (depth >= 64 || output.size() >= 2 * 1024 * 1024) return;
+  const auto kind = tag(node);
+  const auto& style = *node.element->computed;
+  if (!displayed(style) || kind == "defs" || kind == "linearGradient" || kind == "radialGradient" ||
+      kind == "stop" || (kind == "symbol" && !referenced) ||
+      kind == "clipPath" || kind == "mask" || (clipping && (kind == "image" || kind == "g"))) return;
+  std::optional<SvgPaint> clonePaint;
+  if (instance) {
+    auto& clone = clonePaint.emplace(*style.svgPaint);
+    const auto inherit = [&](SvgPaint::Inherited property, auto... members) {
+      if (!(clone.specified & (1u << property))) ((clone.*members = instance->*members), ...);
+    };
+    inherit(SvgPaint::Fill, &SvgPaint::fill, &SvgPaint::fillResource);
+    inherit(SvgPaint::Stroke, &SvgPaint::stroke, &SvgPaint::strokeResource);
+    inherit(SvgPaint::StrokeWidth, &SvgPaint::strokeWidth);
+    inherit(SvgPaint::StrokeDasharray, &SvgPaint::dashes);
+    inherit(SvgPaint::StrokeDashoffset, &SvgPaint::dashOffset);
+    inherit(SvgPaint::FillOpacity, &SvgPaint::fillOpacity);
+    inherit(SvgPaint::StrokeOpacity, &SvgPaint::strokeOpacity);
+    inherit(SvgPaint::StrokeLinecap, &SvgPaint::lineCap);
+    inherit(SvgPaint::StrokeLinejoin, &SvgPaint::lineJoin);
+    inherit(SvgPaint::StrokeMiterlimit, &SvgPaint::miterLimit);
+    inherit(SvgPaint::FillRule, &SvgPaint::evenOddFill);
+    inherit(SvgPaint::ClipRule, &SvgPaint::evenOddClip);
+    inherit(SvgPaint::Visibility, &SvgPaint::hidden);
+    if (!style.declaresColor) clone.color = instance->color;
+    for (auto* value : {&clone.fill, &clone.stroke}) {
+      uint32_t reads = 0;
+      if (*value && !(*value)->currentColorExpression.empty())
+        (*value)->color = resolveColor((*value)->currentColorExpression, clone.color, clone.dark, reads).value_or(clone.color);
+    }
+  }
+  const auto* shadow = clonePaint ? &*clonePaint : nullptr;
+  const auto& paint = shadow ? *shadow : *style.svgPaint;
+  const auto* offset = animatedDashOffset(*node.element, inheritedOffset);
+
+  const double x = size(paint, SvgPaint::X, box.width), y = size(paint, SvgPaint::Y, box.height);
+  const bool nested = kind == "svg" || kind == "symbol";
+  double width = size(paint, SvgPaint::Width, box.width, nested ? box.width : 0);
+  double height = size(paint, SvgPaint::Height, box.height, nested ? box.height : 0);
+  if (nested && referenced) {
+    width = size(*instance, SvgPaint::Width, box.width, width);
+    height = size(*instance, SvgPaint::Height, box.height, height);
+  }
+  if (nested && (width <= 0 || height <= 0)) return;
+  const auto* opacity = style.entry(StyleGroup::Paint, PEACH_FIELD_opacity);
+  const auto* overflow = style.entry(StyleGroup::Box, PEACH_FIELD_overflow);
+  const bool rect = kind == "rect" || kind == "image";
+  const auto start = output.size();
+  save(!clipping && opacity ? opacity->value[0] : 1, node.words.subspan(2, 6));
+  const double strokeWidth = std::max(0.0,
+      paint.strokeWidth ? points(*paint.strokeWidth, diagonal(box)) : 1);
+  const double basis[] = {0, box.width, box.height, x, y, std::max(0.0, width), std::max(0.0, height),
+      (paint.stroke && paint.stroke->color[3]) || !paint.strokeResource.empty() ? strokeWidth : 0};
+  applyVectorTransform(style, std::span(basis, rect ? 8 : 3), output.data() + start + 2);
+  if (!clipping) filter(style);
+
+  const auto& clip = style.clipPath.value_or("");
+  const auto mask = clipping ? Mask{} : beginMask(style, box);
+
+  std::vector<std::pair<size_t, const SvgSourceNode*>> clips;
+  auto* clipNode = resource(clip, "clipPath");
+  while (clipNode && active.size() < 64 && active.insert(clipNode->words.data()).second) {
+    clips.emplace_back(effect(*clipNode, true, {}, box), clipNode);
+    clipNode = resource(clipNode->element->computed->clipPath.value_or(""), "clipPath");
+  }
+  if (clipNode) {
+    for (const auto& [position, def] : clips) active.erase(def->words.data());
+    if (mask.node) active.erase(mask.node->words.data());
+    output.resize(start);
+    return;
+  }
+  const bool basic = !clip.empty() && !clip.starts_with('#');
+  const std::string_view shape = basic ? std::string_view(clip)
+      : nested && !mask.node && clips.empty() && (!overflow || overflow->value[0] != PEACH_ENUM_overflow_visible)
+        ? std::string_view("4 b") : std::string_view{};
+  const auto shapeStart = shape.empty() ? 0 : basicClip(shape, nested ? ViewBox{x, y, width, height} : box);
+
+  if (nested) {
+    const double header[]{1, node.words[14], node.words[15], node.words[16], node.words[17],
+                          node.words[18], node.words[19], 0};
+    const auto frame = peach_vector::viewport(header, width, height);
+    emit(PEACH_VECTOR_SAVE, {1, frame.width, 0, 0, frame.height, x + frame.x, y + frame.y});
+    draw(node.children(), header[3] && header[4] ? ViewBox{header[1], header[2], header[3], header[4]}
+                                               : ViewBox{0, 0, width, height}, clipping, depth + 1, shadow, offset);
+    emit(PEACH_VECTOR_RESTORE);
+  } else if (kind == "g") {
+    draw(node.children(), box, clipping, depth + 1, shadow, offset);
+  } else if (kind == "use") {
+    const auto href = attr(node, "href");
+    const auto* target = resource(href.empty() ? attr(node, "xlinkHref") : href);
+    if (target && active.insert(target->words.data()).second) {
+      emit(PEACH_VECTOR_SAVE, {1, 1, 0, 0, 1, x, y});
+      drawNode(*target, box, clipping, depth + 1, &paint, offset, true);
+      emit(PEACH_VECTOR_RESTORE);
+      active.erase(target->words.data());
+    }
+  } else if (!paint.hidden) {
+    if (kind == "image" && width > 0 && height > 0 && node.words[20]) {
+      emit(PEACH_VECTOR_IMAGE, {x, y, width, height, node.words[18], node.words[19], node.words[20]});
+      output[output.size() - 8] += node.payload().size();
+      output.insert(output.end(), node.payload().begin(), node.payload().end());
+    } else {
+      const auto start = output.size();
+      geometry(node, box);
+      if (output.size() != start) {
+        if (clipping) emit(PEACH_VECTOR_SOLID, {0, 0, 0, 1});
+        else brush(paint, false, box);
+        emit(PEACH_VECTOR_FILL, {double(clipping ? paint.evenOddClip : paint.evenOddFill),
+                                clipping ? 1 : paint.fillOpacity.value_or(1)});
+        if (!clipping && strokeWidth > 0 && ((paint.stroke && paint.stroke->color[3]) || !paint.strokeResource.empty())) {
+          brush(paint, true, box);
+          const auto diag = diagonal(box);
+          const auto stroke = output.size();
+          const auto dashOffset = offset ? points(*offset, diag) : paint.dashOffset ? points(*paint.dashOffset, diag) : 0;
+          emit(PEACH_VECTOR_STROKE, {strokeWidth, double(paint.lineCap), double(paint.lineJoin), paint.miterLimit,
+                                    paint.strokeOpacity.value_or(1), dashOffset});
+          if (paint.dashes && std::ranges::any_of(*paint.dashes, [&](const auto& dash) { return points(dash, diag) > 0; })) {
+            const auto& dashes = *paint.dashes;
+            for (size_t index = 0; index < dashes.size() * (1 + dashes.size() % 2); ++index)
+              output.push_back(std::max(0.0, points(dashes[index % dashes.size()], diag)));
+            output[stroke + 1] = output.size() - stroke - 2;
+          }
+        }
+      }
+    }
+  }
+  if (shapeStart) finishClip(shapeStart, shape);
+  for (const auto& [position, def] : clips | std::views::reverse) {
+    finishEffect(position, *def, true, box, depth);
+    active.erase(def->words.data());
+  }
+  finishMask(mask, box, depth);
+  emit(PEACH_VECTOR_RESTORE);
+}
+
+void SvgRenderer::collectClips(std::unordered_map<std::string, std::string>& clips) {
+  using Matrix = std::array<double, 6>;
+  const auto matrixText = [](std::string& text, double value) {
+    text += ' ';
+    text += cssNumber(value);
+  };
+  for (const auto& [id, def] : definitions) {
+    if (tag(def) != "clipPath" || id.empty() || clips.contains(std::string(id))) continue;
+    const auto& style = *def.element->computed;
+    if (style.clipPath && !style.clipPath->empty()) continue;
+    const bool object = attr(def, "clipPathUnits") == "objectBoundingBox";
+    output.clear();
+    draw(def.children(), object ? ViewBox{0, 0, 1, 1} : viewport, true);
+    std::string text = object ? "0 v 1" : "0 v 0";
+    for (const auto v : def.words.subspan(2, 6)) matrixText(text, v);
+    std::vector<Matrix> matrices{{1, 0, 0, 1, 0, 0}};
+    std::string path;
+    for (Words words = output; !words.empty();) {
+      const int op = int(words[0]);
+      const auto args = words.subspan(2, size_t(words[1]));
+      words = words.subspan(2 + args.size());
+      const auto& matrix = matrices.back();
+      if (op == PEACH_VECTOR_SAVE) {
+        const auto [a, b, c, d, e, f] = matrix;
+        matrices.push_back({a * args[1] + c * args[2], b * args[1] + d * args[2],
+                            a * args[3] + c * args[4], b * args[3] + d * args[4],
+                            a * args[5] + c * args[6] + e, b * args[5] + d * args[6] + f});
+      } else if (op == PEACH_VECTOR_RESTORE) matrices.pop_back();
+      else if (op == PEACH_VECTOR_MASK) {
+        text.clear();
+        break;
+      } else if (op == PEACH_VECTOR_BEGIN) path.clear();
+      else if (op == PEACH_VECTOR_FILL) {
+        text += args[0] ? "\n1" : "\n0";
+        text += path;
+      } else if (op >= PEACH_VECTOR_MOVE && op <= PEACH_VECTOR_CLOSE) {
+        matrixText(path, op - PEACH_VECTOR_MOVE);
+        for (size_t i = 0; i < args.size(); i += 2) {
+          matrixText(path, matrix[0] * args[i] + matrix[2] * args[i + 1] + matrix[4]);
+          matrixText(path, matrix[1] * args[i] + matrix[3] * args[i + 1] + matrix[5]);
+        }
+      }
+    }
+    if (!text.empty() && text.size() <= 65536) clips.try_emplace(std::string(id), std::move(text));
+  }
+}
+
+}  // namespace
+
+void CssVectors::adopt(int slot, uint32_t reference, Node node, bool shape) {
+  const auto existing = references_.find(reference);
+  if (existing != references_.end() && existing->second != node) return;
+  bySlot_.insert_or_assign(slot, reference);
+  references_.insert_or_assign(reference, node);
+  if (shape) shapes_.insert(slot);
+}
+
+void CssVectors::place(uint32_t reference, uint32_t parent, uint32_t order) {
+  const auto node = references_.find(reference);
+  if (node == references_.end() || !isShape(node->second.slot) || !references_.contains(parent)) return;
+  const Place next{parent, order};
+  auto [placement, added] = places_.try_emplace(reference, next);
+  if (!added) {
+    if (placement->second == next) return;
+    removeChild(reference, placement->second);
+    placement->second = next;
+  }
+  children_[parent].emplace(order, reference);
+  dirtyParents_.insert(parent);
+}
+
+void CssVectors::removeChild(uint32_t reference, const Place& placement) {
+  const auto siblings = children_.find(placement.parent);
+  siblings->second.erase({placement.order, reference});
+  if (siblings->second.empty()) children_.erase(siblings);
+  dirtyParents_.insert(placement.parent);
+}
+
+void CssVectors::bindChildren(StyleDocument& document) {
+  if (dirtyParents_.empty()) return;
+  std::vector<Node> linked;
+  for (const auto parent : dirtyParents_) {
+    const auto node = references_.find(parent);
+    if (node == references_.end()) continue;
+    linked.clear();
+    if (const auto children = children_.find(parent); children != children_.end())
+      for (const auto& [order, reference] : children->second) linked.push_back(references_.at(reference));
+    document.children(node->second, linked, false);
+  }
+  dirtyParents_.clear();
+}
+
+void CssVectors::retire(int slot) {
+  if (!bySlot_.empty()) {
+    if (auto found = bySlot_.find(slot); found != bySlot_.end()) {
+      if (auto place = places_.find(found->second); place != places_.end()) {
+        removeChild(found->second, place->second);
+        places_.erase(place);
+      }
+      references_.erase(found->second);
+      bySlot_.erase(found);
+    }
+  }
+  if (!shapes_.empty()) shapes_.erase(slot);
+  if (!dashOffsets_.empty()) dashOffsets_.erase(slot);
+  if (!records_.empty()) clipsDirty_ |= records_.erase(slot) != 0;
+  if (!clips_.empty()) clips_.erase(slot);
+  if (!dirty_.empty()) dirty_.erase(slot);
+}
+
+void CssVectors::set(int slot, std::span<const uint8_t> bytes) {
+  const size_t count = bytes.size() / sizeof(double);
+  auto& authored = records_[slot];
+  if (authored.size() == count && (!count || std::memcmp(authored.data(), bytes.data(), bytes.size()) == 0)) return;
+  authored.resize(count);
+  if (count) std::memcpy(authored.data(), bytes.data(), bytes.size());
+  clipsDirty_ = true;
+  dirty_.insert(slot);
+}
+
+std::optional<std::pair<double, double>> CssVectors::intrinsicSize(int slot) const {
+  const auto found = records_.find(slot);
+  if (found == records_.end() || found->second.size() < 8) return {};
+  const auto& words = found->second;
+  if (words[3] <= 0 || words[4] <= 0) return {};
+  return std::pair{words[3], words[4]};
+}
+
+void CssVectors::setAnimatedDashOffset(int slot, const std::optional<LengthPair>& offset) {
+  const auto node = bySlot_.find(slot);
+  if (node == bySlot_.end()) return;
+  if (offset) {
+    const auto present = dashOffsets_.find(slot);
+    if (present != dashOffsets_.end() && present->second == *offset) return;
+    dashOffsets_.insert_or_assign(slot, *offset);
+  } else if (!dashOffsets_.erase(slot)) return;
+
+  auto reference = node->second;
+  for (auto parent = places_.find(reference); parent != places_.end(); parent = places_.find(reference))
+    reference = parent->second.parent;
+  if (const auto root = references_.find(reference); root != references_.end() && records_.contains(root->second.slot))
+    dirty_.insert(root->second.slot);
+}
+
+void CssVectors::setClip(int slot, const ComputedStyle& style) {
+  if (!style.clipPath || !style.clipPath->starts_with('#')) {
+    clips_.erase(slot);
+    return;
+  }
+  const auto* entry = style.entry(StyleGroup::Rare, PEACH_FIELD_clipPath);
+  const auto text = entry ? peach_style_store::styleText(*entry) : std::string_view{};
+  const auto prefix = text.ends_with(*style.clipPath) ? text.substr(0, text.size() - style.clipPath->size()) : text;
+  auto& clip = clips_[slot];
+  const auto fragment = std::string_view(*style.clipPath).substr(1);
+  if (clip.fragment == fragment && clip.prefix == prefix) return;
+  clip.fragment = fragment;
+  clip.prefix = prefix;
+  clip.rendered.reset();
+  clipsDirty_ = true;
+}
+
+void CssVectors::resolveClips(CssHost& host, const StyleDocument& document, bool& layout, bool& transform) {
+  if (!std::exchange(clipsDirty_, false) || clips_.empty()) return;
+  std::unordered_map<std::string, std::string> definitions;
+  std::vector<double> temporary;
+  for (const auto& [slot, words] : records_)
+    if (!words.empty()) SvgRenderer(document, references_, words, temporary).collectClips(definitions);
+  for (auto& [slot, clip] : clips_) {
+    std::string resolved = clip.prefix;
+    const auto geometry = definitions.find(clip.fragment);
+    if (geometry != definitions.end()) resolved += geometry->second;
+    else if (!resolved.empty() && resolved.back() == '\n') resolved.pop_back();
+    if (clip.rendered == resolved) continue;
+    const auto entries = resolved.empty()
+        ? Records{{PEACH_FIELD_clipPath, PEACH_STYLE_UNSET, {}}}
+        : textRecord(PEACH_FIELD_clipPath, resolved);
+    host.apply(slot, entries, layout, transform);
+    clip.rendered = std::move(resolved);
+  }
+}
+
+void CssVectors::apply(CssHost& host, const StyleDocument& document, bool& layout, bool& transform) {
+  resolveClips(host, document, layout, transform);
+  std::vector<double> resolved;
+  for (const int slot : dirty_) {
+    const auto& words = records_.at(slot);
+    resolved.clear();
+    if (!words.empty()) {
+      const auto* root = document.elementAt(slot);
+      SvgRenderer(document, references_, words, resolved, &dashOffsets_).render(root);
+    }
+    host.setVector(slot, resolved);
+  }
+  dirty_.clear();
+}
+
+}  // namespace peach_core_impl
+#endif

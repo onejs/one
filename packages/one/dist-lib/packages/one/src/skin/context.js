@@ -1,0 +1,1 @@
+import{createContext as n,createElement as r,use as o}from"react";var i=n(null),p=n(null),k=n(null);function l(e){let t=o(p);return t&&r(t,e)}function u(){return o(i)}export{i as SkinContext,l as SkinLayerShader,k as SkinMotionContext,p as SkinShaderContext,u as useSkin};

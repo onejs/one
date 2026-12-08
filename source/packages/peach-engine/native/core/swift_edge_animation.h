@@ -1,0 +1,383 @@
+#ifndef PEACH_CORE_SWIFT_EDGE_ANIMATION_H_
+#define PEACH_CORE_SWIFT_EDGE_ANIMATION_H_
+
+#include "uikit_commit.h"
+#include "../animation/bezier.h"
+#include "../animation/spring.h"
+
+#include <cmath>
+#include <optional>
+#include <span>
+#include <vector>
+
+// guest field 17: SwiftUI's animatable attribute retargeting
+// (specs/peach/swift/animation-values.md#retargeting) run on core curves and
+// springs, one channel per animated scalar style entry
+namespace peach_swift_animation {
+
+using peach_uikit::Animation;
+using peach_uikit::AnimationCurve;
+using peach_uikit::RepeatAnimation;
+
+// one leg's drive: a timing curve over its duration, or a react native
+// spring stepped frame by frame (the Kit driver's Animated.spring)
+class Motion {
+ public:
+  // a spring started over a running one keeps its clock (SpringAnimation.start)
+  Motion(const RepeatAnimation& repeat, double from, double to, double velocity,
+         double lastTime = __builtin_nan(""))
+      : curve_(repeat.base.curve), originFrom_(from), originTo_(to), from_(from), to_(to), value_(from),
+        outerDelay_(repeat.outerDelaySeconds * 1000), delay_(repeat.base.delaySeconds * 1000),
+        duration_(repeat.base.durationSeconds * 1000), repeatCount_(repeat.repeatCount),
+        autoreverses_(repeat.autoreverses != 0) {
+    for (int at = 0; at < 4; ++at) points_[at] = repeat.base.parameters[at];
+    if (curve_ == AnimationCurve::cubicBezier) return;
+    spring_.mass = repeat.base.parameters[0];
+    spring_.stiffness = repeat.base.parameters[1];
+    spring_.damping = repeat.base.parameters[2];
+    initialVelocity_ = velocity;
+    velocity_ = velocity;
+    clock_.lastTime = (outerDelay_ == 0 && delay_ == 0) ? lastTime : __builtin_nan("");
+    clock_.lastVelocity = velocity;
+  }
+
+  Motion(const Animation& animation, double from, double to, double velocity,
+         double lastTime = __builtin_nan(""))
+      : Motion(RepeatAnimation{animation}, from, to, velocity, lastTime) {}
+
+  double value() const { return value_; }
+  double velocity() const { return done_ ? 0 : clock_.lastVelocity; }
+  double lastTime() const { return clock_.lastTime; }
+  bool done() const { return done_; }
+  bool infinite() const { return std::isinf(repeatCount_); }
+
+  void step(double now) {
+    if (done_) return;
+    // start the drive on its first display frame, when the original pose is still presented.
+    if (!start_) {
+      start_ = now + outerDelay_ + delay_;
+      if (curve_ == AnimationCurve::fluidSpring && outerDelay_ == 0 && delay_ == 0 && clock_.lastTime < now)
+        start_ = clock_.lastTime;
+      if (std::isnan(clock_.lastTime)) clock_.lastTime = *start_;
+    }
+    if (pendingReset_) {
+      pendingReset_ = false;
+      from_ = originFrom_;
+      to_ = originTo_;
+      value_ = from_;
+      clock_ = {};
+      start_ = now + delay_;
+      clock_.lastTime = *start_;
+      velocity_ = initialVelocity_;
+      clock_.lastVelocity = velocity_;
+      if (now < *start_) return;
+    }
+    if (now < *start_) return;
+    if (curve_ == AnimationCurve::cubicBezier) {
+      stepBezier(now);
+      return;
+    }
+    if (curve_ == AnimationCurve::fluidSpring) {
+      stepFluid(now);
+    } else {
+      const auto sample = peach_spring::step(spring_, velocity_, from_, to_, clock_, now);
+      value_ = sample.value;
+      done_ = sample.done;
+    }
+    if (done_ && (infinite() || double(leg_ + 1) < repeatCount_)) {
+      ++leg_;
+      done_ = false;
+      const bool reverse = autoreverses_ && (leg_ % 2 == 1);
+      if (!autoreverses_) {
+        // publish the completed non-reversing leg before resetting on the next frame
+        value_ = originTo_;
+        pendingReset_ = true;
+        return;
+      }
+      from_ = reverse ? originTo_ : originFrom_;
+      to_ = reverse ? originFrom_ : originTo_;
+      value_ = from_;
+      clock_ = {};
+      start_ = now + (reverse ? 0 : delay_);
+      clock_.lastTime = *start_;
+      velocity_ = reverse ? -initialVelocity_ : initialVelocity_;
+      clock_.lastVelocity = velocity_;
+    } else if (done_) {
+      value_ = originTo_;
+    }
+  }
+
+ private:
+  void stepBezier(double now) {
+    const double elapsed = now - *start_;
+    const bool repeating = infinite() || repeatCount_ > 1 || autoreverses_;
+    if (duration_ <= 0) {
+      value_ = originTo_;
+      if (!infinite()) done_ = true;
+      return;
+    }
+    if (!repeating) {
+      const double x = elapsed / duration_;
+      if (x >= 1) {
+        value_ = originTo_;
+        done_ = true;
+        return;
+      }
+      value_ = originFrom_ + (originTo_ - originFrom_) *
+          peach_motion::sampleCubicBezierEasing(x, points_[0], points_[1], points_[2], points_[3]);
+      return;
+    }
+    constexpr double kEps = 1e-6;
+    if (!autoreverses_) {
+      const double stride = duration_ + delay_;
+      if (!infinite()) {
+        const double total = (repeatCount_ - 1) * stride + duration_;
+        if (elapsed >= total - kEps) {
+          value_ = originTo_;
+          done_ = true;
+          return;
+        }
+      }
+      const double legIndex = std::floor(elapsed / stride);
+      const double inStride = elapsed - legIndex * stride;
+      if (delay_ == 0 && legIndex > double(leg_) && inStride < kEps) {
+        leg_ = static_cast<size_t>(legIndex);
+        value_ = originTo_;
+        return;
+      }
+      leg_ = static_cast<size_t>(legIndex);
+      if (inStride > duration_ + kEps) {
+        value_ = originFrom_;
+        return;
+      }
+      const double x = std::min(1.0, inStride / duration_);
+      value_ = originFrom_ + (originTo_ - originFrom_) *
+          peach_motion::sampleCubicBezierEasing(x, points_[0], points_[1], points_[2], points_[3]);
+      return;
+    }
+    const double cycle = 2 * duration_ + delay_;
+    if (!infinite()) {
+      const double forwardLegs = std::floor((repeatCount_ + 1) / 2);
+      const double total = repeatCount_ * duration_ + (forwardLegs - 1) * delay_;
+      if (elapsed >= total - kEps) {
+        value_ = originTo_;
+        done_ = true;
+        return;
+      }
+    }
+    const double inCycle = std::fmod(elapsed, cycle);
+    if (inCycle <= duration_ + kEps) {
+      const double x = std::min(1.0, inCycle / duration_);
+      value_ = originFrom_ + (originTo_ - originFrom_) *
+          peach_motion::sampleCubicBezierEasing(x, points_[0], points_[1], points_[2], points_[3]);
+    } else if (inCycle <= 2 * duration_ + kEps) {
+      const double x = std::min(1.0, (inCycle - duration_) / duration_);
+      value_ = originTo_ + (originFrom_ - originTo_) *
+          peach_motion::sampleCubicBezierEasing(x, points_[0], points_[1], points_[2], points_[3]);
+    } else {
+      value_ = originFrom_;
+    }
+  }
+
+  void stepFluid(double now) {
+    const double elapsed = (now - *start_) / 1000;
+    const double stiffness = spring_.stiffness / spring_.mass;
+    const double damping = spring_.damping / spring_.mass;
+    double& velocity = clock_.lastVelocity;
+    while (clock_.frameTime < elapsed) {
+      peach_spring::stepFluid(to_, stiffness, damping, value_, velocity);
+      clock_.frameTime += peach_spring::kFluidStepSeconds;
+      if (peach_spring::atRest(spring_, to_, value_, velocity)) {
+        value_ = to_;
+        velocity = 0;
+        done_ = true;
+        break;
+      }
+    }
+    clock_.lastTime = now;
+  }
+
+  AnimationCurve curve_;
+  double points_[4];
+  double originFrom_, originTo_;
+  double from_, to_, value_;
+  double outerDelay_, delay_, duration_;
+  double repeatCount_ = 1;
+  bool autoreverses_ = false;
+  size_t leg_ = 0;
+  bool pendingReset_ = false;
+  std::optional<double> start_;
+  peach_spring::Resolved spring_;
+  peach_spring::Clock clock_;
+  double initialVelocity_ = 0;
+  double velocity_ = 0;
+  bool done_ = false;
+};
+
+// the Kit channel's graph: a base drive, then in order every unanimated
+// translation and every blend leg whose progress carries the output below it
+// to that leg's target
+class Channel {
+ public:
+  // a change while at rest. nullopt keeps the channel at rest
+  static std::optional<Channel> start(const RepeatAnimation& animation, double from, double to) {
+    if (from == to) return std::nullopt;
+    Channel channel{to};
+    channel.base_.emplace(animation, from, to, baseVelocity(animation.base, from, to));
+    channel.fluidBase_ = isPlainFluid(animation);
+    return channel;
+  }
+
+  static std::optional<Channel> start(const Animation& animation, double from, double to) {
+    return start(RepeatAnimation{animation}, from, to);
+  }
+
+  bool active() const { return base_.has_value(); }
+  double target() const { return target_; }
+
+  double output() const {
+    double value = base_ ? base_->value() : target_;
+    for (const auto& op : ops_)
+      value = op.blend ? value * (1 - op.blend->value()) + op.target * op.blend->value()
+                       : value + op.target;
+    return value;
+  }
+
+  // an unanimated change keeps every finite leg and translates the output;
+  // an unbounded repeat cannot settle on its own, so stop it at the new target
+  void shift(double to) {
+    if (to == target_) return;
+    if (base_ && (newest_ < 0 ? base_->infinite() : ops_[size_t(newest_)].blend->infinite())) {
+      base_.reset();
+      ops_.clear();
+      fluidBase_ = false;
+      newest_ = -1;
+      target_ = to;
+      return;
+    }
+    ops_.push_back({to - target_, std::nullopt});
+    target_ = to;
+  }
+
+  void retarget(const RepeatAnimation& animation, double to) {
+    if (to == target_) return;
+    // at rest the channel starts over from the target it rests on
+    if (!base_) {
+      *this = *start(animation, target_, to);
+      return;
+    }
+    target_ = to;
+    if (isPlainFluid(animation)) {
+      // a lone fluid spring keeps running with its velocity; any other
+      // flight restarts it from the presented value at rest
+      if (fluidBase_) {
+        double translated = 0;
+        for (const auto& op : ops_) translated += op.target;
+        const double from = base_->value();
+        base_.emplace(animation, from, to - translated, base_->velocity(), base_->lastTime());
+      } else {
+        const double presented = output();
+        ops_.clear();
+        base_.emplace(animation, presented, to, 0);
+      }
+      fluidBase_ = true;
+      newest_ = -1;
+      return;
+    }
+    const double velocity = animation.base.curve == AnimationCurve::spring ? animation.base.parameters[3] : 0;
+    ops_.push_back({to, Motion(animation, 0, 1, velocity)});
+    fluidBase_ = false;
+    newest_ = static_cast<int>(ops_.size()) - 1;
+  }
+
+  void retarget(const Animation& animation, double to) { retarget(RepeatAnimation{animation}, to); }
+
+  // true while it still moves; at rest the output is the target
+  bool step(double now) {
+    if (!base_) return false;
+    base_->step(now);
+    for (auto& op : ops_)
+      if (op.blend) op.blend->step(now);
+    const auto& newest = newest_ < 0 ? *base_ : *ops_[size_t(newest_)].blend;
+    if (!newest.done()) return true;
+    base_.reset();
+    ops_.clear();
+    return false;
+  }
+
+ private:
+  struct Op {
+    double target;  // a blend's target, or a translation's amount
+    std::optional<Motion> blend;
+  };
+
+  explicit Channel(double target) : target_(target) {}
+
+  static bool isPlainFluid(const RepeatAnimation& animation) {
+    return animation.base.curve == AnimationCurve::fluidSpring &&
+        animation.outerDelaySeconds == 0 && animation.repeatCount == 1 && !animation.autoreverses;
+  }
+
+  // the record's spring velocity is in target distances per second
+  static double baseVelocity(const Animation& animation, double from, double to) {
+    return animation.curve == AnimationCurve::spring ? animation.parameters[3] * (to - from) : 0;
+  }
+
+  double target_;
+  std::optional<Motion> base_;
+  std::vector<Op> ops_;
+  bool fluidBase_ = false;
+  int newest_ = -1;
+};
+
+// a field 17 record for `node`, consumed by the next style record for the
+// same node in the packet
+peach_status select(peach_node node, const RepeatAnimation& animation);
+
+// field 65: a transition-marked view's insertion, removal or reinsertion
+// under `animation` (its styleField opacity). `removed` is the opacity scale at
+// the transition's active state. a nonzero `done` removes the view: it gives
+// up its place, keeps drawing at its last frame and reports `done` once its
+// presence rests, for the guest to release it
+struct PresenceTransform {
+  double x = 0, y = 0, scale = 1, anchorX = .5, anchorY = .5;
+  uint32_t relative = 0, reserved = 0;
+
+  bool active() const { return x != 0 || y != 0 || scale != 1; }
+  bool operator==(const PresenceTransform&) const = default;
+};
+
+struct PresenceRecord {
+  Animation animation;
+  double removed;
+  peach_uikit::EventSlot done;
+  PresenceTransform transform;
+};
+inline constexpr size_t kOpacityPresenceSize = offsetof(PresenceRecord, transform);
+static_assert(kOpacityPresenceSize == 72 && sizeof(PresenceRecord) == 120);
+
+peach_status presence(peach_txn* txn, uint32_t scope, peach_node node, const PresenceRecord& record);
+
+// a field 2 record for `node`: a selected scalar that changed starts or
+// retargets its channel, an unanimated change translates a running one, and
+// `out` receives the record with every live channel's presented value
+peach_status style(uint32_t scope, peach_node node, std::span<const uint8_t> record,
+                   std::vector<uint8_t>& out);
+
+// the packet's staging ended: a selection no style record consumed is a
+// schema error. channel changes publish only when `committed`
+peach_status endPacket();
+bool startsAnimations();
+void publishPacket(bool committed);
+
+// a removed view still drawing its exit at its last frame
+bool exiting(peach_node node);
+
+// one display tick on the controls clock; true while a channel moves
+bool frame(double now);
+
+void reset();
+
+}  // namespace peach_swift_animation
+
+#endif

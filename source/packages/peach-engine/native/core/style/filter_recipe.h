@@ -1,0 +1,39 @@
+#ifndef PEACH_CORE_STYLE_FILTER_RECIPE_H_
+#define PEACH_CORE_STYLE_FILTER_RECIPE_H_
+
+#include <array>
+#include <cmath>
+
+namespace peach_filter_ops {
+
+enum Code {
+  kBlur = 0,
+  kMatrix = 1,
+  kLuma = 2,
+  kBrightness = 3,
+  kContrast = 4,
+  kOpacity = 5,
+  kInvert = 6,
+  kGrayscale = 7,
+  kSaturate = 8,
+  kSepia = 9,
+  kHueRotate = 10,
+  kMultiply = 11,
+  kDropShadow = 12,
+  kOpaqueBlur = 13,
+  kMetal = 14,
+};
+
+constexpr int kStride = 21;
+constexpr int kMaxOps = 32;
+// paint parameters use light rgba. color operations carry dark rgba after them.
+constexpr int kStyleStride = kStride + 4;
+using Recipe = std::array<double, kStyleStride>;
+
+inline std::array<float, 2> deviceBlurScale(float xx, float xy, float yx, float yy) {
+  return {std::hypot(xx, yx), std::hypot(xy, yy)};
+}
+
+}  // namespace peach_filter_ops
+
+#endif

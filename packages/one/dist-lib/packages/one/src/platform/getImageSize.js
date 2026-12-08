@@ -1,0 +1,1 @@
+function s(t){return new Promise((o,a)=>{let e=new globalThis.Image,n=()=>a(new Error("Unable to read image dimensions"));e.onload=()=>{let{naturalWidth:i,naturalHeight:r}=e;i>0&&r>0?o({width:i,height:r}):n()},e.onerror=n,e.src=t})}export{s as getImageSize};

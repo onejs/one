@@ -1,1 +1,0 @@
-../../../../ShareTarget/OneShareTargetConfiguration.swift

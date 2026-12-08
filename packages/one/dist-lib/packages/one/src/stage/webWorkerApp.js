@@ -1,0 +1,1 @@
+import{createRouterRuntime as r,Root as i}from"../router/routeContext.js";import{jsx as n}from"react/jsx-runtime";function a(t){let o=new URL(globalThis.location.href).searchParams.get("path")??"/",e=r({...t,path:o,isClient:!0});return n(i,{...t,runtime:e,isClient:!0})}export{a as stageWebApp};

@@ -1,0 +1,1 @@
+import{useSyncExternalStore as r}from"react";var o="(width < 600px)";function i(t){let e=window.matchMedia(o);return e.addEventListener("change",t),()=>e.removeEventListener("change",t)}function c(){return window.matchMedia(o).matches}var n=()=>!1,a=()=>()=>{};function s(t){return r(t?i:a,t?c:n,n)}export{s as useCompactWidth};

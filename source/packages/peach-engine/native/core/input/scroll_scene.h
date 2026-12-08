@@ -1,0 +1,129 @@
+#pragma once
+#include "../peach_core_scroll.h"
+#include "scroll_physics.h"
+#include "scroll_sticky.h"
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace peach::scroll {
+constexpr uint32_t kScrollOffsetDispositionMask = 3;
+constexpr uint32_t kScrollIndicatorMask =
+    PEACH_SCROLL_NO_HORIZONTAL_INDICATOR | PEACH_SCROLL_NO_VERTICAL_INDICATOR;
+enum KeyboardDismissMode : uint32_t {
+  kDismissKeyboardNone = 0, kDismissKeyboardOnDrag = 8192, kDismissKeyboardInteractively = 16384,
+};
+constexpr uint32_t kScrollKeyboardDismissMask = kDismissKeyboardOnDrag | kDismissKeyboardInteractively;
+
+enum ScrollConfigWord : size_t {
+  kScrollRecordOptions = 3,
+  kScrollJsHostFlags = 21,
+  kScrollSnapCount = 54,
+  kScrollRefreshBaseTopInset = 55,
+  kScrollRefreshProgressViewOffset = 56,
+  kScrollConfigWords = 57,
+};
+enum ControllerReportedLane {
+  kControllerDragging = 1, kControllerAnimating = 2, kControllerIndicatorless = 28,
+};
+enum WorkerScrollLane {
+  kWorkerDragging = 43, kWorkerMomentum, kContentShiftX, kContentShiftY,
+  kShellHandoffActive, kCaughtByTouchAt,
+};
+struct ControllerState {
+  // controller values, transport address, worker flags and cumulative content shift
+  double lanes[kCaughtByTouchAt + 1] = {};
+  bool moved = false;
+};
+struct SceneController {
+  virtual ~SceneController() = default;
+  virtual void retire() = 0;
+};
+struct SceneDragCandidate {
+  DragCandidate drag;
+  double offset_y = 0, inset_top = 0;
+};
+SceneDragCandidate sceneDragCandidate(peach_node node, int platform);
+uint32_t keyboardDismissMode(peach_node node);
+ControllerState* controllerStateAt(int slot);
+// the worklet slot block the published scroll view at `slot` moves through,
+// binding one on first publish, and the offset it held when bound: while bound
+// its scene records carry that offset, so they change only when the binding does
+struct SlotBinding {
+  int base;
+  double x, y;
+};
+std::optional<SlotBinding> publishedSlotBinding(int slot);
+// an import changed which imported scroll view moves through which slot block
+inline bool importedSlotBasesChanged = false;
+ControllerState* const* controllerStateAddresses(size_t capacity);
+void configureController(int slot, const double* values, size_t count);
+void setNavigationInsets(peach_node node, double top, double bottom);
+void setControllerBottomInset(peach_node node, double bottom);
+bool stageSwiftLayoutInsets(int slot, double top, double bottom);
+bool swiftLayoutInsetsChanged(const SceneController& controller);
+enum class ScrollCommandSource { scene, uikitOffset, uikitShift, endSeek };
+bool runControllerCommand(int slot, const peach_scroll_command& command,
+                          ScrollCommandSource source = ScrollCommandSource::scene,
+                          std::optional<uint32_t> revision = std::nullopt);
+void shiftController(int slot, bool horizontal, double delta);
+void scrollMountedReactView(peach_node node, double x, double y, bool animated, bool stopsMotion);
+void notifyShellScrollPhase(peach_node node, int event, const double* release = nullptr);
+void commitReactScrollProps(peach_node node, double automaticInsetShift = 0);
+bool hasReactScrollAnchors();
+void captureScrollAnchorBeforeMutation(peach_node node);
+bool syncControllerMetrics(int slot, bool clamp = false);
+bool syncLayoutScrollNode(int slot, bool clip);
+Range controllerRange(int slot, bool horizontal, double extentDelta = 0);
+// the offset in a scroll view's bound slots: UIScrollView.contentOffset as the
+// worker driving the view wrote it (a react native app's ui worker), ahead of
+// the copy its scroll events bring this one; false when it has no slots
+bool slotOffset(int slot, double& x, double& y);
+enum class PointerScroll { wheel_delta, wheel_offset, wheel_end, pinch_begin, pinch_move, pinch_end };
+void samplePointerScroll(peach_node node, PointerScroll sample, double a = 0, double b = 0,
+                         double c = 0, double d = 0);
+struct PointerGroup {
+  std::u16string identity;
+  std::vector<double> contacts;
+};
+enum class WorkerPointerScroll { down, move, up, cancel };
+bool deferPointerScrollDelivery(bool defer);
+struct ScrollPanTransfer {
+  double adjusted_delta = NAN, sheet_scale = NAN, origin_time = NAN;
+  std::optional<VelocitySample> previous;
+};
+bool workerPointerScroll(peach_node node, WorkerPointerScroll phase, double pointer,
+                         double time, double x = 0, double y = 0, const PointerGroup* group = nullptr,
+                         bool notify = false, bool handoff = false, double coefficient = 0.55,
+                         const ScrollPanTransfer& transfer = {}, double animationEpoch = NAN);
+bool uikitPanTracks(peach_node node, int pointer);
+std::vector<double> pointerWheelTarget(peach_node node);
+std::array<double, 2> pointerWheelShift(peach_node node);
+bool applyShellSample(peach_node node, double x, double y, std::span<const double> packet);
+bool hasJsScrollCallback(peach_node node, int event);
+bool hasWorkletScrollDispatcher();
+const ControllerAnchor* visibleAnchor(peach_node node);
+void setVisibleAnchor(peach_node node, const ControllerAnchor* anchor, bool fromMutation);
+peach_node scrollContentNode(peach_node scroll);
+peach_node scroll_ancestor(peach_node node, bool local);
+peach_node setKeyboardScrollInset(peach_node previous, peach_node editor, double keyboardTop);
+void revealKeyboardEditor(peach_node editor, double keyboardTop);
+void updateReactKeyboardScroll(int rootSlot, peach_node editor, double keyboardTop, bool settled);
+std::optional<std::array<double, 4>> reactKeyboardScrollInsets(peach_node scroll, bool client);
+// uikit's adjustedContentInset as the controller resolved it: top, left, bottom, right
+std::array<double, 4> adjustedScrollInsets(peach_node scroll);
+std::vector<ControllerAnchor> mountedAnchorFrames(peach_node scroll);
+std::optional<edge_effect::State> readEdgeEffect(const double* data);
+bool gestureScrollMatches(int slot, int axis);
+bool isGestureScrollActive(int slot);
+bool readGestureScrollOffset(int slot, double& x, double& y);
+bool setGestureScrollHold(int slot, bool holdX, double x, bool holdY, double y);
+void releaseGestureScrollHold(int slot);
+const edge_effect::State* edgeEffect(peach_node node);
+bool applyEdgeEffect(peach_node node, const double* record);
+void setEdgeEffect(peach_node node, const edge_effect::State* edge);
+}

@@ -1,0 +1,96 @@
+#pragma once
+#include "../scene_table.h"
+#include "../layout/layout.h"
+#include "../text/attributed_paragraph.h"
+#include "../text/text_measurements.h"
+#include "modules/skparagraph/include/Paragraph.h"
+#include <emscripten/emscripten.h>
+#include <algorithm>
+#include <cmath>
+
+namespace peach_text_paint {
+namespace para = skia::textlayout;
+enum Flag {
+    kCoreText = 1, kSwiftUI = 2, kBacking = 4, kPicker = 8, kCoreGlyphs = 16,
+    kRtl = 32, kText = 64, kClipLine = 128, kField = 256, kInputPadding = 512,
+    kMultiline = 1024, kInput = 2048, kTextView = 4096, kFit = 8192,
+    kCompressed = 16384, kHostClip = 32768, kOverflowLines = 65536, kSwiftPlaceholder = 131072,
+};
+enum Lane {
+    kFlags, kWidth, kHeight, kLayoutWidth, kDpr, kPadLeft, kPadTop, kOffsetY,
+    kKern, kAlign, kShiftX, kShiftY, kClipOffset, kClips, kFittedHeight, kLanes,
+};
+}
+
+extern "C" uintptr_t peach_scene_slots_lanes(int);
+
+inline void resolveTextGeometry(int slot, uintptr_t pointer, bool attributed, double* data) {
+    using namespace peach_text_paint;
+    const auto* integers = reinterpret_cast<const int32_t*>(peach_scene_slots_lanes(1));
+    const auto* doubles = reinterpret_cast<const double*>(peach_scene_slots_lanes(2));
+    const int flags = static_cast<int>(data[kFlags]);
+    auto* ordinary = reinterpret_cast<para::Paragraph*>(pointer);
+    auto* rich = reinterpret_cast<peach_text::AttributedParagraph*>(pointer);
+    const double height = attributed ? rich->height() : ordinary->getHeight();
+    const double longest = attributed ? rich->longestLine() : ordinary->getLongestLine();
+    const double width = data[kWidth], contentHeight = data[kHeight];
+    double clipOffset = 0;
+    if (!attributed) {
+        double lineWidth = data[kLayoutWidth];
+        if (flags & kCoreText)
+            lineWidth = std::max(0.0, ordinary->getMaxIntrinsicWidth() -
+                    ((flags & kText) ? data[kKern] : 0));
+        else if (flags & kClipLine) lineWidth = longest;
+        if (((flags & (kCoreText | kClipLine)) || lineWidth < width) &&
+                !((flags & kClipLine) && !(flags & kCoreText) &&
+                  (flags & kField) && !(flags & kRtl) && longest > width))
+            clipOffset = peach_text::singleLineClipOffset(
+                    data[kAlign], flags & kRtl, width, lineWidth);
+    }
+    data[kClipOffset] = clipOffset;
+    double x = data[kPadLeft] + ((flags & kCoreText) ? 0 : clipOffset);
+    double y = data[kPadTop];
+    data[kShiftX] = data[kShiftY] = 0;
+    if ((flags & kCoreGlyphs) && (flags & (kCoreText | kSwiftUI))) {
+        if (!(flags & kCoreText) || !(flags & kBacking)) {
+            for (int at = slot; at >= 0; at = integers[at * peach_scene::kI32Stride + peach_scene::kParent]) {
+                x += doubles[at * peach_scene::kF64Stride + peach_scene::kX];
+                y += doubles[at * peach_scene::kF64Stride + peach_scene::kY];
+            }
+        }
+        if (flags & kCoreText) data[kShiftX] = std::floor(x + 0.5 + 1.0 / 1024) - x;
+        else {
+            const double dpr = data[kDpr], pixel = 1.0 / dpr, tolerance = 1.0 / 1024;
+            // swiftui adds half a pixel in points before dividing by the pixel length.
+            data[kShiftX] = pixel * std::floor((x + pixel / 2) / pixel) - x;
+            const double top = doubles[slot * peach_scene::kF64Stride + peach_scene::kY] +
+                data[kPadTop];
+            const auto cell = peach_layout::swiftUIListRenderFrameY(slot, top, top, pixel);
+            data[kShiftY] = cell ? cell->top - top :
+                (std::floor(y * dpr + 0.5 + tolerance) - y * dpr) / dpr;
+        }
+    }
+    bool clips;
+    if (!(flags & kInputPadding) && (flags & kInput) && (flags & kMultiline)) clips = false;
+    else if (!(flags & kInputPadding) && (flags & kField)) clips = contentHeight < height;
+    else if (flags & kTextView) clips = false;
+    else clips = ((flags & kSwiftUI) && longest > width + 0.5) ||
+            (flags & (kOverflowLines | kFit | kCompressed)) || contentHeight < height;
+    data[kClips] = clips;
+    data[kFittedHeight] = contentHeight;
+    if ((flags & kHostClip) && height > contentHeight) {
+        std::vector<para::LineMetrics> lines;
+        if (attributed) lines = rich->lines();
+        else ordinary->getLineMetrics(lines);
+        double fitted = 0;
+        for (size_t index = 0; index < lines.size(); ++index) {
+            const double bottom = data[kOffsetY] + lines[index].fBaseline + lines[index].fDescent;
+            if (bottom > contentHeight + 0.01) {
+                data[kFittedHeight] = index == 0 ? contentHeight : fitted;
+                return;
+            }
+            fitted = bottom;
+        }
+        data[kFittedHeight] = fitted;
+    }
+}

@@ -1,0 +1,181 @@
+import type { AssetMemoryStats } from '../assets'
+
+export type Quality = {
+  /** display pixel ratio clamp: fixed number or [min, max] range */
+  dpr?: number | readonly [number, number]
+  /** explicit internal render resolution multiplier (0.25..2.0); overrides pixelBudget */
+  renderScale?: number
+  /** soft cap on shaded pixels per frame when renderScale is unset */
+  pixelBudget?: number
+  /** closed-loop dynamic scaling (Phase 3) */
+  dynamicScale?: { min: number; max?: number; frameMs: number }
+  msaa?: 1 | 4
+  antialias?: 'none' | 'fxaa' | 'taa'
+  shadowAtlas?: 1024 | 2048 | 4096 | 8192
+  /** multiplies every Shadow.size (0.25..2.0) */
+  shadowScale?: number
+  maxCascades?: 1 | 2 | 3 | 4
+  lightsPerCluster?: number
+  effects?: 'low' | 'medium' | 'high'
+  frameRate?: 'display' | 30 | 60 | 120
+}
+
+export type ResolvedQuality = {
+  readonly dprMin: number
+  readonly dprMax: number
+  readonly renderScale: number | undefined
+  readonly pixelBudget: number
+  readonly msaa: 1 | 4
+  readonly antialias: 'none' | 'fxaa' | 'taa'
+  readonly shadowAtlas: 1024 | 2048 | 4096 | 8192
+  readonly shadowScale: number
+  readonly maxCascades: 1 | 2 | 3 | 4
+  readonly lightsPerCluster: number
+  readonly effects: 'low' | 'medium' | 'high'
+  readonly frameRate: 'display' | 30 | 60 | 120
+}
+
+const low: Readonly<Quality> = Object.freeze({
+  dpr: [1, 1.25] as const,
+  pixelBudget: 1_000_000,
+  msaa: 1,
+  antialias: 'none',
+  shadowAtlas: 1024,
+  shadowScale: 0.5,
+  maxCascades: 1,
+  lightsPerCluster: 16,
+  effects: 'low',
+  frameRate: 60,
+})
+
+const medium: Readonly<Quality> = Object.freeze({
+  dpr: [1, 1.5] as const,
+  pixelBudget: 1_800_000,
+  msaa: 4,
+  antialias: 'none',
+  shadowAtlas: 2048,
+  shadowScale: 0.75,
+  maxCascades: 2,
+  lightsPerCluster: 32,
+  effects: 'medium',
+  frameRate: 60,
+})
+
+const high: Readonly<Quality> = Object.freeze({
+  dpr: [1, 2] as const,
+  pixelBudget: 2_600_000,
+  msaa: 4,
+  antialias: 'none',
+  shadowAtlas: 2048,
+  shadowScale: 1,
+  maxCascades: 3,
+  lightsPerCluster: 64,
+  effects: 'high',
+  frameRate: 'display',
+})
+
+const ultra: Readonly<Quality> = Object.freeze({
+  dpr: [1, 3] as const,
+  pixelBudget: Number.MAX_SAFE_INTEGER,
+  msaa: 4,
+  antialias: 'none',
+  shadowAtlas: 4096,
+  shadowScale: 1,
+  maxCascades: 4,
+  lightsPerCluster: 128,
+  effects: 'high',
+  frameRate: 'display',
+})
+
+function forDevice(): Quality {
+  const nav = typeof navigator !== 'undefined' ? navigator : undefined
+  const cores = nav?.hardwareConcurrency ?? 4
+  const dpr =
+    typeof globalThis.devicePixelRatio === 'number' ? globalThis.devicePixelRatio : 2
+  if (cores <= 4 && dpr <= 2) return { ...medium }
+  return { ...high }
+}
+
+export function resolveQuality(input?: Quality): ResolvedQuality {
+  const q = input ?? high
+  let dprMin = 1
+  let dprMax = 2
+  if (typeof q.dpr === 'number') {
+    dprMin = Math.max(0.25, q.dpr)
+    dprMax = dprMin
+  } else if (Array.isArray(q.dpr)) {
+    dprMin = Math.max(0.25, q.dpr[0])
+    dprMax = Math.max(dprMin, q.dpr[1])
+  }
+  return {
+    dprMin,
+    dprMax,
+    renderScale:
+      q.renderScale !== undefined
+        ? Math.min(2, Math.max(0.25, q.renderScale))
+        : undefined,
+    pixelBudget: q.pixelBudget ?? 2_600_000,
+    msaa: q.msaa ?? 4,
+    antialias: q.antialias ?? 'none',
+    shadowAtlas: q.shadowAtlas ?? 2048,
+    shadowScale: Math.min(2, Math.max(0.25, q.shadowScale ?? 1)),
+    maxCascades: q.maxCascades ?? 3,
+    lightsPerCluster: Math.min(256, Math.max(8, q.lightsPerCluster ?? 64)),
+    effects: q.effects ?? 'high',
+    frameRate: q.frameRate ?? 'display',
+  }
+}
+
+export function computeBackingSize(
+  cssWidth: number,
+  cssHeight: number,
+  devicePixelRatio: number,
+  q: ResolvedQuality,
+): { width: number; height: number; dpr: number; renderScale: number } {
+  const dpr = Math.min(q.dprMax, Math.max(q.dprMin, devicePixelRatio || 1))
+  const rawW = Math.max(1, Math.round(cssWidth * dpr))
+  const rawH = Math.max(1, Math.round(cssHeight * dpr))
+  let scale = q.renderScale
+  if (scale === undefined) {
+    const pixels = rawW * rawH
+    scale =
+      pixels > q.pixelBudget && q.pixelBudget < Number.MAX_SAFE_INTEGER
+        ? Math.sqrt(q.pixelBudget / pixels)
+        : 1
+  }
+  return {
+    width: Math.max(1, Math.round(rawW * scale)),
+    height: Math.max(1, Math.round(rawH * scale)),
+    dpr,
+    renderScale: scale,
+  }
+}
+
+export const quality = Object.freeze({
+  low,
+  medium,
+  high,
+  ultra,
+  forDevice,
+})
+
+export type ShadowAtlasStats = {
+  readonly size: number
+  readonly tilesUsed: number
+  readonly lightsDropped: number
+  readonly cachedSkips: number
+}
+
+export type FrameStats = {
+  draws: number
+  instances: number
+  interval: number
+  sim: number
+  render: number
+  timestamp: number
+  renderScale: number
+  dpr: number
+  backingSize: [number, number]
+  shadowAtlas: ShadowAtlasStats
+  assets: AssetMemoryStats
+}

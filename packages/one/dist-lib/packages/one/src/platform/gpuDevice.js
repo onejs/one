@@ -1,0 +1,1 @@
+var n;function t(i){return n??=i.requestAdapter().then(async e=>{if(!e){n=void 0;return}let d=await e.requestDevice();return d.lost.then(()=>{n=void 0}),d}).catch(e=>{throw n=void 0,e})}export{t as gpuDevice};

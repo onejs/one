@@ -1,84 +1,32 @@
-name: Checks and Tests
+name: Checks
 
 on:
   push:
     branches:
       - main
-      - v2-beta
-    paths-ignore:
-      - '**/*.md'
-      - '**/CHANGELOG.md'
   pull_request:
-  merge_group:
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  # v2-beta takes pushes every few minutes and the beta release requires full CI
-  # on its exact sha, so each v2-beta commit gets its own group and always finishes.
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/v2-beta' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/') }}
 
 jobs:
   checks:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Install
-        uses: ./.github/actions/install
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
-          install-playwright: 'false'
+          persist-credentials: false
 
-      # install builds every package, so committed declarations must match what it emitted
-      - name: Committed types are current
-        run: |
-          stale=$(git status --porcelain --untracked-files=all -- 'packages/**/types/**')
-          if [ -n "$stale" ]; then
-            echo "$stale"
-            git diff -- 'packages/**/types/**'
-            echo "::error::packages/*/types is stale: run bun run build in the changed packages and commit their types/"
-            exit 1
-          fi
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: 'package.json'
 
-      - name: Security Audit
-        # image-size and extract-zip have no fixed releases; both are patched in patchedDependencies.
-        # recheck GHSA-w3rx-r6r6-pgpr, GHSA-5p2g-fcmc-qvqq, and GHSA-jmr9-qjv8-65gv by 2026-09-18.
-        # GHSA-ggr8-5vv4-36mx is dev-only through webdriverio, which still pins deepmerge-ts 7.x;
-        # recheck webdriverio support for the fixed deepmerge-ts 8.x by 2026-09-18.
-        run: bun run audit
+      - name: Check the package
+        run: bun scripts/check.ts
 
-      - name: Check
-        run: bun run check
-
-      - name: Check no committed proofs
-        run: bun run check:proofs
-
-      - name: Lint
-        run: bun run lint
-
-      - name: Typecheck
-        run: bun run typecheck
-
-  tests:
-    # prs into the next integration branch run checks only; the next to main pr runs the full suite
-    if: github.event_name != 'pull_request' || github.base_ref == 'main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Install
-        uses: ./.github/actions/install
-
-      - name: Test
-        run: |
-          set -o pipefail
-          # fail if tests exceed the 20-minute limit, including unfinished cleanup.
-          timeout --signal=KILL 1200 bun run test:ci 2>&1 | tee test-output.log
-        env:
-          NODE_OPTIONS: --max-old-space-size=4096
+      # downloads every staged binary and verifies it against release/manifest.json
+      - name: Verify the release
+        run: bun scripts/release.ts --dry-run

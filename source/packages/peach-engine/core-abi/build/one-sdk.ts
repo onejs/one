@@ -1,0 +1,181 @@
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { generation } from '../../../one-v3/native/apple/sdk-generation.json'
+import {
+  generateAppSdk,
+  writeSdkNativeSupport,
+  type SdkLinkSelection,
+} from '../../../one-v3/native/apple/sdk-generator/app'
+import { sdkGeneratorRevision } from '../../../one-v3/native/apple/sdk-generator/cache'
+import { builderArchive } from '../../scripts/builder-archive'
+import type { AppleSdkPlatform } from '../../../one-v3/native/apple/sdk-generator/target'
+import type { OneNativeControlsSDKInput } from '../../../peachsim/src/one-native-controls-package'
+
+const CONTROLS_MANIFEST = 'manifest.json'
+
+interface CachedControlsInputs {
+  files: Map<string, string>
+  modules: string[]
+  defines: string[]
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string')
+}
+
+export function oneSdkControlsCacheKey(
+  frameworks: readonly string[],
+  selection: SdkLinkSelection | undefined,
+): string {
+  const normalizedSelection = selection
+    ? {
+        entries: [...selection.entries]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([name, ids]) => [name, [...ids].sort((a, b) => a - b)]),
+        protocols: [...selection.protocols].sort(),
+      }
+    : null
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        generation,
+        sdkGeneratorRevision(),
+        frameworks,
+        normalizedSelection,
+      ]),
+    )
+    .digest('hex')
+}
+
+function readCachedControlsInputs(directory: string): CachedControlsInputs | undefined {
+  const manifestPath = join(directory, CONTROLS_MANIFEST)
+  let raw: unknown
+  try {
+    raw = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  } catch (error) {
+    if (
+      error instanceof SyntaxError ||
+      (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+    )
+      return
+    throw error
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+  const modules = 'modules' in raw ? raw.modules : undefined
+  const defines = 'defines' in raw ? raw.defines : undefined
+  const fileNames = 'files' in raw ? raw.files : undefined
+  if (!isStringArray(modules) || !isStringArray(defines) || !isStringArray(fileNames))
+    return
+  const files = new Map<string, string>()
+  for (const name of fileNames) {
+    if (!name || name.includes('/') || name.includes('\\') || name === '..') return
+    const filePath = join(directory, name)
+    if (!existsSync(filePath)) return
+    files.set(name, readFileSync(filePath, 'utf8'))
+  }
+  return { files, modules, defines }
+}
+
+export async function oneSdkInputs(
+  frameworks: string[],
+  selection: SdkLinkSelection | undefined,
+  platform: AppleSdkPlatform = 'ios',
+) {
+  if (!frameworks.length) return null
+  const generated = await generateAppSdk(frameworks, console.info, selection, platform)
+  return {
+    ...generated,
+    support(directory: string, sdk: string) {
+      return writeSdkNativeSupport(directory, sdk).swiftFlags
+    },
+  }
+}
+
+export async function oneSdkControlsInputs(
+  frameworks: string[],
+  selection: SdkLinkSelection | undefined,
+): Promise<OneNativeControlsSDKInput | undefined> {
+  if (!frameworks.length) return
+  const key = oneSdkControlsCacheKey(frameworks, selection)
+  const cacheRoot = join(homedir(), '.cache', 'one', 'sdk-controls-inputs')
+  const cacheDir = join(cacheRoot, key)
+  const archive = builderArchive('one-sdk-controls-inputs', key)
+  let cached = readCachedControlsInputs(cacheDir)
+  if (!cached && archive) {
+    const restored = await archive.restore(cacheDir, (dir) =>
+      Boolean(readCachedControlsInputs(dir)),
+    )
+    if (restored) cached = readCachedControlsInputs(cacheDir)
+  }
+  if (cached) {
+    let reemitter:
+      | Promise<NonNullable<Awaited<ReturnType<typeof oneSdkInputs>>>>
+      | undefined
+    return {
+      files: cached.files,
+      modules: cached.modules,
+      defines: cached.defines,
+      ...(process.platform === 'darwin'
+        ? {
+            async reemitForWasi(diagnostic: string) {
+              reemitter ??= oneSdkInputs(frameworks, selection).then((result) => {
+                if (!result) throw new Error('One SDK inputs unavailable for WASI reemit')
+                return result
+              })
+              return (await reemitter).reemitForWasi(diagnostic)
+            },
+          }
+        : {}),
+    }
+  }
+  if (process.platform !== 'darwin') {
+    throw new Error(
+      `One SDK bindings ${key.slice(0, 16)} are not in the fleet cache; generate them on macOS first.`,
+    )
+  }
+  const sdk = await oneSdkInputs(frameworks, selection)
+  if (!sdk) return
+  const files = new Map<string, string>()
+  for (const [name, file] of sdk.files) files.set(name, await readFile(file, 'utf8'))
+  const modules = frameworks.map((name) => `${name}_${sdk.generation}`)
+  const defines = sdk.swiftFlags.filter((_, index) => sdk.swiftFlags[index - 1] === '-D')
+  const fileNames = [...files.keys()].sort()
+  mkdirSync(cacheRoot, { recursive: true })
+  const stage = `${cacheDir}.${process.pid}.${randomUUID()}.tmp`
+  try {
+    mkdirSync(stage, { recursive: true })
+    for (const [name, source] of files) writeFileSync(join(stage, name), source)
+    writeFileSync(
+      join(stage, CONTROLS_MANIFEST),
+      JSON.stringify({ modules, defines, files: fileNames }),
+    )
+    try {
+      renameSync(stage, cacheDir)
+    } catch (error) {
+      if (!existsSync(join(cacheDir, CONTROLS_MANIFEST))) throw error
+    }
+  } finally {
+    rmSync(stage, { recursive: true, force: true })
+  }
+  const marker = `${cacheDir}.published`
+  if (archive && !existsSync(marker)) {
+    await archive.publish(cacheDir, [CONTROLS_MANIFEST, ...fileNames])
+    writeFileSync(marker, key)
+  }
+  return {
+    files,
+    modules,
+    defines,
+    reemitForWasi: sdk.reemitForWasi,
+  }
+}

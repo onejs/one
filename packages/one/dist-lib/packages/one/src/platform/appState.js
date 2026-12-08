@@ -1,0 +1,1 @@
+function t(){return typeof document<"u"&&document.visibilityState==="hidden"?"background":"active"}var i=Object.freeze({current:t,get:async()=>t(),subscribe(n){if(typeof document>"u")return()=>{};let e=()=>n(t());return document.addEventListener("visibilitychange",e),()=>document.removeEventListener("visibilitychange",e)}});export{i as AppState};

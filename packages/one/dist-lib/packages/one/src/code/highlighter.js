@@ -1,0 +1,1 @@
+import{scanCodeLines as e}from"./scanner.js";var r=async()=>e,g=t=>()=>{},o=()=>e,s=o;export{o as getCodeHighlighter,s as getInitialCodeHighlighter,r as loadCodeHighlighter,g as subscribeCodeHighlighter};

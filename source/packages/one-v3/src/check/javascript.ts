@@ -1,0 +1,932 @@
+import { parseSync, visitorKeys, type Node } from '@one/bundler/oxc'
+import manifest from '../capabilities/manifest.generated.json'
+import { checkDeclaration, checkStylesheet } from './css'
+import type { FileTarget, Report, Target } from './types'
+
+const tags = new Set([...manifest.htmlTags, ...manifest.svgTags])
+const svg = new Set(manifest.svgTags)
+const attributes = new Set(manifest.attributes)
+const portableGlobals = new Set(manifest.globals)
+const iosGlobals = new Set(manifest.iosGlobals)
+const androidGlobals = new Set(manifest.androidGlobals)
+const browserGlobals = new Set([
+  'Animation',
+  'Audio',
+  'CacheStorage',
+  'CSS',
+  'CSSStyleSheet',
+  'DataTransfer',
+  'Document',
+  'DOMParser',
+  'FileReader',
+  'HTMLAudioElement',
+  'HTMLIFrameElement',
+  'MutationEvent',
+  'NodeList',
+  'Notification',
+  'OffscreenCanvas',
+  'Range',
+  'Selection',
+  'ServiceWorker',
+  'SharedWorker',
+  'TextTrack',
+  'XPathEvaluator',
+  'alert',
+  'caches',
+  'cancelIdleCallback',
+  'confirm',
+  'customElements',
+  'frames',
+  'history',
+  'indexedDB',
+  'location',
+  'open',
+  'opener',
+  'print',
+  'prompt',
+  'requestIdleCallback',
+  'screen',
+  'sessionStorage',
+  'visualViewport',
+])
+const browserDocument = new Set([
+  'adoptNode',
+  'append',
+  'appendChild',
+  'cookie',
+  'createAttribute',
+  'createComment',
+  'createDocumentFragment',
+  'createElement',
+  'createElementNS',
+  'createEvent',
+  'createNodeIterator',
+  'createRange',
+  'createTextNode',
+  'createTreeWalker',
+  'defaultView',
+  'domain',
+  'execCommand',
+  'exitFullscreen',
+  'fonts',
+  'fullscreenElement',
+  'getElementsByClassName',
+  'getElementsByTagName',
+  'getSelection',
+  'head',
+  'implementation',
+  'importNode',
+  'location',
+  'onreadystatechange',
+  'referrer',
+  'scripts',
+  'styleSheets',
+  'write',
+  'writeln',
+])
+const browserWindow = new Set([
+  'close',
+  'closed',
+  'documentPictureInPicture',
+  'frameElement',
+  'getSelection',
+  'HTMLAnchorElement',
+  'HTMLDivElement',
+  'HTMLImageElement',
+  'HTMLSelectElement',
+  'HTMLVideoElement',
+  'moveBy',
+  'moveTo',
+  'parent',
+  'postMessage',
+  'resizeBy',
+  'resizeTo',
+  'scroll',
+  'scrollBy',
+  'top',
+])
+const replacements = new Map([
+  [
+    'iframe',
+    'Use iOS.WebView or Android.WebView in a native file, and <iframe> in a web file.',
+  ],
+  ['object', 'Use <img> for an image or put embedded web content in a browser file.'],
+  ['embed', 'Use <video> for video, or keep the embed in a browser file.'],
+  ['audio', 'Use One Audio for native playback and <audio> in a browser file.'],
+  ['font', 'Use a <span> and set color, fontFamily or fontSize in style.'],
+  ['marquee', 'Use <div> and animate transform with One motion or CSS keyframes.'],
+])
+const svgAttributes = new Set(manifest.svgAttributes)
+const eventAliases = new Map([
+  ['class', 'className'],
+  ['for', 'htmlFor'],
+  ['tabindex', 'tabIndex'],
+])
+const platformSuffix =
+  /\.(web|native|desktop|ios|android|macos|linux|windows)(?:\.[cm]?[jt]sx?)?$/
+const sourceFile = /\.[cm]?[jt]sx?$/
+const apiFile = /\+api(?:\.web)?\.[cm]?[jt]sx?$/
+const httpMethod = /^(?:GET|HEAD|POST|PUT|DELETE|CONNECT|OPTIONS|TRACE|PATCH)$/
+const valueFactories = new Map([
+  ['value', 'Use useValue.'],
+  ['derive', 'Use useDerive, or useDeriveFields when it feeds several styles.'],
+  ['interpolate', 'Use useInterpolate.'],
+  ...[
+    'add',
+    'subtract',
+    'multiply',
+    'divide',
+    'min',
+    'max',
+    'clamp',
+    'exp',
+    'abs',
+    'greaterThan',
+    'atLeast',
+  ].map((name): [string, string] => [name, 'Build it inside useMemo.']),
+])
+const renderName = /^(?:[A-Z]|use[A-Z0-9])/
+
+export function platformOf(path: string): FileTarget | undefined {
+  const platform = platformSuffix.exec(path)?.[1]
+  switch (platform) {
+    case 'web':
+    case 'native':
+    case 'desktop':
+    case 'ios':
+    case 'android':
+    case 'macos':
+    case 'linux':
+    case 'windows':
+      return platform
+  }
+}
+
+export function includesTarget(target: Target | 'all', platform: FileTarget | undefined) {
+  return (
+    !platform ||
+    target === 'all' ||
+    target === platform ||
+    (target === 'native' && platform !== 'web') ||
+    ((target === 'macos' || target === 'linux' || target === 'windows') &&
+      platform === 'desktop') ||
+    (target !== 'web' && target !== 'shared' && platform === 'native')
+  )
+}
+
+function nameOf(node: Node | null | undefined) {
+  if (node?.type === 'Identifier' || node?.type === 'JSXIdentifier') return node.name
+  if (node?.type === 'Literal' && typeof node.value === 'string') return node.value
+}
+
+function memberName(node: Node) {
+  if (node.type !== 'MemberExpression') return
+  if (node.computed && node.property.type !== 'Literal') return
+  return nameOf(node.property)
+}
+
+function isFunction(node: Node) {
+  return (
+    node.type === 'FunctionDeclaration' ||
+    node.type === 'FunctionExpression' ||
+    node.type === 'ArrowFunctionExpression'
+  )
+}
+
+// the function whose body runs a call; a function called inline runs in the body around it.
+function enclosingBody(parents: readonly Node[]) {
+  let at = parents.findLastIndex(isFunction)
+  while (at > 0) {
+    let call = at - 1
+    while (parents[call]?.type === 'ParenthesizedExpression') call--
+    const parent = parents[call]
+    if (parent?.type !== 'CallExpression' || parent.callee !== parents[call + 1]) break
+    at = parents.slice(0, call).findLastIndex(isFunction)
+  }
+  return at
+}
+
+// a component or hook body runs on every render; callbacks inside it do not.
+function rendersEachTime(fn: Node, parent: Node | undefined) {
+  if ((fn.type === 'FunctionDeclaration' || fn.type === 'FunctionExpression') && fn.id)
+    return renderName.test(fn.id.name)
+  if (parent?.type === 'VariableDeclarator')
+    return parent.id.type === 'Identifier' && renderName.test(parent.id.name)
+  if (parent?.type !== 'CallExpression') return false
+  const wrapper =
+    parent.callee.type === 'Identifier' ? parent.callee.name : memberName(parent.callee)
+  return wrapper === 'memo' || wrapper === 'forwardRef'
+}
+
+function child(node: unknown): node is Node {
+  return Boolean(
+    node &&
+    typeof node === 'object' &&
+    'type' in node &&
+    'start' in node &&
+    'end' in node,
+  )
+}
+
+type Scope = {
+  parent?: Scope
+  bindings: Set<string>
+  functionScope: boolean
+}
+type BrowserAccess = {
+  name: string
+  root: string
+  scope: Scope
+  node: Node
+  parents: readonly Node[]
+}
+
+function binds(node: Node | null | undefined, scope: Scope) {
+  switch (node?.type) {
+    case 'Identifier':
+      scope.bindings.add(node.name)
+      break
+    case 'AssignmentPattern':
+      binds(node.left, scope)
+      break
+    case 'RestElement':
+      binds(node.argument, scope)
+      break
+    case 'ObjectPattern':
+      for (const property of node.properties)
+        binds(property.type === 'Property' ? property.value : property, scope)
+      break
+    case 'ArrayPattern':
+      for (const part of node.elements) binds(part, scope)
+      break
+    case 'TSParameterProperty':
+      binds(node.parameter, scope)
+      break
+  }
+}
+
+function isBound(scope: Scope | undefined, name: string): boolean {
+  return !!scope && (scope.bindings.has(name) || isBound(scope.parent, name))
+}
+
+function expressionPath(node: Node): string | undefined {
+  if (node.type === 'Identifier') return node.name
+  if (node.type === 'MetaProperty') return `${node.meta.name}.${node.property.name}`
+  if (node.type !== 'MemberExpression') return
+  const owner = expressionPath(node.object)
+  const member = memberName(node)
+  if (owner && member) return `${owner}.${member}`
+}
+
+function guard(test: Node, yes: boolean, access: BrowserAccess): boolean {
+  if (yes && expressionPath(test) === access.name) return true
+  if (test.type === 'UnaryExpression' && test.operator === '!')
+    return guard(test.argument, !yes, access)
+  if (test.type === 'LogicalExpression')
+    return (
+      ((yes && test.operator === '&&') || (!yes && test.operator === '||')) &&
+      (guard(test.left, yes, access) || guard(test.right, yes, access))
+    )
+  if (test.type !== 'BinaryExpression') return false
+  if (test.operator === 'in' && yes)
+    return expressionPath(test.right) + '.' + nameOf(test.left) === access.name
+  const equal = test.operator === '===' || test.operator === '=='
+  const unequal = test.operator === '!==' || test.operator === '!='
+  if (!equal && !unequal) return false
+  const [left, right] =
+    test.left.type === 'Literal' ? [test.right, test.left] : [test.left, test.right]
+  const value = right.type === 'Literal' ? right.value : undefined
+  const path = expressionPath(left)
+  if (
+    yes === equal &&
+    value === 'web' &&
+    (path === 'process.env.ONE_PLATFORM' ||
+      path === 'import.meta.env.ONE_PLATFORM' ||
+      path === 'One.platform' ||
+      path === 'Platform.OS')
+  )
+    return true
+  if (left.type !== 'UnaryExpression' || left.operator !== 'typeof') return false
+  if (expressionPath(left.argument) !== access.name) return false
+  return value === 'undefined'
+    ? yes === unequal
+    : typeof value === 'string' && yes === equal
+}
+
+function isGuarded(access: BrowserAccess) {
+  let branch = access.node
+  for (const parent of access.parents) {
+    if (parent.type === 'UnaryExpression' && parent.operator === 'typeof') return true
+    if (
+      parent.type === 'IfStatement' &&
+      parent.test === branch &&
+      guard(branch, true, access)
+    )
+      return true
+    if (
+      (parent.type === 'IfStatement' || parent.type === 'ConditionalExpression') &&
+      (parent.consequent === branch || parent.alternate === branch) &&
+      guard(parent.test, parent.consequent === branch, access)
+    )
+      return true
+    if (
+      parent.type === 'LogicalExpression' &&
+      parent.right === branch &&
+      parent.operator !== '??' &&
+      guard(parent.left, parent.operator === '&&', access)
+    )
+      return true
+    branch = parent
+  }
+  return false
+}
+
+function propertyValue(node: Node) {
+  if (
+    node.type === 'Literal' &&
+    (typeof node.value === 'string' || typeof node.value === 'number')
+  )
+    return node.value
+  if (node.type === 'TemplateLiteral' && node.expressions.length === 0)
+    return node.quasis[0]?.value.cooked ?? undefined
+}
+
+function checkStyle(node: Node, report: Report, shared: boolean) {
+  if (node.type !== 'ObjectExpression') return
+  for (const field of node.properties) {
+    if (field.type !== 'Property' || (field.computed && field.key.type !== 'Literal'))
+      continue
+    const name = nameOf(field.key)
+    if (name)
+      checkDeclaration(name, propertyValue(field.value), field.key.start, report, shared)
+  }
+}
+
+type ImportEdge = {
+  name: string
+  start: number
+  scope: 'server' | 'client' | 'shared'
+}
+
+export type ModuleInfo = {
+  platform?: FileTarget
+  browser: boolean
+  boundary: 'server' | 'client' | 'shared'
+  imports: ImportEdge[]
+}
+
+export function checkJavaScript(
+  file: string,
+  source: string,
+  target: Target | 'all',
+  report: Report,
+  platform: FileTarget | undefined,
+): ModuleInfo | undefined {
+  const parsed = parseSync(
+    file,
+    source,
+    /\.[cm]?js$/.test(file) ? { lang: 'jsx' } : undefined,
+  )
+  if (parsed.errors.length) {
+    for (const error of parsed.errors)
+      report('parse', error.labels[0]?.start ?? 0, error.message)
+    return
+  }
+  const { program, module, comments } = parsed
+  const directives = new Set(
+    program.body.flatMap((node) =>
+      node.type === 'ExpressionStatement' && typeof node.directive === 'string'
+        ? [node.directive]
+        : [],
+    ),
+  )
+  const browser = platform === 'web' || directives.has('use dom') || target === 'web'
+  const shared = platform === undefined
+  const reactJSX = comments.some(({ value }) =>
+    /@jsxImportSource\s+react(?:\s|$)/.test(value),
+  )
+  const api = apiFile.test(file)
+  const imports = module.staticImports.filter(
+    ({ entries }) => !entries.length || entries.some((entry) => !entry.isType),
+  )
+  const boundary =
+    api ||
+    /^(?:server|scripts)\//.test(file) ||
+    /\.server\.[cm]?[jt]sx?$/.test(file) ||
+    directives.has('use server') ||
+    imports.some(({ moduleRequest }) => moduleRequest.value === 'server-only')
+      ? 'server'
+      : directives.has('use client') ||
+          directives.has('use dom') ||
+          /\.client\.[cm]?[jt]sx?$/.test(file) ||
+          imports.some(({ moduleRequest }) => moduleRequest.value === 'client-only')
+        ? 'client'
+        : 'shared'
+  const exported = new Set(
+    module.staticExports.flatMap(({ entries }) =>
+      entries.flatMap(({ exportName, isType }) => {
+        if (isType) return []
+        if (exportName.kind === 'Default') return ['default']
+        return exportName.name ? [exportName.name] : []
+      }),
+    ),
+  )
+  if (
+    api &&
+    !exported.has('default') &&
+    ![...exported].some((name) => httpMethod.test(name)) &&
+    !program.body.some((node) => node.type === 'ExportAllDeclaration')
+  ) {
+    report(
+      'api-handler',
+      0,
+      'This +api route has no request handler.',
+      'Export GET, POST, another HTTP method, or a default handler.',
+    )
+  }
+  if (
+    /^app\/.+\+(?:ssr|ssg|spa)(?:\.\w+)?\.[jt]sx?$/.test(file) &&
+    !exported.has('default')
+  )
+    report(
+      'route-component',
+      0,
+      'This route has no default component.',
+      'Export the route component as default.',
+    )
+  const loader = exported.has('loader')
+  const loaderBodies = new Set<Node>()
+  for (const declaration of program.body) {
+    const node =
+      declaration.type === 'ExportNamedDeclaration'
+        ? declaration.declaration
+        : declaration
+    if (node?.type === 'FunctionDeclaration' && node.id?.name === 'loader')
+      loaderBodies.add(node)
+    if (node?.type === 'VariableDeclaration')
+      for (const binding of node.declarations) {
+        if (
+          binding.id.type !== 'Identifier' ||
+          binding.id.name !== 'loader' ||
+          !binding.init
+        )
+          continue
+        loaderBodies.add(binding.init)
+        if (loader && binding.init.type === 'Literal')
+          report(
+            'loader-function',
+            binding.init.start,
+            'A route loader must be a function.',
+            'Export a function that returns the loader data.',
+          )
+      }
+  }
+  const edges: ImportEdge[] = []
+  // only a loader can use a static import in a different scope from its module
+  const references =
+    loader && loaderBodies.size && boundary !== 'server'
+      ? new Map<string, Set<ImportEdge['scope']>>()
+      : undefined
+  if (references)
+    for (const { entries } of imports)
+      for (const entry of entries)
+        if (!entry.isType) references.set(entry.localName.value, new Set())
+  const styleNames = new Set<string>()
+  const styleNamespaces = new Set<string>()
+  const valueNames = new Set<string>()
+  const oneNames = new Set<string>()
+  for (const statement of program.body) {
+    if (
+      statement.type !== 'ImportDeclaration' ||
+      !/^one(?:\/style)?$/.test(statement.source.value)
+    )
+      continue
+    for (const entry of statement.specifiers) {
+      if (entry.type === 'ImportSpecifier' && nameOf(entry.imported) === 'style')
+        styleNames.add(entry.local.name)
+      if (entry.type === 'ImportSpecifier' && nameOf(entry.imported) === 'Values')
+        valueNames.add(entry.local.name)
+      if (entry.type === 'ImportSpecifier' && nameOf(entry.imported) === 'One')
+        oneNames.add(entry.local.name)
+      if (entry.type === 'ImportNamespaceSpecifier') styleNamespaces.add(entry.local.name)
+    }
+  }
+  const valueFactory = (node: Node) => {
+    if (node.type !== 'CallExpression' || node.callee.type !== 'MemberExpression') return
+    const owner = node.callee.object
+    if (
+      !(owner.type === 'Identifier' && valueNames.has(owner.name)) &&
+      !(
+        owner.type === 'MemberExpression' &&
+        owner.object.type === 'Identifier' &&
+        oneNames.has(owner.object.name) &&
+        memberName(owner) === 'Values'
+      )
+    )
+      return
+    const name = memberName(node.callee)
+    return name && valueFactories.has(name) ? name : undefined
+  }
+  const access: BrowserAccess[] = []
+  const stateSetters = new Map<Node, Set<string>>()
+  const parents: Node[] = []
+  const strict = !browser && boundary !== 'server'
+  const isPortableGlobal = (name: string) =>
+    portableGlobals.has(name) ||
+    ((platform === 'ios' || target === 'ios') && iosGlobals.has(name)) ||
+    ((platform === 'android' || target === 'android') && androidGlobals.has(name))
+  function walk(node: Node, scope: Scope, usage: ImportEdge['scope']) {
+    const parent = parents.at(-1)
+    if (loader && loaderBodies.has(node)) usage = 'server'
+    switch (node.type) {
+      case 'FunctionDeclaration':
+      case 'FunctionExpression':
+      case 'ArrowFunctionExpression': {
+        if (node.type === 'FunctionDeclaration') binds(node.id, scope)
+        scope = { parent: scope, bindings: new Set(), functionScope: true }
+        if (node.type === 'FunctionExpression') binds(node.id, scope)
+        for (const param of node.params) binds(param, scope)
+        break
+      }
+      case 'BlockStatement':
+      case 'ForStatement':
+      case 'ForOfStatement':
+      case 'ForInStatement':
+      case 'CatchClause':
+        scope = { parent: scope, bindings: new Set(), functionScope: false }
+        if (node.type === 'CatchClause') binds(node.param, scope)
+        break
+      case 'ClassDeclaration':
+        binds(node.id, scope)
+        break
+      case 'VariableDeclaration': {
+        let owner = scope
+        if (node.kind === 'var')
+          while (!owner.functionScope && owner.parent) owner = owner.parent
+        const at = enclosingBody(parents)
+        const fn = parents[at]
+        const inRender = !!fn && rendersEachTime(fn, parents[at - 1])
+        for (const binding of node.declarations) {
+          binds(binding.id, owner)
+          if (
+            inRender &&
+            binding.id.type === 'ArrayPattern' &&
+            binding.id.elements[1]?.type === 'Identifier' &&
+            binding.init?.type === 'CallExpression'
+          ) {
+            const callee = binding.init.callee
+            const hook = callee.type === 'Identifier' ? callee.name : memberName(callee)
+            if (hook === 'useState') {
+              let set = stateSetters.get(fn)
+              if (!set) {
+                set = new Set()
+                stateSetters.set(fn, set)
+              }
+              set.add(binding.id.elements[1].name)
+            }
+          }
+        }
+        break
+      }
+      case 'ImportDeclaration':
+        for (const specifier of node.specifiers) binds(specifier.local, scope)
+        return
+      case 'ExportNamedDeclaration':
+      case 'ExportAllDeclaration':
+        if (node.source && node.exportKind !== 'type')
+          edges.push({ name: node.source.value, start: node.source.start, scope: usage })
+        break
+      case 'ImportExpression':
+        if (node.source.type === 'Literal' && typeof node.source.value === 'string')
+          edges.push({ name: node.source.value, start: node.source.start, scope: usage })
+        break
+      case 'JSXOpeningElement': {
+        const tag = node.name.type === 'JSXIdentifier' ? node.name.name : ''
+        if (references) {
+          let component = node.name
+          while (component.type === 'JSXMemberExpression') component = component.object
+          if (component.type === 'JSXIdentifier' && (!tag || /^[A-Z]/.test(tag)))
+            references.get(component.name)?.add(usage)
+        }
+        if (!strict || reactJSX || !/^[a-z]/.test(tag)) break
+        if (!tags.has(tag)) {
+          report(
+            'jsx-tag',
+            node.name.start,
+            `<${tag}> is unavailable in shared One JSX.`,
+            replacements.get(tag) ??
+              'Use a supported intrinsic or move this element to a web-only component.',
+          )
+          break
+        }
+        for (const attribute of node.attributes) {
+          if (attribute.type !== 'JSXAttribute') continue
+          const name = nameOf(attribute.name)
+          if (!name) continue
+          if (name === 'style' && attribute.value?.type === 'JSXExpressionContainer')
+            checkStyle(attribute.value.expression, report, shared)
+          if (
+            name === 'ref' ||
+            name === 'key' ||
+            name === 'children' ||
+            name.startsWith('data-') ||
+            attributes.has(name) ||
+            (svg.has(tag) && svgAttributes.has(name))
+          )
+            continue
+          const alias = eventAliases.get(name)
+          const canRename =
+            alias &&
+            !node.attributes.some(
+              (other) => other.type === 'JSXAttribute' && nameOf(other.name) === alias,
+            )
+          report(
+            'jsx-attribute',
+            attribute.name.start,
+            `"${name}" is unavailable on shared <${tag}>.`,
+            alias
+              ? `Use "${alias}".`
+              : name === 'hitSlop'
+                ? 'Set style={{ "--one-hit-slop": 8 }}.'
+                : name === 'skin'
+                  ? 'Render Skinned from one/skin with the skin prop.'
+                  : 'Use a supported prop or put this element in a web-only component.',
+            canRename
+              ? { start: attribute.name.start, end: attribute.name.end, text: alias }
+              : undefined,
+          )
+        }
+        break
+      }
+      case 'CallExpression': {
+        const [arg] = node.arguments
+        const factory = valueFactory(node)
+        if (factory) {
+          const at = enclosingBody(parents)
+          const fn = parents[at]
+          if (
+            fn &&
+            rendersEachTime(fn, parents[at - 1]) &&
+            !parents.slice(at + 1).some((outer) => valueFactory(outer))
+          )
+            report(
+              'perf-value-in-render',
+              node.start,
+              `Values.${factory} in a component body creates a new value on every render, so bound styles re-attach.`,
+              valueFactories.get(factory),
+            )
+        }
+        if (node.callee.type === 'Identifier') {
+          const at = enclosingBody(parents)
+          const fn = parents[at]
+          if (
+            fn &&
+            rendersEachTime(fn, parents[at - 1]) &&
+            stateSetters.get(fn)?.has(node.callee.name) &&
+            !parents
+              .slice(at + 1)
+              .some(
+                (outer) =>
+                  outer.type === 'IfStatement' ||
+                  outer.type === 'ConditionalExpression' ||
+                  outer.type === 'LogicalExpression' ||
+                  outer.type === 'SwitchCase',
+              )
+          )
+            report(
+              'perf-set-state-in-render',
+              node.start,
+              `Calling "${node.callee.name}" unconditionally during render triggers extra renders on every update.`,
+              'Derive the value during render, or move state updates to an effect or event handler.',
+            )
+        }
+        if (
+          node.callee.type === 'Identifier' &&
+          node.callee.name === 'require' &&
+          arg?.type === 'Literal' &&
+          typeof arg.value === 'string'
+        )
+          edges.push({ name: arg.value, start: arg.start, scope: usage })
+        if (!strict) break
+        if (
+          node.callee.type === 'MemberExpression' &&
+          memberName(node.callee) === 'getBoundingClientRect' &&
+          parents.some(
+            (p) =>
+              p.type === 'JSXAttribute' &&
+              /^(?:onPointerMove|onTouchMove|onScroll)$/.test(nameOf(p.name) ?? ''),
+          )
+        ) {
+          report(
+            'perf-layout-read',
+            node.start,
+            'This handler reads layout on every input event.',
+            'Cache the geometry with ResizeObserver and read the cached value in the handler.',
+          )
+        }
+        if (!arg) break
+        if (node.callee.type === 'Identifier' && styleNames.has(node.callee.name))
+          checkStyle(arg, report, shared)
+        if (
+          node.callee.type === 'MemberExpression' &&
+          memberName(node.callee) === 'create' &&
+          arg.type === 'ObjectExpression' &&
+          node.callee.object.type === 'Identifier' &&
+          styleNames.has(node.callee.object.name)
+        ) {
+          for (const field of arg.properties)
+            if (field.type === 'Property') checkStyle(field.value, report, shared)
+        }
+        if (
+          node.callee.type === 'MemberExpression' &&
+          memberName(node.callee) === 'style' &&
+          node.callee.object.type === 'Identifier' &&
+          styleNamespaces.has(node.callee.object.name)
+        )
+          checkStyle(arg, report, shared)
+        break
+      }
+      case 'Identifier': {
+        if (
+          parent &&
+          ((parent.type === 'MemberExpression' &&
+            !parent.computed &&
+            parent.property === node) ||
+            (parent.type === 'Property' &&
+              !parent.computed &&
+              parent.key === node &&
+              parent.value !== node) ||
+            (parent.type === 'VariableDeclarator' && parent.id === node) ||
+            (parent.type === 'MethodDefinition' &&
+              !parent.computed &&
+              parent.key === node) ||
+            (parent.type === 'PropertyDefinition' &&
+              !parent.computed &&
+              parent.key === node) ||
+            (parent.type === 'ExportSpecifier' && parent.exported === node) ||
+            (parent.type === 'LabeledStatement' && parent.label === node))
+        )
+          break
+        references?.get(node.name)?.add(usage)
+        if (
+          strict &&
+          usage !== 'server' &&
+          browserGlobals.has(node.name) &&
+          !isPortableGlobal(node.name)
+        )
+          access.push({
+            name: node.name,
+            root: node.name,
+            node,
+            scope,
+            parents: [...parents].reverse(),
+          })
+        break
+      }
+      case 'MemberExpression': {
+        if (!strict || usage === 'server') break
+        const name = memberName(node)
+        if (!name) break
+        const documentMember = browserDocument.has(name)
+        const windowMember = browserGlobals.has(name) || browserWindow.has(name)
+        if (!documentMember && !windowMember) break
+        const root = expressionPath(node.object)
+        if (
+          root &&
+          ((documentMember && /^(?:(?:globalThis|window|self)\.)?document$/.test(root)) ||
+            (windowMember &&
+              /^(?:window|self|globalThis)$/.test(root) &&
+              !isPortableGlobal(name)))
+        ) {
+          access.push({
+            name: `${root}.${name}`,
+            root: root.split('.')[0]!,
+            node,
+            scope,
+            parents: [...parents].reverse(),
+          })
+        }
+        break
+      }
+      case 'JSXText':
+      case 'Literal':
+        return
+    }
+    if (
+      node.type.startsWith('TS') &&
+      ![
+        'TSAsExpression',
+        'TSSatisfiesExpression',
+        'TSNonNullExpression',
+        'TSTypeAssertion',
+        'TSInstantiationExpression',
+        'TSEnumDeclaration',
+        'TSEnumMember',
+      ].includes(node.type)
+    )
+      return
+    parents.push(node)
+    for (const key of visitorKeys[node.type] ?? []) {
+      const value: unknown = Reflect.get(node, key)
+      if (Array.isArray(value)) {
+        for (const item of value) if (child(item)) walk(item, scope, usage)
+      } else if (child(value)) walk(value, scope, usage)
+    }
+    parents.pop()
+  }
+  walk(program, { bindings: new Set(), functionScope: true }, boundary)
+  for (const read of access)
+    if (!isBound(read.scope, read.root) && !isGuarded(read))
+      report(
+        'browser-global',
+        read.node.start,
+        `"${read.name}" is unavailable in shared code.`,
+        'Use a web-only module or guard the call with process.env.ONE_PLATFORM === "web".',
+      )
+
+  for (const { moduleRequest, entries } of imports) {
+    let scope: ImportEdge['scope'] = boundary
+    if (references) {
+      const usages = new Set<ImportEdge['scope']>()
+      for (const entry of entries)
+        if (!entry.isType)
+          for (const usage of references.get(entry.localName.value)!) usages.add(usage)
+      if (usages.size === 1) scope = usages.values().next().value!
+    }
+    edges.push({ name: moduleRequest.value, start: moduleRequest.start, scope })
+  }
+
+  if (strict) {
+    // CSS loaded by a web-only module can opt out with a .web.css suffix.
+    for (const node of program.body) {
+      if (node.type !== 'VariableDeclaration') continue
+      for (const declaration of node.declarations) {
+        const value = declaration.init
+        if (
+          value?.type !== 'TaggedTemplateExpression' ||
+          value.tag.type !== 'Identifier' ||
+          value.tag.name !== 'css' ||
+          value.quasi.expressions.length
+        )
+          continue
+        const content = value.quasi.quasis[0]?.value.raw
+        if (content && value.quasi.quasis[0])
+          checkStylesheet(content, value.quasi.quasis[0].start, report, shared)
+      }
+    }
+  }
+  return { platform, browser, boundary, imports: edges }
+}
+
+export function checkImport(
+  file: string,
+  origin: ModuleInfo,
+  edge: ImportEdge,
+  destination: ModuleInfo | undefined,
+  target: Target | 'all',
+  report: Report,
+) {
+  const clientOnly =
+    edge.name === 'client-only' ||
+    /\.client(?:\.[cm]?[jt]sx?)?$/.test(edge.name) ||
+    destination?.boundary === 'client'
+  const platform = platformOf(edge.name) ?? destination?.platform
+  const nativeOnly = edge.name === 'native-only' || (platform && platform !== 'web')
+  const webOnly = edge.name === 'web-only' || platformOf(edge.name) === 'web'
+  const isGuard = edge.name === 'server-only' || edge.name === 'client-only'
+  if (clientOnly && edge.scope === 'server' && !isGuard && !destination?.browser) {
+    report(
+      'client-import',
+      edge.start,
+      `"${edge.name}" requires a client.`,
+      'Move the import to a client component.',
+    )
+  } else if (
+    nativeOnly &&
+    (origin.browser ||
+      ((target === 'all' || target === 'shared') &&
+        !origin.platform &&
+        edge.scope !== 'server'))
+  ) {
+    report(
+      'native-import',
+      edge.start,
+      `"${edge.name}" requires a native target.`,
+      'Move the import into a native platform file.',
+    )
+  } else if (
+    webOnly &&
+    !origin.browser &&
+    edge.scope !== 'server' &&
+    !file.endsWith('.config.ts')
+  ) {
+    report(
+      'web-import',
+      edge.start,
+      `"${edge.name}" requires a browser.`,
+      'Import it from a web-only file or use a platform-specific module.',
+    )
+  }
+}
+
+export { sourceFile }

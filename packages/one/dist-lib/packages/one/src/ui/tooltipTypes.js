@@ -1,0 +1,1 @@
+var e=600,o=0,t=400;export{o as TOOLTIP_CLOSE_DELAY,e as TOOLTIP_DELAY,t as TOOLTIP_TIMEOUT};

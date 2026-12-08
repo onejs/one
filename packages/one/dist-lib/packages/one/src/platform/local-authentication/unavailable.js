@@ -1,0 +1,1 @@
+import{missingNativeBuild as t}from"../nativeError.js";var o=Object.freeze({canEvaluatePolicy:()=>({available:!1,biometryType:"none"}),evaluatePolicy:e=>Promise.reject(t("LocalAuthentication.evaluatePolicy"))});export{o as LocalAuthentication};

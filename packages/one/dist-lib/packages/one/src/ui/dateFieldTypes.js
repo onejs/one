@@ -1,0 +1,1 @@
+var t=e=>String(e).padStart(2,"0");function o(e,n){if(!e)return"";let a=`${e.getFullYear()}-${t(e.getMonth()+1)}-${t(e.getDate())}`,l=`${t(e.getHours())}:${t(e.getMinutes())}`;return n==="date"?a:n==="time"?l:`${a}T${l}`}export{o as formatDateValue};

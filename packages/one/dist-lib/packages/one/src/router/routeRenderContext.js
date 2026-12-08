@@ -1,0 +1,1 @@
+import{createContext as t,useContext as o}from"react";var r=t(null),n=t(null);function p(){let e=o(r);if(!e)throw new Error("One routing requires a mounted Root");return e}function m(){return o(n)}export{r as AppContext,n as ScopeContext,p as useRenderRuntime,m as useRouteScope};

@@ -1,0 +1,1 @@
+import{missingNativeBuild as e}from"../nativeError.js";import{assertPrintFileUri as i,assertPrintJobName as n}from"./validate.js";function o(){return Promise.resolve(!1)}function s(r,t){return i(r),n(t),Promise.reject(e("Print.printPdf"))}var l=Object.freeze({isAvailable:o,printPdf:s});export{l as Print};

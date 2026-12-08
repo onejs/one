@@ -1,0 +1,1 @@
+import{missingNativeBuild as e}from"../nativeError.js";var s=Object.freeze({createItem:(t,r,o)=>Promise.reject(e("ProtectedStore.createItem")),getItem:(t,r,o)=>Promise.reject(e("ProtectedStore.getItem")),updateItem:(t,r,o,i)=>Promise.reject(e("ProtectedStore.updateItem")),deleteItem:(t,r,o)=>Promise.reject(e("ProtectedStore.deleteItem"))});export{s as ProtectedStore};

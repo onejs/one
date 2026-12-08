@@ -1,0 +1,6 @@
+dependencyResolutionManagement {
+    repositories { google(); mavenCentral() }
+}
+rootProject.name = 'OneAndroid'
+include ':react-native-nitro-modules', ':services'
+project(':react-native-nitro-modules').projectDir = file('nitro/android')

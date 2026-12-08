@@ -1,0 +1,1 @@
+var e=Object.freeze({async getAvailability(){return{available:!1,reason:"unsupported"}},async generate(){throw new Error("LanguageModel.generate needs a supported on-device model")}});export{e as LanguageModel};

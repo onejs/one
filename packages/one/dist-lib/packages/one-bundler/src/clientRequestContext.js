@@ -1,0 +1,1 @@
+function r(){throw new Error("Cannot setServerData on the client")}function t(){}function o(){throw new Error("Cannot setResponseHeaders on the client")}function s(){}function i(e,n){return n()}function a(e){return e()}export{s as readServerData,a as runWithRequestContext,o as setResponseHeaders,r as setServerData,i as trackLoaderDependencies,t as watchFile};

@@ -1,0 +1,1 @@
+import*as o from"./Dialog.js";import{Backdrop as n,Close as s,Description as a,Popup as m,Title as l,Trigger as f,Viewport as g}from"./Dialog.js";import{jsx as t}from"react/jsx-runtime";function p(e){return t(o.Root,{...e,presentation:"sheet"})}export{n as Backdrop,s as Close,a as Description,m as Popup,p as Root,l as Title,f as Trigger,g as Viewport};

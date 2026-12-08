@@ -1,0 +1,327 @@
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { copyFileSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { dirname, isAbsolute, join } from 'node:path'
+import { resolveAppleApp } from '@one/bundler/project-options'
+import { bundleCoreApp } from '@one/native-engine/bundle-app'
+import { iosAppLinkSet, oneLinkSet } from '../../../one-native-engine/src/serviceGraph'
+import {
+  hasIOSAppLink,
+  iosAppGroups,
+  iosPushEnvironment,
+  simulatorEntitlementLinkFlags,
+  validateIOSAppManifest,
+} from '../../../one-v3/src/build/ios/iosAppShell'
+import { generateIOSApp } from '../../../one-v3/src/build/iosApp'
+import { appPackageInputs } from '../build/app-inputs'
+import { finishIOSApp, prepareIOSAppProgram, prepareIOSDevProgram } from '../ios/assemble'
+import { compileInstalledAppNative } from './app-native'
+import { assembleInstalledMacApp, type InstalledMacOptions } from './assemble-mac'
+import {
+  checkDeferredFrameworkBindings,
+  linkDeferredAppleFramework,
+} from './deferred-framework'
+import { appleTarget, linkAppleProgram, type AppleSDK } from './link'
+import { linkInstalledSdkSelection } from './sdk-selection-link'
+import type { readAppleRuntime } from './runtime'
+
+export async function assembleInstalledAppleApp({
+  root,
+  output,
+  runtime,
+  toolDirectory,
+  sdk,
+  mac = {},
+  devURL = null,
+}: {
+  root: string
+  output: string
+  runtime: ReturnType<typeof readAppleRuntime>
+  toolDirectory: string
+  sdk: AppleSDK
+  devURL?: URL | null
+  mac?: InstalledMacOptions
+}) {
+  toolDirectory = realpathSync(toolDirectory)
+  mkdirSync(output, { recursive: true })
+  if (sdk === 'macosx')
+    return assembleInstalledMacApp({
+      root,
+      output,
+      runtime,
+      toolDirectory,
+      options: mac,
+      devURL,
+      requireRuntimeCapabilities: (graph) => requireRuntimeCapabilities(graph, runtime),
+    })
+
+  const app = await generateIOSApp(root, output, { moduleSource: !devURL })
+  const options = app.options.native || undefined
+  const manifest = resolveAppleApp(root, options?.app)
+  validateIOSAppManifest(manifest)
+  if (options?.reactNative !== false)
+    throw new Error('Set native.reactNative to false to use the prebuilt One iOS runtime')
+  if (!runtime.features.includes('plainIOS'))
+    throw new Error('This One release cannot build iOS apps without React Native')
+  if (manifest.ios.widgets || manifest.ios.appIntents || manifest.ios.backgroundTasks)
+    throw new Error(
+      'This One runtime has no widget, App Intent or background task inputs',
+    )
+
+  const graph = await bundleCoreApp({
+    root,
+    entry: app.entry,
+    routerRoot: app.routerRoot,
+    oneOptions: app.options,
+    moduleUpdates: app.moduleUpdates,
+    dependencyRoot: toolDirectory,
+    output,
+    bun: runtime.compiler,
+    platform: 'ios',
+    compiled: !devURL,
+    bundleNativeAssets: runtime.features.includes('bundledAssets'),
+    installedServices: runtime.services,
+  })
+  const nitroModules = app.options.nativeCompiler?.iosNitroModules ?? []
+  if (nitroModules.length || graph.swiftPackages.length)
+    runtime.requireCompileKitToolchain()
+  const {
+    groups,
+    services,
+    deferPhotoServices,
+    linksWebGPU,
+    linksPhysics,
+    linksGameAudio,
+    linksRuntimeCss,
+    linksDevMenu,
+  } = iosAppLinkSet(graph, {
+    plainIOS: true,
+    compiled: !devURL,
+  })
+  requireRuntimeCapabilities(graph, runtime, services)
+  const nativeLinkSet = new Set([
+    ...(groups ?? (devURL ? Object.keys(oneLinkSet.groups) : [])),
+    ...services,
+    ...(graph.markdown ? ['markdown'] : []),
+    ...(graph.drawing ? ['drawing'] : []),
+    ...(linksWebGPU ? ['webgpu'] : []),
+    ...(linksPhysics ? ['physics'] : []),
+    ...(linksGameAudio ? ['gameAudio'] : []),
+  ])
+  if (deferPhotoServices) {
+    nativeLinkSet.delete('photos')
+    nativeLinkSet.add('deferredPhotos')
+  }
+  const bundle = join(output, manifest.displayName + '.app')
+  const binary = join(bundle, manifest.name)
+  const target = join(output, 'linked', manifest.name)
+  mkdirSync(bundle, { recursive: true })
+  copyFileSync(runtime.hostScript, join(bundle, 'host.js'))
+  const programOptions = {
+    engineObject: runtime.engineObject,
+    compiler: runtime.compiler,
+    sdk,
+    output,
+  }
+  const bunProgram = devURL
+    ? prepareIOSDevProgram({ ...programOptions, globals: runtime.hostScript })
+    : graph.aot &&
+      prepareIOSAppProgram({
+        ...programOptions,
+        aot: graph.aot,
+        define: {
+          'process.env.PEACH_RUNTIME_CSS_COMPILER': JSON.stringify(
+            linksRuntimeCss ? '1' : '0',
+          ),
+          'process.env.PEACH_DEV_MENU': JSON.stringify(linksDevMenu ? '1' : '0'),
+        },
+      })
+  if (!bunProgram) throw new Error('The iOS build produced no AoT graph')
+  const requestedDeployment = manifest.ios.deploymentTarget
+  const deploymentTarget =
+    requestedDeployment && Number(requestedDeployment) >= Number(runtime.deploymentTarget)
+      ? requestedDeployment
+      : runtime.deploymentTarget
+  const optionalInputs: string[] = []
+  const deferredInputs = new Map<string, string[]>()
+  for (const part of runtime.groupInputs) {
+    if (
+      !part.requires.every((name) => nativeLinkSet.has(name)) ||
+      part.excludes?.some((name) => nativeLinkSet.has(name))
+    ) {
+      optionalInputs.push(...part.otherwise)
+      continue
+    }
+    if (part.framework) {
+      const inputs = deferredInputs.get(part.framework)
+      if (inputs) inputs.push(...part.inputs)
+      else deferredInputs.set(part.framework, [...part.inputs])
+    } else optionalInputs.push(...part.inputs)
+  }
+  const toolchain = {
+    sdk,
+    sdkPath: runtime.sdkPath,
+    deploymentTarget,
+    target: appleTarget(sdk, deploymentTarget),
+    optimizeSwift: true,
+    debugLines: true,
+    async run(command: string, args: string[]) {
+      execFileSync(command, args, { stdio: 'inherit' })
+    },
+  }
+  const appPackages = appPackageInputs(process.env.PEACH_HOST_PACKAGES)
+  const appNative = await compileInstalledAppNative({
+    root,
+    output,
+    kit: runtime.compileKit,
+    toolchain,
+    nitroModules,
+    swiftPackages: graph.swiftPackages,
+    appPackages,
+  })
+  const deferred = await Promise.all([
+    ...[...deferredInputs].map(([name, inputs]) =>
+      linkDeferredAppleFramework(toolchain, output, name, [...new Set(inputs)]),
+    ),
+    ...appNative.deferred,
+  ])
+  const deferredFrameworks = deferred.map(({ framework }) => framework)
+  const sdkLink = await linkInstalledSdkSelection({
+    runtime,
+    frameworks: graph.oneSdkFrameworks,
+    selection: graph.oneSdkSelection,
+    toolchain,
+    output,
+  })
+  const linkedFiles = new Set<string>()
+  const simulatorInputs =
+    sdk === 'iphonesimulator'
+      ? simulatorEntitlementLinkFlags(
+          output,
+          manifest.ios.bundleId,
+          iosAppGroups(manifest),
+          iosPushEnvironment(manifest),
+        )
+      : []
+  const inputs = [
+    ...simulatorInputs,
+    ...runtime.inputs,
+    ...services.flatMap((name) => runtime.serviceInputs.get(name) ?? []),
+    ...optionalInputs,
+    ...new Set(
+      deferred.flatMap(({ exports }) =>
+        exports.map((name) => '-Wl,-exported_symbol,' + name),
+      ),
+    ),
+    ...sdkLink.inputs,
+    ...sdkLink.generated,
+    ...appNative.objects,
+    ...appNative.linkFlags,
+    ...appPackages.linkFlags.filter(
+      (flag) => ![...appPackages.deferredSwiftPackages.values()].flat().includes(flag),
+    ),
+  ].filter((input) => {
+    if (!isAbsolute(input)) return true
+    if (linkedFiles.has(input)) return false
+    linkedFiles.add(input)
+    return true
+  })
+  let linkKey: string | undefined
+  // the runtime verifies the shipped inputs. app-owned linker flags can introduce
+  // dependencies outside it.
+  if (
+    sdk === 'iphonesimulator' &&
+    !devURL &&
+    graph.aot &&
+    !deferred.length &&
+    !appNative.objects.length &&
+    !appNative.linkFlags.length &&
+    !appPackages.linkFlags.length &&
+    !process.env.LIBRARY_PATH
+  ) {
+    const hash = createHash('sha256').update(
+      JSON.stringify([
+        toolDirectory,
+        runtime.sdkPath,
+        runtime.consumerToolchain,
+        runtime.files,
+        deploymentTarget,
+        inputs,
+      ]),
+    )
+    for (const file of [
+      bunProgram.program,
+      ...sdkLink.generated,
+      join(dirname(graph.aot.entry), 'aot-source-maps.json'),
+      ...simulatorInputs.filter(isAbsolute),
+    ])
+      hash.update(createHash('sha256').update(readFileSync(file)).digest())
+    linkKey = hash.digest('hex')
+  }
+  const reusable = linkKey !== undefined && hasIOSAppLink(bundle, output, binary, linkKey)
+  if (!reusable) {
+    linkAppleProgram({
+      sdk,
+      sdkPath: runtime.sdkPath,
+      deploymentTarget,
+      inputs,
+      program: bunProgram.program,
+      binary: target,
+    })
+    checkDeferredFrameworkBindings(target, deferredFrameworks)
+  }
+  await finishIOSApp({
+    bundle,
+    binary,
+    target: reusable ? undefined : target,
+    output,
+    sdk,
+    sdkPath: runtime.sdkPath,
+    iosDeploymentTarget: deploymentTarget,
+    manifest,
+    oneApp: app,
+    devURL,
+    react: true,
+    compiled: !devURL,
+    bunProgram,
+    hostProjectRoot: root,
+    imageTool: runtime.imageTool,
+    resources: appPackages.resources,
+    replaceResources: [],
+    domAssets: graph.domAssets,
+    nativeAssets: graph.nativeAssets,
+    deferredFrameworks,
+    aot: graph.aot,
+    moduleContract: graph.moduleContract,
+    linksWebGPU,
+    linkKey,
+  })
+  return bundle
+}
+
+function requireRuntimeCapabilities(
+  graph: Awaited<ReturnType<typeof bundleCoreApp>>,
+  runtime: ReturnType<typeof readAppleRuntime>,
+  selectedServices: readonly string[] = graph.oneServices,
+) {
+  const sdkFrameworks = graph.oneSdkFrameworks.filter(
+    (framework) => !runtime.sdkFrameworks.includes(framework),
+  )
+  const services = selectedServices.filter(
+    (service) => !runtime.services.includes(service),
+  )
+  const features = [
+    ...(graph.nativeModules ? ['nativeModules'] : []),
+    ...(graph.markdown ? ['markdown'] : []),
+    ...(graph.drawing ? ['drawing'] : []),
+    ...(graph.oneLinkSet?.physics ? ['physics'] : []),
+    ...(graph.oneLinkSet?.gameAudio ? ['gameAudio'] : []),
+    ...(graph.nativeSQLite ? ['SQLite'] : []),
+    ...(graph.guestPreview ? ['guest preview'] : []),
+    ...(graph.nitroImage || graph.nitroWebImage ? ['Nitro image'] : []),
+    ...(graph.posthogPackages.length ? ['PostHog'] : []),
+  ].filter((feature) => !runtime.features.includes(feature))
+  const unavailable = [...sdkFrameworks, ...services, ...features]
+  if (unavailable.length)
+    throw new Error('The installed One runtime is missing: ' + unavailable.join(', '))
+}

@@ -1,0 +1,23 @@
+{
+  "name": "@one/route-manifest",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/manifest.ts",
+    "./match": "./src/match.ts",
+    "./declarations": "./src/declarations.ts",
+    "./loaders": "./src/loaders.ts",
+    "./files": "./src/files.ts",
+    "./project": "./src/project.ts",
+    "./config": "./src/config.ts"
+  },
+  "peerDependencies": {
+    "one": "workspace:*"
+  },
+  "peerDependenciesMeta": {
+    "one": {
+      "optional": true
+    }
+  }
+}

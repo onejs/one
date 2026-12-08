@@ -1,0 +1,1 @@
+import{lazy as n,Suspense as l}from"react";import{jsx as o}from"react/jsx-runtime";var r=n(()=>import("./popupSheetDialog.js").then(({PopupSheetDialog:e})=>({default:e})));function h({engine:e,dismiss:t,children:p}){return o(l,{fallback:null,children:o(r,{open:e.open,close:(s,i)=>e.closeSheet(t[s],i),settled:e.sheetSettled,children:p})})}export{h as PopupSheet};

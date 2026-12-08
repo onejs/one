@@ -1,0 +1,1 @@
+function t(n){let e=n?JSON.parse(n):{};return{identity:{name:e.name??null,scheme:e.scheme??null,url:e.url??null,meta:Object.freeze(e.meta??{})},version:e.version??null}}var{identity:p,version:r}=t(process.env.ONE_APP);export{p as appIdentity,r as appVersion,t as readAppConfiguration};

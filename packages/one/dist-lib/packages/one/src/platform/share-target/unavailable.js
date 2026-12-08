@@ -1,0 +1,1 @@
+import{missingNativeBuild as r}from"../nativeError.js";var i=Object.freeze({getDrafts(e){return Promise.reject(r("ShareTarget.getDrafts"))},discardDraft(e,t){return Promise.reject(r("ShareTarget.discardDraft"))}});export{i as ShareTarget};

@@ -1,0 +1,145 @@
+import { readFileSync } from 'node:fs'
+import { dirname, isAbsolute, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { mapMaybePromise } from './maybePromise'
+import { createCompilerPipeline } from './pipeline'
+import { parseFlatSourceMap, remapSourceMap } from './sourceMap'
+import { virtualNamespace } from './types'
+import type { BuildEnvironment, CompilerPlugin, ImportKind, LoadedModule } from './types'
+import type { BunPlugin } from 'bun'
+
+export type FileResolutions = {
+  requests: Set<string>
+  filter: RegExp
+}
+
+export function createBunPlugin(
+  plugins: readonly CompilerPlugin[],
+  environment: BuildEnvironment,
+  processModule?: (
+    id: string,
+    load: () => LoadedModule | Promise<LoadedModule>,
+  ) => LoadedModule | Promise<LoadedModule>,
+  fileResolutions?: FileResolutions,
+) {
+  const loadModule = createCompilerPipeline(plugins, environment, (path) =>
+    readFileSync(path, 'utf8'),
+  )
+  // a module's map is generated only when a caller asks for it
+  const modules = new Map<string, LoadedModule>()
+  const watchFiles = new Map<string, readonly string[]>()
+  const watchDirectories = new Map<string, readonly string[]>()
+  const load = (id: string, virtual: boolean) => {
+    const key = virtual ? `${virtualNamespace}:${id}` : id
+    const trackedLoad = () =>
+      mapMaybePromise(loadModule(id, virtual), (module) => {
+        modules.set(key, module)
+        if (module.watchFiles?.length) watchFiles.set(key, module.watchFiles)
+        else watchFiles.delete(key)
+        if (module.watchDirectories?.length)
+          watchDirectories.set(key, module.watchDirectories)
+        else watchDirectories.delete(key)
+        return module
+      })
+    return mapMaybePromise(
+      processModule ? processModule(key, trackedLoad) : trackedLoad(),
+      ({ contents, loader }) => ({
+        contents,
+        loader,
+      }),
+    )
+  }
+
+  const plugin: BunPlugin = {
+    name: 'one-compiler',
+    setup(builder) {
+      const resolve = ({
+        path,
+        importer,
+        kind,
+      }: {
+        path: string
+        importer: string
+        kind?: string
+      }) => {
+        const importKind: ImportKind =
+          kind === 'import-statement'
+            ? 'import'
+            : kind === 'require-call'
+              ? 'require'
+              : kind === 'dynamic-import'
+                ? 'dynamic-import'
+                : kind
+                  ? 'other'
+                  : 'unknown'
+        for (const plugin of plugins) {
+          const result = plugin.resolve?.(path, importer, environment, importKind)
+          if (!result) continue
+          if (result.kind === 'virtual')
+            return { path: result.id, namespace: virtualNamespace }
+          if (!result.external && !isAbsolute(result.path)) {
+            throw new Error(
+              `${plugin.name}: resolved file path must be absolute: ${result.path}`,
+            )
+          }
+          return { path: result.path, external: result.external }
+        }
+      }
+      if (fileResolutions)
+        builder.onResolve({ filter: fileResolutions.filter }, (args) => {
+          const result = resolve(args)
+          if (result) fileResolutions.requests.add(args.path)
+          return result
+        })
+      else builder.onResolve({ filter: /.*/ }, resolve)
+      builder.onResolve({ filter: /.*/, namespace: virtualNamespace }, resolve)
+      const namespaces = new Set(plugins.flatMap((plugin) => plugin.namespaces ?? []))
+      for (const namespace of namespaces) {
+        if (namespace === virtualNamespace || namespace === 'file') {
+          throw new Error(`reserved plugin namespace: ${namespace}`)
+        }
+        builder.onResolve({ filter: /.*/, namespace }, ({ path, importer, kind }) =>
+          resolve({ path: `${namespace}:${path}`, importer, kind }),
+        )
+      }
+      builder.onLoad({ filter: /.*/, namespace: virtualNamespace }, ({ path }) =>
+        load(path, true),
+      )
+      for (const plugin of plugins) {
+        for (const filter of [plugin.load?.filter, plugin.transform?.filter]) {
+          if (filter)
+            builder.onLoad({ filter, namespace: 'file' }, ({ path }) => load(path, false))
+        }
+      }
+    },
+  }
+  function mapOutput(value: unknown, path: string) {
+    const map = parseFlatSourceMap(value)
+    const directory = dirname(resolve(path))
+    const inputs = new Map<string, string>()
+    map.sources = map.sources.map((source) => {
+      if (source === null || /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(source)) {
+        const input = source && modules.get(source)?.map
+        if (source && input) inputs.set(source, input)
+        return source
+      }
+      const file = resolve(directory, source)
+      const url = pathToFileURL(file).href
+      const input = modules.get(file)?.map
+      if (input) inputs.set(url, input)
+      return url
+    })
+    const output = inputs.size
+      ? remapSourceMap(map, (source) => {
+          const input = inputs.get(source)
+          return input ? { map: input } : undefined
+        })
+      : map
+    output.sources = output.sources.map((source) =>
+      source?.startsWith('file:///') ? fileURLToPath(source) : source,
+    )
+    return output
+  }
+
+  return { plugin, mapOutput, watchFiles, watchDirectories }
+}

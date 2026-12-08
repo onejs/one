@@ -1,0 +1,2297 @@
+package dev.peach.core;
+
+import android.content.Context;
+import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.Shader;
+import android.graphics.SurfaceTexture;
+import android.graphics.Typeface;
+import android.graphics.drawable.Animatable;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
+import android.os.Build;
+import android.util.DisplayMetrics;
+import android.util.LongSparseArray;
+import android.util.TypedValue;
+import android.view.ContextThemeWrapper;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.TextureView;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.view.ViewTreeObserver;
+import android.view.accessibility.AccessibilityNodeProvider;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.OverScroller;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import androidx.appcompat.widget.TooltipCompat;
+import androidx.collection.MutableLongList;
+import androidx.collection.MutableLongObjectMap;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.IntFunction;
+import java.util.function.LongPredicate;
+import java.util.function.LongSupplier;
+
+import kotlin.Unit;
+
+public final class PeachMount {
+  private static final int TEXT = 1;
+  private static final int IMAGE = 2;
+  private static final int SCROLL = 3;
+  private static final int VECTOR = 5;
+  private static final int SCROLL_NO_BOUNCE = 2;
+  private static final int SCROLL_PAGING = 4;
+  private static final int SCROLL_NO_SNAP_TO_START = 16;
+  private static final int SCROLL_NO_SNAP_TO_END = 32;
+  private static final int SCROLL_DISABLE_INTERVAL_MOMENTUM = 64;
+  private static final int SCROLL_DISABLED = 128;
+  private static final int SCROLL_NESTED = 256;
+  private static final int SCROLL_TO_END = 1;
+  private static final int FLASH_SCROLL_INDICATORS = 2;
+  private static final int SEEK_SCROLL_END = 3;
+  // peach_mount_interface_style
+  private static final int INTERFACE_INHERIT = 0;
+  private static final int INTERFACE_DARK = 2;
+
+  private interface ScrollIndicators {
+    void flash();
+  }
+
+  interface NativeScrollView extends ScrollIndicators {
+    void setScrollEnabled(boolean enabled);
+    void setPagingEnabled(boolean enabled);
+    void setDecelerationRate(float rate);
+    void setSnapInterval(int pixels);
+    void setSnapOffsets(List<Integer> offsets);
+    void setSnapToStart(boolean enabled);
+    void setSnapToEnd(boolean enabled);
+    void setDisableIntervalMomentum(boolean disabled);
+    void scrollToPreservingMomentum(int x, int y);
+    void reactSmoothScrollTo(int x, int y);
+    void stopScrollAnimation();
+  }
+
+  private static final class ScrollOptions {
+    final int flags;
+    final float decelerationRate;
+    final double snapInterval;
+    final double[] snapOffsets;
+
+    ScrollOptions(int flags, double decelerationRate, double snapInterval, double[] snapOffsets) {
+      this.flags = flags;
+      this.decelerationRate = (float) decelerationRate;
+      this.snapInterval = snapInterval;
+      this.snapOffsets = snapOffsets;
+    }
+  }
+
+  private static final class ScrollCommand {
+    final long handle;
+    final int command;
+    final double x;
+    final double y;
+    final boolean animated;
+
+    ScrollCommand(long handle, int command, double x, double y, boolean animated) {
+      this.handle = handle;
+      this.command = command;
+      this.x = x;
+      this.y = y;
+      this.animated = animated;
+    }
+  }
+
+  interface ScrollListener {
+    void moved(long node, int x, int y);
+  }
+
+  private static final class StackScreens {
+    final long current;
+    final long previous;
+    final long leaving;
+    final boolean active;
+
+    StackScreens(long current, long previous, long leaving, boolean active) {
+      this.current = current;
+      this.previous = previous;
+      this.leaving = leaving;
+      this.active = active;
+    }
+  }
+
+  private static final class PictureView extends ImageView {
+    private boolean repeat;
+    private Paint tilePaint;
+    private Matrix tileMatrix;
+
+    PictureView(Context context) {
+      super(context);
+      setScaleType(ScaleType.MATRIX);
+    }
+
+    void setRepeat(boolean value) {
+      if (repeat == value) return;
+      repeat = value;
+      if (!repeat && tilePaint != null) tilePaint.setShader(null);
+      invalidate();
+    }
+
+    @Override public void setImageDrawable(Drawable drawable) {
+      if (getDrawable() != drawable && tilePaint != null) tilePaint.setShader(null);
+      super.setImageDrawable(drawable);
+    }
+
+    @Override protected void onDraw(Canvas canvas) {
+      Drawable drawable = getDrawable();
+      if (!repeat || !(drawable instanceof BitmapDrawable)) {
+        super.onDraw(canvas);
+        return;
+      }
+      BitmapDrawable picture = (BitmapDrawable) drawable;
+      if (tilePaint == null) {
+        tilePaint = new Paint();
+        tileMatrix = new Matrix();
+      }
+      Bitmap bitmap = picture.getBitmap();
+      if (tilePaint.getShader() == null)
+        tilePaint.setShader(new BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT));
+      tilePaint.setFilterBitmap(picture.isFilterBitmap());
+      tileMatrix.set(getImageMatrix());
+      tileMatrix.preScale((float) picture.getIntrinsicWidth() / bitmap.getWidth(),
+                          (float) picture.getIntrinsicHeight() / bitmap.getHeight());
+      tilePaint.getShader().setLocalMatrix(tileMatrix);
+      canvas.drawRect(0, 0, getWidth(), getHeight(), tilePaint);
+    }
+  }
+
+  static final class ScrollMarker extends FrameLayout {
+    ScrollMarker(Context context) { super(context); }
+  }
+
+  private static final class GPUCanvasHost extends FrameLayout {
+    private final LongSupplier core;
+    private final long node;
+    private PeachWorldAccessibility world;
+
+    GPUCanvasHost(Context context, LongSupplier core, long node) {
+      super(context);
+      this.core = core;
+      this.node = node;
+    }
+
+    private PeachWorldAccessibility worldAccessibility() {
+      if (world == null && PeachWorldAccessibility.read(core.getAsLong(), node).length != 0)
+        world = new PeachWorldAccessibility(this, core, node);
+      return world;
+    }
+
+    @Override public AccessibilityNodeProvider getAccessibilityNodeProvider() {
+      PeachWorldAccessibility helper = worldAccessibility();
+      return helper == null ? super.getAccessibilityNodeProvider()
+          : (AccessibilityNodeProvider) helper.getAccessibilityNodeProvider(this).getProvider();
+    }
+
+    @Override public boolean dispatchHoverEvent(MotionEvent event) {
+      PeachWorldAccessibility helper = worldAccessibility();
+      return (helper != null && helper.dispatchHoverEvent(event)) || super.dispatchHoverEvent(event);
+    }
+  }
+
+  private static final class WebViewHost extends FrameLayout {
+    final PeachWebView content;
+    private final BooleanSupplier canStartTouch;
+
+    WebViewHost(PeachActivity activity, Context context, Runnable takeNativeTouch,
+                BooleanSupplier canStartTouch, BiConsumer<String, String> events) {
+      super(context);
+      this.canStartTouch = canStartTouch;
+      content = new PeachWebView(activity, context, takeNativeTouch, events);
+      addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+      if (event.getActionMasked() == MotionEvent.ACTION_DOWN && !canStartTouch.getAsBoolean()) return false;
+      return super.dispatchTouchEvent(event);
+    }
+  }
+
+  // react native layers the feedback drawable over the view's background and borders
+  // (CompositeBackgroundDrawable feedbackUnderlay)
+  private static final class ViewFeedback {
+    final ColorDrawable fill = new ColorDrawable();
+    final Drawable feedback;
+    final Drawable foreground;
+    Drawable under;
+    Drawable background;
+
+    ViewFeedback(Drawable feedback, Drawable foreground) {
+      this.feedback = feedback;
+      this.foreground = foreground;
+    }
+
+    void apply(View view, Drawable styled, int color) {
+      Drawable base = styled == null ? fill : styled;
+      if (styled == null) fill.setColor(color);
+      if (background == null || under != base) {
+        under = base;
+        background = feedback == null ? base : new LayerDrawable(new Drawable[] {base, feedback});
+      }
+      if (view.getBackground() != background) view.setBackground(background);
+      if (view.getForeground() != foreground) view.setForeground(foreground);
+    }
+  }
+
+  private static final class InputCommand {
+    final String name;
+    final JSONArray arguments;
+
+    InputCommand(String name, JSONArray arguments) {
+      this.name = name;
+      this.arguments = arguments;
+    }
+  }
+
+  abstract static class ComposeView extends FrameLayout {
+    ComposeView(Context context) { super(context); }
+    abstract void configure(Map<String, Object> props);
+    abstract void place(ComposeView child, int index);
+    abstract void remove(ComposeView child);
+    abstract void dispose();
+  }
+
+  abstract static class KotlinSourceView extends FrameLayout {
+    KotlinSourceView(Context context) { super(context); }
+    abstract void configure(KotlinSourceProps props);
+    abstract void dispose();
+  }
+
+  static final class KotlinSourceProps {
+    final String source, view, contractHash, props;
+
+    KotlinSourceProps(byte[] bytes) {
+      PeachContainerRecord record = new PeachContainerRecord(bytes);
+      source = record.string();
+      view = record.string();
+      contractHash = record.string();
+      props = record.string();
+    }
+  }
+
+  abstract static class CameraView extends FrameLayout {
+    CameraView(Context context) { super(context); }
+    abstract void configure(CameraProps props);
+    abstract void applyZoom(double zoom);
+    abstract void takePicture(int requestId, double quality, boolean base64);
+    abstract void startRecording(int requestId, boolean audio);
+    abstract void stopRecording(int requestId);
+    abstract void showPreview(boolean shown);
+    abstract void dispose();
+  }
+
+  // media_record.h Camera
+  static final class CameraProps {
+    final Boolean active;
+    final String facing, flash, stabilization;
+    final List<String> codeTypes;
+    final boolean torch, hdr;
+    final double zoom, fps;
+    final long frameChannel;
+
+    CameraProps(byte[] bytes) {
+      PeachContainerRecord record = new PeachContainerRecord(bytes);
+      double enabled = record.number();
+      active = Double.isNaN(enabled) ? null : enabled != 0;
+      facing = record.string("back");
+      int count = record.count();
+      codeTypes = new ArrayList<>(count);
+      for (int index = 0; index < count; index++) codeTypes.add(record.string(""));
+      flash = record.string("off");
+      torch = record.flag();
+      double scale = record.number();
+      zoom = Double.isNaN(scale) ? 0 : scale;
+      record.string("");
+      fps = record.number();
+      hdr = record.flag();
+      stabilization = record.string("off");
+      frameChannel = (long) record.number();
+    }
+  }
+
+  abstract static class VideoView extends FrameLayout {
+    VideoView(Context context) { super(context); }
+    abstract void configure(VideoProps props);
+    abstract void close();
+  }
+
+  static final class VideoProps {
+    final String url, fit, command;
+    final boolean autoplay;
+    final long revision, seekToMs;
+
+    VideoProps(byte[] bytes) {
+      PeachContainerRecord record = new PeachContainerRecord(bytes);
+      url = record.string("");
+      autoplay = record.flag();
+      fit = record.string("");
+      command = record.string("");
+      revision = (long) record.number();
+      seekToMs = (long) record.number();
+    }
+  }
+
+  static final class ReservedRegionsView extends FrameLayout {
+    final FrameLayout content;
+    final Runnable dispose;
+
+    ReservedRegionsView(View provider, Runnable dispose) {
+      super(provider.getContext());
+      this.dispose = dispose;
+      content = new FrameLayout(getContext());
+      setClipChildren(false);
+      addView(provider, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+      addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    }
+  }
+
+  static final class EffectView {
+    final FrameLayout view;
+    final Consumer<byte[]> update;
+    // runs after each mount lays out the effect's children
+    final Runnable mounted;
+
+    EffectView(FrameLayout view, Consumer<byte[]> update) {
+      this(view, update, () -> {});
+    }
+
+    EffectView(FrameLayout view, Consumer<byte[]> update, Runnable mounted) {
+      this.view = view;
+      this.update = update;
+      this.mounted = mounted;
+    }
+  }
+
+  private static final class EffectProps {
+    final String kind;
+    final byte[] props;
+
+    EffectProps(String kind, byte[] props) {
+      this.kind = kind;
+      this.props = props;
+    }
+  }
+
+  private static final class Node {
+    final View view;
+    float[] transform;
+    boolean animationMatrix;
+    long backgroundRevision;
+    double backgroundWidth, backgroundHeight;
+    PeachBackground background;
+    int scrollShift, appliedScrollShift;
+    int scrollAnchorThreshold, scrollAnchorOffset;
+    boolean pendingInitialScroll;
+    int initialScrollX, initialScrollY;
+    ScrollSeek seek;
+    long coastTime;
+    int coastPosition;
+    double coastVelocity;
+    final FrameLayout children;
+    final EffectView effect;
+    int revision;
+    int interfaceStyle;
+    long handle;
+    long parentHandle;
+    boolean retired;
+    int nextChild;
+    int image;
+    boolean pixelated, imageFilter;
+    PeachText.Paragraph paragraph;
+    ComposeView composeParent;
+    PeachPager pagerParent;
+    PeachDrawnSurface drawn;
+
+    Node(View view, FrameLayout children) {
+      this(view, children, null);
+    }
+
+    Node(View view, FrameLayout children, EffectView effect) {
+      this.view = view;
+      this.children = children;
+      this.effect = effect;
+    }
+  }
+
+  private final class ScrollSeek {
+    final long handle;
+    final Node node;
+    final PeachActivity activity;
+    final double density = metrics.density;
+    final double[] position = new double[1];
+    int shown;
+
+    ScrollSeek(long handle, Node node, PeachActivity activity) {
+      this.handle = handle;
+      this.node = node;
+      this.activity = activity;
+      shown = scrollPosition(node);
+      position[0] = shown / density;
+    }
+
+    void step() {
+      if (nodes.get(handle) != node || !node.view.isAttachedToWindow()) {
+        stop(false);
+        return;
+      }
+      position[0] += (scrollPosition(node) - shown) / density;
+      int state = activity.scrollSeekFrame(handle, scrollEnd(node) / density, position);
+      if (state != 0) {
+        int offset = (int) Math.round(position[0] * density);
+        View view = node.view;
+        if (view instanceof HorizontalScrollView) view.scrollTo(offset, view.getScrollY());
+        else view.scrollTo(view.getScrollX(), offset);
+        shown = scrollPosition(node);
+      }
+      if (node.seek == this && state != 1) stop(true);
+    }
+
+    void stop(boolean report) {
+      node.seek = null;
+      if (nodes.get(handle) != node) return;
+      activity.scrollSeekStop(handle);
+      if (report)
+        activity.publishNativeScroll(handle, PeachActivity.SCROLL_MOMENTUM_ENDED,
+            node.view.getScrollX(), node.view.getScrollY(), 0, 0);
+    }
+  }
+
+  private final class PlainScrollDrag {
+    final long handle;
+    final boolean horizontal;
+    int start;
+    boolean flinging;
+
+    PlainScrollDrag(long handle, boolean horizontal) {
+      this.handle = handle;
+      this.horizontal = horizontal;
+    }
+
+    void begin(int position) {
+      stopScrollSeek(handle);
+      start = position;
+      flinging = false;
+    }
+
+    void end(int position) {
+      if (!flinging) joinScrollEnd(handle, position, position - start, 0);
+    }
+
+    boolean fling(View view, int position, int velocity) {
+      flinging = true;
+      if (velocity <= 0) return false;
+      OverScroller coast = new OverScroller(view.getContext());
+      coast.fling(horizontal ? position : 0, horizontal ? 0 : position,
+          horizontal ? velocity : 0, horizontal ? 0 : velocity,
+          0, horizontal ? scrollEnd(handle) : 0, 0, horizontal ? 0 : scrollEnd(handle));
+      return joinScrollEnd(handle, horizontal ? coast.getFinalX() : coast.getFinalY(), velocity, velocity);
+    }
+  }
+
+  private static final class KeyboardGesture {
+    final boolean show;
+    final boolean dismiss;
+    final boolean followsFinger;
+    final boolean boxNone;
+    final double offset;
+
+    KeyboardGesture(boolean show, boolean dismiss, boolean followsFinger, boolean boxNone, double offset) {
+      this.show = show;
+      this.dismiss = dismiss;
+      this.followsFinger = followsFinger;
+      this.boxNone = boxNone;
+      this.offset = offset;
+    }
+
+    void apply(PeachKeyboardGestureArea view) {
+      view.configure(show, dismiss, followsFinger, boxNone, offset);
+    }
+  }
+
+  private final FrameLayout root;
+  private final IntFunction<PeachImageLoader.Picture> images;
+  private final PeachImageLoader imageLoader;
+  private final Runnable takeNativeTouch;
+  private final LongPredicate canStartNativeInput;
+  private final BiConsumer<View, MotionEvent> takeLongPress;
+  private final PeachMenu.ContextPress contextPress;
+  private final ScrollListener scrollListener;
+  private final PeachEditText.EventListener inputEvents;
+  private final PeachEditText.EventListener containerEvents;
+  private final MutableLongObjectMap<Node> nodes = new MutableLongObjectMap<>();
+  private final MutableLongList staleHandles = new MutableLongList();
+  private final LongSparseArray<Boolean> gpuCanvases = new LongSparseArray<>();
+  private final LongSparseArray<Boolean> drawings = new LongSparseArray<>();
+  private final LongSparseArray<JSONObject> inputProps = new LongSparseArray<>();
+  private final LongSparseArray<ArrayList<InputCommand>> inputCommands = new LongSparseArray<>();
+  private PeachEditText domFocusTarget;
+  private PeachEditText domBlurTarget;
+  private boolean applyingDOMFocus;
+  private final Runnable applyDOMFocus = this::applyDOMFocus;
+  private final LongSparseArray<KeyboardGesture> keyboardGestures = new LongSparseArray<>();
+  private final LongSparseArray<ScrollOptions> scrollOptions = new LongSparseArray<>();
+  private final LongSparseArray<PeachRefreshLayout.Props> refreshProps = new LongSparseArray<>();
+  private final LongSparseArray<Integer> menuTriggers = new LongSparseArray<>();
+  private final LongSparseArray<Long> contextMenus = new LongSparseArray<>();
+  private final LongSparseArray<PeachProgressBar.Props> progressProps = new LongSparseArray<>();
+  private final LongSparseArray<PeachDOMDateInput.Props> dateInputProps = new LongSparseArray<>();
+  private final LongSparseArray<PeachDOMSelect.Props> selectProps = new LongSparseArray<>();
+  private final LongSparseArray<JSONObject> switchProps = new LongSparseArray<>();
+  private final LongSparseArray<PeachPager.Props> pagerProps = new LongSparseArray<>();
+  private final LongSparseArray<ArrayList<Consumer<PeachPager>>> pagerCommands = new LongSparseArray<>();
+  private final LongSparseArray<PeachTabs.Props> tabsProps = new LongSparseArray<>();
+  private final LongSparseArray<Boolean> dirtyTabs = new LongSparseArray<>();
+  private final LongSparseArray<Boolean> scrollMarkers = new LongSparseArray<>();
+  private final LongSparseArray<Boolean> reservedRegions = new LongSparseArray<>();
+  private final LongSparseArray<PeachBottomSheet.Props> sheetProps = new LongSparseArray<>();
+  private final LongSparseArray<PeachDOMPresentation.Props> domPresentationProps = new LongSparseArray<>();
+  private final LongSparseArray<PeachSwipeRow.Props> swipeRows = new LongSparseArray<>();
+  private PeachSwipeRow activeSwipeRow;
+  private final LongSparseArray<String> tooltipText = new LongSparseArray<>();
+  private final LongSparseArray<StackScreens> stacks = new LongSparseArray<>();
+  final PeachPredictiveBack predictiveBack = new PeachPredictiveBack();
+  private final PeachStackTransition stackTransition;
+  private final LongSparseArray<PeachStackToolbar.Props> toolbarProps = new LongSparseArray<>();
+  private final LongSparseArray<ViewFeedback> feedback = new LongSparseArray<>();
+  private final LongSparseArray<Map<String, Object>> composeProps = new LongSparseArray<>();
+  private final LongSparseArray<KotlinSourceProps> kotlinSourceProps = new LongSparseArray<>();
+  private final LongSparseArray<CameraProps> cameraProps = new LongSparseArray<>();
+  private final LongSparseArray<VideoProps> videoProps = new LongSparseArray<>();
+  private final LongSparseArray<EffectProps> effects = new LongSparseArray<>();
+  private final LongSparseArray<PeachWebView.Props> webViewProps = new LongSparseArray<>();
+  private final LongSparseArray<Boolean> dirtySheets = new LongSparseArray<>();
+  private final LongSparseArray<Boolean> dirtyDOMPresentations = new LongSparseArray<>();
+  private final LongSparseArray<Node> scrollAnchors = new LongSparseArray<>();
+  private final ArrayList<ScrollCommand> scrollCommands = new ArrayList<>();
+  private final ArrayList<ScrollSeek> scrollSeeks = new ArrayList<>();
+  private final ViewTreeObserver.OnPreDrawListener applyScrollCommands = this::applyScrollCommands;
+  private boolean viewTypesChanged = true;
+  private boolean checkViewTypes;
+  private boolean publishedAccessibilityClient;
+
+  private <T> void putViewProperties(LongSparseArray<T> registry, long handle, T value) {
+    registry.put(handle, value);
+    viewTypesChanged = true;
+  }
+
+  private void removeViewProperties(LongSparseArray<?> registry, long handle) {
+    if (registry.get(handle) != null) viewTypesChanged = true;
+    registry.remove(handle);
+  }
+
+  private static final int MOUNT_UNCHANGED = -1;
+  private final long[] publishedState = new long[8];
+  private Context darkContext, lightContext;
+  private boolean publishedStateValid;
+  private int publishedSurface;
+  private long publishedDrawnRevision;
+  private float publishedDensity, publishedFontScale;
+  private boolean mountPropertiesChanged;
+  private int revision;
+  private int nextRootChild;
+  private long core;
+  private boolean accessibilityEnabled;
+  private PeachText.ParagraphRenderer paragraphRenderer;
+  private DisplayMetrics metrics;
+  private final Matrix transformMatrix = new Matrix();
+
+  PeachMount(FrameLayout root, IntFunction<PeachImageLoader.Picture> images,
+                    PeachImageLoader imageLoader,
+                    Runnable takeNativeTouch, LongPredicate canStartNativeInput,
+                    BiConsumer<View, MotionEvent> takeLongPress,
+                    ScrollListener scrollListener,
+                    PeachEditText.EventListener inputEvents,
+                    PeachEditText.EventListener containerEvents) {
+    this.root = root;
+    this.images = images;
+    this.imageLoader = imageLoader;
+    this.takeNativeTouch = takeNativeTouch;
+    this.canStartNativeInput = canStartNativeInput;
+    this.takeLongPress = takeLongPress;
+    contextPress = new PeachMenu.ContextPress(root.getContext());
+    this.scrollListener = scrollListener;
+    this.inputEvents = (node, name, payload) -> {
+      if (applyingDOMFocus && ("focus".equals(name) || "blur".equals(name))) {
+        View target = view(node);
+        if (target instanceof PeachEditText && ((PeachEditText) target).isDOMInput()) return;
+      }
+      inputEvents.send(node, name, payload);
+    };
+    this.containerEvents = containerEvents;
+    stackTransition = new PeachStackTransition((stack, screen) ->
+        containerEvents.send(stack, "retired", "{\"screen\":" + screen + "}"));
+  }
+
+  public int update(long core, int surface, boolean accessibility, long[] retired, long drawnRevision) {
+    metrics = root.getResources().getDisplayMetrics();
+    float density = metrics.density;
+    float fontScale = root.getResources().getConfiguration().fontScale;
+    boolean canReuse = publishedStateValid && this.core == core && publishedSurface == surface
+        && publishedDrawnRevision == drawnRevision
+        && !accessibilityEnabled && !accessibility && retired == null && scrollAnchors.size() == 0
+        && !viewTypesChanged && !mountPropertiesChanged
+        && publishedDensity == density && publishedFontScale == fontScale;
+    publishedStateValid = false;
+    mountPropertiesChanged = false;
+    this.core = core;
+    accessibilityEnabled = accessibility;
+    revision++;
+    nextRootChild = 0;
+    // clear retired siblings from the placement indices. descendants leave with their parent.
+    if (retired != null) {
+      for (long handle : retired) {
+        Node node = nodes.get(handle);
+        if (node != null) node.retired = true;
+      }
+      for (int index = retired.length - 1; index >= 0; index--) {
+        Node node = nodes.get(retired[index]);
+        if (node == null) continue;
+        Node parent = nodes.get(node.parentHandle);
+        if (parent == null || !parent.retired) detach(node);
+      }
+    }
+    // recheck registered overrides when their configuration changes.
+    checkViewTypes = viewTypesChanged;
+    viewTypesChanged = false;
+    publishedSurface = surface;
+    int status = publish(core, surface, accessibility, publishedState, canReuse, drawnRevision != 0);
+    if (status == MOUNT_UNCHANGED) {
+      revision--;
+    } else {
+      if (status != 0) {
+        viewTypesChanged |= checkViewTypes;
+        return status;
+      }
+      removeStaleNodes();
+    }
+    for (int i = 0; i < effects.size(); i++) {
+      String kind = effects.valueAt(i).kind;
+      if (!"edgeFade".equals(kind) && !"mask".equals(kind)) continue;
+      Node node = nodes.get(effects.keyAt(i));
+      if (node == null) continue;
+      layoutEffectChildren(node.children);
+      if (node.effect != null) node.effect.mounted.run();
+    }
+    for (int i = 0; i < pagerProps.size(); i++) {
+      long handle = pagerProps.keyAt(i);
+      Node node = nodes.get(handle);
+      if (node == null || !(node.view instanceof PeachPager)) continue;
+      PeachPager pager = (PeachPager) node.view;
+      if (status != MOUNT_UNCHANGED) pager.finishPages();
+      ArrayList<Consumer<PeachPager>> commands = pagerCommands.get(handle);
+      pagerCommands.remove(handle);
+      if (commands != null)
+        for (Consumer<PeachPager> command : commands) command.accept(pager);
+    }
+    for (int i = 0; i < stacks.size(); i++) {
+      StackScreens screens = stacks.valueAt(i);
+      View current = view(screens.current);
+      View previous = view(screens.previous);
+      if (predictiveBack.owns(view(stacks.keyAt(i)), current, previous)) continue;
+      if (stackTransition.apply(stacks.keyAt(i), screens.current, screens.previous,
+          screens.leaving, current, previous, view(screens.leaving)))
+        continue;
+      if (current != null) current.setVisibility(View.VISIBLE);
+      if (previous != null) previous.setVisibility(View.INVISIBLE);
+    }
+    for (int i = 0; i < dirtyTabs.size(); i++) {
+      long handle = dirtyTabs.keyAt(i);
+      View view = view(handle);
+      if (view instanceof PeachTabs)
+        ((PeachTabs) view).apply(tabsProps.get(handle));
+      else if (view instanceof PeachTabs.Inline)
+        ((PeachTabs.Inline) view).apply(tabsProps.get(handle));
+    }
+    dirtyTabs.clear();
+    for (int i = 0; i < dirtySheets.size(); i++) {
+      long handle = dirtySheets.keyAt(i);
+      View view = view(handle);
+      if (view instanceof PeachBottomSheet) ((PeachBottomSheet) view).apply(sheetProps.get(handle));
+    }
+    dirtySheets.clear();
+    for (int i = 0; i < dirtyDOMPresentations.size(); i++) {
+      long handle = dirtyDOMPresentations.keyAt(i);
+      View view = view(handle);
+      if (view instanceof PeachDOMPresentation)
+        ((PeachDOMPresentation) view).apply(domPresentationProps.get(handle));
+    }
+    dirtyDOMPresentations.clear();
+    if (!scrollCommands.isEmpty() || scrollAnchors.size() != 0) {
+      ViewTreeObserver observer = root.getViewTreeObserver();
+      observer.removeOnPreDrawListener(applyScrollCommands);
+      observer.addOnPreDrawListener(applyScrollCommands);
+      root.requestLayout();
+    }
+    publishedDrawnRevision = drawnRevision;
+    publishedDensity = density;
+    publishedFontScale = fontScale;
+    publishedStateValid = true;
+    return 0;
+  }
+
+  private void removeStaleNodes() {
+    staleHandles.clear();
+    nodes.forEachValue(node -> {
+      if (node.revision != revision) staleHandles.add(node.handle);
+      return Unit.INSTANCE;
+    });
+    staleHandles.sortDescending();
+    for (int s = 0; s < staleHandles.getSize(); s++) {
+      long handle = staleHandles.get(s);
+      Node node = nodes.get(handle);
+      unmount(node);
+      releaseInput(handle);
+      keyboardGestures.remove(handle);
+      refreshProps.remove(handle);
+      menuTriggers.remove(handle);
+      progressProps.remove(handle);
+      dateInputProps.remove(handle);
+      selectProps.remove(handle);
+      switchProps.remove(handle);
+      tabsProps.remove(handle);
+      pagerProps.remove(handle);
+      pagerCommands.remove(handle);
+      scrollMarkers.remove(handle);
+      reservedRegions.remove(handle);
+      sheetProps.remove(handle);
+      domPresentationProps.remove(handle);
+      tooltipText.remove(handle);
+      swipeRows.remove(handle);
+      if (stacks.get(handle) != null) {
+        predictiveBack.remove(node.view);
+        stackTransition.remove(handle);
+        stacks.remove(handle);
+      }
+      toolbarProps.remove(handle);
+      webViewProps.remove(handle);
+      composeProps.remove(handle);
+      kotlinSourceProps.remove(handle);
+      cameraProps.remove(handle);
+      videoProps.remove(handle);
+      gpuCanvases.remove(handle);
+      effects.remove(handle);
+      feedback.remove(handle);
+      nodes.remove(handle);
+    }
+  }
+
+  private native int publish(long core, int surface, boolean accessibility,
+                             long[] publishedState, boolean canReuse, boolean drawnScopes);
+
+  long[] platformAttachments(boolean first, boolean accessibilityClient) {
+    if (!first && !viewTypesChanged && accessibilityClient == publishedAccessibilityClient) return null;
+    publishedAccessibilityClient = accessibilityClient;
+    LongSparseArray<Boolean> handles = new LongSparseArray<>();
+    LongSparseArray<?>[] registries = {inputProps, keyboardGestures, refreshProps, menuTriggers,
+        contextMenus, progressProps, dateInputProps, selectProps, switchProps, pagerProps,
+        tabsProps, scrollMarkers, reservedRegions, sheetProps, domPresentationProps, swipeRows,
+        tooltipText, stacks, toolbarProps, feedback, composeProps, kotlinSourceProps, cameraProps,
+        videoProps, effects, webViewProps, gpuCanvases, drawings};
+    for (LongSparseArray<?> registry : registries)
+      for (int index = 0; index < registry.size(); index++) handles.put(registry.keyAt(index), true);
+    long[] attachments = new long[handles.size() + 1];
+    attachments[0] = accessibilityClient ? 1 : 0;
+    for (int index = 0; index < handles.size(); index++) attachments[index + 1] = handles.keyAt(index);
+    return attachments;
+  }
+
+  private static void layoutEffectChildren(FrameLayout container) {
+    // one's fabric effect views leave child layout to the host.
+    for (int i = 0; i < container.getChildCount(); i++) {
+      View child = container.getChildAt(i);
+      FrameLayout.LayoutParams frame = (FrameLayout.LayoutParams) child.getLayoutParams();
+      int right = frame.leftMargin + frame.width;
+      int bottom = frame.topMargin + frame.height;
+      if (!child.isLayoutRequested() && child.getLeft() == frame.leftMargin
+          && child.getTop() == frame.topMargin && child.getRight() == right
+          && child.getBottom() == bottom) continue;
+      child.measure(View.MeasureSpec.makeMeasureSpec(frame.width, View.MeasureSpec.EXACTLY),
+          View.MeasureSpec.makeMeasureSpec(frame.height, View.MeasureSpec.EXACTLY));
+      child.layout(frame.leftMargin, frame.topMargin, right, bottom);
+    }
+  }
+
+  private Context appearanceContext(int interfaceStyle) {
+    Context activity = root.getContext();
+    if (interfaceStyle == INTERFACE_INHERIT) return activity;
+    boolean dark = interfaceStyle == INTERFACE_DARK;
+    Context existing = dark ? darkContext : lightContext;
+    if (existing != null) return existing;
+    ContextThemeWrapper context = new ContextThemeWrapper(activity, 0) {
+      @Override protected void onApplyThemeResource(Resources.Theme theme, int resource, boolean first) {
+        // the framework already copied the activity's theme and its overlays
+        theme.rebase();
+      }
+    };
+    Configuration override = new Configuration();
+    override.uiMode = dark ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO;
+    context.applyOverrideConfiguration(override);
+    if (dark) darkContext = context;
+    else lightContext = context;
+    return context;
+  }
+
+  void resetAppearanceContexts() {
+    lightContext = null;
+    darkContext = null;
+  }
+
+  private Node create(long handle, int kind, boolean horizontal, boolean inline, Context context) {
+    PeachActivity activity = (PeachActivity) root.getContext();
+    if (drawings.get(handle) != null) return new Node(new PeachDrawing(context, handle), null);
+    if (inputProps.get(handle) != null)
+      return new Node(new PeachEditText(context, handle, inputEvents,
+          canStartNativeInput, takeNativeTouch), null);
+    switch (kind) {
+      case TEXT:
+        if (inline) return new Node(new PeachText.InlineLabel(context), null);
+        if (accessibilityEnabled) return new Node(new PeachText.Label(context), null);
+        if (paragraphRenderer == null) paragraphRenderer = new PeachText.ParagraphRenderer(context);
+        return new Node(new PeachText.ParagraphLabel(context, paragraphRenderer), null);
+      case IMAGE:
+        if (gpuCanvases.get(handle) != null) {
+          GPUCanvasHost canvas = createGPUCanvas(handle, context);
+          return new Node(canvas, canvas);
+        }
+        return new Node(new PictureView(context), null);
+      case VECTOR:
+        return new Node(new PeachVector(context), null);
+      case SCROLL:
+        ViewGroup nativeScroll = activity.createNativeScrollView(context, handle, horizontal);
+        if (nativeScroll != null) {
+          // peach dispatches js touches at the root while the native scroll view intercepts.
+          FrameLayout touchContent = new FrameLayout(context) {
+            @Override public boolean onTouchEvent(MotionEvent event) { return true; }
+          };
+          nativeScroll.addView(touchContent, new FrameLayout.LayoutParams(
+              horizontal ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT,
+              horizontal ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT));
+          ScrollOptions options = scrollOptions.get(handle);
+          if (options != null) applyScrollOptions((NativeScrollView) nativeScroll, options);
+          return new Node(nativeScroll, touchContent);
+        }
+        FrameLayout content = new FrameLayout(context);
+        if (horizontal) {
+          class Horizontal extends HorizontalScrollView implements ScrollIndicators {
+            final PlainScrollDrag drag = new PlainScrollDrag(handle, true);
+
+            Horizontal(Context context) { super(context); }
+
+            @Override public void flash() { awakenScrollBars(); }
+
+            @Override public boolean onInterceptTouchEvent(MotionEvent event) {
+              if (event.getActionMasked() == MotionEvent.ACTION_DOWN) drag.begin(getScrollX());
+              if (scrollDisabled(handle)) return false;
+              if (event.getActionMasked() == MotionEvent.ACTION_MOVE
+                  && !activity.allowsNativeScrollPan(handle, this, true)) return false;
+              boolean intercepted = super.onInterceptTouchEvent(event);
+              if (intercepted) activity.takeNativeScrollTouch(handle);
+              return intercepted;
+            }
+
+            @Override public boolean onTouchEvent(MotionEvent event) {
+              int action = event.getActionMasked();
+              if (scrollDisabled(handle) || (action == MotionEvent.ACTION_MOVE
+                  && !activity.allowsNativeScrollPan(handle, this, true))) return false;
+              boolean handled = super.onTouchEvent(event);
+              if (handled && action == MotionEvent.ACTION_UP) drag.end(getScrollX());
+              return handled;
+            }
+
+            @Override public void scrollTo(int x, int y) {
+              super.scrollTo(activity.heldScrollX(this, x), activity.heldScrollY(this, y));
+            }
+
+            @Override protected boolean overScrollBy(int deltaX, int deltaY, int scrollX, int scrollY,
+                int scrollRangeX, int scrollRangeY, int maxOverScrollX, int maxOverScrollY,
+                boolean isTouchEvent) {
+              if (activity.isScrollHeldX(this)) {
+                deltaX = 0;
+                scrollX = activity.heldScrollX(this, scrollX);
+              }
+              if (activity.isScrollHeldY(this)) {
+                deltaY = 0;
+                scrollY = activity.heldScrollY(this, scrollY);
+              }
+              return super.overScrollBy(deltaX, deltaY, scrollX, scrollY,
+                  scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent);
+            }
+
+            @Override public void fling(int velocity) {
+              if (activity.isScrollHeldAxis(this, true)) return;
+              if (!drag.fling(this, getScrollX(), velocity)) super.fling(velocity);
+            }
+
+            @Override protected void onScrollChanged(int x, int y, int oldX, int oldY) {
+              super.onScrollChanged(x, y, oldX, oldY);
+              scrollChanged(handle, x, y);
+            }
+          }
+          HorizontalScrollView scroll = new Horizontal(context);
+          scroll.addView(content, new FrameLayout.LayoutParams(
+              ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+          return new Node(scroll, content);
+        }
+        class Vertical extends ScrollView implements ScrollIndicators {
+          final PlainScrollDrag drag = new PlainScrollDrag(handle, false);
+
+          Vertical(Context context) { super(context); }
+
+          @Override public void flash() { awakenScrollBars(); }
+
+          @Override public boolean onInterceptTouchEvent(MotionEvent event) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) drag.begin(getScrollY());
+            if (scrollDisabled(handle)) return false;
+            if (event.getActionMasked() == MotionEvent.ACTION_MOVE
+                && !activity.allowsNativeScrollPan(handle, this, false)) return false;
+            boolean intercepted = super.onInterceptTouchEvent(event);
+            if (intercepted) activity.takeNativeScrollTouch(handle);
+            return intercepted;
+          }
+
+          @Override public boolean onTouchEvent(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (scrollDisabled(handle) || (action == MotionEvent.ACTION_MOVE
+                && !activity.allowsNativeScrollPan(handle, this, false))) return false;
+            boolean handled = super.onTouchEvent(event);
+            if (handled && action == MotionEvent.ACTION_UP) drag.end(getScrollY());
+            return handled;
+          }
+
+          @Override public void scrollTo(int x, int y) {
+            super.scrollTo(activity.heldScrollX(this, x), activity.heldScrollY(this, y));
+          }
+
+          @Override protected boolean overScrollBy(int deltaX, int deltaY, int scrollX, int scrollY,
+              int scrollRangeX, int scrollRangeY, int maxOverScrollX, int maxOverScrollY,
+              boolean isTouchEvent) {
+            if (activity.isScrollHeldX(this)) {
+              deltaX = 0;
+              scrollX = activity.heldScrollX(this, scrollX);
+            }
+            if (activity.isScrollHeldY(this)) {
+              deltaY = 0;
+              scrollY = activity.heldScrollY(this, scrollY);
+            }
+            return super.overScrollBy(deltaX, deltaY, scrollX, scrollY,
+                scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent);
+          }
+
+          @Override public void fling(int velocity) {
+            if (activity.isScrollHeldAxis(this, false)) return;
+            if (!drag.fling(this, getScrollY(), velocity)) super.fling(velocity);
+          }
+
+          @Override protected void onScrollChanged(int x, int y, int oldX, int oldY) {
+            super.onScrollChanged(x, y, oldX, oldY);
+            scrollChanged(handle, x, y);
+          }
+        }
+        ScrollView scroll = new Vertical(context);
+        scroll.addView(content, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return new Node(scroll, content);
+      default:
+        PeachDOMSelect.Props select = selectProps.get(handle);
+        if (select != null) {
+          PeachDOMSelect view = new PeachDOMSelect(context,
+              (event, payload) -> containerEvents.send(handle, event, payload));
+          view.configure(select);
+          return new Node(view, null);
+        }
+        PeachDOMDateInput.Props dateInput = dateInputProps.get(handle);
+        if (dateInput != null) {
+          PeachDOMDateInput view = new PeachDOMDateInput(context,
+              (event, payload) -> containerEvents.send(handle, event, payload));
+          view.configure(dateInput);
+          return new Node(view, null);
+        }
+        Map<String, Object> compose = composeProps.get(handle);
+        if (compose != null) {
+          ComposeView view = new PeachComposeView(context, takeNativeTouch,
+              (event, payload) -> containerEvents.send(handle, event, payload));
+          view.configure(compose);
+          return new Node(view, null);
+        }
+        KotlinSourceProps kotlinSource = kotlinSourceProps.get(handle);
+        if (kotlinSource != null) {
+          KotlinSourceView view = activity.createKotlinSourceView(context, takeNativeTouch,
+              (event, payload) -> containerEvents.send(handle, event, payload));
+          view.configure(kotlinSource);
+          return new Node(view, null);
+        }
+        EffectProps effect = effects.get(handle);
+        if (effect != null) {
+          EffectView view = activity.createEffectView(context, effect.kind);
+          view.update.accept(effect.props);
+          return new Node(view.view, view.view, view);
+        }
+        PeachWebView.Props webView = webViewProps.get(handle);
+        if (webView != null) {
+          WebViewHost host = new WebViewHost(activity, context,
+              () -> activity.takeNativeScrollTouch(handle),
+              () -> canStartNativeInput.test(handle),
+              (event, payload) -> containerEvents.send(handle, event, payload));
+          host.content.configure(webView);
+          return new Node(host, null);
+        }
+        VideoProps video = videoProps.get(handle);
+        if (video != null) {
+          VideoView view = new PeachVideoPlayer(context, takeNativeTouch,
+              () -> canStartNativeInput.test(handle),
+              (event, payload) -> containerEvents.send(handle, event, payload));
+          view.configure(video);
+          return new Node(view, null);
+        }
+        PeachStackToolbar.Props toolbar = toolbarProps.get(handle);
+        if (toolbar != null) {
+          PeachStackToolbar view = new PeachStackToolbar(context,
+              (event, payload) -> containerEvents.send(handle, event, payload));
+          view.configure(toolbar);
+          return new Node(view, null);
+        }
+        if (sheetProps.get(handle) != null) {
+          PeachBottomSheet sheet = new PeachBottomSheet(activity, context, handle,
+              (event, payload) -> containerEvents.send(handle, event, payload));
+          return new Node(sheet, sheet.content);
+        }
+        PeachDOMPresentation.Props presentation = domPresentationProps.get(handle);
+        if (presentation != null) {
+          BiConsumer<String, String> emit =
+              (event, payload) -> containerEvents.send(handle, event, payload);
+          PeachDOMPresentation host;
+          if (presentation.kind == PeachDOMPresentation.Props.DIALOG) host = new PeachDOMDialog(activity, context, handle, emit);
+          else if (presentation.kind == PeachDOMPresentation.Props.MATERIAL_ALERT ||
+              presentation.kind == PeachDOMPresentation.Props.MATERIAL_CARD)
+            host = new PeachMaterialDialog(activity, context, handle, emit);
+          else host = new PeachPopup(activity, context, handle, emit);
+          return new Node(host, host.content);
+        }
+        if (scrollMarkers.get(handle) != null) {
+          ScrollMarker view = new ScrollMarker(context);
+          return new Node(view, view);
+        }
+        if (reservedRegions.get(handle) != null) {
+          ReservedRegionsView view = activity.createReservedRegionsView(context,
+              (event, payload) -> containerEvents.send(handle, event, payload));
+          return new Node(view, view.content);
+        }
+        CameraProps camera = cameraProps.get(handle);
+        if (camera != null) {
+          CameraView view = activity.createCameraView(context, handle,
+              (event, payload) -> containerEvents.send(handle, event, payload));
+          view.configure(camera);
+          return new Node(view, null);
+        }
+        PeachPager.Props pagerSpec = pagerProps.get(handle);
+        if (pagerSpec != null) {
+          PeachPager pager = new PeachPager(activity, context, handle,
+              () -> activity.takeNativeScrollTouch(handle),
+              (event, payload) -> containerEvents.send(handle, event, payload));
+          pager.configure(pagerSpec);
+          return new Node(pager, null);
+        }
+        PeachTabs.Props tabsSpec = tabsProps.get(handle);
+        if (tabsSpec != null && tabsSpec.items != null) {
+          PeachTabs.Inline tabs = new PeachTabs.Inline(context, takeNativeTouch,
+              (event, payload) -> containerEvents.send(handle, event, payload));
+          return new Node(tabs, null);
+        }
+        if (tabsSpec != null) {
+          PeachTabs tabs = new PeachTabs(context, takeNativeTouch, imageLoader, this::view,
+              (event, payload) -> containerEvents.send(handle, event, payload));
+          return new Node(tabs, tabs.content);
+        }
+        PeachProgressBar.Props progress = progressProps.get(handle);
+        if (progress != null) {
+          PeachProgressBar view = new PeachProgressBar(context);
+          view.configure(progress);
+          return new Node(view, null);
+        }
+        JSONObject switchSpec = switchProps.get(handle);
+        if (switchSpec != null) {
+          PeachSwitch view = new PeachSwitch(context, takeNativeTouch,
+              checked -> containerEvents.send(handle, "switchChange", "{\"value\":" + checked + "}"));
+          view.configure(switchSpec);
+          return new Node(view, null);
+        }
+        PeachRefreshLayout.Props refresh = refreshProps.get(handle);
+        if (refresh != null) {
+          PeachRefreshLayout view = new PeachRefreshLayout(activity, context, handle, takeNativeTouch,
+              () -> containerEvents.send(handle, "refresh", "{}"));
+          view.configure(refresh);
+          return new Node(view, view.content);
+        }
+        PeachSwipeRow.Props swipe = swipeRows.get(handle);
+        if (swipe != null) {
+          PeachSwipeRow row = new PeachSwipeRow(context, takeNativeTouch, this::activateSwipeRow,
+              (event, payload) -> containerEvents.send(handle, event, payload));
+          row.configure(swipe);
+          return new Node(row, row.content);
+        }
+        Integer activation = menuTriggers.get(handle);
+        if (activation != null) {
+          PeachMenu.Trigger view = new PeachMenu.Trigger(context, takeLongPress,
+              () -> containerEvents.send(handle, "open", "{}"));
+          view.configure(activation);
+          return new Node(view, view);
+        }
+        KeyboardGesture gesture = keyboardGestures.get(handle);
+        if (gesture != null) {
+          PeachKeyboardGestureArea area = new PeachKeyboardGestureArea(context);
+          gesture.apply(area);
+          return new Node(area, area);
+        }
+        FrameLayout group = new FrameLayout(context);
+        return new Node(group, group);
+    }
+  }
+
+  void configureGPU(long handle) {
+    putViewProperties(gpuCanvases, handle, true);
+  }
+
+  void configureDrawing(long handle, boolean attach) {
+    if (attach) putViewProperties(drawings, handle, true);
+    else removeViewProperties(drawings, handle);
+    invalidateDrawing(handle);
+  }
+
+  void invalidateDrawing(long handle) {
+    View view = view(handle);
+    if (view instanceof PeachDrawing) ((PeachDrawing) view).pictureChanged();
+  }
+
+  private GPUCanvasHost createGPUCanvas(long handle, Context context) {
+    PeachActivity activity = (PeachActivity) root.getContext();
+    GPUCanvasHost host = new GPUCanvasHost(context, () -> core, handle);
+    TextureView view = new TextureView(context);
+    view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    view.setOpaque(false);
+    view.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+      @Override public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
+        Surface surface = new Surface(texture);
+        try {
+          activity.updateGPUSurface(handle, surface);
+        } finally {
+          surface.release();
+        }
+      }
+
+      @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) {}
+
+      @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
+        return !activity.retireGPUSurface(handle, texture);
+      }
+
+      @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {}
+    });
+    host.addView(view, new FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    return host;
+  }
+
+  private int scrollFlags(long handle) {
+    ScrollOptions options = scrollOptions.get(handle);
+    return options == null ? 0 : options.flags;
+  }
+
+  private boolean scrollDisabled(long handle) {
+    return (scrollFlags(handle) & SCROLL_DISABLED) != 0;
+  }
+
+  boolean isScrollDisabled(View view) {
+    for (int i = 0; i < scrollOptions.size(); i++) {
+      long handle = scrollOptions.keyAt(i);
+      Node node = nodes.get(handle);
+      if (node != null && node.view == view) return scrollDisabled(handle);
+    }
+    return false;
+  }
+
+  void stopScrollSeekForView(View view) {
+    for (int i = 0, count = scrollSeeks.size(); i < count; i++) {
+      ScrollSeek seek = scrollSeeks.get(i);
+      if (seek.node.view == view && seek.node.seek == seek) {
+        seek.stop(true);
+        return;
+      }
+    }
+  }
+
+  private void activateSwipeRow(PeachSwipeRow row) {
+    if (activeSwipeRow != null && activeSwipeRow != row) activeSwipeRow.close();
+    activeSwipeRow = row;
+  }
+
+  private void scrollChanged(long node, int x, int y) {
+    if (activeSwipeRow != null) {
+      activeSwipeRow.close();
+      activeSwipeRow = null;
+    }
+    ((PeachActivity) root.getContext()).takeNativeScrollTouch(node);
+    scrollListener.moved(node, x, y);
+  }
+
+  void configureScroll(long handle, int flags, double decelerationRate,
+      double snapInterval, double[] snapOffsets) {
+    mountPropertiesChanged = true;
+    if (snapOffsets == null) {
+      scrollOptions.remove(handle);
+      return;
+    }
+    ScrollOptions options = new ScrollOptions(flags, decelerationRate, snapInterval, snapOffsets);
+    scrollOptions.put(handle, options);
+    Node node = nodes.get(handle);
+    if (node != null && node.view instanceof NativeScrollView)
+      applyScrollOptions((NativeScrollView) node.view, options);
+  }
+
+  private void applyScrollOptions(NativeScrollView view, ScrollOptions options) {
+    ArrayList<Integer> offsets = null;
+    if (options.snapOffsets.length != 0) {
+      offsets = new ArrayList<>(options.snapOffsets.length);
+      for (double dp : options.snapOffsets) offsets.add((int) (dp * metrics.density));
+    }
+    view.setScrollEnabled((options.flags & SCROLL_DISABLED) == 0);
+    view.setPagingEnabled((options.flags & SCROLL_PAGING) != 0 || options.snapInterval > 0 || offsets != null);
+    view.setDecelerationRate(options.decelerationRate);
+    view.setSnapInterval((int) (options.snapInterval * metrics.density));
+    view.setSnapOffsets(offsets);
+    view.setSnapToStart((options.flags & SCROLL_NO_SNAP_TO_START) == 0);
+    view.setSnapToEnd((options.flags & SCROLL_NO_SNAP_TO_END) == 0);
+    view.setDisableIntervalMomentum((options.flags & SCROLL_DISABLE_INTERVAL_MOMENTUM) != 0);
+  }
+
+  void commandScroll(long handle, int command, double x, double y, boolean animated) {
+    scrollCommands.add(new ScrollCommand(handle, command, x, y, animated));
+  }
+
+  void recordScrollPhase(long handle, int phase, int x, int y, long time) {
+    Node node = nodes.get(handle);
+    if (node == null) return;
+    if (node.drawn != null && phase == PeachActivity.SCROLL_MOVED) node.drawn.position(x, y);
+    if (phase == PeachActivity.SCROLL_MOMENTUM_BEGAN) {
+      node.coastTime = time;
+      node.coastPosition = node.view instanceof HorizontalScrollView ? x : y;
+      node.coastVelocity = 0;
+    } else if (phase == PeachActivity.SCROLL_MOMENTUM_ENDED || phase == PeachActivity.SCROLL_DRAG_BEGAN) {
+      node.coastTime = 0;
+      node.coastVelocity = 0;
+    } else if (phase == PeachActivity.SCROLL_MOVED && node.coastTime > 0 && time > node.coastTime) {
+      int position = node.view instanceof HorizontalScrollView ? x : y;
+      node.coastVelocity = 1000.0 * (position - node.coastPosition) / Math.max(8, time - node.coastTime);
+      node.coastTime = time;
+      node.coastPosition = position;
+    }
+  }
+
+  int scrollEnd(long handle) {
+    Node node = nodes.get(handle);
+    return node == null ? 0 : scrollEnd(node);
+  }
+
+  private static int scrollEnd(Node node) {
+    View view = node.view;
+    return Math.max(0, view instanceof HorizontalScrollView
+        ? node.children.getWidth() - view.getWidth() + view.getPaddingLeft() + view.getPaddingRight()
+        : node.children.getHeight() - view.getHeight() + view.getPaddingTop() + view.getPaddingBottom());
+  }
+
+  private static int scrollPosition(Node node) {
+    return node.view instanceof HorizontalScrollView ? node.view.getScrollX() : node.view.getScrollY();
+  }
+
+  boolean joinScrollEnd(long handle, double rest, double travel, double velocity) {
+    Node node = nodes.get(handle);
+    if (node == null) return false;
+    ScrollOptions options = scrollOptions.get(handle);
+    if (options != null && ((options.flags & SCROLL_PAGING) != 0
+        || options.snapInterval > 0 || options.snapOffsets.length != 0)) return false;
+    PeachActivity activity = (PeachActivity) root.getContext();
+    if (!activity.scrollJoinsEnd(handle, rest / metrics.density, travel)) return false;
+    startScrollSeek(handle, node, velocity);
+    return true;
+  }
+
+  private void startScrollSeek(long handle, Node node, double velocity) {
+    if (node.seek != null) return;
+    PeachActivity activity = (PeachActivity) root.getContext();
+    ScrollSeek seek = new ScrollSeek(handle, node, activity);
+    node.seek = seek;
+    if (node.view instanceof NativeScrollView)
+      ((NativeScrollView) node.view).stopScrollAnimation();
+    activity.scrollSeek(handle, velocity / metrics.density);
+    scrollSeeks.add(seek);
+    activity.requestFrame();
+  }
+
+  boolean stepScrollSeeks() {
+    // scroll reports can synchronously mount views and cancel or start seeks.
+    for (int i = 0, count = scrollSeeks.size(); i < count; i++) {
+      ScrollSeek seek = scrollSeeks.get(i);
+      if (seek.node.seek == seek) seek.step();
+    }
+    scrollSeeks.removeIf(seek -> seek.node.seek != seek);
+    return !scrollSeeks.isEmpty();
+  }
+
+  void stopScrollSeek(long handle) {
+    Node node = nodes.get(handle);
+    if (node != null && node.seek != null) node.seek.stop(true);
+  }
+
+  private boolean applyScrollCommands() {
+    root.getViewTreeObserver().removeOnPreDrawListener(applyScrollCommands);
+    for (int i = 0; i < scrollAnchors.size(); i++) {
+      Node node = scrollAnchors.valueAt(i);
+      if (nodes.get(scrollAnchors.keyAt(i)) == node) applyScrollAnchor(node);
+    }
+    scrollAnchors.clear();
+    for (ScrollCommand command : scrollCommands) {
+      Node node = nodes.get(command.handle);
+      if (node == null || !(node.view instanceof ScrollIndicators)) continue;
+      if (command.command == FLASH_SCROLL_INDICATORS) {
+        ((ScrollIndicators) node.view).flash();
+        continue;
+      }
+      if (command.command == SEEK_SCROLL_END) {
+        startScrollSeek(command.handle, node, node.coastVelocity);
+        continue;
+      }
+      boolean end = command.command == SCROLL_TO_END;
+      stopScrollSeek(command.handle);
+      if (node.view instanceof HorizontalScrollView) {
+        HorizontalScrollView scroll = (HorizontalScrollView) node.view;
+        int x = end ? node.children.getWidth() : pixels(command.x);
+        if (command.animated) scroll.smoothScrollTo(x, 0);
+        else scroll.scrollTo(x, 0);
+      } else {
+        ScrollView scroll = (ScrollView) node.view;
+        int y = end ? node.children.getHeight() : pixels(command.y);
+        if (command.animated) scroll.smoothScrollTo(0, y);
+        else scroll.scrollTo(0, y);
+      }
+    }
+    scrollCommands.clear();
+    return true;
+  }
+
+  private void applyScrollAnchor(Node node) {
+    int delta = node.scrollShift - node.appliedScrollShift;
+    node.appliedScrollShift = node.scrollShift;
+    boolean initial = node.pendingInitialScroll;
+    node.pendingInitialScroll = false;
+    if (!initial && delta == 0) return;
+    View view = node.view;
+    boolean horizontal = view instanceof HorizontalScrollView;
+    int x = initial ? node.initialScrollX : view.getScrollX();
+    int y = initial ? node.initialScrollY : view.getScrollY();
+    int adjustedX = horizontal ? node.scrollAnchorOffset + delta : x;
+    int adjustedY = horizontal ? y : node.scrollAnchorOffset + delta;
+    boolean toStart = !initial && node.scrollAnchorThreshold >= 0
+        && node.scrollAnchorOffset <= node.scrollAnchorThreshold;
+    if (view instanceof NativeScrollView) {
+      NativeScrollView scroll = (NativeScrollView) view;
+      scroll.scrollToPreservingMomentum(adjustedX, adjustedY);
+      if (toStart) scroll.reactSmoothScrollTo(0, 0);
+    } else {
+      view.scrollTo(adjustedX, adjustedY);
+      if (toStart) {
+        if (horizontal) ((HorizontalScrollView) view).smoothScrollTo(0, 0);
+        else ((ScrollView) view).smoothScrollTo(0, 0);
+      }
+    }
+  }
+
+  void configureInput(long handle, String json) {
+    try {
+      mountPropertiesChanged = true;
+      JSONObject props = new JSONObject(json);
+      putViewProperties(inputProps, handle, props);
+      Node node = nodes.get(handle);
+      if (node != null && node.view instanceof PeachEditText)
+        ((PeachEditText) node.view).configure(props);
+    } catch (JSONException exception) {
+      throw new IllegalArgumentException("Invalid Android text input props", exception);
+    }
+  }
+
+  void configureDateInput(long handle, byte[] bytes) {
+    PeachContainerRecord record = new PeachContainerRecord(bytes);
+    View view = view(handle);
+    if (record.flag()) {
+      PeachDOMDateInput.Props props = new PeachDOMDateInput.Props(record);
+      putViewProperties(dateInputProps, handle, props);
+      if (view instanceof PeachDOMDateInput) ((PeachDOMDateInput) view).configure(props);
+    } else {
+      removeViewProperties(dateInputProps, handle);
+      if (view instanceof PeachDOMDateInput) ((PeachDOMDateInput) view).close();
+    }
+  }
+
+  void configureSelect(long handle, byte[] bytes) {
+    PeachContainerRecord record = new PeachContainerRecord(bytes);
+    View view = view(handle);
+    if (record.flag()) {
+      PeachDOMSelect.Props props = new PeachDOMSelect.Props(record);
+      putViewProperties(selectProps, handle, props);
+      if (view instanceof PeachDOMSelect) ((PeachDOMSelect) view).configure(props);
+    } else {
+      removeViewProperties(selectProps, handle);
+      if (view instanceof PeachDOMSelect) ((PeachDOMSelect) view).close();
+    }
+  }
+
+  void commandInput(long handle, String name, String json) {
+    try {
+      JSONArray arguments = new JSONArray(json);
+      Node node = nodes.get(handle);
+      if (node != null && node.view instanceof PeachEditText) {
+        applyInputCommand((PeachEditText) node.view, name, arguments);
+      } else {
+        ArrayList<InputCommand> pending = inputCommands.get(handle);
+        if (pending == null) {
+          pending = new ArrayList<>();
+          inputCommands.put(handle, pending);
+        }
+        pending.add(new InputCommand(name, arguments));
+      }
+    } catch (JSONException exception) {
+      throw new IllegalArgumentException("Invalid Android text input command", exception);
+    }
+  }
+
+  private void applyInputCommand(PeachEditText field, String name, JSONArray arguments) {
+    if (!field.isDOMInput() || (!"focus".equals(name) && !"blur".equals(name))) {
+      field.command(name, arguments);
+      return;
+    }
+    if ("focus".equals(name)) domFocusTarget = field;
+    else {
+      if (domFocusTarget == field) domFocusTarget = null;
+      if (field.hasFocus()) domBlurTarget = field;
+    }
+    root.removeCallbacks(applyDOMFocus);
+    root.post(applyDOMFocus);
+  }
+
+  private void applyDOMFocus() {
+    PeachEditText focus = domFocusTarget;
+    PeachEditText blur = domBlurTarget;
+    domFocusTarget = null;
+    domBlurTarget = null;
+    applyingDOMFocus = true;
+    try {
+      if (focus != null && focus.isAttachedToWindow() && focus.isEnabled()) {
+        if (!focus.hasFocus()) focus.focusInput();
+      } else if (blur != null && blur.hasFocus()) {
+        root.setFocusableInTouchMode(true);
+        root.requestFocus();
+        blur.blurInput();
+      }
+    } finally {
+      applyingDOMFocus = false;
+    }
+  }
+
+  void releaseInput(long handle) {
+    if (inputProps.get(handle) != null) mountPropertiesChanged = true;
+    removeViewProperties(inputProps, handle);
+    inputCommands.remove(handle);
+  }
+
+  void configureKeyboardGesture(long handle, boolean show, boolean dismiss,
+      boolean followsFinger, boolean boxNone, double offset) {
+    KeyboardGesture props = new KeyboardGesture(show, dismiss, followsFinger, boxNone, offset);
+    putViewProperties(keyboardGestures, handle, props);
+    Node node = nodes.get(handle);
+    if (node != null && node.view instanceof PeachKeyboardGestureArea)
+      props.apply((PeachKeyboardGestureArea) node.view);
+  }
+
+  void configureRefresh(long handle, byte[] bytes) {
+    PeachRefreshLayout.Props props = new PeachRefreshLayout.Props(bytes);
+    putViewProperties(refreshProps, handle, props);
+    Node node = nodes.get(handle);
+    if (node != null && node.view instanceof PeachRefreshLayout)
+      ((PeachRefreshLayout) node.view).configure(props);
+  }
+
+  void configureMenuTrigger(long handle, int activation) {
+    putViewProperties(menuTriggers, handle, activation);
+    View view = view(handle);
+    if (view instanceof PeachMenu.Trigger) ((PeachMenu.Trigger) view).configure(activation);
+  }
+
+  void configureContextMenu(long owner, long trigger, boolean enabled) {
+    if (enabled) putViewProperties(contextMenus, trigger, owner);
+    else {
+      if (contextMenus.get(trigger, 0L) != owner) return;
+      removeViewProperties(contextMenus, trigger);
+    }
+    View anchor = view(trigger);
+    if (anchor != null) setContextMenuAction(anchor, trigger, enabled ? owner : 0);
+  }
+
+  boolean hasContextMenus() { return contextMenus.size() != 0; }
+
+  private void setContextMenuAction(View anchor, long trigger, long owner) {
+    AccessibilityActionCompat action = AccessibilityActionCompat.ACTION_LONG_CLICK;
+    if (owner == 0) ViewCompat.removeAccessibilityAction(anchor, action.getId());
+    else ViewCompat.replaceAccessibilityAction(anchor, action, null, (view, args) -> {
+      openContextMenu(owner, trigger);
+      return true;
+    });
+  }
+
+  private void openContextMenu(long owner, long trigger) {
+    containerEvents.send(owner, "open", "{\"trigger\":" + trigger + "}");
+  }
+
+  void beginContextPress(long[] path, MotionEvent event) {
+    for (long trigger : path) {
+      long owner = contextMenus.get(trigger, 0L);
+      if (owner == 0) continue;
+      View anchor = view(trigger);
+      if (anchor == null) continue;
+      contextPress.begin(anchor, down -> {
+        if (contextMenus.get(trigger, 0L) == owner && view(trigger) == anchor) {
+          takeLongPress.accept(root, down);
+          openContextMenu(owner, trigger);
+        }
+      }, event);
+      return;
+    }
+  }
+
+  void updateContextPress(MotionEvent event) { contextPress.touch(event); }
+
+  void cancelContextPress() { contextPress.cancel(); }
+
+  void configureProgress(long handle, byte[] bytes) {
+    PeachProgressBar.Props props = new PeachProgressBar.Props(bytes);
+    putViewProperties(progressProps, handle, props);
+    View view = view(handle);
+    if (view instanceof PeachProgressBar) ((PeachProgressBar) view).configure(props);
+  }
+
+  void configureSwitch(long handle, String json) {
+    if (json == null) {
+      removeViewProperties(switchProps, handle);
+      return;
+    }
+    try {
+      JSONObject props = new JSONObject(json);
+      putViewProperties(switchProps, handle, props);
+      View view = view(handle);
+      if (view instanceof PeachSwitch) ((PeachSwitch) view).configure(props);
+    } catch (JSONException exception) {
+      throw new IllegalArgumentException("Invalid Android switch properties", exception);
+    }
+  }
+
+  void configurePager(long handle, byte[] bytes) {
+    PeachPager.Props props = new PeachPager.Props(bytes);
+    putViewProperties(pagerProps, handle, props);
+    View view = view(handle);
+    if (view instanceof PeachPager) ((PeachPager) view).configure(props);
+  }
+
+  void commandPager(long handle, String name, String json) {
+    if (pagerProps.get(handle) == null) return;
+    try {
+      JSONObject payload = new JSONObject(json);
+      Consumer<PeachPager> command;
+      if ("setScrollEnabledImperatively".equals(name)) {
+        boolean enabled = payload.getBoolean("value");
+        command = pager -> pager.setScrollEnabled(enabled);
+      } else {
+        int index = payload.getInt("value");
+        command = pager -> pager.setPage(index, "setPage".equals(name));
+      }
+      ArrayList<Consumer<PeachPager>> commands = pagerCommands.get(handle);
+      if (commands == null) {
+        commands = new ArrayList<>();
+        pagerCommands.put(handle, commands);
+      }
+      commands.add(command);
+    } catch (JSONException exception) {
+      throw new IllegalArgumentException("Invalid Android pager command", exception);
+    }
+  }
+
+  void configureTabs(long handle, byte[] bytes) {
+    putViewProperties(tabsProps, handle, new PeachTabs.Props(bytes));
+    dirtyTabs.put(handle, true);
+  }
+
+  void configureScrollMarker(long handle) { putViewProperties(scrollMarkers, handle, true); }
+
+  void configureReservedRegions(long handle) { putViewProperties(reservedRegions, handle, true); }
+
+  void configureCamera(long handle, byte[] bytes) {
+    CameraProps props = new CameraProps(bytes);
+    putViewProperties(cameraProps, handle, props);
+    View view = view(handle);
+    if (view instanceof CameraView) ((CameraView) view).configure(props);
+  }
+
+  void cameraCommand(long handle, String command, String json) {
+    try {
+      JSONObject args = new JSONObject(json);
+      int requestId = args.getInt("requestId");
+      View view = view(handle);
+      if (view instanceof CameraView) {
+        CameraView camera = (CameraView) view;
+        switch (command) {
+          case "takePicture":
+            camera.takePicture(requestId, args.getDouble("quality"), args.getBoolean("base64"));
+            break;
+          case "startRecording":
+            camera.startRecording(requestId, args.getBoolean("audio"));
+            break;
+          case "stopRecording":
+            camera.stopRecording(requestId);
+            break;
+          default:
+            throw new IllegalArgumentException("Unknown camera command " + command);
+        }
+      } else {
+        containerEvents.send(handle, command.equals("takePicture") ? "onNativeCameraPicture" : "onNativeCameraRecording",
+            "{\"requestId\":" + requestId + ",\"error\":\"E_CAMERA_NOT_READY: Camera is not mounted\"}");
+      }
+    } catch (JSONException exception) {
+      throw new IllegalArgumentException("Invalid Android camera capture arguments", exception);
+    }
+  }
+
+  void configureToolbar(long handle, byte[] bytes) {
+    PeachStackToolbar.Props props = new PeachStackToolbar.Props(bytes);
+    putViewProperties(toolbarProps, handle, props);
+    View view = view(handle);
+    if (view instanceof PeachStackToolbar) ((PeachStackToolbar) view).configure(props);
+  }
+
+  void configureWebView(long handle, byte[] bytes) {
+    PeachWebView.Props props = new PeachWebView.Props(bytes);
+    putViewProperties(webViewProps, handle, props);
+    View view = view(handle);
+    if (view instanceof WebViewHost) ((WebViewHost) view).content.configure(props);
+  }
+
+  void commandWebView(long handle, String command, String json) {
+    View view = view(handle);
+    if (!(view instanceof WebViewHost)) return;
+    try {
+      ((WebViewHost) view).content.command(command, new JSONArray(json));
+    } catch (JSONException exception) {
+      throw new IllegalArgumentException("Invalid Android WebView command", exception);
+    }
+  }
+
+  void closeWebViews() {
+    for (int i = 0; i < webViewProps.size(); i++) {
+      View view = view(webViewProps.keyAt(i));
+      if (view instanceof WebViewHost) ((WebViewHost) view).content.close();
+    }
+  }
+
+  void configureVideo(long handle, byte[] bytes) {
+    VideoProps props = new VideoProps(bytes);
+    putViewProperties(videoProps, handle, props);
+    View view = view(handle);
+    if (view instanceof VideoView) ((VideoView) view).configure(props);
+  }
+
+  void closeVideoViews() {
+    for (int i = 0; i < videoProps.size(); i++) {
+      View view = view(videoProps.keyAt(i));
+      if (view instanceof VideoView) ((VideoView) view).close();
+    }
+  }
+
+  void configureViewFeedback(long handle, String json) {
+    try {
+      mountPropertiesChanged = true;
+      JSONObject props = new JSONObject(json);
+      JSONObject background = props.optJSONObject("background");
+      JSONObject foreground = props.optJSONObject("foreground");
+      if (background == null && foreground == null) {
+        removeViewProperties(feedback, handle);
+        View view = view(handle);
+        if (view != null) {
+          view.setBackground(null);
+          view.setForeground(null);
+        }
+      } else {
+        PeachActivity activity = (PeachActivity) root.getContext();
+        putViewProperties(feedback, handle, new ViewFeedback(
+            activity.createViewDrawable(background), activity.createViewDrawable(foreground)));
+      }
+    } catch (JSONException exception) {
+      throw new IllegalArgumentException("Invalid Android drawable properties", exception);
+    }
+  }
+
+  void configureCompose(long handle, byte[] bytes) {
+    Map<String, Object> props = new PeachContainerRecord(bytes).properties();
+    putViewProperties(composeProps, handle, props);
+    View view = view(handle);
+    if (view instanceof ComposeView) ((ComposeView) view).configure(props);
+  }
+
+  void configureKotlinSource(long handle, byte[] bytes) {
+    KotlinSourceProps props = new KotlinSourceProps(bytes);
+    putViewProperties(kotlinSourceProps, handle, props);
+    View view = view(handle);
+    if (view instanceof KotlinSourceView) ((KotlinSourceView) view).configure(props);
+  }
+
+  void configureEffect(long handle, String kind, byte[] props) {
+    putViewProperties(effects, handle, new EffectProps(kind, props));
+    Node node = nodes.get(handle);
+    if (node != null && node.effect != null) node.effect.update.accept(props);
+  }
+
+  void closeComposeViews() {
+    for (int i = 0; i < composeProps.size(); i++) {
+      Node node = nodes.get(composeProps.keyAt(i));
+      if (node != null && node.view instanceof ComposeView) {
+        detach(node);
+        ((ComposeView) node.view).dispose();
+      }
+    }
+  }
+
+  void closeKotlinSourceViews() {
+    for (int i = 0; i < kotlinSourceProps.size(); i++) {
+      Node node = nodes.get(kotlinSourceProps.keyAt(i));
+      if (node != null && node.view instanceof KotlinSourceView) {
+        detach(node);
+        ((KotlinSourceView) node.view).dispose();
+      }
+    }
+  }
+
+  void configureSheet(long handle, byte[] bytes) {
+    putViewProperties(sheetProps, handle, new PeachBottomSheet.Props(bytes));
+    dirtySheets.put(handle, true);
+  }
+
+  void configureSwipeRow(long handle, byte[] bytes) {
+    PeachSwipeRow.Props props = new PeachSwipeRow.Props(bytes);
+    putViewProperties(swipeRows, handle, props);
+    View view = view(handle);
+    if (view instanceof PeachSwipeRow) ((PeachSwipeRow) view).configure(props);
+  }
+
+  // tooltip_record.h: the text, or absent to remove it
+  void configureTooltip(long handle, byte[] bytes) {
+    String text = new PeachContainerRecord(bytes).string("");
+    if (text.isEmpty()) removeViewProperties(tooltipText, handle);
+    else putViewProperties(tooltipText, handle, text);
+    View view = view(handle);
+    if (view != null) TooltipCompat.setTooltipText(view, tooltipText.get(handle));
+  }
+
+  void configureDOMPresentation(long handle, byte[] bytes) {
+    putViewProperties(domPresentationProps, handle, new PeachDOMPresentation.Props(bytes));
+    dirtyDOMPresentations.put(handle, true);
+  }
+
+  void closePresentations() {
+    for (int i = 0; i < sheetProps.size(); i++) {
+      View view = view(sheetProps.keyAt(i));
+      if (view instanceof PeachBottomSheet) ((PeachBottomSheet) view).close();
+    }
+    for (int i = 0; i < domPresentationProps.size(); i++) {
+      View view = view(domPresentationProps.keyAt(i));
+      if (view instanceof PeachDOMPresentation) ((PeachDOMPresentation) view).close();
+    }
+  }
+
+  void configureStack(long handle, long current, long previous, long leaving, boolean active) {
+    putViewProperties(stacks, handle, new StackScreens(current, previous, leaving, active));
+    if (!active) predictiveBack.remove(view(handle));
+  }
+
+  void startPredictiveBack() {
+    ViewGroup target = null;
+    StackScreens screens = null;
+    long handle = 0;
+    int deepest = -1;
+    for (int i = 0; i < stacks.size(); i++) {
+      StackScreens candidate = stacks.valueAt(i);
+      View stack = view(stacks.keyAt(i));
+      if (!candidate.active || candidate.previous == 0 || !(stack instanceof ViewGroup)
+          || !stack.isShown() || view(candidate.current) == null || view(candidate.previous) == null)
+        continue;
+      int depth = 0;
+      for (ViewParent parent = stack.getParent(); parent != null; parent = parent.getParent()) depth++;
+      if (depth > deepest) {
+        deepest = depth;
+        target = (ViewGroup) stack;
+        screens = candidate;
+        handle = stacks.keyAt(i);
+      }
+    }
+    if (screens == null) return;
+    stackTransition.end(handle);
+    predictiveBack.start(target, view(screens.current), view(screens.previous));
+  }
+
+  View view(long handle) {
+    Node node = nodes.get(handle);
+    return node == null ? null : node.view;
+  }
+
+  double[] pagerPageOffset(long handle) {
+    Node node = nodes.get(handle);
+    return node == null || node.pagerParent == null ? null : node.pagerParent.pageOffset(node.view);
+  }
+
+  private void detach(Node node) {
+    if (node.seek != null) node.seek.stop(false);
+    node.pagerParent = null;
+    if (node.composeParent != null) {
+      node.composeParent.remove((ComposeView) node.view);
+      node.composeParent = null;
+    } else if (node.view.getParent() instanceof ViewGroup) {
+      ((ViewGroup) node.view.getParent()).removeView(node.view);
+    }
+  }
+
+  private void unmount(Node node) {
+    View view = node.view;
+    if (view == activeSwipeRow) activeSwipeRow = null;
+    if (view instanceof PeachBottomSheet) ((PeachBottomSheet) view).close();
+    if (view instanceof PeachDOMPresentation) ((PeachDOMPresentation) view).close();
+    if (view instanceof WebViewHost) ((WebViewHost) view).content.close();
+    if (view instanceof VideoView) ((VideoView) view).close();
+    if (node.image != 0 && view instanceof ImageView) {
+      node.image = 0;
+      clearImage((ImageView) view);
+    }
+    detach(node);
+    if (view instanceof ComposeView) ((ComposeView) view).dispose();
+    if (view instanceof KotlinSourceView) ((KotlinSourceView) view).dispose();
+    if (view instanceof CameraView) ((CameraView) view).dispose();
+    if (view instanceof ReservedRegionsView) ((ReservedRegionsView) view).dispose.run();
+  }
+
+  private void node(long handle, long parentHandle, int kind, boolean horizontal,
+                    int accessibility, int interfaceStyle,
+                    double x, double y, double width, double height, float opacity,
+                    int background, int foreground, float fontSize, int fontWeight, boolean clips,
+                    int image, boolean pixelated, boolean imageRepeat, double imageX, double imageY,
+                    double imageWidth, double imageHeight, float[] transform, long backgroundRevision,
+                    double scrollShift, double scrollAnchorThreshold,
+                    double scrollX, double scrollY, long inlineTextRevision, float[] radii,
+                    float outlineWidth, float outlineOffset, int outlineColor, int outlineStyle,
+                    double drawnWidth, double drawnHeight) {
+    Node parent = nodes.get(parentHandle);
+    if (parentHandle != 0 && (parent == null || parent.revision != revision)) return;
+    if (interfaceStyle == INTERFACE_INHERIT && parent != null) interfaceStyle = parent.interfaceStyle;
+    ComposeView composeParent = parent != null && parent.view instanceof ComposeView
+        ? (ComposeView) parent.view : null;
+    PeachPager pagerParent = parent != null && parent.view instanceof PeachPager
+        ? (PeachPager) parent.view : null;
+    FrameLayout container = parent == null ? root : parent.children;
+    if (container == null && composeParent == null && pagerParent == null) return;
+    int index = parent == null ? nextRootChild++ : parent.nextChild++;
+    Node node = nodes.get(handle);
+    JSONObject input = inputProps.get(handle);
+    boolean wasInput = node != null && node.view instanceof PeachEditText;
+    boolean newInput = input != null && !wasInput;
+    boolean releasedInput = input == null && wasInput;
+    int scroll = kind == SCROLL ? scrollFlags(handle) : 0;
+    boolean changeAxis = node != null && kind == SCROLL
+        && horizontal != (node.view instanceof HorizontalScrollView);
+    boolean appearanceChanged = node != null && node.interfaceStyle != interfaceStyle;
+    boolean replace = node == null || newInput || releasedInput || changeAxis || appearanceChanged;
+    boolean inline = inlineTextRevision != 0 && !accessibilityEnabled;
+    if (kind == TEXT && node != null) {
+      if (!inline && node.view instanceof PeachText.InlineLabel) replace = true;
+      if ((inline || accessibilityEnabled) && node.view instanceof PeachText.ParagraphLabel) replace = true;
+    }
+    if (!replace && (checkViewTypes || viewTypesChanged)) {
+      boolean changedDateInput = (dateInputProps.get(handle) != null)
+          != (node != null && node.view instanceof PeachDOMDateInput);
+      boolean changedSelect = (selectProps.get(handle) != null)
+          != (node != null && node.view instanceof PeachDOMSelect);
+      boolean newGesture = keyboardGestures.get(handle) != null
+          && (node == null || !(node.view instanceof PeachKeyboardGestureArea));
+      boolean newRefresh = refreshProps.get(handle) != null
+          && (node == null || !(node.view instanceof PeachRefreshLayout));
+      boolean newSwipe = swipeRows.get(handle) != null
+          && (node == null || !(node.view instanceof PeachSwipeRow));
+      boolean newMenu = menuTriggers.get(handle) != null
+          && (node == null || !(node.view instanceof PeachMenu.Trigger));
+      boolean newProgress = progressProps.get(handle) != null
+          && (node == null || !(node.view instanceof PeachProgressBar));
+      boolean newSwitch = switchProps.get(handle) != null
+          && (node == null || !(node.view instanceof PeachSwitch));
+      boolean newTabs = tabsProps.get(handle) != null &&
+          (node == null || !(node.view instanceof PeachTabs || node.view instanceof PeachTabs.Inline));
+      boolean newPager = pagerProps.get(handle) != null && (node == null || !(node.view instanceof PeachPager));
+      boolean newMarker = scrollMarkers.get(handle) != null
+          && (node == null || !(node.view instanceof ScrollMarker));
+      boolean newRegions = reservedRegions.get(handle) != null
+          && (node == null || !(node.view instanceof ReservedRegionsView));
+      boolean newSheet = sheetProps.get(handle) != null && (node == null || !(node.view instanceof PeachBottomSheet));
+      boolean newDOMPresentation = domPresentationProps.get(handle) != null
+          && (node == null || !(node.view instanceof PeachDOMPresentation));
+      boolean newToolbar = toolbarProps.get(handle) != null
+          && (node == null || !(node.view instanceof PeachStackToolbar));
+      boolean newCompose = composeProps.get(handle) != null
+          && (node == null || !(node.view instanceof ComposeView));
+      boolean newKotlinSource = kotlinSourceProps.get(handle) != null
+          && (node == null || !(node.view instanceof KotlinSourceView));
+      boolean newCamera = cameraProps.get(handle) != null
+          && (node == null || !(node.view instanceof CameraView));
+      boolean newVideo = videoProps.get(handle) != null
+          && (node == null || !(node.view instanceof VideoView));
+      boolean newEffect = effects.get(handle) != null && (node == null || node.effect == null);
+      boolean newWebView = webViewProps.get(handle) != null
+          && (node == null || !(node.view instanceof WebViewHost));
+      boolean newGPUCanvas = node != null && kind == IMAGE && gpuCanvases.get(handle) != null
+          && !(node.view instanceof GPUCanvasHost);
+      boolean changedDrawing = node != null
+          && (drawings.get(handle) != null) != (node.view instanceof PeachDrawing);
+      replace = changedDateInput || changedSelect || newGesture || newRefresh || newMenu || newSwipe
+          || newProgress || newSwitch || newTabs || newMarker || newSheet || newDOMPresentation || newToolbar || newWebView
+          || newCompose || newKotlinSource || newEffect || newPager || newRegions || newCamera || newVideo
+          || newGPUCanvas || changedDrawing;
+    }
+    PeachEditText previousInput = null;
+    boolean restoreFocus = false;
+    if (replace) {
+      if (node != null) {
+        if (wasInput && input != null) {
+          previousInput = (PeachEditText) node.view;
+          restoreFocus = previousInput.hasFocus();
+          previousInput.setOnFocusChangeListener(null);
+        }
+        unmount(node);
+      }
+      node = create(handle, kind, horizontal, inline, appearanceContext(interfaceStyle));
+      node.interfaceStyle = interfaceStyle;
+      if (kind == SCROLL) {
+        node.appliedScrollShift = pixels(scrollShift);
+        if (scrollX != 0 || scrollY != 0) {
+          node.pendingInitialScroll = true;
+          node.initialScrollX = pixels(scrollX);
+          node.initialScrollY = pixels(scrollY);
+        }
+      }
+      if (!(node.view instanceof ComposeView) && !(node.view instanceof KotlinSourceView))
+        node.view.setAccessibilityDelegate(new PeachAccessibility(() -> core, handle, target -> {
+          Node mounted = nodes.get(target);
+          return mounted == null ? null : mounted.view;
+        }));
+      node.handle = handle;
+      nodes.put(handle, node);
+      long contextMenu = contextMenus.get(handle, 0L);
+      if (contextMenu != 0) setContextMenuAction(node.view, handle, contextMenu);
+      String tooltip = tooltipText.get(handle);
+      if (tooltip != null) TooltipCompat.setTooltipText(node.view, tooltip);
+    }
+    node.revision = revision;
+    node.parentHandle = parentHandle;
+    node.nextChild = 0;
+
+    View view = node.view;
+    if (kind != SCROLL && node.children != null)
+      node.children.scrollTo(pixels(scrollX), pixels(scrollY));
+    if (composeParent != null) {
+      if (!(view instanceof ComposeView))
+        throw new IllegalArgumentException("Compose nodes can only contain Compose children");
+      if (node.composeParent != composeParent) detach(node);
+      composeParent.place((ComposeView) view, index);
+      node.composeParent = composeParent;
+      return;
+    }
+    if (pagerParent != null) {
+      if (node.pagerParent != pagerParent) detach(node);
+      pagerParent.placePage(view);
+      node.pagerParent = pagerParent;
+    } else {
+      if (node.composeParent != null || node.pagerParent != null) detach(node);
+      ViewGroup previous = (ViewGroup) view.getParent();
+      if (previous != container || container.getChildAt(index) != view) {
+        if (previous != null) previous.removeView(view);
+        container.addView(view, index);
+      }
+    }
+
+    int left = pixels(x);
+    int top = pixels(y);
+    int pixelWidth = Math.max(0, pixels(x + width) - left);
+    int pixelHeight = Math.max(0, pixels(y + height) - top);
+    if (parent != null && parent.view instanceof PeachPopup) {
+      left = 0;
+      top = 0;
+    }
+    FrameLayout.LayoutParams frame = (FrameLayout.LayoutParams) view.getLayoutParams();
+    if (frame == null || frame.width != pixelWidth || frame.height != pixelHeight
+        || frame.leftMargin != left || frame.topMargin != top) {
+      boolean move = frame != null && frame.width == pixelWidth && frame.height == pixelHeight
+          && view.getClass() == FrameLayout.class
+          && container != null && container.getClass() == FrameLayout.class && view.getParent() == container
+          && view.isLaidOut() && !view.isLayoutRequested()
+          && view.getLeft() == frame.leftMargin && view.getTop() == frame.topMargin
+          && view.getWidth() == frame.width && view.getHeight() == frame.height;
+      if (frame == null) frame = new FrameLayout.LayoutParams(pixelWidth, pixelHeight);
+      frame.width = pixelWidth;
+      frame.height = pixelHeight;
+      frame.gravity = Gravity.TOP | Gravity.LEFT;
+      frame.leftMargin = left;
+      frame.topMargin = top;
+      if (move) view.layout(left, top, left + pixelWidth, top + pixelHeight);
+      else view.setLayoutParams(frame);
+      if (parent != null && parent.view instanceof PeachPopup)
+        ((PeachPopup) parent.view).scheduleLayout();
+    }
+    applyTransform(node, transform);
+    view.setAlpha(opacity);
+    boolean styledBackground = radii != null || backgroundRevision != 0
+        || (outlineWidth > 0 && Color.alpha(outlineColor) > 0);
+    if (styledBackground != (node.background != null) || backgroundRevision != node.backgroundRevision
+        || (backgroundRevision != 0 && (width != node.backgroundWidth || height != node.backgroundHeight))) {
+      node.background = styledBackground
+          ? PeachBackground.create(core, handle, backgroundRevision != 0, metrics.density, images) : null;
+      node.backgroundRevision = backgroundRevision;
+      node.backgroundWidth = width;
+      node.backgroundHeight = height;
+    }
+    if (node.background != null) {
+      node.background.setColor(background);
+      node.background.setRadii(radii, metrics.density);
+      node.background.setOutline(outlineWidth * metrics.density, outlineOffset * metrics.density,
+          outlineColor, outlineStyle);
+    }
+    ViewFeedback viewFeedback = feedback.get(handle);
+    if (viewFeedback != null) viewFeedback.apply(view, node.background, background);
+    else if (node.background == null) {
+      if (background != Color.TRANSPARENT || view.getClass() != FrameLayout.class || view.getBackground() != null)
+        view.setBackgroundColor(background);
+    } else if (view.getBackground() != node.background) view.setBackground(node.background);
+    updateDrawnSurface(node, pixelWidth, pixelHeight, drawnWidth, drawnHeight);
+    if (kind == SCROLL) {
+      node.scrollShift = pixels(scrollShift);
+      node.scrollAnchorThreshold = scrollAnchorThreshold < 0 ? -1 : pixels(scrollAnchorThreshold);
+      if ((node.pendingInitialScroll || node.scrollShift != node.appliedScrollShift)
+          && scrollAnchors.get(handle) != node) {
+        // android can clamp the offset when it lays out the new content extent.
+        node.scrollAnchorOffset = node.pendingInitialScroll
+            ? (view instanceof HorizontalScrollView ? node.initialScrollX : node.initialScrollY)
+            : (view instanceof HorizontalScrollView ? view.getScrollX() : view.getScrollY());
+        scrollAnchors.put(handle, node);
+      }
+      view.setOverScrollMode((scroll & SCROLL_NO_BOUNCE) == 0
+          ? View.OVER_SCROLL_IF_CONTENT_SCROLLS : View.OVER_SCROLL_NEVER);
+      view.setNestedScrollingEnabled((scroll & SCROLL_NESTED) != 0);
+    }
+    PeachAccessibility.setImportance(view, accessibility);
+    if (kind == SCROLL) view.setClipToOutline(clips);
+    if (node.children != null) {
+      node.children.setClipChildren(clips);
+      if (kind != SCROLL) node.children.setClipToOutline(clips);
+    }
+
+    if (kind == TEXT && view instanceof PeachText.InlineLabel) {
+      ((PeachText.InlineLabel) view).update(core, handle, inlineTextRevision, foreground);
+    } else if (view instanceof PeachText.ParagraphLabel) {
+      readParagraph(node, handle);
+      ((PeachText.ParagraphLabel) view).update(core, handle, node.paragraph, metrics.density);
+    } else if (view instanceof TextView && !(view instanceof PeachSwitch)) {
+      TextView label = (TextView) view;
+      if (label instanceof PeachText.Label && ((PeachText.Label) label).updateInline(core,
+          handle, inlineTextRevision, foreground, accessibilityEnabled)) {
+        node.paragraph = null;
+        return;
+      }
+      if (label instanceof PeachText.Label)
+        ((PeachText.Label) label).updateSelection(core, handle, metrics.density);
+      if (replace && input != null) {
+        PeachEditText field = (PeachEditText) label;
+        field.configure(input);
+        if (previousInput != null) field.restoreEditor(previousInput, restoreFocus);
+        else if (input.optBoolean("autoFocus")) field.focusInput();
+        ArrayList<InputCommand> pending = inputCommands.get(handle);
+        inputCommands.remove(handle);
+        if (pending != null)
+          for (InputCommand command : pending)
+            applyInputCommand(field, command.name, command.arguments);
+      }
+      PeachText.Paragraph paragraph = readParagraph(node, handle);
+      if (label instanceof PeachEditText) {
+        PeachEditText field = (PeachEditText) label;
+        label.setTextColor(foreground);
+        float fontPixels = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, fontSize, metrics);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_PX, (float) Math.ceil(fontPixels));
+        label.setTypeface(Typeface.create(Typeface.DEFAULT, fontWeight, false));
+        if (node.paragraph != null) field.applyParagraph(node.paragraph, metrics.density);
+        field.applyDOMPadding(core, metrics.density);
+      } else if (label instanceof PeachDOMPicker) {
+        label.setTextColor(foreground);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSize);
+        label.setTypeface(Typeface.create(Typeface.DEFAULT, fontWeight, false));
+        ((PeachDOMPicker) label).applyDOMPadding(core, handle, metrics.density);
+      } else if (paragraph != null) paragraph.apply(label, metrics.density, true);
+    } else if (view instanceof PeachVector) {
+      ((PeachVector) view).update(core, handle, pixelWidth, pixelHeight, metrics.density);
+    } else if (view instanceof PictureView) {
+      PictureView picture = (PictureView) view;
+      picture.setRepeat(imageRepeat);
+      PeachImageLoader.Picture drawable = image == 0 ? null : images.apply(image);
+      if (node.pixelated != pixelated) {
+        node.pixelated = pixelated;
+        if (picture.getDrawable() instanceof BitmapDrawable)
+          picture.getDrawable().setFilterBitmap(!pixelated && node.imageFilter);
+        picture.invalidate();
+      }
+      if (node.image != image) {
+        node.image = image;
+        clearImage(picture);
+        Node mounted = node;
+        if (drawable != null) imageLoader.draw(drawable, decoded -> {
+          if (mounted.image != image || picture.getDrawable() != null) return;
+          if (decoded instanceof BitmapDrawable) {
+            mounted.imageFilter = ((BitmapDrawable) decoded).isFilterBitmap();
+            if (mounted.pixelated) decoded.setFilterBitmap(false);
+          }
+          picture.setImageDrawable(decoded);
+          if (decoded instanceof Animatable) ((Animatable) decoded).start();
+        });
+      }
+      if (drawable != null) {
+        float density = metrics.density;
+        Matrix matrix = new Matrix();
+        matrix.setScale((float) (imageWidth * density / drawable.width),
+                        (float) (imageHeight * density / drawable.height));
+        matrix.postTranslate((float) (imageX * density), (float) (imageY * density));
+        picture.setImageMatrix(matrix);
+      }
+    }
+  }
+
+  void applyTextFades(long handle, int[] fades) {
+    Node node = nodes.get(handle);
+    if (node == null) return;
+    if (node.view instanceof PeachText.ParagraphLabel)
+      ((PeachText.ParagraphLabel) node.view).applyFades(fades);
+    else if (node.view instanceof PeachText.Label)
+      ((PeachText.Label) node.view).applyFades(fades);
+  }
+
+  private void updateDrawnSurface(Node node, int width, int height, double contentWidth, double contentHeight) {
+    if (contentWidth < 0 || contentHeight < 0) {
+      if (node.drawn != null) {
+        node.children.removeView(node.drawn);
+        node.children.setMinimumWidth(0);
+        node.children.setMinimumHeight(0);
+        node.drawn = null;
+      }
+      return;
+    }
+    if (node.drawn == null) {
+      node.drawn = new PeachDrawnSurface((PeachActivity) root.getContext(), root, core,
+          publishedSurface, node.handle, this::view);
+      node.children.addView(node.drawn, new FrameLayout.LayoutParams(width, height));
+    } else {
+      ViewGroup.LayoutParams frame = node.drawn.getLayoutParams();
+      if (frame.width != width || frame.height != height) {
+        frame.width = width;
+        frame.height = height;
+        node.drawn.setLayoutParams(frame);
+      }
+    }
+    if (node.view != node.children) {
+      int extentWidth = pixels(contentWidth);
+      int extentHeight = pixels(contentHeight);
+      if (node.children.getMinimumWidth() != extentWidth) node.children.setMinimumWidth(extentWidth);
+      if (node.children.getMinimumHeight() != extentHeight) node.children.setMinimumHeight(extentHeight);
+    }
+    node.drawn.position(node.view.getScrollX(), node.view.getScrollY());
+  }
+
+  private PeachText.Paragraph readParagraph(Node node, long handle) {
+    PeachText.Paragraph previous = node.paragraph;
+    PeachText.Paragraph paragraph = PeachText.read(core, handle,
+        previous == null ? -1 : previous.revision, previous == null ? -1 : previous.paintRevision);
+    if (paragraph != null) node.paragraph = paragraph;
+    return paragraph;
+  }
+
+  private void applyTransform(Node node, float[] values) {
+    if (values != null) {
+      float density = metrics.density;
+      values[Matrix.MTRANS_X] *= density;
+      values[Matrix.MTRANS_Y] *= density;
+      values[Matrix.MPERSP_0] /= density;
+      values[Matrix.MPERSP_1] /= density;
+    }
+    if (Arrays.equals(node.transform, values)) return;
+    node.transform = values;
+    boolean translationOnly = values == null ||
+        (values[Matrix.MSCALE_X] == 1 && values[Matrix.MSCALE_Y] == 1 &&
+         values[Matrix.MSKEW_X] == 0 && values[Matrix.MSKEW_Y] == 0 &&
+         values[Matrix.MPERSP_0] == 0 && values[Matrix.MPERSP_1] == 0 &&
+         values[Matrix.MPERSP_2] == 1);
+    // translation properties also invalidate Android's accessibility subtree.
+    if (translationOnly && node.animationMatrix) node.view.setAnimationMatrix(null);
+    node.view.setTranslationX(translationOnly && values != null ? values[Matrix.MTRANS_X] : 0);
+    node.view.setTranslationY(translationOnly && values != null ? values[Matrix.MTRANS_Y] : 0);
+    if (!translationOnly) {
+      transformMatrix.setValues(values);
+      node.view.setAnimationMatrix(transformMatrix);
+    }
+    node.animationMatrix = !translationOnly;
+  }
+
+  private void clearImage(ImageView image) {
+    if (image.getDrawable() instanceof Animatable) ((Animatable) image.getDrawable()).stop();
+    image.setImageDrawable(null);
+  }
+
+  private int pixels(double dp) {
+    return (int) Math.round(dp * metrics.density);
+  }
+}

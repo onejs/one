@@ -1,0 +1,359 @@
+#include "../peach_core_accessibility.h"
+#include "../peach_core_image.h"
+#include "../peach_core_layers.h"
+#include "../peach_core_mount.h"
+#include "../peach_core_vector.h"
+#include "../closure/android-text.h"
+#include "../core/core.h"
+#include "../mount/stream.h"
+#include "../style/outline_style.h"
+#include "../../native/composite/layer_types.h"
+#include "../../native/core/vector/picture.h"
+#include "../../native/scene_table.h"
+#include "include/core/SkCanvas.h"
+#include "include/core/SkColorSpace.h"
+#include "include/core/SkImageInfo.h"
+#include "include/core/SkSurface.h"
+#include "peach_core_closure_fields.h"
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <android/bitmap.h>
+#include <cmath>
+#include <cstring>
+#include <jni.h>
+#include <string>
+#include <vector>
+
+namespace {
+constexpr jint kMountUnchanged = -1;
+using MountState = std::array<jlong, 8>;
+
+struct Mount {
+  JNIEnv* env;
+  jobject view;
+  jmethodID node;
+  peach_core* core;
+  bool accessibility;
+  bool drawnScopes;
+};
+
+template <typename Channel>
+jint color(const Channel rgba[4]) {
+  const auto channel = [](double value) {
+    return static_cast<uint32_t>(std::lround(std::clamp(value, 0., 1.) * 255));
+  };
+  return static_cast<jint>(channel(rgba[3]) << 24 | channel(rgba[0]) << 16 |
+                           channel(rgba[1]) << 8 | channel(rgba[2]));
+}
+
+void visit(void* user, const peach_mount_node* node) {
+  auto& mount = *static_cast<Mount*>(user);
+  auto* env = mount.env;
+  if (env->ExceptionCheck()) return;
+  const auto displayContents = [&](int slot) {
+    const auto& layout = mount.core->cold[slot].layout();
+    const auto display = peach_core_style::k_display;
+    return layout.unit[display] && layout.value[display] == PEACH_ENUM_display_contents;
+  };
+  const int slot = peach_core_impl::slotOf(mount.core, node->node);
+  if (displayContents(slot)) return;
+  auto parentHandle = node->parent;
+  int parent = parentHandle ? peach_core_impl::slotOf(mount.core, parentHandle) : -1;
+  while (parent >= 0 && displayContents(parent)) {
+    parent = mount.core->table->integers(parent)[peach_scene::kParent];
+    parentHandle = parent < 0 || parent == mount.core->active->container
+        ? PEACH_NODE_NONE : mount.core->table->handle(parent);
+  }
+  const bool horizontal = node->kind == PEACH_NODE_SCROLL && mount.core->active->input->props(slot).horizontal;
+  const bool drawn = mount.drawnScopes && peach_core_impl::layersDrawsContent(mount.core, node->node);
+  peach_image_draw image{};
+  if (node->kind == PEACH_NODE_IMAGE) peach_image_read(mount.core, node->node, &image);
+  peach_accessibility_record semantic{};
+  if (mount.accessibility) peach_accessibility_read(mount.core, node->node, &semantic);
+  if (semantic.role || semantic.label.len || semantic.action_count)
+    semantic.flags |= PEACH_ACCESSIBILITY_ELEMENT;
+  const auto& frame = node->frame;
+  const auto& place = image.place;
+  const auto weight = node->font_weight > 0 ? static_cast<jint>(node->font_weight) : 400;
+  const jlong inlineRevision = node->kind == PEACH_NODE_TEXT
+      ? peach_core_impl::painterAndroidTextRevision(mount.core, node->node) : 0;
+  jfloatArray radii = nullptr;
+  if (std::any_of(node->corner_radii, node->corner_radii + 4, [](double radius) { return radius > 0; })) {
+    radii = env->NewFloatArray(4);
+    if (!radii) return;
+    jfloat values[4];
+    std::copy_n(node->corner_radii, 4, values);
+    env->SetFloatArrayRegion(radii, 0, 4, values);
+  }
+  jfloatArray transform = nullptr;
+  if (node->transform) {
+    transform = env->NewFloatArray(9);
+    if (!transform) {
+      if (radii) env->DeleteLocalRef(radii);
+      return;
+    }
+    jfloat values[9];
+    std::copy_n(node->transform, 9, values);
+    env->SetFloatArrayRegion(transform, 0, 9, values);
+  }
+  const auto& outline = peach_core_impl::outlineStyleRecord(mount.core->outlineStyles, mount.core, slot);
+  const auto outlineColor = outline.width > 0 ? color(outline.color) : 0;
+  env->CallVoidMethod(mount.view, mount.node, static_cast<jlong>(node->node),
+      static_cast<jlong>(parentHandle), static_cast<jint>(node->kind),
+      static_cast<jboolean>(horizontal),
+      static_cast<jint>(semantic.flags), static_cast<jint>(node->interface_style),
+      frame.x, frame.y, frame.width, frame.height, node->opacity,
+      color(node->background), color(node->color), node->font_size, weight,
+      static_cast<jboolean>(node->clips != 0), static_cast<jint>(image.resource),
+      static_cast<jboolean>(image.resource && peach_core_impl::imagePixelated(mount.core, node->node)),
+      static_cast<jboolean>(image.repeat),
+      place.x, place.y, place.width, place.height, transform,
+      static_cast<jlong>(node->background_revision), node->scroll_shift, node->scroll_anchor_threshold,
+      node->scroll_x, node->scroll_y, inlineRevision, radii, static_cast<jfloat>(outline.width),
+      static_cast<jfloat>(outline.offset), outlineColor, static_cast<jint>(outline.style),
+      drawn ? peach_core_impl::scrollContentExtent(mount.core, slot, true) : -1.,
+      drawn ? peach_core_impl::scrollContentExtent(mount.core, slot, false) : -1.);
+  if (transform) env->DeleteLocalRef(transform);
+  if (radii) env->DeleteLocalRef(radii);
+}
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
+    JNIEnv* env, jobject view, jlong core, jint surface, jboolean accessibility,
+    jlongArray publishedState, jboolean canReuse, jboolean drawnScopes) {
+  auto* instance = reinterpret_cast<peach_core*>(core);
+  const auto surfaceId = static_cast<peach_surface>(surface);
+  const peach_core_impl::SurfaceScope scope(instance, surfaceId);
+  if (!scope) return PEACH_E_INVALID;
+  if (instance->active->transaction) return PEACH_E_STATE;
+  const bool pendingLayout = instance->active->commitLayoutPending || instance->active->leafLayoutPending;
+  const auto& active = *instance->active;
+  const bool selectingText = active.selection.anchor.node || active.selection.focus.node
+      || !active.selection.ranges.empty() || !active.cssTextPaint.empty();
+  const MountState state{std::bit_cast<jlong>(instance->paintGen),
+      std::bit_cast<jlong>(instance->boundsGen), static_cast<jlong>(active.transactionGeneration),
+      static_cast<jlong>(active.root), static_cast<jlong>(active.container),
+      static_cast<jlong>(active.device.dark), static_cast<jlong>(selectingText),
+      static_cast<jlong>(active.mountAppearanceGeneration)};
+  if (canReuse && !selectingText && !pendingLayout) {
+    MountState previous;
+    env->GetLongArrayRegion(publishedState, 0, previous.size(), previous.data());
+    if (env->ExceptionCheck()) return PEACH_E_HOST;
+    if (state == previous) return kMountUnchanged;
+  }
+  const auto type = env->GetObjectClass(view);
+  const auto node = env->GetMethodID(type, "node", "(JJIZIIDDDDFIIFIZIZZDDDD[FJDDDDJ[FFFIIDD)V");
+  env->DeleteLocalRef(type);
+  if (!node) return PEACH_E_HOST;
+  Mount mount{env, view, node, instance, accessibility != JNI_FALSE, drawnScopes != JNI_FALSE};
+  const auto result = peach_core_impl::readMount(instance, surfaceId, visit, &mount, mount.drawnScopes);
+  if (result == PEACH_OK && !env->ExceptionCheck())
+    env->SetLongArrayRegion(publishedState, 0, state.size(), state.data());
+  return result;
+}
+
+extern "C" JNIEXPORT jdoubleArray JNICALL Java_dev_peach_core_PeachBackground_read(
+    JNIEnv* env, jclass, jlong handle, jlong node) {
+  auto* core = reinterpret_cast<peach_core*>(handle);
+  const peach_core_impl::SurfaceScope scope(core, static_cast<peach_node>(node));
+  const int slot = peach_core_impl::slotOf(core, node);
+  if (slot < 0 || !scope) return nullptr;
+  std::vector<double> words;
+  peach_core_impl::painterGradientPaint(core, slot, words);
+  const auto* d = core->table->doubles(slot);
+  if ((core->table->integers(slot)[peach_scene::kPaintBits] & peach_scene::kPaintBorder) &&
+      std::any_of(d + peach_scene::kBorderWidths, d + peach_scene::kBorderWidths + 4, [](double width) { return width > 0; })) {
+    const auto* colors = core->table->floats(slot) + peach_scene::kBorderColors;
+    words.insert(words.end(), {double(peach_composite::kPaintBorderItem), 21});
+    words.insert(words.end(), d + peach_scene::kBorderWidths, d + peach_scene::kBorderWidths + 4);
+    words.insert(words.end(), colors, colors + 16);
+    words.push_back((core->table->integers(slot)[peach_scene::kPaintBits] >> peach_scene::kPaintBorderStyleShift) &
+        peach_scene::kPaintBorderStyleMask);
+  }
+  if (words.empty()) return nullptr;
+  const auto result = env->NewDoubleArray(words.size());
+  if (result) env->SetDoubleArrayRegion(result, 0, words.size(), words.data());
+  return result;
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachVector_raster(
+    JNIEnv* env, jclass, jlong handle, jlong node, jlong previous, jobject bitmap, jfloat density) {
+  const uint8_t* bytes = nullptr;
+  size_t length = 0;
+  uint64_t revision = 0;
+  if (peach_vector_read(reinterpret_cast<peach_core*>(handle), node, &bytes, &length, &revision) != PEACH_OK
+      || revision == static_cast<uint64_t>(previous)) return previous;
+
+  AndroidBitmapInfo bitmapInfo{};
+  void* pixels = nullptr;
+  if (AndroidBitmap_getInfo(env, bitmap, &bitmapInfo) != ANDROID_BITMAP_RESULT_SUCCESS ||
+      bitmapInfo.format != ANDROID_BITMAP_FORMAT_RGBA_8888 ||
+      AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) return previous;
+  const auto info = SkImageInfo::Make(bitmapInfo.width, bitmapInfo.height, kRGBA_8888_SkColorType,
+      kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
+  auto surface = SkSurfaces::WrapPixels(info, pixels, bitmapInfo.stride);
+  if (surface) {
+    auto* canvas = surface->getCanvas();
+    canvas->clear(SK_ColorTRANSPARENT);
+    canvas->scale(density, density);
+    if (length) {
+      std::vector<double> words(length / sizeof(double));
+      std::memcpy(words.data(), bytes, length);
+      peachDrawVector(canvas, words.data(), words.size(), bitmapInfo.width / density, bitmapInfo.height / density);
+    }
+  }
+  const bool rendered = bool(surface);
+  surface.reset();
+  AndroidBitmap_unlockPixels(env, bitmap);
+  return rendered ? static_cast<jlong>(revision) : previous;
+}
+
+extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachAccessibility_read(
+    JNIEnv* env, jclass, jlong handle, jlong node) {
+  auto* core = reinterpret_cast<peach_core*>(handle);
+  peach_accessibility_record record{};
+  if (peach_accessibility_read(core, node, &record) != PEACH_OK) return nullptr;
+  const auto type = env->FindClass("dev/peach/core/PeachAccessibility$Description");
+  const auto init = env->GetMethodID(type, "<init>", "(II[[B[F[J)V");
+  const auto byteArray = env->FindClass("[B");
+  const auto fields = env->NewObjectArray(5 + 2 * record.action_count, byteArray, nullptr);
+  env->DeleteLocalRef(byteArray);
+  if (!fields) {
+    env->DeleteLocalRef(type);
+    return nullptr;
+  }
+  const auto put = [&](int index, peach_accessibility_string value) {
+    if (!value.len || env->ExceptionCheck()) return;
+    const auto bytes = env->NewByteArray(static_cast<jsize>(value.len));
+    if (!bytes) return;
+    env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(value.len),
+        reinterpret_cast<const jbyte*>(value.utf8));
+    env->SetObjectArrayElement(fields, index, bytes);
+    env->DeleteLocalRef(bytes);
+  };
+  std::string label;
+  if (record.relation_count[PEACH_ACCESSIBILITY_LABELLED_BY] ||
+      record.html_label == PEACH_ACCESSIBILITY_HTML_LABELABLE ||
+      record.html_label == PEACH_ACCESSIBILITY_HTML_FIELDSET ||
+      (!record.label.len && (record.flags & PEACH_ACCESSIBILITY_ELEMENT))) {
+    label.resize(peach_accessibility_label(core, node, nullptr, 0));
+    peach_accessibility_label(core, node, label.data(), label.size());
+    record.label = {label.data(), label.size()};
+  }
+  std::string hint;
+  if (record.relation_count[PEACH_ACCESSIBILITY_DESCRIBED_BY]) {
+    hint.resize(peach_accessibility_description(core, node, nullptr, 0));
+    peach_accessibility_description(core, node, hint.data(), hint.size());
+    record.hint = {hint.data(), hint.size()};
+  }
+  put(0, record.label);
+  put(1, record.hint);
+  put(2, record.value);
+  put(3, record.identifier);
+  put(4, record.semantic_role);
+  for (uint32_t i = 0; i < record.action_count; i++) {
+    peach_accessibility_action action{};
+    if (peach_accessibility_action_read(core, node, i, &action) != PEACH_OK) continue;
+    put(5 + 2 * i, action.name);
+    put(6 + 2 * i, action.label);
+  }
+  const auto range = record.has_range ? env->NewFloatArray(3) : nullptr;
+  if (range) {
+    const jfloat values[] = {static_cast<jfloat>(record.range[0]), static_cast<jfloat>(record.range[1]),
+        static_cast<jfloat>(record.range[2])};
+    env->SetFloatArrayRegion(range, 0, 3, values);
+  }
+  const auto labelCount = peach_accessibility_relation(core, node, PEACH_ACCESSIBILITY_LABELLED_BY, nullptr, 0);
+  const auto labels = labelCount ? env->NewLongArray(labelCount) : nullptr;
+  if (labels) {
+    std::vector<peach_node> handles(labelCount);
+    peach_accessibility_relation(core, node, PEACH_ACCESSIBILITY_LABELLED_BY, handles.data(), handles.size());
+    const std::vector<jlong> labelsAsLongs(handles.begin(), handles.end());
+    env->SetLongArrayRegion(labels, 0, labelsAsLongs.size(), labelsAsLongs.data());
+  }
+  const auto result = env->ExceptionCheck() ? nullptr :
+      env->NewObject(type, init, static_cast<jint>(record.flags), static_cast<jint>(record.role), fields, range, labels);
+  if (range) env->DeleteLocalRef(range);
+  if (labels) env->DeleteLocalRef(labels);
+  env->DeleteLocalRef(fields);
+  env->DeleteLocalRef(type);
+  return result;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachAccessibility_perform(
+    JNIEnv*, jclass, jlong core, jlong node, jint action) {
+  return peach_accessibility_perform(reinterpret_cast<peach_core*>(core), node, action) == PEACH_OK;
+}
+
+extern "C" JNIEXPORT jlongArray JNICALL Java_dev_peach_core_PeachDrawnAccessibility_read(
+    JNIEnv* env, jclass, jlong handle, jint surface, jlong root, jlongArray published) {
+  std::array<jlong, 3> previous;
+  env->GetLongArrayRegion(published, 0, previous.size(), previous.data());
+  if (env->ExceptionCheck()) return nullptr;
+  peach_layer_accessibility_revision revision{
+      static_cast<uint64_t>(previous[0]), static_cast<uint64_t>(previous[1]),
+      std::bit_cast<double>(previous[2])};
+  std::vector<jlong> rows;
+  const auto status = peach_layers_accessibility(reinterpret_cast<peach_core*>(handle),
+      static_cast<peach_surface>(surface), static_cast<peach_node>(root), &revision,
+      [](void* user, const peach_layer_accessibility_node* node) {
+        auto& rows = *static_cast<std::vector<jlong>*>(user);
+        const auto& rect = node->bounds;
+        rows.insert(rows.end(), {static_cast<jlong>(node->node), static_cast<jlong>(node->parent),
+            std::bit_cast<jlong>(rect.x), std::bit_cast<jlong>(rect.y),
+            std::bit_cast<jlong>(rect.x + rect.width), std::bit_cast<jlong>(rect.y + rect.height),
+            node->kind == PEACH_NODE_TEXT ? 1 : 0});
+      }, &rows);
+  if (status != PEACH_OK) return env->NewLongArray(0);
+  const std::array<jlong, 3> next{static_cast<jlong>(revision.projection),
+      static_cast<jlong>(revision.transaction), std::bit_cast<jlong>(revision.bounds)};
+  if (next == previous) return nullptr;
+  const auto result = env->NewLongArray(rows.size());
+  if (!result) return nullptr;
+  if (!rows.empty()) env->SetLongArrayRegion(result, 0, rows.size(), rows.data());
+  if (!env->ExceptionCheck()) env->SetLongArrayRegion(published, 0, next.size(), next.data());
+  return result;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_peach_core_PeachDrawnAccessibility_readText(
+    JNIEnv* env, jclass, jlong handle, jlong node) {
+  auto* core = reinterpret_cast<peach_core*>(handle);
+  const auto length = peach_accessibility_text(core, node, nullptr, 0);
+  if (!length) return nullptr;
+  std::string text(length, '\0');
+  peach_accessibility_text(core, node, text.data(), text.size());
+  const auto result = env->NewByteArray(length);
+  if (result)
+    env->SetByteArrayRegion(result, 0, length, reinterpret_cast<const jbyte*>(text.data()));
+  return result;
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL Java_dev_peach_core_PeachWorldAccessibility_read(
+    JNIEnv* env, jclass, jlong core, jlong node) {
+  const auto entities = peach::hit::worldElements(reinterpret_cast<peach_core*>(core), node);
+  const auto type = env->FindClass("dev/peach/core/PeachWorldAccessibility$Entity");
+  if (!type) return nullptr;
+  const auto constructor = env->GetMethodID(type, "<init>", "(J[BDDDD)V");
+  const auto result = env->NewObjectArray(static_cast<jsize>(entities.size()), type, nullptr);
+  for (jsize i = 0; result && constructor && i < entities.size() && !env->ExceptionCheck(); ++i) {
+    const auto& element = entities[i];
+    const jsize length = static_cast<jsize>(element.label.size());
+    const auto label = env->NewByteArray(length);
+    if (!label) break;
+    env->SetByteArrayRegion(label, 0, length, reinterpret_cast<const jbyte*>(element.label.data()));
+    const auto& box = element.bounds;
+    const auto value = env->NewObject(type, constructor, static_cast<jlong>(element.hit.entity), label,
+        box.x, box.y, box.width, box.height);
+    if (value) env->SetObjectArrayElement(result, i, value);
+    env->DeleteLocalRef(value);
+    env->DeleteLocalRef(label);
+  }
+  env->DeleteLocalRef(type);
+  return result;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachWorldAccessibility_activate(
+    JNIEnv*, jclass, jlong core, jlong node, jlong entity) {
+  return peach::hit::activateWorldEntity(reinterpret_cast<peach_core*>(core), node, uint32_t(entity));
+}

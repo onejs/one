@@ -1,0 +1,1 @@
+import{useCallback as l}from"react";function o(e){return"get"in e&&typeof e.get=="function"}function s(e,n="y"){if(e)return o(e)?n==="x"?{x:e}:{y:e}:e.x||e.y?e:void 0}function i(e,n){let r=s(e),u=r?.x,t=r?.y;return l(f=>{if(!(f===null||!u&&!t))return n(f,{x:u,y:t})},[n,u,t])}export{s as resolveScrollOffset,i as useScrollOffsetMount};

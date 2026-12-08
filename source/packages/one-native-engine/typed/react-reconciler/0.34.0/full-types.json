@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "name": "react-reconciler",
+  "version": "0.34.0",
+  "when": {
+    "process.env.NODE_ENV": "production"
+  },
+  "basis": {},
+  "lay": {
+    "cjs/react-reconciler.production.js": "41abaf7360ca299162ee0366112e431d365e35a1cee2b2488b9dc382593d1faa"
+  },
+  "needs": []
+}

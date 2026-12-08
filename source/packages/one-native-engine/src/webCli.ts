@@ -1,0 +1,515 @@
+#!/usr/bin/env bun
+import { existsSync } from 'node:fs'
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, join, relative, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { bunExecutable } from '@one/bundler/bun-process'
+import { frameworkFile, frameworkModule } from '@one/bundler/framework-files'
+import {
+  iosReleaseSelection,
+  macBuildFlags,
+  oneCommandUsage,
+  oneErrorMessage,
+  parseOneArguments,
+} from '../../one-v3/src/cli/cliArguments'
+import type { StandaloneCli } from './cliUpgrade'
+
+type OneRelease = {
+  root: URL
+  copyTypes(destination: string): Promise<void>
+  metadata: { version: string } | StandaloneCli
+}
+
+// editors, the type checker, and coding agents read declarations and bundled docs
+// from the project, so an app needs neither package.json nor node_modules
+async function materializeTypes(root: string, release: OneRelease) {
+  const types = join(root, '.one/types')
+  const stamp = await readFile(new URL('types/stamp', release.root), 'utf8')
+  const docsSource = new URL('docs', release.root)
+  const docs = join(root, '.one/docs')
+  if (
+    !existsSync(join(types, 'stamp')) ||
+    (await readFile(join(types, 'stamp'), 'utf8')) !== stamp
+  ) {
+    await rm(types, { recursive: true, force: true })
+    await release.copyTypes(types)
+    if (existsSync(docsSource)) {
+      await rm(docs, { recursive: true, force: true })
+      await cp(docsSource, docs, { recursive: true })
+    }
+    await writeFile(join(root, '.one/.gitignore'), '*\n')
+  } else if (existsSync(docsSource) && !existsSync(docs)) {
+    await cp(docsSource, docs, { recursive: true })
+  }
+  if (!existsSync(join(root, 'tsconfig.json')))
+    await writeFile(
+      join(root, 'tsconfig.json'),
+      JSON.stringify({ extends: './.one/types/tsconfig/app.json' }, null, 2) + '\n',
+    )
+}
+
+const defaultPort = 3000
+const sourceDevCompiler = pathToFileURL(
+  frameworkFile('packages/peach-engine/core-abi/apple/dev.ts'),
+)
+
+function printServerUrl(url: URL) {
+  const address = new URL(url)
+  if (address.hostname === '0.0.0.0') address.hostname = '127.0.0.1'
+  if (address.hostname === '[::]') address.hostname = '[::1]'
+  console.log(address.href)
+}
+
+type Invocation = Exclude<ReturnType<typeof parseOneArguments>, { help: string }>
+
+export async function runOne(
+  args: string[],
+  release?: OneRelease,
+  publishUpdateFromSource?: (args: string[]) => Promise<unknown>,
+) {
+  try {
+    if (process.send && args[0] === 'one:postcss') {
+      const { runPostcssWorker } = await import('@one/bundler/postcss')
+      await runPostcssWorker(args.slice(1))
+      return
+    }
+    const invocation = parseOneArguments(args)
+    if (invocation.help !== undefined) {
+      console.log(invocation.help)
+      return
+    }
+    await runCommand(invocation, release, publishUpdateFromSource)
+  } catch (error) {
+    console.error(oneErrorMessage(error))
+    process.exitCode = 1
+  }
+}
+
+async function runCommand(
+  { command, values, positionals, commandArgs }: Invocation,
+  release?: OneRelease,
+  publishUpdateFromSource?: (args: string[]) => Promise<unknown>,
+) {
+  const root = resolve(values.root)
+  const releaseRoot = release?.root
+  const metadata = release?.metadata
+  if (command === 'version') {
+    console.log(`one v${metadata?.version ?? '0.0.0-dev'}`)
+    return
+  }
+  if (command === 'upgrade') {
+    const { runOneUpgrade } = await import('./cliUpgrade')
+    await runOneUpgrade(values, metadata && 'channel' in metadata ? metadata : undefined)
+    return
+  }
+  if (command === 'updates') {
+    if (publishUpdateFromSource) {
+      await publishUpdateFromSource(commandArgs)
+    } else {
+      const { runNativeUpdatePublish } = await import('./nativeRelease')
+      process.exitCode = await runNativeUpdatePublish(root, releaseRoot, commandArgs)
+    }
+    return
+  }
+  if (command === 'generate') {
+    const { generateFramework } = await import('../../one-v3/src/build/generate')
+    const result = await generateFramework({ root })
+    const count = result.routes.length
+    const directory = relative(root, dirname(result.swift))
+    console.log(`Generated ${count} ${count === 1 ? 'route' : 'routes'} in ${directory}`)
+    return
+  }
+  if (command === 'release') {
+    iosReleaseSelection(values)
+    const { nativeBuildPackages, runNativeBuild, runNativeProgram } =
+      await import('./nativeRelease')
+    const { entry, runtime } = await nativeBuildPackages(root, releaseRoot, 'ios')
+    const options = [...commandArgs]
+    if (!values['device-app']) {
+      const app = runNativeBuild(
+        root,
+        entry,
+        'ios',
+        runtime ? ['--runtime', runtime] : [],
+      )
+      options.unshift('--device-app', app)
+    }
+    const output = runNativeProgram(
+      process.cwd(),
+      [join(dirname(entry), '../dist/ios-release.js'), ...options],
+      'iOS release failed',
+    )
+    if (output) console.log(output)
+    return
+  }
+  if (command === 'profile') {
+    const { profileNative } = await import('../../one-v3/src/profiling/perfNative')
+    process.exitCode = await profileNative(values)
+    return
+  }
+  if (command === 'diagnose') {
+    const { runDiagnoseNative } =
+      await import('../../one-v3/src/profiling/diagnoseNative')
+    process.exitCode = await runDiagnoseNative(values)
+    return
+  }
+  if (
+    (command !== 'build' || values.target !== 'macos') &&
+    (values['package-only'] !== undefined ||
+      macBuildFlags.some(
+        (name) =>
+          values[name] !== undefined &&
+          !(command === 'dev' && name === 'provisioning-profile'),
+      ))
+  )
+    throw new Error('signing and release options require one build --target macos')
+  const reactCompiler = values['react-compiler']
+  if (reactCompiler !== undefined) {
+    if (reactCompiler !== 'warn' && reactCompiler !== 'error')
+      throw new Error('--react-compiler must be warn or error')
+  }
+  if (command === 'create') {
+    const template = values.template ?? 'default'
+    const [destination] = positionals
+    if (!destination) throw new Error(oneCommandUsage(command))
+    if (template !== 'default' && template !== 'stage')
+      throw new Error('one create --template must be default or stage')
+    if (!release) throw new Error('one create requires the installed framework')
+    const stage =
+      template === 'stage' ? await import('@one/bundler/web-stage') : undefined
+    const runtime = values.runtime
+      ? resolve(values.runtime)
+      : stage &&
+        (await (await import('./nativeRelease')).installWebRuntime(release.root, 'stage'))
+    if (stage && runtime) stage.resolveStageRuntime(runtime)
+    const root = resolve(destination)
+    await mkdir(root)
+    await cp(
+      new URL(template === 'stage' ? 'starter-stage' : 'starter', release.root),
+      root,
+      { recursive: true },
+    )
+    if (stage && runtime) {
+      const target = join(root, stage.stageRuntimeDirectory)
+      await mkdir(target, { recursive: true })
+      await Promise.all(
+        stage.stageRuntimeFiles.map((file) =>
+          cp(join(runtime, file), join(target, file)),
+        ),
+      )
+    }
+    await materializeTypes(root, release)
+    await writeFile(
+      join(root, '.gitignore'),
+      '/.one/\n/dist/\n/generated/\n/node_modules/\n',
+    )
+    if (values.framework)
+      await writeFile(
+        join(root, 'package.json'),
+        JSON.stringify(
+          {
+            name: 'one-app',
+            private: true,
+            type: 'module',
+            scripts: {
+              dev: 'one dev',
+              build: 'one build',
+              serve: 'one serve',
+              check: 'one check',
+              test: 'one test',
+              verify: 'one verify',
+            },
+            dependencies: { one: values.framework },
+          },
+          null,
+          2,
+        ) + '\n',
+      )
+    const directory = /^[\w./-]+$/.test(destination)
+      ? destination
+      : "'" + destination.replaceAll("'", "'\\''") + "'"
+    const enter = directory.startsWith('-') ? 'cd -- ' : 'cd '
+    console.log(`Created ${destination}\n\n  ${enter}${directory}\n  one dev`)
+    return
+  }
+  if (command === 'data') {
+    const [{ runData }, { loadOneOptions }] = await Promise.all([
+      import('../../one-v3/src/data/cli'),
+      import('@one/bundler/project-options'),
+    ])
+    if (releaseRoot) {
+      const path = frameworkModule('packages/one-v3/src/data/index')
+      Bun.plugin({
+        name: 'one:data',
+        setup(build) {
+          build.onResolve({ filter: /^one\/data$/ }, () => ({ path }))
+        },
+      })
+    }
+    const config = await loadOneOptions(root)
+    await runData(root, positionals, values, config.data)
+    return
+  }
+  if (command === 'feedback') {
+    const { feedbackCommand } = await import('./feedbackCommand')
+    await feedbackCommand(root, positionals, values)
+    return
+  }
+  if (command === 'mcp') {
+    const { runMcpServer } = await import('./mcpServer')
+    await runMcpServer({ root, releaseRoot })
+    return
+  }
+  if (command === 'test' || command === 'verify') {
+    const { testCommand, verifyCommand } = await import('./testCommands')
+    const run = command === 'verify' ? verifyCommand : testCommand
+    process.exitCode = await run(
+      {
+        ...values,
+        bundleId: values['bundle-id'],
+        root,
+        paths: positionals,
+      },
+      releaseRoot,
+    )
+    return
+  }
+  if (release && ['check', 'dev', 'build', 'export'].includes(command))
+    await materializeTypes(root, release)
+  if (command === 'check') {
+    const { runCheck } = await import('../../one-v3/src/check')
+    process.exitCode = await runCheck({ ...values, root, reactCompiler })
+    return
+  }
+  const target = command === 'dev' ? values.target : undefined
+  const devTarget =
+    target === 'ios-simulator' || target === 'macos' || target === 'ios'
+      ? target
+      : undefined
+  if (target !== undefined && !devTarget) throw new Error(oneCommandUsage('dev'))
+  if (devTarget && (process.platform !== 'darwin' || process.arch !== 'arm64'))
+    throw new Error('Native development requires an Apple Silicon Mac with Xcode')
+  if (
+    devTarget === 'ios-simulator' &&
+    !Bun.spawnSync(['xcrun', '--find', 'simctl'], {
+      stdout: 'ignore',
+      stderr: 'ignore',
+    }).success
+  )
+    throw new Error('Install Xcode and select it in Xcode Settings under Locations')
+  if (devTarget === 'ios' && (!values.device || !values['provisioning-profile']))
+    throw new Error('iPhone development requires --device and --provisioning-profile')
+  if (
+    command === 'dev' &&
+    values.device &&
+    devTarget !== 'ios-simulator' &&
+    devTarget !== 'ios'
+  )
+    throw new Error('--device requires --target ios or ios-simulator')
+  if (command === 'dev' && values['provisioning-profile'] && devTarget !== 'ios')
+    throw new Error('--provisioning-profile requires --target ios')
+  process.chdir(root)
+  const requestedWebTarget =
+    values.runtime === undefined &&
+    (values.target === 'node' || values.target === 'bun' || values.target === 'workerd')
+      ? values.target
+      : undefined
+  if (
+    (values.target !== undefined || values.runtime !== undefined) &&
+    !requestedWebTarget &&
+    !devTarget
+  ) {
+    const { target, runtime, outdir } = values
+    const {
+      isNativeBuildTarget,
+      nativeBuildPackages,
+      requireLinuxReleaseHost,
+      requireWindowsReleaseHost,
+      runNativeBuild,
+    } = await import('./nativeRelease')
+    if (command !== 'build' || !isNativeBuildTarget(target))
+      throw new Error(oneCommandUsage('build'))
+    const android = target === 'android' || target === 'android-x86_64'
+    const linux = target === 'linux'
+    const windows = target === 'windows'
+    if (linux && !runtime) requireLinuxReleaseHost()
+    if (windows) requireWindowsReleaseHost()
+    // simulator and emulator builds are the fast dev loop; a release build refuses code
+    // that reads a member or export that does not exist
+    if (
+      target !== 'ios-simulator' &&
+      target !== 'android-x86_64' &&
+      existsSync(join(root, 'tsconfig.json'))
+    ) {
+      const { missingMembers } = await import('../../one-v3/src/check')
+      const errors = await missingMembers(
+        root,
+        android ? 'android' : linux || windows || target === 'macos' ? target : 'ios',
+      )
+      if (errors.length) {
+        for (const { file, line, column, message } of errors)
+          console.error(`${file}:${line}:${column} ${message}`)
+        throw new Error(
+          `one build stopped: the app reads ${errors.length} member${errors.length === 1 ? '' : 's'} or export${errors.length === 1 ? '' : 's'} that do not exist`,
+        )
+      }
+    }
+    const { entry, runtime: resolvedRuntime } = await nativeBuildPackages(
+      root,
+      releaseRoot,
+      target,
+      runtime,
+    )
+    const options = [
+      ...(resolvedRuntime ? ['--runtime', resolvedRuntime] : []),
+      ...(outdir ? ['--out', outdir] : []),
+    ]
+    for (const name of macBuildFlags) {
+      const value = values[name]
+      if (value !== undefined) options.push('--' + name, value)
+    }
+    if (values['package-only']) options.push('--package-only')
+    const started = performance.now()
+    const app = runNativeBuild(root, entry, target, options)
+    console.log(
+      `Built ${target} · ${relative(process.cwd(), app)} · ${Math.round(performance.now() - started)} ms`,
+    )
+    return
+  }
+  if (command === 'build' || command === 'export') {
+    const { buildApp, exportStaticApp } = await import('@one/bundler/build-app')
+    const options = {
+      root,
+      outdir: resolve(values.outdir ?? (command === 'export' ? 'dist/static' : 'dist')),
+      basePath: values['base-path'],
+      cacheKey: String(Date.now()),
+    }
+    if (command === 'export') {
+      const exported = await exportStaticApp(options)
+      console.log(`Exported web · ${relative(root, exported) || '.'}`)
+    } else {
+      const started = performance.now()
+      await buildApp({ ...options, target: requestedWebTarget ?? 'bun' })
+      console.log(
+        `Built web · ${relative(root, options.outdir) || '.'} · ${Math.round(performance.now() - started)} ms`,
+      )
+    }
+    return
+  }
+
+  if (command === 'serve') {
+    process.env.NODE_ENV = 'production'
+    const { readEnvironmentFiles } = await import('@one/bundler/project-environment')
+    Object.assign(process.env, readEnvironmentFiles(root, 'production'))
+  }
+  const configuredPort =
+    values.port ??
+    (command === 'serve' ? (process.env.PORT ?? process.env.ONE_PORT) : undefined)
+  const port = configuredPort === undefined ? undefined : Number(configuredPort)
+  if (
+    configuredPort !== undefined &&
+    (!/^\d+$/.test(configuredPort) || Number(configuredPort) > 65535)
+  )
+    throw new Error('--port must be an integer from 0 to 65535')
+  if (command === 'serve') {
+    const { serveProduction } = await import('./productionServe')
+    const { url } = await serveProduction(
+      resolve(values.outdir ?? 'dist'),
+      port ?? defaultPort,
+      process.env.HOST ?? '0.0.0.0',
+    )
+    printServerUrl(url)
+    return
+  }
+
+  const { createWebDevServer } = await import('./web')
+  const { loadOneOptions, loadProjectRoutes } =
+    await import('@one/bundler/project-options')
+  process.env.NODE_ENV = 'development'
+  const oneOptions = await loadOneOptions(root)
+  async function loadNative() {
+    const tools = releaseRoot ? await import('./nativeRelease') : undefined
+    const installed =
+      tools && releaseRoot
+        ? await tools.nativeDevPackages(root, releaseRoot, devTarget)
+        : undefined
+    const compiler: typeof import('peach-engine/core-abi/apple/dev') = await import(
+      installed ? pathToFileURL(installed.entry).href : sourceDevCompiler.href
+    )
+    const runtime = installed?.runtime
+    const host =
+      tools && devTarget && installed && runtime
+        ? {
+            macFacades:
+              devTarget === 'macos'
+                ? compiler.installedAppleDevHost(root, devTarget, runtime).macFacades
+                : undefined,
+            build: async (output: string, url: URL) =>
+              tools.runNativeDevBuild(
+                root,
+                devTarget,
+                installed.entry,
+                runtime,
+                output,
+                url,
+              ),
+          }
+        : undefined
+    return { ...compiler, dependencyRoot: installed?.dependencyRoot, host }
+  }
+  const targetPackages = devTarget ? await loadNative() : undefined
+  const platform = devTarget === 'macos' ? 'macos' : 'ios'
+  const server = await createWebDevServer({
+    root,
+    cacheDir: join(root, '.one/cache/web'),
+    oneOptions,
+    port: port ?? oneOptions.server?.port ?? defaultPort,
+    host: devTarget === 'ios' ? await targetPackages?.deviceServerHost(root) : undefined,
+    native: {
+      platform,
+      async start(serverUrl) {
+        const { createCoreDevRoutes, dependencyRoot, host } =
+          targetPackages ?? (await loadNative())
+        return createCoreDevRoutes({
+          root,
+          platform,
+          dependencyRoot,
+          macFacades: host?.macFacades,
+          bun: releaseRoot ? bunExecutable : undefined,
+          cacheDir: join(root, '.one/cache', platform === 'macos' ? 'macos' : 'native'),
+          serverUrl,
+        })
+      },
+    },
+  })
+  const stop = async () => {
+    await server.close()
+    process.exit()
+  }
+  process.once('SIGTERM', stop)
+  process.once('SIGINT', stop)
+  printServerUrl(server.url)
+  if (!(await loadProjectRoutes(root, oneOptions)).scan({ platform: 'web' }).paths.length)
+    console.error('No routes yet. Add an index.tsx here, or run one create <directory>.')
+  if (devTarget && targetPackages) {
+    try {
+      const { nativeTargetNames } = await import('./nativeRelease')
+      const appName = await targetPackages.openAppleDevHost({
+        target: devTarget,
+        build: targetPackages.host?.build,
+        provisioningProfile: values['provisioning-profile'],
+        root,
+        serverUrl: server.url,
+        device: values.device,
+      })
+      console.log(
+        `Opened ${appName} on ${nativeTargetNames[devTarget]} · edits reload in place`,
+      )
+    } catch (error) {
+      await server.close()
+      throw error
+    }
+  }
+}
+
+if (import.meta.main) await runOne(process.argv.slice(2))

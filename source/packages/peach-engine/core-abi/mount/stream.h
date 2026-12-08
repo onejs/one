@@ -1,0 +1,48 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "../peach_core_mount.h"
+
+struct peach_core;
+struct peach_rect;
+namespace peach_core_impl {
+struct LayerStream;
+enum class LayerPlatformFact : uint8_t { attachment = 1, input = 2, placement = 4, capture = 8 };
+void layersSetPlatformFact(peach_core*, peach_node, LayerPlatformFact, bool present);
+void layersSetPlatformAttachments(peach_core*, std::span<const peach_node>);
+bool layersHavePlatformAttachments(peach_core*);
+bool layersHasPlatformFact(peach_core*, peach_node, LayerPlatformFact);
+void layersSetAccessibilityClient(peach_core*, peach_surface, bool attached);
+bool layersPending(peach_core* core);
+#if defined(__APPLE__)
+int layersListRowExtent(peach_core* core, int row, peach_rect& frame);
+bool layersListPreparationPending(peach_core* core);
+void layersSetListPreparationPending(peach_core* core, bool pending);
+#endif
+#if defined(__APPLE__)
+bool layersNeedInputView(peach_core* core, int slot);
+bool layersNodeCulled(peach_core* core, int slot);
+#endif
+void layersChanged(peach_core* core, int slot);
+void layersAppearanceChanged(peach_core* core, int slot);
+void layersPaintChanged(peach_core* core, int slot);
+void layersProjectedPlacementChanged(peach_core* core, int slot);
+void layersInlineTintChanged(peach_core* core, int slot);
+void layersTransformChanged(peach_core* core, int slot);
+void layersNativeScrolled(peach_core* core, int slot, double x, double y);
+void layersObserveNativeScroll(peach_core* core, bool paint, bool virtualViews);
+void layersDetachForRetirement(peach_core* core, uint64_t root);
+bool layersAwaitRetirement(peach_core* core, uint64_t node);
+void layersRetire(peach_core* core, int slot);
+// a scroll container's layer_tree.h kOpScrollNode values for the layer node, ScrollValue then its
+// snap offsets with the live slots unset; empty when the slot does not scroll
+void scrollNodeValues(peach_core* core, int slot, double node, std::vector<double>& out);
+void layersDestroy(peach_core* core);
+bool layersDrawsContent(peach_core* core, peach_node node);
+bool layersDrawsNode(peach_core* core, peach_node node);
+peach_status readMount(peach_core* core, peach_surface surface, peach_mount_visit visit,
+    void* user, bool drawnScopes);
+}

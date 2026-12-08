@@ -1,0 +1,862 @@
+#include "Controls.h"
+#include "../peach_core_css.h"
+#include "../../native/core/style/cascade/value_tokens.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <vte/vte.h>
+#include <webkit/webkit.h>
+#include <cstdio>
+#include <dlfcn.h>
+#include <unordered_map>
+#include <utility>
+
+namespace peach::linux_host {
+namespace {
+
+#define PEACH_WEBKIT_API(F) \
+  F(webkit_web_view_new) \
+  F(webkit_web_view_get_type) \
+  F(webkit_web_view_get_user_content_manager) \
+  F(webkit_web_view_get_settings) \
+  F(webkit_settings_set_hardware_acceleration_policy) \
+  F(webkit_web_view_set_background_color) \
+  F(webkit_user_content_manager_register_script_message_handler) \
+  F(webkit_user_script_new_for_world) \
+  F(webkit_user_content_manager_add_script) \
+  F(webkit_user_script_unref) \
+  F(webkit_web_view_load_html)
+
+struct WebKit {
+#define WEBKIT_MEMBER(name) decltype(&::name) name;
+  PEACH_WEBKIT_API(WEBKIT_MEMBER)
+#undef WEBKIT_MEMBER
+};
+
+const WebKit* webKit() {
+  static const auto loaded = []() -> std::unique_ptr<WebKit> {
+    auto* module = dlopen("libwebkitgtk-6.0.so.4", RTLD_NOW | RTLD_LOCAL);
+    if (!module) {
+      std::fprintf(stderr, "GTK iframe: %s\n", dlerror());
+      return {};
+    }
+    auto api = std::make_unique<WebKit>();
+#define WEBKIT_LOAD(name) \
+    api->name = reinterpret_cast<decltype(api->name)>(dlsym(module, #name)); \
+    if (!api->name) { \
+      std::fprintf(stderr, "GTK iframe: missing %s\n", #name); \
+      dlclose(module); \
+      return {}; \
+    }
+    PEACH_WEBKIT_API(WEBKIT_LOAD)
+#undef WEBKIT_LOAD
+    return api;
+  }();
+  return loaded.get();
+}
+#undef PEACH_WEBKIT_API
+
+int utf16Offset(const std::string& text, int characters) {
+  int units = 0;
+  for (const char* ch = text.c_str(); *ch && characters > 0; ch = g_utf8_next_char(ch), --characters)
+    units += g_utf8_get_char(ch) > 0xffff ? 2 : 1;
+  return units;
+}
+
+int characterOffset(const std::string& text, int units) {
+  int characters = 0;
+  for (const char* ch = text.c_str(); *ch && units > 0; ch = g_utf8_next_char(ch), ++characters)
+    units -= g_utf8_get_char(ch) > 0xffff ? 2 : 1;
+  return characters;
+}
+
+peach_rect intersection(const peach_rect& a, const peach_rect& b) {
+  const double x = std::max(a.x, b.x);
+  const double y = std::max(a.y, b.y);
+  return {x, y, std::min(a.x + a.width, b.x + b.width) - x,
+      std::min(a.y + a.height, b.y + b.height) - y};
+}
+
+struct TerminalWidget {
+  VteTerminal parent;
+  void (*resized)(TerminalWidget*);
+  void* user;
+};
+struct TerminalWidgetClass { VteTerminalClass parent; };
+
+G_DEFINE_TYPE(TerminalWidget, terminal_widget, VTE_TYPE_TERMINAL)
+
+void terminal_widget_init(TerminalWidget*) {}
+
+void terminal_widget_class_init(TerminalWidgetClass* klass) {
+  GTK_WIDGET_CLASS(klass)->size_allocate = [](GtkWidget* widget, int width, int height, int baseline) {
+    GTK_WIDGET_CLASS(terminal_widget_parent_class)->size_allocate(widget, width, height, baseline);
+    auto* terminal = reinterpret_cast<TerminalWidget*>(widget);
+    if (terminal->resized) terminal->resized(terminal);
+  };
+}
+
+}  // namespace
+
+struct Controls::Field {
+  Field(Controls& owner, peach_node node, bool multiline) : owner(owner), node(node) {
+    if (multiline) {
+      control = gtk_text_view_new();
+      buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(control));
+      gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(control), GTK_WRAP_WORD_CHAR);
+      auto* scroll = gtk_scrolled_window_new();
+      gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+      gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), control);
+      widget = gtk_overlay_new();
+      gtk_overlay_set_child(GTK_OVERLAY(widget), scroll);
+      placeholder = gtk_label_new("");
+      gtk_widget_add_css_class(placeholder, "dim-label");
+      gtk_widget_set_valign(placeholder, GTK_ALIGN_START);
+      gtk_widget_set_can_target(placeholder, FALSE);
+      gtk_accessible_update_state(GTK_ACCESSIBLE(placeholder), GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
+      gtk_overlay_add_overlay(GTK_OVERLAY(widget), placeholder);
+      g_signal_connect(buffer, "changed", G_CALLBACK(+[](GtkTextBuffer*, Field* self) {
+        self->changed();
+      }), this);
+      g_signal_connect(buffer, "mark-set", G_CALLBACK(+[](GtkTextBuffer* buffer, GtkTextIter*,
+          GtkTextMark* mark, Field* self) {
+        if (mark == gtk_text_buffer_get_insert(buffer) || mark == gtk_text_buffer_get_selection_bound(buffer))
+          self->selectionChanged();
+      }), this);
+      g_signal_connect(buffer, "insert-text", G_CALLBACK(+[](GtkTextBuffer* buffer, GtkTextIter* at,
+          const char* value, int length, Field* self) {
+        if (self->updating) return;
+        if (length == 1 && value[0] == '\n' && self->submitBehavior != "newline") {
+          g_signal_stop_emission_by_name(buffer, "insert-text");
+          self->submit();
+          return;
+        }
+        if (!self->maxLength) return;
+        const int room = std::max(0, self->maxLength - gtk_text_buffer_get_char_count(buffer));
+        if (g_utf8_strlen(value, length) <= room) return;
+        g_signal_stop_emission_by_name(buffer, "insert-text");
+        if (room) gtk_text_buffer_insert(buffer, at, value, g_utf8_offset_to_pointer(value, room) - value);
+      }), this);
+    } else {
+      widget = control = gtk_entry_new();
+      g_signal_connect(control, "changed", G_CALLBACK(+[](GtkEditable*, Field* self) {
+        self->changed();
+      }), this);
+      for (const auto* property : {"notify::cursor-position", "notify::selection-bound"})
+        g_signal_connect(control, property, G_CALLBACK(+[](GObject*, GParamSpec*, Field* self) {
+          self->selectionChanged();
+        }), this);
+      g_signal_connect(control, "activate", G_CALLBACK(+[](GtkEntry*, Field* self) {
+        self->submit();
+      }), this);
+    }
+
+    preeditOwner = multiline ? G_OBJECT(control) : G_OBJECT(gtk_editable_get_delegate(GTK_EDITABLE(control)));
+    textStyle = gtk_css_provider_new();
+    for (auto* styled : {control, multiline ? placeholder : GTK_WIDGET(preeditOwner)})
+      gtk_style_context_add_provider(gtk_widget_get_style_context(styled),
+          GTK_STYLE_PROVIDER(textStyle), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_signal_connect(preeditOwner, "preedit-changed", G_CALLBACK(+[](GObject*, const char* value, Field* self) {
+      self->composing = *value != '\0';
+    }), this);
+    focus = gtk_event_controller_focus_new();
+    g_signal_connect(focus, "enter", G_CALLBACK(+[](GtkEventControllerFocus*, Field* self) {
+      self->send("focus");
+    }), this);
+    g_signal_connect(focus, "leave", G_CALLBACK(+[](GtkEventControllerFocus*, Field* self) {
+      self->blur();
+    }), this);
+    gtk_widget_add_controller(control, focus);
+    keys = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint key, guint,
+        GdkModifierType modifiers, Field* self) -> gboolean {
+      const auto* name = gdk_keyval_name(key);
+      if (name) self->send("keyPress", key == GDK_KEY_Return || key == GDK_KEY_KP_Enter ? "Enter" : name, modifiers);
+      return FALSE;
+    }), this);
+    gtk_widget_add_controller(control, keys);
+
+    gtk_widget_set_child_visible(widget, FALSE);
+    gtk_fixed_put(owner.layer_, widget, 0, 0);
+  }
+
+  ~Field() {
+    g_signal_handlers_disconnect_by_data(focus, this);
+    g_signal_handlers_disconnect_by_data(keys, this);
+    g_signal_handlers_disconnect_by_data(preeditOwner, this);
+    g_signal_handlers_disconnect_by_data(control, this);
+    if (buffer) g_signal_handlers_disconnect_by_data(buffer, this);
+    if (drop) g_signal_handlers_disconnect_by_data(drop, this);
+    auto* root = gtk_widget_get_root(control);
+    auto* focused = root ? gtk_root_get_focus(root) : nullptr;
+    if (focused && (focused == control || gtk_widget_is_ancestor(focused, control)))
+      gtk_widget_grab_focus(owner.canvas_);
+    gtk_fixed_remove(owner.layer_, widget);
+    g_object_unref(textStyle);
+  }
+
+  void updateStyle(peach_core* core, uint64_t generation) {
+    if (styleGeneration == generation) return;
+    styleGeneration = generation;
+    auto style = authoredStyle;
+    peach_css_text_style resolved;
+    if (peach_node_css_text_style(core, node, &resolved)) {
+      const auto value = [&](std::string_view name) {
+        const auto size = peach_node_computed_value(core, node, name.data(), name.size(), nullptr, 0);
+        std::string result(size, '\0');
+        peach_node_computed_value(core, node, name.data(), name.size(), result.data(), size);
+        return result;
+      };
+      style.family = value("font-family");
+      style.weight = value("font-weight");
+      style.align = value("text-align");
+      style.size = resolved.font_size;
+      style.color = GdkRGBA{float(resolved.color[0]), float(resolved.color[1]),
+          float(resolved.color[2]), float(resolved.color[3])};
+    }
+    std::string css;
+    const auto families = peach::css::fontFamilyNames(style.family);
+    for (const auto& family : families) {
+      css += css.empty() ? "font-family:\"" : ",\"";
+      for (auto c : family.name) {
+        if (c == '"' || c == '\\') css += '\\';
+        css += c == '\n' || c == '\r' || c == '\f' ? ' ' : c;
+      }
+      css += '"';
+    }
+    if (!families.empty()) css += ';';
+    if (style.size && std::isfinite(*style.size) && *style.size >= 0)
+      css += "font-size:" + std::to_string(*style.size) + "px;";
+    if (!style.weight.empty()) {
+      int weight = 0;
+      const auto end = style.weight.data() + style.weight.size();
+      const auto parsed = std::from_chars(style.weight.data(), end, weight);
+      if (style.weight == "bold") weight = 700;
+      else if (style.weight == "normal") weight = 400;
+      else if (parsed.ptr != end || parsed.ec != std::errc{}) weight = 0;
+      if (weight >= 1 && weight <= 1000) css += "font-weight:" + std::to_string(weight) + ";";
+    }
+    if (style.color) {
+      auto* color = gdk_rgba_to_string(&*style.color);
+      css += std::string("color:") + color + ";";
+      g_free(color);
+    }
+    if (appliedStyle != css) {
+      appliedStyle = css;
+      gtk_css_provider_load_from_string(textStyle, ("* {" + css + "}").c_str());
+    }
+    const bool center = style.align == "center";
+    const bool rtl = gtk_widget_get_direction(control) == GTK_TEXT_DIR_RTL;
+    const bool trailing = style.align == "end" || style.align == (rtl ? "left" : "right");
+    const float x = center ? 0.5f : trailing ? 1 : 0;
+    if (buffer) {
+      const auto justification = style.align == "justify" ? GTK_JUSTIFY_FILL
+          : center ? GTK_JUSTIFY_CENTER : trailing ? GTK_JUSTIFY_RIGHT : GTK_JUSTIFY_LEFT;
+      gtk_text_view_set_justification(GTK_TEXT_VIEW(control), justification);
+      gtk_label_set_xalign(GTK_LABEL(placeholder), x);
+    } else {
+      gtk_entry_set_alignment(GTK_ENTRY(control), x);
+    }
+  }
+
+  std::string text() const {
+    if (!buffer) return gtk_editable_get_text(GTK_EDITABLE(control));
+    GtkTextIter first, last;
+    gtk_text_buffer_get_bounds(buffer, &first, &last);
+    auto* value = gtk_text_buffer_get_text(buffer, &first, &last, FALSE);
+    std::string result(value);
+    g_free(value);
+    return result;
+  }
+
+  std::pair<int, int> selection() const {
+    int first, last;
+    if (!buffer) {
+      if (!gtk_editable_get_selection_bounds(GTK_EDITABLE(control), &first, &last))
+        first = last = gtk_editable_get_position(GTK_EDITABLE(control));
+    } else {
+      GtkTextIter start, end;
+      if (!gtk_text_buffer_get_selection_bounds(buffer, &start, &end)) {
+        gtk_text_buffer_get_iter_at_mark(buffer, &start, gtk_text_buffer_get_insert(buffer));
+        end = start;
+      }
+      first = gtk_text_iter_get_offset(&start);
+      last = gtk_text_iter_get_offset(&end);
+    }
+    return {first, last};
+  }
+
+  void setText(const std::optional<std::string>& value, int start = -1, int end = -1) {
+    auto current = text();
+    const auto previous = selection();
+    updating = true;
+    if (value && *value != current) {
+      current = *value;
+      if (buffer) gtk_text_buffer_set_text(buffer, current.c_str(), current.size());
+      else gtk_editable_set_text(GTK_EDITABLE(control), current.c_str());
+    }
+    if (start < 0) start = previous.first;
+    else start = characterOffset(current, start);
+    if (end < 0) end = previous.second;
+    else end = characterOffset(current, end);
+    if (buffer) {
+      GtkTextIter first, last;
+      gtk_text_buffer_get_iter_at_offset(buffer, &first, start);
+      gtk_text_buffer_get_iter_at_offset(buffer, &last, end);
+      gtk_text_buffer_select_range(buffer, &last, &first);
+    } else {
+      gtk_editable_select_region(GTK_EDITABLE(control), start, end);
+    }
+    updating = false;
+    updatePlaceholder();
+  }
+
+  void updatePlaceholder() const {
+    if (placeholder) gtk_widget_set_visible(placeholder, gtk_text_buffer_get_char_count(buffer) == 0);
+  }
+
+  void changed() {
+    if (updating) return;
+    ++eventCount;
+    updatePlaceholder();
+    send("change");
+  }
+
+  void selectionChanged() {
+    if (updating) return;
+    const auto next = selection();
+    if (next == lastSelection) return;
+    lastSelection = next;
+    send("selectionChange");
+  }
+
+  void submit() {
+    auto* parent = &owner;
+    const bool blur = submitBehavior == "blurAndSubmit";
+    send("submitEditing");
+    if (blur && parent->canvas_) gtk_widget_grab_focus(parent->canvas_);
+  }
+
+  void blur() {
+    if (updating) return;
+    auto* parent = &owner;
+    const auto target = node;
+    send("blur");
+    const auto current = parent->fields_.find(target);
+    if (current != parent->fields_.end()) current->second->send("endEditing");
+  }
+
+  void send(std::string_view name, std::string_view key = {}, GdkModifierType modifiers = {}) const {
+    if (updating || !owner.emit) return;
+    const auto value = text();
+    const auto [start, end] = selection();
+    owner.emit(node, name, {value, eventCount, utf16Offset(value, start), utf16Offset(value, end),
+        key, modifiers});
+  }
+
+  Controls& owner;
+  peach_node node;
+  GtkWidget *widget = nullptr, *control = nullptr, *placeholder = nullptr;
+  GtkEventController *focus = nullptr, *keys = nullptr;
+  GObject* preeditOwner = nullptr;
+  GtkDropTarget* drop = nullptr;
+  GtkTextBuffer* buffer = nullptr;
+  GtkCssProvider* textStyle = nullptr;
+  TextStyle authoredStyle;
+  std::optional<uint64_t> styleGeneration;
+  std::string appliedStyle;
+  int eventCount = 0, maxLength = 0;
+  bool updating = false, placed = false, pendingFocus = false, composing = false;
+  std::string submitBehavior;
+  std::pair<int, int> lastSelection = {-1, -1};
+};
+
+struct Controls::Toggle {
+  Toggle(Controls& owner, peach_node node) : owner(owner), node(node), widget(gtk_switch_new()) {
+    gtk_widget_set_child_visible(widget, FALSE);
+    gtk_fixed_put(owner.layer_, widget, 0, 0);
+    g_signal_connect(widget, "notify::active", G_CALLBACK(+[](GObject*, GParamSpec*, Toggle* self) {
+      if (!self->updating && self->owner.toggleChanged)
+        self->owner.toggleChanged(self->node, gtk_switch_get_active(GTK_SWITCH(self->widget)));
+    }), this);
+  }
+
+  ~Toggle() { gtk_fixed_remove(owner.layer_, widget); }
+
+  Controls& owner;
+  peach_node node;
+  GtkWidget* widget;
+  bool updating = false, placed = false;
+};
+
+struct Controls::Spinner {
+  explicit Spinner(GtkFixed* owner) : layer(owner), widget(gtk_spinner_new()),
+      style(gtk_css_provider_new()) {
+    gtk_widget_set_can_target(widget, FALSE);
+    gtk_widget_set_child_visible(widget, FALSE);
+    gtk_style_context_add_provider(gtk_widget_get_style_context(widget), GTK_STYLE_PROVIDER(style),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    gtk_fixed_put(layer, widget, 0, 0);
+  }
+
+  ~Spinner() {
+    gtk_fixed_remove(layer, widget);
+    g_object_unref(style);
+  }
+
+  GtkFixed* layer;
+  GtkWidget* widget;
+  GtkCssProvider* style;
+  int size = 16;
+  bool placed = false;
+};
+
+struct Controls::Terminal {
+  Terminal(Controls& owner, peach_node node)
+      : owner(owner), node(node),
+        native(static_cast<TerminalWidget*>(g_object_new(terminal_widget_get_type(), nullptr))) {
+    auto* widget = GTK_WIDGET(native);
+    gtk_widget_set_child_visible(widget, FALSE);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_PROPERTY_LABEL, "Terminal output", -1);
+    gtk_fixed_put(owner.layer_, widget, 0, 0);
+    native->user = this;
+    native->resized = [](TerminalWidget* native) {
+      auto& entry = *static_cast<Terminal*>(native->user);
+      auto* terminal = VTE_TERMINAL(native);
+      const int cols = vte_terminal_get_column_count(terminal);
+      const int rows = vte_terminal_get_row_count(terminal);
+      if (cols == entry.cols && rows == entry.rows) return;
+      entry.cols = cols;
+      entry.rows = rows;
+      if (entry.owner.terminalViewport) entry.owner.terminalViewport(entry.node, cols, rows);
+    };
+    g_signal_connect(widget, "commit", G_CALLBACK(+[](VteTerminal*, const char* bytes,
+        guint size, Terminal* entry) {
+      if (!entry->owner.terminalInput) return;
+      auto* encoded = g_base64_encode(reinterpret_cast<const guchar*>(bytes), size);
+      entry->owner.terminalInput(entry->node, encoded);
+      g_free(encoded);
+    }), this);
+  }
+
+  ~Terminal() { gtk_fixed_remove(owner.layer_, GTK_WIDGET(native)); }
+
+  Controls& owner;
+  peach_node node;
+  TerminalWidget* native;
+  int cols = 0, rows = 0;
+  bool placed = false;
+};
+
+struct Controls::Menu {
+  Menu(Controls& owner, peach_node node) : owner(owner), node(node), widget(gtk_menu_button_new()) {
+    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(widget), "list-add-symbolic");
+    gtk_menu_button_set_has_frame(GTK_MENU_BUTTON(widget), FALSE);
+    gtk_widget_set_child_visible(widget, FALSE);
+    gtk_fixed_put(owner.layer_, widget, 0, 0);
+    auto* actions = g_simple_action_group_new();
+    auto* action = g_simple_action_new("select", G_VARIANT_TYPE_INT32);
+    g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* value, Menu* self) {
+      if (self->owner.menuSelected)
+        self->owner.menuSelected(self->node, g_variant_get_int32(value));
+    }), this);
+    g_action_map_add_action(G_ACTION_MAP(actions), G_ACTION(action));
+    gtk_widget_insert_action_group(widget, "menu", G_ACTION_GROUP(actions));
+    g_object_unref(action);
+    g_object_unref(actions);
+  }
+
+  ~Menu() { gtk_fixed_remove(owner.layer_, widget); }
+
+  Controls& owner;
+  peach_node node;
+  GtkWidget* widget;
+  bool placed = false;
+};
+
+void Controls::menu(peach_node node, const std::string& label, bool enabled,
+    const std::vector<std::string>& items) {
+  auto& entry = menus_[node];
+  if (!entry) entry = std::make_unique<Menu>(*this, node);
+  auto* model = g_menu_new();
+  for (size_t index = 0; index < items.size(); ++index) {
+    auto* item = g_menu_item_new(items[index].c_str(), nullptr);
+    g_menu_item_set_action_and_target(item, "menu.select", "i", int(index));
+    g_menu_append_item(model, item);
+    g_object_unref(item);
+  }
+  gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(entry->widget), G_MENU_MODEL(model));
+  gtk_widget_set_sensitive(entry->widget, enabled);
+  gtk_accessible_update_property(GTK_ACCESSIBLE(entry->widget), GTK_ACCESSIBLE_PROPERTY_LABEL,
+      label.c_str(), -1);
+  g_object_unref(model);
+}
+
+void Controls::setDropEnabled(peach_node node, bool enabled) {
+  const auto entry = fields_.find(node);
+  if (entry == fields_.end()) return;
+  auto& field = *entry->second;
+  if (!field.drop && enabled) {
+    field.drop = gtk_drop_target_new(GDK_TYPE_FILE_LIST, GDK_ACTION_COPY);
+    g_signal_connect(field.drop, "drop", G_CALLBACK(+[](GtkDropTarget*, const GValue* value,
+        double, double, Field* self) -> gboolean {
+      std::vector<std::string> paths;
+      auto* list = static_cast<GdkFileList*>(g_value_get_boxed(value));
+      for (auto* item = gdk_file_list_get_files(list); item; item = item->next) {
+        if (auto* path = g_file_get_path(G_FILE(item->data))) {
+          paths.emplace_back(path);
+          g_free(path);
+        }
+      }
+      if (paths.empty() || !self->owner.filesDropped) return FALSE;
+      self->owner.filesDropped(self->node, paths);
+      return TRUE;
+    }), &field);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(field.drop), GTK_PHASE_CAPTURE);
+    gtk_widget_add_controller(field.control, GTK_EVENT_CONTROLLER(field.drop));
+  } else if (field.drop && !enabled) {
+    gtk_widget_remove_controller(field.control, GTK_EVENT_CONTROLLER(field.drop));
+    field.drop = nullptr;
+  }
+}
+
+struct Controls::IFrame {
+  IFrame(Controls& owner, const WebKit& api, peach_node node, bool software)
+      : owner(owner), api(api), node(node), clip(GTK_OVERLAY(gtk_overlay_new())),
+        view(reinterpret_cast<WebKitWebView*>(api.webkit_web_view_new())),
+        manager(api.webkit_web_view_get_user_content_manager(view)) {
+    if (software)
+      api.webkit_settings_set_hardware_acceleration_policy(
+          api.webkit_web_view_get_settings(view), WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
+    gtk_widget_set_overflow(GTK_WIDGET(clip), GTK_OVERFLOW_HIDDEN);
+    gtk_widget_set_child_visible(GTK_WIDGET(clip), FALSE);
+    gtk_fixed_put(owner.layer_, GTK_WIDGET(clip), 0, 0);
+    gtk_overlay_add_overlay(clip, GTK_WIDGET(view));
+    g_signal_connect(clip, "get-child-position", G_CALLBACK(+[](GtkOverlay*, GtkWidget*,
+        GdkRectangle* rectangle, IFrame* self) -> gboolean {
+      *rectangle = self->viewport;
+      return TRUE;
+    }), this);
+    const GdkRGBA clear{0, 0, 0, 0};
+    api.webkit_web_view_set_background_color(view, &clear);
+    // the frame document cannot post lifecycle events to the host world
+    g_signal_connect(manager, "script-message-received::oneFrameLoad", G_CALLBACK(+[](
+        WebKitUserContentManager*, JSCValue*, IFrame* self) {
+      self->owner.iframeLoaded(self->node);
+    }), this);
+    api.webkit_user_content_manager_register_script_message_handler(manager, "oneFrameLoad", "oneFrame");
+    auto* script = api.webkit_user_script_new_for_world(
+        "addEventListener('load', event => {"
+        "if (event.isTrusted && event.target instanceof HTMLIFrameElement)"
+        "window.webkit.messageHandlers.oneFrameLoad.postMessage(null);"
+        "}, true);",
+        WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+        "oneFrame", nullptr, nullptr);
+    api.webkit_user_content_manager_add_script(manager, script);
+    api.webkit_user_script_unref(script);
+  }
+
+  ~IFrame() {
+    g_signal_handlers_disconnect_by_data(manager, this);
+    g_signal_handlers_disconnect_by_data(clip, this);
+    gtk_fixed_remove(owner.layer_, GTK_WIDGET(clip));
+  }
+
+  void place(const peach_rect& frame, const peach_rect& visible, double opacity) {
+    const bool show = opacity > 0 && visible.width > 0 && visible.height > 0;
+    gtk_widget_set_child_visible(GTK_WIDGET(clip), show);
+    if (!show) return;
+    const GdkRectangle next{int(std::lround(frame.x - visible.x)),
+        int(std::lround(frame.y - visible.y)), int(std::lround(frame.width)),
+        int(std::lround(frame.height))};
+    if (next.x != viewport.x || next.y != viewport.y || next.width != viewport.width ||
+        next.height != viewport.height) {
+      viewport = next;
+      gtk_widget_queue_allocate(GTK_WIDGET(clip));
+    }
+    gtk_widget_set_opacity(GTK_WIDGET(clip), opacity);
+    gtk_widget_set_size_request(GTK_WIDGET(clip), std::lround(visible.width), std::lround(visible.height));
+    gtk_fixed_move(owner.layer_, GTK_WIDGET(clip), visible.x, visible.y);
+  }
+
+  Controls& owner;
+  const WebKit& api;
+  peach_node node;
+  GtkOverlay* clip;
+  WebKitWebView* view;
+  WebKitUserContentManager* manager;
+  GdkRectangle viewport{};
+  std::string document;
+  bool placed = false;
+};
+
+Controls::Controls() = default;
+Controls::~Controls() = default;
+
+GtkWidget* Controls::accessibilityPeer(peach_node node) const {
+  if (const auto field = fields_.find(node); field != fields_.end()) return field->second->control;
+  if (const auto toggle = toggles_.find(node); toggle != toggles_.end()) return toggle->second->widget;
+  if (const auto spinner = spinners_.find(node); spinner != spinners_.end()) return spinner->second->widget;
+  if (const auto terminal = terminals_.find(node); terminal != terminals_.end()) return GTK_WIDGET(terminal->second->native);
+  if (const auto menu = menus_.find(node); menu != menus_.end()) return menu->second->widget;
+  if (const auto frame = iframes_.find(node); frame != iframes_.end()) return GTK_WIDGET(frame->second->view);
+  return nullptr;
+}
+
+bool Controls::composing(peach_node node) const {
+  const auto field = fields_.find(node);
+  return field != fields_.end() && field->second->composing;
+}
+
+void Controls::attach(GtkFixed* layer, GtkWidget* canvas) {
+  layer_ = layer;
+  canvas_ = canvas;
+}
+
+void Controls::detach() {
+  fields_.clear();
+  toggles_.clear();
+  spinners_.clear();
+  terminals_.clear();
+  menus_.clear();
+  iframes_.clear();
+  pendingIFrames_.clear();
+  layer_ = nullptr;
+  canvas_ = nullptr;
+}
+
+void Controls::configure(peach_node node, const Props& props) {
+  auto& field = fields_[node];
+  if (!field || bool(field->buffer) != props.multiline) {
+    field.reset();
+    field = std::make_unique<Field>(*this, node, props.multiline);
+    field->pendingFocus = props.autoFocus;
+  }
+  field->authoredStyle = props.style;
+  field->styleGeneration.reset();
+  field->maxLength = props.maxLength;
+  field->submitBehavior = props.submitBehavior.empty()
+      ? props.multiline ? "newline" : "blurAndSubmit"
+      : props.submitBehavior;
+  gtk_accessible_update_property(GTK_ACCESSIBLE(field->control), GTK_ACCESSIBLE_PROPERTY_LABEL,
+      props.label.empty() ? props.placeholder.c_str() : props.label.c_str(), -1);
+  if (props.multiline) {
+    auto* scroller = GTK_SCROLLED_WINDOW(gtk_overlay_get_child(GTK_OVERLAY(field->widget)));
+    gtk_scrolled_window_set_policy(scroller, GTK_POLICY_NEVER,
+        props.rows == 1 ? GTK_POLICY_EXTERNAL : GTK_POLICY_AUTOMATIC);
+    gtk_label_set_text(GTK_LABEL(field->placeholder), props.placeholder.c_str());
+    gtk_widget_set_valign(field->placeholder, props.rows == 1 ? GTK_ALIGN_CENTER : GTK_ALIGN_START);
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(field->control), props.editable);
+  } else {
+    gtk_entry_set_placeholder_text(GTK_ENTRY(field->control), props.placeholder.c_str());
+    gtk_entry_set_visibility(GTK_ENTRY(field->control), !props.secure);
+    gtk_entry_set_max_length(GTK_ENTRY(field->control), props.maxLength);
+    gtk_editable_set_editable(GTK_EDITABLE(field->control), props.editable);
+  }
+  if (props.eventCount == field->eventCount && props.text && *props.text != field->text())
+    field->setText(props.text);
+  field->updatePlaceholder();
+}
+
+void Controls::command(peach_node node, std::string_view name, int count,
+    const std::optional<std::string>& text, int start, int end) {
+  const auto entry = fields_.find(node);
+  if (entry == fields_.end()) return;
+  auto& field = *entry->second;
+  if (name == "focus") {
+    field.pendingFocus = !gtk_widget_grab_focus(field.control);
+  } else if (name == "blur") {
+    field.pendingFocus = false;
+    if (auto* focus = gtk_root_get_focus(gtk_widget_get_root(canvas_));
+        focus && (focus == field.control || gtk_widget_is_ancestor(focus, field.control)))
+      gtk_widget_grab_focus(canvas_);
+  } else if (name == "setTextAndSelection" && count == field.eventCount) {
+    field.setText(text, start, end);
+  }
+}
+
+bool Controls::fill(peach_node node, const std::string& value) {
+  const auto entry = fields_.find(node);
+  if (entry == fields_.end()) return false;
+  auto& field = *entry->second;
+  const bool editable = field.buffer ? gtk_text_view_get_editable(GTK_TEXT_VIEW(field.control))
+      : gtk_editable_get_editable(GTK_EDITABLE(field.control));
+  if (!editable || !gtk_widget_grab_focus(field.control)) return false;
+  const auto count = g_utf8_strlen(value.c_str(), value.size());
+  const auto next = field.maxLength && count > field.maxLength
+      ? value.substr(0, g_utf8_offset_to_pointer(value.c_str(), field.maxLength) - value.c_str())
+      : value;
+  if (next != field.text()) {
+    field.setText(next);
+    field.changed();
+  }
+  return true;
+}
+
+void Controls::toggle(peach_node node, bool value, bool disabled, const std::string& label,
+    const std::string& hint) {
+  auto& control = toggles_[node];
+  if (!control) control = std::make_unique<Toggle>(*this, node);
+  control->updating = true;
+  gtk_widget_set_sensitive(control->widget, !disabled);
+  gtk_switch_set_active(GTK_SWITCH(control->widget), value);
+  gtk_accessible_update_property(GTK_ACCESSIBLE(control->widget),
+      GTK_ACCESSIBLE_PROPERTY_LABEL, label.c_str(), GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, hint.c_str(), -1);
+  control->updating = false;
+}
+
+void Controls::removeToggle(peach_node node) { toggles_.erase(node); }
+
+void Controls::spinner(peach_node node, bool animating, bool hidesWhenStopped, bool large,
+    std::optional<uint32_t> color) {
+  auto& spinner = spinners_[node];
+  if (!spinner) spinner = std::make_unique<Spinner>(layer_);
+  spinner->size = large ? 32 : 16;
+  char css[64] = "";
+  if (color) {
+    const uint32_t rgba = (*color << 8) | (*color >> 24);
+    std::snprintf(css, sizeof css, "spinner { color: #%08x; }", rgba);
+  }
+  gtk_css_provider_load_from_string(spinner->style, css);
+  gtk_spinner_set_spinning(GTK_SPINNER(spinner->widget), animating);
+  gtk_widget_set_visible(spinner->widget, animating || !hidesWhenStopped);
+}
+
+int Controls::intrinsicSize(peach_node node) const {
+  const auto entry = spinners_.find(node);
+  return entry == spinners_.end() ? 0 : entry->second->size;
+}
+
+void Controls::terminal(peach_node node, bool inputEnabled, const std::string& foreground,
+    const std::string& background) {
+  auto& entry = terminals_[node];
+  if (!entry) entry = std::make_unique<Terminal>(*this, node);
+  auto* terminal = VTE_TERMINAL(entry->native);
+  vte_terminal_set_input_enabled(terminal, inputEnabled);
+  GdkRGBA fg, bg;
+  vte_terminal_set_colors(terminal, gdk_rgba_parse(&fg, foreground.c_str()) ? &fg : nullptr,
+      gdk_rgba_parse(&bg, background.c_str()) ? &bg : nullptr, nullptr, 0);
+}
+
+void Controls::terminalFeed(peach_node node, std::span<const uint8_t> bytes) {
+  const auto entry = terminals_.find(node);
+  if (entry == terminals_.end() || bytes.empty()) return;
+  vte_terminal_feed(VTE_TERMINAL(entry->second->native),
+      reinterpret_cast<const char*>(bytes.data()), bytes.size());
+}
+
+void Controls::iframe(peach_node node, const std::string& html, const std::string& title,
+    bool software) {
+  pendingIFrames_.insert_or_assign(node, IFrameSpec{html, title, software});
+}
+
+void Controls::removeIFrame(peach_node node) {
+  pendingIFrames_.erase(node);
+  iframes_.erase(node);
+}
+
+bool Controls::iframeOwnsFocus() const {
+  if (iframes_.empty()) return false;
+  auto* focus = gtk_root_get_focus(gtk_widget_get_root(canvas_));
+  const auto type = iframes_.begin()->second->api.webkit_web_view_get_type();
+  return focus && (G_TYPE_CHECK_INSTANCE_TYPE(focus, type) ||
+      gtk_widget_get_ancestor(focus, type));
+}
+
+void Controls::layout(peach_core* core, peach_surface surface, peach_node dialog) {
+  // webkit may round-trip on wayland, so mount after gdk has finished its prepared read.
+  for (auto& [node, spec] : std::exchange(pendingIFrames_, {})) {
+    const auto* api = webKit();
+    if (!api) continue;
+    auto& frame = iframes_[node];
+    if (!frame) frame = std::make_unique<IFrame>(*this, *api, node, spec.software);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(frame->view), GTK_ACCESSIBLE_PROPERTY_LABEL,
+        spec.title.c_str(), -1);
+    if (frame->document == spec.html) continue;
+    frame->document = std::move(spec.html);
+    frame->api.webkit_web_view_load_html(frame->view, frame->document.c_str(), nullptr);
+  }
+  if (fields_.empty() && toggles_.empty() && spinners_.empty() && terminals_.empty() &&
+      menus_.empty() && iframes_.empty()) return;
+  struct Placement {
+    peach_rect clip;
+    double x, y, opacity;
+    bool inDialog;
+  };
+  struct Layout {
+    Controls& owner;
+    peach_node dialog;
+    std::unordered_map<peach_node, Placement> parents;
+  } layout{*this, dialog, {{PEACH_NODE_NONE, {{0, 0, double(gtk_widget_get_width(canvas_)),
+      double(gtk_widget_get_height(canvas_))}, 0, 0, 1, false}}}};
+  const auto generation = peach_css_generation(core);
+  for (auto& [node, field] : fields_) {
+    field->updateStyle(core, generation);
+    field->placed = false;
+  }
+  for (auto& [node, control] : toggles_) control->placed = false;
+  for (auto& [node, spinner] : spinners_) spinner->placed = false;
+  for (auto& [node, terminal] : terminals_) terminal->placed = false;
+  for (auto& [node, menu] : menus_) menu->placed = false;
+  for (auto& [node, frame] : iframes_) frame->placed = false;
+  peach_mount_read(core, surface, [](void* user, const peach_mount_node* record) {
+    auto& layout = *static_cast<Layout*>(user);
+    const auto parent = layout.parents.at(record->parent);
+    auto frame = record->frame;
+    frame.x += parent.x;
+    frame.y += parent.y;
+    const auto opacity = parent.opacity * record->opacity;
+    const auto visible = intersection(parent.clip, frame);
+    const bool inDialog = parent.inDialog || record->node == layout.dialog;
+    const double controlOpacity = layout.dialog && !inDialog ? 0 : opacity;
+    layout.parents.emplace(record->node, Placement{record->clips ? visible : parent.clip,
+        frame.x - record->scroll_x, frame.y - record->scroll_y, opacity, inDialog});
+    const auto place = [&](GtkWidget* widget) {
+      const bool show = controlOpacity > 0 && visible.width > 0 && visible.height > 0;
+      gtk_widget_set_child_visible(widget, show);
+      if (!show) return false;
+      gtk_widget_set_opacity(widget, controlOpacity);
+      gtk_widget_set_size_request(widget, std::lround(frame.width), std::lround(frame.height));
+      gtk_fixed_move(layout.owner.layer_, widget, frame.x, frame.y);
+      return true;
+    };
+    if (const auto entry = layout.owner.fields_.find(record->node); entry != layout.owner.fields_.end()) {
+      auto& field = *entry->second;
+      field.placed = true;
+      if (place(field.widget) && field.pendingFocus)
+        field.pendingFocus = !gtk_widget_grab_focus(field.control);
+    } else if (const auto entry = layout.owner.toggles_.find(record->node); entry != layout.owner.toggles_.end()) {
+      auto& control = *entry->second;
+      control.placed = true;
+      place(control.widget);
+    } else if (const auto entry = layout.owner.spinners_.find(record->node); entry != layout.owner.spinners_.end()) {
+      auto& spinner = *entry->second;
+      spinner.placed = true;
+      place(spinner.widget);
+    } else if (const auto entry = layout.owner.terminals_.find(record->node); entry != layout.owner.terminals_.end()) {
+      auto& terminal = *entry->second;
+      terminal.placed = true;
+      place(GTK_WIDGET(terminal.native));
+    } else if (const auto entry = layout.owner.menus_.find(record->node); entry != layout.owner.menus_.end()) {
+      auto& menu = *entry->second;
+      menu.placed = true;
+      place(menu.widget);
+    } else if (const auto entry = layout.owner.iframes_.find(record->node); entry != layout.owner.iframes_.end()) {
+      auto& iframe = *entry->second;
+      iframe.placed = true;
+      iframe.place(frame, visible, controlOpacity);
+    }
+  }, &layout);
+  std::erase_if(fields_, [](const auto& entry) { return !entry.second->placed; });
+  std::erase_if(toggles_, [](const auto& entry) { return !entry.second->placed; });
+  std::erase_if(spinners_, [](const auto& entry) { return !entry.second->placed; });
+  std::erase_if(terminals_, [](const auto& entry) { return !entry.second->placed; });
+  std::erase_if(menus_, [](const auto& entry) { return !entry.second->placed; });
+  for (auto& [node, frame] : iframes_) {
+    if (!frame->placed) gtk_widget_set_child_visible(GTK_WIDGET(frame->clip), FALSE);
+  }
+}
+
+}  // namespace peach::linux_host

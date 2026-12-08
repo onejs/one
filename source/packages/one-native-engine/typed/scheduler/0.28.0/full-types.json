@@ -1,0 +1,14 @@
+{
+  "format": 2,
+  "name": "scheduler",
+  "version": "0.28.0",
+  "when": {
+    "process.env.NODE_ENV": "production"
+  },
+  "basis": {},
+  "lay": {
+    "cjs/scheduler.native.production.js": "f6e15b1a0f7912a8dbae536f037b9c059026742f3dfe740b37bd03fc7d816d65",
+    "cjs/scheduler.production.js": "679adff761d31e9426604f80c0e99be44a3e6f4c6834b0218ecf0312a67c171f"
+  },
+  "needs": []
+}

@@ -1,0 +1,10 @@
+import { type ReactElement } from 'react';
+import { type PartProps } from "./parts.js";
+import type { FieldErrorOwnProps, FieldOwnProps, FieldState } from "./fieldTypes.js";
+export type { FieldState, FieldValidator, FieldValidityData, FieldValidityState, } from "./fieldTypes.js";
+export type FieldRootProps = Omit<PartProps<FieldState>, keyof FieldOwnProps> & FieldOwnProps;
+export type FieldErrorProps = PartProps<FieldState> & FieldErrorOwnProps;
+export declare function Root({ name, disabled, invalid, validate, validationMode, validationDebounceTime, ...props }: FieldRootProps): ReactElement;
+export declare function Label({ id, ...props }: PartProps<FieldState>): ReactElement;
+export declare function Description({ id, ...props }: PartProps<FieldState>): ReactElement;
+export declare function Error({ id, match, children, ...props }: FieldErrorProps): ReactElement | null;

@@ -1,0 +1,1 @@
+function n({title:e,message:r,url:t}){return navigator.share?navigator.share({title:e,text:r,url:t}):Promise.reject(new Error("openShare: this browser has no share sheet"))}var o=Object.freeze({openShare:n});export{o as Open,n as openShare};

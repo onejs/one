@@ -1,0 +1,465 @@
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { frameworkFile } from '@one/bundler/framework-files'
+import {
+  analyzeModule,
+  catalogNames,
+  emptyUsage,
+  groupsForUsage,
+  keyPattern,
+  mightUseGroups,
+  type LinkSetCatalog,
+} from '@one/bundler/ios-link-set'
+import { parseSync, Visitor, type Node } from '@one/bundler/oxc'
+import { nativeAppInput, oneRuntimeInput } from '@one/native-engine/app-input'
+import { macSdkFacadeId, sdkFacades } from '../../one-v3/native/apple/sdk/facades'
+import { readOneServiceSpecs } from './nitroInputs'
+import { discoverOneSdkSelectionWithDiagnostics } from './sdkSelection'
+import type { NativeAotGraph } from '@one/native-engine/types'
+
+export const oneAppleSourceRoot = fileURLToPath(
+  new URL('../../one-v3/native/apple/', import.meta.url),
+)
+const peachEngineRoot = frameworkFile('packages/peach-engine') + '/'
+const oneV3SourceRoot = frameworkFile('packages/one-v3/src') + '/'
+const gameEntry = nativeAppInput(resolve(oneV3SourceRoot, 'game/index.ts'))
+const onePlatformSourceRoot = fileURLToPath(
+  new URL('../../one-v3/src/platform/', import.meta.url),
+)
+export const oneDrawingInput = oneRuntimeInput('drawing/canvas.tsx')
+// UI.Shader, ShaderEffect and skins all draw through this surface
+const oneShaderInput = nativeAppInput(resolve(onePlatformSourceRoot, 'ShaderSurface.tsx'))
+export const oneNativeSources = {
+  apple: oneAppleSourceRoot,
+  android: fileURLToPath(new URL('../../one-v3/native/android/', import.meta.url)),
+  cpp: fileURLToPath(new URL('../../one-v3/native/shared/cpp/', import.meta.url)),
+  platform: onePlatformSourceRoot,
+}
+export const oneLinkSetFile = fileURLToPath(
+  new URL('../../one-v3/src/platform/ios-link-set.json', import.meta.url),
+)
+export const oneLinkSet: LinkSetCatalog = JSON.parse(readFileSync(oneLinkSetFile, 'utf8'))
+// host dispatch tables name every supported component, used or not
+const componentHostTables = new Set([
+  nativeAppInput(
+    frameworkFile('packages/peach-engine/core-abi/ios/swift-ui-codegen.tsx'),
+  ),
+  nativeAppInput(
+    frameworkFile(
+      'packages/peach-engine/core-abi/react-native/native-component-hosts.ts',
+    ),
+  ),
+])
+const skinSoundPlayer = fileURLToPath(
+  new URL('../../one-v3/src/skin/skinSoundPlayer.ios.ts', import.meta.url),
+)
+
+export function oneServices(
+  platform = onePlatformSourceRoot,
+  apple = oneAppleSourceRoot,
+) {
+  return readOneServiceSpecs(platform, apple)
+}
+
+function nativePackageInput(repo: string, name: string) {
+  const searchPaths = createRequire(join(repo, 'package.json')).resolve.paths(name)
+  const packagePath = searchPaths
+    ?.map((directory) => join(directory, name))
+    .find(existsSync)
+  const root = packagePath ? realpathSync(packagePath) + '/' : null
+  return (path: string) =>
+    ('/' + path).includes('/node_modules/' + name + '/') ||
+    (root !== null && resolve(repo, path).startsWith(root))
+}
+
+export function importsNativePackage(repo: string, inputs: string[], name: string) {
+  return inputs.some(nativePackageInput(repo, name))
+}
+
+export function discoverAppleNitroPackages(
+  inputs: readonly string[],
+  platform: 'ios' | 'macos',
+) {
+  return [...new Set(inputs.filter((file) => file.endsWith('/nitro.json')))].flatMap(
+    (manifest) => {
+      const config: unknown = JSON.parse(readFileSync(manifest, 'utf8'))
+      if (!config || typeof config !== 'object' || !('autolinking' in config)) return []
+      const entries = config.autolinking
+      if (!entries || typeof entries !== 'object') return []
+      const languages = Object.values(entries).flatMap((entry) =>
+        entry?.ios?.language ? [entry.ios.language] : [],
+      )
+      if (languages.some((language) => language !== 'c++')) {
+        if (platform === 'ios') return []
+        throw new Error(manifest + ' autolinks a non-c++ Apple hybrid object')
+      }
+      return languages.length ? [dirname(manifest)] : []
+    },
+  )
+}
+
+export function discoverOneServices(
+  repo: string,
+  inputs: string[],
+  installed?: readonly string[],
+  useSourceSelection = false,
+) {
+  const source = new URL('../../one-v3/src/', import.meta.url)
+  const namespace = fileURLToPath(new URL('platform/namespace.ios.ts', source))
+  if (
+    inputs.includes(namespace) ||
+    (!useSourceSelection && inputs.some(nativePackageInput(repo, 'one')))
+  )
+    return installed
+      ? [...installed]
+      : oneServices()
+          .map(({ name }) => name)
+          .sort()
+  return [
+    ['platform/sdk/iosRuntime.native.ts', 'OneSDK'],
+    ['platform/sdk/iosRuntime.ui.ios.ts', 'OneSDK'],
+    ['keyboard/bindings.native.ts', 'OneKeyboard'],
+    ['platform/adaptive/index.native.ts', 'OneAdaptive'],
+    ['platform/adaptive/metrics.native.ts', 'OneAdaptive'],
+    ['platform/app-intents/index.native.ts', 'OneAppIntents'],
+    ['platform/audio/hybrid.ts', 'OneAudio'],
+    ['platform/audio/hybrid.native.ts', 'OneAudio'],
+    ['platform/audio/hybrid.macos.ts', 'OneAudio'],
+    ['platform/auth/index.native.ts', 'OneAppleAuth'],
+    ['platform/background-tasks/index.native.ts', 'OneBackgroundTasks'],
+    ['platform/barometer/index.native.ts', 'OneBarometer'],
+    ['platform/browser/index.native.ts', 'OneBrowser'],
+    ['platform/contacts/backend.ts', 'OneContacts'],
+    ['platform/crypto/index.native.ts', 'OneCrypto'],
+    ['platform/crypto/index.plain.ios.ts', 'OneCrypto'],
+    ['platform/native-source/index.native.ts', 'OneNativeModules'],
+    ['platform/storage/index.native.ts', 'OneStorage'],
+    ['platform/storage/index.plain.ios.ts', 'OneStorage'],
+    ['platform/file-system/index.plain.ios.ts', 'OneFileSystem'],
+    ['platform/database/database.native.ts', 'OneDatabase'],
+    ['platform/file-system/hybrid.native.ts', 'OneFileSystem'],
+    ['platform/haptics/index.native.ts', 'OneHaptics'],
+    ['platform/haptics/index.plain.ios.ts', 'OneHaptics'],
+    ['platform/image-manipulator/index.native.ts', 'OneImageManipulator'],
+    ['platform/image-picker/index.native.ts', 'OneImagePicker'],
+    ['platform/image-picker/index.plain.ios.ts', 'OneImagePicker'],
+    ['platform/launchScreen/index.native.ts', 'OneLaunchScreen'],
+    ['platform/location/index.native.ts', 'OneLocation'],
+    ['platform/map-services/index.native.ts', 'OneMapServices'],
+    ['platform/message-ui/index.native.ts', 'OneMailCompose'],
+    ['platform/message-ui/index.native.ts', 'OneMessageCompose'],
+    ['platform/motion/index.native.ts', 'OneMotion'],
+    ['platform/notifications/index.native.ts', 'OneNotifications'],
+    ['platform/pedometer/index.native.ts', 'OnePedometer'],
+    ['platform/photo-library/index.native.ts', 'OnePhotoLibrary'],
+    ['platform/protected-store/index.native.ts', 'OneProtectedStore'],
+    ['platform/purchases/index.native.ts', 'OnePurchases'],
+    ['platform/quick-actions/index.native.ts', 'OneQuickActions'],
+    ['platform/screen-capture/index.native.ts', 'OneScreenCapture'],
+    ['platform/screen-capture/index.macos.ts', 'OneScreenCapture'],
+    ['platform/screen-orientation/index.native.ts', 'OneScreenOrientation'],
+    ['platform/secure-store/index.native.ts', 'OneSecureStore'],
+    ['platform/secure-store/index.plain.ios.ts', 'OneSecureStore'],
+    ['platform/share-target/index.plain.ios.ts', 'OneShareTarget'],
+    ['platform/speech/index.native.ts', 'OneSpeech'],
+    ['platform/speech-synthesis/index.native.ts', 'OneSpeechSynthesis'],
+    ['platform/store-review/index.native.ts', 'OneStoreReview'],
+    ['platform/updates/index.native.ts', 'OneUpdates'],
+    ['platform/updates/index.plain.ios.ts', 'OneUpdates'],
+  ].flatMap(([file, service]) =>
+    inputs.includes(fileURLToPath(new URL(file, source))) ? [service] : [],
+  )
+}
+
+function oneSdkFramework(input: string) {
+  if (input.startsWith('one-virtual:'))
+    return macSdkFacadeId.exec(input.slice('one-virtual:'.length))?.[1]
+  const path = resolve(input)
+  if (path.startsWith(sdkFacades))
+    return /^(\w+)(?:\/|\.mjs$)/.exec(path.slice(sdkFacades.length))?.[1]
+}
+
+export function discoverOneSdkFrameworks(inputs: string[]) {
+  return [...new Set(inputs.flatMap((input) => oneSdkFramework(input) ?? []))].sort()
+}
+
+export function discoverOneSdkSelection(modules: NativeAotGraph['modules']) {
+  return discoverOneSdkSelectionWithDiagnostics(modules).selection
+}
+
+function mayRequestGPUContext({
+  id,
+  contents,
+  loader,
+}: NativeAotGraph['modules'][number]) {
+  if (loader === 'json' || !contents.includes('getContext')) return false
+  const parsed = parseSync(id, contents, {
+    lang: loader === 'js' ? 'jsx' : loader,
+    sourceType: 'unambiguous',
+    preserveParens: false,
+  })
+  if (parsed.errors.length) return true
+  // a getter passed elsewhere or called with a dynamic kind can still request webgpu.
+  const nonGPUCalls = new Set<Node>()
+  const literal = (node: Node) => {
+    if (node.type === 'Literal') return String(node.value)
+    if (node.type === 'TemplateLiteral' && !node.expressions.length)
+      return node.quasis[0]?.value.cooked
+  }
+  const namesContext = (key: Node, computed: boolean) =>
+    (!computed && key.type === 'Identifier' && key.name === 'getContext') ||
+    literal(key) === 'getContext'
+  let possible = false
+  new Visitor({
+    CallExpression({ callee, arguments: [kind] }) {
+      if (
+        callee.type !== 'MemberExpression' ||
+        !namesContext(callee.property, callee.computed)
+      )
+        return
+      const context = kind && literal(kind)
+      if (!kind || (context !== undefined && context !== 'webgpu'))
+        nonGPUCalls.add(callee)
+    },
+    MemberExpression(node) {
+      if (namesContext(node.property, node.computed) && !nonGPUCalls.has(node))
+        possible = true
+    },
+    ObjectPattern({ properties }) {
+      if (
+        properties.some(
+          (prop) => prop.type === 'Property' && namesContext(prop.key, prop.computed),
+        )
+      )
+        possible = true
+    },
+  }).visit(parsed.program)
+  return possible
+}
+
+export function discoverOneLinkSet(
+  repo: string,
+  modules: NativeAotGraph['modules'],
+  sdkFrameworks: readonly string[],
+  needsWeb: boolean,
+) {
+  const legacyOneInput = nativePackageInput(repo, 'one')
+  const keys = new Set(catalogNames(oneLinkSet).keys.keys())
+  const pattern = keyPattern(keys)
+  const usage = emptyUsage()
+  const isGameEntry = (specifier: string, target?: string) =>
+    specifier === 'one/game' || target === gameEntry
+  for (const { id, contents, dependencies } of modules) {
+    if (
+      legacyOneInput(id) ||
+      id.startsWith(onePlatformSourceRoot) ||
+      id.startsWith(sdkFacades) ||
+      componentHostTables.has(id)
+    )
+      continue
+    // static One reads become absolute imports during compilation.
+    const resolvesToPlatformSource = (specifier: string) =>
+      specifier.startsWith(onePlatformSourceRoot) &&
+      dependencies[specifier]?.startsWith(onePlatformSourceRoot) === true
+    if (
+      mightUseGroups(contents, keys, pattern) ||
+      Object.keys(dependencies).some(resolvesToPlatformSource)
+    )
+      analyzeModule(
+        contents,
+        id,
+        keys,
+        usage,
+        (specifier) =>
+          isGameEntry(specifier, dependencies[specifier]) ||
+          dependencies[specifier]?.startsWith(sdkFacades) === true,
+        resolvesToPlatformSource,
+      )
+    if (usage.all) break
+  }
+  const groups = new Set(groupsForUsage(usage, oneLinkSet))
+  const gameAudio = modules.some(({ id, contents, dependencies }) => {
+    const isGame = (specifier: string) => isGameEntry(specifier, dependencies[specifier])
+    if (!Object.keys(dependencies).some(isGame)) return false
+    const game = emptyUsage()
+    analyzeModule(
+      contents,
+      id,
+      new Set(),
+      game,
+      (specifier) => !isGame(specifier),
+      isGame,
+    )
+    return game.all || game.names.has('Audio')
+  })
+  const webViewHost = oneRuntimeInput('ios/webview-host.ts')
+  const nativeWebView = nativeAppInput(
+    frameworkFile('packages/peach-engine/core-abi/ios/native-webview.tsx'),
+  )
+  const webViewUsed =
+    needsWeb ||
+    modules.some(({ id, contents, dependencies }) => {
+      if (componentHostTables.has(id) || id === nativeWebView) return false
+      const targets = Object.values(dependencies)
+      return (
+        targets.includes(webViewHost) ||
+        targets.includes(nativeWebView) ||
+        /\bRNCWebView\b/.test(contents)
+      )
+    })
+  if (webViewUsed) groups.add('web')
+  const isFrameworkInternal = (id: string) =>
+    legacyOneInput(id) ||
+    id.endsWith('.d.ts') ||
+    id.startsWith(peachEngineRoot) ||
+    id.startsWith(oneV3SourceRoot) ||
+    id.startsWith(sdkFacades) ||
+    componentHostTables.has(id) ||
+    id.includes('/packages/one-bundler/') ||
+    id.includes('/packages/peachsim/') ||
+    id.includes('/packages/peach-compat/') ||
+    id.includes('/packages/peach-globals/') ||
+    id.includes('/packages/peach-kit/') ||
+    id.includes('/node_modules/css-tree/')
+  const videoUsed =
+    usage.all ||
+    modules.some(({ id, contents }) => {
+      if (isFrameworkInternal(id)) return false
+      return /<video\b|createElement\(\s*['"]video['"]\s*\)|\bHTMLVideoElement\b/.test(
+        contents,
+      )
+    })
+  if (videoUsed) groups.add('video')
+  const webgpuUsed =
+    usage.all ||
+    modules.some((module) => {
+      if (module.id === oneShaderInput) return true
+      const { id, contents } = module
+      if (isFrameworkInternal(id)) return false
+      // without the gpu a css blend mode rasters the whole viewport on the cpu every frame
+      return (
+        /\b(?:navigator\.gpu|GPUShaderModule|GPUBuffer|WebGPURenderer|typegpu|skinRipple|WorldPlayer|startWorldRenderer|createWorld|peachGpu|peachShader|mixBlendMode)\b|mix-blend-mode|['"]use gpu['"]|['"]one\/game(?:\/[^'"]*)?['"]|<canvas\b|createElement\(\s*['"]canvas['"]\s*\)/.test(
+          contents,
+        ) || mayRequestGPUContext(module)
+      )
+    })
+  const runtimeCssCompiler =
+    usage.all ||
+    modules.some(({ id, contents }) => {
+      if (isFrameworkInternal(id)) return false
+      return (
+        /\b(?:querySelector|querySelectorAll|insertRule|deleteRule|styleSheets|defineBreakpoints|createStyle)\b|\bstyle\s*\(|\.(?:matches|closest|animate)\s*\(|<style\b|createElement\(\s*['"]style['"]\s*\)|\bmatchMedia\s*\(|registerNativeStylesheet\s*\([^)]*['"]css['"]/.test(
+          contents,
+        ) ||
+        (/\b(?:compiledStyle|compiledStyleComposition)\b/.test(contents) &&
+          !/\bregisterNativeRuleBuckets\b/.test(contents))
+      )
+    })
+  const devMenu =
+    usage.all ||
+    modules.some(({ id, contents }) => {
+      if (isFrameworkInternal(id)) return false
+      return /\bconfigureDevMenu\b/.test(contents)
+    })
+  if (modules.some(({ id }) => id === skinSoundPlayer)) groups.add('media')
+  const services = new Set<string>()
+  const optionalServices = new Set<string>()
+  for (const [group, { frameworks, hybrids }] of Object.entries(oneLinkSet.groups)) {
+    if (frameworks.some((framework) => sdkFrameworks.includes(framework)))
+      groups.add(group)
+    for (const hybrid of hybrids) {
+      optionalServices.add(hybrid)
+      if (groups.has(group)) services.add(hybrid)
+    }
+  }
+  const photos = oneLinkSet.groups.photos
+  if (!photos) throw new Error('missing One photos link group')
+  return {
+    groups: [...groups].sort(),
+    drawing: modules.some(({ id }) => id === oneDrawingInput),
+    physics: modules.some(({ id }) => id.endsWith('/game/physics/backend.ios.ts')),
+    webgpu: webgpuUsed,
+    gameAudio,
+    runtimeCssCompiler,
+    devMenu,
+    omittedServices: optionalServices.difference(services),
+    usesPhotoControls:
+      usage.all ||
+      photos.frameworks.some((name) => sdkFrameworks.includes(name)) ||
+      photos.components.some(
+        (name) => usage.keys.has(name) || usage.names.has(name.replace(/^OneNative/, '')),
+      ) ||
+      [
+        ...(photos.modifiers ?? []),
+        ...(photos.slots ?? []),
+        ...(photos.values ?? []),
+      ].some((name) => usage.keys.has(name)),
+  }
+}
+
+export function iosAppLinkSet(
+  graph: {
+    oneServices: readonly string[]
+    oneSdkFrameworks: readonly string[]
+    oneLinkSet?: ReturnType<typeof discoverOneLinkSet>
+  },
+  {
+    plainIOS,
+    compiled,
+    customHost = false,
+    nativeExtensions = false,
+    headlessServices = [],
+  }: {
+    plainIOS: boolean
+    compiled: boolean
+    customHost?: boolean
+    nativeExtensions?: boolean
+    headlessServices?: readonly string[]
+  },
+) {
+  const linkSet = customHost ? undefined : graph.oneLinkSet
+  const groups = linkSet?.groups
+  const deferPhotoServices =
+    compiled &&
+    plainIOS &&
+    groups?.includes('photos') === true &&
+    linkSet?.usesPhotoControls === false
+  return {
+    groups,
+    omittedServices: linkSet && [...linkSet.omittedServices],
+    services: [
+      ...new Set([
+        ...graph.oneServices.filter((name) => !linkSet?.omittedServices.has(name)),
+        ...headlessServices,
+        'OneUpdates',
+      ]),
+    ],
+    linksWeb: !groups || groups.includes('web'),
+    linksLanguageModel: !groups || groups.includes('languageModel'),
+    linksWebGPU: !linkSet || linkSet.webgpu,
+    linksPhysics: !linkSet || linkSet.physics,
+    linksGameAudio: !linkSet || linkSet.gameAudio,
+    linksVideo: !groups || groups.includes('video'),
+    linksMedia: !groups || groups.includes('media'),
+    linksRuntimeCss: !linkSet || linkSet.runtimeCssCompiler,
+    linksDevMenu: !compiled || !linkSet || linkSet.devMenu,
+    deferAppleSignIn: compiled && plainIOS && groups?.includes('account') === true,
+    deferPhotoServices,
+    deferSwiftUI:
+      compiled &&
+      plainIOS &&
+      !nativeExtensions &&
+      !graph.oneSdkFrameworks.some(
+        (framework) => framework === 'SwiftUI' || framework === 'SwiftUICore',
+      ) &&
+      groups !== undefined,
+  }
+}
+
+export function oneService(name: string, platform: string, apple?: string) {
+  const service = oneServices(platform, apple).find((service) => service.name === name)
+  if (!service) throw new Error('no Apple Nitro implementation for ' + name)
+  return service
+}

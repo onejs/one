@@ -1,0 +1,404 @@
+#include "attributed_paragraph.h"
+#include "modules/skparagraph/include/Paragraph.h"
+#include "grapheme_boundaries.h"
+#include "selection_geometry.h"
+#include "../paint/paint_facts.h"
+#include "../paint/text_input_paint.h"
+#include "../core/style/layout_style.h"
+#include "../core/style/text_style.h"
+#include "../core/style/style_store.h"
+#include "../core/utf.h"
+#include "../scene_table.h"
+#ifdef PEACH_GUEST
+#include "paragraph_build.h"
+#include "paragraph_style.h"
+#include "../core/node_record_columns.h"
+#include "../pointer_lane.h"
+#endif
+#include <emscripten/emscripten.h>
+#include <unicode/uchar.h>
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+extern "C" uintptr_t peach_scene_slots_lanes(int);
+extern "C" const double* peach_paint_selection_record(uint64_t node);
+extern "C" int peach_scene_node_valid(uint64_t node);
+extern "C" double peach_scene_text(uint64_t node, int operation, double* data);
+extern "C" void peach_text_style_read(int slot, int dark);
+#if !defined(PEACH_GUEST) && !defined(PEACH_STANDALONE_CORE)
+bool peach_text_input::prepareSelectionGeometry(uint64_t node) {
+  if (prepareSelectionParagraph(node)) {
+    const auto* record = peach_paint_selection_record(node);
+    return record && record[0];
+  }
+  if (peach_scene_node_valid(node)) {
+    double empty[3] = {};
+    peach_scene_text(node, 4, empty);
+  }
+  return false;
+}
+#endif
+namespace {
+namespace para = skia::textlayout;
+struct Rect { double x, y, width, height; };
+struct Range { int slot, start, end, depth; };
+std::u16string text;
+std::vector<double> options(30), output;
+int status = 0;
+const int32_t* integers() { return reinterpret_cast<const int32_t*>(peach_scene_slots_lanes(1)); }
+int lane(int slot, int field) { return integers()[slot * peach_scene::kI32Stride + field]; }
+void appendText(int slot) {
+  text += peach::utf16(peach_scene::text(slot));
+}
+void collect(int slot, int depth, std::vector<Range>* ranges) {
+  for (int child = lane(slot, peach_scene::kFirstChild); child >= 0;
+       child = lane(child, peach_scene::kNextSibling)) {
+    const int role = lane(child, peach_scene::kTextRole);
+    if (role == peach_scene::kTextFragment) appendText(child);
+    else if (role == peach_scene::kTextSpan) {
+      const int start = text.size();
+      collect(child, depth + 1, ranges);
+      if (ranges && text.size() > start) ranges->push_back({child, start, static_cast<int>(text.size()), depth + 1});
+    } else if (role == peach_scene::kTextAttachment) text.push_back(0xfffc);
+  }
+  appendText(slot);
+}
+std::pair<int, int> grapheme(int index) {
+  const auto boundaries = peach_text::graphemeBoundaries(text, status);
+  if (boundaries.size() < 2) return {0, 0};
+  auto end = std::upper_bound(boundaries.begin(), boundaries.end(), index);
+  if (end == boundaries.end()) end = std::prev(boundaries.end());
+  return {*std::prev(end), *end};
+}
+const double* prepare(uint64_t node) {
+#ifdef PEACH_GUEST
+  if (!peach_scene_node_valid(node)) { status = 2; output = {0}; return nullptr; }
+#endif
+  const double* record = peach_paint_selection_record(node);
+  const int slot = static_cast<uint32_t>(node);
+#ifdef PEACH_GUEST
+  if (!peach_core_scene::sceneReplaysText(slot) && peach_text::fontCollection()) {
+    auto inputs = peach_text::paragraphInputs(slot, peach_text::textPlatform().scale);
+    const double width = std::max(0.0, inputs.width - inputs.pad.left - inputs.pad.right);
+    if (const auto* paragraph = peach_text::ensureParagraph(slot, width, inputs)) {
+      const bool rich = bool(paragraph->attributed);
+      const double selection[] = {
+          rich ? peach::pointerLane(paragraph->attributed.get())
+               : peach::pointerLane(paragraph->paragraph.get()),
+          double(rich), width,
+      };
+      static double nativeRecord[peach_text_input::kSelectionRecordSize];
+      peach_text_input::prepareSelection(slot, selection, nativeRecord);
+      record = nativeRecord;
+    }
+  }
+#endif
+  if (!record) { status = 2; output = {0}; return nullptr; }
+  const int parent = lane(slot, peach_scene::kParent);
+  const auto* d = reinterpret_cast<const double*>(peach_scene_slots_lanes(2));
+  const auto value = [d](int at, int field) { return at < 0 ? 0.0 : d[at * peach_scene::kF64Stride + field]; };
+  const auto& facts = peach_paint::nodeFacts(slot);
+  const int fieldOwner = peach_text_input::textFieldOwner(slot);
+  const bool inlineField = fieldOwner == slot;
+  peach_text_style_read(slot, 0);
+  const double* t = peach_style_store::outputBuffer();
+  peach_text::SelectionStyle style;
+  style.height = value(slot, peach_scene::kHeight);
+  style.parentWidth = value(inlineField ? slot : parent, peach_scene::kWidth);
+  style.x = inlineField ? 0 : value(slot, peach_scene::kX);
+  style.textStyle(t);
+  style.input = fieldOwner >= 0;
+  const auto* field = peach_paint::styleFacts(slot).key(peach_paint::paintField("_fieldLine"));
+  style.field = field && field->value.truthy();
+  style.placeholder = facts.flags & peach_paint::kNodePlaceholder;
+  style.readonly = record[12];
+  style.hidden = facts.flags & peach_paint::kNodeSelectionHidden;
+  const auto prepared = peach_text::selectionOptions(record, style);
+  options.assign(prepared.begin(), prepared.end());
+  text.clear(); collect(slot, 0, nullptr);
+  return record;
+}
+
+struct Paragraph {
+  uintptr_t pointer;
+  bool attributed;
+  peach_text::AttributedParagraph* record() const { return reinterpret_cast<peach_text::AttributedParagraph*>(pointer); }
+  para::Paragraph* ordinary() const { return reinterpret_cast<para::Paragraph*>(pointer); }
+  std::vector<para::LineMetrics> lines() const {
+    if (!pointer) return {};
+    if (attributed) return record()->lines();
+    std::vector<para::LineMetrics> result;
+    ordinary()->getLineMetrics(result);
+    return result;
+  }
+  std::vector<Rect> rects(int start, int end) const {
+    if (!pointer) return {};
+    std::vector<Rect> result;
+    const auto metrics = options[0] ? lines() : std::vector<para::LineMetrics>{};
+    size_t index = 0;
+    auto append = [&](double left, double top, double right, double bottom) {
+      const double clamped = std::max(0.0, top);
+      while (index + 1 < metrics.size() && top >= metrics[index + 1].fBaseline - metrics[index + 1].fAscent) ++index;
+      result.push_back({left,
+          options[0] ? index * options[1] + (index > 0 ? options[2] : 0) : clamped,
+          right - left,
+          options[0] ? options[1] + (index == 0 ? options[2] : 0) + (index + 1 == metrics.size() ? options[3] : 0) : bottom - clamped});
+    };
+    if (attributed) {
+      for (const auto& r : record()->rects(start, end, para::RectHeightStyle::kTight, para::RectWidthStyle::kTight))
+        append(static_cast<float>(r.left), static_cast<float>(r.top), static_cast<float>(r.right), static_cast<float>(r.bottom));
+    } else {
+      for (const auto& r : ordinary()->getRectsForRange(start, end, para::RectHeightStyle::kTight, para::RectWidthStyle::kTight))
+        append(r.rect.left(), r.rect.top(), r.rect.right(), r.rect.bottom());
+    }
+    return result;
+  }
+  std::vector<Rect> graphemeRects(int index, bool previous) const {
+    const auto [start, end] = grapheme(previous ? std::max(0, index - 1) : index);
+    return rects(start, end);
+  }
+};
+void rectOutput(const std::vector<Rect>& rects) {
+  output = {static_cast<double>(rects.size())};
+  for (const auto& r : rects) output.insert(output.end(), {r.x, r.y, r.width, r.height});
+}
+void handles(const Paragraph& paragraph, int start, int end) {
+  const bool readonly = options[16], ios = options[17];
+  const double radius = readonly ? 8 : ios ? 8.25 : 5;
+  output = {0, 0, 0, 0, 0, 0, radius};
+  if (options[18] || start < 0 || end < 0 || start == end) return;
+  const double offset = ios ? radius - 3 : 5;
+  const auto first = paragraph.graphemeRects(std::min(start, end), false);
+  const auto last = paragraph.graphemeRects(std::max(start, end), true);
+  if (!first.empty()) {
+    const auto& r = first.front();
+    output[0] = 1; output[1] = r.x + (ios ? 1 : 0);
+    output[2] = readonly || ios ? r.y - offset + (ios ? -2.0 / 3 : 0) : r.y + r.height + offset;
+  }
+  if (!last.empty()) {
+    const auto& r = last.back();
+    output[3] = 1; output[4] = r.x + r.width;
+    output[5] = r.y + r.height + offset + (ios ? 4.0 / 3 : 0);
+  }
+}
+int hitHandle(double x, double y) {
+  auto distance = [&](int at, double up) {
+    if (!output[at]) return -1.0;
+    const double dx = x - output[at + 1], dy = y - output[at + 2];
+    return std::abs(dx) <= options[20] && dy >= -up && dy <= options[23] ? dx * dx + dy * dy : -1.0;
+  };
+  if (options[19]) {
+    const double start = distance(0, options[21]), end = distance(3, options[22]);
+    if (start < 0 && end < 0) return 0;
+    return end < 0 || (start >= 0 && start <= end) ? 1 : 2;
+  }
+  for (int at : {0, 3}) if (output[at]) {
+    const double dx = x - output[at + 1], dy = y - output[at + 2];
+    if (std::sqrt(dx * dx + dy * dy) < 12) return at == 0 ? 1 : 2;
+  }
+  return 0;
+}
+void caret(const Paragraph& paragraph, int pos, bool nativeTextView) {
+  double x, top = 0, height;
+  double emptyX = 0;
+  if (paragraph.pointer && paragraph.attributed) {
+    const auto lines = paragraph.lines();
+    if (!lines.empty()) emptyX = lines.front().fLeft;
+  } else if (options[24] && (options[12] == 1 || options[12] == 2 || options[12] == 5)) {
+    const double width = options[25] - options[26] - options[27];
+    emptyX = options[26] + (options[12] == 2 ? width / 2 : width) - options[28];
+  }
+  if (text.empty()) { x = emptyX; height = options[4] > 0 ? options[4] : options[5] * 1.2; }
+  else {
+    if (!paragraph.pointer) { output = {0}; return; }
+    const auto rects = paragraph.graphemeRects(pos, pos >= text.size());
+    if (rects.empty()) { output = {0}; return; }
+    const auto& r = pos < text.size() ? rects.front() : rects.back();
+    x = r.x + (pos < text.size() ? 0 : r.width); top = r.y; height = r.height;
+    if (pos >= text.size() && pos > 0 && text[pos - 1] == u'\n') {
+      const auto lines = paragraph.lines();
+      const para::LineMetrics* trailing = nullptr;
+      const para::LineMetrics* hard = nullptr;
+      for (const auto& line : lines) {
+        if (!trailing && line.fStartIndex == pos && line.fEndIndex == pos) trailing = &line;
+      }
+      if (!trailing) for (const auto& line : lines)
+        if (line.fEndIncludingNewline == pos && line.fStartIndex == pos) { trailing = &line; break; }
+      for (const auto& line : lines)
+        if (line.fEndIncludingNewline == pos && line.fStartIndex <= pos - 1 && pos - 1 <= line.fEndIncludingNewline) { hard = &line; break; }
+      if (!hard) for (const auto& line : lines)
+        if (line.fStartIndex <= pos - 1 && pos - 1 <= line.fEndIndex) { hard = &line; break; }
+      const auto* line = trailing ? trailing : hard;
+      const double lineHeight = line && line->fHeight > 0 ? line->fHeight : r.height;
+      const double lineTop = line && std::isfinite(line->fAscent) && std::isfinite(line->fBaseline)
+          ? line->fBaseline + (line->fAscent < 0 ? line->fAscent : -line->fAscent) : r.y;
+      double width = paragraph.attributed ? paragraph.record()->width() : paragraph.ordinary()->getMaxWidth();
+      if (!std::isfinite(width)) width = options[14];
+      x = trailing && line && std::isfinite(line->fLeft) ? std::max(0.0, line->fLeft)
+          : options[12] == 1 || options[12] == 5 ? width : options[12] == 2 ? width / 2 : 0;
+      top = trailing ? lineTop : lineTop + lineHeight;
+      height = lineHeight;
+    }
+  }
+  if (options[9]) x = emptyX;
+  const bool empty = text.empty() || options[9];
+  if ((options[8] ? !empty : empty) && options[7] && std::isfinite(options[10])) {
+    top = -1;
+    height = std::ceil((options[10] + 5.0 / 3) * options[11] - 1e-6) / options[11];
+  }
+  if (paragraph.pointer && paragraph.attributed && !options[8] && options[7]) {
+    if (const auto c = paragraph.record()->caret(pos, options[11], options[12], options[13])) {
+      top = c->top; height = c->height; if (c->x) x = *c->x;
+    }
+  }
+  if (nativeTextView && !empty && !paragraph.attributed) {
+    auto* shaped = paragraph.ordinary();
+    const size_t offset = std::min<size_t>(pos, text.size() - 1);
+    const bool extraLine = pos >= text.size() && text.back() == u'\n';
+    para::LineMetrics line;
+    if (shaped->getLineMetricsAt(shaped->getLineNumberAtUTF16Offset(offset), &line)) {
+      const double lineTop = line.fBaseline - line.fAscent + (extraLine ? line.fHeight : 0);
+      const auto scale = options[11];
+      top = std::round(lineTop * scale) / scale - 1;
+      height = peach_text::textViewCaretHeight(line.fHeight, scale);
+    }
+  }
+  // the caret is centered in text space but clipped at the text view's edge.
+  const double minX = options[17] && !options[8] ? 1.0 - options[28] : 1.0;
+  output = {1, std::max(minX, x), top, height};
+}
+bool word(int start, int end) {
+  bool ascii = false;
+  for (int at = start; at < end;) {
+    UChar32 cp = text[at++];
+    if (cp >= 0xd800 && cp <= 0xdbff && at < end) cp = 0x10000 + ((cp - 0xd800) << 10) + text[at++] - 0xdc00;
+    if (u_hasBinaryProperty(cp, UCHAR_EMOJI_PRESENTATION) || cp == 0xfe0f || cp == 0x200d || cp == 0x20e3 ||
+        (cp >= 0x1f3fb && cp <= 0x1f3ff) || (cp >= 0x1f1e6 && cp <= 0x1f1ff)) return false;
+    ascii |= (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || (cp >= '0' && cp <= '9') || cp == '_';
+  }
+  return ascii;
+}
+}
+extern "C" {
+EMSCRIPTEN_KEEPALIVE char16_t* peach_selection_text_buffer(int size) { text.resize(size); return text.data(); }
+EMSCRIPTEN_KEEPALIVE const char16_t* peach_selection_collect(int slot) { text.clear(); collect(slot, 0, nullptr); return text.data(); }
+EMSCRIPTEN_KEEPALIVE int peach_selection_text_length() { return text.size(); }
+EMSCRIPTEN_KEEPALIVE int peach_selection_status() { return status; }
+EMSCRIPTEN_KEEPALIVE int peach_selection_host(int slot) {
+  int host = -1;
+  while (slot >= 0 && lane(slot, peach_scene::kTextRole) == peach_scene::kTextSpan) {
+    host = slot; slot = lane(slot, peach_scene::kParent);
+  }
+  return host;
+}
+EMSCRIPTEN_KEEPALIVE const double* peach_selection_word(int index) {
+  status = 0;
+  if (text.empty()) { output = {0, 0}; return output.data(); }
+  const auto positions = peach_text::graphemeBoundaries(text, status);
+  if (positions.size() < 2) { output = {0, 0}; return output.data(); }
+  index = std::max(0, std::min(static_cast<int>(text.size()) - 1, index));
+  int at = std::upper_bound(positions.begin(), positions.end(), index) - positions.begin() - 1;
+  int first = at, last = at;
+  if (word(positions[at], positions[at + 1])) {
+    while (first > 0 && word(positions[first - 1], positions[first])) --first;
+    while (last + 2 < positions.size() && word(positions[last + 1], positions[last + 2])) ++last;
+  }
+  output = {static_cast<double>(positions[first]), static_cast<double>(positions[last + 1])};
+  return output.data();
+}
+// the caret a word granularity placement at index, inside the text, snaps to:
+// UIKit's pleasing boundary takes the word start within one utf-16 unit of it,
+// else the word end
+EMSCRIPTEN_KEEPALIVE double peach_selection_word_caret(int index) {
+  const double* bounds = peach_selection_word(index);
+  return index - bounds[0] <= 1 ? bounds[0] : bounds[1];
+}
+EMSCRIPTEN_KEEPALIVE const double* peach_selection_query(uint64_t node,
+    int operation, int start, int end, double x, double y) {
+  status = 0;
+#if !defined(PEACH_GUEST) && !defined(PEACH_STANDALONE_CORE)
+  if (operation == 9) {
+    output = {double(peach_text_input::prepareSelectionGeometry(node))};
+    return output.data();
+  }
+#endif
+  const double* record = prepare(node);
+  if (!record) return output.data();
+  const Paragraph paragraph{static_cast<uintptr_t>(record[0]), record[1] != 0};
+  if (operation == 0) rectOutput(paragraph.rects(std::min(start, end), std::max(start, end)));
+  else if (operation == 1 || operation == 2) rectOutput(paragraph.graphemeRects(start, operation == 2));
+  else if (operation == 3) {
+    if (!paragraph.pointer) { output = {0}; return output.data(); }
+    const int pos = paragraph.attributed ? paragraph.record()->position(x, y).position : paragraph.ordinary()->getGlyphPositionAtCoordinate(x, y).position;
+    const auto [first, last] = grapheme(pos);
+    const auto rects = paragraph.rects(first, last);
+    output = {static_cast<double>(pos <= first || pos >= last ? pos : rects.empty() || x < rects.front().x + rects.front().width / 2 ? first : last)};
+  } else if (operation == 4 || operation == 5) {
+    const auto& facts = peach_paint::nodeFacts(static_cast<uint32_t>(node));
+    start = std::isfinite(facts.selectionStart) ? facts.selectionStart : -1;
+    end = std::isfinite(facts.selectionEnd) ? facts.selectionEnd : -1;
+    handles(paragraph, start, end);
+    if (operation == 5) output = {static_cast<double>(hitHandle(x, y))};
+  } else if (operation == 6) {
+    const int field = peach_text_input::textFieldOwner(static_cast<uint32_t>(node));
+    caret(paragraph, start, options[7] && field >= 0 &&
+        peach_style_store::layoutStyleFlag(field, peach_style_store::field("_textKitLeadingAbove")));
+  }
+  else if (operation == 8) output = {options[16] ? 8.0 : options[17] ? 8.25 : 5.0};
+  else if (operation == 7) {
+    output = {0};
+    for (const auto& line : paragraph.lines()) {
+      const size_t first = std::min(text.size(), line.fStartIndex);
+      const size_t last = std::min(text.size(), line.fEndExcludingWhitespaces);
+      if (first >= last) continue;
+      output[0] += 1;
+      output.insert(output.end(), {static_cast<double>(first), static_cast<double>(last),
+          x + line.fLeft, y + line.fBaseline - line.fAscent, line.fWidth, line.fHeight});
+    }
+  }
+  return output.data();
+}
+EMSCRIPTEN_KEEPALIVE const double* peach_selection_inline(uint64_t node, uint64_t targetNode,
+    int mode, double x, double y) {
+  status = 0;
+  const double* record = prepare(node);
+  if (!record || !peach_scene_node_valid(targetNode)) { output = {mode == 1 ? -1.0 : 0.0}; return output.data(); }
+  const int slot = static_cast<uint32_t>(node), target = static_cast<uint32_t>(targetNode);
+  text.clear(); std::vector<Range> ranges; collect(slot, 0, &ranges);
+  const Paragraph paragraph{static_cast<uintptr_t>(record[0]), record[1] != 0};
+  output = {0};
+  if (mode == 0) {
+    if (slot == target && !text.empty()) output = {1, 0, static_cast<double>(text.size())};
+    else for (const auto& range : ranges) if (range.slot == target) {
+      output = {1, static_cast<double>(range.start), static_cast<double>(range.end)}; break;
+    }
+  } else if (mode == 1) {
+    output = {-1};
+    const Range* best = nullptr;
+    for (const auto& range : ranges) {
+      if (best && (range.depth < best->depth ||
+          (range.depth == best->depth && (range.end - range.start > best->end - best->start ||
+          (range.end - range.start == best->end - best->start &&
+          lane(range.slot, peach_scene::kTag) < lane(best->slot, peach_scene::kTag)))))) continue;
+      for (const auto& r : paragraph.rects(range.start, range.end))
+        if (x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height) {
+          best = &range;
+          break;
+        }
+      }
+    if (best) output = {static_cast<double>(best->slot)};
+  } else {
+    for (const auto& range : ranges) if (range.slot == target) {
+      double left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
+      for (const auto& r : paragraph.rects(range.start, range.end)) {
+        left = std::min(left, r.x); top = std::min(top, r.y);
+        right = std::max(right, r.x + r.width); bottom = std::max(bottom, r.y + r.height);
+      }
+      if (std::isfinite(left) && std::isfinite(top)) output = {1, left, top, std::max(0.0, right - left), std::max(0.0, bottom - top)};
+      break;
+    }
+  }
+  return output.data();
+}
+}

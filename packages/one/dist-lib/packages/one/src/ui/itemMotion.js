@@ -1,0 +1,1 @@
+function o(i,r,n){let e=i?.(r,n);if(e&&"finished"in e){let t=()=>e.cancel();return n.addEventListener("abort",t,{once:!0}),Promise.resolve(e.finished).finally(()=>n.removeEventListener("abort",t))}return Promise.resolve(e)}export{o as startItemEffect};

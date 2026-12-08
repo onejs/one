@@ -1,0 +1,1 @@
+import{appIdentity as o,appVersion as i,readAppConfiguration as t}from"./identity.js";function n({identity:p,version:e}){return Object.freeze({...p,version:e,build:null,applicationId:null,bundleURL:null,reload(){typeof window<"u"&&window.location?.reload()}})}function f(p){return n(t(p))}var d=n({identity:o,version:i});export{d as AppInfo,f as webAppInfoFromEnvironment};

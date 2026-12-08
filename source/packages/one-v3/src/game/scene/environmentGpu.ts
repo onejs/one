@@ -1,0 +1,212 @@
+import { recordOf } from '../assets'
+import type { TextureUploads } from './textureGpu'
+
+export const environmentWGSL = /* wgsl */ `
+struct ProbeRegion {
+  centerGain: vec4f,
+  extentBlend: vec4f,
+  levels: vec4f,
+}
+
+struct EnvironmentFrame {
+  skybox: vec4f,
+  rayleigh: vec4f,
+  mie: vec4f,
+  ozone: vec4f,
+  ground: vec4f,
+  probes: array<ProbeRegion, 4>,
+}
+
+@group(2) @binding(4) var<uniform> environment: EnvironmentFrame;
+@group(2) @binding(5) var skyFaces: texture_cube<f32>;
+@group(2) @binding(6) var probeFaces: texture_2d_array<f32>;
+@group(2) @binding(7) var environmentSampler: sampler;
+
+fn atmosphere(ray: vec3f) -> vec3f {
+  let radius = environment.mie.z;
+  let height = environment.mie.w;
+  let eye = vec3f(frame.camera.x, max(0.0, frame.camera.y) + radius, frame.camera.z);
+  let r2 = dot(eye, eye);
+  let b = dot(eye, ray);
+  let top = radius + height;
+  let groundHit = radius * radius - r2 + b * b;
+  let hitsGround = groundHit > 0.0 && b < 0.0;
+  let exit = -b + sqrt(max(0.0, top * top - r2 + b * b));
+  let travel = min(exit, select(exit, -b - sqrt(max(groundHit, 0.0)), hitsGround));
+  let dl = frame.dirLights[0];
+  let hasSun = frame.renderParams.z > 0.0;
+  let sun = select(normalize(vec3f(.35, .75, .24)), dl.dirIlluminance.xyz, hasSun);
+  let tint = select(vec3f(1.0), dl.colorAngular.rgb, hasSun);
+  let exposure = select(1.0, dl.dirIlluminance.w / 27000.0, hasSun);
+  let mu = dot(ray, sun);
+  let g = environment.mie.y;
+  let phaseR = 0.0596831 * (1.0 + mu * mu);
+  let phaseM = 0.0795775 * (1.0 - g * g) / pow(max(.001, 1.0 + g * g - 2.0 * g * mu), 1.5);
+  let betaR = environment.rayleigh.rgb;
+  let betaM = vec3f(environment.mie.x);
+  let betaO = environment.ozone.rgb;
+  let step = max(0.0, travel) / 8.0;
+  var extinction = vec3f(0.0);
+  var scatter = vec3f(0.0);
+  for (var i = 0u; i < 8u; i++) {
+    let p = eye + ray * ((f32(i) + 0.5) * step);
+    let h = max(0.0, length(p) - radius);
+    let rayleigh = exp(-h / (height * .1));
+    let mie = exp(-h / (height * .015));
+    let ozone = exp(-abs(h / height - .3) * 7.0);
+    let beta = betaR * rayleigh + betaM * mie + betaO * ozone;
+    let sunAngle = dot(normalize(p), sun);
+    let airMass = 1.0 / max(.095, sunAngle);
+    let toSun = exp(-(betaR * rayleigh * .1 + betaM * mie * .015 + betaO * ozone * .14) * height * airMass);
+    extinction += beta * step;
+    let day = smoothstep(-.10, .035, sunAngle);
+    scatter += exp(-extinction) * toSun * (betaR * rayleigh * phaseR + betaM * mie * phaseM) * day * step;
+  }
+  let ground = environment.ground.rgb * exp(-extinction) * max(0.05, dot(normalize(eye), sun));
+  return max(vec3f(0.0), (scatter * 17.0 + select(vec3f(0.0), ground, hitsGround)) * tint * exposure);
+}
+
+fn environmentSky(ray: vec3f, background: vec3f, spread: f32) -> vec3f {
+  var rgb = background;
+  if (environment.rayleigh.w > 0.0) {
+    rgb = mix(rgb, atmosphere(ray), environment.rayleigh.w);
+  }
+  let sky = environment.skybox;
+  if (sky.w > 0.0) {
+    let d = vec3f(sky.x * ray.x - sky.y * ray.z, ray.y, sky.y * ray.x + sky.x * ray.z);
+    let lod = clamp(spread / 1.3, 0.0, 1.0) * f32(textureNumLevels(skyFaces) - 1u);
+    rgb = mix(rgb, textureSampleLevel(skyFaces, environmentSampler, d, lod).rgb * sky.z, sky.w);
+  }
+  return rgb;
+}
+
+fn probeCoordinates(d: vec3f) -> vec3f {
+  let a = abs(d);
+  var face: f32;
+  var xy: vec2f;
+  if (a.x >= max(a.y, a.z)) {
+    face = select(1.0, 0.0, d.x > 0.0);
+    xy = vec2f(select(-d.z, d.z, d.x > 0.0), -d.y) / max(1e-5, a.x);
+  } else if (a.y >= a.z) {
+    face = select(3.0, 2.0, d.y > 0.0);
+    xy = vec2f(-d.x, select(-d.z, d.z, d.y > 0.0)) / max(1e-5, a.y);
+  } else {
+    face = select(5.0, 4.0, d.z > 0.0);
+    xy = vec2f(select(d.x, -d.x, d.z > 0.0), -d.y) / max(1e-5, a.z);
+  }
+  return vec3f(xy * 0.5 + 0.5, face);
+}
+
+fn probeLight(world: vec3f, ray: vec3f, spread: f32, base: vec3f) -> vec3f {
+  var sampled = vec3f(0.0);
+  var total = 0.0;
+  for (var i = 0u; i < 4u; i++) {
+    let probe = environment.probes[i];
+    if (probe.centerGain.w <= 0.0) { continue; }
+    let position = world - probe.centerGain.xyz;
+    let extent = probe.extentBlend.xyz;
+    let outside = length(max(abs(position) - extent, vec3f(0.0)));
+    let weight = 1.0 - smoothstep(0.0, max(.0001, probe.extentBlend.w), outside);
+    if (weight <= 0.0) { continue; }
+    let reciprocal = select(vec3f(-1.0), vec3f(1.0), ray >= vec3f(0.0)) / max(abs(ray), vec3f(1e-5));
+    let edge = (select(-extent, extent, ray >= vec3f(0.0)) - position) * reciprocal;
+    let direction = position + ray * min(edge.x, min(edge.y, edge.z));
+    let coords = probeCoordinates(direction);
+    let lod = probe.levels.x + clamp(spread / 1.3, 0.0, 1.0) * probe.levels.y;
+    sampled += textureSampleLevel(probeFaces, environmentSampler, coords.xy, i32(i * 6u) + i32(coords.z), lod).rgb
+      * probe.centerGain.w * probe.levels.z * weight;
+    total += weight;
+  }
+  return mix(base, sampled / max(1e-5, total), min(1.0, total));
+}
+`
+
+const mipShader = /* wgsl */ `
+struct Vertex { @builtin(position) position: vec4f, @location(0) uv: vec2f }
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var linearSampler: sampler;
+@vertex fn vertex(@builtin(vertex_index) index: u32) -> Vertex {
+  let p = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
+  return Vertex(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
+}
+@fragment fn fragment(in: Vertex) -> @location(0) vec4f {
+  return textureSampleLevel(source, linearSampler, in.uv, 0.0);
+}
+`
+
+export class EnvironmentGpu {
+  readonly shader = environmentWGSL
+  readonly layout: GPUBindGroupLayout
+  readonly emptyLayout: GPUBindGroupLayout
+  readonly sampler: GPUSampler
+  readonly emptySky: GPUTextureView
+  readonly emptyProbe: GPUTextureView
+  readonly mip: GPURenderPipeline
+  readonly textureIds = new Set<number>()
+  readonly neutral: GPUTexture
+
+  static async create(
+    device: GPUDevice,
+    shadowEntries: readonly GPUBindGroupLayoutEntry[],
+  ) {
+    const module = device.createShaderModule({ code: mipShader })
+    const mip = await device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module, entryPoint: 'vertex' },
+      fragment: { module, entryPoint: 'fragment', targets: [{ format: 'rgba16float' }] },
+    })
+    return new EnvironmentGpu(device, shadowEntries, mip)
+  }
+
+  private constructor(
+    device: GPUDevice,
+    shadowEntries: readonly GPUBindGroupLayoutEntry[],
+    mip: GPURenderPipeline,
+  ) {
+    const fragment = GPUShaderStage.FRAGMENT
+    this.layout = device.createBindGroupLayout({
+      entries: [
+        ...shadowEntries,
+        {
+          binding: 4,
+          visibility: fragment,
+          buffer: { type: 'uniform', minBindingSize: 272 },
+        },
+        { binding: 5, visibility: fragment, texture: { viewDimension: 'cube' } },
+        { binding: 6, visibility: fragment, texture: { viewDimension: '2d-array' } },
+        { binding: 7, visibility: fragment, sampler: { type: 'filtering' } },
+      ],
+    })
+    this.emptyLayout = device.createBindGroupLayout({ entries: [] })
+    this.sampler = device.createSampler({
+      minFilter: 'linear',
+      magFilter: 'linear',
+      mipmapFilter: 'linear',
+    })
+    this.neutral = device.createTexture({
+      size: [1, 1, 6],
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.TEXTURE_BINDING,
+    })
+    this.emptySky = this.neutral.createView({ dimension: 'cube' })
+    this.emptyProbe = this.neutral.createView({ dimension: '2d-array' })
+    this.mip = mip
+  }
+
+  assets(uploads: TextureUploads | undefined) {
+    const cubes = []
+    if (uploads)
+      for (const id of this.textureIds) {
+        if (recordOf(id)?.state !== 'ready') continue
+        cubes.push({ id, view: uploads.get({ id, kind: 'cube', srgb: true }).view })
+      }
+    return {
+      layout: this.layout,
+      sampler: this.sampler,
+      emptySky: this.emptySky,
+      emptyProbe: this.emptyProbe,
+      mip: this.mip,
+      cubes,
+    }
+  }
+}

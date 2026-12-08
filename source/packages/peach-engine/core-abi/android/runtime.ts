@@ -1,0 +1,202 @@
+import { createHash } from 'node:crypto'
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+import {
+  jsonArray,
+  jsonCount,
+  jsonObject,
+  jsonOneOf,
+  jsonPattern,
+  jsonRecord,
+  jsonString,
+} from '@one/native-engine/json'
+import { oneRuntimePackageName } from '@one/native-engine/native-release'
+
+const runtimeFormat = 1
+const androidTargets = ['android', 'android-x86_64'] as const
+const isTarget = jsonOneOf(androidTargets)
+type FileReference = { file: number }
+type AndroidRuntimeManifest = {
+  format: typeof runtimeFormat
+  target: AndroidRuntimeTarget
+  abi: string
+  ndk: string
+  template: FileReference
+  compiler: FileReference
+  emulator: FileReference
+  sysroot: (FileReference & { path: string })[]
+  hosts: Record<string, FileReference>
+  classes: FileReference
+  archives: FileReference[]
+  files: { name: string; sha256: string }[]
+  features: string[]
+}
+const isSysrootPath = jsonPattern(/^system\/[\w./-]+$/)
+const isRuntimeFileName = jsonPattern(/^\d+-[a-zA-Z0-9_.-]+$/)
+const isSha256 = jsonPattern(/^[0-9a-f]{64}$/)
+
+function isFileReference(value: unknown): value is FileReference {
+  return jsonObject(value) && jsonCount(value.file)
+}
+
+function isSysrootEntry(value: unknown): value is FileReference & { path: string } {
+  return isFileReference(value) && 'path' in value && isSysrootPath(value.path)
+}
+
+function isRuntimeFile(value: unknown): value is { name: string; sha256: string } {
+  return jsonObject(value) && isRuntimeFileName(value.name) && isSha256(value.sha256)
+}
+
+function isManifest(value: unknown): value is AndroidRuntimeManifest {
+  return (
+    jsonObject(value) &&
+    value.format === runtimeFormat &&
+    isTarget(value.target) &&
+    jsonString(value.abi) &&
+    jsonString(value.ndk) &&
+    isFileReference(value.template) &&
+    isFileReference(value.compiler) &&
+    isFileReference(value.emulator) &&
+    jsonArray(value.sysroot, isSysrootEntry) &&
+    jsonRecord(value.hosts, isFileReference) &&
+    isFileReference(value.classes) &&
+    jsonArray(value.archives, isFileReference) &&
+    jsonArray(value.files, isRuntimeFile) &&
+    jsonArray(value.features, jsonString)
+  )
+}
+
+export type AndroidRuntimeTarget = (typeof androidTargets)[number]
+
+export function androidRuntimePackageName(target: AndroidRuntimeTarget) {
+  return oneRuntimePackageName(target === 'android' ? 'android-arm64' : 'android-x86_64')
+}
+
+export const androidABI = (target: AndroidRuntimeTarget) =>
+  target === 'android' ? 'arm64-v8a' : 'x86_64'
+
+// a host library links the features named in its key, sorted and joined by '+'; 'plain' links none
+export const androidHostKey = (features: readonly string[]) =>
+  features.length ? [...features].sort().join('+') : 'plain'
+
+function sha256(path: string) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+export function writeAndroidRuntime(
+  destination: string,
+  runtime: Pick<AndroidRuntimeManifest, 'target' | 'abi' | 'ndk' | 'features'> & {
+    template: string
+    compiler: string
+    emulator: string
+    sysroot: string
+    sysrootFiles: readonly string[]
+    hosts: Readonly<Record<string, string>>
+    classes: string
+    archives: readonly string[]
+  },
+) {
+  const output = resolve(destination)
+  mkdirSync(dirname(output), { recursive: true })
+  const staging = mkdtempSync(output + '-')
+  const files: AndroidRuntimeManifest['files'] = []
+  const saveFile = (path: string, name = basename(path)) => {
+    const index = files.length
+    const stored = index + '-' + name.replace(/[^a-zA-Z0-9_.-]/g, '_')
+    copyFileSync(path, join(staging, stored))
+    files.push({ name: stored, sha256: sha256(join(staging, stored)) })
+    return { file: index }
+  }
+  try {
+    const manifest: AndroidRuntimeManifest = {
+      format: runtimeFormat,
+      target: runtime.target,
+      abi: runtime.abi,
+      ndk: runtime.ndk,
+      template: saveFile(runtime.template),
+      compiler: saveFile(runtime.compiler, 'bun'),
+      emulator: saveFile(runtime.emulator),
+      sysroot: runtime.sysrootFiles.map((path) => ({
+        ...saveFile(join(runtime.sysroot, path)),
+        path,
+      })),
+      hosts: Object.fromEntries(
+        Object.entries(runtime.hosts).map(([key, path]) => [key, saveFile(path)]),
+      ),
+      classes: saveFile(runtime.classes),
+      archives: runtime.archives.map((path) => saveFile(path)),
+      features: runtime.features,
+      files,
+    }
+    writeFileSync(join(staging, 'runtime.json'), JSON.stringify(manifest))
+    renameSync(staging, output)
+  } finally {
+    rmSync(staging, { recursive: true, force: true })
+  }
+  return output
+}
+
+export function androidRuntimeManifest(directory: string) {
+  const manifest: unknown = JSON.parse(
+    readFileSync(join(directory, 'runtime.json'), 'utf8'),
+  )
+  if (!isManifest(manifest))
+    throw new Error(
+      `Install a One Android runtime slice in format ${runtimeFormat} at ${directory}`,
+    )
+  return manifest
+}
+
+export function readAndroidRuntime(
+  directory: string,
+  target: AndroidRuntimeTarget,
+  abi: string,
+  work: string,
+) {
+  const root = resolve(directory)
+  const manifest = androidRuntimeManifest(root)
+  if (manifest.target !== target || manifest.abi !== abi)
+    throw new Error(`Incompatible One runtime at ${root} for ${target}, ABI ${abi}`)
+  const files = manifest.files.map(({ name, sha256: expected }) => {
+    const path = join(root, name)
+    if (sha256(path) !== expected) throw new Error('One runtime file changed: ' + name)
+    return path
+  })
+  function path({ file }: FileReference) {
+    const found = files[file]
+    if (!found) throw new Error('Invalid One runtime file reference')
+    return found
+  }
+  // the emulator loads the compiler's bionic libraries from a system tree
+  const sysroot = join(work, 'android-sysroot')
+  rmSync(sysroot, { recursive: true, force: true })
+  for (const entry of manifest.sysroot) {
+    const target = join(sysroot, entry.path)
+    mkdirSync(dirname(target), { recursive: true })
+    copyFileSync(path(entry), target)
+  }
+  const compiler: [string, ...string[]] = [
+    path(manifest.emulator),
+    '-L',
+    sysroot,
+    path(manifest.compiler),
+  ]
+  return {
+    ...manifest,
+    template: path(manifest.template),
+    compiler,
+    hosts: new Map(
+      Object.entries(manifest.hosts).map(([key, file]) => [key, path(file)]),
+    ),
+    classes: path(manifest.classes),
+    archives: manifest.archives.map(path),
+  }
+}

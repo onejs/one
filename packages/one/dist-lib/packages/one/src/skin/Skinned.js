@@ -1,0 +1,1 @@
+import{renderPart as a,stateAttributes as u}from"../ui/parts.js";var c=Object.freeze({}),s=Object.freeze({});function l({as:n="div",state:e,...r}){if(!e)return a(n,c,s,r);let i={},o=!1;for(let[d,t]of Object.entries(e))(typeof t=="string"||typeof t=="boolean")&&(i[d]=t,o=!0);return a(n,e,o?u(i):s,r)}export{l as Skinned};

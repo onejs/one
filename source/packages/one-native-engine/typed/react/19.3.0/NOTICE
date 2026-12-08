@@ -1,0 +1,1 @@
+React is copyright Meta Platforms, Inc. and affiliates and is distributed under the MIT License. These files contain TypeScript annotations for the published React 19.3.0 production JavaScript. The compiler-runtime overlay is from Bun's full-types registry at commit 1ac963400e432adaaec7f2eabae564cf43d4563d.

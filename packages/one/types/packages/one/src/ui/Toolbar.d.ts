@@ -1,0 +1,16 @@
+import { type ReactElement } from 'react';
+import { type PartProps } from "./parts.js";
+import type { ToolbarGroupOwnProps, ToolbarItemOwnProps, ToolbarItemState, ToolbarRootOwnProps, ToolbarState } from "./toolbarTypes.js";
+export type { ToolbarItemState, ToolbarState } from "./toolbarTypes.js";
+export type ToolbarRootProps = Omit<PartProps<ToolbarState>, keyof ToolbarRootOwnProps> & ToolbarRootOwnProps;
+export type ToolbarGroupProps = Omit<PartProps<ToolbarState>, keyof ToolbarGroupOwnProps> & ToolbarGroupOwnProps;
+export type ToolbarButtonProps = Omit<PartProps<ToolbarItemState>, keyof ToolbarItemOwnProps> & ToolbarItemOwnProps;
+export type ToolbarLinkProps = PartProps<ToolbarState>;
+export type ToolbarInputProps = ToolbarButtonProps;
+export type ToolbarSeparatorProps = PartProps<ToolbarState>;
+export declare function Root({ orientation, disabled, loopFocus, ...props }: ToolbarRootProps): ReactElement;
+export declare function Group({ disabled, ...props }: ToolbarGroupProps): ReactElement;
+export declare function Button({ disabled, focusableWhenDisabled, ...props }: ToolbarButtonProps): ReactElement;
+export declare function Link(props: ToolbarLinkProps): ReactElement;
+export declare function Input({ disabled, focusableWhenDisabled, ...props }: ToolbarInputProps): ReactElement;
+export declare function Separator(props: ToolbarSeparatorProps): ReactElement;

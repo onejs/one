@@ -1,0 +1,1 @@
+import{useEffect as i,useSyncExternalStore as f}from"react";var t,r=new Set;function d(o){t=o;for(let e of r)e()}function a(o){return r.add(o),()=>void r.delete(o)}var n=()=>t,c=()=>import("./layer.js");function u(o){let e=f(a,n,n);return i(()=>{o&&!t&&c()},[o]),e}export{d as provideZoomLayer,u as useZoomLayer};

@@ -1,0 +1,85 @@
+diff --git a/src/dawn/native/metal/ShaderModuleMTL.mm b/src/dawn/native/metal/ShaderModuleMTL.mm
+--- a/src/dawn/native/metal/ShaderModuleMTL.mm
++++ b/src/dawn/native/metal/ShaderModuleMTL.mm
+@@ -28,7 +28,13 @@
+ #include "src/dawn/native/metal/ShaderModuleMTL.h"
+ 
+ #include <tint/tint.h>
++#include <TargetConditionals.h>
+ 
++#if TARGET_OS_IOS
++#include <CommonCrypto/CommonDigest.h>
++#import <Foundation/Foundation.h>
++#endif
++
+ #include <sstream>
+ 
+ #include "dawn/platform/DawnPlatform.h"
+@@ -54,6 +60,36 @@
+ namespace dawn::native::metal {
+ namespace {
+ 
++#if TARGET_OS_IOS
++NSPRef<id<MTLLibrary>> LoadBundledLibrary(id<MTLDevice> device,
++                                         const std::string& source,
++                                         MTLCompileOptions* options) {
++    static NSURL* const directory =
++        [[[NSBundle mainBundle] URLForResource:@"PeachMetalLibraries" withExtension:nil] retain];
++    if (!directory) {
++        return {};
++    }
++
++    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
++    CC_SHA256(source.data(), static_cast<CC_LONG>(source.size()), digest);
++    char key[CC_SHA256_DIGEST_LENGTH * 2 + 1];
++    constexpr char digits[] = "0123456789abcdef";
++    for (size_t i = 0; i < CC_SHA256_DIGEST_LENGTH; ++i) {
++        key[2 * i] = digits[digest[i] >> 4];
++        key[2 * i + 1] = digits[digest[i] & 15];
++    }
++    key[sizeof key - 1] = 0;
++    NSString* name = [NSString stringWithFormat:@"%s-%lu-%d.metallib", key,
++        static_cast<unsigned long>(options.languageVersion), options.preserveInvariance];
++    NSURL* path = [directory URLByAppendingPathComponent:name];
++    if (![[NSFileManager defaultManager] fileExistsAtPath:path.path]) {
++        return {};
++    }
++    TRACE_EVENT(DAWN_TRACE_CATEGORY(), "MTLDevice::newLibraryWithURL");
++    return AcquireNSPRef([device newLibraryWithURL:path error:nullptr]);
++}
++#endif
++
+ using OptionalVertexPullingTransformConfig = std::optional<tint::VertexPullingConfig>;
+ 
+ #define MSL_COMPILATION_REQUEST_MEMBERS(X)                                           \
+@@ -568,12 +604,20 @@
+     NSError* error = nullptr;
+ 
+     NSPRef<id<MTLLibrary>> library;
+-    platform::metrics::DawnHistogramTimer timer(GetDevice()->GetPlatform());
+-    {
++#if TARGET_OS_IOS
++    if (@available(iOS 18.0, *)) {
++        if (!GetDevice()->IsToggleEnabled(Toggle::EnableShaderPrint)) {
++            library = LoadBundledLibrary(mtlDevice, mslCompilation->msl, compileOptions.Get());
++        }
++    }
++#endif
++    if (!library) {
+         TRACE_EVENT(DAWN_TRACE_CATEGORY(), "MTLDevice::newLibraryWithSource");
++        platform::metrics::DawnHistogramTimer timer(GetDevice()->GetPlatform());
+         library = AcquireNSPRef([mtlDevice newLibraryWithSource:mslSource.Get()
+                                                         options:compileOptions.Get()
+                                                           error:&error]);
++        timer.RecordMicroseconds("Metal.newLibraryWithSource.CacheMiss");
+     }
+ 
+     if (error != nullptr) {
+@@ -586,7 +630,6 @@
+         // clang-format on
+     }
+     DAWN_ASSERT(library != nil);
+-    timer.RecordMicroseconds("Metal.newLibraryWithSource.CacheMiss");
+ 
+     NSRef<NSString> name = AcquireNSRef(
+         [[NSString alloc] initWithUTF8String:mslCompilation->remappedEntryPointName.c_str()]);

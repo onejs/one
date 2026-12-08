@@ -1,0 +1,175 @@
+import {
+  observeSafeArea,
+  safeAreaMetrics,
+  windowSafeAreaMetrics,
+} from '@one/runtime/native/safe-area-observer'
+import { observeDeviceMetrics } from '@one/runtime/native/style-viewport'
+import { style } from '@one/runtime/web/client'
+import { Observe } from '@one/runtime/web/coreContract'
+import {
+  Box,
+  PeachInstance,
+  runWithDiscreteEventPriority,
+} from '@one/runtime/web/react-client'
+import {
+  startTransition,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
+import {
+  SafeAreaMetricsProvider,
+  useSafeAreaMetrics,
+  type SafeAreaInitialProps,
+  type SafeAreaMetrics,
+} from './safeArea'
+import type { CSSProperties, RefObject } from 'react'
+
+const fill = [style.number('flex', 1)]
+export const initialWindowMetrics = windowSafeAreaMetrics()
+
+let currentWindowMetrics: SafeAreaMetrics = initialWindowMetrics
+const windowMetricsListeners = new Set<() => void>()
+
+observeDeviceMetrics((device) => {
+  const next: SafeAreaMetrics = {
+    insets: device.safeArea,
+    cornerRadius: device.safeAreaCornerRadius ?? currentWindowMetrics.cornerRadius ?? 0,
+    frame: { x: 0, y: 0, width: device.window.width, height: device.window.height },
+  }
+  if (
+    currentWindowMetrics.insets.top === next.insets.top &&
+    currentWindowMetrics.insets.right === next.insets.right &&
+    currentWindowMetrics.insets.bottom === next.insets.bottom &&
+    currentWindowMetrics.insets.left === next.insets.left &&
+    currentWindowMetrics.frame.width === next.frame.width &&
+    currentWindowMetrics.frame.height === next.frame.height &&
+    currentWindowMetrics.cornerRadius === next.cornerRadius
+  )
+    return
+  currentWindowMetrics = next
+  for (const listener of windowMetricsListeners) listener()
+})
+
+function subscribeWindowMetrics(listener: () => void) {
+  windowMetricsListeners.add(listener)
+  return () => {
+    windowMetricsListeners.delete(listener)
+  }
+}
+
+function readWindowMetrics(): SafeAreaMetrics {
+  // read live peachDevice synchronously if a rotation updated it before metricsListeners ran
+  const live = windowSafeAreaMetrics()
+  if (
+    currentWindowMetrics.insets.top !== live.insets.top ||
+    currentWindowMetrics.insets.right !== live.insets.right ||
+    currentWindowMetrics.insets.bottom !== live.insets.bottom ||
+    currentWindowMetrics.insets.left !== live.insets.left ||
+    currentWindowMetrics.frame.width !== live.frame.width ||
+    currentWindowMetrics.frame.height !== live.frame.height
+  ) {
+    currentWindowMetrics = live
+  }
+  return currentWindowMetrics
+}
+
+function useObservedSafeArea(initial: SafeAreaInitialProps, ref: RefObject<unknown>) {
+  const windowMetrics = useSyncExternalStore(
+    subscribeWindowMetrics,
+    readWindowMetrics,
+    () => initialWindowMetrics,
+  )
+  const { metrics: observed, update } = useSafeAreaMetrics(initial, windowMetrics)
+  const settled = useRef(false)
+  const [fullWindow, setFullWindow] = useState(
+    () =>
+      observed.frame.x === 0 &&
+      observed.frame.y === 0 &&
+      observed.frame.width === windowMetrics.frame.width &&
+      observed.frame.height === windowMetrics.frame.height,
+  )
+  const priorWindow = useRef({
+    width: windowMetrics.frame.width,
+    height: windowMetrics.frame.height,
+  })
+  useLayoutEffect(() => {
+    const target = ref.current
+    if (!(target instanceof PeachInstance))
+      throw new Error('SafeAreaProvider requires a native One host')
+    return observeSafeArea(target.node, (event) => {
+      const next = safeAreaMetrics(event)
+      const isCurrentWindow =
+        next.frame.x === 0 &&
+        next.frame.y === 0 &&
+        next.frame.width === currentWindowMetrics.frame.width &&
+        next.frame.height === currentWindowMetrics.frame.height
+      const isPriorWindow =
+        next.frame.x === 0 &&
+        next.frame.y === 0 &&
+        next.frame.width === priorWindow.current.width &&
+        next.frame.height === priorWindow.current.height
+      if (isCurrentWindow) {
+        setFullWindow(true)
+        priorWindow.current = {
+          width: currentWindowMetrics.frame.width,
+          height: currentWindowMetrics.frame.height,
+        }
+      } else if (!isPriorWindow && next.frame.width > 0 && next.frame.height > 0) {
+        setFullWindow(false)
+      }
+      if (!settled.current) {
+        settled.current = true
+        runWithDiscreteEventPriority(() => update(next), false)
+        return
+      }
+      startTransition(() => update(next))
+    })
+  }, [ref, update])
+  const matchesWindow =
+    observed.frame.width === windowMetrics.frame.width &&
+    observed.frame.height === windowMetrics.frame.height
+  // keep full-window providers tear-free with useWindowSize() during rotation/posture changes
+  return fullWindow && !matchesWindow ? windowMetrics : observed
+}
+
+export function SafeAreaRoot({ children }: { children: ReactNode }) {
+  const instance = useRef<PeachInstance>(null)
+  const metrics = useObservedSafeArea({}, instance)
+  return (
+    <Box ref={instance} style={fill} observe={Observe.frame}>
+      <SafeAreaMetricsProvider metrics={metrics}>{children}</SafeAreaMetricsProvider>
+    </Box>
+  )
+}
+
+export function SafeAreaProvider({
+  children,
+  initialMetrics,
+  initialSafeAreaInsets,
+  style,
+  pointerEvents,
+}: SafeAreaInitialProps & {
+  children: ReactNode
+  style?: CSSProperties
+  pointerEvents?: CSSProperties['pointerEvents']
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const metrics = useObservedSafeArea({ initialMetrics, initialSafeAreaInsets }, ref)
+  return (
+    <div
+      ref={ref}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        flex: 1,
+        ...style,
+        pointerEvents: pointerEvents ?? style?.pointerEvents,
+      }}
+    >
+      <SafeAreaMetricsProvider metrics={metrics}>{children}</SafeAreaMetricsProvider>
+    </div>
+  )
+}

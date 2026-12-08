@@ -1,0 +1,244 @@
+import { createHash } from 'node:crypto'
+import {
+  constants,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { dependencyPaths } from '../build/store'
+
+type ObjectCompiler = {
+  output: string
+  repo: string
+  compiler: string
+  version: string
+  mode: string
+  portablePrefixes?: Array<[string, string]>
+  run(command: string, args: string[]): Promise<void>
+}
+
+function isImmutableSdkHeader(path: string): boolean {
+  return (
+    path.includes('.sdk/System/Library/') ||
+    path.includes('.sdk/usr/include/') ||
+    path.includes('/Toolchains/XcodeDefault.xctoolchain/usr/include/') ||
+    (path.includes('/toolchains/llvm/prebuilt/') &&
+      (path.includes('/sysroot/usr/include/') || path.includes('/lib/clang/')))
+  )
+}
+
+export function createObjectCompiler({
+  output,
+  repo,
+  compiler,
+  version,
+  mode,
+  portablePrefixes = [],
+  run,
+}: ObjectCompiler) {
+  const sharedCacheRoot = join(
+    process.env.CONTRAST_BUILDERS_ROOT?.trim() || join(homedir(), 'builders'),
+    'cache/peach-closure-objects',
+  )
+
+  const realOutput = realpathSync(output)
+  const realRepo = realpathSync(repo)
+  const fileDigestCache = new Map<string, string>()
+
+  function digestFile(path: string): string {
+    const cached = fileDigestCache.get(path)
+    if (cached !== undefined) return cached
+    if (!existsSync(path)) {
+      fileDigestCache.set(path, '')
+      return ''
+    }
+    const value = createHash('sha256').update(readFileSync(path)).digest('hex')
+    fileDigestCache.set(path, value)
+    return value
+  }
+
+  const realPrefixCache = new Map<string, string>()
+  function realPrefix(prefix: string): string {
+    let cached = realPrefixCache.get(prefix)
+    if (cached === undefined) {
+      cached = existsSync(prefix) ? realpathSync(prefix) : prefix
+      realPrefixCache.set(prefix, cached)
+    }
+    return cached
+  }
+
+  function normalizeBuildPath(value: string): string {
+    let next = value
+      .replaceAll(output, '<out>')
+      .replaceAll(realOutput, '<out>')
+      .replaceAll(repo, '<repo>')
+      .replaceAll(realRepo, '<repo>')
+    for (const [prefix, token] of portablePrefixes) {
+      if (!prefix) continue
+      next = next.replaceAll(prefix, token)
+      const resolved = realPrefix(prefix)
+      if (resolved !== prefix) next = next.replaceAll(resolved, token)
+    }
+    return next
+  }
+
+  function resolveBuildPath(value: string): string {
+    // clang records relative includes verbatim, including their dot segments.
+    if (value === '<out>' || value.startsWith('<out>/'))
+      return output + value.slice('<out>'.length)
+    if (value === '<repo>' || value.startsWith('<repo>/'))
+      return repo + value.slice('<repo>'.length)
+    for (const [prefix, token] of portablePrefixes) {
+      if (!prefix) continue
+      if (value === token || value.startsWith(token + '/'))
+        return prefix + value.slice(token.length)
+    }
+    return value
+  }
+
+  function isSharedManifest(value: unknown): value is { deps: string[]; digest: string } {
+    return (
+      typeof value === 'object' &&
+      value !== null &&
+      'digest' in value &&
+      typeof value.digest === 'string' &&
+      'deps' in value &&
+      Array.isArray(value.deps) &&
+      value.deps.every((item): item is string => typeof item === 'string')
+    )
+  }
+
+  const compilerKey = normalizeBuildPath(compiler)
+  return async (
+    source: string,
+    object: string,
+    sourceFlags: string[],
+    sourceExtra: string[],
+  ) => {
+    const dependencies = object + '.d'
+    const receipt = object + '.inputs'
+    const normFlags = sourceFlags.map(normalizeBuildPath)
+    const normExtra = sourceExtra.map(normalizeBuildPath)
+    const normSource = normalizeBuildPath(source)
+    const identityFromPaths = (paths: string[]) => {
+      if (!paths.includes(source)) return ''
+      const hash = createHash('sha256').update(
+        JSON.stringify([compilerKey, version, normFlags, normExtra]),
+      )
+      for (const path of paths) {
+        if (isImmutableSdkHeader(path)) {
+          hash.update(normalizeBuildPath(path)).update('\0sdk\0')
+          continue
+        }
+        const digest = digestFile(path)
+        if (!digest) return ''
+        hash.update(normalizeBuildPath(path)).update('\0').update(digest)
+      }
+      return paths.length ? hash.digest('hex') : ''
+    }
+    const readDependencies = () =>
+      existsSync(dependencies) ? dependencyPaths(dependencies).map(resolveBuildPath) : []
+    const writeDependencies = (paths: string[]) =>
+      writeFileSync(
+        dependencies,
+        `${object}: ${paths.map((path) => path.replaceAll(' ', '\\ ')).join(' ')}\n`,
+      )
+    const identity = () => identityFromPaths(readDependencies())
+    const sharedDigest = (sourceKey: string, normDeps: string[]) => {
+      if (!normDeps.length) return ''
+      const hash = createHash('sha256').update(sourceKey)
+      for (const normPath of normDeps) {
+        const realPath = resolveBuildPath(normPath)
+        if (isImmutableSdkHeader(realPath)) {
+          hash.update('\0').update(normPath).update('\0sdk')
+          continue
+        }
+        const digest = digestFile(realPath)
+        if (!digest) return ''
+        hash.update('\0').update(normPath).update('\0').update(digest)
+      }
+      return hash.digest('hex')
+    }
+    const previous = identity()
+    if (
+      previous &&
+      existsSync(object) &&
+      existsSync(receipt) &&
+      readFileSync(receipt, 'utf8') === previous
+    ) {
+      return false
+    }
+    rmSync(receipt, { force: true })
+    const sourceDigest = digestFile(source)
+    const sourceKey = createHash('sha256')
+      .update(
+        JSON.stringify([2, mode, compilerKey, version, normFlags, normExtra, normSource]),
+      )
+      .update('\0')
+      .update(sourceDigest)
+      .digest('hex')
+    const manifestPath = join(sharedCacheRoot, sourceKey.slice(0, 2), `${sourceKey}.json`)
+    if (existsSync(manifestPath)) {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(readFileSync(manifestPath, 'utf8'))
+      } catch {
+        parsed = null
+      }
+      if (isSharedManifest(parsed) && parsed.deps.includes(normSource)) {
+        const digest = sharedDigest(sourceKey, parsed.deps)
+        const cachedObject = digest
+          ? join(sharedCacheRoot, digest.slice(0, 2), `${digest}.o`)
+          : ''
+        // manifestPath holds the latest branch's dep list for sourceKey, so
+        // another branch can overwrite parsed.digest while older <digest>.o
+        // objects remain valid on disk for exact (sourceKey, deps) bytes.
+        if (digest && existsSync(cachedObject)) {
+          const resolvedDeps = parsed.deps.map(resolveBuildPath)
+          copyFileSync(cachedObject, object, constants.COPYFILE_FICLONE)
+          writeDependencies(parsed.deps)
+          writeFileSync(receipt, identityFromPaths(resolvedDeps))
+          return false
+        }
+      }
+    }
+    await run(compiler, [
+      ...sourceFlags,
+      ...sourceExtra,
+      '-MMD',
+      '-MF',
+      dependencies,
+      '-c',
+      source,
+      '-o',
+      object,
+    ])
+    const depPaths = readDependencies()
+    writeFileSync(receipt, identityFromPaths(depPaths))
+    const normDeps = depPaths.map(normalizeBuildPath)
+    writeDependencies(normDeps)
+    const digest = sharedDigest(sourceKey, normDeps)
+    if (digest) {
+      const objDir = join(sharedCacheRoot, digest.slice(0, 2))
+      const metaDir = join(sharedCacheRoot, sourceKey.slice(0, 2))
+      mkdirSync(objDir, { recursive: true })
+      mkdirSync(metaDir, { recursive: true })
+      const cachedObject = join(objDir, `${digest}.o`)
+      const suffix = `.${process.pid}.${Math.random().toString(36).slice(2)}`
+      if (!existsSync(cachedObject)) {
+        copyFileSync(object, cachedObject + suffix, constants.COPYFILE_FICLONE)
+        renameSync(cachedObject + suffix, cachedObject)
+      }
+      writeFileSync(manifestPath + suffix, JSON.stringify({ deps: normDeps, digest }))
+      renameSync(manifestPath + suffix, manifestPath)
+    }
+    return true
+  }
+}

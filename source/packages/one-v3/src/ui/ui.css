@@ -1,0 +1,36 @@
+/* web-only presentation for One UI parts; portable styles stay in style() */
+:where([data-one-toast]) :where(h2, p) {
+  overflow-wrap: anywhere;
+}
+
+:where([data-one-toast]) :where(button) {
+  cursor: pointer;
+}
+
+:where([data-one-context-menu-trigger]) {
+  -webkit-touch-callout: none;
+}
+
+/* a popup's last placements when no side fits: under its anchor, then over it,
+   inside the viewport by its collision padding (ui/primitives/popover.ts placementStyle) */
+@position-try --one-popup-contain {
+  position-area: block-end span-all;
+  margin: 0;
+  inset-inline: var(--one-collision-padding);
+  inset-block-end: var(--one-collision-padding);
+  align-self: start;
+}
+
+/* a closing popup held where it was drawn (ui/primitives/popover.ts pin) */
+[data-one-pinned] {
+  inset: var(--one-pinned-top) auto auto var(--one-pinned-left) !important;
+  margin: 0 !important;
+  position-area: none !important;
+  position-try-fallbacks: none !important;
+}
+
+/* a sheet menu shows only its deepest open page (ui/Menu.tsx Popup) */
+[data-one-sheet-page]:has(~ [data-one-sheet-pages] > [data-one-sheet-page]),
+[data-one-sheet-pages] > [data-one-sheet-page]:has(~ [data-one-sheet-page]) {
+  display: none;
+}

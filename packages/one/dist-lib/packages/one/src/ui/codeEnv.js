@@ -1,0 +1,1 @@
+import{useSystemScheme as r}from"../platform/color/scheme.web.js";import{useWindowWidthAtLeast as t}from"../platform/windowSize.js";function i(){return r()==="dark"}function m(e,o){return t(e,o)}export{i as useCodeDark,m as useCodeWideViewport};

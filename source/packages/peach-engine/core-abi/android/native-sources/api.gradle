@@ -1,0 +1,20 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+// One's native-source interfaces, compiled with the same compose plugin as
+// the runtime that ships them so @Composable signatures match.
+android {
+    namespace 'dev.onejs.one.api'
+    compileSdkVersion rootProject.ext.compileSdkVersion
+    defaultConfig.minSdkVersion rootProject.ext.minSdkVersion
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    buildFeatures.compose true
+}
+dependencies {
+    rootProject.ext.composeLibraries.each { compileOnly it }
+    compileOnly "com.facebook.react:react-android:${providers.gradleProperty('oneReactNativeVersion').get()}"
+}

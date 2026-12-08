@@ -1,0 +1,70 @@
+import { dirname, join, resolve } from 'node:path'
+import onePackage from '../../one-v3/package.json'
+
+export const animatedHeaderImport =
+  /(^|\/)useAnimatedHeaderHeight(?:\.js)?$|^@react-navigation\/native-stack\/animated-header-context$/
+
+export function resolveReactNativeManifest(require: NodeJS.Require) {
+  try {
+    return require.resolve('react-native/package.json')
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'MODULE_NOT_FOUND')
+      return undefined
+    throw error
+  }
+}
+
+export function animatedHeaderContext(require: NodeJS.Require) {
+  return join(
+    dirname(require.resolve('@react-navigation/native-stack/package.json')),
+    'lib/module/utils/useAnimatedHeaderHeight.js',
+  )
+}
+
+const runtimePackages = new Map([
+  ['one/code', join('../../one-v3', onePackage.exports['./code']['react-native'])],
+  ['one/ui', join('../../one-v3', onePackage.exports['./ui']['react-native'])],
+  ['one/keyboard', '../../one-v3/src/keyboard/index.native.ts'],
+  ['one/skin', join('../../one-v3', onePackage.exports['./skin'])],
+  [
+    'react-native-keyboard-controller',
+    '../../one-v3/src/keyboard/reactNativeCompatibility.native.ts',
+  ],
+  [
+    'react-native-gesture-handler',
+    '../../one-runtime/src/react-native/gesture-handler.tsx',
+  ],
+  ['react-native-reanimated', '../../one-runtime/src/react-native/reanimated.tsx'],
+  ['react-native-worklets', '../../one-runtime/src/react-native/reanimated-worklets.ts'],
+  [
+    'react-native-safe-area-context',
+    '../../one-runtime/src/react-native/safe-area-context.tsx',
+  ],
+  ['react-native-svg', '../../one-runtime/src/vector/svg.tsx'],
+])
+
+const adapters = join(import.meta.dirname, '../../one-runtime/src/react-native')
+const gestureImports = new Map([
+  ['../../v3/detectors', 'gesture-handler-v3.ts'],
+  ['../../v3/hooks/gestures', 'gesture-handler-v3.ts'],
+  ['../../v3/hooks/utils/reanimatedUtils', 'gesture-handler-values.ts'],
+  ['../../handlers/gestures/reanimatedWrapper', 'gesture-handler-reanimated.ts'],
+])
+
+export function resolveMotionImport(specifier: string, importer: string) {
+  if (importer.includes('/react-native-reanimated/src/')) {
+    if (specifier === './core' && importer.endsWith('/WorkletEventHandler.native.ts'))
+      return join(adapters, 'reanimated-events.ts')
+    if (specifier.endsWith('/WorkletEventHandler'))
+      return resolve(dirname(importer), `${specifier}.native.ts`)
+  }
+  if (importer.includes('/react-native-gesture-handler/')) {
+    const adapter = gestureImports.get(specifier)
+    if (adapter) return join(adapters, adapter)
+  }
+}
+
+export function resolveHostPackage(specifier: string) {
+  const target = runtimePackages.get(specifier)
+  if (target) return join(import.meta.dirname, target)
+}

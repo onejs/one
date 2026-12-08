@@ -1,0 +1,1 @@
+function t(e){if(typeof e!="function")throw new Error("Barometer.addListener: listener must be a function")}function r(e){if(typeof e!="number"||!Number.isFinite(e)||e<0)throw new Error("Barometer.setUpdateInterval: interval must be a finite number at least 0")}export{t as assertBarometerListener,r as assertUpdateInterval};

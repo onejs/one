@@ -1,0 +1,15 @@
+diff --git a/src/runtime/bin_entry/embed.rs b/src/runtime/bin_entry/embed.rs
+--- a/src/runtime/bin_entry/embed.rs
++++ b/src/runtime/bin_entry/embed.rs
+@@ -191,3 +191,11 @@
+     let _lock = vm.global().vm().get_api_lock();
+     vm.garbage_collect_from_js(true);
+ }
++
++#[cfg(target_os = "android")]
++#[unsafe(no_mangle)]
++pub(crate) unsafe extern "C" fn bun_embed_poll_fd() -> c_int {
++    let event_loop = embedded().0.event_loop();
++    event_loop.ensure_waker();
++    event_loop.usockets_loop().fd()
++}

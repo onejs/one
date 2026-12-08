@@ -1,0 +1,427 @@
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs'
+import { mkdtemp, rename, rm } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, join, relative } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { bunExecutable, bunEnvironment } from '@one/bundler/bun-process'
+import { findProjectModule } from '@one/bundler/module-resolver'
+import { stageRuntimeFiles } from '@one/bundler/web-stage'
+import {
+  downloadVerifiedFile,
+  hasVerifiedFile,
+  withRuntimeInstallLock,
+} from './verifiedDownload'
+import type { AppleDevTarget } from './devTarget'
+
+// the native compiler and runtimes carry the engine, so they never ship on npm: the
+// release uploads them beside the CLI downloads as archives/<sha256>.tgz under a
+// pins/<source commit>.json, and an installed framework fetches the ones its commit pins
+export const nativeReleasePrefix = 'one-native'
+const defaultOrigin = `https://r2.rnxsim.com/${nativeReleasePrefix}`
+export const nativeCompilerPackage = '@one/native-compiler'
+export const headlessRuntimeArchivePrefix = 'one-headless-runtime-'
+export const stageRuntimeArchivePrefix = 'one-stage-runtime-'
+
+export function oneRuntimePackageName(slice: string) {
+  return `@one/runtime-${slice}`
+}
+
+export const nativeTargetSlices = {
+  ios: 'iphoneos-arm64',
+  'ios-simulator': 'iphonesimulator-arm64',
+  macos: 'macosx-arm64',
+  android: 'android-arm64',
+  'android-x86_64': 'android-x86_64',
+  // a Linux app builds on, and for, the host's own architecture
+  linux: 'linux-' + process.arch,
+  windows: 'windows-x64',
+}
+
+export function requireLinuxReleaseHost() {
+  if (process.platform !== 'linux' || process.arch !== 'x64')
+    throw new Error('One Linux release builds require a Linux x86_64 host')
+}
+
+export function requireWindowsReleaseHost() {
+  if (process.platform !== 'win32' || process.arch !== 'x64')
+    throw new Error('One Windows release builds require a Windows x64 host')
+}
+
+type NativeBuildTarget = keyof typeof nativeTargetSlices
+export const nativeTargetNames = {
+  ios: 'iOS',
+  'ios-simulator': 'iOS Simulator',
+  macos: 'macOS',
+  android: 'Android',
+  'android-x86_64': 'Android x86_64',
+  linux: 'Linux',
+  windows: 'Windows',
+} satisfies Record<NativeBuildTarget, string>
+
+export function isNativeBuildTarget(
+  target: string | undefined,
+): target is NativeBuildTarget {
+  return target !== undefined && Object.hasOwn(nativeTargetSlices, target)
+}
+
+interface PinnedArchive {
+  name: string
+  size: number
+  sha256: string
+}
+
+function pinnedArchives(value: unknown, commit: string): PinnedArchive[] {
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    'sourceCommit' in value &&
+    value.sourceCommit === commit &&
+    'artifacts' in value &&
+    Array.isArray(value.artifacts)
+  )
+    return value.artifacts.map((artifact: unknown) => {
+      if (
+        typeof artifact === 'object' &&
+        artifact !== null &&
+        'name' in artifact &&
+        typeof artifact.name === 'string' &&
+        'size' in artifact &&
+        typeof artifact.size === 'number' &&
+        Number.isSafeInteger(artifact.size) &&
+        artifact.size > 0 &&
+        'sha256' in artifact &&
+        typeof artifact.sha256 === 'string' &&
+        /^[0-9a-f]{64}$/.test(artifact.sha256)
+      )
+        return { name: artifact.name, size: artifact.size, sha256: artifact.sha256 }
+      throw new Error('The One build support download is invalid')
+    })
+  throw new Error('The One build support download is invalid')
+}
+
+function releaseLocation(releaseRoot: URL) {
+  const release: unknown = JSON.parse(
+    readFileSync(new URL('native-release.json', releaseRoot), 'utf8'),
+  )
+  if (
+    typeof release !== 'object' ||
+    release === null ||
+    !('sourceCommit' in release) ||
+    typeof release.sourceCommit !== 'string' ||
+    !/^[0-9a-f]{40}$/.test(release.sourceCommit)
+  )
+    throw new Error('This One release has no downloadable build support')
+  const cache = join(process.env.ONE_HOME || join(homedir(), '.one'), 'native')
+  const origin = (process.env.ONE_NATIVE_ORIGIN || defaultOrigin).replace(/\/$/, '')
+  return { commit: release.sourceCommit, cache, origin }
+}
+
+export async function releaseArchives(commit: string, origin: string) {
+  const response = await fetch(`${origin}/pins/${commit}.json`, {
+    signal: AbortSignal.timeout(10_000),
+  })
+  if (!response.ok)
+    throw new Error(
+      `The One build support download is unavailable (HTTP ${response.status})`,
+    )
+  return pinnedArchives(await response.json(), commit)
+}
+
+async function downloadReleaseArchives(
+  archives: readonly PinnedArchive[],
+  cache: string,
+  origin: string,
+  label: string,
+) {
+  const files = archives.map(({ size, sha256 }) => ({
+    size,
+    sha256,
+    destPath: join(cache, sha256 + '.tgz'),
+    url: `${origin}/archives/${sha256}.tgz`,
+    label,
+  }))
+  const pending = (
+    await Promise.all(
+      files.map(async (file) =>
+        (await hasVerifiedFile(file.destPath, file.sha256)) ? undefined : file,
+      ),
+    )
+  ).filter((file) => file !== undefined)
+  if (pending.length) {
+    const bytes = pending.reduce((size, file) => size + file.size, 0)
+    console.error(
+      `Downloading ${label} (${(bytes / 1_000_000).toFixed(1)} MB) to ${cache}`,
+    )
+    await Promise.all(pending.map(downloadVerifiedFile))
+  }
+  return files.map(({ destPath }) => destPath)
+}
+
+// a complete local set can come from an offline store. managed installs live
+// together under the release commit so upgrading the CLI selects the new set.
+export async function installNativeRelease(
+  root: string,
+  releaseRoot: URL,
+  packages: readonly string[],
+  label = 'native build support',
+): Promise<string> {
+  if (
+    packages.every((name) => existsSync(join(root, 'node_modules', name, 'package.json')))
+  )
+    return root
+  const { commit, cache, origin } = releaseLocation(releaseRoot)
+  const installRoot = join(cache, 'installed', commit)
+  const marker = (name: string) =>
+    join(installRoot, 'node_modules', name, '.one-installed')
+  return withRuntimeInstallLock(installRoot, async () => {
+    const missing = packages.filter((name) => !existsSync(marker(name)))
+    if (!missing.length) return installRoot
+    const archives = await releaseArchives(commit, origin)
+    const selected = missing.map((name) => {
+      const prefix = name.replace(/^@/, '').replace('/', '-') + '-'
+      const archive = archives.find((entry) => entry.name.startsWith(prefix))
+      if (!archive) throw new Error(`This One release has no ${label}`)
+      return archive
+    })
+    const files = await downloadReleaseArchives(selected, cache, origin, label)
+    mkdirSync(installRoot, { recursive: true })
+    if (!existsSync(join(installRoot, 'package.json')))
+      writeFileSync(join(installRoot, 'package.json'), '{"private":true}\n')
+    const failure = `Could not prepare ${label}`
+    try {
+      runNativeProgram(
+        installRoot,
+        ['add', '--no-save', '--silent', ...files.map((file) => 'file:' + file)],
+        failure,
+      )
+    } catch (cause) {
+      throw new Error(failure, { cause })
+    }
+    const bundledModules = fileURLToPath(new URL('dist-lib/node_modules', releaseRoot))
+    for (const peer of ['react', 'react-dom', 'scheduler']) {
+      const src = join(bundledModules, peer)
+      const dest = join(installRoot, 'node_modules', peer)
+      if (existsSync(src) && !existsSync(dest)) cpSync(src, dest, { recursive: true })
+    }
+    for (const name of missing) writeFileSync(marker(name), '')
+    return installRoot
+  })
+}
+
+export async function installWebRuntime(releaseRoot: URL, kind: 'headless' | 'stage') {
+  const label = kind === 'stage' ? 'Stage build support' : 'headless test support'
+  const prefix =
+    kind === 'stage' ? stageRuntimeArchivePrefix : headlessRuntimeArchivePrefix
+  const { commit, cache, origin } = releaseLocation(releaseRoot)
+  const runtime = join(cache, kind, commit)
+  return withRuntimeInstallLock(runtime, async () => {
+    if (existsSync(runtime)) return runtime
+    const archive = (await releaseArchives(commit, origin)).find(({ name }) =>
+      name.startsWith(prefix),
+    )
+    if (!archive) throw new Error(`This One release has no ${label}`)
+    const [file] = await downloadReleaseArchives([archive], cache, origin, label)
+    const staging = await mkdtemp(runtime + '-')
+    try {
+      await new Bun.Archive(Bun.gunzipSync(await Bun.file(file).bytes())).extract(staging)
+      const files =
+        kind === 'stage' ? stageRuntimeFiles : ['abi.wasm', 'font.ttf', 'headless.cjs']
+      if (files.some((name) => !existsSync(join(staging, name))))
+        throw new Error(`The One ${label} is incomplete`)
+      await rename(staging, runtime)
+      return runtime
+    } finally {
+      await rm(staging, { recursive: true, force: true })
+    }
+  })
+}
+
+export async function nativeBuildPackages(
+  root: string,
+  releaseRoot: URL | undefined,
+  target: NativeBuildTarget,
+  runtime?: string,
+) {
+  const platform = target.startsWith('android')
+    ? 'android'
+    : target === 'linux' || target === 'windows'
+      ? target
+      : 'apple'
+  return nativeToolPackages(
+    root,
+    releaseRoot,
+    platform,
+    nativeTargetNames[target] + ' build support',
+    target,
+    runtime,
+  )
+}
+
+export async function nativeDevPackages(
+  root: string,
+  releaseRoot: URL,
+  target?: AppleDevTarget,
+) {
+  return nativeToolPackages(
+    root,
+    releaseRoot,
+    'dev',
+    'native development support',
+    target,
+  )
+}
+
+async function nativeToolPackages(
+  root: string,
+  releaseRoot: URL | undefined,
+  platform: string,
+  label: string,
+  target?: NativeBuildTarget,
+  runtime?: string,
+) {
+  const runtimePackage = target && oneRuntimePackageName(nativeTargetSlices[target])
+  const packageRoot = releaseRoot
+    ? await installNativeRelease(
+        root,
+        releaseRoot,
+        [nativeCompilerPackage, ...(!runtime && runtimePackage ? [runtimePackage] : [])],
+        label,
+      )
+    : root
+  const entry = nativeToolEntry(packageRoot, platform, label)
+  if (!runtime && runtimePackage && releaseRoot) {
+    const manifest = findProjectModule(packageRoot, runtimePackage + '/runtime.json')
+    if (!manifest) throw new Error(`This One release is missing ${label}`)
+    runtime = dirname(manifest)
+  }
+  return { entry, runtime, dependencyRoot: packageRoot }
+}
+
+export function nativeToolEntry(packageRoot: string, platform: string, label: string) {
+  const entry = findProjectModule(packageRoot, nativeCompilerPackage + '/' + platform)
+  if (!entry) throw new Error(`This One release is missing ${label}`)
+  return entry
+}
+
+export function runNativeProgram(root: string, args: string[], failure: string) {
+  const result = Bun.spawnSync([bunExecutable, ...args], {
+    cwd: root,
+    env: bunEnvironment(),
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  const output = result.stdout.toString().trimEnd()
+  if (!result.success) {
+    const stderr = result.stderr.toString()
+    const lines = [...stderr.split('\n'), ...output.split('\n')]
+    const diagnostic =
+      lines.find(
+        (line) =>
+          !/^(?:error|Error): Command failed:/.test(line) &&
+          /^(?:error: |[^ ]+:\d+(?::\d+)?: error: )/.test(line),
+      ) ??
+      lines.find(
+        (line) =>
+          !/^(?:error|Error): Command failed:/.test(line) &&
+          /^(?:[A-Z][A-Za-z0-9_]*Error|E[A-Z]{2,}): /.test(line),
+      )
+    if (diagnostic) throw new Error(diagnostic.trim().replace(/^error: /, ''))
+
+    const toolOutput = [stderr.trim(), output.trim()].filter(Boolean).join('\n')
+    const summary = `${failure} (exit ${result.exitCode})`
+    throw new Error(toolOutput ? `${summary}\n${toolOutput}` : summary)
+  }
+  return output
+}
+
+export function runNativeBuild(
+  root: string,
+  entry: string,
+  target: NativeBuildTarget,
+  args: string[],
+) {
+  // the compile is silent for many seconds, so say what is running
+  console.error(`Building for ${nativeTargetNames[target]}`)
+  const output = runNativeProgram(
+    root,
+    [entry, ...(target === 'windows' ? [] : [target]), ...args],
+    `Build failed for ${target}`,
+  )
+  return builtAppPath(output, target)
+}
+
+function builtAppPath(output: string, target: NativeBuildTarget) {
+  const app = output.split('\n').at(-1)
+  if (!app) throw new Error(`The ${nativeTargetNames[target]} build returned no app path`)
+  return app
+}
+
+export function runNativeDevBuild(
+  root: string,
+  target: AppleDevTarget,
+  entry: string,
+  runtime: string,
+  output: string,
+  url: URL,
+) {
+  const start = performance.now()
+  const name = nativeTargetNames[target]
+  console.error(`Building ${name} development app`)
+  const build = runNativeProgram(
+    root,
+    [
+      '--no-env-file',
+      '--eval',
+      `const [entry, root, target, runtime, output, url] = process.argv.slice(1);
+const { installedAppleDevHost } = await import(entry);
+console.log(await installedAppleDevHost(root, target, runtime).build(output, new URL(url)));`,
+      '--',
+      pathToFileURL(entry).href,
+      root,
+      target,
+      runtime,
+      output,
+      url.href,
+    ],
+    `Development build failed for ${name}`,
+  )
+  const app = builtAppPath(build, target)
+  console.log(
+    `Built ${name} development app · ${relative(realpathSync(root), app)} · ${Math.round(performance.now() - start)} ms`,
+  )
+  return app
+}
+
+export async function runNativeUpdatePublish(
+  root: string,
+  releaseRoot: URL | undefined,
+  args: string[],
+) {
+  const label = 'iOS update support'
+  const nativeRoot = releaseRoot
+    ? await installNativeRelease(root, releaseRoot, [nativeCompilerPackage], label)
+    : root
+  const entry = nativeToolEntry(nativeRoot, 'apple', label)
+  // start as bun so the installed compiler resolves its own dependencies
+  const output = runNativeProgram(
+    process.cwd(),
+    [
+      '--no-env-file',
+      '--eval',
+      `import { publishAppleUpdate } from ${JSON.stringify(pathToFileURL(entry).href)};
+await publishAppleUpdate(process.argv.slice(1))`,
+      '--',
+      ...args,
+    ],
+    'iOS update publishing failed',
+  )
+  if (output) console.log(output)
+  return 0
+}

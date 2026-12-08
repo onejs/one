@@ -1,0 +1,197 @@
+{
+  "exclude": [
+    "${configDir}/node_modules",
+    "${configDir}/**/+html.tsx",
+    "${configDir}/**/*.web.tsx",
+    "${configDir}/**/*.web.ts"
+  ],
+  "files": [
+    "../packages/one/env/universal.d.ts"
+  ],
+  "include": [
+    "${configDir}/**/*"
+  ],
+  "compilerOptions": {
+    "target": "ESNext",
+    "lib": [
+      "ESNext"
+    ],
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "jsxImportSource": "one",
+    "types": [],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "allowArbitraryExtensions": true,
+    "paths": {
+      "one/devtools": [
+        "../packages/one/src/devtools.d.ts"
+      ],
+      "one/updates-contract": [
+        "../packages/one/src/updates/contract.d.ts"
+      ],
+      "one/data": [
+        "../packages/one/src/data/index.d.ts"
+      ],
+      "one/data/server": [
+        "../packages/one/src/data/server.d.ts"
+      ],
+      "one/dom": [
+        "../packages/one/src/dom/index.d.ts"
+      ],
+      "one/dom/client": [
+        "../packages/one/src/dom/client.d.ts"
+      ],
+      "one/env": [
+        "../packages/one/env.d.ts"
+      ],
+      "one/code": [
+        "../packages/one/src/code/index.d.ts"
+      ],
+      "one/crypto": [
+        "../packages/one/src/platform/crypto/index.d.ts"
+      ],
+      "one/desktop": [
+        "../packages/one/src/subpaths/desktop.windows.d.ts"
+      ],
+      "one/image": [
+        "../packages/one/src/image.d.ts"
+      ],
+      "one/markdown": [
+        "../packages/one/src/markdown/index.d.ts"
+      ],
+      "one/headless": [
+        "../packages/one/src/testing/headless.d.ts"
+      ],
+      "one/test": [
+        "../packages/one/src/testing/sdk.d.ts"
+      ],
+      "one/ui": [
+        "../packages/one/src/ui/index.d.ts"
+      ],
+      "one": [
+        "../packages/one/src/app/app.d.ts"
+      ],
+      "one/audio": [
+        "../packages/one/src/platform/audio/public.d.ts"
+      ],
+      "one/game": [
+        "../packages/one/src/game/index.d.ts"
+      ],
+      "one/game/physics": [
+        "../packages/one/src/game/physics/index.d.ts"
+      ],
+      "one/game/inspector": [
+        "../packages/one/src/game/inspector.d.ts"
+      ],
+      "one/gestures": [
+        "../packages/one/src/platform/gestures.web.d.ts"
+      ],
+      "one/values": [
+        "../packages/one/src/subpaths/values.web.d.ts"
+      ],
+      "one/ios": [
+        "../packages/one/src/subpaths/ios.unsupported.d.ts"
+      ],
+      "one/android": [
+        "../packages/one/src/subpaths/android.android.d.ts"
+      ],
+      "one/macos": [
+        "../packages/one/src/subpaths/macos.macos.d.ts"
+      ],
+      "one/database": [
+        "../packages/one/src/platform/database/index.native.d.ts"
+      ],
+      "one/widgets": [
+        "../packages/one/src/platform/widgets/index.ios.d.ts"
+      ],
+      "one/keyboard": [
+        "../packages/one/src/keyboard/index.web.d.ts"
+      ],
+      "one/native": [
+        "../packages/one/src/router/nativeHost.native.d.ts"
+      ],
+      "one/swift-layout": [
+        "../packages/one/src/router/nativeLayout.d.ts"
+      ],
+      "one/types": [
+        "../packages/one/src/build/types.d.ts"
+      ],
+      "one/skin": [
+        "../packages/one/src/skin/index.d.ts"
+      ],
+      "one/stage": [
+        "../packages/one/src/stage/Stage.d.ts"
+      ],
+      "one/stage/embed.js": [
+        "../packages/one/src/stage/embed.d.ts"
+      ],
+      "one/stage/worker": [
+        "../packages/one/src/stage/worker.d.ts"
+      ],
+      "one/android/back": [
+        "../packages/one/src/platform/back.android.d.ts"
+      ],
+      "one/ios/web-view": [
+        "../packages/one/src/platform/WebView.ios.d.ts"
+      ],
+      "one/router": [
+        "../packages/one/src/router/index.d.ts"
+      ],
+      "one/routes": [
+        "../packages/one/src/routes.d.ts"
+      ],
+      "one/web": [
+        "../packages/one/src/web.d.ts"
+      ],
+      "one/ios-runtime": [
+        "../packages/one/src/platform/sdk/index.d.ts"
+      ],
+      "one/macos/*": [
+        "../packages/one/native/apple/sdk/macos-types/*.d.ts"
+      ],
+      "one/ios/*": [
+        "../packages/one/native/apple/sdk/dist/ios-types/*.d.ts"
+      ],
+      "one/style": [
+        "../packages/one/src/style/index.d.ts"
+      ],
+      "one/style/core": [
+        "../packages/one/src/style/core.d.ts"
+      ],
+      "one/env/universal": [
+        "../packages/one/env/universal.d.ts"
+      ],
+      "one/env/web": [
+        "../packages/one/env/web.d.ts"
+      ],
+      "one/env/native": [
+        "../packages/one/env/native.d.ts"
+      ],
+      "one/jsx": [
+        "../packages/one/src/jsx.d.ts"
+      ],
+      "one/jsx-runtime": [
+        "../packages/one/src/jsx-runtime.d.ts"
+      ],
+      "one/jsx-dev-runtime": [
+        "../packages/one/src/jsx-dev-runtime.d.ts"
+      ],
+      "one/ios-build": [
+        "../packages/one/src/build/ios/iosBuild.d.ts"
+      ],
+      "react": [
+        "../react/index.d.ts"
+      ],
+      "react/*": [
+        "../react/*"
+      ],
+      "csstype": [
+        "../csstype/index.d.ts"
+      ]
+    }
+  }
+}

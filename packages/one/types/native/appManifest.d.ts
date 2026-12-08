@@ -1,2 +1,0 @@
-export { appIconPreviewResources, expoClientFromNativeApp, validateNativeApp, type NativeAppIcon, type NativeAppPatch, type NativeAppManifest, } from '@vxrn/utils/nativeAppManifest';
-//# sourceMappingURL=appManifest.d.ts.map

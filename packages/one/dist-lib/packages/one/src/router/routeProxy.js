@@ -1,0 +1,1 @@
+import{createRoute as a}from"./hooks.js";var t=a();function r(){let n=Object.create(t);return new Proxy(n,{get(s,e){if(Object.hasOwn(t,e))return Reflect.get(t,e);if(typeof e=="string")return r()}})}var o=r();export{o as route};

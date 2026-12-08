@@ -1,0 +1,138 @@
+#include "PeachNitro.h"
+#include "../native/JscApiLock.h"
+#include "../native/jsi/JscRuntime.h"
+#include "HybridOneLaunchScreenSpec.hpp"
+#include <NitroModules/HybridObjectRegistry.hpp>
+#include <NitroModules/InstallNitro.hpp>
+#include <NitroModules/ThreadUtils.hpp>
+#include <android/log.h>
+#include <android/looper.h>
+#include <pthread.h>
+#include <sys/eventfd.h>
+#include <unistd.h>
+#include <future>
+#include <mutex>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+class Dispatcher final : public margelo::nitro::Dispatcher {
+  JSGlobalContextRef context_;
+  std::function<void()> wake_;
+  ALooper* looper_;
+  int event_;
+  std::mutex mutex_;
+  std::vector<std::function<void()>> queue_;
+
+  static int readable(int fd, int, void* data) {
+    auto& self = *static_cast<Dispatcher*>(data);
+    eventfd_t value;
+    TEMP_FAILURE_RETRY(eventfd_read(fd, &value));
+    std::vector<std::function<void()>> ready;
+    {
+      std::lock_guard lock(self.mutex_);
+      ready.swap(self.queue_);
+    }
+    for (auto& callback : ready) {
+      try {
+        peach::JscApiLock lock(self.context_);
+        callback();
+      } catch (const std::exception& error) {
+        __android_log_write(ANDROID_LOG_ERROR, "One", error.what());
+      }
+    }
+    self.wake_();
+    return 1;
+  }
+
+public:
+  Dispatcher(JSGlobalContextRef context, std::function<void()> wake)
+      : context_(context), wake_(std::move(wake)), looper_(ALooper_forThread()) {
+    if (!looper_) throw std::runtime_error("Nitro requires Android's main looper");
+    event_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (event_ < 0) throw std::runtime_error("could not create Nitro dispatch event");
+    if (ALooper_addFd(looper_, event_, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, readable, this) != 1) {
+      close(event_);
+      throw std::runtime_error("could not register Nitro with Android's main looper");
+    }
+    ALooper_acquire(looper_);
+  }
+
+  ~Dispatcher() override {
+    ALooper_removeFd(looper_, event_);
+    ALooper_release(looper_);
+    close(event_);
+  }
+
+  void runAsync(std::function<void()>&& callback) override {
+    std::lock_guard lock(mutex_);
+    queue_.push_back(std::move(callback));
+    if (queue_.size() == 1) TEMP_FAILURE_RETRY(eventfd_write(event_, 1));
+  }
+
+  void runSync(std::function<void()>&& callback) override {
+    if (ALooper_forThread() == looper_) {
+      peach::JscApiLock lock(context_);
+      callback();
+      wake_();
+    } else {
+      auto task = std::make_shared<std::packaged_task<void()>>(std::move(callback));
+      auto completed = task->get_future();
+      runAsync([task] { (*task)(); });
+      completed.get();
+    }
+  }
+};
+
+#ifndef PEACH_ANDROID_SHARED_NITRO
+std::weak_ptr<margelo::nitro::Dispatcher> mainDispatcher;
+#endif
+
+class LaunchScreen final : public margelo::nitro::one::HybridOneLaunchScreenSpec {
+  std::function<void(bool, bool)> present_;
+public:
+  explicit LaunchScreen(std::function<void(bool, bool)> present)
+      : HybridObject(TAG), present_(std::move(present)) {}
+
+  void preventAutoHide() override { present_(true, false); }
+  void hide(bool fade) override { present_(false, fade); }
+};
+}
+
+#ifndef PEACH_ANDROID_SHARED_NITRO
+namespace margelo::nitro {
+std::string ThreadUtils::getThreadName() {
+  char name[16]{};
+  pthread_getname_np(pthread_self(), name, sizeof(name));
+  return name;
+}
+
+void ThreadUtils::setThreadName(const std::string& name) {
+  pthread_setname_np(pthread_self(), name.substr(0, 15).c_str());
+}
+
+bool ThreadUtils::isUIThread() { return gettid() == getpid(); }
+
+std::shared_ptr<Dispatcher> ThreadUtils::createUIThreadDispatcher() {
+  auto dispatcher = mainDispatcher.lock();
+  if (!dispatcher) throw std::logic_error("Android's Nitro dispatcher is unavailable");
+  return dispatcher;
+}
+}
+#endif
+
+namespace peach {
+std::unique_ptr<facebook::jsi::Runtime> installAndroidNitro(
+    JSGlobalContextRef context, std::function<void()> wake,
+    std::function<void(bool, bool)> splash) {
+  auto runtime = std::make_unique<JscRuntime>(context);
+  auto dispatcher = std::make_shared<Dispatcher>(context, std::move(wake));
+  margelo::nitro::install(*runtime, dispatcher);
+#ifndef PEACH_ANDROID_SHARED_NITRO
+  mainDispatcher = dispatcher;
+#endif
+  margelo::nitro::HybridObjectRegistry::registerHybridObjectConstructor("OneLaunchScreen",
+      [splash = std::move(splash)] { return std::make_shared<LaunchScreen>(splash); });
+  return runtime;
+}
+}

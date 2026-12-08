@@ -1,0 +1,243 @@
+#include "../peach_core_mount.h"
+#include "peach_core_closure_fields.h"
+#include "../peach_core_layers.h"
+#include "stream.h"
+#include "../core/core.h"
+#include "../value/values.h"
+#include "../../native/core/resources.h"
+#include "../style/text_style.h"
+#include "../style/visual_style.h"
+#include "../text/text_record.h"
+#include "../../native/scene_table.h"
+#include "../../native/core/style/gradient_style.h"
+#include "../../native/core/style/style_store.h"
+#include "../../native/core/style/visual_style.h"
+#include "../../native/paint/walk_order.h"
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+using namespace peach_core_impl;
+using namespace peach_scene;
+
+namespace {
+peach_mount_node readNode(peach_core* core, int slot, int parent) {
+  const auto* i = core->table->integers(slot);
+  const auto* d = core->table->doubles(slot);
+  const auto& cold = core->cold[slot];
+  peach_mount_node node{};
+  node.node = core->table->handle(slot);
+  node.parent = parent < 0 ? PEACH_NODE_NONE : core->table->handle(parent);
+  node.kind = core->table->slot(slot).kind;
+  const bool presented = i[kFlags] & kPresentedBox;
+  node.frame = {d[presented ? kPresentedX : kX], d[presented ? kPresentedY : kY], d[kWidth], d[kHeight]};
+  if (i[kFlags] & kTransformStyle) {
+    node.frame.x += d[kTranslateX];
+    node.frame.y += d[kTranslateY];
+  }
+  node.opacity = d[kOpacity];
+  node.corner_radii = d + kRadii;
+  const bool ownVisible = peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_visible;
+  if (ownVisible && (i[kPaintBits] & kPaintFill))
+    for (int channel = 0; channel < 4; ++channel)
+      node.background[channel] = core->table->floats(slot)[kFill + channel];
+  for (int channel = 0; channel < 4; ++channel) node.color[channel] = cold.color[channel];
+  if (!ownVisible) node.color[3] = 0;
+  node.font_size = cold.fontSize;
+  if (node.kind == PEACH_NODE_TEXT) node.font_weight = textStyleFace(core->textStyles, core, slot).fontWeight;
+  node.scroll_x = d[kScrollX];
+  node.scroll_y = d[kScrollY];
+  node.clips = (i[kPaintBits] & kPaintClip) != 0;
+  node.hit = hitStyle(core, slot).mount;
+  node.interface_style = mountInterfaceStyle(core, slot, parent);
+  node.text = cold.text.data();
+  node.text_len = cold.text.size();
+  return node;
+}
+void visitNode(peach_core* core, int slot, int parent, peach_mount_visit visit,
+               void* user, bool drawnScopes) {
+  auto node = readNode(core, slot, parent);
+  const auto* i = core->table->integers(slot);
+  const auto* d = core->table->doubles(slot);
+  if (i[kFlags] & kTransform) {
+    node.transform = d + kMatrix;
+    if (i[kFlags] & kTransformStyle) {
+      node.frame.x -= d[kTranslateX];
+      node.frame.y -= d[kTranslateY];
+    }
+  }
+  if (node.kind == PEACH_NODE_SCROLL) {
+    const auto shift = core->active->scrollShifts.find(slot);
+    if (shift != core->active->scrollShifts.end()) node.scroll_shift = shift->second;
+    const auto anchor = core->active->scrollAnchors.find(slot);
+    node.scroll_anchor_threshold = anchor == core->active->scrollAnchors.end()
+        ? -1 : anchor->second.autoscrollToTopThreshold;
+  }
+  if (peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_visible &&
+      (((i[kPaintBits] & kPaintGradient) && peach_style_store::gradientLayerCount(slot)) ||
+       (i[kPaintBits] & kPaintBorder)))
+    node.background_revision = 1 + 2 * static_cast<uint64_t>(core->cold[slot].localPaintRevision)
+        + core->active->device.dark;
+  visit(user, &node);
+  if (drawnScopes && layersDrawsContent(core, node.node)) return;
+  const auto nextSibling = [core](int child) {
+    return core->table->integers(child)[kNextSibling];
+  };
+  const auto zIndex = [core](int child) { return core->table->doubles(child)[kZIndex]; };
+  const int first = i[kFirstChild];
+  for (int child = first; child >= 0; child = nextSibling(child)) {
+    const int next = nextSibling(child);
+    if (next < 0 || zIndex(child) <= zIndex(next)) continue;
+    std::vector<int> siblings;
+    for (int sibling = first; sibling >= 0; sibling = nextSibling(sibling))
+      siblings.push_back(sibling);
+    std::stable_sort(siblings.begin(), siblings.end(),
+        [&](int a, int b) { return zIndex(a) < zIndex(b); });
+    for (const int sibling : siblings) visitNode(core, sibling, slot, visit, user, drawnScopes);
+    return;
+  }
+  for (int child = first; child >= 0; child = nextSibling(child))
+    visitNode(core, child, slot, visit, user, drawnScopes);
+}
+}
+
+extern "C" peach_status peach_mount_frame(peach_core* core, peach_surface surface, double time) {
+  const SurfaceScope scope(core, surface);
+  if (!scope || !std::isfinite(time)) return PEACH_E_INVALID;
+  return advance(core, time);
+}
+
+extern "C" peach_status peach_mount_next_frame(peach_core* core, peach_surface surface, double time, double* out) {
+  const SurfaceScope scope(core, surface);
+  if (!scope || !std::isfinite(time) || !out) return PEACH_E_INVALID;
+  *out = core->active->input->next_frame(time);
+  if (const double selection = textSelectionNextFrame(core); std::isfinite(selection))
+    *out = std::fmin(*out, selection);
+  if (std::isfinite(core->active->cssWheelDeadline)) *out = std::fmin(*out, core->active->cssWheelDeadline);
+  for (const auto& press : core->active->cssPressPending)
+    if (std::isfinite(press.releaseAt)) *out = std::fmin(*out, press.releaseAt);
+  if (imagesAnimating(core) || textHasFades(core)) *out = time;
+  if (valuesNextFrame(core)) *out = time;
+#ifndef PEACH_NO_CSS_CASCADE
+  if (cssStyleAnimating(core)) *out = time;
+#endif
+  if (listsPending(core) || core->active->commitLayoutPending || core->active->leafLayoutPending) *out = time;
+#ifndef PEACH_STANDALONE_WASM_LISTS
+  *out = std::fmin(*out, listNextTrim(core));
+#endif
+  if (painterViewTransitionActive(core)) *out = time;
+  return PEACH_OK;
+}
+
+peach_status peach_core_impl::readMount(peach_core* core, peach_surface surface,
+    peach_mount_visit visit, void* user, bool drawnScopes) {
+  const SurfaceScope scope(core, surface);
+  if (!scope || !visit) return PEACH_E_INVALID;
+  if (core->active->transaction) return PEACH_E_STATE;
+  settleLayout(core);
+  if (core->active->root)
+    visitNode(core, slotOf(core, core->active->root), -1, visit, user, drawnScopes);
+  return PEACH_OK;
+}
+
+extern "C" peach_status peach_mount_read(peach_core* core, peach_surface surface,
+                                         peach_mount_visit visit, void* user) {
+  return readMount(core, surface, visit, user, false);
+}
+
+extern "C" peach_node peach_mount_scroll_at(peach_core* core, peach_surface surface, double x, double y,
+    uint32_t horizontal, double* offset, double* viewport, double* extent) {
+  if (!core || !offset || !viewport || !extent) return PEACH_NODE_NONE;
+  const SurfaceScope scope(core, surface);
+  if (!scope) return PEACH_NODE_NONE;
+  const auto hit = peach_mount_hit_test(core, surface, x, y);
+  for (int slot = slotOf(core, hit); slot >= 0; slot = core->table->integers(slot)[kParent]) {
+    if (core->table->slot(slot).kind == PEACH_NODE_SCROLL) {
+      const auto& props = core->active->input->props(slot);
+      if (!props.scroll_enabled || props.horizontal != bool(horizontal)) continue;
+    } else {
+      const auto* css = cssScrollFor(core, slot);
+      if (!css || !(css->userAxes & (horizontal ? 1 : 2))) continue;
+    }
+    const auto* geometry = core->table->doubles(slot);
+    *viewport = geometry[horizontal ? kWidth : kHeight];
+    *extent = scrollContentExtent(core, slot, horizontal);
+    if (*extent <= *viewport) continue;
+    *offset = geometry[horizontal ? kScrollX : kScrollY];
+    return core->table->handle(slot);
+  }
+  return PEACH_NODE_NONE;
+}
+
+extern "C" uint32_t peach_mount_app_region_at(peach_core* core, peach_surface surface, double x, double y) {
+  const SurfaceScope scope(core, surface);
+  if (!scope) return PEACH_ENUM_appRegion_none;
+  const auto hit = peach_mount_hit_test(core, surface, x, y);
+  for (int slot = slotOf(core, hit); slot >= 0; slot = core->table->integers(slot)[kParent]) {
+    const auto region = visualStyleRecord(core->visualStyles, core, slot).appRegion;
+    if (region != PEACH_ENUM_appRegion_none) return region;
+  }
+  return PEACH_ENUM_appRegion_none;
+}
+
+extern "C" peach_node peach_mount_tracked_vertical_scroll(peach_core* core, peach_surface surface,
+                                                            double* offset, double* range) {
+  const SurfaceScope scope(core, surface);
+  if (!scope || !offset || !range) return PEACH_NODE_NONE;
+  const auto& input = *core->active->input;
+  const int slot = input.tracked_scroll();
+  if (slot < 0 || core->table->slot(slot).kind != PEACH_NODE_SCROLL || input.props(slot).horizontal)
+    return PEACH_NODE_NONE;
+  const auto bounds = input.scroll_range(slot, false);
+  *range = bounds.max - bounds.min;
+  *offset = std::clamp(core->table->doubles(slot)[kScrollY], bounds.min, bounds.max) - bounds.min;
+  return core->table->handle(slot);
+}
+
+int peach_core_impl::layerParent(peach_core* core, int slot) {
+  if (const int host = peach_paint::cssPaintParent(slot); host >= 0) return host;
+  return textMountParent(core, slot);
+}
+
+extern "C" peach_status peach_layers_node(peach_core* core, uint32_t layer, peach_mount_node* out) {
+  if (!core || !out || layer < 2 || layer % 2 || (layer - 2) / 2 >= uint32_t(capacity(core)) || !live(core, int((layer - 2) / 2))) return PEACH_E_STALE_HANDLE;
+  const int slot = int((layer - 2) / 2);
+  const SurfaceScope scope(core, core->table->slot(slot).surface);
+  settleLayout(core);
+  const int parent = layerParent(core, slot);
+  const int mountParent = parent >= 0 && core->table->handle(parent) == core->active->container ? -1 : parent;
+  *out = readNode(core, slot, mountParent);
+  const auto p = peach_paint::projectedPlacement(slot);
+  out->frame.x += p.x;
+  out->frame.y += p.y;
+  return PEACH_OK;
+}
+
+extern "C" peach_status peach_mount_measure_layout(peach_core* core, peach_node node,
+                                                   peach_node ancestor, peach_rect* out) {
+  if (!out) return PEACH_E_INVALID;
+  if (node == ancestor) {
+    const SurfaceScope scope(core, node);
+    if (!scope) return PEACH_E_STALE_HANDLE;
+    settleLayout(core);
+    const int slot = slotOf(core, node);
+    if (slot < 0 || !live(core, slot)) return PEACH_E_STALE_HANDLE;
+    const auto* dimensions = core->table->doubles(slot);
+    *out = {0, 0, dimensions[kWidth], dimensions[kHeight]};
+    return PEACH_OK;
+  }
+  if (const SurfaceScope scope(core, node); scope) settleLayout(core);
+  peach_mount_node item;
+  if (peach_layers_node(core, peach_layers_id(node), &item) != PEACH_OK || item.node != node)
+    return PEACH_E_STALE_HANDLE;
+  peach_rect frame{0, 0, item.frame.width, item.frame.height};
+  while (node != ancestor) {
+    frame.x += item.frame.x;
+    frame.y += item.frame.y;
+    node = item.parent;
+    if (!node || peach_layers_node(core, peach_layers_id(node), &item) != PEACH_OK || item.node != node)
+      return PEACH_E_INVALID;
+  }
+  *out = frame;
+  return PEACH_OK;
+}

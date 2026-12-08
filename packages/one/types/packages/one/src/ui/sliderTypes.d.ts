@@ -1,0 +1,30 @@
+import type { ChangeDetails } from "./primitives/changeDetails.js";
+export type SliderValueChangeReason = 'drag' | 'track-press' | 'keyboard' | 'form-reset';
+export type SliderValueChangeDetails = ChangeDetails<SliderValueChangeReason>;
+export type SliderValue = number | readonly number[];
+export type SliderState = {
+    values: readonly number[];
+    min: number;
+    max: number;
+    orientation: 'horizontal' | 'vertical';
+    disabled: boolean;
+    dragging: boolean;
+};
+export type SliderOwnProps<Value extends SliderValue = number> = {
+    value?: Value;
+    defaultValue?: Value;
+    onValueChange?: (value: Value, details: SliderValueChangeDetails) => void;
+    onValueCommitted?: (value: Value, details: SliderValueChangeDetails) => void;
+    min?: number;
+    max?: number;
+    step?: number;
+    largeStep?: number;
+    minStepsBetweenValues?: number;
+    orientation?: 'horizontal' | 'vertical';
+    disabled?: boolean;
+    name?: string;
+    form?: string;
+    format?: Intl.NumberFormatOptions;
+    locale?: Intl.LocalesArgument;
+};
+export declare function toValues(value: SliderValue | undefined): readonly number[] | undefined;

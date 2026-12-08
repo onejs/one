@@ -1,0 +1,647 @@
+// off the paint path: compiled for size in every build, as the gpu builds already are (the cpu build is -O3)
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
+#include "wire_contract.h"
+#include <limits>
+#include <map>
+#include <string_view>
+#ifdef __wasm_simd128__
+#include <wasm_simd128.h>
+#endif
+
+namespace peach::services {
+namespace {
+constexpr double kMaxMetalSourceBytes = 2.0 * 1024.0 * 1024.0;
+constexpr double kMaxMetalResourceBytes = 16.0 * 1024.0 * 1024.0;
+bool object(const Value& v) { return v.kind == PEACH_SERVICE_OBJECT || v.kind == PEACH_SERVICE_ARRAY; }
+bool text(const Value& v) { return v.kind == PEACH_SERVICE_TEXT; }
+bool hole(const Value& v) { return !v.defined() && v.text == "hole"; }
+bool number(const Value& v) { return v.kind == PEACH_SERVICE_NUMBER && std::isfinite(v.number); }
+bool integer(const Value& v) { return number(v) && std::floor(v.number) == v.number; }
+bool safe(const Value& v) { return integer(v) && std::abs(v.number) <= 9007199254740991.0; }
+bool positive(const Value& v) { return safe(v) && v.number > 0; }
+bool oneOf(const Value& v, std::initializer_list<const char*> choices) { return text(v) && std::any_of(choices.begin(), choices.end(), [&](auto s) { return v.text == s; }); }
+bool base64(const Value& v) {
+  if (!text(v) || v.text.size() % 4) return false;
+  auto end = v.text.size();
+  for (unsigned i = 0; i < 2 && end && v.text[end - 1] == '='; ++i) --end;
+  size_t offset = 0;
+#ifdef __wasm_simd128__
+  for (; offset + 16 <= end; offset += 16) {
+    const auto c = wasm_v128_load(v.text.data() + offset);
+    const auto letters = wasm_v128_or(wasm_v128_and(wasm_u8x16_ge(c, wasm_i8x16_splat('A')), wasm_u8x16_le(c, wasm_i8x16_splat('Z'))), wasm_v128_and(wasm_u8x16_ge(c, wasm_i8x16_splat('a')), wasm_u8x16_le(c, wasm_i8x16_splat('z'))));
+    const auto digits = wasm_v128_and(wasm_u8x16_ge(c, wasm_i8x16_splat('0')), wasm_u8x16_le(c, wasm_i8x16_splat('9')));
+    const auto punctuation = wasm_v128_or(wasm_i8x16_eq(c, wasm_i8x16_splat('+')), wasm_i8x16_eq(c, wasm_i8x16_splat('/')));
+    if (!wasm_i8x16_all_true(wasm_v128_or(letters, wasm_v128_or(digits, punctuation)))) return false;
+  }
+#endif
+  return std::all_of(v.text.begin() + offset, v.text.begin() + end, [](unsigned char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/'; });
+}
+double base64Length(double bytes) { return std::ceil(bytes / 3) * 4; }
+double decodedLength(const std::string& bytes) {
+  const auto padding = !bytes.empty() && bytes.back() == '='
+      ? (bytes.size() > 1 && bytes[bytes.size() - 2] == '=' ? 2 : 1) : 0;
+  return bytes.size() / 4 * 3 - padding;
+}
+bool compiled(const Value& v, double limit) {
+  return base64(v) && decodedLength(v.text) <= limit;
+}
+bool nonnegative(const Value& v) { return safe(v) && v.number >= 0; }
+bool planeColorFormat(const Value& v) {
+  return oneOf(v, {"r8unorm", "rg8unorm", "r16float", "rg16float", "rgba16float", "rgba32uint"});
+}
+bool colorFormat(const Value& v) {
+  return oneOf(v, {"rgba8unorm", "bgra8unorm"}) || planeColorFormat(v);
+}
+std::string colorFormatOr(const Value& v) {
+  return v.has("colorFormat") ? v.get("colorFormat").text : "rgba8unorm";
+}
+double texelSize(std::string_view format) {
+  if (format == "r8unorm") return 1;
+  if (format == "rg8unorm" || format == "r16float") return 2;
+  if (format == "rgba32uint") return 16;
+  return format == "rgba16float" ? 8 : 4;
+}
+bool indexedBytes(const Value& v) {
+  return object(v) && nonnegative(v.get("index")) && base64(v.get("bytes")) &&
+      v.get("bytes").text.size() <= base64Length(kMaxMetalResourceBytes);
+}
+bool resource(const Value& v) { return indexedBytes(v) && v.get("index").number < 31; }
+bool isTrue(const Value& value) { return value.kind == PEACH_SERVICE_BOOLEAN && value.truthy(); }
+bool texture(const Value& v, double limit) {
+  if (!resource(v) || !positive(v.get("width")) || !positive(v.get("height"))) return false;
+  const auto& bytes = v.get("bytes").text;
+  const auto& format = v.get("format");
+  if (v.has("arrayLength")) {
+    const auto& layers = v.get("arrayLength");
+    const double size = v.get("width").number * layers.number * texelSize(format.text);
+    return positive(layers) && v.get("height").number == 1 && oneOf(format, {"r16float"}) &&
+        !v.has("privateTexture") && !v.has("attachment") && !v.has("storageWrite") &&
+        size <= limit && bytes.size() == base64Length(size);
+  }
+  if (v.has("privateTexture"))
+    return positive(v.get("privateTexture")) && !v.has("attachment") &&
+        colorFormat(v.get("format")) && bytes.empty() &&
+        (!v.has("storageWrite") || (isTrue(v.get("storageWrite")) && oneOf(v.get("format"), {"rgba8unorm"})));
+  const double size = v.get("width").number * v.get("height").number * texelSize(format.text);
+  if (v.has("storageWrite"))
+    return isTrue(v.get("storageWrite")) && oneOf(format, {"bgra8unorm"}) &&
+        nonnegative(v.get("attachment")) && size <= limit &&
+        (bytes.empty() || bytes.size() == base64Length(size));
+  if (v.has("format") && !planeColorFormat(format)) return false;
+  return size <= limit && (v.has("attachment")
+      ? !v.has("format") && nonnegative(v.get("attachment")) && bytes.empty()
+      : bytes.size() == base64Length(size));
+}
+bool sampler(const Value& v) {
+  const auto& index = v.get("index");
+  const auto& minLod = v.get("lodMinClamp");
+  const auto& maxLod = v.get("lodMaxClamp");
+  const auto lower = minLod.defined() ? minLod.number : 0;
+  const auto upper = maxLod.defined() ? maxLod.number : 32;
+  return object(v) && integer(index) && index.number >= 0 && index.number < 31 &&
+      oneOf(v.get("minFilter"), {"nearest", "linear"}) && oneOf(v.get("magFilter"), {"nearest", "linear"}) &&
+      (!v.has("mipmapFilter") || oneOf(v.get("mipmapFilter"), {"nearest", "linear"})) &&
+      (!minLod.defined() || number(minLod)) && (!maxLod.defined() || number(maxLod)) &&
+      lower >= 0 && lower <= upper && upper <= std::numeric_limits<float>::max() &&
+      oneOf(v.get("addressU"), {"clamp-to-edge", "repeat", "mirror-repeat"}) &&
+      oneOf(v.get("addressV"), {"clamp-to-edge", "repeat", "mirror-repeat"});
+}
+bool unique(const Value& v) {
+  uint32_t slots = 0;
+  for (const auto& item : v.items) {
+    const auto bit = uint32_t{1} << static_cast<unsigned>(item.get("index").number);
+    if (slots & bit) return false;
+    slots |= bit;
+  }
+  return true;
+}
+double bytes(const Value& v) {
+  double total = 0;
+  for (auto key : {"buffers", "textures"}) for (const auto& item : v.get(key).items) total += item.get("bytes").text.size();
+  return total;
+}
+bool bindings(const Value& v, double limit) {
+  if (!object(v)) return false;
+  const auto& buffers = v.get("buffers");
+  const auto& textures = v.get("textures");
+  const auto& samplers = v.get("samplers");
+  if (buffers.kind != PEACH_SERVICE_ARRAY || textures.kind != PEACH_SERVICE_ARRAY || samplers.kind != PEACH_SERVICE_ARRAY || buffers.items.size() > 31 || textures.items.size() > 31 || samplers.items.size() > 31) return false;
+  for (const auto& item : buffers.items) {
+    if (item.has("renderBuffer")) {
+      const auto& index = item.get("index");
+      const auto& id = item.get("renderBuffer");
+      const auto& offset = item.get("offset");
+      if (!nonnegative(index) || index.number >= 31 || !nonnegative(id) || id.number > 65535 ||
+          !nonnegative(offset) || offset.number >= kMaxMetalResourceBytes || item.has("bytes"))
+        return false;
+    } else if (!resource(item) || item.get("bytes").text.empty()) return false;
+  }
+  for (const auto& item : textures.items) if (!texture(item, limit)) return false;
+  for (const auto& item : samplers.items) if (!sampler(item)) return false;
+  return unique(buffers) && unique(textures) && unique(samplers) && bytes(v) <= std::ceil(limit / 3) * 4;
+}
+bool dimensions(const Value& v) { return v.kind == PEACH_SERVICE_ARRAY && v.items.size() == 3 && std::all_of(v.items.begin(), v.items.end(), positive); }
+bool tuple(const Value& value, size_t size) {
+  return value.kind == PEACH_SERVICE_ARRAY && value.items.size() == size;
+}
+bool boundedInteger(const Value& value, double min, double max) {
+  return integer(value) && value.number >= min && value.number <= max;
+}
+bool blend(const Value& value) {
+  if (!tuple(value, 2)) return false;
+  for (const auto& channel : value.items)
+    if (!tuple(channel, 3) || !boundedInteger(channel.items[0], 0, 4) ||
+        !boundedInteger(channel.items[1], 0, 10) || !boundedInteger(channel.items[2], 0, 10)) return false;
+  return true;
+}
+bool vertexLayouts(const Value& layouts) {
+  if (layouts.kind != PEACH_SERVICE_ARRAY || layouts.items.size() > 31) return false;
+  uint32_t locations = 0;
+  for (const auto& layout : layouts.items) {
+    const auto& attributes = layout.get("attributes");
+    if (!object(layout) || !boundedInteger(layout.get("index"), 0, 30) ||
+        !boundedInteger(layout.get("stride"), 0, INT32_MAX) ||
+        layout.get("perInstance").kind != PEACH_SERVICE_BOOLEAN ||
+        attributes.kind != PEACH_SERVICE_ARRAY || attributes.items.empty() || attributes.items.size() > 31)
+      return false;
+    for (const auto& attribute : attributes.items) {
+      if (!object(attribute) || !boundedInteger(attribute.get("index"), 0, 30) ||
+          !boundedInteger(attribute.get("format"), 1, 55) ||
+          !boundedInteger(attribute.get("offset"), 0, INT32_MAX))
+        return false;
+      const auto bit = uint32_t{1} << static_cast<unsigned>(attribute.get("index").number);
+      if (locations & bit) return false;
+      locations |= bit;
+    }
+  }
+  return unique(layouts);
+}
+bool depthStencilFormat(const Value& v) {
+  return oneOf(v, {"depth16unorm", "depth32float", "depth32float-stencil8"});
+}
+std::string_view pipelineDepthFormat(const Value& v) {
+  if (v.has("depthStencilFormat")) return v.get("depthStencilFormat").text;
+  return v.has("depth32float") ? "depth32float" : "";
+}
+bool stencilFace(const Value& v) {
+  return tuple(v, 4) && std::all_of(v.items.begin(), v.items.end(), [](const Value& component) {
+    return boundedInteger(component, 0, 7);
+  });
+}
+bool stencilState(const Value& v) {
+  return object(v) && stencilFace(v.get("front")) && stencilFace(v.get("back")) &&
+      boundedInteger(v.get("readMask"), 0, UINT32_MAX) &&
+      boundedInteger(v.get("writeMask"), 0, UINT32_MAX);
+}
+bool pipeline(const Value& v) {
+  return object(v) && boundedInteger(v.get("id"), 1, INT32_MAX) &&
+      (!v.has("fragmentLibraryId") || boundedInteger(v.get("fragmentLibraryId"), 1, INT32_MAX)) &&
+      (!v.has("vertexLayouts") || vertexLayouts(v.get("vertexLayouts"))) &&
+      text(v.get("vertex")) && !v.get("vertex").text.empty() &&
+      text(v.get("fragment")) && !v.get("fragment").text.empty() &&
+      (!v.has("colorFormat") || colorFormat(v.get("colorFormat"))) &&
+      (!v.has("colorWriteMask") || boundedInteger(v.get("colorWriteMask"), 0, 15)) &&
+      (!v.has("samples") || boundedInteger(v.get("samples"), 4, 4)) &&
+      (!v.has("depth32float") || (!v.has("depthStencilFormat") && isTrue(v.get("depth32float")))) &&
+      (!v.has("depthStencilFormat") || depthStencilFormat(v.get("depthStencilFormat"))) &&
+      (!v.has("blend") || blend(v.get("blend")));
+}
+bool scissorRect(const Value& v, double width, double height) {
+  if (!tuple(v, 4) || !std::all_of(v.items.begin(), v.items.end(), nonnegative)) return false;
+  return v.items[0].number + v.items[2].number <= width &&
+         v.items[1].number + v.items[3].number <= height;
+}
+bool viewport(const Value& v) {
+  if (!tuple(v, 6)) return false;
+  for (const auto& item : v.items)
+    if (!number(item) || !std::isfinite(static_cast<float>(item.number))) return false;
+  return v.items[2].number >= 0 && v.items[3].number >= 0 && v.items[4].number <= v.items[5].number &&
+      std::isfinite(static_cast<float>(v.items[5].number - v.items[4].number));
+}
+bool indices(const Value& v, double count) {
+  return object(v) && oneOf(v.get("format"), {"uint16", "uint32"}) && base64(v.get("bytes")) &&
+      boundedInteger(v.get("baseVertex"), INT32_MIN, INT32_MAX) &&
+      boundedInteger(v.get("baseInstance"), 0, UINT32_MAX) &&
+      decodedLength(v.get("bytes").text) == count * (v.get("format").text == "uint16" ? 2 : 4);
+}
+bool draw(const Value& v, double limit) {
+  if (!object(v) || !boundedInteger(v.get("start"), 0, UINT32_MAX) ||
+      !boundedInteger(v.get("count"), 1, UINT32_MAX) ||
+      !boundedInteger(v.get("instances"), 1, UINT32_MAX) || !bindings(v.get("vertex"), limit) ||
+      !bindings(v.get("fragment"), limit)) return false;
+  const bool indexed = v.has("indices");
+  const auto& topology = v.get("topology");
+  const auto& raster = v.get("rasterization");
+  const auto& depth = v.get("depth");
+  return (!v.has("pipeline") || pipeline(v.get("pipeline"))) &&
+      (!indexed || (!v.get("start").number && indices(v.get("indices"), v.get("count").number))) &&
+      (!v.has("firstInstance") || (!indexed && boundedInteger(v.get("firstInstance"), 0, UINT32_MAX))) &&
+      (!v.has("topology") || oneOf(topology, {"triangle-strip"}) ||
+        (!indexed && oneOf(topology, {"point"}) &&
+         v.get("count").number * v.get("instances").number <= UINT32_MAX)) &&
+      (!v.has("viewport") || viewport(v.get("viewport"))) &&
+      (!v.has("rasterization") || (object(raster) && oneOf(raster.get("frontFace"), {"cw", "ccw"}) &&
+        oneOf(raster.get("cullMode"), {"none", "front", "back"}))) &&
+      (!v.has("stencil") || stencilState(v.get("stencil"))) &&
+      (!v.has("stencilReference") || boundedInteger(v.get("stencilReference"), 0, UINT32_MAX)) &&
+      (!v.has("depth") || (tuple(depth, 2) && boundedInteger(depth.items[0], 0, 7) &&
+        depth.items[1].kind == PEACH_SERVICE_BOOLEAN));
+}
+double renderBytes(const Value& v) {
+  double total = v.get("bytes").text.size();
+  for (const auto& item : v.get("draws").items)
+    total += bytes(item.get("vertex")) + bytes(item.get("fragment")) + item.get("indices").get("bytes").text.size();
+  return total;
+}
+bool renderPass(const Value& v, double limit) {
+  const auto& p = v.get("pipeline");
+  const auto& clear = v.get("clear");
+  const auto& depth = v.get("clearDepth");
+  const auto& draws = v.get("draws");
+  const auto format = colorFormatOr(v);
+  const auto width = v.get("width").number, height = v.get("height").number;
+  const bool hasDepth = v.has("clearDepth");
+  const std::string_view depthFormat = v.has("depthStencilFormat")
+      ? std::string_view(v.get("depthStencilFormat").text) : hasDepth ? "depth32float" : "";
+  const bool hasStencil = depthFormat == "depth32float-stencil8";
+  const auto matches = [&](const Value& p) {
+    return colorFormatOr(p) == format && p.get("samples").same(v.get("samples")) &&
+        pipelineDepthFormat(p) == depthFormat;
+  };
+  if (!object(v) || !oneOf(v.get("type"), {"render"}) ||
+      (v.has("colorFormat") && !colorFormat(v.get("colorFormat"))) ||
+      (p.kind != PEACH_SERVICE_NULL && (!pipeline(p) || !matches(p))) ||
+      !positive(v.get("width")) || !positive(v.get("height")) || !base64(v.get("bytes")) ||
+      (v.has("privateTexture") ? !positive(v.get("privateTexture")) || !v.get("bytes").text.empty()
+        : width * height * texelSize(format) > limit) ||
+      (v.has("attachment") && !nonnegative(v.get("attachment"))) ||
+      (v.has("samples") && !boundedInteger(v.get("samples"), 4, 4)) ||
+      (v.has("depthStencilFormat") && (!hasDepth || !depthStencilFormat(v.get("depthStencilFormat")))) ||
+      (hasDepth && (!number(depth) || depth.number < 0 || depth.number > 1)) ||
+      (v.has("clearStencil") && (!hasStencil || !boundedInteger(v.get("clearStencil"), 0, UINT32_MAX))) ||
+      (!oneOf(v.get("load"), {"clear"}) && (v.has("samples") || !oneOf(v.get("load"), {"load"}))) ||
+      !tuple(clear, 4) || !std::all_of(clear.items.begin(), clear.items.end(), number) ||
+      draws.kind != PEACH_SERVICE_ARRAY || draws.items.size() > 65536 ||
+      (p.kind == PEACH_SERVICE_NULL && !draws.items.empty())) return false;
+  for (const auto& item : draws.items) {
+    if (hole(item)) continue;
+    if (!draw(item, limit) ||
+        (item.has("scissor") && !scissorRect(item.get("scissor"), width, height)) ||
+        (item.has("depth") && !hasDepth) ||
+        ((item.has("stencil") || item.has("stencilReference")) && !hasStencil) ||
+        (item.has("pipeline") && !matches(item.get("pipeline")))) return false;
+  }
+  return renderBytes(v) <= base64Length(limit);
+}
+bool privateTexture(const Value& v) {
+  return object(v) && positive(v.get("id")) && positive(v.get("width")) &&
+      positive(v.get("height")) && colorFormat(v.get("format"));
+}
+double textureBytes(const Value& texture) {
+  return base64Length(texture.get("width").number * texture.get("height").number *
+      texelSize(texture.get("format").text));
+}
+bool renderTexture(const Value& v) {
+  return privateTexture(v) || (object(v) && !v.has("id") && positive(v.get("width")) &&
+      positive(v.get("height")) && colorFormat(v.get("format")) && base64(v.get("bytes")) &&
+      v.get("bytes").text.size() <= base64Length(kMaxMetalResourceBytes) &&
+      (!v.has("attachment") || nonnegative(v.get("attachment"))));
+}
+bool blitRegion(const Value& texture, const Value& origin, const Value& size) {
+  return tuple(origin, 2) && nonnegative(origin.items[0]) && nonnegative(origin.items[1]) &&
+      origin.items[0].number + size.items[0].number <= texture.get("width").number &&
+      origin.items[1].number + size.items[1].number <= texture.get("height").number;
+}
+bool imageFilterStage(const Value& v) {
+  const auto& source = v.get("source");
+  const auto& dest = v.get("destination");
+  const auto& filter = v.get("filter");
+  if (v.get("clamp").kind != PEACH_SERVICE_BOOLEAN || !object(filter)) return false;
+  if (oneOf(filter.get("kind"), {"gaussian"}))
+    return number(filter.get("sigma")) && filter.get("sigma").number >= 0 &&
+        source.get("width").same(dest.get("width")) && source.get("height").same(dest.get("height"));
+  const auto pair = [](const Value& value) {
+    return tuple(value, 2) && number(value.items[0]) && number(value.items[1]);
+  };
+  return oneOf(filter.get("kind"), {"lanczos"}) && pair(filter.get("scale")) &&
+      filter.get("scale").items[0].number > 0 && filter.get("scale").items[1].number > 0 &&
+      pair(filter.get("translation"));
+}
+bool computeStage(const Value& v, double limit) {
+  return positive(v.get("id")) && text(v.get("function")) && !v.get("function").text.empty() &&
+      bindings(v, limit) && dimensions(v.get("threads")) && dimensions(v.get("threadgroup"));
+}
+bool renderStages(const Value& v, bool sequence, double limit) {
+  if (v.kind != PEACH_SERVICE_ARRAY || v.items.size() < (sequence ? 1 : 2) ||
+      v.items.size() > 65536) return false;
+  struct Attachment {
+    double width, height;
+    std::string format;
+    double privateId;
+  };
+  std::map<double, Attachment> attachments;
+  double payload = 0, readback = 0;
+  const double budget = base64Length(limit);
+  bool hasStandaloneStage = false;
+  for (const auto& stage : v.items) {
+    const bool blit = oneOf(stage.get("type"), {"blit"});
+    const bool copyToBuffer = oneOf(stage.get("type"), {"textureReadback"});
+    const bool filter = oneOf(stage.get("type"), {"imageFilter"});
+    if (sequence && oneOf(stage.get("type"), {"compute"})) {
+      if (!computeStage(stage, limit)) return false;
+      hasStandaloneStage = true;
+      const auto& textures = stage.get("textures").items;
+      for (const auto& texture : textures) {
+        if (!texture.has("storageWrite") || !texture.has("attachment")) continue;
+        const auto id = texture.get("attachment").number;
+        const auto& format = texture.get("format").text;
+        const auto size = texture.get("bytes").text.size();
+        const auto prior = attachments.find(id);
+        if (prior != attachments.end()) {
+          if (prior->second.format != format || size) return false;
+        } else {
+          if (!size) return false;
+          readback += size;
+          attachments.emplace(id, Attachment{texture.get("width").number,
+              texture.get("height").number, format, 0});
+        }
+      }
+      for (const auto& texture : textures) {
+        if (!texture.has("attachment")) continue;
+        const auto prior = attachments.find(texture.get("attachment").number);
+        if (prior == attachments.end() || prior->second.privateId ||
+            prior->second.width != texture.get("width").number ||
+            prior->second.height != texture.get("height").number) return false;
+      }
+      payload += bytes(stage);
+    } else if (sequence && (blit || copyToBuffer || filter || oneOf(stage.get("type"), {"coreImage"}))) {
+      const auto& inputs = stage.get("inputs");
+      const auto& dest = stage.get("destination");
+      if (!copyToBuffer && !renderTexture(dest)) return false;
+      if (blit || copyToBuffer) {
+        const auto& source = stage.get("source");
+        const auto& size = stage.get("size");
+        if (!renderTexture(source) || !tuple(size, 2) || !positive(size.items[0]) ||
+            !positive(size.items[1]) || !blitRegion(source, stage.get("sourceOrigin"), size)) return false;
+        if (blit && (source.get("format").text != dest.get("format").text ||
+            (source.has("id") && dest.has("id") && source.get("id").same(dest.get("id"))) ||
+            (source.has("attachment") && dest.has("attachment") &&
+             source.get("attachment").same(dest.get("attachment"))) ||
+            !blitRegion(dest, stage.get("destinationOrigin"), size))) return false;
+      } else if (filter) {
+        if (!renderTexture(stage.get("source")) || !imageFilterStage(stage)) return false;
+      } else {
+        const auto& operation = stage.get("operation");
+        if (!base64(operation) || operation.text.empty() || operation.text.size() > budget ||
+            inputs.kind != PEACH_SERVICE_ARRAY || inputs.items.size() > 31) return false;
+        payload += operation.text.size();
+      }
+      hasStandaloneStage = true;
+      const auto agrees = [&](const Value& texture, const Attachment& prior) {
+        return !prior.privateId && prior.width == texture.get("width").number &&
+            prior.height == texture.get("height").number && prior.format == texture.get("format").text &&
+            texture.get("bytes").text.empty();
+      };
+      const auto count = blit || copyToBuffer || filter ? 1 : inputs.items.size();
+      for (size_t i = 0; i < count; ++i) {
+        const auto& input = blit || copyToBuffer || filter ? stage.get("source") : inputs.items[i];
+        if (!renderTexture(input)) return false;
+        if (input.has("id")) continue;
+        if (!input.has("attachment")) {
+          const auto size = textureBytes(input);
+          if (input.get("bytes").text.size() != size) return false;
+          payload += size;
+          continue;
+        }
+        const auto prior = attachments.find(input.get("attachment").number);
+        if (prior == attachments.end() || !agrees(input, prior->second)) return false;
+      }
+      if (copyToBuffer) {
+        const auto& index = stage.get("attachment");
+        const auto& size = stage.get("size").items;
+        if (!nonnegative(index) || index.number > 65535 ||
+            !attachments.emplace(index.number, Attachment{}).second) return false;
+        readback += base64Length(size[0].number * size[1].number * texelSize(stage.get("source").get("format").text));
+      } else if (!dest.has("id")) {
+        if (!dest.has("attachment")) return false;
+        const auto id = dest.get("attachment").number;
+        const auto prior = attachments.find(id);
+        if (prior != attachments.end()) {
+          if (!agrees(dest, prior->second)) return false;
+        } else {
+          const auto size = textureBytes(dest);
+          if (dest.get("bytes").text.size() != size) return false;
+          payload += size;
+          readback += size;
+          attachments.emplace(id, Attachment{dest.get("width").number, dest.get("height").number,
+              dest.get("format").text, 0});
+        }
+      }
+    } else {
+      if (!renderPass(stage, limit) || !stage.has("attachment")) return false;
+      const auto id = stage.get("attachment").number;
+      const Attachment attachment{stage.get("width").number, stage.get("height").number,
+          colorFormatOr(stage), stage.get("privateTexture").number};
+      const auto prior = attachments.find(id);
+      const auto size = stage.get("bytes").text.size();
+      if (prior != attachments.end()) {
+        const auto& old = prior->second;
+        if (old.width != attachment.width || old.height != attachment.height ||
+            old.format != attachment.format || old.privateId != attachment.privateId || size) return false;
+      } else if (!attachment.privateId) {
+        const auto expected = base64Length(attachment.width * attachment.height * texelSize(attachment.format));
+        if (size != (oneOf(stage.get("load"), {"load"}) ? expected : 0)) return false;
+        readback += expected;
+      }
+      for (const auto& item : stage.get("draws").items)
+        for (const auto key : {"vertex", "fragment"})
+          for (const auto& texture : item.get(key).get("textures").items) {
+            if (!texture.has("attachment")) continue;
+            const auto source = attachments.find(texture.get("attachment").number);
+            if (texture.has("storageWrite") || source == attachments.end() ||
+                (source->first == id && !stage.has("samples")) || source->second.privateId ||
+                source->second.width != texture.get("width").number ||
+                source->second.height != texture.get("height").number) return false;
+          }
+      attachments.insert_or_assign(id, attachment);
+      payload += renderBytes(stage);
+    }
+    if (payload > budget || readback > budget) return false;
+  }
+  return hasStandaloneStage == sequence;
+}
+bool sourcePath(std::string_view path) {
+  if (path.empty() || path.size() >= 1024 || path.find('\0') != std::string_view::npos ||
+      path.find('\\') != std::string_view::npos) return false;
+  while (!path.empty()) {
+    const auto index = path.find('/');
+    const auto part = path.substr(0, index);
+    if (part.empty() || part == "." || part == "..") return false;
+    if (index == std::string_view::npos) return true;
+    path.remove_prefix(index + 1);
+  }
+  return false;
+}
+bool library(const Value& v) {
+  const unsigned variants = v.has("metallib") + v.has("source") + v.has("sources") + v.has("sourceFiles");
+  if (variants != 1) return false;
+  if (v.has("compileOptions")) {
+    const auto& options = v.get("compileOptions");
+    const auto& macros = options.get("preprocessorMacros");
+    if (!v.has("source") || options.kind != PEACH_SERVICE_OBJECT ||
+        !boundedInteger(options.get("languageVersion"), 1, 0x40001) ||
+        !boundedInteger(options.get("mathMode"), 0, 2) ||
+        !boundedInteger(options.get("mathFloatingPointFunctions"), 0, 1) ||
+        (options.has("preserveInvariance") &&
+         options.get("preserveInvariance").kind != PEACH_SERVICE_BOOLEAN) ||
+        macros.kind != PEACH_SERVICE_OBJECT) return false;
+    for (const auto& value : macros.items)
+      if (!text(value)) return false;
+  }
+  if (v.has("metallib")) return compiled(v.get("metallib"), kMaxMetalLibraryBytes);
+  const auto source = [](const Value& value) { return boundedInteger(value, 0, kMaxMetalSourceBytes); };
+  if (v.has("source")) return source(v.get("source"));
+  const auto& files = v.get("sourceFiles");
+  const auto& units = v.has("sourceFiles") ? files : v.get("sources");
+  if (units.items.empty() || units.items.size() > 128 ||
+      units.kind != (v.has("sourceFiles") ? PEACH_SERVICE_OBJECT : PEACH_SERVICE_ARRAY)) return false;
+  bool hasMetal = !v.has("sourceFiles");
+  for (std::string_view path : units.keys) {
+    if (!sourcePath(path)) return false;
+    if (path.size() >= 6 && path.substr(path.size() - 6) == ".metal") hasMetal = true;
+    else if (path.size() < 2 || path.substr(path.size() - 2) != ".h") return false;
+  }
+  double total = 0;
+  for (const auto& item : units.items) {
+    if (!source(item)) return false;
+    total += item.number;
+  }
+  return hasMetal && total <= 8 * 1024 * 1024;
+}
+bool operation(const Value& v) {
+  if (!object(v) || !text(v.get("type"))) return false;
+  const auto& type = v.get("type").text;
+  constexpr auto limit = kMaxMetalResourceBytes;
+  if (type == "registerPrivateTexture") return true;
+  if (type == "registerPrivateBuffer") return positive(v.get("length"));
+  if (type == "renderPipeline") return pipeline(v);
+  if (type == "render" || type == "renderBatch" || type == "renderSequence") {
+    double remaining = limit;
+    if (v.has("renderBuffers")) {
+      const auto& buffers = v.get("renderBuffers");
+      if (buffers.kind != PEACH_SERVICE_ARRAY || buffers.items.size() > 65536) return false;
+      for (size_t i = 0; i < buffers.items.size(); ++i) {
+        const auto& entry = buffers.items[i];
+        if (!object(entry) || entry.get("index").number != i) return false;
+        if (entry.has("privateBuffer")) {
+          if (!positive(entry.get("privateBuffer")) || entry.has("bytes")) return false;
+          continue;
+        }
+        if (!indexedBytes(entry)) return false;
+        remaining -= decodedLength(entry.get("bytes").text);
+      }
+      if (remaining <= 0) return false;
+    }
+    if (type == "render") return renderPass(v, remaining);
+    return type == "renderBatch" ? renderStages(v.get("passes"), false, remaining)
+                                 : renderStages(v.get("stages"), true, remaining);
+  }
+  if (type == "privateTextureRegion") {
+    const auto& region = v.get("region");
+    if (!privateTexture(v) || !scissorRect(region, v.get("width").number, v.get("height").number) ||
+        !positive(region.items[2]) || !positive(region.items[3])) return false;
+    const auto size = region.items[2].number * region.items[3].number * texelSize(v.get("format").text);
+    const auto& bytes = v.get("bytes");
+    return size <= limit && (!v.has("bytes") || (base64(bytes) && bytes.text.size() == base64Length(size)));
+  }
+  if (type == "library") return library(v);
+  if (type == "release" || type == "wait" || type == "releaseCommand" || type == "releaseTexture" ||
+      type == "releaseBuffer")
+    return positive(v.get("id"));
+  if (!positive(v.get("id")) || !text(v.get("function")) || v.get("function").text.empty()) return false;
+  if (type == "pipeline") return true;
+  if (type != "compute" || !computeStage(v, limit)) return false;
+  const auto& textures = v.get("textures").items;
+  return std::none_of(textures.begin(), textures.end(), [](const Value& texture) {
+    return texture.has("attachment");
+  });
+}
+WireResult response(const Value& v) {
+  if (!object(v)) return {{}, "Malformed Metal host response"};
+  const auto& ok = v.get("ok");
+  if (ok.kind == PEACH_SERVICE_BOOLEAN && !ok.truthy() && text(v.get("domain")) && safe(v.get("code")) && text(v.get("error"))) return {record({{"ok", false}, {"domain", v.get("domain")}, {"code", v.get("code")}, {"error", v.get("error")}})};
+  if (ok.kind != PEACH_SERVICE_BOOLEAN || !ok.truthy() || !v.has("result")) return {{}, "Malformed Metal host response"};
+  const auto& result = v.get("result");
+  if (!object(result)) return {{}, "Malformed Metal host result"};
+  const auto& kind = result.get("kind");
+  if (result.has("colorFormat") && !colorFormat(result.get("colorFormat"))) return {{}, "Malformed Metal render color format"};
+  if (oneOf(kind, {"released"})) return {record({{"ok", true}, {"result", record({{"kind", kind}})}})};
+  if (oneOf(kind, {"privateTexture"}) && positive(result.get("id")))
+    return {record({{"ok", true}, {"result", record({{"kind", kind}, {"id", result.get("id")}})}})};
+  if (result.has("attachmentConfigApplied") && !isTrue(result.get("attachmentConfigApplied")))
+    return {{}, "Malformed Metal attachment configuration acknowledgement"};
+  if (oneOf(kind, {"pipeline"})) {
+    auto ready = record({{"kind", kind}});
+    if (result.has("computeLimits")) {
+      const auto& limits = result.get("computeLimits");
+      const auto& width = limits.get("threadExecutionWidth");
+      const auto& size = limits.get("maxTotalThreadsPerThreadgroup");
+      if (!object(limits) || !positive(width) || !positive(size) || size.number < width.number)
+        return {{}, "Malformed Metal compute limits"};
+      ready.set("computeLimits", record({{"threadExecutionWidth", width}, {"maxTotalThreadsPerThreadgroup", size}}));
+    }
+    if (result.has("colorFormat")) ready.set("colorFormat", result.get("colorFormat"));
+    if (result.has("attachmentConfigApplied")) ready.set("attachmentConfigApplied", result.get("attachmentConfigApplied"));
+    if (result.has("blendApplied")) {
+      if (!isTrue(result.get("blendApplied"))) return {{}, "Malformed Metal blend acknowledgement"};
+      ready.set("blendApplied", result.get("blendApplied"));
+    }
+    return {record({{"ok", true}, {"result", std::move(ready)}})};
+  }
+  if (oneOf(kind, {"library"}) && positive(result.get("id")) && result.has("functions")) {
+    auto metadata = readMetalMetadata(record({
+        {"version", 4.0},
+        {"shader", record({{"vertexEntry", Value::null()}, {"fragmentEntry", Value::null()},
+                           {"computeEntry", Value::null()}})},
+        {"functions", result.get("functions")},
+        {"bindings", Value::array()},
+    }));
+    if (metadata.failed()) return metadata;
+    return {record({{"ok", true}, {"result", record({{"kind", kind}, {"id", result.get("id")},
+        {"functions", metadata.value.get("functions")}})}})};
+  }
+  const auto& buffers = result.get("buffers");
+  const auto& textures = result.get("textures");
+  const auto responseResource = [](const Value& item) { return hole(item) || resource(item); };
+  const auto responseTexture = [](const Value& item) { return hole(item) || indexedBytes(item); };
+  if (oneOf(kind, {"completed"}) && buffers.kind == PEACH_SERVICE_ARRAY && std::all_of(buffers.items.begin(), buffers.items.end(), responseResource) && (!result.has("textures") || (textures.kind == PEACH_SERVICE_ARRAY && std::all_of(textures.items.begin(), textures.items.end(), responseTexture)))) {
+    auto completed = record({{"kind", kind}});
+    for (const auto key : {"scissorApplied", "rasterizationApplied", "pipelineSwitchApplied",
+         "indexedDrawsApplied", "renderBatchApplied", "privateTexturesApplied", "coreImageStagesApplied", "blitStagesApplied", "imageFilterStagesApplied", "computeStagesApplied",
+         "attachmentConfigApplied"}) {
+      if (!result.has(key)) continue;
+      const auto& applied = result.get(key);
+      if (!isTrue(applied)) return {{}, "Malformed Metal command acknowledgement"};
+      completed.set(key, applied);
+    }
+    if (result.has("colorFormat")) completed.set("colorFormat", result.get("colorFormat"));
+    for (auto key : {"buffers", "textures"}) {
+      if (!result.has(key)) continue;
+      auto values = Value::array();
+      for (const auto& item : result.get(key).items) values.items.push_back(hole(item) ? item : record({{"index", item.get("index")}, {"bytes", item.get("bytes")}}));
+      completed.set(key, std::move(values));
+    }
+    return {record({{"ok", true}, {"result", std::move(completed)}})};
+  }
+  return {{}, "Malformed Metal host result"};
+}
+}
+bool metalLibraryBytes(const Value& value, double limit) { return compiled(value, limit); }
+WireResult metalDirectContract(WireContract contract, const Value& value) {
+  if (contract == WireContract::MetalDirectOperation) return {Value(operation(value))};
+  if (contract == WireContract::MetalCompiledLibrary) return {Value(compiled(value, kMaxMetalLibraryBytes))};
+  if (contract == WireContract::MetalDimensions) return {Value(dimensions(value))};
+  return response(value);
+}
+}
+#pragma clang attribute pop

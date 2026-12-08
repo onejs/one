@@ -1,0 +1,1 @@
+function t(e){if(typeof e!="boolean")throw new Error("KeepAwake.setEnabled: enabled must be a boolean")}var a="ExpoKeepAwakeDefaultTag";function o(e,n){if(e!==void 0&&typeof e!="string")throw new Error(`KeepAwake.${n}: tag must be a string`)}function r(e){return e??a}export{t as assertKeepAwakeEnabled,o as assertKeepAwakeTag,a as keepAwakeDefaultTag,r as normalizeKeepAwakeTag};

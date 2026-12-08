@@ -1,0 +1,1 @@
+var e={horizontal:"regular",vertical:"regular"};function t(){return e}async function i(){return e}function r(){return null}async function l(){return null}function o(n){return()=>{}}export{l as getHinge,i as getSizeClass,o as onHingeChange,r as useHinge,t as useSizeClass};

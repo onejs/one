@@ -1,0 +1,581 @@
+package dev.peach.core;
+
+import android.content.Context;
+import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.content.res.TypedArray;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.text.Layout;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputConnectionWrapper;
+import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.TextAttribute;
+import android.widget.EditText;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.function.BooleanSupplier;
+import java.util.function.LongPredicate;
+
+final class PeachEditText extends EditText {
+  private boolean themeHint = true;
+  interface EventListener {
+    void send(long node, String name, String payload);
+  }
+
+  private final long node;
+  private final EventListener events;
+  private final LongPredicate canStartTouch;
+  private final Runnable takeTouch;
+  private int eventCount;
+  private int nativeTag = -1;
+  private int domRevision = -1;
+  private boolean applying;
+  private boolean watchContentSize;
+  private int contentWidth, contentHeight;
+  private String submitBehavior;
+  private PeachText.LineHeight lineHeight;
+  private final int[] domPadding = new int[4];
+  // peach_dom_edit_kind, as the core and the iOS editor report edits
+  private static final int EDIT_INSERT = 0, EDIT_NEWLINE = 1, EDIT_BACKSPACE = 2,
+      EDIT_DELETE = 3, EDIT_PASTE = 4, EDIT_COMPOSITION = 5, COMPOSITION_START = 6,
+      COMPOSITION_UPDATE = 7, COMPOSITION_END = 8;
+  private boolean multiline, pasting, composing, refused, textChanged;
+  private boolean selectionChanged;
+  private String marked;
+  private int editKind = -1;
+  private String editData;
+  private int editDepth, connectionDepth;
+  private long domEditGeneration;
+  private JSONObject deferredProps;
+  // the dom editor asks the core before each edit, as a browser fires beforeinput
+  private final InputFilter domEdits;
+
+  private CharSequence filterDOMEdit(CharSequence source, int start, int end, Spanned dest, int dstart,
+      int dend) {
+    if (applying || !isDOMInput()) return null;
+    String data = source.subSequence(start, end).toString();
+    if (!composing && data.isEmpty() && dstart == dend) return null;
+    int kind = EDIT_INSERT;
+    if (composing) kind = EDIT_COMPOSITION;
+    else if (pasting) kind = EDIT_PASTE;
+    else if (data.isEmpty()) kind = dstart >= getSelectionEnd() ? EDIT_DELETE : EDIT_BACKSPACE;
+    else if (multiline && "\n".equals(data)) kind = EDIT_NEWLINE;
+    editDepth++;
+    boolean allowed;
+    try {
+      allowed = domWillEdit(node, dstart, dend, kind, data);
+    } finally {
+      editDepth--;
+    }
+    if (!allowed) {
+      refused = true;
+      return dest.subSequence(dstart, dend);
+    }
+    editKind = kind;
+    editData = kind == EDIT_BACKSPACE || kind == EDIT_DELETE ? null : data;
+    return null;
+  }
+
+  // the activity handles uiMode in place, so the theme's hint color resolves again for the new mode
+  @Override protected void onConfigurationChanged(Configuration configuration) {
+    super.onConfigurationChanged(configuration);
+    if (!themeHint) return;
+    Resources.Theme theme = getResources().newTheme();
+    theme.setTo(getContext().getTheme());
+    theme.rebase();
+    TypedArray values = theme.obtainStyledAttributes(new int[] {android.R.attr.textColorHint});
+    setHintTextColor(values.getColorStateList(0));
+    values.recycle();
+  }
+
+  PeachEditText(Context context, long node, EventListener events, LongPredicate canStartTouch,
+      Runnable takeTouch) {
+    super(context);
+    this.node = node;
+    this.events = events;
+    this.canStartTouch = canStartTouch;
+    this.takeTouch = takeTouch;
+    domEdits = this::filterDOMEdit;
+    addTextChangedListener(new TextWatcher() {
+      @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+      @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+        if (applying) return;
+        if (isDOMInput()) {
+          ++domEditGeneration;
+          textChanged = true;
+          return;
+        }
+        eventCount++;
+        emit("change", textPayload());
+      }
+      @Override public void afterTextChanged(Editable text) {
+        applyLineHeight(text);
+        reportContentSize();
+        if (textChanged && connectionDepth == 0) didEdit(-1);
+      }
+    });
+    setOnFocusChangeListener((view, focused) -> {
+      if (applying) return;
+      emit(focused ? "focus" : "blur", textPayload());
+      if (!focused) emit("endEditing", textPayload());
+    });
+    setOnEditorActionListener((view, action, event) -> {
+      if ("newline".equals(submitBehavior)) return false;
+      if (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+          && event.getAction() != KeyEvent.ACTION_DOWN) return true;
+      emit("submitEditing", textPayload());
+      if ("blurAndSubmit".equals(submitBehavior)) blurInput();
+      return true;
+    });
+  }
+
+  private static native boolean domWillEdit(long node, int start, int end, int kind, String data);
+  private static native void domDidEdit(long node, String value, int start, int end, int kind,
+      String data);
+  private static native boolean domComposition(long node, int phase, String data);
+
+  private void didEdit(int kind) {
+    if (kind < 0) kind = editKind < 0 ? EDIT_INSERT : editKind;
+    String data = editData;
+    editKind = -1;
+    editData = null;
+    textChanged = false;
+    editDepth++;
+    try {
+      String value = getText().toString();
+      int anchor = getSelectionStart(), caret = getSelectionEnd();
+      int start = Math.min(anchor, caret), end = Math.max(anchor, caret);
+      if (start < 0) start = end = value.length();
+      domDidEdit(node, value, start, end, kind, data);
+    } finally {
+      editDepth--;
+    }
+  }
+
+  private void endComposition(String data) {
+    marked = null;
+    dispatchComposition(COMPOSITION_END, data);
+    reportSelection();
+  }
+
+  private boolean dispatchComposition(int phase, String data) {
+    editDepth++;
+    try {
+      return domComposition(node, phase, data);
+    } finally {
+      editDepth--;
+    }
+  }
+
+  @Override public InputConnection onCreateInputConnection(EditorInfo info) {
+    InputConnection target = super.onCreateInputConnection(info);
+    return target == null || !isDOMInput() ? target : new DOMInputConnection(target);
+  }
+
+  @Override public boolean dispatchKeyEvent(KeyEvent event) {
+    if (!isDOMInput()) return super.dispatchKeyEvent(event);
+    return performDOMEdit(() -> super.dispatchKeyEvent(event));
+  }
+
+  private boolean performDOMEdit(BooleanSupplier operation) {
+    connectionDepth++;
+    boolean result;
+    try {
+      result = operation.getAsBoolean();
+    } finally {
+      connectionDepth--;
+    }
+    if (connectionDepth == 0) {
+      boolean report = selectionChanged;
+      selectionChanged = false;
+      if (textChanged) didEdit(-1);
+      if (report && marked == null) reportSelection();
+    }
+    return result;
+  }
+
+  @Override public boolean onTextContextMenuItem(int id) {
+    pasting = id == android.R.id.paste || id == android.R.id.pasteAsPlainText;
+    try {
+      return super.onTextContextMenuItem(id);
+    } finally {
+      pasting = false;
+    }
+  }
+
+  // reports an input method's composition to the core, as iOS reports marked text
+  private final class DOMInputConnection extends InputConnectionWrapper {
+    DOMInputConnection(InputConnection target) { super(target, false); }
+
+    private boolean compose(BooleanSupplier operation, String data) {
+      composing = true;
+      refused = false;
+      connectionDepth++;
+      boolean result;
+      try {
+        result = operation.getAsBoolean();
+      } finally {
+        composing = false;
+        connectionDepth--;
+      }
+      if (refused) {
+        refused = textChanged = false;
+        editKind = -1;
+        editData = null;
+        return false;
+      }
+      if (result || textChanged) {
+        editData = data;
+        didEdit(EDIT_COMPOSITION);
+      }
+      return result;
+    }
+
+    private boolean updateComposition(CharSequence text, BooleanSupplier operation) {
+      String data = text.toString();
+      String previous = marked;
+      boolean starting = marked == null;
+      if (starting && !dispatchComposition(COMPOSITION_START, null)) return false;
+      dispatchComposition(COMPOSITION_UPDATE, data);
+      marked = data;
+      if (compose(operation, data)) return true;
+      if (starting) endComposition("");
+      else marked = previous;
+      return false;
+    }
+
+    private boolean commitComposition(CharSequence text, BooleanSupplier operation) {
+      if (marked == null) return performDOMEdit(operation);
+      String data = text.toString();
+      if (!data.equals(marked)) dispatchComposition(COMPOSITION_UPDATE, data);
+      boolean result = compose(operation, data);
+      endComposition(result ? data : marked);
+      return result;
+    }
+
+    @Override public boolean setComposingText(CharSequence text, int position) {
+      return updateComposition(text, () -> super.setComposingText(text, position));
+    }
+
+    @Override public boolean setComposingText(CharSequence text, int position, TextAttribute attributes) {
+      return updateComposition(text, () -> super.setComposingText(text, position, attributes));
+    }
+
+    @Override public boolean commitText(CharSequence text, int position) {
+      return commitComposition(text, () -> super.commitText(text, position));
+    }
+
+    @Override public boolean commitText(CharSequence text, int position, TextAttribute attributes) {
+      return commitComposition(text, () -> super.commitText(text, position, attributes));
+    }
+
+    @Override public boolean finishComposingText() {
+      if (!isDOMInput() || marked == null) return super.finishComposingText();
+      String data = marked;
+      boolean result = super.finishComposingText();
+      endComposition(data);
+      return result;
+    }
+
+    @Override public boolean deleteSurroundingText(int before, int after) {
+      return performDOMEdit(() -> super.deleteSurroundingText(before, after));
+    }
+
+    @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) {
+      return performDOMEdit(() -> super.deleteSurroundingTextInCodePoints(before, after));
+    }
+
+    @Override public boolean sendKeyEvent(KeyEvent event) {
+      return performDOMEdit(() -> super.sendKeyEvent(event));
+    }
+  }
+
+  private String textPayload() {
+    return "{\"text\":" + JSONObject.quote(getText().toString())
+        + ",\"eventCount\":" + eventCount + "}";
+  }
+
+  private void emit(String name, String payload) {
+    events.send(node, name, payload);
+  }
+
+  @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+    super.onLayout(changed, left, top, right, bottom);
+    reportContentSize();
+  }
+
+  private void reportContentSize() {
+    if (!watchContentSize) return;
+    Layout layout = getLayout();
+    int width = layout == null ? getWidth()
+        : layout.getWidth() + getCompoundPaddingLeft() + getCompoundPaddingRight();
+    int height = layout == null ? getHeight()
+        : layout.getHeight() + getCompoundPaddingTop() + getCompoundPaddingBottom();
+    if (width == contentWidth && height == contentHeight) return;
+    contentWidth = width;
+    contentHeight = height;
+    float density = getResources().getDisplayMetrics().density;
+    emit("contentSizeChange", "{\"contentSize\":{\"width\":" + width / density
+        + ",\"height\":" + height / density + "}}");
+  }
+
+  void applyParagraph(PeachText.Paragraph paragraph, float density) {
+    paragraph.applyInsets(this, density);
+    setIncludeFontPadding(paragraph.includePadding);
+    PeachText.LineHeight next = paragraph.lineHeight;
+    if (lineHeight == next || lineHeight != null && next != null && lineHeight.pixels == next.pixels)
+      return;
+    Editable text = getText();
+    if (lineHeight != null) text.removeSpan(lineHeight);
+    lineHeight = next;
+    applyLineHeight(text);
+    setParagraphHint(getHint());
+  }
+
+  void applyDOMPadding(long core, float density) {
+    if (domRevision < 0 || !readDOMPadding(core, node, density, domPadding)) return;
+    if (getPaddingLeft() != domPadding[0] || getPaddingTop() != domPadding[1]
+        || getPaddingRight() != domPadding[2] || getPaddingBottom() != domPadding[3])
+      setPadding(domPadding[0], domPadding[1], domPadding[2], domPadding[3]);
+  }
+
+  static native boolean readDOMPadding(long core, long node, float density, int[] padding);
+
+  private void applyLineHeight(Editable text) {
+    if (lineHeight != null && text.getSpanStart(lineHeight) < 0)
+      text.setSpan(lineHeight, 0, text.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+  }
+
+  private void setParagraphHint(CharSequence hint) {
+    if (lineHeight == null || TextUtils.isEmpty(hint)) {
+      setHint(hint == null ? null : hint.toString());
+    } else {
+      SpannableString styled = new SpannableString(hint.toString());
+      styled.setSpan(lineHeight, 0, styled.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+      setHint(styled);
+    }
+  }
+
+  @Override protected void onSelectionChanged(int start, int end) {
+    super.onSelectionChanged(start, end);
+    if (events == null || applying || marked != null) return;
+    if (isDOMInput()) {
+      ++domEditGeneration;
+      if (connectionDepth > 0) {
+        selectionChanged = true;
+        return;
+      }
+    }
+    reportSelection();
+  }
+
+  private void reportSelection() {
+    int start = getSelectionStart(), end = getSelectionEnd();
+    if (hasFocus() && start >= 0 && end >= 0)
+      emit("selectionChange", "{\"selection\":{\"start\":" + start + ",\"end\":" + end + "}}");
+  }
+
+  @Override public boolean onTouchEvent(MotionEvent event) {
+    if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+      if (!canStartTouch.test(node)) return false;
+      if (isEnabled() && isFocused()) getParent().requestDisallowInterceptTouchEvent(true);
+    }
+    if (isEnabled()) takeTouch.run();
+    return super.onTouchEvent(event);
+  }
+
+  void configure(JSONObject props) {
+    if (editDepth > 0) {
+      // app code handling beforeinput or input can synchronously reconfigure this editor
+      if (deferredProps == null) post(() -> {
+        JSONObject next = deferredProps;
+        deferredProps = null;
+        if (next != null) configure(next);
+      });
+      deferredProps = props;
+      return;
+    }
+    deferredProps = null;
+    applying = true;
+    nativeTag = props.optInt("_nativeTag", -1);
+    int revision = props.optInt("domRevision", -1);
+    if (revision != domRevision) {
+      eventCount = 0;
+      domRevision = revision;
+      ++domEditGeneration;
+    }
+    multiline = props.optBoolean("multiline");
+    boolean editable = props.optBoolean("editable", true);
+    boolean readOnly = props.optBoolean("readOnly");
+    submitBehavior = props.optString("submitBehavior", multiline ? "newline" : "blurAndSubmit");
+    setShowSoftInputOnFocus(!readOnly && props.optBoolean("showSoftInputOnFocus", true));
+    setCursorVisible(!readOnly && !props.optBoolean("caretHidden"));
+    setSelectAllOnFocus(props.optBoolean("selectTextOnFocus"));
+    String hint = props.optString("placeholder", "");
+    if (!TextUtils.equals(getHint(), hint)) setParagraphHint(hint);
+    themeHint = !props.has("placeholderTextColor");
+    if (!themeHint) setHintTextColor(props.optInt("placeholderTextColor"));
+    if (props.has("selectionColor")) setHighlightColor(props.optInt("selectionColor"));
+    if (props.has("accessibilityLabel")) setContentDescription(props.optString("accessibilityLabel"));
+    int type = inputType(props, multiline);
+    if (readOnly) setKeyListener(null);
+    else if (getInputType() != type || getKeyListener() == null) setInputType(type);
+    if (isDOMInput() && multiline)
+      setGravity((getGravity() & ~Gravity.VERTICAL_GRAVITY_MASK) | Gravity.TOP);
+    setEnabled(editable);
+    setFocusableInTouchMode(editable && props.optBoolean("focusable", true));
+    setMaxLines(multiline ? props.optInt("numberOfLines", Integer.MAX_VALUE) : 1);
+    setImeOptions(imeOptions(props, multiline));
+    int maxLength = props.optInt("maxLength", -1);
+    setFilters(maxLength < 0 ? new InputFilter[] {domEdits}
+        : new InputFilter[] {new InputFilter.LengthFilter(maxLength), domEdits});
+    configureAutofill(props);
+    if (marked == null && props.optInt("mostRecentEventCount") == eventCount
+        && !props.isNull("text")) {
+      String text = props.optString("text");
+      if (!text.contentEquals(getText())) setTextKeepState(text);
+    }
+    boolean shouldWatch = props.optBoolean("onContentSizeChange");
+    if (watchContentSize != shouldWatch) {
+      watchContentSize = shouldWatch;
+      contentWidth = contentHeight = 0;
+      reportContentSize();
+    }
+    applying = false;
+  }
+
+  int nativeTag() { return nativeTag; }
+
+  void restoreEditor(PeachEditText previous, boolean focused) {
+    applying = true;
+    eventCount = previous.eventCount;
+    setText(previous.getText().toString());
+    if (focused) focusInput();
+    int start = previous.getSelectionStart(), end = previous.getSelectionEnd();
+    if (start >= 0 && end >= 0) setSelection(Math.min(start, length()), Math.min(end, length()));
+    applying = false;
+  }
+
+  boolean isDOMInput() { return domRevision >= 0; }
+
+  void command(String name, JSONArray args) {
+    if (editDepth > 0) {
+      long generation = domEditGeneration;
+      post(() -> {
+        // an input event can queue a selection before android receives the next edit.
+        if (generation == domEditGeneration || !"setTextAndSelection".equals(name))
+          command(name, args);
+      });
+      return;
+    }
+    if ("focus".equals(name)) {
+      focusInput();
+    } else if ("blur".equals(name)) {
+      blurInput();
+    } else if ("setTextAndSelection".equals(name) && args.optInt(0, -1) == eventCount) {
+      applying = true;
+      if (!args.isNull(1)) {
+        String text = args.optString(1);
+        if (!text.contentEquals(getText())) setTextKeepState(text);
+      }
+      int start = args.optInt(2, -1);
+      int end = args.optInt(3, -1);
+      int length = length();
+      if (start >= 0 && end >= 0) setSelection(Math.min(start, length), Math.min(end, length));
+      applying = false;
+    }
+  }
+
+  void focusInput() {
+    if (!requestFocus() || !getShowSoftInputOnFocus()) return;
+    InputMethodManager ime = getContext().getSystemService(InputMethodManager.class);
+    if (ime != null) post(() -> {
+      if (hasFocus()) ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
+    });
+  }
+
+  void blurInput() {
+    clearFocus();
+    InputMethodManager ime = getContext().getSystemService(InputMethodManager.class);
+    if (ime != null) ime.hideSoftInputFromWindow(getWindowToken(), 0);
+  }
+
+  private static int inputType(JSONObject props, boolean multiline) {
+    String keyboard = props.optString("keyboardType");
+    boolean secure = props.optBoolean("secureTextEntry");
+    switch (keyboard) {
+      case "number-pad":
+      case "numeric":
+      case "decimal-pad":
+        int numeric = InputType.TYPE_CLASS_NUMBER;
+        if ("numeric".equals(keyboard)) numeric |= InputType.TYPE_NUMBER_FLAG_SIGNED;
+        if (!"number-pad".equals(keyboard)) numeric |= InputType.TYPE_NUMBER_FLAG_DECIMAL;
+        return secure ? numeric | InputType.TYPE_NUMBER_VARIATION_PASSWORD : numeric;
+      case "phone-pad":
+        return InputType.TYPE_CLASS_PHONE;
+    }
+    int text = InputType.TYPE_CLASS_TEXT;
+    if (secure) return text | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+    if (multiline) text |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+    if (!props.optBoolean("autoCorrect", true)) text |= InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+    switch (keyboard) {
+      case "email-address": return text | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
+      case "url": return text | InputType.TYPE_TEXT_VARIATION_URI;
+      case "visible-password": return text | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
+    }
+    switch (props.optString("autoCapitalize")) {
+      case "characters": return text | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS;
+      case "words": return text | InputType.TYPE_TEXT_FLAG_CAP_WORDS;
+      case "sentences": return text | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+      default: return text;
+    }
+  }
+
+  private static int imeOptions(JSONObject props, boolean multiline) {
+    int action = multiline && "newline".equals(props.optString("submitBehavior", "newline"))
+        ? EditorInfo.IME_FLAG_NO_ENTER_ACTION : EditorInfo.IME_ACTION_DONE;
+    switch (props.optString("returnKeyType")) {
+      case "go": action = EditorInfo.IME_ACTION_GO; break;
+      case "next": action = EditorInfo.IME_ACTION_NEXT; break;
+      case "previous": action = EditorInfo.IME_ACTION_PREVIOUS; break;
+      case "search": action = EditorInfo.IME_ACTION_SEARCH; break;
+      case "send": action = EditorInfo.IME_ACTION_SEND; break;
+    }
+    if (props.optBoolean("disableFullscreenUI")) action |= EditorInfo.IME_FLAG_NO_FULLSCREEN;
+    return action;
+  }
+
+  private void configureAutofill(JSONObject props) {
+    String hint = props.optString("autoComplete", "");
+    switch (hint) {
+      case "email": hint = View.AUTOFILL_HINT_EMAIL_ADDRESS; break;
+      case "current-password": hint = View.AUTOFILL_HINT_PASSWORD; break;
+      case "new-password": hint = "newPassword"; break;
+      case "tel": hint = View.AUTOFILL_HINT_PHONE; break;
+      case "street-address": hint = View.AUTOFILL_HINT_POSTAL_ADDRESS; break;
+      case "off": hint = ""; break;
+    }
+    setAutofillHints(hint.isEmpty() ? null : new String[] {hint});
+    int mode = hint.isEmpty() ? IMPORTANT_FOR_AUTOFILL_NO : IMPORTANT_FOR_AUTOFILL_AUTO;
+    switch (props.optString("importantForAutofill")) {
+      case "yes": mode = IMPORTANT_FOR_AUTOFILL_YES; break;
+      case "no": mode = IMPORTANT_FOR_AUTOFILL_NO; break;
+      case "yesExcludeDescendants": mode = IMPORTANT_FOR_AUTOFILL_YES_EXCLUDE_DESCENDANTS; break;
+      case "noExcludeDescendants": mode = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS; break;
+    }
+    setImportantForAutofill(mode);
+  }
+}

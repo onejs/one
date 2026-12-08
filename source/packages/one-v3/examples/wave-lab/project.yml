@@ -1,0 +1,23 @@
+name: WaveLab
+settings:
+  SWIFT_VERSION: '5.0'
+  MACOSX_DEPLOYMENT_TARGET: '26.0'
+  IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+targets:
+  WaveLab:
+    type: application
+    platform: iOS
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: native/app
+        includes: ['*.swift']
+      - native/Graphics
+      - native/generated/OneRoutes.swift
+      - native/generated/OneNativeApp.swift
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: dev.onejs.wave-lab
+      INFOPLIST_KEY_CFBundleDisplayName: Wave Lab
+      MARKETING_VERSION: '1.0'
+      CURRENT_PROJECT_VERSION: '1'
+      GENERATE_INFOPLIST_FILE: YES
+      TARGETED_DEVICE_FAMILY: '1,2'

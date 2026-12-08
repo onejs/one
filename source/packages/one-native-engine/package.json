@@ -1,0 +1,47 @@
+{
+  "name": "@one/native-engine",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/engine.ts",
+    "./server": "./src/server.ts",
+    "./web": "./src/web.ts",
+    "./web-cli": "./src/webCli.ts",
+    "./peach": "./src/peach.ts",
+    "./release": "./src/release.ts",
+    "./runtime": "./src/runtime.ts",
+    "./types": "./src/types.ts",
+    "./native-release": "./src/nativeRelease.ts",
+    "./json": "./src/json.ts",
+    "./module-loader": "./src/moduleLoader.ts",
+    "./verified-download": "./src/verifiedDownload.ts",
+    "./cdp-ws": "./src/cdp-ws.ts",
+    "./reap-browser": "./src/reap-browser.ts",
+    "./playwright-core-pin": "./src/playwright-core-pin.ts",
+    "./process-group": "./src/process-group.ts",
+    "./plist-bytes": "./src/plist-bytes.ts",
+    "./chromium-admission": "./src/chromium-admission.ts",
+    "./headless-policy": "./src/headless-policy.ts",
+    "./process-table": "./src/process-table.ts",
+    "./hosted-core-abi-keys": "./src/hostedCoreAbiKeys.ts",
+    "./bundle-app": "./src/bundleApp.ts",
+    "./sdk-facade-globals": "./src/sdkFacadeGlobals.ts",
+    "./app-input": "./src/appInput.ts",
+    "./bun-engine": "./src/bunEngine.ts"
+  },
+  "dependencies": {
+    "@one/runtime": "workspace:*",
+    "@one/bundler": "workspace:*",
+    "@one/route-manifest": "workspace:*",
+    "@peach/globals": "workspace:*",
+    "css-tree": "3.2.1",
+    "react-refresh": "0.14.2",
+    "@contrast/runtime-delivery": "workspace:*",
+    "peach-engine": "workspace:*",
+    "peachsim": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/css-tree": "3.2.0"
+  }
+}

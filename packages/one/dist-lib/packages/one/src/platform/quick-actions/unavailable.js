@@ -1,0 +1,1 @@
+import{assertQuickActionItems as i,assertQuickActionListener as e}from"./validate.js";function n(t){return i(t),Promise.resolve()}function o(){return Promise.resolve([])}function r(){return null}function c(){}function s(t){return e(t),()=>{}}var m=Object.freeze({setItems:n,getItems:o,getInitialAction:r,clearInitialAction:c,addListener:s});export{m as QuickActions};

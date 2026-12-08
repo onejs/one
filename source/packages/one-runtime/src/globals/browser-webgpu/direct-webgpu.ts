@@ -1,0 +1,378 @@
+/// <reference types="@webgpu/types" />
+
+export type WebGpuEnums = Readonly<Record<string, Readonly<Record<number, string>>>>
+
+interface PrototypeClass {
+  readonly prototype: object
+}
+
+export interface DirectWebGpuClasses {
+  readonly GPUDevice: PrototypeClass
+  readonly GPUTexture: PrototypeClass
+  readonly GPURenderPipeline: PrototypeClass
+  readonly GPUBuffer: PrototypeClass
+  readonly GPUShaderModule: PrototypeClass
+  readonly GPUQueue: PrototypeClass
+  readonly GPUSupportedFeatures: PrototypeClass
+  readonly GPUCommandEncoder: PrototypeClass
+  readonly GPUComputePassEncoder: PrototypeClass
+  readonly GPURenderPassEncoder: PrototypeClass
+  readonly GPUComputePipeline?: PrototypeClass
+  readonly GPURenderBundleEncoder?: PrototypeClass
+  readonly GPUQuerySet?: PrototypeClass
+  readonly GPUCanvasContext?: PrototypeClass
+  readonly GPUValidationError?: abstract new (...args: never[]) => unknown
+  readonly GPUOutOfMemoryError?: abstract new (...args: never[]) => unknown
+  readonly GPUInternalError?: abstract new (...args: never[]) => unknown
+}
+
+class UnavailableGpuError {}
+
+function unavailableWebGpuMethod(): never {
+  throw new Error('WebGPU is unavailable in this CanvasKit runtime')
+}
+
+function bindMethod(method: (...args: never[]) => unknown) {
+  return Function.prototype.call.bind(method)
+}
+
+function bindPrototypeMethod(holder: PrototypeClass | undefined, name: string) {
+  const method: unknown = holder ? Reflect.get(holder.prototype, name) : undefined
+  if (typeof method !== 'function') return unavailableWebGpuMethod
+  return Function.prototype.call.bind(method)
+}
+
+function browserWebGpuClasses(): DirectWebGpuClasses | undefined {
+  if (typeof GPUDevice !== 'function') return undefined
+  return {
+    GPUDevice,
+    GPUTexture,
+    GPURenderPipeline,
+    GPUBuffer,
+    GPUShaderModule,
+    GPUQueue,
+    GPUSupportedFeatures,
+    GPUCommandEncoder,
+    GPUComputePassEncoder,
+    GPURenderPassEncoder,
+    GPUComputePipeline:
+      typeof GPUComputePipeline === 'function' ? GPUComputePipeline : undefined,
+    GPURenderBundleEncoder:
+      typeof GPURenderBundleEncoder === 'function' ? GPURenderBundleEncoder : undefined,
+    GPUQuerySet: typeof GPUQuerySet === 'function' ? GPUQuerySet : undefined,
+    GPUCanvasContext:
+      typeof GPUCanvasContext === 'function' ? GPUCanvasContext : undefined,
+    GPUValidationError:
+      typeof GPUValidationError === 'function' ? GPUValidationError : undefined,
+    GPUOutOfMemoryError:
+      typeof GPUOutOfMemoryError === 'function' ? GPUOutOfMemoryError : undefined,
+    GPUInternalError:
+      typeof GPUInternalError === 'function' ? GPUInternalError : undefined,
+  }
+}
+
+export function prepareDirectWebGpu(
+  enums: WebGpuEnums,
+  classes?: DirectWebGpuClasses,
+  useCanvasPrototype = true,
+) {
+  const formats = enums['texture format']
+  if (!formats) throw new Error('missing WebGPU texture format table')
+  const webGpu = classes ?? browserWebGpuClasses()
+  const decode = TextDecoder.prototype.decode.bind(new TextDecoder())
+  const encode = TextEncoder.prototype.encode.bind(new TextEncoder())
+  const clearColors = Array.from({ length: 8 }, () => ({ r: 0, g: 0, b: 0, a: 0 }))
+  const cache: {
+    missing: undefined
+    memory: WebAssembly.Memory | undefined
+    heap: Uint8Array
+    words: Uint32Array
+    resolveFuture: WebAssembly.ExportValue | undefined
+    rejectFuture: WebAssembly.ExportValue | undefined
+    [key: string]: unknown
+  } = {
+    missing: undefined,
+    memory: undefined,
+    heap: new Uint8Array(0),
+    words: new Uint32Array(0),
+    byteViewType: Uint8Array,
+    wordViewType: Uint32Array,
+    byteViewArgs: [undefined],
+    commands: [],
+    commandEncoder: {},
+    renderPass: {},
+    colorArrays: Array.from({ length: 9 }, (_, count) => Array(count).fill(undefined)),
+    attachments: clearColors.map((clearValue) => ({ clearValue })),
+    depthAttachment: {},
+    timestamps: {},
+    clearColors,
+    blendColor: { r: 0, g: 0, b: 0, a: 0 },
+    copySourceTexture: {},
+    copySourceOrigin: {},
+    copyDestinationTexture: {},
+    copyDestinationOrigin: {},
+    copyBuffer: {},
+    copyExtent: {},
+    writeLayout: {},
+    externalImageSource: {},
+    externalImageDest: {},
+    canvasConfig: {},
+    premultipliedAlphaMode: 'premultiplied',
+    srgbColorSpace: 'srgb',
+    newBuffer: {},
+    textureDescriptor: {},
+    viewDescriptor: {},
+    viewFormatList: [],
+    samplerDescriptor: {},
+    querySetDescriptor: {},
+    formatIds: Object.fromEntries(
+      Object.entries(formats).map(([id, name]) => [name, Number(id)]),
+    ),
+    identitySwizzle: ['r', 'g', 'b', 'a'],
+    swizzleChannels: ['', '', '', ''],
+    emptyString: '',
+    autoLayout: 'auto',
+    emptyArguments: [],
+    singleArg: [undefined],
+    boolTrue: true,
+    boolFalse: false,
+    objectType: Object,
+    arrayType: Array,
+    bindGroupDescriptor: {},
+    bindGroupEntries: [],
+    computePass: {},
+    bundleEncoderDescriptor: {},
+    bundleColorFormats: [],
+    bundleDescriptor: {},
+    bundles: [],
+    externalTextureDescriptor: {},
+    resolveFuture: undefined,
+    rejectFuture: undefined,
+    validationError: webGpu?.GPUValidationError ?? UnavailableGpuError,
+    memoryError: webGpu?.GPUOutOfMemoryError ?? UnavailableGpuError,
+    internalError: webGpu?.GPUInternalError ?? UnavailableGpuError,
+    abortErrorName: 'AbortError',
+    pipelineValidationReason: 'validation',
+    shaderError: 'error',
+    shaderWarning: 'warning',
+  }
+  const hasValue = (key: string): boolean => Object.hasOwn(cache, key)
+  const proto = (holder: PrototypeClass | undefined) => (name: string) =>
+    bindPrototypeMethod(holder, name)
+  const canvasCtx =
+    useCanvasPrototype && webGpu?.GPUCanvasContext ? proto(webGpu.GPUCanvasContext) : null
+  const dev = proto(webGpu?.GPUDevice)
+  const tex = proto(webGpu?.GPUTexture)
+  const queue = proto(webGpu?.GPUQueue)
+  const buf = proto(webGpu?.GPUBuffer)
+  const enc = proto(webGpu?.GPUCommandEncoder)
+  const comp = proto(webGpu?.GPUComputePassEncoder)
+  const pass = proto(webGpu?.GPURenderPassEncoder)
+  const bundle = proto(webGpu?.GPURenderBundleEncoder)
+  const setIndexBuffer = pass('setIndexBuffer')
+  const setVertexBuffer = pass('setVertexBuffer')
+  const clearBuffer = enc('clearBuffer')
+  const mapBuffer = buf('mapAsync')
+  const bundleSetIndexBuffer = bundle('setIndexBuffer')
+  const bundleSetVertexBuffer = bundle('setVertexBuffer')
+  const imports = {
+    bootstrapValue(address: number, length: number, object: number) {
+      const key = decode(cache.heap.slice(address, address + length))
+      if (!object) return key
+      if (hasValue(key)) return cache[key]
+      if (Object.hasOwn(enums, key)) return enums[key]
+      throw new Error(`unknown direct WebGPU bootstrap value ${key}`)
+    },
+    getIndex: Reflect.get,
+    getValue: Reflect.get,
+    getNumber: Reflect.get,
+    setIndex: Reflect.set,
+    setIndexNumber: Reflect.set,
+    sameValue: Object.is,
+    apply: Reflect.apply,
+    setValue: Reflect.set,
+    setNumber: Reflect.set,
+    construct: Reflect.construct,
+    subarray: bindMethod(Uint8Array.prototype.subarray),
+    slice: bindMethod(Uint8Array.prototype.slice),
+    decode,
+    monotonicNow: performance.now.bind(performance),
+    realtimeNow: Date.now,
+    encode,
+    copyBytes: bindMethod(Uint8Array.prototype.set),
+    bindCompletion: bindMethod(Function.prototype.bind),
+    then: bindMethod(Promise.prototype.then),
+    isInstance: bindMethod(Function.prototype[Symbol.hasInstance]),
+    atomicLoad: Atomics.load,
+    atomicAdd: Atomics.add,
+    atomicSub: Atomics.sub,
+    atomicStore: Atomics.store,
+    atomicNotify: Atomics.notify,
+    createCommandEncoder: dev('createCommandEncoder'),
+    createBuffer: dev('createBuffer'),
+    createSampler: dev('createSampler'),
+    createQuerySet: dev('createQuerySet'),
+    createTexture: dev('createTexture'),
+    createTextureView: tex('createView'),
+    canvasTexture: canvasCtx
+      ? canvasCtx('getCurrentTexture')
+      : (c: Pick<GPUCanvasContext, 'getCurrentTexture'>) => c.getCurrentTexture(),
+    configureCanvas: canvasCtx
+      ? canvasCtx('configure')
+      : (c: Pick<GPUCanvasContext, 'configure'>, cfg: GPUCanvasConfiguration) =>
+          c.configure(cfg),
+    unconfigureCanvas: canvasCtx
+      ? canvasCtx('unconfigure')
+      : (c: Pick<GPUCanvasContext, 'unconfigure'>) => c.unconfigure(),
+    copyExternalImageToTexture: queue('copyExternalImageToTexture'),
+    createComputePipeline: dev('createComputePipeline'),
+    createBindGroup: dev('createBindGroup'),
+    pipelineBindGroupLayout: bindPrototypeMethod(
+      webGpu?.GPURenderPipeline,
+      'getBindGroupLayout',
+    ),
+    joinSwizzle: bindMethod(Array.prototype.join),
+    destroyBuffer: buf('destroy'),
+    mapBufferWhole: mapBuffer,
+    mapBufferSized: mapBuffer,
+    getMappedRange: buf('getMappedRange'),
+    unmapBuffer: buf('unmap'),
+    pushErrorScope: dev('pushErrorScope'),
+    popErrorScope: dev('popErrorScope'),
+    getCompilationInfo: bindPrototypeMethod(
+      webGpu?.GPUShaderModule,
+      'getCompilationInfo',
+    ),
+    onSubmittedWorkDone: queue('onSubmittedWorkDone'),
+    destroyTexture: tex('destroy'),
+    hasFeature: bindPrototypeMethod(webGpu?.GPUSupportedFeatures, 'has'),
+    beginRenderPass: enc('beginRenderPass'),
+    beginComputePass: enc('beginComputePass'),
+    resolveQuerySet: enc('resolveQuerySet'),
+    writeTimestamp: enc('writeTimestamp'),
+    computeSetPipeline: comp('setPipeline'),
+    computeSetBindGroup: comp('setBindGroup'),
+    dispatchWorkgroups: comp('dispatchWorkgroups'),
+    dispatchWorkgroupsIndirect: comp('dispatchWorkgroupsIndirect'),
+    endComputePass: comp('end'),
+    clearBufferWhole: clearBuffer,
+    clearBufferSized: clearBuffer,
+    copyBufferToBuffer: enc('copyBufferToBuffer'),
+    copyBufferToTexture: enc('copyBufferToTexture'),
+    copyTextureToBuffer: enc('copyTextureToBuffer'),
+    copyTextureToTexture: enc('copyTextureToTexture'),
+    writeBuffer: queue('writeBuffer'),
+    writeTexture: queue('writeTexture'),
+    setPipeline: pass('setPipeline'),
+    draw: pass('draw'),
+    drawIndexed: pass('drawIndexed'),
+    drawIndirect: pass('drawIndirect'),
+    drawIndexedIndirect: pass('drawIndexedIndirect'),
+    setBindGroup: pass('setBindGroup'),
+    setBlendConstant: pass('setBlendConstant'),
+    setIndexBufferWhole: setIndexBuffer,
+    setIndexBufferSized: setIndexBuffer,
+    setVertexBufferWhole: setVertexBuffer,
+    setVertexBufferSized: setVertexBuffer,
+    setScissorRect: pass('setScissorRect'),
+    setViewport: pass('setViewport'),
+    endRenderPass: pass('end'),
+    finish: enc('finish'),
+    submit: queue('submit'),
+    destroyQuerySet: bindPrototypeMethod(webGpu?.GPUQuerySet, 'destroy'),
+    computePipelineBindGroupLayout: bindPrototypeMethod(
+      webGpu?.GPUComputePipeline,
+      'getBindGroupLayout',
+    ),
+    createRenderBundleEncoder: dev('createRenderBundleEncoder'),
+    importExternalTexture: dev('importExternalTexture'),
+    setStencilReference: pass('setStencilReference'),
+    beginOcclusionQuery: pass('beginOcclusionQuery'),
+    endOcclusionQuery: pass('endOcclusionQuery'),
+    executeBundles: pass('executeBundles'),
+    pushDebugGroup: pass('pushDebugGroup'),
+    popDebugGroup: pass('popDebugGroup'),
+    insertDebugMarker: pass('insertDebugMarker'),
+    computePushDebugGroup: comp('pushDebugGroup'),
+    computePopDebugGroup: comp('popDebugGroup'),
+    computeInsertDebugMarker: comp('insertDebugMarker'),
+    encoderPushDebugGroup: enc('pushDebugGroup'),
+    encoderPopDebugGroup: enc('popDebugGroup'),
+    encoderInsertDebugMarker: enc('insertDebugMarker'),
+    bundleSetPipeline: bundle('setPipeline'),
+    bundleSetBindGroup: bundle('setBindGroup'),
+    bundleSetIndexBufferWhole: bundleSetIndexBuffer,
+    bundleSetIndexBufferSized: bundleSetIndexBuffer,
+    bundleSetVertexBufferWhole: bundleSetVertexBuffer,
+    bundleSetVertexBufferSized: bundleSetVertexBuffer,
+    bundleDraw: bundle('draw'),
+    bundleDrawIndexed: bundle('drawIndexed'),
+    bundleDrawIndirect: bundle('drawIndirect'),
+    bundleDrawIndexedIndirect: bundle('drawIndexedIndirect'),
+    bundlePushDebugGroup: bundle('pushDebugGroup'),
+    bundlePopDebugGroup: bundle('popDebugGroup'),
+    bundleInsertDebugMarker: bundle('insertDebugMarker'),
+    bundleFinish: bundle('finish'),
+    closeExternalSource(source: unknown) {
+      if (typeof source === 'object' && source !== null) {
+        const close: unknown = Reflect.get(source, 'close')
+        if (typeof close === 'function') Reflect.apply(close, source, [])
+      }
+    },
+    adapterInfoSnapshot(device: GPUDevice) {
+      const limits: Record<string, number> = {}
+      for (const name in device.limits) {
+        const value: unknown = Reflect.get(device.limits, name)
+        if (typeof value === 'number') limits[name] = value
+      }
+      const info: Record<string, string | number | boolean> = {}
+      const adapterInfo = device.adapterInfo
+      for (const name in adapterInfo) {
+        const value: unknown = Reflect.get(adapterInfo, name)
+        if (
+          typeof value === 'string' ||
+          typeof value === 'number' ||
+          typeof value === 'boolean'
+        ) {
+          info[name] = value
+        }
+      }
+      return JSON.stringify({
+        features: [...device.features],
+        limits,
+        info,
+      })
+    },
+  }
+  return {
+    imports: { peachWebGpu: imports },
+    initialize(exports: WebAssembly.Exports, synchronous = false) {
+      const {
+        memory: wasmMemory,
+        peach_webgpu_bootstrap,
+        peach_webgpu_resolve_future,
+        peach_webgpu_reject_future,
+      } = exports
+      if (
+        !(wasmMemory instanceof WebAssembly.Memory) ||
+        typeof peach_webgpu_bootstrap !== 'function' ||
+        (!synchronous &&
+          (typeof peach_webgpu_resolve_future !== 'function' ||
+            typeof peach_webgpu_reject_future !== 'function'))
+      )
+        throw new Error('missing direct WebGPU exports')
+      cache.memory = wasmMemory
+      cache.resolveFuture =
+        typeof peach_webgpu_resolve_future === 'function'
+          ? peach_webgpu_resolve_future
+          : undefined
+      cache.rejectFuture =
+        typeof peach_webgpu_reject_future === 'function'
+          ? peach_webgpu_reject_future
+          : undefined
+      cache.heap = new Uint8Array(wasmMemory.buffer)
+      cache.words = new Uint32Array(wasmMemory.buffer)
+      peach_webgpu_bootstrap()
+    },
+  }
+}

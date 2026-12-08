@@ -1,0 +1,1 @@
+import{useRegions as o,useReady as n,useSegments as r,useSpanning as t}from"./reservedRegionsContext.js";export*from"./fixed.js";export{o as useReservedRegions,n as useReservedRegionsReady,t as useSpanning,r as useWindowSegments};

@@ -1,0 +1,546 @@
+package dev.peach.core;
+
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
+import android.view.ContextThemeWrapper;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.widget.FrameLayout;
+import android.widget.ScrollView;
+
+import androidx.core.view.WindowInsetsCompat;
+
+import com.google.android.material.color.DynamicColors;
+import com.google.android.material.tabs.TabLayout;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.function.BiConsumer;
+import java.util.function.LongFunction;
+
+final class PeachTabs extends FrameLayout {
+  static final class Inline extends FrameLayout {
+    private final Runnable takeTouch;
+    private final BiConsumer<String, String> emit;
+    private TabLayout bar;
+    private Props props;
+    private Item[] items = new Item[0];
+    private TabLayout.Tab selected;
+    private boolean applying;
+    private int night;
+
+    Inline(Context context, Runnable takeTouch, BiConsumer<String, String> emit) {
+      super(context);
+      this.takeTouch = takeTouch;
+      this.emit = emit;
+      night = nightMode(context.getResources().getConfiguration());
+      bar = createBar();
+    }
+
+    // a tab layout resolves its colors when built, so a night mode change builds it again
+    @Override protected void onConfigurationChanged(Configuration configuration) {
+      super.onConfigurationChanged(configuration);
+      int next = nightMode(configuration);
+      if (next == night) return;
+      night = next;
+      removeView(bar);
+      bar = createBar();
+      items = new Item[0];
+      if (props != null) apply(props);
+    }
+
+    private TabLayout createBar() {
+      TabLayout created = new TabLayout(materialContext(getContext())) {
+        @Override public boolean dispatchTouchEvent(MotionEvent event) {
+          boolean handled = super.dispatchTouchEvent(event);
+          if (handled) takeTouch.run();
+          return handled;
+        }
+      };
+      created.setTabMode(TabLayout.MODE_AUTO);
+      addView(created, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+      created.addOnTabSelectedListener(new TabLayout.OnTabSelectedListener() {
+        @Override public void onTabSelected(TabLayout.Tab tab) {
+          if (applying) return;
+          if (tab.view.isEnabled())
+            emit.accept("selected", "{\"value\":" + JSONObject.quote((String) tab.getTag()) + "}");
+          post(() -> {
+            if (bar.getSelectedTabPosition() == tab.getPosition() && selected != tab)
+              select(selected);
+          });
+        }
+        @Override public void onTabUnselected(TabLayout.Tab tab) {}
+        @Override public void onTabReselected(TabLayout.Tab tab) {}
+      });
+      return created;
+    }
+
+    private static boolean sameItems(Item[] before, Item[] next) {
+      if (before.length != next.length) return false;
+      for (int index = 0; index < before.length; index++)
+        if (!before[index].same(next[index])) return false;
+      return true;
+    }
+
+    void apply(Props props) {
+      this.props = props;
+      if (!sameItems(items, props.items)) {
+        items = props.items;
+        applying = true;
+        bar.removeAllTabs();
+        for (Item item : items) {
+          TabLayout.Tab tab = bar.newTab().setText(item.title).setTag(item.value);
+          bar.addTab(tab, false);
+          tab.view.setEnabled(!item.disabled);
+        }
+        applying = false;
+      }
+      String value = props.value;
+      TabLayout.Tab match = null;
+      for (int index = 0; value != null && index < bar.getTabCount(); index++) {
+        TabLayout.Tab tab = bar.getTabAt(index);
+        if (tab != null && value.equals(tab.getTag())) {
+          match = tab;
+          break;
+        }
+      }
+      selected = match;
+      select(match);
+    }
+
+    private void select(TabLayout.Tab tab) {
+      applying = true;
+      bar.selectTab(tab);
+      applying = false;
+    }
+  }
+
+  static final class Props {
+    final Item[] items;
+    final String value;
+    final boolean rejectStale, hidden, respectsIME;
+    final Integer background;
+    final String selection;
+    final int baseProvenance;
+    final ScreenSpec[] screens;
+
+    Props(byte[] bytes) {
+      PeachContainerRecord record = new PeachContainerRecord(bytes);
+      if (record.flag()) {
+        value = record.string();
+        items = new Item[record.count()];
+        for (int index = 0; index < items.length; index++) items[index] = new Item(record);
+        rejectStale = hidden = respectsIME = false;
+        background = null;
+        selection = null;
+        baseProvenance = 0;
+        screens = null;
+      } else {
+        items = null;
+        value = null;
+        rejectStale = record.flag();
+        hidden = record.flag();
+        respectsIME = record.flag();
+        background = record.color();
+        selection = record.string("");
+        baseProvenance = (int) record.number();
+        screens = new ScreenSpec[record.count()];
+        for (int index = 0; index < screens.length; index++) screens[index] = new ScreenSpec(record);
+      }
+    }
+  }
+
+  private static final class Item {
+    final String title, value;
+    final boolean disabled;
+
+    Item(PeachContainerRecord record) {
+      title = record.string("");
+      value = record.string("");
+      disabled = record.flag();
+    }
+
+    boolean same(Item other) {
+      return title.equals(other.title) && value.equals(other.value) && disabled == other.disabled;
+    }
+  }
+
+  private static final class ScreenSpec {
+    final long node, iconNode, selectedIconNode;
+    final String key, title, badge, label, testID, icon, image, selectedIcon, selectedImage,
+        iconTinting, selectedIconTinting;
+    final boolean prevent, scrollToTop;
+    final Appearance appearance;
+
+    ScreenSpec(PeachContainerRecord record) {
+      node = (long) record.number();
+      key = record.string("");
+      title = record.string("");
+      prevent = record.flag();
+      badge = record.string("");
+      label = record.string("");
+      testID = record.string();
+      icon = record.string("");
+      image = record.string("");
+      selectedIcon = record.string();
+      selectedImage = record.string();
+      iconTinting = record.string("");
+      selectedIconTinting = record.string(iconTinting);
+      scrollToTop = record.flag();
+      iconNode = (long) record.number();
+      selectedIconNode = (long) record.number();
+      appearance = new Appearance(record);
+    }
+  }
+
+  private static final class Appearance {
+    final Integer background, ripple, indicator, badgeBackground, badgeText;
+    final boolean indicatorEnabled;
+    final double iconSize;
+    final int visibility;
+    final Integer[] text = new Integer[4], icons = new Integer[4];
+
+    Appearance(PeachContainerRecord record) {
+      background = record.color();
+      ripple = record.color();
+      indicator = record.color();
+      badgeBackground = record.color();
+      badgeText = record.color();
+      indicatorEnabled = record.flag();
+      iconSize = record.number();
+      visibility = (int) record.number();
+      for (int index = 0; index < text.length; index++) {
+        text[index] = record.color();
+        icons[index] = record.color();
+      }
+    }
+  }
+
+  private static final class Screen {
+    final long node;
+    final String key;
+    final int id;
+    final View view;
+    final ScreenSpec props;
+
+    Screen(int id, View view, ScreenSpec props) {
+      this.node = props.node;
+      this.key = props.key;
+      this.id = id;
+      this.view = view;
+      this.props = props;
+    }
+  }
+
+  private final PeachNavigationBar bar;
+  private final PeachImageLoader images;
+  private final BiConsumer<String, String> emit;
+  private final LongFunction<View> mountedView;
+  private final HashMap<Long, Integer> ids = new HashMap<>();
+  private final HashMap<Integer, String> appliedIcons = new HashMap<>();
+  private final HashMap<Integer, Drawable> icons = new HashMap<>();
+  // each item's icon view, which the item draws again when its content changes
+  private final HashMap<View, Integer> iconViews = new HashMap<>();
+  private boolean iconRedrawPosted;
+  private final ArrayList<Screen> screens = new ArrayList<>();
+  private Props props;
+  private String appliedSelection;
+  private int appliedProvenance;
+  private Screen selected;
+  private int provenance = -1;
+  private int lastUserProvenance = -1;
+  private int background;
+  private boolean imeCoversBar;
+  private int barHeight;
+
+  final FrameLayout content;
+
+  PeachTabs(Context context, Runnable takeTouch, PeachImageLoader images,
+      LongFunction<View> mountedView, BiConsumer<String, String> emit) {
+    super(context);
+    content = new FrameLayout(context);
+    addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    this.images = images;
+    this.emit = emit;
+    this.mountedView = mountedView;
+    bar = new PeachNavigationBar(context, takeTouch, id -> {
+      pressed(id);
+      return kotlin.Unit.INSTANCE;
+    });
+    addView(bar, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+    // screens end at the bar's top, as material and react-native-screens lay out tab content
+    bar.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
+        reportBarHeight());
+  }
+
+  // material components take the wallpaper's colors where the device offers dynamic color
+  static Context materialContext(Context context) {
+    return DynamicColors.wrapContextIfAvailable(new ContextThemeWrapper(context,
+        com.google.android.material.R.style.Theme_Material3_DayNight_NoActionBar));
+  }
+
+  static int nightMode(Configuration configuration) {
+    return configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK;
+  }
+
+  @Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+    imeCoversBar = WindowInsetsCompat.toWindowInsetsCompat(insets, this)
+        .getInsets(WindowInsetsCompat.Type.ime()).bottom > 0;
+    updateBarVisibility();
+    return super.onApplyWindowInsets(insets);
+  }
+
+  private void updateBarVisibility() {
+    // the host already resizes above the ime; a bar that ignores it stays covered.
+    bar.setVisibility(props != null && (props.hidden || imeCoversBar && !props.respectsIME)
+        ? GONE : VISIBLE);
+    reportBarHeight();
+  }
+
+  private void reportBarHeight() {
+    int height = bar.getVisibility() == VISIBLE ? bar.getHeight() : 0;
+    if (height == barHeight) return;
+    barHeight = height;
+    emit("barLayout", "height", (double) height / getResources().getDisplayMetrics().density);
+  }
+
+  @Override public void setBackgroundColor(int color) {
+    background = color;
+    super.setBackgroundColor(props != null && props.background != null ? props.background : color);
+  }
+
+  void apply(Props next) {
+    props = next;
+    setBackgroundColor(background);
+    updateBarVisibility();
+    Screen previous = selected;
+    screens.clear();
+    for (ScreenSpec screen : next.screens) {
+      View view = mountedView.apply(screen.node);
+      if (view != null && view.getParent() == content) {
+        int id = ids.computeIfAbsent(screen.node, ignored -> View.generateViewId());
+        screens.add(new Screen(id, view, screen));
+      }
+    }
+    screens.sort(Comparator.comparingInt(screen -> content.indexOfChild(screen.view)));
+    ids.keySet().removeIf(node -> screens.stream().noneMatch(screen -> screen.node == node));
+    selected = previous == null ? null : screen(previous.key);
+    if (screens.isEmpty()) {
+      appliedIcons.clear();
+      icons.clear();
+      bar.setItems(new ArrayList<>(), View.NO_ID);
+      return;
+    }
+    String selection = next.selection;
+    int baseProvenance = next.baseProvenance;
+    Screen requested = screen(selection);
+    if (requested != null && (!selection.equals(appliedSelection) || baseProvenance != appliedProvenance)) {
+      appliedSelection = selection;
+      appliedProvenance = baseProvenance;
+      if (selected != null && next.rejectStale
+          && lastUserProvenance >= 0 && baseProvenance < lastUserProvenance) {
+        emit("tabSelectionRejected", "rejectedScreenKey", selection, "rejectedBaseProvenance", baseProvenance,
+            "rejectionReason", "stale");
+      } else if (selected == requested) {
+        emit("tabSelectionRejected", "rejectedScreenKey", selection, "rejectedBaseProvenance", baseProvenance,
+            "rejectionReason", "repeated");
+      } else {
+        select(requested, "programmatic-js");
+      }
+    }
+    if (selected == null && requested != null) select(requested, "implicit");
+    for (Screen screen : screens) screen.view.setVisibility(screen == selected ? VISIBLE : INVISIBLE);
+    updateBar();
+  }
+
+  private Screen screen(String key) {
+    for (Screen screen : screens) if (screen.key.equals(key)) return screen;
+    return null;
+  }
+
+  private void pressed(int id) {
+    for (Screen screen : screens) {
+      if (screen.id != id) continue;
+      if (screen != selected && screen.props.prevent) {
+        emit("tabSelectionPrevented", "preventedScreenKey", screen.key);
+        return;
+      }
+      select(screen, "user");
+      updateAppearance();
+      updateItems();
+      return;
+    }
+  }
+
+  private void select(Screen next, String origin) {
+    boolean repeated = selected == next;
+    boolean scrolled = repeated && next.props.scrollToTop && scrollToTop(next.view);
+    if (!repeated) {
+      Screen previous = selected;
+      if (previous != null) lifecycle("willDisappear", previous);
+      lifecycle("willAppear", next);
+      if (previous != null) previous.view.setVisibility(INVISIBLE);
+      next.view.setVisibility(VISIBLE);
+      selected = next;
+      if (previous != null) lifecycle("didDisappear", previous);
+      lifecycle("didAppear", next);
+    }
+    provenance++;
+    if (origin.equals("user")) lastUserProvenance = provenance;
+    emit("tabSelected", "isRepeated", repeated, "hasTriggeredSpecialEffect", scrolled, "actionOrigin", origin);
+  }
+
+  private boolean scrollToTop(View view) {
+    ScrollView scroll = markedScrollView(view);
+    if (scroll == null) {
+      while (view instanceof FrameLayout && ((FrameLayout) view).getChildCount() > 0)
+        view = ((FrameLayout) view).getChildAt(0);
+      if (view instanceof ScrollView) scroll = (ScrollView) view;
+    }
+    if (scroll == null || scroll.getScrollY() <= 0) return false;
+    scroll.smoothScrollTo(scroll.getScrollX(), 0);
+    return true;
+  }
+
+  private ScrollView markedScrollView(View view) {
+    if (view.getVisibility() != VISIBLE || !(view instanceof ViewGroup)
+        || view instanceof PeachTabs)
+      return null;
+    ViewGroup parent = (ViewGroup) view;
+    for (int index = 0; index < parent.getChildCount(); index++) {
+      View child = parent.getChildAt(index);
+      if (view instanceof PeachMount.ScrollMarker && child instanceof ScrollView)
+        return (ScrollView) child;
+      ScrollView found = markedScrollView(child);
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  private void updateBar() {
+    updateAppearance();
+    updateItems();
+  }
+
+  private void updateItems() {
+    iconViews.clear();
+    ArrayList<PeachNavigationBar.Item> items = new ArrayList<>();
+    for (Screen screen : screens) {
+      ScreenSpec itemProps = screen.props;
+      setIcon(screen);
+      String tint = screen == selected ? itemProps.selectedIconTinting : itemProps.iconTinting;
+      Appearance appearance = itemProps.appearance;
+      items.add(new PeachNavigationBar.Item(screen.id, itemProps.title, itemProps.label, itemProps.testID,
+          itemProps.badge, appearance.badgeBackground, appearance.badgeText, icons.get(screen.id),
+          !tint.equals("original")));
+    }
+    bar.setItems(items, selected == null ? View.NO_ID : selected.id);
+  }
+
+  private void setIcon(Screen screen) {
+    ScreenSpec props = screen.props;
+    long node = screen == selected && props.selectedIconNode != 0 ? props.selectedIconNode : props.iconNode;
+    if (node != 0) {
+      View view = mountedView.apply(node);
+      if (view != null) iconViews.put(view, screen.id);
+      if (("node:" + node).equals(appliedIcons.put(screen.id, "node:" + node))) return;
+      if (view == null || view.getWidth() == 0 || view.getHeight() == 0) {
+        icons.remove(screen.id);
+        return;
+      }
+      // the icon view's pixels, which the bar tints like any item icon
+      Bitmap bitmap = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
+      view.draw(new Canvas(bitmap));
+      icons.put(screen.id, new BitmapDrawable(getResources(), bitmap));
+      return;
+    }
+    String name = props.icon;
+    String uri = props.image;
+    if (screen == selected && (props.selectedIcon != null || props.selectedImage != null)) {
+      name = props.selectedIcon == null ? "" : props.selectedIcon;
+      uri = props.selectedImage == null ? "" : props.selectedImage;
+    }
+    String key = name + "\n" + uri;
+    if (key.equals(appliedIcons.put(screen.id, key))) return;
+    icons.remove(screen.id);
+    if (!name.isEmpty()) {
+      int resource = getResources().getIdentifier(name, "drawable", getContext().getPackageName());
+      if (resource == 0) resource = getResources().getIdentifier(name, "drawable", "android");
+      if (resource != 0) icons.put(screen.id, getContext().getDrawable(resource));
+    } else if (!uri.isEmpty()) {
+      images.load(uri, load -> {
+        if (load != null) images.draw(load.picture, drawable -> {
+          if (!key.equals(appliedIcons.get(screen.id))) return;
+          icons.put(screen.id, drawable);
+          updateItems();
+        });
+      });
+    }
+  }
+
+  // an icon view's content rasters after its item takes it, and changes later, so the item draws it again
+  @Override public void onDescendantInvalidated(View child, View target) {
+    super.onDescendantInvalidated(child, target);
+    if (iconViews.isEmpty()) return;
+    for (View view = target; view != null && view != this;
+        view = view.getParent() instanceof View ? (View) view.getParent() : null) {
+      Integer id = iconViews.get(view);
+      if (id == null) continue;
+      appliedIcons.remove(id);
+      if (!iconRedrawPosted) {
+        iconRedrawPosted = true;
+        post(() -> {
+          iconRedrawPosted = false;
+          updateItems();
+        });
+      }
+      return;
+    }
+  }
+
+  private void updateAppearance() {
+    Appearance appearance = selected == null ? null : selected.props.appearance;
+    if (appearance == null) {
+      bar.setAppearance(new PeachNavigationBar.Colors(null, null, null, null, null, null), 0, 0);
+      return;
+    }
+    // the record's states run disabled, selected, focused, enabled
+    bar.setAppearance(new PeachNavigationBar.Colors(appearance.background,
+        appearance.indicatorEnabled ? appearance.indicator : Integer.valueOf(0x00000000),
+        appearance.icons[1], appearance.icons[3], appearance.text[1], appearance.text[3]),
+        appearance.iconSize, appearance.visibility);
+  }
+
+  private void lifecycle(String event, Screen screen) {
+    JSONObject detail = new JSONObject();
+    put(detail, "node", Long.toString(screen.node));
+    emit.accept(event, detail.toString());
+  }
+
+  private void emit(String event, Object... fields) {
+    JSONObject detail = new JSONObject();
+    put(detail, "selectedScreenKey", selected == null ? "" : selected.key);
+    put(detail, "provenance", provenance);
+    for (int i = 0; i < fields.length; i += 2) put(detail, (String) fields[i], fields[i + 1]);
+    emit.accept(event, detail.toString());
+  }
+
+  private static void put(JSONObject json, String key, Object value) {
+    try {
+      json.put(key, value);
+    } catch (JSONException error) {
+      throw new IllegalStateException(error);
+    }
+  }
+}

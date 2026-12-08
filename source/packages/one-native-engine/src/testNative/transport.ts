@@ -1,0 +1,179 @@
+import { setTimeout as sleep } from 'node:timers/promises'
+import type {
+  Driver,
+  Interactions,
+  OpenOptions,
+  PerformanceResult,
+  Selector,
+  TestRect,
+} from '../../../one-v3/src/testing/types'
+
+export type TestNode = TestRect & {
+  id?: string
+  role: string
+  name: string
+  text: string
+}
+
+export type NativeOptions = {
+  device?: string
+  app?: string
+  bundleId?: string
+  scheme?: string
+  fps?: boolean
+}
+
+export type NativeApp = {
+  snapshot(): Promise<TestNode[]>
+  settle?(): Promise<void>
+  interactions?: Omit<Interactions, 'bounds'>
+  tap(node: TestNode): Promise<void>
+  fill(node: TestNode, text: string): Promise<void>
+  performance?(): Promise<PerformanceResult>
+  close(): Promise<void>
+}
+
+export type NativeTarget = 'ios' | 'macos' | 'android' | 'linux'
+
+export async function command(
+  tool: string,
+  args: string[],
+  stdin?: string,
+  env?: NodeJS.ProcessEnv,
+  timeoutMs = 30_000,
+): Promise<string> {
+  const proc = Bun.spawn([tool, ...args], {
+    stdin: stdin === undefined ? 'ignore' : new Blob([stdin]),
+    stdout: 'pipe',
+    stderr: 'pipe',
+    env,
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  const [code, output, errors] = await Promise.all([
+    proc.exited,
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ])
+  if (code !== 0)
+    throw new Error(
+      `${tool} ${args[0] ?? ''} failed (${code}): ${errors.trim() || output.trim()}`,
+    )
+  return output.trim()
+}
+
+export function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function string(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+export function validateNativeOpen(options: OpenOptions) {
+  if (
+    options.width !== undefined ||
+    options.height !== undefined ||
+    options.storage ||
+    options.fetch ||
+    options.clipboard !== undefined ||
+    options.confirm !== undefined ||
+    options.prompt !== undefined
+  )
+    throw new Error('Viewport overrides and host stubs require headless or web')
+}
+
+export async function waitForWindow(snapshot: () => Promise<TestNode[]>, name: string) {
+  const deadline = performance.now() + 5000
+  do {
+    if ((await snapshot()).some((node) => node.width > 0 && node.height > 0)) return
+    await sleep(50)
+  } while (performance.now() < deadline)
+  throw new Error(`No accessible window appeared for ${name}`)
+}
+
+export function nativeDriver(app: NativeApp): Driver {
+  async function matches(selector: Selector) {
+    return (await app.snapshot()).filter((node) => {
+      if ('testId' in selector) return node.id === selector.testId
+      if ('text' in selector) return node.text === selector.text
+      return (
+        node.role === selector.role &&
+        (selector.name === undefined || node.name === selector.name)
+      )
+    })
+  }
+  async function element(selector: Selector) {
+    const nodes = await matches(selector)
+    if (nodes.length !== 1)
+      throw new Error(
+        `Expected one element for ${JSON.stringify(selector)}, found ${nodes.length}`,
+      )
+    return nodes[0]
+  }
+  return {
+    accessibility: () => app.snapshot(),
+    interactions: app.interactions && { ...app.interactions, bounds: element },
+    clock: {
+      async advance(ms) {
+        if (!Number.isFinite(ms) || ms < 0)
+          throw new RangeError('Advance by finite, nonnegative milliseconds')
+        await sleep(ms)
+      },
+      async settle() {
+        if (app.settle) await app.settle()
+        else await app.snapshot()
+      },
+    },
+    async tap(selector) {
+      const node = await element(selector)
+      if (!(node.width > 0 && node.height > 0))
+        throw new Error('The target has no bounds')
+      await app.tap(node)
+    },
+    async fill(selector, text) {
+      await app.fill(await element(selector), text)
+    },
+    async count(selector) {
+      return (await matches(selector)).length
+    },
+    async text(selector) {
+      return (await element(selector)).text
+    },
+    performance: app.performance,
+    close: app.close,
+  }
+}
+
+export async function cpuTimeMs(pid: number) {
+  const time = await command('/bin/ps', ['-p', String(pid), '-o', 'time='])
+  const match = /^(?:(\d+)-)?(\d+:)*(\d+):(\d+(?:\.\d+)?)$/.exec(time)
+  if (!match) throw new Error(`Cannot read CPU time for process ${pid}`)
+  const days = Number(match[1] ?? 0) * 86_400
+  const seconds = time
+    .split('-')
+    .at(-1)!
+    .split(':')
+    .reduce((total, part) => total * 60 + Number(part), 0)
+  return (days + seconds) * 1000
+}
+
+export function appleRole(role: string) {
+  switch (role.replace(/^AX/, '').toLowerCase()) {
+    case 'statictext':
+      return 'text'
+    case 'textfield':
+    case 'securetextfield':
+    case 'textarea':
+    case 'textview':
+      return 'textbox'
+    case 'radiobutton':
+      return 'radio'
+    case 'popupbutton':
+    case 'combobox':
+      return 'combobox'
+    case 'image':
+      return 'img'
+    default:
+      return role.replace(/^AX/, '').toLowerCase()
+  }
+}

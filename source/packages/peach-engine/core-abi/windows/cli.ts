@@ -1,0 +1,68 @@
+import { existsSync, renameSync } from 'node:fs'
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { findProjectModule } from '@one/bundler/module-resolver'
+import { requireWindowsReleaseHost } from '@one/native-engine/native-release'
+import { bundleWindowsApp } from './bundle'
+import {
+  verifyWindowsRuntime,
+  windowsHostExecutable,
+  windowsRuntimePackage,
+} from './runtime'
+
+export async function buildInstalledWindowsApp(toolDirectory: string, args: string[]) {
+  requireWindowsReleaseHost()
+  const { values } = parseArgs({
+    args,
+    options: {
+      out: { type: 'string', default: '.one/native' },
+      runtime: { type: 'string' },
+    },
+  })
+  const root = process.cwd()
+  const manifest = values.runtime
+    ? resolve(values.runtime, 'runtime.json')
+    : findProjectModule(root, windowsRuntimePackage + '/runtime.json')
+  if (!manifest) throw new Error('This One release is missing the Windows runtime')
+  const runtime = dirname(manifest)
+  const abi = (await readFile(join(toolDirectory, 'core-abi-version'), 'utf8')).trim()
+  const files = await verifyWindowsRuntime(runtime, abi)
+
+  process.env.NODE_ENV = 'production'
+  process.env.ONE_PLATFORM = 'windows'
+  const output = resolve(values.out, 'windows')
+  await mkdir(dirname(output), { recursive: true })
+  const work = await mkdtemp(join(dirname(output), '.windows-build-'))
+  const deploy = join(work, 'deploy')
+  const previous = join(work, 'previous')
+  let published = false
+  try {
+    const code = await bundleWindowsApp({
+      root,
+      output: work,
+      dependencyRoot: await realpath(toolDirectory),
+    })
+    for (const name of files) {
+      const file = join(deploy, name)
+      await mkdir(dirname(file), { recursive: true })
+      await copyFile(join(runtime, name), file)
+    }
+    await writeFile(join(deploy, 'app.js'), code)
+    if (existsSync(output)) renameSync(output, previous)
+    renameSync(deploy, output)
+    published = true
+  } finally {
+    if (!published && existsSync(previous)) renameSync(previous, output)
+    await rm(work, { recursive: true, force: true })
+  }
+  return join(output, windowsHostExecutable)
+}

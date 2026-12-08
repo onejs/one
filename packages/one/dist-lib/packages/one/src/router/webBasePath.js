@@ -1,0 +1,1 @@
+var i=process.env.ONE_BASE_PATH??"";function n(t){return t.startsWith("/")&&!t.startsWith("//")?i+t:t}function r(t){if(!i||!t.startsWith(i))return t;let s=t.slice(i.length);return s.startsWith("/")?s:!s||s.startsWith("?")||s.startsWith("#")?"/"+s:t}export{n as withBasePath,r as withoutBasePath};

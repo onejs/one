@@ -1,0 +1,36 @@
+buildscript {
+    repositories { google(); mavenCentral() }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:9.3.1'
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.10'
+        classpath 'org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.2.10'
+    }
+}
+
+ext {
+    ndkVersion = providers.gradleProperty('oneAndroidNdk').get()
+    compileSdkVersion = 37
+    targetSdkVersion = 37
+    minSdkVersion = 24
+    composeLibraries = [
+        'androidx.compose.ui:ui:1.11.4',
+        'androidx.compose.foundation:foundation:1.11.4',
+        'androidx.compose.material3:material3:1.5.0-alpha17',
+    ]
+}
+def reactNativeVersion = providers.gradleProperty('oneReactNativeVersion').orNull
+subprojects {
+    repositories { google(); mavenCentral() }
+    plugins.withId('org.jetbrains.kotlin.android') {
+        tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+            compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
+        }
+    }
+    if (reactNativeVersion != null) {
+        configurations.configureEach {
+            resolutionStrategy.dependencySubstitution {
+                substitute module('com.facebook.react:react-native') using module("com.facebook.react:react-android:${reactNativeVersion}")
+            }
+        }
+    }
+}

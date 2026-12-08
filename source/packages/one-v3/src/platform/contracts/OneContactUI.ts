@@ -1,0 +1,10 @@
+export type ContactUINameKey =
+  | 'namePrefix'
+  | 'givenName'
+  | 'middleName'
+  | 'familyName'
+  | 'nameSuffix'
+  | 'nickname'
+  | 'organizationName'
+  | 'jobTitle'
+export type ContactUIMode = 'contact' | 'unknownContact' | 'newContact'

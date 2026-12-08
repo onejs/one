@@ -1,0 +1,44 @@
+import { type ToastAddOptions, type ToastCloseReason, type ToastManager, type ToastObject, type ToastPromiseOptions, type ToastUpdateOptions } from "./toastTypes.js";
+type State = {
+    toasts: ToastObject[];
+    hovering: boolean;
+    focused: boolean;
+    windowFocused: boolean;
+};
+export declare class ToastStore {
+    private timeout;
+    private limit;
+    state: State;
+    private listeners;
+    private timers;
+    private pressed;
+    private paused;
+    constructor(timeout?: number, limit?: number);
+    subscribe: (listener: () => void) => () => void;
+    get expanded(): boolean;
+    private get holding();
+    private set;
+    private setToasts;
+    configure(timeout: number, limit: number): void;
+    find(id: string): ToastObject | undefined;
+    add: (options: ToastAddOptions) => string;
+    update: (id: string, updates: ToastUpdateOptions | ((previous: ToastObject) => ToastUpdateOptions)) => void;
+    private change;
+    close: (id?: string, reason?: ToastCloseReason) => void;
+    remove(id: string): void;
+    promise: <Value>(promise: Promise<Value>, options: ToastPromiseOptions<Value>) => Promise<Value>;
+    started(id: string): void;
+    measured(id: string, height: number): void;
+    interact(next: Partial<Pick<State, 'hovering' | 'focused' | 'windowFocused'>>): void;
+    press(id: string, pressed: boolean): void;
+    private syncTimers;
+    private schedule;
+    private fire;
+    private clearTimer;
+    private pause;
+    private resume;
+    dispose(): void;
+    follow(manager: ToastManager): () => void;
+}
+export declare function createToastManager(): ToastManager;
+export {};

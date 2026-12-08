@@ -1,0 +1,15 @@
+{
+  global:
+    bun_embed_*;
+    JSEvaluateScript;
+    JSString*;
+    JSValue*;
+    JSGlobalContext*;
+    JSContext*;
+    JSObject*;
+    JSClass*;
+    JSPropertyName*;
+    kJSClassDefinitionEmpty;
+  local:
+    *;
+};

@@ -1,0 +1,289 @@
+import { Parent, type World } from '../world'
+import {
+  Accessible,
+  Ambient,
+  AmbientOcclusion,
+  AreaLight,
+  Billboard,
+  Bloom,
+  Camera,
+  Cascades,
+  ColorGrade,
+  DepthOfField,
+  DirectionalLight,
+  EnvironmentLight,
+  Exposure,
+  FilmGrain,
+  Fog,
+  GlobalTransform,
+  Hidden,
+  InheritedHidden,
+  InstanceBatch,
+  Layers,
+  Model,
+  MotionBlur,
+  NoShadowCast,
+  NoShadowReceive,
+  OrthographicCamera,
+  ParticleBatch,
+  PerspectiveCamera,
+  Pickable,
+  PlanarReflection,
+  PointLight,
+  PointerBackground,
+  PointerTarget,
+  Shadow,
+  ShadowBounds,
+  Sky,
+  SpotLight,
+  Tonemap,
+  Transform,
+  Vignette,
+  Volume,
+  VolumetricFog,
+} from './components'
+import { Effect } from './effects'
+import { Atmosphere, ReflectionProbe, Skybox } from './environment'
+import {
+  type Hit,
+  OrbitController,
+  Pointer,
+  registerCameraReader,
+  type PointerEventData,
+  type PointerPhase,
+} from './input'
+import { visibilityShader } from './visibility'
+import { prepareBrowserWorld, startBrowserScene } from './worldBrowser'
+import type { NativeWorld } from '../nativeStorage'
+import type { Renderer } from './renderer'
+
+export type Targets = ReturnType<Renderer['nativeTargets']>
+export type Resources = ReturnType<Renderer['nativeResources']>
+export type Assets = ReturnType<Renderer['nativeAssets']>
+
+interface WorldInput {
+  (op: 3): void
+  (op: 5, labels: [number, string][]): void
+  (op: 7): Float64Array
+  (op: 8): void
+}
+
+export interface NativeScene extends WorldInput {
+  (op: 0, width: number, height: number, targets: Targets): void
+  (op: 1, settings: Float32Array, cameras: Uint32Array, acknowledged: boolean): void
+  (op: 2): Float64Array
+  (op: 4): void
+  (op: 6, assets: Assets): void
+  (op: 9): Float32Array
+  (op: 10, onDemand: boolean): void
+  (op: 11): void
+  (op: 11, wake: () => void, report: boolean): boolean
+  (op: 12, camera: number): Float32Array
+  (op: 13): Uint32Array | undefined
+  (op: 14): Float32Array
+}
+
+declare global {
+  var __peachStartWorldRenderer:
+    | ((
+        node: number,
+        world: NativeWorld,
+        shader: string,
+        schema: Uint32Array,
+        resources: Resources,
+      ) => NativeScene)
+    | undefined
+}
+
+function canvasNode(canvas: HTMLCanvasElement) {
+  if (!('node' in canvas) || typeof canvas.node !== 'number' || !canvas.node)
+    throw new Error('one/game needs a mounted native canvas')
+  return canvas.node
+}
+
+/** ordered component IDs consumed by Frame Core on both hosts */
+function nativeEngineSchema(): Uint32Array {
+  return new Uint32Array([
+    Transform.id,
+    GlobalTransform.id,
+    Parent.id,
+    Model.id,
+    Layers.id,
+    Hidden.id,
+    InheritedHidden.id,
+    Billboard.id,
+    NoShadowCast.id,
+    NoShadowReceive.id,
+    DirectionalLight.id,
+    PointLight.id,
+    SpotLight.id,
+    Shadow.id,
+    Cascades.id,
+    ShadowBounds.id,
+    PerspectiveCamera.id,
+    OrthographicCamera.id,
+    Camera.id,
+    Volume.id,
+    Sky.id,
+    Ambient.id,
+    Fog.id,
+    Exposure.id,
+    Bloom.id,
+    Tonemap.id,
+    EnvironmentLight.id,
+    PlanarReflection.id,
+    Pickable.id,
+    PointerBackground.id,
+    PointerTarget.id,
+    AmbientOcclusion.id,
+    ColorGrade.id,
+    Vignette.id,
+    FilmGrain.id,
+    Effect.id,
+    InstanceBatch.id,
+    OrbitController.id,
+    ParticleBatch.id,
+    Skybox.id,
+    Atmosphere.id,
+    ReflectionProbe.id,
+    AreaLight.id,
+    VolumetricFog.id,
+    DepthOfField.id,
+    MotionBlur.id,
+  ])
+}
+
+type MountScene = (renderer: Renderer) => NativeScene
+
+export async function prepareScene(
+  canvas: HTMLCanvasElement,
+  world: World,
+): Promise<MountScene> {
+  const start = globalThis.__peachStartWorldRenderer
+  const schema = nativeEngineSchema()
+  if (start) {
+    const native = world.nativeWorld
+    if (!native) throw new Error('one/game needs native world storage')
+    return (renderer) =>
+      start(
+        canvasNode(canvas),
+        native,
+        visibilityShader,
+        schema,
+        renderer.nativeResources(),
+      )
+  }
+  const host = await prepareBrowserWorld()
+  world.attachNativeWorld(host.create)
+  return (renderer) => {
+    const context = canvas.getContext('webgpu')
+    if (!context) throw new Error('one/game needs a WebGPU canvas')
+    return startBrowserScene(
+      host,
+      canvas,
+      context,
+      world,
+      visibilityShader,
+      schema,
+      renderer.nativeResources(),
+    )
+  }
+}
+
+export function bindSceneCameraReader(world: World, scene: NativeScene) {
+  return registerCameraReader(world, (camera) => {
+    const v = scene(12, camera)
+    if (v.length !== 40) return
+    return {
+      viewProj: v.subarray(0, 16),
+      eye: [v[16], v[17], v[18]],
+      forward: [v[19], v[20], v[21]],
+      right: [v[22], v[23], v[24]],
+      up: [v[25], v[26], v[27]],
+      fov: v[28],
+      aspect: v[29],
+      viewOffset: [v[30], v[31]],
+      orthoHeight: v[32],
+      near: v[33],
+      far: v[34],
+      viewport: [v[35], v[36], v[37], v[38]],
+    }
+  })
+}
+
+const nativePhases: readonly PointerPhase[] = ['down', 'move', 'up', 'cancel']
+
+/** drains native C++ Interaction pointer samples into the World's Scene.Pointer message queue */
+export function readNativePointers(world: World, native: WorldInput): boolean {
+  const values = native(7)
+  if (!values.length) return false
+  if (values.length % 23) throw new Error('invalid native pointer samples')
+  for (let i = 0; i < values.length; i += 23) {
+    const phase = nativePhases[values[i]]
+    if (!phase) throw new Error('invalid native pointer phase')
+    const hit: Hit | null =
+      values[i + 15] < 0
+        ? null
+        : {
+            entity: values[i + 15],
+            point: [values[i + 16], values[i + 17], values[i + 18]],
+            normal: [values[i + 19], values[i + 20], values[i + 21]],
+            distance: values[i + 22],
+          }
+    const sample: PointerEventData = {
+      phase,
+      pointerId: values[i + 1],
+      pointerType: values[i + 2] === 1 ? 'touch' : values[i + 2] === 2 ? 'pen' : 'mouse',
+      button: values[i + 3],
+      buttons: values[i + 4],
+      timeStamp: values[i + 5],
+      viewport: [values[i + 6], values[i + 7]],
+      ray: {
+        origin: [values[i + 8], values[i + 9], values[i + 10]],
+        direction: [values[i + 11], values[i + 12], values[i + 13]],
+      },
+      target: values[i + 14] < 0 ? null : values[i + 14],
+      hit,
+    }
+    world.write(Pointer, sample)
+  }
+  world.requestRender()
+  return true
+}
+
+export function updateSceneLabels(
+  world: World,
+  native: WorldInput,
+  previous: Map<number, string>,
+): Map<number, string> {
+  const next = collectAccessibleLabels(world)
+  if (
+    next.size === previous.size &&
+    !Array.from(next).some(([id, label]) => previous.get(id) !== label)
+  )
+    return previous
+  native(5, Array.from(next))
+  return next
+}
+
+export function writeNativeSceneSettings(
+  out: Float32Array,
+  world: World,
+  shadowScale: number,
+  logicalWidth: number,
+  logicalHeight: number,
+) {
+  out[0] = world.dt
+  out[1] = world.paused ? 0 : world.speed
+  out[2] = world.time
+  out[3] = shadowScale
+  out[4] = Math.max(1, logicalWidth)
+  out[5] = Math.max(1, logicalHeight)
+}
+
+function collectAccessibleLabels(world: World): Map<number, string> {
+  const next = new Map<number, string>()
+  for (const row of world.query(Accessible, Pickable))
+    next.set(row.id, row.get(Accessible).label)
+  return next
+}

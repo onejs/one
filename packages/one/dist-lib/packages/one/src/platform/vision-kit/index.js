@@ -1,0 +1,1 @@
+var e=class{static get isSupported(){return!1}delegate=null;present(r=!0){return Promise.reject(new Error("VNDocumentCameraViewController needs an iOS build"))}dismiss(r=!0){return Promise.reject(new Error("VNDocumentCameraViewController needs an iOS build"))}};export{e as VNDocumentCameraViewController};

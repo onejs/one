@@ -1,0 +1,1 @@
+function s(){let r=1;return{create(o){let l=r++,e={value:o,onChange:null},n=!1,a=()=>{if(n)throw new Error("OneNativeSyncState was released")};return{id:l,get:()=>(a(),e.value),set:t=>{a(),e.value=t,e.onChange?.(t)},setOnChange:t=>{e.onChange=t??null},release:()=>{n=!0}}}}}export{s as createMemorySyncFactory};

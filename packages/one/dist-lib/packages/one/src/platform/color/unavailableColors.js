@@ -1,0 +1,1 @@
+function o(){return new Proxy(Object.create(null),{get:()=>null})}var t=o(),i=new Proxy({material:o(),dynamic:o()},{get(r,e){return e in r?Reflect.get(r,e):null}});export{i as androidColor,t as iosColor};

@@ -1,0 +1,56 @@
+import groovy.json.JsonSlurper
+
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+def controls = providers.gradleProperty('oneAndroidControls').isPresent()
+if (controls) apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+android {
+    namespace providers.gradleProperty('oneAndroidNamespace').getOrElse('dev.onejs.one.app')
+    compileSdkVersion rootProject.ext.compileSdkVersion
+    defaultConfig.minSdkVersion rootProject.ext.minSdkVersion
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    sourceSets.main.java.srcDirs 'authored', 'generated'
+    if (controls) buildFeatures.compose = true
+}
+
+repositories {
+    maven { url = uri('local-archives') }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.16.0'
+    implementation 'androidx.biometric:biometric:1.1.0'
+    implementation 'androidx.browser:browser:1.9.0'
+    implementation 'androidx.credentials:credentials:1.5.0'
+    implementation 'androidx.graphics:graphics-path:1.0.1'
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
+    implementation 'com.google.android.material:material:1.13.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.6.4'
+    new JsonSlurper().parse(file('dependencies.json')).each { implementation it }
+    if (controls) {
+        rootProject.ext.composeLibraries.each { implementation it }
+        implementation 'androidx.graphics:graphics-shapes:1.1.0'
+        implementation 'androidx.viewpager2:viewpager2:1.1.0'
+        implementation 'androidx.camera:camera-camera2:1.6.2'
+        implementation 'androidx.camera:camera-lifecycle:1.6.2'
+        implementation 'androidx.camera:camera-view:1.6.2'
+        implementation 'androidx.camera:camera-video:1.6.2'
+        implementation 'androidx.media3:media3-exoplayer:1.9.0'
+        implementation 'androidx.media3:media3-ui:1.9.0'
+        implementation 'com.facebook.fresco:fresco:3.7.0'
+        implementation 'com.google.mlkit:barcode-scanning:17.3.0'
+    }
+}
+
+tasks.register('stageRuntime', Sync) {
+    dependsOn 'assembleRelease'
+    into rootProject.layout.buildDirectory.dir('apk-inputs')
+    from configurations.releaseRuntimeClasspath.incoming.artifactView {
+        componentFilter { id -> id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+    }.files
+    from layout.buildDirectory.file('outputs/aar/native-sources-release.aar')
+}

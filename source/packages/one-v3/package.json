@@ -1,0 +1,195 @@
+{
+  "name": "one",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": [
+    "**/*.css",
+    "./native/apple/sdk/dist/esm/**/*.mjs"
+  ],
+  "bin": {
+    "one": "./bin/one.js"
+  },
+  "files": [
+    "bin",
+    "docs",
+    "env",
+    "env.d.ts",
+    "native",
+    "src",
+    "tsconfig"
+  ],
+  "exports": {
+    "./package.json": "./package.json",
+    "./docs/*": "./docs/*",
+    "./devtools": "./src/devtools.ts",
+    "./updates-contract": "./src/updates/contract.ts",
+    "./data": "./src/data/index.ts",
+    "./data/server": "./src/data/server.ts",
+    "./dom": "./src/dom/index.ts",
+    "./dom/client": "./src/dom/client.tsx",
+    "./env": {
+      "types": "./env.d.ts"
+    },
+    "./code": {
+      "react-native": "./src/code/index.native.ts",
+      "default": "./src/code/index.ts"
+    },
+    "./crypto": {
+      "macos": "./src/platform/crypto/index.plain.ios.ts",
+      "react-native": "./src/platform/crypto/index.native.ts",
+      "default": "./src/platform/crypto/index.ts"
+    },
+    "./desktop": {
+      "types": "./src/subpaths/desktop.windows.ts",
+      "default": "./src/desktop/index.ts"
+    },
+    "./image": "./src/image.ts",
+    "./markdown": {
+      "ios": "./src/markdown/index.ios.ts",
+      "macos": "./src/markdown/index.macos.ts",
+      "linux": "./src/markdown/index.linux.ts",
+      "android": "./src/markdown/index.android.ts",
+      "browser": "./src/markdown/index.browser.ts",
+      "react-native": "./src/markdown/index.browser.ts",
+      "default": "./src/markdown/index.ts"
+    },
+    "./headless": "./src/testing/headless.ts",
+    "./test": "./src/testing/sdk.ts",
+    "./ui": {
+      "types": "./src/ui/index.ts",
+      "react-native": "./src/subpaths/ui.ios.ts",
+      "default": "./src/ui/index.ts"
+    },
+    ".": {
+      "types": "./src/app/app.d.ts",
+      "react-native": "./src/app/app.platform.ios.ts",
+      "default": "./src/index.tsx"
+    },
+    "./audio": "./src/platform/audio/public.ts",
+    "./game": "./src/game/index.ts",
+    "./game/physics": "./src/game/physics/index.ts",
+    "./game/inspector": "./src/game/inspector.tsx",
+    "./gestures": {
+      "types": "./src/platform/gestures.web.ts",
+      "react-native": "./src/platform/gestures.native.ts",
+      "default": "./src/platform/gestures.web.ts"
+    },
+    "./values": {
+      "one-stage": "./src/subpaths/values.native.ts",
+      "react-native": "./src/subpaths/values.native.ts",
+      "default": "./src/subpaths/values.web.ts"
+    },
+    "./ios": {
+      "types": "./src/subpaths/ios.unsupported.ts",
+      "react-native": "./src/subpaths/ios.ios.ts",
+      "default": "./src/subpaths/ios.unsupported.ts"
+    },
+    "./android": {
+      "types": "./src/subpaths/android.android.ts",
+      "default": "./src/subpaths/android.unsupported.ts"
+    },
+    "./macos": {
+      "types": "./src/subpaths/macos.macos.ts",
+      "default": "./src/subpaths/macos.unsupported.ts"
+    },
+    "./database": {
+      "types": "./src/platform/database/index.native.ts",
+      "react-native": "./src/platform/database/index.native.ts",
+      "default": "./src/platform/database/index.ts"
+    },
+    "./widgets": {
+      "types": "./src/platform/widgets/index.ios.ts",
+      "react-native": "./src/platform/widgets/index.ios.ts",
+      "default": "./src/platform/widgets/index.ts"
+    },
+    "./keyboard": {
+      "react-native": "./src/keyboard/index.native.ts",
+      "default": "./src/keyboard/index.web.ts"
+    },
+    "./native": "./src/router/nativeHost.native.tsx",
+    "./swift-layout": "./src/router/nativeLayout.tsx",
+    "./types": "./src/build/types.ts",
+    "./skin": "./src/skin/index.tsx",
+    "./stage": "./src/stage/Stage.tsx",
+    "./stage/embed.js": "./src/stage/embed.ts",
+    "./stage/worker": "./src/stage/worker.tsx",
+    "./android/back": "./src/platform/back.android.ts",
+    "./ios/web-view": "./src/platform/WebView.ios.tsx",
+    "./router": "./src/router/index.ts",
+    "./routes": "./src/routes.ts",
+    "./web": "./src/web.ts",
+    "./ios-runtime": {
+      "react-native": "./src/platform/sdk/iosRuntime.native.ts",
+      "default": "./src/platform/sdk/index.ts"
+    },
+    "./macos/*": {
+      "types": "./native/apple/sdk/macos-types/*.d.ts"
+    },
+    "./ios/*": {
+      "types": "./native/apple/sdk/dist/ios-types/*.d.ts",
+      "react-native": "./native/apple/sdk/dist/esm/ios/*.mjs"
+    },
+    "./style": "./src/style/index.ts",
+    "./style/core": "./src/style/core.ts",
+    "./env/universal": {
+      "types": "./env/universal.d.ts"
+    },
+    "./env/web": {
+      "types": "./env/web.d.ts"
+    },
+    "./env/native": {
+      "types": "./env/native.d.ts"
+    },
+    "./jsx": {
+      "types": "./src/jsx.d.ts"
+    },
+    "./jsx-runtime": "./src/jsx-runtime.ts",
+    "./jsx-dev-runtime": "./src/jsx-dev-runtime.ts",
+    "./tsconfig/app": "./tsconfig/app.json",
+    "./tsconfig/web": "./tsconfig/web.json",
+    "./ios-build": "./src/build/ios/iosBuild.ts"
+  },
+  "scripts": {
+    "bench:react-runtime": "NODE_ENV=production bun ./test/react-runtime/bench.ts",
+    "generate": "bun bin/one.js generate",
+    "test:react-runtime": "NODE_ENV=production bun test ./test/react-runtime/conformance.test.tsx"
+  },
+  "dependencies": {
+    "@one/runtime": "workspace:*",
+    "@one/bundler": "workspace:*",
+    "@one/native-engine": "workspace:*",
+    "@one/route-manifest": "workspace:*",
+    "@peach/globals": "workspace:*",
+    "peach-engine": "workspace:*",
+    "peach-kit": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/react": "catalog:",
+    "@types/react-reconciler": "0.34.1",
+    "@webgpu/types": "catalog:",
+    "react-reconciler": "0.34.0"
+  },
+  "peerDependencies": {
+    "peachsim": "workspace:*",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "react-native-nitro-modules": "0.37.1",
+    "react-native-worklets": "0.13.0",
+    "typegpu": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "peachsim": {
+      "optional": true
+    },
+    "react-native-nitro-modules": {
+      "optional": true
+    },
+    "react-native-worklets": {
+      "optional": true
+    },
+    "typegpu": {
+      "optional": true
+    }
+  }
+}

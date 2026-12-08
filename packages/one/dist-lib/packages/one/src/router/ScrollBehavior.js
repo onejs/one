@@ -1,0 +1,1 @@
+import{useLayoutEffect as i}from"react";import{useAppRuntime as l}from"./routeContext.js";function c({disable:o=!1}){let{navigation:r}=l();return i(()=>r.registerScrollPolicy(o),[o,r]),null}export{c as ScrollBehavior};

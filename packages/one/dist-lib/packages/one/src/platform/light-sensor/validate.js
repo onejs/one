@@ -1,0 +1,1 @@
+function t(e){if(typeof e!="function")throw new Error("LightSensor.addListener: listener must be a function")}function n(e){if(typeof e!="number"||!Number.isFinite(e)||e<0)throw new Error("LightSensor.setUpdateInterval: interval must be a finite number at least 0")}export{t as assertLightSensorListener,n as assertUpdateInterval};

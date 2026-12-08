@@ -1,639 +1,238 @@
 {
   "name": "one",
-  "version": "2.18.0",
-  "description": "One is a React framework for web, iOS, and Android apps.",
-  "license": "BSD-3-Clause",
-  "sideEffects": [
-    "metro-entry.js",
-    "setup.mjs",
-    "setup.js",
-    "**/polyfills-mobile.*",
-    "**/ios-runtime.native.*",
-    "web-streams-polyfill/polyfill/es5",
-    "@azure/core-asynciterator-polyfill",
-    "core-js/internals/inspect-source",
-    "core-js/actual/array/to-sorted",
-    "core-js/actual/array/to-reversed",
-    "core-js/actual/array/to-spliced",
-    "core-js/actual/array/with",
-    "core-js/actual/url",
-    "core-js/actual/url-search-params",
-    "**/ios/**/*.mjs"
-  ],
+  "version": "3.2.0",
+  "description": "The fastest cross-platform framework: native apps and the web from one binary.",
+  "license": "MIT",
   "type": "module",
+  "sideEffects": [
+    "**/*.css"
+  ],
   "exports": {
     "./package.json": "./package.json",
-    ".": {
-      "react-native": "./dist/esm/index.native.js",
-      "types": "./types/index.d.ts",
-      "import": "./dist/esm/index.mjs",
-      "require": "./dist/cjs/index.cjs"
+    "./docs/*": "./docs/*",
+    "./devtools": {
+      "types": "./types/packages/one/src/devtools.d.ts",
+      "default": "./dist-lib/packages/one/src/devtools.js"
     },
-    "./ui": {
-      "react-native": {
-        "types": "./types/ui/index.native.d.ts",
-        "default": "./dist/esm/ui/index.native.js"
-      },
-      "types": "./types/ui/index.d.ts",
-      "import": "./dist/esm/ui/index.mjs",
-      "require": "./dist/cjs/ui/index.cjs"
+    "./updates-contract": {
+      "types": "./types/packages/one/src/updates/contract.d.ts",
+      "default": "./dist-lib/packages/one/src/updates/contract.js"
+    },
+    "./data": {
+      "types": "./types/packages/one/src/data/index.d.ts",
+      "default": "./dist-lib/packages/one/src/data/index.js"
+    },
+    "./data/server": {
+      "types": "./types/packages/one/src/data/server.d.ts",
+      "default": "./dist-lib/packages/one/src/data/server.js"
     },
     "./dom": {
-      "react-native": {
-        "types": "./types/dom/index.d.ts",
-        "default": "./dist/esm/dom/index.native.js"
-      },
-      "types": "./types/dom/index.d.ts",
-      "import": "./dist/esm/dom/index.mjs",
-      "require": "./dist/cjs/dom/index.cjs"
-    },
-    "./dom/native": {
-      "react-native": {
-        "types": "./types/dom/host.native.d.ts",
-        "default": "./dist/esm/dom/host.native.js"
-      },
-      "types": "./types/dom/host.native.d.ts",
-      "import": "./dist/esm/dom/host.native.js",
-      "require": "./dist/cjs/dom/host.native.cjs"
+      "types": "./types/packages/one/src/dom/index.d.ts",
+      "default": "./dist-lib/packages/one/src/dom/index.js"
     },
     "./dom/client": {
-      "types": "./types/dom/client.d.ts",
-      "import": "./dist/esm/dom/client.mjs",
-      "require": "./dist/cjs/dom/client.cjs"
-    },
-    "./ios/*": {
-      "types": "./dist/ios-types/*.d.ts",
-      "react-native": "./dist/esm/ios/*.mjs"
-    },
-    "./ios-runtime": {
-      "react-native": {
-        "types": "./types/ios-runtime.native.d.ts",
-        "default": "./dist/esm/ios-runtime.native.js"
-      },
-      "types": "./types/ios-runtime.d.ts",
-      "import": "./dist/esm/ios-runtime.mjs",
-      "require": "./dist/cjs/ios-runtime.cjs"
-    },
-    "./vite": {
-      "types": "./types/vite.d.ts",
-      "import": "./dist/esm/vite.mjs",
-      "require": "./dist/cjs/vite.cjs"
-    },
-    "./vite-auto-warm": {
-      "types": "./types/vite-auto-warm.d.ts",
-      "import": "./dist/esm/vite-auto-warm.mjs",
-      "require": "./dist/cjs/vite-auto-warm.cjs"
-    },
-    "./serve": {
-      "types": "./types/serve.d.ts",
-      "import": "./dist/esm/serve.mjs",
-      "require": "./dist/cjs/serve.cjs"
-    },
-    "./serve-worker": {
-      "types": "./types/serve-worker.d.ts",
-      "import": "./dist/esm/serve-worker.mjs",
-      "require": "./dist/cjs/serve-worker.cjs"
-    },
-    "./setup": {
-      "types": "./types/setup.d.ts",
-      "import": "./dist/esm/setup.mjs",
-      "require": "./dist/cjs/setup.cjs"
-    },
-    "./zero": {
-      "types": "./types/zero.d.ts",
-      "import": "./dist/esm/zero.mjs",
-      "require": "./dist/cjs/zero.cjs"
-    },
-    "./react-18": {
-      "require": "./vendor/react/cjs/react.development.js",
-      "import": "./vendor/react/cjs/react.development.js"
-    },
-    "./react-dom-18": {
-      "require": "./vendor/react-dom/cjs/react-dom.development.js",
-      "import": "./vendor/react-dom/cjs/react-dom.development.js"
-    },
-    "./react-native-config": {
-      "types": "./react-native-config.d.cts",
-      "default": "./react-native-config.cjs"
-    },
-    "./babel-plugin-one-router-metro": {
-      "types": "./types/babel-plugins/one-router-metro.d.ts",
-      "import": "./dist/esm/babel-plugins/one-router-metro.mjs",
-      "require": "./dist/cjs/babel-plugins/one-router-metro.cjs"
-    },
-    "./babel-plugin-remove-server-code": {
-      "types": "./types/babel-plugins/remove-server-code.d.ts",
-      "import": "./dist/esm/babel-plugins/remove-server-code.mjs",
-      "require": "./dist/cjs/babel-plugins/remove-server-code.cjs"
-    },
-    "./babel-plugin-environment-guard": {
-      "types": "./types/babel-plugins/environment-guard.d.ts",
-      "import": "./dist/esm/babel-plugins/environment-guard.mjs",
-      "require": "./dist/cjs/babel-plugins/environment-guard.cjs"
-    },
-    "./babel-plugin-inline-one-server-url": {
-      "types": "./types/babel-plugins/inline-one-server-url.d.ts",
-      "import": "./dist/esm/babel-plugins/inline-one-server-url.mjs",
-      "require": "./dist/cjs/babel-plugins/inline-one-server-url.cjs"
-    },
-    "./babel-preset": {
-      "types": "./types/babel-preset/index.d.ts",
-      "import": "./dist/esm/babel-preset/index.mjs",
-      "require": "./dist/cjs/babel-preset/index.cjs"
-    },
-    "./native": {
-      "types": "./types/native/index.d.ts",
-      "import": "./dist/esm/native/index.mjs",
-      "require": "./dist/cjs/native/index.cjs"
-    },
-    "./native-transforms": {
-      "types": "./types/native-transforms.d.ts",
-      "import": "./dist/esm/native-transforms.mjs",
-      "require": "./dist/cjs/native-transforms.cjs"
-    },
-    "./metro-config": {
-      "types": "./types/metro-config/withOne.d.ts",
-      "import": "./dist/esm/metro-config/withOne.mjs",
-      "require": "./dist/cjs/metro-config/withOne.cjs"
-    },
-    "./getViteMetroPluginOptions": {
-      "types": "./types/metro-config/getViteMetroPluginOptions.d.ts",
-      "import": "./dist/esm/metro-config/getViteMetroPluginOptions.mjs",
-      "require": "./dist/cjs/metro-config/getViteMetroPluginOptions.cjs"
-    },
-    "./metro-entry": {
-      "require": "./metro-entry.js",
-      "import": "./metro-entry.js"
+      "types": "./types/packages/one/src/dom/client.d.ts",
+      "default": "./dist-lib/packages/one/src/dom/client.js"
     },
     "./env": {
-      "types": "./env.d.ts"
+      "types": "./types/packages/one/env.d.ts"
+    },
+    "./code": {
+      "types": "./types/packages/one/src/code/index.d.ts",
+      "default": "./dist-lib/packages/one/src/code/index.js"
+    },
+    "./crypto": {
+      "types": "./types/packages/one/src/platform/crypto/index.d.ts",
+      "default": "./dist-lib/packages/one/src/platform/crypto/index.js"
+    },
+    "./desktop": {
+      "types": "./types/packages/one/src/subpaths/desktop.windows.d.ts",
+      "default": "./dist-lib/packages/one/src/desktop/index.js"
     },
     "./image": {
-      "types": "./types/image.d.ts",
-      "import": "./dist/esm/image.mjs",
-      "require": "./dist/cjs/image.cjs"
+      "types": "./types/packages/one/src/image.d.ts",
+      "default": "./dist-lib/packages/one/src/image.js"
     },
-    "./keyboard": {
-      "react-native": "./dist/esm/keyboard.native.js",
-      "types": "./types/keyboard.d.ts",
-      "import": "./dist/esm/keyboard.mjs",
-      "require": "./dist/cjs/keyboard.cjs"
-    },
-    "./drawer": {
-      "react-native": "./dist/esm/drawer.native.js",
-      "types": "./types/drawer.d.ts",
-      "import": "./dist/esm/drawer.mjs",
-      "require": "./dist/cjs/drawer.cjs"
-    },
-    "./devtools": {
-      "types": "./types/devtools/index.d.ts",
-      "import": "./dist/esm/devtools/index.mjs",
-      "require": "./dist/cjs/devtools/index.cjs"
+    "./markdown": {
+      "types": "./types/packages/one/src/markdown/index.d.ts",
+      "browser": "./dist-lib/packages/one/src/markdown/index.browser.js",
+      "default": "./dist-lib/packages/one/src/markdown/index.js"
     },
     "./headless": {
-      "types": "./types/headless.d.ts",
-      "import": "./dist/esm/headless.mjs",
-      "require": "./dist/cjs/headless.cjs"
+      "types": "./types/packages/one/src/testing/headless.d.ts",
+      "default": "./dist-lib/packages/one/src/testing/headless.js"
     },
-    "./headless-server": {
-      "types": "./types/headless-server.d.ts",
-      "import": "./dist/esm/headless-server.mjs",
-      "require": "./dist/cjs/headless-server.cjs"
+    "./test": {
+      "types": "./types/packages/one/src/testing/sdk.d.ts",
+      "default": "./dist-lib/packages/one/src/testing/sdk.js"
     },
-    "./devtools/*": "./devtools/*",
-    "./schema.json": "./schema.json",
-    "./ios-link-set.json": "./ios-link-set.json",
-    "./tamagui": {
-      "react-native": {
-        "types": "./types/tamagui.native.d.ts",
-        "default": "./dist/esm/tamagui.native.js"
-      },
-      "types": "./types/tamagui.d.ts",
-      "import": "./dist/esm/tamagui.mjs",
-      "require": "./dist/cjs/tamagui.cjs"
+    "./ui": {
+      "types": "./types/packages/one/src/ui/index.d.ts",
+      "default": "./dist-lib/packages/one/src/ui/index.js"
     },
-    "./background": {
-      "react-native": {
-        "types": "./types/background.native.d.ts",
-        "default": "./dist/esm/background.native.js"
-      },
-      "types": "./types/background.d.ts",
-      "import": "./dist/esm/background.mjs",
-      "require": "./dist/cjs/background.cjs"
+    ".": {
+      "types": "./types/packages/one/src/app/app.d.ts",
+      "default": "./dist-lib/packages/one/src/index.js"
+    },
+    "./audio": {
+      "types": "./types/packages/one/src/platform/audio/public.d.ts",
+      "default": "./dist-lib/packages/one/src/platform/audio/public.js"
+    },
+    "./game": {
+      "types": "./types/packages/one/src/game/index.d.ts",
+      "default": "./dist-lib/packages/one/src/game/index.js"
+    },
+    "./game/physics": {
+      "types": "./types/packages/one/src/game/physics/index.d.ts",
+      "default": "./dist-lib/packages/one/src/game/physics/index.js"
+    },
+    "./game/inspector": {
+      "types": "./types/packages/one/src/game/inspector.d.ts",
+      "default": "./dist-lib/packages/one/src/game/inspector.js"
+    },
+    "./gestures": {
+      "types": "./types/packages/one/src/platform/gestures.web.d.ts",
+      "default": "./dist-lib/packages/one/src/platform/gestures.web.js"
+    },
+    "./values": {
+      "types": "./types/packages/one/src/subpaths/values.web.d.ts",
+      "default": "./dist-lib/packages/one/src/subpaths/values.web.js"
+    },
+    "./ios": {
+      "types": "./types/packages/one/src/subpaths/ios.unsupported.d.ts",
+      "default": "./dist-lib/packages/one/src/subpaths/ios.unsupported.js"
+    },
+    "./android": {
+      "types": "./types/packages/one/src/subpaths/android.android.d.ts",
+      "default": "./dist-lib/packages/one/src/subpaths/android.unsupported.js"
+    },
+    "./macos": {
+      "types": "./types/packages/one/src/subpaths/macos.macos.d.ts",
+      "default": "./dist-lib/packages/one/src/subpaths/macos.unsupported.js"
+    },
+    "./database": {
+      "types": "./types/packages/one/src/platform/database/index.native.d.ts",
+      "default": "./dist-lib/packages/one/src/platform/database/index.js"
+    },
+    "./widgets": {
+      "types": "./types/packages/one/src/platform/widgets/index.ios.d.ts",
+      "default": "./dist-lib/packages/one/src/platform/widgets/index.js"
+    },
+    "./keyboard": {
+      "types": "./types/packages/one/src/keyboard/index.web.d.ts",
+      "default": "./dist-lib/packages/one/src/keyboard/index.web.js"
+    },
+    "./native": {
+      "types": "./types/packages/one/src/router/nativeHost.native.d.ts"
+    },
+    "./swift-layout": {
+      "types": "./types/packages/one/src/router/nativeLayout.d.ts"
+    },
+    "./types": {
+      "types": "./types/packages/one/src/build/types.d.ts",
+      "default": "./dist-lib/packages/one/src/build/types.js"
+    },
+    "./skin": {
+      "types": "./types/packages/one/src/skin/index.d.ts",
+      "default": "./dist-lib/packages/one/src/skin/index.js"
+    },
+    "./stage": {
+      "types": "./types/packages/one/src/stage/Stage.d.ts",
+      "default": "./dist-lib/packages/one/src/stage/Stage.js"
+    },
+    "./stage/embed.js": {
+      "types": "./types/packages/one/src/stage/embed.d.ts",
+      "default": "./dist-lib/one-stage.js"
+    },
+    "./stage/worker": {
+      "types": "./types/packages/one/src/stage/worker.d.ts"
+    },
+    "./android/back": {
+      "types": "./types/packages/one/src/platform/back.android.d.ts"
+    },
+    "./ios/web-view": {
+      "types": "./types/packages/one/src/platform/WebView.ios.d.ts"
+    },
+    "./router": {
+      "types": "./types/packages/one/src/router/index.d.ts",
+      "default": "./dist-lib/packages/one/src/router/index.js"
+    },
+    "./routes": {
+      "types": "./types/packages/one/src/routes.d.ts",
+      "default": "./dist-lib/packages/one/src/routes.js"
+    },
+    "./web": {
+      "types": "./types/packages/one/src/web.d.ts",
+      "default": "./dist-lib/packages/one/src/web.js"
+    },
+    "./ios-runtime": {
+      "types": "./types/packages/one/src/platform/sdk/index.d.ts",
+      "default": "./dist-lib/packages/one/src/platform/sdk/index.js"
+    },
+    "./macos/*": {
+      "types": "./types/packages/one/native/apple/sdk/macos-types/*.d.ts"
+    },
+    "./ios/*": {
+      "types": "./types/packages/one/native/apple/sdk/dist/ios-types/*.d.ts"
+    },
+    "./style": {
+      "types": "./types/packages/one/src/style/index.d.ts",
+      "default": "./dist-lib/packages/one/src/style/index.js"
+    },
+    "./style/core": {
+      "types": "./types/packages/one/src/style/core.d.ts",
+      "default": "./dist-lib/packages/one/src/style/core.js"
+    },
+    "./env/universal": {
+      "types": "./types/packages/one/env/universal.d.ts"
+    },
+    "./env/web": {
+      "types": "./types/packages/one/env/web.d.ts"
+    },
+    "./env/native": {
+      "types": "./types/packages/one/env/native.d.ts"
+    },
+    "./jsx": {
+      "types": "./types/packages/one/src/jsx.d.ts"
+    },
+    "./jsx-runtime": {
+      "types": "./types/packages/one/src/jsx-runtime.d.ts",
+      "default": "./dist-lib/packages/one/src/jsx-runtime.js"
+    },
+    "./jsx-dev-runtime": {
+      "types": "./types/packages/one/src/jsx-dev-runtime.d.ts",
+      "default": "./dist-lib/packages/one/src/jsx-dev-runtime.js"
+    },
+    "./tsconfig/app": "./types/tsconfig/app.json",
+    "./tsconfig/web": "./types/tsconfig/web.json",
+    "./ios-build": {
+      "types": "./types/packages/one/src/build/ios/iosBuild.d.ts",
+      "default": "./dist-lib/packages/one/src/build/ios/iosBuild.js"
     }
   },
-  "main": "dist/cjs",
-  "module": "dist/esm",
-  "source": "src/index.ts",
-  "types": "./types/index.d.ts",
   "bin": {
-    "one": "run.mjs"
-  },
-  "files": [
-    "src",
-    "types",
-    "ios-types",
-    "ios-bindings",
-    "dist",
-    "devtools",
-    "vendor",
-    "run.mjs",
-    "env.d.ts",
-    "server.js",
-    "metro-entry.js",
-    "metro-entry-ctx.js",
-    "react-native-config.cjs",
-    "react-native-config.d.cts",
-    "LICENSE",
-    "README.md",
-    "ios",
-    "android/build.gradle",
-    "android/consumer-rules.pro",
-    "android/CMakeLists.txt",
-    "android/portal",
-    "android/src",
-    "cpp",
-    "linux",
-    "macos",
-    "native-core",
-    "nitrogen",
-    "One.podspec",
-    "react-native.config.cjs",
-    "schema.json",
-    "ios-link-set.json"
-  ],
-  "scripts": {
-    "build": "bun codegen/sdk/build.ts && tamagui-build && bun codegen/staticSpecs.ts && bun codegen/sdk/build.ts",
-    "check": "depcheck",
-    "clean": "tamagui-build clean",
-    "clean:build": "tamagui-build clean:build",
-    "lint": "oxlint src",
-    "lint:fix": "oxlint --fix --fix-suggestions src",
-    "test": "bun run vitest --run",
-    "typecheck": "tsc --noEmit",
-    "watch": "tamagui-build --watch",
-    "generate": "bun codegen/generate.ts",
-    "generate:ios-types": "bun codegen/sdk/declarations.ts",
-    "generate:check": "bun codegen/generate.ts --check",
-    "nitrogen": "nitrogen && bun codegen/gateNitro.ts",
-    "coverage": "bun codegen/coverage.ts",
-    "measure": "bun codegen/measure.ts"
-  },
-  "dependencies": {
-    "@azure/core-asynciterator-polyfill": "^1.0.2",
-    "@bacons/text-decoder": "^0.0.0",
-    "@cloudflare/vite-plugin": "^1.33.1",
-    "@op-engineering/op-sqlite": "18.2.5",
-    "@react-native-community/cli-platform-android": "^20.2.0",
-    "@react-native-community/cli-platform-ios": "^20.2.0",
-    "@radix-ui/react-slot": "^1.0.2",
-    "@react-navigation/bottom-tabs": "8.0.0-alpha.57",
-    "@react-navigation/elements": "3.0.0-alpha.55",
-    "@react-navigation/native-stack": "8.0.0-alpha.59",
-    "@react-navigation/routers": "8.0.0-alpha.21",
-    "@rozenite/middleware": "^2.5.0",
-    "@ungap/structured-clone": "^1.2.0",
-    "@vxrn/color-scheme": "workspace:*",
-    "@vxrn/compiler": "workspace:*",
-    "@vxrn/resolve": "workspace:*",
-    "@vxrn/tslib-lite": "workspace:*",
-    "@vxrn/use-isomorphic-layout-effect": "workspace:*",
-    "@vxrn/utils": "workspace:*",
-    "citty": "^0.1.6",
-    "core-js": "^3.38.1",
-    "create-vxrn": "workspace:*",
-    "escape-string-regexp": "^5.0.0",
-    "fast-deep-equal": "^3.1.3",
-    "fast-glob": "^3.3.3",
-    "fs-extra": "^11.2.0",
-    "hono": "^4.13.11",
-    "lightningcss": "^1.30.1",
-    "magic-string": "^0.30.21",
-    "micromatch": "^4.0.8",
-    "nanoid": "^3.3.18",
-    "oxc-parser": "^0.112.0",
-    "perfect-debounce": "^1.0.0",
-    "picocolors": "^1.0.0",
-    "react-compiler-runtime": "^1.0.0",
-    "react-native-is-edge-to-edge": "^1.3.1",
-    "react-native-nitro-image": "0.15.2",
-    "react-native-nitro-modules": "0.37.1",
-    "react-native-nitro-web-image": "0.15.2",
-    "ts-pattern": "^5.6.2",
-    "tsconfig-paths": "^4",
-    "use-latest-callback": "^0.3.5",
-    "vite": "^8.2.2",
-    "vxrn": "workspace:*",
-    "web-streams-polyfill": "^4.3.0",
-    "ws": "^8.21.0",
-    "xxhashjs": "^0.2.2"
+    "one": "bin/one"
   },
   "peerDependencies": {
-    "@callstack/liquid-glass": ">=0.6.0",
-    "@react-native/babel-preset": "^0.88.0",
-    "@react-navigation/core": "8.0.0-alpha.41",
-    "@react-navigation/drawer": "8.0.0-alpha.58",
-    "@react-navigation/native": "8.0.0-alpha.51",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0",
-    "react-native": "^0.88.0",
-    "react-native-gesture-handler": ">=3.0.0",
-    "react-native-reanimated": ">=4.7.1",
-    "react-native-screens": ">=4.30.0",
-    "react-native-web": "^0.21.2",
-    "react-native-worklets": ">=0.13.0",
-    "sharp": "^0.35.5",
-    "@tamagui/sheet": ">=3.0.0-beta.1537.1 <4 || >=3.0.0-0.canary <3.0.0-1",
-    "@tamagui/web": ">=3.0.0-beta.1537.1 <4 || >=3.0.0-0.canary <3.0.0-1",
-    "@babel/core": "^7.28.5",
-    "@babel/generator": "^7.28.5",
-    "@babel/parser": "^7.28.5",
-    "@babel/plugin-transform-export-namespace-from": "^7.27.1",
-    "@babel/traverse": "^7.28.5",
-    "@babel/types": "^7.28.5",
-    "babel-dead-code-elimination": "1.0.10",
-    "babel-plugin-module-resolver": "^5.0.2",
-    "@vxrn/vite-plugin-metro": "workspace:*",
-    "react-native-css-interop": "^0.2.6"
+    "typegpu": "0.12.7"
   },
   "peerDependenciesMeta": {
-    "@react-native/babel-preset": {
-      "optional": true
-    },
-    "@react-navigation/drawer": {
-      "optional": true
-    },
-    "react-native": {
-      "optional": true
-    },
-    "react-native-gesture-handler": {
-      "optional": true
-    },
-    "react-native-reanimated": {
-      "optional": true
-    },
-    "react-native-web": {
-      "optional": true
-    },
-    "react-native-worklets": {
-      "optional": true
-    },
-    "sharp": {
-      "optional": true
-    },
-    "@tamagui/sheet": {
-      "optional": true
-    },
-    "@tamagui/web": {
-      "optional": true
-    },
-    "@babel/core": {
-      "optional": true
-    },
-    "@babel/generator": {
-      "optional": true
-    },
-    "@babel/parser": {
-      "optional": true
-    },
-    "@babel/plugin-transform-export-namespace-from": {
-      "optional": true
-    },
-    "@babel/traverse": {
-      "optional": true
-    },
-    "@babel/types": {
-      "optional": true
-    },
-    "babel-dead-code-elimination": {
-      "optional": true
-    },
-    "babel-plugin-module-resolver": {
-      "optional": true
-    },
-    "@vxrn/vite-plugin-metro": {
-      "optional": true
-    },
-    "react-native-css-interop": {
+    "typegpu": {
       "optional": true
     }
   },
-  "devDependencies": {
-    "@tamagui/sheet": "3.3.3",
-    "@callstack/liquid-glass": "^0.8.1",
-    "@react-native/babel-plugin-codegen": "0.88.0",
-    "@react-native/codegen": "^0.88.0",
-    "@react-navigation/core": "8.0.0-alpha.41",
-    "@react-navigation/drawer": "8.0.0-alpha.58",
-    "@react-navigation/native": "8.0.0-alpha.51",
-    "@tamagui/build": "3.3.3",
-    "@types/node": "^24.10.0",
-    "@types/react-dom": "^19.3.0",
-    "@types/react-test-renderer": "^19.1.0",
-    "@types/xxhashjs": "^0.2.4",
-    "@vxrn/emitter": "workspace:*",
-    "depcheck": "^1.4.7",
-    "esbuild": "^0.28.1",
-    "immer": "^10.1.1",
-    "nitrogen": "0.37.1",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
-    "react-native": "0.88.0",
-    "react-native-gesture-handler": "~3.4.0",
-    "react-native-reanimated": "~4.7.1",
-    "react-native-screens": "~4.30.0",
-    "react-native-web": "^0.21.2",
-    "react-native-worklets": "~0.13.0",
-    "react-test-renderer": "19.3.0",
-    "rolldown": "^1.2.19",
-    "sharp": "^0.35.5",
-    "typescript": "7.0.2",
-    "vitest": "^4.1.0",
-    "yoga-layout": "^3.2.1",
-    "@tamagui/web": "3.3.3",
-    "@babel/core": "^7.28.5",
-    "@babel/generator": "7.29.7",
-    "@babel/parser": "^7.28.5",
-    "@babel/plugin-transform-export-namespace-from": "^7.27.1",
-    "@babel/traverse": "^7.28.5",
-    "@babel/types": "^7.28.5",
-    "babel-dead-code-elimination": "1.0.10",
-    "babel-plugin-module-resolver": "^5.0.2",
-    "@vxrn/vite-plugin-metro": "workspace:*",
-    "react-native-css-interop": "^0.2.6"
-  },
-  "publishConfig": {
-    "access": "public"
-  },
-  "upgradeSets": {
-    "takeout": [
-      "@take-out/*",
-      "on-zero"
-    ],
-    "tamagui": [
-      "tamagui",
-      "@tamagui/*"
-    ],
-    "one": [
-      "one",
-      "vxrn",
-      "@vxrn/*"
-    ],
-    "zero": [
-      "@rocicorp/zero"
-    ],
-    "better-auth": [
-      "better-auth",
-      "@better-auth/*"
-    ]
-  },
-  "codegenConfig": {
-    "name": "OneNativeSpec",
-    "type": "components",
-    "jsSrcsDir": "src/platform/specs",
-    "android": {
-      "javaPackageName": "dev.onejs.onenative"
-    },
-    "ios": {
-      "componentProvider": {
-        "OneNativePager": "OneNativePagerComponentView",
-        "OneDOMHost": "OneDOMHostComponentView",
-        "OneSwiftHost": "OneSwiftHostComponentView",
-        "OneNativeArrangementView": "OneNativeArrangementViewComponentView",
-        "OneNativeArrangementSlot": "OneNativeArrangementSlotComponentView",
-        "OneNativeCamera": "OneNativeCameraComponentView",
-        "OneNativeUIKitHost": "OneNativeUIKitHostComponentView",
-        "OneNativeContent": "OneNativeContentComponentView",
-        "OneKeyboardControllerView": "OneKeyboardControllerViewComponentView",
-        "OneKeyboardGestureArea": "OneKeyboardGestureAreaComponentView",
-        "OneOverKeyboardView": "OneOverKeyboardViewComponentView",
-        "OneKeyboardBackgroundView": "OneKeyboardBackgroundViewComponentView",
-        "OneKeyboardExtender": "OneKeyboardExtenderComponentView",
-        "OneClippingScrollViewDecoratorView": "OneClippingScrollViewDecoratorViewComponentView",
-        "OneKeyboardToolbarGroupView": "OneKeyboardToolbarGroupViewComponentView",
-        "OneNativeMenu": "OneNativeMenuComponentView",
-        "OneNativeTab": "OneNativeTabComponentView",
-        "OneNativeList": "OneNativeListComponentView",
-        "OneNativeScrollView": "OneNativeScrollViewComponentView",
-        "OneNativeLazyVStack": "OneNativeLazyVStackComponentView",
-        "OneNativeLazyHStack": "OneNativeLazyHStackComponentView",
-        "OneNativeLazyVGrid": "OneNativeLazyVGridComponentView",
-        "OneNativeLazyHGrid": "OneNativeLazyHGridComponentView",
-        "OneNativeGrid": "OneNativeGridComponentView",
-        "OneNativeGridRow": "OneNativeGridRowComponentView",
-        "OneNativeControlGroup": "OneNativeControlGroupComponentView",
-        "OneNativeDisclosureGroup": "OneNativeDisclosureGroupComponentView",
-        "OneNativeDivider": "OneNativeDividerComponentView",
-        "OneNativeLink": "OneNativeLinkComponentView",
-        "OneNativeGroup": "OneNativeGroupComponentView",
-        "OneNativeOverlay": "OneNativeOverlayComponentView",
-        "OneNativeOverlayContent": "OneNativeOverlayContentComponentView",
-        "OneNativeSwipeActions": "OneNativeSwipeActionsComponentView",
-        "OneNativeSwipeActionsActions": "OneNativeSwipeActionsActionsComponentView",
-        "OneNativeSwiftPager": "OneNativeSwiftPagerComponentView",
-        "OneNativeSafeAreaProvider": "OneNativeSafeAreaProviderComponentView",
-        "OneNativeReservedRegionsProvider": "OneNativeReservedRegionsProviderComponentView",
-        "OneNativeHapticTap": "OneNativeHapticTapComponentView",
-        "OneNativeEdgeFade": "OneNativeEdgeFadeComponentView",
-        "OneNativeBlur": "OneNativeBlurComponentView",
-        "OneNativeMask": "OneNativeMaskComponentView",
-        "OneNativeUiMap": "OneNativeUiMapComponentView",
-        "OneNativePictureInPicture": "OneNativePictureInPictureComponentView",
-        "OneNativePortalView": "OneNativePortalViewComponentView",
-        "OneNativePortalHostView": "OneNativePortalHostViewComponentView",
-        "OneNativePicker": "OneNativePickerComponentView",
-        "OneNativeDatePicker": "OneNativeDatePickerComponentView",
-        "OneNativeColorPicker": "OneNativeColorPickerComponentView",
-        "OneNativeMultiDatePicker": "OneNativeMultiDatePickerComponentView",
-        "OneNativeToggle": "OneNativeToggleComponentView",
-        "OneNativeSlider": "OneNativeSliderComponentView",
-        "OneNativeStepper": "OneNativeStepperComponentView",
-        "OneNativePasteButton": "OneNativePasteButtonComponentView",
-        "OneNativeText": "OneNativeTextComponentView",
-        "OneNativeLabel": "OneNativeLabelComponentView",
-        "OneNativeProgressView": "OneNativeProgressViewComponentView",
-        "OneNativeGauge": "OneNativeGaugeComponentView",
-        "OneNativeImage": "OneNativeImageComponentView",
-        "OneNativeShareLink": "OneNativeShareLinkComponentView",
-        "OneNativeContentUnavailableView": "OneNativeContentUnavailableViewComponentView",
-        "OneNativeCircle": "OneNativeCircleComponentView",
-        "OneNativeCapsule": "OneNativeCapsuleComponentView",
-        "OneNativeRectangle": "OneNativeRectangleComponentView",
-        "OneNativeRoundedRectangle": "OneNativeRoundedRectangleComponentView",
-        "OneNativeEllipse": "OneNativeEllipseComponentView",
-        "OneNativeUnevenRoundedRectangle": "OneNativeUnevenRoundedRectangleComponentView",
-        "OneNativeConcentricRectangle": "OneNativeConcentricRectangleComponentView",
-        "OneNativeLinearGradient": "OneNativeLinearGradientComponentView",
-        "OneNativeRadialGradient": "OneNativeRadialGradientComponentView",
-        "OneNativeEllipticalGradient": "OneNativeEllipticalGradientComponentView",
-        "OneNativeAngularGradient": "OneNativeAngularGradientComponentView",
-        "OneNativeMeshGradient": "OneNativeMeshGradientComponentView",
-        "OneNativeVideoPlayer": "OneNativeVideoPlayerComponentView",
-        "OneNativeLivePhotoView": "OneNativeLivePhotoViewComponentView",
-        "OneNativePhotosPicker": "OneNativePhotosPickerComponentView",
-        "OneNativeWebView": "OneNativeWebViewComponentView",
-        "OneNativeSignInWithAppleButton": "OneNativeSignInWithAppleButtonComponentView",
-        "OneNativePayWithApplePayButton": "OneNativePayWithApplePayButtonComponentView",
-        "OneNativeAddPassToWalletButton": "OneNativeAddPassToWalletButtonComponentView",
-        "OneNativeMap": "OneNativeMapComponentView",
-        "OneNativeMapCompass": "OneNativeMapCompassComponentView",
-        "OneNativeMapPitchToggle": "OneNativeMapPitchToggleComponentView",
-        "OneNativeMapUserLocationButton": "OneNativeMapUserLocationButtonComponentView",
-        "OneNativeTextField": "OneNativeTextFieldComponentView",
-        "OneNativeSecureField": "OneNativeSecureFieldComponentView",
-        "OneNativeTextEditor": "OneNativeTextEditorComponentView",
-        "OneNativeAlert": "OneNativeAlertComponentView",
-        "OneNativeConfirmationDialog": "OneNativeConfirmationDialogComponentView",
-        "OneNativeQuickLook": "OneNativeQuickLookComponentView",
-        "OneNativeFileImporter": "OneNativeFileImporterComponentView",
-        "OneNativeChart": "OneNativeChartComponentView",
-        "OneNativeAsyncImage": "OneNativeAsyncImageComponentView",
-        "OneNativeEditButton": "OneNativeEditButtonComponentView",
-        "OneNativeEmptyView": "OneNativeEmptyViewComponentView",
-        "OneNativeLocationButton": "OneNativeLocationButtonComponentView",
-        "OneNativeProductView": "OneNativeProductViewComponentView",
-        "OneNativeRenameButton": "OneNativeRenameButtonComponentView",
-        "OneNativeShortcutsLink": "OneNativeShortcutsLinkComponentView",
-        "OneNativeStoreView": "OneNativeStoreViewComponentView",
-        "OneNativeSubscriptionStoreView": "OneNativeSubscriptionStoreViewComponentView",
-        "OneNativeSheet": "OneNativeSheetComponentView",
-        "OneNativeSheetContent": "OneNativeSheetContentComponentView",
-        "OneNativeHStack": "OneNativeHStackComponentView",
-        "OneNativeVStack": "OneNativeVStackComponentView",
-        "OneNativeZStack": "OneNativeZStackComponentView",
-        "OneNativeSpacer": "OneNativeSpacerComponentView",
-        "OneNativeForm": "OneNativeFormComponentView",
-        "OneNativeSection": "OneNativeSectionComponentView",
-        "OneNativeLabeledContent": "OneNativeLabeledContentComponentView",
-        "OneNativeGroupBox": "OneNativeGroupBoxComponentView",
-        "OneNativeViewThatFits": "OneNativeViewThatFitsComponentView",
-        "OneNativeGeometryReader": "OneNativeGeometryReaderComponentView",
-        "OneNativeScrollViewReader": "OneNativeScrollViewReaderComponentView",
-        "OneNativeTimelineView": "OneNativeTimelineViewComponentView",
-        "OneNativeOutlineGroup": "OneNativeOutlineGroupComponentView",
-        "OneNativeTable": "OneNativeTableComponentView",
-        "OneNativeCanvas": "OneNativeCanvasComponentView",
-        "OneNativeGlassEffectContainer": "OneNativeGlassEffectContainerComponentView",
-        "OneNativeButton": "OneNativeButtonComponentView",
-        "OneNativeGlass": "OneNativeGlassComponentView",
-        "OneNativeTabView": "OneNativeTabViewComponentView",
-        "OneNativeContainerSlot": "OneNativeContainerSlotComponentView",
-        "OneNativeNavigationStack": "OneNativeNavigationStackComponentView",
-        "OneNativeNavigationSplitView": "OneNativeNavigationSplitViewComponentView",
-        "OneNativeToolbar": "OneNativeToolbarComponentView",
-        "OneNativeToolbarItem": "OneNativeToolbarItemComponentView",
-        "OneNativeToolbarItemGroup": "OneNativeToolbarItemGroupComponentView",
-        "OneNativeToolbarSpacer": "OneNativeToolbarSpacerComponentView",
-        "OneNativeToolbarDefaultItem": "OneNativeToolbarDefaultItemComponentView",
-        "OneNativeNavigationStackContent": "OneNativeNavigationStackContentComponentView",
-        "OneNativeNavigationSplitViewColumn": "OneNativeNavigationSplitViewColumnComponentView",
-        "OneNativeTableCell": "OneNativeTableCellComponentView",
-        "OneNativeOutlineRow": "OneNativeOutlineRowComponentView",
-        "OneNativePopover": "OneNativePopoverComponentView",
-        "OneNativePopoverContent": "OneNativePopoverContentComponentView",
-        "OneNativePhaseAnimator": "OneNativePhaseAnimatorComponentView",
-        "OneNativeKeyframeAnimator": "OneNativeKeyframeAnimatorComponentView"
-      }
-    }
+  "files": [
+    "bin",
+    "dist-lib",
+    "docs",
+    "native-release.json",
+    "starter",
+    "starter-stage",
+    "types"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/onejs/one.git",
+    "directory": "packages/one"
   }
 }
