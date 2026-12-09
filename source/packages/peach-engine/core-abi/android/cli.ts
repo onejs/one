@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { findProjectModule } from '@one/bundler/module-resolver'
+import { requireAndroidBuildHost } from './aot-runner'
 import { assembleInstalledAndroidApp } from './assemble'
 import { androidRuntimePackageName } from './runtime'
 
@@ -24,8 +25,7 @@ export async function buildInstalledAndroidApp(
     throw new Error(
       'usage: one-native <android|android-x86_64> [--runtime <directory>] [--out <directory>] [--unsigned]',
     )
-  if (process.platform !== 'linux' || process.arch !== 'x64')
-    throw new Error('One Android builds require a Linux x86_64 host')
+  requireAndroidBuildHost(target)
   const root = resolve(values.project)
   const runtimePackage = androidRuntimePackageName(target)
   const manifest = values.runtime

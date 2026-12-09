@@ -7,6 +7,7 @@ import { androidPushConfig } from '../../../one-v3/src/build/android/androidAppS
 import { androidKotlinSourceFiles } from '../../../one-v3/src/build/android/androidKotlinRoutes'
 import { generateAndroidApp } from '../../../one-v3/src/build/iosApp'
 import { compileBunProgram } from '../closure/bun-program'
+import { androidBunCommand } from './aot-runner'
 import { androidNoNativeSources, packageAndroidHost } from './host-apk'
 import {
   androidABI,
@@ -37,6 +38,7 @@ export async function assembleInstalledAndroidApp({
   process.env.ANDROID_HOME = sdk
   mkdirSync(output, { recursive: true })
   const runtime = readAndroidRuntime(runtimeDirectory, target, abi, output)
+  const compiler = androidBunCommand(runtime.compiler, runtimeDirectory, output)
   const app = await generateAndroidApp(root, output)
   const native = app.options.native
   const manifest = native ? native.app : undefined
@@ -75,7 +77,7 @@ export async function assembleInstalledAndroidApp({
   console.log('[phase] compiling_app')
   const program = join(output, 'libbun.so')
   compileBunProgram({
-    command: runtime.compiler,
+    command: compiler,
     entry: graph.aot.entry,
     workerEntries: graph.aot.workerEntries,
     aot: true,
