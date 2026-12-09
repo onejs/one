@@ -391,22 +391,22 @@ export function readAppleRuntime(directory: string, sdk: AppleSDK, abi: string) 
     )
   const consumerToolchain = appleToolchain(sdk)
   const producer = manifest.appleToolchain
-  const matchesToolchain = JSON.stringify(producer) === JSON.stringify(consumerToolchain)
+  // the kit's binary swiftmodules and clang modules load only in the compilers that wrote them
   function requireCompileKitToolchain() {
-    if (!matchesToolchain)
+    if (
+      producer.swift !== consumerToolchain.swift ||
+      producer.clang !== consumerToolchain.clang
+    )
       throw new Error(
-        `Compiling native modules with this One runtime requires its Xcode ${producer.xcode} toolchain (SDK ${producer.sdk}, ${producer.clang}, ${producer.swift})`,
+        `Compiling native modules with this One runtime requires the compilers of its Xcode ${producer.xcode} toolchain (${producer.swift}, ${producer.clang})`,
       )
   }
   if (
-    !matchesToolchain &&
     consumerToolchain.xcode.localeCompare(producer.xcode, 'en', {
       numeric: true,
-    }) <= 0
+    }) < 0
   ) {
-    throw new Error(
-      `Linking this One runtime requires its Xcode ${producer.xcode} toolchain (SDK ${producer.sdk}) or a newer Xcode`,
-    )
+    throw new Error(`Linking this One runtime requires Xcode ${producer.xcode} or newer`)
   }
   const files = manifest.files.map(({ name, sha256: expected }) => {
     const path = join(root, name)
