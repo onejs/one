@@ -12,7 +12,16 @@ import {
 } from 'node:fs/promises'
 import { builtinModules } from 'node:module'
 import { availableParallelism } from 'node:os'
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import {
+  basename,
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { brotliCompress, constants } from 'node:zlib'
@@ -29,6 +38,7 @@ import { importMetaGlob } from './importMetaGlob'
 import { loaderClient } from './loaderClient'
 import { loaderSearchSchemas } from './loaderSearchSchemas'
 import { parseSync } from './oxc'
+import { postcssPlugin } from './postcss'
 import { rawResource } from './rawResource'
 import { createRouteDiscovery } from './routeDiscovery'
 import { createServerFileUrls } from './serverFileUrls'
@@ -38,7 +48,7 @@ import { createUrlResource, emitUrlAssets, urlAssetExtensions } from './urlResou
 import { userBunPlugins } from './userBunPlugins'
 import { webAliases } from './webAliases'
 import { createWebBackground, webWorkerFilePattern } from './webBackground'
-import { createWebCss } from './webCss'
+import { createServerCss } from './webCss'
 import { resolveWebRenderer } from './webEntry'
 import { webEnvironment } from './webEnvironment'
 import { webPlatform } from './webPlatform'
@@ -227,7 +237,8 @@ const getSetupPromise=${setupPromise};
     aliases,
     loaderClient(root, routerRoot, options.oneOptions.alias, platformFiles),
     background.plugin,
-    createWebCss(root, options.publicDir).plugin,
+    createServerCss(),
+    postcssPlugin(root, 'production'),
     loaderSearchSchemas(root, routerRoot, () => info.manifest),
     environmentGuard(options.oneOptions.environmentGuards),
     imageData(root, options.publicDir ?? 'public', options.basePath),
@@ -242,7 +253,7 @@ const getSetupPromise=${setupPromise};
   const buildOptions: BuildConfig = {
     conditions: options.oneOptions.bun?.conditions,
     entrypoints: [`virtual:${virtualEntry}`],
-    naming: 'server.mjs',
+    naming: { entry: 'entry-[hash].mjs', chunk: 'chunk-[hash].mjs' },
     format: 'esm',
     define: { __DEV__: 'false', ...environment.define },
     env: 'disable',
@@ -421,6 +432,11 @@ process.exit(0);`
       })
       if (!prerender.success)
         throw new AggregateError(prerender.logs, 'static generation build failed')
+      const prerenderEntry = prerender.outputs.find(
+        (output) => output.kind === 'entry-point',
+      )
+      if (!prerenderEntry)
+        throw new Error('static generation build did not emit an entry')
       await background.assertLinked(prerender.outputs)
       // server-only modules (such as markdown loaders) are tree-shaken out of the
       // client build, so emit any extracted style() rules missing from client CSS.
@@ -452,7 +468,7 @@ process.exit(0);`
         new Set(prerender.outputs.map(({ path }) => path)),
       )
       linkedFiles.assets.clear()
-      await promisify(execFile)(bunExecutable, [join(scratch, 'server.mjs')], {
+      await promisify(execFile)(bunExecutable, [prerenderEntry.path], {
         cwd: root,
         env: bunEnvironment({ ...environment.files, ...process.env }),
       })
@@ -714,8 +730,8 @@ export default {async fetch(request,env,ctx){
           : buildOptions.conditions,
       splitting: true,
       naming: {
-        entry: 'server.mjs',
         // wrangler's no_bundle rules collect dashed .js modules at the worker root.
+        entry: options.target === 'workerd' ? 'entry-[hash].js' : 'entry-[hash].mjs',
         chunk: options.target === 'workerd' ? 'chunk-[hash].js' : 'chunk-[hash].mjs',
       },
       minify: options.target === 'workerd',
@@ -734,6 +750,18 @@ export default {async fetch(request,env,ctx){
   ])
   if (result.success) {
     await background.assertLinked(result.outputs)
+    const serverEntry = result.outputs.find((output) => output.kind === 'entry-point')
+    if (!serverEntry) throw new Error('server build did not emit an entry')
+    const entrySpecifier = JSON.stringify(`./${basename(serverEntry.path)}`)
+    await Promise.all([
+      writeFile(
+        join(resolve(options.outdir), 'server.mjs'),
+        `export * from ${entrySpecifier}\nexport { default } from ${entrySpecifier}\n`,
+      ),
+      ...result.outputs
+        .filter((output) => output.type.startsWith('text/css'))
+        .map((output) => rm(output.path, { force: true })),
+    ])
     await emitUrlAssets(
       options.outdir,
       linkedFiles.assets,

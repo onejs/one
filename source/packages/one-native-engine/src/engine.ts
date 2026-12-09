@@ -44,6 +44,7 @@ import {
 import { SourceEdits } from '@one/bundler/source-edits'
 import { getTsconfig, resolveTsconfigExtends } from '@one/bundler/tsconfig-paths'
 import { userBunPlugins } from '@one/bundler/user-bun-plugins'
+import { createServerCss } from '@one/bundler/web-css'
 import { platformSuffixes } from '@one/route-manifest'
 import {
   parseFlatSourceMap,
@@ -1245,7 +1246,8 @@ async function createNativeEngine(
     const host = createBunPlugin(
       [
         worker,
-        ...plugins,
+        ...plugins.filter((plugin) => plugin.name !== 'one:web-css'),
+        createServerCss(),
         {
           name: 'one:native-background-dependencies',
           transform: {
@@ -1279,7 +1281,7 @@ async function createNativeEngine(
     const outputs = new Map(result.outputs.map((output) => [output.path, output]))
     const workers = new Map<string, string>()
     for (const output of result.outputs) {
-      if (output.kind === 'sourcemap') continue
+      if (output.kind === 'sourcemap' || output.type.startsWith('text/css')) continue
       const file = basename(output.path)
       if (output.kind !== 'entry-point' || !sources.has(file))
         throw new Error(

@@ -1,3 +1,9 @@
 #!/bin/sh
 unset BUN_BE_BUN
-exec "${ONE_CLI_PREFIX:-$HOME/.local}/bin/one" "$@"
+cli="${ONE_CLI_PREFIX:-$HOME/.local}/bin/one"
+if [ ! -x "$cli" ]; then
+  echo "One CLI not found at $cli. Install it with:" >&2
+  echo "  curl -fsSL https://onestack.dev/install.sh | sh" >&2
+  exit 1
+fi
+exec "$cli" "$@"

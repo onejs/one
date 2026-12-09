@@ -1,17 +1,119 @@
-import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join, relative, resolve, sep } from 'node:path'
-import { promisify } from 'node:util'
-import { bunExecutable, bunEnvironment } from './bunProcess'
+import { build } from 'bun'
+import { createBunPlugin } from './bun'
 import { webSchemeColors } from './cssSyntax'
-import { frameworkModule } from './frameworkFiles'
+import { createModuleResolver } from './moduleResolver'
+import { postcssPlugin } from './postcss'
+import { createResourcePathResolver, resolveStylesheetResource } from './resourcePath'
 import type { CompilerPlugin } from './types'
-import type { buildStylesheet } from './webCssBuild'
 
-type CssBuildOutput = Awaited<ReturnType<typeof buildStylesheet>>
+async function buildStylesheet(
+  id: string,
+  outdir: string,
+  root: string,
+  publicDir: string,
+  mode: 'development' | 'production',
+  platform: 'native' | 'web',
+) {
+  const css = createBunPlugin([postcssPlugin(root, mode, platform !== 'native')], {
+    name: 'css',
+    platform: 'web',
+    consumer: 'client',
+    mode,
+  })
+  const resolveResource = createResourcePathResolver(root, publicDir)
+  const nativeAssets = new Map<string, { file: string; suffix: string }>()
+  const result = await build({
+    entrypoints: ['one-css:entry'],
+    target: 'browser',
+    format: 'esm',
+    outdir,
+    minify: platform === 'web' && mode === 'production',
+    metafile: true,
+    publicPath: '/__one/css/',
+    naming: { entry: 'entry.[ext]', asset: '[name]-[hash].[ext]' },
+    plugins: [
+      {
+        name: 'one:css-entry',
+        setup(builder) {
+          if (platform === 'native')
+            builder.onResolve({ filter: /^[^#]/ }, ({ path, importer, kind }) => {
+              if (kind !== 'internal' || !importer.endsWith('.css')) return
+              const resource = resolveStylesheetResource(path, importer, resolveResource)
+              if (!resource) return
+              const { file, suffix } = resource
+              const key =
+                '/__one/css/' +
+                createHash('sha256')
+                  .update(file)
+                  .update('\0' + suffix)
+                  .digest('hex')
+              nativeAssets.set(key, { file, suffix })
+              return { path: key, external: true }
+            })
+          builder.onResolve({ filter: /^\// }, ({ path, importer }) => {
+            if (!importer.endsWith('.css')) return
+            const url = path.split(/[?#]/, 1)[0]
+            if (resolveResource(url, importer)?.publicPath)
+              return { path, external: true }
+          })
+          builder.onResolve({ filter: /^one-css:entry$/ }, () => ({
+            path: 'entry',
+            namespace: 'one-css-entry',
+          }))
+          builder.onLoad({ filter: /^entry$/, namespace: 'one-css-entry' }, () => ({
+            contents: `import styles from ${JSON.stringify(id)}; export default styles;`,
+            loader: 'js',
+          }))
+        },
+      },
+      css.plugin,
+    ],
+  })
+  if (!result.success) throw new AggregateError(result.logs, `CSS build failed: ${id}`)
+  if (!result.metafile) throw new Error(`CSS build omitted metadata: ${id}`)
+  return {
+    outputs: result.outputs.map(({ path, kind, type }) => ({ path, kind, type })),
+    inputs: [
+      ...new Set([
+        ...Object.keys(result.metafile.inputs),
+        ...[...css.watchFiles.values()].flat(),
+        ...[...nativeAssets.values()].map(({ file }) => file),
+      ]),
+    ],
+    watchDirectories: [...new Set([...css.watchDirectories.values()].flat())],
+    nativeAssets: Object.fromEntries(nativeAssets),
+  }
+}
+
+export function createServerCss(): CompilerPlugin {
+  const resolveCss = createModuleResolver()({
+    conditionNames: ['style', 'import', 'default'],
+    extensions: ['.css'],
+  })
+  const importedFromCss = new Set<string>()
+  return {
+    name: 'one:server-css',
+    resolve(specifier, importer) {
+      if (!importer.endsWith('.css')) return
+      const target = specifier.split(/[?#]/, 1)[0]
+      if (!target.endsWith('.css')) return
+      const resolved = resolveCss(importer, target).path
+      if (resolved) importedFromCss.add(resolved)
+    },
+    load: {
+      filter: /\.css$/,
+      run(id, _environment, kind) {
+        if (kind === 'file' && !id.endsWith('.module.css') && !importedFromCss.has(id))
+          return { contents: 'export default {}', loader: 'js' }
+      },
+    },
+  }
+}
 
 type NativeStylesheets = {
   registry: string
@@ -28,7 +130,6 @@ export function createWebCss(
 ) {
   const assets = new Map<string, Blob>()
   const styles = new Map<string, string>()
-  const execute = promisify(execFile)
   const plugin: CompilerPlugin = {
     name: 'one:web-css',
     load: {
@@ -41,31 +142,14 @@ export function createWebCss(
         }
         const outdir = await mkdtemp(join(tmpdir(), 'one-css-'))
         try {
-          const args: Parameters<typeof buildStylesheet> = [
+          const result = await buildStylesheet(
             id,
             outdir,
             root,
             publicDir ?? 'public',
             environment.mode,
             native ? 'native' : 'web',
-          ]
-          let result: CssBuildOutput
-          // the browser dev graph loads styles outside a bun build hook.
-          if (
-            environment.name === 'web' &&
-            environment.consumer === 'client' &&
-            !native
-          ) {
-            const { buildStylesheet } = await import('./webCssBuild')
-            result = await buildStylesheet(...args)
-          } else {
-            const { stdout } = await execute(
-              bunExecutable,
-              [frameworkModule('packages/one-bundler/src/webCssBuild'), ...args],
-              { env: bunEnvironment(), maxBuffer: 8 * 1024 * 1024 },
-            )
-            result = JSON.parse(stdout)
-          }
+          )
           const js = result.outputs.find((output) => output.kind === 'entry-point')
           const css = result.outputs.find((output) => output.type.startsWith('text/css'))
           if (!js || !css) throw new Error(`CSS build omitted output: ${id}`)

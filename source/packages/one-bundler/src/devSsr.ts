@@ -14,6 +14,7 @@ import { loaderClient } from './loaderClient'
 import { loaderSearchSchemas } from './loaderSearchSchemas'
 import { createModuleGraph, trackModuleGraph } from './moduleGraph'
 import { createModuleResolver } from './moduleResolver'
+import { postcssPlugin } from './postcss'
 import { rawResource } from './rawResource'
 import { createRouteDiscovery } from './routeDiscovery'
 import { createServerFileUrls } from './serverFileUrls'
@@ -24,7 +25,7 @@ import { createUrlResource } from './urlResource'
 import { userBunPlugins } from './userBunPlugins'
 import { webAliases } from './webAliases'
 import { createWebBackground } from './webBackground'
-import { createWebCss } from './webCss'
+import { createServerCss } from './webCss'
 import { resolveWebRenderer } from './webEntry'
 import { webEnvironment } from './webEnvironment'
 import { webPlatform } from './webPlatform'
@@ -171,7 +172,8 @@ export async function createDevSsr(options: {
       environmentAliases(root, options.oneOptions.alias),
       loaderClient(root, routerRoot, options.oneOptions.alias, platformFiles),
       createWebBackground({ root, development: true }).plugin,
-      createWebCss(root, options.publicDir).plugin,
+      createServerCss(),
+      postcssPlugin(root, 'development'),
       loaderSearchSchemas(root, routerRoot, () => discoverRoutes().info.manifest),
       environmentGuard(options.oneOptions.environmentGuards),
       imageData(root, options.publicDir ?? 'public'),

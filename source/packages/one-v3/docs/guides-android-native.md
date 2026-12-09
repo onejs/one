@@ -63,14 +63,14 @@ one build --target android --outdir ./build-android
 one build --target android-x86_64 --outdir ./build-android-x86
 ```
 
-The installed CLI uses the prebuilt Android runtime, which includes the built-in Compose controls and selects the drawing host when needed. App-authored Kotlin modules and routes, Firebase push and the on-device language model require building the app and its Android host together from source.
+The installed CLI uses a prebuilt Android runtime when the release includes one, or a local slice passed with `--runtime /path/to/runtime` (built from source on Linux `x86_64`). Published releases currently ship Apple, headless and Stage runtimes only. App-authored Kotlin modules and routes, Firebase push and the on-device language model require building the app and its Android host together from source.
 
-The build writes `app.apk`, signed with a debug key it generates. It does not yet make an App Bundle or sign with a release key, so a Play Store upload is not possible yet. Set `ONE_SERVER_URL` to your HTTPS origin when you build so loaders and API calls reach your server.
+The build writes `./build-android/android/app.apk` (or `./build-android/android-x86_64/app.apk`), signed with a debug key it generates. It does not yet make an App Bundle or sign with a release key, so a Play Store upload is not possible yet. Set `ONE_SERVER_URL` to your HTTPS origin when you build so loaders and API calls reach your server.
 
 Run `*.one.test.ts` suites on a device or emulator with `one test`:
 
 ```bash
-one test --target android --device <ADB_SERIAL> --bundle-id com.example.myapp --app ./build-android/app.apk
+one test --target android --device <ADB_SERIAL> --bundle-id com.example.myapp --app ./build-android/android/app.apk
 ```
 
 Add `--fps` to record frame rate, p95 frame time, and CPU metrics during test interactions.

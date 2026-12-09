@@ -406,6 +406,12 @@ export async function openWebSuite(executable: string, url: URL, fps: boolean) {
       try {
         await navigate(cdp, new URL(options.path ?? '/', url), options, errors)
         await afterFrames(page, 2)
+        await waitFor(
+          () =>
+            page.evaluate(() => !document.querySelector('[data-one-stage-mirror=""]')),
+          30_000,
+          'Timed out waiting for the Stage to render',
+        )
         const startFrames = fps ? await frameSampler(page, cdp) : undefined
         const performance = await startFrames?.()
         const locator = webLocators(cdp)

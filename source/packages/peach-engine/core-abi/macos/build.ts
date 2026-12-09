@@ -624,7 +624,13 @@ if (runtimeOut) {
       : undefined,
     calendar: app?.options.native ? app.options.native.app?.calendar : undefined,
     speech: app?.options.native ? app.options.native.app?.speech : undefined,
-    urlSchemes: values['url-scheme'],
+    urlSchemes: [
+      ...new Set([
+        ...(values['url-scheme'] ?? []),
+        ...(app?.options.native ? [app.options.native.app?.scheme ?? []].flat() : []),
+        ...[app?.options.router?.linking?.scheme ?? []].flat(),
+      ]),
+    ],
     icon: (app?.options.native ? app.options.native.app?.icon : undefined) ?? config.icon,
     projectRoot: config.projectRoot,
     nativeRoutePackage: app?.nativeRoutePackage,

@@ -165,6 +165,9 @@ export function mountStage(
     nodes: new WeakMap(),
     editors: new WeakMap(),
   }
+  // browser metrics of transparent stand-ins, not the painted layout; one verify skips it
+  // and waits for it to leave '' (loading) for 'ready' or 'failed'
+  mirror.root.dataset.oneStageMirror = ''
   Object.assign(mirror.root.style, {
     gridArea: '1 / 1',
     position: 'relative',
@@ -196,6 +199,7 @@ export function mountStage(
   }
   let ready = false
   const fail = (message: string) => {
+    mirror.root.dataset.oneStageMirror = 'failed'
     if (!ready) stop()
     reportError(message)
   }
@@ -242,8 +246,10 @@ export function mountStage(
     'message',
     (event: MessageEvent<FromStage>) => {
       const message = event.data
-      if (message.type === 'ready') ready = true
-      else if (message.type === 'error') fail(message.message)
+      if (message.type === 'ready') {
+        ready = true
+        mirror.root.dataset.oneStageMirror = 'ready'
+      } else if (message.type === 'error') fail(message.message)
       else if (message.type === 'audio') audio.receive(message)
       else if (message.type === 'accessibility') {
         tree = message.nodes

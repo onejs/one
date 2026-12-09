@@ -60,7 +60,9 @@ export async function auditWeb(
     page.evaluate((factor) => {
       const elements = [...document.querySelectorAll<HTMLElement>('body *')].filter(
         (element) =>
-          element instanceof HTMLElement && element.getClientRects().length > 0,
+          element instanceof HTMLElement &&
+          element.getClientRects().length > 0 &&
+          !element.closest('[data-one-stage-mirror]'),
       )
       if (factor !== 1) {
         const sizes = elements.map((element) =>

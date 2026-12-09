@@ -17,7 +17,7 @@ One's documentation is in `.one/docs/`. Read `.one/docs/stage-and-skins.md` firs
 ## Check every change
 
 1. `one check` reports JSX, CSS, import and type errors.
-2. `one test --runtime .one/stage` runs the `*.one.test.ts` files against the Stage runtime.
+2. `one test` runs the `*.one.test.ts` files against the Stage runtime.
 3. `one verify` builds the production web app, runs the tests, and audits accessibility, overflow and scrolling.
 
 `one dev` runs the app with hot reload.

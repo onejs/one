@@ -1,57 +1,57 @@
 {
-  "version": "3.2.1",
+  "version": "3.2.2",
   "distTag": "latest",
   "origin": "https://r2.sootsim.com",
   "pin": {
     "format": 1,
-    "sourceCommit": "3bd422e86c1baf75480e28356427d6687b7b051a",
+    "sourceCommit": "cf184613a37adfb6255b0cb5237552662860c030",
     "artifacts": [
       {
         "name": "one-native-compiler-0.0.0.tgz",
-        "size": 5405882,
-        "sha256": "790faff8ddc0f41af80323a735fbc302c4a77ea905de5742573b5d029eb2cae5"
+        "size": 5402999,
+        "sha256": "d92d2dc79642ccd23de198b3798d19877f68ba561afe15ad89128b3c73630e59"
       },
       {
         "name": "one-runtime-iphoneos-arm64-0.0.0.tgz",
-        "size": 166998910,
-        "sha256": "37d7fd93b85381f99f61d084a3ef30df1379a1677078b1ce48bd8afc1c3d1913"
+        "size": 166998691,
+        "sha256": "396d379194227c98e1852823e94ff73cb9200aa0616b4716d0ca7b6733e9d152"
       },
       {
         "name": "one-runtime-iphonesimulator-arm64-0.0.0.tgz",
-        "size": 167490982,
-        "sha256": "79bb071a3c30a0997dea01e0e153683abd32f07114f10f20d225c641987754d7"
+        "size": 167490755,
+        "sha256": "35974029008d07d3f217b4877cabe04d832459e044bb6d35f1f0b1a7c3424a57"
       },
       {
         "name": "one-runtime-macosx-arm64-0.0.0.tgz",
-        "size": 112693404,
-        "sha256": "fdd05179f4b2c0ea7352911ab9dbdf60e529be88f0c6063730d3fcb65a917b4b"
+        "size": 112693273,
+        "sha256": "1ef33e9ee9ebb61918968c9d76159973270dd4951638a6060c86b03593eea7d9"
       },
       {
-        "name": "one-headless-runtime-703debe8f4c13dce.tgz",
-        "size": 3994058,
-        "sha256": "9124780ecda33df4f0b862c3bba8ffd96597d41ad6dafc30b8401422ab6f0abf"
+        "name": "one-headless-runtime-3ebd851174a3c721.tgz",
+        "size": 3994069,
+        "sha256": "a533fa86a23a9ad3a0aca1f33c1ebde4da157049288864dc5c4ea7d7e7c67273"
       },
       {
-        "name": "one-stage-runtime-a855bd904d6accfe.tgz",
-        "size": 4276552,
-        "sha256": "15d7f120c8ceb494b4554bca316e691e3b9aaea8cee77c9b8632ef3395797f7b"
+        "name": "one-stage-runtime-235684354ffa6aea.tgz",
+        "size": 4276653,
+        "sha256": "655322436f1ebce58f77a5eb376e2b2487cf81828122542d9c738d705ebcae88"
       }
     ],
     "runtimes": [
       {
         "sdk": "iphoneos",
-        "fingerprint": "f2aef84d3947cfd3c53d1d5cde8d50da8a4d55a55aaadd417a650429c3fccb2c",
-        "archive": "37d7fd93b85381f99f61d084a3ef30df1379a1677078b1ce48bd8afc1c3d1913"
+        "fingerprint": "0a2fcfdddc3086cef440a914df546b0ecc3e91b37e6c187d2c93e4e45507b642",
+        "archive": "396d379194227c98e1852823e94ff73cb9200aa0616b4716d0ca7b6733e9d152"
       },
       {
         "sdk": "iphonesimulator",
-        "fingerprint": "02e55fa1e7827ec8eaa5028c981585a123daab79bf58671bb386b176a3ba429b",
-        "archive": "79bb071a3c30a0997dea01e0e153683abd32f07114f10f20d225c641987754d7"
+        "fingerprint": "99adb6e8dd33861c40be41227361075c18ce3748593df6a7d6810977a1b202d5",
+        "archive": "35974029008d07d3f217b4877cabe04d832459e044bb6d35f1f0b1a7c3424a57"
       },
       {
         "sdk": "macosx",
-        "fingerprint": "7b88feccb77856141fb6d604d6803712403da9b23fe9ab0c1f79fcd981e39a5a",
-        "archive": "fdd05179f4b2c0ea7352911ab9dbdf60e529be88f0c6063730d3fcb65a917b4b"
+        "fingerprint": "e5375106e6ac8b73c133a628f02509dd680e0bff900b915b440239ea18dcb78d",
+        "archive": "1ef33e9ee9ebb61918968c9d76159973270dd4951638a6060c86b03593eea7d9"
       }
     ],
     "peachControls": {
@@ -62,17 +62,17 @@
     {
       "name": "one-darwin-arm64",
       "size": 156070386,
-      "sha256": "affe8cb9f20ce34d5c54262e0a03008c8342d097d6bd801ab9690b5e64dd6585"
+      "sha256": "1a422e1579e13a9054808776b67ec1027c896da673428872c276140ce24aaea4"
     },
     {
       "name": "one-linux-x64",
       "size": 179747576,
-      "sha256": "e8bfcf141a7e7fc5ac6b6050aed73c9bffa7f648122886f2a5bf3eb5e6b2d928"
+      "sha256": "89b47677bc49f0499eb5f14a0ef2f3003a1d8c213533391acd5363a755c509ba"
     },
     {
       "name": "one-linux-arm64",
       "size": 180276864,
-      "sha256": "b475bccbb22fb313e5c8ee9a92123bb82dc63ca4be0de31aa612dbb3357a5b4b"
+      "sha256": "d388b4b81be3011eac67f5b8b7b2f8e8c5ff7222b41a39779aed9ac1c284ebce"
     }
   ]
 }

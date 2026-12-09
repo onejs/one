@@ -17,6 +17,7 @@ import { readDOMText, TextCommand, writeDOMSelection } from '@one/runtime/web/do
 import { installDOMGlobals } from '@one/runtime/web/dom-window'
 import {
   createRoot,
+  onReactRenderError,
   type PeachInstance,
   type PeachRoot,
 } from '@one/runtime/web/react-client'
@@ -256,6 +257,15 @@ export function runStage(app: () => ReactNode, runtime: StageRuntime) {
       },
     })
     const root = createRoot(core, surface)
+    // an uncaught render error unmounts the app, so the page reports it
+    onReactRenderError((error, caught) => {
+      if (!caught)
+        send({
+          type: 'error',
+          message:
+            error instanceof Error ? (error.stack ?? error.message) : String(error),
+        })
+    })
     installDOMGlobals(viewport)
     installDOMFilePicker(
       (accept, multiple) =>
@@ -268,6 +278,7 @@ export function runStage(app: () => ReactNode, runtime: StageRuntime) {
     sampleValuesOnFrames((sample) => requestAnimationFrame(sample))
     // the page mirrors the accessibility tree after each commit or resize
     let mirrored = -1
+    let rendered = false
     let tree = ''
     let editorBounds: StageAccessible[] = []
     let revision = 0
@@ -400,6 +411,11 @@ export function runStage(app: () => ReactNode, runtime: StageRuntime) {
           )
         })
       ) {
+        // ready means the app's first render committed, so a test sees its content
+        if (!rendered && root.commits > 0) {
+          rendered = true
+          send({ type: 'ready' })
+        }
         mirrored = root.commits
         const nodes = accessibleTree(root, core, textNodes)
         editorBounds = nodes.filter((item) => item.editor)
@@ -445,7 +461,6 @@ export function runStage(app: () => ReactNode, runtime: StageRuntime) {
       requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
-    send({ type: 'ready' })
   }
 
   let receiveAudio: ReturnType<typeof connectStageAudio> | undefined

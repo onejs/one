@@ -8,6 +8,7 @@ import { decodeAssetPath } from '@one/bundler/file-assets'
 import { imageData } from '@one/bundler/image-data'
 import { importMetaGlob } from '@one/bundler/import-meta-glob'
 import { loaderClient } from '@one/bundler/loader-client'
+import { postcssPlugin } from '@one/bundler/postcss'
 import { loadOneOptions, loadProjectRoutes } from '@one/bundler/project-options'
 import { rawResource } from '@one/bundler/raw-resource'
 import { resolveEditorFilePath, sourceInspector } from '@one/bundler/source-inspector'
@@ -373,11 +374,14 @@ export async function createWebDevServer(options: {
       platformFiles,
       ...environment.plugins,
     ]
+    const workerPlugins = plugins.map((plugin) =>
+      plugin === css.plugin ? postcssPlugin(root, 'development') : plugin,
+    )
     loadWorker = async (file) => {
       if (!background.workers.has(file)) return
       const outputs = await background.bundle({
         files: [file],
-        plugins,
+        plugins: workerPlugins,
         conditions: oneOptions.bun?.conditions,
         define: { __DEV__: 'true', ...environment.define },
       })

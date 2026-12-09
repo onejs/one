@@ -6187,23 +6187,26 @@ function createOneRenderer() {
             __peachCall('renderHighlights', JSON.stringify(highlights))
         },
       },
-      onCaughtError: reportReactRenderError,
-      onUncaughtError: reportReactRenderError,
+      onCaughtError: reportCaughtRenderError,
+      onUncaughtError: reportUncaughtRenderError,
     },
   )
 }
 
-const renderErrorListeners = new Set<(error: unknown) => void>()
+type RenderErrorListener = (error: unknown, caught: boolean) => void
+const renderErrorListeners = new Set<RenderErrorListener>()
 
-export function onReactRenderError(listener: (error: unknown) => void) {
+export function onReactRenderError(listener: RenderErrorListener) {
   renderErrorListeners.add(listener)
   return () => void renderErrorListeners.delete(listener)
 }
 
-function reportReactRenderError(error: unknown) {
-  for (const listener of renderErrorListeners) listener(error)
+function reportReactRenderError(error: unknown, caught: boolean) {
+  for (const listener of renderErrorListeners) listener(error, caught)
   console.error(error)
 }
+const reportCaughtRenderError = (error: unknown) => reportReactRenderError(error, true)
+const reportUncaughtRenderError = (error: unknown) => reportReactRenderError(error, false)
 
 export function findHostInstance(component: unknown): PeachInstance | null {
   const instance = oneRenderer?.findHostInstance(component)
@@ -6285,8 +6288,8 @@ export function createRoot(
       false,
       null,
       '',
-      reportReactRenderError,
-      reportReactRenderError,
+      reportUncaughtRenderError,
+      reportCaughtRenderError,
       (error) => console.error(error),
       () => {},
       null,

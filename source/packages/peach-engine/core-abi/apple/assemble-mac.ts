@@ -118,6 +118,9 @@ export async function assembleInstalledMacApp({
       recursive: true,
     })
   const appName = manifest.displayName
+  const urlSchemes = [
+    ...new Set([manifest.scheme ?? [], app.options.router?.linking?.scheme ?? []].flat()),
+  ]
   const bundle = assembleMacOSApp({
     output,
     appName,
@@ -129,6 +132,7 @@ export async function assembleInstalledMacApp({
     trackingUsage: manifest.ios.infoPlist?.NSUserTrackingUsageDescription,
     cameraUsage: manifest.imagePicker?.camera,
     speech: manifest.speech,
+    urlSchemes,
     icon: manifest.icon,
     projectRoot: root,
     nativeRoutePackage: app.nativeRoutePackage,
