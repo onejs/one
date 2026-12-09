@@ -206,6 +206,7 @@ public:
         const int height = blurH + topPad + bottomPad;
         if (width <= 0 || height <= 0) return nullptr;
         const float lowSigma = static_cast<float>(std::max(0.01, sigma * scale));
+#if defined(SK_GRAPHITE)
         if (scale >= 0.999 && leftPad == 0 && topPad == 0 && rightPad == 0 && bottomPad == 0 &&
             lowSigma <= 2.0f) {
             sk_sp<SkSurface> target = scratch(parent, blurW, blurH);
@@ -223,6 +224,7 @@ public:
                 return peach_surface_snapshot::take(std::move(target));
             }
         }
+#endif
         // one pass box-filters the crop to the blur resolution and one more
         // blurs it there, reading the box image with clamped edges
         const float ratio = static_cast<float>(1 / scale);
@@ -236,12 +238,19 @@ public:
                 boxDownsample()->makeShader(SkData::MakeWithCopy(uniforms, sizeof(uniforms)), child);
         if (!source) return nullptr;
         const SkIRect content = SkIRect::MakeWH(width, height);
+#if defined(SK_GRAPHITE)
         SkRuntimeEffectBuilder gaussian(sk_ref_sp(smallGaussian()));
         gaussian.uniform("sigma") = lowSigma;
         sk_sp<SkImageFilter> filter = SkImageFilters::RuntimeShader(
                 gaussian, std::ceil(3 * lowSigma), "src",
                 SkImageFilters::Crop(SkRect::Make(content), SkTileMode::kClamp,
                                      SkImageFilters::Shader(std::move(source))));
+#else
+        sk_sp<SkImageFilter> filter = SkImageFilters::Blur(
+                lowSigma, lowSigma, SkTileMode::kClamp,
+                SkImageFilters::Crop(SkRect::Make(content), SkTileMode::kClamp,
+                                     SkImageFilters::Shader(std::move(source))));
+#endif
         if (!filter) return nullptr;
         const SkIRect subset = SkIRect::MakeXYWH(leftPad, topPad, blurW, blurH);
         SkIRect out;
@@ -270,6 +279,7 @@ public:
         if (!parent || !sharp || width <= 0 || height <= 0) return nullptr;
         const int sigmaKey = static_cast<int>(std::round(std::max(0.0, sigma) * 10));
         const float rounded = static_cast<float>(sigmaKey) / 10.0f;
+#if defined(SK_GRAPHITE)
         // small isotropic narrow blurs fit in smallGaussian's [-6,6] 2D kernel in one pass
         // instead of Graphite's 2-pass blur + target composite (3 passes).
         if (rounded <= 2.0f) {
@@ -290,6 +300,7 @@ public:
                 return peach_surface_snapshot::take(std::move(target));
             }
         }
+#endif
         sk_sp<SkImageFilter>& filter = filters_[sigmaKey];
         if (!filter) {
             filter = SkImageFilters::Blur(rounded, rounded, SkTileMode::kClamp, nullptr);

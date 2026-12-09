@@ -260,15 +260,10 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
           path: join(onePlatform, 'syncInstaller.plain.ts'),
         }
       if (plainAndroid) {
-        // plain android has no audio service, so skin cues take the player
-        // that plays only where an Audio element exists
-        if (
-          specifier === './skinSoundPlayer' &&
-          importer === join(oneSource, 'skin/index.tsx')
-        )
+        if (specifier === './hybrid' && dirname(importer) === join(onePlatform, 'audio'))
           return {
             kind: 'file',
-            path: join(oneSource, 'skin/skinSoundPlayer.ts'),
+            path: join(onePlatform, 'audio/hybrid.plain.android.ts'),
           }
         if (
           specifier === './runtime.native' &&
@@ -331,7 +326,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
             plain ? 'index.plain.ios.ts' : 'index.native.ts',
           ),
         }
-      if (platform === 'macos') {
+      if (platform === 'macos' || plain) {
         if (
           specifier === '../serviceDriver.native' &&
           resolve(dirname(importer), specifier) ===

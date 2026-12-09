@@ -5,6 +5,9 @@ import type { OneUpdatesManifest } from './contract'
 export function parseUpdatesPublish(args: string[]) {
   const { values } = parseOneOptions('updates', args)
   if (!values.out || !values['signing-key']) throw new Error(oneCommandUsage('updates'))
+  const target = values.target ?? 'ios'
+  if (target !== 'ios' && target !== 'android')
+    throw new Error('--target must be ios or android')
   const metadata = Object.fromEntries(
     (values.metadata ?? []).map(
       (entry): [string, OneUpdatesManifest['metadata'][string]] => {
@@ -28,6 +31,7 @@ export function parseUpdatesPublish(args: string[]) {
     ),
   )
   return {
+    target,
     root: resolve(values.root),
     out: values.out,
     signingKey: values['signing-key'],

@@ -3,6 +3,7 @@ import { androidLinking as Linking, openShare } from '@one/runtime/android/navig
 import { AppIcon } from '../platform/app-icon/plain.android'
 import { appIdentity } from '../platform/app-info/identity'
 import { AppState } from '../platform/appState.android'
+import { Audio } from '../platform/audio/index.native'
 import { Browser } from '../platform/browser/plain.android'
 import { Clipboard } from '../platform/clipboard/plain.android'
 import { DocumentPicker } from '../platform/document-picker/plain.android'
@@ -32,6 +33,11 @@ import type { AppInfo as AppInfoApi, InstalledApp } from '../platform/app-info/t
 export * from './appShared.native'
 export { getImageSize } from '@one/runtime/android/image-loader'
 export { useFonts } from '../platform/fonts/plain.android'
+export {
+  useAudioPlayer,
+  useAudioPlayerStatus,
+  useAudioSampleListener,
+} from '../platform/audio/hooks'
 export type {
   GestureEvent,
   GesturePlan,
@@ -126,7 +132,7 @@ export const AppInfo: AppInfoApi = Object.freeze({
   },
 })
 
-const Updates = /* @__PURE__ */ createNativeUpdates(() => undefined)
+const Updates = /* @__PURE__ */ createNativeUpdates(() => globalThis.__oneAndroidUpdates)
 
 const openSettings: () => Promise<void> = openAndroidSettings
 
@@ -136,6 +142,7 @@ export const One = /* @__PURE__ */ Object.freeze({
   AppIcon,
   AppInfo,
   AppState,
+  Audio,
   Browser,
   Clipboard,
   DocumentPicker,

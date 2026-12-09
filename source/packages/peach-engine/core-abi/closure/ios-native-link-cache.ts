@@ -181,6 +181,25 @@ export function oneRuntimeSourceKey(framework: string, commit?: string) {
   return iosFrameworkSourceKey(framework, [onePlatformRoot], commit)
 }
 
+// the Android runtime compiles the same framework inputs, its own host and no Apple host
+const NON_ANDROID_RUNTIME_PREFIXES = [
+  ...NON_IOS_RUNTIME_PREFIXES.filter((prefix) => !prefix.endsWith('/android/')),
+  'packages/peach-engine/core-abi/apple/',
+  'packages/peach-engine/core-abi/ios/',
+  'packages/peach-engine/core-abi/macos/',
+]
+
+export function oneAndroidRuntimeSourceKey(framework: string, commit?: string) {
+  return trackedInputs(
+    framework,
+    [...frameworkInputs, onePlatformRoot],
+    (path) =>
+      !path.endsWith('.md') &&
+      !NON_ANDROID_RUNTIME_PREFIXES.some((prefix) => path.startsWith(prefix)),
+    commit,
+  )
+}
+
 export function iosNativeSourceKey(
   framework: string,
   app: string,

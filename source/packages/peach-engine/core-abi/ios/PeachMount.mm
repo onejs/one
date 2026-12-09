@@ -1995,6 +1995,10 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
     container = [kinds[kind] new];
     _containers[node] = container;
   }
+  // a native host places a container's children in its own geometry, so clips
+  // above the container never cull them (a sheet presents its content elsewhere)
+  if (!existed)
+    peach_core_impl::layersSetPlatformFact(_core, node, peach_core_impl::LayerPlatformFact::placement, true);
   PeachContainerEmit containerEmit = emit;
   if ([container isKindOfClass:PeachNavigation.class] ||
       [container isKindOfClass:PeachTabs.class] ||
@@ -3859,6 +3863,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     } else {
       [container detach];
       _containers.erase(node);
+      peach_core_impl::layersSetPlatformFact(_core, node, peach_core_impl::LayerPlatformFact::placement, false);
       [_cssColoredControls removeObject:key];
       [_cssTextControls removeObject:key];
     }

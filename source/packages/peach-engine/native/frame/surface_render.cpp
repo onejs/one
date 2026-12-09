@@ -585,7 +585,7 @@ double surfaceRenderPass(int pass) {
       const int style = r.stamp;
       r.stamp = peach_paint_epoch(style & 1, style & 2, style & 4, (style >> 3) & 1);
     }
-    r.fontGeneration = peach_text::fontPaintGeneration();
+    r.fontGeneration = peach_text::fontPaintGeneration(peach_text::widgetFontScope());
     r.fonts = peach_font_frame(0, r.fonts, 0, 0);
     r.scale = classificationContext.scale;
   }
@@ -656,6 +656,11 @@ double surfaceRenderPass(int pass) {
   frame.imageOwner = r.imageOwner;
   frame.rootWalks = false;
   if (pass == kFrame) {
+#if !defined(SK_GRAPHITE)
+    // headless and ganesh lack the graphite frame queue, so arming would paint
+    // in runArmed and fail on submit before renderMarked repaints the surface.
+    return 1;
+#endif
     const bool debug = composite || (input & (kInputCensus | kInputCull | kInputDamage |
         kInputForceBoundary | kInputPaintBoundaries | kInputNoBackdrop | kInputImageAudit));
     const uint32_t eligible = static_cast<uint32_t>(r.eligibility) | (frame.damageId != 0) |

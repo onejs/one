@@ -55,6 +55,7 @@ export const gradientControls: Control[] = [
     )`,
     standaloneLayer: {
       type: 'CAGradientLayer',
+      clear: 'layer.colors = nil',
       update: `let colors = model.colors.compactMap(oneNativeLinearGradientColor).map { UIColor($0).cgColor }
     // a gradient layer draws nothing for one color, where SwiftUI fills with it
     layer.colors = colors.count == 1 ? [colors[0], colors[0]] : colors

@@ -668,10 +668,6 @@ remover and never fires.
 | Background | Audio mode | Foreground service | Tab must stay open |
 | Mic setup | Usage text | Runtime permission | Browser prompt |
 
-The Android column describes the React Native host (`native.reactNative:
-true`). The default Android host does not include `One.Audio` or the audio
-hooks yet.
-
 ## Limits and gotchas
 
 - **The singleton plays one thing at a time.** A new `play` replaces the

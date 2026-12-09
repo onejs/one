@@ -395,7 +395,7 @@ import UIKit
 struct OneNativeToolbarEntry: Identifiable {
   enum Kind { case item, group, spacer, defaultItem }
 
-  let id: ObjectIdentifier
+  let id: UUID
   let kind: Kind
   let placement: String
   let sizing: String
@@ -492,6 +492,9 @@ private struct OneNativeToolbarMarkerContent: View {
 @objcMembers
 public final class OneNativeToolbarMarkerView: OneNativeContainerView {
   private let model: OneNativeToolbarMarkerModel
+  // fresh SwiftUI identity per mount and placement move so recycled Fabric
+  // markers or Duo fold/unfold placement flips never reuse a stale bar item
+  private var entryID = UUID()
 
   public init() {
     let model = OneNativeToolbarMarkerModel()
@@ -505,8 +508,8 @@ public final class OneNativeToolbarMarkerView: OneNativeContainerView {
 
   public func configure(kind: String, placement: String, sizing: String, label: String, systemImage: String, defaultItem: String) {
     var changed = false
-    if model.kind != kind { model.kind = kind; changed = true }
-    if model.placement != placement { model.placement = placement; changed = true }
+    if model.kind != kind { model.kind = kind; entryID = UUID(); changed = true }
+    if model.placement != placement { model.placement = placement; entryID = UUID(); changed = true }
     if model.sizing != sizing { model.sizing = sizing; changed = true }
     if model.label != label { model.label = label; changed = true }
     if model.systemImage != systemImage { model.systemImage = systemImage; changed = true }
@@ -522,12 +525,26 @@ public final class OneNativeToolbarMarkerView: OneNativeContainerView {
   public func setOnEntryChange(_ callback: (() -> Void)?) { model.onEntryChange = callback }
   public func setOnSDKEvent(_ callback: ((String, String) -> Void)?) { model.onSDKEvent = callback }
 
+  public override func reset() {
+    entryID = UUID()
+    model.onEntryChange = nil
+    model.onSDKEvent = nil
+    model.kind = "item"
+    model.placement = "automatic"
+    model.sizing = "flexible"
+    model.label = ""
+    model.systemImage = ""
+    model.defaultItem = ""
+    model.swiftStyle = OneNativeStyle()
+    super.reset()
+  }
+
   func entry() -> OneNativeToolbarEntry {
     let kind: OneNativeToolbarEntry.Kind =
       model.kind == "group" ? .group : model.kind == "spacer" ? .spacer
         : model.kind == "defaultItem" ? .defaultItem : .item
     return OneNativeToolbarEntry(
-      id: ObjectIdentifier(self),
+      id: entryID,
       kind: kind,
       placement: model.placement,
       sizing: model.sizing,

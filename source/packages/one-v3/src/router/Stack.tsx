@@ -1004,7 +1004,7 @@ function LayoutStack(props: StackLayoutProps) {
 const emptyEntryMap = new Map<string, never>()
 const emptyAdoptedMap = new Map<string, readonly ScreenEntry[]>()
 
-export function WebToolbarPickers({
+export function WebToolbarItems({
   screen,
   canGoBack = false,
 }: {
@@ -1014,13 +1014,14 @@ export function WebToolbarPickers({
   const { options } = screen
   if (options.headerShown === false) return null
   const context = { canGoBack, tintColor: options.headerTintColor ?? 'currentColor' }
-  const pickers = [
+  const items = [
     ...(options.unstable_headerLeftItems?.(context) ?? []),
     ...(options.unstable_headerRightItems?.(context) ?? []),
   ].filter(
-    (item): item is Extract<HeaderItem, { type: 'picker' }> => item.type === 'picker',
+    (item): item is Extract<HeaderItem, { type: 'picker' | 'button' }> =>
+      item.type === 'picker' || item.type === 'button',
   )
-  if (!pickers.length) return null
+  if (!items.length) return null
   return (
     <div
       style={{
@@ -1031,38 +1032,60 @@ export function WebToolbarPickers({
         padding: 8,
       }}
     >
-      {pickers.map(({ identifier, selectedIndex, items }, group) => (
-        <div
-          key={group + '-' + identifier}
-          role="group"
-          style={{
-            display: 'inline-flex',
-            borderRadius: 8,
-            padding: 2,
-            backgroundColor: 'color-mix(in srgb, CanvasText 12%, Canvas)',
-          }}
-        >
-          {items.map(({ label, disabled, onClick }, index) => (
-            <button
-              key={index + '-' + label}
-              type="button"
-              aria-pressed={index === selectedIndex}
-              disabled={disabled}
-              onClick={onClick}
-              style={{
-                font: 'inherit',
-                padding: '4px 12px',
-                color: 'inherit',
-                border: 0,
-                borderRadius: 6,
-                backgroundColor: index === selectedIndex ? 'Canvas' : 'transparent',
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      ))}
+      {items.map((item, group) =>
+        item.type === 'button' ? (
+          <button
+            key={group + '-' + item.label}
+            type="button"
+            aria-label={item['aria-label']}
+            data-testid={item.identifier}
+            disabled={item.disabled}
+            onClick={item.onClick}
+            style={{
+              font: 'inherit',
+              padding: '4px 12px',
+              color: typeof item.tintColor === 'string' ? item.tintColor : 'inherit',
+              border: 0,
+              borderRadius: 8,
+              backgroundColor: 'color-mix(in srgb, CanvasText 12%, Canvas)',
+            }}
+          >
+            {item.label}
+          </button>
+        ) : (
+          <div
+            key={group + '-' + item.identifier}
+            role="group"
+            style={{
+              display: 'inline-flex',
+              borderRadius: 8,
+              padding: 2,
+              backgroundColor: 'color-mix(in srgb, CanvasText 12%, Canvas)',
+            }}
+          >
+            {item.items.map(({ label, disabled, onClick }, index) => (
+              <button
+                key={index + '-' + label}
+                type="button"
+                aria-pressed={index === item.selectedIndex}
+                disabled={disabled}
+                onClick={onClick}
+                style={{
+                  font: 'inherit',
+                  padding: '4px 12px',
+                  color: 'inherit',
+                  border: 0,
+                  borderRadius: 6,
+                  backgroundColor:
+                    index === item.selectedIndex ? 'Canvas' : 'transparent',
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ),
+      )}
     </div>
   )
 }
@@ -1103,7 +1126,7 @@ export function WebStackScreens({
   return (
     <>
       {base && base === top && (
-        <WebToolbarPickers screen={base} canGoBack={baseIndex > 0} />
+        <WebToolbarItems screen={base} canGoBack={baseIndex > 0} />
       )}
       {base && (
         <NavigatorScreens

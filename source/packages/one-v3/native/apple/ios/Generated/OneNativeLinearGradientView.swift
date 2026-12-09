@@ -20,6 +20,7 @@ private final class LinearGradientModel: ObservableObject {
 
   private var model = LinearGradientModel()
   public override class var layerClass: AnyClass { CAGradientLayer.self }
+  private var controller: OneNativeHostingController<OneNativeStandalone<LinearGradientContent>>?
   public override init(frame: CGRect) { super.init(frame: frame) }
   required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
   public func configureAccessibility(_ label: String, hint: String, value: String, identifier: String) {
@@ -34,6 +35,7 @@ private final class LinearGradientModel: ObservableObject {
       let nextRows = next.sdkModifiers.filter { $0.first?.hasPrefix("listRow") == true }
       model.swiftStyle = next
       if previousRows != nextRows { compositionParent?.refreshRow(for: self) }
+      updateHost()
     }
   }
   public func configure(_ locations: String, startPoint: String, endPoint: String) {
@@ -56,6 +58,7 @@ private final class LinearGradientModel: ObservableObject {
   // composed, activation follows the parent: a subtree mounted before root attachment
   // stays silent until the root attaches.
   public func composeInto(_ parent: OneNativeCompositionParent) {
+    controller?.detach(); controller = nil
     compositionParent = parent
     applyStandaloneAccessibility()
     bindCallbacks()
@@ -72,8 +75,11 @@ private final class LinearGradientModel: ObservableObject {
   private func updateHost() {
     // composed views never join the view hierarchy, so their own layer never draws
     guard compositionParent == nil, let layer = self.layer as? CAGradientLayer else { return }
+    // swiftStyle modifiers apply to the SwiftUI body, so a styled view hosts it over a cleared layer
+    let hosted = model.swiftStyle != OneNativeStyle()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    if hosted { layer.colors = nil } else {
     let colors = model.colors.compactMap(oneNativeLinearGradientColor).map { UIColor($0).cgColor }
     // a gradient layer draws nothing for one color, where SwiftUI fills with it
     layer.colors = colors.count == 1 ? [colors[0], colors[0]] : colors
@@ -83,12 +89,26 @@ private final class LinearGradientModel: ObservableObject {
     let end = oneNativeLinearGradientPoint(model.endPoint, fallback: .bottom)
     layer.startPoint = CGPoint(x: start.x, y: start.y)
     layer.endPoint = CGPoint(x: end.x, y: end.y)
+    }
     CATransaction.commit()
+    if hosted && window != nil {
+      if controller == nil {
+        bindCallbacks()
+        controller = OneNativeHostingController(rootView: OneNativeStandalone(content: LinearGradientContent(model: model)))
+      }
+      controller?.attach(to: self)
+    } else if hosted {
+      controller?.hostLeftWindow(self)
+    } else {
+      controller?.detach(); controller = nil
+    }
+    model.active = controller?.isAttached == true
+    applyStandaloneAccessibility()
   }
   // a standalone layer has no SwiftUI tree to carry the accessibility modifier
   private func applyStandaloneAccessibility() {
     let info = model.accessibility
-    let exposed = compositionParent == nil && !info.label.isEmpty
+    let exposed = compositionParent == nil && controller == nil && !info.label.isEmpty
     isAccessibilityElement = exposed
     accessibilityLabel = exposed ? info.label : nil
     accessibilityHint = exposed && !info.hint.isEmpty ? info.hint : nil
@@ -98,7 +118,7 @@ private final class LinearGradientModel: ObservableObject {
   public func reset() {
     compositionParent = nil
     model.active = false; model.onSDKEvent = nil
-    model = LinearGradientModel()
+    controller?.detach(); controller = nil; model = LinearGradientModel()
     // a recycled view keeps its layer contents until the next prop change
     updateHost()
   }

@@ -28,11 +28,11 @@ export function hasNativeService(name: string): boolean {
 }
 
 export function isAndroid(): boolean {
-  return false
+  return process.env.ONE_PLATFORM === 'android'
 }
 
 export function isIOS(): boolean {
-  return true
+  return process.env.ONE_PLATFORM === 'ios' || process.env.ONE_PLATFORM === 'macos'
 }
 
 export function registerAndroidHeadlessTask(): void {}

@@ -12,7 +12,7 @@ One is a single compiled binary with no runtime dependencies, React included. [Q
 | Run `one` and build for the web | An Apple Silicon Mac, or Linux on `x64` or `arm64` |
 | Build iPhone, iPad, and Mac apps | An Apple Silicon Mac with Xcode |
 | Build Linux apps | Linux on `x86_64` |
-| Build Android apps (preview) | Linux on `x86_64` |
+| Build Android apps | Linux on `x86_64` |
 
 ## Install
 

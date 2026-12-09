@@ -10,6 +10,8 @@ import UIKit
 @objcMembers
 public final class OneNativeBlurEffectView: UIVisualEffectView {
   private var animator: UIViewPropertyAnimator?
+  private var animatorStyle: UIBlurEffect.Style?
+  private var animatorIntensity: Double = 0
   private var blurStyle: UIBlurEffect.Style = .regular
   private var blurIntensity: Double = 0
   private var foregroundObserver: NSObjectProtocol?
@@ -73,9 +75,18 @@ public final class OneNativeBlurEffectView: UIVisualEffectView {
   }
 
   private func rebuildAnimator() {
+    // a flush finishes the paused animator; one still paused at this style and
+    // intensity holds the effect, and stopping it would run its completions
+    if let animator, animator.state == .active, !animator.isRunning,
+      animatorStyle == blurStyle, animatorIntensity == blurIntensity
+    {
+      return
+    }
     effect = nil
-    animator?.stopAnimation(true)
+    if animator?.state == .active { animator?.stopAnimation(true) }
     animator = nil
+    animatorStyle = blurStyle
+    animatorIntensity = blurIntensity
     guard blurIntensity > 0 else { return }
     let style = blurStyle
     animator = UIViewPropertyAnimator(duration: 1, curve: .linear) { [weak self] in

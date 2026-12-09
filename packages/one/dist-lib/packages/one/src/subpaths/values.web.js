@@ -1,1 +1,0 @@
-export*from"../platform/values.web.js";import{useKeyboardValues as r}from"../platform/keyboard.web.js";import{useScrollOffset as u}from"../platform/scrollOffset.js";import{useWindowValues as l}from"../platform/windowSize.js";import{useRouteValues as a}from"../router/routeValues.js";export{r as useKeyboardValues,a as useRouteValues,u as useScrollOffset,l as useWindowValues};

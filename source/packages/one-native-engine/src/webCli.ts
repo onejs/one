@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { bunExecutable } from '@one/bundler/bun-process'
 import { frameworkFile, frameworkModule } from '@one/bundler/framework-files'
 import {
+  androidBuildFlags,
   iosReleaseSelection,
   macBuildFlags,
   oneCommandUsage,
@@ -153,16 +154,29 @@ async function runCommand(
     process.exitCode = await runDiagnoseNative(values)
     return
   }
+  const releaseFlags: readonly (
+    | (typeof macBuildFlags)[number]
+    | (typeof androidBuildFlags)[number]
+  )[] =
+    command !== 'build'
+      ? []
+      : values.target === 'macos'
+        ? macBuildFlags
+        : values.target === 'android' || values.target === 'android-x86_64'
+          ? androidBuildFlags
+          : []
   if (
-    (command !== 'build' || values.target !== 'macos') &&
-    (values['package-only'] !== undefined ||
-      macBuildFlags.some(
-        (name) =>
-          values[name] !== undefined &&
-          !(command === 'dev' && name === 'provisioning-profile'),
-      ))
+    (values['package-only'] !== undefined && releaseFlags !== macBuildFlags) ||
+    [...macBuildFlags, ...androidBuildFlags].some(
+      (name) =>
+        values[name] !== undefined &&
+        !releaseFlags.includes(name) &&
+        !(command === 'dev' && name === 'provisioning-profile'),
+    )
   )
-    throw new Error('signing and release options require one build --target macos')
+    throw new Error(
+      'signing and release options require one build --target macos or --target android',
+    )
   const reactCompiler = values['react-compiler']
   if (reactCompiler !== undefined) {
     if (reactCompiler !== 'warn' && reactCompiler !== 'error')
@@ -364,7 +378,7 @@ async function runCommand(
       ...(resolvedRuntime ? ['--runtime', resolvedRuntime] : []),
       ...(outdir ? ['--out', outdir] : []),
     ]
-    for (const name of macBuildFlags) {
+    for (const name of releaseFlags) {
       const value = values[name]
       if (value !== undefined) options.push('--' + name, value)
     }

@@ -26,10 +26,12 @@ export {
   usePathname,
   useRootNavigationState,
   useRouter,
+  useRouteValues,
   useSearchParams,
   useScrollGroup,
   useSegments,
   useUnstableGlobalHref,
+  type RouteValues,
 } from './hooks'
 export {
   refetchLoader,

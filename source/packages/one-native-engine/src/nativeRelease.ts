@@ -404,7 +404,7 @@ export async function runNativeUpdatePublish(
   releaseRoot: URL | undefined,
   args: string[],
 ) {
-  const label = 'iOS update support'
+  const label = 'update publishing support'
   const nativeRoot = releaseRoot
     ? await installNativeRelease(root, releaseRoot, [nativeCompilerPackage], label)
     : root
@@ -420,7 +420,7 @@ await publishAppleUpdate(process.argv.slice(1))`,
       '--',
       ...args,
     ],
-    'iOS update publishing failed',
+    'update publishing failed',
   )
   if (output) console.log(output)
   return 0

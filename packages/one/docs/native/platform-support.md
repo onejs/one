@@ -56,7 +56,7 @@ During server-side rendering there is no device or browser host, so device servi
 | [App State, Keyboard, Focus](app-state.md) | Yes | Yes | Yes | Yes | Yes |
 | [Gestures and Animation](gestures-and-animation.md) | `one/values` + `Gestures` | `one/values` + `Gestures` | `one/values` + `Gestures` | `one/values` + `Gestures` | `one/values` + `Gestures` |
 | [Background work (`'use background'`)](background-computation.md) | Native JS worker | Native JS worker | Native JS worker | Native JS worker | Module Web Worker |
-| [Updates (OTA)](updates.md) | Signed whole-app and module updates | Rejects | Rejects | Reload refreshes, the rest rejects | Reload refreshes, the rest rejects |
+| [Updates (OTA)](updates.md) | Signed whole-app and module updates | Rejects | Signed whole-app updates | Reload refreshes, the rest rejects | Reload refreshes, the rest rejects |
 | [Profiler](profiler.md) | Yes (dev & release) | No-op | No-op | No-op | No-op (use Dev Tools) |
 | [App Info](app-info.md) | Yes | Yes | Yes | Yes | Version only |
 | [Background Tasks](background-tasks.md) | Yes | Rejects | Missing | Missing | No-op |
@@ -94,7 +94,7 @@ During server-side rendering there is no device or browser host, so device servi
 | [ImagePicker](image-picker.md) | Yes | Yes | Yes | Missing | File dialog |
 | [ImageManipulator](image-manipulator.md) | Yes | Rejects | Missing | Missing | Canvas |
 | [PhotoLibrary](photo-library.md) | Yes | Rejects | Missing | Missing | Empty |
-| [Audio](audio.md) | Yes | Yes | Missing | Yes | Browser APIs |
+| [Audio](audio.md) | Yes | Yes | Yes | Yes | Browser APIs |
 | [Speech](speech.md), [SpeechSynthesis](speech-synthesis.md) | Yes | Yes | Yes | Missing | Browser APIs |
 | [Notifications](notifications.md) | Local & APNs | Local & APNs | Local & FCM | Missing | Browser Notifications |
 | [Share](share.md) | Yes | Yes | Missing (use `openShare`) | Missing | Web Share API |

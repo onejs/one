@@ -83,3 +83,6 @@ export const Values: typeof import('./values.web').Values = Object.freeze<
   morphPath,
   batch: batchValues,
 })
+
+export { useKeyboardValues } from './keyboardValues.native'
+export { useScrollOffset } from './scrollOffset.native'

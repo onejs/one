@@ -76,9 +76,9 @@
       "default": "./src/platform/gestures.web.ts"
     },
     "./values": {
-      "one-stage": "./src/subpaths/values.native.ts",
-      "react-native": "./src/subpaths/values.native.ts",
-      "default": "./src/subpaths/values.web.ts"
+      "one-stage": "./src/platform/valueNamespace.ts",
+      "react-native": "./src/platform/valueNamespace.ts",
+      "default": "./src/platform/values.web.ts"
     },
     "./ios": {
       "types": "./src/subpaths/ios.unsupported.ts",

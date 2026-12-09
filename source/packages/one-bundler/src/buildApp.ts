@@ -1,4 +1,4 @@
-import { lstatSync } from 'node:fs'
+import { lstatSync, realpathSync } from 'node:fs'
 import {
   cp,
   mkdir,
@@ -55,7 +55,9 @@ function checkAssetsDirectory(publicRoot: string, assets: string) {
 }
 
 export async function buildApp(options: BuildAppOptions) {
-  const root = resolve(options.root)
+  // bun names modules by their real path, so plugins that place a module relative to
+  // the project need the project's real path too
+  const root = realpathSync(resolve(options.root))
   const oneOptions = options.oneOptions ?? (await loadOneOptions(root))
   const deploy = oneOptions.web?.deploy
   const platform = typeof deploy === 'string' ? deploy : deploy?.target

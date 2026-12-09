@@ -26,6 +26,14 @@ static OneNativeArrangementModifiers* PeachArrangementModifiers(const Props& p) 
     overlayEdge:p.overlayEdge.length ? p.overlayEdge : nil];
 }
 
+// OneNativeContainerComponentView's composableFor: rejects a React Native view in every build;
+// each Fabric component view is an RCTViewComponentView.
+static void raiseInvalidChild() {
+  [NSException raise:@"OneNativeInvalidChild"
+              format:@"RCTViewComponentView is not a One Native control. A One Native container "
+                     @"takes One Native children; wrap React Native content in Swift.Slot."];
+}
+
 static void completeAction(NSString* identifier, NSDictionary* result) {
   OneNativeAsyncActionModule* action = [OneNativeAsyncActionModule new];
   if (!result) [action complete:identifier];
@@ -564,6 +572,8 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
   UIView* content = nil;
   peach_node contentNode = 0;
   NSMutableArray<UIView*>* portableViews = glass ? [NSMutableArray new] : nil;
+  const BOOL composes = [nativeView isKindOfClass:OneNativeContainerView.class] && !pager &&
+    ![nativeView isKindOfClass:OneNativePopoverView.class] && ![self usesSlottedBounds];
   for (const auto& child : _placedNodes) {
     if (_options || _header->domReplaced) break;
     PeachSwiftUI* owner = child.control;
@@ -579,6 +589,7 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
       UIView* proxy = [views viewForNode:child.node];
       if (proxy) [portableViews addObject:proxy];
     }
+    else if (composes) raiseInvalidChild();
     else {
       UIView* proxy = [views viewForNode:child.node];
       NSAssert(!content && proxy, @"a SwiftUI slot requires one React content container");

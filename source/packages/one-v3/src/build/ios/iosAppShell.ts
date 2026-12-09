@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import {
   cpSync,
   existsSync,
@@ -14,6 +14,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { embeddedUpdate } from '../../updates/embeddedUpdate'
 import { defaultIOSPurposeStrings } from './iosPurposeStrings'
 import type { OneNativeApp } from '@one/bundler/project-options'
 import type { NativeAppManifest } from 'one/native'
@@ -781,57 +782,26 @@ export function writeIOSAppMetadata({
     info.OneAppIntentIdentifiers = ios.appIntents.actions.map(({ id }) => id)
 
   if (app?.updates) info.OneUpdatesRuntimeVersion = app.updates.runtimeVersion
-  const updatesKey = process.env.ONE_UPDATES_PUBLIC_KEY
-  if (react && !devURL && app?.updates?.url && updatesKey) {
-    const address = new URL(app.updates.url)
-    const simulatorLoopback =
-      sdk === 'iphonesimulator' &&
-      address.protocol === 'http:' &&
-      ['localhost', '127.0.0.1', '[::1]'].includes(address.hostname)
-    if (
-      (address.protocol !== 'https:' && !simulatorLoopback) ||
-      address.username ||
-      address.password ||
-      address.search ||
-      address.hash
-    ) {
-      throw new Error('the iOS update server requires an HTTPS base URL')
-    }
-    if (
-      !/^[A-Za-z0-9._-]+$/.test(app.updates.runtimeVersion) ||
-      /^\.{1,2}$/.test(app.updates.runtimeVersion)
-    )
-      throw new Error('the iOS update runtime version must be a URL path segment')
-    const rawKey = Buffer.from(updatesKey, 'base64')
-    if (rawKey.length !== 32 || rawKey.toString('base64') !== updatesKey)
-      throw new Error('ONE_UPDATES_PUBLIC_KEY must be a base64 Ed25519 public key')
-    if (!embeddedProgram) throw new Error('One updates require the embedded program')
-    const key = createHash('sha256')
-      .update(
-        JSON.stringify([
-          ios?.bundleId,
-          app.version,
-          ios?.buildNumber,
-          app.updates.runtimeVersion,
-          moduleContract,
-          address.href,
-          updatesKey,
-        ]),
-      )
-      .update(readFileSync(embeddedProgram))
-      .digest('hex')
-    const receipt = join(output, 'app-shell-embedded-update.json')
-    const previous: { key: string; id: string; createdAt: string } | undefined =
-      existsSync(receipt) ? JSON.parse(readFileSync(receipt, 'utf8')) : undefined
-    const embedded =
-      previous?.key === key
-        ? previous
-        : { key, id: randomUUID(), createdAt: new Date().toISOString() }
-    writeText(receipt, JSON.stringify(embedded))
-    info.OneUpdatesURL = address.href
-    info.OneUpdatesPublicKey = updatesKey
-    info.OneUpdatesEmbeddedId = embedded.id
-    info.OneUpdatesEmbeddedCreatedAt = embedded.createdAt
+  const updatable =
+    react && !devURL && app?.updates?.url && process.env.ONE_UPDATES_PUBLIC_KEY
+  if (updatable && !embeddedProgram)
+    throw new Error('One updates require the embedded program')
+  const embedded =
+    updatable && embeddedProgram
+      ? embeddedUpdate({
+          app,
+          platform: 'iOS',
+          identity: [ios?.bundleId, app?.version, ios?.buildNumber, moduleContract],
+          program: embeddedProgram,
+          receipt: join(output, 'app-shell-embedded-update.json'),
+          loopback: sdk === 'iphonesimulator' ? ['localhost', '127.0.0.1', '[::1]'] : [],
+        })
+      : undefined
+  if (embedded) {
+    info.OneUpdatesURL = embedded.url
+    info.OneUpdatesPublicKey = embedded.publicKey
+    info.OneUpdatesEmbeddedId = embedded.embeddedId
+    info.OneUpdatesEmbeddedCreatedAt = embedded.embeddedCreatedAt
     if (moduleContract) info.OneUpdatesModuleContract = moduleContract
   }
 

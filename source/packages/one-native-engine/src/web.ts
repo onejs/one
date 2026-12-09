@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { bunExecutable } from '@one/bundler/bun-process'
 import { clientTreeShake } from '@one/bundler/client-tree-shake'
@@ -64,7 +65,8 @@ export async function createWebDevServer(options: {
     start(serverUrl: string): Promise<NativeDevRoutes>
   }
 }) {
-  const root = resolve(options.root)
+  // bun names modules by their real path, and source locations are relative to the root
+  const root = realpathSync(resolve(options.root))
   const oneOptions = options.oneOptions ?? (await loadOneOptions(root))
   const projectRoutes = await loadProjectRoutes(root, oneOptions, options.routerRoot)
   const { routerRoot } = projectRoutes

@@ -229,15 +229,17 @@ export class VirtualListPresentation {
           })
       }
     }
+    let animatedGrowth = 0
     for (const [key, row] of next.rows) {
       if (changes.has(key)) continue
       const old = before.rows.get(key)
       if (old?.element === row.element && old.measured && old.height !== row.height) {
         const policy = changeMotion(motion, 'resize', changed.get(key)?.resize)
         changes.set(key, 'resize')
-        if (policy?.layout && (visible(old, before) || visible(row, next)))
+        if (policy?.layout && (visible(old, before) || visible(row, next))) {
           displacement ??= policy.layout
-        else immediate.push({ index: row.index, delta: row.height - old.height })
+          animatedGrowth += Math.abs(row.height - old.height)
+        } else immediate.push({ index: row.index, delta: row.height - old.height })
       } else if (moved.has(key)) {
         changes.set(key, 'move')
         if (visible(row, next))
@@ -317,7 +319,7 @@ export class VirtualListPresentation {
         : !returning && (kind === 'prepend' || kind === 'append' || kind === 'insert')
           ? survivorShift(row.index)
           : 0
-      if (Math.abs(y) > next.height) {
+      if (Math.abs(y) > next.height + animatedGrowth) {
         this.detach(row.element)
         continue
       }

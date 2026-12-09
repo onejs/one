@@ -156,7 +156,6 @@ function swiftUIControl(control: string) {
         ref={instance}
         leaf={leaf}
         onLayout={props.onLayout}
-        testID={props.testID}
         nativeContainer={{ kind: 'swiftUI', payload: record, onEvent }}
         styleBindings={
           declared && Object.hasOwn(declared, 'minWidth') ? undefined : [widthStyle]

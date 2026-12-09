@@ -79,7 +79,10 @@ export async function refetchLoader(href: string): Promise<void> {
   const app = activeRuntime
   if (!app) return
   const location = sessionFor(app).resolve(href)
-  if (location) await app.refetch(location)
+  if (!location) return
+  await app.refetch(location)
+  const { error } = app.loaders.snapshot(location)
+  if (error) throw error
 }
 
 export function useNavigationState() {

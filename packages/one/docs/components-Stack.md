@@ -93,7 +93,7 @@ Add native header or bottom toolbar items with `Stack.Toolbar`:
 
 ## On web
 
-On web, `<Stack>` renders the focused screen with no header. A screen with a `presentation` of `'sheet'`, `'formSheet'`, `'pageSheet'` or a modal kind keeps the screen below it rendered and renders after it: inline by default, or in the sheet or dialog that a [`<Presentations />`](components-Presentations.md) supplies.
+On web, `<Stack>` renders the focused screen with no header; its `Stack.Toolbar` header buttons and pickers render as a row above it. A screen with a `presentation` of `'sheet'`, `'formSheet'`, `'pageSheet'` or a modal kind keeps the screen below it rendered and renders after it: inline by default, or in the sheet or dialog that a [`<Presentations />`](components-Presentations.md) supplies.
 
 Screens below the focused one unmount by default. Set the `inactive` option to `'pause'` or `'keep'` to preserve their state; see [hidden screens](routing.md#hidden-screens).
 

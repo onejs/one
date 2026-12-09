@@ -11,6 +11,7 @@ sk_sp<SkImage> blurMaterialImage(SkSurface* parent, sk_sp<SkImage> image, float 
     const int kx = static_cast<int>(std::round(sigmaX * 20));
     const int ky = static_cast<int>(std::round(sigmaY * 20));
     if (kx <= 0 && ky <= 0) return image;
+#if defined(SK_GRAPHITE)
     // small isotropic sigmas fit inside smallGaussian's [-6,6] 2D kernel in one pass
     // instead of Graphite's two-pass separable blur.
     if (sigmaX <= 2.0f && sigmaY <= 2.0f && std::fabs(sigmaX - sigmaY) <= 0.15f) {
@@ -23,6 +24,7 @@ sk_sp<SkImage> blurMaterialImage(SkSurface* parent, sk_sp<SkImage> image, float 
             return peach_uikit_glass::drawInto(parent, image->width(), image->height(),
                                                std::move(shader));
     }
+#endif
     const int key = (kx * 4096 + ky) * 2 + (tile == SkTileMode::kMirror ? 1 : 0);
     sk_sp<SkImageFilter>& filter = materialBlurs[key];
     if (!filter) {
@@ -610,7 +612,7 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
     std::copy(appearance, appearance + 7, in + 20);
     std::copy(v.matrix, v.matrix + 20, in + 27);
     if (!variableBlur.draw(canvas, surface, snapshot.get(), v.mask, minDepth, minMaxW, minMaxH,
-                           walk ? walk->pathAlpha : 1.0f))
+                           walk ? walk->pathAlpha : 1.0f, v.maskImage.get()))
         peach_fatal("variable blur native draw failed");
     if (walk && slot >= 0 && surface == glassPrograms.surface() && !walk->retaining &&
         !(walk->flags & kWalkRecording))
@@ -1039,10 +1041,14 @@ uint32_t paintUIMaterial(SkCanvas* canvas, SkSurface* surface, int damageId, dou
             if (!sampled) return 0;
             const float bx = static_cast<float>(sigmaPx * effX);
             const float by = static_cast<float>(sigmaPx * effY);
+#if defined(SK_GRAPHITE)
             const bool fuseSmall = (blurW != cropWidth || blurH != cropHeight) &&
                     (motion || factor <= 2.0) &&
                     bx <= 2.0f && by <= 2.0f && std::fabs(bx - by) <= 0.15f &&
                     (std::round(bx * 20) > 0 || std::round(by * 20) > 0);
+#else
+            constexpr bool fuseSmall = false;
+#endif
             if (fuseSmall) {
                 const float s = std::max(0.01f, 0.5f * (bx + by));
                 const SkMatrix toBlur =
@@ -1136,9 +1142,13 @@ uint32_t paintUIMaterial(SkCanvas* canvas, SkSurface* surface, int damageId, dou
         if (!blurred) {
             sk_sp<SkImage> sampled = snapshot();
             if (!sampled) return 0;
+#if defined(SK_GRAPHITE)
             const bool fuseSmall = identity && (motion || factor <= 2.0) &&
                     blurX <= 2.0f && blurY <= 2.0f && std::fabs(blurX - blurY) <= 0.15f &&
                     (std::round(blurX * 20) > 0 || std::round(blurY * 20) > 0);
+#else
+            constexpr bool fuseSmall = false;
+#endif
             if (fuseSmall) {
                 const float s = std::max(0.01f, 0.5f * (blurX + blurY));
                 const SkMatrix toSmall = SkMatrix::MakeAll(
@@ -1674,6 +1684,7 @@ bool readPaintMaterial(int slot) {
             auto image = SkImages::RasterFromData(
                 SkImageInfo::Make(1, 384, kRGBA_8888_SkColorType, kPremul_SkAlphaType), pixels, 4);
             if (!image) peach_fatal("variable blur radius mask unavailable");
+            blur.maskImage = image;
             blur.mask = peach_uikit_glass::clampLinear(image);
             blur.maskHex = mask.text;
             blur.maskFill = maskFill;

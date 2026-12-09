@@ -113,9 +113,10 @@ one build [options]
   --signing-identity <name>      macOS code signing identity (default: ad hoc)
   --provisioning-profile <file>  macOS provisioning profile to embed
   --entitlements <plist>         macOS entitlements file
-  --version <version>            macOS release version, MAJOR.MINOR.PATCH
-  --build-number <number>        macOS release build number
+  --version <version>            macOS or Android release version, MAJOR.MINOR.PATCH
+  --build-number <number>        macOS or Android release build number
   --update-feed <url>            macOS release update feed, an HTTPS URL ending in appcast.xml
+  --signing-key <file>           Android release keystore; also writes a signed app.aab
   --package-only                 Stop a macOS release after the signed disk image
 ```
 
@@ -147,12 +148,13 @@ one serve [options]
 
 ## one updates
 
-Create a signed over-the-air update for an iOS release build. On Apple Silicon, the installed or standalone CLI fetches the pinned native compiler if the app needs it. Pass the installed binary’s contract to offer changed modules alongside the whole-app asset. See [Over-the-air updates](guides-ota-updates.md).
+Create a signed over-the-air update for an iOS or Android release build. On Apple Silicon, the installed or standalone CLI fetches the pinned native compiler if the app needs it. Pass the installed binary’s contract to offer changed modules alongside the whole-app asset. See [Over-the-air updates](guides-ota-updates.md).
 
 ```text
 one updates publish [options]
 
   --root <directory>      Project root (default: current directory)
+  --target <target>       Platform the update is for (default: ios)
   --out <directory>       Output directory for manifest.json and assets/ (required)
   --signing-key <file>    Ed25519 private key, PEM (required)
   --contract <file>       one-module-update-contract.json from the installed build, for a module update

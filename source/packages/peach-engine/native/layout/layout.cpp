@@ -1061,6 +1061,12 @@ int32_t sceneParent(int32_t slot) {
   return peach_scene::scene_integers[slot * peach_scene::kI32Stride + peach_scene::kParent];
 }
 
+bool rootsOwnTree(int32_t slot) {
+  return static_cast<size_t>(slot) < gNodes.size() && gNodes[slot] && !YGNodeGetOwner(gNodes[slot]);
+}
+
+// a dirty node belongs to the yoga tree of its nearest held node, which a root
+// nested under imported or self-framed nodes lays out in its own pass
 bool inDirtyRoot(int32_t slot, int32_t root) {
   gDirtyPath.clear();
   int32_t at = slot;
@@ -1070,6 +1076,7 @@ bool inDirtyRoot(int32_t slot, int32_t root) {
     ensureBookkeeping(at);
     if (gDirtyMemberEpoch[at] == gDirtyEpoch) { member = gDirtyMember[at]; break; }
     gDirtyPath.push_back(at);
+    if (rootsOwnTree(at)) break;
     at = sceneParent(at);
   }
   for (const int32_t node : gDirtyPath) {
@@ -1077,6 +1084,14 @@ bool inDirtyRoot(int32_t slot, int32_t root) {
     gDirtyMember[node] = member;
   }
   return member;
+}
+
+// yoga omits a self-framed UIKit view, yet a tree above it still owns the
+// view's membership, so only a node under no held node has nothing to resync it
+bool underLayoutTree(int32_t slot) {
+  for (int32_t at = sceneParent(slot); at >= 0; at = sceneParent(at))
+    if (static_cast<size_t>(at) < gNodes.size() && gNodes[at]) return true;
+  return false;
 }
 
 struct TextLineRecord {
@@ -5154,7 +5169,8 @@ uint32_t peach_layout_dirty_collect(int32_t root) {
     for (int32_t slot = gDirtyHead[kind]; slot >= 0;) {
       const int32_t next = gDirtyNext[slot][kind];
       if (inDirtyRoot(slot, root)) gDirtyPropagation.push_back(slot);
-      else if (static_cast<size_t>(slot) >= gNodes.size() || !gNodes[slot]) clearDirty(slot);
+      else if ((static_cast<size_t>(slot) >= gNodes.size() || !gNodes[slot]) && !underLayoutTree(slot))
+        clearDirty(slot);
       slot = next;
     }
   }

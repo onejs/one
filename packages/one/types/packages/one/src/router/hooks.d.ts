@@ -1,4 +1,5 @@
 import { type EffectCallback } from 'react';
+import { type Value } from "../platform/values.js";
 import { dispatchNavigation, type NavigationAction, type NavigatorState } from "./navigationState.js";
 import type { Navigation, NavigationEvent, NavigationOptions, NavigationTarget } from "./navigation.js";
 import type { RouteType, StandardSchemaV1 } from "./routeTypes.js";
@@ -22,6 +23,12 @@ export declare function useRouter(): {
 };
 export declare function useFocusEffect(effect: EffectCallback, dependencies?: readonly unknown[]): void;
 export declare function usePathname(): string;
+export type RouteValues = Readonly<{
+    pathname: Value<string>;
+    href: Value<string>;
+    params: Value<RouteParams>;
+}>;
+export declare function useRouteValues(): RouteValues;
 export declare function useScrollGroup(groupPath?: string): void;
 export declare function useUnstableGlobalHref(): string;
 export declare function useSegments<TSegments extends string[] = string[]>(): TSegments;

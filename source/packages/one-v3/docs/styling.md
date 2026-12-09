@@ -38,7 +38,7 @@ Prose, links, code and editable fields stay selectable. To make a control's text
 
 ## Reactive values
 
-`useValue(initial)` creates a value that survives renders; read it with `get()` and change it with `set()`. Bind a numeric value through the `motion` prop and the renderer updates that style directly, without a React render. Use `useCurrent(value)` when React output depends on the value. Outside a component, create one with `Values.value(initial)`. `one/values` also exports built-in reactive signals: [`useRouteValues()`](hooks-useRouteValues.md), [`useWindowValues()`](hooks-useWindowValues.md), [`useKeyboardValues()`](native/app-state.md#onekeyboard-and-usekeyboardvalues), and [`useScrollOffset()`](native/app-state.md#viewport-motion-and-appearance-hooks).
+`useValue(initial)` creates a value that survives renders; read it with `get()` and change it with `set()`. Bind a numeric value through the `motion` prop and the renderer updates that style directly, without a React render. Use `useCurrent(value)` when React output depends on the value. Outside a component, create one with `Values.value(initial)`. One also exposes built-in reactive signals from `one`: [`useRouteValues()`](hooks-useRouteValues.md), [`useWindowValues()`](hooks-useWindowValues.md), [`useKeyboardValues()`](native/app-state.md#onekeyboard-and-usekeyboardvalues), and [`useScrollOffset()`](native/app-state.md#viewport-motion-and-appearance-hooks).
 
 ```tsx fileName=components/Fade.tsx
 import { useValue } from 'one/values'

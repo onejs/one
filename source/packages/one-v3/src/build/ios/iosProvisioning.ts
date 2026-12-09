@@ -82,7 +82,8 @@ function token(key: Key) {
   const now = Math.floor(Date.now() / 1000)
   const body = `${encode({ alg: 'ES256', kid: key.id, typ: 'JWT' })}.${encode({
     iss: key.issuer,
-    iat: now,
+    // backdate iat slightly so a few seconds of runner clock lead never trips ASC 401
+    iat: now - 30,
     exp: now + 15 * 60,
     aud: 'appstoreconnect-v1',
   })}`
@@ -94,22 +95,36 @@ function token(key: Key) {
 }
 
 function client(key: Key) {
-  const auth = token(key)
+  let auth = token(key)
   return async <T>(method: string, path: string, body?: object): Promise<T> => {
-    const response = await fetch(`https://api.appstoreconnect.apple.com/v1${path}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${auth}`,
-        ...(body && { 'content-type': 'application/json' }),
-      },
-      body: body && JSON.stringify({ data: body }),
-    })
-    if (!response.ok)
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const response = await fetch(`https://api.appstoreconnect.apple.com/v1${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${auth}`,
+          ...(body && { 'content-type': 'application/json' }),
+        },
+        body: body && JSON.stringify({ data: body }),
+      })
+      if (response.ok) {
+        // a DELETE answers 204 with no body
+        return JSON.parse((await response.text()) || '{}').data
+      }
+      const retryable =
+        response.status === 401 ||
+        response.status === 408 ||
+        response.status === 429 ||
+        response.status >= 500
+      if (retryable && attempt < 2) {
+        if (response.status === 401) auth = token(key)
+        await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1000))
+        continue
+      }
       throw new Error(
         `App Store Connect ${method} ${path.split('?')[0]} returned ${response.status}: ${(await response.text()).slice(0, 400)}`,
       )
-    // a DELETE answers 204 with no body
-    return JSON.parse((await response.text()) || '{}').data
+    }
+    throw new Error(`App Store Connect ${method} ${path.split('?')[0]} exhausted retries`)
   }
 }
 

@@ -14,6 +14,7 @@ import { useWindowHeight } from '../platform/windowSize.native'
 import { renderPart, type PartProps } from './parts'
 import { changeDetails, type ChangeDetails } from './primitives/changeDetails'
 import type { CSSProperties } from '../jsx'
+import type { SheetInset } from './primitives/sheetInset'
 
 export type DialogOpenChangeReason =
   | 'trigger-press'
@@ -140,6 +141,9 @@ export type DialogRootProps = {
   // snap points a sheet fits its content.
   snapPoints?: readonly number[]
   defaultSnapPoint?: number
+  // the web's; UIKit and Android place and focus the sheet themselves
+  inset?: SheetInset
+  initialFocus?: 'first' | 'popup'
   children: ReactNode
 }
 

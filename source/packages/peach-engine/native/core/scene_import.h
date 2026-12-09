@@ -7,6 +7,7 @@
 #include <map>
 #include <optional>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 namespace peach_core_scene {
@@ -88,6 +89,7 @@ class SceneImports {
   static constexpr uint32_t kFastSkipFreshAuthoredChildren = 1u << 6;
   static constexpr uint32_t kFastDirectValidate = 1u << 7;
   static constexpr uint32_t kFastStripRemote = 1u << 8;
+  static constexpr uint32_t kFastIncrementalFull = 1u << 9;
   Result apply(const void* bytes, size_t length, Validate validate, Txn::Apply apply, void* user,
                Observe observe = nullptr, const int32_t* exits = nullptr, size_t exitCount = 0,
                ClassifyLayerMotion classifyLayerMotion = nullptr, bool skipNonVisual = false,
@@ -188,6 +190,14 @@ class SceneImports {
     std::vector<Entry> buckets_;
     size_t size_ = 0;
   };
+  struct NodeDigest {
+    uint64_t a = 0;
+    uint64_t b = 0;
+    uint64_t records = 0;
+    bool operator==(const NodeDigest& other) const {
+      return a == other.a && b == other.b && records == other.records;
+    }
+  };
   using NodeHandles = LocalHandles<peach_node>;
   struct Owner {
     uint32_t generation = 0;
@@ -195,6 +205,7 @@ class SceneImports {
     bool retired = false;
     peach_node root = PEACH_NODE_NONE;
     NodeHandles nodes, retained, scrolls;
+    std::unordered_map<peach_node, NodeDigest> fullNodeDigests;
     mutable LocalHandles<int32_t> tags;
     mutable bool tagsDirty = false;
   };
@@ -203,13 +214,18 @@ class SceneImports {
     peach_node old;
     peach_node added = PEACH_NODE_NONE;
     uint64_t records = 0;
+    uint64_t stateRecords = 0;
+    NodeDigest digest{};
     const uint8_t* nodeBytes = nullptr;
     const uint8_t* frameBytes = nullptr;
+    const uint8_t* cssPaintParentBytes = nullptr;
     uint8_t kind = 0;
     bool reactAuthored = false;
     bool positionOnlyFrame = false;
     bool hasOtherVisual = false;
     bool positionMoveRecorded = false;
+    bool hasUnsafeRemoteRef = false;
+    bool stateUnchanged = false;
     bool has(uint16_t type) const { return records & (uint64_t{1} << type); }
   };
   struct FreshChildrenRec {

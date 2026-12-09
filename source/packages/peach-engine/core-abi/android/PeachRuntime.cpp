@@ -237,7 +237,7 @@ struct Runtime {
   jmethodID materialColor = nullptr;
   jmethodID appInfo = nullptr, androidStorage = nullptr;
   jmethodID speechCapability = nullptr, motionAvailability = nullptr, secureStore = nullptr;
-  jmethodID fileSystem = nullptr;
+  jmethodID fileSystem = nullptr, audio = nullptr;
   jmethodID localAuthenticationStatus = nullptr, authenticateLocally = nullptr;
   jmethodID passkeysAvailable = nullptr, performPasskey = nullptr;
   jmethodID notificationsCommand = nullptr, requestNotificationPermission = nullptr;
@@ -2094,8 +2094,10 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     env->DeleteLocalRef(response);
     return data ? data : result;
   }
-  if ((op == "androidSecureStore" || op == "androidFileSystem") && activity) {
-    const auto hostMethod = op == "androidSecureStore" ? secureStore : fileSystem;
+  if ((op == "androidSecureStore" || op == "androidFileSystem" || op == "androidAudio") &&
+      activity) {
+    const auto hostMethod = op == "androidSecureStore" ? secureStore
+        : op == "androidFileSystem" ? fileSystem : audio;
     const auto method = javaString(env, context, arg(1), error);
     if (!method) return result;
     const auto options = count > 2 ? javaString(env, context, arg(2), error) : nullptr;
@@ -2698,6 +2700,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.secureStore = env->GetMethodID(type, "secureStore",
         "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.fileSystem = env->GetMethodID(type, "androidFileSystem",
+        "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+    runtime.audio = env->GetMethodID(type, "androidAudio",
         "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.localAuthenticationStatus = env->GetMethodID(type, "localAuthenticationStatus", "()Ljava/lang/String;");
     runtime.authenticateLocally = env->GetMethodID(type, "authenticateLocally", "(Ljava/lang/String;)Z");

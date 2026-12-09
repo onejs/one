@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, realpathSync } from 'node:fs'
-import { extname, join } from 'node:path'
+import { copyFileSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, extname, join } from 'node:path'
 import { bundleCoreApp } from '@one/native-engine/bundle-app'
 import { writeNativeAssets } from '../../../one-native-engine/src/nativeAssets'
 import { androidPushConfig } from '../../../one-v3/src/build/android/androidAppShell'
 import { androidKotlinSourceFiles } from '../../../one-v3/src/build/android/androidKotlinRoutes'
 import { generateAndroidApp } from '../../../one-v3/src/build/iosApp'
+import { embeddedUpdate } from '../../../one-v3/src/updates/embeddedUpdate'
 import { compileBunProgram } from '../closure/bun-program'
 import { androidNoNativeSources, packageAndroidHost } from './host-apk'
 import {
@@ -14,6 +15,7 @@ import {
   readAndroidRuntime,
   type AndroidRuntimeTarget,
 } from './runtime'
+import type { AndroidReleaseSigning } from './package-apk'
 
 export async function assembleInstalledAndroidApp({
   root,
@@ -23,6 +25,9 @@ export async function assembleInstalledAndroidApp({
   target,
   abi,
   unsigned,
+  signing,
+  version,
+  versionCode,
 }: {
   root: string
   output: string
@@ -31,6 +36,9 @@ export async function assembleInstalledAndroidApp({
   target: AndroidRuntimeTarget
   abi: string
   unsigned: boolean
+  signing?: AndroidReleaseSigning
+  version?: string
+  versionCode?: number
 }) {
   const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT
   if (!sdk) throw new Error('Set ANDROID_HOME to the Android SDK')
@@ -39,9 +47,17 @@ export async function assembleInstalledAndroidApp({
   const runtime = readAndroidRuntime(runtimeDirectory, target, abi, output)
   const app = await generateAndroidApp(root, output)
   const native = app.options.native
-  const manifest = native ? native.app : undefined
-  if (!native || !manifest || !manifest.android)
+  const configured = native ? native.app : undefined
+  if (!native || !configured || !configured.android)
     throw new Error('configure native.app.android in one.config.ts')
+  const manifest = {
+    ...configured,
+    version: version ?? configured.version,
+    android: {
+      ...configured.android,
+      versionCode: versionCode ?? configured.android.versionCode,
+    },
+  }
   if (native.reactNative)
     throw new Error(
       'Set native.reactNative to false to use the prebuilt One Android runtime',
@@ -89,6 +105,26 @@ export async function assembleInstalledAndroidApp({
   console.log('[phase] packaging')
   const inputs = join(output, 'native')
   writeNativeAssets(join(inputs, 'assets'), graph.nativeAssets)
+  const updatesConfig = join(inputs, 'assets/one-updates.json')
+  const updates = embeddedUpdate({
+    app: manifest,
+    platform: 'Android',
+    identity: [
+      manifest.android.applicationId,
+      manifest.version,
+      manifest.android.versionCode,
+    ],
+    program,
+    receipt: join(output, 'embedded-update.json'),
+    loopback: target === 'android-x86_64' ? ['localhost', '127.0.0.1'] : [],
+  })
+  if (updates) {
+    mkdirSync(dirname(updatesConfig), { recursive: true })
+    writeFileSync(
+      updatesConfig,
+      JSON.stringify({ ...updates, applicationId: manifest.android.applicationId }),
+    )
+  } else rmSync(updatesConfig, { force: true })
   const libraries = join(inputs, 'lib', androidABI(target))
   mkdirSync(libraries, { recursive: true })
   const ndk = process.env.ANDROID_NDK_ROOT ?? join(sdk, 'ndk', runtime.ndk)
@@ -108,6 +144,7 @@ export async function assembleInstalledAndroidApp({
     nativeSources: androidNoNativeSources,
     output: appPath,
     unsigned,
+    signing,
     java: [],
     jars: [
       runtime.classes,

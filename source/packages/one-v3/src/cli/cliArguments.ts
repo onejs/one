@@ -94,9 +94,13 @@ const flags = {
   version: {
     type: 'string',
     label: 'version',
-    help: 'macOS release version, MAJOR.MINOR.PATCH',
+    help: 'macOS or Android release version, MAJOR.MINOR.PATCH',
   },
-  'build-number': { type: 'string', label: 'number', help: 'macOS release build number' },
+  'build-number': {
+    type: 'string',
+    label: 'number',
+    help: 'macOS or Android release build number',
+  },
   'update-feed': {
     type: 'string',
     label: 'url',
@@ -231,6 +235,8 @@ export const macBuildFlags = [
   'update-feed',
 ] as const
 
+export const androidBuildFlags = ['version', 'build-number', 'signing-key'] as const
+
 type Flag = keyof typeof flags
 type Definition = {
   description: string
@@ -272,6 +278,7 @@ const commands = {
       'base-path',
       'runtime',
       ...macBuildFlags,
+      'signing-key',
       'package-only',
     ],
     labels: {
@@ -283,6 +290,7 @@ const commands = {
         'ios, ios-simulator, macos, android, android-x86_64, linux or windows; or the server runtime: bun (default), node or workerd',
       outdir: 'Output directory (default: dist, or .one/native/<target>)',
       runtime: 'An unpacked native runtime instead of the pinned one',
+      'signing-key': 'Android release keystore; also writes a signed app.aab',
     },
   },
   serve: {
@@ -353,11 +361,15 @@ const commands = {
     options: ['root', 'fps', 'json'],
   },
   updates: {
-    description: 'Create a signed iOS update',
+    description: 'Create a signed iOS or Android update',
     operation: 'publish',
-    options: ['root', 'out', 'signing-key', 'contract', 'metadata'],
+    options: ['root', 'target', 'out', 'signing-key', 'contract', 'metadata'],
     required: ['out', 'signing-key'],
-    help: { out: 'Output directory for manifest.json and assets/' },
+    labels: { target: 'ios|android' },
+    help: {
+      target: 'Platform the update is for (default: ios)',
+      out: 'Output directory for manifest.json and assets/',
+    },
   },
   release: {
     description: 'Archive, export, upload or install an iOS app',

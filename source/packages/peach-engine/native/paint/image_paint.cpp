@@ -649,6 +649,144 @@ bool readVarint(const uint8_t* data, size_t limit, size_t& cursor, size_t& out) 
     }
     return false;
 }
+sk_sp<const SkData> packIndexedPixels(const uint8_t* srcBase, int width, int height,
+                                      size_t srcRowBytes, SkColorType colorType,
+                                      const uint8_t* prefix, size_t prefixBytes,
+                                      size_t maxPayloadBytes) {
+    if (width <= 0 || height <= 0 || maxPayloadBytes < 2) return nullptr;
+    const size_t pixelCount = size_t(width) * size_t(height);
+    const bool isAlpha8 = colorType == kAlpha_8_SkColorType;
+    const bool swapRB = colorType == kBGRA_8888_SkColorType;
+    const size_t bpp = isAlpha8 ? 1u : kPixelBytes;
+    const bool tight = srcRowBytes == size_t(width) * bpp;
+    const auto loadPixel = [&](size_t index) -> uint32_t {
+        const uint8_t* p = tight
+            ? srcBase + index * bpp
+            : srcBase + (index / size_t(width)) * srcRowBytes + (index % size_t(width)) * bpp;
+        if (isAlpha8) return static_cast<uint32_t>(*p) << 24;
+        uint32_t pixel;
+        std::memcpy(&pixel, p, kPixelBytes);
+        if (swapRB)
+            pixel = (pixel & 0xFF00FF00u) | ((pixel & 0x00FF0000u) >> 16) |
+                    ((pixel & 0x000000FFu) << 16);
+        return pixel;
+    };
+    uint32_t palette[254];
+    uint32_t hashKey[512] = {};
+    uint8_t hashIdx[512] = {};
+    size_t paletteCount = 0;
+    std::vector<uint8_t> stream;
+    stream.reserve(std::min<size_t>(pixelCount / 4 + 64, maxPayloadBytes));
+    const auto lookupColor = [&](uint32_t pixel) -> uint8_t {
+        uint32_t slot = (pixel * 2654435761u) >> 23;
+        while (true) {
+            const uint8_t idx = hashIdx[slot];
+            if (!idx) break;
+            if (hashKey[slot] == pixel) return idx;
+            slot = (slot + 1u) & 511u;
+        }
+        if (paletteCount >= 254) return 0;
+        palette[paletteCount] = pixel;
+        const uint8_t idx = static_cast<uint8_t>(++paletteCount);
+        hashKey[slot] = pixel;
+        hashIdx[slot] = idx;
+        return idx;
+    };
+    for (size_t i = 0; i < pixelCount;) {
+        const uint32_t pixel = loadPixel(i);
+        if (!pixel) {
+            size_t run = 1;
+            while (i + run < pixelCount && !loadPixel(i + run)) ++run;
+            stream.push_back(0x00);
+            appendVarint(stream, run);
+            i += run;
+        } else {
+            const uint8_t idx = lookupColor(pixel);
+            if (!idx) return nullptr;
+            size_t run = 1;
+            while (i + run < pixelCount && loadPixel(i + run) == pixel) ++run;
+            if (run >= 4) {
+                stream.push_back(0xFF);
+                appendVarint(stream, run);
+                stream.push_back(idx);
+            } else {
+                for (size_t k = 0; k < run; ++k) stream.push_back(idx);
+            }
+            i += run;
+        }
+        if (1 + paletteCount * kPixelBytes + stream.size() > maxPayloadBytes) return nullptr;
+    }
+    const size_t payloadBytes = 1 + paletteCount * kPixelBytes + stream.size();
+    auto packed = SkData::MakeUninitialized(prefixBytes + payloadBytes);
+    auto* dest = static_cast<uint8_t*>(packed->writable_data());
+    std::memcpy(dest, prefix, prefixBytes);
+    uint32_t packedWidth;
+    std::memcpy(&packedWidth, prefix, sizeof packedWidth);
+    packedWidth |= kIndexedRaster;
+    std::memcpy(dest, &packedWidth, sizeof packedWidth);
+    dest[prefixBytes] = static_cast<uint8_t>(paletteCount);
+    if (paletteCount)
+        std::memcpy(dest + prefixBytes + 1, palette, paletteCount * kPixelBytes);
+    if (!stream.empty())
+        std::memcpy(dest + prefixBytes + 1 + paletteCount * kPixelBytes, stream.data(), stream.size());
+    return packed;
+}
+
+void copyRgbaPixels(const SkPixmap& pm, uint8_t* dst, size_t dstRowBytes) {
+    const int width = pm.width();
+    const int height = pm.height();
+    const auto ct = pm.colorType();
+    const bool isAlpha8 = ct == kAlpha_8_SkColorType;
+    const bool swapRB = ct == kBGRA_8888_SkColorType;
+    const auto* srcBase = static_cast<const uint8_t*>(pm.addr());
+    const size_t srcRowBytes = pm.rowBytes();
+    if (!isAlpha8 && !swapRB && srcRowBytes == dstRowBytes) {
+        std::memcpy(dst, srcBase, dstRowBytes * size_t(height));
+        return;
+    }
+    for (int y = 0; y < height; ++y) {
+        const uint8_t* srcRow = srcBase + size_t(y) * srcRowBytes;
+        uint8_t* dstRow = dst + size_t(y) * dstRowBytes;
+        if (isAlpha8) {
+            for (int x = 0; x < width; ++x) {
+                const uint32_t pixel = static_cast<uint32_t>(srcRow[x]) << 24;
+                std::memcpy(dstRow + size_t(x) * kPixelBytes, &pixel, kPixelBytes);
+            }
+        } else if (!swapRB) {
+            std::memcpy(dstRow, srcRow, dstRowBytes);
+        } else {
+            for (int x = 0; x < width; ++x) {
+                uint32_t pixel;
+                std::memcpy(&pixel, srcRow + size_t(x) * kPixelBytes, kPixelBytes);
+                pixel = (pixel & 0xFF00FF00u) | ((pixel & 0x00FF0000u) >> 16) |
+                        ((pixel & 0x000000FFu) << 16);
+                std::memcpy(dstRow + size_t(x) * kPixelBytes, &pixel, kPixelBytes);
+            }
+        }
+    }
+}
+}
+
+sk_sp<const SkData> tryIndexedRaster(const SkPixmap& pm, size_t maxBytes) {
+    const auto ct = pm.colorType();
+    if ((ct != kRGBA_8888_SkColorType && ct != kBGRA_8888_SkColorType &&
+         ct != kAlpha_8_SkColorType) || !pm.addr())
+        return nullptr;
+    const size_t pixelBytes = size_t(pm.width()) * size_t(pm.height()) * kPixelBytes;
+    if (pixelBytes < 256 || pixelBytes > peach_core_scene::SceneStream::kMaxBytes) return nullptr;
+    const auto space = pm.refColorSpace();
+    const auto encodedSpace = space ? space->serialize() : nullptr;
+    const size_t spaceSize = encodedSpace ? encodedSpace->size() : 0;
+    const size_t prefixBytes = 12 + spaceSize;
+    if (maxBytes <= prefixBytes) return nullptr;
+    const size_t maxPayloadBytes = std::min(pixelBytes - 1, maxBytes - prefixBytes);
+    std::vector<uint8_t> prefix(prefixBytes);
+    const uint32_t size[3] = {static_cast<uint32_t>(pm.width()), static_cast<uint32_t>(pm.height()),
+        static_cast<uint32_t>(spaceSize) | (static_cast<uint32_t>(pm.alphaType()) << 30)};
+    std::memcpy(prefix.data(), size, sizeof size);
+    if (spaceSize) std::memcpy(prefix.data() + 12, encodedSpace->data(), spaceSize);
+    return packIndexedPixels(static_cast<const uint8_t*>(pm.addr()), pm.width(), pm.height(),
+                             pm.rowBytes(), ct, prefix.data(), prefixBytes, maxPayloadBytes);
 }
 
 sk_sp<const SkData> rasterImage(SkImage* image, bool pack) {
@@ -659,15 +797,39 @@ sk_sp<const SkData> rasterImage(SkImage* image, bool pack) {
     const size_t row = info.minRowBytes();
     const size_t pixelBytes = info.computeByteSize(row);
     const size_t prefixBytes = 12 + spaceSize;
-    auto data = SkData::MakeUninitialized(prefixBytes + pixelBytes);
-    uint32_t size[3] = {static_cast<uint32_t>(info.width()), static_cast<uint32_t>(info.height()),
+    const uint32_t size[3] = {static_cast<uint32_t>(info.width()), static_cast<uint32_t>(info.height()),
         static_cast<uint32_t>(spaceSize) | (static_cast<uint32_t>(info.alphaType()) << 30)};
+    const bool canPack = pack && pixelBytes >= 256 && pixelBytes <= peach_core_scene::SceneStream::kMaxBytes;
+    SkPixmap peeked;
+    const bool directPeek = image->peekPixels(&peeked) && peeked.addr() &&
+        (peeked.colorType() == kRGBA_8888_SkColorType ||
+         peeked.colorType() == kBGRA_8888_SkColorType ||
+         peeked.colorType() == kAlpha_8_SkColorType);
+    if (canPack && directPeek) {
+        std::vector<uint8_t> prefix(prefixBytes);
+        std::memcpy(prefix.data(), size, sizeof size);
+        if (spaceSize) std::memcpy(prefix.data() + 12, encodedSpace->data(), spaceSize);
+        if (auto indexed = packIndexedPixels(static_cast<const uint8_t*>(peeked.addr()),
+                peeked.width(), peeked.height(), peeked.rowBytes(), peeked.colorType(),
+                prefix.data(), prefixBytes, pixelBytes - 1))
+            return indexed;
+    }
+    auto data = SkData::MakeUninitialized(prefixBytes + pixelBytes);
     auto* out = static_cast<uint8_t*>(data->writable_data());
     std::memcpy(out, size, sizeof size);
     if (spaceSize) std::memcpy(out + 12, encodedSpace->data(), spaceSize);
-    if (!image->readPixels(nullptr, info, out + prefixBytes, row, 0, 0)) return SkData::MakeEmpty();
-    if (!pack || pixelBytes < 256 || pixelBytes > peach_core_scene::SceneStream::kMaxBytes)
-        return data;
+    if (directPeek) {
+        copyRgbaPixels(peeked, out + prefixBytes, row);
+    } else {
+        if (!image->readPixels(nullptr, info, out + prefixBytes, row, 0, 0))
+            return SkData::MakeEmpty();
+    }
+    if (!canPack) return data;
+    if (!directPeek) {
+        if (auto indexed = packIndexedPixels(out + prefixBytes, info.width(), info.height(), row,
+                kRGBA_8888_SkColorType, out, prefixBytes, pixelBytes - 1))
+            return indexed;
+    }
     const auto packedRaster = [&](size_t payloadBytes, uint32_t packing) {
         auto packed = SkData::MakeUninitialized(prefixBytes + payloadBytes);
         auto* dest = static_cast<uint8_t*>(packed->writable_data());
@@ -676,84 +838,8 @@ sk_sp<const SkData> rasterImage(SkImage* image, bool pack) {
         std::memcpy(dest, &packedWidth, sizeof packedWidth);
         return packed;
     };
-    // inline text pictures are mostly transparent with at most 254 distinct
-    // premultiplied RGBA values; pack them bit-exactly with a palette and RLE.
     const size_t pixelCount = pixelBytes / kPixelBytes;
     const uint8_t* src = out + prefixBytes;
-    uint32_t palette[254];
-    uint32_t byAlpha[256] = {};
-    uint8_t idxByAlpha[256] = {};
-    size_t paletteCount = 0;
-    std::vector<uint8_t> stream;
-    stream.reserve(std::min<size_t>(pixelCount / 4 + 64, pixelBytes));
-    bool indexedOk = true;
-    const auto lookupColor = [&](uint32_t pixel) -> uint8_t {
-        const uint8_t a = static_cast<uint8_t>(pixel >> 24);
-        if (idxByAlpha[a] && byAlpha[a] == pixel) return idxByAlpha[a];
-        for (size_t p = 0; p < paletteCount; ++p) {
-            if (palette[p] == pixel) return static_cast<uint8_t>(p + 1);
-        }
-        if (paletteCount >= 254) return 0;
-        palette[paletteCount] = pixel;
-        const uint8_t idx = static_cast<uint8_t>(++paletteCount);
-        if (!idxByAlpha[a]) {
-            byAlpha[a] = pixel;
-            idxByAlpha[a] = idx;
-        }
-        return idx;
-    };
-    for (size_t i = 0; i < pixelCount;) {
-        uint32_t pixel;
-        std::memcpy(&pixel, src + i * kPixelBytes, kPixelBytes);
-        if (!pixel) {
-            size_t run = 1;
-            while (i + run < pixelCount) {
-                uint32_t next;
-                std::memcpy(&next, src + (i + run) * kPixelBytes, kPixelBytes);
-                if (next) break;
-                ++run;
-            }
-            stream.push_back(0x00);
-            appendVarint(stream, run);
-            i += run;
-        } else {
-            const uint8_t idx = lookupColor(pixel);
-            if (!idx) {
-                indexedOk = false;
-                break;
-            }
-            size_t run = 1;
-            while (i + run < pixelCount) {
-                uint32_t next;
-                std::memcpy(&next, src + (i + run) * kPixelBytes, kPixelBytes);
-                if (next != pixel) break;
-                ++run;
-            }
-            if (run >= 4) {
-                stream.push_back(0xFF);
-                appendVarint(stream, run);
-                stream.push_back(idx);
-            } else {
-                for (size_t k = 0; k < run; ++k) stream.push_back(idx);
-            }
-            i += run;
-        }
-        if (1 + paletteCount * kPixelBytes + stream.size() >= pixelBytes) {
-            indexedOk = false;
-            break;
-        }
-    }
-    if (indexedOk) {
-        const size_t payloadBytes = 1 + paletteCount * kPixelBytes + stream.size();
-        auto packed = packedRaster(payloadBytes, kIndexedRaster);
-        auto* dest = static_cast<uint8_t*>(packed->writable_data());
-        dest[prefixBytes] = static_cast<uint8_t>(paletteCount);
-        if (paletteCount)
-            std::memcpy(dest + prefixBytes + 1, palette, paletteCount * kPixelBytes);
-        if (!stream.empty())
-            std::memcpy(dest + prefixBytes + 1 + paletteCount * kPixelBytes, stream.data(), stream.size());
-        return packed;
-    }
     if (pixelBytes < 4096) return data;
     const uint8_t alpha = src[3];
     size_t uniform = 1;

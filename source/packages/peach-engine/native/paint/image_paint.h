@@ -147,6 +147,7 @@ Record makeRecord(const double* lanes);
 
 // the raster archive holds dimensions, alpha type, color space and RGBA pixels
 sk_sp<const SkData> rasterImage(SkImage* image, bool pack = false);
+sk_sp<const SkData> tryIndexedRaster(const SkPixmap& pixmap, size_t maxBytes);
 sk_sp<SkImage> rasterImage(const void* bytes, size_t length);
 sk_sp<SkImage> remoteRasterImage(const void* bytes, size_t length);
 sk_sp<SkImage> encodedPictureImage(const void* bytes, size_t length);

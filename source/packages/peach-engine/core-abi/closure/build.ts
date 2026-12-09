@@ -963,6 +963,8 @@ const flags = [
           : []),
         // no core abi call gives a node a swiftui kind; the engine sets them itself
         '-DPEACH_NO_SWIFT_LAYOUT',
+        // core-abi builds omit the headless simulator's CPU glass raster evaluator
+        '-DPEACH_NO_CPU_GLASS_RASTER',
         // the gesture kinds peach_recognizer_kind names (native/core/input/gesture_arena.h)
         '-DPEACH_GESTURE_KINDS=9',
         // no core abi call sets the trace mask (native/core/trace.h)

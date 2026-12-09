@@ -2033,8 +2033,17 @@ const double* peach_render::prewarmSurface(const SurfaceRender& frame, SkSurface
     auto* canvas = recorder.beginRecording(cull, &factory);
     canvas->scale(static_cast<SkScalar>(frame.dpr), static_cast<SkScalar>(frame.dpr));
     if (frame.excluded) excludedInput = *frame.excluded;
-    peach_paint_walk(canvas, frame.surface, frame.root, 1, 0, 0, frame.walkFlags,
-                     0, 0, 0, 0, 0, 0, 0, frame.dpr, frame.physicalWidth, frame.physicalHeight,
+    const bool viewportOnly = !realizeInto && reachX == 0 && reachY == 0 && frame.dpr > 0;
+    // viewport-only cold prewarm walks through hosts live so every leaf obeys the
+    // slice deadline instead of entering an unbudgeted recordNatively subtree pass
+    const int walkFlags = viewportOnly
+        ? ((frame.walkFlags | kWalkLiveHosts) & ~kWalkNoViewportCull)
+        : frame.walkFlags;
+    peach_paint_walk(canvas, frame.surface, frame.root, 1, 0, 0, walkFlags,
+                     0, 0, viewportOnly ? 1 : 0, 0, 0,
+                     viewportOnly ? frame.physicalWidth / frame.dpr : 0,
+                     viewportOnly ? frame.physicalHeight / frame.dpr : 0,
+                     frame.dpr, frame.physicalWidth, frame.physicalHeight,
                      frame.layoutVersion, frame.paintFloor, frame.paintStamp, frame.fontGeneration,
                      0, 0, 0, 0, 0, 0, frame.frameMs, frame.swiftUIOpacity, frame.deviceScale,
                      frame.fonts);
@@ -2042,7 +2051,7 @@ const double* peach_render::prewarmSurface(const SurfaceRender& frame, SkSurface
     const auto picture = recorder.finishRecordingAsPicture();
     if (!realizeInto) return out;
 
-    const double started = peach::hostNow();
+    const double started = peach::wallClockNow();
     const SkRect bounds = picture->cullRect();
     out[6] = 1;
     out[7] = bounds.left();
@@ -2069,7 +2078,7 @@ const double* peach_render::prewarmSurface(const SurfaceRender& frame, SkSurface
             }
         }
     }
-    out[12] = peach::hostNow() - started;
+    out[12] = peach::wallClockNow() - started;
     return out;
 }
 

@@ -1,13 +1,15 @@
 #pragma once
 
 // One's view effects as container records (container_record.h), written by
-// core-abi/ios/native-effects.tsx in this order: a mask names its mask child (which no host reads), a
+// core-abi/ios/native-effects.tsx in this order: a mask names its mask child (the node whose alpha masks it), a
 // blur its tint and intensity, an edge fade its four edges, radius, whether it
 // paints an overlay and the four overlay colors
 
 #include "container_record.h"
 
 #include <array>
+#include <charconv>
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -29,6 +31,16 @@ struct EdgeFade {
   bool operator==(const EdgeFade&) const = default;
 };
 
+inline std::optional<uint64_t> readMask(std::span<const uint8_t> bytes) {
+  auto opened = Reader::open(bytes);
+  if (!opened || opened->kind() != kMask) return std::nullopt;
+  const auto text = opened->stringOr("");
+  uint64_t node = 0;
+  const auto parsed = std::from_chars(text.data(), text.data() + text.size(), node);
+  if (!opened->ok() || parsed.ec != std::errc() || parsed.ptr != text.data() + text.size() || !node)
+    return std::nullopt;
+  return node;
+}
 inline std::optional<Blur> readBlur(std::span<const uint8_t> bytes) {
   auto opened = Reader::open(bytes);
   if (!opened || opened->kind() != kBlur) return std::nullopt;

@@ -5,7 +5,7 @@ import { bunExecutable } from '@one/bundler/bun-process'
 import { bunEngineRoot } from '@one/native-engine/bun-engine'
 import { buildCoreAppRelease, buildCoreModuleSource } from '@one/native-engine/bundle-app'
 import { jsonArray, jsonObject, jsonRecord, jsonString } from '@one/native-engine/json'
-import { generateIOSApp } from '../build/iosApp'
+import { generateAndroidApp, generateIOSApp } from '../build/iosApp'
 import {
   domBuildId,
   iosModuleUpdate,
@@ -30,7 +30,8 @@ function isModuleContract(value: unknown): value is IOSModuleContract {
   )
 }
 
-export async function publishIOSUpdate({
+export async function publishUpdate({
+  target,
   root,
   out,
   signingKey,
@@ -38,6 +39,7 @@ export async function publishIOSUpdate({
   contract,
   dependencyRoot,
 }: {
+  target: 'ios' | 'android'
   root: string
   out: string
   signingKey: string
@@ -48,6 +50,10 @@ export async function publishIOSUpdate({
   dependencyRoot?: string
 }) {
   const key = createPrivateKey(await readFile(signingKey))
+  const sourceAsset = (path: string, source: string) => {
+    const hash = createHash('sha256').update(source).digest('base64url')
+    return { path, hash, url: `assets/${hash}.js` }
+  }
   if (key.asymmetricKeyType !== 'ed25519')
     throw new Error('the update signing key must be an Ed25519 private key')
   const destination = resolve(out)
@@ -55,6 +61,74 @@ export async function publishIOSUpdate({
   const work = await mkdtemp(join(dirname(destination), '.one-update-'))
   try {
     root = resolve(root)
+    const write = async (
+      manifest: OneUpdatesManifest & { format: string },
+      code: string,
+      modules: { code: string; asset: OneUpdatesManifest['launchAsset'] } | undefined,
+      resources: { data: Buffer; asset: OneUpdatesManifest['launchAsset'] }[],
+    ) => {
+      const bytes = Buffer.from(JSON.stringify(manifest))
+      const manifestHash = createHash('sha256').update(bytes).digest('base64url')
+      await mkdir(destination)
+      try {
+        await mkdir(join(destination, 'assets'))
+        await writeFile(join(destination, manifest.launchAsset.url), code)
+        if (modules) await writeFile(join(destination, modules.asset.url), modules.code)
+        const files = new Map(resources.map(({ asset, data }) => [asset.url, data]))
+        await Promise.all(
+          [...files].map(([url, data]) => writeFile(join(destination, url), data)),
+        )
+        await writeFile(
+          join(destination, 'assets', `${manifestHash}.sig`),
+          sign(null, bytes, key),
+        )
+        await writeFile(join(destination, 'manifest.json'), bytes)
+      } catch (error) {
+        await rm(destination, { recursive: true, force: true })
+        throw error
+      }
+      return manifest
+    }
+    if (target === 'android') {
+      if (contract) throw new Error('--contract applies to iOS module updates')
+      // the app graph reads the selected platform and mode from the environment
+      process.env.NODE_ENV = 'production'
+      process.env.ONE_PLATFORM = 'android'
+      const { options, routerRoot, androidUpdates } = await generateAndroidApp(root, work)
+      const app = options.native === false ? undefined : options.native?.app
+      const runtimeVersion = app?.updates?.runtimeVersion
+      const applicationId = app?.android?.applicationId
+      if (!runtimeVersion || !applicationId || !androidUpdates)
+        throw new Error(
+          'set native.reactNative to false, native.app.updates.url, native.app.updates.runtimeVersion and native.app.android.applicationId',
+        )
+      const release = await buildCoreAppRelease({
+        root,
+        entry: androidUpdates,
+        bun: bunExecutable,
+        output: work,
+        platform: 'android',
+        routerRoot,
+        oneOptions: options,
+        dependencyRoot,
+      })
+      const launchAsset = sourceAsset('app.js', release.code)
+      return write(
+        {
+          id: randomUUID(),
+          createdAt: new Date().toISOString(),
+          runtimeVersion,
+          applicationId,
+          format: 'one-android-source-v1',
+          launchAsset,
+          assets: [],
+          metadata,
+        },
+        release.code,
+        undefined,
+        [],
+      )
+    }
     const { entry, options, routerRoot, moduleUpdates } = await generateIOSApp(
       root,
       work,
@@ -124,10 +198,6 @@ export async function publishIOSUpdate({
         'the change reaches DOM components or the app root, so it updates the whole app',
       )
     }
-    const sourceAsset = (path: string, source: string) => {
-      const hash = createHash('sha256').update(source).digest('base64url')
-      return { path, hash, url: `assets/${hash}.js` }
-    }
     const launchAsset = sourceAsset('app.js', code)
     const moduleAsset = modules && sourceAsset('modules.js', modules.code)
     const resources = await Promise.all(
@@ -140,41 +210,24 @@ export async function publishIOSUpdate({
         }
       }),
     )
-    const manifest = {
-      id: randomUUID(),
-      createdAt: new Date().toISOString(),
-      runtimeVersion,
-      bundleIdentifier,
-      format: 'one-ios-source-v1',
-      launchAsset,
-      ...(modules && moduleAsset
-        ? { modules: { contract: modules.contract, asset: moduleAsset } }
-        : {}),
-      assets: resources.map(({ asset }) => asset),
-      metadata,
-    } satisfies OneUpdatesManifest & { bundleIdentifier: string; format: string }
-    const bytes = Buffer.from(JSON.stringify(manifest))
-    const manifestHash = createHash('sha256').update(bytes).digest('base64url')
-    await mkdir(destination)
-    try {
-      await mkdir(join(destination, 'assets'))
-      await writeFile(join(destination, launchAsset.url), code)
-      if (modules && moduleAsset)
-        await writeFile(join(destination, moduleAsset.url), modules.code)
-      const files = new Map(resources.map(({ asset, data }) => [asset.url, data]))
-      await Promise.all(
-        [...files].map(([url, data]) => writeFile(join(destination, url), data)),
-      )
-      await writeFile(
-        join(destination, 'assets', `${manifestHash}.sig`),
-        sign(null, bytes, key),
-      )
-      await writeFile(join(destination, 'manifest.json'), bytes)
-    } catch (error) {
-      await rm(destination, { recursive: true, force: true })
-      throw error
-    }
-    return manifest
+    return write(
+      {
+        id: randomUUID(),
+        createdAt: new Date().toISOString(),
+        runtimeVersion,
+        bundleIdentifier,
+        format: 'one-ios-source-v1',
+        launchAsset,
+        ...(modules && moduleAsset
+          ? { modules: { contract: modules.contract, asset: moduleAsset } }
+          : {}),
+        assets: resources.map(({ asset }) => asset),
+        metadata,
+      } satisfies OneUpdatesManifest & { bundleIdentifier: string; format: string },
+      code,
+      modules && moduleAsset && { code: modules.code, asset: moduleAsset },
+      resources,
+    )
   } finally {
     await rm(work, { recursive: true, force: true })
   }

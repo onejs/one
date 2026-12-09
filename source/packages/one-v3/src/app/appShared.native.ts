@@ -10,6 +10,13 @@ export type {
   DevMenuOptions,
 } from '../devMenu/types'
 
+export {
+  useScrollOffset,
+  type ScrollOffsetOutputs,
+  type ScrollOffsetTarget,
+} from '../platform/scrollOffset.native'
+export { useKeyboardValues } from '../platform/keyboardValues.native'
+export { useWindowValues, type WindowValues } from '../platform/windowValues.native'
 export { useReducedMotion } from '../platform/useReducedMotion'
 export {
   ServerJSX,

@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
-#include <condition_variable>
 #include <cstdint>
 #include <cstring>
 #include <fcntl.h>
@@ -12,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <system_error>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <thread>
@@ -150,7 +150,6 @@ class StorageLog {
 
  private:
   std::mutex mutex_;
-  std::condition_variable maintenance_;
   std::unordered_map<std::string, Slot> entries_;
   std::string path_;
   int fd_ = -1;
@@ -159,33 +158,35 @@ class StorageLog {
   size_t used_ = 0;
   size_t live_ = 0;
   bool compactRequested_ = false;
+  bool compacting_ = false;
   bool stopping_ = false;
+  // runs only while a compaction is pending, so an idle store holds no thread.
   std::thread worker_;
 
-  StorageLog() : worker_([this] {
-    for (;;) {
-      std::unique_lock<std::mutex> lock(mutex_);
-      maintenance_.wait(lock, [this] { return stopping_ || compactRequested_; });
-      if (stopping_) return;
-      compactRequested_ = false;
-      if (base_ != nullptr && shouldCompact()) {
-        try {
-          compact(lock);
-        } catch (const std::bad_alloc&) {
-          // the original log remains readable if a snapshot cannot be allocated.
-        }
-      }
-    }
-  }) {}
+  StorageLog() = default;
 
   ~StorageLog() {
     {
       std::lock_guard<std::mutex> guard(mutex_);
       stopping_ = true;
     }
-    maintenance_.notify_one();
-    worker_.join();
+    if (worker_.joinable()) worker_.join();
     closeLog();
+  }
+
+  void compactWhileRequested() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    while (compactRequested_ && !stopping_) {
+      compactRequested_ = false;
+      if (base_ == nullptr || !shouldCompact()) continue;
+      try {
+        compact(lock);
+      } catch (const std::bad_alloc&) {
+        // the original log remains readable if a snapshot cannot be allocated.
+      }
+      if (!lock.owns_lock()) lock.lock();
+    }
+    compacting_ = false;
   }
 
   void closeLog(int keep = -1) {
@@ -217,9 +218,17 @@ class StorageLog {
   }
 
   void requestCompaction() {
-    if (!compactRequested_ && shouldCompact()) {
-      compactRequested_ = true;
-      maintenance_.notify_one();
+    if (compactRequested_ || !shouldCompact()) return;
+    compactRequested_ = true;
+    if (compacting_) return;
+    // a finished pass released the lock before returning, so this join does not wait on it
+    if (worker_.joinable()) worker_.join();
+    try {
+      worker_ = std::thread([this] { compactWhileRequested(); });
+      compacting_ = true;
+    } catch (const std::system_error&) {
+      // the log stays valid uncompacted, and the next write asks again.
+      compactRequested_ = false;
     }
   }
 

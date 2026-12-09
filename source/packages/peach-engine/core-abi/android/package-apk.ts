@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  copyFileSync,
+  cpSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -15,14 +17,30 @@ import {
 import { basename, delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hashTree, storedModule } from '../build/store'
-import { androidArchiveInputsFile, unpackAndroidArchives } from './archive-inputs'
+import {
+  androidArchiveInputsFile,
+  androidBundletool,
+  unpackAndroidArchives,
+} from './archive-inputs'
 
 const PACKAGER_FILE = fileURLToPath(import.meta.url)
 const HOST_RULES = fileURLToPath(new URL('peach-host.pro', import.meta.url))
 
+// a release key; the passwords stay in these environment variables so they never
+// reach a command line
+export interface AndroidReleaseSigning {
+  keystore: string
+  alias: string
+  storePassword: string
+  keyPassword: string
+}
+
 interface AndroidApk {
   output: string
   unsigned?: boolean
+  // signs with this key instead of the generated debug key, and writes the Play
+  // upload bundle beside the APK
+  signing?: AndroidReleaseSigning
   manifest: string
   minSdk: number
   targetSdk: number
@@ -124,7 +142,10 @@ export async function packageAndroidApk(inputs: AndroidApk) {
   const { tools, api, manifestTools } = sdkTools(inputs.compileSdk)
   const output = dirname(inputs.output)
   mkdirSync(output, { recursive: true })
-  const key = inputs.unsigned ? undefined : debugKey(output)
+  const signing = inputs.signing
+  const bundle = signing && inputs.output.replace(/\.apk$/, '') + '.aab'
+  const key = inputs.unsigned ? undefined : (signing?.keystore ?? debugKey(output))
+  const bundletool = bundle && (await androidBundletool())
   const aapt2 = join(tools, 'aapt2')
   const r8 = join(tools, 'lib', 'd8.jar')
   const zipalign = join(tools, 'zipalign')
@@ -143,6 +164,7 @@ export async function packageAndroidApk(inputs: AndroidApk) {
     hashFile(fingerprint, androidArchiveInputsFile)
   hashFile(fingerprint, manifest)
   if (key) hashFile(fingerprint, key)
+  if (signing) fingerprint.update(`signing\0${signing.alias}\0`)
   for (const file of [...java, ...jars, ...archives])
     hashFile(fingerprint.update(basename(file)).update('\0'), file)
   if (resources) hashTree(fingerprint.update('resources\0'), resources)
@@ -150,10 +172,11 @@ export async function packageAndroidApk(inputs: AndroidApk) {
   hashTree(fingerprint.update('libraries\0'), join(libraries, 'lib'))
   const digest = fingerprint.digest('hex')
   const receipt = inputs.output + '.inputs'
+  const outputs = bundle ? [inputs.output, bundle] : [inputs.output]
   if (
     existsSync(receipt) &&
-    existsSync(inputs.output) &&
-    readFileSync(receipt, 'utf8') === `${digest}\n${apkIdentity(inputs.output)}`
+    outputs.every((file) => existsSync(file)) &&
+    readFileSync(receipt, 'utf8') === [digest, ...outputs.map(apkIdentity)].join('\n')
   )
     return inputs.output
 
@@ -193,12 +216,7 @@ export async function packageAndroidApk(inputs: AndroidApk) {
     const unsigned = join(staging, 'unsigned.apk')
     // keep rules for every class the merged manifest and resources name
     const resourceRules = join(staging, 'aapt-rules.pro')
-    run(aapt2, [
-      'link',
-      '-o',
-      unsigned,
-      '--proguard',
-      resourceRules,
+    const link = [
       '--manifest',
       mergedManifest,
       '-I',
@@ -209,12 +227,20 @@ export async function packageAndroidApk(inputs: AndroidApk) {
       String(targetSdk),
       ...(assets ? ['-A', assets] : []),
       ...unpacked.flatMap((archive) => (archive.assets ? ['-A', archive.assets] : [])),
-      ...(namespaces.length
-        ? ['--java', symbols, '--extra-packages', namespaces.join(':')]
-        : []),
       ...(libraryResources.length
         ? ['--auto-add-overlay', ...compiledResources.flatMap((file) => ['-R', file])]
         : compiledResources),
+    ]
+    run(aapt2, [
+      'link',
+      '-o',
+      unsigned,
+      '--proguard',
+      resourceRules,
+      ...(namespaces.length
+        ? ['--java', symbols, '--extra-packages', namespaces.join(':')]
+        : []),
+      ...link,
     ])
     const generated = namespaces.length
       ? readdirSync(symbols, { recursive: true, encoding: 'utf8' })
@@ -295,21 +321,115 @@ export async function packageAndroidApk(inputs: AndroidApk) {
         'false',
         '--ks',
         key,
-        '--ks-pass',
-        'pass:android',
+        ...(signing
+          ? [
+              '--ks-key-alias',
+              signing.alias,
+              '--ks-pass',
+              'env:' + signing.storePassword,
+              '--key-pass',
+              'env:' + signing.keyPassword,
+            ]
+          : ['--ks-pass', 'pass:android']),
         '--out',
         artifact,
         aligned,
       ])
     }
+    const signedBundle =
+      signing && bundletool
+        ? packageAndroidBundle({
+            staging,
+            aapt2,
+            link,
+            dex,
+            libraries,
+            archiveLibraries: [...supplied],
+            bundletool,
+            signing,
+          })
+        : undefined
+    if (bundle && signedBundle) renameSync(signedBundle, bundle)
     const pendingReceipt = join(staging, 'inputs')
-    writeFileSync(pendingReceipt, `${digest}\n${apkIdentity(artifact)}`)
     renameSync(artifact, inputs.output)
+    writeFileSync(pendingReceipt, [digest, ...outputs.map(apkIdentity)].join('\n'))
     renameSync(pendingReceipt, receipt)
     return inputs.output
   } finally {
     rmSync(staging, { recursive: true, force: true })
   }
+}
+
+// the Play upload bundle holds the same manifest, resources, code and libraries
+// as the APK, with resources linked in protobuf form
+function packageAndroidBundle({
+  staging,
+  aapt2,
+  link,
+  dex,
+  libraries,
+  archiveLibraries,
+  bundletool,
+  signing,
+}: {
+  staging: string
+  aapt2: string
+  link: string[]
+  dex: string[]
+  libraries: string
+  archiveLibraries: [location: string, path: string][]
+  bundletool: string
+  signing: AndroidReleaseSigning
+}) {
+  const proto = join(staging, 'proto.apk')
+  run(aapt2, ['link', '--proto-format', '-o', proto, ...link])
+  const module = join(staging, 'base')
+  mkdirSync(join(module, 'manifest'), { recursive: true })
+  run('unzip', ['-q', proto, '-d', module])
+  renameSync(
+    join(module, 'AndroidManifest.xml'),
+    join(module, 'manifest/AndroidManifest.xml'),
+  )
+  mkdirSync(join(module, 'dex'))
+  for (const file of dex) copyFileSync(file, join(module, 'dex', basename(file)))
+  cpSync(join(libraries, 'lib'), join(module, 'lib'), { recursive: true })
+  for (const [location, path] of archiveLibraries)
+    cpSync(path, join(module, 'lib', location), { recursive: true })
+  const base = join(staging, 'base.zip')
+  run('jar', ['--create', '--no-manifest', '--file', base, '-C', module, '.'])
+  // native libraries stay stored and 16 KB aligned, as in the APK
+  const config = join(staging, 'BundleConfig.json')
+  writeFileSync(
+    config,
+    JSON.stringify({
+      optimizations: {
+        uncompressNativeLibraries: { enabled: true, alignment: 'PAGE_ALIGNMENT_16K' },
+      },
+    }),
+  )
+  const unsigned = join(staging, 'unsigned.aab')
+  run('java', [
+    '-jar',
+    bundletool,
+    'build-bundle',
+    '--modules=' + base,
+    '--config=' + config,
+    '--output=' + unsigned,
+  ])
+  const signed = join(staging, 'signed.aab')
+  run('jarsigner', [
+    '-keystore',
+    signing.keystore,
+    '-storepass:env',
+    signing.storePassword,
+    '-keypass:env',
+    signing.keyPassword,
+    '-signedjar',
+    signed,
+    unsigned,
+    signing.alias,
+  ])
+  return signed
 }
 
 // shrinks the host to what the app reaches: peach and nitro classes stay whole for JNI

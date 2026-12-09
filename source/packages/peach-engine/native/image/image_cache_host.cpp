@@ -671,6 +671,9 @@ namespace {
 // a shared scene raster is named by its content, so every scope holding one
 // shares a single decode: the scoped keys each shared raster is cached under
 std::unordered_map<std::string, std::vector<std::string>> sharedRasterKeys;
+// remote encoded assets currently decoding off-worker; restoreRemoteSceneImage
+// skips synchronous decodeStaticImage until the pixel upload or fallback arrives
+std::unordered_set<std::string> pendingDeferredRemoteDecodes;
 
 std::string_view sharedRasterUri(std::string_view key) {
   const auto at = key.find(peach_image_record::kSharedRasterPrefix);
@@ -736,6 +739,7 @@ sk_sp<SkImage> decodeSharedRaster(const uint8_t* bytes, size_t length) {
 sk_sp<SkImage> restoreRemoteSceneImage(const std::string& key) {
   if (auto shared = heldSharedRaster(key)) return shared;
   if (auto image = peach_image::recordedRasterImage(key)) return image;
+  if (pendingDeferredRemoteDecodes.count(key)) return nullptr;
   if (const auto* bytes = peach_image::recordedEncodedBytes(key))
     return decodeStaticImage(bytes->data(), bytes->size());
   return nullptr;
@@ -869,8 +873,10 @@ int peach_image::installRemoteSceneImage(const std::string& key, const uint8_t* 
   if (deferDecode && !packedRaster && !width && !height) {
     if (!bytes || !length || length > peach_uikit::kMaxBytes) return 0;
     recordEncodedBytes(key, bytes, length);
+    pendingDeferredRemoteDecodes.insert(key);
     return 1;
   }
+  pendingDeferredRemoteDecodes.erase(key);
   sk_sp<SkImage> image;
   if (packedRaster) {
     image = heldSharedRaster(key);
@@ -935,10 +941,31 @@ sk_sp<SkImage> peach_image::sharedSceneRaster(const std::string& scope, std::str
 }
 
 void peach_image::dropRemoteSceneImages(const std::string& scope) {
-  for (const auto& uri : disposeAssetScope(scope))
+  for (const auto& uri : disposeAssetScope(scope)) {
+    if (!pendingDeferredRemoteDecodes.empty()) {
+      for (auto it = pendingDeferredRemoteDecodes.begin();
+           it != pendingDeferredRemoteDecodes.end();) {
+        if (*it == uri || (it->size() > uri.size() &&
+            it->compare(0, uri.size(), uri) == 0 && (*it)[uri.size()] == '\0'))
+          it = pendingDeferredRemoteDecodes.erase(it);
+        else ++it;
+      }
+    }
     for (const auto& key : cache().source_keys(uri, false)) drop_cache_entry(key);
+  }
 }
 #endif
+
+namespace {
+bool isRemoteSceneScopedKey(std::string_view key) {
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+  return peach_image::isScopedAssetUri(key);
+#else
+  (void)key;
+  return false;
+#endif
+}
+}  // namespace
 
 peach_image::StaticImageRequest peach_image::held_static_image_request(int node) {
   const auto& key = cache().node_key(node);
@@ -996,7 +1023,10 @@ void peach_image::release_node(int id, std::string_view replacement_key) {
   image_queued_dpr.erase(id);
 #endif
   cache().node_release(id);
-  if (!key.empty() && !cache().key_active(key)) demote_cached_image(key);
+  // remote scene assets belong to their asset scope and stay cached under the
+  // cache's LRU budget until scope retirement instead of re-decoding when views recycle
+  if (!key.empty() && !cache().key_active(key) && !isRemoteSceneScopedKey(key))
+    demote_cached_image(key);
 }
 
 void peach_image::set_screen_attached(peach_node root, bool attached) {
@@ -1074,7 +1104,7 @@ void peach_image::set_subtree_attached(peach_node root, bool attached, bool rele
       stack.insert(stack.end(), record->children.rbegin(), record->children.rend());
   }
   for (const auto& key : keys) {
-    if (cache().key_active(key)) continue;
+    if (cache().key_active(key) || isRemoteSceneScopedKey(key)) continue;
     if (releasePixels) {
       drop_cached_image(key);
       drop_pending_image(key);

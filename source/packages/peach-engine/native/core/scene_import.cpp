@@ -17,6 +17,52 @@
 
 extern "C" void peach_layout_dirty_mark(int32_t slot, int mask);
 
+namespace {
+
+constexpr bool isIncrementalFullEventRecord(uint16_t type) {
+  return type == PEACH_SCENE_MEDIA_INTENT ||
+      type == PEACH_SCENE_GRAPH_PRESENTATION ||
+      type == PEACH_SCENE_LAYOUT_TRANSITION ||
+      type == PEACH_SCENE_LAYOUT_ANIMATION_CONFIG;
+}
+
+constexpr bool isUnsafeRemoteRefRecord(uint16_t type) {
+  return type == PEACH_SCENE_STACKING ||
+      type == PEACH_SCENE_CENTERED ||
+      type == PEACH_SCENE_LAYER_SHADER;
+}
+
+inline uint64_t mix64(uint64_t x) {
+  x ^= x >> 30;
+  x *= 0xbf58476d1ce4e5b9ULL;
+  x ^= x >> 27;
+  x *= 0x94d049bb133111ebULL;
+  return x ^ (x >> 31);
+}
+
+inline void mixRecordDigest(uint64_t& accA, uint64_t& accB, uint16_t type,
+                            const uint8_t* data, uint32_t length) {
+  uint64_t h1 = mix64((uint64_t(type) << 32) ^ uint64_t(length) ^ 0x9e3779b97f4a7c15ULL);
+  uint64_t h2 = mix64((uint64_t(length) << 32) ^ uint64_t(type) ^ 0xc2b2ae3d27d4eb4fULL);
+  size_t i = 0;
+  for (; i + 8 <= length; i += 8) {
+    uint64_t word;
+    std::memcpy(&word, data + i, 8);
+    h1 = (h1 ^ word) * 0x9e3779b185ebca87ULL;
+    h2 = (h2 + word) * 0xc2b2ae3d27d4eb4fULL;
+  }
+  if (i < length) {
+    uint64_t tail = 0;
+    std::memcpy(&tail, data + i, length - i);
+    h1 = (h1 ^ tail) * 0x9e3779b185ebca87ULL;
+    h2 = (h2 + tail) * 0xc2b2ae3d27d4eb4fULL;
+  }
+  accA += mix64(h1);
+  accB ^= mix64(h2);
+}
+
+}  // namespace
+
 namespace peach_core_scene {
 
 int32_t validatePaintStyleImport(const uint8_t* bytes, size_t length,
@@ -796,6 +842,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
   const bool storeFrameInline = freshTree && (fastApplyFlags & kFastSkipCreatedFrame) != 0;
   const bool directValidate = (fastApplyFlags & kFastDirectValidate) != 0;
   const bool stripRemote = (fastApplyFlags & kFastStripRemote) != 0;
+  const bool trackFullDigests = full && !retire && (fastApplyFlags & kFastIncrementalFull) != 0;
   size_t freshFrameCount = 0;
   if (freshTree && batch.operations > 64) {
     if (freshNodes_.capacity() < batch.operations / 8) freshNodes_.reserve(batch.operations / 8);
@@ -829,6 +876,20 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
     if (head.length < sizeof head || head.length % 8 || head.length > length - offset)
       return fail(PEACH_E_SCHEMA, index, head.type, "invalid record length");
     Record record{bytes + offset + sizeof head, uint32_t(head.length - sizeof head), 0, 0, head.type};
+    if (trackFullDigests && !head.flags && head.node && (head.node >> 32) &&
+        head.type < kChildReference && head.type != PEACH_SCENE_CHILDREN &&
+        !isIncrementalFullEventRecord(head.type)) {
+      if (head.node != lastRemote || lastRemote == PEACH_NODE_NONE) {
+        lastNodeIndex = packetNode(head.node, oldNodes);
+        lastRemote = head.node;
+      }
+      auto& digestEdit = packetNodes_[lastNodeIndex];
+      digestEdit.stateRecords |= uint64_t{1} << head.type;
+      mixRecordDigest(digestEdit.digest.a, digestEdit.digest.b, head.type, record.bytes, record.length);
+      if (isUnsafeRemoteRefRecord(head.type)) digestEdit.hasUnsafeRemoteRef = true;
+      else if (head.type == PEACH_SCENE_CSS_PAINT_PARENT && record.length == sizeof(peach_scene_css_paint_parent_record))
+        digestEdit.cssPaintParentBytes = record.bytes;
+    }
     bool fastValidated = false;
     bool skipRecord = false;
     if (fresh && full && !head.flags && head.node && (head.node >> 32)) {
@@ -1129,7 +1190,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
       edit.reactAuthored = nodeRec.hostFlags & kNodeHostReactAuthored;
     }
     if (head.type == PEACH_SCENE_CHILDREN) {
-      if (!full && oldNodes && !oldRetained) {
+      if (!fresh && oldNodes && !oldRetained) {
         const auto* stored = table_.record(edit.old);
         if (stored &&
             peach::one::reactAdoptingView(table_.resolve(edit.old)) < 0 &&
@@ -1261,6 +1322,9 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
   std::vector<std::pair<int32_t, peach_node>> removedTags;
   std::vector<peach_node> retaggedNodes;
   size_t addedCount = 0;
+  const bool canIncrementalFull = trackFullDigests && !fresh && !hasRetained &&
+      !previous.fullNodeDigests.empty();
+  bool incrementalFull = false;
   if (freshTree) {
     const size_t freshCount = freshNodes_.size();
     if (freshCount) {
@@ -1322,6 +1386,44 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
         }
       }
     }
+  }
+  if (canIncrementalFull) {
+    const auto resolveExisting = [&](peach_node remote) -> peach_node {
+      if (const auto* e = findPacketNode(remote)) {
+        if (e->has(PEACH_SCENE_RELEASE) || !e->has(PEACH_SCENE_NODE) || e->added)
+          return PEACH_NODE_NONE;
+        return e->old && table_.resolve(e->old) >= 0 ? e->old : PEACH_NODE_NONE;
+      }
+      return PEACH_NODE_NONE;
+    };
+    const peach_node candidateRoot = batch.root ? resolveExisting(batch.root) : PEACH_NODE_NONE;
+    if (candidateRoot && candidateRoot == previous.root) {
+      incrementalFull = true;
+      for (uint32_t i : declarations_) {
+        auto& edit = packetNodes_[records[i].nodeIndex];
+        if (edit.added || edit.hasUnsafeRemoteRef || !edit.old || table_.resolve(edit.old) < 0)
+          continue;
+        edit.digest.records = edit.stateRecords;
+        const auto prevIt = previous.fullNodeDigests.find(edit.remote);
+        if (prevIt == previous.fullNodeDigests.end() || !(prevIt->second == edit.digest))
+          continue;
+        if (edit.cssPaintParentBytes) {
+          const auto proj = read<peach_scene_css_paint_parent_record>(edit.cssPaintParentBytes);
+          if ((proj.host && resolveExisting(proj.host) != oldNodes->get(proj.host)) ||
+              (proj.containing && resolveExisting(proj.containing) != oldNodes->get(proj.containing)))
+            continue;
+        }
+        edit.stateUnchanged = true;
+        records[i].unchanged = 1;
+      }
+    }
+  }
+  for (uint32_t i : declarations_) {
+    const auto& record = records[i];
+    const auto& edit = packetNodes_[record.nodeIndex];
+    if (edit.stateUnchanged) continue;
+    const peach_node target = edit.added ? edit.added : edit.old;
+    const int slot = edit.added ? -1 : table_.resolve(target);
     const uint32_t payloadFlags = (full ? kNodeFull : 0) | (edit.added ? kNodeCreated : 0);
     const auto status = (slot < 0 || table_.slot(slot).surface == kSceneSurface)
         ? txn.stagePayloadVerified(PEACH_SCENE_NODE, target, payloadFlags,
@@ -1439,10 +1541,16 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
     }
     freshPayloads = records.size() + freshNodes_.size() + freshFrameCount;
   } else {
-  for (const auto& record : records) {
+  for (auto& record : records) {
     const uint16_t type = record.type;
     if (type == PEACH_SCENE_RELEASE || type == PEACH_SCENE_NODE) continue;
-    const peach_node candidate = active(packetNodes_[record.nodeIndex]);
+    const auto& nodeEdit = packetNodes_[record.nodeIndex];
+    if (nodeEdit.stateUnchanged && type != PEACH_SCENE_CHILDREN &&
+        !isIncrementalFullEventRecord(type)) {
+      record.unchanged = 1;
+      continue;
+    }
+    const peach_node candidate = active(nodeEdit);
     const int nodeSlot = candidate ? table_.resolve(candidate) : -1;
     if (nodeSlot < 0) return abandon(PEACH_E_STALE_HANDLE, index(record));
     const peach_node node = candidate;
@@ -1778,8 +1886,26 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
       return PEACH_OK;
     }
     if (observe) {
-      Changes changes{.full = full || retire};
+      Changes changes{.full = !incrementalFull && (full || retire)};
       if (!changes.full) {
+        if (incrementalFull) {
+          for (const auto& [remote, handle] : previous.nodes.buckets()) {
+            if (!handle || !removed(remote)) continue;
+            const int slot = table_.resolve(handle);
+            if (slot >= 0) changes.before.push_back(slot);
+          }
+          for (uint32_t i : declarations_) {
+            const auto& edit = packetNodes_[records[i].nodeIndex];
+            if (edit.added || edit.has(PEACH_SCENE_CHILDREN) || !edit.old) continue;
+            const int slot = table_.resolve(edit.old);
+            if (slot < 0) continue;
+            const auto* stored = table_.record(edit.old);
+            if (stored && !stored->children.empty()) {
+              changes.before.push_back(slot);
+              changes.after.push_back(slot);
+            }
+          }
+        }
         for (auto& record : records) {
           if (record.unchanged || record.positionOnly || record.type == PEACH_SCENE_HIT ||
               record.type == PEACH_SCENE_GUEST_VIEW ||
@@ -1787,7 +1913,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
               record.type == PEACH_SCENE_FRAME ||
               record.type == PEACH_SCENE_ONE_TRANSFORM) continue;
           auto& edit = packetNodes_[record.nodeIndex];
-          if (classifyLayerMotion && edit.old &&
+          if (!incrementalFull && classifyLayerMotion && edit.old &&
               (record.type == PEACH_SCENE_LANES || record.type == PEACH_SCENE_STYLE)) {
             const int slot = table_.resolve(edit.old);
             if (slot >= 0) {
@@ -1796,10 +1922,11 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
               if (kind == 1) { record.layerMotionOnly = true; continue; }
             }
           }
-          if (record.type == PEACH_SCENE_PAINT_PROPS && edit.old &&
+          if (!incrementalFull && record.type == PEACH_SCENE_PAINT_PROPS && edit.old &&
               edit.has(PEACH_SCENE_CHILDREN)) {
             const bool same = peach_paint_record::sameOwnPaintProps(*table_.record(edit.old),
-                table_.resolve(edit.old), record.bytes, record.length);
+                table_.resolve(edit.old), record.bytes, record.length, true, false,
+                stripRemote, record.hint);
             record.samePaintProps = same ? 2 : 1;
             if (same) continue;
           }
@@ -1828,11 +1955,12 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
             }
             continue;
           }
-          if (record.type == PEACH_SCENE_PAINT_PROPS && edit.old) {
+          if (!incrementalFull && record.type == PEACH_SCENE_PAINT_PROPS && edit.old) {
             const bool same = record.samePaintProps
                 ? record.samePaintProps == 2
                 : peach_paint_record::sameOwnPaintProps(*table_.record(edit.old),
-                    table_.resolve(edit.old), record.bytes, record.length);
+                    table_.resolve(edit.old), record.bytes, record.length, true, false,
+                    stripRemote, record.hint);
             if (same) continue;
           }
           if (record.type == PEACH_SCENE_CHILDREN && edit.old && !hasRetained) {
@@ -1861,6 +1989,12 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
     const auto status = commit();
     if (status != PEACH_OK) return abandon(status);
     found->second.sequence = batch.sequence;
+    if (!found->second.fullNodeDigests.empty()) {
+      for (const auto& edit : packetNodes_) {
+        if (edit.records & ~(uint64_t{1} << PEACH_SCENE_CHILDREN))
+          found->second.fullNodeDigests.erase(edit.remote);
+      }
+    }
     for (peach_node handle : scrollUpdates) updateScrollIndex(found->second, handle);
     if (importedSceneCommittedObserver) importedSceneCommittedObserver();
     return {PEACH_OK, root, batch.operations};
@@ -2027,7 +2161,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
       for (uint32_t k = 0; k < count; ++k) pending.push_back(resolvedChildren_[start + k]);
     } else if (!fresh) {
       const auto status = visitImportedChildren(table_.handle(slot), [&](peach_node child, peach_node remote) {
-        if (hasReleased && removed(remote)) return PEACH_OK;
+        if ((hasReleased || full) && removed(remote)) return PEACH_OK;
         if (oldRetained && oldRetained->get(remote)) child = lookupNode(remote);
         if (child) {
           const int childSlot = table_.resolve(child);
@@ -2063,8 +2197,24 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
     owner.nodes = {};
     owner.retained = {};
     owner.scrolls = {};
+    owner.fullNodeDigests.clear();
     owner.tags = {};
     owner.tagsDirty = false;
+  }
+  if (trackFullDigests) {
+    owner.fullNodeDigests.clear();
+    owner.fullNodeDigests.reserve(packetNodes_.size());
+    for (auto& edit : packetNodes_) {
+      if (edit.has(PEACH_SCENE_NODE)) {
+        edit.digest.records = edit.stateRecords;
+        owner.fullNodeDigests.emplace(edit.remote, edit.digest);
+      }
+    }
+  } else if (!owner.fullNodeDigests.empty()) {
+    for (const auto& edit : packetNodes_) {
+      if (edit.has(PEACH_SCENE_RELEASE) || (edit.records & ~(uint64_t{1} << PEACH_SCENE_CHILDREN)))
+        owner.fullNodeDigests.erase(edit.remote);
+    }
   }
   if (!newRetained_.empty()) {
     owner.retained.reserve(owner.retained.size() + newRetained_.size());

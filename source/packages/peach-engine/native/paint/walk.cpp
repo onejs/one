@@ -81,9 +81,10 @@ void leavePrewarmUnfinished(bool stop) {
 }
 bool prewarmOutOfBudget(bool host) {
     const bool progressed = prewarmSlice.counts[0] > 0 || !prewarmSlice.requireProgress ||
-        (prewarmSlice.resumable && prewarmSlice.counts[1] > 0);
-    if (!prewarmStopped && !(peach::hostNow() >= prewarmSlice.deadline &&
-        (host ? progressed : !prewarmSlice.requireProgress))) return false;
+        (prewarmSlice.resumable &&
+         (prewarmSlice.counts[1] > 0 || prewarmSlice.completedNodes > 0));
+    if (!prewarmStopped && !(peach::wallClockNow() >= prewarmSlice.deadline &&
+        ((host || prewarmSlice.resumable) ? progressed : !prewarmSlice.requireProgress))) return false;
     leavePrewarmUnfinished(true);
     return true;
 }
@@ -1443,8 +1444,8 @@ bool foldableBackdropOpacity(const Walk& walk, int slot, double pathGen) {
     return false;
 }
 
-// the bytes every motion image and scroll strip together may hold
-double motionMaxBytes = 96.0 * 1024 * 1024;
+// the bytes every motion image, overview cell and scroll strip together may hold
+double motionMaxBytes = 256.0 * 1024 * 1024;
 
 
 
@@ -2231,7 +2232,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         canvas->translate(cx, cy);
         canvas->scale(1 + 2 / (zoom * w), 1 + 2 / (zoom * h));
         canvas->translate(-cx, -cy);
-        const double ramp = std::clamp((zoom / rimShadowZoom - 1.0) * 0.5, 0.0, 1.0);
+        const double ramp = std::clamp((zoom / rimShadowZoom - 1.0) / 0.55, 0.0, 1.0);
         shadowAlpha *= ramp * ramp * (3.0 - 2.0 * ramp);
     }
 
@@ -3099,7 +3100,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     if (composite) {
         compositeHost(walk, *composite, slot, x, y, w, h, clip, clips, childX, childY,
                       childTxOffX, childTxOffY, childClip, childPathGen, record);
-    } else if (host && prewarm) {
+    } else if (host && prewarm && !liveHost) {
         prewarmHost(walk, slot, x, y, w, h, clips, childX, childY, childTxOffX, childTxOffY,
                     childClip, childPathGen, prewarmAlpha, distributed ? 1 : opacity);
     } else if (host && !liveHost) {
@@ -3549,9 +3550,10 @@ void visit(Walk& walk, int slot, double childX, double childY, double txOffX, do
         if (prewarmPass && slot < static_cast<int>(prewarmDone.size()) &&
             prewarmDone[slot].pass == prewarmPass && prewarmDone[slot].tag == ints(slot)[kTag])
             return;
+        if (prewarmSlice.resumable && prewarmOutOfBudget(false)) return;
         // its scratch canvas places nothing a frame's ink records may keep
         walk.unrecorded++;
-        clip = nullptr;
+        if (prewarmSlice.reachX > 0 || prewarmSlice.reachY > 0) clip = nullptr;
     } else if (walk.canvas->isClipEmpty()) {
         walk.unrecorded++;
         return;
@@ -3580,6 +3582,8 @@ void visit(Walk& walk, int slot, double childX, double childY, double txOffX, do
             if (walkInStaticSubtree || sole || slotKind == kKindSkip ||
                 (slotKind != kKindHost && slotKind != kKindImage && ints(slot)[kFirstChild] < 0)) {
                 walk.retainedStatic++;
+                if (slotKind == kKindText || peach_text_input::ownsString(slot))
+                    walk.retainedHasText = true;
                 if (slotKind != kKindSkip)
                     paintBox(walk, slot, childX, childY, txOffX, txOffY, nullptr, pathGen, slotKind);
                 return;
@@ -3607,6 +3611,7 @@ void visit(Walk& walk, int slot, double childX, double childY, double txOffX, do
                         walk.canvas->getTotalMatrix().mapRect(moved.makeOffset(dx, dy)));
             }
             if (record->viewport) walk.retainedViewport = true;
+            if (record->hasText) walk.retainedHasText = true;
             if (record->live) {
                 walk.retainedLive += record->live;
                 const auto drawable = makeRetainedDraw(record, true, dx, dy, dtx, dty);
@@ -3897,6 +3902,7 @@ void visit(Walk& walk, int slot, double childX, double childY, double txOffX, do
     if (prewarm && prewarmPass && !prewarmStopped && prewarmUnfinished == unfinished) {
         if (slot >= static_cast<int>(prewarmDone.size())) prewarmDone.resize(slot + 1);
         prewarmDone[slot] = {ints(slot)[kTag], prewarmPass};
+        prewarmSlice.completedNodes++;
     }
 
     const SkRect drew = record ? recorded : walk.ink;
@@ -5675,7 +5681,8 @@ void syncClassificationContext(double surfaceHandle, bool inPaintContext) {
     if (surfaceHandle) peach_wireframe_target(surfaceHandle, policyContext.unpinnedDark ? 1 : 0);
     const int wf = peach_wireframe_flags();
     const double stamp = currentPaintEpoch();
-    const double fontGen = static_cast<double>(peach_text::fontPaintGeneration());
+    const double fontGen = static_cast<double>(
+        peach_text::fontPaintGeneration(peach_text::widgetFontScope()));
     const double ckVer = static_cast<double>(peach_image_kit_version());
     classificationContext = {
         (wf & 1) | ((wf & 4) >> 1) | (policyContext.negctlEnabled ? 4 : 0) | (inPaintContext ? 8 : 0),
@@ -6129,7 +6136,7 @@ bool peach_walk::admitPrewarmSlice(
             if (slot < static_cast<int>(prewarmDone.size())) prewarmDone[slot] = {};
     }
     prewarmInvalidations.clear();
-    const double deadline = peach::hostNow() + budgetMs;
+    const double deadline = peach::wallClockNow() + budgetMs;
     prewarmPass = 0;
     if (root >= 0) {
         if (root >= static_cast<int>(prewarmSearches.size())) prewarmSearches.resize(root + 1);

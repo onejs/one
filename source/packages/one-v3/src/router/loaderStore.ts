@@ -111,6 +111,8 @@ export class LoaderStore {
   #history = new Map<string, () => void>()
   #historyEntries?: readonly Entry[]
   #requests = new Map<string, Promise<string | undefined>>()
+  // spa shells whose layouts the document rendered and whose page data is still loading
+  #shells = new Set<string>()
   #listeners = new Set<() => void>()
   #refreshCount = 0
 
@@ -183,6 +185,7 @@ export class LoaderStore {
       ? undefined
       : (matches?.at(-1)?.loaderData ?? initial.loaderData)
     const id = key(location)
+    if (shell && this.#transport) this.#shells.add(id)
     this.#results.set(id, {
       matches: matchingData(location, pageData, matches),
       state: shell && this.#transport ? 'loading' : 'idle',
@@ -245,7 +248,11 @@ export class LoaderStore {
       process.env.NODE_ENV === 'development'
         ? { path: location.pathname, startTime: performance.now(), source }
         : undefined
-    const request = this.#load(location, refetch || Boolean(previous?.error), timing)
+    const request = this.#load(
+      location,
+      refetch || Boolean(previous?.error || previous?.redirected),
+      timing,
+    )
       .then((result) => {
         if (result.kind === 'redirect') {
           this.#publish(id, previous ?? redirected)
@@ -256,12 +263,15 @@ export class LoaderStore {
             ? new LoaderResponseError(result.message, result.routeId ?? route.file)
             : undefined
         if (timing && error) timing.error = error.message
+        // the shell's layouts hydrate from the document's data, so its first page load
+        // keeps that data rather than a later run of the layout loaders
+        const hydrating = this.#shells.delete(id)
         this.#publish(id, {
           matches: matchingData(
             location,
             result.kind === 'data' ? result.data : undefined,
             this.#results.get(id)?.matches ?? previous?.matches,
-            result.layoutData,
+            hydrating ? undefined : result.layoutData,
           ),
           state: 'idle',
           error,

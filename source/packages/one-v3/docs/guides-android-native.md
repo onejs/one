@@ -1,9 +1,9 @@
 ---
 title: "Android builds"
-description: "Build and test an Android APK with the installed CLI, use built-in Compose controls, and configure App Links."
+description: "Build, sign and ship an Android app with the installed CLI, use built-in Compose controls, and configure App Links."
 ---
 
-Android is in preview. `one build --target android` compiles the same React, HTML and CSS into an Android app that draws with One's shared C++ layout, CSS and rendering core and uses Material 3 and Jetpack Compose controls. There is no Metro, Babel or `react-native-web` step.
+`one build --target android` compiles the same React, HTML and CSS into an Android app that draws with One's shared C++ layout, CSS and rendering core and uses Material 3 and Jetpack Compose controls. There is no Metro, Babel or `react-native-web` step.
 
 ## Prerequisites
 
@@ -65,7 +65,26 @@ one build --target android-x86_64 --outdir ./build-android-x86
 
 The installed CLI uses a prebuilt Android runtime when the release includes one, or a local slice passed with `--runtime /path/to/runtime` (built from source on Linux `x86_64`). Published releases currently ship Apple, headless and Stage runtimes only. App-authored Kotlin modules and routes, Firebase push and the on-device language model require building the app and its Android host together from source.
 
-The build writes `./build-android/android/app.apk` (or `./build-android/android-x86_64/app.apk`), signed with a debug key it generates. It does not yet make an App Bundle or sign with a release key, so a Play Store upload is not possible yet. Set `ONE_SERVER_URL` to your HTTPS origin when you build so loaders and API calls reach your server.
+Without a signing key the build writes `./build-android/android/app.apk` (or `./build-android/android-x86_64/app.apk`), signed with a debug key it generates and keeps in the output directory so later builds update the installed app. Set `ONE_SERVER_URL` to your HTTPS origin when you build so loaders and API calls reach your server.
+
+## Release builds and Google Play
+
+Pass your keystore (JKS or PKCS12) with `--signing-key` to sign a release. The build writes `app.apk` and the Play upload bundle `app.aab`, both signed with that key:
+
+```bash
+export ONE_ANDROID_KEYSTORE_PASSWORD=...
+one build --target android --signing-key ./upload.jks --version 1.4.0 --build-number 42
+```
+
+| Variable | Use |
+| --- | --- |
+| `ONE_ANDROID_KEYSTORE_PASSWORD` | The keystore password (required with `--signing-key`) |
+| `ONE_ANDROID_KEY_ALIAS` | The key to sign with, when the keystore holds more than one |
+| `ONE_ANDROID_KEY_PASSWORD` | The key password, when it differs from the keystore password |
+
+`--version` sets `versionName` and `--build-number` sets `versionCode`, overriding `app.version` and `native.app.android.versionCode`. Google Play needs a higher `versionCode` for every upload. Upload `app.aab` in the Play Console with Play App Signing, which re-signs the installed app with Google's app signing key, so list that key's SHA-256 fingerprint (Play Console, App integrity) in `assetlinks.json` for App Links and passkeys. Native libraries stay uncompressed and 16 KB aligned in both files.
+
+Ship JavaScript changes between Play releases with [over-the-air updates](guides-ota-updates.md).
 
 Run `*.one.test.ts` suites on a device or emulator with `one test`:
 
@@ -105,7 +124,7 @@ With a source build, you can also import app-authored `OneModule` functions and 
 ## Push notifications, passkeys, and App Links
 
 - **Firebase Cloud Messaging (FCM)** requires a source build. Set `native.app.notifications.push: true` and point `native.app.android.googleServicesFile` to your Firebase `google-services.json`. Call `One.Notifications.requestPermissions()` and `One.Notifications.getDevicePushToken()` to register the device token with your backend, and send FCM data payloads containing `title` and `body` for foreground and tap handling.
-- **Passkeys and App Links**: Host `.well-known/assetlinks.json` on your domain listing your `applicationId` and your release signing certificate SHA-256 fingerprint. Grant `delegate_permission/common.handle_all_urls` for App Links and `delegate_permission/common.get_login_creds` for Android 14+ Credential Manager passkeys.
+- **Passkeys and App Links**: Host `.well-known/assetlinks.json` on your domain listing your `applicationId` and the SHA-256 fingerprint of the key that signs installed builds (Google's app signing key for Play installs). Grant `delegate_permission/common.handle_all_urls` for App Links and `delegate_permission/common.get_login_creds` for Android 14+ Credential Manager passkeys.
 - **Test a deep link**:
 
 ```bash

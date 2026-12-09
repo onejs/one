@@ -97,6 +97,17 @@ export async function androidCredentialArchives(includeBiometric: boolean) {
   )
 }
 
+// builds and checks Android App Bundles; the release jar carries its dependencies
+export async function androidBundletool() {
+  const [jar] = await downloadAndroidLibraries([
+    [
+      'https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar',
+      'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29',
+    ],
+  ])
+  return jar
+}
+
 async function downloadAndroidLibraries(
   libraries: readonly (readonly [string, string])[],
 ) {

@@ -70,7 +70,10 @@ final class HybridOneLocation: HybridOneLocationSpec {
     return promise
   }
 
+  // compiled only for apps whose manifest sets location.alwaysAndWhenInUse, so other
+  // binaries never reference requestAlwaysAuthorization (ITMS-90683).
   func requestAlwaysAuthorization() throws -> Promise<LocationPermissionStatus> {
+#if ONE_LOCATION_ALWAYS
     let promise = Promise<LocationPermissionStatus>()
     DispatchQueue.main.async {
       guard let usage = Bundle.main.object(forInfoDictionaryKey: "NSLocationWhenInUseUsageDescription")
@@ -108,6 +111,11 @@ final class HybridOneLocation: HybridOneLocationSpec {
       manager.requestAlwaysAuthorization()
     }
     return promise
+#else
+    return Promise.rejected(
+      withError: oneNativeError(
+        "E_LOCATION_MANIFEST", "Location.requestAlwaysAuthorization: set native.app.location.alwaysAndWhenInUse"))
+#endif
   }
 
   func getCurrentPosition() throws -> Promise<LocationPosition> {

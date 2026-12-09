@@ -1,11 +1,11 @@
-import { publishIOSUpdate } from './publishIosUpdate'
+import { publishUpdate } from './publishUpdate'
 import { parseUpdatesPublish } from './updatesOptions'
 
 export async function runUpdatesPublish(args: string[], dependencyRoot?: string) {
-  const manifest = await publishIOSUpdate({
-    ...parseUpdatesPublish(args),
-    dependencyRoot,
-  })
-  console.log(`published ${manifest.id} for iOS runtime ${manifest.runtimeVersion}`)
+  const options = parseUpdatesPublish(args)
+  const manifest = await publishUpdate({ ...options, dependencyRoot })
+  console.log(
+    `published ${manifest.id} for ${options.target === 'android' ? 'Android' : 'iOS'} runtime ${manifest.runtimeVersion}`,
+  )
   return manifest
 }

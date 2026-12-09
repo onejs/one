@@ -46,6 +46,7 @@
 #include <vector>
 
 #include "raster_results.h"
+#include "glass_material_raster.h"
 
 namespace peach_uikit_glass {
 
@@ -813,6 +814,9 @@ struct MaterialOffsets {
     int fillOn = -1, fill = -1, bleed = -1, bleedMix = -1;
     int shadow = -1, ring = -1;
     int groupCount = -1, groupSpacing = -1, groupRect = -1, groupInfo = -1;
+#if PEACH_CPU_GLASS_RASTER
+    raster_eval::MaterialLayout raster;
+#endif
 };
 
 struct Effects {
@@ -853,6 +857,44 @@ inline MaterialOffsets buildMaterialOffsets(const SkRuntimeEffect* material) {
     o.groupSpacing = off("groupSpacing");
     o.groupRect = off("groupRect");
     o.groupInfo = off("groupInfo");
+#if PEACH_CPU_GLASS_RASTER
+    o.raster.uvA = o.uvA;
+    o.raster.uvB = o.uvB;
+    o.raster.center = o.center;
+    o.raster.halfSize = o.halfSize;
+    o.raster.radius = off("radius");
+    o.raster.px = off("px");
+    o.raster.cornerRadii = off("cornerRadii");
+    o.raster.groupCount = o.groupCount;
+    o.raster.groupSpacing = o.groupSpacing;
+    o.raster.groupOwner = off("groupOwner");
+    o.raster.groupRect = o.groupRect;
+    o.raster.groupInfo = o.groupInfo;
+    o.raster.refr = off("refr");
+    o.raster.refrT = off("refrT");
+    o.raster.refrOpacity = off("refrOpacity");
+    o.raster.blurAlpha = o.blurAlpha;
+    o.raster.blurDist = o.blurDist;
+    o.raster.blurRadius = o.blurRadius;
+    o.raster.fill = o.fill;
+    o.raster.fillOn = o.fillOn;
+    o.raster.bleed = o.bleed;
+    o.raster.bleedMix = o.bleedMix;
+    o.raster.bleedDark = off("bleedDark");
+    o.raster.faceM = off("faceM");
+    o.raster.faceB = off("faceB");
+    o.raster.faceOpacity = off("faceOpacity");
+    o.raster.maxLumaC = off("maxLumaC");
+    o.raster.bleedM = off("bleedM");
+    o.raster.bleedB = off("bleedB");
+    o.raster.shadow = o.shadow;
+    o.raster.shadowCol = off("shadowCol");
+    o.raster.ring = o.ring;
+    o.raster.ringMask = off("ringMask");
+    o.raster.kfh = off("kfh");
+    o.raster.kfh2 = off("kfh2");
+    o.raster.kfhFlags = off("kfhFlags");
+#endif
     return o;
 }
 
@@ -1278,6 +1320,21 @@ public:
         }
         Shared& shared = *found;
         if (shared.dirty.isEmpty()) return &shared;
+#if PEACH_CPU_GLASS_RASTER
+        {
+            Pyramid builtPyr;
+            std::vector<sk_sp<SkImage>> builtLevels;
+            if (raster_eval::buildLevelPyramidRaster(parent, level.base.get(), factor, tap,
+                                                     shared.width, shared.height, shared.depth,
+                                                     shared.dirty, shared.pyramid, shared.levels,
+                                                     builtPyr, builtLevels)) {
+                shared.pyramid = std::move(builtPyr);
+                shared.levels = std::move(builtLevels);
+                shared.dirty = SkIRect::MakeEmpty();
+                return &shared;
+            }
+        }
+#endif
         const bool whole = !shared.pyramid.level0 ||
                            shared.dirty.contains(SkIRect::MakeWH(level.base->width(), level.base->height()));
         // texels a changed device pixel reaches: the capture's taps stay
@@ -1400,7 +1457,8 @@ public:
         pyramids_.clear();
     }
     bool draw(SkCanvas* canvas, SkSurface* parent, SkImage* backdrop, const sk_sp<SkShader>& mask,
-              int minDepth = 0, int minMaxW = 0, int minMaxH = 0, float alpha = 1.0f) {
+              int minDepth = 0, int minMaxW = 0, int minMaxH = 0, float alpha = 1.0f,
+              const SkImage* maskImage = nullptr) {
         const Effects& fx = effects();
         if (!parent || !backdrop || !fx.variableBlur) return false;
         const int w0 = static_cast<int>(in_[4]);
@@ -1451,11 +1509,20 @@ public:
                                     std::max(buildStep, (buildNeedW + buildStep - 1) & ~(buildStep - 1)));
             const int bh = std::min(buildMaxH,
                                     std::max(buildStep, (buildNeedH + buildStep - 1) & ~(buildStep - 1)));
-            Pyramid built = capturePyramid(
-                    parent,
-                    backdrop->makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
-                                         SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone)),
-                    capture.data(), bw, bh, buildDepth, SkTileMode::kDecal);
+            Pyramid built;
+#if PEACH_CPU_GLASS_RASTER
+            const bool rasterBuilt = raster_eval::capturePyramidRaster(
+                    parent, backdrop, capture.data(), bw, bh, buildDepth, SkTileMode::kDecal, built);
+#else
+            constexpr bool rasterBuilt = false;
+#endif
+            if (!rasterBuilt) {
+                built = capturePyramid(
+                        parent,
+                        backdrop->makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
+                                             SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone)),
+                        capture.data(), bw, bh, buildDepth, SkTileMode::kDecal);
+            }
             if (!built.level0 || !built.atlas) return false;
             if (pyramids_.size() >= 16) pyramids_.erase(pyramids_.begin());
             pyramids_.push_back({parent, imageId, capture, bw, bh, buildDepth, std::move(built)});
@@ -1480,6 +1547,13 @@ public:
         uniforms[kBaseUniforms + 5] *= sy;
         uniforms[kBaseUniforms + 8] = radius;
         uniforms[kBaseUniforms + 9] = fillRadius;
+#if PEACH_CPU_GLASS_RASTER
+        if (maskImage &&
+            raster_eval::drawVariableBlurRaster(canvas, parent, pyramid, maskImage, uniforms,
+                                                rectAt(in_ + 6), alpha)) {
+            return true;
+        }
+#endif
         SkRuntimeEffect::ChildPtr children[] = {
                 pyramid.level0->makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
                         SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone)),
@@ -1667,9 +1741,16 @@ public:
         if (!backdrop) return true;
 
 #if !defined(SK_GRAPHITE)
+        // RasterResults runs zlib::compress2 on the backdrop and destination; skip it when
+        // the compiled c++ raster evaluator handles the draw directly (faster than zlib).
+#if PEACH_CPU_GLASS_RASTER
+        const bool usesCppRaster = !sampledField && in[kInShapeArrow] == 0;
+#else
+        constexpr bool usesCppRaster = false;
+#endif
         RasterResults::Pending pending;
         auto match = RasterResults::Match::fresh;
-        if (!moving_) {
+        if (!moving_ && !usesCppRaster) {
             SkRect area = rectAt(in + kInMaterialRect);
             area.join(rectAt(in + kInLayerRect));
             const size_t used = kInValues + total + outerCount + glowSize;
@@ -1766,7 +1847,19 @@ public:
                             return entry.parent == parent && matchesKey(entry.key);
                         });
                 if (found == pyramids_.end()) {
-                    Pyramid built = capturePyramid(parent, source, capture, w0, h0, sampledDepth);
+                    Pyramid built;
+#if PEACH_CPU_GLASS_RASTER
+                    const bool rasterBuilt =
+                            outerCount == 0 &&
+                            raster_eval::capturePyramidRaster(parent, backdrop, capture, w0, h0,
+                                                              sampledDepth, SkTileMode::kClamp,
+                                                              built);
+#else
+                    constexpr bool rasterBuilt = false;
+#endif
+                    if (!rasterBuilt) {
+                        built = capturePyramid(parent, source, capture, w0, h0, sampledDepth);
+                    }
                     if (!built.level0 || !built.atlas) return false;
                     peach_glass::GlassPyramidKey pyramidKey = {
                             backdropId, {capture[0], capture[1], capture[2], capture[3]},
@@ -1852,6 +1945,38 @@ public:
                     std::copy(hlVals + counts[3] - 15, hlVals + counts[3], extra + 32);
                     std::copy(hlVals + counts[3], hlVals + counts[3] + 18, extra + 47);
                 }
+            }
+#if PEACH_CPU_GLASS_RASTER
+            if (!sampledField && in[kInShapeArrow] == 0) {
+                const bool hasGlow = glowCount != 0;
+                const double* glow = in + kInValues + total + outerCount;
+                const raster_eval::GlassDrawArgs drawArgs{
+                        off.raster,
+                        materialBuf_.data(),
+                        materialBuf_.size(),
+                        baseSize,
+                        level0.get(),
+                        atlas.get(),
+                        backdrop,
+                        materialRect,
+                        layers,
+                        in[kInGrouped] != 0,
+                        in[kInShapeCorners] != 0,
+                        fuse,
+                        hasTint,
+                        hasTint ? tintVals[counts[1] - 1] : 0.0,
+                        hasTint ? tintVals + counts[1] : nullptr,
+                        hasHl,
+                        hasHl ? hlVals + counts[3] - 15 : nullptr,
+                        hasHl ? hlVals + counts[3] : nullptr,
+                        hasGlow,
+                        hasGlow ? glow[glowCount - 1] : 0.0,
+                        hasGlow ? glow + glowCount : nullptr,
+                };
+                if (raster_eval::drawGlassMaterialRaster(canvas, parent, drawArgs)) return true;
+            }
+#endif
+            if (fuse) {
                 materialChildren[materialChildCount++] = backdrop->makeShader(
                         SkTileMode::kClamp, SkTileMode::kClamp,
                         SkSamplingOptions(SkFilterMode::kNearest, SkMipmapMode::kNone));

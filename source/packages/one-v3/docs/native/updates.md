@@ -1,9 +1,9 @@
 ---
 title: "Updates"
-description: "API reference for One.Updates: check, fetch, stage, and reload Ed25519-signed iOS updates with automatic rollback."
+description: "API reference for One.Updates: check, fetch, stage, and reload Ed25519-signed iOS and Android updates with automatic rollback."
 ---
 
-`One.Updates` tells you which update is running and lets iOS release builds check for, download, stage and reload Ed25519-signed JavaScript and asset updates from your own static host or CDN. On Android and macOS `isEnabled` is `false` and the calls reject; Android rejects with `E_UPDATES_DISABLED`. On web and Linux `reload()` reloads the page and the other calls reject.
+`One.Updates` tells you which update is running and lets iOS and Android release builds check for, download, stage and reload Ed25519-signed JavaScript and asset updates from your own static host or CDN. On macOS `isEnabled` is `false` and the calls reject. On web and Linux `reload()` reloads the page and the other calls reject.
 
 For key generation, build setup, publishing, module contracts, and CDN hosting, read the [Over-the-air updates guide](../guides-ota-updates.md).
 
@@ -49,7 +49,7 @@ export function useDownloadUpdates() {
 | Offline-first launch | Before app JavaScript boots, the native launcher selects the newest complete, non-failed candidate by `createdAt` from Application Support without hitting the network. Every binary also has a build-time embedded identity so it always starts offline. |
 | Ed25519 + SHA-256 verification | `check()` and `fetch()` verify the detached Ed25519 signature over the exact manifest bytes against the binary's embedded public key, check that `runtimeVersion` and `bundleIdentifier` match, and verify every downloaded file's SHA-256 hash before staging. A `404` or older/mismatched manifest resolves `{ type: 'none' }`. |
 | Module updates | A binary whose embedded contract matches the signed manifest’s `modules.contract` loads changed modules over the compiled app. Other compatible binaries load the whole-app launch asset. |
-| Same-process reload | `One.Updates.reload()` destroys and recreates the embedded Bun runtime in the same process and boots the newest staged update. |
+| Reload | On iOS `One.Updates.reload()` destroys and recreates the embedded Bun runtime in the same process and boots the newest staged update. On Android it restarts the app process, which boots the newest staged update. |
 | Automatic rollback | One confirms a trial update after its first route renders. If the process exits first, the next cold launch selects a previous proven update or the embedded binary. |
 | Retention | After a healthy launch, One keeps the active update, the previous fallback candidate, and the newest staged update, pruning older files automatically. |
 | Disabled builds | In debug builds or builds compiled without `updates.url` and `ONE_UPDATES_PUBLIC_KEY`, `isEnabled` is `false` and `check()`, `fetch()`, and `reload()` reject with `E_UPDATES_DISABLED`. |
@@ -126,10 +126,11 @@ export interface UpdatesStagedSubscription {
 
 | | iOS | Android | macOS | Web and Linux |
 | --- | --- | --- | --- | --- |
-| `isEnabled` | `true` in configured release builds | `false` | `false` | `false` |
-| Storage | Application Support (`one-v3-updates/`) | None | None | None |
-| `reload()` | Same-process runtime restart | Rejects | Rejects | `window.location.reload()` |
-| `check()` and `fetch()` | Verify Ed25519 and SHA-256 | Reject | Reject | Reject |
+| `isEnabled` | `true` in configured release builds | `true` in builds with `ONE_UPDATES_PUBLIC_KEY` | `false` | `false` |
+| Storage | Application Support (`one-v3-updates/`) | Files directory (`one-v3-updates/`) | None | None |
+| `reload()` | Same-process runtime restart | App process restart | Rejects | `window.location.reload()` |
+| `check()` and `fetch()` | Verify Ed25519 and SHA-256 | Verify Ed25519 and SHA-256 | Reject | Reject |
+| Module updates | Yes | No, whole-app updates | No | No |
 
 ## Examples
 

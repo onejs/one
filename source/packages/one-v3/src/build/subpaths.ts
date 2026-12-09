@@ -21,7 +21,7 @@ export function nativeVariant(
 }
 
 const gestures = 'src/platform/gestures.native.ts'
-const values = 'src/subpaths/values.native.ts'
+const values = 'src/platform/valueNamespace.ts'
 const nativeDatabase = 'src/platform/database/index.native.ts'
 
 export function nativeSubpaths(variant: NativeVariant): Record<string, string> {

@@ -896,7 +896,7 @@ ${controlledPresentation ? '  private var presenterOpen = false\n' : ''}${
   public var compositionActive: Bool { model.active }
 `
             : ''
-        }${control.focus ? '  @nonobjc var containsComposedFocus: Bool { model.hasNativeFocus }\n' : ''}${measured ? '  public var onHeight: ((CGFloat) -> Void)?\n' : ''}${layer ? `  public override class var layerClass: AnyClass { ${layer.type}.self }` : `  private var controller: OneNativeHostingController<${measured ? 'OneNativeMeasuredStandalone' : 'OneNativeStandalone'}<${name}Content>>?`}
+        }${control.focus ? '  @nonobjc var containsComposedFocus: Bool { model.hasNativeFocus }\n' : ''}${measured ? '  public var onHeight: ((CGFloat) -> Void)?\n' : ''}${layer ? `  public override class var layerClass: AnyClass { ${layer.type}.self }\n` : ''}${`  private var controller: OneNativeHostingController<${measured ? 'OneNativeMeasuredStandalone' : 'OneNativeStandalone'}<${name}Content>>?`}
   public override init(frame: CGRect) {${
     control.nonInteractive
       ? `
@@ -917,7 +917,7 @@ ${layer ? '    applyStandaloneAccessibility()\n' : ''}  }
       let nextRows = next.sdkModifiers.filter { $0.first?.hasPrefix("listRow") == true }
       model.swiftStyle = next
       if previousRows != nextRows { compositionParent?.refreshRow(for: self) }
-    }
+${layer ? '      updateHost()\n' : ''}    }
   }
   public func configure(${configure.map((parameter) => `${parameter.label}: ${parameter.type}`).join(', ')}) {
 ${value ? '    if let next = model.controlled.applying(value, acknowledged: acknowledgedEvent, revision: revision) { model.controlled = next }\n' : ''}${value?.sync ? '    model.bindSyncState(syncStateId)\n' : ''}${
@@ -972,7 +972,8 @@ ${
   // composed, activation follows the parent: a subtree mounted before root attachment
   // stays silent until the root attaches.
   public func composeInto(_ parent: OneNativeCompositionParent) {
-${layer ? '' : '    controller?.detach(); controller = nil\n'}    compositionParent = parent
+    controller?.detach(); controller = nil
+    compositionParent = parent
 ${layer ? '    applyStandaloneAccessibility()\n' : ''}    bindCallbacks()
     ${slot ? 'propagateActive(parent.compositionActive)' : 'model.active = parent.compositionActive'}
   }
@@ -1007,15 +1008,32 @@ ${
     ? `  private func updateHost() {
     // composed views never join the view hierarchy, so their own layer never draws
     guard compositionParent == nil, let layer = self.layer as? ${layer.type} else { return }
+    // swiftStyle modifiers apply to the SwiftUI body, so a styled view hosts it over a cleared layer
+    let hosted = model.swiftStyle != OneNativeStyle()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    if hosted { ${layer.clear} } else {
     ${layer.update}
+    }
     CATransaction.commit()
+    if hosted && window != nil {
+      if controller == nil {
+        bindCallbacks()
+        controller = OneNativeHostingController(rootView: OneNativeStandalone(content: ${name}Content(${contentArguments})))
+      }
+      controller?.attach(to: self)
+    } else if hosted {
+      controller?.hostLeftWindow(self)
+    } else {
+      controller?.detach(); controller = nil
+    }
+    model.active = controller?.isAttached == true
+    applyStandaloneAccessibility()
   }
   // a standalone layer has no SwiftUI tree to carry the accessibility modifier
   private func applyStandaloneAccessibility() {
     let info = model.accessibility
-    let exposed = compositionParent == nil${control.decorativeWhenUnlabeled ? ' && !info.label.isEmpty' : ''}
+    let exposed = compositionParent == nil && controller == nil${control.decorativeWhenUnlabeled ? ' && !info.label.isEmpty' : ''}
     isAccessibilityElement = exposed
     accessibilityLabel = exposed ? info.label : nil
     accessibilityHint = exposed && !info.hint.isEmpty ? info.hint : nil
@@ -1055,7 +1073,7 @@ ${
     : presentation
       ? '    controller?.presentedViewController?.dismiss(animated: false)\n'
       : ''
-}${layer ? '    ' : '    controller?.detach(); controller = nil; '}model = ${name}Model()${layer ? '\n    // a recycled view keeps its layer contents until the next prop change\n    updateHost()' : ''}
+}    controller?.detach(); controller = nil; model = ${name}Model()${layer ? '\n    // a recycled view keeps its layer contents until the next prop change\n    updateHost()' : ''}
   }
 }
 private struct ${name}Content: View {

@@ -104,7 +104,7 @@ On touch devices, `UI.Tooltip` supplies a VoiceOver or TalkBack hint. Pointer ho
 
 ## Keyboard, focus, commands, and desktop windows
 
-Use HTML focus behavior and `UI.*` controls first. `UI.Focus` supplies focus scopes and focus groups across web and native. `useKeyboardValues()` from `one/values` returns the on-screen keyboard's height and progress as values, and `One.Keyboard` dismisses or refocuses it and reports its show and hide events. For hardware shortcuts, declare commands in `routes/_commands.ts` with `defineCommands` and bind handlers in React with `useCommand`. `Mod` maps to Command on Apple keyboards and Control elsewhere.
+Use HTML focus behavior and `UI.*` controls first. `UI.Focus` supplies focus scopes and focus groups across web and native. `useKeyboardValues()` from `one` returns the on-screen keyboard's height and progress as values, and `One.Keyboard` dismisses or refocuses it and reports its show and hide events. For hardware shortcuts, declare commands in `routes/_commands.ts` with `defineCommands` and bind handlers in React with `useCommand`. `Mod` maps to Command on Apple keyboards and Control elsewhere.
 
 ```ts fileName=routes/_commands.ts
 import { defineCommands } from 'one'
@@ -296,7 +296,7 @@ Publish signed updates for iOS release builds from your static host or CDN. One 
 | Web | `one dev`, `one build`, `one serve`, and `one export`. |
 | iOS device and simulator | On an Apple Silicon Mac with Xcode, run `one build --target ios` or `--target ios-simulator`. Device builds also require signing. |
 | macOS | On an Apple Silicon Mac, run `one build --target macos`. |
-| Android (preview) | On Linux x86_64, run `one build --target android` for an ARM64 APK, or `--target android-x86_64` for an x86_64 emulator APK. |
+| Android | On Linux x86_64, run `one build --target android` for an ARM64 APK, or `--target android-x86_64` for an x86_64 emulator APK. Add `--signing-key` for a release APK and Play App Bundle. |
 | Linux x86_64 | Run `one build --target linux` to use the pinned compiler and GTK runtime. It writes the app bundle beside the prebuilt GTK host and a `run` launcher. The app runs in a Wayland session with the viewporter protocol and a Vulkan driver, and needs GTK 4 (4.12 or newer), libadwaita (1.4 or newer), WebKitGTK 6.0, VTE for GTK 4, libsecret, Fontconfig and GStreamer. Flatpak builds use the matching GNOME SDK. |
 
 An iOS build links a privacy framework only for a service the app uses. When it links one whose usage description the app did not set, the build adds a short description naming what the permission allows. Set the matching `native.app` field to write your own. App Store archives need `app.icon`. The archive step stops before signing when the app has no icon, lacks a usage description, or embeds a framework or extension whose `Info.plist` App Store Connect would reject.

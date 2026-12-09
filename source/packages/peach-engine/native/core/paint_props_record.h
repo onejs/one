@@ -849,76 +849,6 @@ inline constexpr size_t kScrollOffset = 4 * sizeof(uint32_t) + 9 * sizeof(double
 inline constexpr size_t kRevisionOffset = 4 * sizeof(uint32_t) + 6 * sizeof(double);
 inline constexpr uint32_t kRetainedPaintFlags = kNodeLiveCapture | kNodeRtl;
 
-inline bool sameOwnPaintProps(const peach_core_scene::NodeRecord& node, int slot,
-                             const uint8_t* bytes, size_t length, bool compareStyleEpoch = true,
-                             bool ignoreScrollOffset = false) {
-  const auto& facts = nodeFacts(slot);
-  static const CanvasNodeProps kEmptyCanvas{};
-  const bool checkCanvas = hasAnyCanvasProps();
-  const auto& canvas = checkCanvas ? canvasProps(slot) : kEmptyCanvas;
-  const bool hasProps = checkCanvas && hasCanvasProps(canvas);
-  if (facts.kind == 0 && facts.noteScale == CanvasNoteScale::none &&
-      !facts.canvasOutline && !hasProps)
-    return false;
-  constexpr size_t kPrefixBytes = 4 * sizeof(uint32_t) + 12 * sizeof(double);
-  if (length < kPrefixBytes + sizeof(uint32_t)) return false;
-
-  uint32_t header[4];
-  std::memcpy(header, bytes, sizeof header);
-  if (header[0] != 1 || header[1] != facts.kind) return false;
-  const uint32_t wireSize = header[3];
-  if (wireSize < kPrefixBytes + sizeof(uint32_t) || length < wireSize || length - wireSize >= 8)
-    return false;
-
-  const uint32_t expectedFlags = computeWireFlags(node, slot, facts);
-  const uint32_t held = kNodePromoted | (expectedFlags & kRetainedPaintFlags);
-  if ((expectedFlags & ~held) != (header[2] & ~held)) return false;
-
-  const uint8_t* const d = bytes + sizeof header;
-  if (!sameWireDouble(d + 0 * sizeof(double), facts.refreshPull) ||
-      !sameWireDouble(d + 1 * sizeof(double), facts.stretchX) ||
-      !sameWireDouble(d + 2 * sizeof(double), facts.stretchY) ||
-      !sameWireDouble(d + 3 * sizeof(double), facts.contentWidth) ||
-      !sameWireDouble(d + 4 * sizeof(double), facts.contentHeight) ||
-      !sameWireDouble(d + 5 * sizeof(double), double(facts.uikitScroll)) ||
-      (compareStyleEpoch && !sameWireDouble(d + 7 * sizeof(double), facts.styleEpoch)) ||
-      !sameWireDouble(d + 8 * sizeof(double), facts.contentEpoch) ||
-      !sameWireDouble(d + 11 * sizeof(double), facts.zoomScale))
-    return false;
-  if (!ignoreScrollOffset && !(node.read(peach_core_scene::kScrollSlotBase) > 0)) {
-    if (!sameWireDouble(d + 9 * sizeof(double), facts.scrollX) ||
-        !sameWireDouble(d + 10 * sizeof(double), facts.scrollY))
-      return false;
-  }
-
-  const uint32_t canvasMask =
-      (static_cast<uint32_t>(facts.noteScale) & kCanvasNoteScaleMask) |
-      (facts.canvasOutline ? kCanvasOutlineBit : 0u) |
-      (hasProps ? kCanvasPropsBit : 0u);
-  const auto& props = nodeProps(slot);
-  if (canvasMask == 0) {
-    if (props.kind == kUndefined || props.kind == kPaintFunction ||
-        (props.kind == kPaintLive && props.elements.empty())) {
-      if (wireSize != kPrefixBytes + sizeof(uint32_t)) return false;
-      uint32_t propKind;
-      std::memcpy(&propKind, bytes + kPrefixBytes, sizeof propKind);
-      return propKind == static_cast<uint32_t>(kUndefined);
-    }
-    if (props.kind == kObject && props.members.empty()) {
-      if (wireSize != kPrefixBytes + 2 * sizeof(uint32_t)) return false;
-      uint32_t emptyObject[2];
-      std::memcpy(emptyObject, bytes + kPrefixBytes, sizeof emptyObject);
-      return emptyObject[0] == static_cast<uint32_t>(kObject) && emptyObject[1] == 0;
-    }
-  }
-
-  thread_local Bytes tail;
-  tail.clear();
-  encode(tail, props);
-  appendCanvasTail(tail, canvas, canvasMask);
-  return wireSize == kPrefixBytes + tail.size() &&
-      std::memcmp(tail.data(), bytes + kPrefixBytes, tail.size()) == 0;
-}
 inline void adoptRevisionsOnly(int slot, const uint8_t* bytes, bool adoptScroll = false) {
   auto facts = nodeFacts(slot);
   std::memcpy(&facts.wireSubtreeRevision, bytes + kRevisionOffset, sizeof(double));
@@ -1275,6 +1205,142 @@ inline void adopt(peach_core_scene::NodeRecord& node, int slot, const uint8_t* b
   if (isTi || (!isCreated && !textInputSlots.empty())) trackTextInputSlot(slot, isTi);
   if (!isCreated || (facts.flags & kNodeHidden))
     node.write(peach_core_scene::kHidden, (facts.flags & kNodeHidden) != 0);
+}
+inline bool sameOwnPaintProps(const peach_core_scene::NodeRecord& node, int slot,
+                             const uint8_t* bytes, size_t length, bool compareStyleEpoch = true,
+                             bool ignoreScrollOffset = false, bool stripDefault = false,
+                             int32_t cacheHint = 0) {
+  const auto& facts = nodeFacts(slot);
+  static const CanvasNodeProps kEmptyCanvas{};
+  const bool checkCanvas = hasAnyCanvasProps();
+  const auto& canvas = checkCanvas ? canvasProps(slot) : kEmptyCanvas;
+  const bool hasProps = checkCanvas && hasCanvasProps(canvas);
+  if (facts.kind == 0 && facts.noteScale == CanvasNoteScale::none &&
+      !facts.canvasOutline && !hasProps)
+    return false;
+  constexpr size_t kPrefixBytes = 4 * sizeof(uint32_t) + 12 * sizeof(double);
+  if (length < kPrefixBytes + sizeof(uint32_t)) return false;
+
+  uint32_t header[4];
+  std::memcpy(header, bytes, sizeof header);
+  if (header[0] != 1 || header[1] != facts.kind) return false;
+  const uint32_t wireSize = header[3];
+  if (wireSize < kPrefixBytes + sizeof(uint32_t) || length < wireSize || length - wireSize >= 8)
+    return false;
+
+  const uint32_t expectedFlags = computeWireFlags(node, slot, facts);
+  const uint32_t held = kNodePromoted | (expectedFlags & kRetainedPaintFlags);
+  if ((expectedFlags & ~held) != (header[2] & ~held)) return false;
+
+  const uint8_t* const d = bytes + sizeof header;
+  if (!sameWireDouble(d + 0 * sizeof(double), facts.refreshPull) ||
+      !sameWireDouble(d + 1 * sizeof(double), facts.stretchX) ||
+      !sameWireDouble(d + 2 * sizeof(double), facts.stretchY) ||
+      !sameWireDouble(d + 3 * sizeof(double), facts.contentWidth) ||
+      !sameWireDouble(d + 4 * sizeof(double), facts.contentHeight) ||
+      !sameWireDouble(d + 5 * sizeof(double), double(facts.uikitScroll)) ||
+      (compareStyleEpoch && !sameWireDouble(d + 7 * sizeof(double), facts.styleEpoch)) ||
+      !sameWireDouble(d + 8 * sizeof(double), facts.contentEpoch) ||
+      !sameWireDouble(d + 11 * sizeof(double), facts.zoomScale))
+    return false;
+  if (!ignoreScrollOffset && !(node.read(peach_core_scene::kScrollSlotBase) > 0)) {
+    if (!sameWireDouble(d + 9 * sizeof(double), facts.scrollX) ||
+        !sameWireDouble(d + 10 * sizeof(double), facts.scrollY))
+      return false;
+  }
+
+  const uint32_t canvasMask =
+      (static_cast<uint32_t>(facts.noteScale) & kCanvasNoteScaleMask) |
+      (facts.canvasOutline ? kCanvasOutlineBit : 0u) |
+      (hasProps ? kCanvasPropsBit : 0u);
+  const auto& props = nodeProps(slot);
+  const uint8_t* const wireTail = bytes + kPrefixBytes;
+  const size_t wireTailLen = wireSize - kPrefixBytes;
+  const uint32_t stripKind = stripDefault ? normalizeStripKind(facts.kind) : 0u;
+  const bool emptyProps = props.kind == kUndefined || props.kind == kPaintFunction ||
+      (props.kind == kPaintLive && props.elements.empty());
+  if (canvasMask == 0) {
+    if (emptyProps) {
+      if (wireTailLen == sizeof(uint32_t)) {
+        uint32_t propKind;
+        std::memcpy(&propKind, wireTail, sizeof propKind);
+        return propKind == static_cast<uint32_t>(kUndefined);
+      }
+      if (stripKind && isRedundantDefaultTypeTail(wireTail, wireTailLen, stripKind)) return true;
+      return false;
+    }
+    if (!stripKind && props.kind == kObject && props.members.empty()) {
+      if (wireTailLen != 2 * sizeof(uint32_t)) return false;
+      uint32_t emptyObject[2];
+      std::memcpy(emptyObject, wireTail, sizeof emptyObject);
+      return emptyObject[0] == static_cast<uint32_t>(kObject) && emptyObject[1] == 0;
+    }
+  }
+  if (stripKind) {
+    static const DecodedTailEntry kEmptyDecodedTail{};
+    std::optional<DecodedTailEntry> localEntry;
+    const DecodedTailEntry* decoded = nullptr;
+    if (cacheHint > 0) {
+      auto& cache = decodedTailCache();
+      const size_t idx = static_cast<size_t>(cacheHint) & DecodedTailCache::kIndexMask;
+      const uint32_t ver = static_cast<uint32_t>(cacheHint) >> DecodedTailCache::kVersionShift;
+      auto& hinted = cache.entries[idx];
+      if (ver != 0 && hinted.version == ver && hinted.stripDefaultKind == stripKind)
+        decoded = &hinted;
+    }
+    if (!decoded) {
+      if (wireTailLen == sizeof(uint32_t)) {
+        uint32_t kindWord;
+        std::memcpy(&kindWord, wireTail, sizeof kindWord);
+        if (kindWord == kUndefined) decoded = &kEmptyDecodedTail;
+      } else if (isRedundantDefaultTypeTail(wireTail, wireTailLen, stripKind)) {
+        decoded = &kEmptyDecodedTail;
+      }
+    }
+    if (!decoded && wireTailLen <= 2048) {
+      auto& cache = decodedTailCache();
+      const uint64_t h = tailHash(wireTail, wireTailLen) ^
+          (uint64_t(stripKind) * 0x9e3779b97f4a7c15ull);
+      const size_t base = (h & (DecodedTailCache::kSets - 1)) * DecodedTailCache::kWays;
+      for (size_t w = 0; w < DecodedTailCache::kWays; ++w) {
+        auto& entry = cache.entries[base + w];
+        if (entry.populated && entry.hash == h && entry.stripDefaultKind == stripKind &&
+            entry.tail.size() == wireTailLen &&
+            sameBytes64(entry.tail.data(), wireTail, wireTailLen)) {
+          decoded = &entry;
+          break;
+        }
+      }
+    }
+    if (!decoded) {
+      if (!decodeTailInto(wireTail, wireTailLen, stripKind, localEntry.emplace())) return false;
+      decoded = &*localEntry;
+    }
+    if (decoded->canvasMask != canvasMask) return false;
+    if (canvasMask & kCanvasPropsBit) {
+      thread_local Bytes cA, cB;
+      cA.clear(); cB.clear();
+      appendCanvasTail(cA, canvas, canvasMask);
+      appendCanvasTail(cB, decoded->canvas, canvasMask);
+      if (cA != cB) return false;
+    }
+    if (!decoded->props) return emptyProps;
+    if (emptyProps) return false;
+    if (decoded->props.get() == &props ||
+        (decoded->props->internId != 0 && decoded->props->internId == props.internId))
+      return true;
+    thread_local Bytes tA, tB;
+    tA.clear(); tB.clear();
+    encode(tA, props);
+    encode(tB, *decoded->props);
+    return tA == tB;
+  }
+
+  thread_local Bytes tail;
+  tail.clear();
+  encode(tail, props);
+  appendCanvasTail(tail, canvas, canvasMask);
+  return wireTailLen == tail.size() && std::memcmp(tail.data(), wireTail, tail.size()) == 0;
 }
 }
 #endif

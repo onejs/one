@@ -79,7 +79,8 @@ export type PopoverRootProps<Payload> = {
   handle?: Handle<Payload>
   open?: boolean
   anchor?: PopoverAnchor | null
-  // the web's; UIKit and AppKit present the popover themselves
+  // the web's; UIKit and AppKit present and focus the popover themselves
+  disableFocus?: boolean
   presentation?: PopoverPresentation
   onOpenChange?: (open: boolean, details: PopoverOpenChangeDetails) => void
   onOpenChangeComplete?: (open: boolean) => void
@@ -91,6 +92,7 @@ export function Root<Payload>({
   handle: rootHandle,
   open: controlledOpen,
   anchor,
+  disableFocus: _disableFocus,
   presentation: _presentation,
   onOpenChange,
   onOpenChangeComplete,

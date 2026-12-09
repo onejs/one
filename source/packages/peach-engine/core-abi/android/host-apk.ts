@@ -9,7 +9,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { writeAndroidAppShell } from '../../../one-v3/src/build/android/androidAppShell'
-import { packageAndroidApk } from './package-apk'
+import { packageAndroidApk, type AndroidReleaseSigning } from './package-apk'
 import type { OneNativeApp } from '@one/bundler/project-options'
 
 // the Java host behind PeachActivity and its React subclasses
@@ -38,6 +38,8 @@ export function androidHostJavaSources({
     'PeachSecureStore.java',
     'PeachSpeech.java',
     'PeachSpeechSynthesis.java',
+    'PeachAudio.java',
+    'PeachAudioService.java',
     languageModel
       ? 'aicore/PeachLanguageModel.java'
       : 'no-aicore/PeachLanguageModel.java',
@@ -106,6 +108,7 @@ export async function packageAndroidHost({
   nativeSources,
   output,
   unsigned,
+  signing,
   java,
   jars,
   archives,
@@ -120,6 +123,7 @@ export async function packageAndroidHost({
   nativeSources?: string
   output: string
   unsigned: boolean
+  signing?: AndroidReleaseSigning
   java: string[]
   jars: string[]
   archives: string[]
@@ -148,6 +152,7 @@ export async function packageAndroidHost({
       ...shell,
       output,
       unsigned,
+      signing,
       libraries: inputs,
       java: sources,
       jars,

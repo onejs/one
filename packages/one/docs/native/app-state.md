@@ -55,8 +55,8 @@ export function watchDeepLinks(onUrl: (url: string) => void) {
 
 ```tsx fileName=components/ComposerBar.tsx
 import { useMemo } from 'react'
-import { One } from 'one'
-import { Values, useKeyboardValues } from 'one/values'
+import { One, useKeyboardValues } from 'one'
+import { Values } from 'one/values'
 
 export function ComposerBar() {
   const { height } = useKeyboardValues()
@@ -90,12 +90,9 @@ Keeps keyboard focus inside a region and moves it with the arrow keys:
 | Export from `one` | Purpose |
 | --- | --- |
 | `useWindowSize()` | The window's `{ width, height }`, re-rendering on every change. |
+| [`useWindowValues()`](../hooks-useWindowValues.md) | The window's `{ width, height }` as `one/values` signals, for breakpoint `useDerive` or zero-render `motion` bindings. |
 | `useReducedMotion()` | Whether the system Reduce Motion setting is on, re-rendering on change. |
 | `SchemeProvider` / `useUserScheme()` / `useSystemScheme()` | The user's `'system' \| 'light' \| 'dark'` choice and the system scheme. |
-
-| Export from `one/values` | Purpose |
-| --- | --- |
-| [`useWindowValues()`](../hooks-useWindowValues.md) | The window's `{ width, height }` as `one/values` signals, for breakpoint `useDerive` or zero-render `motion` bindings. |
 | `useScrollOffset()` | Scroll position as `one/values`, for binding without a render. |
 | [`useRouteValues()`](../hooks-useRouteValues.md) | Active route `{ pathname, href, params }` as `one/values` signals. |
 

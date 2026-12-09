@@ -390,6 +390,7 @@ public class PeachActivity extends FragmentActivity {
   private PeachSecureStore secureStore;
   private PeachSpeech speech;
   private PeachSpeechSynthesis synthesis;
+  private PeachAudio audio;
   private PeachLanguageModel languageModel;
 
   interface NativeSources {
@@ -604,6 +605,7 @@ public class PeachActivity extends FragmentActivity {
     secureStore = new PeachSecureStore(this);
     speech = new PeachSpeech(this, this::emitNativeSourceEvent);
     synthesis = new PeachSpeechSynthesis(this, this::emitNativeSourceEvent);
+    audio = new PeachAudio(this, this::emitNativeSourceEvent);
     languageModel = new PeachLanguageModel();
     nativeSources = PeachAppNativeSources.attach(getApplicationContext(), this::emitNativeSourceEvent);
     imageLoader = new PeachImageLoader(this, this::deliverImageRequest);
@@ -975,6 +977,11 @@ public class PeachActivity extends FragmentActivity {
             case "@one/SecureStore": secureStore.call(method, options, reply); break;
             case "@one/Speech": speech.call(method, options, reply); break;
             case "@one/Synthesis": synthesis.call(method, options, reply); break;
+            case "@one/Audio": audio.call(method, options, reply); break;
+            case "@one/Updates":
+              if (!"restart".equals(method)) throw new IllegalArgumentException("Unknown updates method " + method);
+              restartApp();
+              break;
             case "@one/LanguageModel": languageModel.call(method, options, reply); break;
             default: reply.accept(null, "E_NATIVE_SOURCE: Unknown One Android service");
           }
@@ -1011,6 +1018,17 @@ public class PeachActivity extends FragmentActivity {
   private synchronized PeachFileSystem fileSystem() {
     if (fileSystem == null) fileSystem = new PeachFileSystem(this);
     return fileSystem;
+  }
+
+  // an over-the-air update runs from a fresh process, as a cold launch does
+  private void restartApp() {
+    Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+    startActivity(Intent.makeRestartActivityTask(launch.getComponent()));
+    Runtime.getRuntime().exit(0);
+  }
+
+  private String androidAudio(String method, String input) {
+    return audio.sync(method, input);
   }
 
   private String androidFileSystem(String method, String input) {
@@ -1986,7 +2004,7 @@ public class PeachActivity extends FragmentActivity {
   @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
     super.onRequestPermissionsResult(code, permissions, results);
     try {
-      if (media.onPermission(code) || speech.onPermission(code) || code != NOTIFICATION_PERMISSION) return;
+      if (media.onPermission(code) || speech.onPermission(code) || audio.onPermission(code) || code != NOTIFICATION_PERMISSION) return;
       notificationPermissionPending = false;
       PeachNotifications.markPermissionRequested(this);
       emitNotification("permission", PeachNotifications.permission(this));
@@ -2282,6 +2300,7 @@ public class PeachActivity extends FragmentActivity {
     media.close();
     speech.close();
     synthesis.close();
+    audio.close();
     if (nativeSources != null) nativeSources.close();
     accessibility.removeAccessibilityStateChangeListener(accessibilityChanged);
     setBackEnabled(false, true);

@@ -16,7 +16,7 @@
 namespace peach {
 
 struct GamutLookupTables {
-    float srgbToLinear[256];
+    float srgbToLinear[257];
     uint8_t srgbBins[4096];
     float nextSrgbByte[256];
     float p3ToSrgb[9];
@@ -43,6 +43,7 @@ inline const GamutLookupTables& bitmapGamutTables() {
             t.srgbToLinear[i] = static_cast<float>(
                 x <= 0.04045 ? x / 12.92 : std::pow((x + 0.055) / 1.055, 2.4));
         }
+        t.srgbToLinear[256] = 1.0f;
         std::vector<float> samples(4097);
         for (int i = 0; i <= 4096; ++i) {
             const double u = i / 4096.0;
@@ -120,8 +121,8 @@ inline uint8_t encodeLinearToSrgbByte(float lin, const GamutLookupTables& tables
 
 // converts premultiplied 8-bit rows between sRGB and Display P3 (gamut 1: sRGB to P3, otherwise
 // P3 to sRGB), reading and writing RGBA or BGRA. opaque rows ignore their alpha byte and write 255.
-// translucent pixels go through skia in one batch per bitmap, and a translucent pixel equal to the
-// one before it copies that result: shadows, fills and material backdrops repeat one color.
+// neutral pixels (r == g == b) are invariant between sRGB and Display P3 (same D65 white point and
+// transfer curve); non-neutral translucent pixels convert inline with a small stack cache.
 inline bool convertBitmapGamut(uint8_t* dst, size_t dstRow, const uint8_t* src, size_t srcRow,
         int width, int height, double gamut, bool opaque = false, bool sourceBgra = false,
         bool targetBgra = false) {
@@ -134,9 +135,14 @@ inline bool convertBitmapGamut(uint8_t* dst, size_t dstRow, const uint8_t* src, 
     const auto columns = static_cast<size_t>(width);
     const int sr = sourceBgra ? 2 : 0, sb = sourceBgra ? 0 : 2;
     const int dr = targetBgra ? 2 : 0, db = targetBgra ? 0 : 2;
-    std::vector<uint32_t> translucent;
-    std::vector<std::pair<uint8_t*, uint32_t>> targets;
-    uint32_t last = 0;
+    const auto fastLin = [toLin](float scaled255) -> float {
+        if (!(scaled255 > 0.0f)) return 0.0f;
+        if (scaled255 >= 255.0f) return 1.0f;
+        const unsigned idx = static_cast<unsigned>(scaled255);
+        return toLin[idx] + (toLin[idx + 1] - toLin[idx]) * (scaled255 - static_cast<float>(idx));
+    };
+    uint32_t cacheKey[256] = {};
+    uint32_t cacheVal[256] = {};
     for (int y = 0; y < height; ++y) {
         const auto* srcLine = src + static_cast<size_t>(y) * srcRow;
         auto* dstLine = dst + static_cast<size_t>(y) * dstRow;
@@ -144,48 +150,75 @@ inline bool convertBitmapGamut(uint8_t* dst, size_t dstRow, const uint8_t* src, 
             const auto* sp = srcLine + i * 4;
             auto* dp = dstLine + i * 4;
             const uint8_t a = opaque ? 255 : sp[3];
-            if (a == 255) {
+            if (a == 0) {
+                uint32_t zero = 0;
+                std::memcpy(dp, &zero, 4);
+                while (i + 1 < columns && srcLine[(i + 1) * 4 + 3] == 0) {
+                    std::memcpy(dstLine + (++i) * 4, &zero, 4);
+                }
+            } else if (a == 255) {
                 // preserve the input pixel before an in-place conversion overwrites it.
                 uint32_t sourcePixel;
                 std::memcpy(&sourcePixel, sp, 4);
-                const float r = toLin[sp[sr]], g = toLin[sp[1]], b = toLin[sp[sb]];
-                dp[dr] = encodeLinearToSrgbByte(m00 * r + m01 * g + m02 * b, t);
-                dp[1] = encodeLinearToSrgbByte(m10 * r + m11 * g + m12 * b, t);
-                dp[db] = encodeLinearToSrgbByte(m20 * r + m21 * g + m22 * b, t);
-                dp[3] = 255;
+                const uint8_t s0 = sp[sr], s1 = sp[1], s2 = sp[sb];
                 uint32_t converted;
-                std::memcpy(&converted, dp, 4);
+                if (s0 == s1 && s1 == s2) {
+                    converted = (static_cast<uint32_t>(s1) * 0x00010101u) | 0xFF000000u;
+                    std::memcpy(dp, &converted, 4);
+                } else {
+                    const float r = toLin[s0], g = toLin[s1], b = toLin[s2];
+                    dp[dr] = encodeLinearToSrgbByte(m00 * r + m01 * g + m02 * b, t);
+                    dp[1] = encodeLinearToSrgbByte(m10 * r + m11 * g + m12 * b, t);
+                    dp[db] = encodeLinearToSrgbByte(m20 * r + m21 * g + m22 * b, t);
+                    dp[3] = 255;
+                    std::memcpy(&converted, dp, 4);
+                }
                 while (i + 1 < columns) {
                     uint32_t next;
                     std::memcpy(&next, srcLine + (i + 1) * 4, 4);
                     if (next != sourcePixel) break;
                     std::memcpy(dstLine + (++i) * 4, &converted, 4);
                 }
-            } else if (a == 0) {
-                dp[0] = dp[1] = dp[2] = dp[3] = 0;
             } else {
-                uint32_t pixel;
-                std::memcpy(&pixel, sp, 4);
-                if (translucent.empty() || pixel != last) translucent.push_back(last = pixel);
-                targets.emplace_back(dp, static_cast<uint32_t>(translucent.size() - 1));
+                uint32_t sourcePixel;
+                std::memcpy(&sourcePixel, sp, 4);
+                const uint8_t s0 = sp[sr], s1 = sp[1], s2 = sp[sb];
+                uint32_t converted;
+                if (s0 == s1 && s1 == s2) {
+                    converted = (static_cast<uint32_t>(s1) * 0x00010101u) |
+                                (static_cast<uint32_t>(a) << 24);
+                    std::memcpy(dp, &converted, 4);
+                } else {
+                    const uint32_t slot = (sourcePixel * 2654435761u) >> 24;
+                    if (cacheKey[slot] == sourcePixel) {
+                        converted = cacheVal[slot];
+                        std::memcpy(dp, &converted, 4);
+                    } else {
+                        const float invA = 255.0f / static_cast<float>(a);
+                        const float r = fastLin(static_cast<float>(s0) * invA);
+                        const float g = fastLin(static_cast<float>(s1) * invA);
+                        const float b = fastLin(static_cast<float>(s2) * invA);
+                        const uint32_t or_ = encodeLinearToSrgbByte(m00 * r + m01 * g + m02 * b, t);
+                        const uint32_t og = encodeLinearToSrgbByte(m10 * r + m11 * g + m12 * b, t);
+                        const uint32_t ob = encodeLinearToSrgbByte(m20 * r + m21 * g + m22 * b, t);
+                        dp[dr] = static_cast<uint8_t>((or_ * a + 127u) / 255u);
+                        dp[1] = static_cast<uint8_t>((og * a + 127u) / 255u);
+                        dp[db] = static_cast<uint8_t>((ob * a + 127u) / 255u);
+                        dp[3] = a;
+                        std::memcpy(&converted, dp, 4);
+                        cacheKey[slot] = sourcePixel;
+                        cacheVal[slot] = converted;
+                    }
+                }
+                while (i + 1 < columns) {
+                    uint32_t next;
+                    std::memcpy(&next, srcLine + (i + 1) * 4, 4);
+                    if (next != sourcePixel) break;
+                    std::memcpy(dstLine + (++i) * 4, &converted, 4);
+                }
             }
         }
     }
-    if (translucent.empty()) return true;
-    const auto srgb = SkColorSpace::MakeSRGB();
-    const auto p3 = SkColorSpace::MakeRGB(SkNamedTransferFn::kSRGB, SkNamedGamut::kDisplayP3);
-    const auto count = static_cast<int>(translucent.size());
-    const auto srcInfo = SkImageInfo::Make(count, 1,
-        sourceBgra ? kBGRA_8888_SkColorType : kRGBA_8888_SkColorType, kPremul_SkAlphaType,
-        gamut == 1 ? srgb : p3);
-    const auto dstInfo = srcInfo.makeColorType(
-        targetBgra ? kBGRA_8888_SkColorType : kRGBA_8888_SkColorType)
-        .makeColorSpace(gamut == 1 ? p3 : srgb);
-    std::vector<uint32_t> converted(translucent.size());
-    const size_t bytes = translucent.size() * 4;
-    if (!SkPixmap(srcInfo, translucent.data(), bytes).readPixels(dstInfo, converted.data(), bytes))
-        return false;
-    for (const auto& [dp, index] : targets) std::memcpy(dp, &converted[index], 4);
     return true;
 }
 

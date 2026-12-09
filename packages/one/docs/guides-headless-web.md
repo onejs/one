@@ -29,10 +29,10 @@ export default function Layout() {
 
 ## Keeping screens mounted
 
-With `keepMounted: true`, a screen keeps its DOM and React state while it is not focused, inside React's `<Activity mode="hidden">`:
+A screen that is not focused follows its [`inactive` mode](routing.md#hidden-screens). With `'pause'` or `'keep'` it keeps its DOM and React state, and `'unmount'` drops it:
 
 ```tsx
-<Stack.Screen name="settings" options={{ keepMounted: true }} />
+<Stack.Screen name="settings" options={{ inactive: 'pause' }} />
 ```
 
 ## Custom web chrome in the same layout file

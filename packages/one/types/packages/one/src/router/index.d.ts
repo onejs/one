@@ -1,6 +1,6 @@
 export { Root, NamedSlot, closeIntercept, createRouterRuntime, isInterceptedNavigation, Slot, router, routerStore, useIsFocused, useIsRestored, useSitemap, useNavigationContainerRef, useValidationState, } from "./routeContext.js";
 export { Link, Redirect, useLinkTo, type LinkProps } from "./Link.js";
-export { createRoute, SearchValidationError, useActiveParams, useFocusEffect, useGlobalSearchParams, useLocalSearchParams, useNavigation, useParams, usePathname, useRootNavigationState, useRouter, useSearchParams, useScrollGroup, useSegments, useUnstableGlobalHref, } from "./hooks.js";
+export { createRoute, SearchValidationError, useActiveParams, useFocusEffect, useGlobalSearchParams, useLocalSearchParams, useNavigation, useParams, usePathname, useRootNavigationState, useRouter, useRouteValues, useSearchParams, useScrollGroup, useSegments, useUnstableGlobalHref, type RouteValues, } from "./hooks.js";
 export { refetchLoader, useLoader, useLoaderState, useMatch, useMatches, usePageMatch, } from "./loaders.js";
 export type { LoaderProps, LoaderMatch as RouteMatch } from "../../../one-route-manifest/src/loaders.js";
 export { href, type Href, type RouteType, type StandardSchemaV1 } from "./routeTypes.js";

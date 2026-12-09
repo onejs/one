@@ -315,6 +315,11 @@ void drawRetained(Walk& walk, SkCanvas* canvas, RetainedPaint& record, bool acco
         moved = record.hasMatrix && record.lastMatrix != matrix;
         record.lastMatrix = matrix;
         record.hasMatrix = true;
+        if (moved && (walk.flags & kWalkAppMotion)) {
+            if (record.motionFrames < 2) ++record.motionFrames;
+        } else if (!moved && !(walk.flags & kWalkAppMotion)) {
+            record.motionFrames = 0;
+        }
     }
     // another view's motion must not change a stationary picture's coverage.
     // a picture holding live nodes keeps them composited on the frame's own
@@ -336,7 +341,9 @@ void drawRetained(Walk& walk, SkCanvas* canvas, RetainedPaint& record, bool acco
         }
     }
     const bool motion = liveDraw && !directGpuLeaf && (walk.flags & kWalkAppMotion) &&
-                        !record.live && (moved || backingInMotion(walk, record.picture));
+                        !record.live &&
+                        ((moved && record.motionFrames >= 2) ||
+                         backingInMotion(walk, record.picture));
     if (motion && !matrix.hasPerspective()) {
         if (backingDraw(walk, record.slot, record.picture, record.bounds, 0, 0)) {
             if (walk.retainedStats) walk.retainedStats[3]++;
@@ -365,7 +372,11 @@ void drawRetained(Walk& walk, SkCanvas* canvas, RetainedPaint& record, bool acco
     if (!walk.retaining && walk.retainedStats) walk.retainedStats[2]++;
     SkPicture* drawn = record.picture.get();
 #ifdef SK_GRAPHITE
-    if (!walk.retaining && (walk.flags & kWalkGpuBacked) && canvas->recorder() &&
+    const bool canAnalytic = (walk.flags & kWalkGpuBacked) && canvas->recorder();
+#else
+    const bool canAnalytic = canvas->getSurface() != nullptr;
+#endif
+    if (!walk.retaining && canAnalytic &&
         !(walk.flags & (kWalkRecording | kWalkBakedPass)) &&
         std::isfinite(record.squircleRadius) && record.squircleRadius > 0 &&
         matrix.isScaleTranslate()) {
@@ -376,7 +387,6 @@ void drawRetained(Walk& walk, SkCanvas* canvas, RetainedPaint& record, bool acco
             if (record.analyticPicture) drawn = record.analyticPicture.get();
         }
     }
-#endif
     if (ints(record.slot)[kTag] == record.key[0])
         peach_replay::observe(canvas, record.slot, "retained-picture",
                               drawn == record.analyticPicture.get() ? record.analyticPicture
@@ -384,13 +394,20 @@ void drawRetained(Walk& walk, SkCanvas* canvas, RetainedPaint& record, bool acco
     canvas->drawPicture(drawn);
 }
 
+struct OverviewAnchor;
+struct OverviewOverlay;
+struct OverviewItem;
 class RetainedDraw final : public peach_recorded::WalkDrawable {
 public:
     uint8_t walkKind() const override { return peach_recorded::kWalkDrawableRetained; }
     friend bool inspectOverviewDrawable(Walk&, peach_recorded::WalkDrawable*, double,
                                         double, double, double, double, int, uint32_t,
                                         OverviewItem&, std::vector<int32_t>&,
-                                        std::vector<int32_t>&, std::vector<OverviewAnchor>&);
+                                        std::vector<int32_t>&, std::vector<OverviewAnchor>&,
+                                        std::vector<OverviewOverlay>&);
+    friend void drawOverviewStaticItem(Walk&, peach_recorded::WalkDrawable*, SkCanvas*,
+                                       peach_recorded::ProgramCanvas&,
+                                       const std::vector<OverviewOverlay>&, uint32_t, uint32_t);
     RetainedDraw(std::shared_ptr<RetainedPaint> record, bool account, double dx, double dy,
                  double dtx, double dty)
         : fRecord(std::move(record)), fAccount(account), fDx(dx), fDy(dy), fDtx(dtx), fDty(dty) {}
@@ -469,7 +486,8 @@ public:
     friend bool inspectOverviewDrawable(Walk&, peach_recorded::WalkDrawable*, double,
                                         double, double, double, double, int, uint32_t,
                                         OverviewItem&, std::vector<int32_t>&,
-                                        std::vector<int32_t>&, std::vector<OverviewAnchor>&);
+                                        std::vector<int32_t>&, std::vector<OverviewAnchor>&,
+                                        std::vector<OverviewOverlay>&);
     LiveRetainedDraw(const Walk& walk, int slot, double x, double y, double tx, double ty,
                      double pathGen)
         : fSlot(slot), fTag(ints(slot)[kTag]), fX(x), fY(y),
@@ -906,6 +924,15 @@ struct OverviewAnchor {
     uint32_t itemIdx = 0;
 };
 
+struct OverviewOverlay {
+    peach_recorded::WalkDrawable* drawable = nullptr;
+    double ox = 0;
+    double oy = 0;
+    double dtx = 0;
+    double dty = 0;
+    SkRect bounds = SkRect::MakeEmpty();
+};
+
 struct OverviewItem {
     SkRect bounds = SkRect::MakeEmpty();
     uint64_t hash = 0;
@@ -916,10 +943,38 @@ struct OverviewItem {
     uint32_t paintedImgCount = 0;
     uint32_t anchorStart = 0;
     uint32_t anchorCount = 0;
+    uint32_t subOverlayStart = 0;
+    uint32_t subOverlayCount = 0;
     bool eligible = false;
     bool empty = false;
     bool overlay = false;
 };
+
+void drawOverviewStaticItem(Walk& walk, peach_recorded::WalkDrawable* drawable,
+                            SkCanvas* target, peach_recorded::ProgramCanvas& pc,
+                            const std::vector<OverviewOverlay>& subOverlays,
+                            uint32_t subStart, uint32_t subCount) {
+    for (uint32_t k = 0; k < subCount; ++k) {
+        if (subOverlays[subStart + k].drawable == drawable) return;
+    }
+    if (drawable->walkKind() == peach_recorded::kWalkDrawableRetained) {
+        const auto* rd = static_cast<const RetainedDraw*>(drawable);
+        if (rd->fRecord && !rd->fRecord->directChildren.empty()) {
+            peach_recorded::ProgramCanvas::TranslateScope translateScope(pc, rd->fDx, rd->fDy);
+            const double savedTx = walk.retainedTx, savedTy = walk.retainedTy;
+            walk.retainedTx += rd->fDx + rd->fDtx;
+            walk.retainedTy += rd->fDy + rd->fDty;
+            for (const auto& child : rd->fRecord->directChildren) {
+                drawOverviewStaticItem(walk, child.get(), target, pc,
+                                       subOverlays, subStart, subCount);
+            }
+            walk.retainedTx = savedTx;
+            walk.retainedTy = savedTy;
+            return;
+        }
+    }
+    if (!drawable->dispatchDirect(target, pc)) drawable->draw(target);
+}
 
 inline uint64_t overviewFnvMix(uint64_t h, uint64_t v) {
     h ^= v;
@@ -980,7 +1035,6 @@ inline bool overviewSlotImage(const Walk& walk, int slot, int tag, double recW, 
     outRec = nullptr;
     outRev = 0;
     outActiveLive = false;
-    constexpr double kQuietLiveMs = 5000.0;
 #ifndef PEACH_STANDALONE_CORE
     const bool hasLive = slot >= 0 && slot < static_cast<int>(liveImages.size()) &&
             liveImages[slot].tag == tag &&
@@ -989,29 +1043,10 @@ inline bool overviewSlotImage(const Walk& walk, int slot, int tag, double recW, 
         const LiveImageCache& entry = liveImages[slot];
         if (entry.output != LiveImageCache::Output::Image) return false;
         if (!entry.frameSlot || !entry.frameSlot->held) return false;
-        if (entry.frameSlot->revision != entry.frameRevision ||
-            walk.frameMs - entry.lastChangeMs < kQuietLiveMs) {
-            outActiveLive = true;
-            return false;
-        }
-        if (entry.hasTint || entry.selfGen != doubles(slot)[kSelfGen] ||
-            entry.boxWidth != recW || entry.boxHeight != recH ||
-            entry.dpr != walk.dpr || entry.paintEpoch != walk.paintEpoch ||
-            entry.rtl != peach_layout_rtl(slot) ||
-            entry.rootRtl != peach_paint::policyContext.rootRtl ||
-            entry.dark != peach_paint::policyContext.dark ||
-            entry.frameSlot->held->version != peach_image_kit_version() ||
-            peach_layout_style_live(slot) ||
-            peach_core_scene::styleFamiliesToSample(slot, 3u) != 0)
-            return false;
-        auto& cache = peach_image::image_cache();
-        if (!(cache.load_flags(entry.node) & peach_image::kLoadStarted) ||
-            cache.node_key(entry.node) != entry.uri)
-            return false;
-        if (!overviewPlainImageRecord(walk, slot, entry.record, recW, recH)) return false;
-        outRec = &entry.record;
-        outRev = entry.frameRevision;
-        return true;
+        // live tile screens always draw as sub-overlays on top of baked static
+        // overview cells so tiles waking or settling never churn subOverlayHash
+        outActiveLive = true;
+        return false;
     }
 #endif
     if (ints(slot)[kPaintKind] != kKindImage || !imageCurrent(walk, slot)) return false;
@@ -1024,14 +1059,8 @@ inline bool overviewSlotImage(const Walk& walk, int slot, int tag, double recW, 
 #ifndef PEACH_STANDALONE_CORE
         if (!peach_core_scene::sceneReplayed(slot)) return false;
         refreshReplayedLiveImage(slot, *mutableRec, walk.frameMs);
-        const double lastChange =
-                slot >= 0 && slot < static_cast<int>(imageLastChangeMs.size())
-                        ? imageLastChangeMs[slot]
-                        : -INFINITY;
-        if (walk.frameMs - lastChange < kQuietLiveMs) {
-            outActiveLive = true;
-            return false;
-        }
+        outActiveLive = true;
+        return false;
 #else
         return false;
 #endif
@@ -1046,11 +1075,13 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
                              int depth, uint32_t itemIdx, OverviewItem& out,
                              std::vector<int32_t>& staticImgSlots,
                              std::vector<int32_t>& paintedImgSlots,
-                             std::vector<OverviewAnchor>& anchors) {
+                             std::vector<OverviewAnchor>& anchors,
+                             std::vector<OverviewOverlay>& subOverlays) {
     out = {};
     out.staticImgStart = static_cast<uint32_t>(staticImgSlots.size());
     out.paintedImgStart = static_cast<uint32_t>(paintedImgSlots.size());
     out.anchorStart = static_cast<uint32_t>(anchors.size());
+    out.subOverlayStart = static_cast<uint32_t>(subOverlays.size());
     if (!drawable || depth > 3) return false;
     constexpr uint64_t kFnvOffset = 14695981039346656037ull;
     switch (drawable->walkKind()) {
@@ -1089,30 +1120,44 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
                 if (rd->fAccount) {
                     for (int32_t img : rec.images) paintedImgSlots.push_back(img);
                 }
-                bool hasOverlay = false;
+                SkRect overlayBounds = SkRect::MakeEmpty();
+                bool forceWholeOverlay = false;
                 for (const auto& child : rec.directChildren) {
                     OverviewItem sub;
                     if (!inspectOverviewDrawable(walk, child.get(), zoom, ox + rd->fDx, oy + rd->fDy,
                                                  dtx + rd->fDtx, dty + rd->fDty, depth + 1, itemIdx,
-                                                 sub, staticImgSlots, paintedImgSlots, anchors)) {
+                                                 sub, staticImgSlots, paintedImgSlots, anchors,
+                                                 subOverlays)) {
                         if (sub.overlay && !sub.bounds.isEmpty() && sub.bounds.isFinite()) {
-                            hasOverlay = true;
-                            bounds.join(sub.bounds);
+                            subOverlays.push_back({child.get(), ox + rd->fDx, oy + rd->fDy,
+                                                   dtx + rd->fDtx, dty + rd->fDty, sub.bounds});
+                            overlayBounds.join(sub.bounds);
                             continue;
                         }
                         staticImgSlots.resize(out.staticImgStart);
                         paintedImgSlots.resize(out.paintedImgStart);
                         anchors.resize(out.anchorStart);
+                        subOverlays.resize(out.subOverlayStart);
                         return false;
                     }
-                    if (!sub.empty) bounds.join(sub.bounds);
+                    if (!sub.empty) {
+                        if (!overlayBounds.isEmpty() &&
+                            SkRect::Intersects(overlayBounds, sub.bounds)) {
+                            forceWholeOverlay = true;
+                        }
+                        bounds.join(sub.bounds);
+                    }
                     h = overviewFnvMix(h, sub.hash);
                     nodes += sub.nodes;
                 }
-                if (hasOverlay) {
+                const uint32_t subOverlayCount =
+                        static_cast<uint32_t>(subOverlays.size()) - out.subOverlayStart;
+                if (subOverlayCount > 0 && (forceWholeOverlay || bounds.isEmpty())) {
                     staticImgSlots.resize(out.staticImgStart);
                     paintedImgSlots.resize(out.paintedImgStart);
                     anchors.resize(out.anchorStart);
+                    subOverlays.resize(out.subOverlayStart);
+                    bounds.join(overlayBounds);
                     out.bounds = bounds;
                     out.overlay = !bounds.isEmpty() && bounds.isFinite();
                     return false;
@@ -1125,7 +1170,25 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
                 out.staticImgCount = static_cast<uint32_t>(staticImgSlots.size()) - out.staticImgStart;
                 out.paintedImgCount = static_cast<uint32_t>(paintedImgSlots.size()) - out.paintedImgStart;
                 out.anchorCount = static_cast<uint32_t>(anchors.size()) - out.anchorStart;
+                out.subOverlayCount = subOverlayCount;
                 return true;
+            }
+            {
+                const double* rdD = doubles(rec.slot);
+                const auto p = peach_paint::projectedPlacement(rec.slot);
+                const InkExtent ext = paintExtent(
+                        rec.slot, ox + rd->fDx + p.x + rdD[kX], oy + rd->fDy + p.y + rdD[kY],
+                        rdD[kWidth], rdD[kHeight], false, true);
+                if (ext.known && !ext.keep && std::isfinite(ext.left) && std::isfinite(ext.top) &&
+                    std::isfinite(ext.right) && std::isfinite(ext.bottom)) {
+                    const SkRect b = SkRect::MakeLTRB(
+                            static_cast<float>(ext.left), static_cast<float>(ext.top),
+                            static_cast<float>(ext.right), static_cast<float>(ext.bottom));
+                    if (b.isFinite() && !b.isEmpty()) {
+                        out.bounds = b;
+                        out.overlay = true;
+                    }
+                }
             }
             return false;
         }
@@ -1151,7 +1214,30 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
                 out.hash = overviewFnvMix(kFnvOffset, 4);
                 return true;
             }
-            if (ld->fAlpha < 1) return false;
+            auto overlayFallback = [&]() -> bool {
+                const double* ldD = doubles(fSlot);
+                const auto p = peach_paint::projectedPlacement(fSlot);
+                const InkExtent ext = paintExtent(
+                        fSlot, ox + ld->fX + p.x + ldD[kX], oy + ld->fY + p.y + ldD[kY],
+                        ldD[kWidth], ldD[kHeight], false, true);
+                if (!ext.known || ext.keep || !std::isfinite(ext.left) || !std::isfinite(ext.top) ||
+                    !std::isfinite(ext.right) || !std::isfinite(ext.bottom))
+                    return false;
+                const SkRect b = SkRect::MakeLTRB(
+                        static_cast<float>(ext.left), static_cast<float>(ext.top),
+                        static_cast<float>(ext.right), static_cast<float>(ext.bottom));
+                if (!b.isFinite()) return false;
+                if (b.isEmpty()) {
+                    out.empty = true;
+                    out.eligible = true;
+                    out.hash = overviewFnvMix(kFnvOffset, 10);
+                    return true;
+                }
+                out.bounds = b;
+                out.overlay = true;
+                return false;
+            };
+            if (ld->fAlpha < 1) return overlayFallback();
             if (!classificationCurrent(walk, fSlot, ld->fPathGen))
                 classifyNative(walk, fSlot, ld->fPathGen);
             const int32_t* i = ints(fSlot);
@@ -1203,37 +1289,36 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
                     }
                 }
             }
-            if (facts.canvasOutline || !(bits & kPaintShadow) || !(cprops.rimShadowZoom > 0) ||
-                zoom > cprops.rimShadowZoom)
-                return false;
+            if (facts.canvasOutline || !(bits & kPaintShadow) || !(cprops.rimShadowZoom > 0))
+                return overlayFallback();
             constexpr int rimAllowedBits = kPaintFill | kPaintShadow | kPaintAntialias |
                                            kPaintFold | kPaintLayer | kPaintCaRounded |
                                            kPaintSizeFree;
             if (!(bits & kPaintFill) || (bits & ~rimAllowedBits) ||
                 peach_style_store::cssHasCornerGeometry(fSlot))
-                return false;
+                return overlayFallback();
             if (i[kPaintKind] != kKindBox || i[kFirstChild] >= 0 ||
                 i[kTextRole] == kTextFragment || peach_layout::inlineElided(fSlot) ||
                 cssPreservesDepth(fSlot) || facts.backface)
-                return false;
+                return overlayFallback();
             const int nodeFlags = i[kFlags];
             if (nodeFlags & (kDisplayContents | kTransform | kTransformStyle | kPresentedBox |
                              kStickyHeader | kPortalView | kSourceLayerProjection |
                              kVerticalScroll))
-                return false;
+                return overlayFallback();
             if (listRowMoving(fSlot))
-                return false;
+                return overlayFallback();
             if (peach_paint::cssPaintProjection(fSlot).host >= 0 || mirrorChildren(fSlot) ||
                 peach_paint::surfaceFrameDraws(fSlot) || peach_paint::refreshShows(fSlot))
-                return false;
+                return overlayFallback();
             const double* d = doubles(fSlot);
-            if (d[kOpacity] != 1 || d[kZoomScale] != 0 || d[kScrollX] != 0) return false;
+            if (d[kOpacity] != 1 || d[kZoomScale] != 0 || d[kScrollX] != 0) return overlayFallback();
             if (facts.displaced || facts.gradientMask || facts.cssClip ||
                 facts.cssBlendIsolation || facts.pixelSnapped || facts.flatten ||
                 facts.coreAnimationLayer ||
                 (facts.flags & (peach_paint::kNodeTextInput | peach_paint::kNodeTextContent |
                                 peach_paint::kNodeExternalPaint)))
-                return false;
+                return overlayFallback();
             if (filterRecord(fSlot) || glassEdge(fSlot) || androidRipple(fSlot) ||
                 androidSwitch(fSlot) || peach_glass_tint::at(fSlot) ||
                 (!importedGlassContent.empty() && importedGlassContent.count(fSlot)) ||
@@ -1244,29 +1329,29 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
                 (fSlot < static_cast<int>(inlineFragments.size()) &&
                  !inlineFragments[fSlot].empty()) ||
                 (fSlot < static_cast<int>(inks.size()) && inks[fSlot].glass >= 0))
-                return false;
+                return overlayFallback();
             if (fSlot < static_cast<int>(shadows.size())) {
                 for (const ShadowOp& op : shadows[fSlot])
-                    if (op.kind == kShadowInset) return false;
+                    if (op.kind != kShadowOuter) return overlayFallback();
             }
             const double* radii = d + kRadii;
             if (!(radii[0] >= 0 && radii[1] == radii[0] &&
                   radii[2] == radii[0] && radii[3] == radii[0]))
-                return false;
+                return overlayFallback();
             const auto p = peach_paint::projectedPlacement(fSlot);
             const double nodeX = ox + ld->fX + p.x + d[kX];
             const double nodeY = oy + ld->fY + p.y + d[kY];
             const double nodeW = d[kWidth], nodeH = d[kHeight];
-            if (!(nodeW > 0 && nodeH > 0)) return false;
+            if (!(nodeW > 0 && nodeH > 0)) return overlayFallback();
             if (peach_zoom::Backdrop backdrop;
                 peach_zoom::backdropFor(fSlot, nodeW, nodeH, backdrop))
-                return false;
+                return overlayFallback();
             const double rimZoom = std::max(0.01, zoom);
             const float dx = static_cast<float>(1.0 / rimZoom);
-            out.bounds = SkRect::MakeXYWH(static_cast<float>(nodeX) - dx,
-                                          static_cast<float>(nodeY) - dx,
-                                          static_cast<float>(nodeW) + 2.0f * dx,
-                                          static_cast<float>(nodeH) + 2.0f * dx);
+            SkRect rimBounds = SkRect::MakeXYWH(static_cast<float>(nodeX) - dx,
+                                                static_cast<float>(nodeY) - dx,
+                                                static_cast<float>(nodeW) + 2.0f * dx,
+                                                static_cast<float>(nodeH) + 2.0f * dx);
             const float* fill = floats(fSlot) + kFill;
             uint64_t h = overviewFnvMix(kFnvOffset, 5);
             h = overviewFnvMix(h, static_cast<uint32_t>(ld->fTag));
@@ -1278,6 +1363,36 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
             h = overviewFnvDouble(h, radii[0]);
             h = overviewFnvMix(h, static_cast<uint32_t>(bits));
             for (int c = 0; c < 4; ++c) h = overviewFnvFloat(h, fill[c]);
+            if (rimZoom > cprops.rimShadowZoom && d[kShadowOpacity] > 0 &&
+                fSlot < static_cast<int>(shadows.size())) {
+                h = overviewFnvFloat(h, cprops.rimShadowZoom);
+                h = overviewFnvDouble(h, d[kShadowOpacity]);
+                const double sx = 1.0 + 2.0 / (rimZoom * nodeW);
+                const double sy = 1.0 + 2.0 / (rimZoom * nodeH);
+                const double cx = nodeX + nodeW * 0.5;
+                const double cy = nodeY + nodeH * 0.5;
+                for (const ShadowOp& op : shadows[fSlot]) {
+                    if (op.color[3] <= 0.0001f) continue;
+                    const double pad = op.sigma > 0 ? std::ceil(3.2 * op.sigma) + 4.0 : 2.0;
+                    const double spread = std::max(0.0, op.spread);
+                    const double sl = nodeX + op.offsetX - spread - pad;
+                    const double st = nodeY + op.offsetY - spread - pad;
+                    const double sr = nodeX + nodeW + op.offsetX + spread + pad;
+                    const double sb = nodeY + nodeH + op.offsetY + spread + pad;
+                    rimBounds.join(SkRect::MakeLTRB(
+                            static_cast<float>(cx + (sl - cx) * sx),
+                            static_cast<float>(cy + (st - cy) * sy),
+                            static_cast<float>(cx + (sr - cx) * sx),
+                            static_cast<float>(cy + (sb - cy) * sy)));
+                    for (int c = 0; c < 4; ++c) h = overviewFnvFloat(h, op.color[c]);
+                    h = overviewFnvDouble(h, op.offsetX);
+                    h = overviewFnvDouble(h, op.offsetY);
+                    h = overviewFnvDouble(h, op.spread);
+                    h = overviewFnvDouble(h, op.sigma);
+                    h = overviewFnvMix(h, (op.hole ? 1u : 0u) | (op.fold ? 2u : 0u));
+                }
+            }
+            out.bounds = rimBounds;
             out.hash = h;
             out.nodes = 1;
             out.empty = false;
@@ -1364,6 +1479,8 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
                 out.eligible = true;
                 return true;
             }
+            out.bounds = clipBounds;
+            out.overlay = clipBounds.isFinite() && !clipBounds.isEmpty();
             return false;
         }
         default:
@@ -1373,7 +1490,7 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
 
 struct OverviewCache {
     struct CellKey {
-        uint32_t firstItem;
+        uint32_t runIdx;
         int32_t gx;
         int32_t gy;
         bool operator==(const CellKey&) const = default;
@@ -1381,7 +1498,7 @@ struct OverviewCache {
     struct CellKeyHash {
         size_t operator()(const CellKey& k) const {
             uint64_t h = 14695981039346656037ull;
-            h = overviewFnvMix(h, k.firstItem);
+            h = overviewFnvMix(h, k.runIdx);
             h = overviewFnvMix(h, static_cast<uint32_t>(k.gx));
             h = overviewFnvMix(h, static_cast<uint32_t>(k.gy));
             return static_cast<size_t>(h);
@@ -1392,6 +1509,7 @@ struct OverviewCache {
         SkRect srcRect = SkRect::MakeEmpty();
         SkRect dstRect = SkRect::MakeEmpty();
         uint64_t contentHash = 0;
+        uint64_t subOverlayHash = 0;
         double rasterScale = 0;
         double bytes = 0;
         double lastFrameMs = 0;
@@ -1407,6 +1525,8 @@ struct OverviewCache {
         uint32_t anchorEnd;
         uint32_t overlayStart;
         uint32_t overlayEnd;
+        uint32_t subOverlayStart;
+        uint32_t subOverlayEnd;
         bool hasEmptyAnchor;
         SkRect bounds;
     };
@@ -1418,12 +1538,18 @@ struct OverviewCache {
     };
     std::unordered_map<CellKey, Cell, CellKeyHash> cells;
     std::vector<FallbackCell> fallbackCells;
+    uint64_t boardSubOverlayHash = 0;
+    uint64_t fallbackSubOverlayHash = 0;
     double bytes = 0;
     double fallbackBytes = 0;
     double rasterScale = 0;
     double rasterZoom = 0;
     double dpr = 0;
     double paintEpoch = -1;
+    // a cell may stand in for its changed content only while it is still on
+    // screen from the previous overview frame, never after the board left it
+    double drawMs = 0;
+    bool drawing = false;
     const void* owner = nullptr;
     SkColorInfo colorInfo;
     SkMatrix lastMatrix;
@@ -1434,6 +1560,7 @@ struct OverviewCache {
     std::vector<int32_t> paintedImgScratch;
     std::vector<OverviewAnchor> anchorScratch;
     std::vector<uint32_t> liveOverlayScratch;
+    std::vector<OverviewOverlay> subOverlayScratch;
     std::vector<uint32_t> cellItemScratch;
     std::vector<std::pair<int32_t, int32_t>> gridOrderScratch;
 
@@ -1540,7 +1667,7 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                                        static_cast<double>(total.getScaleY()));
     const double zoom = totalScale / dpr;
     if (zoom > kOverviewReleaseZoom) {
-        if (record.overview) record.overview->clear();
+        if (record.overview) record.overview->drawing = false;
         return false;
     }
     if (!(zoom > 0.002)) return false;
@@ -1557,6 +1684,11 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
 
     if (!record.overview) record.overview = std::make_unique<OverviewCache>();
     OverviewCache& cache = *record.overview;
+    const bool continuous = cache.drawing;
+    cache.drawing = false;
+    auto onScreen = [&](const OverviewCache::Cell& c) {
+        return continuous && c.lastFrameMs >= cache.drawMs;
+    };
     const bool moved = cache.hasLastMatrix && cache.lastMatrix != total;
     cache.lastMatrix = total;
     cache.hasLastMatrix = true;
@@ -1587,9 +1719,10 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
         const double prevScale = cache.rasterScale;
         if (inMotion && hasCells) {
             cache.clearFallback();
+            cache.fallbackSubOverlayHash = cache.boardSubOverlayHash;
             cache.fallbackCells.reserve(cache.cells.size());
             for (auto& [k, c] : cache.cells) {
-                if (!c.image) continue;
+                if (!c.image || !onScreen(c)) continue;
                 cache.fallbackBytes += c.bytes;
                 cache.fallbackCells.push_back(
                         {std::move(c.image), c.srcRect, c.dstRect, c.bytes});
@@ -1622,29 +1755,32 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
     cache.paintedImgScratch.clear();
     cache.anchorScratch.clear();
     cache.liveOverlayScratch.clear();
+    cache.subOverlayScratch.clear();
 
     uint32_t runStart = 0;
     uint32_t runNonEmpty = 0;
     uint32_t runAnchorStart = 0;
     uint32_t runOverlayStart = 0;
+    uint32_t runSubOverlayStart = 0;
     bool runHasEmptyAnchor = false;
     SkRect runBounds = SkRect::MakeEmpty();
     SkRect runOverlayBounds = SkRect::MakeEmpty();
     bool inRun = false;
     bool hasAnyBigRun = false;
-    auto closeRun = [&](uint32_t end) {
+    auto closeRun = [&](uint32_t end, uint32_t anchorEnd, uint32_t subOverlayEnd) {
         if (!inRun) return;
         if (runNonEmpty >= kOverviewMinRun && !runBounds.isEmpty() && runBounds.isFinite()) {
-            const uint32_t runAnchorEnd = static_cast<uint32_t>(cache.anchorScratch.size());
             const uint32_t runOverlayEnd = static_cast<uint32_t>(cache.liveOverlayScratch.size());
-            cache.runs.push_back({runStart, end, runNonEmpty, runAnchorStart, runAnchorEnd,
-                                  runOverlayStart, runOverlayEnd, runHasEmptyAnchor, runBounds});
+            cache.runs.push_back({runStart, end, runNonEmpty, runAnchorStart, anchorEnd,
+                                  runOverlayStart, runOverlayEnd, runSubOverlayStart,
+                                  subOverlayEnd, runHasEmptyAnchor, runBounds});
             hasAnyBigRun = true;
         }
         inRun = false;
         runNonEmpty = 0;
         runAnchorStart = 0;
         runOverlayStart = 0;
+        runSubOverlayStart = 0;
         runHasEmptyAnchor = false;
         runBounds.setEmpty();
         runOverlayBounds.setEmpty();
@@ -1653,9 +1789,12 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
         OverviewItem& item = cache.items[idx];
         const bool ok = inspectOverviewDrawable(
                 walk, record.directChildren[idx].get(), rasterZoom, 0, 0, 0, 0, 0, idx, item,
-                cache.staticImgScratch, cache.paintedImgScratch, cache.anchorScratch);
+                cache.staticImgScratch, cache.paintedImgScratch, cache.anchorScratch,
+                cache.subOverlayScratch);
         if (ok) {
-            if (inRun && !item.empty && runOverlayStart < cache.liveOverlayScratch.size() &&
+            if (inRun && !item.empty &&
+                (runOverlayStart < cache.liveOverlayScratch.size() ||
+                 runSubOverlayStart < item.subOverlayStart) &&
                 SkRect::Intersects(runOverlayBounds, item.bounds)) {
                 bool hitsOverlay = false;
                 for (uint32_t o = runOverlayStart; o < cache.liveOverlayScratch.size(); ++o) {
@@ -1665,7 +1804,15 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                         break;
                     }
                 }
-                if (hitsOverlay) closeRun(idx);
+                if (!hitsOverlay) {
+                    for (uint32_t o = runSubOverlayStart; o < item.subOverlayStart; ++o) {
+                        if (SkRect::Intersects(cache.subOverlayScratch[o].bounds, item.bounds)) {
+                            hitsOverlay = true;
+                            break;
+                        }
+                    }
+                }
+                if (hitsOverlay) closeRun(idx, item.anchorStart, item.subOverlayStart);
             }
             if (!inRun) {
                 inRun = true;
@@ -1673,6 +1820,7 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                 runNonEmpty = 0;
                 runAnchorStart = item.anchorStart;
                 runOverlayStart = static_cast<uint32_t>(cache.liveOverlayScratch.size());
+                runSubOverlayStart = item.subOverlayStart;
                 runHasEmptyAnchor = false;
                 runBounds.setEmpty();
                 runOverlayBounds.setEmpty();
@@ -1682,6 +1830,9 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                 runBounds.join(item.bounds);
             } else if (item.anchorCount > 0) {
                 runHasEmptyAnchor = true;
+            }
+            for (uint32_t k = 0; k < item.subOverlayCount; ++k) {
+                runOverlayBounds.join(cache.subOverlayScratch[item.subOverlayStart + k].bounds);
             }
         } else if (inRun && item.overlay && !item.bounds.isEmpty() && item.bounds.isFinite()) {
             bool hitsEarlier = false;
@@ -1699,13 +1850,22 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                 cache.liveOverlayScratch.push_back(idx);
                 runOverlayBounds.join(item.bounds);
             } else {
-                closeRun(idx);
+                closeRun(idx, item.anchorStart, item.subOverlayStart);
             }
         } else {
-            closeRun(idx);
+            closeRun(idx, item.anchorStart, item.subOverlayStart);
         }
     }
-    closeRun(static_cast<uint32_t>(childCount));
+    closeRun(static_cast<uint32_t>(childCount), static_cast<uint32_t>(cache.anchorScratch.size()),
+             static_cast<uint32_t>(cache.subOverlayScratch.size()));
+    uint64_t currentBoardSubOverlayHash = 14695981039346656037ull;
+    for (const auto& ov : cache.subOverlayScratch) {
+        currentBoardSubOverlayHash = overviewFnvFloat(currentBoardSubOverlayHash, ov.bounds.left());
+        currentBoardSubOverlayHash = overviewFnvFloat(currentBoardSubOverlayHash, ov.bounds.top());
+        currentBoardSubOverlayHash = overviewFnvFloat(currentBoardSubOverlayHash, ov.bounds.right());
+        currentBoardSubOverlayHash = overviewFnvFloat(currentBoardSubOverlayHash, ov.bounds.bottom());
+    }
+    cache.boardSubOverlayHash = currentBoardSubOverlayHash;
     if (!hasAnyBigRun) return false;
     if (inMotion && zoom > kOverviewCreateMaxZoom * 1.85) {
         constexpr uint32_t kOverviewMotionHandoffItems = 14;
@@ -1786,6 +1946,7 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                 cache.cellItemScratch.clear();
                 SkRect tight = SkRect::MakeEmpty();
                 uint64_t contentHash = 14695981039346656037ull;
+                uint64_t subOverlayHash = 14695981039346656037ull;
                 contentHash = overviewFnvMix(contentHash, static_cast<uint32_t>(gx));
                 contentHash = overviewFnvMix(contentHash, static_cast<uint32_t>(gy));
                 contentHash = overviewFnvDouble(contentHash, rasterScale);
@@ -1796,16 +1957,23 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                         continue;
                     cache.cellItemScratch.push_back(i);
                     tight.join(item.bounds);
-                    contentHash = overviewFnvMix(contentHash, i);
                     contentHash = overviewFnvMix(contentHash, item.hash);
+                    for (uint32_t k = 0; k < item.subOverlayCount; ++k) {
+                        const SkRect& b = cache.subOverlayScratch[item.subOverlayStart + k].bounds;
+                        subOverlayHash = overviewFnvFloat(subOverlayHash, b.left());
+                        subOverlayHash = overviewFnvFloat(subOverlayHash, b.top());
+                        subOverlayHash = overviewFnvFloat(subOverlayHash, b.right());
+                        subOverlayHash = overviewFnvFloat(subOverlayHash, b.bottom());
+                    }
                     cellNodes += item.nodes;
                 }
                 if (cache.cellItemScratch.empty()) continue;
 
-                const OverviewCache::CellKey key{cache.cellItemScratch.front(), gx, gy};
+                const OverviewCache::CellKey key{runIdx, gx, gy};
                 auto found = cache.cells.find(key);
                 if (found != cache.cells.end() && found->second.image &&
                     found->second.contentHash == contentHash &&
+                    found->second.subOverlayHash == subOverlayHash &&
                     found->second.rasterScale == rasterScale) {
                     auto& cell = found->second;
                     cell.lastFrameMs = walk.frameMs;
@@ -1824,41 +1992,62 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                     continue;
                 }
 
-                // pace overview cell rebuilds during camera motion by blitting prior-scale
+                // pace overview cell rebuilds during camera motion by blitting prior
                 // cells once the per-frame cell budget is spent
-                if (inMotion && !cache.fallbackCells.empty() &&
-                    rasterizedCells >= kOverviewMotionMaxCells) {
-                    bool drewFb = false;
-                    {
-                        SkAutoCanvasRestore clipRestore(target, true);
-                        target->clipRect(cellWorldRect);
-                        for (const auto& fb : cache.fallbackCells) {
-                            if (!SkRect::Intersects(fb.dstRect, cellWorldRect))
-                                continue;
-                            target->drawImageRect(fb.image.get(), fb.srcRect, fb.dstRect,
-                                                  SkSamplingOptions(SkFilterMode::kLinear), nullptr,
-                                                  SkCanvas::kFast_SrcRectConstraint);
-                            drewFb = true;
-                        }
-                    }
-                    if (drewFb) {
-                        noteMotion(target, walk.damageId, walk.dpr, cellWorldRect.left(),
-                                   cellWorldRect.top(), cellWorldRect.width(),
-                                   cellWorldRect.height());
-                        if (walk.collect) walk.ink.join(total.mapRect(cellWorldRect));
+                if (inMotion && rasterizedCells >= kOverviewMotionMaxCells) {
+                    if (found != cache.cells.end() && found->second.image &&
+                        onScreen(found->second) &&
+                        found->second.subOverlayHash == subOverlayHash &&
+                        found->second.rasterScale == rasterScale) {
+                        auto& cell = found->second;
+                        cell.lastFrameMs = walk.frameMs;
+                        target->drawImageRect(cell.image.get(), cell.srcRect, cell.dstRect,
+                                              SkSamplingOptions(SkFilterMode::kLinear), nullptr,
+                                              SkCanvas::kFast_SrcRectConstraint);
+                        noteMotion(target, walk.damageId, walk.dpr, cell.dstRect.left(),
+                                   cell.dstRect.top(), cell.dstRect.width(), cell.dstRect.height());
+                        if (walk.collect) walk.ink.join(total.mapRect(cell.dstRect));
                         walk.unrecorded++;
-                        walk.drawn += cellNodes;
-                        for (uint32_t itemIdx : cache.cellItemScratch) {
-                            const OverviewItem& item = cache.items[itemIdx];
-                            for (uint32_t k = 0; k < item.staticImgCount; ++k)
-                                recordStaticImagePainted(
-                                        cache.staticImgScratch[item.staticImgStart + k]);
-                            for (uint32_t k = 0; k < item.paintedImgCount; ++k)
-                                paintedImages.push_back(
-                                        cache.paintedImgScratch[item.paintedImgStart + k]);
-                        }
+                        walk.drawn += cell.nodes;
+                        for (int32_t s : cell.staticImgSlots) recordStaticImagePainted(s);
+                        for (int32_t p : cell.paintedImgSlots) paintedImages.push_back(p);
                         usedFallback = true;
                         continue;
+                    }
+                    if (!cache.fallbackCells.empty() &&
+                        cache.fallbackSubOverlayHash == cache.boardSubOverlayHash) {
+                        bool drewFb = false;
+                        {
+                            SkAutoCanvasRestore clipRestore(target, true);
+                            target->clipRect(cellWorldRect);
+                            for (const auto& fb : cache.fallbackCells) {
+                                if (!SkRect::Intersects(fb.dstRect, cellWorldRect))
+                                    continue;
+                                target->drawImageRect(fb.image.get(), fb.srcRect, fb.dstRect,
+                                                      SkSamplingOptions(SkFilterMode::kLinear), nullptr,
+                                                      SkCanvas::kFast_SrcRectConstraint);
+                                drewFb = true;
+                            }
+                        }
+                        if (drewFb) {
+                            noteMotion(target, walk.damageId, walk.dpr, cellWorldRect.left(),
+                                       cellWorldRect.top(), cellWorldRect.width(),
+                                       cellWorldRect.height());
+                            if (walk.collect) walk.ink.join(total.mapRect(cellWorldRect));
+                            walk.unrecorded++;
+                            walk.drawn += cellNodes;
+                            for (uint32_t itemIdx : cache.cellItemScratch) {
+                                const OverviewItem& item = cache.items[itemIdx];
+                                for (uint32_t k = 0; k < item.staticImgCount; ++k)
+                                    recordStaticImagePainted(
+                                            cache.staticImgScratch[item.staticImgStart + k]);
+                                for (uint32_t k = 0; k < item.paintedImgCount; ++k)
+                                    paintedImages.push_back(
+                                            cache.paintedImgScratch[item.paintedImgStart + k]);
+                            }
+                            usedFallback = true;
+                            continue;
+                        }
                     }
                 }
 
@@ -1872,7 +2061,8 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                 const int surfW = pixW + 2 * kOverviewApronPx;
                 const int surfH = pixH + 2 * kOverviewApronPx;
                 bool drewFromCache = false;
-                if (pixW > 0 && pixH > 0 && surfW <= maxSidePx && surfH <= maxSidePx) {
+                if ((!inMotion || rasterizedCells < kOverviewMotionMaxCells) &&
+                    pixW > 0 && pixH > 0 && surfW <= maxSidePx && surfH <= maxSidePx) {
                     const SkImageInfo info = target->imageInfo().makeWH(surfW, surfH);
                     const double estimate = static_cast<double>(info.minRowBytes()) * surfH;
                     if (found != cache.cells.end()) {
@@ -1903,9 +2093,17 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                             {
                                 peach_recorded::PooledProgramCanvas cellPc(cellCanvas);
                                 for (uint32_t itemIdx : cache.cellItemScratch) {
+                                    const OverviewItem& item = cache.items[itemIdx];
                                     const auto& child = record.directChildren[itemIdx];
-                                    if (!child->dispatchDirect(cellCanvas, *cellPc.canvas))
+                                    if (item.subOverlayCount > 0) {
+                                        drawOverviewStaticItem(walk, child.get(), cellCanvas,
+                                                               *cellPc.canvas,
+                                                               cache.subOverlayScratch,
+                                                               item.subOverlayStart,
+                                                               item.subOverlayCount);
+                                    } else if (!child->dispatchDirect(cellCanvas, *cellPc.canvas)) {
                                         child->draw(cellCanvas);
+                                    }
                                 }
                             }
                             overviewRasterizing = savedOverview;
@@ -1940,6 +2138,7 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                                 cell.srcRect = srcRect;
                                 cell.dstRect = dstRect;
                                 cell.contentHash = contentHash;
+                                cell.subOverlayHash = subOverlayHash;
                                 cell.rasterScale = rasterScale;
                                 cell.bytes = actualBytes;
                                 cell.lastFrameMs = walk.frameMs;
@@ -1972,9 +2171,15 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                     const bool savedOverview = overviewRasterizing;
                     overviewRasterizing = true;
                     for (uint32_t itemIdx : cache.cellItemScratch) {
+                        const OverviewItem& item = cache.items[itemIdx];
                         const auto& child = record.directChildren[itemIdx];
-                        if (!child->dispatchDirect(target, *fallbackPc.canvas))
+                        if (item.subOverlayCount > 0) {
+                            drawOverviewStaticItem(walk, child.get(), target, *fallbackPc.canvas,
+                                                   cache.subOverlayScratch, item.subOverlayStart,
+                                                   item.subOverlayCount);
+                        } else if (!child->dispatchDirect(target, *fallbackPc.canvas)) {
                             child->draw(target);
+                        }
                     }
                     overviewRasterizing = savedOverview;
                 }
@@ -1990,6 +2195,19 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                 if (!SkRect::Intersects(item.bounds, localDpr)) continue;
                 const auto& child = record.directChildren[itemIdx];
                 if (!child->dispatchDirect(target, pc)) child->draw(target);
+            }
+        }
+        if (run.subOverlayStart < run.subOverlayEnd) {
+            for (uint32_t o = run.subOverlayStart; o < run.subOverlayEnd; ++o) {
+                const auto& ov = cache.subOverlayScratch[o];
+                if (!SkRect::Intersects(ov.bounds, localDpr)) continue;
+                peach_recorded::ProgramCanvas::TranslateScope translateScope(pc, ov.ox, ov.oy);
+                const double savedTx = walk.retainedTx, savedTy = walk.retainedTy;
+                walk.retainedTx += ov.ox + ov.dtx;
+                walk.retainedTy += ov.oy + ov.dty;
+                if (!ov.drawable->dispatchDirect(target, pc)) ov.drawable->draw(target);
+                walk.retainedTx = savedTx;
+                walk.retainedTy = savedTy;
             }
         }
         if (run.anchorStart < run.anchorEnd &&
@@ -2019,6 +2237,8 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
     }
     if (!usedFallback && !cache.fallbackCells.empty()) cache.clearFallback();
     if (cursor < childCount) drawRangeDirect(cursor, static_cast<uint32_t>(childCount));
+    cache.drawing = true;
+    cache.drawMs = walk.frameMs;
     return true;
 #else
     (void)walk; (void)target; (void)pc; (void)record;
@@ -2109,6 +2329,7 @@ std::shared_ptr<RetainedPaint> findRetained(const Walk& walk, int slot, const do
                 if (std::isfinite(px) && std::abs(px - std::round(px)) <= 1e-6) continue;
             }
         }
+        if (!(*hit)->hasText && at == 5) continue;
         if (!(*hit)->viewport && (at == 11 || at == 12)) continue;
         if (previous[at] != key[at]) return nullptr;
     }
@@ -2263,6 +2484,8 @@ std::shared_ptr<RetainedPaint> retainPaint(Walk& walk, int slot, double parentX,
     compiling.retainedMoved = false;
     compiling.retainedMovedBounds = SkRect::MakeEmpty();
     compiling.retainedViewport = false;
+    compiling.retainedHasText =
+        ints(slot)[kPaintKind] == kKindText || peach_text_input::ownsString(slot);
     compiling.drawn = 0;
     compiling.collect = false;
     compiling.scissored = false;
@@ -2295,6 +2518,7 @@ std::shared_ptr<RetainedPaint> retainPaint(Walk& walk, int slot, double parentX,
     record->moved = compiling.retainedMoved;
     record->movedBounds = compiling.retainedMovedBounds;
     record->viewport = compiling.retainedViewport;
+    record->hasText = compiling.retainedHasText;
     // only images appended by this compilation belong to the new record.
     record->images.assign(paintedImages.begin() + imageBase,
                           paintedImages.end());

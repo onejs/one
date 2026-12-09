@@ -306,6 +306,17 @@ async function generateNativeApp(
       output: generated,
     }
   }
+  // an Android app with an update server boots through a module that runs the
+  // compiled app or the selected update's source
+  const androidUpdates =
+    platform === 'android' &&
+    plain &&
+    !defer &&
+    manifest?.updates?.url !== undefined &&
+    manifest.updates.runtimeVersion
+      ? join(realpathSync(output), 'one-app.tsx')
+      : undefined
+  const updatable = moduleUpdates !== undefined || androidUpdates !== undefined
   const html = JSON.stringify(frameworkFile('packages/one-v3/src/router/html.apple.ts'))
   const htmlKeyboard = JSON.stringify(
     frameworkFile('packages/one-v3/src/router/html.keyboard.apple.ts'),
@@ -315,7 +326,7 @@ async function generateNativeApp(
     frameworkFile('packages/one-runtime/src/web/dom-file.ts'),
   )
   const webFeatures =
-    platform !== 'windows' && !moduleUpdates && !defer
+    platform !== 'windows' && !updatable && !defer
       ? scanProjectWebFeatures(projectRoot)
       : { fileInput: true, clipboard: true }
   const needsFilePicker = platform !== 'windows' && webFeatures.fileInput
@@ -457,18 +468,28 @@ ${routes
   linking: ${JSON.stringify(linking)},
 })${platform === 'linux' ? '.catch(globalThis.peachLinuxStartupFailed)' : platform === 'windows' ? '.catch(globalThis.peachWindowsStartupFailed)' : platform === 'android' ? ".catch((error) => console.error('One startup failed', error))" : ''}
 `
-  const generated = moduleUpdates
+  const generated = androidUpdates
     ? [
-        [moduleUpdates.app, source],
+        [androidUpdates, source],
         [
           entry,
-          `import { loadIOSModuleUpdate } from ${JSON.stringify(frameworkFile('packages/one-v3/src/updates/iosModuleUpdate.ts'))}
-import { embeddedModules } from ${JSON.stringify(moduleUpdates.bindings)}
-loadIOSModuleUpdate(embeddedModules, () => import(${JSON.stringify(moduleUpdates.app)}))
+          `import { loadAndroidUpdate } from ${JSON.stringify(frameworkFile('packages/one-v3/src/updates/androidUpdate.ts'))}
+loadAndroidUpdate(() => import(${JSON.stringify(androidUpdates)}))
 `,
         ],
       ]
-    : [[entry, source]]
+    : moduleUpdates
+      ? [
+          [moduleUpdates.app, source],
+          [
+            entry,
+            `import { loadIOSModuleUpdate } from ${JSON.stringify(frameworkFile('packages/one-v3/src/updates/iosModuleUpdate.ts'))}
+import { embeddedModules } from ${JSON.stringify(moduleUpdates.bindings)}
+loadIOSModuleUpdate(embeddedModules, () => import(${JSON.stringify(moduleUpdates.app)}))
+`,
+          ],
+        ]
+      : [[entry, source]]
   // an unchanged file is left alone so the bundler does not rebuild for it
   for (const [file, contents] of generated)
     if (!existsSync(file) || readFileSync(file, 'utf8') !== contents)
@@ -504,6 +525,7 @@ loadIOSModuleUpdate(embeddedModules, () => import(${JSON.stringify(moduleUpdates
     swiftRoot,
     nativeRoutePackage: rootPackage && swiftPackageId(rootPackage),
     moduleUpdates,
+    androidUpdates,
   }
 }
 

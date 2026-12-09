@@ -664,6 +664,8 @@ struct Walk {
     // the program this walk compiles asked whether an opaque child fills the
     // viewport, itself or in a record it holds, so it holds for this viewport only
     bool retainedViewport = false;
+    // whether the program this walk compiles recorded any text leaf
+    bool retainedHasText = false;
     // set by walkChildren for its visit of an only child, read and cleared by
     // that visit: a retained program records such a static child inline
     bool soleChild = false;
@@ -966,6 +968,9 @@ struct PictureRecord {
     bool singlePath = false;
     // the device scale a pattern tile rasterized at, or 0 when it holds none
     double dpr = 0;
+    // saved PEACH_SCENE_SVG_PICTURE revision this record decoded from (0 if locally built)
+    uint64_t leafRevision = 0;
+    bool localContent = false;
     // a leaf its native owner paints at the box instead, over `bounds` from
     // the box origin (peach/animation/lottie_view.inc)
     void (*painter)(void* owner, SkCanvas* canvas, double x, double y) = nullptr;
@@ -1246,6 +1251,7 @@ struct VariableBlurRecord {
     double dark[7] = {};
     double matrix[20] = {};
     std::string maskHex;
+    sk_sp<SkImage> maskImage;
     sk_sp<SkShader> mask;
     bool maskFill = false;
     bool clipInset = false;
@@ -1456,6 +1462,7 @@ struct RetainedPaint {
     int stillFrames = 0;
     SkMatrix lastMatrix;
     bool hasMatrix = false;
+    uint8_t motionFrames = 0;
     SkRect bounds = SkRect::MakeEmpty();
     std::vector<int32_t> images;
     int live = 0;
@@ -1467,6 +1474,8 @@ struct RetainedPaint {
     // its program split children under one the viewport's size: it holds for
     // the viewport it compiled in, as every other program holds for any
     bool viewport = false;
+    // whether this record or any static descendant paints text (depends on fontGeneration)
+    bool hasText = false;
     // finite paint-extent bounds for viewport-culling a live program while its
     // subtree bounds generation stays unchanged
     bool hasCullBounds = false;
@@ -1640,6 +1649,7 @@ struct PrewarmSlice {
     double reachDpr = 1, viewRight = 0, viewBottom = 0;
     unsigned surface = 0;
     double generation = 0;
+    int completedNodes = 0;
 };
 extern PrewarmSlice prewarmSlice;
 void leavePrewarmUnfinished(bool stop);
@@ -1702,13 +1712,15 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
 // zoomed-out GPU draws switch cleanly to analytic clipRRect without recompiling,
 // and a deferred plain solid fill is skipped while an opaque full-bleed child
 // image covers the box.
+struct OverviewOverlay;
 class RetainedContinuousClipDraw final : public peach_recorded::WalkDrawable {
 public:
     uint8_t walkKind() const override { return peach_recorded::kWalkDrawableClip; }
     friend bool inspectOverviewDrawable(Walk&, peach_recorded::WalkDrawable*, double,
                                         double, double, double, double, int, uint32_t,
                                         OverviewItem&, std::vector<int32_t>&,
-                                        std::vector<int32_t>&, std::vector<OverviewAnchor>&);
+                                        std::vector<int32_t>&, std::vector<OverviewAnchor>&,
+                                        std::vector<OverviewOverlay>&);
     RetainedContinuousClipDraw(double x, double y, double w, double h, const double radii[4],
                                double shape, const double widths[4],
                                sk_sp<SkDrawable> program, sk_sp<SkPicture> picture,

@@ -61,6 +61,13 @@ import { Zoom } from '../platform/zoom/source'
 export * from '../router/nativeRoot.native'
 export { route, type ValidationResult } from '../router/index'
 export { getImageSize } from '@one/runtime/one/image-size.apple'
+export {
+  useScrollOffset,
+  type ScrollOffsetOutputs,
+  type ScrollOffsetTarget,
+} from '../platform/scrollOffset.native'
+export { useKeyboardValues } from '../platform/keyboardValues.native'
+export { useWindowValues, type WindowValues } from '../platform/windowValues.native'
 export { useReducedMotion } from '../platform/useReducedMotion'
 export {
   useAudioPlayer,

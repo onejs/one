@@ -218,7 +218,7 @@ interface StackLayoutProps extends LayoutNavigatorProps {
     onNativeHandle?: NativeHandleCallback<UINavigationController>;
 }
 declare function LayoutStack(props: StackLayoutProps): import("react").JSX.Element | null;
-export declare function WebToolbarPickers({ screen, canGoBack, }: {
+export declare function WebToolbarItems({ screen, canGoBack, }: {
     screen: ScreenEntry;
     canGoBack?: boolean;
 }): import("react").JSX.Element | null;

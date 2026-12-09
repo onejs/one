@@ -600,17 +600,21 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
             peach_backdrop::invalidate(slot);
 #ifndef PEACH_STANDALONE_CORE
         if (kind == kKindText && peach_core_scene::sceneReplaysText(slot)) {
+            if (prewarm && prewarmOutOfBudget(false)) return false;
             if (!importedTextLeaf(walk.dpr, walk.fontGeneration, slot)) return deferRecording();
+            if (prewarm) prewarmSlice.counts[1]++;
         } else if (kind == kKindText) {
             if (walk.flags & kWalkJsText) return false;
             if (prewarm && prewarmOutOfBudget(false)) return false;
             if (!prepareWalkTextLeaf(walk, slot, x, y, w)) return deferRecording();
             if (prewarm) prewarmSlice.counts[1]++;
         } else if (replayedImage) {
+            if (prewarm && prewarmOutOfBudget(false)) return false;
             if (!importedImageLeaf(walk, slot)) {
                 demandImportedImage(slot);
                 return deferRecording();
             }
+            if (prewarm) prewarmSlice.counts[1]++;
         } else if (kind == kKindPicture &&
                    (peach_paint::nodeFacts(slot).pictureContents ||
                     ((peach_core_scene::sceneImported(slot) || nativeVector) &&
@@ -631,6 +635,15 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
 #endif
             if (hasLocalContent || ((contents || nativeVector || replay) &&
                 saved.type == PEACH_SCENE_SVG_PICTURE && saved.length)) {
+                struct DecodedLeafPicture {
+                    uint64_t revision = 0;
+                    sk_sp<SkPicture> picture;
+                    double rasterDpr = 0;
+                    sk_sp<SkPicture> raster;
+                };
+                static std::vector<DecodedLeafPicture> decodedLeafPictures;
+                static uint64_t decodedLeafEpoch = 0;
+                static int decodedLeafKitVersion = -1;
                 peach_scene_svg_picture_record header{};
                 sk_sp<SkPicture> picture;
 #if PEACH_LOCAL_PICTURE_CONTENTS
@@ -642,13 +655,6 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                 } else
 #endif
                 {
-                    struct DecodedLeafPicture {
-                        uint64_t revision = 0;
-                        sk_sp<SkPicture> picture;
-                    };
-                    static std::vector<DecodedLeafPicture> decodedLeafPictures;
-                    static uint64_t decodedLeafEpoch = 0;
-                    static int decodedLeafKitVersion = -1;
                     const uint64_t leafEpoch = peach_leaf_record::epoch();
                     const int kitVersion = peach_image_kit_version();
                     if (decodedLeafEpoch != leafEpoch || decodedLeafKitVersion != kitVersion) {
@@ -676,7 +682,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                         if (!picture) return deferRecording();
                         if (slot >= static_cast<int>(decodedLeafPictures.size()))
                             decodedLeafPictures.resize(slot + 1);
-                        decodedLeafPictures[slot] = {saved.revision, picture};
+                        decodedLeafPictures[slot] = {saved.revision, picture, 0, nullptr};
                     }
                 }
                 if (contents) {
@@ -684,41 +690,70 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                     sk_sp<SkPicture> drawn = picture;
                     if (iosInlineText && walk.dpr > 0) {
                         // rasterize ios inline text at the viewer's draw dpr so zoomed tiles stay crisp.
-                        SkRect bounds = picture->cullRect();
-                        bounds.fLeft = std::floor(bounds.left() * walk.dpr) / walk.dpr;
-                        bounds.fTop = std::floor(bounds.top() * walk.dpr) / walk.dpr;
-                        const double rw = std::ceil(bounds.width() * walk.dpr);
-                        const double rh = std::ceil(bounds.height() * walk.dpr);
-                        const double vw = walk.viewRight > 0 ? walk.viewRight : 4096.0;
-                        const double vh = walk.viewBottom > 0 ? walk.viewBottom : 4096.0;
-                        if (rw > 0 && rw <= std::ceil(vw * walk.dpr) &&
-                            rh > 0 && rh <= std::ceil(vh * walk.dpr)) {
-                            const SkSurfaceProps props(SkSurfaceProps::kIosTextMask_Flag,
-                                    kUnknown_SkPixelGeometry, 0, 1);
-                            const auto info = SkImageInfo::Make(static_cast<int>(rw), static_cast<int>(rh),
-                                    kRGBA_8888_SkColorType, kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
-                            if (auto backing = SkSurfaces::Raster(info, &props)) {
-                                auto* local = backing->getCanvas();
-                                local->scale(static_cast<float>(walk.dpr), static_cast<float>(walk.dpr));
-                                local->translate(-bounds.left(), -bounds.top());
-                                local->drawPicture(picture);
-                                const auto rasterBounds = SkRect::MakeXYWH(bounds.left(), bounds.top(),
-                                        static_cast<float>(rw / walk.dpr), static_cast<float>(rh / walk.dpr));
-                                SkPictureRecorder recorder;
-                                recorder.beginRecording(rasterBounds)->drawImageRect(
-                                        backing->makeImageSnapshot(), rasterBounds,
-                                        SkSamplingOptions(SkFilterMode::kLinear));
-                                drawn = recorder.finishRecordingAsPicture();
+                        sk_sp<SkPicture> cachedRaster;
+                        if (!hasLocalContent && slot >= 0 &&
+                            slot < static_cast<int>(decodedLeafPictures.size()) &&
+                            decodedLeafPictures[slot].revision == saved.revision &&
+                            decodedLeafPictures[slot].raster &&
+                            decodedLeafPictures[slot].rasterDpr == walk.dpr) {
+                            cachedRaster = decodedLeafPictures[slot].raster;
+                        }
+                        if (cachedRaster) {
+                            drawn = cachedRaster;
+                        } else {
+                            SkRect bounds = picture->cullRect();
+                            bounds.fLeft = std::floor(bounds.left() * walk.dpr) / walk.dpr;
+                            bounds.fTop = std::floor(bounds.top() * walk.dpr) / walk.dpr;
+                            const double rw = std::ceil(bounds.width() * walk.dpr);
+                            const double rh = std::ceil(bounds.height() * walk.dpr);
+                            const double vw = walk.viewRight > 0 ? walk.viewRight : 4096.0;
+                            const double vh = walk.viewBottom > 0 ? walk.viewBottom : 4096.0;
+                            if (rw > 0 && rw <= std::ceil(vw * walk.dpr) &&
+                                rh > 0 && rh <= std::ceil(vh * walk.dpr)) {
+                                const SkSurfaceProps props(SkSurfaceProps::kIosTextMask_Flag,
+                                        kUnknown_SkPixelGeometry, 0, 1);
+                                const auto info = SkImageInfo::Make(static_cast<int>(rw), static_cast<int>(rh),
+                                        kRGBA_8888_SkColorType, kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
+                                if (auto backing = SkSurfaces::Raster(info, &props)) {
+                                    auto* local = backing->getCanvas();
+                                    local->scale(static_cast<float>(walk.dpr), static_cast<float>(walk.dpr));
+                                    local->translate(-bounds.left(), -bounds.top());
+                                    local->drawPicture(picture);
+                                    const auto rasterBounds = SkRect::MakeXYWH(bounds.left(), bounds.top(),
+                                            static_cast<float>(rw / walk.dpr), static_cast<float>(rh / walk.dpr));
+                                    SkPictureRecorder recorder;
+                                    recorder.beginRecording(rasterBounds)->drawImageRect(
+                                            backing->makeImageSnapshot(), rasterBounds,
+                                            SkSamplingOptions(SkFilterMode::kLinear));
+                                    drawn = recorder.finishRecordingAsPicture();
+                                    if (!hasLocalContent && slot >= 0 &&
+                                        slot < static_cast<int>(decodedLeafPictures.size()) &&
+                                        decodedLeafPictures[slot].revision == saved.revision) {
+                                        decodedLeafPictures[slot].rasterDpr = walk.dpr;
+                                        decodedLeafPictures[slot].raster = drawn;
+                                    }
+                                }
                             }
                         }
                     }
                     peach_scene_set_picture(slot, peach::pointerLane(drawn.get()), -1, 0,
                                             iosInlineText ? walk.dpr : 0);
-                    if (slot >= 0) pictures[slot].contentsOnly = true;
+                    if (slot >= 0) {
+                        pictures[slot].contentsOnly = true;
+                        pictures[slot].leafRevision = hasLocalContent ? 0 : saved.revision;
+                        pictures[slot].localContent = hasLocalContent;
+                    }
+                } else {
+                    // replayed/imported pictures are already recorded; store dpr=0 so viewing
+                    // a 3x recording on a 2x display does not miss pictureCurrent every frame.
+                    peach_scene_set_picture(slot, peach::pointerLane(picture.get()),
+                        (header.flags & PEACH_SCENE_PICTURE_TEXT) ? walk.fontGeneration : -1,
+                        header.drawnNodes, 0);
+                    if (slot >= 0) {
+                        pictures[slot].leafRevision = hasLocalContent ? 0 : saved.revision;
+                        pictures[slot].localContent = hasLocalContent;
+                    }
                 }
-                else peach_scene_set_picture(slot, peach::pointerLane(picture.get()),
-                    (header.flags & PEACH_SCENE_PICTURE_TEXT) ? walk.fontGeneration : -1,
-                    header.drawnNodes, header.dpr);
                 walk.drawn += header.drawnNodes;
             } else if (contents) {
                 peach_scene_set_picture_contents(slot, 0);
@@ -959,6 +994,8 @@ extern "C" void peach_scene_set_picture(int slot, double picture,
     PictureRecord& record = pictures[slot];
     record.live = true;
     record.contentsOnly = false;
+    record.leafRevision = 0;
+    record.localContent = false;
     leafSize(slot, record.boxWidth, record.boxHeight);
     record.picture = sk_ref_sp(peach::lanePointer<SkPicture>(picture));
     record.fontGeneration = fontGeneration;
@@ -1239,15 +1276,41 @@ extern "C" void peach_paint_leaf_prepare(
         if (slot >= static_cast<int>(pictures.size())) current = false;
         else {
             const auto& picture = pictures[slot];
-            current = current && picture.wireRevision == peach_paint::nodeFacts(slot).wireSubtreeRevision &&
-                picture.paintWidth == doubles(slot)[kWidth] && picture.paintHeight == doubles(slot)[kHeight] &&
-                picture.fontGeneration == (peach_svg_holds_text(slot) ? fontGeneration : -1) &&
-                picture.ckVersion == ckVersion && picture.deviceScale == scale;
+#ifndef PEACH_STANDALONE_CORE
+            if (picture.live && picture.wireRevision < 0 && ints(slot)[kPaintKind] == kKindPicture) {
+                const bool contents = peach_paint::nodeFacts(slot).pictureContents;
+                if (picture.localContent) {
+                    current = contents && picture.contentsOnly;
+                } else if (picture.leafRevision != 0) {
+                    const auto saved = peach_leaf_record::read(slot);
+                    current = saved.type == PEACH_SCENE_SVG_PICTURE &&
+                        saved.revision == picture.leafRevision &&
+                        picture.contentsOnly == contents;
+                } else {
+                    current = false;
+                }
+            } else
+#endif
+            {
+                current = current && picture.wireRevision == peach_paint::nodeFacts(slot).wireSubtreeRevision &&
+                    picture.paintWidth == doubles(slot)[kWidth] && picture.paintHeight == doubles(slot)[kHeight] &&
+                    picture.fontGeneration == (peach_svg_holds_text(slot) ? fontGeneration : -1) &&
+                    picture.ckVersion == ckVersion && picture.deviceScale == scale;
+            }
         }
     } else {
         const auto* d = doubles(slot);
-        current = current && kind == kKindText && ints(slot)[kPaintKind] == kind &&
-            d[kKindStamp] >= d[kSubGen] && d[kKindStamp] >= peach_paint_floor();
+#ifndef PEACH_STANDALONE_CORE
+        if (kind == kKindText && ints(slot)[kPaintKind] == kind &&
+            peach_core_scene::sceneReplaysText(slot)) {
+            const TextRecord* rec = textRecord(slot);
+            current = rec && rec->live;
+        } else
+#endif
+        {
+            current = current && kind == kKindText && ints(slot)[kPaintKind] == kind &&
+                d[kKindStamp] >= d[kSubGen] && d[kKindStamp] >= peach_paint_floor();
+        }
     }
     if (!current) {
         const bool hasLeaf =

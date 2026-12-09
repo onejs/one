@@ -29,6 +29,9 @@ one build [options]
 --build-number <number>        # release build number
 --update-feed <url>            # update feed, an HTTPS URL ending in appcast.xml
 --package-only                 # stop after the signed disk image
+
+# Android releases (also --version and --build-number)
+--signing-key <keystore>       # sign with this keystore and also write app.aab
 ```
 
 ## Web server build
@@ -91,6 +94,8 @@ one build --target macos --outdir ./build-macos
 ```
 
 A device build also needs signing (`native.app.ios.teamId` and a provisioning profile). See [Native](native.md#build-targets) for what each target needs.
+
+On Linux x86_64, `one build --target android` builds an Android app; with `--signing-key` it signs `app.apk` and the Play upload bundle `app.aab` with your release key. See [Android builds](guides-android-native.md#release-builds-and-google-play).
 
 On Linux x86_64, `one build --target linux` installs the pinned native compiler and Linux runtime if they are missing, and writes the launcher, GTK addon and app bundle to `.one/native/linux`. Run the launcher in a Wayland session with GTK 4, libadwaita and Vulkan:
 

@@ -520,7 +520,7 @@ bool squircleFitsAnalyticRRect(const SkCanvas* canvas, double w, double h, const
 #ifdef SK_GRAPHITE
     if (!canvas->recorder()) return false;
 #else
-    return false;
+    if (!canvas->getSurface()) return false;
 #endif
     return peach_box::squircleFitsAnalyticScale(radius, rawScale * pendingDeviceScale);
 }
@@ -1541,11 +1541,69 @@ void drawContinuousFill(SkCanvas* canvas, SkPaint paint, double x, double y,
     const float scale = std::hypot(matrix.getScaleX(), matrix.getSkewY()) * pendingDeviceScale;
     const float px = 1 / scale;
     builder.uniform("px") = px;
+    SkPaint interiorPaint = paint;
+    interiorPaint.setAntiAlias(false);
     builder.child("source") = paint.getShader() ? sk_ref_sp(paint.getShader())
         : SkShaders::Color(paint.getColor4f(), nullptr);
     if (!paint.getShader()) paint.setColor(SK_ColorWHITE);
     paint.setShader(builder.makeShader());
     paint.setAntiAlias(false);
+#if !defined(SK_GRAPHITE) && !defined(PEACH_NO_CPU_GLASS_RASTER)
+    // cpu raster runs continuousFillEffect per pixel in the SkRP interpreter;
+    // split scale-translate boxes into disjoint solid interior rects (coverage
+    // == 1) and shaded corner/edge strips so interior pixels skip the shader.
+    if (matrix.isScaleTranslate() &&
+        std::abs(std::abs(matrix.getScaleX()) - std::abs(matrix.getScaleY())) < 1e-4f &&
+        std::isfinite(px) && px > 0) {
+        const double edge = 2.0 * px;
+        const double rs = radius * kZone + edge;
+        const double ox0 = x - px, oy0 = y - px, ox1 = x + w + px, oy1 = y + h + px;
+        const double ex0 = x + edge, ey0 = y + edge, ex1 = x + w - edge, ey1 = y + h - edge;
+        const double cx0 = x + rs, cy0 = y + rs, cx1 = x + w - rs, cy1 = y + h - rs;
+        const bool hasInnerX = cx1 > cx0 && ey1 > ey0;
+        const bool hasInnerY = cy1 > cy0 && ex1 > ex0;
+        const double interiorArea =
+            (hasInnerX && hasInnerY)
+                ? (ex1 - ex0) * (cy1 - cy0) + (cx1 - cx0) * ((cy0 - ey0) + (ey1 - cy1))
+            : hasInnerY ? (ex1 - ex0) * (cy1 - cy0)
+            : hasInnerX ? (cx1 - cx0) * (ey1 - ey0)
+                        : 0.0;
+        if (interiorArea > w * h * 0.25) {
+            const auto ltrb = [](double l, double t, double r, double b) {
+                return SkRect::MakeLTRB(float(l), float(t), float(r), float(b));
+            };
+            if (hasInnerX && hasInnerY) {
+                // top band [oy0, cy0]
+                canvas->drawRect(ltrb(ox0, oy0, cx0, cy0), paint);
+                canvas->drawRect(ltrb(cx1, oy0, ox1, cy0), paint);
+                canvas->drawRect(ltrb(cx0, oy0, cx1, ey0), paint);
+                if (cy0 > ey0) canvas->drawRect(ltrb(cx0, ey0, cx1, cy0), interiorPaint);
+                // center band [cy0, cy1]
+                canvas->drawRect(ltrb(ox0, cy0, ex0, cy1), paint);
+                canvas->drawRect(ltrb(ex1, cy0, ox1, cy1), paint);
+                canvas->drawRect(ltrb(ex0, cy0, ex1, cy1), interiorPaint);
+                // bottom band [cy1, oy1]
+                canvas->drawRect(ltrb(ox0, cy1, cx0, oy1), paint);
+                canvas->drawRect(ltrb(cx1, cy1, ox1, oy1), paint);
+                canvas->drawRect(ltrb(cx0, ey1, cx1, oy1), paint);
+                if (ey1 > cy1) canvas->drawRect(ltrb(cx0, cy1, cx1, ey1), interiorPaint);
+            } else if (hasInnerY) {
+                canvas->drawRect(ltrb(ox0, oy0, ox1, cy0), paint);
+                canvas->drawRect(ltrb(ox0, cy1, ox1, oy1), paint);
+                canvas->drawRect(ltrb(ox0, cy0, ex0, cy1), paint);
+                canvas->drawRect(ltrb(ex1, cy0, ox1, cy1), paint);
+                canvas->drawRect(ltrb(ex0, cy0, ex1, cy1), interiorPaint);
+            } else {
+                canvas->drawRect(ltrb(ox0, oy0, cx0, oy1), paint);
+                canvas->drawRect(ltrb(cx1, oy0, ox1, oy1), paint);
+                canvas->drawRect(ltrb(cx0, oy0, cx1, ey0), paint);
+                canvas->drawRect(ltrb(cx0, ey1, cx1, oy1), paint);
+                canvas->drawRect(ltrb(cx0, ey0, cx1, ey1), interiorPaint);
+            }
+            return;
+        }
+    }
+#endif
     canvas->drawRect(xywh(x - px, y - px, w + 2 * px, h + 2 * px), paint);
 }
 

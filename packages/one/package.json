@@ -1,6 +1,6 @@
 {
   "name": "one",
-  "version": "3.2.2",
+  "version": "3.2.3",
   "description": "The fastest cross-platform framework: native apps and the web from one binary.",
   "license": "MIT",
   "type": "module",
@@ -95,8 +95,8 @@
       "default": "./dist-lib/packages/one/src/platform/gestures.web.js"
     },
     "./values": {
-      "types": "./types/packages/one/src/subpaths/values.web.d.ts",
-      "default": "./dist-lib/packages/one/src/subpaths/values.web.js"
+      "types": "./types/packages/one/src/platform/values.web.d.ts",
+      "default": "./dist-lib/packages/one/src/platform/values.web.js"
     },
     "./ios": {
       "types": "./types/packages/one/src/subpaths/ios.unsupported.d.ts",

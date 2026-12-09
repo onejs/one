@@ -19,6 +19,7 @@ import { SafeAreaRoot } from './safeAreaRoot.native'
 import { StackHostContext } from './Stack'
 import { systemBack } from './systemBack'
 import { TabsHostContext } from './tabsHostContext'
+import type {} from '../platform/updates/nativeUpdates'
 import type { Navigation } from './navigation'
 
 interface Options extends Pick<RootProps, 'routes' | 'manifest' | 'routerRoot'> {
@@ -60,6 +61,10 @@ export async function createApp({
   await prepareNativeInitialRoute(runtime)
 
   function connect(navigation: Navigation) {
+    // an update on trial counts as launched once its first route renders
+    const unsubscribeCommit = navigation.subscribeToCommit(() =>
+      globalThis.__oneAndroidUpdates?.markLaunchSuccessful(),
+    )
     const detach = navigation.attach({
       open: (href) => void Linking.open(href).catch(console.error),
     })
@@ -74,6 +79,7 @@ export async function createApp({
     const unsubscribe = navigation.subscribe(updateBack)
     updateBack()
     return () => {
+      unsubscribeCommit()
       unsubscribe()
       setAndroidBackHandler(null)
       unsubscribeLinks()

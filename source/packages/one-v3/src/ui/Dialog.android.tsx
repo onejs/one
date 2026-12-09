@@ -36,6 +36,7 @@ export type {
   DialogRootProps,
   DialogState,
 } from './dialogNative'
+export type { SheetInset, SheetInsetSide, SheetInsetValue } from './primitives/sheetInset'
 
 const sheetScroll: ScrollProps = {
   flags: ScrollFlag.nested,

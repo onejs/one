@@ -503,7 +503,10 @@ export function nitroSwiftInputs(
     flags: [...interop.flags, '-include', serviceHeader],
     swiftFlags: [
       ...interop.swiftFlags,
-      ...[...conditions].sort().flatMap((condition) => ['-D', condition]),
+      // the engine host serves arbitrary apps, so it keeps the always request.
+      ...[...conditions, 'ONE_LOCATION_ALWAYS']
+        .sort()
+        .flatMap((condition) => ['-D', condition]),
     ],
   }
 }

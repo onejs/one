@@ -10,7 +10,8 @@ description: "Read the window's width and height as reactive one/values signals 
 Derive a boolean with `useDerive` and read it with `useCurrent` so React only re-renders when the window crosses your threshold:
 
 ```tsx fileName=components/ResponsiveShell.tsx
-import { useCurrent, useDerive, useWindowValues } from 'one/values'
+import { useWindowValues } from 'one'
+import { useCurrent, useDerive } from 'one/values'
 import type { ReactNode } from 'react'
 
 export function ResponsiveShell({
@@ -37,7 +38,8 @@ export function ResponsiveShell({
 Compose `width` or `height` with `Values` operators and bind through `motion` for zero-render layout animations during live window resizes:
 
 ```tsx fileName=components/DrawerOverlay.tsx
-import { Values, useWindowValues } from 'one/values'
+import { useWindowValues } from 'one'
+import { Values } from 'one/values'
 import { useMemo } from 'react'
 
 export function DrawerOverlay() {

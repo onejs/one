@@ -6,8 +6,8 @@ description: "Read the active route's pathname, href, and params as reactive one
 `useRouteValues()` returns the active route's `pathname`, `href`, and `params` as read-only [`one/values`](styling.md#reactive-values) signals. Calling `useRouteValues()` never subscribes the caller to React re-renders on navigation; derive a narrow boolean or value at each leaf with `useDerive` and read it with `useCurrent`.
 
 ```tsx fileName=components/SidebarNav.tsx
-import { Link, type Href } from 'one'
-import { useCurrent, useDerive, useRouteValues } from 'one/values'
+import { Link, useRouteValues, type Href } from 'one'
+import { useCurrent, useDerive } from 'one/values'
 import { memo } from 'react'
 
 const SidebarItem = memo(function SidebarItem({
@@ -55,7 +55,8 @@ All three values update atomically in a single `Values.batch` on each route comm
 Derive from `params` when each row matches a dynamic segment such as `[id]`:
 
 ```tsx fileName=components/ChatRow.tsx
-import { useCurrent, useDerive, useRouteValues } from 'one/values'
+import { useRouteValues } from 'one'
+import { useCurrent, useDerive } from 'one/values'
 import { memo } from 'react'
 
 export const ChatRow = memo(function ChatRow({ id, title }: { id: string; title: string }) {

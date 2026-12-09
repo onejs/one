@@ -91,7 +91,7 @@
         "../packages/one/src/platform/gestures.web.d.ts"
       ],
       "one/values": [
-        "../packages/one/src/subpaths/values.web.d.ts"
+        "../packages/one/src/platform/values.web.d.ts"
       ],
       "one/ios": [
         "../packages/one/src/subpaths/ios.unsupported.d.ts"

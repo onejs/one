@@ -32,8 +32,14 @@ export type { Scheme, SchemeSetting, UserScheme } from './color/scheme.web'
 export { systemColor } from './color/systemColor'
 export { useFonts } from './fonts/index'
 export { getImageSize } from './getImageSize'
+export {
+  useScrollOffset,
+  type ScrollOffsetOutputs,
+  type ScrollOffsetTarget,
+} from './scrollOffset'
+export { useKeyboardValues } from './keyboard.web'
 export { useNativeState } from './syncNativeState'
-export { useWindowSize } from './windowSize.ts'
+export { useWindowSize, useWindowValues, type WindowValues } from './windowSize.ts'
 export { style } from '../style/index.ts'
 
 export { useReducedMotion } from './useReducedMotion'

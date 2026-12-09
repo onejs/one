@@ -32,6 +32,7 @@ export type {
   DialogRootProps,
   DialogState,
 } from './dialogNative'
+export type { SheetInset, SheetInsetSide, SheetInsetValue } from './primitives/sheetInset'
 
 type Detent = { fraction: number } | { height: number }
 type SheetSizing =

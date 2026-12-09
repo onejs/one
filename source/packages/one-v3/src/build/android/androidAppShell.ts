@@ -319,8 +319,12 @@ public final class OneIconLauncherActivity extends Activity {
   )
   const orientation =
     app.orientation && app.orientation !== 'default' ? app.orientation : 'unspecified'
+  const audioService =
+    activity === 'dev.peach.core.PeachActivity'
+      ? 'dev.peach.core.PeachAudioService'
+      : 'com.margelo.nitro.one.OneAudioService'
   const backgroundAudio = app.audio?.background
-    ? '<meta-data android:name="one.audio.background" android:value="true" />\n    <service android:name="com.margelo.nitro.one.OneAudioService" android:exported="false" android:foregroundServiceType="mediaPlayback" />'
+    ? `<meta-data android:name="one.audio.background" android:value="true" />\n    <service android:name="${audioService}" android:exported="false" android:foregroundServiceType="mediaPlayback" />`
     : ''
   const billing = android.playBillingPublicKey
     ? `<meta-data android:name="one.playBilling.publicKey" android:value="${xml(android.playBillingPublicKey)}" />`

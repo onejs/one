@@ -20,6 +20,18 @@ function disabledError(verb: string): Error {
   )
 }
 
+// the running update's driver: the Nitro object, or the Android boot's
+export type UpdatesDriver = Omit<
+  OneUpdates,
+  '__type' | 'name' | 'toString' | 'equals' | 'dispose'
+>
+
+declare global {
+  // installed by the compiled Android boot; an update's own JavaScript reads it
+  // eslint-disable-next-line no-var
+  var __oneAndroidUpdates: UpdatesDriver | undefined
+}
+
 // native sets manifestJson exactly when an update is available.
 function toCheckResult({
   type,
@@ -44,7 +56,7 @@ function toFetchResult({
 
 // the launcher selects the bundle before js starts, so metadata is fixed until reload.
 export function createNativeUpdates(
-  readRunning: () => OneUpdates | undefined,
+  readRunning: () => UpdatesDriver | undefined,
 ): UpdatesApi {
   function check(): Promise<UpdatesCheckResult> {
     const running = readRunning()
