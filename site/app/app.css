@@ -317,6 +317,10 @@ body {
   color: var(--color11);
 }
 
+html {
+  background: var(--bodyBg);
+}
+
 body {
   margin: 0;
   position: relative;
@@ -2300,6 +2304,7 @@ dialog.one-sheet-viewport::backdrop {
 /* safari 26 tints its toolbars from the body background and ignores
    theme-color, so the body carries the hero field on the homepage;
    the page itself paints its own background over it */
+:root[data-hero-top],
 :root[data-hero-top] body {
   background: var(--hero-field) !important;
 }
