@@ -95,26 +95,19 @@ export function useSystemScheme(): Scheme {
   return snap.value
 }
 
-const BOOTSTRAP_SCRIPT = `(()=>{let e=null;try{e=localStorage.getItem(${JSON.stringify(SCHEME_KEY)})}catch{}const t=e==='dark'||e==='light'?e:(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');const c=document.documentElement.classList;c.remove('t_light','t_dark');c.add(t==='dark'?'t_dark':'t_light')})()`
+export const SCHEME_BOOTSTRAP_SCRIPT = `(()=>{let e=null;try{e=localStorage.getItem(${JSON.stringify(SCHEME_KEY)})}catch{}const t=e==='dark'||e==='light'?e:(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');const c=document.documentElement.classList;c.remove('t_light','t_dark');c.add(t==='dark'?'t_dark':'t_light')})()`
 
 export function SchemeProvider({ children }: { children?: ReactNode }) {
   const { value } = useUserScheme()
 
   useLayoutEffect(() => {
+    const live = getSnapshot().value
     const classes = document.documentElement.classList
-    classes.remove(value === 'dark' ? 't_light' : 't_dark')
-    classes.add(value === 'dark' ? 't_dark' : 't_light')
+    classes.remove(live === 'dark' ? 't_light' : 't_dark')
+    classes.add(live === 'dark' ? 't_dark' : 't_light')
   }, [value])
 
-  return (
-    <>
-      <script
-        suppressHydrationWarning
-        dangerouslySetInnerHTML={{ __html: BOOTSTRAP_SCRIPT }}
-      />
-      {children}
-    </>
-  )
+  return <>{children}</>
 }
 
 const HERO_COLORS = { light: '#eeece6', dark: '#0a0a0a' } satisfies Record<Scheme, string>

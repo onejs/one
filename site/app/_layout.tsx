@@ -5,7 +5,11 @@ import { type ErrorBoundaryProps, Slot, usePathname } from 'one'
 import { CONSOLE_SQUARE_INLINE_CSS } from '~/features/brand/displayFont'
 import { CopyEdit } from '~/features/copyEdit/CopyEdit'
 import { SITE_CONFIG } from '~/features/siteConfig'
-import { MetaTheme, SchemeProvider } from '~/features/theme/scheme'
+import {
+  MetaTheme,
+  SCHEME_BOOTSTRAP_SCRIPT,
+  SchemeProvider,
+} from '~/features/theme/scheme'
 import { ContainerSm } from '../features/site/Containers'
 import { Footer } from '../features/site/Footer'
 
@@ -33,6 +37,11 @@ export default function Layout() {
     <html lang="en-US" data-hero-top={heroTop ? '' : undefined} suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
+        <meta name="color-scheme" content="light dark" />
+        <script
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{ __html: SCHEME_BOOTSTRAP_SCRIPT }}
+        />
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
         <meta property="twitter:card" content="summary_large_image" />
         <meta
