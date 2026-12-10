@@ -94,9 +94,17 @@ export default function ExamplesPage() {
             <section className="examples-span-6 examples-card-shell">
               <div {...cardHeader}>
                 <h2 {...h2Style}>Tidekeep 3D</h2>
-                <Link href="/docs/game" {...docLink}>
-                  3D &amp; games docs →
-                </Link>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                  <Link href="/docs/game" {...docLink}>
+                    3D &amp; games docs →
+                  </Link>
+                  <a
+                    href="https://github.com/onejs/one/tree/main/site/examples/tidekeep"
+                    {...docLink}
+                  >
+                    View source →
+                  </a>
+                </div>
               </div>
               <p {...descStyle}>
                 Playable 3D WebGPU tower-defense game built on one/game with World ECS, dynamic

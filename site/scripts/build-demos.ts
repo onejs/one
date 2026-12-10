@@ -2,12 +2,13 @@
 //   - public/demos/oneamp/   (OneAmp music player with skins, EQ, playlist, .wsz drop)
 //   - public/demos/tidekeep/ (Tidekeep 3D WebGPU tower-defense game on one/game)
 //
-// Run from apps/onestack.dev:
+// Run from site/:
 //   bun scripts/build-demos.ts [--contrast <path-to-contrast-repo>]
+//   bun scripts/build-demos.ts --only tidekeep
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
-import { build, type Plugin } from 'esbuild'
+import type { Plugin } from 'esbuild'
 
 const siteRoot = resolve(import.meta.dir, '..')
 const args = process.argv.slice(2)
@@ -18,16 +19,14 @@ const contrastRoot = resolve(
     '/Volumes/Mini-1TB/contrast',
 )
 
-if (!existsSync(join(contrastRoot, 'examples/one-v3-oneamp'))) {
-  throw new Error(`Contrast examples not found at ${contrastRoot}`)
-}
-
 const demosRoot = join(siteRoot, 'public/demos')
 const oneampOut = join(demosRoot, 'oneamp')
 const tidekeepOut = join(demosRoot, 'tidekeep')
 
 async function buildOneAmp() {
   const srcRoot = join(contrastRoot, 'examples/one-v3-oneamp')
+  if (!existsSync(srcRoot)) throw new Error(`OneAmp source not found at ${srcRoot}`)
+  const { build } = await import('esbuild')
   rmSync(oneampOut, { recursive: true, force: true })
   mkdirSync(join(oneampOut, 'skins/oneamp'), { recursive: true })
   cpSync(join(srcRoot, 'public/skins/oneamp'), join(oneampOut, 'skins/oneamp'), {
@@ -341,44 +340,24 @@ if (host) createRoot(host).render(<OneAmpEmbed />)
 }
 
 async function buildTidekeep() {
-  rmSync(tidekeepOut, { recursive: true, force: true })
-  const env = { ...process.env }
-  // Fall back to a worktree node_modules if @pierre/highlights is not installed in primary contrast
-  const fallbackModules = '/Volumes/Mini-1TB/worktrees/contrast-cut-ios-chat-push-pop-49-91ms-72c0/node_modules'
-  if (!existsSync(join(contrastRoot, 'node_modules/@pierre/highlights')) && existsSync(fallbackModules)) {
-    env.NODE_PATH = env.NODE_PATH ? `${env.NODE_PATH}:${fallbackModules}` : fallbackModules
-  }
-
+  const srcRoot = join(siteRoot, 'examples/tidekeep')
   execFileSync(
     'bun',
-    [
-      join(contrastRoot, 'packages/one-native-engine/src/webCli.ts'),
-      'export',
-      '--root',
-      join(contrastRoot, 'examples/tidekeep'),
-      '--outdir',
-      tidekeepOut,
-      '--base-path',
-      '/demos/tidekeep',
-    ],
-    { cwd: contrastRoot, env, stdio: 'inherit' },
+    ['run', 'export', '--base-path', '/demos/tidekeep'],
+    { cwd: srcRoot, stdio: 'inherit' },
   )
 
-  // Normalize /demos/tidekeep/index.html -> /demos/tidekeep/ before router hydration
-  // so both one dev (exact public file serving) and static hosts match Tidekeep's index route.
-  const indexHtmlPath = join(tidekeepOut, 'index.html')
-  if (existsSync(indexHtmlPath)) {
-    const html = await Bun.file(indexHtmlPath).text()
-    const normalize = `<script>if(location.pathname.endsWith('/index.html'))history.replaceState(null,'',location.pathname.slice(0,-10))</script>`
-    writeFileSync(indexHtmlPath, html.replace('<head>', `<head>${normalize}`))
-  }
+  // normalize the explicit public file URL before the router hydrates
+  const staticRoot = join(srcRoot, 'dist/static')
+  const indexHtmlPath = join(staticRoot, 'index.html')
+  const html = await Bun.file(indexHtmlPath).text()
+  const normalize = `<script>if(location.pathname.endsWith('/index.html'))history.replaceState(null,'',location.pathname.slice(0,-10))</script>`
+  writeFileSync(indexHtmlPath, html.replace('<head>', `<head>${normalize}`))
 
-  // Copy Tidekeep key art for crisp static hero / card previews without booting WebGPU on load
-  const keyArt = join(contrastRoot, 'examples/tidekeep/assets/key-art.webp')
-  if (existsSync(keyArt)) {
-    mkdirSync(join(siteRoot, 'public/hero'), { recursive: true })
-    cpSync(keyArt, join(siteRoot, 'public/hero/tidekeep.webp'))
-  }
+  rmSync(tidekeepOut, { recursive: true, force: true })
+  cpSync(staticRoot, tidekeepOut, { recursive: true })
+  mkdirSync(join(siteRoot, 'public/hero'), { recursive: true })
+  cpSync(join(srcRoot, 'assets/key-art.webp'), join(siteRoot, 'public/hero/tidekeep.webp'))
   console.log(`Built Tidekeep demo -> ${tidekeepOut}`)
 }
 

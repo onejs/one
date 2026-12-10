@@ -1,0 +1,19 @@
+{
+  "name": "tidekeep",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "scripts": {
+    "dev": "one dev",
+    "build": "one build",
+    "check": "one check",
+    "export": "one export"
+  },
+  "dependencies": {
+    "one": "3.2.5",
+    "typegpu": "0.12.7"
+  },
+  "devDependencies": {
+    "@webgpu/types": "0.1.74"
+  }
+}
