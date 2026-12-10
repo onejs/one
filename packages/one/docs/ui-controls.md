@@ -30,8 +30,13 @@ The form and action controls under `one/ui` share one prop API on every platform
 
 ```tsx fileName=components/ProfileForm.tsx
 import { One } from 'one'
-import * as UI from 'one/ui'
+import { Form, Field, Input, Switch, Slider } from 'one/ui'
 import { useState } from 'react'
+
+const { Submit } = Form
+const { Label, Description, Error } = Field
+const { Thumb } = Switch
+const { Control, Track, Indicator, Thumb: SliderThumb, Value } = Slider
 
 export function ProfileForm() {
   const [name, setName] = useState('')
@@ -39,42 +44,42 @@ export function ProfileForm() {
   const [volume, setVolume] = useState(65)
 
   return (
-    <UI.Form.Root
+    <Form.Root
       onFormSubmit={() => {
         One.Haptics.notification('success')
       }}
       style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
     >
-      <UI.Field.Root name="name">
-        <UI.Field.Label>Display name</UI.Field.Label>
-        <UI.Input
+      <Field.Root name="name">
+        <Label>Display name</Label>
+        <Input
           value={name}
           onValueChange={(next) => setName(next)}
           placeholder="Alex Rivera"
         />
-        <UI.Field.Description>Shown on shared comments.</UI.Field.Description>
-        <UI.Field.Error />
-      </UI.Field.Root>
+        <Description>Shown on shared comments.</Description>
+        <Error />
+      </Field.Root>
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <span>Push notifications</span>
-        <UI.Switch.Root checked={notify} onCheckedChange={setNotify}>
-          <UI.Switch.Thumb />
-        </UI.Switch.Root>
+        <Switch.Root checked={notify} onCheckedChange={setNotify}>
+          <Thumb />
+        </Switch.Root>
       </div>
 
-      <UI.Slider.Root value={volume} onValueChange={setVolume} min={0} max={100}>
-        <UI.Slider.Control>
-          <UI.Slider.Track>
-            <UI.Slider.Indicator />
-            <UI.Slider.Thumb />
-          </UI.Slider.Track>
-        </UI.Slider.Control>
-        <UI.Slider.Value />
-      </UI.Slider.Root>
+      <Slider.Root value={volume} onValueChange={setVolume} min={0} max={100}>
+        <Control>
+          <Track>
+            <Indicator />
+            <SliderThumb />
+          </Track>
+        </Control>
+        <Value />
+      </Slider.Root>
 
-      <UI.Form.Submit>Save settings</UI.Form.Submit>
-    </UI.Form.Root>
+      <Submit>Save settings</Submit>
+    </Form.Root>
   )
 }
 ```
@@ -82,8 +87,11 @@ export function ProfileForm() {
 ## Checkbox and RadioGroup
 
 ```tsx fileName=components/FilterBar.tsx
-import * as UI from 'one/ui'
+import { RadioGroup, Radio, Checkbox } from 'one/ui'
 import { useState } from 'react'
+
+const { Indicator: RadioIndicator } = Radio
+const { Indicator: CheckboxIndicator } = Checkbox
 
 export function FilterBar() {
   const [theme, setTheme] = useState('system')
@@ -91,21 +99,21 @@ export function FilterBar() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <UI.RadioGroup value={theme} onValueChange={setTheme}>
+      <RadioGroup value={theme} onValueChange={setTheme}>
         {(['system', 'light', 'dark'] as const).map((option) => (
           <label key={option} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <UI.Radio.Root value={option}>
-              <UI.Radio.Indicator />
-            </UI.Radio.Root>
+            <Radio.Root value={option}>
+              <RadioIndicator />
+            </Radio.Root>
             <span>{option}</span>
           </label>
         ))}
-      </UI.RadioGroup>
+      </RadioGroup>
 
       <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <UI.Checkbox.Root checked={agreed} onCheckedChange={setAgreed}>
-          <UI.Checkbox.Indicator>✓</UI.Checkbox.Indicator>
-        </UI.Checkbox.Root>
+        <Checkbox.Root checked={agreed} onCheckedChange={setAgreed}>
+          <CheckboxIndicator>✓</CheckboxIndicator>
+        </Checkbox.Root>
         <span>Send release notes</span>
       </label>
     </div>
@@ -115,22 +123,24 @@ export function FilterBar() {
 
 ## Progress and Spinner
 
-`UI.Progress` shows how far a task has got; a `value` of `null` makes it indeterminate. `UI.Spinner` shows that something is loading. It is SwiftUI's `ProgressView` on iOS and Android's `ProgressBar`, in `regular` or `large` size:
+`Progress` shows how far a task has got; a `value` of `null` makes it indeterminate. `Spinner` shows that something is loading. It is SwiftUI's `ProgressView` on iOS and Android's `ProgressBar`, in `regular` or `large` size:
 
 ```tsx fileName=components/UploadStatus.tsx
-import * as UI from 'one/ui'
+import { Progress, Spinner } from 'one/ui'
+
+const { Label, Track, Indicator, Value } = Progress
 
 export function UploadStatus({ percent }: { percent: number }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <UI.Progress.Root value={percent} max={100}>
-        <UI.Progress.Label>Uploading archive</UI.Progress.Label>
-        <UI.Progress.Track>
-          <UI.Progress.Indicator />
-        </UI.Progress.Track>
-        <UI.Progress.Value />
-      </UI.Progress.Root>
-      <UI.Spinner size="regular" />
+      <Progress.Root value={percent} max={100}>
+        <Label>Uploading archive</Label>
+        <Track>
+          <Indicator />
+        </Track>
+        <Value />
+      </Progress.Root>
+      <Spinner size="regular" />
     </div>
   )
 }
