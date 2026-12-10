@@ -3,15 +3,34 @@ import type { environmentGuard } from "./environmentGuard.js";
 import type { NativeAppIcon, NativeAppManifest } from "./nativeAppManifest.js";
 import type { SitemapOptions } from "./sitemap.js";
 import type { CompilerPlugin } from "./types.js";
+import type { BunPlugin } from "./userBunPlugins.js";
 import type { WebServerBuild } from "./webServerContract.js";
 import type { RenderMode } from "../../one-route-manifest/src/manifest.js";
-import type { BunPlugin } from 'bun';
-import type { ServerOptions } from 'node:https';
 export type { NativeAppManifest } from "./nativeAppManifest.js";
 type Platform = 'web' | 'native';
 type CompilerEnvironment = 'ios' | 'android' | 'macos' | 'linux' | 'windows' | 'client' | 'ssr';
 type CompilerFilter = boolean | RegExp | ((id: string, env: CompilerEnvironment) => boolean);
 type DeployTarget = 'node' | 'vercel' | 'cloudflare';
+type Pem = string | Uint8Array;
+type Key = Pem | {
+    pem: Pem;
+    passphrase?: string;
+} | {
+    export(options: {
+        type: 'pkcs8';
+        format: 'pem';
+    }): Pem;
+};
+type ServerOptions = {
+    key?: Pem | Key[];
+    cert?: Pem | Pem[];
+    ca?: Pem | Pem[];
+    passphrase?: string;
+    requestCert?: boolean;
+    rejectUnauthorized?: boolean;
+    ciphers?: string;
+    secureOptions?: number;
+};
 export type WarmRouteSnapshot = {
     name: string;
     params?: Record<string, unknown>;

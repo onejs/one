@@ -114,10 +114,10 @@ export async function createWebDevServer(options: {
   const tls = https && {
     key: Array.isArray(https.key)
       ? https.key.map((key) => {
-          if (typeof key === 'string' || Buffer.isBuffer(key)) return key
+          if (typeof key === 'string' || key instanceof Uint8Array) return key
           if ('export' in key && typeof key.export === 'function') {
             const pem: unknown = key.export({ type: 'pkcs8', format: 'pem' })
-            if (typeof pem === 'string' || Buffer.isBuffer(pem)) return pem
+            if (typeof pem === 'string' || pem instanceof Uint8Array) return pem
           }
           throw new Error('One development HTTPS needs a PEM private key')
         })

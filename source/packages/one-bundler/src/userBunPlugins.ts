@@ -3,7 +3,80 @@ import { mapMaybePromise } from './maybePromise'
 import { sourceLoader } from './pipeline'
 import { readInlineSourceMap } from './sourceMap'
 import type { CompilerPlugin, LoadedModule } from './types'
-import type { BuildConfig, BunPlugin, PluginBuilder } from 'bun'
+
+type PluginTarget = 'bun' | 'node' | 'browser'
+type PluginFilter = { filter: RegExp; namespace?: string }
+type PluginLoader =
+  | 'js'
+  | 'jsx'
+  | 'ts'
+  | 'tsx'
+  | 'json'
+  | 'jsonc'
+  | 'toml'
+  | 'yaml'
+  | 'xml'
+  | 'file'
+  | 'napi'
+  | 'wasm'
+  | 'text'
+  | 'css'
+  | 'html'
+type PluginImportKind =
+  | 'import-statement'
+  | 'require-call'
+  | 'require-resolve'
+  | 'dynamic-import'
+  | 'import-rule'
+  | 'url-token'
+  | 'internal'
+  | 'entry-point-run'
+  | 'entry-point-build'
+type PluginResolveResult = { path: string; namespace?: string; external?: boolean }
+type PluginLoadResult =
+  | {
+      contents: string | ArrayBufferView | ArrayBuffer | SharedArrayBuffer
+      loader?: PluginLoader
+    }
+  | { exports: Record<string, unknown>; loader: 'object' }
+
+interface PluginBuilder {
+  config: {
+    root?: string
+    target?: PluginTarget
+    entrypoints: string[]
+    plugins: BunPlugin[]
+  }
+  onResolve(
+    filter: PluginFilter,
+    callback: (args: {
+      path: string
+      importer: string
+      namespace: string
+      resolveDir: string
+      kind: PluginImportKind
+    }) =>
+      | PluginResolveResult
+      | null
+      | undefined
+      | Promise<PluginResolveResult | null | undefined>,
+  ): this
+  onLoad(
+    filter: PluginFilter,
+    callback: (args: {
+      path: string
+      namespace: string
+      loader: PluginLoader
+      defer(): Promise<void>
+    }) => PluginLoadResult | void | Promise<PluginLoadResult | void>,
+  ): this
+}
+
+export interface BunPlugin {
+  name: string
+  target?: PluginTarget
+  setup(builder: PluginBuilder): void | Promise<void>
+}
 
 interface UserCompilerPlugin extends CompilerPlugin {
   matchesResolve?: (specifier: string) => boolean
@@ -23,7 +96,7 @@ function matchingResolvePath(
 export async function userBunPlugins(
   plugins: readonly BunPlugin[] | undefined,
   root: string,
-  target: NonNullable<BuildConfig['target']>,
+  target: PluginTarget,
 ): Promise<UserCompilerPlugin[]> {
   const compilerPlugins: UserCompilerPlugin[] = []
   for (const plugin of plugins ?? []) {
@@ -47,7 +120,7 @@ export async function userBunPlugins(
       return paths
     }
     const config = { root, target, entrypoints: [], plugins: [plugin] }
-    await plugin.setup({
+    const builder = {
       config: Object.freeze(config),
       onResolve(constraints, callback) {
         resolvers.push([constraints, callback])
@@ -61,7 +134,9 @@ export async function userBunPlugins(
       onStart: () => unsupported('onStart'),
       onEnd: () => unsupported('onEnd'),
       onBeforeParse: () => unsupported('onBeforeParse'),
-    })
+    } satisfies PluginBuilder &
+      Record<'module' | 'onStart' | 'onEnd' | 'onBeforeParse', () => never>
+    await plugin.setup(builder)
     const namespaces = new Set<string>()
     for (const [{ namespace, filter }] of [...resolvers, ...loaders]) {
       if (filter.global || filter.sticky) {

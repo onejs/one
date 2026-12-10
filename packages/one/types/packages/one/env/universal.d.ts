@@ -11,6 +11,12 @@ type ElementInterface<Instance> = {
 }
 
 declare global {
+  interface HTMLElementTagNameMap {}
+  interface SVGElementTagNameMap {}
+  namespace WebAssembly {
+    interface Module {}
+  }
+
   interface OneStyleEnvironment {
     portable: true
   }
@@ -79,7 +85,7 @@ declare global {
   interface SVGElement extends DOM.Element {}
   interface Document extends DOM.Document {}
   interface ViewTransition extends DOM.ViewTransition {}
-  interface Window extends DOM.Window, Pick<typeof globalThis, Exclude<DOMGlobal, keyof DOM.Window>> {}
+  interface Window extends DOM.Window, Pick<typeof globalThis, Extract<Exclude<DOMGlobal, keyof DOM.Window>, keyof typeof globalThis>> {}
   interface Storage extends DOM.Storage {}
   interface MediaQueryList extends DOM.MediaQuery {}
   interface DOMRectReadOnly extends DOM.Rect {}

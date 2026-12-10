@@ -64,7 +64,7 @@ import type {
   NativeUpdate,
   Revision,
 } from './types'
-import type { BunPlugin } from 'bun'
+import type { BunPlugin } from '@one/bundler/user-bun-plugins'
 
 const execute = promisify(execFile)
 const serverOnlyFile = /\.server(?:\.[cm]?[jt]sx?)?$/

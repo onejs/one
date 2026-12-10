@@ -6,10 +6,9 @@ import type { environmentGuard } from './environmentGuard'
 import type { NativeAppIcon, NativeAppManifest } from './nativeAppManifest'
 import type { SitemapOptions } from './sitemap'
 import type { CompilerPlugin } from './types'
+import type { BunPlugin } from './userBunPlugins'
 import type { WebServerBuild } from './webServerContract'
 import type { RenderMode } from '@one/route-manifest'
-import type { BunPlugin } from 'bun'
-import type { ServerOptions } from 'node:https'
 
 export type { NativeAppManifest } from './nativeAppManifest'
 
@@ -27,6 +26,21 @@ type CompilerFilter =
   | RegExp
   | ((id: string, env: CompilerEnvironment) => boolean)
 type DeployTarget = 'node' | 'vercel' | 'cloudflare'
+type Pem = string | Uint8Array
+type Key =
+  | Pem
+  | { pem: Pem; passphrase?: string }
+  | { export(options: { type: 'pkcs8'; format: 'pem' }): Pem }
+type ServerOptions = {
+  key?: Pem | Key[]
+  cert?: Pem | Pem[]
+  ca?: Pem | Pem[]
+  passphrase?: string
+  requestCert?: boolean
+  rejectUnauthorized?: boolean
+  ciphers?: string
+  secureOptions?: number
+}
 
 export type WarmRouteSnapshot = {
   name: string

@@ -6,8 +6,12 @@ type RequestScope = {
 }
 
 declare global {
-  var __oneRequestScope__: AsyncLocalStorage<RequestScope> | undefined
-  var __oneLoaderDependencies__: AsyncLocalStorage<(path: string) => void> | undefined
+  var __oneRequestScope__:
+    | import('node:async_hooks').AsyncLocalStorage<RequestScope>
+    | undefined
+  var __oneLoaderDependencies__:
+    | import('node:async_hooks').AsyncLocalStorage<(path: string) => void>
+    | undefined
 }
 
 const requestScope = (globalThis.__oneRequestScope__ ??=

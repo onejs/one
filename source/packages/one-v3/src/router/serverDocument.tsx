@@ -27,7 +27,9 @@ type CollectedStyles = {
 }
 
 declare global {
-  var __oneServerStyles__: AsyncLocalStorage<CollectedStyles> | undefined
+  var __oneServerStyles__:
+    | import('node:async_hooks').AsyncLocalStorage<CollectedStyles>
+    | undefined
 }
 
 const serverStyles = (globalThis.__oneServerStyles__ ??=

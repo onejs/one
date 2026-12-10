@@ -1,6 +1,6 @@
 import { type CompilerPlugin } from "../../one-bundler/src/types.js";
 import type { NativeBundle, NativePlatform, NativeAotModule, NativeUpdate, Revision } from "./types.js";
-import type { BunPlugin } from 'bun';
+import type { BunPlugin } from "../../one-bundler/src/userBunPlugins.js";
 export interface NativeEngineOptions {
     root: string;
     entry: string;
