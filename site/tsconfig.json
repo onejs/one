@@ -42,6 +42,7 @@
   },
   "exclude": [
     "node_modules",
+    "examples",
     "**/test",
     "**/dist",
     "**/types",
