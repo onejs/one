@@ -89,7 +89,6 @@ function deliverToApp(data: unknown) {
 // attributes that name other elements by id; the mirror carries names instead
 const RELATIONS = new Set([
   'id',
-  'data-testid',
   'aria-labelledby',
   'aria-describedby',
   'aria-controls',
@@ -136,11 +135,14 @@ function accessibleTree(
   const nodes: StageAccessible[] = root
     .accessibility()
     .map(({ node, parent, accessibility, details, text }) => {
-      const instance = uncovered.delete(node) ? root.getNode(node) : undefined
+      const isEditor = uncovered.delete(node)
+      const instance = root.getNode(node)
       const attributes: Record<string, string> = {}
       if (accessibility)
         for (const [key, value] of Object.entries(accessibilityAttributes(accessibility)))
           if (value !== undefined && !RELATIONS.has(key)) attributes[key] = value
+      const testId = instance?.dom?.props['data-testid']
+      if (typeof testId === 'string') attributes['data-testid'] = testId
       if (details?.name) attributes['aria-label'] = details.name
       if (details?.description) attributes['aria-description'] = details.description
       return {
@@ -148,7 +150,7 @@ function accessibleTree(
         parent,
         attributes,
         text,
-        editor: instance && textEditor(instance, attributes),
+        editor: isEditor && instance ? textEditor(instance, attributes) : undefined,
         activate: !!((accessibility?.flags ?? 0) & AccessibilityFlag.activate),
         rect: core.nodeBoundingClientRect(node),
       } satisfies StageAccessible
@@ -331,7 +333,17 @@ export function runStage(app: () => ReactNode, runtime: StageRuntime) {
         picks.get(message.id)?.(message.files)
         picks.delete(message.id)
       } else if (message.type === 'resize') resize(message)
-      else if (message.type === 'reduced-motion') ripple.setReducedMotion(message.enabled)
+      else if (message.type === 'hit-test') {
+        const hit = core.hitTest?.(message.x, message.y, surface)
+        const target = root.getNode(message.node)
+        send({
+          type: 'hit-test',
+          id: message.id,
+          hit:
+            !!target && hit !== undefined && target.contains(root.getNode(hit) ?? null),
+        })
+      } else if (message.type === 'reduced-motion')
+        ripple.setReducedMotion(message.enabled)
       else if (message.type === 'pointer') {
         pointer = message.phase === PointerPhase.cancel ? undefined : message
         core.pointer(

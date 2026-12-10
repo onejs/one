@@ -2004,8 +2004,8 @@ class DomCore implements PeachCore, PeachHtmlGeometry {
 function validateDevice(device: PeachDevice) {
   if (
     device.personality !== Personality.none ||
-    !(device.width > 0 && device.width <= 2048) ||
-    !(device.height > 0 && device.height <= 2048) ||
+    !(device.width > 0 && Number.isFinite(device.width)) ||
+    !(device.height > 0 && Number.isFinite(device.height)) ||
     !(device.scale > 0 && device.scale <= 4)
   )
     fail(PeachStatus.invalid, 'the light web takes the browser personality only')

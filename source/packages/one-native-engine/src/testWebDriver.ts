@@ -224,7 +224,7 @@ function webLocators(cdp: WebSession) {
         : (await select(selector, false)).value,
     async onElement<Value>(
       selector: Selector,
-      action: (this: HTMLElement) => Value,
+      action: (this: HTMLElement) => Value | Promise<Value>,
       timeout: string,
     ) {
       return waitFor(
@@ -236,6 +236,7 @@ function webLocators(cdp: WebSession) {
               objectId,
               functionDeclaration: action.toString(),
               returnByValue: true,
+              awaitPromise: true,
             })
             const value = evaluated(result).value
             return value === null ? undefined : { value }
@@ -434,7 +435,7 @@ export async function openWebSuite(executable: string, url: URL, fps: boolean) {
               value: { x, y },
             } = await locator.onElement(
               selector,
-              function () {
+              async function () {
                 if (this.closest(':disabled,[aria-disabled="true"]')) return null
                 this.scrollIntoView({ block: 'nearest', inline: 'nearest' })
                 const bounds = this.getClientRects()[0]
@@ -450,7 +451,18 @@ export async function openWebSuite(executable: string, url: URL, fps: boolean) {
                 const hit = (
                   root instanceof ShadowRoot ? root : document
                 ).elementFromPoint(x, y)
-                return this.contains(hit) ? { x, y } : null
+                const mirror = this.closest('[data-one-stage-mirror]')
+                const canvas = mirror?.parentElement?.querySelector('canvas')
+                if (this.contains(hit)) return { x, y }
+                if (!canvas || hit !== canvas) return null
+                const detail: { x: number; y: number; result?: Promise<boolean> } = {
+                  x,
+                  y,
+                }
+                this.dispatchEvent(
+                  new CustomEvent('one-stage-hit-test', { bubbles: true, detail }),
+                )
+                return (await detail.result) ? { x, y } : null
               },
               'Timed out waiting for a clickable element',
             )

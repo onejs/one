@@ -16,6 +16,7 @@ import { bundleCoreApp } from '@one/native-engine/bundle-app'
 import { enterOneBun } from '../../../../scripts/ops/one-v3-release/host-bun'
 import { bunEngineRoot } from '../../../one-native-engine/src/bunEngine'
 import { oneNativeSources } from '../../../one-native-engine/src/serviceGraph'
+import { compileIOSAppImageTool } from '../../../one-v3/src/build/ios/iosAppShell'
 import { generateMacOSApp } from '../../../one-v3/src/build/iosApp'
 import { readCoreABI, writeAppleRuntime } from '../apple/runtime'
 import {
@@ -580,6 +581,7 @@ if (runtimeOut) {
       compiler: bunCompiler,
       engineObject,
       hostScript,
+      imageTool: compileIOSAppImageTool(join(output, 'prepare-image')),
       inputs,
       services: oneServices,
       sdkFrameworks,

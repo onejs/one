@@ -46,6 +46,7 @@ export type ToStage =
   | (StageTextEvent & { node: number; revision: number })
   // a screen reader activated the mirror of this node
   | { type: 'activate'; node: number }
+  | { type: 'hit-test'; id: number; node: number; x: number; y: number }
   // the page's own data for the app, from StageHandle.post
   | { type: 'app'; data: unknown }
   // what the page's picker chose for a pick-files request, null when dismissed
@@ -69,6 +70,7 @@ export type FromStage =
   | { type: 'error'; message: string }
   | { type: 'accessibility'; nodes: StageAccessible[]; revision: number }
   | { type: 'focus'; node: number | null; revision: number }
+  | { type: 'hit-test'; id: number; hit: boolean }
   | { type: 'text-state'; node: number; state: DOMTextState; revision: number }
   | StageAudioRequest
   | { type: 'skin-sound'; sound: SkinSound }

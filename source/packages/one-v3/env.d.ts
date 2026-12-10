@@ -66,6 +66,10 @@ declare module 'native-only' {}
 declare module 'web-only' {}
 
 // stylesheet imports load for their side effect
+declare module '*.module.css' {
+  const classes: Readonly<Record<string, string>>
+  export default classes
+}
 declare module '*.css' {}
 
 declare module '*?imagedata' {

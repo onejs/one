@@ -140,7 +140,7 @@ ${routeTypes}
     typed.size
       ? `
 
-type RouteInfo<Params, Path extends string> = {
+type RouteInfo<Params extends object, Path extends string> = {
   Params: Params
   LoaderProps: import('one').LoaderProps<Params, OneRouter.LoaderSearchParams<Path>>
 }`

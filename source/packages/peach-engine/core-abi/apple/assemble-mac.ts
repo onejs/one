@@ -59,6 +59,8 @@ export async function assembleInstalledMacApp({
     root,
     app.options.native ? app.options.native.app : undefined,
   )
+  if (manifest.icon && !runtime.imageTool)
+    throw new Error('This One runtime is missing the macOS image preparation tool')
   const graph = await bundleCoreApp({
     root,
     entry: app.entry,
@@ -134,6 +136,7 @@ export async function assembleInstalledMacApp({
     speech: manifest.speech,
     urlSchemes,
     icon: manifest.icon,
+    imageTool: runtime.imageTool,
     projectRoot: root,
     nativeRoutePackage: app.nativeRoutePackage,
     signingIdentity,

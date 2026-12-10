@@ -82,6 +82,7 @@ export function assembleMacOSApp({
   speech,
   urlSchemes,
   icon,
+  imageTool,
   projectRoot,
   nativeRoutePackage,
   category,
@@ -113,6 +114,7 @@ export function assembleMacOSApp({
   speech?: NativeAppManifest['speech']
   urlSchemes?: readonly string[]
   icon?: NativeAppManifest['icon']
+  imageTool?: string
   projectRoot: string
   nativeRoutePackage?: string
   category?: string
@@ -159,6 +161,7 @@ export function assembleMacOSApp({
       resolve(projectRoot, icon.source),
       icon.backgroundColor,
       resources,
+      imageTool,
     )
   const bundledHost = join(resources, 'host.js')
   if (devURL && !developmentEntry) cpSync(hostScript, bundledHost)
@@ -337,9 +340,10 @@ export function writeMacIcon(
   source: string,
   background: string,
   resources: string,
+  imageTool?: string,
 ) {
-  const tool = join(output, 'prepare-image')
-  if (!existsSync(tool)) compileIOSAppImageTool(tool)
+  const tool = imageTool ?? join(output, 'prepare-image')
+  if (!imageTool && !existsSync(tool)) compileIOSAppImageTool(tool)
   const iconset = join(output, 'AppIcon.iconset')
   rmSync(iconset, { recursive: true, force: true })
   mkdirSync(iconset)

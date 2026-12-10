@@ -189,12 +189,16 @@ export function mountStage(
   }
   const listeners = new AbortController()
   const { signal } = listeners
+  const hitTests = new Map<number, (hit: boolean) => void>()
+  let hitTestId = 0
   const stop = () => {
     if (signal.aborted) return
     listeners.abort()
     observer.disconnect()
     resolution.removeEventListener('change', densityChanged)
     audio.close()
+    for (const resolve of hitTests.values()) resolve(false)
+    hitTests.clear()
     thread.terminate()
   }
   let ready = false
@@ -205,6 +209,34 @@ export function mountStage(
   }
   const post = (message: ToStage, transfer: Transferable[] = []) =>
     thread.postMessage(message, transfer)
+  mirror.root.addEventListener(
+    'one-stage-hit-test',
+    (event) => {
+      if (!(event instanceof CustomEvent) || !(event.target instanceof Element)) return
+      const node = mirror.nodes.get(event.target)
+      if (!node || !current) return
+      const rect = canvas.getBoundingClientRect()
+      const id = ++hitTestId
+      event.detail.result = new Promise<boolean>((resolve) => {
+        const timeout = setTimeout(() => {
+          hitTests.delete(id)
+          resolve(false)
+        }, 5000)
+        hitTests.set(id, (hit) => {
+          clearTimeout(timeout)
+          resolve(hit)
+        })
+      })
+      post({
+        type: 'hit-test',
+        id,
+        node: node.node,
+        x: ((event.detail.x - rect.left) / rect.width) * current.size.width,
+        y: ((event.detail.y - rect.top) / rect.height) * current.size.height,
+      })
+    },
+    { signal },
+  )
   let textRevision = 0
   let focusRevision = 0
   let syncingFocus = false
@@ -250,7 +282,10 @@ export function mountStage(
         ready = true
         mirror.root.dataset.oneStageMirror = 'ready'
       } else if (message.type === 'error') fail(message.message)
-      else if (message.type === 'audio') audio.receive(message)
+      else if (message.type === 'hit-test') {
+        hitTests.get(message.id)?.(message.hit)
+        hitTests.delete(message.id)
+      } else if (message.type === 'audio') audio.receive(message)
       else if (message.type === 'accessibility') {
         tree = message.nodes
         mirrorTree(mirror, tree, shownScale(), sendText, message.revision)

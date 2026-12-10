@@ -101,8 +101,8 @@ double* lanes(peach_core* core, int slot) { return core->table->doubles(slot); }
 bool validDevice(const peach_device* device) {
   return device && (device->personality >= PEACH_PERSONALITY_NONE && device->personality <= PEACH_PERSONALITY_ANDROID) &&
     std::isfinite(device->width) && std::isfinite(device->height) &&
-    std::isfinite(device->scale) && device->width > 0 && device->width <= 2048 &&
-    device->height > 0 && device->height <= 2048 && device->scale > 0 && device->scale <= 4 &&
+    std::isfinite(device->scale) && device->width > 0 &&
+    device->height > 0 && device->scale > 0 && device->scale <= 4 &&
     std::all_of(std::begin(device->corner_radii), std::end(device->corner_radii),
                 [](double radius) { return std::isfinite(radius) && radius >= 0; });
 }
