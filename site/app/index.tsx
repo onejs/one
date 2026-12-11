@@ -2,6 +2,7 @@ import { Link, style } from 'one'
 import { Tooltip } from 'one/ui'
 import { useEffect, useState } from 'react'
 import { Button } from '~/components/Button'
+import { AlphaBadge } from '~/components/TopNav'
 import { HomepageBenchmarkHighlights } from '~/features/benchmarks/DenseBenchmarkShowcase'
 import { OneWordmark } from '~/features/brand/Logo'
 import { BrandMark } from '~/features/icons/BrandMarks'
@@ -643,9 +644,14 @@ export function GlassToolbar({ children }: Props) {
   },
 ] as const
 
+const brandRow = style(row, { alignItems: 'center', gap: 12 })
+
 const SiteHeader = () => (
   <div {...headerRow}>
-    <OneWordmark height={27} />
+    <div {...brandRow}>
+      <OneWordmark height={27} />
+      <AlphaBadge />
+    </div>
 
     <div {...headerRight}>
       <div {...headerButtons}>

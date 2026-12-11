@@ -33,7 +33,20 @@ const navInner = style(row, {
 
 const logoWrap = style(row, {
   alignItems: 'center',
+  gap: 10,
   flexShrink: 0,
+})
+
+const alphaBadge = style({
+  fontFamily: 'var(--font-mono)',
+  fontSize: 11,
+  lineHeight: '14px',
+  letterSpacing: -0.3,
+  paddingBlock: 2,
+  paddingInline: 8,
+  borderRadius: 999,
+  backgroundColor: 'var(--orange7)',
+  color: 'var(--orange11)',
 })
 
 const centerTabs = style({
@@ -92,6 +105,17 @@ const mobileMenuWrap = style({
   alignItems: 'center',
 })
 
+export const AlphaBadge = () => (
+  <Link
+    href="/docs/status"
+    aria-label="Alpha: see the status of each platform"
+    {...alphaBadge}
+    className={`${alphaBadge.className} text-underline-none`}
+  >
+    Alpha
+  </Link>
+)
+
 export const TopNav = () => {
   const { onOpen } = useContext(SearchContext)
 
@@ -104,6 +128,7 @@ export const TopNav = () => {
               <OneWordmark height={22} />
             </div>
           </Link>
+          <AlphaBadge />
         </div>
 
         <div {...centerTabs}>
