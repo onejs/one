@@ -1,0 +1,14 @@
+{
+  "extends": "one/tsconfig/web",
+  "include": [
+    "**/*.web.ts",
+    "**/*.web.tsx",
+    "asset-types.d.ts"
+  ],
+  "compilerOptions": {
+    "types": [
+      "one/env/web",
+      "@webgpu/types"
+    ]
+  }
+}

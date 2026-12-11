@@ -1,13 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { builtinModules } from 'node:module'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
-import { frameworkModule } from './frameworkFiles'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { frameworkFile, frameworkModule } from './frameworkFiles'
 import { resolvePath } from './resolvePath'
 import type { OneProjectOptions } from './projectOptions'
 import type { CompilerPlugin } from './types'
 
 const safeAreaPackage = 'react-native-safe-area-context'
 const safeAreaWeb = frameworkModule('packages/one-v3/src/router/safeAreaWeb')
+const gameSource = frameworkFile('packages/one-v3/src/game') + sep
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -60,6 +61,9 @@ export function environmentAliases(
             : undefined
       const target =
         configured ??
+        (importer.startsWith(gameSource) && /^typegpu(?:\/|$)/.test(specifier)
+          ? specifier
+          : undefined) ??
         (specifier === safeAreaPackage
           ? (absorbed[platform] ??= absorbedSafeAreaAliases(root, platform))[specifier]
           : undefined)

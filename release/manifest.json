@@ -1,15 +1,15 @@
 {
-  "version": "3.2.6",
+  "version": "3.2.7",
   "distTag": "latest",
   "origin": "https://r2.rnxsim.com",
   "pin": {
     "format": 1,
-    "sourceCommit": "5a7b2ec2f604a532f0926638b9ce71a754f12815",
+    "sourceCommit": "30794429593d7fcdfd6ef40615caf6265fcfdf9c",
     "artifacts": [
       {
         "name": "one-native-compiler-0.0.0.tgz",
-        "size": 5411275,
-        "sha256": "a428f4f591238ecf72a21a7460a18148a550f0e898ea4da69b2a059ee13be448"
+        "size": 5411495,
+        "sha256": "98483e9826287c13a4b917d30a971399486b2ed0e3ae587cf00334f90f621c23"
       },
       {
         "name": "one-runtime-iphoneos-arm64-0.0.0.tgz",
@@ -33,13 +33,13 @@
       },
       {
         "name": "one-headless-runtime-c819dc19797b880b.tgz",
-        "size": 3677201,
-        "sha256": "d382af99a854379fb0091d1fc22540070092efd58c02bd0713887f5ea8fc46db"
+        "size": 3677200,
+        "sha256": "fa45dc90004f8e867fb43f6c80823e036b067696c815928c2897bda2234087b7"
       },
       {
         "name": "one-stage-runtime-61fe1bd96ffcdb9f.tgz",
-        "size": 3959985,
-        "sha256": "b945faf0dd3bb1cca8414b1699e4cf718344bb569072e60d0cedc1d8a0874fec"
+        "size": 3959983,
+        "sha256": "800ea939308142c5f09498054697c1c4efefc6ba7059d6c9b5a8b9237cbd87d6"
       }
     ],
     "runtimes": [
@@ -72,17 +72,17 @@
     {
       "name": "one-darwin-arm64",
       "size": 156070386,
-      "sha256": "88761606d50629525fe441a47364f74e64fff034a4cdddd029f8967ccba70556"
+      "sha256": "78ebde73a411ed49a88d5d623509448e07d3bd47618d9b8a5576fc189ab28ab8"
     },
     {
       "name": "one-linux-x64",
       "size": 179755768,
-      "sha256": "33985f25e7f9db3fe54a781a90bfc5f8ee2e13b8a12e7d3f1fa3b3fc43c917ce"
+      "sha256": "f18f324cdaef1deddb984ae83fd195df4701fc9863d350e83687e36e04115d96"
     },
     {
       "name": "one-linux-arm64",
       "size": 180276864,
-      "sha256": "0a166b2fc0a31bc3417ef861ceff725db98be7eaf7d8b997605feb8588579246"
+      "sha256": "4fa6f8646d200d9c53215048de4270721e30b176024741256a2ab38bce5855ac"
     }
   ]
 }

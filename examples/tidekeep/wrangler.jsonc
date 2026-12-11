@@ -1,0 +1,12 @@
+// One merges this into the generated dist/worker/wrangler.json during `one build`.
+// no data layer: this app has no durable objects — it is a standalone 3D game.
+{
+  "compatibility_date": "2026-04-28",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true,
+    },
+  },
+}
