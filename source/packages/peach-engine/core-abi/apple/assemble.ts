@@ -1,7 +1,16 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { resolveAppleApp } from '@one/bundler/project-options'
 import { bundleCoreApp } from '@one/native-engine/bundle-app'
 import { iosAppLinkSet, oneLinkSet } from '../../../one-native-engine/src/serviceGraph'
@@ -24,6 +33,33 @@ import {
 import { appleTarget, linkAppleProgram, type AppleSDK } from './link'
 import { linkInstalledSdkSelection } from './sdk-selection-link'
 import type { readAppleRuntime } from './runtime'
+
+// only retire the last bundle we produced, even in a shared --outdir
+function recordBundle(root: string, bundle: string) {
+  const output = dirname(bundle)
+  const receipt = join(output, 'last-app')
+  const identity = (path: string) => {
+    const file = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+    return file && `${file.dev}:${file.ino}:${root}`
+  }
+  const name = basename(bundle)
+  const current = identity(bundle)
+  if (existsSync(receipt)) {
+    const [last, previous] = readFileSync(receipt, 'utf8').split('\n')
+    if (previous === current && last === name) return bundle
+    if (
+      previous &&
+      previous !== current &&
+      last.endsWith('.app') &&
+      last === basename(last)
+    ) {
+      const old = join(output, last)
+      if (identity(old) === previous) rmSync(old, { recursive: true })
+    }
+  }
+  writeFileSync(receipt, name + '\n' + current)
+  return bundle
+}
 
 export async function assembleInstalledAppleApp({
   root,
@@ -53,7 +89,7 @@ export async function assembleInstalledAppleApp({
       options: mac,
       devURL,
       requireRuntimeCapabilities: (graph) => requireRuntimeCapabilities(graph, runtime),
-    })
+    }).then((bundle) => recordBundle(root, bundle))
 
   const app = await generateIOSApp(root, output, { moduleSource: !devURL })
   const options = app.options.native || undefined
@@ -296,7 +332,7 @@ export async function assembleInstalledAppleApp({
     linksWebGPU,
     linkKey,
   })
-  return bundle
+  return recordBundle(root, bundle)
 }
 
 function requireRuntimeCapabilities(

@@ -58,4 +58,4 @@ jobs:
             echo "$tag already has a release"
             exit 0
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes-file packages/one/README.md
+          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes-file release/notes.md

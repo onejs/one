@@ -56,11 +56,11 @@ export function prepareMacOSLink({
     cacheSources:
       aot && !development ? join(output, 'aot/node_modules/one-native-aot') : undefined,
   })
-  return (binary: string, inputs: string[]) => {
+  return (binary: string, inputs: string[], deploymentTarget = minimumMacOS) => {
     linkAppleProgram({
       sdk: 'macosx',
       sdkPath,
-      deploymentTarget: minimumMacOS,
+      deploymentTarget,
       program: program.program,
       binary,
       inputs,
@@ -71,6 +71,7 @@ export function prepareMacOSLink({
 
 export function assembleMacOSApp({
   output,
+  deploymentTarget = minimumMacOS,
   appName,
   bundleId,
   notifications,
@@ -103,6 +104,7 @@ export function assembleMacOSApp({
   developmentEntry,
 }: {
   output: string
+  deploymentTarget?: string
   appName: string
   bundleId: string
   notifications?: NativeAppManifest['notifications']
@@ -189,7 +191,7 @@ export function assembleMacOSApp({
     CFBundleDisplayName: appName,
     CFBundlePackageType: 'APPL',
     NSHighResolutionCapable: true,
-    LSMinimumSystemVersion: minimumMacOS,
+    LSMinimumSystemVersion: deploymentTarget,
     ...(nativeRoutePackage && { PeachNativeRoutePackage: nativeRoutePackage }),
     ...(icon && { CFBundleIconFile: 'AppIcon' }),
     ...(category && { LSApplicationCategoryType: category }),
@@ -301,7 +303,7 @@ export function assembleMacOSApp({
     ]
   }
   const linkStarted = performance.now()
-  link(binary, inputs)
+  link(binary, inputs, deploymentTarget)
   console.error(
     `[mac-build] link and stamp ${((performance.now() - linkStarted) / 1000).toFixed(2)}s`,
   )

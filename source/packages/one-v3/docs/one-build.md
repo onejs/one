@@ -85,13 +85,23 @@ The scan warns by default. Set `build.securityScan: 'error'` to fail the build w
 
 iOS, Android and macOS release builds include the files the app references through asset imports, `require()` and `new URL(path, import.meta.url)`. Asset imports and `require()` return a URL string; read `.href` for the string of a `URL`.
 
-On a Mac, `one build` builds iOS, iOS Simulator and macOS apps:
+On an Apple Silicon Mac with Xcode, `one build` creates apps for these Apple targets.
+
+| Target | Minimum OS | Where to run the app |
+| --- | --- | --- |
+| `ios` | iOS 18.0 | A signed app on an iPhone or iPad |
+| `ios-simulator` | iOS 18.0 | An iOS Simulator device |
+| `macos` | macOS 26.0 | An Apple Silicon Mac |
+
+You can raise the iOS minimum with `native.app.ios.deploymentTarget`. Individual APIs can require a newer OS.
 
 ```bash
 one build --target ios-simulator --outdir ./build-ios
 one build --target ios --outdir ./build-ios-device
 one build --target macos --outdir ./build-macos
 ```
+
+Run `one dev --target ios-simulator` for development. To try the built app, drag its `.app` bundle onto a running Simulator window. Opening it in Finder tries to run it as a Mac app.
 
 A device build also needs signing (`native.app.ios.teamId` and a provisioning profile). See [Native](native.md#build-targets) for what each target needs.
 

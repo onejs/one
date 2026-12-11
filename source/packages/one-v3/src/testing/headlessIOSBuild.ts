@@ -50,6 +50,7 @@ registerHeadlessIOS(() => import(${JSON.stringify(app.entry)}).then(({ start }) 
   }
   const release = await buildCoreAppRelease({
     root,
+    dependencyRoot: frameworkFile('.'),
     entry,
     appEntry: app.entry,
     bun: bunExecutable,

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { existsSync } from 'node:fs'
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { bunExecutable } from '@one/bundler/bun-process'
@@ -189,6 +189,9 @@ async function runCommand(
     if (template !== 'default' && template !== 'stage')
       throw new Error('one create --template must be default or stage')
     if (!release) throw new Error('one create requires the installed framework')
+    const root = resolve(destination)
+    if (existsSync(root) && (await readdir(root)).length)
+      throw new Error(`Choose an empty directory. ${root} already contains files.`)
     const stage =
       template === 'stage' ? await import('@one/bundler/web-stage') : undefined
     const runtime = values.runtime
@@ -196,12 +199,10 @@ async function runCommand(
       : stage &&
         (await (await import('./nativeRelease')).installWebRuntime(release.root, 'stage'))
     if (stage && runtime) stage.resolveStageRuntime(runtime)
-    const root = resolve(destination)
-    await mkdir(root)
     await cp(
       new URL(template === 'stage' ? 'starter-stage' : 'starter', release.root),
       root,
-      { recursive: true },
+      { recursive: true, force: false },
     )
     if (stage && runtime) {
       const target = join(root, stage.stageRuntimeDirectory)
@@ -243,7 +244,8 @@ async function runCommand(
       ? destination
       : "'" + destination.replaceAll("'", "'\\''") + "'"
     const enter = directory.startsWith('-') ? 'cd -- ' : 'cd '
-    console.log(`Created ${destination}\n\n  ${enter}${directory}\n  one dev`)
+    const cd = root === process.cwd() ? '' : `  ${enter}${directory}\n`
+    console.log(`Created ${destination}\n\n${cd}  one dev`)
     return
   }
   if (command === 'data') {
@@ -388,6 +390,10 @@ async function runCommand(
     console.log(
       `Built ${target} · ${relative(process.cwd(), app)} · ${Math.round(performance.now() - started)} ms`,
     )
+    if (target === 'ios-simulator')
+      console.log(
+        'Drag the .app onto a running iOS Simulator, or run `one dev --target ios-simulator` for development.',
+      )
     return
   }
   if (command === 'build' || command === 'export') {

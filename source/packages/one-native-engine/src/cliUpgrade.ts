@@ -78,8 +78,21 @@ export async function runOneUpgrade(
     console.log(`one v${current} (up to date)`)
     return
   }
+  // preview suffixes are commit hashes, so their order says nothing about age
+  const samePreview =
+    current.includes('-preview.') &&
+    target.startsWith(current.split('-preview.')[0] + '-preview.')
+  if (!options.to && !samePreview && Bun.semver.order(target, current) < 0) {
+    console.log(`one v${current} is newer than ${channel} (v${target}).`)
+    return
+  }
   if (options.check) {
-    console.log(`one v${current} -> v${target} available; run \`one upgrade\``)
+    const flags = options.to
+      ? ` --to ${target}`
+      : options.channel
+        ? ` --channel ${channel}`
+        : ''
+    console.log(`one v${current} -> v${target} available. Run \`one upgrade${flags}\`.`)
     return
   }
 

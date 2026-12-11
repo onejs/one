@@ -60,6 +60,7 @@ export function macOSSwiftFlags(inputs: NativeBundleOptions['macOSSwift']) {
 
 export function buildMacSwiftPackageDylib({
   output,
+  deploymentTarget = minimumMacOS,
   sdk,
   sources,
   name = 'OneSwiftPackages',
@@ -72,6 +73,7 @@ export function buildMacSwiftPackageDylib({
   debug = false,
 }: {
   output: string
+  deploymentTarget?: string
   sdk: string
   sources: readonly string[]
   name?: string
@@ -97,7 +99,7 @@ export function buildMacSwiftPackageDylib({
   const module = emitModule && join(emitModule, name + '.swiftmodule')
   if (headers.length)
     writeFileSync(bridge, headers.map((file) => '#import "' + file + '"\n').join(''))
-  const target = 'arm64-apple-macos' + minimumMacOS
+  const target = 'arm64-apple-macos' + deploymentTarget
   const hash = createHash('sha256')
     .update(sdk)
     .update(target)
@@ -173,7 +175,7 @@ export function buildMacSwiftPackageDylib({
       '-O2',
       '-DNDEBUG',
       '-fobjc-arc',
-      '-mmacosx-version-min=' + minimumMacOS,
+      '-mmacosx-version-min=' + deploymentTarget,
       '-c',
       eventsSource,
       '-o',

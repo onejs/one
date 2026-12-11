@@ -104,6 +104,7 @@ export async function assembleInstalledMacApp({
   ].map(([packageId, sources]) =>
     buildMacSwiftPackageDylib({
       output: packageOutput,
+      deploymentTarget: runtime.deploymentTarget,
       sdk: runtime.sdkPath,
       name: 'OneSwiftPackage_' + packageId,
       sources,
@@ -125,6 +126,7 @@ export async function assembleInstalledMacApp({
   ]
   const bundle = assembleMacOSApp({
     output,
+    deploymentTarget: runtime.deploymentTarget,
     appName,
     bundleId: manifest.ios.bundleId,
     notifications: manifest.notifications,
