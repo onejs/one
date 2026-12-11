@@ -92,14 +92,30 @@ function functionOf(type: SwiftType): { fn: Extract<SwiftType, { k: 'function' }
   return null
 }
 
-function swiftType(type: SwiftType): string {
-  if (type.k === 'optional') return `(${swiftType(type.t)})?`
-  if (type.k === 'function') return `${type.sendable ? '@Sendable ' : ''}(${type.params.map((p) => `${p.t.k === 'function' && p.t.escaping ? '@escaping ' : ''}${swiftType(p.t)}`).join(', ')})${type.async ? ' async' : ''}${type.throws ? ' throws' : ''} -> ${swiftType(type.result)}`
-  if (type.k === 'array') return `[${swiftType(type.t)}]`
-  if (type.k === 'dictionary') return `[${swiftType(type.key)}: ${swiftType(type.value)}]`
-  if (type.k === 'tuple') return `(${type.items.map((p) => `${p.label ? `${p.label}: ` : ''}${swiftType(p.t)}`).join(', ')})`
-  if (type.k === 'named') return namedText(type, swiftType)
+function swiftType(type: SwiftType, index?: Bridge['index']): string {
+  const render = (value: SwiftType) => swiftType(value, index)
+  if (type.k === 'optional') return `(${render(type.t)})?`
+  if (type.k === 'function') return `${type.sendable ? '@Sendable ' : ''}(${type.params.map((p) => `${p.t.k === 'function' && p.t.escaping ? '@escaping ' : ''}${render(p.t)}`).join(', ')})${type.async ? ' async' : ''}${type.throws ? ' throws' : ''} -> ${render(type.result)}`
+  if (type.k === 'array') return `[${render(type.t)}]`
+  if (type.k === 'dictionary') return `[${render(type.key)}: ${render(type.value)}]`
+  if (type.k === 'tuple') return `(${type.items.map((p) => `${p.label ? `${p.label}: ` : ''}${render(p.t)}`).join(', ')})`
+  if (type.k === 'named') {
+    const declaration = type.usr?.startsWith('c:objc(') ? index?.get(type.usr) : undefined
+    // declaration fragments can still carry the objective-c spelling after a swift rename.
+    if (declaration && !type.segments) {
+      const path = declaration.path.join('.')
+      if (type.name !== path && !type.name.endsWith(`.${path}`))
+        return namedText({ ...type, name: `${declaration.module}.${path}` }, render)
+    }
+    return namedText(type, render)
+  }
   return typeText(type)
+}
+
+function swiftPropertyType(type: SwiftType, index: Bridge['index']): string | undefined {
+  const spelling = swiftType(type, index)
+  // symbol graphs can expose the clang spelling of a property refined in swift.
+  return /\b__\w/.test(spelling) ? undefined : spelling
 }
 
 // a plain instance getter body, the only shape a key path can observe
@@ -231,6 +247,8 @@ export function emitModule(graph: Graph, bridge: Bridge, all: Map<string, Symbol
   const byUsr = new Map(graph.symbols.map((s) => [s.identifier.precise, s]))
   const ownerOf = new Map<string, string>()
   const requirements = new Set<string>()
+  // swift overrides can expose the inherited type instead of the objective-c redeclaration.
+  const overrides = new Set<string>()
   const members = new Map<string, string[]>()
   for (const rel of graph.relationships) {
     if (rel.kind === 'memberOf') {
@@ -238,6 +256,7 @@ export function emitModule(graph: Graph, bridge: Bridge, all: Map<string, Symbol
       members.set(rel.target, [...(members.get(rel.target) ?? []), rel.source])
     }
     if (rel.kind === 'requirementOf' || rel.kind === 'optionalRequirementOf') requirements.add(rel.source)
+    if (rel.kind === 'overrides') overrides.add(rel.source)
   }
   const entries: Entry[] = []
   const skipped: Skipped[] = []
@@ -463,7 +482,10 @@ export function emitModule(graph: Graph, bridge: Bridge, all: Map<string, Symbol
         const fetch = !fn ? ''
           : fn.optional ? `let v: ${swiftType(propertyType!)}; if c.has(0) { let f = try c.callback(0); v = ${closure} } else { v = nil }; `
           : `let f = try c.callback(0); let v: ${swiftType(fn.fn)} = ${closure}; `
-        const value = fn ? 'v' : 'try c.arg(0)'
+        const annotation = !fn && propertyType && usr.startsWith('c:objc(') && !overrides.has(usr)
+          ? swiftPropertyType(propertyType, bridge.index)
+          : undefined
+        const value = fn ? 'v' : annotation ? `(try c.arg(0) as ${annotation})` : 'try c.arg(0)'
         push({
           id: 0, key: `${usr}:set`, usr, owner, name: base, kind: 'set', isAsync: false, main, params: propertyType ? [{ label: '_', name: 'value', type: propertyType, optional: propertyType.k === 'optional', hasDefault: false }] : [], specialization, receiver,
           swift: guarded(propertyVersion, `${receiverFor(!!valueOwner, setOpen)}${fetch}${target} = ${value}${writeBack}; return c.void`),
@@ -857,7 +879,7 @@ ${methods.join('\n')}
     if (e.usr.startsWith('c:objc(')) e.observation = 'kvo'
     else if (bridge.index.get(e.receiver.usr ?? '')?.conformsTo?.includes(OBSERVABLE)) e.observation = 'tracking'
   }
-  const swift = renderSwift(graph.module, table, [...imports].sort(), conformancesOnly ? [] : selectedEntries, [...conformances, ...(conformancesOnly ? [] : openings)], () => emitProtocols(graph, bridge, all, exclude, skipped))
+  const swift = renderSwift(graph.module, table, [...imports].sort(), conformancesOnly ? [] : selectedEntries, [...conformances, ...(conformancesOnly ? [] : openings)], bridge.index, overrides, () => emitProtocols(graph, bridge, all, exclude, skipped))
   const body = swift.replace(/^import \S+\n/gm, '')
   return { module: graph.module, entries: selectedEntries, skipped, swift: swift.replace(/^import (\S+)\n/gm, (line, module) =>
     module === 'Foundation' || module === 'One' || module === graph.module || new RegExp(`\\b${module}\\.`).test(body) ||
@@ -906,7 +928,7 @@ const CHUNK = 200
 // delegate setter fill one slot. out parameters take no argument.
 const argumentNames = (e: Entry) => e.kind === 'set' ? [e.name] : e.params.filter((p) => !p.out).map((p) => p.name)
 
-function renderSwift(module: string, table: string, imports: string[], entries: Entry[], conformances: string[], protocols: () => string) {
+function renderSwift(module: string, table: string, imports: string[], entries: Entry[], conformances: string[], index: Bridge['index'], overrides: ReadonlySet<string>, protocols: () => string) {
   // range dispatch requires numeric order even when the SDK prunes symbols.
   entries = [...entries].sort((a, b) => a.id - b.id)
   const name = `OneSDK_${module}`
@@ -934,8 +956,12 @@ ${slice.map((e) => `    case ${e.id}: ${e.main ? `return try await { @MainActor 
     if (!e.observation || !e.receiver) return []
     const type = swiftType(e.receiver)
     const path = String.fromCharCode(92) + type + '.' + member(e.name)
+    const annotation = e.observation === 'kvo' && e.returns && !overrides.has(e.usr)
+      ? swiftPropertyType(e.returns, index)
+      : undefined
+    const keyPath = annotation ? `${path} as KeyPath<${type}, ${annotation}>` : path
     const swift = e.swift.replace(observedGetter(e),
-      `let o: ${type} = try c.receiver(); return try OneSDKObservations.${e.observation}(o, ${path}, emit)`)
+      `let o: ${type} = try c.receiver(); return try OneSDKObservations.${e.observation}(o, ${keyPath}, emit)`)
     return swift === e.swift ? [] : [{ ...e, swift }]
   })
   const observations: string[] = []

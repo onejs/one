@@ -1,13 +1,12 @@
 import { useMemo, useRef, useState } from 'react'
 import { Pressable, ScrollView, Text } from 'react-native'
-import {
-  NotificationCenter,
-  NSNotification_Name,
-  Progress,
-  ProgressManager,
-  type Notification,
-} from 'one/ios/Foundation'
+import { NotificationCenter } from 'one/ios/Foundation/NotificationCenter'
+import { NSNotification_Name } from 'one/ios/Foundation/NSNotification_Name'
+import { Progress } from 'one/ios/Foundation/Progress'
+import { ProgressManager } from 'one/ios/Foundation/ProgressManager'
+import type { Notification } from 'one/ios/Foundation'
 import { useSDKProperty, useSDKSequence, type SDKState } from 'one/ios-runtime'
+import 'one/ios/Foundation/Notification'
 
 const describe = (state: SDKState<unknown>) =>
   state.status === 'error' ? `error ${state.error.message}` : String(state.value ?? 'pending')

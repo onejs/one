@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { One } from 'one'
-import { UICalendarSelectionSingleDate, UICalendarView } from 'one/ios/UIKit'
+import { UICalendarSelectionSingleDate } from 'one/ios/UIKit/UICalendarSelectionSingleDate'
+import { UICalendarView } from 'one/ios/UIKit/UICalendarView'
+import 'one/ios/Foundation/DateComponents'
 
 // a UIKit view built entirely through the generated SDK bindings, placed by the one
 // shared UIKit host: standalone in a React Native box, then composed in a SwiftUI stack.

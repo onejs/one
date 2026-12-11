@@ -1,12 +1,12 @@
 {
   "name": "test-native-features",
-  "version": "2.18.0",
+  "version": "2.14.0",
   "type": "module",
   "private": true,
   "scripts": {
     "build:web": "one build",
-    "dev": "one dev",
-    "ios": "one run:ios",
+    "dev": "bun scripts/prepare-ios-sdk.ts && one dev",
+    "ios": "bun scripts/prepare-ios-sdk.ts && one run:ios",
     "prebuild:native": "bun scripts/prebuild-native.ts",
     "test-peach:one-native-android": "bun scripts/one-native-conformance.peach.ts",
     "test-ios": "bun run test-ios:dev && bun run test-ios:prod",

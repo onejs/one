@@ -1,4 +1,4 @@
-import { UIApplication } from 'one/ios/UIKit'
+import { UIApplication } from 'one/ios/UIKit/UIApplication'
 import OneNativeKeepAwake from './one-native-keep-awake.shared'
 
 async function readNativeState(): Promise<boolean> {

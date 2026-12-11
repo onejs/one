@@ -1,9 +1,15 @@
 import { useRef, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
-import { CBCentralManager } from 'one/ios/CoreBluetooth'
-import { HKHealthStore, HKObjectType, HKQuantityTypeIdentifier } from 'one/ios/HealthKit'
-import { WeatherService } from 'one/ios/WeatherKit'
-import { LanguageModelSession, SystemLanguageModel } from 'one/ios/FoundationModels'
+import { CBCentralManager } from 'one/ios/CoreBluetooth/CBCentralManager'
+import { HKHealthStore } from 'one/ios/HealthKit/HKHealthStore'
+import { HKObjectType } from 'one/ios/HealthKit/HKObjectType'
+import { HKQuantityTypeIdentifier } from 'one/ios/HealthKit/HKQuantityTypeIdentifier'
+import { WeatherService } from 'one/ios/WeatherKit/WeatherService'
+import { LanguageModelSession } from 'one/ios/FoundationModels/LanguageModelSession'
+import { SystemLanguageModel } from 'one/ios/FoundationModels/SystemLanguageModel'
+import 'one/ios/HealthKit/HKQuantityType'
+import 'one/ios/WeatherKit/WeatherAttribution'
+import 'one/ios/FoundationModels/GeneratedContent'
 
 // one call into each of four frameworks of different shapes, through the
 // bindings prebuild generates from the sdk

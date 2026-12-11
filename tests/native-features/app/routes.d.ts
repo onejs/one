@@ -181,7 +181,6 @@ declare module 'one' {
         | `/one-native-secure-store`
         | `/one-native-share`
         | `/one-native-share-empty`
-        | `/one-native-share-target`
         | `/one-native-sheet`
         | `/one-native-source`
         | `/one-native-speech`

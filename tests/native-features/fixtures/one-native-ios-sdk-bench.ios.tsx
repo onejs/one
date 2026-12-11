@@ -1,13 +1,20 @@
 import { useMemo, useState } from 'react'
 import { Pressable, ScrollView, Text } from 'react-native'
 import { NitroModules } from 'react-native-nitro-modules'
-import { Bundle, Data, ProcessInfo, Progress, UserDefaults } from 'one/ios/Foundation'
-import { HKObjectType, HKQuantityTypeIdentifier } from 'one/ios/HealthKit'
-import { NSCoder, UIGraphicsSetPDFContextDestinationForRect } from 'one/ios/UIKit'
+import { Bundle } from 'one/ios/Foundation/Bundle'
+import { Data } from 'one/ios/Foundation/Data'
+import { ProcessInfo } from 'one/ios/Foundation/ProcessInfo'
+import { Progress } from 'one/ios/Foundation/Progress'
+import { UserDefaults } from 'one/ios/Foundation/UserDefaults'
+import { HKObjectType } from 'one/ios/HealthKit/HKObjectType'
+import { HKQuantityTypeIdentifier } from 'one/ios/HealthKit/HKQuantityTypeIdentifier'
+import { NSCoder } from 'one/ios/UIKit/NSCoder'
+import { UIGraphicsSetPDFContextDestinationForRect } from 'one/ios/UIKit/UIGraphicsSetPDFContextDestinationForRect'
 import { useSDKProperty } from 'one/ios-runtime'
 import type { OneStorage } from '../../../packages/one/src/platform/specs/OneStorage.nitro'
 import type { OneBattery } from '../../../packages/one/src/platform/specs/OneBattery.nitro'
 import type { OneUpdates } from '../../../packages/one/src/platform/specs/OneUpdates.nitro'
+import 'one/ios/HealthKit/HKQuantityType'
 
 const iterations = 10000
 function allocatedBytes(): number | undefined {

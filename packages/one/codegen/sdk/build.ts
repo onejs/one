@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { transform } from 'esbuild'
 import { compactFacade } from './compact'
 import { splitFacade, facadeEntryGroups, type SDKEntryGroup } from './split-facade'
+import type { importedBindings } from './selection'
 
 const dir = dirname(fileURLToPath(import.meta.url))
 const fingerprintPath = join(dir, 'fingerprint.ts')
@@ -82,11 +83,18 @@ export async function buildSdkApp(
 
 // preserve the full framework registry while splitting only per-class imports used by One.
 export async function buildIosFacades(
-  outdir = join(dir, '../../dist/esm/ios')
+  outdir = join(dir, '../../dist/esm/ios'),
+  appBindings?: ReturnType<typeof importedBindings>
 ): Promise<number> {
   const bindings = join(dir, '../../ios-bindings')
   const facades = readdirSync(bindings).filter((name) => name.endsWith('.ts'))
   const selectedByFramework = perClassSdkImports()
+  for (const [framework, symbols] of appBindings ?? []) {
+    if (!symbols) continue
+    const selected = selectedByFramework.get(framework) ?? new Set<string>()
+    for (const symbol of symbols) selected.add(symbol)
+    selectedByFramework.set(framework, selected)
+  }
   const entryGroups: Record<string, Record<string, SDKEntryGroup>> = {}
   rmSync(outdir, { recursive: true, force: true })
   mkdirSync(outdir, { recursive: true })

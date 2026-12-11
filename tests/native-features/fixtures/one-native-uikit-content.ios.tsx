@@ -1,21 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { One } from 'one'
-import {
-  NSCollectionLayoutDimension,
-  NSCollectionLayoutGroup,
-  NSCollectionLayoutItem,
-  NSCollectionLayoutSection,
-  NSCollectionLayoutSize,
-  NSDiffableDataSourceSnapshot,
-  UICollectionView,
-  UICollectionViewCompositionalLayout,
-  UICollectionViewDiffableDataSource,
-  UITableView,
-  UITableViewDiffableDataSource,
-  UIStackView,
-  UIView,
-} from 'one/ios/UIKit'
+import { NSCollectionLayoutDimension } from 'one/ios/UIKit/NSCollectionLayoutDimension'
+import { NSCollectionLayoutGroup } from 'one/ios/UIKit/NSCollectionLayoutGroup'
+import { NSCollectionLayoutItem } from 'one/ios/UIKit/NSCollectionLayoutItem'
+import { NSCollectionLayoutSection } from 'one/ios/UIKit/NSCollectionLayoutSection'
+import { NSCollectionLayoutSize } from 'one/ios/UIKit/NSCollectionLayoutSize'
+import { NSDiffableDataSourceSnapshot } from 'one/ios/UIKit/NSDiffableDataSourceSnapshot'
+import { UICollectionView } from 'one/ios/UIKit/UICollectionView'
+import { UICollectionViewCompositionalLayout } from 'one/ios/UIKit/UICollectionViewCompositionalLayout'
+import { UICollectionViewDiffableDataSource } from 'one/ios/UIKit/UICollectionViewDiffableDataSource'
+import { UITableView } from 'one/ios/UIKit/UITableView'
+import { UITableViewDiffableDataSource } from 'one/ios/UIKit/UITableViewDiffableDataSource'
+import { UIStackView } from 'one/ios/UIKit/UIStackView'
+import { UIView } from 'one/ios/UIKit/UIView'
 
 // react content inside sdk-built uikit containers: a compositional collection and a
 // table show UIKitContent cells through diffable sources, and a stack shows onView
