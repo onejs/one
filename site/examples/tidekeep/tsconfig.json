@@ -1,4 +1,0 @@
-{
-  "extends": "one/tsconfig/app",
-  "include": ["app", "game", "components", "one.config.ts", "asset-types.d.ts"]
-}
