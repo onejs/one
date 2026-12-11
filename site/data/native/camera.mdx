@@ -142,6 +142,8 @@ media services reset, it restarts; any other runtime error reports `failed`.
 
 ## Shade the live preview
 
+Build a [live highlight warning](/docs/guides-camera-effects) that marks bright areas with a shader and measures them in a JavaScript worker.
+
 Place the camera inside `UI.ShaderEffect` and sample it with
 `sample_content(uv)`. iOS and Android can sample the live camera on the GPU.
 The shader changes the preview. Photos still come from the camera session.

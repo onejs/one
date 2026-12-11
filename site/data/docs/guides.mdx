@@ -16,6 +16,7 @@ description: "Step-by-step guides for One's runtime architecture, CSS, deploymen
   <Card href="/docs/guides-dark-mode" title="Light and dark mode" category="Styling" />
   <Card href="/docs/guides-ios-ui-liquid-glass" title="Native iOS UI and Liquid Glass" category="UI" />
   <Card href="/docs/guides-graphics-and-3d" title="Graphics, 2D Canvas, and 3D" category="Graphics" />
+  <Card href="/docs/guides-camera-effects" title="Camera effects and background frame processing" category="Media" />
   <Card href="/docs/guides-images" title="Images and ?imagedata" category="Media" />
   <Card href="/docs/guides-open-graph" title="Dynamic OpenGraph images" category="SEO" />
   <Card href="/docs/guides-local-first-data" title="Local-first data, SQLite, and sync" category="Data" />
