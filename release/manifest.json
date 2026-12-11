@@ -1,10 +1,10 @@
 {
-  "version": "3.2.7",
+  "version": "3.2.8",
   "distTag": "latest",
   "origin": "https://r2.rnxsim.com",
   "pin": {
     "format": 1,
-    "sourceCommit": "30794429593d7fcdfd6ef40615caf6265fcfdf9c",
+    "sourceCommit": "f0f9d4db517a8308c9c110cc7db23e81b019651f",
     "artifacts": [
       {
         "name": "one-native-compiler-0.0.0.tgz",
@@ -13,76 +13,73 @@
       },
       {
         "name": "one-runtime-iphoneos-arm64-0.0.0.tgz",
-        "size": 166856618,
-        "sha256": "f650f7e736cdd73ddb0fd340e162484f51eb34c3d44fe233591694c3dc3ec1cf"
+        "size": 166856864,
+        "sha256": "a01974435ebd0fbb882fcfc10d5aa12991791116441d326ca6fb50ba42059291"
       },
       {
         "name": "one-runtime-iphonesimulator-arm64-0.0.0.tgz",
-        "size": 167375782,
-        "sha256": "3a19419cb083c61022d918d8a90392ed956bcc043775e149d178daeb221a2557"
+        "size": 167375943,
+        "sha256": "2eb9d81ac825006a402bebd7c6fa1c987c0cc85e73f34705de17247437ee133a"
       },
       {
         "name": "one-runtime-macosx-arm64-0.0.0.tgz",
-        "size": 112778687,
-        "sha256": "75c5cc203fef67b877957c331cde0f031ce2acbac44f4581287a4f224b50c6da"
+        "size": 112708271,
+        "sha256": "7ca138746d78331021bc499c7066caf6c1d60fbfd68b568a4a8bc0b22fd62251"
       },
       {
         "name": "one-runtime-android-arm64-0.0.0.tgz",
-        "size": 237315079,
-        "sha256": "c4832a34e6c8dcc36b6cb85dc528d23090fbf1ae497f6b0c99f54026bb5d987f"
+        "size": 237314921,
+        "sha256": "a44d04542441d75e06601ab84650636f6095da2daf2fa6c5b0588da1febcb86a"
       },
       {
-        "name": "one-headless-runtime-c819dc19797b880b.tgz",
-        "size": 3677200,
-        "sha256": "fa45dc90004f8e867fb43f6c80823e036b067696c815928c2897bda2234087b7"
+        "name": "one-headless-runtime-629d5a70f4880b9f.tgz",
+        "size": 3677173,
+        "sha256": "09b18ca7ccefe7c3204d3b2b4e799127efc2617953ddd366e8c613dc035c50e6"
       },
       {
-        "name": "one-stage-runtime-61fe1bd96ffcdb9f.tgz",
-        "size": 3959983,
-        "sha256": "800ea939308142c5f09498054697c1c4efefc6ba7059d6c9b5a8b9237cbd87d6"
+        "name": "one-stage-runtime-56d99eeb734857fc.tgz",
+        "size": 3959950,
+        "sha256": "949fca5643edad7b3d0ae0d94842ac494326472134e611e187f34df3aa1619d5"
       }
     ],
     "runtimes": [
       {
         "sdk": "iphoneos",
-        "fingerprint": "8d9aedc559c4c8dbd6e12aa69c01d341650b11cdcfc4b5ba4cb9d5839e6ec7e9",
-        "archive": "f650f7e736cdd73ddb0fd340e162484f51eb34c3d44fe233591694c3dc3ec1cf"
+        "fingerprint": "206e73dffb06ab1843ffb1b70a6d5c98186d3350330db507713e2e1d328f7f55",
+        "archive": "a01974435ebd0fbb882fcfc10d5aa12991791116441d326ca6fb50ba42059291"
       },
       {
         "sdk": "iphonesimulator",
-        "fingerprint": "3cd3b647dd17c86ce778ad69959222ba9111530c7f4457427b2c4338206b3dd1",
-        "archive": "3a19419cb083c61022d918d8a90392ed956bcc043775e149d178daeb221a2557"
+        "fingerprint": "0564ae00dc068ac1f5a6062d6774933d1235f9440ed1303824936fb71565da06",
+        "archive": "2eb9d81ac825006a402bebd7c6fa1c987c0cc85e73f34705de17247437ee133a"
       },
       {
         "sdk": "macosx",
-        "fingerprint": "78533a00b45b3d5b409e13a6b95cfe0f3f31ecbc35883c79ac34f106fab8b0a2",
-        "archive": "75c5cc203fef67b877957c331cde0f031ce2acbac44f4581287a4f224b50c6da"
+        "fingerprint": "44bb01467a7106023537753e97ba8cfca77d8f354f4ad75b6efc4caba649aa22",
+        "archive": "7ca138746d78331021bc499c7066caf6c1d60fbfd68b568a4a8bc0b22fd62251"
       },
       {
         "sdk": "android",
-        "fingerprint": "f3089294dcc20f63aaf0ff224f2730152060da5d0969ba99612fa9f2b507dbe6",
-        "archive": "c4832a34e6c8dcc36b6cb85dc528d23090fbf1ae497f6b0c99f54026bb5d987f"
+        "fingerprint": "aab4fb9d3921238d1b50c6a659aa50ae923ce009bbb54caa8fcf3a89f3258189",
+        "archive": "a44d04542441d75e06601ab84650636f6095da2daf2fa6c5b0588da1febcb86a"
       }
-    ],
-    "peachControls": {
-      "sha256": "9fcf99a0a1ef73fde8c60aa4cf9b05ec337afa326d1199e862a409b907863226"
-    }
+    ]
   },
   "executables": [
     {
       "name": "one-darwin-arm64",
       "size": 156070386,
-      "sha256": "78ebde73a411ed49a88d5d623509448e07d3bd47618d9b8a5576fc189ab28ab8"
+      "sha256": "e744ad0d3525b574090e87f930cd4df5ca07a54fd99dea77bc84f6487bc3eea9"
     },
     {
       "name": "one-linux-x64",
       "size": 179755768,
-      "sha256": "f18f324cdaef1deddb984ae83fd195df4701fc9863d350e83687e36e04115d96"
+      "sha256": "4f96af410e3fdbe4c9e9bbdeb56fb80b5a161b513ed11eba3870461c123650f6"
     },
     {
       "name": "one-linux-arm64",
       "size": 180276864,
-      "sha256": "4fa6f8646d200d9c53215048de4270721e30b176024741256a2ab38bce5855ac"
+      "sha256": "e44fced86de969d5e8bb1e3dc6afb1b1b1342c82c2a673f1cc8c1a3e6cc18972"
     }
   ]
 }

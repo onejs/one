@@ -1168,13 +1168,14 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
   const auto root = styleNode(host, host.container());
   const QueryEnvironment env = cssQueryEnvironment(host);
   style->queries.setEnvironment(env);
-  const Element* html = nullptr;
+  // a node, not an Element*: generated content can grow the document and move its elements
+  Node html;
   if (viewport >= 0 && viewport == style->virtualBody) {
     for (int slot = host.firstChild(viewport); slot >= 0;
          slot = host.nextSibling(slot)) {
       const auto* element = style->document.elementAt(slot);
       if (!element || style->document.atoms().text(element->tag) != "html") continue;
-      html = element;
+      html = element->node;
       break;
     }
   }
@@ -1185,9 +1186,9 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
     StyleInputs inputs;
     bool explicitDocument, layout = false, transform = false, countersChanged = false;
     std::vector<Node> markers;
-  } applied{host, root, host.now(), {}, html != nullptr, generated || fontsChanged};
+  } applied{host, root, host.now(), {}, bool(html), generated || fontsChanged};
   StyleRestyleContext context;
-  context.root = html ? html->node : root;
+  context.root = html ? html : root;
   context.data = &applied;
   auto& inputs = applied.inputs;
   inputs.zeroAdvance = [&host](std::string_view family, double size, double weight, bool italic)
@@ -1481,7 +1482,8 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
                         applied.layout, applied.transform);
     }
   }
-  style->viewport.update(host, style->document, viewport, html, applied.layout, applied.transform);
+  style->viewport.update(host, style->document, viewport, style->document.element(html),
+                         applied.layout, applied.transform);
   style->vectors.apply(host, style->document, applied.layout, applied.transform);
   inputs.query = env;
   inputs.dark = env.dark;

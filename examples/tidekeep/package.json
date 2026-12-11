@@ -9,7 +9,7 @@
     "export": "one export"
   },
   "dependencies": {
-    "one": "3.2.7",
+    "one": "3.2.8",
     "typegpu": "0.12.7"
   },
   "devDependencies": {
