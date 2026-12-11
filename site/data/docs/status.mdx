@@ -3,14 +3,13 @@ title: "Status"
 description: "Where each platform, UI area, runtime, and agent tool stands in One."
 ---
 
-Where One stands on web, mobile, desktop, graphics and agent tooling.
+One is in alpha. This page shows where it stands on web, mobile, desktop, graphics and agent tooling. iOS is furthest along, web and macOS follow, then Android, then Linux.
 
 ---
 
 #### Stages, from least to most stable
 
-- <Status is="early" /> · <Status is="developing" /> · <Status is="mostly-stable" /> ·
-  <Status is="stable" />
+<Status is="experimental" /> · <Status is="early" /> · <Status is="developing" /> · <Status is="mostly-stable" /> · <Status is="stable" />
 
 ---
 
@@ -18,12 +17,12 @@ Where One stands on web, mobile, desktop, graphics and agent tooling.
 
 | Target | Status | Details |
 | --- | --- | --- |
-| Web (DOM + Bun bundler) | <Status is="stable" /> | SSR, SSG, SPA, API routes, Node/Bun/Cloudflare/Vercel/static output. |
 | iOS (UIKit + SwiftUI + shared core) | <Status is="mostly-stable" /> | Compiled native host, adaptive `one/ui` overlays, Swift routes, StoreKit 2 purchases, signed OTA updates. |
-| macOS (AppKit + multi-window desktop) | <Status is="mostly-stable" /> | `_desktop.ts` windows, native menus, docked windows, keyboard commands. |
-| Android (Compose + shared core) | <Status is="developing" /> | Material 3 controls (`Switch`, `Slider`, `Toggle`, `Progress`, `Spinner`), native overlays, floating selection `ActionMode`, Compose routes, Play Billing. |
-| Linux (GTK + shared core) | <Status is="developing" /> | Desktop host, GTK right-click menus, CSS cursors, window state persistence, keyboard events, clipboard, document picker, `one test --target linux`. |
-| Windows (Composition host + shared core) | <Status is="early" /> | Beta. Apps run correctly; installed release builds and GPU scroll timing are still in progress. |
+| Web (DOM + Bun bundler) | <Status is="developing" /> | SSR, SSG, SPA, API routes, Node/Bun/Cloudflare/Vercel/static output. |
+| macOS (AppKit + multi-window desktop) | <Status is="developing" /> | `_desktop.ts` windows, native menus, docked windows, keyboard commands. |
+| Android (Compose + shared core) | <Status is="early" /> | Material 3 controls (`Switch`, `Slider`, `Toggle`, `Progress`, `Spinner`), native overlays, floating selection `ActionMode`, Compose routes, Play Billing. |
+| Linux (GTK + shared core) | <Status is="experimental" /> | Desktop host, GTK right-click menus, CSS cursors, window state persistence, keyboard events, clipboard, document picker, `one test --target linux`. |
+| Windows (Composition host + shared core) | <Status is="experimental" /> | Apps run correctly; installed release builds and GPU scroll timing are still in progress. |
 | Stage (Canvas worker renderer) | <Status is="developing" /> | Offscreen worker layout/paint with mirrored DOM accessibility and WGSL screen effects. |
 
 ---

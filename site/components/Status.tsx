@@ -1,6 +1,10 @@
 import { Badge, type BadgeVariant } from '../features/docs/Badge'
 
 const badgeStatuses = {
+  experimental: {
+    theme: 'red',
+    text: 'Experimental',
+  },
   stable: {
     theme: 'green',
     text: 'Stable',
@@ -14,7 +18,7 @@ const badgeStatuses = {
     text: 'Developing',
   },
   early: {
-    theme: 'red',
+    theme: 'orange',
     text: 'Early',
   },
 } as const satisfies Record<string, { theme: BadgeVariant; text: string }>
