@@ -340,7 +340,7 @@ if (host) createRoot(host).render(<OneAmpEmbed />)
 }
 
 async function buildTidekeep() {
-  const srcRoot = join(siteRoot, 'examples/tidekeep')
+  const srcRoot = join(siteRoot, '../examples/tidekeep')
   execFileSync(
     'bun',
     ['run', 'export', '--base-path', '/demos/tidekeep'],

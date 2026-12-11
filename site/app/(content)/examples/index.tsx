@@ -99,7 +99,7 @@ export default function ExamplesPage() {
                     3D &amp; games docs →
                   </Link>
                   <a
-                    href="https://github.com/onejs/one/tree/main/site/examples/tidekeep"
+                    href="https://github.com/onejs/one/tree/main/examples/tidekeep"
                     {...docLink}
                   >
                     View source →
