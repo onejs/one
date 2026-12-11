@@ -1,7 +1,7 @@
+import { isValidElement, useSyncExternalStore, type ReactElement } from 'react'
 import { FormContext, useFormRoot } from './fieldContext'
 import { renderPart, type PartProps } from './parts'
 import type { FormOwnProps, FormValues } from './fieldTypes'
-import type { ReactElement } from 'react'
 
 // a `form` that leaves validation to its Fields (`novalidate`), so the
 // browser's bubbles never show. a submit validates every field, focuses the
@@ -18,6 +18,7 @@ export type {
 
 type FormState = Record<string, never>
 const STATE: FormState = {}
+const subscribe = () => () => {}
 
 export type FormRootProps<Values extends FormValues = FormValues> = Omit<
   PartProps<FormState>,
@@ -36,12 +37,28 @@ export function Root({
   ...props
 }: FormRootProps): ReactElement {
   const form = useFormRoot({ validationMode, errors, onFormSubmit, actionsRef })
+  const hydrated = useSyncExternalStore(
+    subscribe,
+    () => true,
+    () => false,
+  )
+  const renderProps = isValidElement(props.render) ? props.render.props : undefined
+  // inert blocks interaction, and dialog prevents a native request from an external submitter.
+  const inert =
+    !hydrated &&
+    onFormSubmit !== undefined &&
+    props.action == null &&
+    props.method == null &&
+    renderProps?.action == null &&
+    renderProps?.method == null
   return (
     <FormContext value={form}>
       {renderPart(
         'form',
         STATE,
         {
+          inert: inert || undefined,
+          method: inert ? 'dialog' : undefined,
           noValidate: true,
           onSubmit: (event) => {
             event.preventDefault()
