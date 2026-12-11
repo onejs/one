@@ -365,6 +365,7 @@ export const DOC_SECTIONS: readonly DocSection[] = [
           { title: 'Light and Dark mode', route: '/docs/guides-dark-mode' },
           { title: 'Native iOS UI and Liquid Glass', route: '/docs/guides-ios-ui-liquid-glass' },
           { title: 'Graphics, 2D Canvas, and 3D', route: '/docs/guides-graphics-and-3d' },
+          { title: 'Camera effects', route: '/docs/guides-camera-effects' },
           { title: 'Images and ?imagedata', route: '/docs/guides-images' },
           { title: 'Dynamic OpenGraph images', route: '/docs/guides-open-graph' },
         ],
