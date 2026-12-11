@@ -112,6 +112,12 @@ function swiftType(type: SwiftType, index?: Bridge['index']): string {
   return typeText(type)
 }
 
+function swiftPropertyType(type: SwiftType, index: Bridge['index']): string | undefined {
+  const spelling = swiftType(type, index)
+  // symbol graphs can expose the clang spelling of a property refined in swift.
+  return /\b__\w/.test(spelling) ? undefined : spelling
+}
+
 // a plain instance getter body, the only shape a key path can observe
 function observedGetter(e: Entry) {
   return `let o: ${swiftType(e.receiver!)} = try c.receiver(); return c.out(${e.main ? 'await ' : ''}o.${member(e.name)})`
@@ -241,6 +247,8 @@ export function emitModule(graph: Graph, bridge: Bridge, all: Map<string, Symbol
   const byUsr = new Map(graph.symbols.map((s) => [s.identifier.precise, s]))
   const ownerOf = new Map<string, string>()
   const requirements = new Set<string>()
+  // swift overrides can expose the inherited type instead of the objective-c redeclaration.
+  const overrides = new Set<string>()
   const members = new Map<string, string[]>()
   for (const rel of graph.relationships) {
     if (rel.kind === 'memberOf') {
@@ -248,6 +256,7 @@ export function emitModule(graph: Graph, bridge: Bridge, all: Map<string, Symbol
       members.set(rel.target, [...(members.get(rel.target) ?? []), rel.source])
     }
     if (rel.kind === 'requirementOf' || rel.kind === 'optionalRequirementOf') requirements.add(rel.source)
+    if (rel.kind === 'overrides') overrides.add(rel.source)
   }
   const entries: Entry[] = []
   const skipped: Skipped[] = []
@@ -473,8 +482,10 @@ export function emitModule(graph: Graph, bridge: Bridge, all: Map<string, Symbol
         const fetch = !fn ? ''
           : fn.optional ? `let v: ${swiftType(propertyType!)}; if c.has(0) { let f = try c.callback(0); v = ${closure} } else { v = nil }; `
           : `let f = try c.callback(0); let v: ${swiftType(fn.fn)} = ${closure}; `
-        const value = fn ? 'v'
-          : propertyType && usr.startsWith('c:objc(') ? `(try c.arg(0) as ${swiftType(propertyType, bridge.index)})` : 'try c.arg(0)'
+        const annotation = !fn && propertyType && usr.startsWith('c:objc(') && !overrides.has(usr)
+          ? swiftPropertyType(propertyType, bridge.index)
+          : undefined
+        const value = fn ? 'v' : annotation ? `(try c.arg(0) as ${annotation})` : 'try c.arg(0)'
         push({
           id: 0, key: `${usr}:set`, usr, owner, name: base, kind: 'set', isAsync: false, main, params: propertyType ? [{ label: '_', name: 'value', type: propertyType, optional: propertyType.k === 'optional', hasDefault: false }] : [], specialization, receiver,
           swift: guarded(propertyVersion, `${receiverFor(!!valueOwner, setOpen)}${fetch}${target} = ${value}${writeBack}; return c.void`),
@@ -865,7 +876,7 @@ ${methods.join('\n')}
     if (e.usr.startsWith('c:objc(')) e.observation = 'kvo'
     else if (bridge.index.get(e.receiver.usr ?? '')?.conformsTo?.includes(OBSERVABLE)) e.observation = 'tracking'
   }
-  const swift = renderSwift(graph.module, table, [...imports].sort(), conformancesOnly ? [] : entries, [...conformances, ...(conformancesOnly ? [] : openings)], bridge.index, () => emitProtocols(graph, bridge, all, exclude, skipped))
+  const swift = renderSwift(graph.module, table, [...imports].sort(), conformancesOnly ? [] : entries, [...conformances, ...(conformancesOnly ? [] : openings)], bridge.index, overrides, () => emitProtocols(graph, bridge, all, exclude, skipped))
   const body = swift.replace(/^import \S+\n/gm, '')
   return { module: graph.module, entries, skipped, swift: swift.replace(/^import (\S+)\n/gm, (line, module) =>
     module === 'Foundation' || module === 'One' || module === graph.module || new RegExp(`\\b${module}\\.`).test(body) ||
@@ -914,7 +925,7 @@ const CHUNK = 200
 // delegate setter fill one slot. out parameters take no argument.
 const argumentNames = (e: Entry) => e.kind === 'set' ? [e.name] : e.params.filter((p) => !p.out).map((p) => p.name)
 
-function renderSwift(module: string, table: string, imports: string[], entries: Entry[], conformances: string[], index: Bridge['index'], protocols: () => string) {
+function renderSwift(module: string, table: string, imports: string[], entries: Entry[], conformances: string[], index: Bridge['index'], overrides: ReadonlySet<string>, protocols: () => string) {
   // range dispatch requires numeric order even when the SDK prunes symbols.
   entries = [...entries].sort((a, b) => a.id - b.id)
   const name = `OneSDK_${module}`
@@ -942,9 +953,10 @@ ${slice.map((e) => `    case ${e.id}: ${e.main ? `return try await { @MainActor 
     if (!e.observation || !e.receiver) return []
     const type = swiftType(e.receiver)
     const path = String.fromCharCode(92) + type + '.' + member(e.name)
-    const keyPath = e.observation === 'kvo' && e.returns
-      ? `${path} as KeyPath<${type}, ${swiftType(e.returns, index)}>`
-      : path
+    const annotation = e.observation === 'kvo' && e.returns && !overrides.has(e.usr)
+      ? swiftPropertyType(e.returns, index)
+      : undefined
+    const keyPath = annotation ? `${path} as KeyPath<${type}, ${annotation}>` : path
     const swift = e.swift.replace(observedGetter(e),
       `let o: ${type} = try c.receiver(); return try OneSDKObservations.${e.observation}(o, ${keyPath}, emit)`)
     return swift === e.swift ? [] : [{ ...e, swift }]

@@ -11,31 +11,31 @@ export class LSLinkSecurityManager extends SDKHandle {
    * class var shared: LSLinkSecurityManager { get }
    * @availability iOS 27.0+
    */
-  static get shared(): LSLinkSecurityManager { return callSDK<LSLinkSecurityManager>("LinkSecurity_b5eb58e8fbc80277", 2188840588314237, undefined, []); }
+  static get shared(): LSLinkSecurityManager { return callSDK<LSLinkSecurityManager>("LinkSecurity_0f4b49c48ef7ed4b", 2188840588314237, undefined, []); }
   /**
    * func addFlaggedURL(_ url: URL)
    * @availability iOS 27.0+
    */
-  addFlaggedURL(url: string): void { return callSDK<void>("LinkSecurity_b5eb58e8fbc80277", 3028996300277995, this, [url]); }
+  addFlaggedURL(url: string): void { return callSDK<void>("LinkSecurity_0f4b49c48ef7ed4b", 3028996300277995, this, [url]); }
   /**
    * func addFlaggedURLs(_ urls: [URL])
    * @availability iOS 27.0+
    */
-  addFlaggedURLs(urls: Array<string>): void { return callSDK<void>("LinkSecurity_b5eb58e8fbc80277", 195725406213061, this, [urls]); }
+  addFlaggedURLs(urls: Array<string>): void { return callSDK<void>("LinkSecurity_0f4b49c48ef7ed4b", 195725406213061, this, [urls]); }
   /**
    * func isFlaggedURL(_ url: URL) async -> Bool
    * @availability iOS 27.0+
    */
-  checkIsFlaggedURL(url: string, completion: ((arg0: boolean) => void)): void { return callSDK<void>("LinkSecurity_b5eb58e8fbc80277", 4379602631084500, this, [url, completion], [null,{"callback":{"out":[]}}]); }
+  checkIsFlaggedURL(url: string, completion: ((arg0: boolean) => void)): void { return callSDK<void>("LinkSecurity_0f4b49c48ef7ed4b", 4379602631084500, this, [url, completion], [null,{"callback":{"out":[]}}]); }
   /** init() */
-  static init(): LSLinkSecurityManager { return callSDK<LSLinkSecurityManager>("LinkSecurity_b5eb58e8fbc80277", 3060830665219899, undefined, []); }
+  static init(): LSLinkSecurityManager { return callSDK<LSLinkSecurityManager>("LinkSecurity_0f4b49c48ef7ed4b", 3060830665219899, undefined, []); }
   /**
    * var hasFlaggedURLs: Bool { get }
    * @availability iOS 27.0+
    */
-  get hasFlaggedURLs(): boolean { return callSDK<boolean>("LinkSecurity_b5eb58e8fbc80277", 3518410802988802, this, []); }
+  get hasFlaggedURLs(): boolean { return callSDK<boolean>("LinkSecurity_0f4b49c48ef7ed4b", 3518410802988802, this, []); }
   declare readonly $type: { "c:objc(cs)LSLinkSecurityManager": true; "c:objc(cs)NSObject": true };
   declare readonly $observable: { "hasFlaggedURLs": true };
 }
 
-registerSDKClass("LSLinkSecurityManager", LSLinkSecurityManager, { module: "LinkSecurity_b5eb58e8fbc80277", properties: {"hasFlaggedURLs":3518410802988802}, methods: {"addFlaggedURL":{"id":3028996300277995},"addFlaggedURLs":{"id":195725406213061},"checkIsFlaggedURL":{"id":4379602631084500,"hints":[null,{"callback":{"out":[]}}]}} });
+registerSDKClass("LSLinkSecurityManager", LSLinkSecurityManager, { module: "LinkSecurity_0f4b49c48ef7ed4b", properties: {"hasFlaggedURLs":3518410802988802}, methods: {"addFlaggedURL":{"id":3028996300277995},"addFlaggedURLs":{"id":195725406213061},"checkIsFlaggedURL":{"id":4379602631084500,"hints":[null,{"callback":{"out":[]}}]}} });

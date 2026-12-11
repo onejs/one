@@ -11,12 +11,12 @@ export class ATTrackingManager extends SDKHandle {
    * class func requestTrackingAuthorization() async -> ATTrackingManager.AuthorizationStatus
    * @availability iOS 14.0+
    */
-  static requestTrackingAuthorization(completion: ((arg0: ATTrackingManager_AuthorizationStatus) => void)): void { return callSDK<void>("AppTrackingTransparency_b5eb58e8fbc80277", 1896139118960609, undefined, [completion], [{"callback":{"out":[]}}]); }
+  static requestTrackingAuthorization(completion: ((arg0: ATTrackingManager_AuthorizationStatus) => void)): void { return callSDK<void>("AppTrackingTransparency_0f4b49c48ef7ed4b", 1896139118960609, undefined, [completion], [{"callback":{"out":[]}}]); }
   /**
    * class var trackingAuthorizationStatus: ATTrackingManager.AuthorizationStatus { get }
    * @availability iOS 14.0+
    */
-  static get trackingAuthorizationStatus(): ATTrackingManager_AuthorizationStatus { return callSDK<ATTrackingManager_AuthorizationStatus>("AppTrackingTransparency_b5eb58e8fbc80277", 483006477113776, undefined, []); }
+  static get trackingAuthorizationStatus(): ATTrackingManager_AuthorizationStatus { return callSDK<ATTrackingManager_AuthorizationStatus>("AppTrackingTransparency_0f4b49c48ef7ed4b", 483006477113776, undefined, []); }
   declare readonly $type: { "c:objc(cs)ATTrackingManager": true; "c:objc(cs)NSObject": true };
 }
 
@@ -31,7 +31,7 @@ export const ATTrackingManager_AuthorizationStatus = {
    * init?(rawValue: UInt)
    * @availability iOS 14.0+
    */
-  init(rawValue: number): (ATTrackingManager_AuthorizationStatus) | null { return callSDK<(ATTrackingManager_AuthorizationStatus) | null>("AppTrackingTransparency_b5eb58e8fbc80277", 1414893187928855, undefined, [rawValue]); }
+  init(rawValue: number): (ATTrackingManager_AuthorizationStatus) | null { return callSDK<(ATTrackingManager_AuthorizationStatus) | null>("AppTrackingTransparency_0f4b49c48ef7ed4b", 1414893187928855, undefined, [rawValue]); }
 };
 
-registerSDKClass("ATTrackingManager", ATTrackingManager, { module: "AppTrackingTransparency_b5eb58e8fbc80277", properties: {} });
+registerSDKClass("ATTrackingManager", ATTrackingManager, { module: "AppTrackingTransparency_0f4b49c48ef7ed4b", properties: {} });

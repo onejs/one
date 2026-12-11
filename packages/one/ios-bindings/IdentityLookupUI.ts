@@ -8,13 +8,13 @@ import type { ILClassificationResponse as _IdentityLookup_ILClassificationRespon
  */
 export class ILClassificationUIExtensionContext extends SDKHandle {
   /** init() */
-  static init(): ILClassificationUIExtensionContext { return callSDK<ILClassificationUIExtensionContext>("IdentityLookupUI_b5eb58e8fbc80277", 3886538332242463, undefined, []); }
+  static init(): ILClassificationUIExtensionContext { return callSDK<ILClassificationUIExtensionContext>("IdentityLookupUI_0f4b49c48ef7ed4b", 3886538332242463, undefined, []); }
   /**
    * var isReadyForClassificationResponse: Bool { get set }
    * @availability iOS 12.0+
    */
-  get isReadyForClassificationResponse(): boolean { return callSDK<boolean>("IdentityLookupUI_b5eb58e8fbc80277", 2727811364253133, this, []); }
-  set isReadyForClassificationResponse(value: boolean) { callSDK<void>("IdentityLookupUI_b5eb58e8fbc80277", 293306704458662, this, [value]); }
+  get isReadyForClassificationResponse(): boolean { return callSDK<boolean>("IdentityLookupUI_0f4b49c48ef7ed4b", 2727811364253133, this, []); }
+  set isReadyForClassificationResponse(value: boolean) { callSDK<void>("IdentityLookupUI_0f4b49c48ef7ed4b", 293306704458662, this, [value]); }
   declare readonly $type: { "c:objc(cs)ILClassificationUIExtensionContext": true; "c:objc(cs)NSExtensionContext": true; "c:objc(cs)NSObject": true };
   declare readonly $observable: { "isReadyForClassificationResponse": true };
 }
@@ -28,22 +28,22 @@ export class ILClassificationUIExtensionViewController extends SDKHandle {
    * func classificationResponse(for request: ILClassificationRequest) -> ILClassificationResponse
    * @availability iOS 12.0+
    */
-  classificationResponse(request: _IdentityLookup_ILClassificationRequest): Promise<_IdentityLookup_ILClassificationResponse> { return callSDKAsync<_IdentityLookup_ILClassificationResponse>("IdentityLookupUI_b5eb58e8fbc80277", 4017004082513689, this, [request]); }
+  classificationResponse(request: _IdentityLookup_ILClassificationRequest): Promise<_IdentityLookup_ILClassificationResponse> { return callSDKAsync<_IdentityLookup_ILClassificationResponse>("IdentityLookupUI_0f4b49c48ef7ed4b", 4017004082513689, this, [request]); }
   /** init() */
-  static init(): Promise<ILClassificationUIExtensionViewController> { return callSDKAsync<ILClassificationUIExtensionViewController>("IdentityLookupUI_b5eb58e8fbc80277", 939789341417255, undefined, []); }
+  static init(): Promise<ILClassificationUIExtensionViewController> { return callSDKAsync<ILClassificationUIExtensionViewController>("IdentityLookupUI_0f4b49c48ef7ed4b", 939789341417255, undefined, []); }
   /**
    * func prepare(for request: ILClassificationRequest)
    * @availability iOS 12.0+
    */
-  prepare(request: _IdentityLookup_ILClassificationRequest): Promise<void> { return callSDKAsync<void>("IdentityLookupUI_b5eb58e8fbc80277", 752591291622075, this, [request]); }
+  prepare(request: _IdentityLookup_ILClassificationRequest): Promise<void> { return callSDKAsync<void>("IdentityLookupUI_0f4b49c48ef7ed4b", 752591291622075, this, [request]); }
   /**
    * var extensionContext: ILClassificationUIExtensionContext { get }
    * @availability iOS 12.0+
    */
-  get extensionContext(): Promise<ILClassificationUIExtensionContext> { return callSDKAsync<ILClassificationUIExtensionContext>("IdentityLookupUI_b5eb58e8fbc80277", 788007982135318, this, []); }
+  get extensionContext(): Promise<ILClassificationUIExtensionContext> { return callSDKAsync<ILClassificationUIExtensionContext>("IdentityLookupUI_0f4b49c48ef7ed4b", 788007982135318, this, []); }
   declare readonly $type: { "c:objc(cs)ILClassificationUIExtensionViewController": true; "c:objc(cs)UIViewController": true; "c:objc(cs)UIResponder": true; "c:objc(cs)NSObject": true };
   declare readonly $observable: { "extensionContext": true };
 }
 
-registerSDKClass("ILClassificationUIExtensionContext", ILClassificationUIExtensionContext, { module: "IdentityLookupUI_b5eb58e8fbc80277", properties: {"isReadyForClassificationResponse":2727811364253133} });
-registerSDKClass("ILClassificationUIExtensionViewController", ILClassificationUIExtensionViewController, { module: "IdentityLookupUI_b5eb58e8fbc80277", properties: {"extensionContext":788007982135318}, methods: {"classificationResponse":{"id":4017004082513689},"prepare":{"id":752591291622075}} });
+registerSDKClass("ILClassificationUIExtensionContext", ILClassificationUIExtensionContext, { module: "IdentityLookupUI_0f4b49c48ef7ed4b", properties: {"isReadyForClassificationResponse":2727811364253133} });
+registerSDKClass("ILClassificationUIExtensionViewController", ILClassificationUIExtensionViewController, { module: "IdentityLookupUI_0f4b49c48ef7ed4b", properties: {"extensionContext":788007982135318}, methods: {"classificationResponse":{"id":4017004082513689},"prepare":{"id":752591291622075}} });

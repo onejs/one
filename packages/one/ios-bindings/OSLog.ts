@@ -134,15 +134,15 @@ export class OSLogStore extends SDKHandle {
  */
 export type OSLogStore_Scope = "currentProcessIdentifier";
 
-registerSDKClass("OSLogEntry", OSLogEntry, { module: "OSLog_b5eb58e8fbc80277", properties: {} });
-registerSDKClass("OSLogEntryActivity", OSLogEntryActivity, { module: "OSLog_b5eb58e8fbc80277", properties: {} });
-registerSDKClass("OSLogEntryBoundary", OSLogEntryBoundary, { module: "OSLog_b5eb58e8fbc80277", properties: {} });
+registerSDKClass("OSLogEntry", OSLogEntry, { module: "OSLog_0f4b49c48ef7ed4b", properties: {} });
+registerSDKClass("OSLogEntryActivity", OSLogEntryActivity, { module: "OSLog_0f4b49c48ef7ed4b", properties: {} });
+registerSDKClass("OSLogEntryBoundary", OSLogEntryBoundary, { module: "OSLog_0f4b49c48ef7ed4b", properties: {} });
 registerSDKProtocol("c:objc(pl)OSLogEntryFromProcess", {});
-registerSDKClass("OSLogEntryLog", OSLogEntryLog, { module: "OSLog_b5eb58e8fbc80277", properties: {} });
-registerSDKClass("OSLogEntrySignpost", OSLogEntrySignpost, { module: "OSLog_b5eb58e8fbc80277", properties: {} });
+registerSDKClass("OSLogEntryLog", OSLogEntryLog, { module: "OSLog_0f4b49c48ef7ed4b", properties: {} });
+registerSDKClass("OSLogEntrySignpost", OSLogEntrySignpost, { module: "OSLog_0f4b49c48ef7ed4b", properties: {} });
 registerSDKProtocol("c:objc(pl)OSLogEntryWithPayload", {});
-registerSDKClass("OSLogEnumerator", OSLogEnumerator, { module: "OSLog_b5eb58e8fbc80277", properties: {} });
-registerSDKClass("OSLogMessageComponent", OSLogMessageComponent, { module: "OSLog_b5eb58e8fbc80277", properties: {} });
-registerSDKClass("OSLog.OSLogMessageComponent.Argument", OSLogMessageComponent_Argument, { module: "OSLog_b5eb58e8fbc80277", properties: {} });
-registerSDKClass("OSLogPosition", OSLogPosition, { module: "OSLog_b5eb58e8fbc80277", properties: {} });
-registerSDKClass("OSLogStore", OSLogStore, { module: "OSLog_b5eb58e8fbc80277", properties: {} });
+registerSDKClass("OSLogEnumerator", OSLogEnumerator, { module: "OSLog_0f4b49c48ef7ed4b", properties: {} });
+registerSDKClass("OSLogMessageComponent", OSLogMessageComponent, { module: "OSLog_0f4b49c48ef7ed4b", properties: {} });
+registerSDKClass("OSLog.OSLogMessageComponent.Argument", OSLogMessageComponent_Argument, { module: "OSLog_0f4b49c48ef7ed4b", properties: {} });
+registerSDKClass("OSLogPosition", OSLogPosition, { module: "OSLog_0f4b49c48ef7ed4b", properties: {} });
+registerSDKClass("OSLogStore", OSLogStore, { module: "OSLog_0f4b49c48ef7ed4b", properties: {} });
