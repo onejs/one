@@ -463,7 +463,8 @@ export function emitModule(graph: Graph, bridge: Bridge, all: Map<string, Symbol
         const fetch = !fn ? ''
           : fn.optional ? `let v: ${swiftType(propertyType!)}; if c.has(0) { let f = try c.callback(0); v = ${closure} } else { v = nil }; `
           : `let f = try c.callback(0); let v: ${swiftType(fn.fn)} = ${closure}; `
-        const value = fn ? 'v' : 'try c.arg(0)'
+        const value = fn ? 'v'
+          : propertyType && usr.startsWith('c:objc(') ? `(try c.arg(0) as ${swiftType(propertyType)})` : 'try c.arg(0)'
         push({
           id: 0, key: `${usr}:set`, usr, owner, name: base, kind: 'set', isAsync: false, main, params: propertyType ? [{ label: '_', name: 'value', type: propertyType, optional: propertyType.k === 'optional', hasDefault: false }] : [], specialization, receiver,
           swift: guarded(propertyVersion, `${receiverFor(!!valueOwner, setOpen)}${fetch}${target} = ${value}${writeBack}; return c.void`),
@@ -931,8 +932,11 @@ ${slice.map((e) => `    case ${e.id}: ${e.main ? `return try await { @MainActor 
     if (!e.observation || !e.receiver) return []
     const type = swiftType(e.receiver)
     const path = String.fromCharCode(92) + type + '.' + member(e.name)
+    const keyPath = e.observation === 'kvo' && e.returns
+      ? `${path} as KeyPath<${type}, ${swiftType(e.returns)}>`
+      : path
     const swift = e.swift.replace(observedGetter(e),
-      `let o: ${type} = try c.receiver(); return try OneSDKObservations.${e.observation}(o, ${path}, emit)`)
+      `let o: ${type} = try c.receiver(); return try OneSDKObservations.${e.observation}(o, ${keyPath}, emit)`)
     return swift === e.swift ? [] : [{ ...e, swift }]
   })
   const observations: string[] = []
