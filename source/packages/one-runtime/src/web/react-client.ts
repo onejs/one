@@ -6453,6 +6453,18 @@ function rootHandle(
       })
     },
   )
+  const select = (selector: string) =>
+    container.core
+      .querySelector(
+        container.root.node,
+        SelectorQuery.all,
+        String(selector),
+        compileDOMSelector,
+      )
+      .flatMap((handle) => {
+        const match = container.nodes.get(handle)
+        return match ? [match] : []
+      })
   const { document, skip } = createPeachDocument(
     (stage, onFinish, types) =>
       container.core.cssViewTransition?.(container.surface, stage, onFinish, types) ?? 0,
@@ -6465,6 +6477,7 @@ function rootHandle(
     },
     flushSyncWork,
     selection,
+    select,
   )
   container.document = document
   const releaseDocument = documentRoot({
@@ -6482,18 +6495,7 @@ function rootHandle(
     focused: () => focusedInstance(container),
     element: () => renderedHtml() ?? html,
     body: () => renderedHtml()?.children.find((node) => node.dom?.tag === 'body') ?? body,
-    select: (selector) =>
-      container.core
-        .querySelector(
-          container.root.node,
-          SelectorQuery.all,
-          String(selector),
-          compileDOMSelector,
-        )
-        .flatMap((handle) => {
-          const match = container.nodes.get(handle)
-          return match ? [match] : []
-        }),
+    select,
   })
   // window and document listeners hear the keys the core routes to the root
   // when nothing is focused
