@@ -75,8 +75,9 @@ void PeachWarmKeyboardInputService(UIView* root) {
         UIWindow* window = view.window;
         if (!window.isKeyWindow || window.windowScene.activationState != UISceneActivationStateForegroundActive ||
             !PeachDiagnosticsInteraction(CACurrentMediaTime()).idle) return;
-        // the guide loads TextInputUI without changing first responder or showing the keyboard.
+        // load TextInputUI and the shared toolbar symbols without taking first responder.
         (void)view.keyboardLayoutGuide;
+        (void)view.inputAssistantItem;
       }];
     });
   });
@@ -620,6 +621,7 @@ static void profileTap(UITouch* touch) {
   NSURLSessionDataTask* _bundleTask;
   NSUInteger _loadGeneration;
   UIView* _devError;
+  UIView* _devStatus;
   NSURLSessionDataTask* _symbolication;
   BOOL _started;
   BOOL _prewarmed;
@@ -1025,6 +1027,41 @@ static void profileTap(UITouch* touch) {
   _device.safe_bottom = safe.bottom; _device.safe_left = safe.left; _device.dark = dark;
   [_runtime setDevice:_device];
 }
+- (void)showDevStatus:(NSString*)text {
+  [_devStatus removeFromSuperview];
+  _devStatus = nil;
+  UIWindow* window = self.view.window;
+  if (!text.length || !window || ![NSBundle.mainBundle objectForInfoDictionaryKey:@"PeachBundleURL"]) return;
+  UIVisualEffectView* pill = [[UIVisualEffectView alloc]
+    initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+  pill.layer.cornerRadius = 17;
+  pill.layer.cornerCurve = kCACornerCurveContinuous;
+  pill.clipsToBounds = YES;
+  pill.userInteractionEnabled = NO;
+  pill.translatesAutoresizingMaskIntoConstraints = NO;
+  UIActivityIndicatorView* spinner = [[UIActivityIndicatorView alloc]
+    initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+  [spinner startAnimating];
+  UILabel* label = [UILabel new];
+  label.text = text;
+  label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+  label.textColor = UIColor.labelColor;
+  UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:@[spinner, label]];
+  row.spacing = 8;
+  row.alignment = UIStackViewAlignmentCenter;
+  row.translatesAutoresizingMaskIntoConstraints = NO;
+  [pill.contentView addSubview:row];
+  [window addSubview:pill];
+  [NSLayoutConstraint activateConstraints:@[
+    [pill.topAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.topAnchor constant:8],
+    [pill.centerXAnchor constraintEqualToAnchor:window.centerXAnchor],
+    [row.topAnchor constraintEqualToAnchor:pill.contentView.topAnchor constant:7],
+    [row.bottomAnchor constraintEqualToAnchor:pill.contentView.bottomAnchor constant:-7],
+    [row.leadingAnchor constraintEqualToAnchor:pill.contentView.leadingAnchor constant:12],
+    [row.trailingAnchor constraintEqualToAnchor:pill.contentView.trailingAnchor constant:-14],
+  ]];
+  _devStatus = pill;
+}
 - (void)dismissDevError {
   [_symbolication cancel];
   _symbolication = nil;
@@ -1234,6 +1271,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
 - (void)loadBundle {
   const NSUInteger generation = ++_loadGeneration;
   [self dismissDevError];
+  [self showDevStatus:nil];
   [_bundleTask cancel];
   NSString* address = [NSBundle.mainBundle objectForInfoDictionaryKey:@"PeachBundleURL"];
   if (address) {
@@ -1255,6 +1293,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
           }
           NSString* source = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
           if (!source) { [owner showDevError:@"The development bundle is not UTF-8"]; return; }
+          if (generation > 1 && !owner->_portals && owner.view.window) PeachReloadLaunchScreen(owner.view.window);
           [owner startSource:source update:NO];
         });
       }];
@@ -1339,6 +1378,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
   _runtime.systemBars = [[PeachSystemBars alloc] initWithController:self];
   __weak PeachReactViewController* weakSelf = self;
   _runtime.onReload = ^{ [weakSelf reload]; };
+  _runtime.onDevStatus = ^(NSString* text) { [weakSelf showDevStatus:text]; };
   _runtime.onDevMenu = ^{ [weakSelf openDevMenu]; };
   _runtime.onDevMenuEnabled = ^(BOOL enabled) { [weakSelf setDevMenuEnabled:enabled]; };
   _runtime.onWake = ^{ [weakSelf requestFrame]; };
@@ -1706,6 +1746,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
   [_bundleTask cancel];
   [_symbolication cancel];
   [_devError removeFromSuperview];
+  [_devStatus removeFromSuperview];
   [_taskTimer invalidate];
   [_wakeTimer invalidate];
   [_heapSweepTimer invalidate];

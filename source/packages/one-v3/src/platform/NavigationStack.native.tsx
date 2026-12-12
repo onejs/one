@@ -36,36 +36,36 @@ import type {
 const CONTENT_STYLE = { position: 'absolute', left: 0, top: 0 } as const
 
 const TOOLBAR_CHILDREN =
-  'Swift.ToolbarItem, Swift.ToolbarItemGroup, Swift.ToolbarSpacer, and Swift.DefaultToolbarItem'
+  'iOS.ToolbarItem, iOS.ToolbarItemGroup, iOS.ToolbarSpacer, and iOS.DefaultToolbarItem'
 
 // the three markers are read by Swift.Toolbar and Swift.NavigationStack and never render
 // where they are written, exactly like Swift.Tab inside Swift.TabView.
 function ToolbarMarker(_props: ToolbarProps): never {
   throw new Error(
-    'Swift.Toolbar must be a direct child of Swift.NavigationStack or Swift.TabView, or a NavigationSplitView column',
+    'iOS.Toolbar must be a direct child of iOS.NavigationStack or iOS.TabView, or a NavigationSplitView column',
   )
 }
 
 export function ToolbarContent(_props: ToolbarContentProps): never {
-  throw new Error('Swift.Toolbar.Content must be a direct child of Swift.Toolbar')
+  throw new Error('iOS.Toolbar.Content must be a direct child of iOS.Toolbar')
 }
 
 export const Toolbar = Object.assign(ToolbarMarker, { Content: ToolbarContent })
 
 export function ToolbarItem(_props: ToolbarItemProps): never {
-  throw new Error('Swift.ToolbarItem must be a direct child of Swift.Toolbar')
+  throw new Error('iOS.ToolbarItem must be a direct child of iOS.Toolbar')
 }
 
 export function ToolbarItemGroup(_props: ToolbarItemGroupProps): never {
-  throw new Error('Swift.ToolbarItemGroup must be a direct child of Swift.Toolbar')
+  throw new Error('iOS.ToolbarItemGroup must be a direct child of iOS.Toolbar')
 }
 
 export function ToolbarSpacer(_props: ToolbarSpacerProps): never {
-  throw new Error('Swift.ToolbarSpacer must be a direct child of Swift.Toolbar')
+  throw new Error('iOS.ToolbarSpacer must be a direct child of iOS.Toolbar')
 }
 
 export function DefaultToolbarItem(_props: DefaultToolbarItemProps): never {
-  throw new Error('Swift.DefaultToolbarItem must be a direct child of Swift.Toolbar')
+  throw new Error('iOS.DefaultToolbarItem must be a direct child of iOS.Toolbar')
 }
 
 // every placement the SDK declares is accepted, and one it does not is rejected before a
@@ -87,12 +87,12 @@ function ToolbarItemNode({
 }) {
   const props = element.props
   if (Children.count(props.children) === 0)
-    throw new Error('Swift.ToolbarItem needs children')
-  assertOneNativeChildren(props.children, 'Swift.ToolbarItem')
+    throw new Error('iOS.ToolbarItem needs children')
+  assertOneNativeChildren(props.children, 'iOS.ToolbarItem')
   return (
     <NativeToolbarItem
       {...props}
-      placement={toolbarPlacement(props.placement, 'Swift.ToolbarItem', iosVersion)}
+      placement={toolbarPlacement(props.placement, 'iOS.ToolbarItem', iosVersion)}
       swiftStyle={swiftStyleNative(props.swiftStyle)}
       onNativeSDKEvent={({ nativeEvent }) =>
         dispatchSDKEvent(props.swiftStyle, nativeEvent.name, nativeEvent.value)
@@ -112,16 +112,16 @@ function ToolbarItemGroupNode({
 }) {
   const props = element.props
   if (Children.count(props.children) === 0)
-    throw new Error('Swift.ToolbarItemGroup needs children')
-  assertOneNativeChildren(props.children, 'Swift.ToolbarItemGroup')
+    throw new Error('iOS.ToolbarItemGroup needs children')
+  assertOneNativeChildren(props.children, 'iOS.ToolbarItemGroup')
   if (props.systemImage !== undefined && !props.label)
-    throw new Error('Swift.ToolbarItemGroup systemImage requires a label')
+    throw new Error('iOS.ToolbarItemGroup systemImage requires a label')
   return (
     <NativeToolbarItemGroup
       {...props}
       label={props.label ?? ''}
       systemImage={props.systemImage ?? ''}
-      placement={toolbarPlacement(props.placement, 'Swift.ToolbarItemGroup', iosVersion)}
+      placement={toolbarPlacement(props.placement, 'iOS.ToolbarItemGroup', iosVersion)}
       swiftStyle={swiftStyleNative(props.swiftStyle)}
       onNativeSDKEvent={({ nativeEvent }) =>
         dispatchSDKEvent(props.swiftStyle, nativeEvent.name, nativeEvent.value)
@@ -141,15 +141,15 @@ function ToolbarSpacerNode({
 }) {
   const props = element.props
   if (Children.count(props.children) !== 0)
-    throw new Error('Swift.ToolbarSpacer takes no children')
-  if (iosVersion < 26) throw new Error('Swift.ToolbarSpacer requires iOS 26 or later')
+    throw new Error('iOS.ToolbarSpacer takes no children')
+  if (iosVersion < 26) throw new Error('iOS.ToolbarSpacer requires iOS 26 or later')
   const sizing = props.sizing ?? 'flexible'
   assertSwiftUIValue('iOS.ToolbarSpacer.sizing', 'SpacerSizing', sizing, iosVersion)
   return (
     <NativeToolbarSpacer
       {...props}
       sizing={sizing}
-      placement={toolbarPlacement(props.placement, 'Swift.ToolbarSpacer', iosVersion)}
+      placement={toolbarPlacement(props.placement, 'iOS.ToolbarSpacer', iosVersion)}
     />
   )
 }
@@ -163,9 +163,8 @@ function DefaultToolbarItemNode({
 }) {
   const props = element.props
   if (Children.count(props.children) !== 0)
-    throw new Error('Swift.DefaultToolbarItem takes no children')
-  if (iosVersion < 26)
-    throw new Error('Swift.DefaultToolbarItem requires iOS 26 or later')
+    throw new Error('iOS.DefaultToolbarItem takes no children')
+  if (iosVersion < 26) throw new Error('iOS.DefaultToolbarItem requires iOS 26 or later')
   assertSwiftUIValue(
     'iOS.DefaultToolbarItem.kind',
     'ToolbarDefaultItemKind',
@@ -175,11 +174,7 @@ function DefaultToolbarItemNode({
   return (
     <NativeToolbarDefaultItem
       {...props}
-      placement={toolbarPlacement(
-        props.placement,
-        'Swift.DefaultToolbarItem',
-        iosVersion,
-      )}
+      placement={toolbarPlacement(props.placement, 'iOS.DefaultToolbarItem', iosVersion)}
     />
   )
 }
@@ -201,16 +196,15 @@ export function ToolbarNode({
       continue
     }
     contentCount += 1
-    if (contentCount > 1)
-      throw new Error('Swift.Toolbar accepts one Swift.Toolbar.Content')
+    if (contentCount > 1) throw new Error('iOS.Toolbar accepts one iOS.Toolbar.Content')
     const content = child.props.children
     if (Children.count(content) === 0)
-      throw new Error('Swift.Toolbar.Content needs children')
+      throw new Error('iOS.Toolbar.Content needs children')
     toolbarItems.push(...Children.toArray(content))
   }
   const items = toolbarItems.map((child, index) => {
     if (!isValidElement(child))
-      throw new Error(`Swift.Toolbar children must be elements: ${TOOLBAR_CHILDREN}`)
+      throw new Error(`iOS.Toolbar children must be elements: ${TOOLBAR_CHILDREN}`)
     const key = `${index}`
     if (isElementOf(child, ToolbarItem))
       return <ToolbarItemNode key={key} element={child} iosVersion={iosVersion} />
@@ -220,7 +214,7 @@ export function ToolbarNode({
       return <ToolbarSpacerNode key={key} element={child} iosVersion={iosVersion} />
     if (isElementOf(child, DefaultToolbarItem))
       return <DefaultToolbarItemNode key={key} element={child} iosVersion={iosVersion} />
-    throw new Error(`Swift.Toolbar accepts ${TOOLBAR_CHILDREN} elements as children`)
+    throw new Error(`iOS.Toolbar accepts ${TOOLBAR_CHILDREN} elements as children`)
   })
   return <NativeToolbar>{items}</NativeToolbar>
 }
@@ -253,7 +247,7 @@ export function NavigationStack({
           child.type === DefaultToolbarItem
         )
           throw new Error(
-            `Swift.NavigationStack accepts Swift.Toolbar elements or React Native content as children; ${TOOLBAR_CHILDREN} belong inside Swift.Toolbar`,
+            `iOS.NavigationStack accepts iOS.Toolbar elements or React Native content as children; ${TOOLBAR_CHILDREN} belong inside iOS.Toolbar`,
           )
       }
       content.push(child)

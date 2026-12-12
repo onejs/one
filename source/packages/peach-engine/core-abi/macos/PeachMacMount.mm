@@ -3283,10 +3283,9 @@ static bool retainsOpaqueBackground(CALayer* root, CALayer* paint) {
       retiringViews.insert((__bridge const void*)v);
       [retiringViewList addObject:v];
       if ([v isKindOfClass:PeachMacScroll.class]) {
-        if (NSView* doc = ((NSScrollView*)v).documentView) {
+        // the document hosts retiring children but stays attached to the pooled scroll's clip view
+        if (NSView* doc = ((NSScrollView*)v).documentView)
           retiringViews.insert((__bridge const void*)doc);
-          [retiringViewList addObject:doc];
-        }
       }
       if (_glass.count) {
         if (NSGlassEffectView* glass = _glass[@(rnode)]) {

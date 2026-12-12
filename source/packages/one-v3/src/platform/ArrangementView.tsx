@@ -4,13 +4,13 @@ import type { ArrangementPaneProps, ArrangementViewProps } from './arrangementTy
 
 function ArrangementPrimary(_props: ArrangementPaneProps): never {
   throw new Error(
-    'Swift.ArrangementView.Primary must be a direct child of Swift.ArrangementView',
+    'iOS.ArrangementView.Primary must be a direct child of iOS.ArrangementView',
   )
 }
 
 function ArrangementSecondary(_props: ArrangementPaneProps): never {
   throw new Error(
-    'Swift.ArrangementView.Secondary must be a direct child of Swift.ArrangementView',
+    'iOS.ArrangementView.Secondary must be a direct child of iOS.ArrangementView',
   )
 }
 

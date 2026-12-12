@@ -33,7 +33,7 @@ export function assertOneNativeChildren(children: ReactNode, owner: string) {
     }
     if (typeof child.type === 'string' || isReactNativeChild(child.type))
       throw new Error(
-        `${owner} takes SwiftUI children; move React Native content into Swift.Slot`,
+        `${owner} takes SwiftUI children; move React Native content into iOS.Slot`,
       )
   }
 }

@@ -10,6 +10,11 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
+import {
+  nativeSkiaInputPrefixes,
+  nativeSkiaLayoutKey,
+  type NativeSkiaInputs,
+} from '../closure/nativeSkia'
 import { iosFleetObjects } from './ios-fleet-objects'
 import { dependencyPaths, storedModule } from './store'
 
@@ -47,7 +52,8 @@ export async function coreModule(input: {
   target: string
   generated: string[]
   compiler: string
-  identity: string[]
+  identity: [compilerVersion: string, skiaKey: string, sdkSettings: string]
+  skia?: NativeSkiaInputs
   portablePrefixes?: readonly [string, string][]
   requests: { source: string; label: string; args: string[] }[]
   run: (command: string, args: string[]) => Promise<void>
@@ -124,32 +130,73 @@ export async function coreModule(input: {
         mkdirSync(dirname(join(directory, file)), { recursive: true })
         copyFileSync(join(repo, file), join(directory, file), constants.COPYFILE_FICLONE)
       }
+      const skia = input.skia
+      const skiaPrefixes = skia ? nativeSkiaInputPrefixes(skia) : []
+      const normalizeSkia = (text: string) => {
+        for (const [path, token] of skiaPrefixes)
+          text = replacePathPrefix(text, path, token)
+        return text
+      }
+      const [compilerVersion, , sdkSettings] = input.identity
+      const portableToolchain = JSON.stringify([
+        input.compiler,
+        compilerVersion,
+        sdkSettings,
+        skia ? nativeSkiaLayoutKey(skia) : '',
+      ])
+      const portable = new Map(
+        input.requests.map(({ source, label, args }) => [
+          label,
+          JSON.stringify(
+            [source, ...args].map((text) => neutralize(normalizeSkia(text))),
+          ),
+        ]),
+      )
       const fileBytes = new Map<string, Buffer | null>()
-      function readCached(file: string) {
-        let bytes = fileBytes.get(file)
+      function readCached(path: string) {
+        let bytes = fileBytes.get(path)
         if (bytes === undefined) {
-          const full = join(directory, file)
-          bytes = existsSync(full) ? readFileSync(full) : null
-          fileBytes.set(file, bytes)
+          bytes = existsSync(path) ? readFileSync(path) : null
+          fileBytes.set(path, bytes)
         }
         return bytes
       }
       // what an object in module `root` was compiled from, read against this module's sources
-      function receipt(root: string, label: string) {
+      function receipt(root: string, label: string, portableSkia: boolean) {
         const depFile = join(root, label + '.o.d')
         if (!existsSync(depFile)) return ''
-        const hash = createHash('sha256').update(toolchain + neutral.get(label))
+        const hash = createHash('sha256').update(
+          portableSkia
+            ? portableToolchain + portable.get(label)
+            : toolchain + neutral.get(label),
+        )
         for (const path of dependencyPaths(depFile)) {
-          if (!path.startsWith(root + '/')) {
-            hash.update(neutralize(path))
+          if (path.startsWith(root + '/')) {
+            const file = path.slice(root.length + 1)
+            const bytes = readCached(join(directory, file))
+            if (!bytes) return ''
+            hash.update(file).update('\0').update(bytes)
             continue
           }
-          const file = path.slice(root.length + 1)
-          const bytes = readCached(file)
-          if (!bytes) return ''
-          hash.update(file).update('\0').update(bytes)
+          const key = portableSkia ? normalizeSkia(path) : path
+          const prefix =
+            portableSkia && skiaPrefixes.find(([, token]) => key.startsWith(token + '/'))
+          if (prefix) {
+            const bytes = readCached(prefix[0] + key.slice(prefix[1].length))
+            if (!bytes) return ''
+            hash.update(key).update('\0').update(bytes)
+          } else {
+            hash.update(neutralize(path))
+          }
         }
-        return hash.digest('hex')
+        return (portableSkia ? '2:' : '') + hash.digest('hex')
+      }
+      function saveReceipt(label: string) {
+        const object = join(directory, label + '.o')
+        const stamp = receipt(directory, label, Boolean(skia))
+        if (skia)
+          writeFileSync(object + '.d', normalizeSkia(readFileSync(object + '.d', 'utf8')))
+        if (stamp) writeFileSync(object + '.inputs', stamp)
       }
       const candidates = previousSiblings.slice(0, 8)
       const pending: typeof input.requests = []
@@ -161,14 +208,15 @@ export async function coreModule(input: {
         for (const sibling of candidates) {
           const last = join(sibling, label + '.o')
           if (!existsSync(last) || !existsSync(last + '.inputs')) continue
-          const expected = receipt(sibling, label)
-          if (!expected || readFileSync(last + '.inputs', 'utf8') !== expected) continue
+          const previous = readFileSync(last + '.inputs', 'utf8')
+          const expected = receipt(sibling, label, previous.startsWith('2:'))
+          if (!expected || previous !== expected) continue
           copyFileSync(last, object, constants.COPYFILE_FICLONE)
           writeFileSync(
             object + '.d',
             readFileSync(last + '.d', 'utf8').replaceAll(sibling + '/', directory + '/'),
           )
-          writeFileSync(object + '.inputs', expected)
+          saveReceipt(label)
           reused = true
           break
         }
@@ -191,7 +239,7 @@ export async function coreModule(input: {
             '-o',
             object,
           ])
-          writeFileSync(object + '.inputs', receipt(directory, label))
+          saveReceipt(label)
         }),
       )
       await fleet?.publish()

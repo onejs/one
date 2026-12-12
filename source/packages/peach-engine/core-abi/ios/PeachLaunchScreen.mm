@@ -32,6 +32,11 @@ void PeachHoldLaunchScreen(UIWindow* window) {
   [window addSubview:launchView];
 }
 
+void PeachReloadLaunchScreen(UIWindow* window) {
+  preventAutoHide.store(false);
+  PeachHoldLaunchScreen(window);
+}
+
 void PeachLaunchScreenDidMount(UIWindow* window) {
   if (launchView.superview == window && !preventAutoHide.load()) releaseLaunchScreen(NO);
 }

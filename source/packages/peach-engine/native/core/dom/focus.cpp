@@ -3,8 +3,10 @@
 #include "../style/visual_style.h"
 #include "../utf.h"
 #include "../../scene_table.h"
+#include "../input/gesture_arena.h"
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstring>
 #include <string_view>
 
@@ -446,35 +448,87 @@ static peach_focus_change focusPressDefault(FocusHost& host, int hit) {
   return move(host, target, PEACH_FOCUS_ORIGIN_POINTER, false);
 }
 
-void peach_core_impl::focusPointerDown(FocusHost& host, int hit, uint32_t pointer,
-                                      std::span<peach_event> queued) {
+// hands a press's focus default to the client, which settles it after the
+// handlers that can prevent it: on the down's own touch when an observer
+// receives one, else on an event of its own. a phone tap's goes ahead of the
+// lift's other events, as the tap's mousedown precedes its click
+static void queuePress(FocusHost& host, int hit, uint32_t pointer, std::vector<peach_event>& events,
+                       size_t queued, bool tap) {
   auto& focus = host.focus;
-  focus.keyboard = false;
-  // a phone touch never moves focus by itself; desktop presses focus as Chromium does
-  if (host.device().personality != PEACH_PERSONALITY_NONE) {
-    if (focus.visible && focus.slot >= 0 && !(host.focusFlags(focus.slot) & PEACH_FOCUS_TYPED)) {
-      focus.visible = false;
-      showFocus(host);
-    }
-    return;
-  }
   if (!focus.client.focus) {
     focusPressDefault(host, hit);
     return;
   }
   if (++focus.nextPress == 0) ++focus.nextPress;
   focus.pendingPresses.emplace(focus.nextPress, hit >= 0 ? host.handle(hit) : 0);
-  for (auto& event : queued) {
+  for (size_t at = queued; at < events.size() && !tap; ++at) {
+    auto& event = events[at];
     if (event.type != PEACH_EVENT_TOUCH || event.surface != host.surface() ||
         event.data.touch.phase != PEACH_TOUCH_BEGAN || event.data.touch.pointer != pointer)
       continue;
     event.data.touch.focus_press = focus.nextPress;
     return;
   }
-  // an unobserved press still settles in order with the app's other events
   peach_event event{PEACH_EVENT_TOUCH, host.surface(), 0, host.time()};
+  event.data.touch.pointer = pointer;
   event.data.touch.focus_press = focus.nextPress;
+  const size_t size = events.size();
   host.emit(event);
+  if (tap && events.size() > size)
+    std::rotate(events.begin() + std::ptrdiff_t(queued), events.end() - 1, events.end());
+}
+
+void peach_core_impl::focusPointers(FocusHost& host, peach_pointer_phase phase,
+                                    std::span<const peach_pointer_point> points, int hit,
+                                    bool stoppedScroll, double timeMs,
+                                    std::vector<peach_event>& events, size_t queued) {
+  auto& focus = host.focus;
+  auto& tap = focus.tap;
+  const auto personality = host.device().personality;
+  const auto moved = std::ranges::find(points, 0u, &peach_pointer_point::stationary);
+  if (phase == PEACH_POINTER_DOWN) {
+    if (moved == points.end()) return;
+    focus.keyboard = false;
+    if (personality == PEACH_PERSONALITY_NONE) {
+      queuePress(host, hit, moved->pointer, events, queued, false);
+      return;
+    }
+    if (focus.visible && focus.slot >= 0 && !(host.focusFlags(focus.slot) & PEACH_FOCUS_TYPED)) {
+      focus.visible = false;
+      showFocus(host);
+    }
+    // a control never takes first responder, so the keyboard stays and its click lands
+    bool keeps = false;
+    for (int at = hit; at >= 0; at = parentOf(host, at)) {
+      const uint32_t flags = host.focusFlags(at);
+      if (flags & PEACH_FOCUS_TYPED) break;
+      if ((flags & PEACH_FOCUS_PRESS_KEEPS) || host.pressable(at)) {
+        keeps = true;
+        break;
+      }
+    }
+    // a second finger makes the touch a gesture
+    tap = {moved->pointer, hit >= 0 ? host.handle(hit) : 0, moved->x, moved->y, timeMs,
+           !tap.live && points.size() == 1 && !stoppedScroll && !keeps};
+    return;
+  }
+  if (!tap.live) return;
+  if (points.empty() && phase == PEACH_POINTER_CANCEL) tap.live = false;
+  for (const auto& point : points) {
+    if (point.stationary || point.pointer != tap.pointer) continue;
+    // a drag past the slop, a hold or a cancel is no tap, and moves no focus
+    if (phase == PEACH_POINTER_CANCEL ||
+        std::hypot(point.x - tap.x, point.y - tap.y) >
+            peach::input::gesture::touchSlop(personality == PEACH_PERSONALITY_ANDROID) ||
+        timeMs - tap.timeMs > peach::input::gesture::kTapMaxDurationMs)
+      tap.live = false;
+    else if (phase == PEACH_POINTER_UP) {
+      tap.live = false;
+      const int target = tap.hit ? host.resolve(tap.hit) : -1;
+      if (!tap.hit || (target >= 0 && host.live(target)))
+        queuePress(host, target, tap.pointer, events, queued, true);
+    }
+  }
 }
 
 peach_focus_change peach_core_impl::focusSet(FocusHost& host, int slot, peach_focus_origin origin) {
@@ -492,8 +546,7 @@ peach_status peach_core_impl::focusRequest(FocusHost& host, peach_node node,
     auto& focus = host.focus;
     const auto pending = focus.pendingPresses.extract(uint32_t(node));
     peach_focus_change change{focus.handle, focus.handle, focus.visible};
-    if (!pending.empty() && origin == PEACH_FOCUS_ORIGIN_PRESS_DEFAULT &&
-        host.device().personality == PEACH_PERSONALITY_NONE) {
+    if (!pending.empty() && origin == PEACH_FOCUS_ORIGIN_PRESS_DEFAULT) {
       const auto target = pending.mapped();
       const int hit = target ? host.resolve(target) : -1;
       if (!target || (hit >= 0 && host.live(hit))) change = focusPressDefault(host, hit);

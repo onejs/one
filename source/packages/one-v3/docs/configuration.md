@@ -72,7 +72,7 @@ export default {
 | --- | --- |
 | `app.name` | The display name. The native executable takes its letters, digits and underscores, so it must start with a letter. |
 | `app.scheme` | The deep link scheme, registered on iOS and Android and merged with `router.linking.scheme`. |
-| `app.icon` | A square image drawn on white, or `{ source, backgroundColor, dark?, tinted? }` for its own ground and the iOS dark and tinted appearances. |
+| `app.icon` | A square image drawn on white, or `{ source, backgroundColor, dark?, tinted? }` for its own ground and the iOS dark and tinted appearances. Without it, the app shows the One icon. |
 | `app.meta` | The app's own JSON values. `One.AppInfo.meta` takes their type from this config through the generated route types. |
 
 ## router
@@ -252,6 +252,8 @@ export default {
 } satisfies OneProjectOptions
 ```
 
+- `native.app.splash`: the launch screen, `{ source, backgroundColor, width?, resizeMode?, backgroundImage?, dark? }`. `source` is the centered artwork (PNG or SVG) drawn `width` points wide; `resizeMode: 'cover'` fills the iOS launch screen with it instead. `backgroundImage` adds a full-bleed image under the artwork on iOS, and `dark` takes its own `backgroundColor`, `source` and `backgroundImage` for dark appearance. Android's system splash shows the centered artwork on the color. Hold it past the first frame with [`One.LaunchScreen`](native/launch-screen.md).
+- `native.app.ios.teamId`: the Apple developer team that signs the app. It needs `bundleId` beside it.
 - `native.css`: `true` by default. Set `false` to skip compiling app stylesheets for native targets.
 - `native.reactNative`: `false` by default, which runs One's own native host. Set `true` for the React Native host while migrating a React Native app.
 - `native.rootWrapper`: a module whose default export wraps the native root component.
@@ -319,5 +321,5 @@ Importing `server-only`, `client-only`, `web-only` or `native-only` fails the bu
 Options for the native ahead-of-time compiler:
 
 - `define`: compile-time constants (`Record<string, string>`).
-- `iosNitroModules`: extra iOS Nitro module paths, or `{ path, debug?, swiftPackage? }`.
+- `iosNitroModules`: iOS Nitro module directories the app doesn't import as a package, or `{ path, debug?, swiftPackage? }`. Installed [Nitro packages](native-source.md#nitro-packages) the app imports link without it.
 - `plugins`: native compiler transform plugins.

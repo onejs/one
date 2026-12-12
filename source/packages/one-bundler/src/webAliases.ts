@@ -42,8 +42,24 @@ const subpathFile = (specifier: string) => {
   const part = webSubpaths.get(specifier)
   return part && frameworkModule('packages/one-v3/' + part.replace(/\.tsx?$/, ''))
 }
-// every graph shares the framework's react so app and third-party hooks see one instance
+// every graph shares the framework's react so app and third-party hooks see one instance.
+// its entries resolve before any build runs: once a build has read the app's node_modules,
+// bun answers a lookup from the framework's directory with the app's own copy
 const frameworkRequire = createRequire(frameworkFile('packages/one-bundler/src/'))
+const frameworkReact = new Map<string, string>()
+for (const name of ['react', 'react-dom', 'scheduler']) {
+  // the starter's type paths can resolve react/package.json to the declarations
+  const runtime = frameworkRequire.resolve(name)
+  const manifest: { exports?: Record<string, unknown> } = JSON.parse(
+    readFileSync(resolve(dirname(runtime), 'package.json'), 'utf8'),
+  )
+  for (const entry of Object.keys(manifest.exports ?? { '.': '' }))
+    if (entry !== './package.json')
+      frameworkReact.set(
+        name + entry.slice(1),
+        frameworkRequire.resolve(name + entry.slice(1)),
+      )
+}
 const routerModule = frameworkModule('packages/one-v3/src/router/web')
 const routerIndex = frameworkModule('packages/one-v3/src/router/index')
 const webPlatform = frameworkModule('packages/one-v3/src/platform/namespace.web')
@@ -148,7 +164,10 @@ export function webAliases(
       if (specifier === 'react/jsx-dev-runtime' && importer !== jsxDevRuntime)
         return { kind: 'file', path: jsxDevRuntime }
       if (/^(?:react|react-dom|scheduler)(?:\/|$)/.test(specifier))
-        return { kind: 'file', path: frameworkRequire.resolve(specifier) }
+        return {
+          kind: 'file',
+          path: frameworkReact.get(specifier) ?? frameworkRequire.resolve(specifier),
+        }
     },
     load: {
       filter: /^one\/app$/,

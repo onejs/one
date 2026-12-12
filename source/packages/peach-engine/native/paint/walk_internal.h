@@ -2568,7 +2568,6 @@ extern double rasterParameters[9];
 void clearScrollStrips();
 void clearFrameTables();
 void clearBackdropStreaks();
-void clearExtentsCache();
 void clearRetainedPaints();
 void clearRetainedOverview(RetainedPaint& record, SkCanvas* canvas);
 

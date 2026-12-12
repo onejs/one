@@ -1136,12 +1136,20 @@ static BOOL allTouchesFinished(UIGestureRecognizer* recognizer, UIEvent* event) 
       if (!stationary) {
         UIView* target = PeachDrawnRowTouchTarget(touch.view);
         peach_node hitRoot = 0;
+        bool nativeBar = false;
         for (UIView* view = target; view; view = view.superview) {
-          if (!PeachIsHitView(view)) continue;
-          hitRoot = [(id<PeachHitView>)view peachNode];
-          if (hitRoot) break;
+          if (PeachIsHitView(view)) {
+            hitRoot = [(id<PeachHitView>)view peachNode];
+            if (hitRoot) break;
+          }
+          if ([view isKindOfClass:UINavigationBar.class]) {
+            nativeBar = true;
+            break;
+          }
         }
-        hit = peach_mount_hit_test_in_root(self.runtime.core, self.runtime.surface, hitRoot, x, y);
+        // native bar chrome owns this contact; a page tap would blur its focused field.
+        if (!nativeBar)
+          hit = peach_mount_hit_test_in_root(self.runtime.core, self.runtime.surface, hitRoot, x, y);
         UIView* host = [self.runtime.mount hitViewForNode:hit];
         if (!host || (![target isDescendantOfView:host] && ![host isDescendantOfView:target])) {
           [_touches replacePointerAtIndex:index withPointer:nullptr];

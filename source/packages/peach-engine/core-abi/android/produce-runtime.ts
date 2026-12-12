@@ -2,9 +2,17 @@
 // against the Bun template, the compiled Java host and its archives, and the Bun
 // template and compiler the installed build writes each app's program with.
 // usage: bun produce-runtime.ts <android|android-x86_64> --out <slice> [--work <dir>] [--engine <dir>]
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
-import { extname, join, resolve } from 'node:path'
+import { execFileSync, spawn } from 'node:child_process'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, extname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { readCoreABI } from '../apple/runtime'
 import { nativeSkiaAndroidNdk, nativeSkiaLibraries } from '../closure/nativeSkia'
@@ -12,13 +20,16 @@ import { androidEffectArchives } from './archive-inputs'
 import { androidHostJavaSources, androidNoNativeSources } from './host-apk'
 import { compileAndroidHostClasses } from './host-classes'
 import { linkAndroidHost } from './link-host'
+import { restoreLinuxVMKernel } from './linux-vm/kernel'
 import {
   androidModuleArchiveDirectory,
   buildAndroidKotlinSources,
 } from './native-sources'
+import { androidNitroInputs } from './nitro-inputs'
+import { buildAndroidNitroPackages, linkAndroidNitroAddon } from './nitro-packages'
 import { sdkTools } from './package-apk'
 import {
-  androidBunCompiler,
+  androidBunCompilerFiles,
   androidBunNdk,
   restoreAndroidBunEngine,
 } from './prepare-bun-engine'
@@ -38,8 +49,6 @@ if ((target !== 'android' && target !== 'android-x86_64') || !values.out)
   throw new Error(
     'usage: produce-runtime.ts <android|android-x86_64> --out <slice> [--work <dir>] [--engine <dir>]',
   )
-if (!values.engine && target === 'android-x86_64')
-  throw new Error('--engine must point to the x86_64 Bun template and compiler')
 const sdk = process.env.ANDROID_HOME
 if (!sdk) throw new Error('source the Android SDK environment first')
 const work = resolve(values.work ?? values.out + '.work')
@@ -100,7 +109,7 @@ const javaAndArchivesPromise = Promise.all([
 
 const enginePromise = values.engine
   ? Promise.resolve(resolve(values.engine))
-  : restoreAndroidBunEngine()
+  : restoreAndroidBunEngine(target)
 
 const nativePromise = (async () => {
   await runAsync(join(import.meta.dirname, '../closure/prepare-native.ts'), target)
@@ -141,15 +150,56 @@ const nativePromise = (async () => {
       hosts[key] = join(inputs, 'lib', abi, 'libpeach.so')
     }),
   )
-  return { engine, features, hosts }
+  const repoRequire = createRequire(join(repo, 'package.json'))
+  const nitroRoot = dirname(
+    repoRequire.resolve('react-native-nitro-modules/package.json'),
+  )
+  const nitro = {
+    library: join(work, 'libpeachnitro.so'),
+    version: repoRequire('react-native-nitro-modules/package.json').version,
+    reactNative: repoRequire('react-native/package.json').version,
+  }
+  const built = await buildAndroidNitroPackages({
+    app: repo,
+    roots: [],
+    nitro: nitroRoot,
+    reactNative: nitro.reactNative,
+    abi,
+    ndk,
+    work,
+  })
+  const link = join(work, 'nitro-link')
+  mkdirSync(link, { recursive: true })
+  for (const [library, archive] of [
+    ['libNitroModules.so', 'react-native-nitro-modules-release.aar'],
+    ['libjsi.so', `react-android-${nitro.reactNative}-release.aar`],
+  ] as const) {
+    const source = built.files.find((file) => file.endsWith('/' + archive))
+    if (!source) throw new Error('Nitro build produced no ' + archive)
+    writeFileSync(
+      join(link, library),
+      execFileSync('unzip', ['-p', source, `jni/${abi}/${library}`], {
+        maxBuffer: 64 * 1024 * 1024,
+      }),
+    )
+  }
+  copyFileSync(hosts.plain!, join(link, 'libpeach.so'))
+  copyFileSync(join(engine, 'libbun.so'), join(link, 'libbun.so'))
+  await linkAndroidNitroAddon({
+    compiler,
+    nitroFlags: await androidNitroInputs(repo, compiler, true),
+    jscHeaders: join(engine, 'jsc'),
+    embedHeaders: engine,
+    libraries: link,
+    output: nitro.library,
+  })
+  return { engine, features, hosts, nitro }
 })()
 
-const [{ engine, features, hosts }, { archives, classes }] = await Promise.all([
-  nativePromise,
-  javaAndArchivesPromise,
-])
+const [{ engine, features, hosts, nitro }, { archives, classes }, kernel] =
+  await Promise.all([nativePromise, javaAndArchivesPromise, restoreLinuxVMKernel()])
 
-const [emulator, , sysroot, compiler] = androidBunCompiler(engine, target)
+const { bun: compiler, sysroot, emulator } = androidBunCompilerFiles(engine, target)
 const sysrootFiles = readdirSync(sysroot, { recursive: true, encoding: 'utf8' })
   .filter((file) => statSync(join(sysroot, file)).isFile())
   .sort()
@@ -163,11 +213,13 @@ console.log(
     template: join(engine, 'libbun.so'),
     compiler,
     emulator,
+    kernel,
     sysroot,
     sysrootFiles,
     hosts,
     classes,
     archives,
+    nitro,
     features: [...features, 'bundledAssets'],
   }),
 )

@@ -28,7 +28,7 @@ export declare function createNativeDevRoutes(options: NativeEngineOptions & {
             sequence: number;
         }>;
         moduleIds: () => Promise<string[]>;
-        getBundle: () => Promise<import("./types.js").NativeBundle>;
+        getBundle(): Promise<import("./types.js").NativeBundle>;
         getModuleSource: (embeddedModule: (id: string) => string | undefined) => Promise<{
             code: string;
             map: string;
@@ -76,7 +76,7 @@ export declare function createNativeDevServer(options: Omit<Parameters<typeof cr
             sequence: number;
         }>;
         moduleIds: () => Promise<string[]>;
-        getBundle: () => Promise<import("./types.js").NativeBundle>;
+        getBundle(): Promise<import("./types.js").NativeBundle>;
         getModuleSource: (embeddedModule: (id: string) => string | undefined) => Promise<{
             code: string;
             map: string;

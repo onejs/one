@@ -20,6 +20,7 @@ export interface NativeEngineOptions {
     bunPlugins?: readonly BunPlugin[];
     assetUrl?: (file: string) => string;
     onUpdate?: (update: NativeUpdate) => void;
+    rebuildSwiftHost?: () => Promise<void>;
 }
 export type WebEngineOptions = Omit<NativeEngineOptions, 'platform'> & {
     platform: 'web';
@@ -45,7 +46,7 @@ export declare function createNativeDevEngine(options: NativeEngineOptions): Pro
         sequence: number;
     }>;
     moduleIds: () => Promise<string[]>;
-    getBundle: () => Promise<NativeBundle>;
+    getBundle(): Promise<NativeBundle>;
     getModuleSource: (embeddedModule: (id: string) => string | undefined) => Promise<{
         code: string;
         map: string;
@@ -76,7 +77,7 @@ export declare function createWebDevEngine(options: WebEngineOptions): Promise<{
         sequence: number;
     }>;
     moduleIds: () => Promise<string[]>;
-    getBundle: () => Promise<NativeBundle>;
+    getBundle(): Promise<NativeBundle>;
     getModuleSource: (embeddedModule: (id: string) => string | undefined) => Promise<{
         code: string;
         map: string;

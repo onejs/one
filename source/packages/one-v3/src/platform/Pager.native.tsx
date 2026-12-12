@@ -15,7 +15,7 @@ const PAGE_STYLE = {
 } as const
 
 export function Page(_props: PageProps): never {
-  throw new Error('Swift.Page must be a direct child of Swift.Pager')
+  throw new Error('iOS.Page must be a direct child of iOS.Pager')
 }
 
 // a pager is a tab bar without the bar: keyed React Native pages under a controlled
@@ -33,7 +33,7 @@ export function Pager({
   const nativeIndexDisplayMode = sdkValueText(
     indexDisplayMode,
     'PageTabViewStyleIndexDisplayMode',
-    'Swift.Pager.indexDisplayMode',
+    'iOS.Pager.indexDisplayMode',
   )
   const controlled = useControlled<{
     selection: string
@@ -44,11 +44,11 @@ export function Pager({
     const ids = new Set<string>()
     return Children.toArray(children).map((child) => {
       if (!isValidElement<PageProps>(child) || child.type !== Page) {
-        throw new Error('Swift.Pager accepts Swift.Page elements as direct children')
+        throw new Error('iOS.Pager accepts iOS.Page elements as direct children')
       }
       const { id, testID, children: page } = child.props
       if (!id || ids.has(id)) {
-        throw new Error(`Swift.Pager requires unique, nonempty page ids: "${id}"`)
+        throw new Error(`iOS.Pager requires unique, nonempty page ids: "${id}"`)
       }
       ids.add(id)
       return { id, testID, children: page }
@@ -56,9 +56,7 @@ export function Pager({
   }, [children])
   const selected = pages.find((page) => page.id === selection)
   if (!selected) {
-    throw new Error(
-      `Swift.Pager selection "${selection}" must identify a mounted Swift.Page`,
-    )
+    throw new Error(`iOS.Pager selection "${selection}" must identify a mounted iOS.Page`)
   }
 
   return (

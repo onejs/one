@@ -133,7 +133,13 @@ extern "C" __attribute__((used, visibility("default"))) const char* __asan_defau
 }
 #endif
 
+// an ios app never ends itself, and the system keeps no record of an exit(). when the engine
+// refuses to start (its compiled code can't be used, no address space for its heap) it calls
+// exit(), which looks like a crash to the user and leaves no report, so abort into one that names the caller.
+static void reportExit(void) { abort(); }
+
 int main(int argc, char** argv) {
+  atexit(reportExit);
   prefetchEmbeddedProgram();
   @autoreleasepool { return UIApplicationMain(argc, argv, nil, NSStringFromClass(PeachReactApp.class)); }
 }

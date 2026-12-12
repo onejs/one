@@ -1,4 +1,4 @@
-function m(a){return typeof a=="object"&&a!==null&&"subscribe"in a}function b(a,v,c,o=!1){let s=c==="content"?12:8,t=Object.entries(v??{}).map(([r,e],n)=>{if(!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(r)||/^(resolution|time|pointer|content)$/.test(r))throw new Error(`Invalid One shader uniform name "${r}"`);let l=m(e)?()=>e.get():()=>e,u=l(),i=typeof u=="number"?1:u.length,d=i===1?"f32":`vec${i}f`;return{name:r,type:d,read:l,input:e,components:i,offset:s+n*4}}),f=new Float32Array(s+t.length*4+(o==="external"?12:o?20:0));return{wgsl:`
+function m(a){return typeof a=="object"&&a!==null&&"subscribe"in a}function b(a,u,c,o=!1){let s=c==="content"?12:8,t=Object.entries(u??{}).map(([r,e],n)=>{if(!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(r)||/^(resolution|time|pointer|content)$/.test(r))throw new Error(`Invalid One shader uniform name "${r}"`);let l=m(e)?()=>e.get():()=>e,d=l(),i=typeof d=="number"?1:d.length,v=i===1?"f32":`vec${i}f`;return{name:r,type:v,read:l,input:e,components:i,offset:s+n*4}}),f=new Float32Array(s+t.length*4+(o==="external"?12:o?20:0));return{wgsl:`
 struct OneUniforms {
   resolution: vec2f,
   pointer: vec2f,
@@ -12,9 +12,9 @@ struct OneUniforms {
 ${c==="none"?"":o==="external"?`
 @group(0) @binding(1) var oneFrame: texture_2d<f32>;
 @group(0) @binding(2) var oneFrameSampler: sampler;
-fn sample_content(uv: vec2f) -> vec4f {
-  if (any(uv < vec2f(0)) || any(uv > vec2f(1))) { return vec4f(0); }
-  let point = uniforms.content.xy + uv * uniforms.content.zw;
+fn sample_content(point: vec2f) -> vec4f {
+  let inside = (point - uniforms.content.xy) / uniforms.content.zw;
+  if (any(inside < vec2f(0)) || any(inside > vec2f(1))) { return vec4f(0); }
   let frame = uniforms._oneFrame;
   let local = (point - frame.xy) / frame.zw;
   if (any(local < vec2f(0)) || any(local > vec2f(1))) { return vec4f(0); }
@@ -46,9 +46,9 @@ fn oneSampleFramePlane(plane: texture_2d<f32>, uv: vec2f) -> vec4f {
   return textureLoad(plane, vec2i(clamp(uv * size, vec2f(0), size - 1)), 0);
 }
 `:""}
-fn sample_content(uv: vec2f) -> vec4f {
-  if (any(uv < vec2f(0)) || any(uv > vec2f(1))) { return vec4f(0); }
-  let point = uniforms.content.xy + uv * uniforms.content.zw;
+fn sample_content(point: vec2f) -> vec4f {
+  let inside = (point - uniforms.content.xy) / uniforms.content.zw;
+  if (any(inside < vec2f(0)) || any(inside > vec2f(1))) { return vec4f(0); }
   ${o?`
   var stacked = vec4f(0);
   let frame = uniforms._oneFrame;

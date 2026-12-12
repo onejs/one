@@ -8,7 +8,7 @@ import type { UIKitViewProps } from './types'
 export function UIKitView({ view, ...props }: UIKitViewProps) {
   if (!(view instanceof SDKHandle))
     throw new Error(
-      'Swift.UIKitView view must be a UIView or UIViewController from one/ios/UIKit',
+      'iOS.UIKitView view must be a UIView or UIViewController from one/ios/UIKit',
     )
   const viewId = useMemo(() => callSDK<number>('OneNativeViews', 0, null, [view]), [view])
   return <NativeUIKitHost {...props} viewId={viewId} />

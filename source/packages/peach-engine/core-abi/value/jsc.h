@@ -468,7 +468,11 @@ inline JSValueRef call(JSContextRef context, JSObjectRef function, JSObjectRef,
   } else if constexpr (std::is_same_v<Host, LegacyValueHost>) {
     if (op == "takeChanged" && count == 1) return JSValueMakeBoolean(context, peach_value_take_changed(core, 1) != 0);
   }
-  if (status != PEACH_OK) *exception = fail(context, "core value " + op + ": status " + std::to_string(status));
+  if (status != PEACH_OK) {
+    char error[256]{};
+    peach_core_last_error(core, error, sizeof error);
+    *exception = fail(context, "core value " + op + ": " + (*error ? std::string(error) : "status " + std::to_string(status)));
+  }
   return output ? text(context, std::to_string(output)) : JSValueMakeUndefined(context);
 }
 template<class Host>

@@ -105,7 +105,7 @@ Run `one dev --target ios-simulator` for development. To try the built app, drag
 
 A device build also needs signing (`native.app.ios.teamId` and a provisioning profile). See [Native](native.md#build-targets) for what each target needs.
 
-On Linux x86_64, `one build --target android` builds an Android app; with `--signing-key` it signs `app.apk` and the Play upload bundle `app.aab` with your release key. See [Android builds](guides-android-native.md#release-builds-and-google-play).
+On Linux x86_64, Windows through WSL 2 or an Apple Silicon Mac, `one build --target android` builds an Android app; with `--signing-key` it signs `app.apk` and the Play upload bundle `app.aab` with your release key. See [Android builds](guides-android-native.md#release-builds-and-google-play).
 
 On Linux x86_64, `one build --target linux` installs the pinned native compiler and Linux runtime if they are missing, and writes the launcher, GTK addon and app bundle to `.one/native/linux`. Run the launcher in a Wayland session with GTK 4, libadwaita and Vulkan:
 

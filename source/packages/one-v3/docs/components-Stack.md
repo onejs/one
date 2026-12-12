@@ -97,4 +97,4 @@ On web, `<Stack>` renders the focused screen with no header; its `Stack.Toolbar`
 
 Screens below the focused one unmount by default. Set the `inactive` option to `'pause'` or `'keep'` to preserve their state; see [hidden screens](routing.md#hidden-screens).
 
-To draw your own web chrome (headers, breadcrumbs, transitions), render a component inside `<Stack>` and read the stack with [`useStack()`](hooks-useStack.md). It replaces the default rendering on web and is ignored on native.
+To draw your own web chrome (headers, breadcrumbs, transitions), render a component inside `<Stack>` and read the stack with [`useScreen()`](hooks-useScreen.md). It replaces the default rendering on web and is ignored on native.

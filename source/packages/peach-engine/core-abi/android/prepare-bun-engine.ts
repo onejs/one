@@ -5,66 +5,83 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { withKernelLock } from '../../../../scripts/lib/kernel-lock'
 import { builderArchive } from '../../scripts/builder-archive'
-import type { AndroidRuntimeTarget } from './runtime'
+import { type AndroidRuntimeTarget, androidCompilerCommand } from './runtime'
 
 const here = import.meta.dirname
 const revision = '39a2e9dee7c8d0f4eb087ca9c20ba9964db45fd0'
 export const androidBunNdk = '27.1.12297006'
-const key = createHash('sha256').update(
-  `${revision}:arm64-v8a:android-release:lto:${androidBunNdk}:llvm-23.1.1:qemu-user-10.2.1:bionic-api-37`,
-)
-for (const input of [
+// the x86_64 engine builds for the baseline x86-64 instruction set that emulators expose;
+// only the arm64 compiler needs an emulator on a Linux x86_64 builder
+const engines = {
+  android: { build: 'arm64-v8a:android-release', machine: 'AArch64' },
+  'android-x86_64': {
+    build: 'x86_64:android-release:baseline',
+    machine: 'Advanced Micro Devices X86-64',
+  },
+} as const
+const arm64Emulator = 'compiler/qemu-aarch64'
+const linkInputs = [
   'bun-android-poll-fd.patch',
   'bun-engine.exports',
   'link-bun-engine.ts',
-]) {
-  key.update(readFileSync(join(here, input)))
-}
-const inputKey = key.digest('hex')
+].map((input) => readFileSync(join(here, input)))
 const cache = join(
   process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'),
   'one/bun-engine/android',
 )
-const output = join(cache, inputKey)
 const files = ['libbun.so', 'embed.h', 'jsc', 'compiler']
 
-function ready(directory: string) {
-  return (
-    existsSync(join(directory, 'libbun.so')) &&
-    existsSync(join(directory, 'embed.h')) &&
-    existsSync(join(directory, 'jsc/JavaScriptCore/JavaScript.h')) &&
-    existsSync(join(directory, 'compiler/bun')) &&
-    existsSync(join(directory, 'compiler/qemu-aarch64')) &&
-    existsSync(join(directory, 'compiler/sysroot/system/bin/linker64'))
+function engineKey(target: AndroidRuntimeTarget) {
+  const key = createHash('sha256').update(
+    `${revision}:${engines[target].build}:lto:${androidBunNdk}:llvm-23.1.1:qemu-user-10.2.1:bionic-api-37`,
   )
+  for (const input of linkInputs) key.update(input)
+  return key.digest('hex')
 }
 
-function sharedArchive() {
-  const archive = builderArchive('bun-engine', inputKey, 'android')
+const ready = (target: AndroidRuntimeTarget) => (directory: string) =>
+  existsSync(join(directory, 'libbun.so')) &&
+  existsSync(join(directory, 'embed.h')) &&
+  existsSync(join(directory, 'jsc/JavaScriptCore/JavaScript.h')) &&
+  existsSync(join(directory, 'compiler/bun')) &&
+  (target !== 'android' || existsSync(join(directory, arm64Emulator))) &&
+  existsSync(join(directory, 'compiler/sysroot/system/bin/linker64'))
+
+function sharedArchive(key: string) {
+  const archive = builderArchive('bun-engine', key, 'android')
   if (!archive)
     throw new Error('Android Bun engine archives require builder R2 credentials')
   return archive
 }
 
-// AoT images name the runtime's os, so only the engine's own Android bun writes them. A Linux
-// builder runs it under user-mode qemu with the bionic loader and libraries it links.
+// AoT images name the runtime's os, so only the engine's own Android bun writes them, with
+// the bionic loader and libraries it links. an x86_64 Linux host runs the x86_64 one natively
+export function androidBunCompilerFiles(engine: string, target: AndroidRuntimeTarget) {
+  return {
+    bun: join(engine, 'compiler/bun'),
+    sysroot: join(engine, 'compiler/sysroot'),
+    emulator: target === 'android' ? join(engine, arm64Emulator) : undefined,
+  }
+}
+
 export function androidBunCompiler(
   engine: string,
   target: AndroidRuntimeTarget = 'android',
-): [emulator: string, prefixFlag: '-L', sysroot: string, bun: string] {
-  return [
-    join(engine, 'compiler', target === 'android' ? 'qemu-aarch64' : 'qemu-x86_64'),
-    '-L',
-    join(engine, 'compiler/sysroot'),
-    join(engine, 'compiler/bun'),
-  ]
+) {
+  const { bun, sysroot, emulator } = androidBunCompilerFiles(engine, target)
+  return androidCompilerCommand(sysroot, bun, emulator)
 }
 
-export async function restoreAndroidBunEngine() {
+export async function restoreAndroidBunEngine(target: AndroidRuntimeTarget = 'android') {
+  const key = engineKey(target)
+  const output = join(cache, key)
   return withKernelLock(output + '.lock', async () => {
-    if (!ready(output) && !(await sharedArchive().restore(output, ready)))
+    if (
+      !ready(target)(output) &&
+      !(await sharedArchive(key).restore(output, ready(target)))
+    )
       throw new Error(
-        `Android Bun engine ${inputKey} is unpublished. See docs/infra/remote-builds/android.md.`,
+        `Android Bun engine ${key} for ${target} is unpublished. See docs/infra/remote-builds/android.md.`,
       )
     return output
   })
@@ -77,8 +94,8 @@ if (import.meta.main) {
     engineSource,
     jscHeaders,
     compiler,
-    qemu,
     sysroot,
+    qemu,
     ...extra
   ] = process.argv.slice(2)
   if (
@@ -87,36 +104,44 @@ if (import.meta.main) {
     !engineSource ||
     !jscHeaders ||
     !compiler ||
-    !qemu ||
     !sysroot ||
     extra.length
   ) {
     throw new Error(
-      'usage: prepare-bun-engine.ts --publish <Bun build directory>/bun-profile.link <Bun Engine source> <JavaScriptCore headers> <Android Bun executable> <static x86-64 qemu-aarch64> <bionic sysroot>',
+      'usage: prepare-bun-engine.ts --publish <Bun build directory>/bun-profile.link <Bun Engine source> <JavaScriptCore headers> <Android Bun executable> <bionic sysroot> [<static x86-64 qemu-aarch64, for arm64>]',
     )
   }
   const header = (file: string) =>
     execFileSync('readelf', ['--file-header', '--program-headers', '--wide', file], {
       encoding: 'utf8',
     })
-  const compilerHeader = header(compiler),
-    qemuHeader = header(qemu)
-  if (
-    !/Machine:\s+AArch64/.test(compilerHeader) ||
-    !compilerHeader.includes('/system/bin/linker64')
+  const compilerHeader = header(compiler)
+  // the executable names the engine's target
+  const target = (['android', 'android-x86_64'] as const).find((candidate) =>
+    new RegExp(`Machine:\\s+${engines[candidate].machine}`).test(compilerHeader),
   )
-    throw new Error('Expected the Android ARM64 Bun executable from the same build')
-  if (
-    !/Machine:\s+Advanced Micro Devices X86-64/.test(qemuHeader) ||
-    qemuHeader.includes('INTERP')
-  )
-    throw new Error('Expected a static x86-64 qemu-aarch64')
+  if (!target || !compilerHeader.includes('/system/bin/linker64'))
+    throw new Error(
+      'Expected an Android ARM64 or x86_64 Bun executable from the same build',
+    )
+  const { machine } = engines[target]
+  if (target === 'android' && !qemu) throw new Error('An arm64 engine needs qemu-aarch64')
+  if (target !== 'android' && qemu) throw new Error('An x86_64 engine runs without qemu')
+  if (qemu) {
+    const qemuHeader = header(qemu)
+    if (
+      !/Machine:\s+Advanced Micro Devices X86-64/.test(qemuHeader) ||
+      qemuHeader.includes('INTERP')
+    )
+      throw new Error('Expected a static x86-64 qemu-aarch64')
+  }
   const sourceRevision = execFileSync('git', ['-C', engineSource, 'rev-parse', 'HEAD'], {
     encoding: 'utf8',
   }).trim()
   if (sourceRevision !== revision)
     throw new Error(`Expected Bun Engine source at ${revision}`)
-  const archive = sharedArchive()
+  const key = engineKey(target)
+  const archive = sharedArchive(key)
   mkdirSync(cache, { recursive: true })
   const stage = mkdtempSync(join(cache, 'publish-'))
   try {
@@ -135,28 +160,29 @@ if (import.meta.main) {
         encoding: 'utf8',
       },
     )
-    if (!/Machine:\s+AArch64/.test(elf))
-      throw new Error('Expected an Android ARM64 Bun template')
+    if (!new RegExp(`Machine:\\s+${machine}`).test(elf))
+      throw new Error(`Expected an Android ${target} Bun template`)
     for (const symbol of [
       'bun_embed_poll_fd',
       'bun_embed_set_worker_started',
       'bun_embed_post',
     ]) {
       if (!new RegExp(`\\bGLOBAL\\s+DEFAULT\\s+\\d+\\s+${symbol}\\b`).test(elf))
-        throw new Error(`Android ARM64 Bun template does not export ${symbol}`)
+        throw new Error(`Android ${target} Bun template does not export ${symbol}`)
     }
     cpSync(join(engineSource, 'embed.h'), join(stage, 'embed.h'))
     cpSync(jscHeaders, join(stage, 'jsc'), { recursive: true, dereference: true })
     mkdirSync(join(stage, 'compiler'))
     cpSync(compiler, join(stage, 'compiler/bun'))
-    cpSync(qemu, join(stage, 'compiler/qemu-aarch64'))
+    if (qemu) cpSync(qemu, join(stage, arm64Emulator))
     cpSync(sysroot, join(stage, 'compiler/sysroot'), {
       recursive: true,
       dereference: true,
     })
-    if (!ready(stage)) throw new Error('Android Bun engine archive inputs are incomplete')
+    if (!ready(target)(stage))
+      throw new Error('Android Bun engine archive inputs are incomplete')
     await archive.publish(stage, files)
-    console.log(inputKey)
+    console.log(key)
   } finally {
     rmSync(stage, { recursive: true, force: true })
   }

@@ -97,7 +97,8 @@ bool peach_core_impl::borderStyleValid(const peach_closure_style_entry& entry) {
   const double value = entry.value[0];
   if (entry.field == PEACH_FIELD_borderStyle)
     return value >= 0 && value < PEACH_ENUM_borderStyle_COUNT && value == std::floor(value);
-  return std::isfinite(value) && value >= 0;
+  // a motion value can carry a radius past zero; it draws clamped there, as a css radius does
+  return std::isfinite(value) && (value >= 0 || radiusIndex(entry.field) >= 0);
 }
 
 bool peach_core_impl::borderStyle(BorderStyles* styles, peach_core* core, int slot,
@@ -107,7 +108,7 @@ bool peach_core_impl::borderStyle(BorderStyles* styles, peach_core* core, int sl
   if (const int side = widthIndex(entry.field); side >= 0) {
     a.width[side] = unset ? absent : entry.value[0];
   } else if (const int corner = radiusIndex(entry.field); corner >= 0 && corner < CornerCount) {
-    a.radius[corner] = unset || entry.unit == PEACH_STYLE_POINT ? absent : entry.value[0];
+    a.radius[corner] = unset || entry.unit == PEACH_STYLE_POINT ? absent : std::max(0.0, entry.value[0]);
     peach_layout::borderRadiusChanged(slot);
   } else if (const int side = colorIndex(entry.field); side >= 0) {
     const BorderAuthored defaults = blank();

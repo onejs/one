@@ -32,8 +32,8 @@ one dev [options]
 
   --root <directory>             Project root (default: current directory)
   --port <port>                  Port to listen on
-  --target <target>              Open the app on an iPhone simulator, iPhone or Mac (default: web)
-  --device <device>              Simulator or paired iPhone UDID
+  --target <target>              Open the app on an iPhone simulator, iPhone, Mac or Android device (default: web)
+  --device <device>              Simulator or paired iPhone UDID, or Android ADB serial
   --provisioning-profile <file>  Development provisioning profile for --target ios
 ```
 
@@ -277,6 +277,7 @@ Read runtime diagnostics from a running iOS app or saved telemetry.
 ```text
 one diagnose [options]
 
+  --device <UDID>      Capture from the running One app on this iOS simulator or iPhone (UDID)
   --telemetry <jsonl>  Read saved telemetry instead of a running app
   --since <duration>   Limit saved telemetry or crash logs, for example 30m
   --capture <seconds>  Sample the running app for this long (default: 6)

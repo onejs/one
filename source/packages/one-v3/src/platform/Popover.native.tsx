@@ -25,7 +25,7 @@ export function Popover({
   ...props
 }: PopoverProps) {
   if (typeof isPresented !== 'boolean')
-    throw new Error('Swift.Popover isPresented must be a boolean')
+    throw new Error('iOS.Popover isPresented must be a boolean')
   // SwiftUI sizes a popover from its content, whose laid-out size the bridge
   // measures back as the ideal size. give the content a fixed size; a flexible
   // child fills the provisional popover and has no smaller size to fit.
@@ -39,7 +39,7 @@ export function Popover({
     iosVersion,
   )
   // the trigger composes into SwiftUI; the presented content stays React Native.
-  assertOneNativeChildren(children, 'Swift.Popover')
+  assertOneNativeChildren(children, 'iOS.Popover')
   const controlled = useControlled<{
     isPresented: boolean
     eventCount: number

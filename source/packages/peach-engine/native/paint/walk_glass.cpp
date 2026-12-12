@@ -408,6 +408,7 @@ extern "C" void peach_glass_publish(int slot, double flattening, bool tenant,
     flattenedGlassCount -= before.flattening > 0;
     before = {flattening, image, scale, tenant};
     flattenedGlassCount += flattening > 0;
+    if (flattening > 0) glassPrograms.applyCover(slot, flattening);
     if (flattening > 0 && flattening < 1) peach_paint_glass_draw(slot, 2);
 }
 
@@ -476,7 +477,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE double peach_paint_glass_query(
                     glass, slot, a, covers, portals.slotToRow);
                 if (progress == publication.flattening) continue;
                 if (publication.replayed) {
-                    glassPrograms.applyImportedCover(glass, progress);
+                    glassPrograms.applyCover(glass, progress);
                     flattenedGlassCount -= publication.flattening > 0;
                     publication.flattening = progress;
                     flattenedGlassCount += progress > 0;
@@ -675,7 +676,7 @@ bool peach_glass_program_receive(const uint8_t* bytes, size_t length, int slot) 
     if (!glassPrograms.receive(bytes, length, slot, localTag)) return false;
     if (slot >= 0) {
         forgetGlassPublication(slot);
-        if (glassPrograms.hasImportedRegularGlass(slot, ints(slot)[kTag]))
+        if (glassPrograms.hasRegularGlass(slot, ints(slot)[kTag]))
             glassPublications[slot].replayed = true;
     }
     return true;

@@ -89,6 +89,8 @@ class PointerArena {
   const scroll::ScrollProps& props(int slot) const;
   scroll::Range scroll_range(int slot, bool horizontal, double extraTrailingInset = 0) const;
   int tracked_scroll() const { return claimed_; }
+  // the primary down stopped a decelerating container, which makes it no tap
+  bool stopped_scroll() const { return stopped_; }
   // content above a scroll node's offset changed extent by delta (scroll_gesture.h shift)
   void shift(int slot, double delta, double time);
   void scroll_to(int slot, double x, double y, bool allow_overflow, double time);

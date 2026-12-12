@@ -459,7 +459,9 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
     uint32_t hostFlags =
         (paintFacts.coreAnimationLayer ? kNodeHostCoreAnimationLayer : 0u) |
         (node->flags & kRotationUsesArrivingFrame ? kNodeHostRotationUsesArrivingFrame : 0u) |
-        (node->flags & kReactAuthoredRecord ? kNodeHostReactAuthored : 0u);
+        (node->flags & kReactAuthoredRecord ? kNodeHostReactAuthored : 0u) |
+        (node->flags & kFabricDrawnByParent ? kNodeHostFabricDrawnByParent : 0u) |
+        ((node->values[kHidden] || node->values[kClippedSubview]) ? kNodeHostIntrinsicHidden : 0u);
     double fabricTextEpsilon = 0;
     if (node->scalarBits) {
       hostFlags |=
@@ -512,10 +514,11 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
     peach_scene_scroll_position_record scrollPosition;
     const bool hasScroll = (node->scrollController || node->origin || remotePresentedScroll) &&
         (scrollPosition = {}, source.scrollPosition(source.user, slot, scrollPosition));
-    const bool mirroredScroll = hasScroll && source.remoteScroll &&
-        (source.remoteScroll->presented ||
-         std::binary_search(source.remoteScroll->mirroredTags.begin(),
-                            source.remoteScroll->mirroredTags.end(), uint32_t(node->tag)));
+    // a viewer with slots for the stream moves the view through its own and hears
+    // this side's offsets as scrollTo, so offsets alone resend nothing
+    if (hasScroll && isRemote && source.remoteScroll->slots)
+      scrollPosition.slotBase = source.remoteScroll->slots->take(node->tag);
+    const bool mirroredScroll = hasScroll && (remotePresentedScroll || scrollPosition.slotBase > 0);
     const auto send = [&](uint64_t& sent, uint64_t value) {
       const bool changed = create || sent != value;
       sent = value;
@@ -688,7 +691,9 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
       entry.guestPropsRevision = node->guestPropsRevision;
     }
     if (includeGuests) entry.notifiedStyle = nodeStyleEpoch;
-    if (!isRemote && (node->hit || (entry.hasCold && coldEntries_[slot].hit))) {
+    // a viewer that pans scroll views hit tests the scene to pick the one under a finger
+    if ((!isRemote || source.remoteScroll->slots) &&
+        (node->hit || (entry.hasCold && coldEntries_[slot].hit))) {
       const auto hit = source.hit(source.user, slot);
       if (sendOptional(coldAt(slot).hit, hit.empty() ? 0 : hashPresent(hit.data(), hit.size()), !hit.empty()))
         records.add(PEACH_SCENE_HIT, handle, hit.data(), hit.size());

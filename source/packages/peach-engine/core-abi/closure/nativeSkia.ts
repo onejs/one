@@ -4,6 +4,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -11,7 +12,7 @@ import {
   unlinkSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { nativeSkiaSourcesSha256 } from '../../scripts/canvaskit-manifest.ts'
 
@@ -22,6 +23,55 @@ const homeBuilders = join(homedir(), 'builders')
 export const builderHome = dirname(
   existsSync(homeBuilders) ? realpathSync(homeBuilders) : homeBuilders,
 )
+
+export type NativeSkiaInputs = { source: string; libraries?: string }
+
+export function nativeSkiaInputPrefixes({
+  source,
+  libraries,
+}: NativeSkiaInputs): [string, string][] {
+  const prefixes: [string, string][] = [[dirname(source), '<skia-source>']]
+  if (libraries) prefixes.push([libraries, '<skia-libraries>'])
+  return prefixes
+}
+
+const nativeSkiaLayouts = new Map<string, string>()
+
+export function nativeSkiaLayoutKey(inputs: NativeSkiaInputs) {
+  const { source, libraries } = inputs
+  const key = `${source}\0${libraries ?? ''}`
+  const cached = nativeSkiaLayouts.get(key)
+  if (cached !== undefined) return cached
+  const prefixes = nativeSkiaInputPrefixes(inputs)
+  const normalize = (path: string) => {
+    for (const [root, token] of prefixes) {
+      if (path === root || path.startsWith(root + '/'))
+        return token + path.slice(root.length)
+    }
+    return path
+  }
+  const hash = createHash('sha256')
+  // a new include can change resolution without appearing in the old depfile.
+  for (const root of libraries ? [source, libraries] : [source]) {
+    const entries = readdirSync(root, { recursive: true, withFileTypes: true }).map(
+      (entry) => {
+        const path = join(entry.parentPath, entry.name)
+        return (
+          relative(root, path) +
+          (entry.isDirectory()
+            ? '/'
+            : entry.isSymbolicLink()
+              ? ` -> ${normalize(readlinkSync(path))}`
+              : '')
+        )
+      },
+    )
+    hash.update(entries.sort().join('\0')).update('\0\0')
+  }
+  const layout = hash.digest('hex')
+  nativeSkiaLayouts.set(key, layout)
+  return layout
+}
 
 // preserve live links so concurrent checkouts do not clobber each other, and replace dangling links from removed trees.
 // exclusive lock holders (prepare-native.ts) pass replaceSymlink to reclaim a live link from a prior aborted workspace.

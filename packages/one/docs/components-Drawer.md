@@ -1,38 +1,38 @@
 ---
 title: "<Drawer />"
-description: "Drawer layout navigator: you draw the drawer, One tracks its screens and open state with useDrawer."
+description: "Drawer layout navigator: you draw the drawer, One tracks its screens and open state with useScreen."
 ---
 
-`<Drawer />` is a layout navigator for apps with a slide-out menu. It tracks the layout's screens and whether the drawer is open; you draw the drawer itself with [`useDrawer`](hooks-useDrawer.md). Import it from `one/router`.
+`<Drawer />` is a layout navigator for apps with a slide-out menu. It tracks the layout's screens and whether the drawer is open; you draw the drawer itself with [`useScreen`](hooks-useScreen.md). Import it from `one/router`.
 
 With no custom child, `<Drawer>` renders only the focused screen, on every platform.
 
 ## Usage
 
 ```tsx fileName=routes/_layout.tsx
-import { Link, useDrawer } from 'one'
+import { Link, useScreen } from 'one'
 import { Drawer } from 'one/router'
 
 function DrawerLayout() {
-  const { screens, focused, isOpen, close, toggle } = useDrawer()
+  const { screens, focused, drawer } = useScreen()
 
   return (
     <div style={{ display: 'flex', minHeight: '100vh' }}>
       <aside>
-        <button type="button" onClick={toggle}>
+        <button type="button" onClick={drawer?.toggle}>
           Menu
         </button>
-        {isOpen && (
+        {drawer?.isOpen && (
           <nav style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {screens.map((screen) => (
-              <Link key={screen.key} href={screen.href} onClick={close}>
+              <Link key={screen.key} href={screen.href} onClick={drawer.close}>
                 {screen.options.title ?? screen.name}
               </Link>
             ))}
           </nav>
         )}
       </aside>
-      <main style={{ flex: 1 }}>{focused.element}</main>
+      <main style={{ flex: 1 }}>{focused?.element}</main>
     </div>
   )
 }

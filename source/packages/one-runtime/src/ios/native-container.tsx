@@ -33,6 +33,8 @@ type ContainerProps = {
   children?: ReactNode
   controller: RefObject<ContainerController | null>
   onEvent(event: ContainerEvent): void
+  // UIKit shows it outside the page, in the keyboard's window: a tap inside keeps focus
+  pressKeepsFocus?: boolean
 }
 type HostProps = Omit<ComponentProps<typeof NativeViewHost>, 'ref'> & ContainerProps
 type Props = ViewProps & ContainerProps

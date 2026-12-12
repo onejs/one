@@ -64,6 +64,7 @@ int samplingMode(const SkMatrix& m, const double* in) {
     const double deviceW = in[12] * std::hypot(double(m[0]), double(m[3])) * pending;
     const double deviceH = in[13] * std::hypot(double(m[1]), double(m[4])) * pending;
     const bool downscale = deviceW + 0.5 < in[2] - in[0] || deviceH + 0.5 < in[3] - in[1];
+    if (in[8] == kNearestMagnification) return downscale ? kSampleLinear : kSampleNearest;
     return in[14] != 0 && downscale ? kSampleMipmapped : kSampleCubic;
 }
 
@@ -236,8 +237,9 @@ ContentsCenterAxis contentsCenterAxis(double extent, double origin, double lengt
             {start, start + leading * ratio, end - trailing * ratio, end}};
 }
 
-void drawContentsCenter(SkCanvas* canvas, SkImage* image, const float* dst,
-                        const double* center, double sourceScale, SkPaint paint) {
+int drawContentsCenter(SkCanvas* canvas, SkImage* image, const float* dst,
+                       const double* center, double sourceScale, bool nearestMagnification,
+                       double pending, SkPaint paint) {
     const auto x = contentsCenterAxis(image->width(), center[0], center[2],
                                      dst[0], dst[2], sourceScale);
     const auto y = contentsCenterAxis(image->height(), center[1], center[3],
@@ -250,27 +252,42 @@ void drawContentsCenter(SkCanvas* canvas, SkImage* image, const float* dst,
         }
     }
     // shared vertices keep fractional tile edges coincident through the layer transform.
-    uint16_t indices[54];
-    int count = 0;
+    uint16_t indices[2][54];
+    int counts[2] = {};
+    double deviceX = 0, deviceY = 0;
+    if (nearestMagnification) {
+        const auto& matrix = canvas->getTotalMatrix();
+        deviceX = std::hypot(double(matrix[0]), double(matrix[3])) * pending;
+        deviceY = std::hypot(double(matrix[1]), double(matrix[4])) * pending;
+    }
     for (int row = 0; row < 3; ++row) {
         if (y.destination[row] >= y.destination[row + 1]) continue;
         for (int column = 0; column < 3; ++column) {
             if (x.destination[column] >= x.destination[column + 1]) continue;
+            const bool nearest = nearestMagnification &&
+                (x.destination[column + 1] - x.destination[column]) * deviceX + 0.5 >=
+                    x.source[column + 1] - x.source[column] &&
+                (y.destination[row + 1] - y.destination[row]) * deviceY + 0.5 >=
+                    y.source[row + 1] - y.source[row];
+            auto& count = counts[nearest];
             const int upperLeft = row * 4 + column;
-            indices[count++] = upperLeft;
-            indices[count++] = upperLeft + 1;
-            indices[count++] = upperLeft + 4;
-            indices[count++] = upperLeft + 1;
-            indices[count++] = upperLeft + 5;
-            indices[count++] = upperLeft + 4;
+            indices[nearest][count++] = upperLeft;
+            indices[nearest][count++] = upperLeft + 1;
+            indices[nearest][count++] = upperLeft + 4;
+            indices[nearest][count++] = upperLeft + 1;
+            indices[nearest][count++] = upperLeft + 5;
+            indices[nearest][count++] = upperLeft + 4;
         }
     }
-    if (!count) return;
-    const auto mesh = SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode, 16, positions,
-                                           coordinates, nullptr, count, indices);
-    paint.setShader(image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
-                                      SkSamplingOptions(SkFilterMode::kLinear)));
-    canvas->drawVertices(mesh, SkBlendMode::kSrc, paint);
+    for (int nearest = 0; nearest < 2; ++nearest) {
+        if (!counts[nearest]) continue;
+        const auto mesh = SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode, 16, positions,
+                coordinates, nullptr, counts[nearest], indices[nearest]);
+        paint.setShader(image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
+                samplingOptions(nearest ? kSampleNearest : kSampleLinear)));
+        canvas->drawVertices(mesh, SkBlendMode::kSrc, paint);
+    }
+    return counts[0] || !counts[1] ? kSampleLinear : kSampleNearest;
 }
 
 double jsRound(double value) { return std::floor(value + 0.5); }
@@ -522,8 +539,8 @@ int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
         }
         sampling = kSampleRepeat;
     } else if (contentsCenter && !blurred) {
-        drawContentsCenter(canvas, image, dst, slices, sourceScale, paint);
-        sampling = kSampleLinear;
+        sampling = drawContentsCenter(canvas, image, dst, slices, sourceScale,
+                in[kSampling] == kNearestMagnification, pending, paint);
     } else if (mode == kStretch && rn && hasCaps) {
         const double left = jsRound(slices[0] * sourceScale), top = jsRound(slices[1] * sourceScale);
         const double right = jsRound(slices[2] * sourceScale), bottom = jsRound(slices[3] * sourceScale);

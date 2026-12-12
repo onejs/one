@@ -5,6 +5,7 @@
 #include "../peach_core_css.h"
 #include "../peach_core_dom_route.h"
 
+#include <algorithm>
 #include <climits>
 
 namespace peach_core_impl {
@@ -38,6 +39,19 @@ int32_t parseTabIndex(std::string_view text) {
   if (!digits) return 0;
   if (negative) value = -value;
   return int32_t(value > INT32_MAX ? INT32_MAX : value < INT32_MIN ? INT32_MIN : value);
+}
+
+// a role whose element a phone tap activates without taking focus
+bool controlRole(const std::optional<std::string_view>& roles) {
+  for (size_t at = 0; roles && at < roles->size();) {
+    const size_t end = std::min(roles->find(' ', at), roles->size());
+    if (oneOf(roles->substr(at, end - at),
+              {"button", "link", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "switch",
+               "checkbox", "radio", "option", "slider"}))
+      return true;
+    at = end + 1;
+  }
+  return false;
 }
 
 // react writes true as an empty attribute
@@ -79,6 +93,12 @@ DomElementState domElementState(const DomElementFacts& facts) {
         equalsLower(*type, "button") || equalsLower(*type, "submit") ||
         equalsLower(*type, "reset"))))
     flags |= PEACH_FOCUS_ACTIVATE_SPACE;
+  // a control keeps focus where it is when a phone tap lands on it, disabled or
+  // not; elements a click listener makes pressable keep it through their tap
+  if (!(flags & PEACH_FOCUS_TYPED) &&
+      (oneOf(tag, {"button", "label", "select", "summary", "input"}) || link ||
+       (facts.hostFocus & kHostNativeControl) || controlRole(facts.attribute("role"))))
+    flags |= PEACH_FOCUS_PRESS_KEEPS;
   state.focus = {flags | (facts.hostFocus & kHostFocusMask), focusable && tabIndex ? parseTabIndex(*tabIndex) : 0};
 
   if (const auto id = facts.attribute("data-one-id")) state.interactionId = *id;

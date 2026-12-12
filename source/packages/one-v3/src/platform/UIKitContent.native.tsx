@@ -30,7 +30,7 @@ function sourceId(source: UIKitContentSource) {
 }
 
 function duplicate(item: number) {
-  return new Error(`Swift.UIKitContent item ${item} already has content in this source`)
+  return new Error(`iOS.UIKitContent item ${item} already has content in this source`)
 }
 
 // react content that UIKit shows: the cell for an item of a cell source, or the view
@@ -45,11 +45,11 @@ export function UIKitContent({
   ...props
 }: UIKitContentProps) {
   if (source && onView)
-    throw new Error('Swift.UIKitContent takes source and item, or onView, not both')
+    throw new Error('iOS.UIKitContent takes source and item, or onView, not both')
   if (!source && !onView)
-    throw new Error('Swift.UIKitContent needs source and item, or onView')
+    throw new Error('iOS.UIKitContent needs source and item, or onView')
   if (source && !Number.isInteger(item))
-    throw new Error('Swift.UIKitContent source needs an integer item')
+    throw new Error('iOS.UIKitContent source needs an integer item')
   const [owner] = useState(() => ({}))
   const identity = source && nativeIdentity(source)
   const claimed = source && claims.get(identity)?.get(item!)

@@ -28,11 +28,13 @@ export {
   useRouter,
   useRouteValues,
   useSearchParams,
+  useScreen,
   useScrollGroup,
   useSegments,
   useUnstableGlobalHref,
   type RouteValues,
 } from './hooks'
+export type { DrawerControls, SplitControls, UseScreenResult } from './routeRenderContext'
 export {
   refetchLoader,
   useLoader,
@@ -54,15 +56,13 @@ export { useSafeAreaCornerRadius, useSafeAreaFrame, useSafeAreaInsets } from './
 export {
   Stack,
   Protected,
-  useStack,
   type ProtectedProps,
   type ScreenEntry,
   type StackScreenOptions,
   type StackScreenProps,
-  type UseStackResult,
 } from './Stack'
-export { NativeTabs, Tabs, useTabs, type UseTabsResult } from './Tabs'
-export { Split, useSplit } from './Split'
+export { NativeTabs, Tabs } from './Tabs'
+export { Split } from './Split'
 export {
   InactiveBoundary,
   useInactive,
@@ -152,7 +152,7 @@ export {
   type WorkerEnv,
   type WorkerExecutionContext,
 } from './requestHelpers'
-export { Drawer, useDrawer, type UseDrawerResult } from './Drawer'
+export { Drawer } from './Drawer'
 export { Navigator, useNavigatorContext } from './Navigator'
 export { route } from './routeProxy'
 export { ScrollBehavior } from './ScrollBehavior'

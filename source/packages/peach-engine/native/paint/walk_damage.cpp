@@ -291,6 +291,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_damage_glass_read(int id, int index) {
 
 extern "C" EMSCRIPTEN_KEEPALIVE double* peach_damage_out() { return damageOut; }
 
+peach_damage::Rect peach_damage::lastPaintClip(int id) {
+    return id > 0 ? damages.at(id).lastClip : Rect{};
+}
+
 extern "C" int peach_damage_create() { return damages.create(); }
 
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_dispose(int id) { damages.dispose(id); }

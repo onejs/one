@@ -62,6 +62,13 @@ void notePendingSystemFont();
 void notePendingRobotoFont(std::string_view family, bool android);
 // requests the color emoji faces `text` draws with; true while the one it needs is loading
 bool requestColorEmojiFonts(std::u16string_view text);
+// a face every viewer bundles and loads on demand, so a picture names it rather than carries
+// it: SF Pro either slant (italic through its companion), color emoji, or an upright companion
+bool viewerLoadsFace(std::string_view family, bool italic);
+// the companion that draws a face viewerLoadsFace admits, none for SF Pro upright or emoji
+std::optional<ExtraFace> pictureCompanion(std::string_view family, bool italic);
+// requests the bundled face a picture names, as viewerLoadsFace admits it; others are ignored
+void requestPictureFace(std::string_view family, bool italic);
 #ifdef PEACH_GUEST
 const char* guestEmojiFamily(std::u16string_view text, bool& regional);
 void requestGuestMarkerImage(const std::string& source);

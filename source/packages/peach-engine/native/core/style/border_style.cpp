@@ -20,6 +20,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 extern "C" int peach_style_family_cache(int slot, unsigned family, int operation);
@@ -213,8 +214,13 @@ struct BorderRecord {
 namespace {
 
 BorderRecord g_scratch;
+std::unordered_map<int, DerivedStyleRecords> presentedBorders;
 
 const BorderRecord& recordForRead(int slot) {
+  if (!presentedBorders.empty()) {
+    const auto presented = presentedBorders.find(slot);
+    if (presented != presentedBorders.end()) return *presented->second.border;
+  }
   return slot < 0 ? g_scratch : readDerivedStyle(slot, &DerivedStyleRecords::border);
 }
 
@@ -437,7 +443,8 @@ void borderStyleSet(DerivedStyleRecords* styles, const peach_style_entry& entry)
         if (std::ranges::none_of(*r.cssRadii, [](const auto& radius) { return radius.has_value(); }))
           r.cssRadii.reset();
       }
-      r.radii[c] = scalarValue(entry);
+      const double radius = scalarValue(entry);
+      r.radii[c] = radius < 0 ? 0 : radius;
     }
     return;
   }
@@ -481,6 +488,19 @@ bool cssHasCornerGeometry(int slot) {
 
 void borderStyleResolve(DerivedStyleRecords* styles) {
   resolveRecord(styles ? *styles->border : g_scratch);
+}
+
+void presentBorderCorners(int slot, std::span<const peach_style_entry> entries) {
+  auto& presentation = presentedBorders[slot];
+  const auto* style = authoredDerivedStyles(slot);
+  presentation.border = style ? style->border : nullptr;
+  for (const auto& entry : entries) borderStyleSet(&presentation, entry);
+  borderStyleResolve(&presentation);
+  markStyleRecordSlot(slot, kStyleFamilyPresentedBorder);
+}
+
+void retireBorderPresentation(int slot) {
+  presentedBorders.erase(slot);
 }
 
 void yogaBorderWidths(int slot, double widths[5]) {

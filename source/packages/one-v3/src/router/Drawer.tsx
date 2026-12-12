@@ -1,29 +1,7 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
-import {
-  NavigatorScreens,
-  Protected,
-  Screen,
-  type LayoutNavigatorProps,
-  type UseStackResult,
-} from './Stack'
+import { useEffect, useMemo, useState } from 'react'
+import { DrawerControlsContext, NavigatorScreensContext } from './routeRenderContext'
+import { NavigatorScreens, Protected, Screen, type LayoutNavigatorProps } from './Stack'
 import { useTabLayout, useVisitedScreens } from './Tabs'
-
-export interface UseDrawerResult extends UseStackResult {
-  isOpen: boolean
-  open(): void
-  close(): void
-  toggle(): void
-}
-
-const DrawerContext = /* @__PURE__ */ createContext<UseDrawerResult | undefined>(
-  undefined,
-)
-
-export function useDrawer(): UseDrawerResult {
-  const drawer = useContext(DrawerContext)
-  if (!drawer) throw new Error('useDrawer must be used inside a Drawer navigator')
-  return drawer
-}
 
 type DrawerProps = LayoutNavigatorProps & {
   defaultStatus?: 'open' | 'closed'
@@ -46,27 +24,31 @@ function DrawerLayout({ defaultStatus, ...props }: DrawerProps) {
       return true
     })
   }, [defaultOpen, focused, name, navigation, open])
-  const value = tabs?.value
-  const drawer = useMemo(
-    () =>
-      value && {
-        ...value,
-        isOpen: open,
-        open: () => setState({ name, open: true }),
-        close: () => setState({ name, open: false }),
-        toggle: () => setState((current) => ({ name, open: !current.open })),
-      },
-    [name, open, value],
+  const controls = useMemo(
+    () => ({
+      isOpen: open,
+      open: () => setState({ name, open: true }),
+      close: () => setState({ name, open: false }),
+      toggle: () => setState((current) => ({ name, open: !current.open })),
+    }),
+    [name, open],
   )
-  if (!drawer) return null
+  const value = tabs?.value
+  if (!value) return null
   return (
-    <DrawerContext value={drawer}>
-      {custom.length ? (
-        custom
-      ) : (
-        <NavigatorScreens screens={visited} focused={drawer.focused} inactive="unmount" />
-      )}
-    </DrawerContext>
+    <DrawerControlsContext value={controls}>
+      <NavigatorScreensContext value={value}>
+        {custom.length ? (
+          custom
+        ) : (
+          <NavigatorScreens
+            screens={visited}
+            focused={value.focused}
+            inactive="unmount"
+          />
+        )}
+      </NavigatorScreensContext>
+    </DrawerControlsContext>
   )
 }
 

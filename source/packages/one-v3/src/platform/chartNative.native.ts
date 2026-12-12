@@ -7,7 +7,7 @@ import type { ChartDataPoint } from './chartTypes'
 function nativeColor(name: string, color: ColorValue): number {
   const processed = processSwiftColor(color)
   if (typeof processed !== 'number')
-    throw new Error(`Swift.Chart ${name} must be a color string or number`)
+    throw new Error(`iOS.Chart ${name} must be a color string or number`)
   return processed
 }
 
@@ -15,18 +15,16 @@ export function chartPointsNative(
   name: string,
   points: readonly ChartDataPoint[],
 ): string {
-  if (!Array.isArray(points)) throw new Error(`Swift.Chart ${name} must be an array`)
+  if (!Array.isArray(points)) throw new Error(`iOS.Chart ${name} must be an array`)
   return JSON.stringify(
     points.map((point, index) => {
       if (
         typeof point?.x !== 'string' &&
         (typeof point?.x !== 'number' || !Number.isFinite(point.x))
       )
-        throw new Error(
-          `Swift.Chart ${name}[${index}].x must be a string or finite number`,
-        )
+        throw new Error(`iOS.Chart ${name}[${index}].x must be a string or finite number`)
       if (typeof point.y !== 'number' || !Number.isFinite(point.y))
-        throw new Error(`Swift.Chart ${name}[${index}].y must be a finite number`)
+        throw new Error(`iOS.Chart ${name}[${index}].y must be a finite number`)
       return {
         x: point.x,
         y: point.y,
@@ -48,17 +46,17 @@ export function chartStyleNative(
 ): string {
   if (style === undefined) return '{}'
   if (typeof style !== 'object' || style === null)
-    throw new Error(`Swift.Chart ${name} must be an object`)
+    throw new Error(`iOS.Chart ${name} must be an object`)
   const native: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(style)) {
     if (value === undefined) continue
     if (!fields.includes(key))
-      throw new Error(`Swift.Chart ${name} has unknown field ${key}`)
+      throw new Error(`iOS.Chart ${name} has unknown field ${key}`)
     if (key === 'color') native.color = nativeColor(`${name}.color`, value)
     else if (key === 'pointStyle') {
       if (!pointStyles.includes(value))
         throw new Error(
-          `Swift.Chart ${name}.pointStyle must be one of ${pointStyles.join(', ')}`,
+          `iOS.Chart ${name}.pointStyle must be one of ${pointStyles.join(', ')}`,
         )
       native.pointStyle = value
     } else if (key === 'dashArray') {
@@ -69,12 +67,12 @@ export function chartStyleNative(
         )
       )
         throw new Error(
-          `Swift.Chart ${name}.dashArray must be an array of non-negative numbers`,
+          `iOS.Chart ${name}.dashArray must be an array of non-negative numbers`,
         )
       native.dashArray = value
     } else {
       if (typeof value !== 'number' || !Number.isFinite(value))
-        throw new Error(`Swift.Chart ${name}.${key} must be a finite number`)
+        throw new Error(`iOS.Chart ${name}.${key} must be a finite number`)
       native[key] = value
     }
   }

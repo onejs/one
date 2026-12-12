@@ -338,6 +338,8 @@ struct peach_core {
   peach_core_impl::CorePhaseCallback phaseObserver = nullptr;
   void* phaseObserverUser = nullptr;
   const char* error = "";
+  // the text of an error the core composed, which error points into
+  std::string errorText;
 };
 
 namespace peach_core_impl {
@@ -456,7 +458,8 @@ void captureScrollAnchors(peach_core*, std::span<const peach_layout::NativeFrame
 void focusApply(peach_core* core, int slot, uint32_t flags, int32_t tabIndex);
 void focusRetire(peach_core* core, int slot);
 void focusCommitted(peach_core* core);
-void focusPointerDown(peach_core* core, int hit, uint32_t pointer, std::span<peach_event> queued);
+void focusPointers(peach_core* core, peach_pointer_phase phase, std::span<const peach_pointer_point> points,
+    int hit, double time, size_t queued);
 void restoreScrollAnchors(peach_core* core);
 // shared list engine host wrappers (native/core/list/list.h)
 Lists* listsCreate();

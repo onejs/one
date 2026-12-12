@@ -1371,7 +1371,7 @@ ${
           (
             control,
           ) => `function ${control.name}(_props: Types.${control.name}Props): never {
-  throw new Error('Swift.${control.name} requires an iOS native build')
+  throw new Error('iOS.${control.name} requires an iOS native build')
 }\n`,
         )
         .join('') +

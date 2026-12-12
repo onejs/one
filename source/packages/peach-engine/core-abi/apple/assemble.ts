@@ -10,7 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { resolveAppleApp } from '@one/bundler/project-options'
 import { bundleCoreApp } from '@one/native-engine/bundle-app'
 import { iosAppLinkSet, oneLinkSet } from '../../../one-native-engine/src/serviceGraph'
@@ -24,6 +24,7 @@ import {
 import { generateIOSApp } from '../../../one-v3/src/build/iosApp'
 import { appPackageInputs } from '../build/app-inputs'
 import { finishIOSApp, prepareIOSAppProgram, prepareIOSDevProgram } from '../ios/assemble'
+import { appleNitroModules } from '../native/nitro-build'
 import { compileInstalledAppNative } from './app-native'
 import { assembleInstalledMacApp, type InstalledMacOptions } from './assemble-mac'
 import {
@@ -118,8 +119,12 @@ export async function assembleInstalledAppleApp({
     bundleNativeAssets: runtime.features.includes('bundledAssets'),
     installedServices: runtime.services,
   })
-  const nitroModules = app.options.nativeCompiler?.iosNitroModules ?? []
-  if (nitroModules.length || graph.swiftPackages.length)
+  const nitroModules = appleNitroModules(
+    root,
+    app.options.nativeCompiler,
+    graph.nitroPackages,
+  )
+  if (nitroModules.size || graph.swiftPackages.length)
     runtime.requireCompileKitToolchain()
   const {
     groups,

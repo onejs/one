@@ -49,10 +49,7 @@
 #ifdef PEACH_ANDROID_DRAWING
 #include "PeachDrawing.h"
 #endif
-#ifdef PEACH_ANDROID_NITRO
-#include "PeachAdaptive.h"
 #include "PeachNitro.h"
-#endif
 #ifdef PEACH_ANDROID_SQLITE
 #include "PeachSQLite.h"
 #endif
@@ -86,6 +83,8 @@ namespace {
 namespace host = peach::host;
 using peach_values_jsc::string;
 using peach_values_jsc::text;
+
+const peach_android_nitro* nitroHooks = nullptr;
 
 double now(void*) {
   timespec time{};
@@ -271,9 +270,7 @@ struct Runtime {
   jmethodID isFontLoaded = nullptr;
   jmethodID launchScreen = nullptr;
   JSGlobalContextRef context = nullptr;
-#ifdef PEACH_ANDROID_NITRO
-  std::unique_ptr<facebook::jsi::Runtime> nitro;
-#endif
+  void* nitro = nullptr;
 #ifdef PEACH_ANDROID_SQLITE
   jmethodID sqlitePaths = nullptr;
 #endif
@@ -1085,20 +1082,16 @@ struct Runtime {
       static_cast<Runtime*>(user)->reportException(exception);
     };
     loop.reset(host::loopCreate(context, loopHost));
-#ifdef PEACH_ANDROID_NITRO
-    try {
-      nitro = peach::installAndroidNitro(context, [this] {
-        requestFrame(host::kFrameCommit);
-      }, [this](bool hold, bool fade) {
-        if (activity) env->CallVoidMethod(activity, launchScreen,
+    if (nitroHooks) {
+      nitro = nitroHooks->install(context, this, [](void* user) {
+        static_cast<Runtime*>(user)->requestFrame(host::kFrameCommit);
+      }, [](void* user, bool hold, bool fade) {
+        auto& self = *static_cast<Runtime*>(user);
+        if (self.activity) self.env->CallVoidMethod(self.activity, self.launchScreen,
             static_cast<jboolean>(hold), static_cast<jboolean>(fade));
-      });
-      peach::registerAndroidAdaptive(context, device.width, device.height, hasHingeSensor, hingeAngle);
-    } catch (const std::exception& error) {
-      __android_log_write(ANDROID_LOG_ERROR, "One", error.what());
-      return false;
+      }, device.width, device.height, hasHingeSensor, hingeAngle);
+      if (!nitro) return false;
     }
-#endif
     peach_host_services services{};
     services.user = this;
     services.now_ms = now;
@@ -1208,7 +1201,7 @@ struct Runtime {
     }
     env->DeleteLocalRef(directories);
     try {
-      peach::installAndroidSQLite(*nitro, std::move(paths));
+      peach::installAndroidSQLite(*static_cast<facebook::jsi::Runtime*>(nitro), std::move(paths));
     } catch (const std::exception& error) {
       __android_log_write(ANDROID_LOG_ERROR, "One", error.what());
       return false;
@@ -2645,6 +2638,11 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
 Runtime runtime;
 }
 
+extern "C" __attribute__((visibility("default"))) void peach_android_set_nitro(
+    const peach_android_nitro* hooks) {
+  nitroHooks = hooks;
+}
+
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     JNIEnv* env, jobject activity, jfloat width, jfloat height, jfloat windowHeight, jfloat density,
     jfloat top, jfloat right, jfloat bottom, jfloat left, jboolean dark, jfloat fontScale,
@@ -2833,9 +2831,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
         runtime.applyStatusBar();
       }
     }
-#ifdef PEACH_ANDROID_NITRO
-    if (runtime.nitro) peach::updateAndroidAdaptiveWindow(width, height);
-#endif
+    if (runtime.nitro) nitroHooks->window(width, height);
   }
   if (!runtime.registerRuntimeTasks())
     env->ThrowNew(env->FindClass("java/lang/IllegalStateException"),
@@ -3441,12 +3437,10 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_scrollJo
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportHinge(
     JNIEnv*, jobject, jfloat angle) {
-#ifdef PEACH_ANDROID_NITRO
   if (runtime.nitro) {
-    peach::updateAndroidAdaptiveHinge(angle);
+    nitroHooks->hinge(angle);
     host::loopRuntimeTurn(runtime.loop.get());
   }
-#endif
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportAppState(

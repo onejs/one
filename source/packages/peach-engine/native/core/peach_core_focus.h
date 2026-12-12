@@ -29,6 +29,9 @@ enum {
   PEACH_FOCUS_NATIVE = 128,
   // an open modal dialog or auto popover: a close request reaches the latest one
   PEACH_FOCUS_CLOSABLE = 256,
+  // a control, or content the platform shows outside the page as in the
+  // keyboard's window: a phone tap inside it leaves focus where it is
+  PEACH_FOCUS_PRESS_KEEPS = 512,
 };
 typedef struct peach_focus_record {
   uint32_t flags;

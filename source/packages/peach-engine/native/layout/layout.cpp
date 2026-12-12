@@ -5318,6 +5318,7 @@ void peach_layout_node_free(int32_t slot) {
   peach_layout::releaseParagraph(slot);
   peach_layout::releasePreparedParagraph(slot);
   if (YGNodeRef owner = YGNodeGetOwner(node)) {
+    if (const auto* flow = blockFlowOwner(node)) markFlexTextContainerDirty(slotOf(flow));
     moveLayoutRoots(node, owner, nullptr);
     YGNodeRemoveChild(owner, node);
     invalidateSplitHeight(owner);
@@ -5353,8 +5354,6 @@ void peach_layout_node_free(int32_t slot) {
   gInitialLetterTextStarts.erase(slot);
   gCollapsedTableBorders.erase(slot);
   if constexpr (peach_block::kInlineLayout) gInlineFragments.erase(slot);
-  if (const auto* owner = gNodes[slot] ? blockFlowOwner(gNodes[slot]) : nullptr)
-    markFlexTextContainerDirty(slotOf(owner));
   for (size_t i = 0; i < gDirtyFlexTextContainers.size();) {
     if (gDirtyFlexTextContainers[i] == slot) {
       gDirtyFlexTextContainers[i] = gDirtyFlexTextContainers.back();

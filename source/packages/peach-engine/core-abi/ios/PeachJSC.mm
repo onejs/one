@@ -215,6 +215,7 @@ struct Measurement {
 - (BOOL)prepare:(peach_device)device publishDevice:(BOOL)publish;
 - (void)publishDevice:(peach_device)device;
 - (void)report:(NSString*)message;
+- (void)report:(NSString*)message status:(peach_status)status;
 - (JSValueRef)call:(JSContextRef)context count:(size_t)count args:(const JSValueRef*)args exception:(JSValueRef*)exception;
 - (JSValueRef)callCore:(JSContextRef)context count:(size_t)count args:(const JSValueRef*)args exception:(JSValueRef*)exception;
 - (void)configureContainer:(peach_node)target kind:(NSString*)kind record:(NSData*)record context:(JSContextRef)context;
@@ -504,8 +505,9 @@ struct DiagnosticReactPass {
   if (_context) {
     _scale = device.scale;
     [self publishDevice:device];
-    if (_surface && peach_surface_set_device(_core, _surface, &device) != PEACH_OK)
-      [self report:@"the core could not update the app window"];
+    if (_surface)
+      if (const auto status = peach_surface_set_device(_core, _surface, &device); status != PEACH_OK)
+        [self report:@"the core could not update the app window" status:status];
   } else if (![self createContextWithDevice:device]) {
     return NO;
   }
@@ -816,6 +818,12 @@ struct DiagnosticReactPass {
 - (void)report:(NSString*)message {
   if (self.onError) self.onError(message);
   std::fprintf(stderr, "peach javascript: %s\n", message.UTF8String);
+}
+
+- (void)report:(NSString*)message status:(peach_status)status {
+  char error[256]{};
+  peach_core_last_error(_core, error, sizeof error);
+  [self report:[NSString stringWithFormat:@"%@: %s (%u)", message, error, status]];
 }
 
 - (void)reportException:(JSValueRef)exception {
@@ -1476,6 +1484,10 @@ struct DiagnosticReactPass {
   else if (op == "error") {
     PeachDiagnosticEvent(PeachDiagnosticKind::JavaScriptError, 2);
     [self report:[NSString stringWithUTF8String:string(context, args[1]).c_str()]];
+  }
+  else if (op == "devStatus") {
+    if (count == 2 && self.onDevStatus)
+      self.onDevStatus([NSString stringWithUTF8String:string(context, args[1]).c_str()]);
   }
   else if (op == "exception") {
     [self reportException:args[1]];
@@ -2328,8 +2340,9 @@ struct DiagnosticReactPass {
   if (!_context) return;
   if (self.headless) [self publishDevice:device];
   _scale = device.scale;
-  if (_surface && peach_surface_set_device(_core, _surface, &device) != PEACH_OK)
-    [self report:@"the core could not update the app window"];
+  if (_surface)
+    if (const auto status = peach_surface_set_device(_core, _surface, &device); status != PEACH_OK)
+      [self report:@"the core could not update the app window" status:status];
   [self contentSizeChanged];
 }
 
@@ -2355,8 +2368,10 @@ struct DiagnosticReactPass {
   }
   const auto mountFrame = [&] {
     [_images flushLocalLoads];
-    if (!_surface || peach_mount_frame(_core, _surface, time) == PEACH_OK) return true;
-    [self report:@"the core could not advance the frame"];
+    if (!_surface) return true;
+    const auto status = peach_mount_frame(_core, _surface, time);
+    if (status == PEACH_OK) return true;
+    [self report:@"the core could not advance the frame" status:status];
     return false;
   };
   if (!dispatch && !mountFrame()) return NO;

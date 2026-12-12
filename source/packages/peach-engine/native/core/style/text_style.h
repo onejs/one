@@ -60,7 +60,7 @@ struct TextRecord {
   std::string fontFamily;
   std::string fontVariationSettings;
   std::string hyphenationLocale;
-  std::optional<double> hyphenationFactor;
+  std::optional<double> hyphenationFactor, minimumScaleFactor;
 };
 
 const TextRecord& textStyleRecord(int slot);
@@ -74,12 +74,6 @@ struct TextStyleSummary {
 
 TextStyleSummary textStyleSummary(int slot);
 
-struct TextHyphenationStyle {
-  std::string_view locale;
-  std::optional<double> factor;
-};
-
-TextHyphenationStyle textHyphenationStyle(int slot);
 std::string_view textFontVariationSettings(int slot);
 double textLineLimit(int slot, double paragraphLines);
 

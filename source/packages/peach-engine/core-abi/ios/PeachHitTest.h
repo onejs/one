@@ -16,11 +16,14 @@ static inline UIView* PeachHitTest(UIView* view, uint32_t hit, CGPoint point, UI
     UIView* (^hitChildren)(CGPoint, UIEvent*) = nil) {
   if (!hit || !view.userInteractionEnabled || view.hidden || view.alpha < 0.01) return nil;
   const BOOL inside = [view pointInside:point withEvent:event];
-  if ((hit & PEACH_MOUNT_HIT_CHILDREN) && (!view.clipsToBounds || inside)) {
+  if (!inside && view.clipsToBounds) return nil;
+  if (hit & PEACH_MOUNT_HIT_CHILDREN) {
     if (hitChildren) {
       if (UIView* target = hitChildren(point, event)) return target;
     } else {
-      for (UIView* child in view.subviews.reverseObjectEnumerator) {
+      NSArray<UIView*>* children = view.subviews;
+      for (NSUInteger i = children.count; i > 0; --i) {
+        UIView* child = children[i - 1];
         UIView* target = [child hitTest:[child convertPoint:point fromView:view] withEvent:event];
         if (!target) continue;
         if (!(hit & PEACH_MOUNT_HIT_CSS_POINTER_NONE)) return target;
@@ -35,7 +38,8 @@ static inline UIView* PeachHitTest(UIView* view, uint32_t hit, CGPoint point, UI
     }
   }
   if (!(hit & PEACH_MOUNT_HIT_SELF)) return nil;
+  if (inside) return view;
+  if (!core) return nil;
   const CGPoint origin = view.bounds.origin;
-  return inside || (!view.clipsToBounds && core &&
-      peach_mount_hit_slop_contains(core, node, point.x - origin.x, point.y - origin.y)) ? view : nil;
+  return peach_mount_hit_slop_contains(core, node, point.x - origin.x, point.y - origin.y) ? view : nil;
 }

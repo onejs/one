@@ -23,18 +23,17 @@ export default function Layout() {
 ```
 
 Links from the sidebar or content column replace the detail column instead of
-pushing over the sidebar. `useSplit()` returns the stack controls plus the
-column state:
+pushing over the sidebar. `useScreen().split` holds the column state:
 
 ```tsx fileName=app/index.tsx
-import { Link, useSplit } from 'one'
+import { Link, useScreen } from 'one'
 
 export default function Sidebar() {
-  const split = useSplit()
+  const { split } = useScreen()
   return (
     <nav>
       <Link href="/inbox">Inbox</Link>
-      {!split.collapsed && (
+      {split && !split.collapsed && (
         <button type="button" onClick={split.toggleSidebar}>
           Hide sidebar
         </button>
@@ -59,7 +58,7 @@ export default function Sidebar() {
 `Split` also takes the props every layout navigator takes, such as
 `initialRouteName` and `screenOptions`.
 
-## useSplit
+## useScreen().split
 
 | Field | Description |
 | --- | --- |

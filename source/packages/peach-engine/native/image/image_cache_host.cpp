@@ -67,6 +67,11 @@ extern "C" __attribute__((weak)) void peach_compositor_mark_surface_dirty(
 extern "C" void peach_image_invalidate_retained(int slot);
 extern "C" __attribute__((weak)) SkImage* peach_gpu_bridge_pixel_image(
     const uint8_t* pixels, uint32_t width, uint32_t height, int opaque);
+extern "C" __attribute__((weak)) SkImage* peach_gpu_bridge_texture_image(
+    void* texture, uint32_t width, uint32_t height);
+namespace peach_image {
+__attribute__((weak)) void retireCachedBitmap(const std::string& key, const SkImage* image);
+}
 #endif
 extern "C" void peach_scene_mark_paint_dirty(int slot, int kind, int geometry);
 extern "C" void peach_scene_drop_leaf(int slot);
@@ -110,6 +115,8 @@ void note_queued_node(int id) {
 
 bool set_queued_node(int id, bool queued) {
   if (queued) {
+    if (cache().node_detached(id) && cache().load_state(id).ended && !cache().active_load(id))
+      return false;
     if (cache().node_queue(id)) note_queued_node(id);
     else if (image_render_dpr > 0) image_queued_dpr.try_emplace(id, image_render_dpr);
     return true;
@@ -147,7 +154,13 @@ int image_host_state = -1;
 
 const bool image_refs = [] {
   cache().retain_image = [](void* image) { static_cast<SkImage*>(image)->ref(); };
-  cache().release_image = [](void* image) { static_cast<SkImage*>(image)->unref(); };
+  cache().release_image = [](const std::string& key, void* image) {
+    auto* prior = static_cast<SkImage*>(image);
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+    if (peach_image::retireCachedBitmap) peach_image::retireCachedBitmap(key, prior);
+#endif
+    prior->unref();
+  };
   return true;
 }();
 
@@ -324,11 +337,7 @@ void queue_all_images() {
       ordered.push_back(peach_image::cache_node_id(slot, row->tag));
   }
   std::sort(ordered.begin(), ordered.end());
-  for (int id : ordered) {
-    if (cache().node_queue(id)) {
-      note_queued_node(id);
-    }
-  }
+  for (int id : ordered) set_queued_node(id, true);
 }
 
 bool image_load_in_flight(int root) {
@@ -956,16 +965,14 @@ void peach_image::dropRemoteSceneImages(const std::string& scope) {
 }
 #endif
 
-namespace {
-bool isRemoteSceneScopedKey(std::string_view key) {
+bool peach_image::hasIndependentImageLifetime(const std::string& key) {
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
-  return peach_image::isScopedAssetUri(key);
+  return cache().is_prewarmed(key) || peach_image::isScopedAssetUri(key);
 #else
   (void)key;
   return false;
 #endif
 }
-}  // namespace
 
 peach_image::StaticImageRequest peach_image::held_static_image_request(int node) {
   const auto& key = cache().node_key(node);
@@ -1023,9 +1030,8 @@ void peach_image::release_node(int id, std::string_view replacement_key) {
   image_queued_dpr.erase(id);
 #endif
   cache().node_release(id);
-  // remote scene assets belong to their asset scope and stay cached under the
-  // cache's LRU budget until scope retirement instead of re-decoding when views recycle
-  if (!key.empty() && !cache().key_active(key) && !isRemoteSceneScopedKey(key))
+  // prewarmed and remote scene assets stay reusable within the cache budget when views recycle
+  if (!key.empty() && !cache().key_active(key) && !hasIndependentImageLifetime(key))
     demote_cached_image(key);
 }
 
@@ -1104,7 +1110,7 @@ void peach_image::set_subtree_attached(peach_node root, bool attached, bool rele
       stack.insert(stack.end(), record->children.rbegin(), record->children.rend());
   }
   for (const auto& key : keys) {
-    if (cache().key_active(key) || isRemoteSceneScopedKey(key)) continue;
+    if (cache().key_active(key) || hasIndependentImageLifetime(key)) continue;
     if (releasePixels) {
       drop_cached_image(key);
       drop_pending_image(key);
@@ -1831,7 +1837,8 @@ void visitNativeLiveFrames(int root, void* context,
 }
 
 bool installNativeLiveFrame(std::string_view channel, const uint8_t* bytes, uint32_t length,
-                            uint32_t width, uint32_t height, bool opaque) {
+                            uint32_t width, uint32_t height, bool opaque,
+                            void (*damage)(void*, int slot), void* context) {
   sk_sp<SkImage> image;
   if (length && width && height) {
     if (uint64_t(width) * height * 4 != length) return false;
@@ -1847,7 +1854,15 @@ bool installNativeLiveFrame(std::string_view channel, const uint8_t* bytes, uint
   } else if (length) {
     image = decodeStaticImage(bytes, length);
   }
-  return (!length || image) && publishNativeLiveImage(channel, image.get(), nullptr, nullptr);
+  return (!length || image) && publishNativeLiveImage(channel, image.get(), damage, context);
+}
+
+sk_sp<SkImage> liveTextureImage(void* texture, uint32_t width, uint32_t height) {
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+  if (texture && peach_gpu_bridge_texture_image)
+    return sk_sp<SkImage>(peach_gpu_bridge_texture_image(texture, width, height));
+#endif
+  return nullptr;
 }
 
 bool publishNativeLiveFrame(std::string_view channel,

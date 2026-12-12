@@ -13,9 +13,15 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, join, relative, resolve } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
-import { localSigningIdentities, profileCertificateFingerprints } from './iosProvisioning'
+import {
+  decodeProfile,
+  localSigningIdentities,
+  profileCertificateFingerprints,
+  profileDirectory,
+} from './iosProvisioning'
 
 const extendedAddressing = 'com.apple.developer.kernel.extended-virtual-addressing'
 
@@ -48,52 +54,94 @@ type DeviceSigning = {
   extendedAddressing: boolean
 }
 
+function installedProfiles() {
+  const xcode = join(homedir(), 'Library/Developer/Xcode/UserData/Provisioning Profiles')
+  return [xcode, profileDirectory].flatMap((directory) =>
+    existsSync(directory)
+      ? readdirSync(directory)
+          .filter((file) => file.endsWith('.mobileprovision'))
+          .map((file) => join(directory, file))
+      : [],
+  )
+}
+
 export function loadDeviceSigning(
   device: string,
   bundleId: string,
-  team: string,
-  path: string,
-) {
-  const profile = resolve(path)
-  const plist = execFileSync('security', ['cms', '-D', '-i', profile])
-  const read = (key: string, format = 'raw') =>
-    execFileSync('plutil', ['-extract', key, format, '-o', '-', '--', '-'], {
-      input: plist,
-      encoding: 'utf8',
-    }).trim()
-  const permits = (pattern: string, value: string) =>
-    pattern.endsWith('*') ? value.startsWith(pattern.slice(0, -1)) : value === pattern
-  if (
-    read('TeamIdentifier.0') !== team ||
-    !permits(read('Entitlements.application-identifier'), `${team}.${bundleId}`) ||
-    !(Date.parse(read('ExpirationDate')) > Date.now())
-  ) {
+  requestedTeam?: string,
+  path?: string,
+): DeviceSigning {
+  const misses: string[] = []
+  const matches = (path ? [resolve(path)] : installedProfiles()).flatMap((profile) => {
+    try {
+      const { extract, devices, entitlements } = decodeProfile(readFileSync(profile))
+      const team = extract('TeamIdentifier.0')
+      const name = extract('Name')
+      const expiry = extract('ExpirationDate')
+      const expires = Date.parse(expiry)
+      const appId = String(entitlements['application-identifier'])
+      const pattern = appId.slice(appId.indexOf('.') + 1)
+      const exact = appId === `${team}.${bundleId}`
+      const wildcard =
+        appId.endsWith('*') && `${team}.${bundleId}`.startsWith(appId.slice(0, -1))
+      const debuggable = entitlements['get-task-allow'] === true
+      const reasons = []
+      if (!path && !debuggable) reasons.push('not a development profile')
+      if (!(expires > Date.now())) reasons.push(`expired ${expiry.slice(0, 10)}`)
+      if (requestedTeam && team !== requestedTeam) reasons.push(`team ${team}`)
+      if (!exact && !wildcard) reasons.push(`app ID ${pattern}`)
+      if (![...devices].some((id) => id.toLowerCase() === device.toLowerCase()))
+        reasons.push("doesn't include this iPhone")
+      if (reasons.length) {
+        misses.push(`${name}: ${reasons.join(', ')}`)
+        return []
+      }
+      return [
+        {
+          profile,
+          extract,
+          team,
+          name,
+          expires,
+          exact,
+          debuggable,
+          extendedAddressing: entitlements[extendedAddressing] === true,
+        },
+      ]
+    } catch {
+      misses.push(`${basename(profile)}: unreadable provisioning profile`)
+      return []
+    }
+  })
+  matches.sort((a, b) => Number(b.exact) - Number(a.exact) || b.expires - a.expires)
+  const chosen = matches[0]
+  if (!chosen)
     throw new Error(
-      'the provisioning profile must be current and cover the selected team and bundle ID',
+      [
+        `No matching provisioning profile for ${bundleId} on ${device}.`,
+        ...misses,
+        `Sign in with your Apple account and open ${bundleId} once in Xcode with automatic signing enabled.`,
+      ].join('\n'),
     )
-  }
-  const devices: string[] = JSON.parse(read('ProvisionedDevices', 'json'))
-  if (!devices.some((udid) => udid.toLowerCase() === device.toLowerCase()))
-    throw new Error('the target UDID is missing from the provisioning profile')
+  const { profile, team, name, expires, extract, debuggable } = chosen
+  if (!path)
+    console.log(
+      `Using ${name} (expires ${new Date(expires).toISOString().slice(0, 10)})` +
+        (matches.length > 1 ? '. Override with --provisioning-profile <file>.' : ''),
+    )
   const localIdentities = localSigningIdentities()
-  const identity = profileCertificateFingerprints(read).find((hash) =>
+  const identity = profileCertificateFingerprints(extract).find((hash) =>
     localIdentities.has(hash),
   )
-  if (!identity)
-    throw new Error(
-      'the provisioning profile has no signing identity in the local Keychain',
-    )
-  const allowedEntitlements: Record<string, unknown> = JSON.parse(
-    read('Entitlements', 'json'),
-  )
+  if (!identity) throw new Error(`${name} has no signing identity in the local Keychain`)
   return {
     device,
     bundleId,
     team,
     profile,
     identity,
-    debuggable: allowedEntitlements['get-task-allow'] === true,
-    extendedAddressing: allowedEntitlements[extendedAddressing] === true,
+    debuggable,
+    extendedAddressing: chosen.extendedAddressing,
   }
 }
 

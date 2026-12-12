@@ -1540,6 +1540,15 @@ static void setPaintImage(CALayer* layer, CGImageRef image, CGRect crop) {
   [self refreshAtlasPixels:shown];
 }
 
+- (BOOL)decodingUnder:(CALayer*)layer {
+  for (PeachImageNode* shown in _nodes.objectEnumerator) {
+    if (shown.drawn) continue;
+    for (CALayer* at = shown.host; at; at = at.superlayer)
+      if (at == layer) return YES;
+  }
+  return NO;
+}
+
 - (void)forget:(peach_node)node {
   PeachImageNode* shown = _nodes[@(node)];
   if (!shown) return;

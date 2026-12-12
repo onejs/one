@@ -310,7 +310,8 @@ export async function iosTarget(config: NativeOptions) {
             url: `${config.scheme}:///`,
             reset: true,
           })
-          await settle('/')
+          // an app's root route may redirect, so the reset waits for idle, not for route "/"
+          await settle()
           if (path !== '/') {
             await app.connection.request('openURL', { url: `${config.scheme}://${path}` })
             await settle(path)

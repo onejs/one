@@ -28,6 +28,10 @@ enum class Kind : uint8_t { kTap = 1, kPan = 2, kLongPress = 3, kPinch = 4, kRot
 #define PEACH_GESTURE_KINDS 9
 #endif
 enum class Toggle : uint8_t { kDefault = 0, kOn = 1, kOff = 2 };
+// a tap fails past the platform touch slop, android's ViewConfiguration 8dp or
+// UIKit's 10pt, or held past gesture handler's default tap duration
+constexpr double touchSlop(bool android) { return android ? 8 : 10; }
+constexpr double kTapMaxDurationMs = 500;
 enum class Contract : uint8_t { kGestureHandler, kUIKit };
 
 constexpr double kUnset = std::numeric_limits<double>::quiet_NaN();

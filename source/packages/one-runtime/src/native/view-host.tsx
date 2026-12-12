@@ -17,7 +17,10 @@ import {
 import { nativeRef } from './ref'
 import { tagForInstance } from './tags'
 type HostViewProps = NativeAccessibilityProps &
-  Pick<BoxProps, 'focusInert' | 'hiddenDisplay' | 'nativeContainer'> & {
+  Pick<
+    BoxProps,
+    'focusInert' | 'pressKeepsFocus' | 'hiddenDisplay' | 'nativeContainer'
+  > & {
     children?: ReactNode
     style?: unknown
     __peachHiddenStyle?: unknown
@@ -77,6 +80,7 @@ export function createNativeView<Props extends HostViewProps>(
       ref: instance,
       ...behavior,
       focusInert: props.focusInert,
+      pressKeepsFocus: props.pressKeepsFocus,
       hiddenDisplay: props.hiddenDisplay ?? rnHiddenDisplay(props.__peachHiddenStyle),
       accessibility,
       nativeContainer: props.nativeContainer,

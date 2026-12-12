@@ -973,6 +973,7 @@ bool importedImageLeaf(const Walk& walk, int slot) {
     SkSurface* surface = walk.canvas->getSurface();
     if (!surface) surface = walk.surface;
     if (!peach_image_paint::storeImported(slot, walk.dpr, surface)) return false;
+    if (slot < static_cast<int>(demandedImages.size())) demandedImages[slot] = 0;
     if (slot >= static_cast<int>(importedImages.size())) importedImages.resize(slot + 1);
     importedImages[slot] = revision;
     return true;

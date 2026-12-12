@@ -1260,9 +1260,8 @@ peach_status PointerArena::pointers(int root, peach_pointer_phase phase, const p
     if (Stream* s = stream(contact.id)) {
       const bool terminal = phase == PEACH_POINTER_UP || phase == PEACH_POINTER_CANCEL;
       s->live = !terminal;
-      // the slop is android's ViewConfiguration 8dp or UIKit's 10pt, the
-      // same bound a DOM tap fails past
-      const double slop = personality_ == PEACH_PERSONALITY_ANDROID ? 8 : 10;
+      // the same bound a DOM tap fails past
+      const double slop = gesture::touchSlop(personality_ == PEACH_PERSONALITY_ANDROID);
       if (s->in_slop && !terminal && phase != PEACH_POINTER_DOWN &&
           std::hypot(contact.x - s->start_x, contact.y - s->start_y) > slop)
         s->in_slop = false;

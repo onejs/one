@@ -451,7 +451,9 @@ void StyleQueries::invalidateInherited(const Element& element, const ComputedSty
     if (child.slot >= restyleSlots_.size() || restyleSlots_[child.slot].queuedPass != scopePass_)
       document_.invalidate(child, false);
   };
-  if (displayChanged || previous->inheritedGroupPtr() != element.computed->inheritedGroupPtr()) {
+  // svg paint inherits outside the inherited group, so its children follow it the same way.
+  if (displayChanged || previous->inheritedGroupPtr() != element.computed->inheritedGroupPtr() ||
+      !sameSvgPaint(previous->svgPaint.get(), element.computed->svgPaint.get())) {
     for (auto slot = element.first; slot != noSlot;) {
       const auto* child = document_.elementAt(slot);
       invalidate(child->node);

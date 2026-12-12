@@ -2232,26 +2232,48 @@ extern "C" void peach_scene_node_flag(int slot, int flag, int on) {
 peach_core_scene::Table* peach_core_txn::table(peach_core* core, peach_surface& surface) {
   return findSurface(core, surface) ? core->table.get() : nullptr;
 }
+static const char* styleFieldName(uint32_t field) {
+  switch (field) {
+#define PEACH_STYLE_FIELD_NAME(key) case PEACH_FIELD_##key: return #key;
+    PEACH_CLOSURE_STYLE_FIELDS(PEACH_STYLE_FIELD_NAME)
+#undef PEACH_STYLE_FIELD_NAME
+  }
+  return nullptr;
+}
 static peach_status setStyle(peach_txn* txn, peach_node node, const uint8_t* record, size_t len, bool snapshot) {
   if (!txn || (!record && len)) return PEACH_E_INVALID;
   const int slot = slotOf(txn->core, node);
   if (slot < 0) return PEACH_E_STALE_HANDLE;
   uint32_t matrixColumn = 0;
+  std::optional<peach_style_entry> refused;
   const bool valid = walkStyle(record, len, [&](const peach_style_entry& head, size_t span) {
-    const bool matrix = head.field == PEACH_FIELD_transform && head.unit >= PEACH_TRANSFORM_MATRIX_0 && head.unit <= PEACH_TRANSFORM_MATRIX_3;
-    if ((matrixColumn && (!matrix || head.unit != matrixColumn)) || (matrix && !matrixColumn && head.unit != PEACH_TRANSFORM_MATRIX_0)) return false;
-    if (matrix) matrixColumn = head.unit == PEACH_TRANSFORM_MATRIX_3 ? 0 : head.unit + 1;
-    const peach_closure_style_entry entry{head.field, head.unit, {head.value[0], head.value[1], head.value[2], head.value[3]}};
-    if (head.field == PEACH_FIELD_boxShadow) return boxShadowStyleValid(head, span);
-    if (peach_style_store::gradientStyleOwns(head.field)) return painterGradientValid(head, span);
-    const auto text = head.unit == PEACH_STYLE_TEXT
-        ? peach_style_store::styleText(head) : std::string_view{};
-    const auto gridField = peach_grid::styleField(head.field);
-    if (gridField != peach_grid::Field::None)
-      return validUtf8(text.data(), text.size()) && peach_grid::validStyle(gridField, head.unit, head.value[0]);
-    return validUtf8(text.data(), text.size()) && validStyle(entry, text);
+    const bool accepted = [&] {
+      const bool matrix = head.field == PEACH_FIELD_transform && head.unit >= PEACH_TRANSFORM_MATRIX_0 && head.unit <= PEACH_TRANSFORM_MATRIX_3;
+      if ((matrixColumn && (!matrix || head.unit != matrixColumn)) || (matrix && !matrixColumn && head.unit != PEACH_TRANSFORM_MATRIX_0)) return false;
+      if (matrix) matrixColumn = head.unit == PEACH_TRANSFORM_MATRIX_3 ? 0 : head.unit + 1;
+      const peach_closure_style_entry entry{head.field, head.unit, {head.value[0], head.value[1], head.value[2], head.value[3]}};
+      if (head.field == PEACH_FIELD_boxShadow) return boxShadowStyleValid(head, span);
+      if (peach_style_store::gradientStyleOwns(head.field)) return painterGradientValid(head, span);
+      const auto text = head.unit == PEACH_STYLE_TEXT
+          ? peach_style_store::styleText(head) : std::string_view{};
+      const auto gridField = peach_grid::styleField(head.field);
+      if (gridField != peach_grid::Field::None)
+        return validUtf8(text.data(), text.size()) && peach_grid::validStyle(gridField, head.unit, head.value[0]);
+      return validUtf8(text.data(), text.size()) && validStyle(entry, text);
+    }();
+    if (!accepted) refused = head;
+    return accepted;
   });
-  if (!valid || matrixColumn) return PEACH_E_SCHEMA;
+  if (!valid || matrixColumn) {
+    if (!refused) return PEACH_E_SCHEMA;
+    const char* name = styleFieldName(refused->field);
+    char value[48] = " has an invalid value";
+    if (refused->unit != PEACH_STYLE_TEXT && refused->unit != PEACH_STYLE_UNSET)
+      std::snprintf(value, sizeof value, " cannot be %g", refused->value[0]);
+    auto& text = txn->core->errorText;
+    text = std::string(name ? name : "a style field") + value;
+    return fail(txn->core, PEACH_E_SCHEMA, text.c_str());
+  }
   if (snapshot) {
     const auto pending = txn->styleSnapshots.find(node);
     const auto& previous = pending == txn->styleSnapshots.end() ? txn->core->cold[slot].authoredStyle : pending->second;
@@ -2873,13 +2895,15 @@ static peach_status inputPointers(peach_core* core, peach_surface surface, peach
 #ifndef __EMSCRIPTEN__
   if (status == PEACH_OK) worldPointers(core, root, phase, points, count, time, hitSlots);
 #endif
-  if (status == PEACH_OK && phase == PEACH_POINTER_DOWN)
-    for (size_t i = 0; i < count; ++i)
+  if (status == PEACH_OK) {
+    int hit = -1;
+    for (size_t i = 0; i < count && phase == PEACH_POINTER_DOWN; ++i)
       if (!points[i].stationary) {
-        focusPointerDown(core, hitSlots.empty() ? inputHit(core, root, points[i].x, points[i].y) : hitSlots[i],
-                         points[i].pointer, std::span(core->events).subspan(before));
+        hit = hitSlots.empty() ? inputHit(core, root, points[i].x, points[i].y) : hitSlots[i];
         break;
       }
+    focusPointers(core, phase, {points, count}, hit, time, before);
+  }
 #ifndef PEACH_NO_CSS_CASCADE
   if (status == PEACH_OK && core->active->cssStyle && phase != PEACH_POINTER_MOVE && !nativeViewTouches) {
     int hit = -1;

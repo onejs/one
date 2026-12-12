@@ -56,4 +56,4 @@ export function NotificationsToggle() {
 
 ## Native routes and modules
 
-A route file in `routes/` can be `.swift` (SwiftUI) or `.kt` (Compose), and TypeScript can import typed functions and views from Swift and Kotlin files. See [Swift and Kotlin](native-source.md) and [Native screens](native-screens.md).
+A route file in `routes/` can be `.swift` (SwiftUI) or `.kt` (Compose), and TypeScript can import typed functions and views from Swift and Kotlin files. See [Swift and Kotlin](native-source.md) and [Native screens](native-screens.md). Community [Nitro packages](native-source.md#nitro-packages) from npm compile into the app when you import them.

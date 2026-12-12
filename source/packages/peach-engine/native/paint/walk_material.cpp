@@ -173,10 +173,11 @@ void paintBackdropBlur(SkCanvas* canvas, int damageId, double dpr, bool seeded,
     clip();
     sampleBackdrop(canvas, damageId, dpr, canvas->getTotalMatrix(), x - outset, y - outset,
                    w + 2 * outset, h + 2 * outset);
-    canvas->saveLayer(SkCanvas::SaveLayerRec(
-            &reach, &layer, blur.get(),
-            seeded ? SkCanvas::kF16ColorType
-                   : SkCanvas::kInitWithPrevious_SaveLayerFlag | SkCanvas::kF16ColorType));
+    SkCanvas::SaveLayerFlags flags = seeded ? 0 : SkCanvas::kInitWithPrevious_SaveLayerFlag;
+#if defined(SK_GRAPHITE)
+    flags |= SkCanvas::kF16ColorType;
+#endif
+    canvas->saveLayer(SkCanvas::SaveLayerRec(&reach, &layer, blur.get(), flags));
     canvas->restore();
     canvas->restore();
 }

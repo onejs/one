@@ -103,7 +103,7 @@ export async function mount<P extends CreateAppProps>(
     headless || development ? 'false' : process.env.ONE_SKEW_PROTECTION,
   )
   function prepareRoute(location: Location, park = false) {
-    deployment.prepare(location.href)
+    if (!park) deployment.prepare(location.href)
     const route = location.match?.route
     const files = route ? [...route.layouts.map(({ file }) => file), route.file] : []
     if (park) {
@@ -115,7 +115,7 @@ export async function mount<P extends CreateAppProps>(
       ? deployment.load(styles)
       : undefined
   }
-  const loaderTransport: LoaderTransport = async (location, refetch) => {
+  const loaderTransport: LoaderTransport = async (location, refetch, prefetch) => {
     const request = loaderRequestPath({
       pathname: location.pathname,
       search: location.match?.route.mode === 'ssr' ? location.search : undefined,
@@ -131,6 +131,7 @@ export async function mount<P extends CreateAppProps>(
         : withBasePath(request)
     const module: { loader?: () => unknown } = await deployment.load(
       () => import(loaderUrl),
+      prefetch,
     )
     if (!module.loader) throw new Error(`Missing loader export in ${request}`)
     return module.loader()

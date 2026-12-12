@@ -19,8 +19,12 @@ const root = resolve(values.root)
 const output = resolve(values.out ?? 'dist/ios')
 const { native } = await loadOneOptions(root)
 const ios = native ? native.app?.ios : undefined
-const team = values['team-id'] ?? ios?.teamId
-if (!team || !/^[A-Z0-9]{10}$/.test(team) || (ios && ios.teamId && ios.teamId !== team))
+const requestedTeam = values['team-id'] ?? ios?.teamId
+if (
+  requestedTeam &&
+  (!/^[A-Z0-9]{10}$/.test(requestedTeam) ||
+    (ios && ios.teamId && ios.teamId !== requestedTeam))
+)
   throw new Error(
     'pass --team-id or set native.app.ios.teamId to the matching Apple team ID',
   )
@@ -29,9 +33,11 @@ if (device && !ios?.bundleId)
 if (values['expected-bundle-id'] && ios?.bundleId !== values['expected-bundle-id'])
   throw new Error(`the app manifest must build ${values['expected-bundle-id']}`)
 const signing =
-  device && profile && ios?.bundleId
-    ? loadDeviceSigning(device, ios.bundleId, team, profile)
+  device && ios?.bundleId
+    ? loadDeviceSigning(device, ios.bundleId, requestedTeam, profile)
     : undefined
+const team = signing?.team ?? requestedTeam
+if (!team) throw new Error('pass --team-id or set native.app.ios.teamId')
 const key = values['export-only'] || values.upload ? appStoreConnectKey() : undefined
 const deviceApp = values['device-app']
   ? resolve(values['device-app'])

@@ -8,6 +8,7 @@ export {
   deviceServerHost,
 } from '../../../one-native-engine/src/devTarget'
 export { createCoreDevRoutes } from '../ios/dev-server'
+export { installedAndroidDevHost, openAndroidDevHost } from '../android/dev'
 
 export function installedAppleDevHost(
   root: string,

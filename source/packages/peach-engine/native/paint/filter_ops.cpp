@@ -204,8 +204,15 @@ sk_sp<SkImageFilter> filter(const double* op, sk_sp<SkImageFilter> input, float 
             const float sigma = op[3] > 0 ? static_cast<float>(op[3] / 2) : 0;
             const SkColor4f color{static_cast<float>(op[4]), static_cast<float>(op[5]),
                                   static_cast<float>(op[6]), static_cast<float>(op[7])};
-            return SkImageFilters::DropShadow(static_cast<float>(op[1]), static_cast<float>(op[2]),
-                                              sigma, sigma, color.toSkColor(), std::move(input));
+            const float x = static_cast<float>(op[1]), y = static_cast<float>(op[2]);
+            if (op[kDropShadowInset] != 0) {
+                const float innerSigma = static_cast<float>(std::max(0.0, op[3]));
+                auto blur = SkImageFilters::DropShadowOnly(x, y, innerSigma, innerSigma, SK_ColorWHITE, input);
+                auto tint = SkColorFilters::Blend(color, nullptr, SkBlendMode::kSrcOut);
+                auto shadow = SkImageFilters::ColorFilter(std::move(tint), std::move(blur));
+                return SkImageFilters::Blend(SkBlendMode::kSrcATop, std::move(input), std::move(shadow));
+            }
+            return SkImageFilters::DropShadow(x, y, sigma, sigma, color.toSkColor(), std::move(input));
         }
         case kLuma:
             return SkImageFilters::ColorFilter(SkLumaColorFilter::Make(), std::move(input));

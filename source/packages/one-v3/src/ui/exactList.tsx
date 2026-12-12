@@ -24,6 +24,18 @@ export type MeasuredListProps<T> = VirtualListProps<T> & {
 }
 
 type Sample<T> = { key: string; index: number; item: T; layout: object }
+
+function matchesSample<T>(
+  sample: Sample<T> | undefined,
+  index: number,
+  item: T,
+  layout: object,
+) {
+  return (
+    sample?.index === index && sample.layout === layout && Object.is(sample.item, item)
+  )
+}
+
 type PendingScroll =
   | {
       kind: 'index'
@@ -64,15 +76,8 @@ function measureWindow<T>(
   batchSize: number,
 ) {
   let next = progress?.next ?? 0
-  const knownAt = (index: number) => {
-    const sample = samples.get(keys[index]!)
-    return (
-      sample &&
-      sample.index === index &&
-      sample.layout === layout &&
-      Object.is(sample.item, items[index])
-    )
-  }
+  const knownAt = (index: number) =>
+    matchesSample(samples.get(keys[index]!), index, items[index]!, layout)
   const pending: number[] = []
   while (next < work.order.length && knownAt(work.order[next]!)) next++
   if (active)
@@ -175,8 +180,13 @@ export function ExactList<T>({
     current: new Set(keys),
     previous: new Set<string>(),
   }))
-  if (membership.keys !== keys)
-    setMembership({ keys, current: new Set(keys), previous: membership.current })
+  const previous = membership.keys === keys ? membership.previous : membership.current
+  if (
+    membership.keys !== keys &&
+    (membership.keys.length !== keys.length ||
+      keys.some((key, index) => membership.keys[index] !== key))
+  )
+    setMembership({ keys, current: new Set(keys), previous })
   const work = useMemo(() => {
     const end = keys.length
     const start = request
@@ -192,8 +202,7 @@ export function ExactList<T>({
       unseen: number[] = [],
       sampled: number[] = []
     function queue(index: number) {
-      if (!request && membership.previous.size && !membership.previous.has(keys[index]!))
-        inserted.push(index)
+      if (!request && previous.size && !previous.has(keys[index]!)) inserted.push(index)
       else if (!request && !samples.has(keys[index]!)) unseen.push(index)
       else sampled.push(index)
     }
@@ -202,15 +211,16 @@ export function ExactList<T>({
     return {
       order: [...inserted, ...unseen, ...sampled],
       insertedCount: inserted.length,
-      keys,
+      extendsEnd: inserted.length > 0 && !previous.has(keys[end - 1]!),
     }
-  }, [keys, initialIndex, initialRowCount, followEnd, request, samples, membership])
+  }, [keys, initialIndex, initialRowCount, followEnd, request, samples, previous])
 
   const [progress, setProgress] = useState({ work, layout, next: 0 })
   const currentProgress =
     progress.work === work && progress.layout === layout ? progress : undefined
   const catchupBatch =
     followEnd &&
+    work.extendsEnd &&
     (currentProgress?.next ?? 0) < work.insertedCount &&
     work.insertedCount > platform.backgroundBatch
       ? Math.min(work.insertedCount, initialRowCount ?? 15)
@@ -247,8 +257,10 @@ export function ExactList<T>({
   }, [])
   const commit = useCallback(
     (sample: Sample<T>) => {
-      samples.set(sample.key, sample)
-      schedule()
+      const { key, index, item, layout } = sample
+      const changed = !matchesSample(samples.get(key), index, item, layout)
+      if (changed) samples.set(key, sample)
+      if (changed || requestRef.current) schedule()
     },
     [samples, schedule],
   )
@@ -292,6 +304,7 @@ export function ExactList<T>({
     interaction.current.startUnknown = startUnknown
     interaction.current.endUnknown = endUnknown
     published.current = () => {
+      if (!request && next === work.order.length) return
       const publish = () => setProgress({ work, layout, next })
       const state = interaction.current
       if (request) publish()

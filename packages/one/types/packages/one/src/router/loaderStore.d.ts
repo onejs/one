@@ -1,7 +1,7 @@
 import { type InitialRouteData, type LoaderMatch } from "../../../one-route-manifest/src/loaders.js";
 import type { Entry, Location } from "./navigation.js";
 import type { RouteModuleCache } from "./routeModules.js";
-export type LoaderTransport = (location: Location, refetch?: number) => Promise<unknown>;
+export type LoaderTransport = (location: Location, refetch?: number, prefetch?: boolean) => Promise<unknown>;
 export declare class LoaderResponseError extends Error {
     readonly routeId: string;
     constructor(message: string, routeId: string);
@@ -13,7 +13,7 @@ export interface LoaderTimingEntry {
     executionTime?: number;
     totalTime?: number;
     error?: string;
-    source: 'preload' | 'initial' | 'refetch';
+    source: 'prefetch' | 'preload' | 'initial' | 'refetch';
 }
 export declare function getLoaderTimingHistory(): LoaderTimingEntry[];
 interface LoaderState {

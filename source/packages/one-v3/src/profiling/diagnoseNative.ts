@@ -73,13 +73,13 @@ function appInfo(app: string): Row | undefined {
     return jsonCommand('plutil', ['-convert', 'json', '-o', '-', info])
 }
 
-function simulators(): Target[] {
+function simulators(udid?: string): Target[] {
   const list = jsonCommand('xcrun', ['simctl', 'list', 'devices', 'booted', '-j'])
   return Object.values(record(list?.devices) ?? {})
     .flatMap(records)
     .flatMap((sim) => {
       const device = asStr(sim.udid)
-      if (!device) return []
+      if (!device || (udid && device.toUpperCase() !== udid)) return []
       return runningSimulatorApps(device).flatMap((bundleId) => {
         const container = spawnSync(
           'xcrun',
@@ -101,7 +101,7 @@ function simulators(): Target[] {
     })
 }
 
-function phones(local: Map<string, string>): Target[] {
+function phones(local: Map<string, string>, udid?: string): Target[] {
   return records(deviceQuery(['list', 'devices'])?.devices).flatMap((device) => {
     const hw = record(device.hardwareProperties)
     const connection = record(device.connectionProperties)
@@ -110,6 +110,7 @@ function phones(local: Map<string, string>): Target[] {
       !id ||
       hw?.platform !== 'iOS' ||
       hw.reality !== 'physical' ||
+      (udid && asStr(hw.udid).toUpperCase() !== udid) ||
       connection?.pairingState !== 'paired'
     )
       return []
@@ -136,12 +137,12 @@ function phones(local: Map<string, string>): Target[] {
   })
 }
 
-function runningTarget(directories: string[]): Target {
+function runningTarget(directories: string[], udid?: string): Target {
   if (process.platform !== 'darwin')
     throw new Error(
       'Live iOS diagnostics require macOS with Xcode. Use --telemetry for saved data.',
     )
-  const targets = simulators()
+  const targets = simulators(udid)
   const local = new Map<string, string>()
   for (const directory of directories) {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -156,7 +157,7 @@ function runningTarget(directories: string[]): Target {
   const matching = targets.filter((target) => local.has(target.bundleId))
   if (matching.length === 1) return matching[0]!
   if (!targets.length || (local.size && !matching.length)) {
-    const connected = phones(local)
+    const connected = phones(local, udid)
     const phone = connected.filter((target) => local.has(target.bundleId))
     if (phone.length === 1) return phone[0]!
     targets.push(...connected)
@@ -164,7 +165,7 @@ function runningTarget(directories: string[]): Target {
   if (targets.length === 1) return targets[0]!
   if (targets.length > 1)
     throw new Error(
-      `Multiple One apps are running (${targets.map((target) => `${target.bundleId} on ${target.name}`).join(', ')}). Leave one running or use --telemetry.`,
+      `Multiple One apps are running (${targets.map((target) => `${target.bundleId} on ${target.name}`).join(', ')}). ${udid ? 'Leave one running' : 'Select a device with --device <UDID>'} or use --telemetry.`,
     )
   throw new Error(
     'No running One iOS app found. Open the app on a simulator or paired iPhone, or use --telemetry.',
@@ -667,6 +668,8 @@ function seconds(value: string, flag: string): number {
 }
 
 export async function runDiagnoseNative(values: OneCliValues): Promise<number> {
+  if (values.telemetry !== undefined && values.device !== undefined)
+    throw new Error('--device selects a running app and cannot be used with --telemetry.')
   if (values.telemetry !== undefined && values.capture !== undefined)
     throw new Error(
       '--capture applies to a running app. Use --telemetry on its own to read saved data.',
@@ -713,7 +716,7 @@ export async function runDiagnoseNative(values: OneCliValues): Promise<number> {
       incidents: telemetry.incidents.filter((incident) => incident.at >= cutoff),
     }
   } else {
-    const target = runningTarget(directories)
+    const target = runningTarget(directories, values.device?.toUpperCase())
     source = `${target.bundleId} on ${target.name}`
     const scratch = mkdtempSync(join(tmpdir(), 'one-diagnose-'))
     try {

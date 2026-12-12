@@ -25,6 +25,7 @@ enum Code {
 };
 
 constexpr int kStride = 21;
+constexpr int kDropShadowInset = 8;
 constexpr int kMaxOps = 32;
 // paint parameters use light rgba. color operations carry dark rgba after them.
 constexpr int kStyleStride = kStride + 4;

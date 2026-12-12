@@ -958,10 +958,16 @@ export function softwareChromeLaunchOptions(
       ...opts,
       // chrome 156's concurrent marker hits the filler-object check in
       // v8/src/heap/concurrent-marking.cc; native realms keep their own gc.
+      // chromium keeps only the last --js-flags, so the caller's v8 flags join this one
       args: [
-        ...callerArgs,
+        ...callerArgs.filter((arg) => !arg.startsWith('--js-flags=')),
         '--disable-gpu',
-        '--js-flags=--no-concurrent-marking',
+        `--js-flags=${[
+          ...callerArgs
+            .filter((arg) => arg.startsWith('--js-flags='))
+            .map((arg) => arg.slice('--js-flags='.length)),
+          '--no-concurrent-marking',
+        ].join(' ')}`,
         UNHINTED_TEXT,
       ],
     }

@@ -29,8 +29,8 @@ import { nativeSkiaLibraries, nativeSkiaTree } from '../closure/nativeSkia'
 import { createObjectCompiler } from '../closure/objectCompiler'
 import { drawingBindingSources } from '../drawing/binding-sources'
 import { nativeBundleOptions } from '../native/bundle-options'
-import { nativePackageRoot } from '../native/nitro-build'
-import { assembleMacOSApp } from './assemble'
+import { appleNitroModules, nativePackageRoot } from '../native/nitro-build'
+import { assembleMacOSApp, prepareMacOSLink } from './assemble'
 import { macCoreCompiler } from './compiler'
 import {
   distributeMacApp,
@@ -177,6 +177,23 @@ const nativeGraph = runtimeOut
       platform: 'macos',
       compiled: !devURL,
     })
+const sdk = spawnSync('xcrun', ['--show-sdk-path'], {
+  encoding: 'utf8',
+}).stdout.trim()
+const engineObject = join(engine, 'BunEngine.o')
+const artifact = runtimeOut
+  ? { runtime: runtimeOut }
+  : {
+      link: prepareMacOSLink({
+        output,
+        aot: nativeGraph?.aot,
+        bunCompiler,
+        engineObject,
+        sdkPath: sdk,
+        development: devURL !== null,
+        keepNames: !release,
+      }),
+    }
 const closureCorePromise = runAsync(
   'bun',
   [join(abi, 'closure/build.ts'), 'native', 'library'],
@@ -188,9 +205,6 @@ const closureCorePromise = runAsync(
   },
 )
 const swift = join(output, 'OneMacControls.o')
-const sdk = spawnSync('xcrun', ['--show-sdk-path'], {
-  encoding: 'utf8',
-}).stdout.trim()
 const sdkFrameworks =
   nativeGraph?.oneSdkFrameworks ??
   (runtimeOut
@@ -358,9 +372,12 @@ const [, , macServices] = await Promise.all([
   oneMacControlsPromise,
   macServicesPromise,
 ])
-const nitroPackages = nativeGraph?.appleNitroPackages ?? []
-if (runtimeOut || nitroPackages.length)
-  stageMacNitroHeaders(repo, output, swiftPackageKit)
+const nitroPackages = appleNitroModules(
+  config.projectRoot,
+  app?.options.nativeCompiler,
+  nativeGraph?.nitroPackages ?? [],
+)
+if (runtimeOut || nitroPackages.size) stageMacNitroHeaders(repo, output, swiftPackageKit)
 const nitroInputsPromise = compileMacNitroPackages(
   nitroPackages,
   config.projectRoot,
@@ -540,7 +557,6 @@ const swiftDylibs = [
   lazySwiftDylib,
   ...appSwiftDylibs,
 ]
-const engineObject = join(engine, 'BunEngine.o')
 const inputs = [
   ...sanitizerLinkFlags(sanitize),
   engineObject,
@@ -575,9 +591,9 @@ const inputs = [
     ]),
   ].flatMap((name) => ['-framework', name]),
 ]
-if (runtimeOut) {
+if (artifact.runtime !== undefined) {
   console.log(
-    writeAppleRuntime(runtimeOut, {
+    writeAppleRuntime(artifact.runtime, {
       sdk: 'macosx',
       abi: readCoreABI(join(abi, '../native/core/peach_core.h')),
       deploymentTarget,
@@ -600,6 +616,10 @@ if (runtimeOut) {
     }),
   )
 } else {
+  const icon =
+    (app?.options.native ? app.options.native.app?.icon : undefined) ?? config.icon
+  // without app.icon the app shows One's icon, which a store listing must not ship
+  if (store && !icon) throw new Error('a Mac App Store build requires app.icon')
   const signing = await macSigningEntitlements({
     bundleId: values['bundle-id'],
     appName,
@@ -637,7 +657,7 @@ if (runtimeOut) {
         ...[app?.options.router?.linking?.scheme ?? []].flat(),
       ]),
     ],
-    icon: (app?.options.native ? app.options.native.app?.icon : undefined) ?? config.icon,
+    icon,
     projectRoot: config.projectRoot,
     nativeRoutePackage: app?.nativeRoutePackage,
     category,
@@ -647,11 +667,8 @@ if (runtimeOut) {
     extraResources: values.resources,
     nativeAssets: nativeGraph?.nativeAssets,
     devURL,
-    aot: nativeGraph?.aot,
-    bunCompiler,
-    engineObject,
+    link: artifact.link,
     hostScript,
-    sdkPath: sdk,
     inputs,
     swiftDylibs,
     release,

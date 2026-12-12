@@ -207,35 +207,60 @@ public final class OneNativeGlassView: OneNativeContainerView {
   }
   #endif
 
-  public func refreshDirectGlassVisibility() {
+  @objc(refreshDirectGlassVisibilityForViews:)
+  public static func refreshDirectGlassVisibility(for views: [OneNativeGlassView]) {
     #if ONE_IOS_26_SDK
-    guard let glass = directGlassView, let window else { return }
-    let occluded = directGlassIsOccluded(in: window.layer)
-    if glass.isHidden != occluded { glass.isHidden = occluded }
+    var clips: [ObjectIdentifier: GlassClip] = [:]
+    for view in views {
+      guard let glass = view.directGlassView, let window = view.window else { continue }
+      let occluded = view.directGlassIsOccluded(in: window.layer, clips: &clips)
+      if glass.isHidden != occluded { glass.isHidden = occluded }
+    }
     #endif
   }
 
   #if ONE_IOS_26_SDK
-  private func directGlassIsOccluded(in root: CALayer) -> Bool {
+  private struct GlassClip {
+    var bounds: CGRect
+    var animated: Bool
+    var opaque: Bool
+  }
+
+  private static func clip(
+    for layer: CALayer, in root: CALayer, clips: inout [ObjectIdentifier: GlassClip]
+  ) -> GlassClip {
+    let key = ObjectIdentifier(layer)
+    if let clip = clips[key] { return clip }
+    let result: GlassClip
+    // a model-layer rect can already be at the end of a transition.
+    if layer.animationKeys()?.isEmpty == false {
+      result = GlassClip(bounds: .infinite, animated: true, opaque: false)
+    } else if layer === root {
+      result = GlassClip(bounds: root.bounds, animated: false, opaque: layer.opacity == 1)
+    } else if let parent = layer.superlayer {
+      var inherited = clip(for: parent, in: root, clips: &clips)
+      if !inherited.animated && layer.masksToBounds {
+        inherited.bounds = inherited.bounds.intersection(root.convert(layer.bounds, from: layer))
+      }
+      inherited.opaque = inherited.opaque && layer.opacity == 1
+      result = inherited
+    } else {
+      return GlassClip(bounds: .infinite, animated: true, opaque: false)
+    }
+    clips[key] = result
+    return result
+  }
+
+  private func directGlassIsOccluded(
+    in root: CALayer, clips: inout [ObjectIdentifier: GlassClip]
+  ) -> Bool {
     guard !bounds.isEmpty, !root.bounds.isEmpty else { return true }
+    let clip = Self.clip(for: layer, in: root, clips: &clips)
+    if clip.animated { return false }
     // the glass rim and shadow extend past the effect view's layout box.
     let outset = max(64, min(bounds.width, bounds.height) / 2)
-    var footprint = root.convert(bounds.insetBy(dx: -outset, dy: -outset), from: layer)
-    var mayHaveOpaqueCover = true
-    var current: CALayer? = layer
-    while let ancestor = current {
-      // a model-layer rect can already be at the end of a transition.
-      if ancestor.animationKeys()?.isEmpty == false { return false }
-      if ancestor.masksToBounds || ancestor === root {
-        footprint = footprint.intersection(root.convert(ancestor.bounds, from: ancestor))
-      }
-      mayHaveOpaqueCover = mayHaveOpaqueCover && ancestor.opacity == 1
-      if ancestor === root {
-        return footprint.isEmpty || (mayHaveOpaqueCover && directGlassHasOpaqueCover(footprint, in: root))
-      }
-      current = ancestor.superlayer
-    }
-    return false
+    let footprint = root.convert(bounds.insetBy(dx: -outset, dy: -outset), from: layer).intersection(clip.bounds)
+    return footprint.isEmpty || (clip.opaque && directGlassHasOpaqueCover(footprint, in: root))
   }
 
   private func directGlassHasOpaqueCover(_ footprint: CGRect, in root: CALayer) -> Bool {

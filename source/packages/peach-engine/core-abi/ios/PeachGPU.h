@@ -30,6 +30,8 @@ struct PeachBackdropOrder {
 @property(nonatomic, readonly) BOOL cssForegroundIdle;
 // the mounted view of a node, which an effect draws once the mount gives its content one
 @property(nonatomic, copy) UIView* (^viewForNode)(peach_node node);
+// what an effect's content draws, which changes whenever it does, or -1 while its images decode
+@property(nonatomic, copy) double (^contentRevision)(peach_node node);
 @property(nonatomic, readonly) BOOL hasBackdropShaders;
 + (void)prewarmLayerCopy;
 - (instancetype)initWithCssForegroundReady:(void (^)(void))ready requestFrame:(void (^)(void))requestFrame;

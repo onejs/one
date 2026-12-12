@@ -154,11 +154,16 @@ export function parsePlistBytes(
 }
 
 // what the binary writer takes; an undefined dictionary member is left out
+export class BinaryPlistReal {
+  constructor(readonly value: number) {}
+}
+
 export type BinaryPlistValue =
   | string
   | number
   | boolean
   | Buffer
+  | BinaryPlistReal
   | readonly BinaryPlistValue[]
   | BinaryPlistDictionary
 export type BinaryPlistDictionary = { [key: string]: BinaryPlistValue | undefined }
@@ -170,6 +175,7 @@ const isUid = (value: BinaryPlistValue): value is { CF$UID: number } =>
   typeof value === 'object' &&
   !isList(value) &&
   !Buffer.isBuffer(value) &&
+  !(value instanceof BinaryPlistReal) &&
   Object.keys(value).length === 1 &&
   typeof value['CF$UID'] === 'number'
 
@@ -181,7 +187,12 @@ export function buildBinaryPlist(top: BinaryPlistValue): Buffer {
     const node: Node = { value, refs: [] }
     const index = nodes.push(node) - 1
     if (isList(value)) node.refs = value.map(visit)
-    else if (typeof value === 'object' && !Buffer.isBuffer(value) && !isUid(value)) {
+    else if (
+      typeof value === 'object' &&
+      !Buffer.isBuffer(value) &&
+      !(value instanceof BinaryPlistReal) &&
+      !isUid(value)
+    ) {
       const keys = Object.keys(value).filter((key) => value[key] !== undefined)
       node.refs = [...keys.map(visit), ...keys.map((key) => visit(value[key]!))]
     }
@@ -222,12 +233,12 @@ export function buildBinaryPlist(top: BinaryPlistValue): Buffer {
               marker(0x60, value.length),
               Buffer.from(value, 'utf16le').swap16(),
             ])
-    } else if (typeof value === 'number') {
-      if (Number.isInteger(value)) bytes = integer(value)
+    } else if (typeof value === 'number' || value instanceof BinaryPlistReal) {
+      if (typeof value === 'number' && Number.isInteger(value)) bytes = integer(value)
       else {
         bytes = Buffer.alloc(9)
         bytes[0] = 0x23
-        bytes.writeDoubleBE(value, 1)
+        bytes.writeDoubleBE(typeof value === 'number' ? value : value.value, 1)
       }
     } else if (typeof value === 'boolean') bytes = Buffer.from([value ? 0x09 : 0x08])
     else if (Buffer.isBuffer(value))

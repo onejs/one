@@ -142,7 +142,6 @@ export async function androidNitroInputs(
   )
   const include = join(compiled.directory, 'include')
   return [
-    '-DPEACH_ANDROID_NITRO',
     ...(sharedRuntime ? ['-DPEACH_ANDROID_SHARED_NITRO'] : []),
     '-I',
     include,

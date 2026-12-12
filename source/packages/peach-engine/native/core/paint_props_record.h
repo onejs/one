@@ -362,6 +362,10 @@ inline void encodeRemoteRootProps(Bytes& bytes, const PaintValue& value, uint32_
     for (const auto& entry : large) { append(bytes, entry.first); encode(bytes, *entry.second); }
   }
 }
+inline uint32_t importedPaintVisibility(const peach_core_scene::NodeRecord& node, uint32_t flags) {
+  if (!(node.flags & peach_core_scene::kImportedFabricDrawnByParent)) return flags;
+  return (flags & ~kNodeHidden) | (node.hidden() ? kNodeHidden : 0u);
+}
 inline uint32_t computeWireFlags(const peach_core_scene::NodeRecord& node, int slot,
                                  const PaintNodeFacts& facts, bool hasLayout) {
   const auto interaction = uint32_t(node.values[peach_core_scene::kInteractionFacts]);
@@ -940,8 +944,8 @@ struct DecodedTailCache {
   static uint32_t nextVersion(uint32_t v) { return v >= kVersionMax ? 1u : v + 1u; }
 };
 inline DecodedTailCache& decodedTailCache() {
-  static DecodedTailCache cache{};
-  return cache;
+  static const auto cache = std::make_unique<DecodedTailCache>();
+  return *cache;
 }
 inline bool decodeTailInto(const uint8_t* tail, size_t tailLen, uint32_t stripDefaultKind,
                            DecodedTailEntry& target) {
@@ -1203,8 +1207,11 @@ inline void adopt(peach_core_scene::NodeRecord& node, int slot, const uint8_t* b
   }
   const bool isTi = (facts.flags & kNodeTextInput) != 0 || decoded->textInput;
   if (isTi || (!isCreated && !textInputSlots.empty())) trackTextInputSlot(slot, isTi);
-  if (!isCreated || (facts.flags & kNodeHidden))
+  if (node.flags & peach_core_scene::kImportedFabricDrawnByParent) {
+    facts.flags = importedPaintVisibility(node, facts.flags);
+  } else if (!isCreated || (facts.flags & kNodeHidden)) {
     node.write(peach_core_scene::kHidden, (facts.flags & kNodeHidden) != 0);
+  }
 }
 inline bool sameOwnPaintProps(const peach_core_scene::NodeRecord& node, int slot,
                              const uint8_t* bytes, size_t length, bool compareStyleEpoch = true,
@@ -1230,7 +1237,8 @@ inline bool sameOwnPaintProps(const peach_core_scene::NodeRecord& node, int slot
 
   const uint32_t expectedFlags = computeWireFlags(node, slot, facts);
   const uint32_t held = kNodePromoted | (expectedFlags & kRetainedPaintFlags);
-  if ((expectedFlags & ~held) != (header[2] & ~held)) return false;
+  const uint32_t wireFlags = importedPaintVisibility(node, header[2]);
+  if ((expectedFlags & ~held) != (wireFlags & ~held)) return false;
 
   const uint8_t* const d = bytes + sizeof header;
   if (!sameWireDouble(d + 0 * sizeof(double), facts.refreshPull) ||

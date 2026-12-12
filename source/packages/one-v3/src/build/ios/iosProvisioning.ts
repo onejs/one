@@ -145,14 +145,26 @@ function readEntitlements(bundle: string): Entitlements {
 function readProfile(profile: Profile, identities?: ReadonlySet<string>) {
   const content = profile.attributes.profileContent
   if (!content) throw new Error(`profile ${profile.attributes.name} has no contents`)
-  const decoded = execFileSync('security', ['cms', '-D'], {
-    input: Buffer.from(content, 'base64'),
-  })
-  const extract = (key: string, format: 'json' | 'raw') =>
+  const { extract, devices, entitlements } = decodeProfile(Buffer.from(content, 'base64'))
+  return {
+    entitlements,
+    devices,
+    // manual export signing refuses a profile Xcode manages
+    xcodeManaged: extract('IsXcodeManaged') === 'true',
+    identity:
+      identities &&
+      profileCertificateFingerprints(extract).find((hash) => identities.has(hash)),
+  }
+}
+
+export function decodeProfile(input: Buffer) {
+  const decoded = execFileSync('security', ['cms', '-D'], { input, stdio: 'pipe' })
+  const extract = (key: string, format = 'raw') =>
     execFileSync('plutil', ['-extract', key, format, '-o', '-', '-'], {
       input: decoded,
       encoding: 'utf8',
-    })
+      stdio: 'pipe',
+    }).trim()
   const entitlements: Entitlements = JSON.parse(extract('Entitlements', 'json'))
   const devices = spawnSync(
     'plutil',
@@ -165,13 +177,7 @@ function readProfile(profile: Profile, identities?: ReadonlySet<string>) {
   return {
     entitlements,
     devices: new Set<string>(devices.status === 0 ? JSON.parse(devices.stdout) : []),
-    // manual export signing refuses a profile Xcode manages
-    xcodeManaged: extract('IsXcodeManaged', 'raw').trim() === 'true',
-    identity:
-      identities &&
-      profileCertificateFingerprints((key) => extract(key, 'raw')).find((hash) =>
-        identities.has(hash),
-      ),
+    extract,
   }
 }
 
@@ -190,7 +196,7 @@ function missingGrants(granted: Entitlements, requested: Entitlements) {
   return missing
 }
 
-const profileDirectory = join(
+export const profileDirectory = join(
   homedir(),
   'Library',
   'MobileDevice',

@@ -75,6 +75,7 @@ void retireStyleRecords(int slot) {
     if (mask & kStyleFamilyTransform) retireTransformSlot(slot);
     if (mask & kStyleFamilyShadow) retireShadowSlot(slot);
     if (mask & kStyleFamilyEffect) retireEffectSlot(slot);
+    if (mask & kStyleFamilyPresentedBorder) retireBorderPresentation(slot);
   }
   if (g_retireLayoutActive) retireLayoutSlot(slot);
 }
@@ -95,6 +96,7 @@ void retireStyleRecordsBulk(const int32_t* slots, size_t count) {
         if (mask & kStyleFamilyTransform) retireTransformSlot(slot);
         if (mask & kStyleFamilyShadow) retireShadowSlot(slot);
         if (mask & kStyleFamilyEffect) retireEffectSlot(slot);
+        if (mask & kStyleFamilyPresentedBorder) retireBorderPresentation(slot);
       }
     }
     if (retireLayout) retireLayoutSlot(slot);

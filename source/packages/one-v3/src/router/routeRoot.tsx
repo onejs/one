@@ -15,8 +15,10 @@ import { RouteModuleCache, routeName, type RouteModules } from './routeModules'
 import {
   AppContext,
   ScopeContext,
+  ScreenContext,
   useRenderRuntime,
   type RouteScope,
+  type ScreenInfo,
 } from './routeRenderContext'
 import {
   SplitPathnameContext,
@@ -133,7 +135,7 @@ export function createManifestRuntime(
   const loaders = new LoaderStore(modules, loaderTransport)
   async function preload(location: Location, injectCSS = true) {
     const [redirect] = await Promise.all([
-      loaders.prepare(location),
+      loaders.prepare(location, false, 'prefetch'),
       prepareRoute?.(location, !injectCSS),
     ])
     return redirect
@@ -308,17 +310,33 @@ const RootContent = memo(function RootContent({
   const selected = state.entries[state.index]
   const entry = selected.intercept?.background ?? selected
   const route = entry.location.match?.route
+  // the root route is the screen of everything no navigator shows
+  const screen = useMemo(() => entryScreen(entry), [entry])
   if (route) {
     const chain = shell ? route.layouts : routeChain(route)
-    return <RouteView entry={entry} chain={chain} depth={0} />
+    return <RouteView entry={entry} chain={chain} depth={0} screen={screen} />
   }
   const layout = manifest.layouts.find((route) => route.pattern === '/')
   return layout ? (
-    <RouteView entry={entry} chain={singleRouteChain(layout)} depth={0} />
+    <RouteView entry={entry} chain={singleRouteChain(layout)} depth={0} screen={screen} />
   ) : (
     fallback
   )
 })
+
+const rootScreenOptions = {}
+
+// the screen of a route no navigator shows: the root route, or one a named slot intercepts
+export function entryScreen(entry: Entry): ScreenInfo {
+  const route = entry.location.match?.route
+  return {
+    name: route ? routeName(route.file) : '',
+    href: entry.location.href,
+    params: entry.location.params,
+    isFocused: true,
+    options: rootScreenOptions,
+  }
+}
 
 // set once the first route's leaf commits, after any hydration it went through
 let firstRouteCommitted = false
@@ -331,6 +349,7 @@ export const RouteView = memo(function RouteView({
   paramDefaults,
   focused,
   splitColumn,
+  screen: screenInfo,
   children,
 }: RouteViewProps) {
   const parentFocused = useIsFocused()
@@ -368,7 +387,7 @@ export const RouteView = memo(function RouteView({
     </>
   )
   const Fallback = bounded ? modules.suspenseFallback(chain, depth) : undefined
-  return (
+  const view = (
     <ScopeContext value={scope}>
       <FocusContext value={active}>
         {bounded ? (
@@ -387,6 +406,7 @@ export const RouteView = memo(function RouteView({
       </FocusContext>
     </ScopeContext>
   )
+  return screenInfo ? <ScreenContext value={screenInfo}>{view}</ScreenContext> : view
 })
 
 function RouteCommit({
@@ -410,4 +430,5 @@ export type RouteViewProps = RouteScope & {
   focused?: boolean
   children?: ReactNode
   splitColumn?: SplitRouteBinding
+  screen?: ScreenInfo
 }

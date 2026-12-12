@@ -7,9 +7,11 @@ import type { NavigationSession } from './navigationSession'
 export function webDeployment(cacheKey: string, mode: string | undefined) {
   let stale = false
   let destination: string | undefined
-  function load<T>(read: () => T): Promise<Awaited<T>> {
+  // a prefetch only guesses at the next page, so its failure never navigates
+  function load<T>(read: () => T, prefetch = false): Promise<Awaited<T>> {
     return loadWithRetry(() => Promise.resolve(read()), {
-      onChunkErrorExhausted: () => mode !== 'false' && handleSkewError(destination),
+      onChunkErrorExhausted: () =>
+        !prefetch && mode !== 'false' && handleSkewError(destination),
     })
   }
 

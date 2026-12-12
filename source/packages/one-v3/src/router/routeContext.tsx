@@ -5,6 +5,7 @@ import {
   RouterRoot,
   RouteView,
   createManifestRuntime,
+  entryScreen,
   sessionFor,
   subscribeToShell,
   subscribeToStore,
@@ -483,6 +484,7 @@ export function NamedSlot({
   const active = entry.intercept
   const owner = scope?.chain[scope.depth]?.file
   const route = entry.location.match?.route
+  const screen = useMemo(() => entryScreen(entry), [entry])
   if (
     !scope ||
     !active ||
@@ -496,6 +498,12 @@ export function NamedSlot({
   )
     return children
   return (
-    <RouteView key={entry.key} entry={entry} chain={singleRouteChain(route)} depth={0} />
+    <RouteView
+      key={entry.key}
+      entry={entry}
+      chain={singleRouteChain(route)}
+      depth={0}
+      screen={screen}
+    />
   )
 }

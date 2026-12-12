@@ -192,12 +192,19 @@ export function partitionSwiftServiceFactories(
 export function deferAppleSignInStyle(style: string, framework: string) {
   const source = readFileSync(style, 'utf8')
   const accountImport = '#if ONE_GROUP_ACCOUNT\nimport AuthenticationServices\n#endif\n'
-  const apply =
-    'view = AnyView(view.oneNativeSDKSignInWithAppleButtonStyle(value, emit: emit))'
+  const apply = 'view = view.oneNativeSDKSignInWithAppleButtonStyle(value, emit: emit)'
   const block =
-    /#if ONE_GROUP_ACCOUNT\n(  @ViewBuilder fileprivate func oneNativeSDKSignInWithAppleButtonStyle\([\s\S]*?\n  \})\n#endif/
+    /#if ONE_GROUP_ACCOUNT\n(  @OneNativeErasedView fileprivate func oneNativeSDKSignInWithAppleButtonStyle\([\s\S]*?\n  \})\n#endif/
   const implementation = block.exec(source)?.[1]
-  if (!implementation || !source.includes(accountImport) || !source.includes(apply))
+  const builder = /^@resultBuilder enum OneNativeErasedView (\{[\s\S]*?^\})$/m.exec(
+    source,
+  )?.[1]
+  if (
+    !implementation ||
+    !builder ||
+    !source.includes(accountImport) ||
+    !source.includes(apply)
+  )
     throw new Error('missing the generated Sign in with Apple style adapter')
 
   const output = join(dirname(style), 'OneDeferredAppleSignInStyle.swift')
@@ -206,16 +213,18 @@ export function deferAppleSignInStyle(style: string, framework: string) {
     `import AuthenticationServices
 import SwiftUI
 
+@resultBuilder private enum OneDeferredAppleErasedView ${builder}
+
 extension View {
-${implementation}
+${implementation.replace('@OneNativeErasedView', '@OneDeferredAppleErasedView')}
 }
 
 @_cdecl("OneApplyAppleSignInStyle")
 public func oneApplyAppleSignInStyle(_ view: UnsafeMutableRawPointer, _ value: UnsafeRawPointer) {
   let target = view.assumingMemoryBound(to: AnyView.self)
-  target.pointee = AnyView(target.pointee.oneNativeSDKSignInWithAppleButtonStyle(
+  target.pointee = target.pointee.oneNativeSDKSignInWithAppleButtonStyle(
     value.assumingMemoryBound(to: String.self).pointee, emit: { _, _ in }
-  ))
+  )
 }
 `,
   )

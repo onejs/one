@@ -27,19 +27,19 @@ const PAGE_STYLE = {
 } as const
 
 export function TabViewBottomAccessory(_props: TabViewBottomAccessoryProps): never {
-  throw new Error('Swift.TabViewBottomAccessory must be a direct child of Swift.TabView')
+  throw new Error('iOS.TabViewBottomAccessory must be a direct child of iOS.TabView')
 }
 
 export function TabViewSlot(_props: TabViewSlotProps): never {
-  throw new Error('Swift.TabViewSlot must be a direct child of Swift.TabView')
+  throw new Error('iOS.TabViewSlot must be a direct child of iOS.TabView')
 }
 
 export function TabSection(_props: TabSectionProps): never {
-  throw new Error('Swift.TabSection must be a direct child of Swift.TabView')
+  throw new Error('iOS.TabSection must be a direct child of iOS.TabView')
 }
 
 export function Tab(_props: TabProps): never {
-  throw new Error('Swift.Tab must be a direct child of Swift.TabView or Swift.TabSection')
+  throw new Error('iOS.Tab must be a direct child of iOS.TabView or iOS.TabSection')
 }
 
 type Entry = {
@@ -210,14 +210,14 @@ export function TabView({
         swiftStyle,
         children: page,
       } = props
-      claim('Swift.Tab', value)
+      claim('iOS.Tab', value)
       if (Boolean(onPress) === (page !== undefined)) {
         throw new Error(
-          `Swift.Tab "${value}" needs exactly one of onPress and children: a tab either runs an action or shows a page`,
+          `iOS.Tab "${value}" needs exactly one of onPress and children: a tab either runs an action or shows a page`,
         )
       }
       if (systemImage && image)
-        throw new Error(`Swift.Tab "${value}" takes systemImage or image, not both`)
+        throw new Error(`iOS.Tab "${value}" takes systemImage or image, not both`)
       if (role !== undefined)
         assertSwiftUIValue('iOS.Tab.role', 'TabRole', role, iosVersion)
       entries.push({
@@ -229,7 +229,7 @@ export function TabView({
         role: role ?? '',
         slotHeight: 0,
         tabModifiers: tabContentModifiers(
-          `Swift.Tab "${value}"`,
+          `iOS.Tab "${value}"`,
           { ...props, section },
           iosVersion,
         ),
@@ -241,15 +241,14 @@ export function TabView({
       if (onPress) actions.set(value, onPress)
     }
     for (const child of Children.toArray(children)) {
-      if (!isValidElement(child))
-        throw new Error('Swift.TabView children must be elements')
+      if (!isValidElement(child)) throw new Error('iOS.TabView children must be elements')
       if (isElementOf(child, Tab)) {
         tab(child.props, undefined)
       } else if (isElementOf(child, TabSection)) {
         const section = child.props
-        claim('Swift.TabSection', section.id)
+        claim('iOS.TabSection', section.id)
         for (const action of section.sectionActions ?? []) {
-          claim(`Swift.TabSection "${section.id}" sectionActions`, action.id)
+          claim(`iOS.TabSection "${section.id}" sectionActions`, action.id)
           actions.set(action.id, action.onPress)
         }
         entries.push({
@@ -261,7 +260,7 @@ export function TabView({
           role: '',
           slotHeight: 0,
           tabModifiers: tabContentModifiers(
-            `Swift.TabSection "${section.id}"`,
+            `iOS.TabSection "${section.id}"`,
             section,
             iosVersion,
           ),
@@ -269,34 +268,33 @@ export function TabView({
         })
         const tabs = Children.toArray(section.children)
         if (!tabs.length)
-          throw new Error(`Swift.TabSection "${section.id}" needs Swift.Tab children`)
+          throw new Error(`iOS.TabSection "${section.id}" needs iOS.Tab children`)
         for (const sectionChild of tabs) {
           if (!isElementOf(sectionChild, Tab))
             throw new Error(
-              `Swift.TabSection "${section.id}" accepts Swift.Tab elements as children`,
+              `iOS.TabSection "${section.id}" accepts iOS.Tab elements as children`,
             )
           tab(sectionChild.props, section.id)
         }
       } else if (isElementOf(child, TabViewBottomAccessory)) {
-        if (accessory) throw new Error('Swift.TabView accepts one TabViewBottomAccessory')
+        if (accessory) throw new Error('iOS.TabView accepts one TabViewBottomAccessory')
         accessory = child.props
       } else if (isElementOf(child, Toolbar)) {
-        if (toolbar) throw new Error('Swift.TabView accepts one Swift.Toolbar')
+        if (toolbar) throw new Error('iOS.TabView accepts one iOS.Toolbar')
         toolbar = child.props.children
       } else if (isElementOf(child, TabViewSlot)) {
         const slot = child.props
         if (!Object.hasOwn(tabViewSlotAvailability, slot.name))
-          throw new Error(`Swift.TabViewSlot has no SDK modifier ${slot.name}`)
+          throw new Error(`iOS.TabViewSlot has no SDK modifier ${slot.name}`)
         if (iosVersion < tabViewSlotAvailability[slot.name])
           throw new Error(
-            `Swift.TabViewSlot ${slot.name} requires iOS ${tabViewSlotAvailability[slot.name]} or later`,
+            `iOS.TabViewSlot ${slot.name} requires iOS ${tabViewSlotAvailability[slot.name]} or later`,
           )
         if (!Number.isFinite(slot.height) || slot.height <= 0)
-          throw new Error('Swift.TabViewSlot height must be a positive number')
-        if (slot.children === undefined)
-          throw new Error('Swift.TabViewSlot needs children')
+          throw new Error('iOS.TabViewSlot height must be a positive number')
+        if (slot.children === undefined) throw new Error('iOS.TabViewSlot needs children')
         if (entries.some((entry) => entry.kind === 'slot' && entry.id === slot.name))
-          throw new Error(`Swift.TabView accepts one ${slot.name} slot`)
+          throw new Error(`iOS.TabView accepts one ${slot.name} slot`)
         entries.push({
           id: slot.name,
           kind: 'slot',
@@ -310,7 +308,7 @@ export function TabView({
         })
       } else {
         throw new Error(
-          'Swift.TabView accepts Swift.Tab, Swift.TabSection, Swift.TabViewSlot, Swift.TabViewBottomAccessory, and Swift.Toolbar elements as direct children',
+          'iOS.TabView accepts iOS.Tab, iOS.TabSection, iOS.TabViewSlot, iOS.TabViewBottomAccessory, and iOS.Toolbar elements as direct children',
         )
       }
     }
@@ -325,7 +323,7 @@ export function TabView({
     (tabsBeyondIOS17 || tabViewStyle !== 'automatic' || onCustomizationChange)
   )
     throw new Error(
-      'Swift.TabView sections, tab modifiers, styles, and customization require iOS 18 or later',
+      'iOS.TabView sections, tab modifiers, styles, and customization require iOS 18 or later',
     )
   if (accessory) {
     if (
@@ -333,29 +331,29 @@ export function TabView({
         (entry) => entry.kind === 'slot' && entry.id === 'tabViewBottomAccessory',
       )
     )
-      throw new Error('Swift.TabView accepts one tabViewBottomAccessory slot')
+      throw new Error('iOS.TabView accepts one tabViewBottomAccessory slot')
     if (iosVersion < 26)
-      throw new Error('Swift.TabViewBottomAccessory requires iOS 26 or later')
+      throw new Error('iOS.TabViewBottomAccessory requires iOS 26 or later')
     if (accessory.isEnabled !== undefined && iosVersion < 26.1)
-      throw new Error('Swift.TabViewBottomAccessory isEnabled requires iOS 26.1 or later')
+      throw new Error('iOS.TabViewBottomAccessory isEnabled requires iOS 26.1 or later')
     if (
       accessory.children === undefined &&
       accessory.inline === undefined &&
       accessory.expanded === undefined
     )
       throw new Error(
-        'Swift.TabViewBottomAccessory needs children, inline, or expanded content',
+        'iOS.TabViewBottomAccessory needs children, inline, or expanded content',
       )
   }
   const selected = entries.find((entry) => entry.id === selection)
   if (!selected || (selected.kind !== 'page' && selected.kind !== 'action')) {
     throw new Error(
-      `Swift.TabView selection "${selection}" must identify a mounted Swift.Tab`,
+      `iOS.TabView selection "${selection}" must identify a mounted iOS.Tab`,
     )
   }
   if (selected.kind === 'action') {
     throw new Error(
-      `Swift.TabView selection "${selection}" is an action tab, which never becomes the selection`,
+      `iOS.TabView selection "${selection}" is an action tab, which never becomes the selection`,
     )
   }
   const accessoryEntries: Entry[] = accessory

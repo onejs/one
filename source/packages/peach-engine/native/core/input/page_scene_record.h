@@ -45,7 +45,6 @@ inline constexpr int kStickyImmersive = 11;
 inline constexpr int kForegroundSurface = 12;  // PageSurfaceCode
 inline constexpr int kForegroundGeneration = 13;
 inline constexpr int kTopmostSurface = 14;  // PageSurfaceCode of the topmost visible surface
-inline constexpr int kLiveWebViews = 15;
 inline constexpr int kOverlayCount = 16;
 inline constexpr int kOverlayRects = 17;  // x, y, width, height
 inline constexpr int kOverlayCapacity = 16;

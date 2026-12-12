@@ -49,19 +49,19 @@ type SplitMarker = (props: NavigationSplitViewColumnProps) => never
 
 export const Sidebar: SplitMarker = () => {
   throw new Error(
-    'Swift.NavigationSplitView.Sidebar must be a direct child of Swift.NavigationSplitView',
+    'iOS.NavigationSplitView.Sidebar must be a direct child of iOS.NavigationSplitView',
   )
 }
 
 export const Content: SplitMarker = () => {
   throw new Error(
-    'Swift.NavigationSplitView.Content must be a direct child of Swift.NavigationSplitView',
+    'iOS.NavigationSplitView.Content must be a direct child of iOS.NavigationSplitView',
   )
 }
 
 export const Detail: SplitMarker = () => {
   throw new Error(
-    'Swift.NavigationSplitView.Detail must be a direct child of Swift.NavigationSplitView',
+    'iOS.NavigationSplitView.Detail must be a direct child of iOS.NavigationSplitView',
   )
 }
 
@@ -97,28 +97,26 @@ function columnChildren(entry: ColumnEntry) {
     if (isElementOf(child, Toolbar)) {
       toolbarCount += 1
       if (toolbarCount > 1)
-        throw new Error(
-          `Swift.NavigationSplitView.${entry.name} accepts one Swift.Toolbar`,
-        )
+        throw new Error(`iOS.NavigationSplitView.${entry.name} accepts one iOS.Toolbar`)
       const toolbarChildren = Children.toArray(child.props.children)
       for (const toolbarChild of toolbarChildren) {
         if (isValidElement(toolbarChild) && toolbarChild.type === ToolbarContent) {
           contentMarkerCount += 1
           if (contentMarkerCount > 1)
             throw new Error(
-              `Swift.NavigationSplitView.${entry.name} accepts one Swift.Toolbar.Content`,
+              `iOS.NavigationSplitView.${entry.name} accepts one iOS.Toolbar.Content`,
             )
           toolbarItems.push(toolbarChild)
         } else if (toolbarItem(toolbarChild)) {
           throw new Error(
-            `Swift.NavigationSplitView.${entry.name} toolbar items must be inside Swift.Toolbar.Content`,
+            `iOS.NavigationSplitView.${entry.name} toolbar items must be inside iOS.Toolbar.Content`,
           )
         } else if (
           isValidElement(toolbarChild) &&
           (toolbarChild.type === Toolbar || toolbarChild.type === ToolbarContent)
         ) {
           throw new Error(
-            `Swift.NavigationSplitView.${entry.name} toolbar markers must be direct children`,
+            `iOS.NavigationSplitView.${entry.name} toolbar markers must be direct children`,
           )
         } else {
           content.push(toolbarChild)
@@ -128,17 +126,17 @@ function columnChildren(entry: ColumnEntry) {
     }
     if (isValidElement(child) && child.type === ToolbarContent)
       throw new Error(
-        `Swift.Toolbar.Content must be inside Swift.Toolbar in Swift.NavigationSplitView.${entry.name}`,
+        `iOS.Toolbar.Content must be inside iOS.Toolbar in iOS.NavigationSplitView.${entry.name}`,
       )
     if (toolbarItem(child))
       throw new Error(
-        `Swift.NavigationSplitView.${entry.name} toolbar items must be inside Swift.Toolbar`,
+        `iOS.NavigationSplitView.${entry.name} toolbar items must be inside iOS.Toolbar`,
       )
     content.push(child)
   }
 
   if (content.length === 0)
-    throw new Error(`Swift.NavigationSplitView.${entry.name} needs column content`)
+    throw new Error(`iOS.NavigationSplitView.${entry.name} needs column content`)
 
   return { content, toolbarItems }
 }
@@ -158,17 +156,17 @@ function NavigationSplitViewView({
     for (const element of Children.toArray(children)) {
       if (!isValidElement<NavigationSplitViewColumnProps>(element))
         throw new Error(
-          'Swift.NavigationSplitView children must be direct Sidebar, Content, or Detail elements',
+          'iOS.NavigationSplitView children must be direct Sidebar, Content, or Detail elements',
         )
       const name = columnForMarker.get(element.type)
       if (!name)
         throw new Error(
-          'Swift.NavigationSplitView accepts direct Sidebar, Content, and Detail elements',
+          'iOS.NavigationSplitView accepts direct Sidebar, Content, and Detail elements',
         )
       if (found.has(name))
-        throw new Error(`Swift.NavigationSplitView accepts one ${name} column`)
+        throw new Error(`iOS.NavigationSplitView accepts one ${name} column`)
       if (Children.count(element.props.children) === 0)
-        throw new Error(`Swift.NavigationSplitView.${name} needs children`)
+        throw new Error(`iOS.NavigationSplitView.${name} needs children`)
       found.set(name, {
         name,
         children: element.props.children,
@@ -176,19 +174,19 @@ function NavigationSplitViewView({
       })
     }
     if (!found.has('sidebar'))
-      throw new Error('Swift.NavigationSplitView needs a Sidebar column')
+      throw new Error('iOS.NavigationSplitView needs a Sidebar column')
     if (!found.has('detail'))
-      throw new Error('Swift.NavigationSplitView needs a Detail column')
+      throw new Error('iOS.NavigationSplitView needs a Detail column')
     return columns.flatMap((name) => (found.has(name) ? [found.get(name)!] : []))
   }, [children])
 
   if (columnVisibility !== undefined && !visibilities.includes(columnVisibility))
     throw new Error(
-      `Swift.NavigationSplitView columnVisibility must be one of ${visibilities.join(', ')}`,
+      `iOS.NavigationSplitView columnVisibility must be one of ${visibilities.join(', ')}`,
     )
   if (preferredCompactColumn !== undefined && !columns.includes(preferredCompactColumn))
     throw new Error(
-      `Swift.NavigationSplitView preferredCompactColumn must be one of ${columns.join(', ')}`,
+      `iOS.NavigationSplitView preferredCompactColumn must be one of ${columns.join(', ')}`,
     )
 
   const iosVersion = swiftSystemVersion()

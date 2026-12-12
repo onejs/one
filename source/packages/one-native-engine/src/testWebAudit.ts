@@ -34,6 +34,32 @@ export async function auditWeb(
   appearance: WebAudit['appearance'],
 ): Promise<WebAudit> {
   const { page } = app
+  await page.evaluate(async () => {
+    await document.fonts.ready
+    // css animations have a timeline, while motion writes the element's inline style.
+    let quiet = 0
+    const changes = new MutationObserver(() => {
+      quiet = 0
+    })
+    changes.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style', 'class'],
+    })
+    const deadline = performance.now() + 3000
+    while (quiet < 2 && performance.now() < deadline) {
+      await new Promise(requestAnimationFrame)
+      const animating = document
+        .getAnimations()
+        .some(
+          (animation) =>
+            animation.playState === 'running' &&
+            Number.isFinite(animation.effect?.getComputedTiming().endTime),
+        )
+      quiet = animating ? 0 : quiet + 1
+    }
+    changes.disconnect()
+  })
   const accessibility = await app.accessibility()
   const requiredNames = new Set([
     'button',

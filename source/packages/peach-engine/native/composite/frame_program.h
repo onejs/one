@@ -383,17 +383,22 @@ class FrameProgram {
   // the rows up to its end into an offscreen around its bounds, blurs it for a blur group,
   // then draws it through its own shape. a material row draws the published glass its kTexture
   // names over what is drawn under it. `content` moves whenever a backing's pixels may have changed.
-  void encode(WGPUCommandEncoder encoder, WGPUTexture texture, uint32_t width, uint32_t height,
+  // returns whether this draw also presented the underlay.
+  bool encode(WGPUCommandEncoder encoder, WGPUTexture texture, uint32_t width, uint32_t height,
               const std::vector<Layer>& layers, const std::vector<WGPUTextureView>& textures,
-              const GlassMaterials& materials, uint64_t content, WGPUTexture singleBacking) {
+              const GlassMaterials& materials, uint64_t content, WGPUTexture singleBacking,
+              WGPUTexture underlay = nullptr) {
     if (offscreenWidth_ != width || offscreenHeight_ != height) trim();
     offscreenWidth_ = width;
     offscreenHeight_ = height;
     glass_.frame();
-    if (copyFullBacking(encoder, texture, width, height, layers, singleBacking)) {
+    if (layers.size() == 1 && fullBacking(layers.front(), singleBacking, width, height) &&
+        copyBacking(encoder, texture, width, height, singleBacking)) {
       finishFrame();
-      return;
+      return false;
     }
+    const bool clear = !underlay || !matchesSurface(underlay, width, height) ||
+        !copyBacking(encoder, texture, width, height, underlay);
     const auto view = procs_.textureCreateView(texture, nullptr);
     ops_.clear();
     staging_.clear();
@@ -429,8 +434,21 @@ class FrameProgram {
     seeds_.clear();
     captureRows_.clear();
     size_t at = 0;
-    build(layers, textures, at, layers.size(), Target{texture, view, 0, 0, width, height}, true,
-          {0, 0, width, height});
+    const Target target{texture, view, 0, 0, width, height};
+    // a surface containing only its unmodified backing already has the pixels of its offscreen.
+    if (layers.size() == 3 && layers[0].fields[kKind] == kGroupLayer &&
+        layers[0].fields[kTexture] == kSurfaceGroup && layers[0].fields[kEffectParams] == 0 &&
+        layers[2].fields[kKind] == kGroupEnd && textures[1] && singleBacking != texture &&
+        layers[0].fields[kWidth] == width && layers[0].fields[kHeight] == height &&
+        fullBacking(layers[1], singleBacking, width, height)) {
+      Layer surface = layers[0];
+      std::copy_n(layers[1].fields + kSource, 4, surface.fields + kSource);
+      Op draw{view, clear, false, {0, 0, width, height}, {}};
+      quad(draw, surface, textures[1], target, false);
+      ops_.push_back(std::move(draw));
+    } else {
+      build(layers, textures, at, layers.size(), target, clear, {0, 0, width, height});
+    }
     bound();
 
     if (staging_.size() > capacity_) {
@@ -530,15 +548,15 @@ class FrameProgram {
     }
     finishFrame();
     procs_.textureViewRelease(view);
+    return !clear;
   }
 
  private:
   enum class QuadKind : size_t { plain, mask, blur, material };
 
-  bool copyFullBacking(WGPUCommandEncoder encoder, WGPUTexture target, uint32_t width, uint32_t height,
-                       const std::vector<Layer>& layers, WGPUTexture source) {
-    if (!source || source == target || layers.size() != 1) return false;
-    const double* f = layers.front().fields;
+  bool fullBacking(const Layer& layer, WGPUTexture source, uint32_t width, uint32_t height) {
+    if (!source) return false;
+    const double* f = layer.fields;
     if (f[kKind] != kBackingLayer || f[kOpacity] != 1 || f[kScale] != 1 ||
         f[kTranslateX] != 0 || f[kTranslateY] != 0 || f[kWidth] != width || f[kHeight] != height ||
         f[kSource] != 0 || f[kSource+1] != 0 || f[kSource+2] != width || f[kSource+3] != height ||
@@ -546,13 +564,22 @@ class FrameProgram {
         f[kShadowColor+3] != 0 || f[kInkMaterial] > 0)
       return false;
     static constexpr double identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    if (!std::equal(identity, identity + 16, f + kMatrix)) return false;
-    if (!(procs_.textureGetUsage(source) & WGPUTextureUsage_CopySrc) ||
+    return std::equal(identity, identity + 16, f + kMatrix) &&
+        matchesSurface(source, width, height);
+  }
+
+  bool matchesSurface(WGPUTexture source, uint32_t width, uint32_t height) {
+    return procs_.textureGetFormat(source) == format_ && procs_.textureGetWidth(source) == width &&
+        procs_.textureGetHeight(source) == height && procs_.textureGetSampleCount(source) == 1 &&
+        procs_.textureGetDepthOrArrayLayers(source) == 1;
+  }
+
+  bool copyBacking(WGPUCommandEncoder encoder, WGPUTexture target, uint32_t width, uint32_t height,
+                   WGPUTexture source) {
+    if (source == target || !(procs_.textureGetUsage(source) & WGPUTextureUsage_CopySrc) ||
         !(procs_.textureGetUsage(target) & WGPUTextureUsage_CopyDst) ||
-        procs_.textureGetFormat(source) != procs_.textureGetFormat(target) ||
-        procs_.textureGetWidth(source) != width || procs_.textureGetHeight(source) != height ||
-        procs_.textureGetSampleCount(source) != 1 || procs_.textureGetSampleCount(target) != 1 ||
-        procs_.textureGetDepthOrArrayLayers(source) != 1 || procs_.textureGetDepthOrArrayLayers(target) != 1)
+        procs_.textureGetFormat(target) != format_ || procs_.textureGetSampleCount(target) != 1 ||
+        procs_.textureGetDepthOrArrayLayers(target) != 1)
       return false;
     WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
     src.texture = source;

@@ -41,6 +41,9 @@ class ClosureFocusHost final : public ClosureDomHost<FocusHost> {
     return false;
 #endif
   }
+  bool pressable(int slot) const override {
+    return peach::recognizers::pressable(core_->active->recognizers, slot);
+  }
   void showFocus(int slot, bool visible) override {
 #ifndef PEACH_NO_CSS_CASCADE
     cssStyleFocus(core_, slot, visible);
@@ -88,14 +91,14 @@ void peach_core_impl::focusCommitted(peach_core* core) {
   focusCommitted(host);
 }
 
-void peach_core_impl::focusPointerDown(peach_core* core, int hit, uint32_t pointer,
-                                      std::span<peach_event> queued) {
+void peach_core_impl::focusPointers(peach_core* core, peach_pointer_phase phase,
+    std::span<const peach_pointer_point> points, int hit, double time, size_t queued) {
   ClosureFocusHost host(core);
-  focusPointerDown(host, hit, pointer, queued);
+  focusPointers(host, phase, points, hit, core->active->input->stopped_scroll(), time, core->events, queued);
 }
 
 extern "C" peach_status peach_txn_set_focus(peach_txn* txn, peach_node node, const peach_focus_record* record) {
-  constexpr uint32_t known = 511;
+  constexpr uint32_t known = 1023;
   if (!txn || !record || (record->flags & ~known)) return PEACH_E_INVALID;
   if (slotOf(txn->core, node) < 0) return PEACH_E_STALE_HANDLE;
   return txn->txn.payload(kPayloadFocus, node, record->flags, &record->tab_index, sizeof record->tab_index);

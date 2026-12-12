@@ -245,6 +245,7 @@ enum StyleRecordFamilyBit : uint8_t {
   kStyleFamilyTransform = 1u << 2,
   kStyleFamilyShadow = 1u << 3,
   kStyleFamilyEffect = 1u << 4,
+  kStyleFamilyPresentedBorder = 1u << 5,
 };
 void markStyleRecordSlot(int slot, uint8_t bit);
 uint8_t slotStyleFamilyMask(int slot);

@@ -111,9 +111,12 @@ constexpr uint32_t kNodeHostSvgColorUsesPaintOpacity = 1u << 2;
 constexpr uint32_t kNodeHostCoreAnimationLayer = 1u << 3;
 constexpr uint32_t kNodeHostRotationUsesArrivingFrame = 1u << 4;
 constexpr uint32_t kNodeHostReactAuthored = 1u << 5;
+constexpr uint32_t kNodeHostFabricDrawnByParent = 1u << 6;
+constexpr uint32_t kNodeHostIntrinsicHidden = 1u << 7;
 constexpr uint32_t kNodeHostFlagsMask =
     kNodeHostPaper | kNodeHostAndroidLinearText | kNodeHostSvgColorUsesPaintOpacity |
-    kNodeHostCoreAnimationLayer | kNodeHostRotationUsesArrivingFrame | kNodeHostReactAuthored;
+    kNodeHostCoreAnimationLayer | kNodeHostRotationUsesArrivingFrame | kNodeHostReactAuthored |
+    kNodeHostFabricDrawnByParent | kNodeHostIntrinsicHidden;
 }  // namespace peach_core_scene
 
 static_assert(sizeof(peach_scene_owner) == 16);

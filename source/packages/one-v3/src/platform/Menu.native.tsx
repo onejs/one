@@ -55,7 +55,7 @@ function MenuPresentation({
     throw new Error(`Swift.${name} with toggles requires onValueChange`)
   }
   if (!onPickerChange && nativeItems.some((item) => item.type === 'picker')) {
-    throw new Error('Swift.Menu with a Picker requires onPickerChange')
+    throw new Error('iOS.Menu with a Picker requires onPickerChange')
   }
   const controlled = useControlled<{
     id: string

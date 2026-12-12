@@ -1,4 +1,4 @@
 {
-  global: Java_dev_peach_core_*;
+  global: Java_dev_peach_core_*; peach_android_set_nitro;
   local: *;
 };

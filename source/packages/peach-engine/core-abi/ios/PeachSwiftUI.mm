@@ -28,10 +28,11 @@ static OneNativeArrangementModifiers* PeachArrangementModifiers(const Props& p) 
 
 // OneNativeContainerComponentView's composableFor: rejects a React Native view in every build;
 // each Fabric component view is an RCTViewComponentView.
-static void raiseInvalidChild() {
+static void raiseInvalidChild(NSString* container, UIView* child) {
   [NSException raise:@"OneNativeInvalidChild"
-              format:@"RCTViewComponentView is not a One Native control. A One Native container "
-                     @"takes One Native children; wrap React Native content in Swift.Slot."];
+              format:@"RCTViewComponentView (testID %@) is not a One Native control. The One Native "
+                     @"container %@ takes One Native children; wrap React Native content in iOS.Slot.",
+                     child.accessibilityIdentifier ?: @"none", container];
 }
 
 static void completeAction(NSString* identifier, NSDictionary* result) {
@@ -161,15 +162,15 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
   return _composed;
 }
 - (CALayer*)contentPaintLayer { return _contentPaint; }
-- (void)refreshGlassVisibilityForLayer:(CALayer*)changed {
+- (OneNativeGlassView*)glassViewAffectedByLayer:(CALayer*)changed {
   UIView* view = [self existingView];
-  if (![view isKindOfClass:OneNativeGlassView.class] || !view.window) return;
+  if (![view isKindOfClass:OneNativeGlassView.class] || !view.window) return nil;
   if (changed && view.layer.superlayer != changed.superlayer) {
     CALayer* ancestor = view.layer;
     while (ancestor && ancestor != changed) ancestor = ancestor.superlayer;
-    if (!ancestor) return;
+    if (!ancestor) return nil;
   }
-  [static_cast<OneNativeGlassView*>(view) refreshDirectGlassVisibility];
+  return static_cast<OneNativeGlassView*>(view);
 }
 - (UIView*)existingView { return _view ?: _deferredView; }
 - (UIView*)accessibilityView { return [self existingView]; }
@@ -589,7 +590,7 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
       UIView* proxy = [views viewForNode:child.node];
       if (proxy) [portableViews addObject:proxy];
     }
-    else if (composes) raiseInvalidChild();
+    else if (composes) raiseInvalidChild(_type, [views viewForNode:child.node]);
     else {
       UIView* proxy = [views viewForNode:child.node];
       NSAssert(!content && proxy, @"a SwiftUI slot requires one React content container");

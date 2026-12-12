@@ -62,7 +62,7 @@ A tab with `action` pushes that href when pressed and never becomes the selected
 />
 ```
 
-`tabPress` listeners run first, and `event.preventDefault()` stops the push. In a custom web tab bar, the screen's `href` from [`useTabs()`](hooks-useTabs.md) is the action href, so a `Link` to it pushes it.
+`tabPress` listeners run first, and `event.preventDefault()` stops the push. In a custom web tab bar, the screen's `href` from [`useScreen()`](hooks-useScreen.md) is the action href, so a `Link` to it pushes it.
 
 For a press that runs code instead of pushing a route, set `tabBarSelectionEnabled: false` and handle `tabPress`:
 
@@ -95,13 +95,13 @@ A tab is mounted the first time it is focused.
 
 On web, `<Tabs />` renders a tab bar below the focused tab, with each tab's `tabBarIcon`, `title` and `tabBarBadge`. In a wide window it becomes a sidebar when `tabBarControllerMode` is `'tabSidebar'` or `tabBarSidebarPreferredPlacement` is `'sidebar'`. `tabBarHidden: true` hides it.
 
-To draw your own, render a component inside `<Tabs>` that reads the tabs with [`useTabs()`](hooks-useTabs.md). It replaces the default on web and is ignored on native, so web and native share one layout file:
+To draw your own, render a component inside `<Tabs>` that reads the tabs with [`useScreen()`](hooks-useScreen.md). It replaces the default on web and is ignored on native, so web and native share one layout file:
 
 ```tsx fileName=routes/(tabs)/_layout.tsx
-import { Link, Tabs, useTabs } from 'one'
+import { Link, Tabs, useScreen } from 'one'
 
 function WebTabBar() {
-  const { screens, focused } = useTabs()
+  const { screens, focused } = useScreen()
 
   return (
     <>
@@ -116,7 +116,7 @@ function WebTabBar() {
           </Link>
         ))}
       </nav>
-      {focused.element}
+      {focused?.element}
     </>
   )
 }

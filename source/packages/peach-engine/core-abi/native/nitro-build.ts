@@ -6,10 +6,11 @@ import {
   existsSync,
   writeFileSync,
   readFileSync,
+  realpathSync,
   rmSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   generateOneNitroBindings,
@@ -20,6 +21,7 @@ import {
   type OneSwiftImplementation,
 } from '../../../one-native-engine/src/nitroInputs'
 import { oneNativeSources, oneService } from '../../../one-native-engine/src/serviceGraph'
+import type { LoadedOneProjectOptions } from '@one/bundler/project-options'
 
 export const nitroPromiseReceiverPatch = fileURLToPath(
   new URL('./nitro-0.37.1-promise-receiver.patch', import.meta.url),
@@ -509,6 +511,26 @@ export function nitroSwiftInputs(
         .flatMap((condition) => ['-D', condition]),
     ],
   }
+}
+
+export function appleNitroModules(
+  project: string,
+  compiler: LoadedOneProjectOptions['nativeCompiler'],
+  discovered: readonly string[],
+) {
+  const modules = new Map(
+    (compiler?.iosNitroModules ?? []).map((entry) => {
+      const options = typeof entry === 'string' ? { path: entry } : entry
+      const root = realpathSync(resolve(project, options.path))
+      // an explicit native source directory can be nested inside an npm package
+      const checkGenerator = existsSync(join(root, 'package.json'))
+      return [root, { ...options, checkGenerator }] as const
+    }),
+  )
+  for (const path of discovered) {
+    if (!modules.has(path)) modules.set(path, { path, checkGenerator: true })
+  }
+  return modules
 }
 
 export function appleNitroCppInputs(root: string) {

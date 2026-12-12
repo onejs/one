@@ -1,11 +1,4 @@
-import { Protected, Screen, type LayoutNavigatorProps, type UseStackResult } from "./Stack.js";
-export interface UseDrawerResult extends UseStackResult {
-    isOpen: boolean;
-    open(): void;
-    close(): void;
-    toggle(): void;
-}
-export declare function useDrawer(): UseDrawerResult;
+import { Protected, Screen, type LayoutNavigatorProps } from "./Stack.js";
 type DrawerProps = LayoutNavigatorProps & {
     defaultStatus?: 'open' | 'closed';
 };

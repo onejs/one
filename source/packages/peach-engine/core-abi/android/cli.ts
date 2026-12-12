@@ -75,8 +75,15 @@ export async function buildInstalledAndroidApp(
     throw new Error('--build-number must be an integer from 1 to 2100000000')
   if (keystore && values.unsigned)
     throw new Error('--signing-key and --unsigned cannot be combined')
-  if (process.platform !== 'linux' || process.arch !== 'x64')
-    throw new Error('One Android builds require a Linux x86_64 host')
+  // the Android Bun writes the app's AoT image: on Linux x86_64 (natively for x86_64, under
+  // user-mode qemu for arm64), and in a Linux VM on Apple silicon, with Rosetta for x86_64
+  if (
+    !(process.platform === 'linux' && process.arch === 'x64') &&
+    !(process.platform === 'darwin' && process.arch === 'arm64')
+  )
+    throw new Error(
+      'One Android builds run on Linux x86_64 (on Windows, inside WSL 2) or an Apple silicon Mac',
+    )
   const root = resolve(values.project)
   const runtimePackage = androidRuntimePackageName(target)
   const manifest = values.runtime

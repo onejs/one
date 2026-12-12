@@ -24,6 +24,7 @@ struct PendingDecodeRequest {
   double width = 0.0;
   double height = 0.0;
   double requestScale = 1.0;
+  int decodeWidth = 0, decodeHeight = 0;
   std::string uri;
   std::string sourceKey;
   std::string requestKey;
@@ -124,10 +125,10 @@ int peach_image_pending_decode_count();
 const uint8_t* peach_image_take_pending_decodes();
 int peach_image_complete_decoded_pixels(const char* key, int keyLen, const uint8_t* rgba,
                                         uint32_t byteLength, uint32_t width, uint32_t height,
-                                        double scale, int opaque);
+                                        double scale, int opaque, int prewarmed, int intrinsicWidth);
 void peach_image_fail_decoded_key(const char* key, int keyLen);
 int peach_image_complete_encoded(const char* key, int keyLen, const uint8_t* bytes, uint32_t length,
-                                 double scale);
+                                 double scale, int targetWidth, int targetHeight);
 }  // extern "C"
 
 #endif  // PEACH_IMAGE_IMAGE_PAINT_HOST_H_

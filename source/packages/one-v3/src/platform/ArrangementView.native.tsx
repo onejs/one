@@ -28,13 +28,13 @@ const PANE_STYLE = {
 
 function ArrangementPrimary(_props: ArrangementPaneProps): never {
   throw new Error(
-    'Swift.ArrangementView.Primary must be a direct child of Swift.ArrangementView',
+    'iOS.ArrangementView.Primary must be a direct child of iOS.ArrangementView',
   )
 }
 
 function ArrangementSecondary(_props: ArrangementPaneProps): never {
   throw new Error(
-    'Swift.ArrangementView.Secondary must be a direct child of Swift.ArrangementView',
+    'iOS.ArrangementView.Secondary must be a direct child of iOS.ArrangementView',
   )
 }
 
@@ -118,7 +118,7 @@ function ArrangementViewComponent({
   ...props
 }: ArrangementViewProps) {
   if (swiftSystemVersion() < 27.1) {
-    throw new Error('Swift.ArrangementView requires iOS 27.1 or later')
+    throw new Error('iOS.ArrangementView requires iOS 27.1 or later')
   }
 
   useEffect(() => {

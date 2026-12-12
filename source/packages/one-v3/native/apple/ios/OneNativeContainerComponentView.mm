@@ -18,9 +18,10 @@
   // without saying so. reject it where the mounted node is known, in every build.
   if (content == nil)
     [NSException raise:@"OneNativeInvalidChild"
-                format:@"%@ is not a One Native control. A One Native container takes One "
-                       @"Native children; wrap React Native content in Swift.Slot.",
-                       NSStringFromClass(child.class)];
+                format:@"%@ (testID %@) is not a One Native control. The One Native container "
+                       @"%@ takes One Native children; wrap React Native content in iOS.Slot.",
+                       NSStringFromClass(child.class), child.accessibilityIdentifier ?: @"none",
+                       NSStringFromClass(self.class)];
   return content;
 }
 

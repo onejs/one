@@ -1,5 +1,6 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join, resolve } from 'node:path'
+import { frameworkFile } from '@one/bundler/framework-files'
 import type { OneNativeApp } from '@one/bundler/project-options'
 import type { NativeAppManifest } from 'one/native'
 
@@ -211,7 +212,12 @@ export function writeAndroidAppShell(
     return `@${kind}/${name}`
   }
   let icon = app.icon && image('mipmap', 'one_icon', app.icon.source)
-  const adaptive = android.adaptiveIcon
+  // an app without its own icon shows the One ball, filling the launcher's mask
+  const adaptive =
+    android.adaptiveIcon ??
+    (app.icon
+      ? undefined
+      : { foreground: frameworkFile('packages/one-v3/src/build/one-icon.png') })
   const alternates = alternateIcons(app)
   if (alternates.length && !app.icon)
     throw new Error('native.app.alternateIcons requires a primary icon')

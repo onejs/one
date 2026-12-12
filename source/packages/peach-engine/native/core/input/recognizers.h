@@ -96,6 +96,9 @@ void apply(CoreState& coreState, Table& table, TxnState& txnState, Host& host, i
 void committed(CoreState& coreState, Table& table, TxnState& txnState, Host& host);
 void abandoned(CoreState& coreState, Table& table, TxnState& txnState);
 void retireNode(CoreState& coreState, Table& table, int slot);
+// a tap, long press or native view recognizer sits on the slot: a control, as
+// a button, a Pressable or a gesture handler button
+bool pressable(const Table& table, int slot);
 // attaches or removes the element's own tap and long press; their transitions
 // publish as PEACH_RECOGNIZER_DOM_TAP and PEACH_RECOGNIZER_DOM_LONG_PRESS
 void domGestures(CoreState& coreState, Table& table, peach::input::PointerArena& input, int slot,

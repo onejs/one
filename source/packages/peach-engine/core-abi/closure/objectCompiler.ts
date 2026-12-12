@@ -13,6 +13,11 @@ import {
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { dependencyPaths } from '../build/store'
+import {
+  nativeSkiaInputPrefixes,
+  nativeSkiaLayoutKey,
+  type NativeSkiaInputs,
+} from './nativeSkia'
 
 type ObjectCompiler = {
   output: string
@@ -20,6 +25,7 @@ type ObjectCompiler = {
   compiler: string
   version: string
   mode: string
+  skia?: NativeSkiaInputs
   portablePrefixes?: Array<[string, string]>
   run(command: string, args: string[]): Promise<void>
 }
@@ -40,6 +46,7 @@ export function createObjectCompiler({
   compiler,
   version,
   mode,
+  skia,
   portablePrefixes = [],
   run,
 }: ObjectCompiler) {
@@ -50,6 +57,9 @@ export function createObjectCompiler({
 
   const realOutput = realpathSync(output)
   const realRepo = realpathSync(repo)
+  const cachePrefixes = skia
+    ? [...portablePrefixes, ...nativeSkiaInputPrefixes(skia)]
+    : portablePrefixes
   const fileDigestCache = new Map<string, string>()
 
   function digestFile(path: string): string {
@@ -74,13 +84,13 @@ export function createObjectCompiler({
     return cached
   }
 
-  function normalizeBuildPath(value: string): string {
+  function normalizePath(value: string, prefixes: [string, string][]): string {
     let next = value
       .replaceAll(output, '<out>')
       .replaceAll(realOutput, '<out>')
       .replaceAll(repo, '<repo>')
       .replaceAll(realRepo, '<repo>')
-    for (const [prefix, token] of portablePrefixes) {
+    for (const [prefix, token] of prefixes) {
       if (!prefix) continue
       next = next.replaceAll(prefix, token)
       const resolved = realPrefix(prefix)
@@ -88,6 +98,8 @@ export function createObjectCompiler({
     }
     return next
   }
+  const normalizeBuildPath = (path: string) => normalizePath(path, portablePrefixes)
+  const normalizeCachePath = (path: string) => normalizePath(path, cachePrefixes)
 
   function resolveBuildPath(value: string): string {
     // clang records relative includes verbatim, including their dot segments.
@@ -95,7 +107,7 @@ export function createObjectCompiler({
       return output + value.slice('<out>'.length)
     if (value === '<repo>' || value.startsWith('<repo>/'))
       return repo + value.slice('<repo>'.length)
-    for (const [prefix, token] of portablePrefixes) {
+    for (const [prefix, token] of cachePrefixes) {
       if (!prefix) continue
       if (value === token || value.startsWith(token + '/'))
         return prefix + value.slice(token.length)
@@ -177,23 +189,43 @@ export function createObjectCompiler({
     }
     rmSync(receipt, { force: true })
     const sourceDigest = digestFile(source)
-    const sourceKey = createHash('sha256')
+    const legacyKey = createHash('sha256')
       .update(
         JSON.stringify([2, mode, compilerKey, version, normFlags, normExtra, normSource]),
       )
       .update('\0')
       .update(sourceDigest)
       .digest('hex')
-    const manifestPath = join(sharedCacheRoot, sourceKey.slice(0, 2), `${sourceKey}.json`)
-    if (existsSync(manifestPath)) {
+    const sourceKey = skia
+      ? createHash('sha256')
+          .update(
+            JSON.stringify([
+              3,
+              mode,
+              compilerKey,
+              version,
+              sourceFlags.map(normalizeCachePath),
+              sourceExtra.map(normalizeCachePath),
+              normalizeCachePath(source),
+              nativeSkiaLayoutKey(skia),
+            ]),
+          )
+          .update('\0')
+          .update(sourceDigest)
+          .digest('hex')
+      : legacyKey
+    for (const key of skia ? [sourceKey, legacyKey] : [sourceKey]) {
+      const manifestPath = join(sharedCacheRoot, key.slice(0, 2), `${key}.json`)
+      if (!existsSync(manifestPath)) continue
       let parsed: unknown
       try {
         parsed = JSON.parse(readFileSync(manifestPath, 'utf8'))
       } catch {
         parsed = null
       }
-      if (isSharedManifest(parsed) && parsed.deps.includes(normSource)) {
-        const digest = sharedDigest(sourceKey, parsed.deps)
+      const cacheSource = key === sourceKey ? normalizeCachePath(source) : normSource
+      if (isSharedManifest(parsed) && parsed.deps.includes(cacheSource)) {
+        const digest = sharedDigest(key, parsed.deps)
         const cachedObject = digest
           ? join(sharedCacheRoot, digest.slice(0, 2), `${digest}.o`)
           : ''
@@ -203,7 +235,7 @@ export function createObjectCompiler({
         if (digest && existsSync(cachedObject)) {
           const resolvedDeps = parsed.deps.map(resolveBuildPath)
           copyFileSync(cachedObject, object, constants.COPYFILE_FICLONE)
-          writeDependencies(parsed.deps)
+          writeDependencies(resolvedDeps.map((path) => normalizeBuildPath(path)))
           writeFileSync(receipt, identityFromPaths(resolvedDeps))
           return false
         }
@@ -222,12 +254,13 @@ export function createObjectCompiler({
     ])
     const depPaths = readDependencies()
     writeFileSync(receipt, identityFromPaths(depPaths))
-    const normDeps = depPaths.map(normalizeBuildPath)
-    writeDependencies(normDeps)
+    writeDependencies(depPaths.map((path) => normalizeBuildPath(path)))
+    const normDeps = depPaths.map(normalizeCachePath)
     const digest = sharedDigest(sourceKey, normDeps)
     if (digest) {
       const objDir = join(sharedCacheRoot, digest.slice(0, 2))
       const metaDir = join(sharedCacheRoot, sourceKey.slice(0, 2))
+      const manifestPath = join(metaDir, `${sourceKey}.json`)
       mkdirSync(objDir, { recursive: true })
       mkdirSync(metaDir, { recursive: true })
       const cachedObject = join(objDir, `${digest}.o`)

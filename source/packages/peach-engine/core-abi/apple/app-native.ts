@@ -1,16 +1,19 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join } from 'node:path'
 import { writeSwiftPackageArtifacts } from '../../../one-bundler/src/nativeSourceContract'
+import {
+  linkedNitroVersion,
+  requireNitroGenerator,
+} from '../../../one-native-engine/src/serviceGraph'
 import { appSwiftCompileFlags, type appPackageInputs } from '../build/app-inputs'
 import { deferredNitroSources } from '../build/deferred-nitro'
 import { swiftModule, type SwiftToolchain } from '../build/swift-module'
 import { createObjectCompiler } from '../closure/objectCompiler'
-import { nitroPackageInputs } from '../native/nitro-build'
+import { type appleNitroModules, nitroPackageInputs } from '../native/nitro-build'
 import { linkDeferredAppleFramework } from './deferred-framework'
+import { nitroPodInputs } from './nitro-pods'
 import type { AppleCompileKit } from './runtime'
-
-type NitroModuleOption = string | { path: string; debug?: boolean; swiftPackage?: string }
 
 // app-owned Swift and Nitro sources, compiled against the installed runtime's kit
 // exactly as the source build compiles them against One's services module
@@ -27,7 +30,7 @@ export async function compileInstalledAppNative({
   output: string
   kit: AppleCompileKit | undefined
   toolchain: SwiftToolchain & { deploymentTarget: string }
-  nitroModules: readonly NitroModuleOption[]
+  nitroModules: ReturnType<typeof appleNitroModules>
   swiftPackages: readonly string[]
   appPackages: ReturnType<typeof appPackageInputs>
 }) {
@@ -35,8 +38,7 @@ export async function compileInstalledAppNative({
   const linkFlags: string[] = []
   const deferred: Array<Promise<Awaited<ReturnType<typeof linkDeferredAppleFramework>>>> =
     []
-  if (!nitroModules.length && !swiftPackages.length)
-    return { objects, linkFlags, deferred }
+  if (!nitroModules.size && !swiftPackages.length) return { objects, linkFlags, deferred }
   if (!kit) throw new Error('Install a One iOS runtime that compiles app native modules')
   const work = join(output, 'app-native')
   mkdirSync(work, { recursive: true })
@@ -63,13 +65,29 @@ export async function compileInstalledAppNative({
   const compile = (source: string, object: string, flags: readonly string[]) =>
     compileObject(source, object, base, [...flags])
   const nitroIncludes = join(kit.directory, 'nitro-include')
+  const nitroVersion = linkedNitroVersion(nitroIncludes)
+  const pods = await nitroPodInputs([...nitroModules.keys()])
+  await Promise.all(
+    pods.sources.map(async ({ file, flags }, index) => {
+      const object = join(work, `pod-${index}-${basename(file)}.o`)
+      objects.push(object)
+      // a pod's own spec chooses each file's language
+      await compileObject(
+        file,
+        object,
+        base.filter((flag) => !flag.startsWith('-std=')),
+        flags,
+      )
+    }),
+  )
+  linkFlags.push(...pods.linkFlags)
   const modules = new Set<string>()
-  for (const entry of nitroModules) {
-    const options = typeof entry === 'string' ? { path: entry } : entry
+  for (const [directory, options] of nitroModules) {
     if (options.swiftPackage)
       throw new Error('This One runtime has no Swift package for ' + options.path)
+    if (options.checkGenerator) requireNitroGenerator(directory, nitroVersion)
     const inputs = nitroPackageInputs(
-      resolve(root, options.path),
+      directory,
       work,
       kit.directory,
       [...kit.nativeFlags],
@@ -79,7 +97,7 @@ export async function compileInstalledAppNative({
     if (modules.has(module)) throw new Error(`duplicate Nitro module ${module}`)
     modules.add(module)
     const registration = join(
-      resolve(root, options.path),
+      directory,
       'nitrogen/generated/ios',
       module + 'Autolinking.mm',
     )
@@ -101,6 +119,7 @@ export async function compileInstalledAppNative({
         inputs.swiftSources,
         [
           ...inputs.swiftFlags,
+          ...pods.includes.flatMap((include) => ['-Xcc', '-I' + include]),
           ...(options.debug ? ['-D', 'DEBUG'] : []),
           '-import-objc-header',
           bridgeHeader,
@@ -115,7 +134,14 @@ export async function compileInstalledAppNative({
         await compile(
           deferredSources && source === registration ? deferredSources.factory : source,
           object,
-          [...inputs.flags, '-I' + nitroIncludes, '-include', 'UIKit/UIKit.h'],
+          [
+            ...inputs.flags,
+            '-I' + work,
+            ...pods.includes.map((include) => '-I' + include),
+            '-I' + nitroIncludes,
+            '-include',
+            'UIKit/UIKit.h',
+          ],
         )
       }),
     )

@@ -205,7 +205,7 @@ class SceneImports {
     bool retired = false;
     peach_node root = PEACH_NODE_NONE;
     NodeHandles nodes, retained, scrolls;
-    std::unordered_map<peach_node, NodeDigest> fullNodeDigests;
+    std::unordered_map<peach_node, NodeDigest> nodeDigests;
     mutable LocalHandles<int32_t> tags;
     mutable bool tagsDirty = false;
   };
@@ -214,7 +214,6 @@ class SceneImports {
     peach_node old;
     peach_node added = PEACH_NODE_NONE;
     uint64_t records = 0;
-    uint64_t stateRecords = 0;
     NodeDigest digest{};
     const uint8_t* nodeBytes = nullptr;
     const uint8_t* frameBytes = nullptr;

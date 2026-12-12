@@ -1,6 +1,7 @@
 import { BarAppearanceContext } from '@one/runtime/ios/bar-appearance'
 import { normalizeBarColor, processBarSystemColor } from '@one/runtime/ios/bar-color'
-import { Image, processColor, type ColorValue } from 'react-native'
+import { processColor, type ColorValue } from 'react-native'
+import resolveAssetSource from 'react-native/Libraries/Image/resolveAssetSource'
 import type { ComponentType, ContextType } from 'react'
 
 function isColor(value: unknown): value is ColorValue | number {
@@ -15,7 +16,10 @@ function isColor(value: unknown): value is ColorValue | number {
 }
 
 export const reactNativeBarAppearance = {
-  resolveImage: (source) => Image.resolveAssetSource(source),
+  resolveImage(source) {
+    const resolved = resolveAssetSource(source)
+    return resolved && 'uri' in resolved ? resolved : null
+  },
   normalizeColor: normalizeBarColor,
   processColor: (value) =>
     processBarSystemColor(value) ?? (isColor(value) ? processColor(value) : undefined),

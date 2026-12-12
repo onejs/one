@@ -14,7 +14,7 @@
 // again. sizes follow javascript number semantics: a nan input stays nan.
 namespace peach_image {
 
-inline std::vector<double> decode_scale_for(double width, double height, double requested_width, double requested_height) {
+inline std::array<double, 2> decode_scale_for(double width, double height, double requested_width, double requested_height) {
   const double wr = requested_width != 0 && !std::isnan(requested_width) ? requested_width / width : 0;
   const double hr = requested_height != 0 && !std::isnan(requested_height) ? requested_height / height : 0;
   const double scale = std::isnan(wr) || std::isnan(hr) ? NAN : std::max(wr, hr);
@@ -58,9 +58,6 @@ class ImageRequests {
   std::array<double, 4> decode_request(double width, double height, double request_scale,
                                        bool has_scale, double scale, bool resize_none,
                                        bool raster);
-  // the downscaled decode size, or an empty result when no downscale applies
-  std::vector<double> decode_scale(double intrinsic_width, double intrinsic_height,
-                                   double resize_width, double resize_height) const;
   DecodeRequest request(const std::string& uri, double width, double height,
                         double request_scale, std::optional<double> scale,
                         const std::string& mode, bool source_rect, bool raster);

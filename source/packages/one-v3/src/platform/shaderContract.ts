@@ -66,9 +66,9 @@ ${
       ? `
 @group(0) @binding(1) var oneFrame: texture_2d<f32>;
 @group(0) @binding(2) var oneFrameSampler: sampler;
-fn sample_content(uv: vec2f) -> vec4f {
-  if (any(uv < vec2f(0)) || any(uv > vec2f(1))) { return vec4f(0); }
-  let point = uniforms.content.xy + uv * uniforms.content.zw;
+fn sample_content(point: vec2f) -> vec4f {
+  let inside = (point - uniforms.content.xy) / uniforms.content.zw;
+  if (any(inside < vec2f(0)) || any(inside > vec2f(1))) { return vec4f(0); }
   let frame = uniforms._oneFrame;
   let local = (point - frame.xy) / frame.zw;
   if (any(local < vec2f(0)) || any(local > vec2f(1))) { return vec4f(0); }
@@ -108,9 +108,9 @@ fn oneSampleFramePlane(plane: texture_2d<f32>, uv: vec2f) -> vec4f {
 `
     : ''
 }
-fn sample_content(uv: vec2f) -> vec4f {
-  if (any(uv < vec2f(0)) || any(uv > vec2f(1))) { return vec4f(0); }
-  let point = uniforms.content.xy + uv * uniforms.content.zw;
+fn sample_content(point: vec2f) -> vec4f {
+  let inside = (point - uniforms.content.xy) / uniforms.content.zw;
+  if (any(inside < vec2f(0)) || any(inside > vec2f(1))) { return vec4f(0); }
   ${
     liveContent
       ? `

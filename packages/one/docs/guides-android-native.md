@@ -7,10 +7,14 @@ description: "Build, sign and ship an Android app with the installed CLI, use bu
 
 ## Prerequisites
 
-- Linux on `x86_64`
+- Linux on `x86_64`, Windows 10 or 11 through WSL 2, or an Apple Silicon Mac on macOS 13 or later
 - The Android SDK at `ANDROID_HOME`, with command-line tools, build-tools 37.0.0, the `android-37.0` platform and the NDK
 - `java` on your `PATH`
 - An emulator or a USB-debugging device that `adb devices` lists
+
+On a Mac, the build compiles your app's program inside a small Linux virtual machine that macOS starts for that one step, with no Docker or other setup. An `android-x86_64` build on a Mac runs that step through Rosetta.
+
+On Windows, install One, the JDK and the Linux Android SDK inside your WSL 2 distribution and build there. Android Studio's emulator runs on Windows, so install the APK from Windows with `adb install`, reading it through `\\wsl.localhost\<distribution>\...`.
 
 ## Configure `native.app.android`
 
@@ -63,7 +67,7 @@ one build --target android --outdir ./build-android
 one build --target android-x86_64 --outdir ./build-android-x86
 ```
 
-The installed CLI uses a prebuilt Android runtime when the release includes one, or a local slice passed with `--runtime /path/to/runtime` (built from source on Linux `x86_64`). Published releases currently ship Apple, headless and Stage runtimes only. App-authored Kotlin modules and routes, Firebase push and the on-device language model require building the app and its Android host together from source.
+The installed CLI downloads the release's prebuilt Android runtime for the target. App-authored Kotlin modules and routes, Firebase push and the on-device language model require building the app and its Android host together from source.
 
 Without a signing key the build writes `./build-android/android/app.apk` (or `./build-android/android-x86_64/app.apk`), signed with a debug key it generates and keeps in the output directory so later builds update the installed app. Set `ONE_SERVER_URL` to your HTTPS origin when you build so loaders and API calls reach your server.
 

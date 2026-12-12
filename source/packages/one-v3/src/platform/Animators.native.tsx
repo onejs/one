@@ -137,7 +137,7 @@ function zipContent(nodes: ReactNode[], owner: string, mark: Mark): ReactNode {
 }
 
 function unit(owner: string) {
-  return owner === 'Swift.PhaseAnimator' ? 'phase' : 'value'
+  return owner === 'iOS.PhaseAnimator' ? 'phase' : 'value'
 }
 
 export function PhaseAnimator<Phase>({
@@ -152,38 +152,38 @@ export function PhaseAnimator<Phase>({
   const count = useTriggerCount(trigger)
   if (typeof children !== 'function')
     throw new Error(
-      'Swift.PhaseAnimator takes a content function of its phase; pass (phase) => content',
+      'iOS.PhaseAnimator takes a content function of its phase; pass (phase) => content',
     )
   if (phases === null || typeof phases !== 'object' || !(Symbol.iterator in phases))
-    throw new Error('Swift.PhaseAnimator phases must be a sequence')
+    throw new Error('iOS.PhaseAnimator phases must be a sequence')
   const list = Array.from(phases)
-  if (list.length === 0) throw new Error('Swift.PhaseAnimator phases must not be empty')
+  if (list.length === 0) throw new Error('iOS.PhaseAnimator phases must not be empty')
   if (animation !== undefined && typeof animation !== 'function')
-    throw new Error('Swift.PhaseAnimator animation must be a function of the phase')
+    throw new Error('iOS.PhaseAnimator animation must be a function of the phase')
   const animations = list.map((phase) => {
     const value = animation ? animation(phase) : 'default'
     if (value === null) return null
     try {
-      return encodeSDKAnimation(value, 'Swift.PhaseAnimator animation')
+      return encodeSDKAnimation(value, 'iOS.PhaseAnimator animation')
     } catch (cause) {
       throw new Error(
-        `Swift.PhaseAnimator animation must return null or one of ${sdkAnimationValues.join(', ')}, or a valid SDK animation record${cause instanceof Error ? `: ${cause.message}` : ''}`,
+        `iOS.PhaseAnimator animation must return null or one of ${sdkAnimationValues.join(', ')}, or a valid SDK animation record${cause instanceof Error ? `: ${cause.message}` : ''}`,
         { cause },
       )
     }
   })
   const content = zipContent(
     list.map((phase) => children(phase)),
-    'Swift.PhaseAnimator',
+    'iOS.PhaseAnimator',
     (samples) =>
       animatedSwiftStyle({
         id,
         kind: 'phase',
-        owner: 'Swift.PhaseAnimator',
+        owner: 'iOS.PhaseAnimator',
         samples: samples.map((sample) => sample ?? {}),
       }),
   )
-  assertOneNativeChildren(content, 'Swift.PhaseAnimator')
+  assertOneNativeChildren(content, 'iOS.PhaseAnimator')
   return (
     <NativePhaseAnimator
       {...props}
@@ -437,7 +437,7 @@ export function KeyframeAnimator({
   style,
   ...props
 }: KeyframeRendererProps) {
-  const owner = 'Swift.KeyframeAnimator'
+  const owner = 'iOS.KeyframeAnimator'
   const [id] = useState(allocateAnimatorId)
   const count = useTriggerCount(trigger)
   if (typeof children !== 'function')

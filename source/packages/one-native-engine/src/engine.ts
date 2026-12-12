@@ -221,6 +221,7 @@ export interface NativeEngineOptions {
   // served URL for an asset referenced by a module
   assetUrl?: (file: string) => string
   onUpdate?: (update: NativeUpdate) => void
+  rebuildSwiftHost?: () => Promise<void>
 }
 
 export type WebEngineOptions = Omit<NativeEngineOptions, 'platform'> & {
@@ -395,6 +396,19 @@ async function createNativeEngine(
     existsSync(directory) ? readdirSync(directory).sort().join('\0') : ''
   let deferredModules = new Set<string>()
   const dirty = new Set<string>()
+  const revisions = new Map<string, string>()
+  function revision(file: string) {
+    const stat = statSync(file, { throwIfNoEntry: false, bigint: true })
+    return stat ? `${stat.ino}:${stat.mtimeNs}:${stat.size}` : ''
+  }
+  function markChanged(file: string) {
+    if (revisions.has(file)) {
+      const next = revision(file)
+      if (revisions.get(file) === next) return
+      revisions.set(file, next)
+    }
+    for (const id of watchOwners.get(file) ?? []) dirty.add(id)
+  }
   let failedUpdate:
     | { files: Set<string>; directories: Set<string>; error: unknown }
     | undefined
@@ -1312,11 +1326,15 @@ async function createNativeEngine(
     }
   }
 
+  // a bundle request can beat delivery of the filesystem events for the same edit.
   function flushWatchedUpdates() {
+    for (const file of revisions.keys()) markChanged(file)
     clearTimeout(scheduled)
     scheduled = undefined
+    if (!dirty.size) return
     const changed = [...dirty]
     dirty.clear()
+    options.onUpdate?.({ type: 'building' })
     void update(changed).catch((error: unknown) => {
       options.onUpdate?.({
         type: 'error',
@@ -1355,6 +1373,15 @@ async function createNativeEngine(
         )
     }
     if (options.platform === 'web' && options.watch === false) return
+    for (const file of revisions.keys())
+      if (!watchOwners.has(file)) revisions.delete(file)
+    for (const file of watchOwners.keys())
+      if (
+        file.startsWith(root + '/') &&
+        !file.includes('/node_modules/') &&
+        !revisions.has(file)
+      )
+        revisions.set(file, revision(file))
     const directories = new Set(
       [
         ...[...watchOwners.keys()].map((file) => dirname(file)),
@@ -1374,7 +1401,6 @@ async function createNativeEngine(
       if (watchers.has(directory)) continue
       const watcher = watch(directory, (_, filename) => {
         const changed = filename ? resolve(directory, filename.toString()) : undefined
-        const owners = changed ? watchOwners.get(changed) : undefined
         if (directoryOwners.has(directory)) {
           const next = listing(directory)
           if (next !== directoryListings.get(directory)) {
@@ -1382,10 +1408,10 @@ async function createNativeEngine(
             for (const id of directoryOwners.get(directory) ?? []) dirty.add(id)
           }
         }
-        if (owners) for (const id of owners) dirty.add(id)
-        else if (!changed)
-          for (const [file, ids] of watchOwners)
-            if (dirname(file) === directory) for (const id of ids) dirty.add(id)
+        if (changed) markChanged(changed)
+        else
+          for (const file of watchOwners.keys())
+            if (dirname(file) === directory) markChanged(file)
         if (dirty.size && !scheduled) scheduled = setTimeout(flushWatchedUpdates, 0)
       })
       watchers.set(directory, watcher)
@@ -1617,7 +1643,11 @@ globalThis.__oneConnectReactDevTools = () => {
         updated.filter(({ id }) => modules.has(id)),
         `],${JSON.stringify(removed)});\n`,
       )
-      if (!closed) options.onUpdate?.({ type: 'update', bundle })
+      if (!closed) {
+        if (options.rebuildSwiftHost && updated.some(({ id }) => id.endsWith('.swift')))
+          await options.rebuildSwiftHost()
+        else options.onUpdate?.({ type: 'update', bundle })
+      }
       return bundle
     }).finally(async () => {
       if (ahead) {
@@ -1760,8 +1790,9 @@ globalThis.__oneConnectReactDevTools = () => {
         }
         return ordered
       }),
-    getBundle: () =>
-      enqueue(async () => {
+    getBundle() {
+      if (dev) flushWatchedUpdates()
+      return enqueue(async () => {
         if (failedUpdate) throw failedUpdate.error
         const entries = [...modules.values()]
           .flatMap((module) => module.background ?? [])
@@ -1799,7 +1830,8 @@ globalThis.__oneConnectReactDevTools = () => {
           compactIds,
         )
         return workerEntries ? { ...bundle, workerEntries } : bundle
-      }),
+      })
+    },
     getModuleSource: (embeddedModule: (id: string) => string | undefined) =>
       enqueue(async () => {
         if (embeddedModule(entry))

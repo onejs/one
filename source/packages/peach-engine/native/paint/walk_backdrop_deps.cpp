@@ -13,6 +13,12 @@ struct OutputVersion {
 std::vector<OutputVersion> outputVersions;
 double outputVersion = 0;
 
+double currentOutputVersion() { return outputVersion; }
+
+double ownOutputVersion(int slot) {
+    return static_cast<size_t>(slot) < outputVersions.size() ? outputVersions[slot].own : 0;
+}
+
 void invalidate(int slot, bool native) {
     using namespace peach_scene;
     if (!paintInvalidationActive || slot < 0 || !scene_integers) return;

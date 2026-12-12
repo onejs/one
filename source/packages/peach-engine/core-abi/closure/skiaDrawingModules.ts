@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { basename, delimiter, dirname, join } from 'node:path'
+import { basename, delimiter, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { iosFleetObjects } from '../build/ios-fleet-objects'
 import { hashTree, storedModule } from '../build/store'
 import { builderHome } from './nativeSkia'
+import { skiaDrawingCache } from './skiaDrawingCache'
 
 const moduleTargets: ReadonlyArray<readonly [string, 'svg' | 'shaping']> = [
   ['obj/modules/svg/svg.ninja', 'svg'],
@@ -53,7 +54,7 @@ export async function skiaDrawingModules(
     'skia-drawing',
     key,
     ['archives'],
-    async (directory) => {
+    async (directory, _previous, siblings) => {
       const archive = join(
         directory,
         modules === 'svg' ? 'libpeachsvg.a' : 'libpeachdrawing.a',
@@ -73,6 +74,7 @@ export async function skiaDrawingModules(
             }
           : {}),
       }
+      const reuse = !wasm && Boolean(sdkPath) && !includes
       const run = (command: string, flags: string[]) => {
         const result = spawnSync(command, flags, {
           cwd: directory,
@@ -101,6 +103,13 @@ export async function skiaDrawingModules(
                 !(wasm && /^is_canvaskit\s*=/.test(line)),
             ),
           wasm ? 'is_canvaskit = false' : 'skia_use_dawn = false',
+          ...(reuse
+            ? [
+                `extra_cflags += ${JSON.stringify([
+                  `-ffile-prefix-map=${relative(directory, dirname(skia))}=/build/skia`,
+                ])}`,
+              ]
+            : []),
           'skia_use_expat = true',
           'skia_use_system_expat = false',
           'skia_use_libgrapheme = ' + String(modules !== 'svg'),
@@ -129,16 +138,34 @@ export async function skiaDrawingModules(
           throw new Error(`Skia drawing target has no objects: ${target}`)
         return inputs
       })
-      run(wasm ? join(skia, 'third_party/ninja/ninja') : 'ninja', [
-        '-j' + slots,
-        ...objects,
-      ])
+      const cache = reuse
+        ? skiaDrawingCache(
+            directory,
+            skia,
+            objects,
+            compilerVersion,
+            sdkSettings,
+            siblings,
+            environment,
+          )
+        : undefined
+      const pending = cache?.pending ?? objects
+      if (cache)
+        console.log(
+          `Skia drawing: compiling ${pending.length} of ${objects.length} objects`,
+        )
+      if (pending.length)
+        run(wasm ? join(skia, 'third_party/ninja/ninja') : 'ninja', [
+          '-j' + slots,
+          ...pending,
+        ])
       run(
         archiver,
         archiver === 'libtool'
           ? ['-static', '-o', archive, ...objects]
           : ['rcs', archive, ...objects],
       )
+      cache?.save()
       await fleet?.publish()
       return { archives: [archive] }
     },

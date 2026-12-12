@@ -4,7 +4,7 @@ import { resolveAppleApp } from '@one/bundler/project-options'
 import { bundleCoreApp } from '@one/native-engine/bundle-app'
 import { generateMacOSApp } from '../../../one-v3/src/build/iosApp'
 import { appPackageInputs } from '../build/app-inputs'
-import { assembleMacOSApp } from '../macos/assemble'
+import { assembleMacOSApp, prepareMacOSLink } from '../macos/assemble'
 import { macCoreCompiler } from '../macos/compiler'
 import { distributeMacApp, macReleaseOptions } from '../macos/distribute'
 import { compileMacNitroPackages } from '../macos/nitro-packages'
@@ -12,6 +12,7 @@ import {
   buildMacSwiftPackageDylib,
   macSwiftPackageSources,
 } from '../macos/swift-packages'
+import { appleNitroModules } from '../native/nitro-build'
 import type { readAppleRuntime } from './runtime'
 
 export type InstalledMacOptions = {
@@ -59,7 +60,7 @@ export async function assembleInstalledMacApp({
     root,
     app.options.native ? app.options.native.app : undefined,
   )
-  if (manifest.icon && !runtime.imageTool)
+  if (!runtime.imageTool)
     throw new Error('This One runtime is missing the macOS image preparation tool')
   const graph = await bundleCoreApp({
     root,
@@ -74,14 +75,28 @@ export async function assembleInstalledMacApp({
     compiled: !devURL,
     installedServices: runtime.services,
   })
-  if (graph.appleNitroPackages.length || graph.swiftPackages.length)
+  const nitroModules = appleNitroModules(
+    root,
+    app.options.nativeCompiler,
+    graph.nitroPackages,
+  )
+  if (nitroModules.size || graph.swiftPackages.length)
     runtime.requireCompileKitToolchain()
   requireRuntimeCapabilities(graph)
   const kit = runtime.compileKit
   if (!runtime.swiftPackageLibrary || !kit)
     throw new Error('This One release is missing macOS Swift package support')
+  const link = prepareMacOSLink({
+    output,
+    aot: graph.aot,
+    bunCompiler: runtime.compiler,
+    engineObject: runtime.engineObject,
+    sdkPath: runtime.sdkPath,
+    development: devURL !== null,
+    keepNames: !release,
+  })
   const nitroInputs = await compileMacNitroPackages(
-    graph.appleNitroPackages,
+    nitroModules,
     root,
     output,
     kit.directory,
@@ -149,11 +164,8 @@ export async function assembleInstalledMacApp({
     extraResources: appPackages.resources.length ? resources : undefined,
     nativeAssets: graph.nativeAssets,
     devURL,
-    aot: graph.aot,
-    bunCompiler: runtime.compiler,
-    engineObject: runtime.engineObject,
+    link,
     hostScript: runtime.hostScript,
-    sdkPath: runtime.sdkPath,
     inputs: [...runtime.inputs, ...nitroInputs],
     swiftDylibs: [
       support,

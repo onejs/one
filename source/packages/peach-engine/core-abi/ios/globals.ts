@@ -172,6 +172,7 @@ Object.assign(globalThis, {
     bundleURL,
     reload: () => call('reload'),
     error: (message: string) => call('error', message),
+    status: (text?: string) => call('devStatus', text ?? ''),
     connectConsole(socket: WebSocket) {
       consoleSocket = socket
       for (const payload of pendingConsole) socket.send(payload)

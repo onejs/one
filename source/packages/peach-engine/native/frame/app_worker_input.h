@@ -77,7 +77,7 @@ void unbindTenantInputRing(int handle);
 // Drains every bound reader ring at the top of peach_app_frame, delivering
 // fence -1 records in order (contract with page-host b116088) and advancing
 // aux pointer holds.
-TenantDrainReceipt drainTenantInputRings(double now_ms, double pointer_wait_ms);
+TenantDrainReceipt drainTenantInputRings(double now_ms);
 
 void bindReactEventMethods(const uint8_t* methods);
 

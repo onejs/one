@@ -18,8 +18,8 @@ one dev [options]
 
 --root <directory>    # project root (default: current directory)
 --port <number>       # port to listen on (0 picks an open port)
---target <target>     # ios-simulator | ios | macos (default: web)
---device <udid>       # simulator (default: the booted one) or paired iPhone
+--target <target>     # ios-simulator | ios | macos | android | android-x86_64 (default: web)
+--device <id>         # simulator (default: the booted one), paired iPhone or ADB serial
 --provisioning-profile <file> # development profile for --target ios
 ```
 
@@ -50,10 +50,19 @@ To develop on macOS, run:
 one dev --target macos
 ```
 
-The first run downloads what the build needs, then opens the app. Leave the command running while you edit; saving a file updates the open app. Restart it after changing native modules or app configuration.
-
-To develop on a paired iPhone, set `native.app.ios.bundleId` and `native.app.ios.teamId` and pass a development provisioning profile that includes the phone. The phone must reach the Mac over the network.
+To develop on Android, set `ANDROID_HOME` to the Android SDK and run, on Linux x86_64 or an Apple Silicon Mac:
 
 ```sh
-one dev --target ios --device <udid> --provisioning-profile <file>
+one dev --target android         # an arm64 device or emulator
+one dev --target android-x86_64  # an x86_64 emulator
+```
+
+One uses the connected device or emulator, or starts the first emulator the SDK lists, and reaches the dev server through `adb reverse`. Until `native.app.android.applicationId` is set, the development app uses the identifier iOS derives from the app name.
+
+The first run downloads what the build needs, then opens the app. Leave the command running while you edit. Saving a file updates the open app. On iOS, editing an imported Swift module rebuilds and reinstalls the app. Restart the command after changing other native modules or app configuration.
+
+Set `native.app.ios.bundleId` and connect a paired iPhone that can reach your Mac over the network. If several phones are connected, choose one with `--device <udid>`. One looks for a matching development profile in Xcode’s provisioning folders. Pass `--provisioning-profile <file>` to choose a specific profile.
+
+```sh
+one dev --target ios
 ```

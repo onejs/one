@@ -34,6 +34,8 @@ bool captureDependencies(int slot, const peach_damage::Damage& crop,
                          bool allowOwnMaterial = false, bool includeOwn = false, bool useCompositedGlass = false);
 // a draw that can change without a scene write invalidates its paint prefix.
 void invalidate(int slot, bool native = false);
+double currentOutputVersion();
+double ownOutputVersion(int slot);
 // local retained-paint or backing-store revision change for a slot's ancestors.
 void bumpSubtreeDataGen(int slot);
 

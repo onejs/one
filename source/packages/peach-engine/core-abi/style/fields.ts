@@ -42,7 +42,7 @@ export function browserStyleSchema() {
 }
 
 // the C header naming each style schema field by the id the style record
-// carries (a hash of its key), each enum field's member ordinals, and the
+// carries (a hash of its key), every field for name lookups, each enum field's member ordinals, and the
 // schema fingerprint clients compare with peach_core_style_schema
 export function styleFieldsHeader(): string {
   const lines = ['#pragma once', `#define PEACH_CLOSURE_SCHEMA ${schemaFingerprint()}u`]
@@ -59,6 +59,10 @@ export function styleFieldsHeader(): string {
       `#define PEACH_ENUM_${key}_NAMES {${field.members.map((member) => JSON.stringify(member)).join(', ')}}`,
     )
   }
+  lines.push(
+    '#define PEACH_CLOSURE_STYLE_FIELDS(X) ' +
+      STYLE_ENTRIES.map(([key]) => `X(${key})`).join(' '),
+  )
   lines.push(
     '#define PEACH_CLOSURE_STYLE_ENUMS(X) ' +
       STYLE_ENTRIES.filter(([, field]) => field.kind === 'enum')

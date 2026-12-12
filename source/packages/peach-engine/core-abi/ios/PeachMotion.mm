@@ -281,6 +281,11 @@ struct Expression {
   [self cancel];
   _layer = layer;
   _mounted = YES;
+  if (NSString* path = _animation.keyPath; [path hasPrefix:@"transform."] || [path hasPrefix:@"sublayerTransform."]) {
+    NSString* component = [path substringFromIndex:[path rangeOfString:@"."].location];
+    NSString* target = [layer.delegate conformsToProtocol:@protocol(PeachSublayerTransform)] ? @"sublayerTransform" : @"transform";
+    _animation.keyPath = [target stringByAppendingString:component];
+  }
   _animation.delegate = self;
   _animation.beginTime = [layer convertTime:_start fromLayer:nil];
   [_animation setValue:@(++_diagnosticGeneration) forKey:@"peachDiagnosticGeneration"];

@@ -185,7 +185,41 @@ class SvgRenderer : private peach_vector::DrawingCommands {
   void finishMask(Mask, const ViewBox&, unsigned depth);
   size_t effect(const SvgSourceNode&, bool clip, std::string_view mode, const ViewBox& box);
   void finishEffect(size_t, const SvgSourceNode&, bool clip, const ViewBox& box, unsigned depth);
+  void foldOpacity(size_t save);
 };
+
+// group opacity over one visible paint equals that paint at the product alpha,
+// so the element needs no layer in either renderer.
+void SvgRenderer::foldOpacity(size_t save) {
+  if (output[save + 1] != 7 || output[save + 2] >= 1) return;
+  double* alpha = nullptr;
+  bool clear = false;
+  for (size_t at = save + 9; at < output.size(); at += 2 + size_t(output[at + 1])) {
+    double* a = output.data() + at + 2;
+    switch (int(output[at])) {
+      case PEACH_VECTOR_SAVE:
+      case PEACH_VECTOR_IMAGE:
+      case PEACH_VECTOR_MASK:
+      case PEACH_VECTOR_SHADER: return;
+      case PEACH_VECTOR_SOLID: clear = a[3] == 0; break;
+      case PEACH_VECTOR_LINEAR:
+      case PEACH_VECTOR_RADIAL: clear = false; break;
+      case PEACH_VECTOR_FILL:
+      case PEACH_VECTOR_STROKE: {
+        const bool fill = int(output[at]) == PEACH_VECTOR_FILL;
+        double* paint = fill ? a + 1 : a + 4;
+        if (clear || *paint == 0 || (!fill && a[0] == 0)) break;
+        if (alpha) return;
+        alpha = paint;
+        break;
+      }
+      default: break;
+    }
+  }
+  if (!alpha) return;
+  *alpha *= output[save + 2];
+  output[save + 2] = 1;
+}
 
 void SvgRenderer::geometry(const SvgSourceNode& node, const ViewBox& box) {
   const auto kind = tag(node);
@@ -441,6 +475,7 @@ void SvgRenderer::drawNode(const SvgSourceNode& node, ViewBox box, bool clipping
     active.erase(def->words.data());
   }
   finishMask(mask, box, depth);
+  foldOpacity(start);
   emit(PEACH_VECTOR_RESTORE);
 }
 

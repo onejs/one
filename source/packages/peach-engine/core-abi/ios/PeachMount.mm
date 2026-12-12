@@ -180,6 +180,24 @@ static bool PeachCanClipBoxInPlace(const LayerModel& model, peach_core* core, in
 }
 @end
 
+// the element that starts a 3d context. css flattens the context into this element's
+// parent plane, while a transform layer would share depth with every layer beside it, so
+// this layer stays flat and turns its children by the element's transform instead.
+@interface PeachDepthRootView : PeachDepthView <PeachSublayerTransform>
+@end
+@implementation PeachDepthRootView
++ (Class)layerClass { return CALayer.class; }
+@end
+
+static void PeachSetLayerTransform(CALayer* layer, const CATransform3D& transform) {
+  if ([layer.delegate conformsToProtocol:@protocol(PeachSublayerTransform)]) layer.sublayerTransform = transform;
+  else layer.transform = transform;
+}
+
+static CATransform3D PeachLayerTransformOf(CALayer* layer) {
+  return [layer.delegate conformsToProtocol:@protocol(PeachSublayerTransform)] ? layer.sublayerTransform : layer.transform;
+}
+
 @interface PeachVirtualViewState : NSObject
 @property(nonatomic) NSInteger mode, renderState;
 @property(nonatomic, copy) void (^changed)(NSDictionary*);
@@ -628,6 +646,9 @@ static inline BOOL PeachHasCountedDictNode(
   std::unordered_set<uint32_t> _cssDeferredForegroundLayers;
   BOOL _cssEffectsViewportDrawn;
   std::unordered_set<uint32_t> _dirtyCssForegrounds;
+  // filtered layers waiting for their images' paint pixels, revisited on the next update
+  std::unordered_set<uint32_t> _cssForegroundsAwaitingImages;
+  BOOL _cssPaintImagesPending;
   NSMutableSet<CALayer*>* _cssCoveredLayers;
   PeachShapeBatch _cssShapes;
   PeachImageBatch _cssImageBatch;
@@ -776,6 +797,7 @@ static inline BOOL PeachHasCountedDictNode(
       if (PeachMount* mount = owner) mount->_requestFrame();
     }];
     _gpu.viewForNode = ^UIView*(peach_node node) { return [owner viewForNode:node]; };
+    _gpu.contentRevision = ^double(peach_node node) { return [owner contentRevision:node]; };
 #endif
     _pool = [PeachViewPool new];
     _liveRegions = [NSMutableDictionary dictionary];
@@ -796,6 +818,12 @@ static inline BOOL PeachHasCountedDictNode(
 }
 
 - (UIView*)viewForNode:(peach_node)node { return _mounted[node].view; }
+- (double)contentRevision:(peach_node)node {
+  const int slot = peach_core_impl::slotOf(_core, node);
+  CALayer* layer = _mounted[node].view.layer;
+  if (slot < 0 || !layer || [_images decodingUnder:layer]) return -1;
+  return _core->table->doubles(slot)[peach_scene::kSubGen];
+}
 - (id<PeachContainer>)containerForNode:(peach_node)node {
   const auto found = _containers.find(node);
   return found == _containers.end() ? nil : found->second;
@@ -1717,7 +1745,14 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
 }
 
 - (void)refreshGlassVisibilityForLayer:(CALayer*)changed {
-  for (PeachSwiftUI* glass in _glassControls) [glass refreshGlassVisibilityForLayer:changed];
+  if (!_glassControls.count) return;
+  NSMutableArray<OneNativeGlassView*>* views = [NSMutableArray arrayWithCapacity:_glassControls.count];
+  for (PeachSwiftUI* glass in _glassControls) {
+    if (OneNativeGlassView* view = [glass glassViewAffectedByLayer:changed]) [views addObject:view];
+  }
+  if (views.count)
+    [PEACH_SWIFTUI_CLASS(OneNativeGlassView, @"PeachOneControls.OneNativeGlassView")
+        refreshDirectGlassVisibilityForViews:views];
 }
 
 - (void)markBackdropDirtyInView:(UIView*)view {
@@ -1826,20 +1861,26 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
     [NSException raise:NSInternalInconsistencyException format:@"the core could not mount placed content"];
 }
 
+- (peach_node)enclosingTableForLayer:(uint32_t)layer row:(peach_node*)row {
+  LayerModel model;
+  while (_tree.model(layer, model) && model.parent > kFrameLayer && model.parent != kDetachedParent) {
+    const auto parent = _mounted.layer(model.parent).handle;
+    if (parent && [PeachFindContainer(_containers, parent) isKindOfClass:PeachTableList.class]) {
+      if (row) *row = _mounted.layer(layer).handle;
+      return parent;
+    }
+    layer = model.parent;
+  }
+  return PEACH_NODE_NONE;
+}
+
 - (void)setSwiftHeight:(CGFloat)height forNode:(peach_node)node {
   if (!_core || !isfinite(height) || height < 0) return;
   static const uint32_t height_field = peach_style_store::field("height");
   if (![self bindStyle:height_field point:height forNode:node]) return;
   _boundStyleChanged = YES;
-  LayerModel model;
-  for (uint32_t ancestor = peach_layers_id(node); _tree.model(ancestor, model) && model.parent > kFrameLayer &&
-       model.parent != kDetachedParent; ancestor = model.parent) {
-    const auto parent = _mounted.layer(model.parent).handle;
-    if (parent && [PeachFindContainer(_containers, parent) isKindOfClass:PeachTableList.class]) {
-      _dirtyAttachments.insert(parent);
-      break;
-    }
-  }
+  if (const auto table = [self enclosingTableForLayer:peach_layers_id(node) row:nullptr])
+    _dirtyAttachments.insert(table);
 }
 
 - (void)releaseBoundStyles:(peach_node)node {
@@ -2155,15 +2196,18 @@ static bool hasCssForegroundImage(const std::vector<double>& items) {
     LayerModel childModel;
     if (peach_layers_node(_core, child, &metadata) != PEACH_OK ||
         (metadata.kind != PEACH_NODE_BOX && metadata.kind != PEACH_NODE_TEXT &&
-         !(blend && metadata.kind == PEACH_NODE_IMAGE)) ||
+         metadata.kind != PEACH_NODE_IMAGE) ||
         !_tree.model(child, childModel) ||
         (!blend && !childModel.scroll->empty() &&
          (uint32_t((*childModel.scroll)[kScrollFlags]) & kScrollEnabled)))
       return NO;
     if (metadata.kind == PEACH_NODE_TEXT && !peach_layout::inBlockFlow(int((child - 2) / 2))) return NO;
-    if (_attachments.contains(metadata.node) || PeachHasDictNode(_portalNames, metadata.node) ||
+    if ([self drawsNatively:metadata.node] || PeachHasDictNode(_portalNames, metadata.node) ||
         PeachHasDictNode(_motions, metadata.node) || _cssTransitionNamed.contains(metadata.node)) return NO;
-    if (metadata.kind == PEACH_NODE_IMAGE && ![_images prepareCssPaintImage:metadata.node]) ready = NO;
+    if (metadata.kind == PEACH_NODE_IMAGE && ![_images prepareCssPaintImage:metadata.node]) {
+      _cssPaintImagesPending = YES;
+      ready = NO;
+    }
     if (captures && *captures < 2) {
       const LayerModel* painted = &childModel;
       LayerModel paint;
@@ -2182,8 +2226,17 @@ static bool hasCssForegroundImage(const std::vector<double>& items) {
                            layer:(uint32_t)layer hasChildren:(BOOL)hasChildren {
   const bool scroll = node.kind == PEACH_NODE_BOX && !model.scroll->empty() &&
       (uint32_t((*model.scroll)[kScrollFlags]) & kScrollEnabled);
-  return !scroll && !_containers.contains(node.parent) && !_attachments.contains(node.node) &&
-      (!hasChildren || [self canDrawCssChildren:*model.children skipping:layer + 1 blend:NO captures:nullptr]);
+  if (scroll || _containers.contains(node.parent) || [self drawsNatively:node.node]) return NO;
+  if (node.kind == PEACH_NODE_IMAGE && ![_images prepareCssPaintImage:node.node]) {
+    _cssPaintImagesPending = YES;
+    return NO;
+  }
+  return !hasChildren || [self canDrawCssChildren:*model.children skipping:layer + 1 blend:NO captures:nullptr];
+}
+
+// a safe-area scope keeps its view only to measure insets; like a box, it draws just its children.
+- (BOOL)drawsNatively:(peach_node)node {
+  return _attachments.contains(node) && !PeachHasDictNode(_safeAreas, node);
 }
 
 - (BOOL)applyPlacement:(uint32_t)layer scale:(double)scale fillChanged:(BOOL)fillChanged
@@ -2221,7 +2274,7 @@ static bool hasCssForegroundImage(const std::vector<double>& items) {
       CGPointMake(backing.anchorPoint.x * backing.bounds.size.width, backing.anchorPoint.y * backing.bounds.size.height));
   if (kind == PEACH_NODE_IMAGE && !CATransform3DIsAffine(transform) && _layerBackedImages.contains(entry.handle)) return NO;
   const bool geometryChanged = !entry.view && !CATransform3DEqualToTransform(backing.transform, transform);
-  backing.transform = transform;
+  PeachSetLayerTransform(backing, transform);
   const float opacity = model.fields[kOpacity];
   const bool opacityChanged = backing.opacity != opacity;
   if (opacityChanged) PeachSetMountedOpacity(entry.view, backing, opacity);
@@ -3097,16 +3150,12 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
 }
 
 - (UITableView*)contextMenuTableForNode:(peach_node)node {
-  while (node) {
-    peach_mount_node metadata;
-    if (peach_layers_node(_core, peach_layers_id(node), &metadata) != PEACH_OK ||
-        metadata.node != node || !metadata.parent) break;
-    id<PeachContainer> parent = PeachFindContainer(_containers, metadata.parent);
-    if ([(id)parent isKindOfClass:PeachTableList.class])
-      return [static_cast<PeachTableList*>(parent) tableForContextMenuInRow:[self viewForTableRow:node]];
-    node = metadata.parent;
-  }
-  return nil;
+  if (!_mounted[node].handle) return nil;
+  peach_node row = PEACH_NODE_NONE;
+  const auto table = [self enclosingTableForLayer:peach_layers_id(node) row:&row];
+  if (!table || !row) return nil;
+  auto* list = static_cast<PeachTableList*>(PeachFindContainer(_containers, table));
+  return [list tableForContextMenuInRow:[self viewForTableRow:row]];
 }
 
 - (UIView*)depthHit:(CGPoint)point inView:(PeachDepthView*)group {
@@ -3178,6 +3227,9 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     for (size_t at = 0; at < model.paint->size(); at += 2 + size_t((*model.paint)[at + 1]))
       if ((*model.paint)[at] == double(kPaintPreserveDepthItem)) { preserveDepth = YES; break; }
   }
+  const int parentSlot = preserveDepth ? peach_core_impl::slotOf(_core, node->parent) : -1;
+  const BOOL depthRoot = preserveDepth &&
+      (parentSlot < 0 || !peach_core_impl::transformStylePreservesDepth(_core, parentSlot));
   PeachScrollView* cssScroll = entry.cssScroll;
   const BOOL projectsScroll = !entry.flat && node->kind == PEACH_NODE_BOX && !model.scroll->empty();
   PeachBoxView* cssClip = entry.cssClip;
@@ -3212,6 +3264,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   PeachCoverCssFilteredLayer(backing, NO);
   if (backing) [_cssCoveredLayers removeObject:backing];
   if (view && (preserveDepth != [view isKindOfClass:PeachDepthView.class] ||
+      depthRoot != [view isKindOfClass:PeachDepthRootView.class] ||
       swipeView != [view isKindOfClass:PeachSwipeView.class] ||
       (safeAreaScope && ![view isKindOfClass:PeachSafeAreaView.class]) ||
       showsParagraph != (entry.paragraph != nil))) {
@@ -3234,6 +3287,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   if (!flat && !view) {
     [backing removeFromSuperlayer];
     view = node->kind == PEACH_NODE_SCROLL ? [[PeachScrollView alloc] initWithCore:_core surface:_surface node:node->node]
+      : depthRoot ? [PeachDepthRootView new]
       : preserveDepth ? [PeachDepthView new]
       : swipeView ? [PeachSwipeView new]
       : safeAreaScope ? [PeachSafeAreaView new]
@@ -3380,7 +3434,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   const BOOL follows = _keyboardMotion && backing == mounted;
   const CGPoint position = backing.position;
   const CGRect priorBounds = backing.bounds;
-  const CATransform3D placed = backing.transform;
+  const CATransform3D placed = PeachLayerTransformOf(backing);
   CGPoint anchorOffset = CGPointZero;
   if (portal || safeAreaScope) {
     for (uint32_t id = layer; id > kFrameLayer;) {
@@ -3456,7 +3510,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       [cssScroll mountCSS:viewport values:*model.scroll offset:offset];
     }
     const auto transform = PeachAnchoredTransform(PeachLayerTransform(fields, scale), anchorOffset);
-    if (!CATransform3DEqualToTransform(placed, transform)) backing.transform = transform;
+    if (!CATransform3DEqualToTransform(placed, transform)) PeachSetLayerTransform(backing, transform);
   }
   if (follows) PeachFollowGeometry(backing, _keyboardMotion, position, priorBounds, placed);
   if (NSNumber* tag = scrollOptions[@"tag"]; tag && view.tag != tag.integerValue) view.tag = tag.integerValue;
@@ -3587,8 +3641,10 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     model.paint = &filteredFill;
   }
   if (cssForeground && _cssEffectsViewportDrawn) _cssDeferredForegroundLayers.insert(layer);
+  _cssPaintImagesPending = NO;
   const bool canDrawForeground = cssForeground && !_cssEffectsViewportDrawn &&
       [self canCaptureCssForeground:*node model:model layer:layer hasChildren:hasChildren];
+  if (cssForeground && _cssPaintImagesPending) _cssForegroundsAwaitingImages.insert(layer);
   const int foregroundSlot = canDrawForeground ? int((layer - 2) / 2) : -1;
   void (^retryForeground)(void) = nil;
   if (canDrawForeground) {
@@ -4065,9 +4121,9 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       if (UIView* hit = [self hitLayerChildren:*model.children host:host point:point
                                   translation:childOrigin scale:scale event:event])
         return hit;
-      const auto hit = peach_core_impl::hitStyle(_core, int((child - 2) / 2)).mount;
-      if ((hit & PEACH_MOUNT_HIT_SELF) && CGRectContainsPoint(
-          CGRectMake(childOrigin.x, childOrigin.y, model.fields[kWidth] / scale, model.fields[kHeight] / scale), point))
+      const CGRect bounds = CGRectMake(childOrigin.x, childOrigin.y, model.fields[kWidth] / scale, model.fields[kHeight] / scale);
+      if (CGRectContainsPoint(bounds, point) &&
+          (peach_core_impl::hitStyle(_core, int((child - 2) / 2)).mount & PEACH_MOUNT_HIT_SELF))
         return host;
     } else if (!entry.elided) {
       UIView* view = entry.view;
@@ -4187,6 +4243,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         layer.opacity > 0 && !CGRectIsEmpty(visible);
     for (const peach_node native : _attachments) {
       if (!represented) break;
+      if (![self drawsNatively:native]) continue;
       CALayer* attached = _mounted[native].backing;
       if (attached.superlayer && CGRectIntersectsRect(visible, [_root.layer convertRect:attached.bounds fromLayer:attached]))
         represented = NO;
@@ -4572,6 +4629,8 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     for (const auto layer : _dirtyCssForegrounds) changes.full(layer);
     _dirtyCssForegrounds.clear();
   }
+  for (const auto layer : _cssForegroundsAwaitingImages) changes.full(layer);
+  _cssForegroundsAwaitingImages.clear();
   if (!_retainedAttachments.empty()) {
     std::vector<peach_node> dead;
     for (const peach_node handle : _retainedAttachments) {
@@ -5381,17 +5440,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   }
   for (const auto& [layer, swift] : intrinsicControls) {
     if (![swift needsInitialHeight]) continue;
-    BOOL inTable = NO;
-    LayerModel model;
-    for (uint32_t ancestor = layer; _tree.model(ancestor, model) && model.parent > kFrameLayer &&
-         model.parent != kDetachedParent; ancestor = model.parent) {
-      const auto parent = _mounted.layer(model.parent).handle;
-      if (parent && [PeachFindContainer(_containers, parent) isKindOfClass:PeachTableList.class]) {
-        inTable = YES;
-        break;
-      }
-    }
-    [swift layoutInitialHeightInTable:inTable];
+    [swift layoutInitialHeightInTable:[self enclosingTableForLayer:layer row:nullptr] != PEACH_NODE_NONE];
   }
   if (batchChanged || _cssBatchLayers.empty() ||
       _cssEffectsViewportDrawn || !_cssForegroundGroups.empty()) {

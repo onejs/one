@@ -24,6 +24,13 @@ import {
   useRouteScope,
   subscribeToRootState,
 } from './routeContext'
+import {
+  DrawerControlsContext,
+  NavigatorScreensContext,
+  ScreenContext,
+  SplitControlsContext,
+  type UseScreenResult,
+} from './routeRenderContext'
 import { SplitPathnameContext, SplitRouteContext } from './splitScope'
 import type {
   Navigation,
@@ -37,9 +44,25 @@ import type {
   SearchParamsUpdateOptions,
   UseSearchParamsSchemaResult,
 } from './searchParamsTypes'
+import type { ScreenEntry } from './Stack'
 import type { RouteModule } from '@one/route-manifest'
 import type { LoaderProps } from '@one/route-manifest/loaders'
 import type { RouteParams } from '@one/route-manifest/match'
+
+const noScreens: ScreenEntry[] = []
+
+export function useScreen(): UseScreenResult {
+  const screen = use(ScreenContext)
+  const navigator = use(NavigatorScreensContext)
+  if (!screen) throw new Error('One routing requires a mounted Root')
+  return {
+    ...screen,
+    screens: navigator?.screens ?? noScreens,
+    focused: navigator?.focused,
+    drawer: use(DrawerControlsContext),
+    split: use(SplitControlsContext),
+  }
+}
 
 export function useRouter() {
   const { navigation } = useAppRuntime()

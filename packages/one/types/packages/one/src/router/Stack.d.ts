@@ -3,6 +3,7 @@ import { type NavigationView } from "./hooks.js";
 import { type InactiveMode } from "./inactive.js";
 import { type SheetPresentationOptions } from "./Presentations.js";
 import { type RouteViewProps } from "./routeContext.js";
+import { type ScreenSet } from "./routeRenderContext.js";
 import { StackSearchBar, type StackHeaderProps } from "./stackHeader.js";
 import { type StackFrame } from "./stackState.js";
 import { type StackToolbarProps } from "./stackToolbar.js";
@@ -146,12 +147,7 @@ export interface ScreenEntry {
 export declare function NavigatorScreenListeners({ screens }: {
     screens: ScreenEntry[];
 }): (import("react").JSX.Element | null)[];
-export interface UseStackResult {
-    screens: ScreenEntry[];
-    focused: ScreenEntry;
-}
-export declare const StackContext: import("react").Context<UseStackResult | undefined>;
-export declare const StackHostContext: import("react").Context<ComponentType<UseStackResult & {
+export declare const StackHostContext: import("react").Context<ComponentType<ScreenSet & {
     dismissTo(key: string, completedNatively: boolean): void;
     stagedCard?: {
         screen: ScreenEntry;
@@ -159,7 +155,6 @@ export declare const StackHostContext: import("react").Context<ComponentType<Use
     };
     onNativeHandle?: NativeHandleCallback<UINavigationController>;
 }> | undefined>;
-export declare function useStack(): UseStackResult;
 export declare function layoutChildren(children: ReactNode, aliases?: ReadonlyMap<string, string>): {
     screens: Map<string, Pick<ScreenProps, "getId" | "initialParams" | "listeners" | "onNativeHandle" | "options">>;
     denied: Map<string, NavigationTarget | undefined>;
@@ -172,7 +167,7 @@ export interface LayoutNavigatorProps {
     screenOptions?: ScreenProps['options'];
 }
 export declare function resolveScreenOptions(defaults: ScreenProps['options'], screen: ScreenProps['options'], name: string, params: RouteParams): ScreenOptions;
-export declare function NavigatorScreens({ screens, focused, inactive, }: UseStackResult & {
+export declare function NavigatorScreens({ screens, focused, inactive, }: ScreenSet & {
     inactive: InactiveMode;
 }): import("react").JSX.Element[];
 export declare function useLayoutNavigator({ children, initialRouteName }: LayoutNavigatorProps): {

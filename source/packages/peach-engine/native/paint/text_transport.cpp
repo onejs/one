@@ -8,7 +8,7 @@
 #include "include/core/SkColorSpace.h"
 #include "../core/node_record_columns.h"
 #include "../core/scene_slots.h"
-#include "../text/font_registry.h"
+#include "../text/font_extras.h"
 #include "../text/grapheme_boundaries.h"
 #include "../text/paragraph_build.h"
 #include "../pointer_lane.h"
@@ -78,14 +78,14 @@ std::vector<uint8_t> picture(const sk_sp<SkPicture>& picture, bool packRaster,
         return peach_image_paint::rasterImage(image, encoding.packRaster);
     };
     procs.fTypefaceProc = [](SkTypeface* face, void*) -> sk_sp<const SkData> {
-        if (!face || face->fontStyle().slant() != SkFontStyle::kUpright_Slant ||
-            !peach_text::fontCollection())
-            return nullptr;
+        if (!face || !peach_text::fontCollection()) return nullptr;
         SkString family;
         face->getFamilyName(&family);
-        // sf pro upright is bundled and loaded at boot on every viewer; omit its
-        // 304 kb sfnt payload and resolve the exact variation from the viewer's face.
-        if (family.equals("SF Pro")) {
+        // every viewer bundles sf pro, its companions and color emoji, loading the rest on a
+        // picture's first miss (typeface below); omit their sfnt payloads, which every
+        // picture would otherwise repeat, and resolve the exact variation from the viewer's face
+        if (peach_text::viewerLoadsFace(family.c_str(),
+                                        face->fontStyle().slant() != SkFontStyle::kUpright_Slant)) {
             bool isLocal = false;
             SkFontDescriptor desc;
             face->getFontDescriptor(&desc, &isLocal);
@@ -145,9 +145,15 @@ sk_sp<SkTypeface> typeface(SkStream& stream, void* context) {
     size_t chargeBytes = 256;
     if (!descriptor.hasStream()) {
         if (auto collection = peach_text::fontCollection()) {
-            const auto matched = collection->findTypefaces(
-                {SkString(descriptor.getFamilyName())}, descriptor.getStyle());
-            if (!matched.empty() && matched[0]) {
+            const SkString family(descriptor.getFamilyName());
+            const auto matched = collection->findTypefaces({family}, descriptor.getStyle());
+            // the collection answers an unregistered family with its default face,
+            // whose glyph ids are not the picture's
+            SkString matchedFamily;
+            if (!matched.empty() && matched[0]) matched[0]->getFamilyName(&matchedFamily);
+            // nor is an upright face's for an italic one before its companion loads
+            if (!matchedFamily.isEmpty() && matchedFamily == family &&
+                matched[0]->fontStyle().slant() == descriptor.getStyle().slant()) {
                 face = descriptor.getVariationCoordinateCount() > 0 ||
                         descriptor.getCollectionIndex() != 0
                     ? matched[0]->makeClone(descriptor.getFontArguments())
@@ -155,6 +161,12 @@ sk_sp<SkTypeface> typeface(SkStream& stream, void* context) {
                 if (!face) face = matched[0];
             }
         }
+        // a bundled face a picture names loads on its first miss; the font host
+        // repaints once it registers
+        if (!face)
+            peach_text::requestPictureFace(
+                descriptor.getFamilyName(),
+                descriptor.getStyle().slant() != SkFontStyle::kUpright_Slant);
         if (!face && context) *static_cast<bool*>(context) = true;
     } else {
         auto fontStream = descriptor.detachStream();
@@ -315,9 +327,12 @@ std::span<const uint8_t> remotePicture(std::span<const uint8_t> leaf, std::vecto
     read.fImageProc = [](const void* bytes, size_t length, std::optional<SkAlphaType>, void* context) {
         return static_cast<peach_image_paint::RemotePictureImages*>(context)->read(bytes, length);
     };
+    // a face this viewer has yet to load stays named, never recorded as the default face
+    bool missingFace = false;
+    read.fTypefaceCtx = &missingFace;
     read.fTypefaceStreamProc = typeface;
     const auto source = SkPicture::MakeFromData(leaf.data() + sizeof header, header.bytes, &read);
-    if (!source || !images.sources()) return leaf;
+    if (!source || missingFace || !images.sources()) return leaf;
     const size_t offered = offers.size();
     SkPictureRecorder recorder;
     {

@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
 } from 'react'
 import {
@@ -60,6 +61,7 @@ export function View({
   style,
 }: ViewProps) {
   const canvas = useRef<HTMLCanvasElement>(null)
+  const [presented, setPresented] = useState(false)
   const rendererRef = useRef<Renderer | null>(null)
   const nativeSceneRef = useRef<NativeScene | null>(null)
   const latest = useRef({ onFrame, onReady, onError, present })
@@ -192,6 +194,7 @@ export function View({
   useEffect(() => {
     const element = canvas.current
     if (!element) return
+    setPresented(false)
     const detachAssets = attachWorldAssets(world)
     const unwatchAssets = watchAssets(() => {
       world.requestRender()
@@ -201,7 +204,7 @@ export function View({
     })
     let live = true
     const inputListeners = new AbortController()
-    let timer: ReturnType<typeof setInterval> | undefined
+    let frame: number | undefined
     let nativeScene: NativeScene | undefined
     let unwatchWorld: (() => void) | undefined
     let unbindCameraReader: (() => void) | undefined
@@ -259,13 +262,13 @@ export function View({
           )
         }
         let lastTickAt = performance.now()
-        const stepMs = Math.max(4, Math.round(world.dt * 1000))
         const reportFrames = (sim: number) => {
           const report = latest.current.onFrame
           if (report || readiness === 'settled') {
             const rows = player(2)
             if (rows.length >= 9 && readiness === 'settled') {
               readiness = 'fired'
+              setPresented(true)
               latest.current.onReady?.()
             }
             if (rows.length >= 9 && report) {
@@ -297,7 +300,7 @@ export function View({
         const armWake = () =>
           player(11, receive, Boolean(latest.current.onFrame) || readiness !== 'fired')
         const receive = () => {
-          if (!live || timer !== undefined) return
+          if (!live || frame !== undefined) return
           reportFrames(0)
           if (world.needsFrame || !armWake()) wake()
         }
@@ -337,15 +340,16 @@ export function View({
             !world.needsFrame &&
             armWake()
           ) {
-            clearInterval(timer)
-            timer = undefined
+            frame = undefined
+            return
           }
+          frame = requestAnimationFrame(tick)
         }
         const wake = () => {
-          if (!live || timer !== undefined) return
+          if (!live || frame !== undefined) return
           player(11)
           lastTickAt = performance.now()
-          timer = setInterval(tick, stepMs)
+          frame = requestAnimationFrame(tick)
         }
         unwatchWorld = world.watchFrameRequests(wake)
         wake()
@@ -356,7 +360,7 @@ export function View({
       live = false
       inputListeners.abort()
       unwatchWorld?.()
-      if (timer !== undefined) clearInterval(timer)
+      if (frame !== undefined) cancelAnimationFrame(frame)
       unwatchAssets()
       detachAssets()
       unbindCameraReader?.()
@@ -365,11 +369,14 @@ export function View({
       rendererRef.current?.dispose()
       rendererRef.current = null
     }
-  }, [world, resolvedQuality])
+    // only what the renderer builds in; size and shadow scale reach the live one,
+    // so a dpr or render scale change keeps its picture instead of remounting
+  }, [world, msaa, shadowAtlas, maxCascades, lightsPerCluster])
 
   return (
     <canvas
       ref={canvas}
+      aria-busy={!presented}
       style={{
         display: 'block',
         width: '100%',

@@ -1,5 +1,4 @@
 import {
-  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -17,6 +16,7 @@ import {
   type NavigationEvent,
 } from './navigation'
 import { RouteView, useAppRuntime, useRouteScope } from './routeContext'
+import { NavigatorScreensContext, type ScreenSet } from './routeRenderContext'
 import {
   NavigatorScreenListeners,
   NavigatorScreens,
@@ -27,7 +27,6 @@ import {
   type LayoutNavigatorProps,
   type ScreenEntry,
   type ScreenOptions,
-  type UseStackResult,
 } from './Stack'
 import {
   layoutScreenAtLocation,
@@ -43,9 +42,7 @@ import type { UITabBarController } from '../../native/apple/sdk/ios-types/UIKit'
 import type { NativeHandleCallback } from '../platform/nativeHandle.ios'
 import type { RouteModule } from '@one/route-manifest'
 
-export type UseTabsResult = UseStackResult
-
-export interface TabsHostProps extends UseStackResult {
+export interface TabsHostProps extends ScreenSet {
   visited: ScreenEntry[]
   select(name: string, immediate?: boolean): void
   // the href each tab bar item opens
@@ -70,16 +67,7 @@ interface TabsLayoutProps extends LayoutNavigatorProps {
   onNativeHandle?: NativeHandleCallback<UITabBarController>
 }
 
-export const TabsContext = /* @__PURE__ */ createContext<UseTabsResult | undefined>(
-  undefined,
-)
 export { TabsHostContext } from './tabsHostContext'
-
-export function useTabs(): UseTabsResult {
-  const tabs = useContext(TabsContext)
-  if (!tabs) throw new Error('useTabs requires a mounted Tabs')
-  return tabs
-}
 
 const emptyRouteChain: readonly RouteModule[] = []
 
@@ -93,7 +81,7 @@ function tabOptions(options: ScreenOptions): ScreenOptions {
 // without a native host, a screen joins its navigator on its first visit; on the
 // web a tab with an explicit `lazy: false` joins once the page is idle, its route
 // prepared first so mounting it hidden never suspends
-export function useVisitedScreens(value: UseStackResult | undefined, web = false) {
+export function useVisitedScreens(value: ScreenSet | undefined, web = false) {
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set())
   const { navigation, preload } = useAppRuntime()
   const webScreens = web ? value?.screens : undefined
@@ -175,14 +163,17 @@ export function useTabLayout(props: LayoutNavigatorProps, native = false) {
           actionEntry = navigation.provisionalEntry(current.entry.location)
           provisionalEntries.set(name, actionEntry)
         }
+        const action = {
+          name,
+          params: {},
+          href: typeof actionOptions.action === 'string' ? actionOptions.action : '',
+          isFocused: false,
+          options: actionOptions,
+        }
         return [
           {
             key: name,
-            name,
-            params: {},
-            href: typeof actionOptions.action === 'string' ? actionOptions.action : '',
-            isFocused: false,
-            options: actionOptions,
+            ...action,
             listeners: screen.listeners,
             element: (
               <RouteView
@@ -190,6 +181,7 @@ export function useTabLayout(props: LayoutNavigatorProps, native = false) {
                 chain={emptyRouteChain}
                 depth={0}
                 focused={false}
+                screen={action}
               />
             ),
           },
@@ -215,14 +207,17 @@ export function useTabLayout(props: LayoutNavigatorProps, native = false) {
       }
       const target = typeof options.href === 'string' ? options.href : undefined
       if (options.href !== null) targets.set(name, target ?? href)
+      const tab = {
+        name,
+        params,
+        href: target ?? location.pathname + location.search + location.hash,
+        isFocused,
+        options,
+      }
       return [
         {
           key: name,
-          name,
-          params,
-          href: target ?? location.pathname + location.search + location.hash,
-          isFocused,
-          options,
+          ...tab,
           listeners: screen?.listeners,
           element: (
             <RouteView
@@ -232,6 +227,7 @@ export function useTabLayout(props: LayoutNavigatorProps, native = false) {
               screenKey={frame?.key}
               focused={isFocused}
               paramDefaults={initialParams}
+              screen={tab}
             />
           ),
         },
@@ -387,7 +383,7 @@ function LayoutTabs(props: TabsLayoutProps) {
   if (!tabs) return null
   const { value, tabForLocation, targets } = tabs
   return (
-    <TabsContext value={value}>
+    <NavigatorScreensContext value={value}>
       <NavigatorScreenListeners screens={value.screens} />
       {Host && (!Host.web || !custom.length) ? (
         <Host
@@ -408,7 +404,7 @@ function LayoutTabs(props: TabsLayoutProps) {
       ) : (
         <NavigatorScreens screens={visited} focused={value.focused} inactive="pause" />
       )}
-    </TabsContext>
+    </NavigatorScreensContext>
   )
 }
 

@@ -2,8 +2,13 @@ import { execFile, execFileSync } from 'node:child_process'
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import {
+  linkedNitroVersion,
+  nitroHybrids,
+  requireNitroGenerator,
+} from '../../../one-native-engine/src/serviceGraph'
 import { createObjectCompiler } from '../closure/objectCompiler'
-import { appleNitroCppInputs } from '../native/nitro-build'
+import { appleNitroCppInputs, type appleNitroModules } from '../native/nitro-build'
 
 export function stageMacNitroHeaders(repo: string, output: string, kit: string) {
   cpSync(join(output, 'nitro-include/NitroModules'), join(kit, 'NitroModules'), {
@@ -19,14 +24,14 @@ export function stageMacNitroHeaders(repo: string, output: string, kit: string) 
 }
 
 export async function compileMacNitroPackages(
-  roots: readonly string[],
+  roots: ReturnType<typeof appleNitroModules>,
   project: string,
   output: string,
   kit: string,
   sdk: string,
   deploymentTarget: string,
 ) {
-  if (!roots.length) return []
+  if (!roots.size) return []
   if (!existsSync(join(kit, 'NitroModules/HybridObject.hpp')))
     throw new Error('The One macOS runtime must include the Nitro C++ compile kit')
   const compiler = execFileSync('xcrun', ['--sdk', 'macosx', '-f', 'clang++'], {
@@ -38,7 +43,14 @@ export async function compileMacNitroPackages(
     await exec(command, args)
   }
   const inputs: string[] = []
-  for (const root of roots) {
+  const nitroVersion = linkedNitroVersion(kit)
+  for (const [root, options] of roots) {
+    if (options.checkGenerator) requireNitroGenerator(root, nitroVersion)
+    const swift = nitroHybrids(root, 'apple').find(({ language }) => language !== 'c++')
+    if (swift)
+      throw new Error(
+        `${root} implements ${swift.name} in Swift; macOS builds compile C++ Nitro hybrid objects`,
+      )
     const { module, sources, includes, linkFlags } = appleNitroCppInputs(root)
     const work = join(output, 'app-native', module)
     mkdirSync(work, { recursive: true })

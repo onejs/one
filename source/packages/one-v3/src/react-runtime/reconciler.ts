@@ -69,6 +69,7 @@ import type {
 import type { RefreshRuntime, RefreshUpdate } from '@one/native-engine/types'
 
 let preparingListRows = false
+let commitDepth = 0
 const listRenderBudgetMs = 0.75
 const renderCommitBudgetMs = 0.6
 const initialHostBudgetMs = 2
@@ -667,7 +668,6 @@ class RuntimeRoot<I, C, H> {
   #refreshing?: WeakSet<Owner>
   #causes?: WeakMap<Owner, Partial<Record<Lane, RenderCause>>>
   #inLayoutEffect = false
-  #committing = false
   #defaultFramePending = false
   #journalCauses = { [Urgent]: 0, [Transition]: 0, [Store]: 0, [Default]: 0 }
   #journalScheduledAt = { [Urgent]: 0, [Transition]: 0, [Store]: 0, [Default]: 0 }
@@ -722,7 +722,7 @@ class RuntimeRoot<I, C, H> {
     if (getInternals().T) return Transition
     return this.defaultUpdateSchedule &&
       !this.inFlushSync() &&
-      !this.#committing &&
+      commitDepth === 0 &&
       !isInputActive() &&
       !this.options.hasEventPriority?.()
       ? Default
@@ -733,7 +733,8 @@ class RuntimeRoot<I, C, H> {
     const changed = this.#changedStores
     if (!owner.mounted || owner.hidden || !changed) return
     changed.add(owner)
-    if (this.inFlushSync() || isInputActive()) {
+    // a layout effect can notify readers mounted in another root.
+    if (this.inFlushSync() || commitDepth > 0 || isInputActive()) {
       this.#schedule(owner, Urgent, 'useSyncExternalStore')
     } else if (!this.#storeFramePending) {
       this.#storeFramePending = true
@@ -1329,13 +1330,13 @@ class RuntimeRoot<I, C, H> {
         this.#journalCauses[lane] = 0
       }
       const devCommitStart = devJournal ? performance.now() : 0
-      this.#committing = true
+      commitDepth++
       let completed = false
       try {
         this.#commit(pass, journaled ? journal : undefined)
         completed = true
       } finally {
-        this.#committing = false
+        commitDepth--
         if (journaled) journal?.(completed)
       }
       if (devJournal && timing)

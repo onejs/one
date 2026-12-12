@@ -171,11 +171,18 @@ class ImageCache {
                     double version, bool scale_present, double intrinsic_width);
   // the key id of `key`'s cached entry, else 0; that entry's image; a key id's key
   int cached_entry(const std::string& key) const;
+  void mark_prewarmed(const std::string& key) {
+    if (const int id = cached_entry(key)) keys_[id].cache.prewarmed = true;
+  }
+  bool is_prewarmed(const std::string& key) const {
+    const int id = cached_entry(key);
+    return id && keys_[id].cache.prewarmed;
+  }
   void* entry_image(int id) const { return keys_[id].cache.image; }
   double entry_intrinsic_width(int id) const { return keys_[id].cache.intrinsic_width; }
   const std::string& key_text(int id) const { return keys_[id].text; }
   void (*retain_image)(void*) = nullptr;
-  void (*release_image)(void*) = nullptr;
+  void (*release_image)(const std::string& key, void* image) = nullptr;
   void pending_insert(const std::string& key, double bytes, bool has_scale, double scale,
                       bool demote_cached);
   bool demote(const std::string& key);
@@ -230,6 +237,7 @@ class ImageCache {
     double pixels = 0;
     double intrinsic_width = 0;
     bool has_scale = false;
+    bool prewarmed = false;
     double scale = 0;
     double version = 0;
     bool scale_present = false;
@@ -303,6 +311,8 @@ class ImageCache {
   std::vector<int> free_keys_;
   std::unordered_map<std::string, int> ids_;
   std::unordered_map<std::string, std::vector<int>> prefixes_;
+  // keys carrying request headers ('\0'-joined) by their source
+  std::unordered_map<std::string, std::vector<int>> header_sources_;
   std::unordered_map<int, Node> nodes_;
   void (*retire_listener_)(int id) = nullptr;
   std::unordered_set<std::string> painted_;

@@ -1,9 +1,9 @@
 import { LoaderStore, type LoaderTransport } from "./loaderStore.js";
 import { NavigationSession } from "./navigationSession.js";
 import { RouteModuleCache, type RouteModules } from "./routeModules.js";
-import { type RouteScope } from "./routeRenderContext.js";
+import { type RouteScope, type ScreenInfo } from "./routeRenderContext.js";
 import { type SplitRouteBinding } from "./splitScope.js";
-import type { HistoryEntry, Navigation, Location } from "./navigation.js";
+import type { Entry, HistoryEntry, Navigation, Location } from "./navigation.js";
 import type { RouteManifest } from "../../../one-route-manifest/src/manifest.js";
 import type { InitialRouteData } from "../../../one-route-manifest/src/loaders.js";
 import type { ReactNode } from 'react';
@@ -58,10 +58,12 @@ export declare function RouterRoot({ app, connect, connectSession, isClient, ser
     connectSession?: (session: NavigationSession) => () => void;
     scheduleNavigation?: (update: () => void, immediate?: boolean) => void;
 }): import("react").JSX.Element;
-export declare const RouteView: import("react").MemoExoticComponent<({ entry, chain, depth, screenKey, paramDefaults, focused, splitColumn, children, }: RouteViewProps) => import("react").JSX.Element | null>;
+export declare function entryScreen(entry: Entry): ScreenInfo;
+export declare const RouteView: import("react").MemoExoticComponent<({ entry, chain, depth, screenKey, paramDefaults, focused, splitColumn, screen: screenInfo, children, }: RouteViewProps) => import("react").JSX.Element | null>;
 export type RouteViewProps = RouteScope & {
     focused?: boolean;
     children?: ReactNode;
     splitColumn?: SplitRouteBinding;
+    screen?: ScreenInfo;
 };
 export {};

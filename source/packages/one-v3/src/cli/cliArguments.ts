@@ -262,10 +262,11 @@ const commands = {
   dev: {
     description: 'Start development for web or a native target',
     options: ['root', 'port', 'target', 'device', 'provisioning-profile'],
-    labels: { target: 'ios-simulator|ios|macos' },
+    labels: { target: 'ios-simulator|ios|macos|android|android-x86_64' },
     help: {
-      target: 'Open the app on an iPhone simulator, iPhone or Mac (default: web)',
-      device: 'Simulator or paired iPhone UDID',
+      target:
+        'Open the app on an iPhone simulator, iPhone, Mac or Android device (default: web)',
+      device: 'Simulator or paired iPhone UDID, or Android ADB serial',
       'provisioning-profile': 'Development provisioning profile for --target ios',
     },
   },
@@ -445,7 +446,10 @@ const commands = {
   },
   diagnose: {
     description: 'Inspect iOS runtime diagnostics',
-    options: ['telemetry', 'since', 'capture', 'json'],
+    options: ['device', 'telemetry', 'since', 'capture', 'json'],
+    help: {
+      device: 'Capture from the running One app on this iOS simulator or iPhone (UDID)',
+    },
   },
 } satisfies Record<string, Definition>
 
@@ -501,7 +505,10 @@ export function oneCommandHelp(command: string) {
   const definition: Definition = commands[command]
   const required = definition.required ?? []
   const rows = definition.options.map((key) => ({
-    option: optionSyntax(key, flagLabel(key)),
+    option: optionSyntax(
+      key,
+      command === 'diagnose' && key === 'device' ? 'UDID' : flagLabel(key),
+    ),
     help:
       (definition.help?.[key] ?? flags[key].help) +
       (required.includes(key) ? ' (required)' : ''),
@@ -557,16 +564,14 @@ export function iosReleaseSelection(values: OneCliValues) {
   const device = values['install-device']
   const profile = values['provisioning-profile']
   if (values['prepare-device'] && !device)
-    throw new Error(
-      '--prepare-device requires --install-device and --provisioning-profile',
-    )
+    throw new Error('--prepare-device requires --install-device')
   if (
     [values['archive-only'], values['export-only'], values.upload, device].filter(Boolean)
       .length !== 1
   )
     throw new Error('Choose --archive-only, --export-only, --upload or --install-device')
-  if (Boolean(device) !== Boolean(profile))
-    throw new Error('--install-device and --provisioning-profile are required together')
+  if (profile && !device)
+    throw new Error('--provisioning-profile requires --install-device')
   return { build, device, profile }
 }
 

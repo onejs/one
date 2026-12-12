@@ -19,6 +19,10 @@ final class HybridOneFileSystem: HybridOneFileSystemSpec {
     let support = OneMacBundleDirectory(.applicationSupportDirectory, appID)
     let documents = support.appendingPathComponent("Documents", isDirectory: true)
     let cache = OneMacBundleDirectory(.cachesDirectory, appID)
+    // an iOS container always has Documents and Caches; a fresh Mac app home has neither.
+    for directory in [documents, cache] {
+      try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
     #else
     let documents = home.appendingPathComponent("Documents", isDirectory: true)
     let cache = library.appendingPathComponent("Caches", isDirectory: true)

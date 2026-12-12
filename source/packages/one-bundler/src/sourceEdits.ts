@@ -18,8 +18,6 @@ type MapOptions = {
   hires?: boolean | 'boundary'
 }
 
-const word = /\w/
-
 function chunkOf(start: number, end: number, text: string): Chunk {
   return {
     start,
@@ -314,7 +312,8 @@ export class SourceEdits {
         let first = true
         let inWord = false
         for (let offset = chunk.start; offset < chunk.end; offset++) {
-          if (this.original.charCodeAt(offset) === 10) {
+          const code = this.original.charCodeAt(offset)
+          if (code === 10) {
             originalLine++
             originalColumn = 0
             line++
@@ -324,15 +323,13 @@ export class SourceEdits {
           } else {
             if (hires || first) {
               if (hires === 'boundary') {
-                if (word.test(this.original[offset]!)) {
-                  if (!inWord) {
-                    writer.add(line, column, 0, originalLine, originalColumn)
-                    inWord = true
-                  }
-                } else {
+                const lowerCode = code | 32
+                const letter = lowerCode >= 97 && lowerCode <= 122
+                const digit = code >= 48 && code <= 57
+                const word = letter || digit || code === 95
+                if (!word || !inWord)
                   writer.add(line, column, 0, originalLine, originalColumn)
-                  inWord = false
-                }
+                inWord = word
               } else writer.add(line, column, 0, originalLine, originalColumn)
             }
             originalColumn++

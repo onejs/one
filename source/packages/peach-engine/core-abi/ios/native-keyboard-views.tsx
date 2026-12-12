@@ -85,6 +85,7 @@ function keyboardView(kind: string) {
       <NativeContainer
         ref={host}
         kind={kind}
+        pressKeepsFocus={kind === 'keyboardExtender' || kind === 'overKeyboard'}
         {...props}
         style={style}
         onLayout={onLayout}

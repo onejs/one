@@ -137,6 +137,8 @@ inline bool recolors(double effect) { return effect == kColorMatrixGroup || effe
 // a group that starts as what is under it, which its rows or its effect then read
 inline bool seeds(double effect) { return effect == kPlainGroup || effect == kMaskGroup || effect == kUIMaterialGroup; }
 constexpr int kEffectParams = 24;
+constexpr int kSurfaceBackdrop = kEffectParams + 1;
+enum SurfaceBackdrop { kNoBackdrop, kSharedHome, kCoveredHome };
 constexpr int kBindingFields = 2;
 
 struct Binding {

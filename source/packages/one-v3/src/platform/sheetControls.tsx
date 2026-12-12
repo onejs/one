@@ -74,7 +74,7 @@ export function Sheet({
 }: SheetProps & { host: SheetHost }) {
   const colorScheme = useContext(SheetAppearanceContext)
   if (typeof isPresented !== 'boolean')
-    throw new Error('Swift.Sheet isPresented must be a boolean')
+    throw new Error('iOS.Sheet isPresented must be a boolean')
   if (
     fitToContents &&
     (presentationDetents !== undefined ||
@@ -83,29 +83,29 @@ export function Sheet({
       typeof presentationBackgroundInteraction === 'object')
   )
     throw new Error(
-      'Swift.Sheet fitToContents requires automatic sizing and no explicit detents',
+      'iOS.Sheet fitToContents requires automatic sizing and no explicit detents',
     )
   const requestedDetents = presentationDetents ?? DEFAULT_DETENTS
   if (!Array.isArray(requestedDetents) || !requestedDetents.length)
-    throw new Error('Swift.Sheet requires at least one presentation detent')
+    throw new Error('iOS.Sheet requires at least one presentation detent')
   const detents = requestedDetents.map(nativeDetent)
   if (
     new Set(detents.map(({ type, value }) => `${type}:${value}`)).size !== detents.length
   )
-    throw new Error('Swift.Sheet presentation detents must be unique')
+    throw new Error('iOS.Sheet presentation detents must be unique')
   if ((selectedDetent === undefined) !== (onSelectedDetentChange === undefined))
     throw new Error(
-      'Swift.Sheet selectedDetent and onSelectedDetentChange must be provided together',
+      'iOS.Sheet selectedDetent and onSelectedDetentChange must be provided together',
     )
   const nativeSelection = selectedDetent ? nativeDetent(selectedDetent) : null
   if (nativeSelection && !detents.some((detent) => sameDetent(detent, nativeSelection)))
-    throw new Error('Swift.Sheet selectedDetent must be in presentationDetents')
+    throw new Error('iOS.Sheet selectedDetent must be in presentationDetents')
   const backgroundInteraction = (() => {
     if (typeof presentationBackgroundInteraction === 'string') {
       if (
         !['automatic', 'enabled', 'disabled'].includes(presentationBackgroundInteraction)
       )
-        throw new Error('Invalid Swift.Sheet presentationBackgroundInteraction')
+        throw new Error('Invalid iOS.Sheet presentationBackgroundInteraction')
       return {
         mode: presentationBackgroundInteraction,
         detent: { type: 'large', value: 0 },
@@ -116,22 +116,22 @@ export function Sheet({
       presentationBackgroundInteraction === null ||
       !('enabledUpThrough' in presentationBackgroundInteraction)
     )
-      throw new Error('Invalid Swift.Sheet presentationBackgroundInteraction')
+      throw new Error('Invalid iOS.Sheet presentationBackgroundInteraction')
     const detent = nativeDetent(presentationBackgroundInteraction.enabledUpThrough)
     if (!detents.some((candidate) => sameDetent(candidate, detent)))
       throw new Error(
-        'Swift.Sheet presentationBackgroundInteraction detent must be in presentationDetents',
+        'iOS.Sheet presentationBackgroundInteraction detent must be in presentationDetents',
       )
     return { mode: 'enabledUpThrough', detent }
   })()
   if (!['automatic', 'fitted', 'form', 'page'].includes(presentationSizing))
-    throw new Error('Invalid Swift.Sheet presentationSizing')
+    throw new Error('Invalid iOS.Sheet presentationSizing')
   if (
     presentationCornerRadius !== undefined &&
     !(Number.isFinite(presentationCornerRadius) && presentationCornerRadius >= 0)
   )
     throw new Error(
-      'Swift.Sheet presentationCornerRadius must be a finite nonnegative number',
+      'iOS.Sheet presentationCornerRadius must be a finite nonnegative number',
     )
   const osVersion = host.version()
   assertSwiftUIValue(
@@ -213,7 +213,7 @@ export function FullScreenCover({
   ...props
 }: FullScreenCoverProps & { host: SheetHost }) {
   if (typeof isPresented !== 'boolean')
-    throw new Error('Swift.FullScreenCover isPresented must be a boolean')
+    throw new Error('iOS.FullScreenCover isPresented must be a boolean')
   const controlled = useControlled<{
     isPresented: boolean
     eventCount: number

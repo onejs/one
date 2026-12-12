@@ -34,6 +34,13 @@ struct Focus {
   peach_node pressed = 0;
   uint32_t nextPress = 0;
   std::unordered_map<uint32_t, peach_node> pendingPresses;
+  // a phone touch that can still be a tap, whose synthesized mousedown moves focus
+  struct Tap {
+    uint32_t pointer = 0;
+    peach_node hit = 0;
+    double x = 0, y = 0, timeMs = 0;
+    bool live = false;
+  } tap;
   // chromium's sequential focus navigation starting point: a node, or the
   // position a removed one left, after a node's subtree or before its children
   enum class StartMode : uint8_t { node, afterSubtree, beforeChildren };
@@ -85,6 +92,8 @@ class FocusHost : public DomTree {
   virtual void storeFocus(int slot, uint32_t flags, int32_t tabIndex) = 0;
   // a control matching :disabled, through its own attribute or a fieldset around it
   virtual bool disabled(int slot) = 0;
+  // a tap, long press or native view recognizer sits on the slot
+  virtual bool pressable(int slot) const = 0;
   virtual void showFocus(int slot, bool visible) = 0;
   // scrolls each container around slot to show it, as chromium reveals a node
   // that script or a key focused
@@ -107,7 +116,13 @@ class FocusHost : public DomTree {
 void focusApply(FocusHost&, int slot, uint32_t flags, int32_t tabIndex);
 void focusRetire(FocusHost&, int slot);
 void focusCommitted(FocusHost&);
-void focusPointerDown(FocusHost&, int hit, uint32_t pointer, std::span<peach_event> queued);
+// a press moves focus as Chromium's mousedown does on a desktop, at the down.
+// a phone tap moves it as UIKit does: into a text field it lands in, nowhere
+// from a control, and off the field from other content. hit is the down's
+// target; events from `queued` on are the ones this input emitted
+void focusPointers(FocusHost&, peach_pointer_phase, std::span<const peach_pointer_point>, int hit,
+                   bool stoppedScroll, double timeMs, std::vector<peach_event>& events,
+                   size_t queued);
 // moves focus to a slot of the surface, or blurs for -1; a slot that cannot
 // take focus leaves it where it is
 peach_focus_change focusSet(FocusHost&, int slot, peach_focus_origin origin);

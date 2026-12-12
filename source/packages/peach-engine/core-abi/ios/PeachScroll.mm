@@ -521,6 +521,11 @@ using namespace peach_composite;
   const CGPoint offset = self.contentOffset;
   const CFTimeInterval now = CACurrentMediaTime();
   const CGPoint previous = std::exchange(_reportedContentOffset, offset);
+  if (_css && phase == PEACH_SCROLL_MOVED && source == PEACH_SCROLL_USER) {
+    const double dx = offset.x - previous.x;
+    const double dy = offset.y - previous.y;
+    PeachDiagnosticScrollStep(self, std::abs(dx) > std::abs(dy) ? dx : dy);
+  }
   const peach_core_impl::HostScrollProjection projection{
     {_appliedContentShift.x, _appliedContentShift.y}, !CGPointEqualToPoint(previous, offset)
   };

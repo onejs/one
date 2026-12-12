@@ -169,6 +169,9 @@ std::optional<FontShorthand> platformFont(ValueView value, const QueryEnvironmen
   return FontShorthand{sizeWeight[0], family, {}, {}, sizeWeight[1], 0, {}};
 }
 
+// native text starts in the platform's own system face, as native apps do; a browser starts in serif
+constexpr std::string_view kInitialFontFamily = "system-ui";
+
 std::optional<double> attributeDimension(std::string_view value, bool allowNegativeZero = false) {
   while (!value.empty() && std::string_view(" \t\r\n\f").find(value.front()) != value.npos)
     value.remove_prefix(1);
@@ -1481,7 +1484,6 @@ std::optional<ValueTokens> Compute::attributeTokens(std::string_view name) {
 }
 
 void Compute::svgStyle(const std::vector<ResolvedDeclaration>& declarations) {
-  result.explicitInheritance = true;
   // a cache entry retains this svg's parent style by identity.
   if (hints_.svgPresentationMask || (parent_ && (parent_->dependencies.bits & AttributeValue)))
     result.dependencies.bits |= AttributeValue;
@@ -1715,7 +1717,7 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
     text_ = *inheritedGroup->text;
     records.inherit(*inheritedGroup);
   } else {
-    records.set(Group::Inherited, textRecord(PEACH_FIELD_fontFamily, "serif"));
+    records.set(Group::Inherited, textRecord(PEACH_FIELD_fontFamily, kInitialFontFamily));
   }
   const double inheritedFont = text_.fontSize;
   const bool inheritedPlatformFont = text_.fontUsesPlatform;
@@ -1735,7 +1737,7 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
   lengths_.lineHeight = text_.lineHeight;
   if (tag == "html" && inputs_.normalLineHeight) {
     result.dependencies.bits |= FontMetrics;
-    lengths_.rootLineHeight = inputs_.normalLineHeight("serif", 16, 400, false).value_or(19.2);
+    lengths_.rootLineHeight = inputs_.normalLineHeight(kInitialFontFamily, 16, 400, false).value_or(19.2);
   }
   enum FontUnit { Ch = 1, Ex = 2 };
   unsigned units = 0, inheritedUnits = 0;
@@ -1754,7 +1756,7 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
   const auto measureFontUnits = [&](unsigned used, double size) {
     if (!used) return;
     const auto* font = records.get(Group::Inherited, PEACH_FIELD_fontFamily);
-    const auto family = font ? peach_style_store::styleText(*font) : std::string_view("serif");
+    const auto family = font ? peach_style_store::styleText(*font) : std::string_view(kInitialFontFamily);
     const auto weight = firstValue(records.get(Group::Inherited, PEACH_FIELD_fontWeight), 400);
     const bool italic = firstValue(records.get(Group::Inherited, PEACH_FIELD_fontStyle)) != 0;
     if ((used & Ch) && inputs_.zeroAdvance) lengths_.zeroAdvance = inputs_.zeroAdvance(family, size, weight, italic);
@@ -1827,7 +1829,7 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
         accepted_ = true;
         text_.fontSize = inherit ? inheritedFont : 16;
         text_.fontUsesPlatform = inherit && inheritedPlatformFont;
-        records.set(Group::Inherited, textRecord(PEACH_FIELD_fontFamily, "serif"));
+        records.set(Group::Inherited, textRecord(PEACH_FIELD_fontFamily, kInitialFontFamily));
         records.erase(Group::Inherited, PEACH_FIELD_fontStyle);
         records.erase(Group::Inherited, PEACH_FIELD_fontWeight);
         if (inherit && parent_) {
@@ -2189,7 +2191,7 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
     auto normal = [&] {
       if (inputs_.normalLineHeight) {
         const auto* font = records.get(Group::Inherited, PEACH_FIELD_fontFamily);
-        const auto family = font ? peach_style_store::styleText(*font) : std::string_view("serif");
+        const auto family = font ? peach_style_store::styleText(*font) : std::string_view(kInitialFontFamily);
         const auto weight = firstValue(records.get(Group::Inherited, PEACH_FIELD_fontWeight), 400);
         const bool italic = firstValue(records.get(Group::Inherited, PEACH_FIELD_fontStyle)) != 0;
         if (auto line = inputs_.normalLineHeight(family, text_.fontSize, weight, italic)) return *line;
@@ -4190,9 +4192,14 @@ std::shared_ptr<const ComputedStyle> ValueResolver::computeUncached(
   return std::make_shared<ComputedStyle>(std::move(computation.result));
 }
 
+bool sameSvgPaint(const SvgPaint* before, const SvgPaint* after) {
+  return before == after || (before && after && *before == *after);
+}
+
 bool ComputedStyle::canReuseWithParent(const ComputedStyle* before, const ComputedStyle* after) const {
   if (before == after) return true;
   if (!before || !after || explicitInheritance || before->inheritedGroupPtr() != after->inheritedGroupPtr() ||
+      !sameSvgPaint(before->svgPaint.get(), after->svgPaint.get()) ||
       before->variables != after->variables || before->rootFontSize != after->rootFontSize ||
       before->rootLineHeight != after->rootLineHeight || before->rootFontUsesPlatform != after->rootFontUsesPlatform)
     return false;

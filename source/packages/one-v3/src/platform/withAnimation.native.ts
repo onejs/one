@@ -37,26 +37,26 @@ export function withAnimation(
   const payload =
     animation === null
       ? null
-      : encodeSDKAnimation(animation, 'Swift.withAnimation animation')
+      : encodeSDKAnimation(animation, 'iOS.withAnimation animation')
   if (typeof body !== 'function')
-    throw new Error('Swift.withAnimation body must be a function')
+    throw new Error('iOS.withAnimation body must be a function')
   if (completion !== undefined && typeof completion !== 'function') {
-    throw new Error('Swift.withAnimation completion must be a function')
+    throw new Error('iOS.withAnimation completion must be a function')
   }
   if (completionCriteria !== 'logicallyComplete' && completionCriteria !== 'removed') {
     throw new Error(
-      'Swift.withAnimation completionCriteria must be logicallyComplete or removed',
+      'iOS.withAnimation completionCriteria must be logicallyComplete or removed',
     )
   }
   if (animating)
     throw new Error(
-      'Swift.withAnimation cannot be called inside another withAnimation body',
+      'iOS.withAnimation cannot be called inside another withAnimation body',
     )
   // the sync state install also installs the animation transaction.
   getNativeSyncFactory()
   const native = Reflect.get(globalThis, '__OneNativeAnimation')
   if (!isNativeAnimation(native))
-    throw new Error('Swift.withAnimation requires the OneNative iOS module')
+    throw new Error('iOS.withAnimation requires the OneNative iOS module')
   animating = true
   let began = false
   let completed = false

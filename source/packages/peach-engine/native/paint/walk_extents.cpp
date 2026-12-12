@@ -1,4 +1,5 @@
 #include "walk_internal.h"
+#include "../core/style/slot_records.h"
 
 using namespace peach_walk;
 using namespace peach_scene;
@@ -549,7 +550,8 @@ int nativePaintExtentParameters(int slot, double w, double h, bool subtree, doub
 // [19] additional symbol ink, [20..22] mirror identity, [23] selection slot plus one.
 // subtree admission differs from the layer root's admission; each is published
 // once per intrinsic change, never once per negative animation bounds tick.
-std::vector<IntrinsicPaintExtent> intrinsicPaintExtents[2];
+// keep only touched pages per paint mode, without relocating lower slots
+peach_style_store::SlotRecords<IntrinsicPaintExtent> intrinsicPaintExtents[4][2];
 double paintExtentParameters[kPaintExtentParameterCount];
 // a paragraph paints its spans with their own sizes, so its largest one sets
 // how far glyph ink can pass the line box
@@ -570,42 +572,40 @@ const IntrinsicPaintExtent& intrinsicPaintExtent(int slot, double w, double h, b
         }();
         return kSkipRecord;
     }
-    auto& records = intrinsicPaintExtents[subtree ? 1 : 0];
+    auto& records = intrinsicPaintExtents[paintMode & 3][subtree ? 1 : 0];
+    if (records.size() <= static_cast<size_t>(slot)) records.resize(slot + 1);
+    auto& prior = records.write(slot);
+    const double* d0 = doubles(slot);
     double clock0 = -1;
-    if (static_cast<size_t>(slot) < records.size()) {
-        const IntrinsicPaintExtent& prior = records[slot];
-        const double* d0 = doubles(slot);
-        if (retainedWalk) {
-            const double* clock = peach_scene_bookkeeping_clock();
-            clock0 = clock ? clock[0] : -1;
-            if (prior.walkHitEpoch == walkEpoch && prior.walkHitClock0 == clock0 &&
-                prior.walkHitSerial == extentParameterSerial &&
-                prior.walkHitPaintFloor == extentPaintFloor &&
-                prior.walkHitW == w && prior.walkHitH == h &&
-                prior.key.self == d0[kSelfGen]) {
-                return prior;
-            }
-        }
-        // cross-frame static fast path: nodes with no ancestor/descendant/filter/mirror
-        // reads and no transform or live-box driver depend only on their own stamp and size.
-        if (prior.key.tag == ints(slot)[kTag] && prior.key.self == d0[kSelfGen] &&
-            prior.key.subtree == 0 && prior.key.ancestors == 0 && prior.key.bounds == 0 &&
-            prior.key.width == w && prior.key.height == h &&
-            prior.key.layoutWidth == d0[kWidth] && prior.key.layoutHeight == d0[kHeight] &&
-            prior.key.floor == extentParameterFloor &&
-            prior.key.paintFloor == extentPaintFloor &&
-            !(prior.flags & (kPaintExtentAncestors | kPaintExtentDescendants | kPaintExtentUnknown |
-                             kPaintExtentFilter | kPaintExtentMirror)) &&
-            !(ints(slot)[kFlags] & (kTransformStyle | kExtentTransform | kLiveExtentStyle |
-                                    kPresentedBox)) &&
-            prior.key.parameters == (static_cast<size_t>(slot) < extentOwnGenerations.size()
-                                             ? extentOwnGenerations[slot] : 0) &&
-            !peach_classic_layout::active(slot) &&
-            ((prior.flags & kPaintExtentSizeFree) || !peach_animation::drivesSlot(slot))) {
+    if (retainedWalk) {
+        const double* clock = peach_scene_bookkeeping_clock();
+        clock0 = clock ? clock[0] : -1;
+        if (prior.walkHitEpoch == walkEpoch && prior.walkHitClock0 == clock0 &&
+            prior.walkHitSerial == extentParameterSerial &&
+            prior.walkHitPaintFloor == extentPaintFloor &&
+            prior.walkHitW == w && prior.walkHitH == h &&
+            prior.key.self == d0[kSelfGen]) {
             return prior;
         }
     }
-    if (records.size() <= static_cast<size_t>(slot)) records.resize(slot + 1);
+    // cross-frame static fast path: nodes with no ancestor/descendant/filter/mirror
+    // reads and no transform or live-box driver depend only on their own stamp and size.
+    if (prior.key.tag == ints(slot)[kTag] && prior.key.self == d0[kSelfGen] &&
+        prior.key.subtree == 0 && prior.key.ancestors == 0 && prior.key.bounds == 0 &&
+        prior.key.width == w && prior.key.height == h &&
+        prior.key.layoutWidth == d0[kWidth] && prior.key.layoutHeight == d0[kHeight] &&
+        prior.key.floor == extentParameterFloor &&
+        prior.key.paintFloor == extentPaintFloor &&
+        !(prior.flags & (kPaintExtentAncestors | kPaintExtentDescendants | kPaintExtentUnknown |
+                         kPaintExtentFilter | kPaintExtentMirror)) &&
+        !(ints(slot)[kFlags] & (kTransformStyle | kExtentTransform | kLiveExtentStyle |
+                                kPresentedBox)) &&
+        prior.key.parameters == (static_cast<size_t>(slot) < extentOwnGenerations.size()
+                                         ? extentOwnGenerations[slot] : 0) &&
+        !peach_classic_layout::active(slot) &&
+        ((prior.flags & kPaintExtentSizeFree) || !peach_animation::drivesSlot(slot))) {
+        return prior;
+    }
     const auto stampWalkHit = [&](IntrinsicPaintExtent& rec) {
         if (!retainedWalk) return;
         rec.walkHitEpoch = walkEpoch;
@@ -615,13 +615,11 @@ const IntrinsicPaintExtent& intrinsicPaintExtent(int slot, double w, double h, b
         rec.walkHitW = w;
         rec.walkHitH = h;
     };
-    ExtentParameterKey key =
-            extentParameterKey(slot, w, h, records[slot].key, records[slot].flags, ancestors);
-    if (records[slot].key.matches(key)) {
-        stampWalkHit(records[slot]);
-        return records[slot];
+    const ExtentParameterKey key = extentParameterKey(slot, w, h, prior.key, prior.flags, ancestors);
+    if (prior.key.matches(key)) {
+        stampWalkHit(prior);
+        return prior;
     }
-    IntrinsicPaintExtent& prior = records[slot];
     const int sceneFlags = ints(slot)[kFlags];
     // a size-free record follows the box without the publisher: a painted box
     // grows by its effect reach and text pad, one more point under a point
@@ -685,10 +683,9 @@ const IntrinsicPaintExtent& intrinsicPaintExtent(int slot, double w, double h, b
         record.parameters[22] = ints(static_cast<int>(record.parameters[20]))[kTag];
     // a publisher can size a leaf, grow wasm memory, and publish newer lanes.
     record.key = extentParameterKey(slot, w, h, key, record.flags, ancestors);
-    if (records.size() <= static_cast<size_t>(slot)) records.resize(slot + 1);
     stampWalkHit(record);
-    records[slot] = record;
-    return records[slot];
+    prior = record;
+    return prior;
 }
 
 struct RetainedExtent {
@@ -699,11 +696,7 @@ struct RetainedExtent {
     uint64_t revision = 0;
     InkExtent extent;
 };
-std::vector<RetainedExtent> retainedExtents[4];
-
-
-
-
+peach_style_store::SlotRecords<RetainedExtent> retainedExtents[4][4];
 
 InkExtent computePaintExtent(int slot, double x, double y, double w, double h,
                              bool skipPortalViews, bool subtree, bool transform,
@@ -891,32 +884,32 @@ InkExtent paintExtent(int slot, double x, double y, double w, double h,
                       bool skipPortalViews, bool subtree, double ancestors) {
     paintInvalidationActive = true;
     const int mode = (skipPortalViews ? 2 : 0) | (subtree ? 1 : 0);
-    auto& records = retainedExtents[mode];
+    auto& records = retainedExtents[paintMode & 3][mode];
     if (records.size() <= static_cast<size_t>(slot)) records.resize(slot + 1);
+    auto& record = records.write(slot);
     const int32_t tag = ints(slot)[kTag];
     const double* d = doubles(slot);
     const double boundsGen = d[kBoundsGen], subGen = d[kSubGen];
     const double layoutW = d[kWidth], layoutH = d[kHeight];
     const uint64_t revision = slot < static_cast<int>(retainedRevisions.size())
                                       ? retainedRevisions[slot] : 0;
-    const RetainedExtent& previous = records[slot];
     // position-independent extents translate linearly with (x, y), and only
     // glass/mirror subtrees depend on ancestor generation stamps.
-    if (previous.live && !previous.extent.positionDependent && previous.revision == revision &&
-        previous.tag == tag && previous.boundsGen == boundsGen && previous.subGen == subGen &&
-        previous.paintFloor == extentPaintFloor && previous.paramFloor == extentParameterFloor &&
-        previous.w == w && previous.h == h &&
-        previous.layoutW == layoutW && previous.layoutH == layoutH) {
-        bool ancOk = !previous.extent.ancestorDependent;
+    if (record.live && !record.extent.positionDependent && record.revision == revision &&
+        record.tag == tag && record.boundsGen == boundsGen && record.subGen == subGen &&
+        record.paintFloor == extentPaintFloor && record.paramFloor == extentParameterFloor &&
+        record.w == w && record.h == h &&
+        record.layoutW == layoutW && record.layoutH == layoutH) {
+        bool ancOk = !record.extent.ancestorDependent;
         if (!ancOk) {
             if (std::isnan(ancestors)) ancestors = ancestorGeneration(slot);
-            ancOk = previous.ancestors == ancestors;
+            ancOk = record.ancestors == ancestors;
         }
         if (ancOk) {
-            if (previous.x == x && previous.y == y) return previous.extent;
-            InkExtent shifted = previous.extent;
+            if (record.x == x && record.y == y) return record.extent;
+            InkExtent shifted = record.extent;
             if (shifted.known && shifted.left <= shifted.right) {
-                const double dx = x - previous.x, dy = y - previous.y;
+                const double dx = x - record.x, dy = y - record.y;
                 shifted.left += dx;
                 shifted.top += dy;
                 shifted.right += dx;
@@ -928,9 +921,6 @@ InkExtent paintExtent(int slot, double x, double y, double w, double h,
     if (std::isnan(ancestors)) ancestors = ancestorGeneration(slot);
     const InkExtent extent =
             computePaintExtent(slot, x, y, w, h, skipPortalViews, subtree, true, true, ancestors);
-    // an intrinsic publisher can grow the table or update leaf parameters.
-    if (records.size() <= static_cast<size_t>(slot)) records.resize(slot + 1);
-    RetainedExtent& record = records[slot];
     record.live = true;
     record.tag = tag;
     record.boundsGen = boundsGen;
@@ -981,12 +971,13 @@ struct LayoutPaintExtentRecord {
     uint64_t walkEpoch = 0;
     double clock0 = -1, clock1 = -1, paramSerial = -1, paramFloor = -1, paintFloor = -1;
 };
-std::vector<LayoutPaintExtentRecord> paintExtents;
+peach_style_store::SlotRecords<LayoutPaintExtentRecord> paintExtents[4];
 
 PaintExtent subtreePaintExtent(int slot, double version, bool android, double ancestors) {
     paintInvalidationActive = true;
-    if (static_cast<size_t>(slot) >= paintExtents.size()) paintExtents.resize(slot + 1);
-    LayoutPaintExtentRecord& cached = paintExtents[slot];
+    auto& records = paintExtents[paintMode & 3];
+    if (static_cast<size_t>(slot) >= records.size()) records.resize(slot + 1);
+    auto& cached = records.write(slot);
     const double* d0 = doubles(slot);
     const double* clock = retainedWalk ? peach_scene_bookkeeping_clock() : nullptr;
     const double clock0 = clock ? clock[0] : -1;
@@ -1079,26 +1070,18 @@ PaintExtent subtreePaintExtent(int slot, double version, bool android, double an
     // a descendant publisher can grow the table; reacquire the node's lanes.
     d = doubles(slot);
     const double* postClock = retainedWalk ? peach_scene_bookkeeping_clock() : nullptr;
-    paintExtents[slot] = {extent, extentParameterKey(slot, d[kWidth], d[kHeight],
-                                                     hasKey ? key : paintExtents[slot].parameters,
-                                                     reads, ancestors),
-                         version, d[kBoundsGen], android,
-                         retainedWalk ? walkEpoch : 0,
-                         postClock ? postClock[0] : -1,
-                         postClock ? postClock[1] : -1,
-                         extentParameterSerial, extentParameterFloor, extentPaintFloor};
+    cached = {extent, extentParameterKey(slot, d[kWidth], d[kHeight],
+                                         hasKey ? key : cached.parameters, reads, ancestors),
+              version, d[kBoundsGen], android,
+              retainedWalk ? walkEpoch : 0,
+              postClock ? postClock[0] : -1,
+              postClock ? postClock[1] : -1,
+              extentParameterSerial, extentParameterFloor, extentPaintFloor};
     double* memo = const_cast<double*>(d);
     memo[kBoundedVersion] = version;
     memo[kBounded] = extent.finite && extent.left >= 0 && extent.top >= 0 &&
                      extent.right <= d[kWidth] && extent.bottom <= d[kHeight] ? 1 : 0;
     return extent;
-}
-
-void clearExtentsCache() {
-    intrinsicPaintExtents[0].clear();
-    intrinsicPaintExtents[1].clear();
-    for (auto& extents : retainedExtents) extents.clear();
-    paintExtents.clear();
 }
 
 }  // namespace peach_walk

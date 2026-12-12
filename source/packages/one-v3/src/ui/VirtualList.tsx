@@ -378,8 +378,10 @@ function BrowserList<T>({
       )
         return
       transitions.current.set(key, { ...intent, height })
+      // publish this commit's measured height before the resize observer runs.
+      measure(new Map([[key, { index, height }]]))
     },
-    [],
+    [measure],
   )
   const waitForProjection = useCallback(
     (element: HTMLElement, untilRemoved: AbortSignal) =>

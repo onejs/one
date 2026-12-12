@@ -9,8 +9,9 @@ export async function bundleMetalLibraries(
   bundle: string,
   sdk: 'iphonesimulator' | 'iphoneos',
   toolchainKey: string,
+  packPath = join(import.meta.dir, 'dawn-metal-shaders.json.br'),
 ) {
-  const pack = await readFile(join(import.meta.dir, 'dawn-metal-shaders.json.br'))
+  const pack = await readFile(packPath)
   const compiler = execFileSync('xcrun', ['--sdk', sdk, 'metal', '--version'])
   const target =
     sdk === 'iphonesimulator' ? 'air64-apple-ios26.0-simulator' : 'air64-apple-ios26.0'

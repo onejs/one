@@ -337,23 +337,42 @@ async function navigate(
     ]),
   )
   if (mocks.size) {
-    cdp.on<{ requestId: string; request: { url: string } }>(
-      'Fetch.requestPaused',
-      ({ requestId, request }) => {
-        const response = mocks.get(request.url)
-        const operation = response
-          ? cdp.send('Fetch.fulfillRequest', {
-              requestId,
-              responseCode: response.status ?? 200,
-              body: Buffer.from(response.body ?? '').toString('base64'),
-              responseHeaders: Object.entries(response.headers ?? {}).map(
-                ([name, value]) => ({ name, value }),
-              ),
-            })
-          : cdp.send('Fetch.continueRequest', { requestId })
-        void operation.catch((error) => errors.push(String(error)))
-      },
-    )
+    cdp.on<{
+      requestId: string
+      request: { url: string; method: string; headers: Record<string, string> }
+    }>('Fetch.requestPaused', ({ requestId, request }) => {
+      const response = mocks.get(request.url)
+      const failed = (error: unknown) => errors.push(String(error))
+      if (!response) {
+        void cdp.send('Fetch.continueRequest', { requestId }).catch(failed)
+        return
+      }
+      const headers = new Headers()
+      const incoming = new Headers(request.headers)
+      const method = incoming.get('access-control-request-method')
+      const preflight = request.method === 'OPTIONS' && method
+      if (new URL(request.url).origin !== target.origin) {
+        headers.set('access-control-allow-origin', target.origin)
+        headers.set('access-control-allow-credentials', 'true')
+        if (preflight) {
+          headers.set('access-control-allow-methods', method)
+          headers.set(
+            'access-control-allow-headers',
+            incoming.get('access-control-request-headers') ?? '',
+          )
+        }
+      }
+      for (const [key, value] of Object.entries(response.headers ?? {}))
+        headers.set(key, value)
+      void cdp
+        .send('Fetch.fulfillRequest', {
+          requestId,
+          responseCode: preflight ? 204 : (response.status ?? 200),
+          body: Buffer.from(preflight ? '' : (response.body ?? '')).toString('base64'),
+          responseHeaders: Array.from(headers, ([name, value]) => ({ name, value })),
+        })
+        .catch(failed)
+    })
     await cdp.send('Fetch.enable', {
       patterns: [...mocks.keys()].map((url) => ({
         urlPattern: url.replace(/[\\?*]/g, '\\$&'),

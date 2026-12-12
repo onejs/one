@@ -1380,33 +1380,6 @@ PeachInteractionState PeachDiagnosticsInteraction(double now) {
   return {now >= idleAt, touching, scrolling, since, idleAt};
 }
 
-#if !TARGET_OS_SIMULATOR
-@interface PeachScrollPresentationProbe : NSObject
-- (instancetype)initWithWindow:(UIWindow*)window;
-- (void)markUpdate:(UIUpdateInfo*)update;
-- (void)measureFor:(double)milliseconds complete:(void (^)(NSDictionary*))complete;
-- (void)stop;
-@end
-
-static __weak UIWindow* scrollPresentationWindow;
-static PeachScrollPresentationProbe* scrollPresentationProbe;
-
-static void stopScrollPresentationProbe() {
-  [scrollPresentationProbe stop];
-  scrollPresentationProbe = nil;
-  scrollPresentationWindow = nil;
-}
-
-static PeachScrollPresentationProbe* scrollPresentationProbeForWindow(UIWindow* window) {
-  if (scrollPresentationWindow != window) {
-    stopScrollPresentationProbe();
-    scrollPresentationWindow = window;
-    scrollPresentationProbe = [[PeachScrollPresentationProbe alloc] initWithWindow:window];
-  }
-  return scrollPresentationProbe;
-}
-#endif
-
 void PeachStartDiagnostics() {
   activateWork(CACurrentMediaTime());
   PeachProfilerInit();
@@ -1532,29 +1505,23 @@ void PeachDiagnosticScroll(peach_core* core, peach_node node, peach_scroll_phase
   if (!PeachDiagnosticsEnabled) return;
   append(Kind::NativeScrollPhase, phase, clockMs());
   [recorder observeFramesFor:interactionFrameWindow];
-#if !TARGET_OS_SIMULATOR
-  if (scrollPresentationProbe && !scrollDragging && !scrollDecelerating) {
-    __weak PeachScrollPresentationProbe* ending = scrollPresentationProbe;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-      if (ending == scrollPresentationProbe && !scrollDragging && !scrollDecelerating)
-        stopScrollPresentationProbe();
-    });
-  }
-#endif
 }
 
 #if !TARGET_OS_SIMULATOR
 namespace {
 struct ScrollPresentationReceipt {
   double submitted;
-  double expected;
   std::atomic<double> presented{-1};
 };
 constexpr size_t presentationReceipts = 16;
 // a layer holds three drawables and a presented one stays out for about three refreshes, so one layer misses frames
 constexpr size_t presentationLanes = 4;
-enum class PresentationGap : uint32_t { Drawable = 1, Receipt, Update };
 }
+
+@interface PeachScrollPresentationProbe : NSObject
+- (instancetype)initWithWindow:(UIWindow*)window;
+- (void)measureFor:(double)milliseconds complete:(void (^)(NSDictionary*))complete;
+@end
 
 @implementation PeachScrollPresentationProbe {
   CAMetalLayer* _layers[presentationLanes];
@@ -1567,8 +1534,6 @@ enum class PresentationGap : uint32_t { Drawable = 1, Receipt, Update };
   BOOL _preparing[presentationLanes];
   BOOL _light[presentationLanes];
   size_t _lane;
-  BOOL _marked;
-  double _modelTime;
   double _measurementEnd;
   size_t _submitted;
   std::vector<double> _presented;
@@ -1599,10 +1564,14 @@ enum class PresentationGap : uint32_t { Drawable = 1, Receipt, Update };
   _link = [UIUpdateLink updateLinkForView:window];
   __weak PeachScrollPresentationProbe* weakSelf = self;
   [_link addActionToPhase:UIUpdateActionPhase.beforeCATransactionCommit handler:^(
-      UIUpdateLink* link, UIUpdateInfo* info) {
+      UIUpdateLink* link, UIUpdateInfo*) {
     PeachScrollPresentationProbe* probe = weakSelf;
-    if (!probe || !probe->_measurementEnd || CACurrentMediaTime() >= probe->_measurementEnd) link.enabled = NO;
-    [probe presentInUpdate:info];
+    const double now = CACurrentMediaTime();
+    if (!probe || now >= probe->_measurementEnd) {
+      link.enabled = NO;
+      return;
+    }
+    [probe presentAt:now];
   }];
   for (size_t lane = 0; lane < presentationLanes; ++lane) [self prepareDrawable:lane];
   return self;
@@ -1645,36 +1614,13 @@ enum class PresentationGap : uint32_t { Drawable = 1, Receipt, Update };
     const auto& receipt = _pending.front();
     const double time = receipt->presented.load(acquire);
     if (time < 0 && !stopping && now - receipt->submitted < 0.1) break;
-    if (_measurementEnd) {
-      if (time > 0 && std::isfinite(time)) _presented.push_back(time);
-    } else if (time > 0 && std::isfinite(time)) {
-      const auto elapsed = uint64_t(std::max(0.0, std::round((time - timeline->start) * 1e6)));
-      append(Kind::ScrollPresentationTime, uint32_t(elapsed % 1000), uint32_t(elapsed / 1000));
-      // how far past the time UIKit planned for this update the frame reached glass, at the update that made it
-      const double late = std::clamp(std::round((time - receipt->expected) * 1e6), -double(signedValueBias - 1), double(signedValueBias - 1));
-      append(Kind::ScrollPresentationLateUs, uint32_t(int32_t(late) + int32_t(signedValueBias)), clockMs(receipt->submitted));
-    } else append(Kind::ScrollPresentationGap, uint32_t(PresentationGap::Receipt), clockMs(receipt->submitted));
+    if (time > 0 && std::isfinite(time)) _presented.push_back(time);
     _pending.pop_front();
   }
 }
 
-- (void)markUpdate:(UIUpdateInfo*)update {
-  if (_marked && _modelTime != update.modelTime)
-    append(Kind::ScrollPresentationGap, uint32_t(PresentationGap::Update), clockMs());
-  _modelTime = update.modelTime;
-  _marked = YES;
-  _link.enabled = YES;
-}
-
-- (void)presentInUpdate:(UIUpdateInfo*)info {
-  const double now = CACurrentMediaTime();
-  if (_measurementEnd ? now >= _measurementEnd : !_marked) return;
-  _marked = NO;
+- (void)presentAt:(double)now {
   [self drainAt:now stopping:NO];
-  if (!_measurementEnd && _modelTime != info.modelTime) {
-    append(Kind::ScrollPresentationGap, uint32_t(PresentationGap::Update), clockMs(now));
-    return;
-  }
   const size_t lane = _lane;
   _lane = (lane + 1) % presentationLanes;
   id<CAMetalDrawable> drawable = nil;
@@ -1690,14 +1636,13 @@ enum class PresentationGap : uint32_t { Drawable = 1, Receipt, Update };
   if (drawable) {
     const auto receipt = std::make_shared<ScrollPresentationReceipt>();
     receipt->submitted = now;
-    receipt->expected = info.estimatedPresentationTime;
     _pending.push_back(receipt);
-    if (_measurementEnd) ++_submitted;
+    ++_submitted;
     [drawable addPresentedHandler:^(id<MTLDrawable> displayed) {
       receipt->presented.store(displayed.presentedTime, release);
     }];
     [drawable present];
-  } else if (!_measurementEnd) append(Kind::ScrollPresentationGap, uint32_t(PresentationGap::Drawable), clockMs(now));
+  }
   [self prepareDrawable:lane];
 }
 
@@ -1707,7 +1652,9 @@ enum class PresentationGap : uint32_t { Drawable = 1, Receipt, Update };
   _link.enabled = YES;
   // allow already submitted drawables to reach the display before removing their layers.
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t((milliseconds + 100) * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-    [self stop];
+    self->_link.enabled = NO;
+    [self drainAt:CACurrentMediaTime() stopping:YES];
+    for (CAMetalLayer* layer : self->_layers) [layer removeFromSuperlayer];
     auto& times = self->_presented;
     std::sort(times.begin(), times.end());
     times.erase(std::unique(times.begin(), times.end()), times.end());
@@ -1718,21 +1665,7 @@ enum class PresentationGap : uint32_t { Drawable = 1, Receipt, Update };
       @"longestIntervalMs": times.size() > 1 ? @(longest * 1000) : NSNull.null});
   });
 }
-
-- (void)stop {
-  _link.enabled = NO;
-  [self drainAt:CACurrentMediaTime() stopping:YES];
-  for (CAMetalLayer* layer : _layers) [layer removeFromSuperlayer];
-}
 @end
-
-static void markScrollPresentation(UIWindow* window, UIUpdateInfo* update) {
-  if (!window || !update) {
-    append(Kind::ScrollPresentationGap, uint32_t(PresentationGap::Update), clockMs());
-    return;
-  }
-  [scrollPresentationProbeForWindow(window) markUpdate:update];
-}
 #endif
 
 bool PeachMeasurePresentationMarker(UIWindow* window, double milliseconds, void (^complete)(NSDictionary*)) {
@@ -1795,10 +1728,6 @@ void PeachDiagnosticScrollStep(UIView* view, double points) {
   append(Kind::ScrollStep, uint32_t(int32_t(tenths) + int32_t(signedValueBias)), clockMs());
   UIWindow* window = view.window;
   UIUpdateInfo* update = [UIUpdateInfo currentUpdateInfoForView:view];
-#if !TARGET_OS_SIMULATOR
-  if (scrollDragging || scrollDecelerating)
-    markScrollPresentation(window, update);
-#endif
   if (!window || !update) return;
   // main-thread fast path avoids libobjc's global AssociationsManager lock at 120 Hz.
   static __weak UIWindow* cachedWindow = nil;

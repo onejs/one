@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -35,10 +36,6 @@ struct OverflowRecord {
 // returns a bitmask of kStatus* flags.
 int drain(int handle, double now_ms);
 
-// while a pointer is down on `handle` and nothing is queued, waits up to `timeout_ms` for the
-// display frame's coalesced move so this frame takes it instead of the next one; true if it waited
-bool await_pointer_input(int handle, double timeout_ms);
-
 // enqueue a spill record fenced at the ring's current port_applied cursor.
 bool enqueue_overflow(int handle, int kind, double ack, const double* payload, size_t words);
 
@@ -50,7 +47,12 @@ bool flush_publisher_events();
 // the write cursor of the shell-scroll inbox bound to `handle` (input ring op 5),
 // 0 when none; the inbox's reader drains it on its next frame
 int32_t shell_scroll_inbox_written(int handle);
-void bind_ui_pointer_routing(int handle);
+// the ui worker's page pointer ring; a remote viewer's keeps its scroll control
+// packets for the display socket instead of forwarding pointers to a tenant
+void bind_ui_pointer_routing(int handle, bool remote);
+// the packets a remote viewer's ui worker wrote since the last take (surface
+// length, surface, packet length, packet each)
+std::span<const double> take_remote_control_packets();
 void bind_ui_mounted_surface(int handle, uint32_t surface, uint32_t generation);
 bool flush_ui_pointer_inbox(int handle);
 

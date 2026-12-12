@@ -1,11 +1,11 @@
 import { type Location, type Navigation } from "./navigation.js";
-import { Protected, Screen, type LayoutNavigatorProps, type ScreenEntry, type UseStackResult } from "./Stack.js";
+import { type ScreenSet } from "./routeRenderContext.js";
+import { Protected, Screen, type LayoutNavigatorProps, type ScreenEntry } from "./Stack.js";
 import { type StackFrame } from "./stackState.js";
 import type { UITabBarController } from "../../native/apple/sdk/ios-types/UIKit.js";
 import type { NativeHandleCallback } from "../platform/nativeHandle.ios.js";
 import type { RouteModule } from "../../../one-route-manifest/src/manifest.js";
-export type UseTabsResult = UseStackResult;
-export interface TabsHostProps extends UseStackResult {
+export interface TabsHostProps extends ScreenSet {
     visited: ScreenEntry[];
     select(name: string, immediate?: boolean): void;
     targets: ReadonlyMap<string, string>;
@@ -21,10 +21,8 @@ interface TabsLayoutProps extends LayoutNavigatorProps {
     compactTabNames?: readonly string[];
     onNativeHandle?: NativeHandleCallback<UITabBarController>;
 }
-export declare const TabsContext: import("react").Context<UseStackResult | undefined>;
 export { TabsHostContext } from "./tabsHostContext.js";
-export declare function useTabs(): UseTabsResult;
-export declare function useVisitedScreens(value: UseStackResult | undefined, web?: boolean): ScreenEntry[];
+export declare function useVisitedScreens(value: ScreenSet | undefined, web?: boolean): ScreenEntry[];
 export declare function useTabLayout(props: LayoutNavigatorProps, native?: boolean): {
     tabs: {
         value: {

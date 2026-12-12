@@ -187,31 +187,16 @@ type ItemsProps<T> = Pick<
   retainExits?: boolean
 }
 
-export function ListItems<T>({
+function useListModel<T>({
   data,
   keyExtractor,
-  renderItem,
   estimate,
   lead = 2,
   followEnd = false,
   pinnedIndices = NO_PINS,
   initialCount = 0,
-  rowStyle,
-  contentRef,
-  measureIndices,
-  onWindowCommit,
-  nativeContainer,
   initialIndex = 0,
   retainInitialCount = 0,
-  prefetchLookahead = 0,
-  onPrefetch,
-  onRange,
-  onRowFrame,
-  windowed = true,
-  motion,
-  followThreshold,
-  decorateRow,
-  onProjection,
   retainExits,
 }: ItemsProps<T>) {
   if (!Number.isInteger(initialCount) || initialCount < 0)
@@ -232,29 +217,43 @@ export function ListItems<T>({
     model = listModel(data, keyExtractor, estimate, lead, followEnd, current)
     setCurrent(model)
   }
-  return h(ListWindow<T>, {
-    model,
-    renderItem,
-    rowStyle,
-    onRowFrame,
-    initialCount,
-    initialIndex,
-    contentRef,
-    measureIndices,
-    onWindowCommit,
-    nativeContainer,
-    retainInitialCount,
-    prefetchLookahead,
-    onPrefetch,
-    pinnedIndices,
-    onRange,
-    windowed,
-    motion,
-    followThreshold,
-    decorateRow,
-    onProjection,
-    retainExits,
+  const pinned = useMemo(() => {
+    const indices = new Set<number>()
+    for (let index = 0; index < Math.min(model.keys.length, retainInitialCount); ++index)
+      indices.add(index)
+    for (const index of pinnedIndices) {
+      if (!Number.isInteger(index) || index < 0)
+        throw new Error('invalid pinned list index')
+      if (index < model.keys.length) indices.add(index)
+    }
+    return indices
+  }, [model.keys.length, pinnedIndices, retainInitialCount])
+  const [mounted, setMounted] = useState(() => {
+    const rows = new Set(pinned)
+    const end = Math.min(model.keys.length, initialIndex + initialCount)
+    for (let index = initialIndex; index < end; ++index) rows.add(index)
+    const indices: readonly number[] = [...rows].sort((a, b) => a - b)
+    return { model: model.keys, rows: indices, first: initialIndex, end }
   })
+  const [removed, setRemoved] = useState(new Map<string, { item: T; index: number }>())
+  if (!retainExits && removed.size) setRemoved(new Map())
+  if (retainExits && current.keys !== model.keys) {
+    let exiting = removed
+    for (let index = mounted.first; index < mounted.end; index++) {
+      const key = mounted.model[index]
+      if (key === undefined || model.positions.has(key) || removed.has(key)) continue
+      const oldIndex = current.positions.get(key)
+      if (oldIndex === undefined) continue
+      if (exiting === removed) exiting = new Map(removed)
+      exiting.set(key, { item: current.data[oldIndex]!, index: oldIndex })
+    }
+    if (exiting !== removed) setRemoved(exiting)
+  }
+  return { model, pinned, mounted, setMounted, removed, setRemoved }
+}
+
+export function ListItems<T>(props: ItemsProps<T>) {
+  return h(ListWindow<T>, { ...props, ...useListModel(props) })
 }
 
 const WindowRow = memo(function WindowRow<T>({
@@ -317,61 +316,29 @@ const WindowRow = memo(function WindowRow<T>({
 
 function ListWindow<T>({
   model,
+  pinned,
+  mounted,
+  setMounted,
+  removed,
+  setRemoved,
   renderItem,
   rowStyle,
   onRowFrame,
-  initialCount,
   contentRef,
   measureIndices,
   onWindowCommit,
   nativeContainer,
-  initialIndex,
-  retainInitialCount,
-  prefetchLookahead,
+  prefetchLookahead = 0,
   onPrefetch,
   onRange,
-  windowed,
+  windowed = true,
   motion,
   followThreshold,
   decorateRow,
   onProjection,
   retainExits,
-  pinnedIndices = NO_PINS,
-}: {
-  model: Model<T>
-  renderItem: (item: T, index: number) => ReactNode
-  rowStyle?: readonly StyleEntry[]
-  onRowFrame?: (index: number, event: PeachFrameEvent) => void
-  initialCount: number
-  contentRef?: Ref<PeachInstance>
-  onWindowCommit?: (indices: readonly number[]) => void
-  measureIndices?: readonly number[]
-  nativeContainer?: ItemsProps<T>['nativeContainer']
-  initialIndex: number
-  retainInitialCount: number
-  prefetchLookahead: number
-  onPrefetch?: (indices: readonly number[]) => void
-  pinnedIndices?: readonly number[]
-  onRange?: (event: PeachListRangeEvent) => void
-  windowed: boolean
-  motion?: CoreListProps['motion']
-  followThreshold?: CoreListProps['followThreshold']
-  decorateRow?: ItemsProps<T>['decorateRow']
-  onProjection?: ItemsProps<T>['onProjection']
-  retainExits?: boolean
-}) {
+}: ItemsProps<T> & ReturnType<typeof useListModel<T>>) {
   const core = useContext(CoreContext)
-  const pinned = useMemo(() => {
-    const indices = new Set<number>()
-    for (let index = 0; index < Math.min(model.keys.length, retainInitialCount); ++index)
-      indices.add(index)
-    for (const index of pinnedIndices) {
-      if (!Number.isInteger(index) || index < 0)
-        throw new Error('invalid pinned list index')
-      if (index < model.keys.length) indices.add(index)
-    }
-    return indices
-  }, [model.keys.length, pinnedIndices, retainInitialCount])
   const listProps = useMemo(
     () => ({
       ...model.props,
@@ -397,29 +364,6 @@ function ListWindow<T>({
       windowed,
     ],
   )
-  const [mounted, setMounted] = useState(() => {
-    const rows = new Set(pinned)
-    const end = Math.min(model.keys.length, initialIndex + initialCount)
-    for (let index = initialIndex; index < end; ++index) rows.add(index)
-    const indices: readonly number[] = [...rows].sort((a, b) => a - b)
-    return { model: model.keys, rows: indices, first: initialIndex, end }
-  })
-  const [lastModel, setLastModel] = useState(model)
-  const [removed, setRemoved] = useState(new Map<string, { item: T; index: number }>())
-  if (!retainExits && removed.size) setRemoved(new Map())
-  if (retainExits && lastModel !== model) {
-    if (lastModel.keys !== model.keys) {
-      const exiting = new Map(removed)
-      for (let index = mounted.first; index < mounted.end; index++) {
-        const key = mounted.model[index]
-        const oldIndex = key === undefined ? undefined : lastModel.positions.get(key)
-        if (key !== undefined && oldIndex !== undefined && !model.positions.has(key))
-          exiting.set(key, { item: lastModel.data[oldIndex]!, index: oldIndex })
-      }
-      if (exiting.size !== removed.size) setRemoved(exiting)
-    }
-    setLastModel(model)
-  }
   const onListRange = useCallback(
     (event: PeachListRangeEvent) => {
       const planOnly = (event.sequence & PLAN_ONLY) !== 0
@@ -458,7 +402,7 @@ function ListWindow<T>({
       if (rows) startTransition(() => publish(rows))
       if (!urgent && !rows && !planOnly) publish()
     },
-    [core, model, onPrefetch, onRange, retainExits, windowed],
+    [core, model, onPrefetch, onRange, retainExits, setMounted, setRemoved, windowed],
   )
   let indices = mounted.rows
   if (windowed && mounted.model !== model.keys) {

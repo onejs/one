@@ -149,49 +149,51 @@ export async function createDevSsr(options: {
     devtools === true || (devtools !== false && devtools.inspector !== false)
   // bun's runtime resolver fails inside a compiled one and then fails the bundle that
   // follows, so edges resolve like the client engine's
-  const resolveImport = createModuleResolver()({
-    conditionNames: [
-      ...(options.oneOptions.bun?.conditions ?? []),
-      'bun',
-      'node',
-      'import',
-      'default',
-    ],
-    extensions: ['.tsx', '.ts', '.jsx', '.js', '.mjs', '.cjs', '.json'],
-    mainFields: ['module', 'main'],
-  })
+  const resolveImport =
+    options.watch === false
+      ? undefined
+      : createModuleResolver()({
+          conditionNames: [
+            ...(options.oneOptions.bun?.conditions ?? []),
+            'bun',
+            'node',
+            'import',
+            'default',
+          ],
+          extensions: ['.tsx', '.ts', '.jsx', '.js', '.mjs', '.cjs', '.json'],
+          mainFields: ['module', 'main'],
+        })
   const platformFiles = webPlatform(
     root,
     options.oneOptions.config?.tsConfigPaths !== false,
   )
-  const plugins = trackModuleGraph(
-    [
-      ...(await userBunPlugins(options.oneOptions.bun?.plugins, root, 'bun')),
-      ...(options.plugins ?? []),
-      ...(inspector ? [sourceInspector(root)] : []),
-      environmentAliases(root, options.oneOptions.alias),
-      loaderClient(root, routerRoot, options.oneOptions.alias, platformFiles),
-      createWebBackground({ root, development: true }).plugin,
-      createServerCss(),
-      postcssPlugin(root, 'development'),
-      loaderSearchSchemas(root, routerRoot, () => discoverRoutes().info.manifest),
-      environmentGuard(options.oneOptions.environmentGuards),
-      imageData(root, options.publicDir ?? 'public'),
-      importMetaGlob(root, options.oneOptions.config?.tsConfigPaths !== false),
-      rawResource(root, options.publicDir),
-      resources.plugin,
-      createServerFileUrls(true).plugin,
-      webAliases(renderer),
-      platformFiles,
-      ...environment.plugins,
-    ],
-    graph,
-    (specifier, importer) => {
-      const { path, error } = resolveImport(importer, specifier)
-      if (!path) throw new Error(error ?? `${specifier} is ignored in ${importer}`)
-      return path
-    },
-  )
+  const serverPlugins = [
+    ...(await userBunPlugins(options.oneOptions.bun?.plugins, root, 'bun')),
+    ...(options.plugins ?? []),
+    ...(inspector ? [sourceInspector(root)] : []),
+    environmentAliases(root, options.oneOptions.alias),
+    loaderClient(root, routerRoot, options.oneOptions.alias, platformFiles),
+    createWebBackground({ root, development: true }).plugin,
+    createServerCss(),
+    postcssPlugin(root, 'development'),
+    loaderSearchSchemas(root, routerRoot, () => discoverRoutes().info.manifest),
+    environmentGuard(options.oneOptions.environmentGuards),
+    imageData(root, options.publicDir ?? 'public'),
+    importMetaGlob(root, options.oneOptions.config?.tsConfigPaths !== false),
+    rawResource(root, options.publicDir),
+    resources.plugin,
+    createServerFileUrls(true).plugin,
+    webAliases(renderer),
+    platformFiles,
+    ...environment.plugins,
+  ]
+  const plugins = resolveImport
+    ? trackModuleGraph(serverPlugins, graph, (specifier, importer) => {
+        const { path, error } = resolveImport(importer, specifier)
+        if (!path) throw new Error(error ?? `${specifier} is ignored in ${importer}`)
+        return path
+      })
+    : serverPlugins
   const scratch = join(root, '.one')
   await mkdir(scratch, { recursive: true })
   const outdir = await mkdtemp(join(scratch, 'dev-ssr-'))

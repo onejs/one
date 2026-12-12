@@ -116,7 +116,7 @@ export class Path {
   constructor(build?: (path: Path) => void) {
     if (build !== undefined) {
       if (typeof build !== 'function')
-        throw new Error('Swift.Path takes a function of the path')
+        throw new Error('iOS.Path takes a function of the path')
       build(this)
     }
   }
@@ -185,9 +185,9 @@ export class Path {
   ) {
     const c = point('Path.addArc center', center)
     const r = finite('Path.addArc radius', radius)
-    if (r < 0) throw new Error('Swift.Path.addArc radius must be zero or more')
+    if (r < 0) throw new Error('iOS.Path.addArc radius must be zero or more')
     if (typeof clockwise !== 'boolean')
-      throw new Error('Swift.Path.addArc clockwise must be a boolean')
+      throw new Error('iOS.Path.addArc clockwise must be a boolean')
     this.elements.push({
       t: 'arc',
       cx: c.x,
@@ -215,10 +215,10 @@ export class Path {
     const w = finite('Path.addRoundedRect cornerSize width', cornerSize?.width)
     const h = finite('Path.addRoundedRect cornerSize height', cornerSize?.height)
     if (w < 0 || h < 0)
-      throw new Error('Swift.Path.addRoundedRect cornerSize must be zero or more')
+      throw new Error('iOS.Path.addRoundedRect cornerSize must be zero or more')
     if (!roundedCornerStyles.includes(style))
       throw new Error(
-        `Swift.Path.addRoundedRect style must be one of ${roundedCornerStyles.join(', ')}`,
+        `iOS.Path.addRoundedRect style must be one of ${roundedCornerStyles.join(', ')}`,
       )
     this.elements.push({
       t: 'roundedRect',
@@ -246,7 +246,7 @@ export class Path {
 
   private requireCurrentPoint(method: string) {
     if (!this.hasCurrentPoint)
-      throw new Error(`Swift.Path.${method} needs a current point; call move(to) first`)
+      throw new Error(`iOS.Path.${method} needs a current point; call move(to) first`)
   }
 }
 
@@ -263,7 +263,7 @@ export function Gradient(
   input: readonly ColorValue[] | { stops: readonly GradientStop[] },
 ): Gradient {
   if (Array.isArray(input)) {
-    if (input.length === 0) throw new Error('Swift.Gradient needs at least one color')
+    if (input.length === 0) throw new Error('iOS.Gradient needs at least one color')
     return {
       stops: input.map((color: ColorValue, index) => ({
         color,
@@ -273,7 +273,7 @@ export function Gradient(
   }
   const stops = input && 'stops' in input ? input.stops : undefined
   if (!Array.isArray(stops) || stops.length === 0)
-    throw new Error('Swift.Gradient needs colors or at least one stop')
+    throw new Error('iOS.Gradient needs colors or at least one stop')
   return { stops }
 }
 

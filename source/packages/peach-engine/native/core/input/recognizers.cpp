@@ -323,6 +323,16 @@ void retireNode(CoreState& coreState, Table& table, int slot) {
     for (const uint32_t index : owned.mapped()) freeSlot(coreState, table, index);
 }
 
+bool pressable(const Table& table, int slot) {
+  const auto owned = table.byNode.find(slot);
+  return owned != table.byNode.end() &&
+      std::ranges::any_of(owned->second, [&](uint32_t index) {
+        const auto kind = table.slots[index].kind;
+        return kind == PEACH_RECOGNIZER_TAP || kind == PEACH_RECOGNIZER_LONG_PRESS ||
+            kind == PEACH_RECOGNIZER_NATIVE_VIEW;
+      });
+}
+
 void domGestures(CoreState& coreState, Table& table, peach::input::PointerArena& input, int slot,
                  bool tap, bool hold) {
   using peach::input::gesture::Kind;

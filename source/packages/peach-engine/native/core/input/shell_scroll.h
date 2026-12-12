@@ -90,6 +90,7 @@ int shell_surface_handle(int owner, std::string_view surface);
 int shell_pointer_claim(int owner, int surface, double pointer);
 std::optional<ShellOwner> shell_pointer_owner(int owner, int surface, double pointer);
 bool abandon_shell_pointer(int owner, const ShellOwner& entry, double pointer);
+bool confirm_shell_pointer(int owner, const ShellOwner& entry, double pointer);
 bool has_pending_shell_effects(int owner);
 
 inline constexpr uint32_t kNotifyScrollWorklets = 1u << 0;

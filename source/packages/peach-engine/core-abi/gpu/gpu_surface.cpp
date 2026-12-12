@@ -296,14 +296,15 @@ static bool applyPending(Surface& s) {
 
 static void submitCoreFrame(Surface& s, WGPUTexture target, uint32_t width, uint32_t height) {
   s.views.clear();
+  WGPUTexture single = nullptr;
   for (uint32_t id : s.rowBackings) {
     const auto found = s.backings.find(id);
+    if (found != s.backings.end()) single = found->second.texture.Get();
     s.views.push_back(found == s.backings.end() ? nullptr : found->second.view.Get());
   }
-  const auto single = s.rowBackings.size() == 1 ? s.backings.find(s.rowBackings.front()) : s.backings.end();
   const auto encoder = s.device.CreateCommandEncoder();
   s.program->encode(encoder.Get(), target, width, height, s.rows, s.views, s.tree.materials(),
-                    s.tree.content(), single != s.backings.end() ? single->second.texture.Get() : nullptr);
+                    s.tree.content(), single);
   const auto commands = encoder.Finish();
   s.queue.Submit(1, &commands);
 }

@@ -32,6 +32,7 @@ import {
   useRouteScope,
   type RouteViewProps,
 } from './routeContext'
+import { NavigatorScreensContext, type ScreenSet } from './routeRenderContext'
 import {
   StackHeader,
   StackSearchBar,
@@ -305,17 +306,9 @@ export function NavigatorScreenListeners({ screens }: { screens: ScreenEntry[] }
   )
 }
 
-export interface UseStackResult {
-  screens: ScreenEntry[]
-  focused: ScreenEntry
-}
-
-export const StackContext = /* @__PURE__ */ createContext<UseStackResult | undefined>(
-  undefined,
-)
 export const StackHostContext = /* @__PURE__ */ createContext<
   | ComponentType<
-      UseStackResult & {
+      ScreenSet & {
         dismissTo(key: string, completedNatively: boolean): void
         stagedCard?: { screen: ScreenEntry; active: boolean }
         onNativeHandle?: NativeHandleCallback<UINavigationController>
@@ -323,12 +316,6 @@ export const StackHostContext = /* @__PURE__ */ createContext<
     >
   | undefined
 >(undefined)
-
-export function useStack(): UseStackResult {
-  const state = useContext(StackContext)
-  if (!state) throw new Error('useStack requires a mounted Stack')
-  return state
-}
 
 function canonicalScreenDeclarations<T>(
   declarations: Map<string, T>,
@@ -432,7 +419,7 @@ export function NavigatorScreens({
   screens,
   focused,
   inactive,
-}: UseStackResult & { inactive: InactiveMode }) {
+}: ScreenSet & { inactive: InactiveMode }) {
   return screens.map((screen) => (
     <InactiveBoundary
       key={screen.key}
@@ -569,13 +556,10 @@ export function useStackLayout(props: LayoutNavigatorProps) {
           : resolved
       const override = overrides.get(frame.key)
       const options = override ? { ...baseOptions, ...override } : baseOptions
+      const info = { name: frame.name, params, href, isFocused, options }
       return {
         key: String(frame.key),
-        name: frame.name,
-        params,
-        href,
-        isFocused,
-        options,
+        ...info,
         listeners: screen?.listeners,
         onNativeHandle: screen?.onNativeHandle,
         zoom,
@@ -587,6 +571,7 @@ export function useStackLayout(props: LayoutNavigatorProps) {
             screenKey={frame.key}
             focused={isFocused}
             paramDefaults={initialParams}
+            screen={info}
           />
         ),
       }
@@ -988,7 +973,7 @@ function LayoutStack(props: StackLayoutProps) {
   )
 
   return (
-    <StackContext value={effectiveValue}>
+    <NavigatorScreensContext value={effectiveValue}>
       <NavigatorScreenListeners screens={listenerScreens} />
       {parentTabStackValue ? (
         <ParentTabStackContext value={parentTabStackValue}>
@@ -997,7 +982,7 @@ function LayoutStack(props: StackLayoutProps) {
       ) : (
         hostElement
       )}
-    </StackContext>
+    </NavigatorScreensContext>
   )
 }
 

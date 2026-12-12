@@ -115,7 +115,11 @@ struct ListMotion {
   Drivers config;
   std::array<bool, PEACH_LIST_CHANGES> report{};
   std::unordered_map<uint64_t, RowPosition> before;
-  struct Insertion { uint32_t index; peach_list_change kind; };
+  struct Insertion {
+    uint32_t index;
+    peach_list_change kind;
+    double shift = 0, speed = 0;
+  };
   std::unordered_map<uint64_t, Insertion> inserted;
   std::unordered_set<uint64_t> moved;
   std::vector<uint64_t> removed;
@@ -155,7 +159,8 @@ struct Track {
     return from * (1 - progress);
   }
   double retarget(double delta, double time, const Driver& source,
-                  const std::shared_ptr<LinkedProgress>& progress = nullptr) {
+                  const std::shared_ptr<LinkedProgress>& progress = nullptr,
+                  double initialSpeed = 0) {
     const bool carried = active(time);
     double speed;
     from = delta + sample(time, &speed);
@@ -165,7 +170,7 @@ struct Track {
     start = time;
     const auto& p = *source;
     if (p[0] == peach_motion::kSpring) {
-      if (!carried) speed = -from * p[7];
+      if (!carried) speed = initialSpeed;
       duration = p[8];
       curve.emplace(from, p[4], p[5], p[6], speed ? speed : -from * p[7], 0, true);
     } else if (p[0] == peach_motion::kTimed) duration = p[4];
@@ -1197,19 +1202,26 @@ void present(Lists& lists, Host& host) {
     };
     const double corrected = list.following ? immediateBefore(list.count)
         : immediateBefore(list.anchorIndex);
-    // an inserted row rides with the survivor above it, so a list holding its end
-    // reveals the row from the old end instead of over the rows still settling
-    const auto survivorShift = [&](uint32_t index) {
+    // seed inserts from the survivor's presentation before any row retargets
+    for (auto& [key, insertion] : motion.inserted) {
+      if (!animate) break;
+      if (!next.contains(key)) continue;
+      insertion.shift = insertion.speed = 0;
+      auto index = insertion.index;
       while (index-- > 0) {
         const uint64_t key = list.keys[index];
         if (motion.inserted.contains(key)) continue;
         const auto now = next.find(key);
         const auto old = motion.before.find(key);
         if (now == next.end() || old == motion.before.end() || old->second.slot != now->second.slot) break;
-        return old->second.start - motion.offset - (now->second.start - offset) + immediateBefore(index) - corrected;
+        insertion.shift = old->second.start - motion.offset - (now->second.start - offset) +
+            immediateBefore(index) - corrected;
+        const auto running = lists.presenting.find(now->second.slot);
+        if (running != lists.presenting.end())
+          insertion.shift += running->second.position.sample(time, &insertion.speed);
+        break;
       }
-      return 0.0;
-    };
+    }
     const auto displacementLink = displacement && displacement->front() == 6 && displacementRow >= 0
         ? std::make_shared<LinkedProgress>() : nullptr;
     for (const auto& [key, row] : next) {
@@ -1235,10 +1247,12 @@ void present(Lists& lists, Host& host) {
               ? displacementLink : std::make_shared<LinkedProgress>();
       if (!driver && !observed && !returning) continue;
       const auto& binding = lists.rows.at(row.slot);
+      const auto insertion = motion.inserted.find(key);
+      const auto* entry = !returning && !same && insertion != motion.inserted.end() ? &insertion->second : nullptr;
       const double shift = returning ? binding.exitY - (row.start - offset)
           : same ? old->second.start - motion.offset - (row.start - offset) +
               immediateBefore(row.index) - corrected
-          : kind == PEACH_LIST_MOVE || kind == PEACH_LIST_RESIZE ? 0 : survivorShift(row.index);
+          : entry ? entry->shift : 0;
       const double clip = returning ? row.extent - binding.exitExtent
           : same ? (ownDriver ? row.extent - old->second.extent : 0) : row.extent;
       const bool project = driver && std::abs(shift) <= viewport &&
@@ -1256,7 +1270,8 @@ void present(Lists& lists, Host& host) {
         animation.linked = linked;
         announce(row.slot, animation, kind);
       }
-      if (project && std::abs(shift) >= 0.01) animation.position.retarget(shift, time, driver, linked);
+      if (project && std::abs(shift) >= 0.01)
+        animation.position.retarget(shift, time, driver, linked, entry ? entry->speed : 0);
       if (project && std::abs(clip) >= 0.01) {
         const double hidden = animation.clip.retarget(clip, time, driver, linked);
         animation.fadeOrigin = hidden + animation.fade(hidden - clip);

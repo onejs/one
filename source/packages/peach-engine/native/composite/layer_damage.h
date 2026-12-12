@@ -8,6 +8,7 @@
 namespace peach_composite {
 bool presentationLayerHosted(int slot);
 bool damagePromotedContents(int owner, int slot, const peach_damage::Damage& local);
+void damagePromotedSubtree(int owner, int slot);
 bool damageChrome(int owner, int accumulator, int slot, const peach_damage::Damage& local);
 bool updateScrollIndicatorChrome(int owner, int slot);
 void retirePresentationBoundary(peach_node node);

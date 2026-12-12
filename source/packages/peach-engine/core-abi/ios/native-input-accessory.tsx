@@ -26,6 +26,7 @@ export function NativeInputAccessory({
   return (
     <NativeContainer
       kind="inputAccessory"
+      pressKeepsFocus
       controller={controller}
       pointerEvents={visible ? 'auto' : 'none'}
       style={[style, { position: 'absolute', bottom: 0, left: 0, zIndex: 1000 }]}

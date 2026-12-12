@@ -66,6 +66,7 @@ enum RecordFlags {
   kRotationUsesArrivingFrame = 1u << 28,
   kImportedReactChild = 1u << 29,
   kFieldPlaceholder = 1u << 30,
+  kImportedFabricDrawnByParent = 1u << 31,
   kReactAuthoredRecord = kAuthoredChildren | kImportedReactChild,
   kGeneratedRecord = kGeneratedBefore | kGeneratedAfter | kGeneratedContent |
       kGeneratedMarker | kGeneratedPlaceholder | kGeneratedFirstLetter

@@ -1365,6 +1365,8 @@ peach_status Txn::stagePayloadVerified(uint32_t type, peach_node node, uint32_t 
                                        const void* bytes, size_t length, bool fromPacket) {
   auto& storage = payloads_.bytes;
   const auto* data = static_cast<const uint8_t*>(bytes);
+  // payload records are read as double lanes, so each starts on an 8-byte boundary
+  if (!fromPacket) storage.resize((storage.size() + 7) & ~size_t(7));
   const size_t offset = fromPacket ? size_t(data - packet_) : storage.size();
   if (length > UINT32_MAX - offset) {
     refuse(peach_trace::kPayloadTooLarge, commands_.size(), static_cast<int32_t>(Op::payload), node,

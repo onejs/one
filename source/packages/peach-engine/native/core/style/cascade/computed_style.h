@@ -103,6 +103,8 @@ struct ComputedGroup {
 struct PaintColorValue {
   Color color;
   ValueTokens currentColorExpression;
+
+  bool operator==(const PaintColorValue&) const = default;
 };
 
 struct SvgPaint {
@@ -121,7 +123,11 @@ struct SvgPaint {
   std::optional<std::vector<LengthPair>> dashes;
   std::optional<double> fillOpacity, strokeOpacity;
   std::optional<bool> alphaMask;
+
+  bool operator==(const SvgPaint&) const = default;
 };
+
+bool sameSvgPaint(const SvgPaint* before, const SvgPaint* after);
 
 struct AnimatedBackground {
   ValueTokens source;

@@ -20,7 +20,7 @@ export function installGlobals() {
   }
 }
 
-export function headlessStubs(options: OpenOptions) {
+export function headlessStubs(options: OpenOptions, kernels: ReadonlyMap<string, Blob>) {
   const data = new Map(Object.entries(options.storage ?? {}))
   let clipboard = options.clipboard ?? ''
   const origin = 'http://one.test'
@@ -57,11 +57,15 @@ export function headlessStubs(options: OpenOptions) {
       confirm: () => options.confirm ?? false,
       prompt: () => options.prompt ?? null,
       async fetch(input: string | URL | Request, init?: RequestInit) {
-        const target = new URL(input instanceof Request ? input.url : input, url).href
+        const asset = new URL(input instanceof Request ? input.url : input, url)
+        const target = asset.href
         const signal =
           init?.signal ?? (input instanceof Request ? input.signal : undefined)
         signal?.throwIfAborted()
         if (target.startsWith('data:')) return readData(target, init)
+        const kernel = asset.origin === origin && kernels.get(asset.pathname)
+        if (kernel)
+          return new Response(kernel, { headers: { 'Content-Type': 'application/wasm' } })
         const response = mocks.get(target)
         if (!response) throw new TypeError(`No one/test fetch stub for ${target}`)
         return new Response(response.body, response)

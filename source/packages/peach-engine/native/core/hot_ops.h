@@ -102,7 +102,6 @@ enum Op : int {
   kInputRing = 138,
   kShellChrome = 139,
   kShellGesture = 140,
-  kMirrorMapper = 141,
   kScrollPresRevision = 142,
   kAppContent = 143,
   kBindFollowBanks = 144,

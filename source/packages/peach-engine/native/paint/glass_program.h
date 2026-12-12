@@ -266,15 +266,16 @@ class GlassPrograms {
     bool hasProgram(int slot, double tag, double width, double height) const {
         return hasProgram(slot, tag) && programs_[slot]->w == width && programs_[slot]->h == height;
     }
-    bool hasImportedRegularGlass(int slot, double tag) const {
+    bool hasRegularGlass(int slot, double tag) const {
         return hasProgram(slot, tag) && std::ranges::any_of(programs_[slot]->ops,
-            [](const Operation& op) { return op.publishedFlattening >= 0; });
+            &Operation::regularGlass);
     }
-    void applyImportedCover(int slot, double progress) {
+    void applyCover(int slot, double progress) {
         for (auto& op : programs_[slot]->ops) {
-            if (op.publishedFlattening >= 0)
-                op.values[peach_glass_input::kUIKitCoveredFlattening] =
-                    progress > 0 ? progress : op.publishedFlattening;
+            if (!op.regularGlass()) continue;
+            auto& value = op.values[peach_glass_input::kUIKitCoveredFlattening];
+            if (op.baseFlattening < 0) op.baseFlattening = value;
+            value = progress > 0 ? progress : op.baseFlattening;
         }
     }
     bool hasAdaptiveInk(int slot, double tag) const {
@@ -707,7 +708,8 @@ class GlassPrograms {
         double x = 0, y = 0, w = 0, h = 0;
         std::vector<double> values;
         sk_sp<SkRuntimeEffect> effect, ink;
-        double publishedFlattening = -1;
+        double baseFlattening = -1;
+        bool regularGlass() const { return kind == UIKit && values[0] == 0; }
     };
     struct Program {
         bool hasRect = false;
@@ -1988,6 +1990,9 @@ inline std::vector<double> GlassPrograms::packet(int slot) const {
                               double(op.values.size())});
         const size_t start = out.size();
         out.insert(out.end(), op.values.begin(), op.values.end());
+        // a sheet's cover belongs to the presentation clock of each renderer.
+        if (op.baseFlattening >= 0)
+            out[start + peach_glass_input::kUIKitCoveredFlattening] = op.baseFlattening;
         if (op.kind == Refract) {
             int effect = 1;
             while (effect <= 3 && packetEffect(effect) != op.effect) ++effect;
@@ -2048,8 +2053,6 @@ inline bool GlassPrograms::receive(const uint8_t* bytes, size_t length, int slot
         if (program) {
             Operation op{kind, data[at + 1] != 0, data[at + 2], data[at + 3], data[at + 4],
                          data[at + 5], {values, values + count}, std::move(effect), nullptr};
-            if (kind == UIKit && values[0] == 0)
-                op.publishedFlattening = values[peach_glass_input::kUIKitCoveredFlattening];
             if (kind == Refract && values[23]) op.ink = adaptiveForegroundEffect();
             program->ops.push_back(std::move(op));
         }

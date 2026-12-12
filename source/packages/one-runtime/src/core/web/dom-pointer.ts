@@ -340,6 +340,13 @@ export class DOMPointers<Node extends DOMPathNode> {
     for (const run of this.afterRelease.splice(0)) run()
   }
 
+  // whether the app cancelled the mousedown a touch's tap synthesizes, whose
+  // default moves focus
+  tapPrevented(pointer: number) {
+    const stream = this.streams.get(pointer)
+    return Boolean(stream && (stream.touchPrevented || stream.downPrevented))
+  }
+
   // a tap's compatibility mouse events then its click, after the touch's own
   // events: the core reports the tap before the touch's end
   tap(

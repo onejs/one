@@ -86,6 +86,8 @@ struct Rect {
     bool has = false;
 };
 
+Rect lastPaintClip(int id);
+
 inline Rect box(double left, double top, double right, double bottom) {
     return Rect{left, top, right, bottom, true};
 }

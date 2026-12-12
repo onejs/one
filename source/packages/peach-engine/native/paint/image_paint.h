@@ -39,7 +39,7 @@ enum Lane {
     kAlpha = 29,          // the load fade
     kTint = 30,           // SrcIn tint rgba, alpha below 0 for none
     kMultiplier = 34,     // a native color multiplier's rgb
-    kSampling = 37,       // 0 automatic, 1 linear, 2 nearest
+    kSampling = 37,       // 0 automatic, 1 linear, 2 nearest, 3 nearest magnification
     kPending = 38,        // device scale a recording's replay applies, else 1
     kDpr = 39,
     kWireInk = 40,
@@ -110,6 +110,8 @@ enum Flag {
     kPremultiply = 8192,  // sample unpremultiplied pixels premultiplied
     kContentsCenter = 16384,  // kSlices stores x, y, width, height
 };
+
+inline constexpr int kNearestMagnification = 3;
 
 // what the draw sampled with; kSampleNone drew nothing
 enum Sampling {

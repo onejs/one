@@ -51,6 +51,7 @@ export interface NativeDevHost {
     nativeRevision?: string;
     reload: () => void;
     error: (message: string) => void;
+    status?: (text?: string) => void;
     evaluateChunk?: (code: string) => Promise<void>;
     connectConsole?: (socket: WebSocket) => void;
     onConnect?: (disconnect: () => void) => void;
@@ -86,5 +87,7 @@ export type NativeUpdate = {
 } | {
     type: 'error';
     message: string;
+} | {
+    type: 'building';
 };
 

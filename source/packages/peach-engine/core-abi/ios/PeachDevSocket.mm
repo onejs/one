@@ -5,6 +5,7 @@
   NSURLSessionWebSocketTask* _task;
   void (^_event)(NSDictionary* event);
   BOOL _closed;
+  BOOL _failurePending;
 }
 - (instancetype)initWithURL:(NSURL*)url protocols:(NSArray<NSString*>*)protocols
                       event:(void (^)(NSDictionary* event))event {
@@ -23,7 +24,7 @@
   [_task receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage* message, NSError* error) {
     dispatch_async(dispatch_get_main_queue(), ^{
       PeachDevSocket* owner = weakSelf;
-      if (!owner || owner->_closed) return;
+      if (!owner || owner->_closed || owner->_failurePending) return;
       if (error) { [owner failed:error]; return; }
       if (message.type != NSURLSessionWebSocketMessageTypeString) {
         [owner close:1003 reason:@"the native development connection accepts text messages"];
@@ -35,11 +36,20 @@
   }];
 }
 - (void)failed:(NSError*)error {
-  if (_closed) return;
-  _event(@{@"type": @"error", @"message": error.localizedDescription});
-  [self close:1006 reason:error.localizedDescription];
+  if (_closed || _failurePending) return;
+  _failurePending = YES;
+  // localization can load bundles when the phone wakes with a disconnected socket.
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSString* reason = error.localizedDescription;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (self->_closed) return;
+      self->_event(@{@"type": @"error", @"message": reason});
+      [self close:1006 reason:reason];
+    });
+  });
 }
 - (void)send:(NSString*)message {
+  if (_closed || _failurePending) return;
   __weak PeachDevSocket* weakSelf = self;
   [_task sendMessage:[[NSURLSessionWebSocketMessage alloc] initWithString:message]
     completionHandler:^(NSError* error) {

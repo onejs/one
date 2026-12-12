@@ -79,9 +79,9 @@ export {
   useSafeAreaInsets,
 } from '../router/safeArea'
 export { Presentations } from '../router/Presentations'
-export { Stack, Protected, useStack, type StackScreenOptions } from '../router/Stack'
-export { NativeTabs, Tabs, useTabs } from '../router/Tabs'
-export { Split, useSplit } from '../router/Split'
+export { Stack, Protected, type StackScreenOptions } from '../router/Stack'
+export { NativeTabs, Tabs } from '../router/Tabs'
+export { Split } from '../router/Split'
 export { InactiveBoundary, useInactive } from '../router/inactive'
 export { useHeaderHeight } from '@one/runtime/ios/stack-header-contexts'
 export {

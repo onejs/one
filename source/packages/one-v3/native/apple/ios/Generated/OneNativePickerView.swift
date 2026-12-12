@@ -277,7 +277,8 @@ private final class PickerModel: ObservableObject {
         control.selectedSegmentIndex = targetIndex
       }
       control.isEnabled = next.isEnabled
-      control.selectedSegmentTintColor = next.tint
+      // swiftui's segmented style tints the control, never its selected segment.
+      control.tintColor = next.tint
       appliedSegmented = next
       updateDirectAccessibility()
     }

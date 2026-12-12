@@ -79,11 +79,19 @@ export function connectNativeDevServer(
     for (const message of pendingHot) socket.send(message)
     pendingHot.length = 0
   }
+  let refreshing: ReturnType<typeof setTimeout> | undefined
   socket.onmessage = (event) => {
     try {
       const message: unknown = JSON.parse(String(event.data))
       if (typeof message !== 'object' || message === null || !('type' in message)) {
         throw new Error(`invalid ${platform} HMR message`)
+      }
+      clearTimeout(refreshing)
+      host.status?.()
+      // most rebuilds land within a frame or two; only a slow one earns the status
+      if (message.type === 'building') {
+        refreshing = setTimeout(() => host.status?.('Refreshing…'), 300)
+        return
       }
       if (message.type === 'reload') {
         host.reload()
@@ -151,6 +159,7 @@ export function connectNativeDevServer(
     }
   }
   socket.onclose = () => {
+    clearTimeout(refreshing)
     if (platform === 'web') window.removeEventListener('__one:hot-send', sendHot)
     runtime.disconnect()
     host.error(`${platform} development connection closed; reload to reconnect`)

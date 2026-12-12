@@ -2,7 +2,9 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { createBunPlugin } from '@one/bundler/bun'
 import { frameworkModule } from '@one/bundler/framework-files'
+import { webAliases } from '@one/bundler/web-aliases'
 import { testSession } from './sdk'
 import type {
   Driver,
@@ -66,6 +68,12 @@ export async function runTests(
         target: 'bun',
         sourcemap: 'inline',
         plugins: [
+          createBunPlugin([webAliases()], {
+            name: 'client',
+            consumer: 'client',
+            mode: 'production',
+            platform: 'web',
+          }).plugin,
           {
             name: 'one:test-sdk',
             setup(builder) {

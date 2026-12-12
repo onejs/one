@@ -51,7 +51,9 @@ export function Tint({ backdrop }: { backdrop?: RefObject<HTMLCanvasElement | nu
 }
 ```
 
-With children, `sample_content(uv)` reads the children and is transparent outside their box. While `active` is true or a bound value is nonzero, the shader draws in place of the children. Set `prepare` ahead of time to keep the copy ready, and `overflow` to draw that many points past the children on every side. iOS captures static children once and reads a live camera every frame; Android reads only a live camera. On both, bound uniforms and `time` advance without running JavaScript per frame. The web, macOS and Linux draw the children unchanged. See [Camera preview](native/camera.md) for a live preview example.
+With children, `sample_content(uv)` reads the children and is transparent outside their box. While `active` is true or a bound value is nonzero, the shader draws in place of the children. Set `prepare` ahead of time to keep the copy ready, and `overflow` to draw that many points past the children on every side. iOS copies static children once the images inside them have decoded, copies them again whenever they change, and reads a live camera every frame; Android reads a live camera and draws other children unchanged. On both, bound uniforms and `time` advance without running JavaScript per frame. The web, macOS and Linux draw the children unchanged. See [Camera preview](native/camera.md) for a live preview example.
+
+`sample_content` takes the same `uv` as `shade`. With `overflow`, `uv` spans the grown box, `sample_content` is transparent past the children, and `uniforms.content` holds the children's box within it as `x`, `y`, `width` and `height` from 0 to 1.
 
 ```tsx components/Crumple.tsx
 import { type Value } from 'one'

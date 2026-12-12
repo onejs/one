@@ -1,5 +1,10 @@
 #include "walk_internal.h"
 
+#include "include/core/SkBitmap.h"
+#include "include/core/SkPixmap.h"
+#include "include/core/SkVertices.h"
+#include "src/core/SkLatticeIter.h"
+
 using namespace peach_walk;
 using namespace peach_scene;
 
@@ -423,6 +428,223 @@ sk_sp<SkImageFilter> contentShadowFilter(int slot, double& reach) {
 void clipOverflowBox(SkCanvas* canvas, int slot, double x, double y, double w, double h,
                      const double* radii, double shape, const double* widths, int axis);
 
+// a canvas rim's outer shadows, composited once into one mask in the box's own
+// space: an artboard draws one image under its hole where it drew each
+// layer's nine pieces, and every artboard of a size shares it
+struct RimShadowImage {
+    std::vector<double> key;
+    sk_sp<SkShader> mask;
+    sk_sp<SkVertices> vertices;
+};
+static std::vector<RimShadowImage> rimShadowImages;
+
+static int rimMaskApron(float at, int first, int last, int extent) {
+    return (first > 0 && at >= first ? 2 : 0) + (last < extent && at >= last ? 2 : 0);
+}
+
+static sk_sp<SkImage> padRimMask(SkSurface& surface, const SkIRect& center) {
+    if (center == SkIRect::MakeWH(surface.width(), surface.height()))
+        return surface.makeImageSnapshot();
+    SkPixmap mask;
+    if (!surface.peekPixels(&mask)) return nullptr;
+    const int width = mask.width(), height = mask.height();
+    const int paddedW = width + rimMaskApron(width, center.left(), center.right(), width);
+    const int paddedH = height + rimMaskApron(height, center.top(), center.bottom(), height);
+    SkBitmap padded;
+    if (!padded.tryAllocPixels(SkImageInfo::MakeA8(paddedW, paddedH))) return nullptr;
+    const int edges[] = {0, center.left(), center.right(), width};
+    for (int y = 0; y < height; ++y) {
+        const int outY = y + rimMaskApron(y, center.top(), center.bottom(), height);
+        const uint8_t* src = mask.addr8(0, y);
+        uint8_t* dst = padded.getAddr8(0, outY);
+        for (int i = 0; i < 3; ++i) {
+            const int first = edges[i], count = edges[i + 1] - first;
+            if (!count) continue;
+            // duplicate each side of a seam so bilinear sampling clamps within its patch.
+            if (first > 0) {
+                *dst++ = src[first - 1];
+                *dst++ = src[first];
+            }
+            dst = std::copy_n(src + first, count, dst);
+        }
+        if (y > 0 && (y == center.top() || y == center.bottom())) {
+            std::copy_n(padded.getAddr8(0, outY - 3), paddedW, padded.getAddr8(0, outY - 2));
+            std::copy_n(padded.getAddr8(0, outY), paddedW, padded.getAddr8(0, outY - 1));
+        }
+    }
+    padded.setImmutable();
+    return SkImages::RasterFromBitmap(padded);
+}
+
+static sk_sp<SkVertices> rimShadowVertices(const SkRect& bounds, const SkIRect& center,
+                                          int width, int height) {
+    if (!SkLatticeIter::Valid(width, height, center)) return nullptr;
+    struct Patch {
+        SkRect source;
+        SkRect dest;
+    };
+    std::array<Patch, 9> patches;
+    int count = 0;
+    SkLatticeIter lattice(width, height, center, bounds);
+    for (SkRect source, dest; lattice.next(&source, &dest);) {
+        if (!source.isEmpty() && !dest.isEmpty()) patches[count++] = {source, dest};
+    }
+
+    SkVertices::Builder mesh(SkVertices::kTriangles_VertexMode, count * 4, count * 6,
+                             SkVertices::kHasTexCoords_BuilderFlag);
+    if (!mesh.isValid()) return nullptr;
+    auto* positions = mesh.positions();
+    auto* samples = mesh.texCoords();
+    auto* indices = mesh.indices();
+    for (int i = 0; i < count; ++i) {
+        const auto& [src, dst] = patches[i];
+        const SkRect padded = src.makeOffset(
+                rimMaskApron(src.left(), center.left(), center.right(), width),
+                rimMaskApron(src.top(), center.top(), center.bottom(), height));
+        *positions++ = {dst.left(), dst.top()};
+        *positions++ = {dst.right(), dst.top()};
+        *positions++ = {dst.left(), dst.bottom()};
+        *positions++ = {dst.right(), dst.bottom()};
+        *samples++ = {padded.left(), padded.top()};
+        *samples++ = {padded.right(), padded.top()};
+        *samples++ = {padded.left(), padded.bottom()};
+        *samples++ = {padded.right(), padded.bottom()};
+        const uint16_t corner = i * 4;
+        *indices++ = corner;
+        *indices++ = corner + 1;
+        *indices++ = corner + 2;
+        *indices++ = corner + 1;
+        *indices++ = corner + 3;
+        *indices++ = corner + 2;
+    }
+    return mesh.detach();
+}
+
+static bool drawRimShadowImage(SkCanvas* canvas, int slot,
+                               const std::optional<peach_paint::CssRoundedBox>& cssBox, double x,
+                               double y, double w, double h, const double* radii) {
+    struct Layer {
+        SkRect rect;
+        double radii[4];
+        double shape;
+        const ShadowOp* op;
+    };
+    std::vector<Layer> layers;
+    const double shadowOpacity = doubles(slot)[kShadowOpacity];
+    const bool opaqueFill = floats(slot)[kFill + 3] == 1;
+    std::vector<double> key = {w, h, shadowOpacity, opaqueFill ? 1.0 : 0.0, cssBox ? 1.0 : 0.0,
+                               radii[0], radii[1], radii[2], radii[3]};
+    const float* rgb = nullptr;
+    SkRect bounds = SkRect::MakeEmpty();
+    for (const ShadowOp& op : shadows[slot]) {
+        if (op.kind != kShadowOuter) continue;
+        if (!op.hole || !(op.sigma > 0)) return false;
+        if (rgb && (rgb[0] != op.color[0] || rgb[1] != op.color[1] || rgb[2] != op.color[2]))
+            return false;
+        rgb = op.color;
+        Layer layer{SkRect::MakeEmpty(), {}, -1, &op};
+        if (cssBox) {
+            if (cssBox->curves) return false;
+            const auto shadow = cssBox->spread(op.spread, op.offsetX, op.offsetY);
+            if (shadow.rect.isEmpty() || shadow.curves) return false;
+            layer.rect = shadow.rect;
+            for (int corner = 0; corner < 4; corner++) {
+                if (shadow.corners[corner].width != shadow.corners[corner].height) return false;
+                layer.radii[corner] = shadow.corners[corner].width;
+            }
+        } else {
+            layer.shape = op.shapeMode == 1 ? op.shape
+                          : op.shapeMode == 2 && peach_box::radiiCircular(radii, w, h) ? 1 : -1;
+            if (!layers.empty() && layers[0].shape != layer.shape) return false;
+            const double sw = w + op.spread * 2, sh = h + op.spread * 2;
+            if (sw <= 0 || sh <= 0) return false;
+            layer.rect = SkRect::MakeXYWH(static_cast<float>(x + op.offsetX - op.spread),
+                                          static_cast<float>(y + op.offsetY - op.spread),
+                                          static_cast<float>(sw), static_cast<float>(sh));
+            for (int corner = 0; corner < 4; corner++)
+                layer.radii[corner] = layer.shape < 0
+                        ? peach_box::spreadRadius(radii[corner], op.spread)
+                        : radii[corner];
+        }
+        const auto reach = static_cast<float>(3 * op.sigma + 2);
+        const SkRect local = layer.rect.makeOffset(static_cast<float>(-x), static_cast<float>(-y));
+        bounds.join(local.makeOutset(reach, reach));
+        key.insert(key.end(), {local.left(), local.top(), local.width(), local.height(),
+                               layer.radii[0], layer.radii[1], layer.radii[2], layer.radii[3],
+                               layer.shape, op.sigma, op.color[3]});
+        layers.push_back(layer);
+    }
+    if (!rgb) return false;
+    bounds = SkRect::Make(bounds.roundOut());
+    // every layer is constant along the middle of each edge, so the mask is
+    // composited over a box shrunk to the span where all of them are, and that
+    // two-pixel band stretches back over the full box
+    float flatLeft = -INFINITY, flatRight = INFINITY, flatTop = -INFINITY, flatBottom = INFINITY;
+    for (const Layer& layer : layers) {
+        const auto reach = static_cast<float>(3 * layer.op->sigma + 2);
+        const SkRect r = layer.rect.makeOffset(static_cast<float>(-x - bounds.left()),
+                                               static_cast<float>(-y - bounds.top()));
+        const auto radius = [&](int a, int b) {
+            return static_cast<float>(std::max(layer.radii[a], layer.radii[b])) + reach;
+        };
+        flatLeft = std::max(flatLeft, r.left() + radius(0, 3));
+        flatRight = std::min(flatRight, r.right() - radius(1, 2));
+        flatTop = std::max(flatTop, r.top() + radius(0, 1));
+        flatBottom = std::min(flatBottom, r.bottom() - radius(2, 3));
+    }
+    const int cx = static_cast<int>(std::ceil(flatLeft)), cy = static_cast<int>(std::ceil(flatTop));
+    const int shrinkX = std::max(0, static_cast<int>(std::floor(flatRight)) - cx - 2);
+    const int shrinkY = std::max(0, static_cast<int>(std::floor(flatBottom)) - cy - 2);
+    const int maskW = static_cast<int>(bounds.width()) - shrinkX;
+    const int maskH = static_cast<int>(bounds.height()) - shrinkY;
+    if (maskW <= 0 || maskH <= 0 || 1.0 * maskW * maskH > 4096.0 * 1024) return false;
+    auto cached = std::find_if(rimShadowImages.begin(), rimShadowImages.end(),
+                               [&](const RimShadowImage& entry) { return entry.key == key; });
+    if (cached == rimShadowImages.end()) {
+        sk_sp<SkSurface> surface = SkSurfaces::Raster(SkImageInfo::MakeA8(maskW, maskH));
+        if (!surface) return false;
+        SkCanvas* mask = surface->getCanvas();
+        mask->translate(static_cast<float>(-(x + bounds.left())),
+                        static_cast<float>(-(y + bounds.top())));
+        for (const Layer& layer : layers) {
+            const ShadowOp& op = *layer.op;
+            peach_box_cached_outer_shadow(
+                    mask, op.color[0], op.color[1], op.color[2],
+                    static_cast<float>(op.color[3] * shadowOpacity), layer.shape, op.sigma,
+                    layer.rect.x(), layer.rect.y(), layer.rect.width() - shrinkX,
+                    layer.rect.height() - shrinkY, layer.radii[0], layer.radii[1],
+                    layer.radii[2], layer.radii[3]);
+        }
+        const auto center = SkIRect::MakeXYWH(shrinkX ? cx : 0, shrinkY ? cy : 0,
+                                              shrinkX ? 2 : maskW, shrinkY ? 2 : maskH);
+        auto vertices = rimShadowVertices(bounds, center, maskW, maskH);
+        if (!vertices) return false;
+        auto image = padRimMask(*surface, center);
+        if (!image) return false;
+        auto shader = image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
+                                        SkSamplingOptions(SkFilterMode::kLinear));
+        if (!shader) return false;
+        if (rimShadowImages.size() >= 8) rimShadowImages.pop_back();
+        cached = rimShadowImages.insert(rimShadowImages.begin(),
+                                       {std::move(key), std::move(shader), std::move(vertices)});
+    }
+    SkAutoCanvasRestore restore(canvas, true);
+    if (cssBox) {
+        constexpr double pixel[] = {1, 1, 1, 1};
+        const auto hole = opaqueFill ? cssBox->inset(pixel) : *cssBox;
+        if (!hole.rect.isEmpty()) canvas->clipRRect(hole.rrect(), SkClipOp::kDifference, true);
+    } else {
+        peach_box_clip_difference(canvas, x, y, w, h, radii[0], radii[1], radii[2], radii[3],
+                                  layers[0].shape);
+    }
+    SkPaint paint;
+    paint.setColor4f({rgb[0], rgb[1], rgb[2], 1}, nullptr);
+    paint.setShader(cached->mask);
+    canvas->translate(static_cast<float>(x), static_cast<float>(y));
+    canvas->drawVertices(cached->vertices, SkBlendMode::kSrcOver, paint);
+    return true;
+}
+
 void paintShadows(SkCanvas* canvas, int damageId, int slot, int kind, double x, double y, double w, double h,
                   const double* radii, double opacity, double rootScale, double motionMs, bool glass) {
     if (slot >= static_cast<int>(shadows.size())) return;
@@ -436,6 +658,9 @@ void paintShadows(SkCanvas* canvas, int damageId, int slot, int kind, double x, 
     }
     const bool cachedRimShadow =
             kind == kShadowOuter && peach_paint::canvasProps(slot).rimShadowZoom > 0;
+    if (cachedRimShadow && !glass && opacity == 1 &&
+        drawRimShadowImage(canvas, slot, cssBox, x, y, w, h, radii))
+        return;
     struct HoleClipGuard {
         SkCanvas* canvas;
         int save = -1;

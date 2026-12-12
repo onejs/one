@@ -672,17 +672,7 @@ struct OneNativeStyleModifier: ViewModifier, Equatable {
     if let animator = style.animator {
       return AnyView(OneNativeAnimatedStyle(content: AnyView(content), animator: animator, emit: emit))
     }
-    return AnyView(content
-      .oneNativeFont(style)
-      .oneNativeForegroundStyle(style.foregroundStyle)
-      .oneNativeTint(style.tint)
-      .oneNativePadding(style)
-      .oneNativeFrame(style)
-      .oneNativeBackground(style.background)
-      .modifier(OneNativeGlassEffect(style: style))
-      .oneNativeCornerRadius(style.cornerRadius)
-      .oneNativeOpacity(style.opacity)
-      .oneNativeBorder(color: style.borderColor, width: style.borderWidth))
+    return style.applyingBaseStyle(to: content)
       .oneNativeSDKStyle(style.sdkModifiers, emit: emit)
   }
 }
@@ -696,1054 +686,1054 @@ extension AnyView {
       let name = pair[0]
       let value = pair[1]
       switch name {
-      case "accentColor": view = AnyView(view.oneNativeSDKAccentColor(value, emit: emit))
+      case "accentColor": view = view.oneNativeSDKAccentColor(value, emit: emit)
 #if ONE_GROUP_INTENTS
-      case "accessibilityAction": view = AnyView(view.oneNativeSDKAccessibilityAction(value, emit: emit))
+      case "accessibilityAction": view = view.oneNativeSDKAccessibilityAction(value, emit: emit)
 #else
       case "accessibilityAction": preconditionFailure("modifier accessibilityAction needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_INTENTS
-      case "accessibilityActionWithAppIntent": view = AnyView(view.oneNativeSDKAccessibilityActionWithAppIntent(value, emit: emit))
+      case "accessibilityActionWithAppIntent": view = view.oneNativeSDKAccessibilityActionWithAppIntent(value, emit: emit)
 #else
       case "accessibilityActionWithAppIntent": preconditionFailure("modifier accessibilityActionWithAppIntent needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "accessibilityActivationPointWithActivationPointAndIsEnabled": view = AnyView(view.oneNativeSDKAccessibilityActivationPointWithActivationPointAndIsEnabled(value, emit: emit))
-      case "accessibilityActivationPointWithUnitPoint": view = AnyView(view.oneNativeSDKAccessibilityActivationPointWithUnitPoint(value, emit: emit))
-      case "accessibilityAddTraits": view = AnyView(view.oneNativeSDKAccessibilityAddTraits(value, emit: emit))
-      case "accessibilityAdjustableAction": view = AnyView(view.oneNativeSDKAccessibilityAdjustableAction(value, emit: emit))
-      case "accessibilityChartDescriptor": view = AnyView(view.oneNativeSDKAccessibilityChartDescriptor(value, emit: emit))
-      case "accessibilityCustomContent": view = AnyView(view.oneNativeSDKAccessibilityCustomContent(value, emit: emit))
-      case "accessibilityDefaultFocus": view = AnyView(view.oneNativeSDKAccessibilityDefaultFocus(value, emit: emit))
-      case "accessibilityDirectTouch": view = AnyView(view.oneNativeSDKAccessibilityDirectTouch(value, emit: emit))
-      case "accessibilityDragPointWithPointAndDescription": view = AnyView(view.oneNativeSDKAccessibilityDragPointWithPointAndDescription(value, emit: emit))
-      case "accessibilityDragPointWithPointAndDescriptionAndIsEnabled": view = AnyView(view.oneNativeSDKAccessibilityDragPointWithPointAndDescriptionAndIsEnabled(value, emit: emit))
-      case "accessibilityDropPointWithPointAndDescription": view = AnyView(view.oneNativeSDKAccessibilityDropPointWithPointAndDescription(value, emit: emit))
-      case "accessibilityDropPointWithPointAndDescriptionAndIsEnabled": view = AnyView(view.oneNativeSDKAccessibilityDropPointWithPointAndDescriptionAndIsEnabled(value, emit: emit))
-      case "accessibilityElement": view = AnyView(view.oneNativeSDKAccessibilityElement(value, emit: emit))
-      case "accessibilityFocused": view = AnyView(view.oneNativeSDKAccessibilityFocused(value, emit: emit))
-      case "accessibilityHeading": view = AnyView(view.oneNativeSDKAccessibilityHeading(value, emit: emit))
-      case "accessibilityHiddenWithBool": view = AnyView(view.oneNativeSDKAccessibilityHiddenWithBool(value, emit: emit))
-      case "accessibilityHiddenWithHiddenAndIsEnabled": view = AnyView(view.oneNativeSDKAccessibilityHiddenWithHiddenAndIsEnabled(value, emit: emit))
-      case "accessibilityHintWithHintAndIsEnabled": view = AnyView(view.oneNativeSDKAccessibilityHintWithHintAndIsEnabled(value, emit: emit))
-      case "accessibilityHintWithText": view = AnyView(view.oneNativeSDKAccessibilityHintWithText(value, emit: emit))
-      case "accessibilityIdentifierWithIdentifierAndIsEnabled": view = AnyView(view.oneNativeSDKAccessibilityIdentifierWithIdentifierAndIsEnabled(value, emit: emit))
-      case "accessibilityIdentifierWithString": view = AnyView(view.oneNativeSDKAccessibilityIdentifierWithString(value, emit: emit))
-      case "accessibilityIgnoresInvertColors": view = AnyView(view.oneNativeSDKAccessibilityIgnoresInvertColors(value, emit: emit))
-      case "accessibilityInputLabels": view = AnyView(view.oneNativeSDKAccessibilityInputLabels(value, emit: emit))
-      case "accessibilityLabeledPair": view = AnyView(view.oneNativeSDKAccessibilityLabeledPair(value, emit: emit))
-      case "accessibilityLabelWithLabelAndIsEnabled": view = AnyView(view.oneNativeSDKAccessibilityLabelWithLabelAndIsEnabled(value, emit: emit))
-      case "accessibilityLabelWithText": view = AnyView(view.oneNativeSDKAccessibilityLabelWithText(value, emit: emit))
-      case "accessibilityLinkedGroup": view = AnyView(view.oneNativeSDKAccessibilityLinkedGroup(value, emit: emit))
-      case "accessibilityRemoveTraits": view = AnyView(view.oneNativeSDKAccessibilityRemoveTraits(value, emit: emit))
-      case "accessibilityRespondsToUserInteractionWithBool": view = AnyView(view.oneNativeSDKAccessibilityRespondsToUserInteractionWithBool(value, emit: emit))
-      case "accessibilityRespondsToUserInteractionWithRespondsToUserInteractionAndIsEnabled": view = AnyView(view.oneNativeSDKAccessibilityRespondsToUserInteractionWithRespondsToUserInteractionAndIsEnabled(value, emit: emit))
-      case "accessibilityRotor": view = AnyView(view.oneNativeSDKAccessibilityRotor(value, emit: emit))
-      case "accessibilityRotorEntry": view = AnyView(view.oneNativeSDKAccessibilityRotorEntry(value, emit: emit))
-      case "accessibilityScrollAction": view = AnyView(view.oneNativeSDKAccessibilityScrollAction(value, emit: emit))
-      case "accessibilityScrollStatus": view = AnyView(view.oneNativeSDKAccessibilityScrollStatus(value, emit: emit))
-      case "accessibilityShowsLargeContentViewer": view = AnyView(view.oneNativeSDKAccessibilityShowsLargeContentViewer(value, emit: emit))
-      case "accessibilitySortPriority": view = AnyView(view.oneNativeSDKAccessibilitySortPriority(value, emit: emit))
-      case "accessibilityTextContentType": view = AnyView(view.oneNativeSDKAccessibilityTextContentType(value, emit: emit))
-      case "accessibilityValueWithText": view = AnyView(view.oneNativeSDKAccessibilityValueWithText(value, emit: emit))
-      case "accessibilityValueWithValueDescriptionAndIsEnabled": view = AnyView(view.oneNativeSDKAccessibilityValueWithValueDescriptionAndIsEnabled(value, emit: emit))
-      case "accessibilityWithActivationPoint": view = AnyView(view.oneNativeSDKAccessibilityWithActivationPoint(value, emit: emit))
-      case "accessibilityWithAddTraits": view = AnyView(view.oneNativeSDKAccessibilityWithAddTraits(value, emit: emit))
-      case "accessibilityWithHidden": view = AnyView(view.oneNativeSDKAccessibilityWithHidden(value, emit: emit))
-      case "accessibilityWithHint": view = AnyView(view.oneNativeSDKAccessibilityWithHint(value, emit: emit))
-      case "accessibilityWithIdentifier": view = AnyView(view.oneNativeSDKAccessibilityWithIdentifier(value, emit: emit))
-      case "accessibilityWithLabel": view = AnyView(view.oneNativeSDKAccessibilityWithLabel(value, emit: emit))
-      case "accessibilityWithRemoveTraits": view = AnyView(view.oneNativeSDKAccessibilityWithRemoveTraits(value, emit: emit))
-      case "accessibilityWithSortPriority": view = AnyView(view.oneNativeSDKAccessibilityWithSortPriority(value, emit: emit))
-      case "accessibilityWithValue": view = AnyView(view.oneNativeSDKAccessibilityWithValue(value, emit: emit))
-      case "accessibilityZoomAction": view = AnyView(view.oneNativeSDKAccessibilityZoomAction(value, emit: emit))
-      case "actionSheet": view = AnyView(view.oneNativeSDKActionSheet(value, emit: emit))
+      case "accessibilityActivationPointWithActivationPointAndIsEnabled": view = view.oneNativeSDKAccessibilityActivationPointWithActivationPointAndIsEnabled(value, emit: emit)
+      case "accessibilityActivationPointWithUnitPoint": view = view.oneNativeSDKAccessibilityActivationPointWithUnitPoint(value, emit: emit)
+      case "accessibilityAddTraits": view = view.oneNativeSDKAccessibilityAddTraits(value, emit: emit)
+      case "accessibilityAdjustableAction": view = view.oneNativeSDKAccessibilityAdjustableAction(value, emit: emit)
+      case "accessibilityChartDescriptor": view = view.oneNativeSDKAccessibilityChartDescriptor(value, emit: emit)
+      case "accessibilityCustomContent": view = view.oneNativeSDKAccessibilityCustomContent(value, emit: emit)
+      case "accessibilityDefaultFocus": view = view.oneNativeSDKAccessibilityDefaultFocus(value, emit: emit)
+      case "accessibilityDirectTouch": view = view.oneNativeSDKAccessibilityDirectTouch(value, emit: emit)
+      case "accessibilityDragPointWithPointAndDescription": view = view.oneNativeSDKAccessibilityDragPointWithPointAndDescription(value, emit: emit)
+      case "accessibilityDragPointWithPointAndDescriptionAndIsEnabled": view = view.oneNativeSDKAccessibilityDragPointWithPointAndDescriptionAndIsEnabled(value, emit: emit)
+      case "accessibilityDropPointWithPointAndDescription": view = view.oneNativeSDKAccessibilityDropPointWithPointAndDescription(value, emit: emit)
+      case "accessibilityDropPointWithPointAndDescriptionAndIsEnabled": view = view.oneNativeSDKAccessibilityDropPointWithPointAndDescriptionAndIsEnabled(value, emit: emit)
+      case "accessibilityElement": view = view.oneNativeSDKAccessibilityElement(value, emit: emit)
+      case "accessibilityFocused": view = view.oneNativeSDKAccessibilityFocused(value, emit: emit)
+      case "accessibilityHeading": view = view.oneNativeSDKAccessibilityHeading(value, emit: emit)
+      case "accessibilityHiddenWithBool": view = view.oneNativeSDKAccessibilityHiddenWithBool(value, emit: emit)
+      case "accessibilityHiddenWithHiddenAndIsEnabled": view = view.oneNativeSDKAccessibilityHiddenWithHiddenAndIsEnabled(value, emit: emit)
+      case "accessibilityHintWithHintAndIsEnabled": view = view.oneNativeSDKAccessibilityHintWithHintAndIsEnabled(value, emit: emit)
+      case "accessibilityHintWithText": view = view.oneNativeSDKAccessibilityHintWithText(value, emit: emit)
+      case "accessibilityIdentifierWithIdentifierAndIsEnabled": view = view.oneNativeSDKAccessibilityIdentifierWithIdentifierAndIsEnabled(value, emit: emit)
+      case "accessibilityIdentifierWithString": view = view.oneNativeSDKAccessibilityIdentifierWithString(value, emit: emit)
+      case "accessibilityIgnoresInvertColors": view = view.oneNativeSDKAccessibilityIgnoresInvertColors(value, emit: emit)
+      case "accessibilityInputLabels": view = view.oneNativeSDKAccessibilityInputLabels(value, emit: emit)
+      case "accessibilityLabeledPair": view = view.oneNativeSDKAccessibilityLabeledPair(value, emit: emit)
+      case "accessibilityLabelWithLabelAndIsEnabled": view = view.oneNativeSDKAccessibilityLabelWithLabelAndIsEnabled(value, emit: emit)
+      case "accessibilityLabelWithText": view = view.oneNativeSDKAccessibilityLabelWithText(value, emit: emit)
+      case "accessibilityLinkedGroup": view = view.oneNativeSDKAccessibilityLinkedGroup(value, emit: emit)
+      case "accessibilityRemoveTraits": view = view.oneNativeSDKAccessibilityRemoveTraits(value, emit: emit)
+      case "accessibilityRespondsToUserInteractionWithBool": view = view.oneNativeSDKAccessibilityRespondsToUserInteractionWithBool(value, emit: emit)
+      case "accessibilityRespondsToUserInteractionWithRespondsToUserInteractionAndIsEnabled": view = view.oneNativeSDKAccessibilityRespondsToUserInteractionWithRespondsToUserInteractionAndIsEnabled(value, emit: emit)
+      case "accessibilityRotor": view = view.oneNativeSDKAccessibilityRotor(value, emit: emit)
+      case "accessibilityRotorEntry": view = view.oneNativeSDKAccessibilityRotorEntry(value, emit: emit)
+      case "accessibilityScrollAction": view = view.oneNativeSDKAccessibilityScrollAction(value, emit: emit)
+      case "accessibilityScrollStatus": view = view.oneNativeSDKAccessibilityScrollStatus(value, emit: emit)
+      case "accessibilityShowsLargeContentViewer": view = view.oneNativeSDKAccessibilityShowsLargeContentViewer(value, emit: emit)
+      case "accessibilitySortPriority": view = view.oneNativeSDKAccessibilitySortPriority(value, emit: emit)
+      case "accessibilityTextContentType": view = view.oneNativeSDKAccessibilityTextContentType(value, emit: emit)
+      case "accessibilityValueWithText": view = view.oneNativeSDKAccessibilityValueWithText(value, emit: emit)
+      case "accessibilityValueWithValueDescriptionAndIsEnabled": view = view.oneNativeSDKAccessibilityValueWithValueDescriptionAndIsEnabled(value, emit: emit)
+      case "accessibilityWithActivationPoint": view = view.oneNativeSDKAccessibilityWithActivationPoint(value, emit: emit)
+      case "accessibilityWithAddTraits": view = view.oneNativeSDKAccessibilityWithAddTraits(value, emit: emit)
+      case "accessibilityWithHidden": view = view.oneNativeSDKAccessibilityWithHidden(value, emit: emit)
+      case "accessibilityWithHint": view = view.oneNativeSDKAccessibilityWithHint(value, emit: emit)
+      case "accessibilityWithIdentifier": view = view.oneNativeSDKAccessibilityWithIdentifier(value, emit: emit)
+      case "accessibilityWithLabel": view = view.oneNativeSDKAccessibilityWithLabel(value, emit: emit)
+      case "accessibilityWithRemoveTraits": view = view.oneNativeSDKAccessibilityWithRemoveTraits(value, emit: emit)
+      case "accessibilityWithSortPriority": view = view.oneNativeSDKAccessibilityWithSortPriority(value, emit: emit)
+      case "accessibilityWithValue": view = view.oneNativeSDKAccessibilityWithValue(value, emit: emit)
+      case "accessibilityZoomAction": view = view.oneNativeSDKAccessibilityZoomAction(value, emit: emit)
+      case "actionSheet": view = view.oneNativeSDKActionSheet(value, emit: emit)
 #if ONE_GROUP_WALLET
-      case "addPassToWalletButtonStyle": view = AnyView(view.oneNativeSDKAddPassToWalletButtonStyle(value, emit: emit))
+      case "addPassToWalletButtonStyle": view = view.oneNativeSDKAddPassToWalletButtonStyle(value, emit: emit)
 #else
       case "addPassToWalletButtonStyle": preconditionFailure("modifier addPassToWalletButtonStyle needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "alert": view = AnyView(view.oneNativeSDKAlert(value, emit: emit))
-      case "alignmentGuideWithHorizontalAlignment": view = AnyView(view.oneNativeSDKAlignmentGuideWithHorizontalAlignment(value, emit: emit))
-      case "alignmentGuideWithVerticalAlignment": view = AnyView(view.oneNativeSDKAlignmentGuideWithVerticalAlignment(value, emit: emit))
-      case "allowedDynamicRange": view = AnyView(view.oneNativeSDKAllowedDynamicRange(value, emit: emit))
-      case "allowsHitTesting": view = AnyView(view.oneNativeSDKAllowsHitTesting(value, emit: emit))
-      case "allowsTightening": view = AnyView(view.oneNativeSDKAllowsTightening(value, emit: emit))
-      case "allowsWindowActivationEventsWithNoArguments": view = AnyView(view.oneNativeSDKAllowsWindowActivationEventsWithNoArguments(value, emit: emit))
-      case "allowsWindowActivationEventsWithOptionalBool": view = AnyView(view.oneNativeSDKAllowsWindowActivationEventsWithOptionalBool(value, emit: emit))
-      case "anchorPreference": view = AnyView(view.oneNativeSDKAnchorPreference(value, emit: emit))
-      case "animation": view = AnyView(view.oneNativeSDKAnimation(value, emit: emit))
+      case "alert": view = view.oneNativeSDKAlert(value, emit: emit)
+      case "alignmentGuideWithHorizontalAlignment": view = view.oneNativeSDKAlignmentGuideWithHorizontalAlignment(value, emit: emit)
+      case "alignmentGuideWithVerticalAlignment": view = view.oneNativeSDKAlignmentGuideWithVerticalAlignment(value, emit: emit)
+      case "allowedDynamicRange": view = view.oneNativeSDKAllowedDynamicRange(value, emit: emit)
+      case "allowsHitTesting": view = view.oneNativeSDKAllowsHitTesting(value, emit: emit)
+      case "allowsTightening": view = view.oneNativeSDKAllowsTightening(value, emit: emit)
+      case "allowsWindowActivationEventsWithNoArguments": view = view.oneNativeSDKAllowsWindowActivationEventsWithNoArguments(value, emit: emit)
+      case "allowsWindowActivationEventsWithOptionalBool": view = view.oneNativeSDKAllowsWindowActivationEventsWithOptionalBool(value, emit: emit)
+      case "anchorPreference": view = view.oneNativeSDKAnchorPreference(value, emit: emit)
+      case "animation": view = view.oneNativeSDKAnimation(value, emit: emit)
 #if ONE_GROUP_INTENTS
-      case "appEntityIdentifier": view = AnyView(view.oneNativeSDKAppEntityIdentifier(value, emit: emit))
+      case "appEntityIdentifier": view = view.oneNativeSDKAppEntityIdentifier(value, emit: emit)
 #else
       case "appEntityIdentifier": preconditionFailure("modifier appEntityIdentifier needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_INTENTS
-      case "appEntityUIElements": view = AnyView(view.oneNativeSDKAppEntityUIElements(value, emit: emit))
+      case "appEntityUIElements": view = view.oneNativeSDKAppEntityUIElements(value, emit: emit)
 #else
       case "appEntityUIElements": preconditionFailure("modifier appEntityUIElements needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "appStoreMerchandising": view = AnyView(view.oneNativeSDKAppStoreMerchandising(value, emit: emit))
+      case "appStoreMerchandising": view = view.oneNativeSDKAppStoreMerchandising(value, emit: emit)
 #else
       case "appStoreMerchandising": preconditionFailure("modifier appStoreMerchandising needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "appStoreOverlayWithAppClipConfiguration": view = AnyView(view.oneNativeSDKAppStoreOverlayWithAppClipConfiguration(value, emit: emit))
+      case "appStoreOverlayWithAppClipConfiguration": view = view.oneNativeSDKAppStoreOverlayWithAppClipConfiguration(value, emit: emit)
 #else
       case "appStoreOverlayWithAppClipConfiguration": preconditionFailure("modifier appStoreOverlayWithAppClipConfiguration needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "appStoreOverlayWithAppConfiguration": view = AnyView(view.oneNativeSDKAppStoreOverlayWithAppConfiguration(value, emit: emit))
+      case "appStoreOverlayWithAppConfiguration": view = view.oneNativeSDKAppStoreOverlayWithAppConfiguration(value, emit: emit)
 #else
       case "appStoreOverlayWithAppConfiguration": preconditionFailure("modifier appStoreOverlayWithAppConfiguration needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "aspectRatio": view = AnyView(view.oneNativeSDKAspectRatio(value, emit: emit))
-      case "assistiveAccessNavigationIconWithImage": view = AnyView(view.oneNativeSDKAssistiveAccessNavigationIconWithImage(value, emit: emit))
-      case "assistiveAccessNavigationIconWithSystemImage": view = AnyView(view.oneNativeSDKAssistiveAccessNavigationIconWithSystemImage(value, emit: emit))
-      case "asyncImageURLSession": view = AnyView(view.oneNativeSDKAsyncImageURLSession(value, emit: emit))
-      case "attributedTextFormattingDefinition": view = AnyView(view.oneNativeSDKAttributedTextFormattingDefinition(value, emit: emit))
-      case "autocapitalization": view = AnyView(view.oneNativeSDKAutocapitalization(value, emit: emit))
-      case "autocorrectionDisabled": view = AnyView(view.oneNativeSDKAutocorrectionDisabled(value, emit: emit))
-      case "backgroundExtensionEffectWithIsEnabled": view = AnyView(view.oneNativeSDKBackgroundExtensionEffectWithIsEnabled(value, emit: emit))
-      case "backgroundExtensionEffectWithNoArguments": view = AnyView(view.oneNativeSDKBackgroundExtensionEffectWithNoArguments(value, emit: emit))
-      case "backgroundStyle": view = AnyView(view.oneNativeSDKBackgroundStyle(value, emit: emit))
-      case "badgeProminence": view = AnyView(view.oneNativeSDKBadgeProminence(value, emit: emit))
-      case "badgeWithInt": view = AnyView(view.oneNativeSDKBadgeWithInt(value, emit: emit))
-      case "badgeWithOptionalText": view = AnyView(view.oneNativeSDKBadgeWithOptionalText(value, emit: emit))
-      case "baselineOffset": view = AnyView(view.oneNativeSDKBaselineOffset(value, emit: emit))
-      case "blendMode": view = AnyView(view.oneNativeSDKBlendMode(value, emit: emit))
-      case "blur": view = AnyView(view.oneNativeSDKBlur(value, emit: emit))
-      case "bold": view = AnyView(view.oneNativeSDKBold(value, emit: emit))
-      case "brightness": view = AnyView(view.oneNativeSDKBrightness(value, emit: emit))
-      case "buttonBorderShape": view = AnyView(view.oneNativeSDKButtonBorderShape(value, emit: emit))
-      case "buttonRepeatBehavior": view = AnyView(view.oneNativeSDKButtonRepeatBehavior(value, emit: emit))
-      case "buttonSizing": view = AnyView(view.oneNativeSDKButtonSizing(value, emit: emit))
-      case "buttonStyle": view = AnyView(view.oneNativeSDKButtonStyle(value, emit: emit))
-      case "clipped": view = AnyView(view.oneNativeSDKClipped(value, emit: emit))
-      case "clipShape": view = AnyView(view.oneNativeSDKClipShape(value, emit: emit))
-      case "colorEffect": view = AnyView(view.oneNativeSDKColorEffect(value, emit: emit))
-      case "colorInvert": view = AnyView(view.oneNativeSDKColorInvert(value, emit: emit))
-      case "colorMultiply": view = AnyView(view.oneNativeSDKColorMultiply(value, emit: emit))
-      case "colorScheme": view = AnyView(view.oneNativeSDKColorScheme(value, emit: emit))
-      case "compositingGroup": view = AnyView(view.oneNativeSDKCompositingGroup(value, emit: emit))
-      case "containerCornerOffset": view = AnyView(view.oneNativeSDKContainerCornerOffset(value, emit: emit))
-      case "containerRelativeFrameWithAxesAndAlignment": view = AnyView(view.oneNativeSDKContainerRelativeFrameWithAxesAndAlignment(value, emit: emit))
-      case "containerRelativeFrameWithAxesAndCountAndSpanAndSpacingAndAlignment": view = AnyView(view.oneNativeSDKContainerRelativeFrameWithAxesAndCountAndSpanAndSpacingAndAlignment(value, emit: emit))
-      case "containerShape": view = AnyView(view.oneNativeSDKContainerShape(value, emit: emit))
-      case "containerValue": view = AnyView(view.oneNativeSDKContainerValue(value, emit: emit))
-      case "contentMarginsWithEdgesAndLengthAndPlacement": view = AnyView(view.oneNativeSDKContentMarginsWithEdgesAndLengthAndPlacement(value, emit: emit))
-      case "contentMarginsWithLengthAndPlacement": view = AnyView(view.oneNativeSDKContentMarginsWithLengthAndPlacement(value, emit: emit))
-      case "contentShape": view = AnyView(view.oneNativeSDKContentShape(value, emit: emit))
-      case "contentTransition": view = AnyView(view.oneNativeSDKContentTransition(value, emit: emit))
-      case "contrast": view = AnyView(view.oneNativeSDKContrast(value, emit: emit))
-      case "controlGroupStyle": view = AnyView(view.oneNativeSDKControlGroupStyle(value, emit: emit))
-      case "controlSize": view = AnyView(view.oneNativeSDKControlSize(value, emit: emit))
-      case "coordinateSpace": view = AnyView(view.oneNativeSDKCoordinateSpace(value, emit: emit))
-      case "copyable": view = AnyView(view.oneNativeSDKCopyable(value, emit: emit))
-      case "cornerRadiusWithRadiusAndAntialiased": view = AnyView(view.oneNativeSDKCornerRadiusWithRadiusAndAntialiased(value, emit: emit))
+      case "aspectRatio": view = view.oneNativeSDKAspectRatio(value, emit: emit)
+      case "assistiveAccessNavigationIconWithImage": view = view.oneNativeSDKAssistiveAccessNavigationIconWithImage(value, emit: emit)
+      case "assistiveAccessNavigationIconWithSystemImage": view = view.oneNativeSDKAssistiveAccessNavigationIconWithSystemImage(value, emit: emit)
+      case "asyncImageURLSession": view = view.oneNativeSDKAsyncImageURLSession(value, emit: emit)
+      case "attributedTextFormattingDefinition": view = view.oneNativeSDKAttributedTextFormattingDefinition(value, emit: emit)
+      case "autocapitalization": view = view.oneNativeSDKAutocapitalization(value, emit: emit)
+      case "autocorrectionDisabled": view = view.oneNativeSDKAutocorrectionDisabled(value, emit: emit)
+      case "backgroundExtensionEffectWithIsEnabled": view = view.oneNativeSDKBackgroundExtensionEffectWithIsEnabled(value, emit: emit)
+      case "backgroundExtensionEffectWithNoArguments": view = view.oneNativeSDKBackgroundExtensionEffectWithNoArguments(value, emit: emit)
+      case "backgroundStyle": view = view.oneNativeSDKBackgroundStyle(value, emit: emit)
+      case "badgeProminence": view = view.oneNativeSDKBadgeProminence(value, emit: emit)
+      case "badgeWithInt": view = view.oneNativeSDKBadgeWithInt(value, emit: emit)
+      case "badgeWithOptionalText": view = view.oneNativeSDKBadgeWithOptionalText(value, emit: emit)
+      case "baselineOffset": view = view.oneNativeSDKBaselineOffset(value, emit: emit)
+      case "blendMode": view = view.oneNativeSDKBlendMode(value, emit: emit)
+      case "blur": view = view.oneNativeSDKBlur(value, emit: emit)
+      case "bold": view = view.oneNativeSDKBold(value, emit: emit)
+      case "brightness": view = view.oneNativeSDKBrightness(value, emit: emit)
+      case "buttonBorderShape": view = view.oneNativeSDKButtonBorderShape(value, emit: emit)
+      case "buttonRepeatBehavior": view = view.oneNativeSDKButtonRepeatBehavior(value, emit: emit)
+      case "buttonSizing": view = view.oneNativeSDKButtonSizing(value, emit: emit)
+      case "buttonStyle": view = view.oneNativeSDKButtonStyle(value, emit: emit)
+      case "clipped": view = view.oneNativeSDKClipped(value, emit: emit)
+      case "clipShape": view = view.oneNativeSDKClipShape(value, emit: emit)
+      case "colorEffect": view = view.oneNativeSDKColorEffect(value, emit: emit)
+      case "colorInvert": view = view.oneNativeSDKColorInvert(value, emit: emit)
+      case "colorMultiply": view = view.oneNativeSDKColorMultiply(value, emit: emit)
+      case "colorScheme": view = view.oneNativeSDKColorScheme(value, emit: emit)
+      case "compositingGroup": view = view.oneNativeSDKCompositingGroup(value, emit: emit)
+      case "containerCornerOffset": view = view.oneNativeSDKContainerCornerOffset(value, emit: emit)
+      case "containerRelativeFrameWithAxesAndAlignment": view = view.oneNativeSDKContainerRelativeFrameWithAxesAndAlignment(value, emit: emit)
+      case "containerRelativeFrameWithAxesAndCountAndSpanAndSpacingAndAlignment": view = view.oneNativeSDKContainerRelativeFrameWithAxesAndCountAndSpanAndSpacingAndAlignment(value, emit: emit)
+      case "containerShape": view = view.oneNativeSDKContainerShape(value, emit: emit)
+      case "containerValue": view = view.oneNativeSDKContainerValue(value, emit: emit)
+      case "contentMarginsWithEdgesAndLengthAndPlacement": view = view.oneNativeSDKContentMarginsWithEdgesAndLengthAndPlacement(value, emit: emit)
+      case "contentMarginsWithLengthAndPlacement": view = view.oneNativeSDKContentMarginsWithLengthAndPlacement(value, emit: emit)
+      case "contentShape": view = view.oneNativeSDKContentShape(value, emit: emit)
+      case "contentTransition": view = view.oneNativeSDKContentTransition(value, emit: emit)
+      case "contrast": view = view.oneNativeSDKContrast(value, emit: emit)
+      case "controlGroupStyle": view = view.oneNativeSDKControlGroupStyle(value, emit: emit)
+      case "controlSize": view = view.oneNativeSDKControlSize(value, emit: emit)
+      case "coordinateSpace": view = view.oneNativeSDKCoordinateSpace(value, emit: emit)
+      case "copyable": view = view.oneNativeSDKCopyable(value, emit: emit)
+      case "cornerRadiusWithRadiusAndAntialiased": view = view.oneNativeSDKCornerRadiusWithRadiusAndAntialiased(value, emit: emit)
 #if ONE_GROUP_STORE
-      case "currentEntitlementTask": view = AnyView(view.oneNativeSDKCurrentEntitlementTask(value, emit: emit))
+      case "currentEntitlementTask": view = view.oneNativeSDKCurrentEntitlementTask(value, emit: emit)
 #else
       case "currentEntitlementTask": preconditionFailure("modifier currentEntitlementTask needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "cuttable": view = AnyView(view.oneNativeSDKCuttable(value, emit: emit))
+      case "cuttable": view = view.oneNativeSDKCuttable(value, emit: emit)
 #if ONE_GROUP_DETECTION
-      case "dataDetection": view = AnyView(view.oneNativeSDKDataDetection(value, emit: emit))
+      case "dataDetection": view = view.oneNativeSDKDataDetection(value, emit: emit)
 #else
       case "dataDetection": preconditionFailure("modifier dataDetection needs the detection feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "datePickerStyle": view = AnyView(view.oneNativeSDKDatePickerStyle(value, emit: emit))
-      case "defaultAdaptableTabBarPlacement": view = AnyView(view.oneNativeSDKDefaultAdaptableTabBarPlacement(value, emit: emit))
-      case "defaultAppStorage": view = AnyView(view.oneNativeSDKDefaultAppStorage(value, emit: emit))
-      case "defaultFocus": view = AnyView(view.oneNativeSDKDefaultFocus(value, emit: emit))
-      case "defaultHoverEffect": view = AnyView(view.oneNativeSDKDefaultHoverEffect(value, emit: emit))
-      case "defaultScrollAnchorWithAnchorAndRole": view = AnyView(view.oneNativeSDKDefaultScrollAnchorWithAnchorAndRole(value, emit: emit))
-      case "defaultScrollAnchorWithOptionalUnitPoint": view = AnyView(view.oneNativeSDKDefaultScrollAnchorWithOptionalUnitPoint(value, emit: emit))
-      case "defaultTabBarPlacement": view = AnyView(view.oneNativeSDKDefaultTabBarPlacement(value, emit: emit))
-      case "defersSystemGestures": view = AnyView(view.oneNativeSDKDefersSystemGestures(value, emit: emit))
-      case "deleteDisabled": view = AnyView(view.oneNativeSDKDeleteDisabled(value, emit: emit))
-      case "dialogIcon": view = AnyView(view.oneNativeSDKDialogIcon(value, emit: emit))
-      case "dialogSuppressionToggle": view = AnyView(view.oneNativeSDKDialogSuppressionToggle(value, emit: emit))
-      case "dialogSuppressionToggleWithLabelAndIsSuppressed": view = AnyView(view.oneNativeSDKDialogSuppressionToggleWithLabelAndIsSuppressed(value, emit: emit))
-      case "disableAutocorrection": view = AnyView(view.oneNativeSDKDisableAutocorrection(value, emit: emit))
-      case "disabled": view = AnyView(view.oneNativeSDKDisabled(value, emit: emit))
-      case "disclosureGroupStyle": view = AnyView(view.oneNativeSDKDisclosureGroupStyle(value, emit: emit))
-      case "distortionEffect": view = AnyView(view.oneNativeSDKDistortionEffect(value, emit: emit))
-      case "documentLaunchSubtitle": view = AnyView(view.oneNativeSDKDocumentLaunchSubtitle(value, emit: emit))
-      case "documentLaunchTitle": view = AnyView(view.oneNativeSDKDocumentLaunchTitle(value, emit: emit))
-      case "dragConfiguration": view = AnyView(view.oneNativeSDKDragConfiguration(value, emit: emit))
-      case "dragContainer": view = AnyView(view.oneNativeSDKDragContainer(value, emit: emit))
-      case "dragContainerSelection": view = AnyView(view.oneNativeSDKDragContainerSelection(value, emit: emit))
-      case "draggable": view = AnyView(view.oneNativeSDKDraggable(value, emit: emit))
-      case "draggableWithContainerItemID": view = AnyView(view.oneNativeSDKDraggableWithContainerItemID(value, emit: emit))
-      case "drawingGroup": view = AnyView(view.oneNativeSDKDrawingGroup(value, emit: emit))
-      case "dropConfiguration": view = AnyView(view.oneNativeSDKDropConfiguration(value, emit: emit))
-      case "dropDestination": view = AnyView(view.oneNativeSDKDropDestination(value, emit: emit))
-      case "dynamicTypeSize": view = AnyView(view.oneNativeSDKDynamicTypeSize(value, emit: emit))
-      case "edgesIgnoringSafeArea": view = AnyView(view.oneNativeSDKEdgesIgnoringSafeArea(value, emit: emit))
-      case "environment": view = AnyView(view.oneNativeSDKEnvironment(value, emit: emit))
-      case "environmentAccessibilityEnabled": view = AnyView(view.oneNativeSDKEnvironmentAccessibilityEnabled(value, emit: emit))
-      case "environmentAccessibilityPrefersCrossFadeTransitions": view = AnyView(view.oneNativeSDKEnvironmentAccessibilityPrefersCrossFadeTransitions(value, emit: emit))
-      case "environmentAllowedDynamicRange": view = AnyView(view.oneNativeSDKEnvironmentAllowedDynamicRange(value, emit: emit))
-      case "environmentAllowsTightening": view = AnyView(view.oneNativeSDKEnvironmentAllowsTightening(value, emit: emit))
-      case "environmentAppearsActive": view = AnyView(view.oneNativeSDKEnvironmentAppearsActive(value, emit: emit))
-      case "environmentAutocorrectionDisabled": view = AnyView(view.oneNativeSDKEnvironmentAutocorrectionDisabled(value, emit: emit))
-      case "environmentBackgroundMaterial": view = AnyView(view.oneNativeSDKEnvironmentBackgroundMaterial(value, emit: emit))
-      case "environmentBackgroundProminence": view = AnyView(view.oneNativeSDKEnvironmentBackgroundProminence(value, emit: emit))
-      case "environmentBadgeProminence": view = AnyView(view.oneNativeSDKEnvironmentBadgeProminence(value, emit: emit))
-      case "environmentCalendar": view = AnyView(view.oneNativeSDKEnvironmentCalendar(value, emit: emit))
-      case "environmentColorScheme": view = AnyView(view.oneNativeSDKEnvironmentColorScheme(value, emit: emit))
-      case "environmentContentTransition": view = AnyView(view.oneNativeSDKEnvironmentContentTransition(value, emit: emit))
-      case "environmentContentTransitionAddsDrawingGroup": view = AnyView(view.oneNativeSDKEnvironmentContentTransitionAddsDrawingGroup(value, emit: emit))
-      case "environmentControlSize": view = AnyView(view.oneNativeSDKEnvironmentControlSize(value, emit: emit))
-      case "environmentDefaultMinListHeaderHeight": view = AnyView(view.oneNativeSDKEnvironmentDefaultMinListHeaderHeight(value, emit: emit))
-      case "environmentDefaultMinListRowHeight": view = AnyView(view.oneNativeSDKEnvironmentDefaultMinListRowHeight(value, emit: emit))
-      case "environmentDisableAutocorrection": view = AnyView(view.oneNativeSDKEnvironmentDisableAutocorrection(value, emit: emit))
-      case "environmentDisplayScale": view = AnyView(view.oneNativeSDKEnvironmentDisplayScale(value, emit: emit))
-      case "environmentDynamicTypeSize": view = AnyView(view.oneNativeSDKEnvironmentDynamicTypeSize(value, emit: emit))
-      case "environmentFont": view = AnyView(view.oneNativeSDKEnvironmentFont(value, emit: emit))
-      case "environmentHeaderProminence": view = AnyView(view.oneNativeSDKEnvironmentHeaderProminence(value, emit: emit))
-      case "environmentHorizontalScrollBounceBehavior": view = AnyView(view.oneNativeSDKEnvironmentHorizontalScrollBounceBehavior(value, emit: emit))
-      case "environmentHorizontalScrollIndicatorVisibility": view = AnyView(view.oneNativeSDKEnvironmentHorizontalScrollIndicatorVisibility(value, emit: emit))
-      case "environmentHorizontalSizeClass": view = AnyView(view.oneNativeSDKEnvironmentHorizontalSizeClass(value, emit: emit))
-      case "environmentImageScale": view = AnyView(view.oneNativeSDKEnvironmentImageScale(value, emit: emit))
-      case "environmentIsEnabled": view = AnyView(view.oneNativeSDKEnvironmentIsEnabled(value, emit: emit))
-      case "environmentIsFocusEffectEnabled": view = AnyView(view.oneNativeSDKEnvironmentIsFocusEffectEnabled(value, emit: emit))
-      case "environmentIsHoverEffectEnabled": view = AnyView(view.oneNativeSDKEnvironmentIsHoverEffectEnabled(value, emit: emit))
-      case "environmentIsLuminanceReduced": view = AnyView(view.oneNativeSDKEnvironmentIsLuminanceReduced(value, emit: emit))
-      case "environmentIsSceneCaptured": view = AnyView(view.oneNativeSDKEnvironmentIsSceneCaptured(value, emit: emit))
-      case "environmentIsScrollEnabled": view = AnyView(view.oneNativeSDKEnvironmentIsScrollEnabled(value, emit: emit))
-      case "environmentLabelsVisibility": view = AnyView(view.oneNativeSDKEnvironmentLabelsVisibility(value, emit: emit))
-      case "environmentLayoutDirection": view = AnyView(view.oneNativeSDKEnvironmentLayoutDirection(value, emit: emit))
-      case "environmentLegibilityWeight": view = AnyView(view.oneNativeSDKEnvironmentLegibilityWeight(value, emit: emit))
-      case "environmentLineHeight": view = AnyView(view.oneNativeSDKEnvironmentLineHeight(value, emit: emit))
-      case "environmentLineLimit": view = AnyView(view.oneNativeSDKEnvironmentLineLimit(value, emit: emit))
-      case "environmentLineSpacing": view = AnyView(view.oneNativeSDKEnvironmentLineSpacing(value, emit: emit))
-      case "environmentLocale": view = AnyView(view.oneNativeSDKEnvironmentLocale(value, emit: emit))
-      case "environmentMaterialActiveAppearance": view = AnyView(view.oneNativeSDKEnvironmentMaterialActiveAppearance(value, emit: emit))
-      case "environmentMenuIndicatorVisibility": view = AnyView(view.oneNativeSDKEnvironmentMenuIndicatorVisibility(value, emit: emit))
-      case "environmentMenuOrder": view = AnyView(view.oneNativeSDKEnvironmentMenuOrder(value, emit: emit))
-      case "environmentMinimumScaleFactor": view = AnyView(view.oneNativeSDKEnvironmentMinimumScaleFactor(value, emit: emit))
-      case "environmentMultilineTextAlignment": view = AnyView(view.oneNativeSDKEnvironmentMultilineTextAlignment(value, emit: emit))
-      case "environmentObject": view = AnyView(view.oneNativeSDKEnvironmentObject(value, emit: emit))
+      case "datePickerStyle": view = view.oneNativeSDKDatePickerStyle(value, emit: emit)
+      case "defaultAdaptableTabBarPlacement": view = view.oneNativeSDKDefaultAdaptableTabBarPlacement(value, emit: emit)
+      case "defaultAppStorage": view = view.oneNativeSDKDefaultAppStorage(value, emit: emit)
+      case "defaultFocus": view = view.oneNativeSDKDefaultFocus(value, emit: emit)
+      case "defaultHoverEffect": view = view.oneNativeSDKDefaultHoverEffect(value, emit: emit)
+      case "defaultScrollAnchorWithAnchorAndRole": view = view.oneNativeSDKDefaultScrollAnchorWithAnchorAndRole(value, emit: emit)
+      case "defaultScrollAnchorWithOptionalUnitPoint": view = view.oneNativeSDKDefaultScrollAnchorWithOptionalUnitPoint(value, emit: emit)
+      case "defaultTabBarPlacement": view = view.oneNativeSDKDefaultTabBarPlacement(value, emit: emit)
+      case "defersSystemGestures": view = view.oneNativeSDKDefersSystemGestures(value, emit: emit)
+      case "deleteDisabled": view = view.oneNativeSDKDeleteDisabled(value, emit: emit)
+      case "dialogIcon": view = view.oneNativeSDKDialogIcon(value, emit: emit)
+      case "dialogSuppressionToggle": view = view.oneNativeSDKDialogSuppressionToggle(value, emit: emit)
+      case "dialogSuppressionToggleWithLabelAndIsSuppressed": view = view.oneNativeSDKDialogSuppressionToggleWithLabelAndIsSuppressed(value, emit: emit)
+      case "disableAutocorrection": view = view.oneNativeSDKDisableAutocorrection(value, emit: emit)
+      case "disabled": view = view.oneNativeSDKDisabled(value, emit: emit)
+      case "disclosureGroupStyle": view = view.oneNativeSDKDisclosureGroupStyle(value, emit: emit)
+      case "distortionEffect": view = view.oneNativeSDKDistortionEffect(value, emit: emit)
+      case "documentLaunchSubtitle": view = view.oneNativeSDKDocumentLaunchSubtitle(value, emit: emit)
+      case "documentLaunchTitle": view = view.oneNativeSDKDocumentLaunchTitle(value, emit: emit)
+      case "dragConfiguration": view = view.oneNativeSDKDragConfiguration(value, emit: emit)
+      case "dragContainer": view = view.oneNativeSDKDragContainer(value, emit: emit)
+      case "dragContainerSelection": view = view.oneNativeSDKDragContainerSelection(value, emit: emit)
+      case "draggable": view = view.oneNativeSDKDraggable(value, emit: emit)
+      case "draggableWithContainerItemID": view = view.oneNativeSDKDraggableWithContainerItemID(value, emit: emit)
+      case "drawingGroup": view = view.oneNativeSDKDrawingGroup(value, emit: emit)
+      case "dropConfiguration": view = view.oneNativeSDKDropConfiguration(value, emit: emit)
+      case "dropDestination": view = view.oneNativeSDKDropDestination(value, emit: emit)
+      case "dynamicTypeSize": view = view.oneNativeSDKDynamicTypeSize(value, emit: emit)
+      case "edgesIgnoringSafeArea": view = view.oneNativeSDKEdgesIgnoringSafeArea(value, emit: emit)
+      case "environment": view = view.oneNativeSDKEnvironment(value, emit: emit)
+      case "environmentAccessibilityEnabled": view = view.oneNativeSDKEnvironmentAccessibilityEnabled(value, emit: emit)
+      case "environmentAccessibilityPrefersCrossFadeTransitions": view = view.oneNativeSDKEnvironmentAccessibilityPrefersCrossFadeTransitions(value, emit: emit)
+      case "environmentAllowedDynamicRange": view = view.oneNativeSDKEnvironmentAllowedDynamicRange(value, emit: emit)
+      case "environmentAllowsTightening": view = view.oneNativeSDKEnvironmentAllowsTightening(value, emit: emit)
+      case "environmentAppearsActive": view = view.oneNativeSDKEnvironmentAppearsActive(value, emit: emit)
+      case "environmentAutocorrectionDisabled": view = view.oneNativeSDKEnvironmentAutocorrectionDisabled(value, emit: emit)
+      case "environmentBackgroundMaterial": view = view.oneNativeSDKEnvironmentBackgroundMaterial(value, emit: emit)
+      case "environmentBackgroundProminence": view = view.oneNativeSDKEnvironmentBackgroundProminence(value, emit: emit)
+      case "environmentBadgeProminence": view = view.oneNativeSDKEnvironmentBadgeProminence(value, emit: emit)
+      case "environmentCalendar": view = view.oneNativeSDKEnvironmentCalendar(value, emit: emit)
+      case "environmentColorScheme": view = view.oneNativeSDKEnvironmentColorScheme(value, emit: emit)
+      case "environmentContentTransition": view = view.oneNativeSDKEnvironmentContentTransition(value, emit: emit)
+      case "environmentContentTransitionAddsDrawingGroup": view = view.oneNativeSDKEnvironmentContentTransitionAddsDrawingGroup(value, emit: emit)
+      case "environmentControlSize": view = view.oneNativeSDKEnvironmentControlSize(value, emit: emit)
+      case "environmentDefaultMinListHeaderHeight": view = view.oneNativeSDKEnvironmentDefaultMinListHeaderHeight(value, emit: emit)
+      case "environmentDefaultMinListRowHeight": view = view.oneNativeSDKEnvironmentDefaultMinListRowHeight(value, emit: emit)
+      case "environmentDisableAutocorrection": view = view.oneNativeSDKEnvironmentDisableAutocorrection(value, emit: emit)
+      case "environmentDisplayScale": view = view.oneNativeSDKEnvironmentDisplayScale(value, emit: emit)
+      case "environmentDynamicTypeSize": view = view.oneNativeSDKEnvironmentDynamicTypeSize(value, emit: emit)
+      case "environmentFont": view = view.oneNativeSDKEnvironmentFont(value, emit: emit)
+      case "environmentHeaderProminence": view = view.oneNativeSDKEnvironmentHeaderProminence(value, emit: emit)
+      case "environmentHorizontalScrollBounceBehavior": view = view.oneNativeSDKEnvironmentHorizontalScrollBounceBehavior(value, emit: emit)
+      case "environmentHorizontalScrollIndicatorVisibility": view = view.oneNativeSDKEnvironmentHorizontalScrollIndicatorVisibility(value, emit: emit)
+      case "environmentHorizontalSizeClass": view = view.oneNativeSDKEnvironmentHorizontalSizeClass(value, emit: emit)
+      case "environmentImageScale": view = view.oneNativeSDKEnvironmentImageScale(value, emit: emit)
+      case "environmentIsEnabled": view = view.oneNativeSDKEnvironmentIsEnabled(value, emit: emit)
+      case "environmentIsFocusEffectEnabled": view = view.oneNativeSDKEnvironmentIsFocusEffectEnabled(value, emit: emit)
+      case "environmentIsHoverEffectEnabled": view = view.oneNativeSDKEnvironmentIsHoverEffectEnabled(value, emit: emit)
+      case "environmentIsLuminanceReduced": view = view.oneNativeSDKEnvironmentIsLuminanceReduced(value, emit: emit)
+      case "environmentIsSceneCaptured": view = view.oneNativeSDKEnvironmentIsSceneCaptured(value, emit: emit)
+      case "environmentIsScrollEnabled": view = view.oneNativeSDKEnvironmentIsScrollEnabled(value, emit: emit)
+      case "environmentLabelsVisibility": view = view.oneNativeSDKEnvironmentLabelsVisibility(value, emit: emit)
+      case "environmentLayoutDirection": view = view.oneNativeSDKEnvironmentLayoutDirection(value, emit: emit)
+      case "environmentLegibilityWeight": view = view.oneNativeSDKEnvironmentLegibilityWeight(value, emit: emit)
+      case "environmentLineHeight": view = view.oneNativeSDKEnvironmentLineHeight(value, emit: emit)
+      case "environmentLineLimit": view = view.oneNativeSDKEnvironmentLineLimit(value, emit: emit)
+      case "environmentLineSpacing": view = view.oneNativeSDKEnvironmentLineSpacing(value, emit: emit)
+      case "environmentLocale": view = view.oneNativeSDKEnvironmentLocale(value, emit: emit)
+      case "environmentMaterialActiveAppearance": view = view.oneNativeSDKEnvironmentMaterialActiveAppearance(value, emit: emit)
+      case "environmentMenuIndicatorVisibility": view = view.oneNativeSDKEnvironmentMenuIndicatorVisibility(value, emit: emit)
+      case "environmentMenuOrder": view = view.oneNativeSDKEnvironmentMenuOrder(value, emit: emit)
+      case "environmentMinimumScaleFactor": view = view.oneNativeSDKEnvironmentMinimumScaleFactor(value, emit: emit)
+      case "environmentMultilineTextAlignment": view = view.oneNativeSDKEnvironmentMultilineTextAlignment(value, emit: emit)
+      case "environmentObject": view = view.oneNativeSDKEnvironmentObject(value, emit: emit)
 #if ONE_GROUP_REALITY
-      case "environmentRealityViewCameraControls": view = AnyView(view.oneNativeSDKEnvironmentRealityViewCameraControls(value, emit: emit))
+      case "environmentRealityViewCameraControls": view = view.oneNativeSDKEnvironmentRealityViewCameraControls(value, emit: emit)
 #else
       case "environmentRealityViewCameraControls": preconditionFailure("modifier environmentRealityViewCameraControls needs the reality feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "environmentRedactionReasons": view = AnyView(view.oneNativeSDKEnvironmentRedactionReasons(value, emit: emit))
-      case "environmentScenePhase": view = AnyView(view.oneNativeSDKEnvironmentScenePhase(value, emit: emit))
-      case "environmentScrollDismissesKeyboardMode": view = AnyView(view.oneNativeSDKEnvironmentScrollDismissesKeyboardMode(value, emit: emit))
-      case "environmentSidebarRowSize": view = AnyView(view.oneNativeSDKEnvironmentSidebarRowSize(value, emit: emit))
-      case "environmentSizeCategory": view = AnyView(view.oneNativeSDKEnvironmentSizeCategory(value, emit: emit))
-      case "environmentSymbolColorRenderingMode": view = AnyView(view.oneNativeSDKEnvironmentSymbolColorRenderingMode(value, emit: emit))
-      case "environmentSymbolRenderingMode": view = AnyView(view.oneNativeSDKEnvironmentSymbolRenderingMode(value, emit: emit))
-      case "environmentSymbolVariableValueMode": view = AnyView(view.oneNativeSDKEnvironmentSymbolVariableValueMode(value, emit: emit))
-      case "environmentSymbolVariants": view = AnyView(view.oneNativeSDKEnvironmentSymbolVariants(value, emit: emit))
-      case "environmentSystemPrefersReducedResourceUsage": view = AnyView(view.oneNativeSDKEnvironmentSystemPrefersReducedResourceUsage(value, emit: emit))
-      case "environmentTextCase": view = AnyView(view.oneNativeSDKEnvironmentTextCase(value, emit: emit))
-      case "environmentTextSelectionAffinity": view = AnyView(view.oneNativeSDKEnvironmentTextSelectionAffinity(value, emit: emit))
-      case "environmentTimeZone": view = AnyView(view.oneNativeSDKEnvironmentTimeZone(value, emit: emit))
-      case "environmentTruncationMode": view = AnyView(view.oneNativeSDKEnvironmentTruncationMode(value, emit: emit))
-      case "environmentVerticalScrollBounceBehavior": view = AnyView(view.oneNativeSDKEnvironmentVerticalScrollBounceBehavior(value, emit: emit))
-      case "environmentVerticalScrollIndicatorVisibility": view = AnyView(view.oneNativeSDKEnvironmentVerticalScrollIndicatorVisibility(value, emit: emit))
-      case "environmentVerticalSizeClass": view = AnyView(view.oneNativeSDKEnvironmentVerticalSizeClass(value, emit: emit))
-      case "equatable": view = AnyView(view.oneNativeSDKEquatable(value, emit: emit))
-      case "fileDialogBrowserOptions": view = AnyView(view.oneNativeSDKFileDialogBrowserOptions(value, emit: emit))
-      case "fileDialogConfirmationLabel": view = AnyView(view.oneNativeSDKFileDialogConfirmationLabel(value, emit: emit))
-      case "fileDialogCustomizationID": view = AnyView(view.oneNativeSDKFileDialogCustomizationID(value, emit: emit))
-      case "fileDialogDefaultDirectory": view = AnyView(view.oneNativeSDKFileDialogDefaultDirectory(value, emit: emit))
-      case "fileDialogImportsUnresolvedAliases": view = AnyView(view.oneNativeSDKFileDialogImportsUnresolvedAliases(value, emit: emit))
-      case "fileDialogMessage": view = AnyView(view.oneNativeSDKFileDialogMessage(value, emit: emit))
-      case "fileDialogURLEnabled": view = AnyView(view.oneNativeSDKFileDialogURLEnabled(value, emit: emit))
-      case "fileExporter": view = AnyView(view.oneNativeSDKFileExporter(value, emit: emit))
-      case "fileExporterFilenameLabel": view = AnyView(view.oneNativeSDKFileExporterFilenameLabel(value, emit: emit))
-      case "fileImporterWithIsPresentedAndAllowedContentTypesAndAllowsMultipleSelectionAndOnCompletion": view = AnyView(view.oneNativeSDKFileImporterWithIsPresentedAndAllowedContentTypesAndAllowsMultipleSelectionAndOnCompletion(value, emit: emit))
-      case "fileImporterWithIsPresentedAndAllowedContentTypesAndOnCompletion": view = AnyView(view.oneNativeSDKFileImporterWithIsPresentedAndAllowedContentTypesAndOnCompletion(value, emit: emit))
-      case "fileMover": view = AnyView(view.oneNativeSDKFileMover(value, emit: emit))
-      case "findDisabled": view = AnyView(view.oneNativeSDKFindDisabled(value, emit: emit))
-      case "findNavigator": view = AnyView(view.oneNativeSDKFindNavigator(value, emit: emit))
-      case "fixedSizeWithHorizontalAndVertical": view = AnyView(view.oneNativeSDKFixedSizeWithHorizontalAndVertical(value, emit: emit))
-      case "fixedSizeWithNoArguments": view = AnyView(view.oneNativeSDKFixedSizeWithNoArguments(value, emit: emit))
-      case "flipsForRightToLeftLayoutDirection": view = AnyView(view.oneNativeSDKFlipsForRightToLeftLayoutDirection(value, emit: emit))
-      case "focusableWithBool": view = AnyView(view.oneNativeSDKFocusableWithBool(value, emit: emit))
-      case "focusableWithIsFocusableAndInteractions": view = AnyView(view.oneNativeSDKFocusableWithIsFocusableAndInteractions(value, emit: emit))
-      case "focused": view = AnyView(view.oneNativeSDKFocused(value, emit: emit))
-      case "focusedObject": view = AnyView(view.oneNativeSDKFocusedObject(value, emit: emit))
-      case "focusedSceneObject": view = AnyView(view.oneNativeSDKFocusedSceneObject(value, emit: emit))
-      case "focusedSceneValue": view = AnyView(view.oneNativeSDKFocusedSceneValue(value, emit: emit))
-      case "focusedValue": view = AnyView(view.oneNativeSDKFocusedValue(value, emit: emit))
-      case "focusEffectDisabled": view = AnyView(view.oneNativeSDKFocusEffectDisabled(value, emit: emit))
-      case "font": view = AnyView(view.oneNativeSDKFont(value, emit: emit))
-      case "fontDesignWithOptionalDesign": view = AnyView(view.oneNativeSDKFontDesignWithOptionalDesign(value, emit: emit))
-      case "fontWeightWithOptionalWeight": view = AnyView(view.oneNativeSDKFontWeightWithOptionalWeight(value, emit: emit))
-      case "fontWidth": view = AnyView(view.oneNativeSDKFontWidth(value, emit: emit))
-      case "foregroundColor": view = AnyView(view.oneNativeSDKForegroundColor(value, emit: emit))
-      case "formStyle": view = AnyView(view.oneNativeSDKFormStyle(value, emit: emit))
-      case "frameWithMinWidthAndIdealWidthAndMaxWidthAndMinHeightAndIdealHeightAndMaxHeightAndAlignment": view = AnyView(view.oneNativeSDKFrameWithMinWidthAndIdealWidthAndMaxWidthAndMinHeightAndIdealHeightAndMaxHeightAndAlignment(value, emit: emit))
-      case "frameWithNoArguments": view = AnyView(view.oneNativeSDKFrameWithNoArguments(value, emit: emit))
-      case "frameWithWidthAndHeightAndAlignment": view = AnyView(view.oneNativeSDKFrameWithWidthAndHeightAndAlignment(value, emit: emit))
-      case "gaugeStyle": view = AnyView(view.oneNativeSDKGaugeStyle(value, emit: emit))
-      case "geometryGroup": view = AnyView(view.oneNativeSDKGeometryGroup(value, emit: emit))
-      case "gesture": view = AnyView(view.oneNativeSDKGesture(value, emit: emit))
-      case "gestureWithUITapRecognizer": view = AnyView(view.oneNativeSDKGestureWithUITapRecognizer(value, emit: emit))
-      case "glassEffectID": view = AnyView(view.oneNativeSDKGlassEffectID(value, emit: emit))
-      case "glassEffectTransition": view = AnyView(view.oneNativeSDKGlassEffectTransition(value, emit: emit))
-      case "glassEffectUnion": view = AnyView(view.oneNativeSDKGlassEffectUnion(value, emit: emit))
-      case "glassEffectWithGlass": view = AnyView(view.oneNativeSDKGlassEffectWithGlass(value, emit: emit))
-      case "grayscale": view = AnyView(view.oneNativeSDKGrayscale(value, emit: emit))
-      case "gridCellAnchor": view = AnyView(view.oneNativeSDKGridCellAnchor(value, emit: emit))
-      case "gridCellColumns": view = AnyView(view.oneNativeSDKGridCellColumns(value, emit: emit))
-      case "gridCellUnsizedAxes": view = AnyView(view.oneNativeSDKGridCellUnsizedAxes(value, emit: emit))
-      case "gridColumnAlignment": view = AnyView(view.oneNativeSDKGridColumnAlignment(value, emit: emit))
-      case "groupBoxStyle": view = AnyView(view.oneNativeSDKGroupBoxStyle(value, emit: emit))
-      case "handGestureShortcut": view = AnyView(view.oneNativeSDKHandGestureShortcut(value, emit: emit))
-      case "handlesExternalEvents": view = AnyView(view.oneNativeSDKHandlesExternalEvents(value, emit: emit))
+      case "environmentRedactionReasons": view = view.oneNativeSDKEnvironmentRedactionReasons(value, emit: emit)
+      case "environmentScenePhase": view = view.oneNativeSDKEnvironmentScenePhase(value, emit: emit)
+      case "environmentScrollDismissesKeyboardMode": view = view.oneNativeSDKEnvironmentScrollDismissesKeyboardMode(value, emit: emit)
+      case "environmentSidebarRowSize": view = view.oneNativeSDKEnvironmentSidebarRowSize(value, emit: emit)
+      case "environmentSizeCategory": view = view.oneNativeSDKEnvironmentSizeCategory(value, emit: emit)
+      case "environmentSymbolColorRenderingMode": view = view.oneNativeSDKEnvironmentSymbolColorRenderingMode(value, emit: emit)
+      case "environmentSymbolRenderingMode": view = view.oneNativeSDKEnvironmentSymbolRenderingMode(value, emit: emit)
+      case "environmentSymbolVariableValueMode": view = view.oneNativeSDKEnvironmentSymbolVariableValueMode(value, emit: emit)
+      case "environmentSymbolVariants": view = view.oneNativeSDKEnvironmentSymbolVariants(value, emit: emit)
+      case "environmentSystemPrefersReducedResourceUsage": view = view.oneNativeSDKEnvironmentSystemPrefersReducedResourceUsage(value, emit: emit)
+      case "environmentTextCase": view = view.oneNativeSDKEnvironmentTextCase(value, emit: emit)
+      case "environmentTextSelectionAffinity": view = view.oneNativeSDKEnvironmentTextSelectionAffinity(value, emit: emit)
+      case "environmentTimeZone": view = view.oneNativeSDKEnvironmentTimeZone(value, emit: emit)
+      case "environmentTruncationMode": view = view.oneNativeSDKEnvironmentTruncationMode(value, emit: emit)
+      case "environmentVerticalScrollBounceBehavior": view = view.oneNativeSDKEnvironmentVerticalScrollBounceBehavior(value, emit: emit)
+      case "environmentVerticalScrollIndicatorVisibility": view = view.oneNativeSDKEnvironmentVerticalScrollIndicatorVisibility(value, emit: emit)
+      case "environmentVerticalSizeClass": view = view.oneNativeSDKEnvironmentVerticalSizeClass(value, emit: emit)
+      case "equatable": view = view.oneNativeSDKEquatable(value, emit: emit)
+      case "fileDialogBrowserOptions": view = view.oneNativeSDKFileDialogBrowserOptions(value, emit: emit)
+      case "fileDialogConfirmationLabel": view = view.oneNativeSDKFileDialogConfirmationLabel(value, emit: emit)
+      case "fileDialogCustomizationID": view = view.oneNativeSDKFileDialogCustomizationID(value, emit: emit)
+      case "fileDialogDefaultDirectory": view = view.oneNativeSDKFileDialogDefaultDirectory(value, emit: emit)
+      case "fileDialogImportsUnresolvedAliases": view = view.oneNativeSDKFileDialogImportsUnresolvedAliases(value, emit: emit)
+      case "fileDialogMessage": view = view.oneNativeSDKFileDialogMessage(value, emit: emit)
+      case "fileDialogURLEnabled": view = view.oneNativeSDKFileDialogURLEnabled(value, emit: emit)
+      case "fileExporter": view = view.oneNativeSDKFileExporter(value, emit: emit)
+      case "fileExporterFilenameLabel": view = view.oneNativeSDKFileExporterFilenameLabel(value, emit: emit)
+      case "fileImporterWithIsPresentedAndAllowedContentTypesAndAllowsMultipleSelectionAndOnCompletion": view = view.oneNativeSDKFileImporterWithIsPresentedAndAllowedContentTypesAndAllowsMultipleSelectionAndOnCompletion(value, emit: emit)
+      case "fileImporterWithIsPresentedAndAllowedContentTypesAndOnCompletion": view = view.oneNativeSDKFileImporterWithIsPresentedAndAllowedContentTypesAndOnCompletion(value, emit: emit)
+      case "fileMover": view = view.oneNativeSDKFileMover(value, emit: emit)
+      case "findDisabled": view = view.oneNativeSDKFindDisabled(value, emit: emit)
+      case "findNavigator": view = view.oneNativeSDKFindNavigator(value, emit: emit)
+      case "fixedSizeWithHorizontalAndVertical": view = view.oneNativeSDKFixedSizeWithHorizontalAndVertical(value, emit: emit)
+      case "fixedSizeWithNoArguments": view = view.oneNativeSDKFixedSizeWithNoArguments(value, emit: emit)
+      case "flipsForRightToLeftLayoutDirection": view = view.oneNativeSDKFlipsForRightToLeftLayoutDirection(value, emit: emit)
+      case "focusableWithBool": view = view.oneNativeSDKFocusableWithBool(value, emit: emit)
+      case "focusableWithIsFocusableAndInteractions": view = view.oneNativeSDKFocusableWithIsFocusableAndInteractions(value, emit: emit)
+      case "focused": view = view.oneNativeSDKFocused(value, emit: emit)
+      case "focusedObject": view = view.oneNativeSDKFocusedObject(value, emit: emit)
+      case "focusedSceneObject": view = view.oneNativeSDKFocusedSceneObject(value, emit: emit)
+      case "focusedSceneValue": view = view.oneNativeSDKFocusedSceneValue(value, emit: emit)
+      case "focusedValue": view = view.oneNativeSDKFocusedValue(value, emit: emit)
+      case "focusEffectDisabled": view = view.oneNativeSDKFocusEffectDisabled(value, emit: emit)
+      case "font": view = view.oneNativeSDKFont(value, emit: emit)
+      case "fontDesignWithOptionalDesign": view = view.oneNativeSDKFontDesignWithOptionalDesign(value, emit: emit)
+      case "fontWeightWithOptionalWeight": view = view.oneNativeSDKFontWeightWithOptionalWeight(value, emit: emit)
+      case "fontWidth": view = view.oneNativeSDKFontWidth(value, emit: emit)
+      case "foregroundColor": view = view.oneNativeSDKForegroundColor(value, emit: emit)
+      case "formStyle": view = view.oneNativeSDKFormStyle(value, emit: emit)
+      case "frameWithMinWidthAndIdealWidthAndMaxWidthAndMinHeightAndIdealHeightAndMaxHeightAndAlignment": view = view.oneNativeSDKFrameWithMinWidthAndIdealWidthAndMaxWidthAndMinHeightAndIdealHeightAndMaxHeightAndAlignment(value, emit: emit)
+      case "frameWithNoArguments": view = view.oneNativeSDKFrameWithNoArguments(value, emit: emit)
+      case "frameWithWidthAndHeightAndAlignment": view = view.oneNativeSDKFrameWithWidthAndHeightAndAlignment(value, emit: emit)
+      case "gaugeStyle": view = view.oneNativeSDKGaugeStyle(value, emit: emit)
+      case "geometryGroup": view = view.oneNativeSDKGeometryGroup(value, emit: emit)
+      case "gesture": view = view.oneNativeSDKGesture(value, emit: emit)
+      case "gestureWithUITapRecognizer": view = view.oneNativeSDKGestureWithUITapRecognizer(value, emit: emit)
+      case "glassEffectID": view = view.oneNativeSDKGlassEffectID(value, emit: emit)
+      case "glassEffectTransition": view = view.oneNativeSDKGlassEffectTransition(value, emit: emit)
+      case "glassEffectUnion": view = view.oneNativeSDKGlassEffectUnion(value, emit: emit)
+      case "glassEffectWithGlass": view = view.oneNativeSDKGlassEffectWithGlass(value, emit: emit)
+      case "grayscale": view = view.oneNativeSDKGrayscale(value, emit: emit)
+      case "gridCellAnchor": view = view.oneNativeSDKGridCellAnchor(value, emit: emit)
+      case "gridCellColumns": view = view.oneNativeSDKGridCellColumns(value, emit: emit)
+      case "gridCellUnsizedAxes": view = view.oneNativeSDKGridCellUnsizedAxes(value, emit: emit)
+      case "gridColumnAlignment": view = view.oneNativeSDKGridColumnAlignment(value, emit: emit)
+      case "groupBoxStyle": view = view.oneNativeSDKGroupBoxStyle(value, emit: emit)
+      case "handGestureShortcut": view = view.oneNativeSDKHandGestureShortcut(value, emit: emit)
+      case "handlesExternalEvents": view = view.oneNativeSDKHandlesExternalEvents(value, emit: emit)
 #if ONE_GROUP_CONTROLLERS
-      case "handlesGameControllerEvents": view = AnyView(view.oneNativeSDKHandlesGameControllerEvents(value, emit: emit))
+      case "handlesGameControllerEvents": view = view.oneNativeSDKHandlesGameControllerEvents(value, emit: emit)
 #else
       case "handlesGameControllerEvents": preconditionFailure("modifier handlesGameControllerEvents needs the controllers feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "headerProminence": view = AnyView(view.oneNativeSDKHeaderProminence(value, emit: emit))
-      case "help": view = AnyView(view.oneNativeSDKHelp(value, emit: emit))
-      case "hidden": view = AnyView(view.oneNativeSDKHidden(value, emit: emit))
-      case "highPriorityGesture": view = AnyView(view.oneNativeSDKHighPriorityGesture(value, emit: emit))
-      case "hoverEffectDisabled": view = AnyView(view.oneNativeSDKHoverEffectDisabled(value, emit: emit))
-      case "hoverEffectWithHoverEffect": view = AnyView(view.oneNativeSDKHoverEffectWithHoverEffect(value, emit: emit))
-      case "hoverEffectWithHoverEffectFromSwiftUICore": view = AnyView(view.oneNativeSDKHoverEffectWithHoverEffectFromSwiftUICore(value, emit: emit))
-      case "hueRotation": view = AnyView(view.oneNativeSDKHueRotation(value, emit: emit))
-      case "id": view = AnyView(view.oneNativeSDKId(value, emit: emit))
-      case "ignoresSafeAreaWithRegionsAndEdgesAndAlignment": view = AnyView(view.oneNativeSDKIgnoresSafeAreaWithRegionsAndEdgesAndAlignment(value, emit: emit))
-      case "ignoresSafeAreaWithSafeAreaRegions": view = AnyView(view.oneNativeSDKIgnoresSafeAreaWithSafeAreaRegions(value, emit: emit))
-      case "imageScale": view = AnyView(view.oneNativeSDKImageScale(value, emit: emit))
+      case "headerProminence": view = view.oneNativeSDKHeaderProminence(value, emit: emit)
+      case "help": view = view.oneNativeSDKHelp(value, emit: emit)
+      case "hidden": view = view.oneNativeSDKHidden(value, emit: emit)
+      case "highPriorityGesture": view = view.oneNativeSDKHighPriorityGesture(value, emit: emit)
+      case "hoverEffectDisabled": view = view.oneNativeSDKHoverEffectDisabled(value, emit: emit)
+      case "hoverEffectWithHoverEffect": view = view.oneNativeSDKHoverEffectWithHoverEffect(value, emit: emit)
+      case "hoverEffectWithHoverEffectFromSwiftUICore": view = view.oneNativeSDKHoverEffectWithHoverEffectFromSwiftUICore(value, emit: emit)
+      case "hueRotation": view = view.oneNativeSDKHueRotation(value, emit: emit)
+      case "id": view = view.oneNativeSDKId(value, emit: emit)
+      case "ignoresSafeAreaWithRegionsAndEdgesAndAlignment": view = view.oneNativeSDKIgnoresSafeAreaWithRegionsAndEdgesAndAlignment(value, emit: emit)
+      case "ignoresSafeAreaWithSafeAreaRegions": view = view.oneNativeSDKIgnoresSafeAreaWithSafeAreaRegions(value, emit: emit)
+      case "imageScale": view = view.oneNativeSDKImageScale(value, emit: emit)
 #if ONE_GROUP_STORE
-      case "inAppPurchaseOptions": view = AnyView(view.oneNativeSDKInAppPurchaseOptions(value, emit: emit))
+      case "inAppPurchaseOptions": view = view.oneNativeSDKInAppPurchaseOptions(value, emit: emit)
 #else
       case "inAppPurchaseOptions": preconditionFailure("modifier inAppPurchaseOptions needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "indexViewStyle": view = AnyView(view.oneNativeSDKIndexViewStyle(value, emit: emit))
-      case "inspectorColumnWidthWithCGFloat": view = AnyView(view.oneNativeSDKInspectorColumnWidthWithCGFloat(value, emit: emit))
-      case "inspectorColumnWidthWithMinAndIdealAndMax": view = AnyView(view.oneNativeSDKInspectorColumnWidthWithMinAndIdealAndMax(value, emit: emit))
-      case "interactionActivityTrackingTag": view = AnyView(view.oneNativeSDKInteractionActivityTrackingTag(value, emit: emit))
-      case "interactiveDismissDisabled": view = AnyView(view.oneNativeSDKInteractiveDismissDisabled(value, emit: emit))
-      case "invalidatableContent": view = AnyView(view.oneNativeSDKInvalidatableContent(value, emit: emit))
-      case "italic": view = AnyView(view.oneNativeSDKItalic(value, emit: emit))
-      case "itemProvider": view = AnyView(view.oneNativeSDKItemProvider(value, emit: emit))
-      case "kerning": view = AnyView(view.oneNativeSDKKerning(value, emit: emit))
-      case "keyboardShortcutWithKeyAndModifiers": view = AnyView(view.oneNativeSDKKeyboardShortcutWithKeyAndModifiers(value, emit: emit))
-      case "keyboardShortcutWithKeyAndModifiersAndLocalization": view = AnyView(view.oneNativeSDKKeyboardShortcutWithKeyAndModifiersAndLocalization(value, emit: emit))
-      case "keyboardShortcutWithKeyboardShortcut": view = AnyView(view.oneNativeSDKKeyboardShortcutWithKeyboardShortcut(value, emit: emit))
-      case "keyboardShortcutWithOptionalKeyboardShortcut": view = AnyView(view.oneNativeSDKKeyboardShortcutWithOptionalKeyboardShortcut(value, emit: emit))
-      case "keyboardType": view = AnyView(view.oneNativeSDKKeyboardType(value, emit: emit))
-      case "keyframeAnimator": view = AnyView(view.oneNativeSDKKeyframeAnimator(value, emit: emit))
-      case "labeledContentStyle": view = AnyView(view.oneNativeSDKLabeledContentStyle(value, emit: emit))
-      case "labelIconToTitleSpacing": view = AnyView(view.oneNativeSDKLabelIconToTitleSpacing(value, emit: emit))
-      case "labelReservedIconWidth": view = AnyView(view.oneNativeSDKLabelReservedIconWidth(value, emit: emit))
-      case "labelsHidden": view = AnyView(view.oneNativeSDKLabelsHidden(value, emit: emit))
-      case "labelStyle": view = AnyView(view.oneNativeSDKLabelStyle(value, emit: emit))
-      case "labelsVisibility": view = AnyView(view.oneNativeSDKLabelsVisibility(value, emit: emit))
-      case "layerEffect": view = AnyView(view.oneNativeSDKLayerEffect(value, emit: emit))
-      case "layoutDirectionBehavior": view = AnyView(view.oneNativeSDKLayoutDirectionBehavior(value, emit: emit))
-      case "layoutPriority": view = AnyView(view.oneNativeSDKLayoutPriority(value, emit: emit))
-      case "layoutValue": view = AnyView(view.oneNativeSDKLayoutValue(value, emit: emit))
-      case "lineHeight": view = AnyView(view.oneNativeSDKLineHeight(value, emit: emit))
-      case "lineLimitWithClosedRange": view = AnyView(view.oneNativeSDKLineLimitWithClosedRange(value, emit: emit))
-      case "lineLimitWithLimitAndReservesSpace": view = AnyView(view.oneNativeSDKLineLimitWithLimitAndReservesSpace(value, emit: emit))
-      case "lineLimitWithOptionalInt": view = AnyView(view.oneNativeSDKLineLimitWithOptionalInt(value, emit: emit))
-      case "lineLimitWithPartialRangeFrom": view = AnyView(view.oneNativeSDKLineLimitWithPartialRangeFrom(value, emit: emit))
-      case "lineLimitWithPartialRangeThrough": view = AnyView(view.oneNativeSDKLineLimitWithPartialRangeThrough(value, emit: emit))
-      case "lineSpacing": view = AnyView(view.oneNativeSDKLineSpacing(value, emit: emit))
-      case "listItemTintWithOptionalColor": view = AnyView(view.oneNativeSDKListItemTintWithOptionalColor(value, emit: emit))
-      case "listItemTintWithOptionalListItemTint": view = AnyView(view.oneNativeSDKListItemTintWithOptionalListItemTint(value, emit: emit))
-      case "listRowInsets": view = AnyView(view.oneNativeSDKListRowInsets(value, emit: emit))
-      case "listRowSeparator": view = AnyView(view.oneNativeSDKListRowSeparator(value, emit: emit))
-      case "listRowSeparatorTint": view = AnyView(view.oneNativeSDKListRowSeparatorTint(value, emit: emit))
-      case "listRowSpacing": view = AnyView(view.oneNativeSDKListRowSpacing(value, emit: emit))
-      case "listSectionIndexVisibility": view = AnyView(view.oneNativeSDKListSectionIndexVisibility(value, emit: emit))
-      case "listSectionMargins": view = AnyView(view.oneNativeSDKListSectionMargins(value, emit: emit))
-      case "listSectionSeparator": view = AnyView(view.oneNativeSDKListSectionSeparator(value, emit: emit))
-      case "listSectionSeparatorTint": view = AnyView(view.oneNativeSDKListSectionSeparatorTint(value, emit: emit))
-      case "listSectionSpacingWithCGFloat": view = AnyView(view.oneNativeSDKListSectionSpacingWithCGFloat(value, emit: emit))
-      case "listSectionSpacingWithListSectionSpacing": view = AnyView(view.oneNativeSDKListSectionSpacingWithListSectionSpacing(value, emit: emit))
-      case "listStyle": view = AnyView(view.oneNativeSDKListStyle(value, emit: emit))
+      case "indexViewStyle": view = view.oneNativeSDKIndexViewStyle(value, emit: emit)
+      case "inspectorColumnWidthWithCGFloat": view = view.oneNativeSDKInspectorColumnWidthWithCGFloat(value, emit: emit)
+      case "inspectorColumnWidthWithMinAndIdealAndMax": view = view.oneNativeSDKInspectorColumnWidthWithMinAndIdealAndMax(value, emit: emit)
+      case "interactionActivityTrackingTag": view = view.oneNativeSDKInteractionActivityTrackingTag(value, emit: emit)
+      case "interactiveDismissDisabled": view = view.oneNativeSDKInteractiveDismissDisabled(value, emit: emit)
+      case "invalidatableContent": view = view.oneNativeSDKInvalidatableContent(value, emit: emit)
+      case "italic": view = view.oneNativeSDKItalic(value, emit: emit)
+      case "itemProvider": view = view.oneNativeSDKItemProvider(value, emit: emit)
+      case "kerning": view = view.oneNativeSDKKerning(value, emit: emit)
+      case "keyboardShortcutWithKeyAndModifiers": view = view.oneNativeSDKKeyboardShortcutWithKeyAndModifiers(value, emit: emit)
+      case "keyboardShortcutWithKeyAndModifiersAndLocalization": view = view.oneNativeSDKKeyboardShortcutWithKeyAndModifiersAndLocalization(value, emit: emit)
+      case "keyboardShortcutWithKeyboardShortcut": view = view.oneNativeSDKKeyboardShortcutWithKeyboardShortcut(value, emit: emit)
+      case "keyboardShortcutWithOptionalKeyboardShortcut": view = view.oneNativeSDKKeyboardShortcutWithOptionalKeyboardShortcut(value, emit: emit)
+      case "keyboardType": view = view.oneNativeSDKKeyboardType(value, emit: emit)
+      case "keyframeAnimator": view = view.oneNativeSDKKeyframeAnimator(value, emit: emit)
+      case "labeledContentStyle": view = view.oneNativeSDKLabeledContentStyle(value, emit: emit)
+      case "labelIconToTitleSpacing": view = view.oneNativeSDKLabelIconToTitleSpacing(value, emit: emit)
+      case "labelReservedIconWidth": view = view.oneNativeSDKLabelReservedIconWidth(value, emit: emit)
+      case "labelsHidden": view = view.oneNativeSDKLabelsHidden(value, emit: emit)
+      case "labelStyle": view = view.oneNativeSDKLabelStyle(value, emit: emit)
+      case "labelsVisibility": view = view.oneNativeSDKLabelsVisibility(value, emit: emit)
+      case "layerEffect": view = view.oneNativeSDKLayerEffect(value, emit: emit)
+      case "layoutDirectionBehavior": view = view.oneNativeSDKLayoutDirectionBehavior(value, emit: emit)
+      case "layoutPriority": view = view.oneNativeSDKLayoutPriority(value, emit: emit)
+      case "layoutValue": view = view.oneNativeSDKLayoutValue(value, emit: emit)
+      case "lineHeight": view = view.oneNativeSDKLineHeight(value, emit: emit)
+      case "lineLimitWithClosedRange": view = view.oneNativeSDKLineLimitWithClosedRange(value, emit: emit)
+      case "lineLimitWithLimitAndReservesSpace": view = view.oneNativeSDKLineLimitWithLimitAndReservesSpace(value, emit: emit)
+      case "lineLimitWithOptionalInt": view = view.oneNativeSDKLineLimitWithOptionalInt(value, emit: emit)
+      case "lineLimitWithPartialRangeFrom": view = view.oneNativeSDKLineLimitWithPartialRangeFrom(value, emit: emit)
+      case "lineLimitWithPartialRangeThrough": view = view.oneNativeSDKLineLimitWithPartialRangeThrough(value, emit: emit)
+      case "lineSpacing": view = view.oneNativeSDKLineSpacing(value, emit: emit)
+      case "listItemTintWithOptionalColor": view = view.oneNativeSDKListItemTintWithOptionalColor(value, emit: emit)
+      case "listItemTintWithOptionalListItemTint": view = view.oneNativeSDKListItemTintWithOptionalListItemTint(value, emit: emit)
+      case "listRowInsets": view = view.oneNativeSDKListRowInsets(value, emit: emit)
+      case "listRowSeparator": view = view.oneNativeSDKListRowSeparator(value, emit: emit)
+      case "listRowSeparatorTint": view = view.oneNativeSDKListRowSeparatorTint(value, emit: emit)
+      case "listRowSpacing": view = view.oneNativeSDKListRowSpacing(value, emit: emit)
+      case "listSectionIndexVisibility": view = view.oneNativeSDKListSectionIndexVisibility(value, emit: emit)
+      case "listSectionMargins": view = view.oneNativeSDKListSectionMargins(value, emit: emit)
+      case "listSectionSeparator": view = view.oneNativeSDKListSectionSeparator(value, emit: emit)
+      case "listSectionSeparatorTint": view = view.oneNativeSDKListSectionSeparatorTint(value, emit: emit)
+      case "listSectionSpacingWithCGFloat": view = view.oneNativeSDKListSectionSpacingWithCGFloat(value, emit: emit)
+      case "listSectionSpacingWithListSectionSpacing": view = view.oneNativeSDKListSectionSpacingWithListSectionSpacing(value, emit: emit)
+      case "listStyle": view = view.oneNativeSDKListStyle(value, emit: emit)
 #if ONE_GROUP_MAPS
-      case "lookAroundViewer": view = AnyView(view.oneNativeSDKLookAroundViewer(value, emit: emit))
+      case "lookAroundViewer": view = view.oneNativeSDKLookAroundViewer(value, emit: emit)
 #else
       case "lookAroundViewer": preconditionFailure("modifier lookAroundViewer needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "luminanceToAlpha": view = AnyView(view.oneNativeSDKLuminanceToAlpha(value, emit: emit))
+      case "luminanceToAlpha": view = view.oneNativeSDKLuminanceToAlpha(value, emit: emit)
 #if ONE_GROUP_STORE
-      case "manageSubscriptionsSheet": view = AnyView(view.oneNativeSDKManageSubscriptionsSheet(value, emit: emit))
+      case "manageSubscriptionsSheet": view = view.oneNativeSDKManageSubscriptionsSheet(value, emit: emit)
 #else
       case "manageSubscriptionsSheet": preconditionFailure("modifier manageSubscriptionsSheet needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "manageSubscriptionsSheetWithIsPresentedAndSubscriptionGroupID": view = AnyView(view.oneNativeSDKManageSubscriptionsSheetWithIsPresentedAndSubscriptionGroupID(value, emit: emit))
+      case "manageSubscriptionsSheetWithIsPresentedAndSubscriptionGroupID": view = view.oneNativeSDKManageSubscriptionsSheetWithIsPresentedAndSubscriptionGroupID(value, emit: emit)
 #else
       case "manageSubscriptionsSheetWithIsPresentedAndSubscriptionGroupID": preconditionFailure("modifier manageSubscriptionsSheetWithIsPresentedAndSubscriptionGroupID needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_MAPS
-      case "mapCameraKeyframeAnimator": view = AnyView(view.oneNativeSDKMapCameraKeyframeAnimator(value, emit: emit))
+      case "mapCameraKeyframeAnimator": view = view.oneNativeSDKMapCameraKeyframeAnimator(value, emit: emit)
 #else
       case "mapCameraKeyframeAnimator": preconditionFailure("modifier mapCameraKeyframeAnimator needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_MAPS
-      case "mapControlVisibility": view = AnyView(view.oneNativeSDKMapControlVisibility(value, emit: emit))
+      case "mapControlVisibility": view = view.oneNativeSDKMapControlVisibility(value, emit: emit)
 #else
       case "mapControlVisibility": preconditionFailure("modifier mapControlVisibility needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_MAPS
-      case "mapFeatureSelectionAccessory": view = AnyView(view.oneNativeSDKMapFeatureSelectionAccessory(value, emit: emit))
+      case "mapFeatureSelectionAccessory": view = view.oneNativeSDKMapFeatureSelectionAccessory(value, emit: emit)
 #else
       case "mapFeatureSelectionAccessory": preconditionFailure("modifier mapFeatureSelectionAccessory needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_MAPS
-      case "mapFeatureSelectionContent": view = AnyView(view.oneNativeSDKMapFeatureSelectionContent(value, emit: emit))
+      case "mapFeatureSelectionContent": view = view.oneNativeSDKMapFeatureSelectionContent(value, emit: emit)
 #else
       case "mapFeatureSelectionContent": preconditionFailure("modifier mapFeatureSelectionContent needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_MAPS
-      case "mapFeatureSelectionDisabled": view = AnyView(view.oneNativeSDKMapFeatureSelectionDisabled(value, emit: emit))
+      case "mapFeatureSelectionDisabled": view = view.oneNativeSDKMapFeatureSelectionDisabled(value, emit: emit)
 #else
       case "mapFeatureSelectionDisabled": preconditionFailure("modifier mapFeatureSelectionDisabled needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_MAPS
-      case "mapItemDetailPopoverWithCurrentLocation": view = AnyView(view.oneNativeSDKMapItemDetailPopoverWithCurrentLocation(value, emit: emit))
+      case "mapItemDetailPopoverWithCurrentLocation": view = view.oneNativeSDKMapItemDetailPopoverWithCurrentLocation(value, emit: emit)
 #else
       case "mapItemDetailPopoverWithCurrentLocation": preconditionFailure("modifier mapItemDetailPopoverWithCurrentLocation needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_MAPS
-      case "mapItemDetailPopoverWithCurrentLocationAndArrowEdge": view = AnyView(view.oneNativeSDKMapItemDetailPopoverWithCurrentLocationAndArrowEdge(value, emit: emit))
+      case "mapItemDetailPopoverWithCurrentLocationAndArrowEdge": view = view.oneNativeSDKMapItemDetailPopoverWithCurrentLocationAndArrowEdge(value, emit: emit)
 #else
       case "mapItemDetailPopoverWithCurrentLocationAndArrowEdge": preconditionFailure("modifier mapItemDetailPopoverWithCurrentLocationAndArrowEdge needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_MAPS
-      case "mapItemDetailSheetWithCurrentLocation": view = AnyView(view.oneNativeSDKMapItemDetailSheetWithCurrentLocation(value, emit: emit))
+      case "mapItemDetailSheetWithCurrentLocation": view = view.oneNativeSDKMapItemDetailSheetWithCurrentLocation(value, emit: emit)
 #else
       case "mapItemDetailSheetWithCurrentLocation": preconditionFailure("modifier mapItemDetailSheetWithCurrentLocation needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_MAPS
-      case "mapScope": view = AnyView(view.oneNativeSDKMapScope(value, emit: emit))
+      case "mapScope": view = view.oneNativeSDKMapScope(value, emit: emit)
 #else
       case "mapScope": preconditionFailure("modifier mapScope needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_MAPS
-      case "mapStyle": view = AnyView(view.oneNativeSDKMapStyle(value, emit: emit))
+      case "mapStyle": view = view.oneNativeSDKMapStyle(value, emit: emit)
 #else
       case "mapStyle": preconditionFailure("modifier mapStyle needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "matchedGeometryEffect": view = AnyView(view.oneNativeSDKMatchedGeometryEffect(value, emit: emit))
-      case "matchedTransitionSource": view = AnyView(view.oneNativeSDKMatchedTransitionSource(value, emit: emit))
-      case "materialActiveAppearance": view = AnyView(view.oneNativeSDKMaterialActiveAppearance(value, emit: emit))
-      case "menuActionDismissBehavior": view = AnyView(view.oneNativeSDKMenuActionDismissBehavior(value, emit: emit))
-      case "menuIndicator": view = AnyView(view.oneNativeSDKMenuIndicator(value, emit: emit))
-      case "menuOrder": view = AnyView(view.oneNativeSDKMenuOrder(value, emit: emit))
-      case "menuStyle": view = AnyView(view.oneNativeSDKMenuStyle(value, emit: emit))
-      case "minimumScaleFactor": view = AnyView(view.oneNativeSDKMinimumScaleFactor(value, emit: emit))
+      case "matchedGeometryEffect": view = view.oneNativeSDKMatchedGeometryEffect(value, emit: emit)
+      case "matchedTransitionSource": view = view.oneNativeSDKMatchedTransitionSource(value, emit: emit)
+      case "materialActiveAppearance": view = view.oneNativeSDKMaterialActiveAppearance(value, emit: emit)
+      case "menuActionDismissBehavior": view = view.oneNativeSDKMenuActionDismissBehavior(value, emit: emit)
+      case "menuIndicator": view = view.oneNativeSDKMenuIndicator(value, emit: emit)
+      case "menuOrder": view = view.oneNativeSDKMenuOrder(value, emit: emit)
+      case "menuStyle": view = view.oneNativeSDKMenuStyle(value, emit: emit)
+      case "minimumScaleFactor": view = view.oneNativeSDKMinimumScaleFactor(value, emit: emit)
 #if ONE_GROUP_SWIFTDATA
-      case "modelContainer": view = AnyView(view.oneNativeSDKModelContainer(value, emit: emit))
+      case "modelContainer": view = view.oneNativeSDKModelContainer(value, emit: emit)
 #else
       case "modelContainer": preconditionFailure("modifier modelContainer needs the swiftdata feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_SWIFTDATA
-      case "modelContext": view = AnyView(view.oneNativeSDKModelContext(value, emit: emit))
+      case "modelContext": view = view.oneNativeSDKModelContext(value, emit: emit)
 #else
       case "modelContext": preconditionFailure("modifier modelContext needs the swiftdata feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "modifier": view = AnyView(view.oneNativeSDKModifier(value, emit: emit))
-      case "monospaced": view = AnyView(view.oneNativeSDKMonospaced(value, emit: emit))
-      case "monospacedDigit": view = AnyView(view.oneNativeSDKMonospacedDigit(value, emit: emit))
-      case "moveDisabled": view = AnyView(view.oneNativeSDKMoveDisabled(value, emit: emit))
-      case "multilineTextAlignmentWithStrategy": view = AnyView(view.oneNativeSDKMultilineTextAlignmentWithStrategy(value, emit: emit))
-      case "multilineTextAlignmentWithTextAlignment": view = AnyView(view.oneNativeSDKMultilineTextAlignmentWithTextAlignment(value, emit: emit))
+      case "modifier": view = view.oneNativeSDKModifier(value, emit: emit)
+      case "monospaced": view = view.oneNativeSDKMonospaced(value, emit: emit)
+      case "monospacedDigit": view = view.oneNativeSDKMonospacedDigit(value, emit: emit)
+      case "moveDisabled": view = view.oneNativeSDKMoveDisabled(value, emit: emit)
+      case "multilineTextAlignmentWithStrategy": view = view.oneNativeSDKMultilineTextAlignmentWithStrategy(value, emit: emit)
+      case "multilineTextAlignmentWithTextAlignment": view = view.oneNativeSDKMultilineTextAlignmentWithTextAlignment(value, emit: emit)
 #if ONE_GROUP_MUSIC
-      case "musicPickerWithMusicVideo": view = AnyView(view.oneNativeSDKMusicPickerWithMusicVideo(value, emit: emit))
+      case "musicPickerWithMusicVideo": view = view.oneNativeSDKMusicPickerWithMusicVideo(value, emit: emit)
 #else
       case "musicPickerWithMusicVideo": preconditionFailure("modifier musicPickerWithMusicVideo needs the music feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_MUSIC
-      case "musicPickerWithSong": view = AnyView(view.oneNativeSDKMusicPickerWithSong(value, emit: emit))
+      case "musicPickerWithSong": view = view.oneNativeSDKMusicPickerWithSong(value, emit: emit)
 #else
       case "musicPickerWithSong": preconditionFailure("modifier musicPickerWithSong needs the music feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_MUSIC
-      case "musicPickerWithTrack": view = AnyView(view.oneNativeSDKMusicPickerWithTrack(value, emit: emit))
+      case "musicPickerWithTrack": view = view.oneNativeSDKMusicPickerWithTrack(value, emit: emit)
 #else
       case "musicPickerWithTrack": preconditionFailure("modifier musicPickerWithTrack needs the music feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_MUSIC
-      case "musicSubscriptionOffer": view = AnyView(view.oneNativeSDKMusicSubscriptionOffer(value, emit: emit))
+      case "musicSubscriptionOffer": view = view.oneNativeSDKMusicSubscriptionOffer(value, emit: emit)
 #else
       case "musicSubscriptionOffer": preconditionFailure("modifier musicSubscriptionOffer needs the music feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "navigationBarBackButtonHidden": view = AnyView(view.oneNativeSDKNavigationBarBackButtonHidden(value, emit: emit))
-      case "navigationBarHidden": view = AnyView(view.oneNativeSDKNavigationBarHidden(value, emit: emit))
-      case "navigationBarTitleDisplayMode": view = AnyView(view.oneNativeSDKNavigationBarTitleDisplayMode(value, emit: emit))
-      case "navigationBarTitleWithText": view = AnyView(view.oneNativeSDKNavigationBarTitleWithText(value, emit: emit))
-      case "navigationBarTitleWithTitleAndDisplayMode": view = AnyView(view.oneNativeSDKNavigationBarTitleWithTitleAndDisplayMode(value, emit: emit))
-      case "navigationDocument": view = AnyView(view.oneNativeSDKNavigationDocument(value, emit: emit))
-      case "navigationLinkIndicatorVisibility": view = AnyView(view.oneNativeSDKNavigationLinkIndicatorVisibility(value, emit: emit))
-      case "navigationSplitViewColumnWidthWithCGFloat": view = AnyView(view.oneNativeSDKNavigationSplitViewColumnWidthWithCGFloat(value, emit: emit))
-      case "navigationSplitViewColumnWidthWithMinAndIdealAndMax": view = AnyView(view.oneNativeSDKNavigationSplitViewColumnWidthWithMinAndIdealAndMax(value, emit: emit))
-      case "navigationSplitViewStyle": view = AnyView(view.oneNativeSDKNavigationSplitViewStyle(value, emit: emit))
-      case "navigationSubtitle": view = AnyView(view.oneNativeSDKNavigationSubtitle(value, emit: emit))
-      case "navigationTitleWithBindingString": view = AnyView(view.oneNativeSDKNavigationTitleWithBindingString(value, emit: emit))
-      case "navigationTitleWithText": view = AnyView(view.oneNativeSDKNavigationTitleWithText(value, emit: emit))
-      case "navigationTransition": view = AnyView(view.oneNativeSDKNavigationTransition(value, emit: emit))
-      case "navigationViewStyle": view = AnyView(view.oneNativeSDKNavigationViewStyle(value, emit: emit))
+      case "navigationBarBackButtonHidden": view = view.oneNativeSDKNavigationBarBackButtonHidden(value, emit: emit)
+      case "navigationBarHidden": view = view.oneNativeSDKNavigationBarHidden(value, emit: emit)
+      case "navigationBarTitleDisplayMode": view = view.oneNativeSDKNavigationBarTitleDisplayMode(value, emit: emit)
+      case "navigationBarTitleWithText": view = view.oneNativeSDKNavigationBarTitleWithText(value, emit: emit)
+      case "navigationBarTitleWithTitleAndDisplayMode": view = view.oneNativeSDKNavigationBarTitleWithTitleAndDisplayMode(value, emit: emit)
+      case "navigationDocument": view = view.oneNativeSDKNavigationDocument(value, emit: emit)
+      case "navigationLinkIndicatorVisibility": view = view.oneNativeSDKNavigationLinkIndicatorVisibility(value, emit: emit)
+      case "navigationSplitViewColumnWidthWithCGFloat": view = view.oneNativeSDKNavigationSplitViewColumnWidthWithCGFloat(value, emit: emit)
+      case "navigationSplitViewColumnWidthWithMinAndIdealAndMax": view = view.oneNativeSDKNavigationSplitViewColumnWidthWithMinAndIdealAndMax(value, emit: emit)
+      case "navigationSplitViewStyle": view = view.oneNativeSDKNavigationSplitViewStyle(value, emit: emit)
+      case "navigationSubtitle": view = view.oneNativeSDKNavigationSubtitle(value, emit: emit)
+      case "navigationTitleWithBindingString": view = view.oneNativeSDKNavigationTitleWithBindingString(value, emit: emit)
+      case "navigationTitleWithText": view = view.oneNativeSDKNavigationTitleWithText(value, emit: emit)
+      case "navigationTransition": view = view.oneNativeSDKNavigationTransition(value, emit: emit)
+      case "navigationViewStyle": view = view.oneNativeSDKNavigationViewStyle(value, emit: emit)
 #if ONE_GROUP_STORE
-      case "offerCodeRedemption": view = AnyView(view.oneNativeSDKOfferCodeRedemption(value, emit: emit))
+      case "offerCodeRedemption": view = view.oneNativeSDKOfferCodeRedemption(value, emit: emit)
 #else
       case "offerCodeRedemption": preconditionFailure("modifier offerCodeRedemption needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "offset": view = AnyView(view.oneNativeSDKOffset(value, emit: emit))
-      case "onAppear": view = AnyView(view.oneNativeSDKOnAppear(value, emit: emit))
+      case "offset": view = view.oneNativeSDKOffset(value, emit: emit)
+      case "onAppear": view = view.oneNativeSDKOnAppear(value, emit: emit)
 #if ONE_GROUP_INTENTS
-      case "onAppIntentExecution": view = AnyView(view.oneNativeSDKOnAppIntentExecution(value, emit: emit))
+      case "onAppIntentExecution": view = view.oneNativeSDKOnAppIntentExecution(value, emit: emit)
 #else
       case "onAppIntentExecution": preconditionFailure("modifier onAppIntentExecution needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_WALLET
-      case "onApplePayCouponCodeChange": view = AnyView(view.oneNativeSDKOnApplePayCouponCodeChange(value, emit: emit))
+      case "onApplePayCouponCodeChange": view = view.oneNativeSDKOnApplePayCouponCodeChange(value, emit: emit)
 #else
       case "onApplePayCouponCodeChange": preconditionFailure("modifier onApplePayCouponCodeChange needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_WALLET
-      case "onApplePayPaymentMethodChange": view = AnyView(view.oneNativeSDKOnApplePayPaymentMethodChange(value, emit: emit))
+      case "onApplePayPaymentMethodChange": view = view.oneNativeSDKOnApplePayPaymentMethodChange(value, emit: emit)
 #else
       case "onApplePayPaymentMethodChange": preconditionFailure("modifier onApplePayPaymentMethodChange needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_WALLET
-      case "onApplePayShippingContactChange": view = AnyView(view.oneNativeSDKOnApplePayShippingContactChange(value, emit: emit))
+      case "onApplePayShippingContactChange": view = view.oneNativeSDKOnApplePayShippingContactChange(value, emit: emit)
 #else
       case "onApplePayShippingContactChange": preconditionFailure("modifier onApplePayShippingContactChange needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_WALLET
-      case "onApplePayShippingMethodChange": view = AnyView(view.oneNativeSDKOnApplePayShippingMethodChange(value, emit: emit))
+      case "onApplePayShippingMethodChange": view = view.oneNativeSDKOnApplePayShippingMethodChange(value, emit: emit)
 #else
       case "onApplePayShippingMethodChange": preconditionFailure("modifier onApplePayShippingMethodChange needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_VIDEO
-      case "onCameraCaptureEvent": view = AnyView(view.oneNativeSDKOnCameraCaptureEvent(value, emit: emit))
+      case "onCameraCaptureEvent": view = view.oneNativeSDKOnCameraCaptureEvent(value, emit: emit)
 #else
       case "onCameraCaptureEvent": preconditionFailure("modifier onCameraCaptureEvent needs the video feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_VIDEO
-      case "onCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction": view = AnyView(view.oneNativeSDKOnCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction(value, emit: emit))
+      case "onCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction": view = view.oneNativeSDKOnCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction(value, emit: emit)
 #else
       case "onCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction": preconditionFailure("modifier onCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction needs the video feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_VIDEO
-      case "onCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction": view = AnyView(view.oneNativeSDKOnCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction(value, emit: emit))
+      case "onCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction": view = view.oneNativeSDKOnCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction(value, emit: emit)
 #else
       case "onCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction": preconditionFailure("modifier onCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction needs the video feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "onChange": view = AnyView(view.oneNativeSDKOnChange(value, emit: emit))
-      case "onContinueUserActivity": view = AnyView(view.oneNativeSDKOnContinueUserActivity(value, emit: emit))
-      case "onContinuousHover": view = AnyView(view.oneNativeSDKOnContinuousHover(value, emit: emit))
-      case "onDisappear": view = AnyView(view.oneNativeSDKOnDisappear(value, emit: emit))
-      case "onDrag": view = AnyView(view.oneNativeSDKOnDrag(value, emit: emit))
-      case "onDragSessionUpdated": view = AnyView(view.oneNativeSDKOnDragSessionUpdated(value, emit: emit))
-      case "onDrop": view = AnyView(view.oneNativeSDKOnDrop(value, emit: emit))
-      case "onDropSessionUpdated": view = AnyView(view.oneNativeSDKOnDropSessionUpdated(value, emit: emit))
-      case "onGeometryChangeWithSize": view = AnyView(view.oneNativeSDKOnGeometryChangeWithSize(value, emit: emit))
-      case "onHover": view = AnyView(view.oneNativeSDKOnHover(value, emit: emit))
+      case "onChange": view = view.oneNativeSDKOnChange(value, emit: emit)
+      case "onContinueUserActivity": view = view.oneNativeSDKOnContinueUserActivity(value, emit: emit)
+      case "onContinuousHover": view = view.oneNativeSDKOnContinuousHover(value, emit: emit)
+      case "onDisappear": view = view.oneNativeSDKOnDisappear(value, emit: emit)
+      case "onDrag": view = view.oneNativeSDKOnDrag(value, emit: emit)
+      case "onDragSessionUpdated": view = view.oneNativeSDKOnDragSessionUpdated(value, emit: emit)
+      case "onDrop": view = view.oneNativeSDKOnDrop(value, emit: emit)
+      case "onDropSessionUpdated": view = view.oneNativeSDKOnDropSessionUpdated(value, emit: emit)
+      case "onGeometryChangeWithSize": view = view.oneNativeSDKOnGeometryChangeWithSize(value, emit: emit)
+      case "onHover": view = view.oneNativeSDKOnHover(value, emit: emit)
 #if ONE_GROUP_STORE
-      case "onInAppPurchaseCompletion": view = AnyView(view.oneNativeSDKOnInAppPurchaseCompletion(value, emit: emit))
+      case "onInAppPurchaseCompletion": view = view.oneNativeSDKOnInAppPurchaseCompletion(value, emit: emit)
 #else
       case "onInAppPurchaseCompletion": preconditionFailure("modifier onInAppPurchaseCompletion needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "onInAppPurchaseStart": view = AnyView(view.oneNativeSDKOnInAppPurchaseStart(value, emit: emit))
+      case "onInAppPurchaseStart": view = view.oneNativeSDKOnInAppPurchaseStart(value, emit: emit)
 #else
       case "onInAppPurchaseStart": preconditionFailure("modifier onInAppPurchaseStart needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "onInteractiveResizeChange": view = AnyView(view.oneNativeSDKOnInteractiveResizeChange(value, emit: emit))
-      case "onKeyPress": view = AnyView(view.oneNativeSDKOnKeyPress(value, emit: emit))
-      case "onLongPressGesture": view = AnyView(view.oneNativeSDKOnLongPressGesture(value, emit: emit))
+      case "onInteractiveResizeChange": view = view.oneNativeSDKOnInteractiveResizeChange(value, emit: emit)
+      case "onKeyPress": view = view.oneNativeSDKOnKeyPress(value, emit: emit)
+      case "onLongPressGesture": view = view.oneNativeSDKOnLongPressGesture(value, emit: emit)
 #if ONE_GROUP_MAPS
-      case "onMapCameraChange": view = AnyView(view.oneNativeSDKOnMapCameraChange(value, emit: emit))
+      case "onMapCameraChange": view = view.oneNativeSDKOnMapCameraChange(value, emit: emit)
 #else
       case "onMapCameraChange": preconditionFailure("modifier onMapCameraChange needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_MAPS
-      case "onMapCameraChangeWithEventStruct": view = AnyView(view.oneNativeSDKOnMapCameraChangeWithEventStruct(value, emit: emit))
+      case "onMapCameraChangeWithEventStruct": view = view.oneNativeSDKOnMapCameraChangeWithEventStruct(value, emit: emit)
 #else
       case "onMapCameraChangeWithEventStruct": preconditionFailure("modifier onMapCameraChangeWithEventStruct needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "onOpenURLWithPerform": view = AnyView(view.oneNativeSDKOnOpenURLWithPerform(value, emit: emit))
-      case "onOpenURLWithPrefersInApp": view = AnyView(view.oneNativeSDKOnOpenURLWithPrefersInApp(value, emit: emit))
-      case "onPencilDoubleTap": view = AnyView(view.oneNativeSDKOnPencilDoubleTap(value, emit: emit))
-      case "onPencilSqueeze": view = AnyView(view.oneNativeSDKOnPencilSqueeze(value, emit: emit))
-      case "onPreferenceChangePreferredColorScheme": view = AnyView(view.oneNativeSDKOnPreferenceChangePreferredColorScheme(value, emit: emit))
-      case "onReceive": view = AnyView(view.oneNativeSDKOnReceive(value, emit: emit))
-      case "onScrollGeometryChangeWithContainerSize": view = AnyView(view.oneNativeSDKOnScrollGeometryChangeWithContainerSize(value, emit: emit))
-      case "onScrollGeometryChangeWithContentOffset": view = AnyView(view.oneNativeSDKOnScrollGeometryChangeWithContentOffset(value, emit: emit))
-      case "onScrollGeometryChangeWithContentSize": view = AnyView(view.oneNativeSDKOnScrollGeometryChangeWithContentSize(value, emit: emit))
-      case "onScrollPhaseChange": view = AnyView(view.oneNativeSDKOnScrollPhaseChange(value, emit: emit))
-      case "onScrollTargetVisibilityChange": view = AnyView(view.oneNativeSDKOnScrollTargetVisibilityChange(value, emit: emit))
-      case "onScrollVisibilityChange": view = AnyView(view.oneNativeSDKOnScrollVisibilityChange(value, emit: emit))
-      case "onSubmit": view = AnyView(view.oneNativeSDKOnSubmit(value, emit: emit))
-      case "onTapGestureWithPerform": view = AnyView(view.oneNativeSDKOnTapGestureWithPerform(value, emit: emit))
-      case "onTapGestureWithPerformFromSwiftUICore": view = AnyView(view.oneNativeSDKOnTapGestureWithPerformFromSwiftUICore(value, emit: emit))
-      case "paddingWithSet": view = AnyView(view.oneNativeSDKPaddingWithSet(value, emit: emit))
-      case "paletteSelectionEffect": view = AnyView(view.oneNativeSDKPaletteSelectionEffect(value, emit: emit))
-      case "pasteDestination": view = AnyView(view.oneNativeSDKPasteDestination(value, emit: emit))
+      case "onOpenURLWithPerform": view = view.oneNativeSDKOnOpenURLWithPerform(value, emit: emit)
+      case "onOpenURLWithPrefersInApp": view = view.oneNativeSDKOnOpenURLWithPrefersInApp(value, emit: emit)
+      case "onPencilDoubleTap": view = view.oneNativeSDKOnPencilDoubleTap(value, emit: emit)
+      case "onPencilSqueeze": view = view.oneNativeSDKOnPencilSqueeze(value, emit: emit)
+      case "onPreferenceChangePreferredColorScheme": view = view.oneNativeSDKOnPreferenceChangePreferredColorScheme(value, emit: emit)
+      case "onReceive": view = view.oneNativeSDKOnReceive(value, emit: emit)
+      case "onScrollGeometryChangeWithContainerSize": view = view.oneNativeSDKOnScrollGeometryChangeWithContainerSize(value, emit: emit)
+      case "onScrollGeometryChangeWithContentOffset": view = view.oneNativeSDKOnScrollGeometryChangeWithContentOffset(value, emit: emit)
+      case "onScrollGeometryChangeWithContentSize": view = view.oneNativeSDKOnScrollGeometryChangeWithContentSize(value, emit: emit)
+      case "onScrollPhaseChange": view = view.oneNativeSDKOnScrollPhaseChange(value, emit: emit)
+      case "onScrollTargetVisibilityChange": view = view.oneNativeSDKOnScrollTargetVisibilityChange(value, emit: emit)
+      case "onScrollVisibilityChange": view = view.oneNativeSDKOnScrollVisibilityChange(value, emit: emit)
+      case "onSubmit": view = view.oneNativeSDKOnSubmit(value, emit: emit)
+      case "onTapGestureWithPerform": view = view.oneNativeSDKOnTapGestureWithPerform(value, emit: emit)
+      case "onTapGestureWithPerformFromSwiftUICore": view = view.oneNativeSDKOnTapGestureWithPerformFromSwiftUICore(value, emit: emit)
+      case "paddingWithSet": view = view.oneNativeSDKPaddingWithSet(value, emit: emit)
+      case "paletteSelectionEffect": view = view.oneNativeSDKPaletteSelectionEffect(value, emit: emit)
+      case "pasteDestination": view = view.oneNativeSDKPasteDestination(value, emit: emit)
 #if ONE_GROUP_WALLET
       case "payLaterViewAction":
         precondition(!ProcessInfo.processInfo.isiOSAppOnMac, "payLaterViewAction is unavailable on macOS")
-        view = AnyView(view.oneNativeSDKPayLaterViewAction(value, emit: emit))
+        view = view.oneNativeSDKPayLaterViewAction(value, emit: emit)
 #else
       case "payLaterViewAction": preconditionFailure("modifier payLaterViewAction needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_WALLET
       case "payLaterViewDisplayStyle":
         precondition(!ProcessInfo.processInfo.isiOSAppOnMac, "payLaterViewDisplayStyle is unavailable on macOS")
-        view = AnyView(view.oneNativeSDKPayLaterViewDisplayStyle(value, emit: emit))
+        view = view.oneNativeSDKPayLaterViewDisplayStyle(value, emit: emit)
 #else
       case "payLaterViewDisplayStyle": preconditionFailure("modifier payLaterViewDisplayStyle needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_WALLET
-      case "payWithApplePayButtonDisableCardArt": view = AnyView(view.oneNativeSDKPayWithApplePayButtonDisableCardArt(value, emit: emit))
+      case "payWithApplePayButtonDisableCardArt": view = view.oneNativeSDKPayWithApplePayButtonDisableCardArt(value, emit: emit)
 #else
       case "payWithApplePayButtonDisableCardArt": preconditionFailure("modifier payWithApplePayButtonDisableCardArt needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_WALLET
-      case "payWithApplePayButtonStyle": view = AnyView(view.oneNativeSDKPayWithApplePayButtonStyle(value, emit: emit))
+      case "payWithApplePayButtonStyle": view = view.oneNativeSDKPayWithApplePayButtonStyle(value, emit: emit)
 #else
       case "payWithApplePayButtonStyle": preconditionFailure("modifier payWithApplePayButtonStyle needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "persistentSystemOverlays": view = AnyView(view.oneNativeSDKPersistentSystemOverlays(value, emit: emit))
-      case "phaseAnimator": view = AnyView(view.oneNativeSDKPhaseAnimator(value, emit: emit))
+      case "persistentSystemOverlays": view = view.oneNativeSDKPersistentSystemOverlays(value, emit: emit)
+      case "phaseAnimator": view = view.oneNativeSDKPhaseAnimator(value, emit: emit)
 #if ONE_GROUP_PHOTOS
-      case "photosPicker": view = AnyView(view.oneNativeSDKPhotosPicker(value, emit: emit))
+      case "photosPicker": view = view.oneNativeSDKPhotosPicker(value, emit: emit)
 #else
       case "photosPicker": preconditionFailure("modifier photosPicker needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_PHOTOS
-      case "photosPickerAccessoryVisibility": view = AnyView(view.oneNativeSDKPhotosPickerAccessoryVisibility(value, emit: emit))
+      case "photosPickerAccessoryVisibility": view = view.oneNativeSDKPhotosPickerAccessoryVisibility(value, emit: emit)
 #else
       case "photosPickerAccessoryVisibility": preconditionFailure("modifier photosPickerAccessoryVisibility needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_PHOTOS
-      case "photosPickerDisabledCapabilities": view = AnyView(view.oneNativeSDKPhotosPickerDisabledCapabilities(value, emit: emit))
+      case "photosPickerDisabledCapabilities": view = view.oneNativeSDKPhotosPickerDisabledCapabilities(value, emit: emit)
 #else
       case "photosPickerDisabledCapabilities": preconditionFailure("modifier photosPickerDisabledCapabilities needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_PHOTOS
-      case "photosPickerMetadataOptions": view = AnyView(view.oneNativeSDKPhotosPickerMetadataOptions(value, emit: emit))
+      case "photosPickerMetadataOptions": view = view.oneNativeSDKPhotosPickerMetadataOptions(value, emit: emit)
 #else
       case "photosPickerMetadataOptions": preconditionFailure("modifier photosPickerMetadataOptions needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_PHOTOS
-      case "photosPickerSearchText": view = AnyView(view.oneNativeSDKPhotosPickerSearchText(value, emit: emit))
+      case "photosPickerSearchText": view = view.oneNativeSDKPhotosPickerSearchText(value, emit: emit)
 #else
       case "photosPickerSearchText": preconditionFailure("modifier photosPickerSearchText needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_PHOTOS
-      case "photosPickerStyle": view = AnyView(view.oneNativeSDKPhotosPickerStyle(value, emit: emit))
+      case "photosPickerStyle": view = view.oneNativeSDKPhotosPickerStyle(value, emit: emit)
 #else
       case "photosPickerStyle": preconditionFailure("modifier photosPickerStyle needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_PHOTOS
-      case "photosReferenceImageViewer": view = AnyView(view.oneNativeSDKPhotosReferenceImageViewer(value, emit: emit))
+      case "photosReferenceImageViewer": view = view.oneNativeSDKPhotosReferenceImageViewer(value, emit: emit)
 #else
       case "photosReferenceImageViewer": preconditionFailure("modifier photosReferenceImageViewer needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_PHOTOS
-      case "photosSharedAlbumCreationSheet": view = AnyView(view.oneNativeSDKPhotosSharedAlbumCreationSheet(value, emit: emit))
+      case "photosSharedAlbumCreationSheet": view = view.oneNativeSDKPhotosSharedAlbumCreationSheet(value, emit: emit)
 #else
       case "photosSharedAlbumCreationSheet": preconditionFailure("modifier photosSharedAlbumCreationSheet needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_PHOTOS
-      case "photosSharedAlbumCustomizationSheet": view = AnyView(view.oneNativeSDKPhotosSharedAlbumCustomizationSheet(value, emit: emit))
+      case "photosSharedAlbumCustomizationSheet": view = view.oneNativeSDKPhotosSharedAlbumCustomizationSheet(value, emit: emit)
 #else
       case "photosSharedAlbumCustomizationSheet": preconditionFailure("modifier photosSharedAlbumCustomizationSheet needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_PHOTOS
-      case "photosSharedAlbumPostingSheet": view = AnyView(view.oneNativeSDKPhotosSharedAlbumPostingSheet(value, emit: emit))
+      case "photosSharedAlbumPostingSheet": view = view.oneNativeSDKPhotosSharedAlbumPostingSheet(value, emit: emit)
 #else
       case "photosSharedAlbumPostingSheet": preconditionFailure("modifier photosSharedAlbumPostingSheet needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "pickerStyle": view = AnyView(view.oneNativeSDKPickerStyle(value, emit: emit))
-      case "position": view = AnyView(view.oneNativeSDKPosition(value, emit: emit))
+      case "pickerStyle": view = view.oneNativeSDKPickerStyle(value, emit: emit)
+      case "position": view = view.oneNativeSDKPosition(value, emit: emit)
 #if ONE_GROUP_PHOTOS
-      case "postToPhotosSharedAlbumSheet": view = AnyView(view.oneNativeSDKPostToPhotosSharedAlbumSheet(value, emit: emit))
+      case "postToPhotosSharedAlbumSheet": view = view.oneNativeSDKPostToPhotosSharedAlbumSheet(value, emit: emit)
 #else
       case "postToPhotosSharedAlbumSheet": preconditionFailure("modifier postToPhotosSharedAlbumSheet needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "preferencePreferredColorScheme": view = AnyView(view.oneNativeSDKPreferencePreferredColorScheme(value, emit: emit))
-      case "preferredColorScheme": view = AnyView(view.oneNativeSDKPreferredColorScheme(value, emit: emit))
+      case "preferencePreferredColorScheme": view = view.oneNativeSDKPreferencePreferredColorScheme(value, emit: emit)
+      case "preferredColorScheme": view = view.oneNativeSDKPreferredColorScheme(value, emit: emit)
 #if ONE_GROUP_STORE
-      case "preferredSubscriptionOffer": view = AnyView(view.oneNativeSDKPreferredSubscriptionOffer(value, emit: emit))
+      case "preferredSubscriptionOffer": view = view.oneNativeSDKPreferredSubscriptionOffer(value, emit: emit)
 #else
       case "preferredSubscriptionOffer": preconditionFailure("modifier preferredSubscriptionOffer needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "preferredSubscriptionPricingTerms": view = AnyView(view.oneNativeSDKPreferredSubscriptionPricingTerms(value, emit: emit))
+      case "preferredSubscriptionPricingTerms": view = view.oneNativeSDKPreferredSubscriptionPricingTerms(value, emit: emit)
 #else
       case "preferredSubscriptionPricingTerms": preconditionFailure("modifier preferredSubscriptionPricingTerms needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "presentationBackground": view = AnyView(view.oneNativeSDKPresentationBackground(value, emit: emit))
-      case "presentationBackgroundInteraction": view = AnyView(view.oneNativeSDKPresentationBackgroundInteraction(value, emit: emit))
-      case "presentationCompactAdaptationWithHorizontalAdaptationAndVerticalAdaptation": view = AnyView(view.oneNativeSDKPresentationCompactAdaptationWithHorizontalAdaptationAndVerticalAdaptation(value, emit: emit))
-      case "presentationCompactAdaptationWithPresentationAdaptation": view = AnyView(view.oneNativeSDKPresentationCompactAdaptationWithPresentationAdaptation(value, emit: emit))
-      case "presentationContentInteraction": view = AnyView(view.oneNativeSDKPresentationContentInteraction(value, emit: emit))
-      case "presentationCornerRadius": view = AnyView(view.oneNativeSDKPresentationCornerRadius(value, emit: emit))
-      case "presentationDetents": view = AnyView(view.oneNativeSDKPresentationDetents(value, emit: emit))
-      case "presentationDragIndicator": view = AnyView(view.oneNativeSDKPresentationDragIndicator(value, emit: emit))
-      case "presentationPlacement": view = AnyView(view.oneNativeSDKPresentationPlacement(value, emit: emit))
-      case "presentationSizing": view = AnyView(view.oneNativeSDKPresentationSizing(value, emit: emit))
+      case "presentationBackground": view = view.oneNativeSDKPresentationBackground(value, emit: emit)
+      case "presentationBackgroundInteraction": view = view.oneNativeSDKPresentationBackgroundInteraction(value, emit: emit)
+      case "presentationCompactAdaptationWithHorizontalAdaptationAndVerticalAdaptation": view = view.oneNativeSDKPresentationCompactAdaptationWithHorizontalAdaptationAndVerticalAdaptation(value, emit: emit)
+      case "presentationCompactAdaptationWithPresentationAdaptation": view = view.oneNativeSDKPresentationCompactAdaptationWithPresentationAdaptation(value, emit: emit)
+      case "presentationContentInteraction": view = view.oneNativeSDKPresentationContentInteraction(value, emit: emit)
+      case "presentationCornerRadius": view = view.oneNativeSDKPresentationCornerRadius(value, emit: emit)
+      case "presentationDetents": view = view.oneNativeSDKPresentationDetents(value, emit: emit)
+      case "presentationDragIndicator": view = view.oneNativeSDKPresentationDragIndicator(value, emit: emit)
+      case "presentationPlacement": view = view.oneNativeSDKPresentationPlacement(value, emit: emit)
+      case "presentationSizing": view = view.oneNativeSDKPresentationSizing(value, emit: emit)
 #if ONE_GROUP_WIDGETS
-      case "previewContext": view = AnyView(view.oneNativeSDKPreviewContext(value, emit: emit))
+      case "previewContext": view = view.oneNativeSDKPreviewContext(value, emit: emit)
 #else
       case "previewContext": preconditionFailure("modifier previewContext needs the widgets feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "previewDevice": view = AnyView(view.oneNativeSDKPreviewDevice(value, emit: emit))
-      case "previewDisplayName": view = AnyView(view.oneNativeSDKPreviewDisplayName(value, emit: emit))
-      case "previewInterfaceOrientation": view = AnyView(view.oneNativeSDKPreviewInterfaceOrientation(value, emit: emit))
-      case "previewLayout": view = AnyView(view.oneNativeSDKPreviewLayout(value, emit: emit))
-      case "privacySensitive": view = AnyView(view.oneNativeSDKPrivacySensitive(value, emit: emit))
+      case "previewDevice": view = view.oneNativeSDKPreviewDevice(value, emit: emit)
+      case "previewDisplayName": view = view.oneNativeSDKPreviewDisplayName(value, emit: emit)
+      case "previewInterfaceOrientation": view = view.oneNativeSDKPreviewInterfaceOrientation(value, emit: emit)
+      case "previewLayout": view = view.oneNativeSDKPreviewLayout(value, emit: emit)
+      case "privacySensitive": view = view.oneNativeSDKPrivacySensitive(value, emit: emit)
 #if ONE_GROUP_STORE
-      case "productDescription": view = AnyView(view.oneNativeSDKProductDescription(value, emit: emit))
+      case "productDescription": view = view.oneNativeSDKProductDescription(value, emit: emit)
 #else
       case "productDescription": preconditionFailure("modifier productDescription needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "productIconBorder": view = AnyView(view.oneNativeSDKProductIconBorder(value, emit: emit))
+      case "productIconBorder": view = view.oneNativeSDKProductIconBorder(value, emit: emit)
 #else
       case "productIconBorder": preconditionFailure("modifier productIconBorder needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "productViewStyle": view = AnyView(view.oneNativeSDKProductViewStyle(value, emit: emit))
+      case "productViewStyle": view = view.oneNativeSDKProductViewStyle(value, emit: emit)
 #else
       case "productViewStyle": preconditionFailure("modifier productViewStyle needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "progressViewStyle": view = AnyView(view.oneNativeSDKProgressViewStyle(value, emit: emit))
-      case "projectionEffect": view = AnyView(view.oneNativeSDKProjectionEffect(value, emit: emit))
+      case "progressViewStyle": view = view.oneNativeSDKProgressViewStyle(value, emit: emit)
+      case "projectionEffect": view = view.oneNativeSDKProjectionEffect(value, emit: emit)
 #if ONE_GROUP_QUICKLOOK
-      case "quickLookPreview": view = AnyView(view.oneNativeSDKQuickLookPreview(value, emit: emit))
+      case "quickLookPreview": view = view.oneNativeSDKQuickLookPreview(value, emit: emit)
 #else
       case "quickLookPreview": preconditionFailure("modifier quickLookPreview needs the quicklook feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_REALITY
-      case "realityViewCameraControls": view = AnyView(view.oneNativeSDKRealityViewCameraControls(value, emit: emit))
+      case "realityViewCameraControls": view = view.oneNativeSDKRealityViewCameraControls(value, emit: emit)
 #else
       case "realityViewCameraControls": preconditionFailure("modifier realityViewCameraControls needs the reality feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_REALITY
-      case "realityViewLayoutBehavior": view = AnyView(view.oneNativeSDKRealityViewLayoutBehavior(value, emit: emit))
+      case "realityViewLayoutBehavior": view = view.oneNativeSDKRealityViewLayoutBehavior(value, emit: emit)
 #else
       case "realityViewLayoutBehavior": preconditionFailure("modifier realityViewLayoutBehavior needs the reality feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "redacted": view = AnyView(view.oneNativeSDKRedacted(value, emit: emit))
-      case "refreshable": view = AnyView(view.oneNativeSDKRefreshable(value, emit: emit))
+      case "redacted": view = view.oneNativeSDKRedacted(value, emit: emit)
+      case "refreshable": view = view.oneNativeSDKRefreshable(value, emit: emit)
 #if ONE_GROUP_STORE
-      case "refundRequestSheet": view = AnyView(view.oneNativeSDKRefundRequestSheet(value, emit: emit))
+      case "refundRequestSheet": view = view.oneNativeSDKRefundRequestSheet(value, emit: emit)
 #else
       case "refundRequestSheet": preconditionFailure("modifier refundRequestSheet needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "renameAction": view = AnyView(view.oneNativeSDKRenameAction(value, emit: emit))
-      case "reorderContainer": view = AnyView(view.oneNativeSDKReorderContainer(value, emit: emit))
-      case "replaceDisabled": view = AnyView(view.oneNativeSDKReplaceDisabled(value, emit: emit))
-      case "rotation3DEffect": view = AnyView(view.oneNativeSDKRotation3DEffect(value, emit: emit))
-      case "rotationEffect": view = AnyView(view.oneNativeSDKRotationEffect(value, emit: emit))
-      case "safeAreaPaddingWithCGFloat": view = AnyView(view.oneNativeSDKSafeAreaPaddingWithCGFloat(value, emit: emit))
-      case "safeAreaPaddingWithSet": view = AnyView(view.oneNativeSDKSafeAreaPaddingWithSet(value, emit: emit))
-      case "saturation": view = AnyView(view.oneNativeSDKSaturation(value, emit: emit))
-      case "scaledToFill": view = AnyView(view.oneNativeSDKScaledToFill(value, emit: emit))
-      case "scaledToFit": view = AnyView(view.oneNativeSDKScaledToFit(value, emit: emit))
-      case "scaleEffectWithSAndAnchor": view = AnyView(view.oneNativeSDKScaleEffectWithSAndAnchor(value, emit: emit))
-      case "scaleEffectWithXAndYAndAnchor": view = AnyView(view.oneNativeSDKScaleEffectWithXAndYAndAnchor(value, emit: emit))
-      case "scenePaddingWithPaddingAndEdges": view = AnyView(view.oneNativeSDKScenePaddingWithPaddingAndEdges(value, emit: emit))
-      case "scenePaddingWithSet": view = AnyView(view.oneNativeSDKScenePaddingWithSet(value, emit: emit))
-      case "scrollBounceBehavior": view = AnyView(view.oneNativeSDKScrollBounceBehavior(value, emit: emit))
-      case "scrollClipDisabled": view = AnyView(view.oneNativeSDKScrollClipDisabled(value, emit: emit))
-      case "scrollContentBackground": view = AnyView(view.oneNativeSDKScrollContentBackground(value, emit: emit))
-      case "scrollDisabled": view = AnyView(view.oneNativeSDKScrollDisabled(value, emit: emit))
-      case "scrollDismissesKeyboard": view = AnyView(view.oneNativeSDKScrollDismissesKeyboard(value, emit: emit))
-      case "scrollEdgeEffectHidden": view = AnyView(view.oneNativeSDKScrollEdgeEffectHidden(value, emit: emit))
-      case "scrollEdgeEffectStyle": view = AnyView(view.oneNativeSDKScrollEdgeEffectStyle(value, emit: emit))
-      case "scrollIndicators": view = AnyView(view.oneNativeSDKScrollIndicators(value, emit: emit))
-      case "scrollIndicatorsFlash": view = AnyView(view.oneNativeSDKScrollIndicatorsFlash(value, emit: emit))
-      case "scrollPositionWithBindingPoint": view = AnyView(view.oneNativeSDKScrollPositionWithBindingPoint(value, emit: emit))
-      case "scrollPositionWithId": view = AnyView(view.oneNativeSDKScrollPositionWithId(value, emit: emit))
-      case "scrollTargetBehavior": view = AnyView(view.oneNativeSDKScrollTargetBehavior(value, emit: emit))
-      case "scrollTargetLayout": view = AnyView(view.oneNativeSDKScrollTargetLayout(value, emit: emit))
-      case "scrollTransition": view = AnyView(view.oneNativeSDKScrollTransition(value, emit: emit))
-      case "searchable": view = AnyView(view.oneNativeSDKSearchable(value, emit: emit))
-      case "searchCompletion": view = AnyView(view.oneNativeSDKSearchCompletion(value, emit: emit))
-      case "searchDictationBehavior": view = AnyView(view.oneNativeSDKSearchDictationBehavior(value, emit: emit))
-      case "searchFocused": view = AnyView(view.oneNativeSDKSearchFocused(value, emit: emit))
-      case "searchPresentationToolbarBehavior": view = AnyView(view.oneNativeSDKSearchPresentationToolbarBehavior(value, emit: emit))
-      case "searchSelection": view = AnyView(view.oneNativeSDKSearchSelection(value, emit: emit))
-      case "searchSuggestions": view = AnyView(view.oneNativeSDKSearchSuggestions(value, emit: emit))
-      case "searchToolbarBehavior": view = AnyView(view.oneNativeSDKSearchToolbarBehavior(value, emit: emit))
-      case "sectionIndexLabel": view = AnyView(view.oneNativeSDKSectionIndexLabel(value, emit: emit))
-      case "selectionDisabled": view = AnyView(view.oneNativeSDKSelectionDisabled(value, emit: emit))
-      case "sensoryFeedback": view = AnyView(view.oneNativeSDKSensoryFeedback(value, emit: emit))
-      case "shadow": view = AnyView(view.oneNativeSDKShadow(value, emit: emit))
+      case "renameAction": view = view.oneNativeSDKRenameAction(value, emit: emit)
+      case "reorderContainer": view = view.oneNativeSDKReorderContainer(value, emit: emit)
+      case "replaceDisabled": view = view.oneNativeSDKReplaceDisabled(value, emit: emit)
+      case "rotation3DEffect": view = view.oneNativeSDKRotation3DEffect(value, emit: emit)
+      case "rotationEffect": view = view.oneNativeSDKRotationEffect(value, emit: emit)
+      case "safeAreaPaddingWithCGFloat": view = view.oneNativeSDKSafeAreaPaddingWithCGFloat(value, emit: emit)
+      case "safeAreaPaddingWithSet": view = view.oneNativeSDKSafeAreaPaddingWithSet(value, emit: emit)
+      case "saturation": view = view.oneNativeSDKSaturation(value, emit: emit)
+      case "scaledToFill": view = view.oneNativeSDKScaledToFill(value, emit: emit)
+      case "scaledToFit": view = view.oneNativeSDKScaledToFit(value, emit: emit)
+      case "scaleEffectWithSAndAnchor": view = view.oneNativeSDKScaleEffectWithSAndAnchor(value, emit: emit)
+      case "scaleEffectWithXAndYAndAnchor": view = view.oneNativeSDKScaleEffectWithXAndYAndAnchor(value, emit: emit)
+      case "scenePaddingWithPaddingAndEdges": view = view.oneNativeSDKScenePaddingWithPaddingAndEdges(value, emit: emit)
+      case "scenePaddingWithSet": view = view.oneNativeSDKScenePaddingWithSet(value, emit: emit)
+      case "scrollBounceBehavior": view = view.oneNativeSDKScrollBounceBehavior(value, emit: emit)
+      case "scrollClipDisabled": view = view.oneNativeSDKScrollClipDisabled(value, emit: emit)
+      case "scrollContentBackground": view = view.oneNativeSDKScrollContentBackground(value, emit: emit)
+      case "scrollDisabled": view = view.oneNativeSDKScrollDisabled(value, emit: emit)
+      case "scrollDismissesKeyboard": view = view.oneNativeSDKScrollDismissesKeyboard(value, emit: emit)
+      case "scrollEdgeEffectHidden": view = view.oneNativeSDKScrollEdgeEffectHidden(value, emit: emit)
+      case "scrollEdgeEffectStyle": view = view.oneNativeSDKScrollEdgeEffectStyle(value, emit: emit)
+      case "scrollIndicators": view = view.oneNativeSDKScrollIndicators(value, emit: emit)
+      case "scrollIndicatorsFlash": view = view.oneNativeSDKScrollIndicatorsFlash(value, emit: emit)
+      case "scrollPositionWithBindingPoint": view = view.oneNativeSDKScrollPositionWithBindingPoint(value, emit: emit)
+      case "scrollPositionWithId": view = view.oneNativeSDKScrollPositionWithId(value, emit: emit)
+      case "scrollTargetBehavior": view = view.oneNativeSDKScrollTargetBehavior(value, emit: emit)
+      case "scrollTargetLayout": view = view.oneNativeSDKScrollTargetLayout(value, emit: emit)
+      case "scrollTransition": view = view.oneNativeSDKScrollTransition(value, emit: emit)
+      case "searchable": view = view.oneNativeSDKSearchable(value, emit: emit)
+      case "searchCompletion": view = view.oneNativeSDKSearchCompletion(value, emit: emit)
+      case "searchDictationBehavior": view = view.oneNativeSDKSearchDictationBehavior(value, emit: emit)
+      case "searchFocused": view = view.oneNativeSDKSearchFocused(value, emit: emit)
+      case "searchPresentationToolbarBehavior": view = view.oneNativeSDKSearchPresentationToolbarBehavior(value, emit: emit)
+      case "searchSelection": view = view.oneNativeSDKSearchSelection(value, emit: emit)
+      case "searchSuggestions": view = view.oneNativeSDKSearchSuggestions(value, emit: emit)
+      case "searchToolbarBehavior": view = view.oneNativeSDKSearchToolbarBehavior(value, emit: emit)
+      case "sectionIndexLabel": view = view.oneNativeSDKSectionIndexLabel(value, emit: emit)
+      case "selectionDisabled": view = view.oneNativeSDKSelectionDisabled(value, emit: emit)
+      case "sensoryFeedback": view = view.oneNativeSDKSensoryFeedback(value, emit: emit)
+      case "shadow": view = view.oneNativeSDKShadow(value, emit: emit)
 #if ONE_GROUP_INTENTS
-      case "shortcutsLinkStyle": view = AnyView(view.oneNativeSDKShortcutsLinkStyle(value, emit: emit))
+      case "shortcutsLinkStyle": view = view.oneNativeSDKShortcutsLinkStyle(value, emit: emit)
 #else
       case "shortcutsLinkStyle": preconditionFailure("modifier shortcutsLinkStyle needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_ACCOUNT
-      case "signInWithAppleButtonStyle": view = AnyView(view.oneNativeSDKSignInWithAppleButtonStyle(value, emit: emit))
+      case "signInWithAppleButtonStyle": view = view.oneNativeSDKSignInWithAppleButtonStyle(value, emit: emit)
 #else
       case "signInWithAppleButtonStyle": preconditionFailure("modifier signInWithAppleButtonStyle needs the account feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "simultaneousGesture": view = AnyView(view.oneNativeSDKSimultaneousGesture(value, emit: emit))
+      case "simultaneousGesture": view = view.oneNativeSDKSimultaneousGesture(value, emit: emit)
 #if ONE_GROUP_INTENTS
-      case "siriTipViewStyle": view = AnyView(view.oneNativeSDKSiriTipViewStyle(value, emit: emit))
+      case "siriTipViewStyle": view = view.oneNativeSDKSiriTipViewStyle(value, emit: emit)
 #else
       case "siriTipViewStyle": preconditionFailure("modifier siriTipViewStyle needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "sliderThumbVisibility": view = AnyView(view.oneNativeSDKSliderThumbVisibility(value, emit: emit))
-      case "speechAdjustedPitch": view = AnyView(view.oneNativeSDKSpeechAdjustedPitch(value, emit: emit))
-      case "speechAlwaysIncludesPunctuation": view = AnyView(view.oneNativeSDKSpeechAlwaysIncludesPunctuation(value, emit: emit))
-      case "speechAnnouncementsQueued": view = AnyView(view.oneNativeSDKSpeechAnnouncementsQueued(value, emit: emit))
-      case "speechSpellsOutCharacters": view = AnyView(view.oneNativeSDKSpeechSpellsOutCharacters(value, emit: emit))
-      case "springLoadingBehavior": view = AnyView(view.oneNativeSDKSpringLoadingBehavior(value, emit: emit))
-      case "statusBar": view = AnyView(view.oneNativeSDKStatusBar(value, emit: emit))
-      case "statusBarHidden": view = AnyView(view.oneNativeSDKStatusBarHidden(value, emit: emit))
+      case "sliderThumbVisibility": view = view.oneNativeSDKSliderThumbVisibility(value, emit: emit)
+      case "speechAdjustedPitch": view = view.oneNativeSDKSpeechAdjustedPitch(value, emit: emit)
+      case "speechAlwaysIncludesPunctuation": view = view.oneNativeSDKSpeechAlwaysIncludesPunctuation(value, emit: emit)
+      case "speechAnnouncementsQueued": view = view.oneNativeSDKSpeechAnnouncementsQueued(value, emit: emit)
+      case "speechSpellsOutCharacters": view = view.oneNativeSDKSpeechSpellsOutCharacters(value, emit: emit)
+      case "springLoadingBehavior": view = view.oneNativeSDKSpringLoadingBehavior(value, emit: emit)
+      case "statusBar": view = view.oneNativeSDKStatusBar(value, emit: emit)
+      case "statusBarHidden": view = view.oneNativeSDKStatusBarHidden(value, emit: emit)
 #if ONE_GROUP_STORE
-      case "storeButton": view = AnyView(view.oneNativeSDKStoreButton(value, emit: emit))
+      case "storeButton": view = view.oneNativeSDKStoreButton(value, emit: emit)
 #else
       case "storeButton": preconditionFailure("modifier storeButton needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "storeProductsTask": view = AnyView(view.oneNativeSDKStoreProductsTask(value, emit: emit))
+      case "storeProductsTask": view = view.oneNativeSDKStoreProductsTask(value, emit: emit)
 #else
       case "storeProductsTask": preconditionFailure("modifier storeProductsTask needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "storeProductTask": view = AnyView(view.oneNativeSDKStoreProductTask(value, emit: emit))
+      case "storeProductTask": view = view.oneNativeSDKStoreProductTask(value, emit: emit)
 #else
       case "storeProductTask": preconditionFailure("modifier storeProductTask needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "strikethrough": view = AnyView(view.oneNativeSDKStrikethrough(value, emit: emit))
-      case "submitLabel": view = AnyView(view.oneNativeSDKSubmitLabel(value, emit: emit))
-      case "submitScope": view = AnyView(view.oneNativeSDKSubmitScope(value, emit: emit))
+      case "strikethrough": view = view.oneNativeSDKStrikethrough(value, emit: emit)
+      case "submitLabel": view = view.oneNativeSDKSubmitLabel(value, emit: emit)
+      case "submitScope": view = view.oneNativeSDKSubmitScope(value, emit: emit)
 #if ONE_GROUP_STORE
-      case "subscriptionIntroductoryOffer": view = AnyView(view.oneNativeSDKSubscriptionIntroductoryOffer(value, emit: emit))
+      case "subscriptionIntroductoryOffer": view = view.oneNativeSDKSubscriptionIntroductoryOffer(value, emit: emit)
 #else
       case "subscriptionIntroductoryOffer": preconditionFailure("modifier subscriptionIntroductoryOffer needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "subscriptionOfferViewButtonVisibility": view = AnyView(view.oneNativeSDKSubscriptionOfferViewButtonVisibility(value, emit: emit))
+      case "subscriptionOfferViewButtonVisibility": view = view.oneNativeSDKSubscriptionOfferViewButtonVisibility(value, emit: emit)
 #else
       case "subscriptionOfferViewButtonVisibility": preconditionFailure("modifier subscriptionOfferViewButtonVisibility needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "subscriptionOfferViewDetailAction": view = AnyView(view.oneNativeSDKSubscriptionOfferViewDetailAction(value, emit: emit))
+      case "subscriptionOfferViewDetailAction": view = view.oneNativeSDKSubscriptionOfferViewDetailAction(value, emit: emit)
 #else
       case "subscriptionOfferViewDetailAction": preconditionFailure("modifier subscriptionOfferViewDetailAction needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "subscriptionOfferViewStyle": view = AnyView(view.oneNativeSDKSubscriptionOfferViewStyle(value, emit: emit))
+      case "subscriptionOfferViewStyle": view = view.oneNativeSDKSubscriptionOfferViewStyle(value, emit: emit)
 #else
       case "subscriptionOfferViewStyle": preconditionFailure("modifier subscriptionOfferViewStyle needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "subscriptionPromotionalOffer": view = AnyView(view.oneNativeSDKSubscriptionPromotionalOffer(value, emit: emit))
+      case "subscriptionPromotionalOffer": view = view.oneNativeSDKSubscriptionPromotionalOffer(value, emit: emit)
 #else
       case "subscriptionPromotionalOffer": preconditionFailure("modifier subscriptionPromotionalOffer needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "subscriptionStatusTask": view = AnyView(view.oneNativeSDKSubscriptionStatusTask(value, emit: emit))
+      case "subscriptionStatusTask": view = view.oneNativeSDKSubscriptionStatusTask(value, emit: emit)
 #else
       case "subscriptionStatusTask": preconditionFailure("modifier subscriptionStatusTask needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "subscriptionStoreButtonLabel": view = AnyView(view.oneNativeSDKSubscriptionStoreButtonLabel(value, emit: emit))
+      case "subscriptionStoreButtonLabel": view = view.oneNativeSDKSubscriptionStoreButtonLabel(value, emit: emit)
 #else
       case "subscriptionStoreButtonLabel": preconditionFailure("modifier subscriptionStoreButtonLabel needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "subscriptionStoreControlBackground": view = AnyView(view.oneNativeSDKSubscriptionStoreControlBackground(value, emit: emit))
+      case "subscriptionStoreControlBackground": view = view.oneNativeSDKSubscriptionStoreControlBackground(value, emit: emit)
 #else
       case "subscriptionStoreControlBackground": preconditionFailure("modifier subscriptionStoreControlBackground needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "subscriptionStoreControlStyle": view = AnyView(view.oneNativeSDKSubscriptionStoreControlStyle(value, emit: emit))
+      case "subscriptionStoreControlStyle": view = view.oneNativeSDKSubscriptionStoreControlStyle(value, emit: emit)
 #else
       case "subscriptionStoreControlStyle": preconditionFailure("modifier subscriptionStoreControlStyle needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "subscriptionStoreOptionGroupStyle": view = AnyView(view.oneNativeSDKSubscriptionStoreOptionGroupStyle(value, emit: emit))
+      case "subscriptionStoreOptionGroupStyle": view = view.oneNativeSDKSubscriptionStoreOptionGroupStyle(value, emit: emit)
 #else
       case "subscriptionStoreOptionGroupStyle": preconditionFailure("modifier subscriptionStoreOptionGroupStyle needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "subscriptionStorePickerItemBackground": view = AnyView(view.oneNativeSDKSubscriptionStorePickerItemBackground(value, emit: emit))
+      case "subscriptionStorePickerItemBackground": view = view.oneNativeSDKSubscriptionStorePickerItemBackground(value, emit: emit)
 #else
       case "subscriptionStorePickerItemBackground": preconditionFailure("modifier subscriptionStorePickerItemBackground needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "subscriptionStorePolicyDestination": view = AnyView(view.oneNativeSDKSubscriptionStorePolicyDestination(value, emit: emit))
+      case "subscriptionStorePolicyDestination": view = view.oneNativeSDKSubscriptionStorePolicyDestination(value, emit: emit)
 #else
       case "subscriptionStorePolicyDestination": preconditionFailure("modifier subscriptionStorePolicyDestination needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "subscriptionStorePolicyForegroundStyle": view = AnyView(view.oneNativeSDKSubscriptionStorePolicyForegroundStyle(value, emit: emit))
+      case "subscriptionStorePolicyForegroundStyle": view = view.oneNativeSDKSubscriptionStorePolicyForegroundStyle(value, emit: emit)
 #else
       case "subscriptionStorePolicyForegroundStyle": preconditionFailure("modifier subscriptionStorePolicyForegroundStyle needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "subscriptionStoreSignInAction": view = AnyView(view.oneNativeSDKSubscriptionStoreSignInAction(value, emit: emit))
+      case "subscriptionStoreSignInAction": view = view.oneNativeSDKSubscriptionStoreSignInAction(value, emit: emit)
 #else
       case "subscriptionStoreSignInAction": preconditionFailure("modifier subscriptionStoreSignInAction needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "swipeActionsContainer": view = AnyView(view.oneNativeSDKSwipeActionsContainer(value, emit: emit))
-      case "symbolColorRenderingMode": view = AnyView(view.oneNativeSDKSymbolColorRenderingMode(value, emit: emit))
-      case "symbolEffect": view = AnyView(view.oneNativeSDKSymbolEffect(value, emit: emit))
-      case "symbolEffectsRemoved": view = AnyView(view.oneNativeSDKSymbolEffectsRemoved(value, emit: emit))
-      case "symbolRenderingMode": view = AnyView(view.oneNativeSDKSymbolRenderingMode(value, emit: emit))
-      case "symbolVariableValueMode": view = AnyView(view.oneNativeSDKSymbolVariableValueMode(value, emit: emit))
-      case "symbolVariant": view = AnyView(view.oneNativeSDKSymbolVariant(value, emit: emit))
-      case "tabBarMinimizeBehavior": view = AnyView(view.oneNativeSDKTabBarMinimizeBehavior(value, emit: emit))
-      case "tableColumnHeaders": view = AnyView(view.oneNativeSDKTableColumnHeaders(value, emit: emit))
-      case "tableStyle": view = AnyView(view.oneNativeSDKTableStyle(value, emit: emit))
-      case "tabViewCustomization": view = AnyView(view.oneNativeSDKTabViewCustomization(value, emit: emit))
-      case "tabViewSearchActivation": view = AnyView(view.oneNativeSDKTabViewSearchActivation(value, emit: emit))
-      case "tabViewStyle": view = AnyView(view.oneNativeSDKTabViewStyle(value, emit: emit))
-      case "tag": view = AnyView(view.oneNativeSDKTag(value, emit: emit))
-      case "task": view = AnyView(view.oneNativeSDKTask(value, emit: emit))
-      case "textCase": view = AnyView(view.oneNativeSDKTextCase(value, emit: emit))
-      case "textContentType": view = AnyView(view.oneNativeSDKTextContentType(value, emit: emit))
-      case "textEditorStyle": view = AnyView(view.oneNativeSDKTextEditorStyle(value, emit: emit))
-      case "textFieldStyle": view = AnyView(view.oneNativeSDKTextFieldStyle(value, emit: emit))
-      case "textInputAutocapitalization": view = AnyView(view.oneNativeSDKTextInputAutocapitalization(value, emit: emit))
-      case "textInputBorderShape": view = AnyView(view.oneNativeSDKTextInputBorderShape(value, emit: emit))
-      case "textInputFormattingControlVisibility": view = AnyView(view.oneNativeSDKTextInputFormattingControlVisibility(value, emit: emit))
-      case "textRenderer": view = AnyView(view.oneNativeSDKTextRenderer(value, emit: emit))
-      case "textScale": view = AnyView(view.oneNativeSDKTextScale(value, emit: emit))
-      case "textSelection": view = AnyView(view.oneNativeSDKTextSelection(value, emit: emit))
-      case "textSelectionAffinity": view = AnyView(view.oneNativeSDKTextSelectionAffinity(value, emit: emit))
-      case "tintWithOptionalColor": view = AnyView(view.oneNativeSDKTintWithOptionalColor(value, emit: emit))
-      case "toggleStyle": view = AnyView(view.oneNativeSDKToggleStyle(value, emit: emit))
-      case "toolbarBackground": view = AnyView(view.oneNativeSDKToolbarBackground(value, emit: emit))
-      case "toolbarBackgroundVisibility": view = AnyView(view.oneNativeSDKToolbarBackgroundVisibility(value, emit: emit))
-      case "toolbarColorScheme": view = AnyView(view.oneNativeSDKToolbarColorScheme(value, emit: emit))
-      case "toolbarMinimizationBehavior": view = AnyView(view.oneNativeSDKToolbarMinimizationBehavior(value, emit: emit))
-      case "toolbarMinimizationRestoration": view = AnyView(view.oneNativeSDKToolbarMinimizationRestoration(value, emit: emit))
-      case "toolbarMinimizationSafeAreaAdjustment": view = AnyView(view.oneNativeSDKToolbarMinimizationSafeAreaAdjustment(value, emit: emit))
-      case "toolbarRole": view = AnyView(view.oneNativeSDKToolbarRole(value, emit: emit))
-      case "toolbarTitleDisplayMode": view = AnyView(view.oneNativeSDKToolbarTitleDisplayMode(value, emit: emit))
-      case "toolbarVisibility": view = AnyView(view.oneNativeSDKToolbarVisibility(value, emit: emit))
-      case "toolbarWithRemoving": view = AnyView(view.oneNativeSDKToolbarWithRemoving(value, emit: emit))
-      case "toolbarWithVisibilityAndBars": view = AnyView(view.oneNativeSDKToolbarWithVisibilityAndBars(value, emit: emit))
-      case "tracking": view = AnyView(view.oneNativeSDKTracking(value, emit: emit))
-      case "transaction": view = AnyView(view.oneNativeSDKTransaction(value, emit: emit))
+      case "swipeActionsContainer": view = view.oneNativeSDKSwipeActionsContainer(value, emit: emit)
+      case "symbolColorRenderingMode": view = view.oneNativeSDKSymbolColorRenderingMode(value, emit: emit)
+      case "symbolEffect": view = view.oneNativeSDKSymbolEffect(value, emit: emit)
+      case "symbolEffectsRemoved": view = view.oneNativeSDKSymbolEffectsRemoved(value, emit: emit)
+      case "symbolRenderingMode": view = view.oneNativeSDKSymbolRenderingMode(value, emit: emit)
+      case "symbolVariableValueMode": view = view.oneNativeSDKSymbolVariableValueMode(value, emit: emit)
+      case "symbolVariant": view = view.oneNativeSDKSymbolVariant(value, emit: emit)
+      case "tabBarMinimizeBehavior": view = view.oneNativeSDKTabBarMinimizeBehavior(value, emit: emit)
+      case "tableColumnHeaders": view = view.oneNativeSDKTableColumnHeaders(value, emit: emit)
+      case "tableStyle": view = view.oneNativeSDKTableStyle(value, emit: emit)
+      case "tabViewCustomization": view = view.oneNativeSDKTabViewCustomization(value, emit: emit)
+      case "tabViewSearchActivation": view = view.oneNativeSDKTabViewSearchActivation(value, emit: emit)
+      case "tabViewStyle": view = view.oneNativeSDKTabViewStyle(value, emit: emit)
+      case "tag": view = view.oneNativeSDKTag(value, emit: emit)
+      case "task": view = view.oneNativeSDKTask(value, emit: emit)
+      case "textCase": view = view.oneNativeSDKTextCase(value, emit: emit)
+      case "textContentType": view = view.oneNativeSDKTextContentType(value, emit: emit)
+      case "textEditorStyle": view = view.oneNativeSDKTextEditorStyle(value, emit: emit)
+      case "textFieldStyle": view = view.oneNativeSDKTextFieldStyle(value, emit: emit)
+      case "textInputAutocapitalization": view = view.oneNativeSDKTextInputAutocapitalization(value, emit: emit)
+      case "textInputBorderShape": view = view.oneNativeSDKTextInputBorderShape(value, emit: emit)
+      case "textInputFormattingControlVisibility": view = view.oneNativeSDKTextInputFormattingControlVisibility(value, emit: emit)
+      case "textRenderer": view = view.oneNativeSDKTextRenderer(value, emit: emit)
+      case "textScale": view = view.oneNativeSDKTextScale(value, emit: emit)
+      case "textSelection": view = view.oneNativeSDKTextSelection(value, emit: emit)
+      case "textSelectionAffinity": view = view.oneNativeSDKTextSelectionAffinity(value, emit: emit)
+      case "tintWithOptionalColor": view = view.oneNativeSDKTintWithOptionalColor(value, emit: emit)
+      case "toggleStyle": view = view.oneNativeSDKToggleStyle(value, emit: emit)
+      case "toolbarBackground": view = view.oneNativeSDKToolbarBackground(value, emit: emit)
+      case "toolbarBackgroundVisibility": view = view.oneNativeSDKToolbarBackgroundVisibility(value, emit: emit)
+      case "toolbarColorScheme": view = view.oneNativeSDKToolbarColorScheme(value, emit: emit)
+      case "toolbarMinimizationBehavior": view = view.oneNativeSDKToolbarMinimizationBehavior(value, emit: emit)
+      case "toolbarMinimizationRestoration": view = view.oneNativeSDKToolbarMinimizationRestoration(value, emit: emit)
+      case "toolbarMinimizationSafeAreaAdjustment": view = view.oneNativeSDKToolbarMinimizationSafeAreaAdjustment(value, emit: emit)
+      case "toolbarRole": view = view.oneNativeSDKToolbarRole(value, emit: emit)
+      case "toolbarTitleDisplayMode": view = view.oneNativeSDKToolbarTitleDisplayMode(value, emit: emit)
+      case "toolbarVisibility": view = view.oneNativeSDKToolbarVisibility(value, emit: emit)
+      case "toolbarWithRemoving": view = view.oneNativeSDKToolbarWithRemoving(value, emit: emit)
+      case "toolbarWithVisibilityAndBars": view = view.oneNativeSDKToolbarWithVisibilityAndBars(value, emit: emit)
+      case "tracking": view = view.oneNativeSDKTracking(value, emit: emit)
+      case "transaction": view = view.oneNativeSDKTransaction(value, emit: emit)
 #if ONE_GROUP_CREDENTIALS
-      case "transactionTask": view = AnyView(view.oneNativeSDKTransactionTask(value, emit: emit))
+      case "transactionTask": view = view.oneNativeSDKTransactionTask(value, emit: emit)
 #else
       case "transactionTask": preconditionFailure("modifier transactionTask needs the credentials feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "transformAnchorPreference": view = AnyView(view.oneNativeSDKTransformAnchorPreference(value, emit: emit))
-      case "transformEffect": view = AnyView(view.oneNativeSDKTransformEffect(value, emit: emit))
-      case "transformEnvironmentAccessibilityEnabled": view = AnyView(view.oneNativeSDKTransformEnvironmentAccessibilityEnabled(value, emit: emit))
-      case "transformEnvironmentAccessibilityPrefersCrossFadeTransitions": view = AnyView(view.oneNativeSDKTransformEnvironmentAccessibilityPrefersCrossFadeTransitions(value, emit: emit))
-      case "transformEnvironmentAllowsTightening": view = AnyView(view.oneNativeSDKTransformEnvironmentAllowsTightening(value, emit: emit))
-      case "transformEnvironmentAppearsActive": view = AnyView(view.oneNativeSDKTransformEnvironmentAppearsActive(value, emit: emit))
-      case "transformEnvironmentAutocorrectionDisabled": view = AnyView(view.oneNativeSDKTransformEnvironmentAutocorrectionDisabled(value, emit: emit))
-      case "transformEnvironmentContentTransitionAddsDrawingGroup": view = AnyView(view.oneNativeSDKTransformEnvironmentContentTransitionAddsDrawingGroup(value, emit: emit))
-      case "transformEnvironmentDefaultMinListRowHeight": view = AnyView(view.oneNativeSDKTransformEnvironmentDefaultMinListRowHeight(value, emit: emit))
-      case "transformEnvironmentDisplayScale": view = AnyView(view.oneNativeSDKTransformEnvironmentDisplayScale(value, emit: emit))
-      case "transformEnvironmentIsEnabled": view = AnyView(view.oneNativeSDKTransformEnvironmentIsEnabled(value, emit: emit))
-      case "transformEnvironmentIsFocusEffectEnabled": view = AnyView(view.oneNativeSDKTransformEnvironmentIsFocusEffectEnabled(value, emit: emit))
-      case "transformEnvironmentIsHoverEffectEnabled": view = AnyView(view.oneNativeSDKTransformEnvironmentIsHoverEffectEnabled(value, emit: emit))
-      case "transformEnvironmentIsLuminanceReduced": view = AnyView(view.oneNativeSDKTransformEnvironmentIsLuminanceReduced(value, emit: emit))
-      case "transformEnvironmentIsSceneCaptured": view = AnyView(view.oneNativeSDKTransformEnvironmentIsSceneCaptured(value, emit: emit))
-      case "transformEnvironmentIsScrollEnabled": view = AnyView(view.oneNativeSDKTransformEnvironmentIsScrollEnabled(value, emit: emit))
-      case "transformEnvironmentLineSpacing": view = AnyView(view.oneNativeSDKTransformEnvironmentLineSpacing(value, emit: emit))
-      case "transformEnvironmentMinimumScaleFactor": view = AnyView(view.oneNativeSDKTransformEnvironmentMinimumScaleFactor(value, emit: emit))
-      case "transformEnvironmentSystemPrefersReducedResourceUsage": view = AnyView(view.oneNativeSDKTransformEnvironmentSystemPrefersReducedResourceUsage(value, emit: emit))
-      case "transformPreferencePreferredColorScheme": view = AnyView(view.oneNativeSDKTransformPreferencePreferredColorScheme(value, emit: emit))
-      case "transition": view = AnyView(view.oneNativeSDKTransition(value, emit: emit))
+      case "transformAnchorPreference": view = view.oneNativeSDKTransformAnchorPreference(value, emit: emit)
+      case "transformEffect": view = view.oneNativeSDKTransformEffect(value, emit: emit)
+      case "transformEnvironmentAccessibilityEnabled": view = view.oneNativeSDKTransformEnvironmentAccessibilityEnabled(value, emit: emit)
+      case "transformEnvironmentAccessibilityPrefersCrossFadeTransitions": view = view.oneNativeSDKTransformEnvironmentAccessibilityPrefersCrossFadeTransitions(value, emit: emit)
+      case "transformEnvironmentAllowsTightening": view = view.oneNativeSDKTransformEnvironmentAllowsTightening(value, emit: emit)
+      case "transformEnvironmentAppearsActive": view = view.oneNativeSDKTransformEnvironmentAppearsActive(value, emit: emit)
+      case "transformEnvironmentAutocorrectionDisabled": view = view.oneNativeSDKTransformEnvironmentAutocorrectionDisabled(value, emit: emit)
+      case "transformEnvironmentContentTransitionAddsDrawingGroup": view = view.oneNativeSDKTransformEnvironmentContentTransitionAddsDrawingGroup(value, emit: emit)
+      case "transformEnvironmentDefaultMinListRowHeight": view = view.oneNativeSDKTransformEnvironmentDefaultMinListRowHeight(value, emit: emit)
+      case "transformEnvironmentDisplayScale": view = view.oneNativeSDKTransformEnvironmentDisplayScale(value, emit: emit)
+      case "transformEnvironmentIsEnabled": view = view.oneNativeSDKTransformEnvironmentIsEnabled(value, emit: emit)
+      case "transformEnvironmentIsFocusEffectEnabled": view = view.oneNativeSDKTransformEnvironmentIsFocusEffectEnabled(value, emit: emit)
+      case "transformEnvironmentIsHoverEffectEnabled": view = view.oneNativeSDKTransformEnvironmentIsHoverEffectEnabled(value, emit: emit)
+      case "transformEnvironmentIsLuminanceReduced": view = view.oneNativeSDKTransformEnvironmentIsLuminanceReduced(value, emit: emit)
+      case "transformEnvironmentIsSceneCaptured": view = view.oneNativeSDKTransformEnvironmentIsSceneCaptured(value, emit: emit)
+      case "transformEnvironmentIsScrollEnabled": view = view.oneNativeSDKTransformEnvironmentIsScrollEnabled(value, emit: emit)
+      case "transformEnvironmentLineSpacing": view = view.oneNativeSDKTransformEnvironmentLineSpacing(value, emit: emit)
+      case "transformEnvironmentMinimumScaleFactor": view = view.oneNativeSDKTransformEnvironmentMinimumScaleFactor(value, emit: emit)
+      case "transformEnvironmentSystemPrefersReducedResourceUsage": view = view.oneNativeSDKTransformEnvironmentSystemPrefersReducedResourceUsage(value, emit: emit)
+      case "transformPreferencePreferredColorScheme": view = view.oneNativeSDKTransformPreferencePreferredColorScheme(value, emit: emit)
+      case "transition": view = view.oneNativeSDKTransition(value, emit: emit)
 #if ONE_GROUP_TRANSLATION
-      case "translationPresentation": view = AnyView(view.oneNativeSDKTranslationPresentation(value, emit: emit))
+      case "translationPresentation": view = view.oneNativeSDKTranslationPresentation(value, emit: emit)
 #else
       case "translationPresentation": preconditionFailure("modifier translationPresentation needs the translation feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_TRANSLATION
-      case "translationTask": view = AnyView(view.oneNativeSDKTranslationTask(value, emit: emit))
+      case "translationTask": view = view.oneNativeSDKTranslationTask(value, emit: emit)
 #else
       case "translationTask": preconditionFailure("modifier translationTask needs the translation feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "truncationMode": view = AnyView(view.oneNativeSDKTruncationMode(value, emit: emit))
-      case "typeSelectEquivalent": view = AnyView(view.oneNativeSDKTypeSelectEquivalent(value, emit: emit))
-      case "typesettingLanguage": view = AnyView(view.oneNativeSDKTypesettingLanguage(value, emit: emit))
-      case "underline": view = AnyView(view.oneNativeSDKUnderline(value, emit: emit))
-      case "unredacted": view = AnyView(view.oneNativeSDKUnredacted(value, emit: emit))
-      case "userActivity": view = AnyView(view.oneNativeSDKUserActivity(value, emit: emit))
+      case "truncationMode": view = view.oneNativeSDKTruncationMode(value, emit: emit)
+      case "typeSelectEquivalent": view = view.oneNativeSDKTypeSelectEquivalent(value, emit: emit)
+      case "typesettingLanguage": view = view.oneNativeSDKTypesettingLanguage(value, emit: emit)
+      case "underline": view = view.oneNativeSDKUnderline(value, emit: emit)
+      case "unredacted": view = view.oneNativeSDKUnredacted(value, emit: emit)
+      case "userActivity": view = view.oneNativeSDKUserActivity(value, emit: emit)
 #if ONE_GROUP_WALLET
-      case "verifyIdentityWithWalletButtonStyle": view = AnyView(view.oneNativeSDKVerifyIdentityWithWalletButtonStyle(value, emit: emit))
+      case "verifyIdentityWithWalletButtonStyle": view = view.oneNativeSDKVerifyIdentityWithWalletButtonStyle(value, emit: emit)
 #else
       case "verifyIdentityWithWalletButtonStyle": preconditionFailure("modifier verifyIdentityWithWalletButtonStyle needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "visualEffect": view = AnyView(view.oneNativeSDKVisualEffect(value, emit: emit))
+      case "visualEffect": view = view.oneNativeSDKVisualEffect(value, emit: emit)
 #if ONE_GROUP_WEB
-      case "webViewBackForwardNavigationGestures": view = AnyView(view.oneNativeSDKWebViewBackForwardNavigationGestures(value, emit: emit))
+      case "webViewBackForwardNavigationGestures": view = view.oneNativeSDKWebViewBackForwardNavigationGestures(value, emit: emit)
 #else
       case "webViewBackForwardNavigationGestures": preconditionFailure("modifier webViewBackForwardNavigationGestures needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_WEB
-      case "webViewContentBackground": view = AnyView(view.oneNativeSDKWebViewContentBackground(value, emit: emit))
+      case "webViewContentBackground": view = view.oneNativeSDKWebViewContentBackground(value, emit: emit)
 #else
       case "webViewContentBackground": preconditionFailure("modifier webViewContentBackground needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_WEB
-      case "webViewElementFullscreenBehavior": view = AnyView(view.oneNativeSDKWebViewElementFullscreenBehavior(value, emit: emit))
+      case "webViewElementFullscreenBehavior": view = view.oneNativeSDKWebViewElementFullscreenBehavior(value, emit: emit)
 #else
       case "webViewElementFullscreenBehavior": preconditionFailure("modifier webViewElementFullscreenBehavior needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_WEB
-      case "webViewLinkPreviews": view = AnyView(view.oneNativeSDKWebViewLinkPreviews(value, emit: emit))
+      case "webViewLinkPreviews": view = view.oneNativeSDKWebViewLinkPreviews(value, emit: emit)
 #else
       case "webViewLinkPreviews": preconditionFailure("modifier webViewLinkPreviews needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_WEB
-      case "webViewMagnificationGestures": view = AnyView(view.oneNativeSDKWebViewMagnificationGestures(value, emit: emit))
+      case "webViewMagnificationGestures": view = view.oneNativeSDKWebViewMagnificationGestures(value, emit: emit)
 #else
       case "webViewMagnificationGestures": preconditionFailure("modifier webViewMagnificationGestures needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_WEB
-      case "webViewOnScrollGeometryChangeWithContainerSize": view = AnyView(view.oneNativeSDKWebViewOnScrollGeometryChangeWithContainerSize(value, emit: emit))
+      case "webViewOnScrollGeometryChangeWithContainerSize": view = view.oneNativeSDKWebViewOnScrollGeometryChangeWithContainerSize(value, emit: emit)
 #else
       case "webViewOnScrollGeometryChangeWithContainerSize": preconditionFailure("modifier webViewOnScrollGeometryChangeWithContainerSize needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_WEB
-      case "webViewOnScrollGeometryChangeWithContentOffset": view = AnyView(view.oneNativeSDKWebViewOnScrollGeometryChangeWithContentOffset(value, emit: emit))
+      case "webViewOnScrollGeometryChangeWithContentOffset": view = view.oneNativeSDKWebViewOnScrollGeometryChangeWithContentOffset(value, emit: emit)
 #else
       case "webViewOnScrollGeometryChangeWithContentOffset": preconditionFailure("modifier webViewOnScrollGeometryChangeWithContentOffset needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_WEB
-      case "webViewOnScrollGeometryChangeWithContentSize": view = AnyView(view.oneNativeSDKWebViewOnScrollGeometryChangeWithContentSize(value, emit: emit))
+      case "webViewOnScrollGeometryChangeWithContentSize": view = view.oneNativeSDKWebViewOnScrollGeometryChangeWithContentSize(value, emit: emit)
 #else
       case "webViewOnScrollGeometryChangeWithContentSize": preconditionFailure("modifier webViewOnScrollGeometryChangeWithContentSize needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_WEB
-      case "webViewScrollPosition": view = AnyView(view.oneNativeSDKWebViewScrollPosition(value, emit: emit))
+      case "webViewScrollPosition": view = view.oneNativeSDKWebViewScrollPosition(value, emit: emit)
 #else
       case "webViewScrollPosition": preconditionFailure("modifier webViewScrollPosition needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_WEB
-      case "webViewTextSelection": view = AnyView(view.oneNativeSDKWebViewTextSelection(value, emit: emit))
+      case "webViewTextSelection": view = view.oneNativeSDKWebViewTextSelection(value, emit: emit)
 #else
       case "webViewTextSelection": preconditionFailure("modifier webViewTextSelection needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "windowToolbarFullScreenVisibility": view = AnyView(view.oneNativeSDKWindowToolbarFullScreenVisibility(value, emit: emit))
+      case "windowToolbarFullScreenVisibility": view = view.oneNativeSDKWindowToolbarFullScreenVisibility(value, emit: emit)
 #if ONE_GROUP_WORKOUT
-      case "workoutPreview": view = AnyView(view.oneNativeSDKWorkoutPreview(value, emit: emit))
+      case "workoutPreview": view = view.oneNativeSDKWorkoutPreview(value, emit: emit)
 #else
       case "workoutPreview": preconditionFailure("modifier workoutPreview needs the workout feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "writingDirection": view = AnyView(view.oneNativeSDKWritingDirection(value, emit: emit))
-      case "writingToolsAffordanceVisibility": view = AnyView(view.oneNativeSDKWritingToolsAffordanceVisibility(value, emit: emit))
-      case "writingToolsBehavior": view = AnyView(view.oneNativeSDKWritingToolsBehavior(value, emit: emit))
-      case "zIndex": view = AnyView(view.oneNativeSDKZIndex(value, emit: emit))
+      case "writingDirection": view = view.oneNativeSDKWritingDirection(value, emit: emit)
+      case "writingToolsAffordanceVisibility": view = view.oneNativeSDKWritingToolsAffordanceVisibility(value, emit: emit)
+      case "writingToolsBehavior": view = view.oneNativeSDKWritingToolsBehavior(value, emit: emit)
+      case "zIndex": view = view.oneNativeSDKZIndex(value, emit: emit)
       default: preconditionFailure("unknown sdk modifier: \(name)")
       }
     }
@@ -1751,127 +1741,6 @@ extension AnyView {
   }
 }
 
-extension View {
-  @ViewBuilder fileprivate func oneNativeFont(_ style: OneNativeStyle) -> some View {
-    if let font = style.resolveFont() {
-      self.font(font)
-    } else {
-      self
-    }
-  }
-
-  @ViewBuilder fileprivate func oneNativeForegroundStyle(_ color: UIColor?) -> some View {
-    if let color = color {
-      self.foregroundStyle(Color(uiColor: color))
-    } else {
-      self
-    }
-  }
-
-  @ViewBuilder fileprivate func oneNativeTint(_ color: UIColor?) -> some View {
-    if let color = color {
-      self.tint(Color(uiColor: color))
-    } else {
-      self
-    }
-  }
-
-  @ViewBuilder fileprivate func oneNativePadding(_ style: OneNativeStyle) -> some View {
-    if let p = style.padding {
-      if p < 0 {
-        preconditionFailure("invalid padding: \(p)")
-      }
-      self.padding(p)
-    } else if style.paddingTop != nil || style.paddingLeading != nil || style.paddingBottom != nil || style.paddingTrailing != nil {
-      let top = style.paddingTop ?? 0
-      let leading = style.paddingLeading ?? 0
-      let bottom = style.paddingBottom ?? 0
-      let trailing = style.paddingTrailing ?? 0
-      if top < 0 || leading < 0 || bottom < 0 || trailing < 0 {
-        preconditionFailure("invalid padding insets: (\(top), \(leading), \(bottom), \(trailing))")
-      }
-      self.padding(EdgeInsets(top: top, leading: leading, bottom: bottom, trailing: trailing))
-    } else {
-      self
-    }
-  }
-
-  @ViewBuilder fileprivate func oneNativeFrame(_ style: OneNativeStyle) -> some View {
-    let hasExact = style.width != nil || style.height != nil
-    let hasFlexible = style.minWidth != nil || style.idealWidth != nil || style.maxWidth != nil ||
-                      style.minHeight != nil || style.idealHeight != nil || style.maxHeight != nil
-    if hasExact && hasFlexible {
-      self.frame(
-        minWidth: style.minWidth,
-        idealWidth: style.idealWidth,
-        maxWidth: style.maxWidth,
-        minHeight: style.minHeight,
-        idealHeight: style.idealHeight,
-        maxHeight: style.maxHeight
-      ).frame(width: style.width, height: style.height)
-    } else if hasExact {
-      self.frame(width: style.width, height: style.height)
-    } else if hasFlexible {
-      self.frame(
-        minWidth: style.minWidth,
-        idealWidth: style.idealWidth,
-        maxWidth: style.maxWidth,
-        minHeight: style.minHeight,
-        idealHeight: style.idealHeight,
-        maxHeight: style.maxHeight
-      )
-    } else {
-      self
-    }
-  }
-
-  @ViewBuilder fileprivate func oneNativeBackground(_ color: UIColor?) -> some View {
-    if let color = color {
-      self.background(Color(uiColor: color))
-    } else {
-      self
-    }
-  }
-
-  @ViewBuilder fileprivate func oneNativeCornerRadius(_ radius: CGFloat?) -> some View {
-    if let radius = radius {
-      if radius < 0 {
-        preconditionFailure("invalid cornerRadius: \(radius)")
-      }
-      self.clipShape(RoundedRectangle(cornerRadius: radius))
-    } else {
-      self
-    }
-  }
-
-  @ViewBuilder fileprivate func oneNativeOpacity(_ opacity: CGFloat?) -> some View {
-    if let opacity = opacity {
-      if opacity < 0.0 || opacity > 1.0 {
-        preconditionFailure("invalid opacity: \(opacity)")
-      }
-      self.opacity(Double(opacity))
-    } else {
-      self
-    }
-  }
-
-  @ViewBuilder fileprivate func oneNativeBorder(color: UIColor?, width: CGFloat?) -> some View {
-    if let color = color {
-      let w = width ?? 1
-      if w < 0 {
-        preconditionFailure("invalid borderWidth: \(w)")
-      }
-      self.border(Color(uiColor: color), width: w)
-    } else if let width = width {
-      if width < 0 {
-        preconditionFailure("invalid borderWidth: \(width)")
-      }
-      self
-    } else {
-      self
-    }
-  }
-}
 
 extension OneNativeStyle {
   func resolveFont() -> Font? {
@@ -1984,19 +1853,34 @@ extension OneNativeStyle {
   }
 }
 
+// each sdk modifier erases every branch it can take, so a modifier contributes no
+// conditional view type. swiftui checks a view type's equatable conformance through
+// every branch of a conditional, and each type's first conformance lookup scans every
+// loaded image's conformance records, so the untaken branches made a control's first
+// mount stall.
+@resultBuilder enum OneNativeErasedView {
+  static func buildExpression<V: View>(_ view: V) -> AnyView { AnyView(view) }
+  static func buildBlock() -> AnyView { AnyView(EmptyView()) }
+  static func buildBlock(_ view: AnyView) -> AnyView { view }
+  static func buildOptional(_ view: AnyView?) -> AnyView { view ?? AnyView(EmptyView()) }
+  static func buildEither(first view: AnyView) -> AnyView { view }
+  static func buildEither(second view: AnyView) -> AnyView { view }
+  static func buildLimitedAvailability(_ view: AnyView) -> AnyView { view }
+}
+
 extension View {
-  @ViewBuilder fileprivate func oneNativeSDKAccentColor(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccentColor(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.accentColor(OneNativeStyle.resolveSDKColor(value, modifier: "accentColor"))
   }
 
 #if ONE_GROUP_INTENTS
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityAction(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityAction(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.accessibilityAction(.default, { emit("accessibilityAction", "") })
   }
 #endif
 
 #if ONE_GROUP_INTENTS
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityActionWithAppIntent(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityActionWithAppIntent(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let registered: OneNativeRegisteredModifier = {
         guard let found = OneNativeRegisteredValue.value(value) as? OneNativeRegisteredModifier else {
@@ -2010,7 +1894,7 @@ extension View {
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityActivationPointWithActivationPointAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityActivationPointWithActivationPointAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -2043,7 +1927,7 @@ extension View {
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityActivationPointWithUnitPoint(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityActivationPointWithUnitPoint(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "zero": self.accessibilityActivationPoint(SwiftUI.UnitPoint.zero)
@@ -2060,7 +1944,7 @@ extension View {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityAddTraits(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityAddTraits(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "isButton": self.accessibilityAddTraits(SwiftUI.AccessibilityTraits.isButton)
@@ -2084,11 +1968,11 @@ extension View {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityAdjustableAction(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityAdjustableAction(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.accessibilityAdjustableAction({ value in emit("accessibilityAdjustableAction", String(describing: value)) })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityChartDescriptor(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityChartDescriptor(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let descriptor: OneNativeSDKChartDescriptor = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode(OneNativeSDKChartDescriptor.self, from: data) else {
@@ -2099,7 +1983,7 @@ extension View {
     self.accessibilityChartDescriptor(descriptor)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityCustomContent(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityCustomContent(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -2117,14 +2001,14 @@ extension View {
     self.accessibilityCustomContent(argument0, argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityDefaultFocus(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityDefaultFocus(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid accessibilityDefaultFocus: \(value)")
     if value == "true" {
       if #available(iOS 26, *) { self.modifier(OneNativeSDKAccessibilityDefaultFocusFocusBinding()) } else { self }
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityDirectTouch(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityDirectTouch(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -2147,7 +2031,7 @@ extension View {
     self.accessibilityDirectTouch(argument0, options: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityDragPointWithPointAndDescription(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityDragPointWithPointAndDescription(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -2177,7 +2061,7 @@ extension View {
     self.accessibilityDragPoint(argument0, description: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityDragPointWithPointAndDescriptionAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityDragPointWithPointAndDescriptionAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -2214,7 +2098,7 @@ extension View {
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityDropPointWithPointAndDescription(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityDropPointWithPointAndDescription(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -2244,7 +2128,7 @@ extension View {
     self.accessibilityDropPoint(argument0, description: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityDropPointWithPointAndDescriptionAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityDropPointWithPointAndDescriptionAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -2281,7 +2165,7 @@ extension View {
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityElement(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityElement(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "ignore": self.accessibilityElement(children: SwiftUI.AccessibilityChildBehavior.ignore)
@@ -2291,12 +2175,12 @@ extension View {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityFocused(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityFocused(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid accessibilityFocused: \(value)")
     self.modifier(OneNativeSDKAccessibilityFocusedFocusBinding(value: value == "true", emit: emit))
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityHeading(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityHeading(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "unspecified": self.accessibilityHeading(SwiftUI.AccessibilityHeadingLevel.unspecified)
@@ -2310,12 +2194,12 @@ extension View {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityHiddenWithBool(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityHiddenWithBool(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid accessibilityHiddenWithBool: \(value)")
       self.accessibilityHidden(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityHiddenWithHiddenAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityHiddenWithHiddenAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -2337,7 +2221,7 @@ extension View {
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityHintWithHintAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityHintWithHintAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -2358,11 +2242,11 @@ extension View {
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityHintWithText(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityHintWithText(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.accessibilityHint(Text(value))
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityIdentifierWithIdentifierAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityIdentifierWithIdentifierAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -2383,16 +2267,16 @@ extension View {
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityIdentifierWithString(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityIdentifierWithString(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.accessibilityIdentifier(value)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityIgnoresInvertColors(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityIgnoresInvertColors(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid accessibilityIgnoresInvertColors: \(value)")
       self.accessibilityIgnoresInvertColors(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityInputLabels(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityInputLabels(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -2414,7 +2298,7 @@ extension View {
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityLabeledPair(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityLabeledPair(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -2436,7 +2320,7 @@ extension View {
     self.accessibilityLabeledPair(role: argument0, id: argument1, in: OneNativeNamespace.id)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityLabelWithLabelAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityLabelWithLabelAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -2457,11 +2341,11 @@ extension View {
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityLabelWithText(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityLabelWithText(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.accessibilityLabel(Text(value))
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityLinkedGroup(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityLinkedGroup(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -2475,7 +2359,7 @@ extension View {
     self.accessibilityLinkedGroup(id: argument0, in: OneNativeNamespace.id)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityRemoveTraits(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityRemoveTraits(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "isButton": self.accessibilityRemoveTraits(SwiftUI.AccessibilityTraits.isButton)
@@ -2499,12 +2383,12 @@ extension View {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityRespondsToUserInteractionWithBool(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityRespondsToUserInteractionWithBool(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid accessibilityRespondsToUserInteractionWithBool: \(value)")
       self.accessibilityRespondsToUserInteraction(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityRespondsToUserInteractionWithRespondsToUserInteractionAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityRespondsToUserInteractionWithRespondsToUserInteractionAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -2526,7 +2410,7 @@ extension View {
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityRotor(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityRotor(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -2545,7 +2429,7 @@ extension View {
     self.accessibilityRotor(argument0, entries: argument1, entryLabel: \OneNativeRotorEntry.label)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityRotorEntry(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityRotorEntry(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -2559,11 +2443,11 @@ extension View {
     self.accessibilityRotorEntry(id: argument0, in: OneNativeNamespace.id)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityScrollAction(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityScrollAction(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.accessibilityScrollAction({ value in emit("accessibilityScrollAction", String(describing: value)) })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityScrollStatus(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityScrollStatus(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -2584,18 +2468,18 @@ extension View {
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityShowsLargeContentViewer(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityShowsLargeContentViewer(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid accessibilityShowsLargeContentViewer: \(value)")
     if value == "true" { self.accessibilityShowsLargeContentViewer() } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilitySortPriority(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilitySortPriority(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.accessibilitySortPriority(number)
       } else { preconditionFailure("invalid accessibilitySortPriority: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityTextContentType(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityTextContentType(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "plain": self.accessibilityTextContentType(SwiftUI.AccessibilityTextContentType.plain)
@@ -2610,11 +2494,11 @@ extension View {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityValueWithText(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityValueWithText(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.accessibilityValue(Text(value))
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityValueWithValueDescriptionAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityValueWithValueDescriptionAndIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -2635,7 +2519,7 @@ extension View {
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityWithActivationPoint(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityWithActivationPoint(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "zero": self.accessibility(activationPoint: SwiftUI.UnitPoint.zero)
@@ -2652,7 +2536,7 @@ extension View {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityWithAddTraits(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityWithAddTraits(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "isButton": self.accessibility(addTraits: SwiftUI.AccessibilityTraits.isButton)
@@ -2676,24 +2560,24 @@ extension View {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityWithHidden(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityWithHidden(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid accessibilityWithHidden: \(value)")
       self.accessibility(hidden: value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityWithHint(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityWithHint(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.accessibility(hint: Text(value))
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityWithIdentifier(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityWithIdentifier(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.accessibility(identifier: value)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityWithLabel(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityWithLabel(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.accessibility(label: Text(value))
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityWithRemoveTraits(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityWithRemoveTraits(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "isButton": self.accessibility(removeTraits: SwiftUI.AccessibilityTraits.isButton)
@@ -2717,17 +2601,17 @@ extension View {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityWithSortPriority(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityWithSortPriority(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.accessibility(sortPriority: number)
       } else { preconditionFailure("invalid accessibilityWithSortPriority: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityWithValue(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityWithValue(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.accessibility(value: Text(value))
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAccessibilityZoomAction(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAccessibilityZoomAction(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.accessibilityZoomAction({ item in
       let payload = (["direction": ({ () -> String in switch item.direction { case .zoomIn: return "zoomIn" case .zoomOut: return "zoomOut" } })(), "location": (["x": Double(item.location.x), "y": Double(item.location.y)] as [String: Any]), "point": (["x": Double(item.point.x), "y": Double(item.point.y)] as [String: Any])] as [String: Any])
       guard let data = try? JSONSerialization.data(withJSONObject: payload, options: .fragmentsAllowed),
@@ -2736,7 +2620,7 @@ extension View {
     })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKActionSheet(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKActionSheet(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -2755,7 +2639,7 @@ extension View {
   }
 
 #if ONE_GROUP_WALLET
-  @ViewBuilder fileprivate func oneNativeSDKAddPassToWalletButtonStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAddPassToWalletButtonStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "black": self.addPassToWalletButtonStyle(_PassKit_SwiftUI.AddPassToWalletButtonStyle.black)
@@ -2765,7 +2649,7 @@ extension View {
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKAlert(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAlert(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -2783,7 +2667,7 @@ extension View {
     self.alert(isPresented: argument0, content: { SwiftUI.Alert(title: argument1) })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAlignmentGuideWithHorizontalAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAlignmentGuideWithHorizontalAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -2809,7 +2693,7 @@ extension View {
     self.alignmentGuide(argument0, computeValue: { (_: SwiftUI.ViewDimensions) in argument1 })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAlignmentGuideWithVerticalAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAlignmentGuideWithVerticalAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -2835,7 +2719,7 @@ extension View {
     self.alignmentGuide(argument0, computeValue: { (_: SwiftUI.ViewDimensions) in argument1 })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAllowedDynamicRange(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAllowedDynamicRange(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.allowedDynamicRange(nil as SwiftUI.Image.DynamicRange?)
       case "standard": self.allowedDynamicRange(SwiftUI.Image.DynamicRange.standard as SwiftUI.Image.DynamicRange?)
@@ -2845,26 +2729,26 @@ extension View {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAllowsHitTesting(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAllowsHitTesting(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid allowsHitTesting: \(value)")
       self.allowsHitTesting(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAllowsTightening(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAllowsTightening(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid allowsTightening: \(value)")
       self.allowsTightening(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAllowsWindowActivationEventsWithNoArguments(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAllowsWindowActivationEventsWithNoArguments(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid allowsWindowActivationEventsWithNoArguments: \(value)")
     if value == "true" { if #available(iOS 18, *) { self.allowsWindowActivationEvents() } else { self } } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAllowsWindowActivationEventsWithOptionalBool(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAllowsWindowActivationEventsWithOptionalBool(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { if #available(iOS 18, *) { self.allowsWindowActivationEvents(nil as Swift.Bool?) } else { self } } else { if value == "true" || value == "false" { if #available(iOS 18, *) { self.allowsWindowActivationEvents(value == "true") } else { self } } else { preconditionFailure("invalid allowsWindowActivationEventsWithOptionalBool: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAnchorPreference(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAnchorPreference(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.anchorPreference(key: OneNativeSDKRectAnchorKey.self, value: .bounds) { anchor in anchor }
       .backgroundPreferenceValue(OneNativeSDKRectAnchorKey.self) { anchor in
         GeometryReader { geometry in
@@ -2882,7 +2766,7 @@ extension View {
       }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAnimation(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAnimation(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.animation(nil as SwiftUI.Animation?)
       case "default": self.animation(SwiftUI.Animation.default as SwiftUI.Animation?)
@@ -2901,7 +2785,7 @@ extension View {
   }
 
 #if ONE_GROUP_INTENTS
-  @ViewBuilder fileprivate func oneNativeSDKAppEntityIdentifier(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAppEntityIdentifier(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { 
 #if ONE_IOS_27_SDK
 if #available(iOS 18.4, *) { self.appEntityIdentifier(nil as AppIntents.EntityIdentifier?) } else { self }
@@ -2921,7 +2805,7 @@ self
 #endif
 
 #if ONE_GROUP_INTENTS
-  @ViewBuilder fileprivate func oneNativeSDKAppEntityUIElements(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAppEntityUIElements(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18.4, *) {
       let registered: OneNativeRegisteredModifier = {
         guard let found = OneNativeRegisteredValue.value(value) as? OneNativeRegisteredModifier else {
@@ -2936,7 +2820,7 @@ self
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKAppStoreMerchandising(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAppStoreMerchandising(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -2958,7 +2842,7 @@ self
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKAppStoreOverlayWithAppClipConfiguration(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAppStoreOverlayWithAppClipConfiguration(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -2982,7 +2866,7 @@ self
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKAppStoreOverlayWithAppConfiguration(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAppStoreOverlayWithAppConfiguration(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -3009,7 +2893,7 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKAspectRatio(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAspectRatio(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -3032,15 +2916,15 @@ self
     self.aspectRatio(argument0, contentMode: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAssistiveAccessNavigationIconWithImage(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAssistiveAccessNavigationIconWithImage(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if #available(iOS 26, *) { self.assistiveAccessNavigationIcon(Image(systemName: value)) } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAssistiveAccessNavigationIconWithSystemImage(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAssistiveAccessNavigationIconWithSystemImage(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if #available(iOS 26, *) { self.assistiveAccessNavigationIcon(systemImage: value) } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAsyncImageURLSession(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAsyncImageURLSession(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "shared":
@@ -3059,7 +2943,7 @@ self
     self.attributedTextFormattingDefinition(registered)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAttributedTextFormattingDefinition(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAttributedTextFormattingDefinition(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let registered: any SwiftUI.AttributedTextFormattingDefinition = {
         guard let found = OneNativeRegisteredValue.value(value) as? any SwiftUI.AttributedTextFormattingDefinition else {
@@ -3071,7 +2955,7 @@ self
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAutocapitalization(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAutocapitalization(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "allCharacters": self.autocapitalization(UIKit.UITextAutocapitalizationType.allCharacters)
@@ -3082,22 +2966,22 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKAutocorrectionDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKAutocorrectionDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid autocorrectionDisabled: \(value)")
       self.autocorrectionDisabled(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKBackgroundExtensionEffectWithIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKBackgroundExtensionEffectWithIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid backgroundExtensionEffectWithIsEnabled: \(value)")
       if #available(iOS 26, *) { self.backgroundExtensionEffect(isEnabled: value == "true") } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKBackgroundExtensionEffectWithNoArguments(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKBackgroundExtensionEffectWithNoArguments(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid backgroundExtensionEffectWithNoArguments: \(value)")
     if value == "true" { if #available(iOS 26, *) { self.backgroundExtensionEffect() } else { self } } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKBackgroundStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKBackgroundStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "placeholder": self.backgroundStyle(.placeholder)
@@ -3140,7 +3024,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKBadgeProminence(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKBadgeProminence(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "decreased": self.badgeProminence(SwiftUI.BadgeProminence.decreased)
@@ -3150,25 +3034,25 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKBadgeWithInt(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKBadgeWithInt(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = Double(value), number.isFinite {
         self.badge(Int(number))
       } else { preconditionFailure("invalid badgeWithInt: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKBadgeWithOptionalText(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKBadgeWithOptionalText(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { self.badge(nil as SwiftUI.Text?) } else { if let data = value.data(using: .utf8), let decoded = try? JSONDecoder().decode(String.self, from: data) {
       self.badge(Text(decoded))
     } else { preconditionFailure("invalid badgeWithOptionalText: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKBaselineOffset(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKBaselineOffset(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.baselineOffset(CGFloat(number))
       } else { preconditionFailure("invalid baselineOffset: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKBlendMode(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKBlendMode(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "normal": self.blendMode(SwiftUI.BlendMode.normal)
@@ -3196,7 +3080,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKBlur(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKBlur(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -3216,18 +3100,18 @@ self
     self.blur(radius: argument0, opaque: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKBold(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKBold(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid bold: \(value)")
       self.bold(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKBrightness(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKBrightness(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.brightness(number)
       } else { preconditionFailure("invalid brightness: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKButtonBorderShape(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKButtonBorderShape(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.buttonBorderShape(SwiftUI.ButtonBorderShape.automatic)
@@ -3238,7 +3122,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKButtonRepeatBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKButtonRepeatBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.buttonRepeatBehavior(SwiftUI.ButtonRepeatBehavior.automatic)
@@ -3248,7 +3132,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKButtonSizing(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKButtonSizing(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 26, *) { self.buttonSizing(SwiftUI.ButtonSizing.automatic) } else { self }
@@ -3258,7 +3142,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKButtonStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKButtonStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.buttonStyle(.automatic)
@@ -3272,12 +3156,12 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKClipped(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKClipped(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid clipped: \(value)")
       self.clipped(antialiased: value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKClipShape(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKClipShape(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "buttonBorder": self.clipShape(.buttonBorder)
@@ -3297,7 +3181,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKColorEffect(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKColorEffect(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -3316,12 +3200,12 @@ self
     self.colorEffect(argument0, isEnabled: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKColorInvert(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKColorInvert(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid colorInvert: \(value)")
     if value == "true" { self.colorInvert() } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKColorMultiply(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKColorMultiply(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "accentColor": self.colorMultiply(SwiftUI.Color.accentColor)
@@ -3347,7 +3231,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKColorScheme(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKColorScheme(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "light": self.colorScheme(SwiftUI.ColorScheme.light)
@@ -3356,12 +3240,12 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKCompositingGroup(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKCompositingGroup(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid compositingGroup: \(value)")
     if value == "true" { self.compositingGroup() } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKContainerCornerOffset(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKContainerCornerOffset(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -3391,7 +3275,7 @@ self
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKContainerRelativeFrameWithAxesAndAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKContainerRelativeFrameWithAxesAndAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -3430,7 +3314,7 @@ self
     self.containerRelativeFrame(argument0, alignment: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKContainerRelativeFrameWithAxesAndCountAndSpanAndSpacingAndAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKContainerRelativeFrameWithAxesAndCountAndSpanAndSpacingAndAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -3484,7 +3368,7 @@ self
     self.containerRelativeFrame(argument0, count: argument1, span: argument2, spacing: argument3, alignment: argument4)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKContainerShape(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKContainerShape(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "buttonBorder": self.containerShape(.buttonBorder)
@@ -3504,7 +3388,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKContainerValue(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKContainerValue(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let registered: OneNativeRegisteredModifier = {
         guard let found = OneNativeRegisteredValue.value(value) as? OneNativeRegisteredModifier else {
@@ -3517,7 +3401,7 @@ self
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKContentMarginsWithEdgesAndLengthAndPlacement(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKContentMarginsWithEdgesAndLengthAndPlacement(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -3554,7 +3438,7 @@ self
     self.contentMargins(argument0, argument1, for: argument2)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKContentMarginsWithLengthAndPlacement(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKContentMarginsWithLengthAndPlacement(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -3578,7 +3462,7 @@ self
     self.contentMargins(argument0, for: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKContentShape(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKContentShape(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "buttonBorder": self.contentShape(.buttonBorder)
@@ -3598,7 +3482,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKContentTransition(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKContentTransition(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "symbolEffect": self.contentTransition(SwiftUI.ContentTransition.symbolEffect)
@@ -3609,13 +3493,13 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKContrast(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKContrast(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.contrast(number)
       } else { preconditionFailure("invalid contrast: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKControlGroupStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKControlGroupStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "palette": self.controlGroupStyle(.palette)
@@ -3627,7 +3511,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKControlSize(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKControlSize(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "mini": self.controlSize(SwiftUI.ControlSize.mini)
@@ -3639,11 +3523,11 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKCoordinateSpace(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKCoordinateSpace(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.coordinateSpace(name: value)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKCopyable(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKCopyable(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) {
@@ -3666,7 +3550,7 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKCornerRadiusWithRadiusAndAntialiased(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKCornerRadiusWithRadiusAndAntialiased(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -3687,7 +3571,7 @@ self
   }
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKCurrentEntitlementTask(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKCurrentEntitlementTask(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let decoded: [String] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String].self, from: data),
@@ -3716,7 +3600,7 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKCuttable(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKCuttable(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) {
@@ -3738,7 +3622,7 @@ self
   }
 
 #if ONE_GROUP_DETECTION
-  @ViewBuilder fileprivate func oneNativeSDKDataDetection(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDataDetection(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid dataDetection: \(value)")
     if value == "true" { 
 #if ONE_IOS_27_SDK
@@ -3750,7 +3634,7 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKDatePickerStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDatePickerStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "wheel": self.datePickerStyle(.wheel)
@@ -3761,7 +3645,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDefaultAdaptableTabBarPlacement(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDefaultAdaptableTabBarPlacement(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 18, *) { self.defaultAdaptableTabBarPlacement(SwiftUI.AdaptableTabBarPlacement.automatic) } else { self }
@@ -3771,7 +3655,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDefaultAppStorage(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDefaultAppStorage(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "standard": self.defaultAppStorage(Foundation.UserDefaults.standard)
@@ -3779,14 +3663,14 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDefaultFocus(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDefaultFocus(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid defaultFocus: \(value)")
     if value == "true" {
       self.modifier(OneNativeSDKDefaultFocusFocusBinding())
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDefaultHoverEffect(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDefaultHoverEffect(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.defaultHoverEffect(nil as SwiftUI.HoverEffect?)
       case "automatic": self.defaultHoverEffect(SwiftUI.HoverEffect.automatic as SwiftUI.HoverEffect?)
@@ -3796,7 +3680,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDefaultScrollAnchorWithAnchorAndRole(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDefaultScrollAnchorWithAnchorAndRole(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -3839,7 +3723,7 @@ if #available(iOS 18, *) { return SwiftUI.ScrollAnchorRole.alignment }
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDefaultScrollAnchorWithOptionalUnitPoint(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDefaultScrollAnchorWithOptionalUnitPoint(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.defaultScrollAnchor(nil as SwiftUI.UnitPoint?)
       case "zero": self.defaultScrollAnchor(SwiftUI.UnitPoint.zero as SwiftUI.UnitPoint?)
@@ -3856,7 +3740,7 @@ if #available(iOS 18, *) { return SwiftUI.ScrollAnchorRole.alignment }
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDefaultTabBarPlacement(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDefaultTabBarPlacement(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic":
@@ -3884,7 +3768,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDefersSystemGestures(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDefersSystemGestures(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "top": self.defersSystemGestures(on: SwiftUI.Edge.Set.top)
@@ -3898,23 +3782,23 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDeleteDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDeleteDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid deleteDisabled: \(value)")
       self.deleteDisabled(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDialogIcon(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDialogIcon(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { self.dialogIcon(nil as SwiftUI.Image?) } else { if let data = value.data(using: .utf8), let decoded = try? JSONDecoder().decode(String.self, from: data) {
       self.dialogIcon(Image(systemName: decoded))
     } else { preconditionFailure("invalid dialogIcon: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDialogSuppressionToggle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDialogSuppressionToggle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid dialogSuppressionToggle: \(value)")
     self.dialogSuppressionToggle(isSuppressed: Binding(get: { value == "true" }, set: { emit("dialogSuppressionToggle", String($0)) }))
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDialogSuppressionToggleWithLabelAndIsSuppressed(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDialogSuppressionToggleWithLabelAndIsSuppressed(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -3932,16 +3816,16 @@ self
     self.dialogSuppressionToggle(argument0, isSuppressed: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDisableAutocorrection(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDisableAutocorrection(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { self.disableAutocorrection(nil as Swift.Bool?) } else { if value == "true" || value == "false" { self.disableAutocorrection(value == "true") } else { preconditionFailure("invalid disableAutocorrection: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid disabled: \(value)")
       self.disabled(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDisclosureGroupStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDisclosureGroupStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.disclosureGroupStyle(.automatic)
@@ -3949,7 +3833,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDistortionEffect(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDistortionEffect(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -3976,7 +3860,7 @@ self
     self.distortionEffect(argument0, maxSampleOffset: argument1, isEnabled: argument2)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDocumentLaunchSubtitle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDocumentLaunchSubtitle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
 
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) { self.documentLaunchSubtitle(Text(value)) } else { self }
@@ -3986,7 +3870,7 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDocumentLaunchTitle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDocumentLaunchTitle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
 
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) { self.documentLaunchTitle(Text(value)) } else { self }
@@ -3996,7 +3880,7 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDragConfiguration(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDragConfiguration(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid dragConfiguration: \(value)")
 
 #if ONE_IOS_27_SDK
@@ -4007,7 +3891,7 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDragContainer(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDragContainer(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let enabled: Bool = {
       guard value == "true" || value == "false" else { preconditionFailure("invalid dragContainer: \(value)") }
       return value == "true"
@@ -4022,7 +3906,7 @@ self
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDragContainerSelection(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDragContainerSelection(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let ids: [String] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String].self, from: data) else { preconditionFailure("invalid dragContainerSelection IDs") }
@@ -4036,7 +3920,7 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDraggable(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDraggable(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -4050,7 +3934,7 @@ self
     self.draggable(argument0)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDraggableWithContainerItemID(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDraggableWithContainerItemID(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     #if ONE_IOS_27_SDK
 if #available(iOS 27, *) { self.draggable(containerItemID: value, containerNamespace: OneNativeNamespace.id) } else { self }
 #else
@@ -4059,7 +3943,7 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDrawingGroup(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDrawingGroup(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -4083,7 +3967,7 @@ self
     self.drawingGroup(opaque: argument0, colorMode: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDropConfiguration(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDropConfiguration(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) {
@@ -4111,7 +3995,7 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDropDestination(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDropDestination(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) { self.dropDestination(for: String.self, isEnabled: true, action: { items, session in
       let payload = (["items": items.map { item -> Any in item }, "session": (["itemsCount": Double(session.itemsCount), "suggestedOperations": (["rawValue": Double(session.suggestedOperations.rawValue)] as [String: Any]), "size": (["width": Double(session.size.width), "height": Double(session.size.height)] as [String: Any]), "location": (["x": Double(session.location.x), "y": Double(session.location.y)] as [String: Any])] as [String: Any])] as [String: Any])
       guard let data = try? JSONSerialization.data(withJSONObject: payload),
@@ -4120,7 +4004,7 @@ self
     }) } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKDynamicTypeSize(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKDynamicTypeSize(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "xSmall": self.dynamicTypeSize(SwiftUI.DynamicTypeSize.xSmall)
@@ -4139,7 +4023,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEdgesIgnoringSafeArea(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEdgesIgnoringSafeArea(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "top": self.edgesIgnoringSafeArea(SwiftUI.Edge.Set.top)
@@ -4158,7 +4042,7 @@ self
     self.environment(registered)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironment(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironment(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 17, *) {
       let registered: any Observation.Observable & AnyObject = {
         guard let found = OneNativeRegisteredValue.value(value) as? any Observation.Observable & AnyObject else {
@@ -4170,12 +4054,12 @@ self
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentAccessibilityEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentAccessibilityEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid environmentAccessibilityEnabled: \(value)")
       self.environment(\.accessibilityEnabled, value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentAccessibilityPrefersCrossFadeTransitions(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentAccessibilityPrefersCrossFadeTransitions(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid environmentAccessibilityPrefersCrossFadeTransitions: \(value)")
 
 #if ONE_IOS_27_SDK
@@ -4186,7 +4070,7 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentAllowedDynamicRange(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentAllowedDynamicRange(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.environment(\.allowedDynamicRange, nil as SwiftUI.Image.DynamicRange?)
       case "standard": self.environment(\.allowedDynamicRange, SwiftUI.Image.DynamicRange.standard as SwiftUI.Image.DynamicRange?)
@@ -4196,22 +4080,22 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentAllowsTightening(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentAllowsTightening(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid environmentAllowsTightening: \(value)")
       self.environment(\.allowsTightening, value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentAppearsActive(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentAppearsActive(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid environmentAppearsActive: \(value)")
       if #available(iOS 18, *) { self.environment(\.appearsActive, value == "true") } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentAutocorrectionDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentAutocorrectionDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid environmentAutocorrectionDisabled: \(value)")
       self.environment(\.autocorrectionDisabled, value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentBackgroundMaterial(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentBackgroundMaterial(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.environment(\.backgroundMaterial, nil as SwiftUI.Material?)
       case "regular": self.environment(\.backgroundMaterial, SwiftUI.Material.regular as SwiftUI.Material?)
@@ -4224,7 +4108,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentBackgroundProminence(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentBackgroundProminence(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "standard": self.environment(\.backgroundProminence, SwiftUI.BackgroundProminence.standard)
@@ -4233,7 +4117,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentBadgeProminence(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentBadgeProminence(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "decreased": self.environment(\.badgeProminence, SwiftUI.BadgeProminence.decreased)
@@ -4243,7 +4127,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentCalendar(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentCalendar(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "autoupdatingCurrent": self.environment(\.calendar, Foundation.Calendar.autoupdatingCurrent)
@@ -4252,7 +4136,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentColorScheme(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentColorScheme(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "light": self.environment(\.colorScheme, SwiftUI.ColorScheme.light)
@@ -4261,7 +4145,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentContentTransition(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentContentTransition(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "symbolEffect": self.environment(\.contentTransition, SwiftUI.ContentTransition.symbolEffect)
@@ -4272,12 +4156,12 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentContentTransitionAddsDrawingGroup(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentContentTransitionAddsDrawingGroup(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid environmentContentTransitionAddsDrawingGroup: \(value)")
       self.environment(\.contentTransitionAddsDrawingGroup, value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentControlSize(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentControlSize(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "mini": self.environment(\.controlSize, SwiftUI.ControlSize.mini)
@@ -4289,29 +4173,29 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentDefaultMinListHeaderHeight(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentDefaultMinListHeaderHeight(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { self.environment(\.defaultMinListHeaderHeight, nil as CoreFoundation.CGFloat?) } else { if let number = oneNativeStyleNumber(value), number.isFinite {
       self.environment(\.defaultMinListHeaderHeight, CGFloat(number))
     } else { preconditionFailure("invalid environmentDefaultMinListHeaderHeight: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentDefaultMinListRowHeight(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentDefaultMinListRowHeight(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.environment(\.defaultMinListRowHeight, CGFloat(number))
       } else { preconditionFailure("invalid environmentDefaultMinListRowHeight: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentDisableAutocorrection(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentDisableAutocorrection(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { self.environment(\.disableAutocorrection, nil as Swift.Bool?) } else { if value == "true" || value == "false" { self.environment(\.disableAutocorrection, value == "true") } else { preconditionFailure("invalid environmentDisableAutocorrection: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentDisplayScale(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentDisplayScale(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.environment(\.displayScale, CGFloat(number))
       } else { preconditionFailure("invalid environmentDisplayScale: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentDynamicTypeSize(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentDynamicTypeSize(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "xSmall": self.environment(\.dynamicTypeSize, SwiftUI.DynamicTypeSize.xSmall)
@@ -4330,7 +4214,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentFont(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentFont(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.environment(\.font, nil as SwiftUI.Font?)
       case "largeTitle": self.environment(\.font, SwiftUI.Font.largeTitle as SwiftUI.Font?)
@@ -4349,7 +4233,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentHeaderProminence(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentHeaderProminence(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "standard": self.environment(\.headerProminence, SwiftUI.Prominence.standard)
@@ -4358,7 +4242,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentHorizontalScrollBounceBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentHorizontalScrollBounceBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.environment(\.horizontalScrollBounceBehavior, SwiftUI.ScrollBounceBehavior.automatic)
@@ -4368,7 +4252,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentHorizontalScrollIndicatorVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentHorizontalScrollIndicatorVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.environment(\.horizontalScrollIndicatorVisibility, SwiftUI.ScrollIndicatorVisibility.automatic)
@@ -4379,7 +4263,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentHorizontalSizeClass(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentHorizontalSizeClass(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.environment(\.horizontalSizeClass, nil as SwiftUI.UserInterfaceSizeClass?)
       case "compact": self.environment(\.horizontalSizeClass, SwiftUI.UserInterfaceSizeClass.compact as SwiftUI.UserInterfaceSizeClass?)
@@ -4388,7 +4272,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentImageScale(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentImageScale(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "small": self.environment(\.imageScale, SwiftUI.Image.Scale.small)
@@ -4398,37 +4282,37 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid environmentIsEnabled: \(value)")
       self.environment(\.isEnabled, value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentIsFocusEffectEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentIsFocusEffectEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid environmentIsFocusEffectEnabled: \(value)")
       self.environment(\.isFocusEffectEnabled, value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentIsHoverEffectEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentIsHoverEffectEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid environmentIsHoverEffectEnabled: \(value)")
       self.environment(\.isHoverEffectEnabled, value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentIsLuminanceReduced(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentIsLuminanceReduced(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid environmentIsLuminanceReduced: \(value)")
       self.environment(\.isLuminanceReduced, value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentIsSceneCaptured(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentIsSceneCaptured(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid environmentIsSceneCaptured: \(value)")
       self.environment(\.isSceneCaptured, value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentIsScrollEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentIsScrollEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid environmentIsScrollEnabled: \(value)")
       self.environment(\.isScrollEnabled, value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentLabelsVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentLabelsVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 18, *) { self.environment(\.labelsVisibility, SwiftUI.Visibility.automatic) } else { self }
@@ -4438,7 +4322,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentLayoutDirection(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentLayoutDirection(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "leftToRight": self.environment(\.layoutDirection, SwiftUI.LayoutDirection.leftToRight)
@@ -4447,7 +4331,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentLegibilityWeight(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentLegibilityWeight(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.environment(\.legibilityWeight, nil as SwiftUI.LegibilityWeight?)
       case "regular": self.environment(\.legibilityWeight, SwiftUI.LegibilityWeight.regular as SwiftUI.LegibilityWeight?)
@@ -4456,7 +4340,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentLineHeight(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentLineHeight(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": if #available(iOS 26, *) { self.environment(\.lineHeight, nil as Foundation.AttributedString.LineHeight?) } else { self }
       case "variable": if #available(iOS 26, *) { self.environment(\.lineHeight, Foundation.AttributedString.LineHeight.variable as Foundation.AttributedString.LineHeight?) } else { self }
@@ -4467,19 +4351,19 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentLineLimit(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentLineLimit(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { self.environment(\.lineLimit, nil as Swift.Int?) } else { if let number = Double(value), number.isFinite {
       self.environment(\.lineLimit, Int(number))
     } else { preconditionFailure("invalid environmentLineLimit: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentLineSpacing(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentLineSpacing(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.environment(\.lineSpacing, CGFloat(number))
       } else { preconditionFailure("invalid environmentLineSpacing: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentLocale(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentLocale(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "autoupdatingCurrent": self.environment(\.locale, Foundation.Locale.autoupdatingCurrent)
@@ -4488,7 +4372,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentMaterialActiveAppearance(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentMaterialActiveAppearance(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 18, *) { self.environment(\.materialActiveAppearance, SwiftUI.MaterialActiveAppearance.automatic) } else { self }
@@ -4498,7 +4382,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentMenuIndicatorVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentMenuIndicatorVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.environment(\.menuIndicatorVisibility, SwiftUI.Visibility.automatic)
@@ -4508,7 +4392,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentMenuOrder(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentMenuOrder(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.environment(\.menuOrder, SwiftUI.MenuOrder.automatic)
@@ -4518,13 +4402,13 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentMinimumScaleFactor(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentMinimumScaleFactor(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.environment(\.minimumScaleFactor, CGFloat(number))
       } else { preconditionFailure("invalid environmentMinimumScaleFactor: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentMultilineTextAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentMultilineTextAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "leading": self.environment(\.multilineTextAlignment, SwiftUI.TextAlignment.leading)
@@ -4539,7 +4423,7 @@ self
     self.environmentObject(registered)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentObject(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentObject(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 13, *) {
       let registered: any Combine.ObservableObject = {
         guard let found = OneNativeRegisteredValue.value(value) as? any Combine.ObservableObject else {
@@ -4552,7 +4436,7 @@ self
   }
 
 #if ONE_GROUP_REALITY
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentRealityViewCameraControls(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentRealityViewCameraControls(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "dolly": if #available(iOS 18, *) { self.environment(\.realityViewCameraControls, RealityFoundation.CameraControls.dolly) } else { self }
@@ -4565,7 +4449,7 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentRedactionReasons(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentRedactionReasons(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "placeholder": self.environment(\.redactionReasons, SwiftUI.RedactionReasons.placeholder)
@@ -4575,7 +4459,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentScenePhase(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentScenePhase(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "background": self.environment(\.scenePhase, SwiftUI.ScenePhase.background)
@@ -4585,7 +4469,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentScrollDismissesKeyboardMode(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentScrollDismissesKeyboardMode(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.environment(\.scrollDismissesKeyboardMode, SwiftUI.ScrollDismissesKeyboardMode.automatic)
@@ -4596,7 +4480,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentSidebarRowSize(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentSidebarRowSize(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "small": self.environment(\.sidebarRowSize, SwiftUI.SidebarRowSize.small)
@@ -4606,7 +4490,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentSizeCategory(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentSizeCategory(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "extraSmall": self.environment(\.sizeCategory, SwiftUI.ContentSizeCategory.extraSmall)
@@ -4625,7 +4509,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentSymbolColorRenderingMode(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentSymbolColorRenderingMode(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": if #available(iOS 26, *) { self.environment(\.symbolColorRenderingMode, nil as SwiftUI.SymbolColorRenderingMode?) } else { self }
       case "flat": if #available(iOS 26, *) { self.environment(\.symbolColorRenderingMode, SwiftUI.SymbolColorRenderingMode.flat as SwiftUI.SymbolColorRenderingMode?) } else { self }
@@ -4634,7 +4518,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentSymbolRenderingMode(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentSymbolRenderingMode(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.environment(\.symbolRenderingMode, nil as SwiftUI.SymbolRenderingMode?)
       case "monochrome": self.environment(\.symbolRenderingMode, SwiftUI.SymbolRenderingMode.monochrome as SwiftUI.SymbolRenderingMode?)
@@ -4645,7 +4529,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentSymbolVariableValueMode(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentSymbolVariableValueMode(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": if #available(iOS 26, *) { self.environment(\.symbolVariableValueMode, nil as SwiftUI.SymbolVariableValueMode?) } else { self }
       case "color": if #available(iOS 26, *) { self.environment(\.symbolVariableValueMode, SwiftUI.SymbolVariableValueMode.color as SwiftUI.SymbolVariableValueMode?) } else { self }
@@ -4654,7 +4538,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentSymbolVariants(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentSymbolVariants(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "none": self.environment(\.symbolVariants, SwiftUI.SymbolVariants.none)
@@ -4667,7 +4551,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentSystemPrefersReducedResourceUsage(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentSystemPrefersReducedResourceUsage(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid environmentSystemPrefersReducedResourceUsage: \(value)")
 
 #if ONE_IOS_27_SDK
@@ -4678,7 +4562,7 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentTextCase(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentTextCase(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.environment(\.textCase, nil as SwiftUI.Text.Case?)
       case "uppercase": self.environment(\.textCase, SwiftUI.Text.Case.uppercase as SwiftUI.Text.Case?)
@@ -4687,7 +4571,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentTextSelectionAffinity(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentTextSelectionAffinity(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 18, *) { self.environment(\.textSelectionAffinity, SwiftUI.TextSelectionAffinity.automatic) } else { self }
@@ -4697,7 +4581,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentTimeZone(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentTimeZone(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "autoupdatingCurrent": self.environment(\.timeZone, Foundation.TimeZone.autoupdatingCurrent)
@@ -4707,7 +4591,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentTruncationMode(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentTruncationMode(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "head": self.environment(\.truncationMode, SwiftUI.Text.TruncationMode.head)
@@ -4717,7 +4601,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentVerticalScrollBounceBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentVerticalScrollBounceBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.environment(\.verticalScrollBounceBehavior, SwiftUI.ScrollBounceBehavior.automatic)
@@ -4727,7 +4611,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentVerticalScrollIndicatorVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentVerticalScrollIndicatorVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.environment(\.verticalScrollIndicatorVisibility, SwiftUI.ScrollIndicatorVisibility.automatic)
@@ -4738,7 +4622,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEnvironmentVerticalSizeClass(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEnvironmentVerticalSizeClass(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.environment(\.verticalSizeClass, nil as SwiftUI.UserInterfaceSizeClass?)
       case "compact": self.environment(\.verticalSizeClass, SwiftUI.UserInterfaceSizeClass.compact as SwiftUI.UserInterfaceSizeClass?)
@@ -4747,13 +4631,13 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKEquatable(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKEquatable(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
 if #available(iOS 13, *) {
       OneNativeSDKEquatableKeyView(key: value, content: self).equatable()
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFileDialogBrowserOptions(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFileDialogBrowserOptions(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "enumeratePackages": self.fileDialogBrowserOptions(SwiftUI.FileDialogBrowserOptions.enumeratePackages)
@@ -4763,17 +4647,17 @@ if #available(iOS 13, *) {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFileDialogConfirmationLabel(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFileDialogConfirmationLabel(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { self.fileDialogConfirmationLabel(nil as SwiftUI.Text?) } else { if let data = value.data(using: .utf8), let decoded = try? JSONDecoder().decode(String.self, from: data) {
       self.fileDialogConfirmationLabel(Text(decoded))
     } else { preconditionFailure("invalid fileDialogConfirmationLabel: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFileDialogCustomizationID(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFileDialogCustomizationID(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.fileDialogCustomizationID(value)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFileDialogDefaultDirectory(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFileDialogDefaultDirectory(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { self.fileDialogDefaultDirectory(nil as Foundation.URL?) } else { if let data = value.data(using: .utf8),
       let decoded = try? JSONDecoder().decode(String.self, from: data),
       let url = Foundation.URL(string: decoded) {
@@ -4781,23 +4665,23 @@ if #available(iOS 13, *) {
     } else { preconditionFailure("invalid fileDialogDefaultDirectory: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFileDialogImportsUnresolvedAliases(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFileDialogImportsUnresolvedAliases(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid fileDialogImportsUnresolvedAliases: \(value)")
       self.fileDialogImportsUnresolvedAliases(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFileDialogMessage(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFileDialogMessage(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { self.fileDialogMessage(nil as SwiftUI.Text?) } else { if let data = value.data(using: .utf8), let decoded = try? JSONDecoder().decode(String.self, from: data) {
       self.fileDialogMessage(Text(decoded))
     } else { preconditionFailure("invalid fileDialogMessage: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFileDialogURLEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFileDialogURLEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid fileDialogURLEnabled: \(value)")
       self.fileDialogURLEnabled(#Predicate<Foundation.URL> { _ in value == "true" })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFileExporter(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFileExporter(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -4825,13 +4709,13 @@ if #available(iOS 13, *) {
     self.fileExporter(isPresented: argument0, item: argument1, onCompletion: argument2)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFileExporterFilenameLabel(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFileExporterFilenameLabel(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { self.fileExporterFilenameLabel(nil as SwiftUI.Text?) } else { if let data = value.data(using: .utf8), let decoded = try? JSONDecoder().decode(String.self, from: data) {
       self.fileExporterFilenameLabel(Text(decoded))
     } else { preconditionFailure("invalid fileExporterFilenameLabel: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFileImporterWithIsPresentedAndAllowedContentTypesAndAllowsMultipleSelectionAndOnCompletion(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFileImporterWithIsPresentedAndAllowedContentTypesAndAllowsMultipleSelectionAndOnCompletion(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -4876,7 +4760,7 @@ if #available(iOS 13, *) {
     self.fileImporter(isPresented: argument0, allowedContentTypes: argument1, allowsMultipleSelection: argument2, onCompletion: argument3)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFileImporterWithIsPresentedAndAllowedContentTypesAndOnCompletion(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFileImporterWithIsPresentedAndAllowedContentTypesAndOnCompletion(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -4916,7 +4800,7 @@ if #available(iOS 13, *) {
     self.fileImporter(isPresented: argument0, allowedContentTypes: argument1, onCompletion: argument2)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFileMover(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFileMover(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -4945,17 +4829,17 @@ if #available(iOS 13, *) {
     self.fileMover(isPresented: argument0, file: argument1, onCompletion: argument2)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFindDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFindDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid findDisabled: \(value)")
       self.findDisabled(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFindNavigator(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFindNavigator(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid findNavigator: \(value)")
     self.findNavigator(isPresented: Binding(get: { value == "true" }, set: { emit("findNavigator", String($0)) }))
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFixedSizeWithHorizontalAndVertical(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFixedSizeWithHorizontalAndVertical(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -4975,22 +4859,22 @@ if #available(iOS 13, *) {
     self.fixedSize(horizontal: argument0, vertical: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFixedSizeWithNoArguments(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFixedSizeWithNoArguments(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid fixedSizeWithNoArguments: \(value)")
     if value == "true" { self.fixedSize() } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFlipsForRightToLeftLayoutDirection(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFlipsForRightToLeftLayoutDirection(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid flipsForRightToLeftLayoutDirection: \(value)")
       self.flipsForRightToLeftLayoutDirection(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFocusableWithBool(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFocusableWithBool(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid focusableWithBool: \(value)")
       self.focusable(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFocusableWithIsFocusableAndInteractions(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFocusableWithIsFocusableAndInteractions(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -5014,7 +4898,7 @@ if #available(iOS 13, *) {
     self.focusable(argument0, interactions: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFocused(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFocused(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid focused: \(value)")
     self.modifier(OneNativeSDKFocusedFocusBinding(value: value == "true", emit: emit))
   }
@@ -5024,7 +4908,7 @@ if #available(iOS 13, *) {
     self.focusedObject(registered)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFocusedObject(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFocusedObject(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 16, *) {
       let registered: any Combine.ObservableObject = {
         guard let found = OneNativeRegisteredValue.value(value) as? any Combine.ObservableObject else {
@@ -5041,7 +4925,7 @@ if #available(iOS 13, *) {
     self.focusedSceneObject(registered)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFocusedSceneObject(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFocusedSceneObject(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 16, *) {
       let registered: any Combine.ObservableObject = {
         guard let found = OneNativeRegisteredValue.value(value) as? any Combine.ObservableObject else {
@@ -5058,7 +4942,7 @@ if #available(iOS 13, *) {
     self.focusedSceneValue(registered)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFocusedSceneValue(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFocusedSceneValue(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 17, *) {
       let registered: any Observation.Observable & AnyObject = {
         guard let found = OneNativeRegisteredValue.value(value) as? any Observation.Observable & AnyObject else {
@@ -5075,7 +4959,7 @@ if #available(iOS 13, *) {
     self.focusedValue(registered)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFocusedValue(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFocusedValue(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 17, *) {
       let registered: any Observation.Observable & AnyObject = {
         guard let found = OneNativeRegisteredValue.value(value) as? any Observation.Observable & AnyObject else {
@@ -5087,12 +4971,12 @@ if #available(iOS 13, *) {
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFocusEffectDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFocusEffectDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid focusEffectDisabled: \(value)")
       self.focusEffectDisabled(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFont(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFont(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.font(nil as SwiftUI.Font?)
       case "largeTitle": self.font(SwiftUI.Font.largeTitle as SwiftUI.Font?)
@@ -5111,7 +4995,7 @@ if #available(iOS 13, *) {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFontDesignWithOptionalDesign(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFontDesignWithOptionalDesign(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.fontDesign(nil as SwiftUI.Font.Design?)
       case "default": self.fontDesign(SwiftUI.Font.Design.default as SwiftUI.Font.Design?)
@@ -5122,7 +5006,7 @@ if #available(iOS 13, *) {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFontWeightWithOptionalWeight(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFontWeightWithOptionalWeight(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.fontWeight(nil as SwiftUI.Font.Weight?)
       case "ultraLight": self.fontWeight(SwiftUI.Font.Weight.ultraLight as SwiftUI.Font.Weight?)
@@ -5138,7 +5022,7 @@ if #available(iOS 13, *) {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFontWidth(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFontWidth(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.fontWidth(nil as SwiftUI.Font.Width?)
       case "compressed": self.fontWidth(SwiftUI.Font.Width.compressed as SwiftUI.Font.Width?)
@@ -5149,11 +5033,11 @@ if #available(iOS 13, *) {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKForegroundColor(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKForegroundColor(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.foregroundColor(OneNativeStyle.resolveSDKColor(value, modifier: "foregroundColor"))
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFormStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFormStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "columns": self.formStyle(.columns)
@@ -5163,7 +5047,7 @@ if #available(iOS 13, *) {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFrameWithMinWidthAndIdealWidthAndMaxWidthAndMinHeightAndIdealHeightAndMaxHeightAndAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFrameWithMinWidthAndIdealWidthAndMaxWidthAndMinHeightAndIdealHeightAndMaxHeightAndAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -5224,12 +5108,12 @@ if #available(iOS 13, *) {
     self.frame(minWidth: argument0, idealWidth: argument1, maxWidth: argument2, minHeight: argument3, idealHeight: argument4, maxHeight: argument5, alignment: argument6)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFrameWithNoArguments(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFrameWithNoArguments(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid frameWithNoArguments: \(value)")
     if value == "true" { self.frame() } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKFrameWithWidthAndHeightAndAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKFrameWithWidthAndHeightAndAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -5270,7 +5154,7 @@ if #available(iOS 13, *) {
     self.frame(width: argument0, height: argument1, alignment: argument2)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKGaugeStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKGaugeStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "accessoryCircularCapacity": self.gaugeStyle(.accessoryCircularCapacity)
@@ -5283,12 +5167,12 @@ if #available(iOS 13, *) {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKGeometryGroup(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKGeometryGroup(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid geometryGroup: \(value)")
     if value == "true" { self.geometryGroup() } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKGesture(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKGesture(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let record = OneNativeSDKRecord(value, "gesture")
     switch record.kind {
     case "drag":
@@ -5405,11 +5289,11 @@ if #available(iOS 13, *) {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKGestureWithUITapRecognizer(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKGestureWithUITapRecognizer(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) { self.gesture(OneNativeSDKTapRecognizer(onTap: { emit("gestureWithUITapRecognizer", "") })) } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKGlassEffectID(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKGlassEffectID(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -5425,7 +5309,7 @@ if #available(iOS 13, *) {
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKGlassEffectTransition(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKGlassEffectTransition(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "matchedGeometry": if #available(iOS 26, *) { self.glassEffectTransition(SwiftUI.GlassEffectTransition.matchedGeometry) } else { self }
@@ -5435,7 +5319,7 @@ if #available(iOS 13, *) {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKGlassEffectUnion(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKGlassEffectUnion(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -5451,7 +5335,7 @@ if #available(iOS 13, *) {
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKGlassEffectWithGlass(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKGlassEffectWithGlass(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "regular": if #available(iOS 26, *) { self.glassEffect(SwiftUI.Glass.regular) } else { self }
@@ -5461,13 +5345,13 @@ if #available(iOS 13, *) {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKGrayscale(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKGrayscale(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.grayscale(number)
       } else { preconditionFailure("invalid grayscale: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKGridCellAnchor(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKGridCellAnchor(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "zero": self.gridCellAnchor(SwiftUI.UnitPoint.zero)
@@ -5484,13 +5368,13 @@ if #available(iOS 13, *) {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKGridCellColumns(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKGridCellColumns(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = Double(value), number.isFinite {
         self.gridCellColumns(Int(number))
       } else { preconditionFailure("invalid gridCellColumns: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKGridCellUnsizedAxes(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKGridCellUnsizedAxes(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "horizontal": self.gridCellUnsizedAxes(SwiftUI.Axis.Set.horizontal)
@@ -5499,7 +5383,7 @@ if #available(iOS 13, *) {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKGridColumnAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKGridColumnAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "leading": self.gridColumnAlignment(SwiftUI.HorizontalAlignment.leading)
@@ -5511,7 +5395,7 @@ if #available(iOS 13, *) {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKGroupBoxStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKGroupBoxStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.groupBoxStyle(.automatic)
@@ -5519,7 +5403,7 @@ if #available(iOS 13, *) {
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKHandGestureShortcut(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKHandGestureShortcut(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -5545,7 +5429,7 @@ if #available(iOS 18, *) { return SwiftUI.HandGestureShortcut.primaryAction }
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKHandlesExternalEvents(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKHandlesExternalEvents(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -5566,7 +5450,7 @@ if #available(iOS 18, *) { return SwiftUI.HandGestureShortcut.primaryAction }
   }
 
 #if ONE_GROUP_CONTROLLERS
-  @ViewBuilder fileprivate func oneNativeSDKHandlesGameControllerEvents(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKHandlesGameControllerEvents(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "gamepad": if #available(iOS 18, *) { self.handlesGameControllerEvents(matching: GameController.GCUIEventTypes.gamepad) } else { self }
@@ -5575,7 +5459,7 @@ if #available(iOS 18, *) { return SwiftUI.HandGestureShortcut.primaryAction }
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKHeaderProminence(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKHeaderProminence(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "standard": self.headerProminence(SwiftUI.Prominence.standard)
@@ -5584,16 +5468,16 @@ if #available(iOS 18, *) { return SwiftUI.HandGestureShortcut.primaryAction }
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKHelp(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKHelp(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.help(Text(value))
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKHidden(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKHidden(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid hidden: \(value)")
     if value == "true" { self.hidden() } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKHighPriorityGesture(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKHighPriorityGesture(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let record = OneNativeSDKRecord(value, "highPriorityGesture")
     switch record.kind {
     case "drag":
@@ -5710,12 +5594,12 @@ if #available(iOS 18, *) { return SwiftUI.HandGestureShortcut.primaryAction }
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKHoverEffectDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKHoverEffectDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid hoverEffectDisabled: \(value)")
       self.hoverEffectDisabled(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKHoverEffectWithHoverEffect(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKHoverEffectWithHoverEffect(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.hoverEffect(_:)(SwiftUI.HoverEffect.automatic)
@@ -5725,7 +5609,7 @@ if #available(iOS 18, *) { return SwiftUI.HandGestureShortcut.primaryAction }
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKHoverEffectWithHoverEffectFromSwiftUICore(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKHoverEffectWithHoverEffectFromSwiftUICore(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.hoverEffect(_:)(SwiftUI.HoverEffect.automatic)
@@ -5735,7 +5619,7 @@ if #available(iOS 18, *) { return SwiftUI.HandGestureShortcut.primaryAction }
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKHueRotation(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKHueRotation(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "zero": self.hueRotation(SwiftUI.Angle.zero)
@@ -5743,11 +5627,11 @@ if #available(iOS 18, *) { return SwiftUI.HandGestureShortcut.primaryAction }
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKId(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKId(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.id(value)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKIgnoresSafeAreaWithRegionsAndEdgesAndAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKIgnoresSafeAreaWithRegionsAndEdgesAndAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) {
@@ -5808,7 +5692,7 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKIgnoresSafeAreaWithSafeAreaRegions(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKIgnoresSafeAreaWithSafeAreaRegions(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "container": self.ignoresSafeArea(SwiftUI.SafeAreaRegions.container)
@@ -5818,7 +5702,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKImageScale(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKImageScale(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "small": self.imageScale(SwiftUI.Image.Scale.small)
@@ -5829,7 +5713,7 @@ self
   }
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKInAppPurchaseOptions(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKInAppPurchaseOptions(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let decoded: [String: String] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String: String].self, from: data) else { preconditionFailure("invalid inAppPurchaseOptions options") }
@@ -5855,7 +5739,7 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKIndexViewStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKIndexViewStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "page": self.indexViewStyle(.page)
@@ -5873,13 +5757,13 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKInspectorColumnWidthWithCGFloat(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKInspectorColumnWidthWithCGFloat(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.inspectorColumnWidth(CGFloat(number))
       } else { preconditionFailure("invalid inspectorColumnWidthWithCGFloat: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKInspectorColumnWidthWithMinAndIdealAndMax(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKInspectorColumnWidthWithMinAndIdealAndMax(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -5904,36 +5788,36 @@ self
     self.inspectorColumnWidth(min: argument0, ideal: argument1, max: argument2)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKInteractionActivityTrackingTag(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKInteractionActivityTrackingTag(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.interactionActivityTrackingTag(value)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKInteractiveDismissDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKInteractiveDismissDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid interactiveDismissDisabled: \(value)")
       self.interactiveDismissDisabled(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKInvalidatableContent(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKInvalidatableContent(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid invalidatableContent: \(value)")
       self.invalidatableContent(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKItalic(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKItalic(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid italic: \(value)")
       self.italic(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKItemProvider(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKItemProvider(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.itemProvider({ Foundation.NSItemProvider(object: value as NSString) })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKKerning(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKKerning(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.kerning(CGFloat(number))
       } else { preconditionFailure("invalid kerning: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKKeyboardShortcutWithKeyAndModifiers(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKKeyboardShortcutWithKeyAndModifiers(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -5978,7 +5862,7 @@ self
     self.keyboardShortcut(argument0, modifiers: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKKeyboardShortcutWithKeyAndModifiersAndLocalization(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKKeyboardShortcutWithKeyAndModifiersAndLocalization(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -6032,7 +5916,7 @@ self
     self.keyboardShortcut(argument0, modifiers: argument1, localization: argument2)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKKeyboardShortcutWithKeyboardShortcut(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKKeyboardShortcutWithKeyboardShortcut(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "defaultAction": self.keyboardShortcut(SwiftUI.KeyboardShortcut.defaultAction)
@@ -6041,7 +5925,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKKeyboardShortcutWithOptionalKeyboardShortcut(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKKeyboardShortcutWithOptionalKeyboardShortcut(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.keyboardShortcut(nil as SwiftUI.KeyboardShortcut?)
       case "defaultAction": self.keyboardShortcut(SwiftUI.KeyboardShortcut.defaultAction as SwiftUI.KeyboardShortcut?)
@@ -6050,12 +5934,12 @@ self
     }
   }
 
-  fileprivate func oneNativeSDKKeyboardType(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  fileprivate func oneNativeSDKKeyboardType(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     guard let type = OneNativeStyle.resolveKeyboardType(value) else { preconditionFailure("invalid keyboardType: \(value)") }
-    return self.keyboardType(type)
+    return AnyView(self.keyboardType(type))
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKKeyframeAnimator(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKKeyframeAnimator(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let config: OneNativeSDKKeyframeAnimation = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode(OneNativeSDKKeyframeAnimation.self, from: data),
@@ -6078,7 +5962,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLabeledContentStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLabeledContentStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.labeledContentStyle(.automatic)
@@ -6086,24 +5970,24 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLabelIconToTitleSpacing(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLabelIconToTitleSpacing(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         if #available(iOS 26, *) { self.labelIconToTitleSpacing(CGFloat(number)) } else { self }
       } else { preconditionFailure("invalid labelIconToTitleSpacing: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLabelReservedIconWidth(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLabelReservedIconWidth(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         if #available(iOS 26, *) { self.labelReservedIconWidth(CGFloat(number)) } else { self }
       } else { preconditionFailure("invalid labelReservedIconWidth: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLabelsHidden(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLabelsHidden(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid labelsHidden: \(value)")
     if value == "true" { self.labelsHidden() } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLabelStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLabelStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.labelStyle(.automatic)
@@ -6114,7 +5998,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLabelsVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLabelsVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 18, *) { self.labelsVisibility(SwiftUI.Visibility.automatic) } else { self }
@@ -6124,7 +6008,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLayerEffect(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLayerEffect(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -6151,7 +6035,7 @@ self
     self.layerEffect(argument0, maxSampleOffset: argument1, isEnabled: argument2)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLayoutDirectionBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLayoutDirectionBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "fixed": self.layoutDirectionBehavior(SwiftUI.LayoutDirectionBehavior.fixed)
@@ -6160,13 +6044,13 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLayoutPriority(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLayoutPriority(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.layoutPriority(number)
       } else { preconditionFailure("invalid layoutPriority: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLayoutValue(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLayoutValue(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 16, *) {
       let registered: OneNativeRegisteredModifier = {
         guard let found = OneNativeRegisteredValue.value(value) as? OneNativeRegisteredModifier else {
@@ -6179,7 +6063,7 @@ self
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLineHeight(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLineHeight(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": if #available(iOS 26, *) { self.lineHeight(nil as Foundation.AttributedString.LineHeight?) } else { self }
       case "variable": if #available(iOS 26, *) { self.lineHeight(Foundation.AttributedString.LineHeight.variable as Foundation.AttributedString.LineHeight?) } else { self }
@@ -6190,7 +6074,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLineLimitWithClosedRange(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLineLimitWithClosedRange(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -6209,7 +6093,7 @@ self
     self.lineLimit(argument0)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLineLimitWithLimitAndReservesSpace(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLineLimitWithLimitAndReservesSpace(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -6229,13 +6113,13 @@ self
     self.lineLimit(argument0, reservesSpace: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLineLimitWithOptionalInt(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLineLimitWithOptionalInt(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { self.lineLimit(nil as Swift.Int?) } else { if let number = Double(value), number.isFinite {
       self.lineLimit(Int(number))
     } else { preconditionFailure("invalid lineLimitWithOptionalInt: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLineLimitWithPartialRangeFrom(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLineLimitWithPartialRangeFrom(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -6252,7 +6136,7 @@ self
     self.lineLimit(argument0)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLineLimitWithPartialRangeThrough(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLineLimitWithPartialRangeThrough(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -6269,13 +6153,13 @@ self
     self.lineLimit(argument0)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKLineSpacing(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLineSpacing(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.lineSpacing(CGFloat(number))
       } else { preconditionFailure("invalid lineSpacing: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKListItemTintWithOptionalColor(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKListItemTintWithOptionalColor(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.listItemTint(nil as SwiftUI.Color?)
       case "accentColor": self.listItemTint(SwiftUI.Color.accentColor as SwiftUI.Color?)
@@ -6301,7 +6185,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKListItemTintWithOptionalListItemTint(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKListItemTintWithOptionalListItemTint(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.listItemTint(nil as SwiftUI.ListItemTint?)
       case "monochrome": self.listItemTint(SwiftUI.ListItemTint.monochrome as SwiftUI.ListItemTint?)
@@ -6309,7 +6193,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKListRowInsets(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKListRowInsets(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -6339,7 +6223,7 @@ self
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKListRowSeparator(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKListRowSeparator(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -6367,7 +6251,7 @@ self
     self.listRowSeparator(argument0, edges: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKListRowSeparatorTint(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKListRowSeparatorTint(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -6411,13 +6295,13 @@ self
     self.listRowSeparatorTint(argument0, edges: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKListRowSpacing(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKListRowSpacing(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { self.listRowSpacing(nil as CoreFoundation.CGFloat?) } else { if let number = oneNativeStyleNumber(value), number.isFinite {
       self.listRowSpacing(CGFloat(number))
     } else { preconditionFailure("invalid listRowSpacing: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKListSectionIndexVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKListSectionIndexVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 26, *) { self.listSectionIndexVisibility(SwiftUI.Visibility.automatic) } else { self }
@@ -6427,7 +6311,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKListSectionMargins(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKListSectionMargins(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -6457,7 +6341,7 @@ self
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKListSectionSeparator(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKListSectionSeparator(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -6485,7 +6369,7 @@ self
     self.listSectionSeparator(argument0, edges: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKListSectionSeparatorTint(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKListSectionSeparatorTint(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -6529,13 +6413,13 @@ self
     self.listSectionSeparatorTint(argument0, edges: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKListSectionSpacingWithCGFloat(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKListSectionSpacingWithCGFloat(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.listSectionSpacing(CGFloat(number))
       } else { preconditionFailure("invalid listSectionSpacingWithCGFloat: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKListSectionSpacingWithListSectionSpacing(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKListSectionSpacingWithListSectionSpacing(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "default": self.listSectionSpacing(SwiftUI.ListSectionSpacing.default)
@@ -6544,7 +6428,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKListStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKListStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.listStyle(.automatic)
@@ -6558,7 +6442,7 @@ self
   }
 
 #if ONE_GROUP_MAPS
-  @ViewBuilder fileprivate func oneNativeSDKLookAroundViewer(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLookAroundViewer(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let config: (Bool, Double, Double) = {
       guard let data = value.data(using: .utf8),
         let values = try? JSONDecoder().decode([String].self, from: data), values.count == 3,
@@ -6573,20 +6457,20 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKLuminanceToAlpha(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKLuminanceToAlpha(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid luminanceToAlpha: \(value)")
     if value == "true" { self.luminanceToAlpha() } else { self }
   }
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKManageSubscriptionsSheet(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKManageSubscriptionsSheet(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid manageSubscriptionsSheet: \(value)")
     self.manageSubscriptionsSheet(isPresented: Binding(get: { value == "true" }, set: { emit("manageSubscriptionsSheet", String($0)) }))
   }
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKManageSubscriptionsSheetWithIsPresentedAndSubscriptionGroupID(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKManageSubscriptionsSheetWithIsPresentedAndSubscriptionGroupID(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -6606,7 +6490,7 @@ self
 #endif
 
 #if ONE_GROUP_MAPS
-  @ViewBuilder fileprivate func oneNativeSDKMapCameraKeyframeAnimator(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMapCameraKeyframeAnimator(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let config: OneNativeSDKSeedKeyframeAnimation = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode(OneNativeSDKSeedKeyframeAnimation.self, from: data),
@@ -6647,7 +6531,7 @@ self
 #endif
 
 #if ONE_GROUP_MAPS
-  @ViewBuilder fileprivate func oneNativeSDKMapControlVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMapControlVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.mapControlVisibility(SwiftUI.Visibility.automatic)
@@ -6659,7 +6543,7 @@ self
 #endif
 
 #if ONE_GROUP_MAPS
-  @ViewBuilder fileprivate func oneNativeSDKMapFeatureSelectionAccessory(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMapFeatureSelectionAccessory(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": if #available(iOS 18, *) { self.mapFeatureSelectionAccessory(nil as _MapKit_SwiftUI.MapItemDetailSelectionAccessoryStyle?) } else { self }
       case "automatic": if #available(iOS 18, *) { self.mapFeatureSelectionAccessory(_MapKit_SwiftUI.MapItemDetailSelectionAccessoryStyle.automatic as _MapKit_SwiftUI.MapItemDetailSelectionAccessoryStyle?) } else { self }
@@ -6672,7 +6556,7 @@ self
 #endif
 
 #if ONE_GROUP_MAPS
-  @ViewBuilder fileprivate func oneNativeSDKMapFeatureSelectionContent(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMapFeatureSelectionContent(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 17, *) {
       let registered: OneNativeRegisteredModifier = {
         guard let found = OneNativeRegisteredValue.value(value) as? OneNativeRegisteredModifier else {
@@ -6687,14 +6571,14 @@ self
 #endif
 
 #if ONE_GROUP_MAPS
-  @ViewBuilder fileprivate func oneNativeSDKMapFeatureSelectionDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMapFeatureSelectionDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid mapFeatureSelectionDisabled: \(value)")
       self.mapFeatureSelectionDisabled({ (_: _MapKit_SwiftUI.MapFeature) in value == "true" })
   }
 #endif
 
 #if ONE_GROUP_MAPS
-  @ViewBuilder fileprivate func oneNativeSDKMapItemDetailPopoverWithCurrentLocation(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMapItemDetailPopoverWithCurrentLocation(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -6712,7 +6596,7 @@ self
 #endif
 
 #if ONE_GROUP_MAPS
-  @ViewBuilder fileprivate func oneNativeSDKMapItemDetailPopoverWithCurrentLocationAndArrowEdge(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMapItemDetailPopoverWithCurrentLocationAndArrowEdge(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -6740,7 +6624,7 @@ self
 #endif
 
 #if ONE_GROUP_MAPS
-  @ViewBuilder fileprivate func oneNativeSDKMapItemDetailSheetWithCurrentLocation(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMapItemDetailSheetWithCurrentLocation(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -6758,14 +6642,14 @@ self
 #endif
 
 #if ONE_GROUP_MAPS
-  @ViewBuilder fileprivate func oneNativeSDKMapScope(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMapScope(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid mapScope: \(value)")
     if value == "true" { self.mapScope(OneNativeNamespace.id) } else { self }
   }
 #endif
 
 #if ONE_GROUP_MAPS
-  @ViewBuilder fileprivate func oneNativeSDKMapStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMapStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "standard": self.mapStyle(_MapKit_SwiftUI.MapStyle.standard)
@@ -6776,7 +6660,7 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKMatchedGeometryEffect(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMatchedGeometryEffect(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -6790,7 +6674,7 @@ self
     self.matchedGeometryEffect(id: argument0, in: OneNativeNamespace.id)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKMatchedTransitionSource(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMatchedTransitionSource(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -6807,7 +6691,7 @@ self
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKMaterialActiveAppearance(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMaterialActiveAppearance(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 18, *) { self.materialActiveAppearance(SwiftUI.MaterialActiveAppearance.automatic) } else { self }
@@ -6817,7 +6701,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKMenuActionDismissBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMenuActionDismissBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.menuActionDismissBehavior(SwiftUI.MenuActionDismissBehavior.automatic)
@@ -6827,7 +6711,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKMenuIndicator(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMenuIndicator(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.menuIndicator(SwiftUI.Visibility.automatic)
@@ -6837,7 +6721,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKMenuOrder(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMenuOrder(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.menuOrder(SwiftUI.MenuOrder.automatic)
@@ -6847,7 +6731,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKMenuStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMenuStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "button": self.menuStyle(.button)
@@ -6857,14 +6741,14 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKMinimumScaleFactor(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMinimumScaleFactor(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.minimumScaleFactor(CGFloat(number))
       } else { preconditionFailure("invalid minimumScaleFactor: \(value)") }
   }
 
 #if ONE_GROUP_SWIFTDATA
-  @ViewBuilder fileprivate func oneNativeSDKModelContainer(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKModelContainer(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 17, *) {
       let registered: SwiftData.ModelContainer = {
         guard let found = OneNativeRegisteredValue.value(value) as? SwiftData.ModelContainer else {
@@ -6878,7 +6762,7 @@ self
 #endif
 
 #if ONE_GROUP_SWIFTDATA
-  @ViewBuilder fileprivate func oneNativeSDKModelContext(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKModelContext(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 17, *) {
       let registered: SwiftData.ModelContext = {
         guard let found = OneNativeRegisteredValue.value(value) as? SwiftData.ModelContext else {
@@ -6896,7 +6780,7 @@ self
     self.modifier(registered)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKModifier(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKModifier(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 13, *) {
       let registered: any SwiftUI.ViewModifier = {
         guard let found = OneNativeRegisteredValue.value(value) as? any SwiftUI.ViewModifier else {
@@ -6908,22 +6792,22 @@ self
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKMonospaced(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMonospaced(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid monospaced: \(value)")
       self.monospaced(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKMonospacedDigit(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMonospacedDigit(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid monospacedDigit: \(value)")
     if value == "true" { self.monospacedDigit() } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKMoveDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMoveDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid moveDisabled: \(value)")
       self.moveDisabled(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKMultilineTextAlignmentWithStrategy(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMultilineTextAlignmentWithStrategy(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "layoutBased": if #available(iOS 26, *) { self.multilineTextAlignment(strategy: SwiftUI.Text.AlignmentStrategy.layoutBased) } else { self }
@@ -6933,7 +6817,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKMultilineTextAlignmentWithTextAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMultilineTextAlignmentWithTextAlignment(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "leading": self.multilineTextAlignment(SwiftUI.TextAlignment.leading)
@@ -6944,7 +6828,7 @@ self
   }
 
 #if ONE_GROUP_MUSIC
-  @ViewBuilder fileprivate func oneNativeSDKMusicPickerWithMusicVideo(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMusicPickerWithMusicVideo(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let (presented, title): (Bool, String?) = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -6966,7 +6850,7 @@ self
 #endif
 
 #if ONE_GROUP_MUSIC
-  @ViewBuilder fileprivate func oneNativeSDKMusicPickerWithSong(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMusicPickerWithSong(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let (presented, title): (Bool, String?) = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -6988,7 +6872,7 @@ self
 #endif
 
 #if ONE_GROUP_MUSIC
-  @ViewBuilder fileprivate func oneNativeSDKMusicPickerWithTrack(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMusicPickerWithTrack(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let (presented, title): (Bool, String?) = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -7010,23 +6894,23 @@ self
 #endif
 
 #if ONE_GROUP_MUSIC
-  @ViewBuilder fileprivate func oneNativeSDKMusicSubscriptionOffer(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKMusicSubscriptionOffer(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid musicSubscriptionOffer: \(value)")
     self.musicSubscriptionOffer(isPresented: Binding(get: { value == "true" }, set: { emit("musicSubscriptionOffer", String($0)) }), options: .default, onLoadCompletion: { _ in })
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKNavigationBarBackButtonHidden(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKNavigationBarBackButtonHidden(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid navigationBarBackButtonHidden: \(value)")
       self.navigationBarBackButtonHidden(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKNavigationBarHidden(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKNavigationBarHidden(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid navigationBarHidden: \(value)")
       self.navigationBarHidden(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKNavigationBarTitleDisplayMode(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKNavigationBarTitleDisplayMode(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.navigationBarTitleDisplayMode(SwiftUI.NavigationBarItem.TitleDisplayMode.automatic)
@@ -7036,11 +6920,11 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKNavigationBarTitleWithText(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKNavigationBarTitleWithText(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.navigationBarTitle(Text(value))
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKNavigationBarTitleWithTitleAndDisplayMode(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKNavigationBarTitleWithTitleAndDisplayMode(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -7063,11 +6947,11 @@ self
     self.navigationBarTitle(argument0, displayMode: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKNavigationDocument(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKNavigationDocument(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if let url = Foundation.URL(string: value) { self.navigationDocument(url) } else { preconditionFailure("invalid navigationDocument: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKNavigationLinkIndicatorVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKNavigationLinkIndicatorVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.navigationLinkIndicatorVisibility(SwiftUI.Visibility.automatic)
@@ -7077,13 +6961,13 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKNavigationSplitViewColumnWidthWithCGFloat(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKNavigationSplitViewColumnWidthWithCGFloat(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.navigationSplitViewColumnWidth(CGFloat(number))
       } else { preconditionFailure("invalid navigationSplitViewColumnWidthWithCGFloat: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKNavigationSplitViewColumnWidthWithMinAndIdealAndMax(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKNavigationSplitViewColumnWidthWithMinAndIdealAndMax(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -7108,7 +6992,7 @@ self
     self.navigationSplitViewColumnWidth(min: argument0, ideal: argument1, max: argument2)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKNavigationSplitViewStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKNavigationSplitViewStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "balanced": self.navigationSplitViewStyle(.balanced)
@@ -7118,19 +7002,19 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKNavigationSubtitle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKNavigationSubtitle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if #available(iOS 26, *) { self.navigationSubtitle(Text(value)) } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKNavigationTitleWithBindingString(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKNavigationTitleWithBindingString(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.navigationTitle(Binding(get: { value }, set: { emit("navigationTitleWithBindingString", String($0)) }))
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKNavigationTitleWithText(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKNavigationTitleWithText(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.navigationTitle(Text(value))
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKNavigationTransition(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKNavigationTransition(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 18, *) { self.navigationTransition(.automatic) } else { self }
@@ -7170,7 +7054,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKNavigationViewStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKNavigationViewStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "columns": self.navigationViewStyle(.columns)
@@ -7181,13 +7065,13 @@ self
   }
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKOfferCodeRedemption(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOfferCodeRedemption(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid offerCodeRedemption: \(value)")
     self.offerCodeRedemption(isPresented: Binding(get: { value == "true" }, set: { emit("offerCodeRedemption", String($0)) }), onCompletion: { _ in })
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKOffset(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOffset(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -7207,12 +7091,12 @@ self
     self.offset(x: argument0, y: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnAppear(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnAppear(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.onAppear(perform: { emit("onAppear", "") })
   }
 
 #if ONE_GROUP_INTENTS
-  @ViewBuilder fileprivate func oneNativeSDKOnAppIntentExecution(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnAppIntentExecution(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let registered: OneNativeRegisteredModifier = {
         guard let found = OneNativeRegisteredValue.value(value) as? OneNativeRegisteredModifier else {
@@ -7227,7 +7111,7 @@ self
 #endif
 
 #if ONE_GROUP_WALLET
-  @ViewBuilder fileprivate func oneNativeSDKOnApplePayCouponCodeChange(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnApplePayCouponCodeChange(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 15.5, *) {
       let registered: OneNativeRegisteredModifier = {
         guard let found = OneNativeRegisteredValue.value(value) as? OneNativeRegisteredModifier else {
@@ -7242,7 +7126,7 @@ self
 #endif
 
 #if ONE_GROUP_WALLET
-  @ViewBuilder fileprivate func oneNativeSDKOnApplePayPaymentMethodChange(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnApplePayPaymentMethodChange(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 15.5, *) {
       let registered: OneNativeRegisteredModifier = {
         guard let found = OneNativeRegisteredValue.value(value) as? OneNativeRegisteredModifier else {
@@ -7257,7 +7141,7 @@ self
 #endif
 
 #if ONE_GROUP_WALLET
-  @ViewBuilder fileprivate func oneNativeSDKOnApplePayShippingContactChange(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnApplePayShippingContactChange(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 15.5, *) {
       let registered: OneNativeRegisteredModifier = {
         guard let found = OneNativeRegisteredValue.value(value) as? OneNativeRegisteredModifier else {
@@ -7272,7 +7156,7 @@ self
 #endif
 
 #if ONE_GROUP_WALLET
-  @ViewBuilder fileprivate func oneNativeSDKOnApplePayShippingMethodChange(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnApplePayShippingMethodChange(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 15.5, *) {
       let registered: OneNativeRegisteredModifier = {
         guard let found = OneNativeRegisteredValue.value(value) as? OneNativeRegisteredModifier else {
@@ -7287,7 +7171,7 @@ self
 #endif
 
 #if ONE_GROUP_VIDEO
-  @ViewBuilder fileprivate func oneNativeSDKOnCameraCaptureEvent(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnCameraCaptureEvent(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) { self.onCameraCaptureEvent(isEnabled: true, action: { item in
       let payload = (["phase": ({ () -> String in switch item.phase { case .began: return "began" case .cancelled: return "cancelled" case .ended: return "ended" @unknown default: return "unknown" } })()] as [String: Any])
       guard let data = try? JSONSerialization.data(withJSONObject: payload, options: .fragmentsAllowed),
@@ -7298,7 +7182,7 @@ self
 #endif
 
 #if ONE_GROUP_VIDEO
-  @ViewBuilder fileprivate func oneNativeSDKOnCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -7334,7 +7218,7 @@ self
 #endif
 
 #if ONE_GROUP_VIDEO
-  @ViewBuilder fileprivate func oneNativeSDKOnCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -7364,11 +7248,11 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKOnChange(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnChange(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.onChange(of: value, perform: { changed in emit("onChange", changed) })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnContinueUserActivity(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnContinueUserActivity(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -7388,7 +7272,7 @@ self
     self.onContinueUserActivity(argument0, perform: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnContinuousHover(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnContinuousHover(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.onContinuousHover(coordinateSpace: .local, perform: { item in
       let payload: [String: Any]
       switch item {
@@ -7403,15 +7287,15 @@ self
     })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnDisappear(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnDisappear(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.onDisappear(perform: { emit("onDisappear", "") })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnDrag(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnDrag(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.onDrag({ Foundation.NSItemProvider(object: value as NSString) })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnDragSessionUpdated(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnDragSessionUpdated(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) { self.onDragSessionUpdated({ item in
@@ -7426,7 +7310,7 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnDrop(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnDrop(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let types: [String] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String].self, from: data),
@@ -7449,7 +7333,7 @@ self
     })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnDropSessionUpdated(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnDropSessionUpdated(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) { self.onDropSessionUpdated({ item in
@@ -7464,7 +7348,7 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnGeometryChangeWithSize(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnGeometryChangeWithSize(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) { self.onGeometryChange(for: CoreFoundation.CGSize.self, of: { $0.size }, action: { oldValue, newValue in
       let payload = (["oldValue": (["width": Double(oldValue.width), "height": Double(oldValue.height)] as [String: Any]), "newValue": (["width": Double(newValue.width), "height": Double(newValue.height)] as [String: Any])] as [String: Any])
       guard let data = try? JSONSerialization.data(withJSONObject: payload),
@@ -7473,12 +7357,12 @@ self
     }) } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnHover(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnHover(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.onHover(perform: { value in emit("onHover", String(value)) })
   }
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKOnInAppPurchaseCompletion(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnInAppPurchaseCompletion(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.onInAppPurchaseCompletion(perform: { first, result in
       let payload = (["value": (["id": first.id, "type": (["rawValue": first.type.rawValue] as [String: Any]), "displayName": first.displayName, "description": first.description, "displayPrice": first.displayPrice, "isFamilyShareable": first.isFamilyShareable] as [String: Any]), "result": ({ () -> [String: Any] in
       switch result {
@@ -7506,7 +7390,7 @@ self
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKOnInAppPurchaseStart(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnInAppPurchaseStart(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.onInAppPurchaseStart(perform: { item in
       let payload = (["id": item.id, "type": (["rawValue": item.type.rawValue] as [String: Any]), "displayName": item.displayName, "description": item.description, "displayPrice": item.displayPrice, "isFamilyShareable": item.isFamilyShareable] as [String: Any])
       guard let data = try? JSONSerialization.data(withJSONObject: payload),
@@ -7516,11 +7400,11 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKOnInteractiveResizeChange(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnInteractiveResizeChange(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) { self.onInteractiveResizeChange({ value in emit("onInteractiveResizeChange", String(value)) }) } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnKeyPress(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnKeyPress(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let selected: SwiftUI.KeyPress.Result = {
       switch value {
       case "handled": return SwiftUI.KeyPress.Result.handled
@@ -7538,18 +7422,18 @@ self
     self.onKeyPress(action: action)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnLongPressGesture(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnLongPressGesture(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.onLongPressGesture(minimumDuration: 0.5, maximumDistance: 10, perform: { emit("onLongPressGesture", "") }, onPressingChanged: nil)
   }
 
 #if ONE_GROUP_MAPS
-  @ViewBuilder fileprivate func oneNativeSDKOnMapCameraChange(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnMapCameraChange(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.onMapCameraChange(frequency: .onEnd, { emit("onMapCameraChange", "") })
   }
 #endif
 
 #if ONE_GROUP_MAPS
-  @ViewBuilder fileprivate func oneNativeSDKOnMapCameraChangeWithEventStruct(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnMapCameraChangeWithEventStruct(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.onMapCameraChange(frequency: .onEnd, { item in
       let payload = (["camera": (["distance": Double(item.camera.distance), "heading": Double(item.camera.heading), "pitch": Double(item.camera.pitch)] as [String: Any])] as [String: Any])
       guard let data = try? JSONSerialization.data(withJSONObject: payload, options: .fragmentsAllowed),
@@ -7559,16 +7443,16 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKOnOpenURLWithPerform(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnOpenURLWithPerform(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.onOpenURL(perform: { value in emit("onOpenURLWithPerform", value.absoluteString) })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnOpenURLWithPrefersInApp(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnOpenURLWithPrefersInApp(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid onOpenURLWithPrefersInApp: \(value)")
       if #available(iOS 26, *) { self.onOpenURL(prefersInApp: value == "true") } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnPencilDoubleTap(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnPencilDoubleTap(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 17.5, *) { self.onPencilDoubleTap(perform: { item in
       let payload = (["hoverPose": (item.hoverPose.map { inner -> Any in (["location": (["x": Double(inner.location.x), "y": Double(inner.location.y)] as [String: Any]), "anchor": (["x": Double(inner.anchor.x), "y": Double(inner.anchor.y)] as [String: Any]), "zDistance": Double(inner.zDistance), "altitude": (["radians": Double(inner.altitude.radians)] as [String: Any]), "azimuth": (["radians": Double(inner.azimuth.radians)] as [String: Any]), "roll": (["radians": Double(inner.roll.radians)] as [String: Any])] as [String: Any]) } ?? NSNull())] as [String: Any])
       guard let data = try? JSONSerialization.data(withJSONObject: payload, options: .fragmentsAllowed),
@@ -7577,7 +7461,7 @@ self
     }) } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnPencilSqueeze(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnPencilSqueeze(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 17.5, *) { self.onPencilSqueeze(perform: { item in
       let payload: [String: Any]
       switch item {
@@ -7594,7 +7478,7 @@ self
     }) } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnPreferenceChangePreferredColorScheme(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnPreferenceChangePreferredColorScheme(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.onPreferenceChange(SwiftUI.PreferredColorSchemeKey.self, perform: { item in
       let payload = (item.map { inner -> Any in ({ () -> String in switch inner { case .light: return "light" case .dark: return "dark" @unknown default: return "unknown" } })() } ?? NSNull())
       guard let data = try? JSONSerialization.data(withJSONObject: payload, options: .fragmentsAllowed),
@@ -7603,11 +7487,11 @@ self
     })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnReceive(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnReceive(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.onReceive(NotificationCenter.default.publisher(for: Notification.Name(value)), perform: { _ in emit("onReceive", "") })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnScrollGeometryChangeWithContainerSize(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnScrollGeometryChangeWithContainerSize(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) { self.onScrollGeometryChange(for: CoreFoundation.CGSize.self, of: { $0.containerSize }, action: { oldValue, newValue in
       let payload = (["oldValue": (["width": Double(oldValue.width), "height": Double(oldValue.height)] as [String: Any]), "newValue": (["width": Double(newValue.width), "height": Double(newValue.height)] as [String: Any])] as [String: Any])
       guard let data = try? JSONSerialization.data(withJSONObject: payload),
@@ -7616,7 +7500,7 @@ self
     }) } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnScrollGeometryChangeWithContentOffset(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnScrollGeometryChangeWithContentOffset(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) { self.onScrollGeometryChange(for: CoreFoundation.CGPoint.self, of: { $0.contentOffset }, action: { oldValue, newValue in
       let payload = (["oldValue": (["x": Double(oldValue.x), "y": Double(oldValue.y)] as [String: Any]), "newValue": (["x": Double(newValue.x), "y": Double(newValue.y)] as [String: Any])] as [String: Any])
       guard let data = try? JSONSerialization.data(withJSONObject: payload),
@@ -7625,7 +7509,7 @@ self
     }) } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnScrollGeometryChangeWithContentSize(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnScrollGeometryChangeWithContentSize(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) { self.onScrollGeometryChange(for: CoreFoundation.CGSize.self, of: { $0.contentSize }, action: { oldValue, newValue in
       let payload = (["oldValue": (["width": Double(oldValue.width), "height": Double(oldValue.height)] as [String: Any]), "newValue": (["width": Double(newValue.width), "height": Double(newValue.height)] as [String: Any])] as [String: Any])
       guard let data = try? JSONSerialization.data(withJSONObject: payload),
@@ -7634,14 +7518,14 @@ self
     }) } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnScrollPhaseChange(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnScrollPhaseChange(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) { self.onScrollPhaseChange({ oldValue, newValue in
       if let data = try? JSONEncoder().encode([String(describing: oldValue), String(describing: newValue)]),
         let payload = String(data: data, encoding: .utf8) { emit("onScrollPhaseChange", payload) }
     }) } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnScrollTargetVisibilityChange(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnScrollTargetVisibilityChange(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) { self.onScrollTargetVisibilityChange(idType: String.self, threshold: 0.5, { item in
       let payload = item.map { item -> Any in item }
       guard let data = try? JSONSerialization.data(withJSONObject: payload, options: .fragmentsAllowed),
@@ -7650,15 +7534,15 @@ self
     }) } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnScrollVisibilityChange(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnScrollVisibilityChange(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) { self.onScrollVisibilityChange(threshold: 0.5, { value in emit("onScrollVisibilityChange", String(value)) }) } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnSubmit(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnSubmit(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.onSubmit(of: .text, { emit("onSubmit", "") })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnTapGestureWithPerform(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnTapGestureWithPerform(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.onTapGesture(count: 1, coordinateSpace: .local, perform: { item in
       let payload = (["x": Double(item.x), "y": Double(item.y)] as [String: Any])
       guard let data = try? JSONSerialization.data(withJSONObject: payload, options: .fragmentsAllowed),
@@ -7667,11 +7551,11 @@ self
     })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKOnTapGestureWithPerformFromSwiftUICore(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKOnTapGestureWithPerformFromSwiftUICore(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.onTapGesture(count: 1, perform: { emit("onTapGestureWithPerformFromSwiftUICore", "") })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPaddingWithSet(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPaddingWithSet(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "top": self.padding(SwiftUI.Edge.Set.top)
@@ -7685,7 +7569,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPaletteSelectionEffect(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPaletteSelectionEffect(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.paletteSelectionEffect(SwiftUI.PaletteSelectionEffect.automatic)
@@ -7694,7 +7578,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPasteDestination(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPasteDestination(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) { self.pasteDestination(for: String.self, action: { item in
@@ -7710,7 +7594,7 @@ self
   }
 
 #if ONE_GROUP_WALLET
-  @ViewBuilder fileprivate func oneNativeSDKPayLaterViewAction(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPayLaterViewAction(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "learnMore": self.payLaterViewAction(_PassKit_SwiftUI.PayLaterViewAction.learnMore)
@@ -7721,7 +7605,7 @@ self
 #endif
 
 #if ONE_GROUP_WALLET
-  @ViewBuilder fileprivate func oneNativeSDKPayLaterViewDisplayStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPayLaterViewDisplayStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "standard": self.payLaterViewDisplayStyle(_PassKit_SwiftUI.PayLaterViewDisplayStyle.standard)
@@ -7734,14 +7618,14 @@ self
 #endif
 
 #if ONE_GROUP_WALLET
-  @ViewBuilder fileprivate func oneNativeSDKPayWithApplePayButtonDisableCardArt(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPayWithApplePayButtonDisableCardArt(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid payWithApplePayButtonDisableCardArt: \(value)")
     if value == "true" { if #available(iOS 26, *) { self.payWithApplePayButtonDisableCardArt() } else { self } } else { self }
   }
 #endif
 
 #if ONE_GROUP_WALLET
-  @ViewBuilder fileprivate func oneNativeSDKPayWithApplePayButtonStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPayWithApplePayButtonStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "white": self.payWithApplePayButtonStyle(_PassKit_SwiftUI.PayWithApplePayButtonStyle.white)
@@ -7753,7 +7637,7 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKPersistentSystemOverlays(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPersistentSystemOverlays(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.persistentSystemOverlays(SwiftUI.Visibility.automatic)
@@ -7763,7 +7647,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPhaseAnimator(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPhaseAnimator(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let config: OneNativeSDKPhaseAnimation = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode(OneNativeSDKPhaseAnimation.self, from: data),
@@ -7779,7 +7663,7 @@ self
   }
 
 #if ONE_GROUP_PHOTOS
-  @ViewBuilder fileprivate func oneNativeSDKPhotosPicker(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPhotosPicker(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid photosPicker presentation")
 if #available(iOS 16, *) {
       self.modifier(OneNativeSDKPhotosPickerTransfer(
@@ -7789,7 +7673,7 @@ if #available(iOS 16, *) {
 #endif
 
 #if ONE_GROUP_PHOTOS
-  @ViewBuilder fileprivate func oneNativeSDKPhotosPickerAccessoryVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPhotosPickerAccessoryVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -7823,7 +7707,7 @@ if #available(iOS 16, *) {
 #endif
 
 #if ONE_GROUP_PHOTOS
-  @ViewBuilder fileprivate func oneNativeSDKPhotosPickerDisabledCapabilities(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPhotosPickerDisabledCapabilities(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "collectionNavigation": self.photosPickerDisabledCapabilities(PhotosUI.PHPickerCapabilities.collectionNavigation)
@@ -7837,7 +7721,7 @@ if #available(iOS 16, *) {
 #endif
 
 #if ONE_GROUP_PHOTOS
-  @ViewBuilder fileprivate func oneNativeSDKPhotosPickerMetadataOptions(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPhotosPickerMetadataOptions(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "removeCaptions":
@@ -7860,7 +7744,7 @@ self
 #endif
 
 #if ONE_GROUP_PHOTOS
-  @ViewBuilder fileprivate func oneNativeSDKPhotosPickerSearchText(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPhotosPickerSearchText(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { 
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) { self.photosPickerSearchText(nil as Swift.String?) } else { self }
@@ -7880,7 +7764,7 @@ self
 #endif
 
 #if ONE_GROUP_PHOTOS
-  @ViewBuilder fileprivate func oneNativeSDKPhotosPickerStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPhotosPickerStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "presentation": self.photosPickerStyle(_PhotosUI_SwiftUI.PhotosPickerStyle.presentation)
@@ -7892,7 +7776,7 @@ self
 #endif
 
 #if ONE_GROUP_PHOTOS
-  @ViewBuilder fileprivate func oneNativeSDKPhotosReferenceImageViewer(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPhotosReferenceImageViewer(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) {
@@ -7937,7 +7821,7 @@ self
 #endif
 
 #if ONE_GROUP_PHOTOS
-  @ViewBuilder fileprivate func oneNativeSDKPhotosSharedAlbumCreationSheet(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPhotosSharedAlbumCreationSheet(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
 
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) {
@@ -7961,7 +7845,7 @@ self
 #endif
 
 #if ONE_GROUP_PHOTOS
-  @ViewBuilder fileprivate func oneNativeSDKPhotosSharedAlbumCustomizationSheet(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPhotosSharedAlbumCustomizationSheet(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
 
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) {
@@ -7989,7 +7873,7 @@ self
 #endif
 
 #if ONE_GROUP_PHOTOS
-  @ViewBuilder fileprivate func oneNativeSDKPhotosSharedAlbumPostingSheet(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPhotosSharedAlbumPostingSheet(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
 
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) {
@@ -8017,7 +7901,7 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKPickerStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPickerStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "wheel": self.pickerStyle(.wheel)
@@ -8038,7 +7922,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPosition(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPosition(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -8059,7 +7943,7 @@ self
   }
 
 #if ONE_GROUP_PHOTOS
-  @ViewBuilder fileprivate func oneNativeSDKPostToPhotosSharedAlbumSheet(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPostToPhotosSharedAlbumSheet(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -8081,7 +7965,7 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKPreferencePreferredColorScheme(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPreferencePreferredColorScheme(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.preference(key: SwiftUI.PreferredColorSchemeKey.self, value: nil as SwiftUI.ColorScheme?)
       case "light": self.preference(key: SwiftUI.PreferredColorSchemeKey.self, value: SwiftUI.ColorScheme.light as SwiftUI.ColorScheme?)
@@ -8090,7 +7974,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPreferredColorScheme(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPreferredColorScheme(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.preferredColorScheme(nil as SwiftUI.ColorScheme?)
       case "light": self.preferredColorScheme(SwiftUI.ColorScheme.light as SwiftUI.ColorScheme?)
@@ -8100,13 +7984,13 @@ self
   }
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKPreferredSubscriptionOffer(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPreferredSubscriptionOffer(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) { self.preferredSubscriptionOffer({ _, _, eligible in eligible.first { $0.id == value } }) } else { self }
   }
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKPreferredSubscriptionPricingTerms(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPreferredSubscriptionPricingTerms(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let selected: Int = {
       guard let index = Int(value), index >= 0 else { preconditionFailure("invalid preferredSubscriptionPricingTerms: \(value)") }
       return index
@@ -8115,7 +7999,7 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKPresentationBackground(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPresentationBackground(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "placeholder": self.presentationBackground(.placeholder)
@@ -8158,7 +8042,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPresentationBackgroundInteraction(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPresentationBackgroundInteraction(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.presentationBackgroundInteraction(SwiftUI.PresentationBackgroundInteraction.automatic)
@@ -8168,7 +8052,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPresentationCompactAdaptationWithHorizontalAdaptationAndVerticalAdaptation(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPresentationCompactAdaptationWithHorizontalAdaptationAndVerticalAdaptation(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -8200,7 +8084,7 @@ self
     self.presentationCompactAdaptation(horizontal: argument0, vertical: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPresentationCompactAdaptationWithPresentationAdaptation(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPresentationCompactAdaptationWithPresentationAdaptation(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.presentationCompactAdaptation(SwiftUI.PresentationAdaptation.automatic)
@@ -8212,7 +8096,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPresentationContentInteraction(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPresentationContentInteraction(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.presentationContentInteraction(SwiftUI.PresentationContentInteraction.automatic)
@@ -8222,13 +8106,13 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPresentationCornerRadius(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPresentationCornerRadius(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { self.presentationCornerRadius(nil as CoreFoundation.CGFloat?) } else { if let number = oneNativeStyleNumber(value), number.isFinite {
       self.presentationCornerRadius(CGFloat(number))
     } else { preconditionFailure("invalid presentationCornerRadius: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPresentationDetents(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPresentationDetents(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let selected: Set<SwiftUI.PresentationDetent> = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String].self, from: data) else { preconditionFailure("invalid presentationDetents values") }
@@ -8243,7 +8127,7 @@ self
     self.presentationDetents(selected)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPresentationDragIndicator(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPresentationDragIndicator(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.presentationDragIndicator(SwiftUI.Visibility.automatic)
@@ -8253,7 +8137,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPresentationPlacement(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPresentationPlacement(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic":
@@ -8288,7 +8172,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPresentationSizing(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPresentationSizing(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "form": if #available(iOS 18, *) { self.presentationSizing(.form) } else { self }
@@ -8300,7 +8184,7 @@ self
   }
 
 #if ONE_GROUP_WIDGETS
-  @ViewBuilder fileprivate func oneNativeSDKPreviewContext(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPreviewContext(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -8331,19 +8215,19 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKPreviewDevice(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPreviewDevice(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { self.previewDevice(nil as SwiftUI.PreviewDevice?) } else { if let data = value.data(using: .utf8), let decoded = try? JSONDecoder().decode(String.self, from: data) {
       self.previewDevice(SwiftUI.PreviewDevice(rawValue: decoded))
     } else { preconditionFailure("invalid previewDevice: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPreviewDisplayName(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPreviewDisplayName(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { self.previewDisplayName(nil as Swift.String?) } else { if let data = value.data(using: .utf8), let decoded = try? JSONDecoder().decode(String.self, from: data) {
       self.previewDisplayName(decoded)
     } else { preconditionFailure("invalid previewDisplayName: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPreviewInterfaceOrientation(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPreviewInterfaceOrientation(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "portrait": self.previewInterfaceOrientation(SwiftUI.InterfaceOrientation.portrait)
@@ -8354,7 +8238,7 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPreviewLayout(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPreviewLayout(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "device": self.previewLayout(DeveloperToolsSupport.PreviewLayout.device)
@@ -8363,13 +8247,13 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKPrivacySensitive(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKPrivacySensitive(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid privacySensitive: \(value)")
       self.privacySensitive(value == "true")
   }
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKProductDescription(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKProductDescription(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.productDescription(SwiftUI.Visibility.automatic)
@@ -8381,14 +8265,14 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKProductIconBorder(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKProductIconBorder(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid productIconBorder: \(value)")
     if value == "true" { self.productIconBorder() } else { self }
   }
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKProductViewStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKProductViewStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.productViewStyle(.automatic)
@@ -8400,7 +8284,7 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKProgressViewStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKProgressViewStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "linear": self.progressViewStyle(.linear)
@@ -8410,7 +8294,7 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKProjectionEffect(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKProjectionEffect(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -8433,7 +8317,7 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
   }
 
 #if ONE_GROUP_QUICKLOOK
-  @ViewBuilder fileprivate func oneNativeSDKQuickLookPreview(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKQuickLookPreview(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.quickLookPreview(Binding<Foundation.URL?>(get: {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed),
@@ -8451,7 +8335,7 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
 #endif
 
 #if ONE_GROUP_REALITY
-  @ViewBuilder fileprivate func oneNativeSDKRealityViewCameraControls(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKRealityViewCameraControls(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "dolly": if #available(iOS 18, *) { self.realityViewCameraControls(RealityFoundation.CameraControls.dolly) } else { self }
@@ -8465,7 +8349,7 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
 #endif
 
 #if ONE_GROUP_REALITY
-  @ViewBuilder fileprivate func oneNativeSDKRealityViewLayoutBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKRealityViewLayoutBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "flexible": if #available(iOS 26, *) { self.realityViewLayoutBehavior(_RealityKit_SwiftUI.RealityViewLayoutOption.flexible) } else { self }
@@ -8476,7 +8360,7 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKRedacted(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKRedacted(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "placeholder": self.redacted(reason: SwiftUI.RedactionReasons.placeholder)
@@ -8486,12 +8370,12 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKRefreshable(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKRefreshable(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.refreshable(action: { await OneNativeAsyncAction.wait(name: "refreshable", emit: emit) })
   }
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKRefundRequestSheet(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKRefundRequestSheet(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -8510,11 +8394,11 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKRenameAction(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKRenameAction(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.renameAction({ emit("renameAction", "") })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKReorderContainer(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKReorderContainer(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 27, *) {
       let registered: OneNativeRegisteredModifier = {
         guard let found = OneNativeRegisteredValue.value(value) as? OneNativeRegisteredModifier else {
@@ -8527,12 +8411,12 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKReplaceDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKReplaceDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid replaceDisabled: \(value)")
       self.replaceDisabled(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKRotation3DEffect(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKRotation3DEffect(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -8584,7 +8468,7 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
     self.rotation3DEffect(argument0, axis: argument1, anchor: argument2, anchorZ: argument3, perspective: argument4)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKRotationEffect(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKRotationEffect(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -8617,13 +8501,13 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
     self.rotationEffect(argument0, anchor: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSafeAreaPaddingWithCGFloat(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSafeAreaPaddingWithCGFloat(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.safeAreaPadding(CGFloat(number))
       } else { preconditionFailure("invalid safeAreaPaddingWithCGFloat: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSafeAreaPaddingWithSet(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSafeAreaPaddingWithSet(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "top": self.safeAreaPadding(SwiftUI.Edge.Set.top)
@@ -8637,23 +8521,23 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSaturation(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSaturation(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.saturation(number)
       } else { preconditionFailure("invalid saturation: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScaledToFill(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScaledToFill(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid scaledToFill: \(value)")
     if value == "true" { self.scaledToFill() } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScaledToFit(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScaledToFit(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid scaledToFit: \(value)")
     if value == "true" { self.scaledToFit() } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScaleEffectWithSAndAnchor(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScaleEffectWithSAndAnchor(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -8684,7 +8568,7 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
     self.scaleEffect(argument0, anchor: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScaleEffectWithXAndYAndAnchor(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScaleEffectWithXAndYAndAnchor(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -8720,7 +8604,7 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
     self.scaleEffect(x: argument0, y: argument1, anchor: argument2)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScenePaddingWithPaddingAndEdges(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScenePaddingWithPaddingAndEdges(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -8750,7 +8634,7 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
     self.scenePadding(argument0, edges: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScenePaddingWithSet(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScenePaddingWithSet(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "top": self.scenePadding(SwiftUI.Edge.Set.top)
@@ -8764,7 +8648,7 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScrollBounceBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScrollBounceBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -8791,12 +8675,12 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
     self.scrollBounceBehavior(argument0, axes: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScrollClipDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScrollClipDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid scrollClipDisabled: \(value)")
       self.scrollClipDisabled(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScrollContentBackground(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScrollContentBackground(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.scrollContentBackground(SwiftUI.Visibility.automatic)
@@ -8806,12 +8690,12 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScrollDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScrollDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid scrollDisabled: \(value)")
       self.scrollDisabled(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScrollDismissesKeyboard(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScrollDismissesKeyboard(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.scrollDismissesKeyboard(SwiftUI.ScrollDismissesKeyboardMode.automatic)
@@ -8822,7 +8706,7 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScrollEdgeEffectHidden(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScrollEdgeEffectHidden(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -8852,7 +8736,7 @@ if #available(iOS 27, *) { return WidgetKit.WidgetFamily.systemExtraLargePortrai
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScrollEdgeEffectStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScrollEdgeEffectStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -8892,7 +8776,7 @@ if #available(iOS 26, *) { return SwiftUI.ScrollEdgeEffectStyle.soft }
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScrollIndicators(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScrollIndicators(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -8920,12 +8804,12 @@ if #available(iOS 26, *) { return SwiftUI.ScrollEdgeEffectStyle.soft }
     self.scrollIndicators(argument0, axes: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScrollIndicatorsFlash(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScrollIndicatorsFlash(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid scrollIndicatorsFlash: \(value)")
       self.scrollIndicatorsFlash(onAppear: value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScrollPositionWithBindingPoint(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScrollPositionWithBindingPoint(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let point: CGPoint? = {
         if value == "null" { return nil }
@@ -8947,7 +8831,7 @@ if #available(iOS 26, *) { return SwiftUI.ScrollEdgeEffectStyle.soft }
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScrollPositionWithId(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScrollPositionWithId(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.scrollPosition(id: Binding<String?>(get: {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed),
@@ -8959,7 +8843,7 @@ if #available(iOS 26, *) { return SwiftUI.ScrollEdgeEffectStyle.soft }
     }), anchor: nil)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScrollTargetBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScrollTargetBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "paging": self.scrollTargetBehavior(.paging)
@@ -8968,12 +8852,12 @@ if #available(iOS 26, *) { return SwiftUI.ScrollEdgeEffectStyle.soft }
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScrollTargetLayout(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScrollTargetLayout(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid scrollTargetLayout: \(value)")
       self.scrollTargetLayout(isEnabled: value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKScrollTransition(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKScrollTransition(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let decoded: [String] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String].self, from: data),
@@ -8991,15 +8875,15 @@ if #available(iOS 26, *) { return SwiftUI.ScrollEdgeEffectStyle.soft }
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSearchable(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSearchable(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.searchable(text: Binding(get: { value }, set: { emit("searchable", String($0)) }), placement: .automatic, prompt: nil)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSearchCompletion(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSearchCompletion(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.searchCompletion(value)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSearchDictationBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSearchDictationBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.searchDictationBehavior(SwiftUI.TextInputDictationBehavior.automatic)
@@ -9007,14 +8891,14 @@ if #available(iOS 26, *) { return SwiftUI.ScrollEdgeEffectStyle.soft }
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSearchFocused(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSearchFocused(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid searchFocused: \(value)")
     if #available(iOS 18, *) {
       self.modifier(OneNativeSDKSearchFocusedFocusBinding(value: value == "true", emit: emit))
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSearchPresentationToolbarBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSearchPresentationToolbarBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 17.1, *) { self.searchPresentationToolbarBehavior(SwiftUI.SearchPresentationToolbarBehavior.automatic) } else { self }
@@ -9023,7 +8907,7 @@ if #available(iOS 26, *) { return SwiftUI.ScrollEdgeEffectStyle.soft }
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSearchSelection(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSearchSelection(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let fields: [String] = {
         guard let data = value.data(using: .utf8),
@@ -9078,7 +8962,7 @@ if #available(iOS 26, *) { return SwiftUI.ScrollEdgeEffectStyle.soft }
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSearchSuggestions(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSearchSuggestions(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -9105,7 +8989,7 @@ if #available(iOS 26, *) { return SwiftUI.ScrollEdgeEffectStyle.soft }
     self.searchSuggestions(argument0, for: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSearchToolbarBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSearchToolbarBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 26, *) { self.searchToolbarBehavior(SwiftUI.SearchToolbarBehavior.automatic) } else { self }
@@ -9114,18 +8998,18 @@ if #available(iOS 26, *) { return SwiftUI.ScrollEdgeEffectStyle.soft }
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSectionIndexLabel(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSectionIndexLabel(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { if #available(iOS 26, *) { self.sectionIndexLabel(nil as SwiftUI.Text?) } else { self } } else { if let data = value.data(using: .utf8), let decoded = try? JSONDecoder().decode(String.self, from: data) {
       if #available(iOS 26, *) { self.sectionIndexLabel(Text(decoded)) } else { self }
     } else { preconditionFailure("invalid sectionIndexLabel: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSelectionDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSelectionDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid selectionDisabled: \(value)")
       self.selectionDisabled(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSensoryFeedback(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSensoryFeedback(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -9159,7 +9043,7 @@ if #available(iOS 17.5, *) { return SwiftUI.SensoryFeedback.pathComplete }
     self.sensoryFeedback(argument0, trigger: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKShadow(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKShadow(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -9210,7 +9094,7 @@ if #available(iOS 17.5, *) { return SwiftUI.SensoryFeedback.pathComplete }
   }
 
 #if ONE_GROUP_INTENTS
-  @ViewBuilder fileprivate func oneNativeSDKShortcutsLinkStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKShortcutsLinkStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.shortcutsLinkStyle(_AppIntents_SwiftUI.ShortcutsLinkStyle.automatic)
@@ -9225,7 +9109,7 @@ if #available(iOS 17.5, *) { return SwiftUI.SensoryFeedback.pathComplete }
 #endif
 
 #if ONE_GROUP_ACCOUNT
-  @ViewBuilder fileprivate func oneNativeSDKSignInWithAppleButtonStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSignInWithAppleButtonStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "black": self.signInWithAppleButtonStyle(_AuthenticationServices_SwiftUI.SignInWithAppleButton.Style.black)
@@ -9236,7 +9120,7 @@ if #available(iOS 17.5, *) { return SwiftUI.SensoryFeedback.pathComplete }
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKSimultaneousGesture(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSimultaneousGesture(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let record = OneNativeSDKRecord(value, "simultaneousGesture")
     switch record.kind {
     case "drag":
@@ -9354,7 +9238,7 @@ if #available(iOS 17.5, *) { return SwiftUI.SensoryFeedback.pathComplete }
   }
 
 #if ONE_GROUP_INTENTS
-  @ViewBuilder fileprivate func oneNativeSDKSiriTipViewStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSiriTipViewStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.siriTipViewStyle(_AppIntents_SwiftUI.SiriTipViewStyle.automatic)
@@ -9365,7 +9249,7 @@ if #available(iOS 17.5, *) { return SwiftUI.SensoryFeedback.pathComplete }
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKSliderThumbVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSliderThumbVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 26, *) { self.sliderThumbVisibility(SwiftUI.Visibility.automatic) } else { self }
@@ -9375,28 +9259,28 @@ if #available(iOS 17.5, *) { return SwiftUI.SensoryFeedback.pathComplete }
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSpeechAdjustedPitch(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSpeechAdjustedPitch(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.speechAdjustedPitch(number)
       } else { preconditionFailure("invalid speechAdjustedPitch: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSpeechAlwaysIncludesPunctuation(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSpeechAlwaysIncludesPunctuation(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid speechAlwaysIncludesPunctuation: \(value)")
       self.speechAlwaysIncludesPunctuation(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSpeechAnnouncementsQueued(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSpeechAnnouncementsQueued(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid speechAnnouncementsQueued: \(value)")
       self.speechAnnouncementsQueued(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSpeechSpellsOutCharacters(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSpeechSpellsOutCharacters(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid speechSpellsOutCharacters: \(value)")
       self.speechSpellsOutCharacters(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSpringLoadingBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSpringLoadingBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.springLoadingBehavior(SwiftUI.SpringLoadingBehavior.automatic)
@@ -9406,18 +9290,18 @@ if #available(iOS 17.5, *) { return SwiftUI.SensoryFeedback.pathComplete }
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKStatusBar(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKStatusBar(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid statusBar: \(value)")
       self.statusBar(hidden: value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKStatusBarHidden(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKStatusBarHidden(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid statusBarHidden: \(value)")
       self.statusBarHidden(value == "true")
   }
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKStoreButton(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKStoreButton(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -9449,7 +9333,7 @@ if #available(iOS 17.5, *) { return SwiftUI.SensoryFeedback.pathComplete }
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKStoreProductsTask(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKStoreProductsTask(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let decoded: [String] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String].self, from: data),
@@ -9478,7 +9362,7 @@ if #available(iOS 17.5, *) { return SwiftUI.SensoryFeedback.pathComplete }
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKStoreProductTask(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKStoreProductTask(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let decoded: [String] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String].self, from: data),
@@ -9503,7 +9387,7 @@ if #available(iOS 17.5, *) { return SwiftUI.SensoryFeedback.pathComplete }
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKStrikethrough(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKStrikethrough(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -9554,7 +9438,7 @@ if #available(iOS 17.5, *) { return SwiftUI.SensoryFeedback.pathComplete }
     self.strikethrough(argument0, pattern: argument1, color: argument2)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSubmitLabel(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSubmitLabel(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "done": self.submitLabel(SwiftUI.SubmitLabel.done)
@@ -9570,13 +9454,13 @@ if #available(iOS 17.5, *) { return SwiftUI.SensoryFeedback.pathComplete }
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSubmitScope(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSubmitScope(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid submitScope: \(value)")
       self.submitScope(value == "true")
   }
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKSubscriptionIntroductoryOffer(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSubscriptionIntroductoryOffer(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let enabled: Bool = {
       guard value == "true" || value == "false" else { preconditionFailure("invalid subscriptionIntroductoryOffer: \(value)") }
       return value == "true"
@@ -9591,7 +9475,7 @@ if #available(iOS 17.5, *) { return SwiftUI.SensoryFeedback.pathComplete }
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKSubscriptionOfferViewButtonVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSubscriptionOfferViewButtonVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -9623,13 +9507,13 @@ if #available(iOS 26, *) { return _StoreKit_SwiftUI.SubscriptionOfferViewButtonK
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKSubscriptionOfferViewDetailAction(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSubscriptionOfferViewDetailAction(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) { self.subscriptionOfferViewDetailAction({ emit("subscriptionOfferViewDetailAction", "") }) } else { self }
   }
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKSubscriptionOfferViewStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSubscriptionOfferViewStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 26, *) { self.subscriptionOfferViewStyle(.automatic) } else { self }
@@ -9640,7 +9524,7 @@ if #available(iOS 26, *) { return _StoreKit_SwiftUI.SubscriptionOfferViewButtonK
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKSubscriptionPromotionalOffer(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSubscriptionPromotionalOffer(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let selected = value
     if #available(iOS 26, *) { self.subscriptionPromotionalOffer(offer: { product, subscriptionInfo in subscriptionInfo.promotionalOffers.first { $0.id == selected } }, compactJWS: { product, subscriptionInfo, promotionalOffer in
       let payload = (["product": (["id": product.id, "type": (["rawValue": product.type.rawValue] as [String: Any]), "displayName": product.displayName, "description": product.description, "displayPrice": product.displayPrice, "isFamilyShareable": product.isFamilyShareable] as [String: Any]), "subscriptionInfo": (["subscriptionGroupID": subscriptionInfo.subscriptionGroupID] as [String: Any]), "promotionalOffer": (["id": (promotionalOffer.id.map { inner -> Any in inner } ?? NSNull()), "type": (["rawValue": promotionalOffer.type.rawValue] as [String: Any]), "displayPrice": promotionalOffer.displayPrice, "periodCount": Double(promotionalOffer.periodCount), "paymentMode": (["rawValue": promotionalOffer.paymentMode.rawValue] as [String: Any])] as [String: Any])] as [String: Any])
@@ -9652,7 +9536,7 @@ if #available(iOS 26, *) { return _StoreKit_SwiftUI.SubscriptionOfferViewButtonK
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKSubscriptionStatusTask(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSubscriptionStatusTask(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let decoded: [String] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String].self, from: data),
@@ -9687,7 +9571,7 @@ if #available(iOS 26, *) { return _StoreKit_SwiftUI.SubscriptionOfferViewButtonK
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKSubscriptionStoreButtonLabel(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSubscriptionStoreButtonLabel(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.subscriptionStoreButtonLabel(_StoreKit_SwiftUI.SubscriptionStoreButtonLabel.automatic)
@@ -9702,7 +9586,7 @@ if #available(iOS 26, *) { return _StoreKit_SwiftUI.SubscriptionOfferViewButtonK
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKSubscriptionStoreControlBackground(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSubscriptionStoreControlBackground(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.subscriptionStoreControlBackground(_StoreKit_SwiftUI.SubscriptionStoreControlBackground.automatic)
@@ -9714,7 +9598,7 @@ if #available(iOS 26, *) { return _StoreKit_SwiftUI.SubscriptionOfferViewButtonK
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKSubscriptionStoreControlStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSubscriptionStoreControlStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "pagedProminentPicker": if #available(iOS 18, *) { self.subscriptionStoreControlStyle(.pagedProminentPicker) } else { self }
@@ -9730,7 +9614,7 @@ if #available(iOS 26, *) { return _StoreKit_SwiftUI.SubscriptionOfferViewButtonK
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKSubscriptionStoreOptionGroupStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSubscriptionStoreOptionGroupStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 18, *) { self.subscriptionStoreOptionGroupStyle(.automatic) } else { self }
@@ -9742,7 +9626,7 @@ if #available(iOS 26, *) { return _StoreKit_SwiftUI.SubscriptionOfferViewButtonK
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKSubscriptionStorePickerItemBackground(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSubscriptionStorePickerItemBackground(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "placeholder": self.subscriptionStorePickerItemBackground(.placeholder)
@@ -9787,7 +9671,7 @@ if #available(iOS 26, *) { return _StoreKit_SwiftUI.SubscriptionOfferViewButtonK
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKSubscriptionStorePolicyDestination(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSubscriptionStorePolicyDestination(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -9812,7 +9696,7 @@ if #available(iOS 26, *) { return _StoreKit_SwiftUI.SubscriptionOfferViewButtonK
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKSubscriptionStorePolicyForegroundStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSubscriptionStorePolicyForegroundStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "placeholder": self.subscriptionStorePolicyForegroundStyle(.placeholder)
@@ -9857,12 +9741,12 @@ if #available(iOS 26, *) { return _StoreKit_SwiftUI.SubscriptionOfferViewButtonK
 #endif
 
 #if ONE_GROUP_STORE
-  @ViewBuilder fileprivate func oneNativeSDKSubscriptionStoreSignInAction(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSubscriptionStoreSignInAction(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.subscriptionStoreSignInAction({ emit("subscriptionStoreSignInAction", "") })
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKSwipeActionsContainer(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSwipeActionsContainer(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid swipeActionsContainer: \(value)")
     if value == "true" { 
 #if ONE_IOS_27_SDK
@@ -9873,7 +9757,7 @@ self
  } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSymbolColorRenderingMode(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSymbolColorRenderingMode(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": if #available(iOS 26, *) { self.symbolColorRenderingMode(nil as SwiftUI.SymbolColorRenderingMode?) } else { self }
       case "flat": if #available(iOS 26, *) { self.symbolColorRenderingMode(SwiftUI.SymbolColorRenderingMode.flat as SwiftUI.SymbolColorRenderingMode?) } else { self }
@@ -9882,7 +9766,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSymbolEffect(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSymbolEffect(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "pulse": self.symbolEffect(.pulse)
@@ -9896,12 +9780,12 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSymbolEffectsRemoved(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSymbolEffectsRemoved(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid symbolEffectsRemoved: \(value)")
       self.symbolEffectsRemoved(value == "true")
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSymbolRenderingMode(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSymbolRenderingMode(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.symbolRenderingMode(nil as SwiftUI.SymbolRenderingMode?)
       case "monochrome": self.symbolRenderingMode(SwiftUI.SymbolRenderingMode.monochrome as SwiftUI.SymbolRenderingMode?)
@@ -9912,7 +9796,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSymbolVariableValueMode(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSymbolVariableValueMode(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": if #available(iOS 26, *) { self.symbolVariableValueMode(nil as SwiftUI.SymbolVariableValueMode?) } else { self }
       case "color": if #available(iOS 26, *) { self.symbolVariableValueMode(SwiftUI.SymbolVariableValueMode.color as SwiftUI.SymbolVariableValueMode?) } else { self }
@@ -9921,7 +9805,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKSymbolVariant(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKSymbolVariant(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "none": self.symbolVariant(SwiftUI.SymbolVariants.none)
@@ -9934,7 +9818,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTabBarMinimizeBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTabBarMinimizeBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 26, *) { self.tabBarMinimizeBehavior(SwiftUI.TabBarMinimizeBehavior.automatic) } else { self }
@@ -9945,7 +9829,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTableColumnHeaders(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTableColumnHeaders(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.tableColumnHeaders(SwiftUI.Visibility.automatic)
@@ -9955,7 +9839,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTableStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTableStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "inset": self.tableStyle(.inset)
@@ -9964,7 +9848,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTabViewCustomization(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTabViewCustomization(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let binding: Binding<SwiftUI.TabViewCustomization> = {
       let decoded: SwiftUI.TabViewCustomization = {
@@ -9983,7 +9867,7 @@ self
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTabViewSearchActivation(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTabViewSearchActivation(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 26, *) { self.tabViewSearchActivation(SwiftUI.TabSearchActivation.automatic) } else { self }
@@ -9992,7 +9876,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTabViewStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTabViewStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "sidebarAdaptable": if #available(iOS 18, *) { self.tabViewStyle(.sidebarAdaptable) } else { self }
@@ -10028,15 +9912,15 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTag(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTag(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       self.tag(value)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTask(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTask(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.task({ await OneNativeAsyncAction.wait(name: "task", emit: emit) })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTextCase(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTextCase(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.textCase(nil as SwiftUI.Text.Case?)
       case "uppercase": self.textCase(SwiftUI.Text.Case.uppercase as SwiftUI.Text.Case?)
@@ -10045,7 +9929,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTextContentType(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTextContentType(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.textContentType(nil as UIKit.UITextContentType?)
       case "URL": self.textContentType(UIKit.UITextContentType.URL as UIKit.UITextContentType?)
@@ -10118,7 +10002,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTextEditorStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTextEditorStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.textEditorStyle(.automatic)
@@ -10127,7 +10011,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTextFieldStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTextFieldStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.textFieldStyle(.automatic)
@@ -10144,7 +10028,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTextInputAutocapitalization(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTextInputAutocapitalization(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.textInputAutocapitalization(nil as SwiftUI.TextInputAutocapitalization?)
       case "never": self.textInputAutocapitalization(SwiftUI.TextInputAutocapitalization.never as SwiftUI.TextInputAutocapitalization?)
@@ -10155,7 +10039,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTextInputBorderShape(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTextInputBorderShape(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic":
@@ -10183,7 +10067,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTextInputFormattingControlVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTextInputFormattingControlVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -10227,7 +10111,7 @@ if #available(iOS 26, *) { return SwiftUI.TextInputFormattingControlPlacement.Se
     self.textRenderer(registered)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTextRenderer(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTextRenderer(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let registered: any SwiftUI.TextRenderer = {
         guard let found = OneNativeRegisteredValue.value(value) as? any SwiftUI.TextRenderer else {
@@ -10239,7 +10123,7 @@ if #available(iOS 26, *) { return SwiftUI.TextInputFormattingControlPlacement.Se
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTextScale(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTextScale(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -10262,7 +10146,7 @@ if #available(iOS 26, *) { return SwiftUI.TextInputFormattingControlPlacement.Se
     self.textScale(argument0, isEnabled: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTextSelection(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTextSelection(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "enabled": self.textSelection(.enabled)
@@ -10271,7 +10155,7 @@ if #available(iOS 26, *) { return SwiftUI.TextInputFormattingControlPlacement.Se
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTextSelectionAffinity(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTextSelectionAffinity(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 18, *) { self.textSelectionAffinity(SwiftUI.TextSelectionAffinity.automatic) } else { self }
@@ -10281,7 +10165,7 @@ if #available(iOS 26, *) { return SwiftUI.TextInputFormattingControlPlacement.Se
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTintWithOptionalColor(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTintWithOptionalColor(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.tint(nil as SwiftUI.Color?)
       case "accentColor": self.tint(SwiftUI.Color.accentColor as SwiftUI.Color?)
@@ -10307,7 +10191,7 @@ if #available(iOS 26, *) { return SwiftUI.TextInputFormattingControlPlacement.Se
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKToggleStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKToggleStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "button": self.toggleStyle(.button)
@@ -10317,7 +10201,7 @@ if #available(iOS 26, *) { return SwiftUI.TextInputFormattingControlPlacement.Se
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKToolbarBackground(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKToolbarBackground(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -10353,7 +10237,7 @@ if #available(iOS 27, *) { return SwiftUI.ToolbarPlacement.statusBar }
     self.toolbarBackground(argument0, for: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKToolbarBackgroundVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKToolbarBackgroundVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -10391,7 +10275,7 @@ if #available(iOS 27, *) { return SwiftUI.ToolbarPlacement.statusBar }
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKToolbarColorScheme(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKToolbarColorScheme(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -10426,7 +10310,7 @@ if #available(iOS 27, *) { return SwiftUI.ToolbarPlacement.statusBar }
     self.toolbarColorScheme(argument0, for: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKToolbarMinimizationBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKToolbarMinimizationBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) {
@@ -10495,7 +10379,7 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKToolbarMinimizationRestoration(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKToolbarMinimizationRestoration(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) {
@@ -10550,7 +10434,7 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKToolbarMinimizationSafeAreaAdjustment(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKToolbarMinimizationSafeAreaAdjustment(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     
 #if ONE_IOS_27_SDK
 if #available(iOS 27, *) {
@@ -10612,7 +10496,7 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKToolbarRole(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKToolbarRole(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.toolbarRole(SwiftUI.ToolbarRole.automatic)
@@ -10623,7 +10507,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKToolbarTitleDisplayMode(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKToolbarTitleDisplayMode(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": self.toolbarTitleDisplayMode(SwiftUI.ToolbarTitleDisplayMode.automatic)
@@ -10634,7 +10518,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKToolbarVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKToolbarVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -10672,7 +10556,7 @@ if #available(iOS 27, *) { return SwiftUI.ToolbarPlacement.statusBar }
     } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKToolbarWithRemoving(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKToolbarWithRemoving(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.toolbar(removing: nil as SwiftUI.ToolbarDefaultItemKind?)
       case "sidebarToggle": self.toolbar(removing: SwiftUI.ToolbarDefaultItemKind.sidebarToggle as SwiftUI.ToolbarDefaultItemKind?)
@@ -10682,7 +10566,7 @@ if #available(iOS 27, *) { return SwiftUI.ToolbarPlacement.statusBar }
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKToolbarWithVisibilityAndBars(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKToolbarWithVisibilityAndBars(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -10718,13 +10602,13 @@ if #available(iOS 27, *) { return SwiftUI.ToolbarPlacement.statusBar }
     self.toolbar(argument0, for: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTracking(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTracking(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.tracking(CGFloat(number))
       } else { preconditionFailure("invalid tracking: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransaction(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransaction(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -10762,7 +10646,7 @@ if #available(iOS 27, *) { return SwiftUI.ToolbarPlacement.statusBar }
   }
 
 #if ONE_GROUP_CREDENTIALS
-  @ViewBuilder fileprivate func oneNativeSDKTransactionTask(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransactionTask(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18.1, *) {
       let registered: OneNativeRegisteredModifier = {
         guard let found = OneNativeRegisteredValue.value(value) as? OneNativeRegisteredModifier else {
@@ -10776,7 +10660,7 @@ if #available(iOS 27, *) { return SwiftUI.ToolbarPlacement.statusBar }
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformAnchorPreference(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformAnchorPreference(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     self.transformAnchorPreference(key: OneNativeSDKRectAnchorKey.self, value: .bounds) { current, anchor in current = anchor }
       .backgroundPreferenceValue(OneNativeSDKRectAnchorKey.self) { anchor in
         GeometryReader { geometry in
@@ -10794,7 +10678,7 @@ if #available(iOS 27, *) { return SwiftUI.ToolbarPlacement.statusBar }
       }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEffect(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEffect(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -10816,12 +10700,12 @@ if #available(iOS 27, *) { return SwiftUI.ToolbarPlacement.statusBar }
     self.transformEffect(argument0)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentAccessibilityEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentAccessibilityEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid transformEnvironmentAccessibilityEnabled: \(value)")
       self.transformEnvironment(\.accessibilityEnabled, transform: { environmentValue in if value == "true" { environmentValue.toggle() } })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentAccessibilityPrefersCrossFadeTransitions(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentAccessibilityPrefersCrossFadeTransitions(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid transformEnvironmentAccessibilityPrefersCrossFadeTransitions: \(value)")
 
 #if ONE_IOS_27_SDK
@@ -10832,81 +10716,81 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentAllowsTightening(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentAllowsTightening(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid transformEnvironmentAllowsTightening: \(value)")
       self.transformEnvironment(\.allowsTightening, transform: { environmentValue in if value == "true" { environmentValue.toggle() } })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentAppearsActive(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentAppearsActive(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid transformEnvironmentAppearsActive: \(value)")
       if #available(iOS 18, *) { self.transformEnvironment(\.appearsActive, transform: { environmentValue in if value == "true" { environmentValue.toggle() } }) } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentAutocorrectionDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentAutocorrectionDisabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid transformEnvironmentAutocorrectionDisabled: \(value)")
       self.transformEnvironment(\.autocorrectionDisabled, transform: { environmentValue in if value == "true" { environmentValue.toggle() } })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentContentTransitionAddsDrawingGroup(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentContentTransitionAddsDrawingGroup(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid transformEnvironmentContentTransitionAddsDrawingGroup: \(value)")
       self.transformEnvironment(\.contentTransitionAddsDrawingGroup, transform: { environmentValue in if value == "true" { environmentValue.toggle() } })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentDefaultMinListRowHeight(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentDefaultMinListRowHeight(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.transformEnvironment(\.defaultMinListRowHeight, transform: { environmentValue in environmentValue += CGFloat(number) })
       } else { preconditionFailure("invalid transformEnvironmentDefaultMinListRowHeight: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentDisplayScale(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentDisplayScale(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.transformEnvironment(\.displayScale, transform: { environmentValue in environmentValue += CGFloat(number) })
       } else { preconditionFailure("invalid transformEnvironmentDisplayScale: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentIsEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid transformEnvironmentIsEnabled: \(value)")
       self.transformEnvironment(\.isEnabled, transform: { environmentValue in if value == "true" { environmentValue.toggle() } })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentIsFocusEffectEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentIsFocusEffectEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid transformEnvironmentIsFocusEffectEnabled: \(value)")
       self.transformEnvironment(\.isFocusEffectEnabled, transform: { environmentValue in if value == "true" { environmentValue.toggle() } })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentIsHoverEffectEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentIsHoverEffectEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid transformEnvironmentIsHoverEffectEnabled: \(value)")
       self.transformEnvironment(\.isHoverEffectEnabled, transform: { environmentValue in if value == "true" { environmentValue.toggle() } })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentIsLuminanceReduced(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentIsLuminanceReduced(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid transformEnvironmentIsLuminanceReduced: \(value)")
       self.transformEnvironment(\.isLuminanceReduced, transform: { environmentValue in if value == "true" { environmentValue.toggle() } })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentIsSceneCaptured(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentIsSceneCaptured(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid transformEnvironmentIsSceneCaptured: \(value)")
       self.transformEnvironment(\.isSceneCaptured, transform: { environmentValue in if value == "true" { environmentValue.toggle() } })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentIsScrollEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentIsScrollEnabled(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid transformEnvironmentIsScrollEnabled: \(value)")
       self.transformEnvironment(\.isScrollEnabled, transform: { environmentValue in if value == "true" { environmentValue.toggle() } })
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentLineSpacing(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentLineSpacing(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.transformEnvironment(\.lineSpacing, transform: { environmentValue in environmentValue += CGFloat(number) })
       } else { preconditionFailure("invalid transformEnvironmentLineSpacing: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentMinimumScaleFactor(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentMinimumScaleFactor(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.transformEnvironment(\.minimumScaleFactor, transform: { environmentValue in environmentValue += CGFloat(number) })
       } else { preconditionFailure("invalid transformEnvironmentMinimumScaleFactor: \(value)") }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformEnvironmentSystemPrefersReducedResourceUsage(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformEnvironmentSystemPrefersReducedResourceUsage(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       let _ = precondition(value == "true" || value == "false", "invalid transformEnvironmentSystemPrefersReducedResourceUsage: \(value)")
 
 #if ONE_IOS_27_SDK
@@ -10917,7 +10801,7 @@ self
 
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransformPreferencePreferredColorScheme(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransformPreferencePreferredColorScheme(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
       case "null": self.transformPreference(SwiftUI.PreferredColorSchemeKey.self, { current in current = nil as SwiftUI.ColorScheme? })
       case "light": self.transformPreference(SwiftUI.PreferredColorSchemeKey.self, { current in current = SwiftUI.ColorScheme.light as SwiftUI.ColorScheme? })
@@ -10926,7 +10810,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTransition(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTransition(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "opacity": self.transition(SwiftUI.AnyTransition.opacity)
@@ -10938,7 +10822,7 @@ self
   }
 
 #if ONE_GROUP_TRANSLATION
-  @ViewBuilder fileprivate func oneNativeSDKTranslationPresentation(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTranslationPresentation(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 17.4, *) {
       let values: [String?] = {
       guard let data = value.data(using: .utf8),
@@ -10960,7 +10844,7 @@ self
 #endif
 
 #if ONE_GROUP_TRANSLATION
-  @ViewBuilder fileprivate func oneNativeSDKTranslationTask(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTranslationTask(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 18, *) { self.translationTask(source: nil, target: nil, action: { session in
       let payload: [String: Any]
       do {
@@ -10976,7 +10860,7 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKTruncationMode(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTruncationMode(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "head": self.truncationMode(SwiftUI.Text.TruncationMode.head)
@@ -10986,13 +10870,13 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTypeSelectEquivalent(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTypeSelectEquivalent(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if value == "null" { self.typeSelectEquivalent(nil as SwiftUI.Text?) } else { if let data = value.data(using: .utf8), let decoded = try? JSONDecoder().decode(String.self, from: data) {
       self.typeSelectEquivalent(Text(decoded))
     } else { preconditionFailure("invalid typeSelectEquivalent: \(value)") } }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKTypesettingLanguage(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKTypesettingLanguage(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -11014,7 +10898,7 @@ self
     self.typesettingLanguage(argument0, isEnabled: argument1)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKUnderline(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKUnderline(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -11065,12 +10949,12 @@ self
     self.underline(argument0, pattern: argument1, color: argument2)
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKUnredacted(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKUnredacted(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let _ = precondition(value == "true" || value == "false", "invalid unredacted: \(value)")
     if value == "true" { self.unredacted() } else { self }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKUserActivity(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKUserActivity(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -11131,7 +11015,7 @@ self
   }
 
 #if ONE_GROUP_WALLET
-  @ViewBuilder fileprivate func oneNativeSDKVerifyIdentityWithWalletButtonStyle(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKVerifyIdentityWithWalletButtonStyle(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "black": self.verifyIdentityWithWalletButtonStyle(_PassKit_SwiftUI.VerifyIdentityWithWalletButtonStyle.black)
@@ -11141,7 +11025,7 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKVisualEffect(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKVisualEffect(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let decoded: [String] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String].self, from: data),
@@ -11160,7 +11044,7 @@ self
   }
 
 #if ONE_GROUP_WEB
-  @ViewBuilder fileprivate func oneNativeSDKWebViewBackForwardNavigationGestures(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKWebViewBackForwardNavigationGestures(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 26, *) { self.webViewBackForwardNavigationGestures(_WebKit_SwiftUI.WebView.BackForwardNavigationGesturesBehavior.automatic) } else { self }
@@ -11172,7 +11056,7 @@ self
 #endif
 
 #if ONE_GROUP_WEB
-  @ViewBuilder fileprivate func oneNativeSDKWebViewContentBackground(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKWebViewContentBackground(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 26, *) { self.webViewContentBackground(SwiftUI.Visibility.automatic) } else { self }
@@ -11184,7 +11068,7 @@ self
 #endif
 
 #if ONE_GROUP_WEB
-  @ViewBuilder fileprivate func oneNativeSDKWebViewElementFullscreenBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKWebViewElementFullscreenBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 26, *) { self.webViewElementFullscreenBehavior(_WebKit_SwiftUI.WebView.ElementFullscreenBehavior.automatic) } else { self }
@@ -11196,7 +11080,7 @@ self
 #endif
 
 #if ONE_GROUP_WEB
-  @ViewBuilder fileprivate func oneNativeSDKWebViewLinkPreviews(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKWebViewLinkPreviews(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 26, *) { self.webViewLinkPreviews(_WebKit_SwiftUI.WebView.LinkPreviewBehavior.automatic) } else { self }
@@ -11208,7 +11092,7 @@ self
 #endif
 
 #if ONE_GROUP_WEB
-  @ViewBuilder fileprivate func oneNativeSDKWebViewMagnificationGestures(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKWebViewMagnificationGestures(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 26, *) { self.webViewMagnificationGestures(_WebKit_SwiftUI.WebView.MagnificationGesturesBehavior.automatic) } else { self }
@@ -11220,7 +11104,7 @@ self
 #endif
 
 #if ONE_GROUP_WEB
-  @ViewBuilder fileprivate func oneNativeSDKWebViewOnScrollGeometryChangeWithContainerSize(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKWebViewOnScrollGeometryChangeWithContainerSize(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) { self.webViewOnScrollGeometryChange(for: CoreFoundation.CGSize.self, of: { $0.containerSize }, action: { oldValue, newValue in
       let payload = (["oldValue": (["width": Double(oldValue.width), "height": Double(oldValue.height)] as [String: Any]), "newValue": (["width": Double(newValue.width), "height": Double(newValue.height)] as [String: Any])] as [String: Any])
       guard let data = try? JSONSerialization.data(withJSONObject: payload),
@@ -11231,7 +11115,7 @@ self
 #endif
 
 #if ONE_GROUP_WEB
-  @ViewBuilder fileprivate func oneNativeSDKWebViewOnScrollGeometryChangeWithContentOffset(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKWebViewOnScrollGeometryChangeWithContentOffset(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) { self.webViewOnScrollGeometryChange(for: CoreFoundation.CGPoint.self, of: { $0.contentOffset }, action: { oldValue, newValue in
       let payload = (["oldValue": (["x": Double(oldValue.x), "y": Double(oldValue.y)] as [String: Any]), "newValue": (["x": Double(newValue.x), "y": Double(newValue.y)] as [String: Any])] as [String: Any])
       guard let data = try? JSONSerialization.data(withJSONObject: payload),
@@ -11242,7 +11126,7 @@ self
 #endif
 
 #if ONE_GROUP_WEB
-  @ViewBuilder fileprivate func oneNativeSDKWebViewOnScrollGeometryChangeWithContentSize(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKWebViewOnScrollGeometryChangeWithContentSize(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) { self.webViewOnScrollGeometryChange(for: CoreFoundation.CGSize.self, of: { $0.contentSize }, action: { oldValue, newValue in
       let payload = (["oldValue": (["width": Double(oldValue.width), "height": Double(oldValue.height)] as [String: Any]), "newValue": (["width": Double(newValue.width), "height": Double(newValue.height)] as [String: Any])] as [String: Any])
       guard let data = try? JSONSerialization.data(withJSONObject: payload),
@@ -11253,7 +11137,7 @@ self
 #endif
 
 #if ONE_GROUP_WEB
-  @ViewBuilder fileprivate func oneNativeSDKWebViewScrollPosition(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKWebViewScrollPosition(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     if #available(iOS 26, *) {
       let point: CGPoint? = {
         if value == "null" { return nil }
@@ -11277,7 +11161,7 @@ self
 #endif
 
 #if ONE_GROUP_WEB
-  @ViewBuilder fileprivate func oneNativeSDKWebViewTextSelection(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKWebViewTextSelection(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "enabled": if #available(iOS 26, *) { self.webViewTextSelection(.enabled) } else { self }
@@ -11287,7 +11171,7 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKWindowToolbarFullScreenVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKWindowToolbarFullScreenVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 18, *) { self.windowToolbarFullScreenVisibility(SwiftUI.WindowToolbarFullScreenVisibility.automatic) } else { self }
@@ -11296,7 +11180,7 @@ self
   }
 
 #if ONE_GROUP_WORKOUT
-  @ViewBuilder fileprivate func oneNativeSDKWorkoutPreview(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKWorkoutPreview(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     let values: [String?] = {
       guard let data = value.data(using: .utf8),
         let decoded = try? JSONDecoder().decode([String?].self, from: data),
@@ -11315,7 +11199,7 @@ self
   }
 #endif
 
-  @ViewBuilder fileprivate func oneNativeSDKWritingDirection(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKWritingDirection(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "layoutBased": if #available(iOS 26, *) { self.writingDirection(strategy: SwiftUI.Text.WritingDirectionStrategy.layoutBased) } else { self }
@@ -11325,7 +11209,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKWritingToolsAffordanceVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKWritingToolsAffordanceVisibility(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 18.4, *) { self.writingToolsAffordanceVisibility(SwiftUI.Visibility.automatic) } else { self }
@@ -11335,7 +11219,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKWritingToolsBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKWritingToolsBehavior(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
     switch value {
 
       case "automatic": if #available(iOS 18, *) { self.writingToolsBehavior(SwiftUI.WritingToolsBehavior.automatic) } else { self }
@@ -11346,7 +11230,7 @@ self
     }
   }
 
-  @ViewBuilder fileprivate func oneNativeSDKZIndex(_ value: String, emit: @escaping (String, String) -> Void) -> some View {
+  @OneNativeErasedView fileprivate func oneNativeSDKZIndex(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
       if let number = oneNativeStyleNumber(value), number.isFinite {
         self.zIndex(number)
       } else { preconditionFailure("invalid zIndex: \(value)") }

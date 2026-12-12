@@ -24,7 +24,7 @@ export default function Layout() {
 | --- | --- |
 | `<Stack>` | Renders the focused screen. A screen with a `presentation` (`'sheet'`, `'modal'`, `'formSheet'`) renders as a modal through [`<Presentations />`](components-Presentations.md). |
 | `<Tabs>` | Renders the focused tab's screen, with no tab bar. |
-| `<Drawer>` | Renders the focused screen; [`useDrawer()`](hooks-useDrawer.md) gives `isOpen`, `open`, `close`, and `toggle`. |
+| `<Drawer>` | Renders the focused screen; [`useScreen()`](hooks-useScreen.md) gives `drawer.isOpen`, `open`, `close`, and `toggle`. |
 | `<Slot>` | Renders the matched child, on every platform. |
 
 ## Keeping screens mounted
@@ -40,10 +40,10 @@ A screen that is not focused follows its [`inactive` mode](routing.md#hidden-scr
 Put your own component inside `<Tabs>`, `<Stack>` or `<Drawer>`. A child that is not navigator configuration (`Screen`, `Protected`, `Stack.Header`, `Stack.Toolbar`) replaces the headless default on the web and is ignored on native:
 
 ```tsx fileName=routes/(tabs)/_layout.tsx
-import { Link, Tabs, useTabs } from 'one'
+import { Link, Tabs, useScreen } from 'one'
 
 function WebTabBar() {
-  const { screens, focused } = useTabs()
+  const { screens, focused } = useScreen()
 
   return (
     <div>
@@ -58,7 +58,7 @@ function WebTabBar() {
           </Link>
         ))}
       </nav>
-      <main>{focused.element}</main>
+      <main>{focused?.element}</main>
     </div>
   )
 }
@@ -74,7 +74,7 @@ export default function Layout() {
 }
 ```
 
-Each navigator has a matching state hook: [`useStack()`](hooks-useStack.md), [`useTabs()`](hooks-useTabs.md), and [`useDrawer()`](hooks-useDrawer.md).
+[`useScreen()`](hooks-useScreen.md) reads the nearest navigator's screens inside any of them.
 
 ## Sheets and modals on web
 

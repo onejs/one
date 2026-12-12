@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import {
   createModuleResolver,
   type ModuleResolveOptions,
@@ -163,6 +163,12 @@ function importedSpecifiers(module: NativeAotModule) {
   return [...specifiers]
 }
 
+const moduleStem = (path: string) =>
+  basename(path).replace(
+    /(?:\.(?:native|desktop|ios|android|macos|linux|windows|esm))?\.[cm]?[jt]sx?$/,
+    '',
+  )
+
 export function nativeTypeScriptSource(file: string, platform: string): string {
   if (!/\.[cm]?js$/.test(file)) return file
   const mapFile = file + '.map'
@@ -183,7 +189,9 @@ export function nativeTypeScriptSource(file: string, platform: string): string {
         )
         .map((source) => resolve(dirname(file), root, source))
         .filter(existsSync)
-      if (sources.length === 1) return sources[0]
+      // only a file transpiled alone: a bundled entry maps to the one source its own code came from
+      if (sources.length === 1 && moduleStem(sources[0]!) === moduleStem(file))
+        return sources[0]
     }
   }
   let directory = dirname(file)
@@ -321,6 +329,9 @@ export async function writeNativeAotGraph(
       const resolver =
         typeOnly || index >= sourcesToWrite.length ? publishedTypeResolver : typeResolver
       let type = resolver(importer, specifier)
+      // a host prelude's runtime import may name a package subpath only its exports map declares
+      if (!typeOnly && (!type.path || !/\.[cm]?tsx?$/.test(type.path)))
+        type = publishedTypeResolver(importer, specifier)
       if (
         (!type.path || !/\.[cm]?tsx?$/.test(type.path)) &&
         !specifier.startsWith('.') &&

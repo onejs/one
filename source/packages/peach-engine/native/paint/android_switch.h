@@ -43,6 +43,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
+#include <zlib.h>
 
 namespace peach_android_switch {
 
@@ -66,9 +67,15 @@ inline sk_sp<SkImage> image(const res::Resource& resource) {
     if (!bitmap.tryAllocPixels(SkImageInfo::MakeN32Premul(resource.width, resource.height))) {
         return nullptr;
     }
+    std::vector<uint8_t> pixels(2 * resource.width * resource.height);
+    uLongf decodedSize = pixels.size();
+    if (uncompress(pixels.data(), &decodedSize, resource.pixels, resource.compressedSize) != Z_OK ||
+        decodedSize != pixels.size()) {
+        return nullptr;
+    }
     for (int y = 0; y < resource.height; y++) {
         uint32_t* row = bitmap.getAddr32(0, y);
-        const uint8_t* source = resource.pixels + 2 * y * resource.width;
+        const uint8_t* source = pixels.data() + 2 * y * resource.width;
         for (int x = 0; x < resource.width; x++) {
             const U8CPU gray = source[2 * x], alpha = source[2 * x + 1];
             row[x] = SkPreMultiplyARGB(alpha, gray, gray, gray);

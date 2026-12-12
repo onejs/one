@@ -190,7 +190,7 @@ export function createNativeDevRoutes(
       if (compileErrors.get(targets) === update.message) return
       compileErrors.set(targets, update.message)
       console.error(update.message)
-    } else if (compileErrors.delete(targets)) {
+    } else if (update.type !== 'building' && compileErrors.delete(targets)) {
       update = { type: 'reload' }
     }
     const data = JSON.stringify(

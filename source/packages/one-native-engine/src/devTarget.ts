@@ -18,6 +18,7 @@ import { command } from './testNative/transport'
 import { activeXcodeDeveloperDir } from './xcodeUiEnv'
 
 export type AppleDevTarget = 'ios-simulator' | 'ios' | 'macos'
+export type NativeDevTarget = AppleDevTarget | 'android' | 'android-x86_64'
 
 export async function deviceServerHost(root: string) {
   const { server } = await loadOneOptions(root)
@@ -88,6 +89,47 @@ async function defaultSimulator() {
   return phone.udid
 }
 
+function connectedIPhone() {
+  const {
+    result,
+  }: {
+    result: {
+      devices: Array<{
+        deviceProperties: { name: string }
+        hardwareProperties: { udid: string; productType: string; reality: string }
+        connectionProperties: {
+          pairingState: string
+          tunnelState: string
+          transportType: string
+        }
+      }>
+    }
+  } = JSON.parse(
+    execFileSync('xcrun', ['devicectl', 'list', 'devices', '--json-output', '-'], {
+      encoding: 'utf8',
+    }),
+  )
+  const phones = result.devices.filter(
+    ({ hardwareProperties: hardware, connectionProperties: connection }) =>
+      hardware.reality !== 'simulated' &&
+      hardware.productType?.startsWith('iPhone') &&
+      hardware.udid &&
+      connection.pairingState === 'paired' &&
+      (connection.tunnelState === 'connected' || connection.transportType === 'wired'),
+  )
+  if (phones.length === 1) return phones[0]!.hardwareProperties.udid
+  if (!phones.length) throw new Error('Connect a paired iPhone or pass --device <udid>')
+  throw new Error(
+    [
+      'Choose an iPhone with --device <udid>:',
+      ...phones.map(
+        ({ deviceProperties, hardwareProperties }) =>
+          `${deviceProperties.name}  ${hardwareProperties.udid}`,
+      ),
+    ].join('\n'),
+  )
+}
+
 export async function openAppleDevHost({
   root,
   target,
@@ -108,14 +150,17 @@ export async function openAppleDevHost({
   const options = await loadOneOptions(root)
   const manifest = options.native && options.native.app
   const ios = manifest && manifest.ios
+  if (target === 'ios' && !(ios && ios.bundleId))
+    throw new Error('Set native.app.ios.bundleId for device development')
   const signing =
-    target === 'ios' && device && provisioningProfile && ios && ios.bundleId && ios.teamId
-      ? loadDeviceSigning(device, ios.bundleId, ios.teamId, provisioningProfile)
+    target === 'ios' && ios && ios.bundleId
+      ? loadDeviceSigning(
+          device ?? connectedIPhone(),
+          ios.bundleId,
+          ios.teamId,
+          provisioningProfile,
+        )
       : undefined
-  if (target === 'ios' && !signing)
-    throw new Error(
-      'Device development needs native.app.ios.bundleId and teamId, --device and --provisioning-profile',
-    )
 
   const simulator =
     target === 'ios-simulator' ? (device ?? (await defaultSimulator())) : undefined

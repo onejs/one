@@ -15,6 +15,7 @@ struct PeachSwiftUIBindings {
 NSDictionary* PeachSwiftUIControl(NSString* name);
 void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result);
 
+@class OneNativeGlassView;
 @interface PeachSwiftUI : NSObject <PeachContainer>
 @property(nonatomic, copy) void (^heightChanged)(CGFloat height);
 @property(nonatomic, copy) void (^slotContentLayout)(peach_node content, CGRect frame);
@@ -32,7 +33,7 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result);
 - (void)layoutInitialHeightInTable:(BOOL)inTable;
 - (void)layoutUIKitContentWithViews:(id<PeachViewLookup>)views;
 - (CALayer*)contentPaintLayer;
-- (void)refreshGlassVisibilityForLayer:(CALayer*)changed;
+- (OneNativeGlassView*)glassViewAffectedByLayer:(CALayer*)changed;
 @end
 
 inline Class PeachSwiftUIClassIfLoaded() {

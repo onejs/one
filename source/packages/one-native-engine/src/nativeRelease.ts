@@ -18,7 +18,7 @@ import {
   hasVerifiedFile,
   withRuntimeInstallLock,
 } from './verifiedDownload'
-import type { AppleDevTarget } from './devTarget'
+import type { NativeDevTarget } from './devTarget'
 
 // the native compiler and runtimes carry the engine, so they never ship on npm: the
 // release uploads them beside the CLI downloads as archives/<sha256>.tgz under a
@@ -267,7 +267,7 @@ export async function nativeBuildPackages(
 export async function nativeDevPackages(
   root: string,
   releaseRoot: URL,
-  target?: AppleDevTarget,
+  target?: NativeDevTarget,
 ) {
   return nativeToolPackages(
     root,
@@ -365,7 +365,7 @@ function builtAppPath(output: string, target: NativeBuildTarget) {
 
 export function runNativeDevBuild(
   root: string,
-  target: AppleDevTarget,
+  target: NativeDevTarget,
   entry: string,
   runtime: string,
   output: string,
@@ -380,8 +380,9 @@ export function runNativeDevBuild(
       '--no-env-file',
       '--eval',
       `const [entry, root, target, runtime, output, url] = process.argv.slice(1);
-const { installedAppleDevHost } = await import(entry);
-console.log(await installedAppleDevHost(root, target, runtime).build(output, new URL(url)));`,
+const { installedAppleDevHost, installedAndroidDevHost } = await import(entry);
+const host = target.startsWith('android') ? installedAndroidDevHost : installedAppleDevHost;
+console.log(await host(root, target, runtime).build(output, new URL(url)));`,
       '--',
       pathToFileURL(entry).href,
       root,

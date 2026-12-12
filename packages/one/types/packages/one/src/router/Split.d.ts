@@ -1,7 +1,8 @@
 import { type ComponentType } from 'react';
-import { Protected, Screen, type LayoutNavigatorProps, type ScreenEntry, type UseStackResult } from "./Stack.js";
+import { type ScreenSet, type SplitControls } from "./routeRenderContext.js";
+import { Protected, Screen, type LayoutNavigatorProps, type ScreenEntry } from "./Stack.js";
 type Column = 'sidebar' | 'content' | 'detail';
-type ColumnVisibility = 'automatic' | 'all' | 'doubleColumn' | 'detailOnly';
+export type ColumnVisibility = 'automatic' | 'all' | 'doubleColumn' | 'detailOnly';
 interface SplitProps extends LayoutNavigatorProps {
     sidebar?: readonly string[] | string;
     content?: string;
@@ -15,13 +16,7 @@ interface SplitProps extends LayoutNavigatorProps {
     onColumnVisibilityChange?(visibility: ColumnVisibility): void;
     preferredCompactColumn?: Column;
 }
-interface UseSplitResult extends UseStackResult {
-    collapsed: boolean;
-    columnVisibility: ColumnVisibility;
-    setColumnVisibility(visibility: ColumnVisibility): void;
-    toggleSidebar(): void;
-}
-export type SplitHostProps = UseSplitResult & {
+export type SplitHostProps = ScreenSet & SplitControls & {
     sidebar: ScreenEntry[];
     focusedSidebar: ScreenEntry | undefined;
     content: ScreenEntry | undefined;
@@ -35,7 +30,6 @@ export declare const SplitHostContext: import("react").Context<{
     Host: ComponentType<SplitHostProps>;
     collapsed: boolean;
 } | undefined>;
-export declare function useSplit(): UseSplitResult;
 declare function LayoutSplit(props: SplitProps): import("react").JSX.Element | null;
 export declare const Split: typeof LayoutSplit & {
     Screen: typeof Screen;

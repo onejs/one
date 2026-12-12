@@ -52,6 +52,7 @@ type CoreDevOptions = {
   macFacades?: ReadonlyMap<string, string>
   plugins?: CompilerPlugin[]
   watchRoutes?: boolean
+  rebuildSwiftHost?: () => Promise<void>
 }
 
 // the native app's generated entry, route watching, compiler and DOM bundle, shared by

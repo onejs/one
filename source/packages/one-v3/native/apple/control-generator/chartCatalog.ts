@@ -235,8 +235,8 @@ private struct OneNativeChartSurface: View {
   }
 }`,
     validate: `  const chartTypes = ['line', 'point', 'bar', 'area', 'pie', 'rectangle']
-  if (!chartTypes.includes(type)) throw new Error('Swift.Chart type must be one of ' + chartTypes.join(', '))
+  if (!chartTypes.includes(type)) throw new Error('iOS.Chart type must be one of ' + chartTypes.join(', '))
   for (const [key, flag] of [['showGrid', showGrid], ['animate', animate], ['showLegend', showLegend]] as const)
-    if (typeof flag !== 'boolean') throw new Error('Swift.Chart ' + key + ' must be a boolean')`,
+    if (typeof flag !== 'boolean') throw new Error('iOS.Chart ' + key + ' must be a boolean')`,
   },
 ]

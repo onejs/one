@@ -199,6 +199,9 @@ class MirrorRecords {
   void record_refresh_release(int owner, const std::array<double, 7>& release);
   static constexpr size_t kSlotCount = 15;
   static constexpr size_t kPointerTime = 11, kPointerOriginX = 12, kPointerOriginY = 13, kPhase = 14;
+  static constexpr size_t kVersion = 3;
+  // a newly bound block: offset 0, zoom 1, no input sample or pointer time
+  static constexpr std::array<double, kSlotCount> kSeeds{0, 0, 1, 0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0};
   void set_edge_effect(int owner, const std::optional<edge_effect::State>& effect);
 
  private:

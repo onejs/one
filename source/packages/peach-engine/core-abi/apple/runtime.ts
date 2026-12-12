@@ -216,6 +216,7 @@ export function appleSDKPath(sdk: AppleSDK) {
 }
 
 function xcrun(sdk: AppleSDK, args: string[]) {
+  // runner-toolchain-platform: darwin
   return execFileSync('xcrun', ['--sdk', sdk, ...args], {
     encoding: 'utf8',
   }).trim()
@@ -223,6 +224,7 @@ function xcrun(sdk: AppleSDK, args: string[]) {
 
 export function appleToolchain(sdk: AppleSDK) {
   const xcode = /^Xcode (\S+)/.exec(
+    // runner-toolchain-platform: darwin
     execFileSync('xcodebuild', ['-version'], { encoding: 'utf8' }),
   )?.[1]
   if (!isXcodeVersion(xcode)) throw new Error('Unrecognized Xcode version: ' + xcode)

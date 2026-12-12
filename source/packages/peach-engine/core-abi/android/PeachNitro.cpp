@@ -1,4 +1,5 @@
 #include "PeachNitro.h"
+#include "PeachAdaptive.h"
 #include "../native/JscApiLock.h"
 #include "../native/jsi/JscRuntime.h"
 #include "HybridOneLaunchScreenSpec.hpp"
@@ -121,18 +122,35 @@ std::shared_ptr<Dispatcher> ThreadUtils::createUIThreadDispatcher() {
 }
 #endif
 
-namespace peach {
-std::unique_ptr<facebook::jsi::Runtime> installAndroidNitro(
-    JSGlobalContextRef context, std::function<void()> wake,
-    std::function<void(bool, bool)> splash) {
-  auto runtime = std::make_unique<JscRuntime>(context);
-  auto dispatcher = std::make_shared<Dispatcher>(context, std::move(wake));
-  margelo::nitro::install(*runtime, dispatcher);
+namespace {
+std::unique_ptr<facebook::jsi::Runtime> installed;
+
+void* install(JSGlobalContextRef context, void* host, void (*wake)(void*),
+    void (*splash)(void*, bool, bool), double width, double height, bool hasHingeSensor,
+    float hingeAngle) {
+  try {
+    auto runtime = std::make_unique<peach::JscRuntime>(context);
+    auto dispatcher = std::make_shared<Dispatcher>(context, [host, wake] { wake(host); });
+    margelo::nitro::install(*runtime, dispatcher);
 #ifndef PEACH_ANDROID_SHARED_NITRO
-  mainDispatcher = dispatcher;
+    mainDispatcher = dispatcher;
 #endif
-  margelo::nitro::HybridObjectRegistry::registerHybridObjectConstructor("OneLaunchScreen",
-      [splash = std::move(splash)] { return std::make_shared<LaunchScreen>(splash); });
-  return runtime;
+    margelo::nitro::HybridObjectRegistry::registerHybridObjectConstructor("OneLaunchScreen",
+        [host, splash] {
+          return std::make_shared<LaunchScreen>(
+              [host, splash](bool hold, bool fade) { splash(host, hold, fade); });
+        });
+    peach::registerAndroidAdaptive(context, width, height, hasHingeSensor, hingeAngle);
+    installed = std::move(runtime);
+    return installed.get();
+  } catch (const std::exception& error) {
+    __android_log_write(ANDROID_LOG_ERROR, "One", error.what());
+    return nullptr;
+  }
 }
+
+constexpr peach_android_nitro hooks{install, peach::updateAndroidAdaptiveWindow,
+    peach::updateAndroidAdaptiveHinge};
+
+[[gnu::constructor]] void registerNitro() { peach_android_set_nitro(&hooks); }
 }

@@ -1038,7 +1038,7 @@ void Arena::tap_down(Recognizer& r, const PointerEvent& event) {
   const int pointers = event.touches.empty() ? 1 : static_cast<int>(event.touches.size());
   r.max_pointers = std::max(r.max_pointers, pointers);
   r.last_pointer_count = pointers;
-  const double max_duration = pick(r.config.max_duration_ms, 500);
+  const double max_duration = pick(r.config.max_duration_ms, kTapMaxDurationMs);
   if (r.state == kBegan) {
     if (r.awaiting_next_tap) {
       r.awaiting_next_tap = false;
@@ -1075,10 +1075,9 @@ void Arena::tap_move(Recognizer& r, const PointerEvent& event) {
   }
   if (r.state != kBegan) return;
   const double dx = event.x - r.start_x, dy = event.y - r.start_y;
-  // android's ViewConfiguration touch slop is 8dp; UIKit's is 10pt
-  const double slop = r.config.fails_past_touch_slop ? (android_ ? 8 : 10) : kInfinity;
+  const double slop = r.config.fails_past_touch_slop ? touchSlop(android_) : kInfinity;
   if (std::hypot(dx, dy) > std::min(slop, pick(r.config.max_dist, kInfinity)) || std::fabs(dx) > pick(r.config.max_delta_x, kInfinity) ||
-      std::fabs(dy) > pick(r.config.max_delta_y, kInfinity) || now_ - r.start_t > pick(r.config.max_duration_ms, 500)) {
+      std::fabs(dy) > pick(r.config.max_delta_y, kInfinity) || now_ - r.start_t > pick(r.config.max_duration_ms, kTapMaxDurationMs)) {
     r.cleanup_consumed = false;
     cleanup(r);
     transition(r, kFailed, 1, event.x, event.y, kUnset);
@@ -1090,7 +1089,7 @@ void Arena::tap_up(Recognizer& r, const PointerEvent& event) {
   r.record(event);
   if (r.state != kBegan || !event.touches.empty()) return;
   const double dx = event.x - r.start_x, dy = event.y - r.start_y;
-  if (now_ - r.start_t > pick(r.config.max_duration_ms, 500) || std::hypot(dx, dy) > pick(r.config.max_dist, kInfinity) ||
+  if (now_ - r.start_t > pick(r.config.max_duration_ms, kTapMaxDurationMs) || std::hypot(dx, dy) > pick(r.config.max_dist, kInfinity) ||
       std::fabs(dx) > pick(r.config.max_delta_x, kInfinity) || std::fabs(dy) > pick(r.config.max_delta_y, kInfinity) ||
       r.max_pointers < pick(r.config.min_pointers, 1)) {
     r.cleanup_consumed = false;

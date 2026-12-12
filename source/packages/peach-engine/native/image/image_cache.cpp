@@ -51,17 +51,22 @@ void ImageCache::index(int id, bool add) {
   Key& k = keys_[id];
   if (k.indexed == add) return;
   k.indexed = add;
-  for (size_t end = k.text.find('#');; end = k.text.find('#', end + 1)) {
-    const std::string prefix = end == std::string::npos ? k.text : k.text.substr(0, end);
-    auto& ids = prefixes_[prefix];
+  const auto file = [&](std::unordered_map<std::string, std::vector<int>>& map,
+                        const std::string& prefix) {
+    auto& ids = map[prefix];
     if (add) {
       ids.push_back(id);
     } else {
       ids.erase(std::remove(ids.begin(), ids.end(), id), ids.end());
-      if (ids.empty()) prefixes_.erase(prefix);
+      if (ids.empty()) map.erase(prefix);
     }
+  };
+  for (size_t end = k.text.find('#');; end = k.text.find('#', end + 1)) {
+    file(prefixes_, end == std::string::npos ? k.text : k.text.substr(0, end));
     if (end == std::string::npos) break;
   }
+  if (const size_t source = k.text.find('\0'); source != std::string::npos)
+    file(header_sources_, k.text.substr(0, source));
 }
 
 void ImageCache::unhold(int id, int node_id) {
@@ -633,7 +638,7 @@ void ImageCache::detach(int id, uint32_t token) {
 
 void ImageCache::remove_cache(int id) {
   Key& k = keys_[id];
-  if (k.cache.image && release_image) release_image(k.cache.image);
+  if (k.cache.image && release_image) release_image(k.text, k.cache.image);
   k.cache.image = nullptr;
   cache_order_.erase(k.cache.order);
   k.in_cache = false;
@@ -655,10 +660,11 @@ void ImageCache::cache_insert(const std::string& key, double bytes, double pixel
   Key& k = keys_[id];
   if (k.in_pending) remove_pending(id);
   auto order = k.cache.order;
+  const bool imageChanged = k.cache.image != image;
   if (k.in_cache) {
     bytes_ -= k.cache.bytes;
     detach(id, k.cache.token);
-    if (k.cache.image && release_image) release_image(k.cache.image);
+    if (imageChanged && k.cache.image && release_image) release_image(k.text, k.cache.image);
   } else {
     order = cache_order_.insert(cache_order_.end(), id);
   }
@@ -675,7 +681,7 @@ void ImageCache::cache_insert(const std::string& key, double bytes, double pixel
   e.image = image;
   e.version = version;
   e.scale_present = scale_present;
-  if (image && retain_image) retain_image(image);
+  if (imageChanged && image && retain_image) retain_image(image);
   e.token = ++token_serial_;
   e.touch = ++touch_serial_;
   keys_[id].in_cache = true;
@@ -1091,11 +1097,16 @@ std::vector<std::string> ImageCache::prefix_keys(const std::string& prefix) cons
 // keys equal to a source or extending it past a '#' or a headers '\0'
 std::vector<std::string> ImageCache::source_keys(const std::string& uri, bool pending) const {
   std::vector<std::string> out;
-  for (const int id : pending ? pending_order_ : cache_order_) {
-    const std::string& text = keys_[id].text;
-    if (text.size() < uri.size() || text.compare(0, uri.size(), uri) != 0) continue;
-    if (text.size() == uri.size() || text[uri.size()] == '#' || text[uri.size()] == '\0')
-      out.push_back(text);
+  for (const auto* map : {&prefixes_, &header_sources_}) {
+    const auto it = map->find(uri);
+    if (it == map->end()) continue;
+    for (const int id : it->second) {
+      const Key& k = keys_[id];
+      const std::string& text = k.text;
+      if ((pending ? k.in_pending : k.in_cache) &&
+          (text.size() == uri.size() || text[uri.size()] == '#' || text[uri.size()] == '\0'))
+        out.push_back(text);
+    }
   }
   return out;
 }

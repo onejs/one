@@ -1,8 +1,10 @@
+import { styleField, enumMembers } from '@one/runtime/core/style/schema'
 import { wasmRuntime } from '@one/runtime/core/web/wasm-runtime'
 import { sampleValuesOnFrames } from '@one/runtime/value/client'
+import { readStyleRecord } from '@one/runtime/web/client'
 import { CommitOp } from '@one/runtime/web/commit'
 import { COMMIT_WORDS, Personality, PointerPhase } from '@one/runtime/web/coreContract'
-import { document, installDOMGlobals } from '@one/runtime/web/dom-window'
+import { installDOMGlobals } from '@one/runtime/web/dom-window'
 import {
   createRoot,
   onReactRenderError,
@@ -206,25 +208,72 @@ export async function mountHeadless(
     throw error
   }
 
+  function renderedText(node: PeachInstance): string {
+    if (node.nodeType !== 3) return node.children.map(renderedText).join('')
+    const text = node.textContent
+    const style = core.computedStyle?.(node.node)
+    if (!style) return text
+    const transform = readStyleRecord(style).find(
+      (entry) => entry.field === styleField('textTransform'),
+    )
+    switch (transform && enumMembers('textTransform')[transform.value[0]]) {
+      case 'uppercase':
+        return text.toUpperCase()
+      case 'lowercase':
+        return text.toLowerCase()
+      case 'capitalize':
+        return text.replace(/(^|\s)\p{L}/gu, (letter) => letter.toUpperCase())
+      default:
+        return text
+    }
+  }
+
+  function accessibleNodes() {
+    return root.accessibility().map(({ node, accessibility, details }) => {
+      const instance = root.getNode(node)
+      const name = details?.name ?? ''
+      const fromText =
+        instance &&
+        name &&
+        !accessibility?.label &&
+        !accessibility?.labelledBy?.length &&
+        instance.textContent.trim() === name
+      return {
+        instance,
+        accessibility,
+        name: fromText ? renderedText(instance).trim() : name,
+      }
+    })
+  }
+
   function matches(selector: Selector) {
     checkRenderError()
     if (!('text' in selector))
-      return root.accessibility().flatMap(({ node, accessibility, details }) => {
+      return accessibleNodes().flatMap(({ instance, accessibility, name }) => {
         const selected =
           'testId' in selector
             ? accessibility?.identifier === selector.testId
             : accessibility?.semanticRole ===
                 (selector.role === 'img' ? 'image' : selector.role) &&
-              (selector.name === undefined || details?.name === selector.name)
+              (selector.name === undefined || name === selector.name)
         if (!selected) return []
-        const instance = root.getNode(node)
         return instance ? [instance] : []
       })
-    return [...document.querySelectorAll('*')].filter(
-      (node) =>
-        node.textContent.trim() === selector.text &&
-        !node.children.some((child) => child.textContent.trim() === selector.text),
-    )
+    const normalize = (text: string) => text.replace(/\s+/g, ' ').trim()
+    const text = normalize(selector.text)
+    const found: PeachInstance[] = []
+    function visit(node: PeachInstance) {
+      if (['HEAD', 'SCRIPT', 'STYLE', 'NOSCRIPT'].includes(node.tagName)) return
+      const before = found.length
+      for (const child of node.children) if (child.nodeType !== 3) visit(child)
+      if (found.length === before && normalize(node.textContent) === text)
+        found.push(node)
+    }
+    for (const { node } of root.snapshot().children) {
+      const instance = root.getNode(node)
+      if (instance) visit(instance)
+    }
+    return found
   }
   function element(selector: Selector) {
     const nodes = matches(selector)
@@ -236,11 +285,9 @@ export async function mountHeadless(
   }
   return {
     accessibility() {
-      return root.accessibility().flatMap(({ accessibility, details }) => {
+      return accessibleNodes().flatMap(({ accessibility, name }) => {
         const role = accessibility?.semanticRole
-        return role
-          ? [{ role: role === 'image' ? 'img' : role, name: details?.name ?? '' }]
-          : []
+        return role ? [{ role: role === 'image' ? 'img' : role, name }] : []
       })
     },
     clock: {

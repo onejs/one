@@ -290,14 +290,6 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
           )
         )
           return { kind: 'file', path: join(abi, 'android/ui-codegen.ts') }
-        if (
-          /^(?:@react-native(?:-[^/]+)?\/|(?:@[^/]+\/)?react-native(?:[-/]|$))/.test(
-            specifier,
-          )
-        )
-          throw new Error(
-            `native.reactNative is false but ${importer} imports ${specifier}`,
-          )
       }
       if (specifier === 'one/markdown') {
         const markdown = onePackage.exports['./markdown']
@@ -428,6 +420,8 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
         const facade = resolveSdkFacade(specifier)
         if (facade) return { kind: 'file', path: facade }
       }
+      // nitro's optional worklets import must resolve as an app dependency
+      if (plain && specifier === 'react-native-worklets') return
       const hostPackage = resolveHostPackage(specifier)
       if (hostPackage) return { kind: 'file', path: hostPackage }
       const motion = resolveMotionImport(specifier, importer)
@@ -481,10 +475,20 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
         importer.includes('/react-native-webview/')
       )
         return { kind: 'file', path: join(here, 'native-webview-module.ts') }
-      if (specifier === 'react-native' && platform === 'android')
-        return { kind: 'file', path: join(abi, 'android/react-native.ts') }
       if (specifier === 'react-native')
-        return { kind: 'file', path: join(abi, 'react-native/native.ts') }
+        return {
+          kind: 'file',
+          path: plain
+            ? frameworkFile(
+                'packages/peach-engine/core-abi/react-native/native-modules.ts',
+              )
+            : join(
+                abi,
+                platform === 'android'
+                  ? 'android/react-native.ts'
+                  : 'react-native/native.ts',
+              ),
+        }
       const target = nativeImports.get(
         (specifier.split('/').at(-1) ?? '').replace(/\.js$/, ''),
       )

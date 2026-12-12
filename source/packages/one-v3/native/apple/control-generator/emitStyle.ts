@@ -2922,21 +2922,34 @@ ${styleFields
 
 extension View {
   public func oneNativeStyle(_ style: OneNativeStyle, emit: @escaping (String, String) -> Void = { _, _ in }) -> some View {
+    modifier(OneNativeStyleModifier(style: style, emit: emit))
+  }
+}
+
+// one modifier, so a body that passes an equal style keeps the built chain.
+// emit is the control model's method and reads its current handler when called,
+// so it stays out of the comparison.
+struct OneNativeStyleModifier: ViewModifier, Equatable {
+  let style: OneNativeStyle
+  let emit: (String, String) -> Void
+
+  static func == (lhs: Self, rhs: Self) -> Bool { lhs.style == rhs.style }
+
+  func body(content: Content) -> some View {
     if let animator = style.animator {
-      return AnyView(OneNativeAnimatedStyle(content: AnyView(self), animator: animator, emit: emit))
+      return AnyView(OneNativeAnimatedStyle(content: AnyView(content), animator: animator, emit: emit))
     }
-    var view = AnyView(self
-      .oneNativeFont(style)
-      .oneNativeForegroundStyle(style.foregroundStyle)
-      .oneNativeTint(style.tint)
-      .oneNativePadding(style)
-      .oneNativeFrame(style)
-      .oneNativeBackground(style.background)
-      .modifier(OneNativeGlassEffect(style: style))
-      .oneNativeCornerRadius(style.cornerRadius)
-      .oneNativeOpacity(style.opacity)
-      .oneNativeBorder(color: style.borderColor, width: style.borderWidth))
-    for pair in style.sdkModifiers {
+    return style.applyingBaseStyle(to: content)
+      .oneNativeSDKStyle(style.sdkModifiers, emit: emit)
+  }
+}
+
+extension AnyView {
+  func oneNativeSDKStyle(
+    _ modifiers: [[String]], emit: @escaping (String, String) -> Void = { _, _ in }
+  ) -> AnyView {
+    var view = self
+    for pair in modifiers {
       let name = pair[0]
       let value = pair[1]
       switch name {
@@ -2945,126 +2958,6 @@ ${generatedCalls}
       }
     }
     return view
-  }
-
-  @ViewBuilder fileprivate func oneNativeFont(_ style: OneNativeStyle) -> some View {
-    if let font = style.resolveFont() {
-      self.font(font)
-    } else {
-      self
-    }
-  }
-
-  @ViewBuilder fileprivate func oneNativeForegroundStyle(_ color: UIColor?) -> some View {
-    if let color = color {
-      self.foregroundStyle(Color(uiColor: color))
-    } else {
-      self
-    }
-  }
-
-  @ViewBuilder fileprivate func oneNativeTint(_ color: UIColor?) -> some View {
-    if let color = color {
-      self.tint(Color(uiColor: color))
-    } else {
-      self
-    }
-  }
-
-  @ViewBuilder fileprivate func oneNativePadding(_ style: OneNativeStyle) -> some View {
-    if let p = style.padding {
-      if p < 0 {
-        preconditionFailure("invalid padding: \\(p)")
-      }
-      self.padding(p)
-    } else if style.paddingTop != nil || style.paddingLeading != nil || style.paddingBottom != nil || style.paddingTrailing != nil {
-      let top = style.paddingTop ?? 0
-      let leading = style.paddingLeading ?? 0
-      let bottom = style.paddingBottom ?? 0
-      let trailing = style.paddingTrailing ?? 0
-      if top < 0 || leading < 0 || bottom < 0 || trailing < 0 {
-        preconditionFailure("invalid padding insets: (\\(top), \\(leading), \\(bottom), \\(trailing))")
-      }
-      self.padding(EdgeInsets(top: top, leading: leading, bottom: bottom, trailing: trailing))
-    } else {
-      self
-    }
-  }
-
-  @ViewBuilder fileprivate func oneNativeFrame(_ style: OneNativeStyle) -> some View {
-    let hasExact = style.width != nil || style.height != nil
-    let hasFlexible = style.minWidth != nil || style.idealWidth != nil || style.maxWidth != nil ||
-                      style.minHeight != nil || style.idealHeight != nil || style.maxHeight != nil
-    if hasExact && hasFlexible {
-      self.frame(
-        minWidth: style.minWidth,
-        idealWidth: style.idealWidth,
-        maxWidth: style.maxWidth,
-        minHeight: style.minHeight,
-        idealHeight: style.idealHeight,
-        maxHeight: style.maxHeight
-      ).frame(width: style.width, height: style.height)
-    } else if hasExact {
-      self.frame(width: style.width, height: style.height)
-    } else if hasFlexible {
-      self.frame(
-        minWidth: style.minWidth,
-        idealWidth: style.idealWidth,
-        maxWidth: style.maxWidth,
-        minHeight: style.minHeight,
-        idealHeight: style.idealHeight,
-        maxHeight: style.maxHeight
-      )
-    } else {
-      self
-    }
-  }
-
-  @ViewBuilder fileprivate func oneNativeBackground(_ color: UIColor?) -> some View {
-    if let color = color {
-      self.background(Color(uiColor: color))
-    } else {
-      self
-    }
-  }
-
-  @ViewBuilder fileprivate func oneNativeCornerRadius(_ radius: CGFloat?) -> some View {
-    if let radius = radius {
-      if radius < 0 {
-        preconditionFailure("invalid cornerRadius: \\(radius)")
-      }
-      self.clipShape(RoundedRectangle(cornerRadius: radius))
-    } else {
-      self
-    }
-  }
-
-  @ViewBuilder fileprivate func oneNativeOpacity(_ opacity: CGFloat?) -> some View {
-    if let opacity = opacity {
-      if opacity < 0.0 || opacity > 1.0 {
-        preconditionFailure("invalid opacity: \\(opacity)")
-      }
-      self.opacity(Double(opacity))
-    } else {
-      self
-    }
-  }
-
-  @ViewBuilder fileprivate func oneNativeBorder(color: UIColor?, width: CGFloat?) -> some View {
-    if let color = color {
-      let w = width ?? 1
-      if w < 0 {
-        preconditionFailure("invalid borderWidth: \\(w)")
-      }
-      self.border(Color(uiColor: color), width: w)
-    } else if let width = width {
-      if width < 0 {
-        preconditionFailure("invalid borderWidth: \\(width)")
-      }
-      self
-    } else {
-      self
-    }
   }
 }
 

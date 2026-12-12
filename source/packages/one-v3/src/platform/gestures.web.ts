@@ -161,7 +161,8 @@ class BrowserGestures {
     )
     document.defaultView?.addEventListener(
       'blur',
-      () => {
+      (event) => {
+        if (event.target !== event.currentTarget) return
         this.horizontalLock.clear()
         this.clearSafariListeners()
         this.arena.endWheel(false, performance.now())

@@ -26,7 +26,8 @@ import {
 } from './sdkFacadeGlobals'
 import { discoverOneSdkSelectionWithDiagnostics } from './sdkSelection'
 import {
-  discoverAppleNitroPackages,
+  discoverNitroPackages,
+  isNitroPackageFile,
   discoverOneLinkSet,
   discoverOneSdkFrameworks,
   discoverOneServices,
@@ -148,16 +149,32 @@ function verifyNativeModules(
   const appModules = appEntry ? reachableAppModules(modules, appEntry) : modules
   if (appEntry && appModules.length === 0)
     throw new Error(`native app entry was not bundled: ${appEntry}`)
-  for (const { id } of appModules) {
+  const byId = new Map(appModules.map((module) => [module.id, module]))
+  const importers = new Map<string, string[]>()
+  for (const { id, dependencies } of appModules)
+    for (const dependency of Object.values(dependencies))
+      importers.set(dependency, [...(importers.get(dependency) ?? []), id])
+  // Nitro packages reach react-native through the compatibility host; nothing else
+  // in a plain app may
+  const reached = new Set(
+    appEntry
+      ? [realpathSync(appEntry)]
+      : appModules.flatMap(({ id }) => (importers.has(id) ? [] : [id])),
+  )
+  for (const id of reached) {
+    if (isNitroPackageFile(id)) continue
+    for (const dependency of Object.values(byId.get(id)?.dependencies ?? {}))
+      reached.add(dependency)
+  }
+  for (const id of reached) {
     if (
-      reactNativeAdapters.some((prefix) => id.startsWith(prefix)) ||
-      reactNativePackage.test(id)
+      !isNitroPackageFile(id) &&
+      (reactNativeAdapters.some((prefix) => id.startsWith(prefix)) ||
+        reactNativePackage.test(id))
     ) {
-      const importers = appModules
-        .filter((module) => Object.values(module.dependencies).includes(id))
-        .map((module) => module.id)
+      const from = (importers.get(id) ?? []).filter((importer) => reached.has(importer))
       throw new Error(
-        `native.reactNative is false but the app bundles a React Native module: ${id}${importers.length ? `, imported by ${importers.join(', ')}` : ''}`,
+        `native.reactNative is false but the app bundles a React Native module: ${id}${from.length ? `, imported by ${from.join(', ')}` : ''}`,
       )
     }
   }
@@ -345,11 +362,11 @@ export async function bundleCoreApp({
     oneSdkFrameworks,
     oneSdkSelection,
     oneLinkSet,
-    appleNitroPackages:
-      (platform === 'macos' || platform === 'ios') &&
+    nitroPackages:
       nativeOptions &&
-      nativeOptions.reactNative === false
-        ? discoverAppleNitroPackages(inputs, platform)
+      nativeOptions.reactNative === false &&
+      (platform === 'ios' || platform === 'macos' || platform === 'android')
+        ? discoverNitroPackages(inputs, platform === 'android' ? 'android' : 'apple')
         : [],
     swiftPackages:
       platform === 'macos' || platform === 'ios'

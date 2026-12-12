@@ -1212,8 +1212,7 @@ struct peach_core_impl::LayerStream {
     if (ownVisible && peach_paint::cssHasForegroundFilter(slot) && !peach_paint::cssHasBackdropFilter(slot) &&
         (paint.size() < 8 || paint[6] != kPaintFilterFillItem)) {
       const auto kind = core->table->slot(slot).kind;
-      const auto* image = kind == PEACH_NODE_IMAGE ? resourceOf(core, imageShown(core, slot)) : nullptr;
-      if (kind == PEACH_NODE_BOX || (image && image->svg)) {
+      if (kind == PEACH_NODE_BOX || (kind == PEACH_NODE_IMAGE && resourceOf(core, imageShown(core, slot)))) {
         paintReadsStamp = true;
         paint.insert(paint.end(), {kPaintFilterImageItem, 1, d[kSelfGen]});
       }

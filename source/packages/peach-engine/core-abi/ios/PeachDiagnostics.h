@@ -51,11 +51,10 @@ enum class PeachDiagnosticKind : uint8_t {
   ReactPassEnd,
   ReactPassUs,
   MountBatch,
-  // elapsed milliseconds in the event timestamp and the remaining microseconds in its value.
+  // retired journal kinds keep their slots for older reports.
   ScrollPresentationTime,
   ScrollPresentationGap,
   ScrollPresentationLateUs,
-  // retired journal kinds keep their slots for older reports.
   ScrollSweepConfiguration,
   ScrollSweepConfigurationEnd,
   ScrollSweepFrame,

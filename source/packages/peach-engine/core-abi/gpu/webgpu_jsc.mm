@@ -67,6 +67,7 @@ struct Obj {
   // device extras
   JSObjectRef listeners = nullptr; PeachWebGPUPost post;
   bool borrowed = false;
+  std::atomic<unsigned> pendingPipelines{0};
   // texture extras
   uint32_t width = 0, height = 0, depth = 1, mips = 1, samples = 1; uint64_t usage = 0;
   // a canvas drawing buffer in an IOSurface (canvasSurfaceTexture); null for an ordinary texture
@@ -514,6 +515,9 @@ FN(deviceRemoveEventListener) {
 }
 void destroyDevice(Obj& device) {
   if (device.borrowed) return;
+  // dawn destroys under the device mutex, but an async pipeline needs that same
+  // mutex to finish. let the workers finish before entering Destroy.
+  while (unsigned pending = device.pendingPipelines.load()) device.pendingPipelines.wait(pending);
   if (gBeforeDeviceDestroy) gBeforeDeviceDestroy(device.device.Get());
   device.device.Destroy();
 }
@@ -810,8 +814,10 @@ FN(deviceCreateRenderPipeline) {
 }
 // dawn compiles on its worker threads and completes spontaneously; the promise settles in a task on the realm, and a
 // failure rejects with the GPUPipelineError reason a browser gives
-template <typename Pipeline> auto pipelineSettled(Deferred* d) {
-  return [d, post = gPost](wgpu::CreatePipelineAsyncStatus s, Pipeline pipeline, wgpu::StringView m) {
+template <typename Pipeline> auto pipelineSettled(Obj* device, Deferred* d) {
+  auto* pending = device->borrowed ? nullptr : &device->pendingPipelines;
+  if (pending) ++*pending;
+  return [d, pending, post = gPost](wgpu::CreatePipelineAsyncStatus s, Pipeline pipeline, wgpu::StringView m) {
     post([d, s, pipeline, msg = std::string(m.data, m.length)] {
       if (s != wgpu::CreatePipelineAsyncStatus::Success) {
         JSValueRef e = errorValue(msg);
@@ -823,12 +829,13 @@ template <typename Pipeline> auto pipelineSettled(Deferred* d) {
       else { o = make(K::ComputePipeline); o->computePipeline = pipeline; }
       settle(d, true, wrap(G, o));
     });
+    if (pending && --*pending == 0) pending->notify_one();
   };
 }
 FN(deviceCreateRenderPipelineAsync) {
   Arena A; auto desc = renderPipelineDesc(c, ARG(0), A);
   Deferred* d; JSObjectRef p = makePromise(c, &d);
-  SELF->device.CreateRenderPipelineAsync(&desc, wgpu::CallbackMode::AllowSpontaneous, pipelineSettled<wgpu::RenderPipeline>(d));
+  SELF->device.CreateRenderPipelineAsync(&desc, wgpu::CallbackMode::AllowSpontaneous, pipelineSettled<wgpu::RenderPipeline>(SELF, d));
   return p;
 }
 wgpu::ComputePipelineDescriptor computePipelineDesc(JSContextRef c, JSValueRef d, Arena& A) {
@@ -847,7 +854,7 @@ FN(deviceCreateComputePipeline) {
 FN(deviceCreateComputePipelineAsync) {
   Arena A; auto desc = computePipelineDesc(c, ARG(0), A);
   Deferred* d; JSObjectRef p = makePromise(c, &d);
-  SELF->device.CreateComputePipelineAsync(&desc, wgpu::CallbackMode::AllowSpontaneous, pipelineSettled<wgpu::ComputePipeline>(d));
+  SELF->device.CreateComputePipelineAsync(&desc, wgpu::CallbackMode::AllowSpontaneous, pipelineSettled<wgpu::ComputePipeline>(SELF, d));
   return p;
 }
 FN(deviceCreateCommandEncoder) {

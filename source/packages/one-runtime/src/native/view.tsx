@@ -7,7 +7,10 @@ import type { ForwardRefExoticComponent, RefAttributes } from 'react'
 
 type NativeViewProps = ViewProps &
   Omit<NativeAccessibilityProps, keyof ViewProps> &
-  Pick<BoxProps, 'focusInert' | 'hiddenDisplay' | 'nativeContainer'> & {
+  Pick<
+    BoxProps,
+    'focusInert' | 'pressKeepsFocus' | 'hiddenDisplay' | 'nativeContainer'
+  > & {
     __peachHiddenStyle?: ViewProps['style']
     styleBindings?: readonly StyleBinding[]
     leaf?: boolean

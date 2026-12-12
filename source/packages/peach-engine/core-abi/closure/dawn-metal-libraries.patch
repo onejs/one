@@ -1,13 +1,14 @@
-diff --git a/src/dawn/native/metal/ShaderModuleMTL.mm b/src/dawn/native/metal/ShaderModuleMTL.mm
 --- a/src/dawn/native/metal/ShaderModuleMTL.mm
 +++ b/src/dawn/native/metal/ShaderModuleMTL.mm
-@@ -28,7 +28,13 @@
+@@ -28,7 +28,15 @@
  #include "src/dawn/native/metal/ShaderModuleMTL.h"
  
  #include <tint/tint.h>
 +#include <TargetConditionals.h>
  
 +#if TARGET_OS_IOS
++#include <cstring>
++#include <dlfcn.h>
 +#include <CommonCrypto/CommonDigest.h>
 +#import <Foundation/Foundation.h>
 +#endif
@@ -15,7 +16,7 @@ diff --git a/src/dawn/native/metal/ShaderModuleMTL.mm b/src/dawn/native/metal/Sh
  #include <sstream>
  
  #include "dawn/platform/DawnPlatform.h"
-@@ -54,6 +60,36 @@
+@@ -54,6 +62,44 @@
  namespace dawn::native::metal {
  namespace {
  
@@ -23,8 +24,16 @@ diff --git a/src/dawn/native/metal/ShaderModuleMTL.mm b/src/dawn/native/metal/Sh
 +NSPRef<id<MTLLibrary>> LoadBundledLibrary(id<MTLDevice> device,
 +                                         const std::string& source,
 +                                         MTLCompileOptions* options) {
-+    static NSURL* const directory =
-+        [[[NSBundle mainBundle] URLForResource:@"PeachMetalLibraries" withExtension:nil] retain];
++    static NSURL* const directory = []() -> NSURL* {
++        Dl_info image{};
++        if (!dladdr(reinterpret_cast<const void*>(&LoadBundledLibrary), &image) || !image.dli_fname) {
++            return nil;
++        }
++        NSString* path = [[NSFileManager defaultManager]
++            stringWithFileSystemRepresentation:image.dli_fname length:std::strlen(image.dli_fname)];
++        NSBundle* bundle = [NSBundle bundleWithPath:path.stringByDeletingLastPathComponent];
++        return [[bundle URLForResource:@"PeachMetalLibraries" withExtension:nil] retain];
++    }();
 +    if (!directory) {
 +        return {};
 +    }
@@ -52,7 +61,7 @@ diff --git a/src/dawn/native/metal/ShaderModuleMTL.mm b/src/dawn/native/metal/Sh
  using OptionalVertexPullingTransformConfig = std::optional<tint::VertexPullingConfig>;
  
  #define MSL_COMPILATION_REQUEST_MEMBERS(X)                                           \
-@@ -568,12 +604,20 @@
+@@ -568,12 +614,20 @@
      NSError* error = nullptr;
  
      NSPRef<id<MTLLibrary>> library;
@@ -75,7 +84,7 @@ diff --git a/src/dawn/native/metal/ShaderModuleMTL.mm b/src/dawn/native/metal/Sh
      }
  
      if (error != nullptr) {
-@@ -586,7 +630,6 @@
+@@ -586,7 +640,6 @@
          // clang-format on
      }
      DAWN_ASSERT(library != nil);

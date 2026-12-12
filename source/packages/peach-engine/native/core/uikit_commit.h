@@ -91,7 +91,10 @@ static_assert(sizeof(InputTarget) == 8);
 // the process surface a later contents record names by image id
 struct Bitmap { uint32_t id, format, slot, revision; };
 struct BitmapRelease { uint32_t id, reserved; };
-enum class ContentsMode : uint32_t { stretch, nineSlice, tile, sourceRect, sourceRectNearest };
+enum class ContentsMode : uint32_t {
+  stretch, nineSlice, tile, sourceRect, sourceRectNearest,
+  stretchNearestMagnification, nineSliceNearestMagnification,
+};
 // an image node's layer contents drawn into its frame; bitmap 0 with a
 // nonempty UTF-8 live image URI appended selects a shared frame instead.
 struct BitmapContents {

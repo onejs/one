@@ -3,23 +3,26 @@ import {
   createContext,
   use,
   useCallback,
-  useContext,
   useLayoutEffect,
   useMemo,
   useState,
   type ComponentType,
 } from 'react'
+import {
+  NavigatorScreensContext,
+  SplitControlsContext,
+  type ScreenSet,
+  type SplitControls,
+} from './routeRenderContext'
 import { SafeAreaFrameContext } from './safeArea'
 import { SplitPathnameContext, splitRoot, type SplitRouteBinding } from './splitScope'
 import {
   NavigatorScreenListeners,
   Protected,
   Screen,
-  StackContext,
   useStackLayout,
   type LayoutNavigatorProps,
   type ScreenEntry,
-  type UseStackResult,
 } from './Stack'
 import {
   layoutInstanceId,
@@ -35,7 +38,7 @@ import type { RouteModule } from '@one/route-manifest'
 import type { RouteParams } from '@one/route-manifest/match'
 
 type Column = 'sidebar' | 'content' | 'detail'
-type ColumnVisibility = 'automatic' | 'all' | 'doubleColumn' | 'detailOnly'
+export type ColumnVisibility = 'automatic' | 'all' | 'doubleColumn' | 'detailOnly'
 
 interface SplitProps extends LayoutNavigatorProps {
   sidebar?: readonly string[] | string
@@ -47,25 +50,18 @@ interface SplitProps extends LayoutNavigatorProps {
   preferredCompactColumn?: Column
 }
 
-interface UseSplitResult extends UseStackResult {
-  collapsed: boolean
-  columnVisibility: ColumnVisibility
-  setColumnVisibility(visibility: ColumnVisibility): void
-  toggleSidebar(): void
-}
+export type SplitHostProps = ScreenSet &
+  SplitControls & {
+    sidebar: ScreenEntry[]
+    focusedSidebar: ScreenEntry | undefined
+    content: ScreenEntry | undefined
+    detail: ScreenEntry[]
+    compactColumn: Column
+    sidebarWidth: SplitProps['sidebarWidth']
+    preferredCompactColumn: Column
+    dismissTo(key: string, completedNatively?: boolean): void
+  }
 
-export type SplitHostProps = UseSplitResult & {
-  sidebar: ScreenEntry[]
-  focusedSidebar: ScreenEntry | undefined
-  content: ScreenEntry | undefined
-  detail: ScreenEntry[]
-  compactColumn: Column
-  sidebarWidth: SplitProps['sidebarWidth']
-  preferredCompactColumn: Column
-  dismissTo(key: string, completedNatively?: boolean): void
-}
-
-const SplitContext = /* @__PURE__ */ createContext<UseSplitResult | null>(null)
 export const SplitHostContext = /* @__PURE__ */ createContext<
   | {
       Host: ComponentType<SplitHostProps>
@@ -73,12 +69,6 @@ export const SplitHostContext = /* @__PURE__ */ createContext<
     }
   | undefined
 >(undefined)
-
-export function useSplit(): UseSplitResult {
-  const split = useContext(SplitContext)
-  if (!split) throw new Error('useSplit requires a mounted Split')
-  return split
-}
 
 type LatestSplitState = {
   layout: RouteModule
@@ -177,7 +167,7 @@ function LayoutSplit(props: SplitProps) {
     parentFocused,
     buildScreen,
   } = useStackLayout(props)
-  const host = useContext(SplitHostContext)
+  const host = use(SplitHostContext)
   const hasMediaQueries = typeof globalThis.window?.matchMedia === 'function'
   const webCollapsed = useCompactWebWindow(!host && hasMediaQueries)
   const width = host || hasMediaQueries ? 0 : (use(SafeAreaFrameContext)?.width ?? 0)
@@ -386,16 +376,15 @@ function LayoutSplit(props: SplitProps) {
       ...(wrappedContent && compactColumn !== 'sidebar' ? [wrappedContent] : []),
       ...wrappedDetail,
     ]
-    const split: UseSplitResult = {
+    const controls = { collapsed, columnVisibility, setColumnVisibility, toggleSidebar }
+    const navigator: ScreenSet = {
       screens,
       focused: screens.find((screen) => screen.key === focused.key) ?? focused,
-      collapsed,
-      columnVisibility,
-      setColumnVisibility,
-      toggleSidebar,
     }
     return {
-      split,
+      split: { screens: navigator.screens, focused: navigator.focused, ...controls },
+      controls,
+      navigator,
       all,
       wrappedSidebar,
       wrappedFocusedSidebar,
@@ -443,6 +432,8 @@ function LayoutSplit(props: SplitProps) {
   if (!model) return null
   const {
     split,
+    controls,
+    navigator,
     all,
     wrappedSidebar,
     wrappedFocusedSidebar,
@@ -455,8 +446,8 @@ function LayoutSplit(props: SplitProps) {
   } = model
   return (
     <SplitPathnameContext value={currentPathname}>
-      <SplitContext value={split}>
-        <StackContext value={split}>
+      <SplitControlsContext value={controls}>
+        <NavigatorScreensContext value={navigator}>
           <NavigatorScreenListeners screens={all} />
           <Host
             {...split}
@@ -469,8 +460,8 @@ function LayoutSplit(props: SplitProps) {
             preferredCompactColumn={preferredCompactColumn}
             dismissTo={dismissTo}
           />
-        </StackContext>
-      </SplitContext>
+        </NavigatorScreensContext>
+      </SplitControlsContext>
     </SplitPathnameContext>
   )
 }

@@ -19,6 +19,15 @@ extern "C" void peach_layout_dirty_mark(int32_t slot, int mask);
 
 namespace {
 
+void adoptFabricVisibility(peach_core_scene::NodeRecord& node, uint32_t hostFlags) {
+  using namespace peach_core_scene;
+  const bool suppressed = hostFlags & kNodeHostFabricDrawnByParent;
+  if (!suppressed && !(node.flags & kImportedFabricDrawnByParent)) return;
+  constexpr uint32_t fabricVisibility = kFabricDrawnByParent | kImportedFabricDrawnByParent;
+  node.flags = (node.flags & ~fabricVisibility) | (suppressed ? fabricVisibility : 0u);
+  node.write(kHidden, bool(hostFlags & kNodeHostIntrinsicHidden));
+}
+
 constexpr bool isIncrementalFullEventRecord(uint16_t type) {
   return type == PEACH_SCENE_MEDIA_INTENT ||
       type == PEACH_SCENE_GRAPH_PRESENTATION ||
@@ -537,6 +546,7 @@ void applyRecord(void* user, int slot, const Payload& payload, const uint8_t* by
       entry.flags = (entry.flags & ~(kRotationUsesArrivingFrame | kImportedReactChild)) |
           (node.hostFlags & kNodeHostRotationUsesArrivingFrame ? kRotationUsesArrivingFrame : 0u) |
           (node.hostFlags & kNodeHostReactAuthored ? kImportedReactChild : 0u);
+      adoptFabricVisibility(entry, node.hostFlags);
       const bool created = (payload.value & SceneImports::kNodeCreated) != 0;
       if (!created || (node.hostFlags & (kNodeHostPaper | kNodeHostAndroidLinearText |
                                          kNodeHostSvgColorUsesPaintOpacity)) ||
@@ -842,7 +852,12 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
   const bool storeFrameInline = freshTree && (fastApplyFlags & kFastSkipCreatedFrame) != 0;
   const bool directValidate = (fastApplyFlags & kFastDirectValidate) != 0;
   const bool stripRemote = (fastApplyFlags & kFastStripRemote) != 0;
-  const bool trackFullDigests = full && !retire && (fastApplyFlags & kFastIncrementalFull) != 0;
+  const bool trackDigests = (fastApplyFlags & kFastIncrementalFull) != 0;
+  const bool trackFullDigests = full && trackDigests;
+  const auto hashState = [](PacketNode& edit, const Record& record) {
+    edit.digest.records |= uint64_t{1} << record.type;
+    mixRecordDigest(edit.digest.a, edit.digest.b, record.type, record.bytes, record.length);
+  };
   size_t freshFrameCount = 0;
   if (freshTree && batch.operations > 64) {
     if (freshNodes_.capacity() < batch.operations / 8) freshNodes_.reserve(batch.operations / 8);
@@ -884,8 +899,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
         lastRemote = head.node;
       }
       auto& digestEdit = packetNodes_[lastNodeIndex];
-      digestEdit.stateRecords |= uint64_t{1} << head.type;
-      mixRecordDigest(digestEdit.digest.a, digestEdit.digest.b, head.type, record.bytes, record.length);
+      hashState(digestEdit, record);
       if (isUnsafeRemoteRefRecord(head.type)) digestEdit.hasUnsafeRemoteRef = true;
       else if (head.type == PEACH_SCENE_CSS_PAINT_PARENT && record.length == sizeof(peach_scene_css_paint_parent_record))
         digestEdit.cssPaintParentBytes = record.bytes;
@@ -1323,7 +1337,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
   std::vector<peach_node> retaggedNodes;
   size_t addedCount = 0;
   const bool canIncrementalFull = trackFullDigests && !fresh && !hasRetained &&
-      !previous.fullNodeDigests.empty();
+      !previous.nodeDigests.empty();
   bool incrementalFull = false;
   if (freshTree) {
     const size_t freshCount = freshNodes_.size();
@@ -1403,9 +1417,8 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
         auto& edit = packetNodes_[records[i].nodeIndex];
         if (edit.added || edit.hasUnsafeRemoteRef || !edit.old || table_.resolve(edit.old) < 0)
           continue;
-        edit.digest.records = edit.stateRecords;
-        const auto prevIt = previous.fullNodeDigests.find(edit.remote);
-        if (prevIt == previous.fullNodeDigests.end() || !(prevIt->second == edit.digest))
+        const auto prevIt = previous.nodeDigests.find(edit.remote);
+        if (prevIt == previous.nodeDigests.end() || !(prevIt->second == edit.digest))
           continue;
         if (edit.cssPaintParentBytes) {
           const auto proj = read<peach_scene_css_paint_parent_record>(edit.cssPaintParentBytes);
@@ -1438,6 +1451,8 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
       return PEACH_NODE_NONE;
     return edit.added ? edit.added : edit.old;
   };
+  const bool digestNewNodes = deltaTopology && addedCount && !hasRetained &&
+      skipNonVisual && stripRemote && trackDigests;
   const auto lookupNode = [&](peach_node remote) -> peach_node {
     if (const auto* edit = findPacketNode(remote)) return active(*edit);
     return !full && oldNodes ? oldNodes->get(remote) : PEACH_NODE_NONE;
@@ -1543,8 +1558,12 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
   } else {
   for (auto& record : records) {
     const uint16_t type = record.type;
-    if (type == PEACH_SCENE_RELEASE || type == PEACH_SCENE_NODE) continue;
-    const auto& nodeEdit = packetNodes_[record.nodeIndex];
+    if (type == PEACH_SCENE_RELEASE) continue;
+    auto& nodeEdit = packetNodes_[record.nodeIndex];
+    if (digestNewNodes && nodeEdit.added && type != PEACH_SCENE_CHILDREN &&
+        !isIncrementalFullEventRecord(type))
+      hashState(nodeEdit, record);
+    if (type == PEACH_SCENE_NODE) continue;
     if (nodeEdit.stateUnchanged && type != PEACH_SCENE_CHILDREN &&
         !isIncrementalFullEventRecord(type)) {
       record.unchanged = 1;
@@ -1681,6 +1700,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
               (node.hostFlags & kNodeHostRotationUsesArrivingFrame ? kRotationUsesArrivingFrame : 0u) |
               (node.hostFlags & kNodeHostReactAuthored ? kImportedReactChild : 0u) |
               (node.kind == PEACH_NODE_TEXT ? kTextHostRecord : 0u);
+          adoptFabricVisibility(entry, node.hostFlags);
           if (__builtin_expect((node.hostFlags & (kNodeHostPaper | kNodeHostAndroidLinearText |
                                  kNodeHostSvgColorUsesPaintOpacity)) ||
               node.fabricTextEpsilon != 0, 0)) {
@@ -1989,10 +2009,10 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
     const auto status = commit();
     if (status != PEACH_OK) return abandon(status);
     found->second.sequence = batch.sequence;
-    if (!found->second.fullNodeDigests.empty()) {
+    if (!found->second.nodeDigests.empty()) {
       for (const auto& edit : packetNodes_) {
         if (edit.records & ~(uint64_t{1} << PEACH_SCENE_CHILDREN))
-          found->second.fullNodeDigests.erase(edit.remote);
+          found->second.nodeDigests.erase(edit.remote);
       }
     }
     for (peach_node handle : scrollUpdates) updateScrollIndex(found->second, handle);
@@ -2197,23 +2217,28 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
     owner.nodes = {};
     owner.retained = {};
     owner.scrolls = {};
-    owner.fullNodeDigests.clear();
+    owner.nodeDigests.clear();
     owner.tags = {};
     owner.tagsDirty = false;
   }
   if (trackFullDigests) {
-    owner.fullNodeDigests.clear();
-    owner.fullNodeDigests.reserve(packetNodes_.size());
-    for (auto& edit : packetNodes_) {
-      if (edit.has(PEACH_SCENE_NODE)) {
-        edit.digest.records = edit.stateRecords;
-        owner.fullNodeDigests.emplace(edit.remote, edit.digest);
-      }
-    }
-  } else if (!owner.fullNodeDigests.empty()) {
+    owner.nodeDigests.clear();
+    owner.nodeDigests.reserve(packetNodes_.size());
     for (const auto& edit : packetNodes_) {
-      if (edit.has(PEACH_SCENE_RELEASE) || (edit.records & ~(uint64_t{1} << PEACH_SCENE_CHILDREN)))
-        owner.fullNodeDigests.erase(edit.remote);
+      if (edit.has(PEACH_SCENE_NODE)) owner.nodeDigests.emplace(edit.remote, edit.digest);
+    }
+  } else if (digestNewNodes || !owner.nodeDigests.empty()) {
+    // scroll offsets, input props and resolved paint references have receiver-side state.
+    constexpr uint64_t receiverState = (uint64_t{1} << PEACH_SCENE_SCROLL) |
+        (uint64_t{1} << PEACH_SCENE_SCROLL_POSITION) | (uint64_t{1} << PEACH_SCENE_GUEST_VIEW) |
+        (uint64_t{1} << PEACH_SCENE_CSS_PAINT_PARENT);
+    for (const auto& edit : packetNodes_) {
+      if (digestNewNodes && edit.added && edit.kind != PEACH_NODE_SCROLL &&
+          !(edit.digest.records & receiverState)) {
+        owner.nodeDigests.emplace(edit.remote, edit.digest);
+      } else if (edit.records & ~(uint64_t{1} << PEACH_SCENE_CHILDREN)) {
+        owner.nodeDigests.erase(edit.remote);
+      }
     }
   }
   if (!newRetained_.empty()) {

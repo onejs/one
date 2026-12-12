@@ -59,7 +59,7 @@ one build --target macos --outdir ./build-macos
 
 ### Android and Linux
 
-- **Android** (`--target android`, or `android-x86_64` for an x86_64 build): needs the Android SDK with `ANDROID_HOME` set, the NDK and JDK 17, and `native.app.android` in `one.config.ts`.
+- **Android** (`--target android`, or `android-x86_64` for an x86_64 emulator): builds on Linux x86_64, Windows through WSL 2 or an Apple Silicon Mac, and needs the Android SDK with `ANDROID_HOME` set, the NDK and JDK 17, and `native.app.android` in `one.config.ts`.
 - **Linux** (`--target linux`): needs the development packages for GTK 4.12 or later and libadwaita 1.4 or later, or for a Flatpak, the GNOME SDK matching the app's runtime.
 
 ## Add platform-specific UI

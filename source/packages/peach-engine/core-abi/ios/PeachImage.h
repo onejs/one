@@ -36,6 +36,8 @@ bool PeachImageIsScrolling();
 - (BOOL)preparePaintRasterImages:(int)slot background:(BOOL)background;
 - (void)prefetch:(NSArray<NSString*>*)urls width:(double)width height:(double)height;
 - (void)forget:(peach_node)node;
+// whether an image drawn inside `layer` is still decoding
+- (BOOL)decodingUnder:(CALayer*)layer;
 // cancels loads and stops reporting to the core before it is destroyed
 - (void)close;
 @end

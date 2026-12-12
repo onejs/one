@@ -9,6 +9,7 @@
 namespace peach_image {
 int cache_node_id(int slot, int tag);
 void queue_node(int slot);
+bool hasIndependentImageLifetime(const std::string& key);
 void* bind_imported_live_frame(int cacheId, std::string_view uri);
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
 bool bindRemoteSceneImage(int slot, int id);

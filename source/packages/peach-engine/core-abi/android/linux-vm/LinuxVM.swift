@@ -1,0 +1,142 @@
+// runs one Linux arm64 command on macOS in a Virtualization.framework VM booted from a
+// kernel that embeds init.c. the host directories the command names are shared at their
+// own paths, so it reads and writes the host's files directly; its stdout and stderr
+// stream back and its exit status is ours.
+// usage: one-linux-vm <kernel> <system root> <program> [arguments...]
+// /system in the guest links to <system root>/system, where the Android linker lives.
+// an x86_64 program runs through Rosetta, which the guest mounts from the "rosetta" share
+import Foundation
+import Virtualization
+
+let arguments = CommandLine.arguments
+guard arguments.count >= 4 else {
+  FileHandle.standardError.write(
+    "usage: one-linux-vm <kernel> <system root> <program> [arguments...]\n".data(using: .utf8)!)
+  exit(2)
+}
+let files = FileManager.default
+let kernel = URL(fileURLWithPath: arguments[1])
+let system = URL(fileURLWithPath: arguments[2]).appendingPathComponent("system").path
+let command = Array(arguments[3...])
+let cwd = files.currentDirectoryPath
+
+// every top-level directory a path in the command reaches, after the host's links
+func root(_ path: String) -> String? {
+  guard path.hasPrefix("/") else { return nil }
+  let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+  let component = resolved.split(separator: "/").first.map { "/" + $0 }
+  return component.flatMap { files.fileExists(atPath: $0) ? $0 : nil }
+}
+let paths = [cwd, system, NSTemporaryDirectory()] + command.map {
+  $0.hasPrefix("-") ? String($0.split(separator: "=", maxSplits: 1).last ?? "") : $0
+}
+let shares = Set(paths.compactMap(root)).sorted()
+
+// e_machine of an x86-64 ELF program
+let header = FileHandle(forReadingAtPath: command[0])?.readData(ofLength: 20) ?? Data()
+let x86 = header.count == 20 && header[18] == 0x3e && header[19] == 0
+if x86 {
+  switch VZLinuxRosettaDirectoryShare.availability {
+  case .installed: break
+  case .notInstalled:
+    FileHandle.standardError.write(
+      "one-linux-vm: install Rosetta to build for x86_64: softwareupdate --install-rosetta --agree-to-license\n"
+        .data(using: .utf8)!)
+    exit(1)
+  default:
+    FileHandle.standardError.write(
+      "one-linux-vm: this Mac cannot run x86_64 Linux programs\n".data(using: .utf8)!)
+    exit(1)
+  }
+}
+
+let request = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(
+  "one-linux-vm-" + UUID().uuidString)
+try files.createDirectory(at: request, withIntermediateDirectories: false)
+defer { try? files.removeItem(at: request) }
+func write(_ name: String, _ strings: [String]) throws {
+  try Data(strings.map { $0 + "\0" }.joined().utf8).write(
+    to: request.appendingPathComponent(name))
+}
+try write(
+  "mounts", shares.enumerated().flatMap { ["m\($0.offset)", $0.element] })
+try write(
+  "links",
+  ["/system", system]
+    + ["/tmp", "/var"].flatMap { link in
+      let target = URL(fileURLWithPath: link).resolvingSymlinksInPath().path
+      return target != link && shares.contains(root(target) ?? "") ? [link, target] : []
+    })
+if x86 { try Data().write(to: request.appendingPathComponent("rosetta")) }
+try write("argv", command)
+try write("env", ProcessInfo.processInfo.environment.map { "\($0.key)=\($0.value)" })
+try Data(cwd.utf8).write(to: request.appendingPathComponent("cwd"))
+try Data(String(Int(Date().timeIntervalSince1970)).utf8).write(
+  to: request.appendingPathComponent("time"))
+let log = request.appendingPathComponent("console")
+files.createFile(atPath: log.path, contents: nil)
+
+let configuration = VZVirtualMachineConfiguration()
+let boot = VZLinuxBootLoader(kernelURL: kernel)
+boot.commandLine = "console=hvc2 quiet panic=-1"
+configuration.bootLoader = boot
+configuration.cpuCount = max(
+  VZVirtualMachineConfiguration.minimumAllowedCPUCount,
+  min(ProcessInfo.processInfo.activeProcessorCount,
+    VZVirtualMachineConfiguration.maximumAllowedCPUCount))
+// the guest touches pages only as it uses them
+let megabyte: UInt64 = 1 << 20
+configuration.memorySize = max(
+  VZVirtualMachineConfiguration.minimumAllowedMemorySize,
+  min(ProcessInfo.processInfo.physicalMemory / 2 / megabyte * megabyte,
+    VZVirtualMachineConfiguration.maximumAllowedMemorySize))
+func port(_ handle: FileHandle) -> VZVirtioConsoleDeviceSerialPortConfiguration {
+  let port = VZVirtioConsoleDeviceSerialPortConfiguration()
+  port.attachment = VZFileHandleSerialPortAttachment(
+    fileHandleForReading: nil, fileHandleForWriting: handle)
+  return port
+}
+configuration.serialPorts = [
+  port(.standardOutput), port(.standardError), port(try FileHandle(forWritingTo: log)),
+]
+configuration.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
+configuration.directorySharingDevices = ([("one", request.path)] + shares.enumerated().map {
+  ("m\($0.offset)", $0.element)
+}).map { tag, path in
+  let device = VZVirtioFileSystemDeviceConfiguration(tag: tag)
+  device.share = VZSingleDirectoryShare(
+    directory: VZSharedDirectory(url: URL(fileURLWithPath: path), readOnly: false))
+  return device
+}
+if x86 {
+  let rosetta = VZVirtioFileSystemDeviceConfiguration(tag: "rosetta")
+  rosetta.share = try VZLinuxRosettaDirectoryShare()
+  configuration.directorySharingDevices.append(rosetta)
+}
+try configuration.validate()
+
+final class Stopped: NSObject, VZVirtualMachineDelegate {
+  func finish(_ error: Error?) -> Never {
+    let status = (try? String(contentsOf: request.appendingPathComponent("status"), encoding: .utf8))
+      .flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    if status == nil {
+      let console = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+      FileHandle.standardError.write(
+        "one-linux-vm: the Linux VM stopped without a status\(error.map { ": \($0)" } ?? "")\n\(console)"
+          .data(using: .utf8)!)
+    }
+    try? files.removeItem(at: request)
+    exit(status ?? 1)
+  }
+  func guestDidStop(_ virtualMachine: VZVirtualMachine) { finish(nil) }
+  func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) {
+    finish(error)
+  }
+}
+let stopped = Stopped()
+let machine = VZVirtualMachine(configuration: configuration)
+machine.delegate = stopped
+machine.start { result in
+  if case .failure(let error) = result { stopped.finish(error) }
+}
+dispatchMain()

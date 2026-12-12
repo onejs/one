@@ -218,6 +218,7 @@ export const FocusFlag = {
   activateSpace: 64,
   native: 128,
   closable: 256,
+  pressKeeps: 512,
 } as const
 export type PeachFocusChange = { previous: PeachNode; next: PeachNode; visible: boolean }
 // the app side of the core's focus owner

@@ -157,7 +157,7 @@ bool textStyleOwns(uint32_t f) {
          f == field("fontVariationSettings") ||
          f == field("textShadowOffset") || f == field("includeFontPadding") ||
          f == field("numberOfLines") || f == field("_hyphenationLocale") ||
-         f == field("_hyphenationFactor");
+         f == field("_hyphenationFactor") || f == field("_minimumScaleFactor");
 }
 
 bool textStyleValid(const peach_style_entry* entry, size_t count) {
@@ -167,7 +167,7 @@ bool textStyleValid(const peach_style_entry* entry, size_t count) {
   if (f == field("fontFamily") || f == field("fontVariationSettings") ||
       f == field("_hyphenationLocale"))
     return entry->unit == PEACH_STYLE_TEXT;
-  if (f == field("_hyphenationFactor"))
+  if (f == field("_hyphenationFactor") || f == field("_minimumScaleFactor"))
     return entry->unit == PEACH_STYLE_NUMBER && std::isfinite(entry->value[0]);
   if (decorationLength(f))
     return entry->unit == PEACH_STYLE_POINT || entry->unit == PEACH_STYLE_PERCENT;
@@ -219,6 +219,9 @@ void textStyleSet(DerivedStyleRecords* styles, const peach_style_entry* entry, s
       return;
     case field("_hyphenationFactor"):
       r.hyphenationFactor = present ? std::optional(value) : std::nullopt;
+      return;
+    case field("_minimumScaleFactor"):
+      r.minimumScaleFactor = present ? std::optional(value) : std::nullopt;
       return;
     case field("fontWeight"):
       r.hasFontWeight = entry->unit == PEACH_STYLE_NUMBER && value >= 1 && value <= 1000;
@@ -360,11 +363,6 @@ TextStyleSummary textStyleSummary(int slot) {
     text.fontFamily,
     text.hasTextAlign && text.textAlign == 3,
   };
-}
-
-TextHyphenationStyle textHyphenationStyle(int slot) {
-  const auto& text = textStyleRecord(slot);
-  return {text.hyphenationLocale, text.hyphenationFactor};
 }
 
 std::string_view textFontVariationSettings(int slot) {

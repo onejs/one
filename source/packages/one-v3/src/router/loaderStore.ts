@@ -7,7 +7,11 @@ import {
 import type { Entry, Location } from './navigation'
 import type { RouteModuleCache } from './routeModules'
 
-export type LoaderTransport = (location: Location, refetch?: number) => Promise<unknown>
+export type LoaderTransport = (
+  location: Location,
+  refetch?: number,
+  prefetch?: boolean,
+) => Promise<unknown>
 
 export class LoaderResponseError extends Error {
   constructor(
@@ -25,7 +29,7 @@ export interface LoaderTimingEntry {
   executionTime?: number
   totalTime?: number
   error?: string
-  source: 'preload' | 'initial' | 'refetch'
+  source: 'prefetch' | 'preload' | 'initial' | 'refetch'
 }
 
 const timingHistory: LoaderTimingEntry[] = []
@@ -111,6 +115,7 @@ export class LoaderStore {
   #history = new Map<string, () => void>()
   #historyEntries?: readonly Entry[]
   #requests = new Map<string, Promise<string | undefined>>()
+  #prefetches = new WeakSet<Promise<string | undefined>>()
   // spa shells whose layouts the document rendered and whose page data is still loading
   #shells = new Set<string>()
   #listeners = new Set<() => void>()
@@ -232,7 +237,11 @@ export class LoaderStore {
     if (!route) return
     const id = key(location)
     const pending = this.#requests.get(id)
-    if (pending) return pending
+    // a prefetch gives up quietly, so a navigation that joins one loads again if it fails
+    if (pending)
+      return source !== 'prefetch' && this.#prefetches.has(pending)
+        ? pending.catch(() => this.prepare(location, refetch, source))
+        : pending
     const previous = this.#results.get(id)
     if (
       previous?.state === 'idle' &&
@@ -251,6 +260,7 @@ export class LoaderStore {
     const request = this.#load(
       location,
       refetch || Boolean(previous?.error || previous?.redirected),
+      source === 'prefetch',
       timing,
     )
       .then((result) => {
@@ -293,11 +303,17 @@ export class LoaderStore {
           recordTiming(timing)
       })
     this.#requests.set(id, request)
+    if (source === 'prefetch') this.#prefetches.add(request)
     if (refetch) this.#publish(id, { matches: previous?.matches ?? [], state: 'loading' })
     return request
   }
 
-  async #load(location: Location, refetch: boolean, timing?: LoaderTimingEntry) {
+  async #load(
+    location: Location,
+    refetch: boolean,
+    prefetch: boolean,
+    timing?: LoaderTimingEntry,
+  ) {
     const route = location.match?.route
     if (!route) return readLoaderResult(undefined)
     const modules = await this.#modules.preload(route)
@@ -307,6 +323,7 @@ export class LoaderStore {
     const data = await this.#transport(
       location,
       refetch ? Date.now() + this.#refreshCount++ : undefined,
+      prefetch,
     )
     return readLoaderResult(data)
   }

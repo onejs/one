@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   copyFileSync,
   mkdirSync,
   mkdtempSync,
@@ -20,7 +21,7 @@ import {
 } from '@one/native-engine/json'
 import { oneRuntimePackageName } from '@one/native-engine/native-release'
 
-const runtimeFormat = 1
+const runtimeFormat = 2
 const androidTargets = ['android', 'android-x86_64'] as const
 const isTarget = jsonOneOf(androidTargets)
 type FileReference = { file: number }
@@ -31,11 +32,16 @@ type AndroidRuntimeManifest = {
   ndk: string
   template: FileReference
   compiler: FileReference
-  emulator: FileReference
+  // arm64 only: Linux runs the arm64 compiler under user-mode qemu (androidCompilerCommand)
+  emulator?: FileReference
+  // the arm64 Linux a macOS host boots to run the compiler (linux-vm/kernel.ts)
+  kernel: FileReference
   sysroot: (FileReference & { path: string })[]
   hosts: Record<string, FileReference>
   classes: FileReference
   archives: FileReference[]
+  // the Nitro add-on and the Nitro and react-android versions it links
+  nitro: FileReference & { version: string; reactNative: string }
   files: { name: string; sha256: string }[]
   features: string[]
 }
@@ -51,6 +57,16 @@ function isSysrootEntry(value: unknown): value is FileReference & { path: string
   return isFileReference(value) && 'path' in value && isSysrootPath(value.path)
 }
 
+function isNitroEntry(value: unknown): value is AndroidRuntimeManifest['nitro'] {
+  return (
+    isFileReference(value) &&
+    'version' in value &&
+    jsonString(value.version) &&
+    'reactNative' in value &&
+    jsonString(value.reactNative)
+  )
+}
+
 function isRuntimeFile(value: unknown): value is { name: string; sha256: string } {
   return jsonObject(value) && isRuntimeFileName(value.name) && isSha256(value.sha256)
 }
@@ -64,11 +80,15 @@ function isManifest(value: unknown): value is AndroidRuntimeManifest {
     jsonString(value.ndk) &&
     isFileReference(value.template) &&
     isFileReference(value.compiler) &&
-    isFileReference(value.emulator) &&
+    (value.target === 'android'
+      ? isFileReference(value.emulator)
+      : value.emulator === undefined) &&
+    isFileReference(value.kernel) &&
     jsonArray(value.sysroot, isSysrootEntry) &&
     jsonRecord(value.hosts, isFileReference) &&
     isFileReference(value.classes) &&
     jsonArray(value.archives, isFileReference) &&
+    isNitroEntry(value.nitro) &&
     jsonArray(value.files, isRuntimeFile) &&
     jsonArray(value.features, jsonString)
   )
@@ -96,12 +116,14 @@ export function writeAndroidRuntime(
   runtime: Pick<AndroidRuntimeManifest, 'target' | 'abi' | 'ndk' | 'features'> & {
     template: string
     compiler: string
-    emulator: string
+    emulator: string | undefined
+    kernel: string
     sysroot: string
     sysrootFiles: readonly string[]
     hosts: Readonly<Record<string, string>>
     classes: string
     archives: readonly string[]
+    nitro: { library: string; version: string; reactNative: string }
   },
 ) {
   const output = resolve(destination)
@@ -123,7 +145,8 @@ export function writeAndroidRuntime(
       ndk: runtime.ndk,
       template: saveFile(runtime.template),
       compiler: saveFile(runtime.compiler, 'bun'),
-      emulator: saveFile(runtime.emulator),
+      ...(runtime.emulator ? { emulator: saveFile(runtime.emulator) } : {}),
+      kernel: saveFile(runtime.kernel),
       sysroot: runtime.sysrootFiles.map((path) => ({
         ...saveFile(join(runtime.sysroot, path)),
         path,
@@ -133,6 +156,11 @@ export function writeAndroidRuntime(
       ),
       classes: saveFile(runtime.classes),
       archives: runtime.archives.map((path) => saveFile(path)),
+      nitro: {
+        ...saveFile(runtime.nitro.library),
+        version: runtime.nitro.version,
+        reactNative: runtime.nitro.reactNative,
+      },
       features: runtime.features,
       files,
     }
@@ -142,6 +170,23 @@ export function writeAndroidRuntime(
     rmSync(staging, { recursive: true, force: true })
   }
   return output
+}
+
+// a Linux x86_64 host runs the x86_64 Android Bun natively through the bionic loader, with
+// the library path scoped to that one command, and the arm64 one under user-mode qemu
+export function androidCompilerCommand(
+  sysroot: string,
+  bun: string,
+  emulator: string | undefined,
+): [string, ...string[]] {
+  return emulator
+    ? [emulator, '-L', sysroot, bun]
+    : [
+        '/usr/bin/env',
+        'LD_LIBRARY_PATH=' + join(sysroot, 'system/lib64'),
+        join(sysroot, 'system/bin/linker64'),
+        bun,
+      ]
 }
 
 export function androidRuntimeManifest(directory: string) {
@@ -160,6 +205,7 @@ export function readAndroidRuntime(
   target: AndroidRuntimeTarget,
   abi: string,
   work: string,
+  linuxVM: string,
 ) {
   const root = resolve(directory)
   const manifest = androidRuntimeManifest(root)
@@ -175,20 +221,24 @@ export function readAndroidRuntime(
     if (!found) throw new Error('Invalid One runtime file reference')
     return found
   }
-  // the emulator loads the compiler's bionic libraries from a system tree
+  // the compiler loads its bionic libraries from a system tree: on Linux through
+  // androidCompilerCommand, in the macOS VM through the kernel, which executes its linker
   const sysroot = join(work, 'android-sysroot')
   rmSync(sysroot, { recursive: true, force: true })
   for (const entry of manifest.sysroot) {
     const target = join(sysroot, entry.path)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(path(entry), target)
+    chmodSync(target, 0o755)
   }
-  const compiler: [string, ...string[]] = [
-    path(manifest.emulator),
-    '-L',
-    sysroot,
-    path(manifest.compiler),
-  ]
+  const compiler: [string, ...string[]] =
+    process.platform === 'darwin'
+      ? [linuxVM, path(manifest.kernel), sysroot, path(manifest.compiler)]
+      : androidCompilerCommand(
+          sysroot,
+          path(manifest.compiler),
+          manifest.emulator && path(manifest.emulator),
+        )
   return {
     ...manifest,
     template: path(manifest.template),
@@ -198,5 +248,6 @@ export function readAndroidRuntime(
     ),
     classes: path(manifest.classes),
     archives: manifest.archives.map(path),
+    nitro: { ...manifest.nitro, library: path(manifest.nitro) },
   }
 }

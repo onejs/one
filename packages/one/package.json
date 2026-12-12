@@ -1,6 +1,6 @@
 {
   "name": "one",
-  "version": "3.2.9",
+  "version": "3.3.0",
   "description": "The fastest cross-platform framework: native apps and the web from one binary.",
   "license": "MIT",
   "type": "module",

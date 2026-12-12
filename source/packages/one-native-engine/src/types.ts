@@ -69,6 +69,8 @@ export interface NativeDevHost {
   nativeRevision?: string
   reload: () => void
   error: (message: string) => void
+  // shows a development status such as a rebuild in progress; no text hides it
+  status?: (text?: string) => void
   evaluateChunk?: (code: string) => Promise<void>
   connectConsole?: (socket: WebSocket) => void
   onConnect?: (disconnect: () => void) => void
@@ -107,6 +109,7 @@ export interface NativeAotGraph {
 export type NativeUpdate =
   | { type: 'update'; bundle: NativeBundle }
   | { type: 'error'; message: string }
+  | { type: 'building' }
 
 declare global {
   var __oneNative: NativeRuntime

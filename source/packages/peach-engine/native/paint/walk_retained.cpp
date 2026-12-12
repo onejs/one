@@ -141,7 +141,15 @@ bool retainedStatic(const Walk& walk, int slot, double pathGen) {
     const int32_t* i = ints(slot);
     const double* d = doubles(slot);
     if (!classificationCurrent(walk, slot, pathGen)) return false;
-    if (peach_animation::drivesSlot(slot) || presentedSite(slot) || isChildMoving(slot) ||
+    // a moving child stays live in its parent, but can replay its own overview.
+    if (isChildMoving(slot)) {
+        if (walk.retaining || static_cast<size_t>(slot) >= retainedPaints.size()) return false;
+        const auto& records = retainedPaints[slot];
+        if (std::none_of(records.begin(), records.end(), [&](const auto& record) {
+                return record->overview && record->key[13] == (walk.flags & ~kRetainedFrameFlags);
+            })) return false;
+    }
+    if (peach_animation::drivesSlot(slot) || presentedSite(slot) ||
         peach_classic_layout::active(slot) || stretches(slot) ||
         peach_paint::nodeFacts(slot).displaced || peach_style_store::backdropRecord(slot).warp ||
         peach_paint::nodeFacts(slot).noteScale == peach_paint::CanvasNoteScale::anchor ||
@@ -1543,7 +1551,6 @@ struct OverviewCache {
     double bytes = 0;
     double fallbackBytes = 0;
     double rasterScale = 0;
-    double rasterZoom = 0;
     double dpr = 0;
     double paintEpoch = -1;
     // a cell may stand in for its changed content only while it is still on
@@ -1580,7 +1587,6 @@ struct OverviewCache {
         bytes = 0;
         cells.clear();
         rasterScale = 0;
-        rasterZoom = 0;
     }
 
     void clearFor(SkCanvas* canvas) {
@@ -1690,6 +1696,9 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
         return continuous && c.lastFrameMs >= cache.drawMs;
     };
     const bool moved = cache.hasLastMatrix && cache.lastMatrix != total;
+    const bool translating = moved &&
+            cache.lastMatrix.getScaleX() == total.getScaleX() &&
+            cache.lastMatrix.getScaleY() == total.getScaleY();
     cache.lastMatrix = total;
     cache.hasLastMatrix = true;
     const bool inMotion = cameraMotion || (walk.flags & kWalkAppMotion) != 0 || moved;
@@ -1704,6 +1713,12 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
         cache.dpr = walk.dpr;
     }
 
+    // a rim is one screen pixel. magnifying the old overview during a pan
+    // would expand it around the live image, which draws at display scale.
+    if (translating && zoom > kOverviewCreateMaxZoom && cache.rasterScale != totalScale) {
+        cache.clear();
+        cache.rasterScale = totalScale;
+    }
     const bool hasCells = !cache.cells.empty();
     const double maxUsableScale = inMotion && hasCells
             ? kOverviewReleaseZoom * dpr
@@ -1741,13 +1756,12 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                 : std::max(totalScale * 1.45, kOverviewIdleMinZoom * dpr);
         const double targetScale = std::clamp(desiredScale, totalScale, kOverviewCreateMaxZoom * dpr);
         cache.rasterScale = targetScale;
-        cache.rasterZoom = targetScale / dpr;
     } else if (!inMotion && !cache.fallbackCells.empty()) {
         cache.clearFallback();
     }
 
     const double rasterScale = cache.rasterScale;
-    const double rasterZoom = cache.rasterZoom;
+    const double rasterZoom = rasterScale / dpr;
     const size_t childCount = record.directChildren.size();
     cache.items.resize(childCount);
     cache.runs.clear();
@@ -1867,7 +1881,7 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
     }
     cache.boardSubOverlayHash = currentBoardSubOverlayHash;
     if (!hasAnyBigRun) return false;
-    if (inMotion && zoom > kOverviewCreateMaxZoom * 1.85) {
+    if (inMotion && totalScale != rasterScale && zoom > kOverviewCreateMaxZoom * 1.85) {
         constexpr uint32_t kOverviewMotionHandoffItems = 14;
         uint32_t visibleRunItems = 0;
         for (const auto& run : cache.runs) {

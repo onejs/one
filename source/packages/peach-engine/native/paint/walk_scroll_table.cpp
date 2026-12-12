@@ -847,7 +847,9 @@ struct FrameTable {
     // out under other roots
     double rootBounds = 0;
     double rootSubGen = 0;
+    uint64_t rootRevision = 0;
     uint64_t rootOrder = 0;
+    double outputVersion = 0;
     std::vector<int> portals;
 
     void release() {
@@ -988,7 +990,7 @@ bool tableVisit(Walk& walk, int slot, double childX, double childY, double txOff
 // drawn apart from the runs: by a visited node's own visit, a live op, or a
 // portal view's own pass. any other changed node misses
 std::vector<int> tableSubtreePending;
-bool tableSubtreeHolds(const FrameTable& table, int slot, double gen) {
+bool tableSubtreeHolds(const FrameTable& table, int slot, double gen, uint64_t revision) {
     std::vector<int>& pending = tableSubtreePending;
     pending.clear();
     for (int child = ints(slot)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling])
@@ -997,11 +999,13 @@ bool tableSubtreeHolds(const FrameTable& table, int slot, double gen) {
         const int at = pending.back();
         pending.pop_back();
         const double* d = doubles(at);
-        if (d[kSubGen] <= gen || (ints(at)[kFlags] & kPortalView) || table.visited.count(at) ||
+        if ((d[kSubGen] <= gen && peach_paint::retainedSubtreeRevision(at) <= revision) ||
+            (ints(at)[kFlags] & kPortalView) || table.visited.count(at) ||
             std::any_of(table.ops.begin(), table.ops.end(),
                         [at](const TableOp& op) { return op.slot == at; }))
             continue;
-        if (d[kSelfGen] > gen) return false;
+        if (d[kSelfGen] > gen || peach_backdrop::ownOutputVersion(at) > table.outputVersion)
+            return false;
         for (int child = ints(at)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling])
             pending.push_back(child);
     }
@@ -1015,11 +1019,14 @@ bool tableVisitCurrent(const FrameTable& table, size_t at) {
     if (peach_classic_layout::active(visit.slot)) return false;
     // a change under the node holds while its own classification does
     const double* d = doubles(visit.slot);
-    if (d[kSubGen] != visit.subGen) {
+    const auto revision = peach_paint::retainedSubtreeRevision(visit.slot);
+    if (d[kSubGen] != visit.subGen || revision != visit.revision) {
         if (d[kKindStamp] != table.stamps[at] ||
-            !tableSubtreeHolds(table, visit.slot, visit.subGen))
+            peach_backdrop::ownOutputVersion(visit.slot) > table.outputVersion ||
+            !tableSubtreeHolds(table, visit.slot, visit.subGen, visit.revision))
             return false;
         visit.subGen = d[kSubGen];
+        visit.revision = revision;
     }
     if (visit.boundsGen >= 0) return visitHolds(visit);
     visit.boundsGen = doubles(visit.slot)[kBoundsGen];
@@ -1032,7 +1039,9 @@ bool tableVisitChangedItself(const FrameTable& table, size_t at) {
     ScrollVisit visit = table.visits[at];
     visit.subGen = doubles(visit.slot)[kSubGen];
     visit.boundsGen = doubles(visit.slot)[kBoundsGen];
-    return !visitHolds(visit) || tableGeometry(visit.slot) != table.geometries[at];
+    visit.revision = peach_paint::retainedSubtreeRevision(visit.slot);
+    return peach_backdrop::ownOutputVersion(visit.slot) > table.outputVersion ||
+           !visitHolds(visit) || tableGeometry(visit.slot) != table.geometries[at];
 }
 
 // whether a layout change under the table's root since it recorded moved only
@@ -1079,8 +1088,10 @@ bool tableKeyHolds(FrameTable& table, const double* key, int slot) {
 bool tableVisitsCurrent(const FrameTable& table, int slot) {
     // a walk of the root's children alone never visits the root, so a child
     // that joins or shows under it moves only the root's subtree generation
-    if (!table.visited.count(slot) && doubles(slot)[kSubGen] != table.rootSubGen &&
-        !tableSubtreeHolds(table, slot, table.rootSubGen))
+    if (!table.visited.count(slot) &&
+        (doubles(slot)[kSubGen] != table.rootSubGen ||
+         peach_paint::retainedSubtreeRevision(slot) != table.rootRevision) &&
+        !tableSubtreeHolds(table, slot, table.rootSubGen, table.rootRevision))
         return false;
     for (size_t at = 0; at < table.visits.size(); at++)
         if (!tableVisitCurrent(table, at)) return false;
@@ -1183,6 +1194,7 @@ bool recordTable(Walk& walk, FrameTable& table, int slot, bool self, int level, 
                  double childY, double txOffX, double txOffY, const Clip* clip,
                  double pathGen) {
     if constexpr (!kClientPaintWalk) return false;
+    const double outputVersion = peach_backdrop::currentOutputVersion();
     double* stats = walk.retainedStats ? walk.retainedStats + kTableStats : nullptr;
     SkCanvas* target = walk.canvas;
     // record the whole surface so damage changes only clip the replay. a
@@ -1269,7 +1281,9 @@ bool recordTable(Walk& walk, FrameTable& table, int slot, bool self, int level, 
     }
     table.rootBounds = doubles(slot)[kBoundsGen];
     table.rootSubGen = doubles(slot)[kSubGen];
+    table.rootRevision = peach_paint::retainedSubtreeRevision(slot);
     table.rootOrder = orderRevisionAt(slot);
+    table.outputVersion = outputVersion;
     table.images = std::move(images);
     table.drawn = recording.drawn;
     table.valid = true;

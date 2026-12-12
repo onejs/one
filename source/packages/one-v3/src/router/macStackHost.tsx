@@ -36,7 +36,8 @@ import {
   type HeaderSearchOptions,
   type MenuEntry,
 } from './uikitStackTypes'
-import type { ScreenEntry, StackHostContext, UseStackResult } from './Stack'
+import type { ScreenSet } from './routeRenderContext'
+import type { ScreenEntry, StackHostContext } from './Stack'
 import type { PeachInstance } from '@one/runtime/web/react-client'
 
 type StackProps = ComponentProps<NonNullable<ContextType<typeof StackHostContext>>>
@@ -70,7 +71,7 @@ export function AppKitNavigatorScreens({
   screens,
   focused,
   screenViews,
-}: Pick<UseStackResult, 'screens' | 'focused'> & {
+}: ScreenSet & {
   screenViews?: { current: Map<string, PeachInstance> }
 }) {
   const hasNativeKept =

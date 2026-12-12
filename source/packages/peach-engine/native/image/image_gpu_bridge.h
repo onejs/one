@@ -10,6 +10,7 @@ template <typename T> class sk_sp;
 
 namespace peach_image {
 
+void retireCachedBitmap(const std::string& key, const SkImage* image);
 SkImage* sharedPixelImage(const peach_pixel_surface::Pin& pixels);
 sk_sp<SkImage> sharedPixelRaster(const peach_pixel_surface::Pin& pixels);
 bool publishNativeLiveImage(std::string_view channel, SkImage* image,
@@ -19,7 +20,11 @@ void visitNativeLiveFrames(int root, void* context,
                            void (*visit)(void*, std::string_view, SkImage*));
 std::string scopedLiveFrameChannel(std::string_view scope, std::string_view channel);
 bool installNativeLiveFrame(std::string_view channel, const uint8_t* bytes, uint32_t length,
-                            uint32_t width = 0, uint32_t height = 0, bool opaque = false);
+                            uint32_t width, uint32_t height, bool opaque,
+                            void (*damage)(void*, int slot), void* context);
+// an opaque image of a decoded video frame the browser copied into a texture.
+// takes the imported texture handle's reference whether or not it returns an image
+sk_sp<SkImage> liveTextureImage(void* texture, uint32_t width, uint32_t height);
 
 // publishes or clears (pixels == nullptr) a live frame directly from a retained
 // native pixel surface pin, invalidating native reader nodes and notifying the

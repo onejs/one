@@ -152,7 +152,7 @@ import type { StyleProp, ViewStyle } from 'react-native'
 export { InsideContainer, assertOneNativeChildren }
 
 const containers =
-  'Swift.HStack, Swift.VStack, Swift.ZStack, Swift.Form, Swift.Section, Swift.GlassEffect, Swift.GroupBox, Swift.ViewThatFits, Swift.GlassEffectContainer, Swift.List, Swift.ScrollView, Swift.LazyVStack, Swift.LazyHStack, Swift.LazyVGrid, Swift.LazyHGrid, Swift.Grid, Swift.GridRow, Swift.ControlGroup, Swift.DisclosureGroup, Swift.Link, Swift.Group, Swift.Overlay, Swift.SwipeActions, Swift.NavigationStack, Swift.Toolbar, or Swift.ToolbarItem'
+  'iOS.HStack, iOS.VStack, iOS.ZStack, iOS.Form, iOS.Section, iOS.GlassEffect, iOS.GroupBox, iOS.ViewThatFits, iOS.GlassEffectContainer, iOS.List, iOS.ScrollView, iOS.LazyVStack, iOS.LazyHStack, iOS.LazyVGrid, iOS.LazyHGrid, iOS.Grid, iOS.GridRow, iOS.ControlGroup, iOS.DisclosureGroup, iOS.Link, iOS.Group, iOS.Overlay, iOS.SwipeActions, iOS.NavigationStack, iOS.Toolbar, or iOS.ToolbarItem'
 
 function nativeEnvironmentProps({
   colorScheme,
@@ -175,7 +175,7 @@ function nativeEnvironmentProps({
   if (controlSize)
     assertSwiftUIValue('iOS.Form.controlSize', 'ControlSize', controlSize, iosVersion)
   if (locale !== undefined && (typeof locale !== 'string' || !locale.trim()))
-    throw new Error('Swift.Form locale must be a non-empty identifier')
+    throw new Error('iOS.Form locale must be a non-empty identifier')
   return {
     colorScheme: colorScheme ?? '',
     dynamicTypeSize: dynamicTypeSize ?? '',
@@ -193,17 +193,17 @@ function greedyContainer(children: ReactNode) {
     if (!isValidElement(child)) continue
     const name =
       child.type === Form
-        ? 'Swift.Form'
+        ? 'iOS.Form'
         : child.type === List
-          ? 'Swift.List'
+          ? 'iOS.List'
           : child.type === ScrollView
-            ? 'Swift.ScrollView'
+            ? 'iOS.ScrollView'
             : child.type === TabView
-              ? 'Swift.TabView'
+              ? 'iOS.TabView'
               : child.type === Pager
-                ? 'Swift.Pager'
+                ? 'iOS.Pager'
                 : child.type === NavigationStack
-                  ? 'Swift.NavigationStack'
+                  ? 'iOS.NavigationStack'
                   : null
     if (name) return name
   }
@@ -277,7 +277,7 @@ export function HStack({
       {...props}
       {...swiftStyleProps(swiftStyle)}
       style={[{ alignSelf: 'stretch' }, style]}
-      {...stackProps('Swift.HStack', hStackAlignments, alignment, spacing, children)}
+      {...stackProps('iOS.HStack', hStackAlignments, alignment, spacing, children)}
     >
       <InsideContainer value={true}>{children}</InsideContainer>
     </NativeHStack>
@@ -297,7 +297,7 @@ export function VStack({
       {...props}
       {...swiftStyleProps(swiftStyle)}
       style={[{ alignSelf: 'stretch' }, style]}
-      {...stackProps('Swift.VStack', vStackAlignments, alignment, spacing, children)}
+      {...stackProps('iOS.VStack', vStackAlignments, alignment, spacing, children)}
     >
       <InsideContainer value={true}>{children}</InsideContainer>
     </NativeVStack>
@@ -312,11 +312,9 @@ export function ZStack({
   ...props
 }: ZStackProps) {
   if (!zStackAlignments.includes(alignment))
-    throw new Error(
-      `Swift.ZStack alignment must be one of ${zStackAlignments.join(', ')}`,
-    )
-  assertNoGreedyContainer(children, 'Swift.ZStack')
-  assertOneNativeChildren(children, 'Swift.ZStack')
+    throw new Error(`iOS.ZStack alignment must be one of ${zStackAlignments.join(', ')}`)
+  assertNoGreedyContainer(children, 'iOS.ZStack')
+  assertOneNativeChildren(children, 'iOS.ZStack')
   return (
     <NativeZStack
       {...props}
@@ -332,7 +330,7 @@ export function ZStack({
 export function Spacer({ minLength = 0, style, swiftStyle, ...props }: SpacerProps) {
   const inside = useContext(InsideContainer)
   if (!Number.isFinite(minLength) || minLength < 0)
-    throw new Error('Swift.Spacer minLength must be a non-negative number')
+    throw new Error('iOS.Spacer minLength must be a non-negative number')
   return (
     <NativeSpacer
       {...props}
@@ -359,8 +357,8 @@ export function Form({
   ...props
 }: FormProps) {
   if (!formSizings.includes(sizing))
-    throw new Error(`Swift.Form sizing must be one of ${formSizings.join(', ')}`)
-  assertOneNativeChildren(children, 'Swift.Form')
+    throw new Error(`iOS.Form sizing must be one of ${formSizings.join(', ')}`)
+  assertOneNativeChildren(children, 'iOS.Form')
   return (
     // sizing is structural: a remount keeps a fill form from inheriting a content
     // height Yoga pinned, and a content form from inheriting a fill box.
@@ -395,8 +393,8 @@ export function Section({
   ...props
 }: SectionProps) {
   if (typeof title !== 'string' || typeof footer !== 'string')
-    throw new Error('Swift.Section title and footer must be strings')
-  assertOneNativeChildren(children, 'Swift.Section')
+    throw new Error('iOS.Section title and footer must be strings')
+  assertOneNativeChildren(children, 'iOS.Section')
   return (
     <NativeSection
       {...props}
@@ -426,8 +424,8 @@ export function List({
       selection.some((value) => typeof value !== 'string') ||
       new Set(selection).size !== selection.length)
   )
-    throw new Error('Swift.List selection must contain unique string tags')
-  assertOneNativeChildren(children, 'Swift.List')
+    throw new Error('iOS.List selection must contain unique string tags')
+  assertOneNativeChildren(children, 'iOS.List')
   return (
     <NativeList
       {...props}
@@ -443,7 +441,7 @@ export function List({
           next.some((value) => typeof value !== 'string') ||
           new Set(next).size !== next.length
         )
-          throw new Error('Swift.List received an invalid native selection')
+          throw new Error('iOS.List received an invalid native selection')
         onSelectionChange?.(next)
       }}
     >
@@ -467,20 +465,20 @@ function outlineRows<Item extends object>(
     const raw: unknown = Reflect.get(item, idKey)
     if (typeof raw !== 'string' && typeof raw !== 'number')
       throw new Error(
-        `Swift.OutlineGroup item ids must be strings or numbers; ${String(idKey)} is ${typeof raw}`,
+        `iOS.OutlineGroup item ids must be strings or numbers; ${String(idKey)} is ${typeof raw}`,
       )
     const id = String(raw)
     if (seen.has(id))
-      throw new Error(`Swift.OutlineGroup item id ${id} appears twice in the tree`)
+      throw new Error(`iOS.OutlineGroup item id ${id} appears twice in the tree`)
     seen.add(id)
     const content = row(item)
-    assertOneNativeChildren(content, 'Swift.OutlineGroup')
+    assertOneNativeChildren(content, 'iOS.OutlineGroup')
     rows.push({ id, content })
     const next = item[childrenKey]
     if (next === undefined || next === null) return { id, children: null }
     if (!Array.isArray(next))
       throw new Error(
-        `Swift.OutlineGroup ${String(childrenKey)} must be an array of items or null`,
+        `iOS.OutlineGroup ${String(childrenKey)} must be an array of items or null`,
       )
     return { id, children: outlineRows(next, idKey, childrenKey, row, seen, rows) }
   })
@@ -500,13 +498,13 @@ export function OutlineGroup<Item extends object>({
 }: OutlineGroupProps<Item>) {
   if (typeof children !== 'function')
     throw new Error(
-      'Swift.OutlineGroup takes a render function of its item; pass (item) => content',
+      'iOS.OutlineGroup takes a render function of its item; pass (item) => content',
     )
   if (!Array.isArray(data))
-    throw new Error('Swift.OutlineGroup data must be an array of items')
+    throw new Error('iOS.OutlineGroup data must be an array of items')
   if (childrenKey === undefined)
     throw new Error(
-      "Swift.OutlineGroup needs childrenKey, the property holding each item's child items",
+      "iOS.OutlineGroup needs childrenKey, the property holding each item's child items",
     )
   const rows: { id: string; content: ReactNode }[] = []
   const tree = outlineRows(data, idKey ?? 'id', childrenKey, children, new Set(), rows)
@@ -547,14 +545,12 @@ export function Canvas({
   )
   if (typeof children !== 'function')
     throw new Error(
-      'Swift.Canvas takes a render function of the context and size; pass (context, size) => void',
+      'iOS.Canvas takes a render function of the context and size; pass (context, size) => void',
     )
   if (typeof opaque !== 'boolean' || typeof rendersAsynchronously !== 'boolean')
-    throw new Error('Swift.Canvas opaque and rendersAsynchronously must be booleans')
+    throw new Error('iOS.Canvas opaque and rendersAsynchronously must be booleans')
   if (!canvasColorModes.includes(colorMode))
-    throw new Error(
-      `Swift.Canvas colorMode must be one of ${canvasColorModes.join(', ')}`,
-    )
+    throw new Error(`iOS.Canvas colorMode must be one of ${canvasColorModes.join(', ')}`)
   return (
     <NativeCanvas
       {...props}
@@ -572,7 +568,7 @@ export function Canvas({
           width < 0 ||
           height < 0
         )
-          throw new Error('Swift.Canvas emitted an invalid size')
+          throw new Error('iOS.Canvas emitted an invalid size')
         setSize((current) =>
           current !== null && current.width === width && current.height === height
             ? current
@@ -600,34 +596,34 @@ export function Table<Item extends object>({
 }: TableProps<Item>) {
   if (typeof children !== 'function')
     throw new Error(
-      'Swift.Table takes a render function of its item and column; pass (item, column) => content',
+      'iOS.Table takes a render function of its item and column; pass (item, column) => content',
     )
-  if (!Array.isArray(data)) throw new Error('Swift.Table data must be an array of items')
+  if (!Array.isArray(data)) throw new Error('iOS.Table data must be an array of items')
   if (!Array.isArray(columns) || columns.length === 0)
-    throw new Error('Swift.Table columns must be a non-empty array of { id, title }')
+    throw new Error('iOS.Table columns must be a non-empty array of { id, title }')
   const columnIds = new Set<string>()
   for (const column of columns) {
     if (typeof column.id !== 'string' || !column.id)
-      throw new Error('Swift.Table column ids must be non-empty strings')
+      throw new Error('iOS.Table column ids must be non-empty strings')
     if (typeof column.title !== 'string' || !column.title)
-      throw new Error(`Swift.Table column ${column.id} needs a non-empty title`)
+      throw new Error(`iOS.Table column ${column.id} needs a non-empty title`)
     if (columnIds.has(column.id))
-      throw new Error(`Swift.Table column id ${column.id} appears twice`)
+      throw new Error(`iOS.Table column id ${column.id} appears twice`)
     columnIds.add(column.id)
   }
   const sortable = onSortChange !== undefined
   if (sortable && sort === undefined)
     throw new Error(
-      'Swift.Table onSortChange needs sort, the sorted column or null for none',
+      'iOS.Table onSortChange needs sort, the sorted column or null for none',
     )
   if (!sortable && sort !== undefined)
-    throw new Error('Swift.Table sort needs onSortChange, which makes the headers sort')
+    throw new Error('iOS.Table sort needs onSortChange, which makes the headers sort')
   if (sort) {
     if (!columnIds.has(sort.column))
-      throw new Error(`Swift.Table sort column ${sort.column} is not one of its columns`)
+      throw new Error(`iOS.Table sort column ${sort.column} is not one of its columns`)
     if (!tableSortDirections.includes(sort.direction))
       throw new Error(
-        `Swift.Table sort direction must be one of ${tableSortDirections.join(', ')}`,
+        `iOS.Table sort direction must be one of ${tableSortDirections.join(', ')}`,
       )
   }
   const controlled = useControlled<{
@@ -644,7 +640,7 @@ export function Table<Item extends object>({
       !('ascending' in next) ||
       typeof next.ascending !== 'boolean'
     )
-      throw new Error('Swift.Table emitted an invalid sort')
+      throw new Error('iOS.Table emitted an invalid sort')
     const change: TableSort = {
       column: next.column,
       direction: next.ascending ? 'ascending' : 'descending',
@@ -657,10 +653,10 @@ export function Table<Item extends object>({
     const raw: unknown = Reflect.get(item, key)
     if (typeof raw !== 'string' && typeof raw !== 'number')
       throw new Error(
-        `Swift.Table item ids must be strings or numbers; ${String(key)} is ${typeof raw}`,
+        `iOS.Table item ids must be strings or numbers; ${String(key)} is ${typeof raw}`,
       )
     const id = String(raw)
-    if (ids.has(id)) throw new Error(`Swift.Table item id ${id} appears twice`)
+    if (ids.has(id)) throw new Error(`iOS.Table item id ${id} appears twice`)
     ids.add(id)
     return { id, item }
   })
@@ -689,7 +685,7 @@ export function Table<Item extends object>({
       {rows.flatMap(({ id, item }) =>
         columns.map((column) => {
           const content = children(item, column)
-          assertOneNativeChildren(content, 'Swift.Table')
+          assertOneNativeChildren(content, 'iOS.Table')
           return (
             <NativeTableCell
               key={`${id}\u0000${column.id}`}
@@ -714,8 +710,8 @@ export function ScrollView({
   ...props
 }: ScrollViewProps) {
   if (!scrollViewAxes.includes(axes))
-    throw new Error(`Swift.ScrollView axes must be one of ${scrollViewAxes.join(', ')}`)
-  assertOneNativeChildren(children, 'Swift.ScrollView')
+    throw new Error(`iOS.ScrollView axes must be one of ${scrollViewAxes.join(', ')}`)
+  assertOneNativeChildren(children, 'iOS.ScrollView')
   return (
     <NativeScrollView
       {...props}
@@ -755,7 +751,7 @@ function scrollViewReader() {
     scrollTo(id, anchor) {
       if (building)
         throw new Error(
-          'Swift.ScrollViewProxy.scrollTo cannot run while Swift.ScrollViewReader builds its content; call it from an event handler or effect',
+          'Swift.ScrollViewProxy.scrollTo cannot run while iOS.ScrollViewReader builds its content; call it from an event handler or effect',
         )
       if (typeof id !== 'string')
         throw new Error(
@@ -764,7 +760,7 @@ function scrollViewReader() {
       const point = anchor == null ? null : unitPoint(anchor)
       if (!host)
         throw new Error(
-          'Swift.ScrollViewProxy.scrollTo needs its Swift.ScrollViewReader mounted',
+          'Swift.ScrollViewProxy.scrollTo needs its iOS.ScrollViewReader mounted',
         )
       ScrollViewReaderCommands.scrollTo(
         host,
@@ -799,10 +795,10 @@ export function ScrollViewReader({
   const [reader] = useState(scrollViewReader)
   if (typeof children !== 'function')
     throw new Error(
-      'Swift.ScrollViewReader takes a render function of its proxy; pass (proxy) => content',
+      'iOS.ScrollViewReader takes a render function of its proxy; pass (proxy) => content',
     )
   const content = reader.build(children)
-  assertOneNativeChildren(content, 'Swift.ScrollViewReader')
+  assertOneNativeChildren(content, 'iOS.ScrollViewReader')
   return (
     <NativeScrollViewReader
       {...props}
@@ -825,11 +821,11 @@ export function LazyVStack({
 }: LazyVStackProps) {
   if (!lazyVStackAlignments.includes(alignment))
     throw new Error(
-      `Swift.LazyVStack alignment must be one of ${lazyVStackAlignments.join(', ')}`,
+      `iOS.LazyVStack alignment must be one of ${lazyVStackAlignments.join(', ')}`,
     )
   if (spacing !== undefined && (!Number.isFinite(spacing) || spacing < 0))
-    throw new Error('Swift.LazyVStack spacing must be a non-negative number')
-  assertOneNativeChildren(children, 'Swift.LazyVStack')
+    throw new Error('iOS.LazyVStack spacing must be a non-negative number')
+  assertOneNativeChildren(children, 'iOS.LazyVStack')
   return (
     <NativeLazyVStack
       {...props}
@@ -853,11 +849,11 @@ export function LazyHStack({
 }: LazyHStackProps) {
   if (!lazyHStackAlignments.includes(alignment))
     throw new Error(
-      `Swift.LazyHStack alignment must be one of ${lazyHStackAlignments.join(', ')}`,
+      `iOS.LazyHStack alignment must be one of ${lazyHStackAlignments.join(', ')}`,
     )
   if (spacing !== undefined && (!Number.isFinite(spacing) || spacing < 0))
-    throw new Error('Swift.LazyHStack spacing must be a non-negative number')
-  assertOneNativeChildren(children, 'Swift.LazyHStack')
+    throw new Error('iOS.LazyHStack spacing must be a non-negative number')
+  assertOneNativeChildren(children, 'iOS.LazyHStack')
   return (
     <NativeLazyHStack
       {...props}
@@ -881,16 +877,16 @@ export function LazyVGrid({
   ...props
 }: LazyVGridProps) {
   if (!gridHorizontalAlignments.includes(alignment))
-    throw new Error('Swift.LazyVGrid alignment must be leading, center, or trailing')
-  assertOneNativeChildren(children, 'Swift.LazyVGrid')
+    throw new Error('iOS.LazyVGrid alignment must be leading, center, or trailing')
+  assertOneNativeChildren(children, 'iOS.LazyVGrid')
   return (
     <NativeLazyVGrid
       {...props}
       {...swiftStyleProps(swiftStyle)}
       style={[{ alignSelf: 'stretch' }, style]}
-      columns={gridItems(columns, 'Swift.LazyVGrid')}
+      columns={gridItems(columns, 'iOS.LazyVGrid')}
       alignment={alignment}
-      spacing={gridSpacing(spacing, 'Swift.LazyVGrid')}
+      spacing={gridSpacing(spacing, 'iOS.LazyVGrid')}
     >
       <InsideContainer value={true}>{children}</InsideContainer>
     </NativeLazyVGrid>
@@ -907,16 +903,16 @@ export function LazyHGrid({
   ...props
 }: LazyHGridProps) {
   if (!gridVerticalAlignments.includes(alignment))
-    throw new Error('Swift.LazyHGrid alignment must be a SwiftUI VerticalAlignment')
-  assertOneNativeChildren(children, 'Swift.LazyHGrid')
+    throw new Error('iOS.LazyHGrid alignment must be a SwiftUI VerticalAlignment')
+  assertOneNativeChildren(children, 'iOS.LazyHGrid')
   return (
     <NativeLazyHGrid
       {...props}
       {...swiftStyleProps(swiftStyle)}
       style={[{ alignSelf: 'stretch' }, style]}
-      rows={gridItems(rows, 'Swift.LazyHGrid')}
+      rows={gridItems(rows, 'iOS.LazyHGrid')}
       alignment={alignment}
-      spacing={gridSpacing(spacing, 'Swift.LazyHGrid')}
+      spacing={gridSpacing(spacing, 'iOS.LazyHGrid')}
     >
       <InsideContainer value={true}>{children}</InsideContainer>
     </NativeLazyHGrid>
@@ -933,16 +929,16 @@ export function Grid({
   ...props
 }: GridProps) {
   if (!gridAlignments.includes(alignment))
-    throw new Error('Swift.Grid alignment must be a SwiftUI Alignment')
-  assertOneNativeChildren(children, 'Swift.Grid')
+    throw new Error('iOS.Grid alignment must be a SwiftUI Alignment')
+  assertOneNativeChildren(children, 'iOS.Grid')
   return (
     <NativeGrid
       {...props}
       {...swiftStyleProps(swiftStyle)}
       style={[{ alignSelf: 'stretch' }, style]}
       alignment={alignment}
-      horizontalSpacing={gridSpacing(horizontalSpacing, 'Swift.Grid horizontal')}
-      verticalSpacing={gridSpacing(verticalSpacing, 'Swift.Grid vertical')}
+      horizontalSpacing={gridSpacing(horizontalSpacing, 'iOS.Grid horizontal')}
+      verticalSpacing={gridSpacing(verticalSpacing, 'iOS.Grid vertical')}
     >
       <InsideContainer value={true}>{children}</InsideContainer>
     </NativeGrid>
@@ -957,8 +953,8 @@ export function GridRow({
   ...props
 }: GridRowProps) {
   if (alignment !== undefined && !gridVerticalAlignments.includes(alignment))
-    throw new Error('Swift.GridRow alignment must be a SwiftUI VerticalAlignment')
-  assertOneNativeChildren(children, 'Swift.GridRow')
+    throw new Error('iOS.GridRow alignment must be a SwiftUI VerticalAlignment')
+  assertOneNativeChildren(children, 'iOS.GridRow')
   return (
     <NativeGridRow
       {...props}
@@ -986,7 +982,7 @@ export function LabeledContent({
     systemImage,
     hasChildren: Children.toArray(children).length > 0,
   })
-  assertOneNativeChildren(children, 'Swift.LabeledContent')
+  assertOneNativeChildren(children, 'iOS.LabeledContent')
   return (
     <NativeLabeledContent
       {...props}
@@ -1010,7 +1006,7 @@ export function GroupBox({
 }: GroupBoxProps) {
   if (label !== undefined && typeof label !== 'string')
     throw new Error('GroupBox label must be a string when provided')
-  assertOneNativeChildren(children, 'Swift.GroupBox')
+  assertOneNativeChildren(children, 'iOS.GroupBox')
   return (
     <NativeGroupBox
       {...props}
@@ -1031,13 +1027,11 @@ export function ViewThatFits({
   ...props
 }: ViewThatFitsProps) {
   if (swiftSystemVersion() < 16)
-    throw new Error('Swift.ViewThatFits requires iOS 16 or newer')
+    throw new Error('iOS.ViewThatFits requires iOS 16 or newer')
   if (!viewThatFitsAxes.includes(axes))
-    throw new Error(
-      `Swift.ViewThatFits axes must be one of ${viewThatFitsAxes.join(', ')}`,
-    )
-  assertOneNativeChildren(children, 'Swift.ViewThatFits')
-  assertNoGreedyContainer(children, 'Swift.ViewThatFits')
+    throw new Error(`iOS.ViewThatFits axes must be one of ${viewThatFitsAxes.join(', ')}`)
+  assertOneNativeChildren(children, 'iOS.ViewThatFits')
+  assertNoGreedyContainer(children, 'iOS.ViewThatFits')
   return (
     <NativeViewThatFits
       {...props}
@@ -1067,7 +1061,7 @@ export function Button({
   if (typeof label !== 'string') throw new Error('Button label must be a string')
   const hasChildren = Children.toArray(children).length > 0
   if (hasChildren && (label !== '' || systemImage !== ''))
-    throw new Error('Swift.Button takes either a label or children')
+    throw new Error('iOS.Button takes either a label or children')
   if (!label && !systemImage && !hasChildren)
     throw new Error('Button needs a label, a systemImage, or both')
   if (buttonRole)
@@ -1077,7 +1071,7 @@ export function Button({
       buttonRole,
       swiftSystemVersion(),
     )
-  assertOneNativeChildren(children, 'Swift.Button')
+  assertOneNativeChildren(children, 'iOS.Button')
   // an icon-only button shows the image alone, so no title spacing is reserved
   const content = hasChildren ? (
     children
@@ -1146,16 +1140,16 @@ export function GlassEffect({
     )
   }
   if (!glassEffects.includes(glass))
-    throw new Error(`Swift.GlassEffect glass must be one of ${glassEffects.join(', ')}`)
+    throw new Error(`iOS.GlassEffect glass must be one of ${glassEffects.join(', ')}`)
   if (shape !== undefined && !glassEffectShapes.includes(shape))
     throw new Error(
-      `Swift.GlassEffect shape must be one of ${glassEffectShapes.join(', ')}`,
+      `iOS.GlassEffect shape must be one of ${glassEffectShapes.join(', ')}`,
     )
   if (cornerRadius !== undefined && (!Number.isFinite(cornerRadius) || cornerRadius < 0))
-    throw new Error('Swift.GlassEffect cornerRadius must be a non-negative number')
+    throw new Error('iOS.GlassEffect cornerRadius must be a non-negative number')
   if (shape !== undefined && shape !== 'roundedRectangle' && cornerRadius !== undefined)
-    throw new Error('Swift.GlassEffect cornerRadius requires shape="roundedRectangle"')
-  assertOneNativeChildren(children, 'Swift.GlassEffect')
+    throw new Error('iOS.GlassEffect cornerRadius requires shape="roundedRectangle"')
+  assertOneNativeChildren(children, 'iOS.GlassEffect')
   // the SDK's shapes; a radius alone rounds the default rectangle, as it clips the children
   const nativeShape =
     shape === 'rectangle' ||
@@ -1192,10 +1186,10 @@ export function GlassEffectContainer({
   ...props
 }: GlassEffectContainerProps) {
   if (swiftSystemVersion() < 26)
-    throw new Error('Swift.GlassEffectContainer requires iOS 26 or newer')
+    throw new Error('iOS.GlassEffectContainer requires iOS 26 or newer')
   if (spacing !== undefined && !Number.isFinite(spacing))
-    throw new Error('Swift.GlassEffectContainer spacing must be finite')
-  assertOneNativeChildren(children, 'Swift.GlassEffectContainer')
+    throw new Error('iOS.GlassEffectContainer spacing must be finite')
+  assertOneNativeChildren(children, 'iOS.GlassEffectContainer')
   return (
     <NativeGlassEffectContainer
       {...props}
@@ -1252,10 +1246,10 @@ export function GeometryReader({
   const latest = useRef<GeometrySnapshot | null>(null)
   if (typeof children !== 'function')
     throw new Error(
-      'Swift.GeometryReader takes a render function of its geometry; pass (geometry) => content',
+      'iOS.GeometryReader takes a render function of its geometry; pass (geometry) => content',
     )
   const content = geometry === null ? null : children(geometry)
-  assertOneNativeChildren(content, 'Swift.GeometryReader')
+  assertOneNativeChildren(content, 'iOS.GeometryReader')
   return (
     <NativeGeometryReader
       {...props}
@@ -1280,7 +1274,7 @@ export function GeometryReader({
         ] as const
         for (const field of fields) {
           if (geometryNumber(values?.[field]) === undefined)
-            throw new Error('Swift.GeometryReader emitted an invalid geometry')
+            throw new Error('iOS.GeometryReader emitted an invalid geometry')
         }
         const next: GeometrySnapshot = {
           size: { width: values.sizeWidth, height: values.sizeHeight },
@@ -1334,14 +1328,14 @@ function timelineScheduleProps(schedule: TimelineViewProps['schedule']) {
   if (schedule !== null && typeof schedule === 'object') {
     if (schedule.type === 'periodic') {
       if (!validDate(schedule.from))
-        throw new Error('Swift.TimelineView periodic schedule from must be a valid Date')
+        throw new Error('iOS.TimelineView periodic schedule from must be a valid Date')
       if (
         typeof schedule.by !== 'number' ||
         !Number.isFinite(schedule.by) ||
         schedule.by <= 0
       )
         throw new Error(
-          'Swift.TimelineView periodic schedule by must be a positive number of seconds',
+          'iOS.TimelineView periodic schedule by must be a positive number of seconds',
         )
       return {
         schedule: 'periodic',
@@ -1353,7 +1347,7 @@ function timelineScheduleProps(schedule: TimelineViewProps['schedule']) {
     if (schedule.type === 'explicit') {
       if (!Array.isArray(schedule.dates) || !schedule.dates.every(validDate))
         throw new Error(
-          'Swift.TimelineView explicit schedule dates must be an array of valid Dates',
+          'iOS.TimelineView explicit schedule dates must be an array of valid Dates',
         )
       return {
         schedule: 'explicit',
@@ -1364,7 +1358,7 @@ function timelineScheduleProps(schedule: TimelineViewProps['schedule']) {
     }
   }
   throw new Error(
-    "Swift.TimelineView schedule must be 'everyMinute', { type: 'periodic', from, by } or { type: 'explicit', dates }",
+    "iOS.TimelineView schedule must be 'everyMinute', { type: 'periodic', from, by } or { type: 'explicit', dates }",
   )
 }
 
@@ -1382,11 +1376,11 @@ export function TimelineView({
   const latest = useRef<TimelineViewContext | null>(null)
   if (typeof children !== 'function')
     throw new Error(
-      'Swift.TimelineView takes a render function of its context; pass (context) => content',
+      'iOS.TimelineView takes a render function of its context; pass (context) => content',
     )
   const scheduleProps = timelineScheduleProps(schedule)
   const content = context === null ? null : children(context)
-  assertOneNativeChildren(content, 'Swift.TimelineView')
+  assertOneNativeChildren(content, 'iOS.TimelineView')
   return (
     <NativeTimelineView
       {...props}
@@ -1397,7 +1391,7 @@ export function TimelineView({
         const time = nativeEvent?.time
         const cadence = timelineCadences.find((value) => value === nativeEvent?.cadence)
         if (typeof time !== 'number' || !Number.isFinite(time) || cadence === undefined)
-          throw new Error('Swift.TimelineView emitted an invalid context')
+          throw new Error('iOS.TimelineView emitted an invalid context')
         if (latest.current?.date.getTime() === time && latest.current.cadence === cadence)
           return
         latest.current = { date: new Date(time), cadence }
@@ -1419,14 +1413,14 @@ export function ControlGroup({
   ...props
 }: ControlGroupProps) {
   if (typeof label !== 'string' || typeof systemImage !== 'string')
-    throw new Error('Swift.ControlGroup label and systemImage must be strings')
+    throw new Error('iOS.ControlGroup label and systemImage must be strings')
   assertSwiftUIValue(
     'iOS.ControlGroup.controlGroupStyle',
     'ControlGroupStyle',
     controlGroupStyle,
     swiftSystemVersion(),
   )
-  assertOneNativeChildren(children, 'Swift.ControlGroup')
+  assertOneNativeChildren(children, 'iOS.ControlGroup')
   return (
     <NativeControlGroup
       {...props}
@@ -1452,10 +1446,10 @@ export function DisclosureGroup({
   ...props
 }: DisclosureGroupProps) {
   if (typeof label !== 'string' || !label)
-    throw new Error('Swift.DisclosureGroup label must be a non-empty string')
+    throw new Error('iOS.DisclosureGroup label must be a non-empty string')
   if (typeof isExpanded !== 'boolean')
-    throw new Error('Swift.DisclosureGroup isExpanded must be a boolean')
-  assertOneNativeChildren(children, 'Swift.DisclosureGroup')
+    throw new Error('iOS.DisclosureGroup isExpanded must be a boolean')
+  assertOneNativeChildren(children, 'iOS.DisclosureGroup')
   const controlled = useControlled<{
     value: boolean
     eventCount: number
@@ -1482,7 +1476,7 @@ export function DisclosureGroup({
 export function Divider({ children, style, swiftStyle, ...props }: DividerProps) {
   const inside = useContext(InsideContainer)
   if (Children.toArray(children).length > 0)
-    throw new Error('Swift.Divider holds no content')
+    throw new Error('iOS.Divider holds no content')
   return (
     <NativeDivider
       {...props}
@@ -1503,17 +1497,17 @@ export function Link({
   ...props
 }: LinkProps) {
   if (typeof destination !== 'string' || !destination)
-    throw new Error('Swift.Link destination must be a non-empty string')
+    throw new Error('iOS.Link destination must be a non-empty string')
   try {
     new URL(destination)
   } catch {
-    throw new Error('Swift.Link destination must be a parseable URL')
+    throw new Error('iOS.Link destination must be a parseable URL')
   }
   // composed children win over the label string, so a conditional label view falls
   // back to the label when it is absent.
   if (Children.toArray(children).length === 0 && !label)
-    throw new Error('Swift.Link needs a label or children')
-  assertOneNativeChildren(children, 'Swift.Link')
+    throw new Error('iOS.Link needs a label or children')
+  assertOneNativeChildren(children, 'iOS.Link')
   return (
     <NativeLink
       {...props}
@@ -1528,7 +1522,7 @@ export function Link({
 }
 
 export function Group({ children, style, swiftStyle, ...props }: GroupProps) {
-  assertOneNativeChildren(children, 'Swift.Group')
+  assertOneNativeChildren(children, 'iOS.Group')
   return (
     <NativeGroup
       {...props}
@@ -1541,7 +1535,7 @@ export function Group({ children, style, swiftStyle, ...props }: GroupProps) {
 }
 
 export function OverlayContent({ children, style, ...props }: OverlayContentProps) {
-  assertOneNativeChildren(children, 'Swift.Overlay.Content')
+  assertOneNativeChildren(children, 'iOS.Overlay.Content')
   return (
     <NativeOverlayContent {...props} style={style}>
       <InsideContainer value={true}>{children}</InsideContainer>
@@ -1551,16 +1545,14 @@ export function OverlayContent({ children, style, ...props }: OverlayContentProp
 
 function OverlayFn({ alignment = 'center', children, style, ...props }: OverlayProps) {
   if (!zStackAlignments.includes(alignment))
-    throw new Error(
-      `Swift.Overlay alignment must be one of ${zStackAlignments.join(', ')}`,
-    )
+    throw new Error(`iOS.Overlay alignment must be one of ${zStackAlignments.join(', ')}`)
   const markers = Children.toArray(children).filter(
     (child) => isValidElement(child) && child.type === OverlayContent,
   )
   if (markers.length > 1)
-    throw new Error('Swift.Overlay takes a single Overlay.Content child')
-  assertOneNativeChildren(children, 'Swift.Overlay')
-  useAssertGreedyContentBounded(children, style, 'Swift.Overlay')
+    throw new Error('iOS.Overlay takes a single Overlay.Content child')
+  assertOneNativeChildren(children, 'iOS.Overlay')
+  useAssertGreedyContentBounded(children, style, 'iOS.Overlay')
   return (
     <NativeOverlay
       {...props}
@@ -1595,24 +1587,24 @@ function slotBinding(value: unknown) {
 
 function ViewSlotFn({ name, options, children, style, ...props }: ViewSlotProps) {
   if (!Object.hasOwn(viewSlotAvailability, name))
-    throw new Error(`unknown Swift.ViewSlot: ${name}`)
+    throw new Error(`unknown iOS.ViewSlot: ${name}`)
   if (swiftSystemVersion() < viewSlotAvailability[name])
     throw new Error(
-      `Swift.ViewSlot ${name} requires iOS ${viewSlotAvailability[name]} or later`,
+      `iOS.ViewSlot ${name} requires iOS ${viewSlotAvailability[name]} or later`,
     )
   const markers = Children.toArray(children).filter(
     (child) => isValidElement(child) && child.type === OverlayContent,
   )
   if (markers.length !== 1)
-    throw new Error('Swift.ViewSlot takes one ViewSlot.Content child')
-  assertOneNativeChildren(children, 'Swift.ViewSlot')
-  useAssertGreedyContentBounded(children, style, 'Swift.ViewSlot')
+    throw new Error('iOS.ViewSlot takes one ViewSlot.Content child')
+  assertOneNativeChildren(children, 'iOS.ViewSlot')
+  useAssertGreedyContentBounded(children, style, 'iOS.ViewSlot')
   const preferenceEvent = Object.hasOwn(viewSlotEvents, name)
     ? viewSlotEvents[name]
     : undefined
   const onValue = slotOption(options, 'onValue')
   if (preferenceEvent && typeof onValue !== 'function')
-    throw new Error(`Swift.ViewSlot ${name}.onValue must be a callback`)
+    throw new Error(`iOS.ViewSlot ${name}.onValue must be a callback`)
   const values = viewSlotArguments[name].map((argument) => {
     const value = slotOption(options, argument.field)
     // absent optionals encode as null so zero and false stay distinct from omission.
@@ -1625,13 +1617,13 @@ function ViewSlotFn({ name, options, children, style, ...props }: ViewSlotProps)
           (argument.kind === 'bindingBoolean' ? 'boolean' : 'string')
       )
         throw new Error(
-          `Swift.ViewSlot ${name}.${argument.field} must be a ${argument.kind === 'bindingBoolean' ? 'boolean' : 'string'} binding`,
+          `iOS.ViewSlot ${name}.${argument.field} must be a ${argument.kind === 'bindingBoolean' ? 'boolean' : 'string'} binding`,
         )
       return String(binding.value)
     }
     if (argument.kind === 'boolean') {
       if (typeof value !== 'boolean')
-        throw new Error(`Swift.ViewSlot ${name}.${argument.field} must be a boolean`)
+        throw new Error(`iOS.ViewSlot ${name}.${argument.field} must be a boolean`)
       return String(value)
     }
     if (argument.kind === 'number') {
@@ -1642,22 +1634,22 @@ function ViewSlotFn({ name, options, children, style, ...props }: ViewSlotProps)
           argument.type.replace(/\?$/, '') === 'Swift.Int' &&
           !Number.isSafeInteger(value))
       )
-        throw new Error(`Swift.ViewSlot ${name}.${argument.field} must be a number`)
+        throw new Error(`iOS.ViewSlot ${name}.${argument.field} must be a number`)
       return String(value)
     }
     if (argument.kind === 'string') {
       if (typeof value !== 'string')
-        throw new Error(`Swift.ViewSlot ${name}.${argument.field} must be a string`)
+        throw new Error(`iOS.ViewSlot ${name}.${argument.field} must be a string`)
       return value
     }
     if (typeof value !== 'string' || !Object.hasOwn(argument.cases, value))
       throw new Error(
-        `Swift.ViewSlot ${name}.${argument.field} must be a declared SDK case`,
+        `iOS.ViewSlot ${name}.${argument.field} must be a declared SDK case`,
       )
     const availability: unknown = Reflect.get(argument.cases, value)
     if (typeof availability === 'number' && swiftSystemVersion() < availability)
       throw new Error(
-        `Swift.ViewSlot ${name}.${argument.field}=${value} is unavailable on this iOS version`,
+        `iOS.ViewSlot ${name}.${argument.field}=${value} is unavailable on this iOS version`,
       )
     return value
   })
@@ -1670,30 +1662,29 @@ function ViewSlotFn({ name, options, children, style, ...props }: ViewSlotProps)
       slotValues={JSON.stringify(values)}
       onNativeSDKEvent={({ nativeEvent }) => {
         if (nativeEvent.name !== name)
-          throw new Error(`Swift.ViewSlot ${name} emitted an invalid binding event`)
+          throw new Error(`iOS.ViewSlot ${name} emitted an invalid binding event`)
         if (preferenceEvent) {
           let value: unknown
           try {
             value = JSON.parse(nativeEvent.value)
           } catch {
-            throw new Error(`Swift.ViewSlot ${name} emitted an invalid preference value`)
+            throw new Error(`iOS.ViewSlot ${name} emitted an invalid preference value`)
           }
           if (!validSDKEventValue(value, preferenceEvent))
-            throw new Error(`Swift.ViewSlot ${name} emitted an invalid preference value`)
+            throw new Error(`iOS.ViewSlot ${name} emitted an invalid preference value`)
           if (typeof onValue === 'function') Reflect.apply(onValue, options, [value])
           return
         }
         const argument = viewSlotArguments[name].find(
           (item) => item.kind === 'bindingBoolean' || item.kind === 'bindingString',
         )
-        if (!argument)
-          throw new Error(`Swift.ViewSlot ${name} emitted an unexpected event`)
+        if (!argument) throw new Error(`iOS.ViewSlot ${name} emitted an unexpected event`)
         const binding = slotBinding(slotOption(options, argument.field))
         if (!binding)
-          throw new Error(`Swift.ViewSlot ${name} emitted an invalid binding event`)
+          throw new Error(`iOS.ViewSlot ${name} emitted an invalid binding event`)
         if (argument.kind === 'bindingBoolean') {
           if (nativeEvent.value !== 'true' && nativeEvent.value !== 'false')
-            throw new Error(`Swift.ViewSlot ${name} emitted an invalid boolean binding`)
+            throw new Error(`iOS.ViewSlot ${name} emitted an invalid boolean binding`)
           binding.onChange(nativeEvent.value === 'true')
         } else {
           binding.onChange(nativeEvent.value)
@@ -1716,9 +1707,9 @@ export function SwipeActionsActions({
 }: SwipeActionsActionsProps) {
   if (!swipeActionsEdges.includes(edge))
     throw new Error(
-      `Swift.SwipeActions edge must be one of ${swipeActionsEdges.join(', ')}`,
+      `iOS.SwipeActions edge must be one of ${swipeActionsEdges.join(', ')}`,
     )
-  assertOneNativeChildren(children, 'Swift.SwipeActions.Actions')
+  assertOneNativeChildren(children, 'iOS.SwipeActions.Actions')
   return (
     <NativeSwipeActionsActions
       {...props}
@@ -1738,8 +1729,8 @@ function SwipeActionsFn({ children, style, ...props }: SwipeActionsProps) {
       : [],
   )
   if (new Set(edges).size !== edges.length)
-    throw new Error('Swift.SwipeActions takes at most one Actions group per edge')
-  assertOneNativeChildren(children, 'Swift.SwipeActions')
+    throw new Error('iOS.SwipeActions takes at most one Actions group per edge')
+  assertOneNativeChildren(children, 'iOS.SwipeActions')
   return (
     <NativeSwipeActions {...props} style={[{ alignSelf: 'stretch' }, style]}>
       <InsideContainer value={true}>{children}</InsideContainer>
@@ -1760,11 +1751,11 @@ export function Slot({
   ...props
 }: SlotProps) {
   const inside = useContext(InsideContainer)
-  if (!inside) throw new Error(`Swift.Slot must be a child of ${containers}`)
+  if (!inside) throw new Error(`iOS.Slot must be a child of ${containers}`)
   if (!Number.isFinite(height) || height <= 0)
-    throw new Error('Swift.Slot height must be a positive number')
+    throw new Error('iOS.Slot height must be a positive number')
   if (!Number.isFinite(width) || width < 0)
-    throw new Error('Swift.Slot width must be a non-negative number')
+    throw new Error('iOS.Slot width must be a non-negative number')
   return (
     <NativeContainerSlot
       {...props}

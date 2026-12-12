@@ -48,7 +48,8 @@ const staticCacheControl =
   'public, max-age=0, must-revalidate, s-maxage=60, stale-while-revalidate=120'
 
 function cacheResponse(response: Response, cacheControl: string) {
-  if (response.headers.has('cache-control')) return response
+  // an upgrade carries its websocket on the original response.
+  if (response.status === 101 || response.headers.has('cache-control')) return response
   const headers = new Headers(response.headers)
   headers.set('cache-control', cacheControl)
   return new Response(response.body, {

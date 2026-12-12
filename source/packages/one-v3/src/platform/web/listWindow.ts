@@ -40,20 +40,18 @@ type Core = {
 let loading: Promise<Core> | undefined
 
 export function loadListPolicy() {
-  loading ??= buildListPolicy()
+  loading ??= buildListPolicy().catch((error: unknown) => {
+    loading = undefined
+    throw error
+  })
   return loading
 }
 
 async function buildListPolicy(): Promise<Core> {
   const channel = new MessageChannel()
   const listeners = new Map<number, () => void>()
-  channel.port1.onmessage = ({ data }) => {
-    if (typeof data === 'number') listeners.get(data)?.()
-  }
   let frame: Call
-  const {
-    instance: { exports },
-  } = await WebAssembly.instantiateStreaming(fetch(wasmUrl), {
+  const imports = {
     env: {
       emscripten_notify_memory_growth() {},
       peach_browser_list_post: channel.port2.postMessage.bind(channel.port2),
@@ -61,7 +59,26 @@ async function buildListPolicy(): Promise<Core> {
         requestAnimationFrame(frame)
       },
     },
-  })
+  }
+  let policy: WebAssembly.WebAssemblyInstantiatedSource
+  // keep the initial rows mounted while a cold policy load waits for a connection.
+  for (;;) {
+    if (!navigator.onLine) {
+      await new Promise<void>((resolve) => {
+        window.addEventListener('online', () => resolve(), { once: true })
+      })
+    }
+    try {
+      policy = await WebAssembly.instantiateStreaming(fetch(wasmUrl), imports)
+      break
+    } catch (error) {
+      if (navigator.onLine) throw error
+    }
+  }
+  const { exports } = policy.instance
+  channel.port1.onmessage = ({ data }) => {
+    if (typeof data === 'number') listeners.get(data)?.()
+  }
   function isCall(value: unknown): value is Call {
     return typeof value === 'function'
   }

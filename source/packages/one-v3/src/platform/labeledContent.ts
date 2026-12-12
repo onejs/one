@@ -10,14 +10,14 @@ export function labeledContentProps(props: {
 }) {
   const { label, value, systemImage, hasChildren } = props
   if (typeof label !== 'string' || !label)
-    throw new Error('Swift.LabeledContent label must be a non-empty string')
+    throw new Error('iOS.LabeledContent label must be a non-empty string')
   if (value !== undefined && typeof value !== 'string')
-    throw new Error('Swift.LabeledContent value must be a string')
+    throw new Error('iOS.LabeledContent value must be a string')
   if (systemImage !== undefined && typeof systemImage !== 'string')
-    throw new Error('Swift.LabeledContent systemImage must be a string')
+    throw new Error('iOS.LabeledContent systemImage must be a string')
   if (value !== undefined && hasChildren)
-    throw new Error('Swift.LabeledContent takes either a value or children')
+    throw new Error('iOS.LabeledContent takes either a value or children')
   if (value === undefined && !hasChildren)
-    throw new Error('Swift.LabeledContent needs a value or children')
+    throw new Error('iOS.LabeledContent needs a value or children')
   return { label, value: value ?? '', systemImage: systemImage ?? '' }
 }

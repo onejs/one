@@ -437,6 +437,8 @@ type HostProps = {
   // a native text field the host makes first responder; it takes focus as an input does
   nativeField?: boolean
   focusInert?: boolean
+  // shown outside the page, as in the keyboard's window: a tap inside keeps focus
+  pressKeepsFocus?: boolean
   cssStyle?: object
   // the data-one-id and data-one-ignore a performance span resolves its target from
   interactionId?: string
@@ -1781,12 +1783,18 @@ function ancestors(instance: PeachInstance) {
 function syncFocusRecord(txn: Commit, instance: PeachInstance) {
   if (
     instance.dom ||
-    (!instance.props.nativeField && !instance.props.focusInert && !instance.focusRecord)
+    (!instance.props.nativeField &&
+      !instance.props.focusInert &&
+      !instance.props.pressKeepsFocus &&
+      !instance.focusRecord)
   )
     return
   const record = instance.props.nativeField ? NATIVE_FIELD_RECORD : NO_FOCUS_RECORD
   const [flags, tabIndex] = record
-  const next = flags | (instance.props.focusInert ? FocusFlag.inert : 0)
+  const next =
+    flags |
+    (instance.props.focusInert ? FocusFlag.inert : 0) |
+    (instance.props.pressKeepsFocus ? FocusFlag.pressKeeps : 0)
   const prior = instance.focusRecord ?? NO_FOCUS_RECORD
   if (prior[0] === next && prior[1] === tabIndex) return
   instance.focusRecord = [next, tabIndex]
@@ -5441,7 +5449,8 @@ function syncRootCSS(container: Container, blockRoot: boolean) {
   css.body = body
 }
 
-const DOCUMENT_HEIGHT = style.percent('height', 100)
+// the viewport sits above <html>, outside the cascade that marks css scroll containers.
+const DOCUMENT_VIEWPORT = [style.percent('height', 100), style.number('_cssLayout', 1)]
 
 // react's typings leave out the renderer slots createContext fills
 const transitionContext = createContext(null)
@@ -5694,7 +5703,11 @@ const reactHost = {
       container.documentRoot = documentRoot
       transaction(container).setStyle(
         root.node,
-        styleRecord([documentRoot ? DOCUMENT_HEIGHT : style.unset('height')]),
+        styleRecord(
+          documentRoot
+            ? DOCUMENT_VIEWPORT
+            : [style.unset('height'), style.unset('_cssLayout')],
+        ),
       )
     }
     const profiling = Boolean(globalThis.__oneProfilerActive)
@@ -6581,7 +6594,9 @@ function rootHandle(
             const instance = container.nodes.get(touch.node)
             let prevented = false
             try {
-              if (instance?.dom || touch.node === container.root.node)
+              if (!touch.node)
+                prevented = domPointers(container).tapPrevented(touch.pointer)
+              else if (instance?.dom || touch.node === container.root.node)
                 prevented = domPointers(container).touch(touch) ?? false
               else instance?.props.onTouch?.(touch)
             } finally {

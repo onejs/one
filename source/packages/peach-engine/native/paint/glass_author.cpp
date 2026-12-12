@@ -1054,7 +1054,6 @@ void authorAt(int slot, double x, double y) {
     }
     const double flattening = peach_paint::coveredGlassFlattening(slot, number(v["now"]));
     Record config = configRecord(glass);
-    if (flattening > 0) at(config, Field::CoveredFlattening) = flattening;
     const auto morphFound = morphDraws.find(slot);
     const MorphDraw* morph = morphFound == morphDraws.end() ? nullptr : &morphFound->second;
     const auto& sdf = v.style(2);
@@ -1139,7 +1138,8 @@ void authorAt(int slot, double x, double y) {
     if (tenant)
         tenantSource = {number(tenantValue.elements[2]), number(tenantValue.elements[0]),
                         number(tenantValue.elements[1])};
-    if (glassRect && !(gw > 0 && gh > 0)) {
+    const bool drawsGlass = !glassRect || (gw > 0 && gh > 0);
+    if (!drawsGlass) {
         const auto& colors = glass.get("adaptiveForeground");
         if (present(colors)) {
             const auto& light = colors.get("lightMaterial");
@@ -1163,8 +1163,6 @@ void authorAt(int slot, double x, double y) {
         const bool clip = glass.get("clipToStyleCorners").truthy();
         if (clip && !cornered)
             command(1, gx, gy, gw, gh, {radii[0], radii[1], radii[2], radii[3], squircle()});
-        peach_glass_publish(slot, flattening, glass.get("backdropSource").text == "tenant",
-                            tenantSource.image, number(v["tenantScale"]));
         const Tenant* source = tenant ? &tenantSource : nullptr;
         if (morph && morph->materialFrom) {
             seededLayer(1, gx, gy, gw, gh);
@@ -1226,6 +1224,9 @@ void authorAt(int slot, double x, double y) {
         publishEmptyMorph(slot, v.id(), traits, x, y);
     }
     endProgram();
+    if (drawsGlass)
+        peach_glass_publish(slot, flattening, glass.get("backdropSource").text == "tenant",
+                            tenantSource.image, number(v["tenantScale"]));
 }
 
 }  // namespace

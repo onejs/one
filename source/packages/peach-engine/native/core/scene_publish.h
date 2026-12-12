@@ -16,6 +16,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 namespace peach_core_scene {
@@ -32,8 +33,34 @@ class ScenePublisher {
     std::span<const uint8_t> record;
     std::shared_ptr<peach_pixel_surface::Pin> pin;
   };
+  // the slot blocks a remote viewer moves this publisher's scroll views through,
+  // numbered from 1 within the viewer's range so every importer of the stream
+  // maps a view to the same block
+  struct RemoteSlots {
+    double next = 0, end = 0, block = 0;
+    std::vector<double> released;
+    std::unordered_map<int32_t, double> bases;
+    double take(int32_t tag) {
+      if (const auto found = bases.find(tag); found != bases.end()) return found->second;
+      double base = 0;
+      if (!released.empty()) {
+        base = released.back();
+        released.pop_back();
+      } else if (block > 0 && next + block <= end) {
+        base = std::exchange(next, next + block);
+      }
+      if (base > 0) bases.emplace(tag, base);
+      return base;
+    }
+    void release(int32_t tag) {
+      const auto found = bases.find(tag);
+      if (found == bases.end()) return;
+      released.push_back(found->second);
+      bases.erase(found);
+    }
+  };
   struct RemoteScroll {
-    std::span<const uint32_t> mirroredTags;
+    RemoteSlots* slots = nullptr;
     std::vector<double>& offsets;
     std::vector<double>* rasterOffers = nullptr;
     PresentedScrolls* presented = nullptr;

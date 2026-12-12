@@ -1,5 +1,7 @@
 #include "walk_internal.h"
 
+#include <tuple>
+
 #if defined(__APPLE__)
 thread_local peach_paint::CssBackdropCapture* peach_paint::cssBackdropCapture = nullptr;
 thread_local int peach_paint::cssForegroundCapture = -1;
@@ -243,7 +245,7 @@ sk_sp<SkImageFilter> buildFilterChain(const FilterRecord& record, int slot, floa
         const int code = static_cast<int>(op[0]);
         if (backdrop && code == kDropShadow) continue;
         const double* in = op.data();
-        double resolved[8];
+        double resolved[peach_filter_ops::kStyleStride] = {};
         if (code == kMetal) {
             if (!metal || op[1] == 0) continue;
             resolved[0] = kMetal;
@@ -258,6 +260,7 @@ sk_sp<SkImageFilter> buildFilterChain(const FilterRecord& record, int slot, floa
             const int color = code == kMultiply ? 1 : 4;
             std::copy_n(op.data(), color, resolved);
             std::copy_n(op.data() + kStride, 4, resolved + color);
+            resolved[kDropShadowInset] = op[kDropShadowInset];
             in = resolved;
         }
         chain = filter(in, std::move(chain), sx, sy, sigma, backdrop);
@@ -1877,6 +1880,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     const bool fold = !filterOpacity && !distributed && (bits & kPaintFold) && opacity < 1;
     // a shared material copy walks hosted content at the copy's origin, outside
     // the source layer's retained chunks.
+    const bool sharedSource = slot == walk.sourceRoot && walk.sourceShared;
     const bool host = kind == kKindHost && !walk.sourceShared && !autoRetainedGpu(walk, slot);
     // a host's replay and its bookkeeping stay live every frame
     if (host) walk.unrecorded++;
@@ -2466,7 +2470,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         !walk.retaining && kind == kKindBox && ints(slot)[kFirstChild] >= 0 && !clips &&
         !(flags & (kPortalHost | kSourceLayerProjection)) &&
         !(bits & (kPaintGlass | kPaintBorderOver | kPaintBorderClipsContent)) &&
-        !mirrorChildren(slot) && !(slot == walk.sourceRoot && walk.sourceShared) &&
+        !mirrorChildren(slot) && !sharedSource &&
         d[kZoomScale] == 0 && !stretches(slot) && !peach_paint::nodeFacts(slot).displaced) {
         preserved = orderAroundParent(walk, slot, x - d[kScrollX], y - d[kScrollY]);
         if (preserved && preserved->split != preserved->base) {
@@ -2583,7 +2587,8 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
             std::copy_n(container->extent, 4, glassExtent);
         }
     };
-    if (!(walk.flags & kWalkPrewarm)) {
+    // the portal copies the children independently of the source glass container.
+    if (!sharedSource && !(walk.flags & kWalkPrewarm)) {
         readGlassMorph();
         if (glassMorph == 3 || (glassBox &&
             (glassMorph == 1 || (peach_core_scene::sceneImported(slot) &&
@@ -3903,6 +3908,21 @@ void visit(Walk& walk, int slot, double childX, double childY, double txOffX, do
         if (slot >= static_cast<int>(prewarmDone.size())) prewarmDone.resize(slot + 1);
         prewarmDone[slot] = {ints(slot)[kTag], prewarmPass};
         prewarmSlice.completedNodes++;
+        // a live-hosts prewarm finished this subtree inside the slice, so its
+        // retained program compiles now over children it already compiled, as
+        // the frame's own walk will look it up
+        const int prewarmFlags = walk.flags;
+        const int frameFlags = prewarmFlags & ~(kWalkPrewarm | kWalkLiveHosts | kWalkNoReplay |
+                kWalkNoGlassReplay | kWalkPrewarmContext | kWalkHostPrewarm);
+        if ((prewarmFlags & kWalkLiveHosts) && kind != kKindSkip && !listMoving && !depth &&
+            !largeClippedContainer && (frameFlags & kWalkGpuBacked) &&
+            !(frameFlags & kWalkRecording) &&
+            (kind == kKindHost || kind == kKindImage || ints(slot)[kFirstChild] >= 0) &&
+            retainedStatic(walk, slot, pathGen)) {
+            walk.flags = frameFlags;
+            retainPaint(walk, slot, childX, childY, txOffX, txOffY, pathGen);
+            walk.flags = prewarmFlags;
+        }
     }
 
     const SkRect drew = record ? recorded : walk.ink;
@@ -5370,9 +5390,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_paint_props_input(int count) {
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_paint_context(int flags, double deviceScale) {
     peach_uikit::setShaderImageContext(deviceScale, (flags & 2) != 0);
     flags = (flags & 2) | int(peach_wireframe::drawing());
-    if (paintMode == flags) return;
     paintMode = flags;
-    clearExtentsCache();
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE int peach_paint_mirror_source(int slot, double tag) {
@@ -5388,6 +5406,13 @@ void peach_walk::invalidatePaintContext(int flags) {
 
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_paint_policy_context(int flags, double glassTintAmount, int target, uint32_t personality) {
     auto& c = peach_paint::policyContext;
+    // every field below changes what painted content draws, so a change repaints it
+    const auto painted = [&c] {
+        return std::make_tuple(c.android, c.pinnedOverride, c.reduceTransparency, c.increaseContrast,
+                               c.flattensGroups, c.elevationShadow, c.imageFade, c.swiftUIImagePixelSnap,
+                               c.rootRtl, c.noBackdrop, c.personality, c.glassTintAmount);
+    };
+    const auto before = painted();
     c.android = flags & 1;
     const bool explicitScheme = flags & 65536;
     c.pinnedOverride = explicitScheme ? (flags >> 18) & 3 : 0;
@@ -5409,6 +5434,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_paint_policy_context(int flags, doubl
     c.negctlEnabled = nextEnabled;
     c.negctlTarget = nextTarget;
     c.glassTintAmount = glassTintAmount;
+    if (painted() != before) peach_scene_invalidate_paint();
     peach_paint::setUnpinnedDark(flags & (explicitScheme ? 131072 : 2));
 }
 

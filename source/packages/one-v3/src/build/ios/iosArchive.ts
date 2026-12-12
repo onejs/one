@@ -60,7 +60,17 @@ export function assertIOSStoreReady(app: string) {
   const info = readPlist(join(app, 'Info.plist'))
   const executable = String(info.CFBundleExecutable ?? '')
   const icons = info.CFBundleIcons
-  if (!icons || typeof icons !== 'object' || !('CFBundlePrimaryIcon' in icons))
+  const icon =
+    icons && typeof icons === 'object' && 'CFBundlePrimaryIcon' in icons
+      ? icons.CFBundlePrimaryIcon
+      : undefined
+  // the One ball fills in for a missing app.icon under its own icon name
+  if (
+    !icon ||
+    typeof icon !== 'object' ||
+    !('CFBundleIconName' in icon) ||
+    icon.CFBundleIconName !== 'AppIcon'
+  )
     problems.push('the app has no icon: set app.icon')
   const purposes = (bundle: string, plist: Record<string, unknown>, images: string[]) => {
     for (const [key, frameworks] of missingIOSPurposeStrings(plist, images))

@@ -36,7 +36,9 @@ These locators each have `tap()`, `fill(text)`, `count()` and `text()`:
 
 ### iOS gestures and state
 
-Use `test(name, run, { targets: ['headless', 'ios'] })` to select both iOS testing lanes. Omit the options to run a case on every target. Use `{ targets: ['ios'] }` when the assertion depends on UIKit.
+Only `one test --platform ios` (headless iOS) and `one test --target ios` (iOS Simulator) support `app.touch`, `drag`, `swipe`, `longPress` and `doubleTap`. The default headless run and Chromium support locator interactions such as `tap()` and `fill()`.
+
+Use `test(name, run, { targets: ['headless', 'ios'] })` when running the suite in those two lanes. The `headless` target also matches the default run, so pass `--platform ios` for gesture tests. Omit the options to run a case on every target. Use `{ targets: ['ios'] }` when the assertion depends on UIKit.
 
 `app.touch(steps)` takes viewport points and times in milliseconds. Start with `down` at zero, add any `move` steps, and finish with `up` or `cancel`. A point can be `{ x, y }` or `{ locator, x?, y? }`, with offsets from the locator's top-left corner. Omit an offset to use the center on that axis. `drag` and `swipe` take two points and optional `durationMs` (300 and 150 ms by default). `longPress` takes a point and optional `durationMs` (600 ms). `doubleTap` takes a point and optional `intervalMs` (100 ms between taps).
 

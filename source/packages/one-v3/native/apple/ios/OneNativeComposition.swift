@@ -430,6 +430,45 @@ extension View {
 }
 
 extension OneNativeStyle {
+  @MainActor func applyingBaseStyle<V: View>(to content: V) -> AnyView {
+    var view = AnyView(content)
+    if let font = resolveFont() { view = AnyView(view.font(font)) }
+    if let foregroundStyle { view = AnyView(view.foregroundStyle(Color(uiColor: foregroundStyle))) }
+    if let tint { view = AnyView(view.tint(Color(uiColor: tint))) }
+
+    if let padding {
+      if padding < 0 { preconditionFailure("invalid padding: \(padding)") }
+      view = AnyView(view.padding(padding))
+    } else if paddingTop != nil || paddingLeading != nil || paddingBottom != nil || paddingTrailing != nil {
+      let insets = EdgeInsets(top: paddingTop ?? 0, leading: paddingLeading ?? 0,
+                             bottom: paddingBottom ?? 0, trailing: paddingTrailing ?? 0)
+      if insets.top < 0 || insets.leading < 0 || insets.bottom < 0 || insets.trailing < 0 {
+        preconditionFailure("invalid padding insets: (\(insets.top), \(insets.leading), \(insets.bottom), \(insets.trailing))")
+      }
+      view = AnyView(view.padding(insets))
+    }
+    if minWidth != nil || idealWidth != nil || maxWidth != nil ||
+        minHeight != nil || idealHeight != nil || maxHeight != nil {
+      view = AnyView(view.frame(minWidth: minWidth, idealWidth: idealWidth, maxWidth: maxWidth,
+                                minHeight: minHeight, idealHeight: idealHeight, maxHeight: maxHeight))
+    }
+    if width != nil || height != nil { view = AnyView(view.frame(width: width, height: height)) }
+    if let background { view = AnyView(view.background(Color(uiColor: background))) }
+    if glassEffect != nil || material != nil { view = AnyView(view.modifier(OneNativeGlassEffect(style: self))) }
+    if let cornerRadius {
+      if cornerRadius < 0 { preconditionFailure("invalid cornerRadius: \(cornerRadius)") }
+      view = AnyView(view.clipShape(RoundedRectangle(cornerRadius: cornerRadius)))
+    }
+    if let opacity {
+      if opacity < 0 || opacity > 1 { preconditionFailure("invalid opacity: \(opacity)") }
+      view = AnyView(view.opacity(Double(opacity)))
+    }
+    let stroke = borderWidth ?? 1
+    if stroke < 0 { preconditionFailure("invalid borderWidth: \(stroke)") }
+    if let borderColor { view = AnyView(view.border(Color(uiColor: borderColor), width: stroke)) }
+    return view
+  }
+
   // list row modifiers are read when SwiftUI creates the row.
   static func isListRowModifier(_ name: String) -> Bool { name.hasPrefix("listRow") }
 }
@@ -716,7 +755,7 @@ private struct OneNativeHostRoot: View {
   @nonobjc private func composedChild(_ child: NSObject) -> ComposableChild {
     guard let child = child as? ComposableChild else {
       preconditionFailure(
-        "One Native containers only accept One Native controls; wrap React Native content in Swift.Slot")
+        "One Native containers only accept One Native controls; wrap React Native content in iOS.Slot")
     }
     return child
   }

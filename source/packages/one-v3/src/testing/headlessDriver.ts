@@ -74,6 +74,11 @@ export async function prepareHeadless(
     const files = buildIOS
       ? [build.entry]
       : [...new Bun.Glob('**/*').scanSync({ cwd: outdir, dot: true })]
+    const kernels = new Map(
+      files
+        .filter((file) => file.endsWith('.wasm'))
+        .map((file) => [`/${file}`, Bun.file(join(outdir, file))]),
+    )
     const global = build.css ?? []
     const byRoute = build.routeCss ?? {}
     const css = [...new Set([...global, ...Object.values(byRoute).flat()])]
@@ -89,7 +94,7 @@ export async function prepareHeadless(
         active = true
         const globals = installGlobals()
         const clock = virtualClock({ waitForDeferredTimers: !buildIOS })
-        const stubs = headlessStubs(options)
+        const stubs = headlessStubs(options, kernels)
         let instance: string | undefined
         async function restore() {
           globals.restore()

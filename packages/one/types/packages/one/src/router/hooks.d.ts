@@ -1,12 +1,14 @@
 import { type EffectCallback } from 'react';
 import { type Value } from "../platform/values.js";
 import { dispatchNavigation, type NavigationAction, type NavigatorState } from "./navigationState.js";
+import { type UseScreenResult } from "./routeRenderContext.js";
 import type { Navigation, NavigationEvent, NavigationOptions, NavigationTarget } from "./navigation.js";
 import type { RouteType, StandardSchemaV1 } from "./routeTypes.js";
 import type { SearchParamsOptions, UseSearchParamsSchemaResult } from "./searchParamsTypes.js";
 import type { RouteModule } from "../../../one-route-manifest/src/manifest.js";
 import type { LoaderProps } from "../../../one-route-manifest/src/loaders.js";
 import type { RouteParams } from "../../../one-route-manifest/src/match.js";
+export declare function useScreen(): UseScreenResult;
 export declare function useRouter(): {
     push: (href: NavigationTarget, options?: NavigationOptions) => Promise<void>;
     replace: (href: NavigationTarget, options?: NavigationOptions) => Promise<void>;

@@ -424,7 +424,8 @@ typedef struct peach_touch_event {
   double x, y, surface_x, surface_y;
   peach_touch_phase phase;
   uint32_t pointer;
-  // a desktop mousedown default awaiting the client's verdict, or zero
+  // the focus default of a desktop mousedown or a phone tap, awaiting the
+  // client's verdict, or zero
   uint32_t focus_press;
 } peach_touch_event;
 

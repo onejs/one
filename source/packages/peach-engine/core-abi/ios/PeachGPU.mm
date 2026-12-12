@@ -88,6 +88,8 @@ using peach::apple::OffMainShaderDraw;
   std::weak_ptr<PeachLayerFrame::element_type> effectLastFrame;
   BOOL effectPrepare, effectActive, effectAutomatic, effectVeiled, effectFramePending, effectListening,
       effectCaptureQueued, effectHasOverlay;
+  // the content revision the queued copy shows
+  double effectRevision;
   peach_value effectActiveValue;
   PeachWorldPlayer* world;
   PeachWorldAccessibility* worldAccessibility;
@@ -492,6 +494,8 @@ static bool isScreenBackdropShader(PeachGPUView* view) {
         if (view->effectFramePending || listening != view->effectListening) return YES;
         if (showing != view->effectVeiled && (!showing || ready || !view->effectCaptureQueued)) return YES;
         if (!showing && view->effectPrepare && !view->effectCaptureQueued) return YES;
+        if (view->effectCaptureQueued && (showing || view->effectPrepare) &&
+            self.contentRevision(view->effectNode) != view->effectRevision) return YES;
         if (showing && (view->shaderUniformsDirty || view->diagnosticAnimated || [self bindingsChanged:view]))
           return YES;
         continue;
@@ -1145,7 +1149,8 @@ static std::string shaderPipelineKey(NSString* source, size_t size, bool backdro
         [self releaseOffMainSnapshot:view];
       return PEACH_OK;
     }
-    if (view->effectCaptureQueued || !window) return PEACH_OK;
+    if (!window || (view->effectCaptureQueued &&
+        self.contentRevision(view->effectNode) == view->effectRevision)) return PEACH_OK;
   }
   if (!window || !shader->pass.pipeline || view->uniforms.empty()) return PEACH_OK;
   if (!showing && ![self admitInitialBackdrop]) return PEACH_OK;
@@ -1170,7 +1175,10 @@ static std::string shaderPipelineKey(NSString* source, size_t size, bool backdro
       layer.contentsScale != scale;
   std::optional<peach::apple::LayerBackdropCapture> capture;
   std::optional<peach::apple::LayerBackdropCapture> overlayCapture;
-  if (!view->effectCaptureQueued || geometryChanged) {
+  // a copy shares the layers' contents, so it waits for images to decode and follows later changes
+  const double revision = self.contentRevision(view->effectNode);
+  if (revision < 0 && !view->effectCaptureQueued) return PEACH_OK;
+  if (revision >= 0 && (!view->effectCaptureQueued || geometryChanged || revision != view->effectRevision)) {
     if (!shader->copier) return PEACH_OK;
     const CGRect rect = [content.layer convertRect:layer.bounds fromLayer:layer];
     if (producer && content) {
@@ -1190,6 +1198,7 @@ static std::string shaderPipelineKey(NSString* source, size_t size, bool backdro
       view->effectHasOverlay = NO;
     }
     view->effectCaptureQueued = YES;
+    view->effectRevision = revision;
   }
   PeachLayerFrame latest = source ? [source frame] : PeachLayerFrame{};
   if (shader->pass.liveContent && view->uniforms.size() >= 20) {
