@@ -342,6 +342,7 @@ export function specializeSubpathImports(
     }
     const moved: string[] = []
     const types: string[] = []
+    let dropped = 0
     for (const specifier of node.specifiers) {
       if (specifier.type !== 'ImportSpecifier') break
       const imported = importedName(specifier.imported)
@@ -361,8 +362,12 @@ export function specializeSubpathImports(
       if (binding && !binding.written) {
         reads ??= memberReads(syntax, edit)
         let kept = false
+        let typed = false
         for (const reference of binding.references) {
-          if (syntax.typeOnly.has(reference)) continue
+          if (syntax.typeOnly.has(reference)) {
+            typed = true
+            continue
+          }
           const read = reads.outer(reference)
           const member = syntax.parent(read)
           if (
@@ -374,7 +379,8 @@ export function specializeSubpathImports(
             kept = true
         }
         if (!kept) {
-          types.push(name(imported))
+          if (typed) types.push(name(imported))
+          else dropped++
           continue
         }
       }
@@ -386,7 +392,7 @@ export function specializeSubpathImports(
           ';',
       )
     }
-    if (moved.length + types.length !== node.specifiers.length) continue
+    if (moved.length + types.length + dropped !== node.specifiers.length) continue
     if (types.length)
       moved.push(
         'import type { ' +

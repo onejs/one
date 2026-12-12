@@ -1,5 +1,5 @@
 ## What's changed
 
-- fix: commit after one retry when a store read differs outside render
+- fix: drop a rewritten namespace import with no type references
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.3.3...v3.3.4
+**Full changelog**: https://github.com/onejs/one/compare/v3.3.4...v3.3.5
