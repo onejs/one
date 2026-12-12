@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
-import { isAbsolute, relative } from 'node:path'
+import { dirname, isAbsolute, relative } from 'node:path'
 import { frameworkFile } from '@one/bundler/framework-files'
-import { owningWorkspaceRoot } from '@one/bundler/workspace-root'
 import type { NativeAotGraph, NativeAotModule } from '@one/native-engine/types'
 
 const frameworkRoot = frameworkFile('.')
@@ -69,9 +68,24 @@ function moduleKey(root: string, output: string, workspace: string, file: string
   if (!application.startsWith('../')) return 'app:' + application
   const framework = relative(frameworkRoot, file)
   if (!framework.startsWith('../')) return 'one:' + framework
-  const sibling = relative(workspace, file)
-  if (sibling !== '..' && !sibling.startsWith('../')) return 'workspace:' + sibling
-  throw new Error(`module updates require an application or framework path: ${file}`)
+  return 'workspace:' + relative(workspace, file)
+}
+
+// the directory holding the app and every source module outside it, which both
+// machines lay out the same way
+function sharedRoot(root: string, output: string, ids: readonly string[]) {
+  let shared = root
+  for (const id of ids) {
+    if (
+      !isAbsolute(id) ||
+      id.includes('/node_modules/') ||
+      !relative(output, id).startsWith('../') ||
+      !relative(frameworkRoot, id).startsWith('../')
+    )
+      continue
+    while (relative(shared, id).startsWith('../')) shared = dirname(shared)
+  }
+  return shared
 }
 
 function appModules(
@@ -81,7 +95,7 @@ function appModules(
   dom: string | null,
 ) {
   const modules = new Map(graph.modules.map((module) => [module.id, module]))
-  const workspace = owningWorkspaceRoot(root)
+  const workspace = sharedRoot(root, output, [...modules.keys()])
   const key = (id: string) => moduleKey(root, output, workspace, id)
   const keyed = new Map<string, NativeAotModule>()
   const pending = [app]

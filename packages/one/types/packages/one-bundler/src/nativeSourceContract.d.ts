@@ -107,6 +107,7 @@ export declare function swiftPodManifest(file: string, source: string): {
     languageMode: 5 | 6;
     mainActorIsolation: boolean;
 };
+export declare function swiftPackageCompileFlags(packageDir: string): string[];
 export declare function writeNativeSourceDeclaration(file: string, source?: string): NativeSourceContract;
 export declare function writeNativeSourceDeclarations(root: string): NativeSourceContract[];
 export declare function writeSwiftPackageArtifacts(packageDir: string, linkedPlatform?: 'ios' | 'macos'): SwiftPackageArtifacts;

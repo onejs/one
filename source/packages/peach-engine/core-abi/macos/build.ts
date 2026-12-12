@@ -339,6 +339,7 @@ const lazySwiftDylib = buildMacSwiftPackageDylib({
   ...(splitSwiftPackages ? {} : macOSSwiftFlags(swiftInputs)),
   debug: Boolean(devURL),
 })
+const packageInputs = macOSSwiftFlags(swiftInputs)
 const appSwiftDylibs = splitSwiftPackages
   ? [...swiftPackages.packages].map(([packageId, sources]) =>
       buildMacSwiftPackageDylib({
@@ -349,7 +350,8 @@ const appSwiftDylibs = splitSwiftPackages
         sources,
         support: { library: lazySwiftDylib, modules: swiftPackageKit },
         hasAppPackages: false,
-        ...macOSSwiftFlags(swiftInputs),
+        linkFlags: packageInputs.linkFlags,
+        swiftFlags: [...packageInputs.swiftFlags, ...swiftPackages.flags.get(packageId)!],
         debug: Boolean(devURL),
       }),
     )

@@ -1,7 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { writeSwiftPackageArtifacts } from '../../../one-bundler/src/nativeSourceContract'
+import {
+  swiftPackageCompileFlags,
+  writeSwiftPackageArtifacts,
+} from '../../../one-bundler/src/nativeSourceContract'
 import {
   linkedNitroVersion,
   requireNitroGenerator,
@@ -162,7 +165,6 @@ export async function compileInstalledAppNative({
   }
   const swiftFlags = appSwiftCompileFlags(kit, appPackages, swiftPackages.length > 0)
   const swiftInputs = [...kit.headers, ...appPackages.inputs]
-  const appSwift: string[] = []
   const packageIds = new Set<string>()
   for (const directory of swiftPackages) {
     const { packageId, defaultViewFiles, files, glue } = writeSwiftPackageArtifacts(
@@ -178,30 +180,24 @@ export async function compileInstalledAppNative({
     const source = join(work, packageId + 'NativeSource.swift')
     writeFileSync(source, glue)
     const sources = [...Object.keys(files).map((name) => join(directory, name)), source]
-    const packageLinkFlags = appPackages.deferredSwiftPackages.get(packageId)
-    if (!packageLinkFlags) {
-      appSwift.push(...sources)
-      continue
-    }
     const framework = 'OneSwiftPackage_' + packageId
     const object = await swiftModule(
       toolchain,
       work,
       framework,
       sources,
-      swiftFlags,
+      [...swiftFlags, ...swiftPackageCompileFlags(directory)],
       swiftInputs,
     )
-    deferred.push(
-      linkDeferredAppleFramework(toolchain, work, framework, [
-        object,
-        ...packageLinkFlags,
-      ]),
-    )
+    const packageLinkFlags = appPackages.deferredSwiftPackages.get(packageId)
+    if (packageLinkFlags)
+      deferred.push(
+        linkDeferredAppleFramework(toolchain, work, framework, [
+          object,
+          ...packageLinkFlags,
+        ]),
+      )
+    else objects.push(object)
   }
-  if (appSwift.length)
-    objects.push(
-      await swiftModule(toolchain, work, 'PeachApp', appSwift, swiftFlags, swiftInputs),
-    )
   return { objects, linkFlags, deferred }
 }

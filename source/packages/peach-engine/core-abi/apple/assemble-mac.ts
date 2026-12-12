@@ -114,9 +114,8 @@ export async function assembleInstalledMacApp({
   // the host dlopens the package host by this name
   const support = join(packageOutput, 'OneSwiftPackages.dylib')
   copyFileSync(runtime.swiftPackageLibrary, support)
-  const packageDylibs = [
-    ...macSwiftPackageSources(graph.swiftPackages, output).packages,
-  ].map(([packageId, sources]) =>
+  const swiftPackages = macSwiftPackageSources(graph.swiftPackages, output)
+  const packageDylibs = [...swiftPackages.packages].map(([packageId, sources]) =>
     buildMacSwiftPackageDylib({
       output: packageOutput,
       deploymentTarget: runtime.deploymentTarget,
@@ -125,7 +124,7 @@ export async function assembleInstalledMacApp({
       sources,
       support: { library: support, modules: kit.directory },
       hasAppPackages: false,
-      swiftFlags: appPackages.swiftFlags,
+      swiftFlags: [...appPackages.swiftFlags, ...swiftPackages.flags.get(packageId)!],
       linkFlags: appPackages.deferredSwiftPackages.get(packageId) ?? sharedLinkFlags,
     }),
   )

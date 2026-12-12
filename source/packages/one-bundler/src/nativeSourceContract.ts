@@ -1750,16 +1750,8 @@ export function kotlinSourceId(root: string, file: string): string {
   return `K_${createHash('sha256').update(path).digest('hex').slice(0, 16)}`
 }
 
-export function swiftPodManifest(
-  file: string,
-  source: string,
-): {
-  languageMode: 5 | 6
-  mainActorIsolation: boolean
-} {
+export function swiftPodManifest(file: string, source: string) {
   const list = tokens(file, source)
-  const modes = new Set<number>()
-  let mainActorIsolation = false
   for (let i = 0; i < list.length; i++) {
     if (
       list[i].text === '.' &&
@@ -1768,6 +1760,20 @@ export function swiftPodManifest(
     ) {
       fail(file, list[i], 'SwiftPM package dependencies are unsupported by One prebuild')
     }
+  }
+  return swiftPackageSettings(file, list)
+}
+
+function swiftPackageSettings(
+  file: string,
+  list: Token[],
+): {
+  languageMode: 5 | 6
+  mainActorIsolation: boolean
+} {
+  const modes = new Set<number>()
+  let mainActorIsolation = false
+  for (let i = 0; i < list.length; i++) {
     if (
       list[i].text === '.' &&
       list[i + 1]?.text === 'swiftLanguageMode' &&
@@ -1808,6 +1814,20 @@ export function swiftPodManifest(
     throw new Error(`${file}: unsupported swift language mode v${languageMode}`)
   }
   return { languageMode, mainActorIsolation }
+}
+
+// swiftpm compiles a package in the language mode and default isolation its manifest names
+export function swiftPackageCompileFlags(packageDir: string): string[] {
+  const manifest = join(packageDir, 'Package.swift')
+  const { languageMode, mainActorIsolation } = swiftPackageSettings(
+    manifest,
+    tokens(manifest, readFileSync(manifest, 'utf8')),
+  )
+  return [
+    '-swift-version',
+    String(languageMode),
+    ...(mainActorIsolation ? ['-default-isolation', 'MainActor'] : []),
+  ]
 }
 
 // swiftpm builds a test target from Tests/<name> unless its path says otherwise, and never into the app

@@ -21,7 +21,10 @@ import { brotliCompressSync, constants } from 'node:zlib'
 import { bundleCoreApp } from '@one/native-engine/bundle-app'
 import { build as esbuild } from 'esbuild'
 import { enterOneBun } from '../../../../scripts/ops/one-v3-release/host-bun'
-import { writeSwiftPackageArtifacts } from '../../../one-bundler/src/nativeSourceContract'
+import {
+  swiftPackageCompileFlags,
+  writeSwiftPackageArtifacts,
+} from '../../../one-bundler/src/nativeSourceContract'
 import { bunEngineRoot } from '../../../one-native-engine/src/bunEngine'
 import {
   iosAppLinkSet,
@@ -1811,23 +1814,21 @@ if (react) {
     const source = join(generatedSwift, packageId + 'NativeSource.swift')
     writeFileSync(source, glue)
     const sources = [...Object.keys(files).map((name) => join(directory, name)), source]
+    const framework = 'OneSwiftPackage_' + packageId
+    const object = await swiftModule(
+      toolchain,
+      output,
+      framework,
+      sources,
+      [...appSwiftFlags, ...swiftPackageCompileFlags(directory)],
+      appSwiftInputs,
+    )
     const linkFlags = deferredAppSwiftPackages.get(packageId)
-    if (linkFlags) {
-      const framework = 'OneSwiftPackage_' + packageId
-      const object = await swiftModule(
-        toolchain,
-        output,
-        framework,
-        sources,
-        appSwiftFlags,
-        appSwiftInputs,
-      )
+    if (linkFlags)
       deferredNative.push(() =>
         linkDeferredAppleFramework(toolchain, output, framework, [object, ...linkFlags]),
       )
-    } else {
-      hostSwift.push(...sources)
-    }
+    else objects.push(object)
   }
   const languageModelSwift = join(dirname(here), 'apple/PeachLanguageModel.swift')
   const appSwift = [
