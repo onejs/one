@@ -1,5 +1,5 @@
 ## What's changed
 
-- fix: drop a rewritten namespace import with no type references
+- fix: copy resource folders such as <lang>.lproj into the app bundle
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.3.4...v3.3.5
+**Full changelog**: https://github.com/onejs/one/compare/v3.3.5...v3.3.6

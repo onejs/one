@@ -10,6 +10,7 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
@@ -1447,7 +1448,14 @@ function installShellFiles(
   inputs: [string, string][],
   retainedFiles: ReadonlySet<string>,
 ) {
-  const files = inputs.map(([source, name]) => ({ name, contents: readFileSync(source) }))
+  const files = inputs.flatMap(([source, name]) =>
+    statSync(source).isDirectory()
+      ? fileNames(source).map((file) => ({
+          name: join(name, file),
+          contents: readFileSync(join(source, file)),
+        }))
+      : [{ name, contents: readFileSync(source) }],
+  )
   const key = createHash('sha256')
   for (const { name, contents } of files) {
     key.update(JSON.stringify([name, contents.byteLength])).update(contents)

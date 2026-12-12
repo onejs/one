@@ -203,7 +203,8 @@ export interface NativeAppManifest {
     // a firebase GoogleService-Info.plist, bundled into the app as expo's
     // ios.googleServicesFile does.
     googleServicesFile?: string
-    // project-relative files copied into the main bundle, such as named notification sounds.
+    // project-relative files and folders copied into the main bundle by name, such as
+    // named notification sounds or <lang>.lproj folders of localized InfoPlist.strings.
     resources?: string[]
     // Info.plist and entitlement keys native.app does not model (a tracking
     // prompt, an sdk's key). a key native.app or the template already writes
