@@ -1,4 +1,4 @@
-import{ee}from"/demos/tidekeep/c/4c5xrdhd.js";var n=`
+import{ee}from"/demos/tidekeep/c/dw7hg8x0.js";var n=`
 struct ProbeRegion {
   centerGain: vec4f,
   extentBlend: vec4f,

@@ -1,7 +1,7 @@
-import{G,cr,Gn}from"/demos/tidekeep/c/4c5xrdhd.js";var _=7,m=[{span:cr[0],peak:12.3,low:0.24,high:4.6,height:0.31},{span:cr[1],peak:1.9,low:2.8,high:26,height:0.042}],g=m.length*G*G,w=9.81;function C(){let u=new Float32Array(g*2),r=1829,c=()=>((r=Math.imul(r,1664525)+1013904223>>>0)+0.5)/4294967296;for(let[f,e]of m.entries()){let d=2*Math.PI/e.span,h=Math.sqrt(w*2*Math.PI/e.peak),o=f*G*G*2,l=0;for(let t=0;t<G;t++)for(let n=0;n<G;n++){if(n===G/2||t===G/2)continue;let p=(n<G/2?n:n-G)*d,i=(t<G/2?t:t-G)*d,a=Math.hypot(p,i);if(a<=e.low||a>=e.high)continue;let s=Math.sqrt(w*a),b=s/h,M=b<1?0.07:0.09,B=Math.exp(-0.5*((b-1)/M)**2),P=(p*0.88+i*0.475)/a,F=0.1+Math.max(0,P)**(f===0?6:3),U=Math.min(1,(a-e.low)/(0.24*e.low),(e.high-a)/(0.2*e.high)),j=Math.exp(-1.25/b**4)*3.3**B*F*U/(s**6*a),y=Math.sqrt(-j*Math.log(c())),z=2*Math.PI*c(),k=o+(t*G+n)*2;u[k]=y*Math.cos(z),u[k+1]=y*Math.sin(z),l+=2*y*y}let x=e.height/Math.sqrt(l),v=o+G*G*2;for(let t=o;t<v;t++)u[t]*=x}return u}var X=`
-const n = ${G}u;
+import{V,lr,Vn}from"/demos/tidekeep/c/dw7hg8x0.js";var _=7,m=[{span:lr[0],peak:12.3,low:0.24,high:4.6,height:0.31},{span:lr[1],peak:1.9,low:2.8,high:26,height:0.042}],g=m.length*V*V,w=9.81;function C(){let u=new Float32Array(g*2),r=1829,c=()=>((r=Math.imul(r,1664525)+1013904223>>>0)+0.5)/4294967296;for(let[f,e]of m.entries()){let d=2*Math.PI/e.span,h=Math.sqrt(w*2*Math.PI/e.peak),o=f*V*V*2,l=0;for(let t=0;t<V;t++)for(let n=0;n<V;n++){if(n===V/2||t===V/2)continue;let p=(n<V/2?n:n-V)*d,i=(t<V/2?t:t-V)*d,a=Math.hypot(p,i);if(a<=e.low||a>=e.high)continue;let s=Math.sqrt(w*a),b=s/h,M=b<1?0.07:0.09,B=Math.exp(-0.5*((b-1)/M)**2),P=(p*0.88+i*0.475)/a,F=0.1+Math.max(0,P)**(f===0?6:3),U=Math.min(1,(a-e.low)/(0.24*e.low),(e.high-a)/(0.2*e.high)),j=Math.exp(-1.25/b**4)*3.3**B*F*U/(s**6*a),y=Math.sqrt(-j*Math.log(c())),z=2*Math.PI*c(),k=o+(t*V+n)*2;u[k]=y*Math.cos(z),u[k+1]=y*Math.sin(z),l+=2*y*y}let x=e.height/Math.sqrt(l),v=o+V*V*2;for(let t=o;t<v;t++)u[t]*=x}return u}var G=`
+const n = ${V}u;
 const mask = n - 1u;
-const spans = ${Gn};
+const spans = ${Vn};
 const tau = 6.28318530718;
 
 struct Wave { heightX: vec4f, z: vec2f }
@@ -14,7 +14,7 @@ struct Clock { time: f32, delta: f32 }
 @group(0) @binding(5) var<storage, read_write> newFoam: array<f32>;
 @group(0) @binding(6) var displacement: texture_storage_2d_array<rgba16float, write>;
 @group(0) @binding(7) var differential: texture_storage_2d_array<rgba16float, write>;
-var<workgroup> signal: array<Wave, ${G}>;
+var<workgroup> signal: array<Wave, ${V}>;
 
 fn index(x: u32, z: u32, layer: u32) -> u32 {
   return ((layer * n + (z & mask)) * n + (x & mask));
@@ -42,7 +42,7 @@ fn butterfly(lane: u32) {
   }
 }
 
-@compute @workgroup_size(${G})
+@compute @workgroup_size(${V})
 fn transformRows(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) line: vec3u) {
   let x = lane;
   let z = line.x;
@@ -65,7 +65,7 @@ fn transformRows(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_
   rows[index(x, z, layer)] = signal[lane];
 }
 
-@compute @workgroup_size(${G})
+@compute @workgroup_size(${V})
 fn transformColumns(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) line: vec3u) {
   let x = line.x;
   let z = lane;
@@ -102,4 +102,4 @@ fn resolve(@builtin(global_invocation_id) point: vec3u) {
   textureStore(displacement, vec2i(point.xy), i32(layer), vec4f(wave, foam));
   textureStore(differential, vec2i(point.xy), i32(layer), vec4f(slope, jacobian, dot(slope, slope)));
 }
-`,W=class u{constructor(r,c,f,e,{displacement:d,differential:h}){this.rows=c,this.columns=f,this.resolve=e;let o=r.createBuffer({size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),l=(a)=>r.createBuffer({size:a,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST}),x=l(g*8);r.queue.writeBuffer(x,0,C());let v=l(g*32),t=l(g*16),n=[l(g*4),l(g*4)];this.buffers=[o,x,v,t,...n],this.clockBuffer=o;let p=(a,s)=>r.createBindGroup({layout:a.getBindGroupLayout(0),entries:s}),i=(a,s)=>({binding:a,resource:{buffer:s}});this.groups=[p(c,[i(0,o),i(1,x),i(2,v)]),p(f,[i(2,v),i(3,t)]),...n.map((a,s)=>p(e,[i(0,o),i(3,t),i(4,a),i(5,n[1-s]),{binding:6,resource:d},{binding:7,resource:h}]))]}static async create(r,c){let f=r.createShaderModule({code:X,label:"ocean spectrum and inverse FFT"}),e=(l)=>r.createComputePipelineAsync({label:l,layout:"auto",compute:{module:f,entryPoint:l}}),[d,h,o]=await Promise.all([e("transformRows"),e("transformColumns"),e("resolve")]);return new u(r,d,h,o,c)}buffers;clockBuffer;groups;nativeResources(){return{clock:this.clockBuffer,bindings:this.groups,passes:[{pipeline:this.rows,groups:[G,m.length,1]},{pipeline:this.columns,groups:[G,m.length,1]},{pipeline:this.resolve,groups:[G/8,G/8,m.length]}]}}dispose(){for(let r of this.buffers)r.destroy()}};export{W as OceanWaves};
+`,S=class u{constructor(r,c,f,e,{displacement:d,differential:h}){this.rows=c,this.columns=f,this.resolve=e;let o=r.createBuffer({size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),l=(a)=>r.createBuffer({size:a,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST}),x=l(g*8);r.queue.writeBuffer(x,0,C());let v=l(g*32),t=l(g*16),n=[l(g*4),l(g*4)];this.buffers=[o,x,v,t,...n],this.clockBuffer=o;let p=(a,s)=>r.createBindGroup({layout:a.getBindGroupLayout(0),entries:s}),i=(a,s)=>({binding:a,resource:{buffer:s}});this.groups=[p(c,[i(0,o),i(1,x),i(2,v)]),p(f,[i(2,v),i(3,t)]),...n.map((a,s)=>p(e,[i(0,o),i(3,t),i(4,a),i(5,n[1-s]),{binding:6,resource:d},{binding:7,resource:h}]))]}static async create(r,c){let f=r.createShaderModule({code:G,label:"ocean spectrum and inverse FFT"}),e=(l)=>r.createComputePipelineAsync({label:l,layout:"auto",compute:{module:f,entryPoint:l}}),[d,h,o]=await Promise.all([e("transformRows"),e("transformColumns"),e("resolve")]);return new u(r,d,h,o,c)}buffers;clockBuffer;groups;nativeResources(){return{clock:this.clockBuffer,bindings:this.groups,passes:[{pipeline:this.rows,groups:[V,m.length,1]},{pipeline:this.columns,groups:[V,m.length,1]},{pipeline:this.resolve,groups:[V/8,V/8,m.length]}]}}dispose(){for(let r of this.buffers)r.destroy()}};export{S as OceanWaves};

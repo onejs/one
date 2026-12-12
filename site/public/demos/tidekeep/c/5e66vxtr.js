@@ -1,4 +1,4 @@
-import{Cr,kr,N,gt}from"/demos/tidekeep/c/4c5xrdhd.js";var v=`
+import{Ar,Mr,B,mt}from"/demos/tidekeep/c/dw7hg8x0.js";var v=`
 @group(3) @binding(0) var<uniform> previousViewProjection: mat4x4f;
 @group(3) @binding(1) var<storage, read> previousPose: array<f32>;
 @group(3) @binding(2) var<storage, read> entityIds: array<u32>;
@@ -10,7 +10,7 @@ struct MotionVertex {
 
 @vertex fn motionVertex(in: VertexIn, @builtin(instance_index) instance: u32) -> MotionVertex {
   let v = geometryVertex(in, instance);
-  let entity = v.entityFlags & ${Cr}u;
+  let entity = v.entityFlags & ${Ar}u;
   let capacity = u32(frame.renderParams.y);
   let p = entity * 3u;
   let r = capacity * 3u + entity * 4u;
@@ -22,7 +22,7 @@ struct MotionVertex {
     let safeScale = select(vec3f(1.0), currentScale, abs(currentScale) > vec3f(0.00001));
     let previousPosition = vec3f(previousPose[p], previousPose[p + 1u], previousPose[p + 2u]);
     let offset = v.world - vec3At(0u, entity);
-    if ((v.entityFlags & ${kr}u) != 0u) {
+    if ((v.entityFlags & ${Mr}u) != 0u) {
       let right = vec3f(frame.view[0].x, frame.view[1].x, frame.view[2].x);
       let up = vec3f(frame.view[0].y, frame.view[1].y, frame.view[2].y);
       let facing = mat3x3f(right, up, cross(right, up));
@@ -45,7 +45,7 @@ struct MotionVertex {
 @group(1) @binding(0) var<uniform> previousViewProjection: mat4x4f;
 @group(1) @binding(1) var priorPosition: texture_2d<f32>;
 
-${gt}
+${mt}
 
 fn boundedPixel(pixel: vec2f) -> vec2i {
   return vec2i(clamp(pixel, frame.region.xy, frame.region.xy + frame.region.zw - 1.0));
@@ -95,4 +95,4 @@ fn motionVectorAt(pixel: vec2f, depthValue: f32) -> vec2f {
   }
   return sum / weight;
 }
-`;async function x(e,r){let t=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform"}},{binding:1,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}},{binding:2,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}}]}),o=e.createBindGroupLayout({entries:[]}),a=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}},{binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}}]});return{blur:await r.postPipeline("motionBlur",f,a),vertices:t,material(n,u,l,p,s,c){let i=e.createShaderModule({code:n+v});return{layout:e.createPipelineLayout({bindGroupLayouts:[u,l,o,t]}),vertex:{module:i,entryPoint:"motionVertex",buffers:p},fragment:{module:i,entryPoint:"motionVector",targets:[{format:N}]},primitive:{topology:"triangle-list",cullMode:s?"none":"back"},depthStencil:{format:"depth32float",depthWriteEnabled:!1,depthCompare:"equal"},multisample:{count:c}}}}}export{x as motionGpu};
+`;async function x(e,r){let t=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform"}},{binding:1,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}},{binding:2,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}}]}),o=e.createBindGroupLayout({entries:[]}),a=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}},{binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}}]});return{blur:await r.postPipeline("motionBlur",f,a),vertices:t,material(n,u,l,p,s,c){let i=e.createShaderModule({code:n+v});return{layout:e.createPipelineLayout({bindGroupLayouts:[u,l,o,t]}),vertex:{module:i,entryPoint:"motionVertex",buffers:p},fragment:{module:i,entryPoint:"motionVector",targets:[{format:B}]},primitive:{topology:"triangle-list",cullMode:s?"none":"back"},depthStencil:{format:"depth32float",depthWriteEnabled:!1,depthCompare:"equal"},multisample:{count:c}}}}}export{x as motionGpu};
