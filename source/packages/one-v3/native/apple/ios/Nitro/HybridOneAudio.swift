@@ -96,6 +96,7 @@ final class HybridOneAudio: HybridOneAudioSpec {
     var pan: Float = 0
     var rate = 1.0
     var pitchCorrection = true
+    var startError: String?
     var pitchQuality: PitchCorrectionQuality = .medium
     var endObserver: NSObjectProtocol?
     var temporarySource: URL?
@@ -527,7 +528,11 @@ final class HybridOneAudio: HybridOneAudioSpec {
     // serialize on the audio queue without blocking the tap handler.
     Self.queue.async {
       guard let managed = self.managedPlayers[playerId] else { return }
-      try? self.startManaged(managed)
+      do {
+        try self.startManaged(managed)
+      } catch {
+        managed.startError = error.localizedDescription
+      }
     }
   }
 
@@ -687,6 +692,7 @@ final class HybridOneAudio: HybridOneAudioSpec {
   }
 
   private func startManaged(_ managed: ManagedAudioPlayer) throws {
+    managed.startError = nil
     try ensurePlaybackSession()
     if managed.ended {
       managed.player.seek(to: .zero)
@@ -723,7 +729,7 @@ final class HybridOneAudio: HybridOneAudioSpec {
       volume: managed.volume,
       playbackRate: managed.rate,
       shouldCorrectPitch: managed.pitchCorrection,
-      error: item?.error?.localizedDescription,
+      error: managed.startError ?? item?.error?.localizedDescription,
       didJustFinish: managed.ended)
   }
 
@@ -797,6 +803,7 @@ final class HybridOneAudio: HybridOneAudioSpec {
     managed.tap?.detach()
     managed.tap = nil
     managed.item = item
+    managed.startError = nil
     managed.temporarySource = temporary
     managed.player.replaceCurrentItem(with: item)
     updateTap(managed)
