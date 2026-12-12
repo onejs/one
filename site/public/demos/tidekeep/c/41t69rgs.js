@@ -1,5 +1,5 @@
-import{gt}from"/demos/tidekeep/c/4c5xrdhd.js";var i=`
-${gt}
+import{mt}from"/demos/tidekeep/c/dw7hg8x0.js";var i=`
+${mt}
 
 fn focusRadius(pixel: vec2i, extent: vec2f) -> f32 {
   let sampleDepth = textureLoad(depth, pixel, 0);

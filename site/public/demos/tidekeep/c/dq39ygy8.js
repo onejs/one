@@ -1,4 +1,4 @@
-import{Mr,N}from"/demos/tidekeep/c/4c5xrdhd.js";async function l(e,t){let r=e.createShaderModule({label:"scene ambient occlusion",code:`
+import{Cr,B}from"/demos/tidekeep/c/dw7hg8x0.js";async function l(e,t){let r=e.createShaderModule({label:"scene ambient occlusion",code:`
 struct Camera {
   viewport: vec4f,
   xy: vec4f,
@@ -13,7 +13,7 @@ struct Camera {
 @group(0) @binding(0) var depth: texture_depth_${t>1?"multisampled_":""}2d;
 @group(0) @binding(1) var<uniform> camera: Camera;
 
-${Mr}
+${Cr}
 
 @vertex fn fullscreen(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
   let corner = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
@@ -60,4 +60,4 @@ fn point(pixel: vec2f) -> vec3f {
   let mist = fogAmount(ray, camera.eye.xyz, camera.fogColor.w, camera.fog, camera.eye.w);
   return vec4f(camera.fogColor.rgb * mist * occlusion, 1.0 - occlusion);
 }
-`}),a=await e.createRenderPipelineAsync({layout:"auto",multisample:{count:t},vertex:{module:r,entryPoint:"fullscreen"},fragment:{module:r,entryPoint:"shade",targets:[{format:N,blend:{color:{srcFactor:"one",dstFactor:"src-alpha"},alpha:{srcFactor:"zero",dstFactor:"one"}}}]}}),c=e.createBuffer({size:144,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});return{pipeline:a,uniform:c}}export{l as ambientOcclusionGpu};
+`}),a=await e.createRenderPipelineAsync({layout:"auto",multisample:{count:t},vertex:{module:r,entryPoint:"fullscreen"},fragment:{module:r,entryPoint:"shade",targets:[{format:B,blend:{color:{srcFactor:"one",dstFactor:"src-alpha"},alpha:{srcFactor:"zero",dstFactor:"one"}}}]}}),c=e.createBuffer({size:144,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});return{pipeline:a,uniform:c}}export{l as ambientOcclusionGpu};
