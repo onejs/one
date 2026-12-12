@@ -1,4 +1,5 @@
 #import "PeachMac.h"
+#import "PeachMacAccessibilityRole.h"
 #import "../mount/PeachBoxShadow.h"
 #import "../mount/PeachProjectedClip.h"
 #import "../mount/PeachGradient.h"
@@ -2789,26 +2790,7 @@ static NSString* axComputed(peach_core* core, peach_node node, size_t (*read)(pe
   peach_accessibility_record a{}; peach_node_kind kind{};
   if (![self readAccessibility:node record:&a kind:&kind]) return NSAccessibilityUnknownRole;
   NSString* semantic = axString(a.semantic_role);
-  if (@available(macOS 26, *)) {
-    if ([semantic isEqualToString:@"heading"]) return NSAccessibilityHeadingRole;
-  }
-  if (kind == PEACH_NODE_TEXT && ![_inputs holds:node]) return NSAccessibilityStaticTextRole;
-  static NSDictionary<NSString*, NSAccessibilityRole>* const roles = @{
-    @"button": NSAccessibilityButtonRole, @"link": NSAccessibilityLinkRole,
-    @"checkbox": NSAccessibilityCheckBoxRole, @"switch": NSAccessibilityCheckBoxRole,
-    @"radio": NSAccessibilityRadioButtonRole, @"radiogroup": NSAccessibilityRadioGroupRole,
-    @"combobox": NSAccessibilityComboBoxRole, @"listbox": NSAccessibilityListRole,
-    @"list": NSAccessibilityListRole, @"slider": NSAccessibilitySliderRole,
-    @"progressbar": NSAccessibilityProgressIndicatorRole, @"tablist": NSAccessibilityTabGroupRole,
-    @"tab": NSAccessibilityRadioButtonRole, @"tabpanel": NSAccessibilityGroupRole, @"group": NSAccessibilityGroupRole,
-    @"menu": NSAccessibilityMenuRole, @"menubar": NSAccessibilityMenuBarRole,
-    @"menuitem": NSAccessibilityMenuItemRole, @"menuitemcheckbox": NSAccessibilityMenuItemRole,
-    @"menuitemradio": NSAccessibilityMenuItemRole, @"toolbar": NSAccessibilityToolbarRole,
-  };
-  NSAccessibilityRole fallback = NSAccessibilityUnknownRole;
-  if (a.role == PEACH_ACCESSIBILITY_ROLE_BUTTON) fallback = NSAccessibilityButtonRole;
-  if (a.role == PEACH_ACCESSIBILITY_ROLE_ADJUSTABLE) fallback = NSAccessibilitySliderRole;
-  return (semantic ? roles[semantic] : nil) ?: fallback;
+  return peachMacAccessibilityRole(semantic, a.role, kind == PEACH_NODE_TEXT && ![_inputs holds:node]);
 }
 - (NSString*)accessibilityLabelForNode:(peach_node)node {
   peach_accessibility_record a{}; peach_node_kind kind{};
