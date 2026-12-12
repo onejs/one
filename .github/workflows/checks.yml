@@ -6,7 +6,6 @@ on:
       - main
     paths-ignore: [site/**, .github/**]
   pull_request:
-    paths-ignore: [site/**, .github/**]
   workflow_dispatch:
 
 permissions:

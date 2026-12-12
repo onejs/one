@@ -1,1 +1,0 @@
-import{e,t,F}from"/demos/tidekeep/client-yn1gs5q5.js";import"/demos/tidekeep/c/virtual:c-p4bwagxw.js";function c(){let r=e(1),o;if(r[0]===Symbol.for("react.memo_cache_sentinel"))o=t(F,{screenOptions:{headerShown:!1}}),r[0]=o;else o=r[0];return o}export{c as default};

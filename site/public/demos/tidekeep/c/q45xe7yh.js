@@ -1,0 +1,1 @@
+import{se,le}from"/demos/tidekeep/c/client-926xep5b.js";var o=le(function(m,e){e.exports="/demos/tidekeep/c/09354027554a19e1-world-effects.wasm"});var t=se(o(),1);function r(){return WebAssembly.compileStreaming(fetch(t.default))}export{r as load};
