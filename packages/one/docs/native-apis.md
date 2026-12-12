@@ -11,7 +11,7 @@ One has no data sync or user account service. Bring your own sync engine and aut
 
 | API | Capabilities |
 | --- | --- |
-| [One.Purchases](native/purchases.md) | StoreKit 2 (iOS/macOS) and Google Play Billing (Android): products, purchases, entitlements, transaction listeners, sync |
+| [One.Purchases](native/purchases.md) | StoreKit 2 on iOS for products, purchases, entitlements, transaction listeners, sync |
 | [One.Passkeys](native/passkeys.md) | WebAuthn / ASAuthorization / Android Credential Manager passkey registration and sign-in |
 | [One.LocalAuthentication](native/local-authentication.md) | Face ID, Touch ID, and Android strong biometric prompts |
 | [One.Notifications](native/notifications.md) | Permissions, local scheduling, push tokens (APNs / FCM), response listeners |

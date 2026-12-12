@@ -75,7 +75,7 @@ During server-side rendering there is no device or browser host, so device servi
 | [LanguageModel](language-model.md) | Foundation Models (iOS 26+) | Foundation Models (macOS 26+) | Gemini Nano (AICore) | Missing | Unsupported |
 | [Passkeys](passkeys.md) | `ASAuthorization` | `ASAuthorization` | Credential Manager (API 34+) | Missing | WebAuthn |
 | [Local Authentication](local-authentication.md) | Face ID / Touch ID | Touch ID | BiometricPrompt (API 30+) | Missing | Rejects |
-| [Purchases](purchases.md) | StoreKit 2 | Rejects | Play Billing | Missing | Empty products, the rest rejects |
+| [Purchases](purchases.md) | StoreKit 2 | Rejects | Missing in standalone builds | Missing | Empty products, the rest rejects |
 | [Sign in with Apple](auth.md) | Yes | Rejects | Missing | Missing | Rejects |
 | [Device Attestation](device-attestation.md) | App Attest | App Attest | Missing | Missing | Rejects |
 | [Crypto](crypto.md) | Native | Native | Missing | Missing | Web Crypto |
@@ -87,7 +87,7 @@ During server-side rendering there is no device or browser host, so device servi
 | [Storage](storage.md) | C++ log | C++ log | `SharedPreferences` | `localStorage` | `localStorage` |
 | [SecureStore](secure-store.md) | Keychain | Keychain | Encrypted Keystore | Missing | Rejects |
 | [ProtectedStore](protected-store.md) | Biometric Keychain | Keychain | Missing | Missing | Rejects |
-| [Database (SQLite)](database.md) | Sync & `openAsync` | Sync & `openAsync` | Sync & `openAsync` | Missing | Key-value fallback |
+| [Database (SQLite)](database.md) | Sync & `openAsync` | Sync & `openAsync` | Sync | Missing | Key-value fallback |
 | [FileSystem](file-system.md) | Yes | Yes | Yes | Missing | Browser storage |
 | [DocumentPicker](document-picker.md) | Yes | Yes | Yes | GTK chooser | File dialog |
 | [Clipboard](clipboard.md) | Yes | Yes | Yes | Yes | Clipboard API |

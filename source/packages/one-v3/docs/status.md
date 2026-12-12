@@ -21,7 +21,7 @@ Where One stands on web, mobile, desktop, graphics and agent tooling.
 | Web (DOM + Bun bundler) | <Status is="stable" /> | SSR, SSG, SPA, API routes, Node/Bun/Cloudflare/Vercel/static output. |
 | iOS (UIKit + SwiftUI + shared core) | <Status is="mostly-stable" /> | Compiled native host, adaptive `one/ui` overlays, Swift routes, StoreKit 2 purchases, signed OTA updates. |
 | macOS (AppKit + multi-window desktop) | <Status is="mostly-stable" /> | `_desktop.ts` windows, native menus, docked windows, keyboard commands. |
-| Android (Compose + shared core) | <Status is="developing" /> | Material 3 controls (`Switch`, `Slider`, `Toggle`, `Progress`, `Spinner`), native overlays, floating selection `ActionMode`, Compose routes, Play Billing. |
+| Android (Compose + shared core) | <Status is="developing" /> | Material 3 controls (`Switch`, `Slider`, `Toggle`, `Progress`, `Spinner`), native overlays, floating selection `ActionMode`, Compose routes. |
 | Linux (GTK + shared core) | <Status is="developing" /> | Desktop host, GTK right-click menus, CSS cursors, window state persistence, keyboard events, clipboard, document picker, `one test --target linux`. |
 | Windows (Composition host + shared core) | <Status is="early" /> | Beta. Apps run correctly; installed release builds and GPU scroll timing are still in progress. |
 | Stage (Canvas worker renderer) | <Status is="developing" /> | Offscreen worker layout/paint with mirrored DOM accessibility and WGSL screen effects. |

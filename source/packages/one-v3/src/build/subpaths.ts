@@ -45,7 +45,9 @@ export function nativeSubpaths(variant: NativeVariant): Record<string, string> {
     ...(platform !== 'linux' &&
       platform !== 'windows' && {
         'one/database':
-          variant === 'android' ? 'src/platform/database/index.ts' : nativeDatabase,
+          variant === 'android'
+            ? 'src/platform/database/index.android.ts'
+            : nativeDatabase,
       }),
     'one/widgets':
       platform === 'ios'

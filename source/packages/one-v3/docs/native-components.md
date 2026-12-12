@@ -52,3 +52,27 @@ Use `one/android` in `.android.tsx` files or behind `process.env.ONE_PLATFORM ==
 | Input & Presentation | `TextField`, `Slider`, `DatePicker`, `TimePicker`, `Dialog`, `AlertDialog`, `ModalBottomSheet`, `Snackbar` |
 
 Give the outermost Compose view a `style` with a finite size, and use `composeStyle` on the views inside it. See the [Compose reference](native/android-compose.md), [Android icons](native/android-icons.md), and [Android color](native/android-color.md).
+
+## Web views
+
+To keep a browser-based editor or reader in a native screen, bundle its HTML,
+scripts and styles together. Give the view a height or let it fill a flex
+container. Use a platform file for each host.
+
+| | iOS | Android |
+| --- | --- | --- |
+| Component | [`iOS.WebView`](native/ios-media.md#webview) from `one/ios` | `Android.WebView` from `one/android` |
+| Local document | `html={html}` | `source={{ html }}` |
+| Remote page | `url={url}` | `source={{ uri: url }}` |
+| Receive a string | `onMessage` | `onMessage` |
+| Send to the page | Set `command="postMessage"` and `commandValue`, then increment `commandRevision` | Call `ref.current.evaluateJavaScript(source)` |
+
+The page sends a string with `window.ReactNativeWebView.postMessage(data)`.
+On Android the bridge arrives after page load. Put the page's first send in
+`injectedJavaScript`, which runs after the bridge is installed. If the page
+listens for its own messages too, ignore the port transfer event
+(`event.ports.length > 0`). On iOS a `postMessage` command reaches the
+page's `window` as a `message` event.
+
+Keep the document source stable when sending new data. Replacing the HTML
+reloads the page and discards its selection and scroll position.
