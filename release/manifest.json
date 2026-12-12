@@ -1,15 +1,15 @@
 {
-  "version": "3.3.3",
+  "version": "3.3.4",
   "distTag": "latest",
   "origin": "https://r2.rnxsim.com",
   "pin": {
     "format": 1,
-    "sourceCommit": "7cde6261f50c4a69039a937183d0e28dd3a7a6c0",
+    "sourceCommit": "f56f52d814d22d604ab16a6d98a5d52308e65025",
     "artifacts": [
       {
         "name": "one-native-compiler-0.0.0.tgz",
-        "size": 5487396,
-        "sha256": "976cba194d3797987cd2ca66020d973e4a8b50e6928d614f9539f614c077dcb7"
+        "size": 5487452,
+        "sha256": "af35a918edc6dbc2459df6d8bd0872c23d7d06e913946a6acdd56ad419995d52"
       },
       {
         "name": "one-runtime-iphoneos-arm64-0.0.0.tgz",
@@ -37,14 +37,14 @@
         "sha256": "44a87b64970f421f1b455a7d32bd11f45b4b812ed0b3b5ddcf8073b774484caa"
       },
       {
-        "name": "one-headless-runtime-f428ae6fc432bd12.tgz",
-        "size": 3856220,
-        "sha256": "4a4b2bd2b4e7efe218ae7b4f18293948612d5f9d01d6b4104d74e5c7ba717db0"
+        "name": "one-headless-runtime-b717c2012f900aec.tgz",
+        "size": 3856229,
+        "sha256": "ba97d9209db994b8615c16d469209572952a459449c68684ff640dfaf1801164"
       },
       {
-        "name": "one-stage-runtime-8ec93c8867792775.tgz",
-        "size": 4138715,
-        "sha256": "1801b96df2f69203f68e5f5a574d1a23417e585d63eb18b24399bb529f57be1a"
+        "name": "one-stage-runtime-94009d2fb7ac527a.tgz",
+        "size": 4138752,
+        "sha256": "f8f07b5e4f8908852b3963174191d516fd957540f5dd7975b2c1b0247312924d"
       }
     ],
     "runtimes": [
@@ -82,17 +82,17 @@
     {
       "name": "one-darwin-arm64",
       "size": 156070434,
-      "sha256": "b792e0d9cb7c6c352f521c6e8c785810f628a4664aa876d26afc81c4d04580c5"
+      "sha256": "6475ca2eddc36ef2ea49d159dd7a27e191593d8cca5005342bd99cb230908076"
     },
     {
       "name": "one-linux-x64",
       "size": 179784440,
-      "sha256": "e745a2e42ba1b1af49455d7784b8d02566912e1e2e0affc22d661b60629bfeea"
+      "sha256": "0489662be740473ea5cd5235240c5a568df862192968018292575f5e8a88d557"
     },
     {
       "name": "one-linux-arm64",
       "size": 180276864,
-      "sha256": "03c59493d7c1c6baae44c95442716c3a28b97b08e627e5a041eb743a893c6333"
+      "sha256": "d1fe2e4dc6310f4246255e13196a81e103e075e6c4a8661ac5496dd64eaeaa30"
     }
   ]
 }

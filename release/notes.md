@@ -1,5 +1,5 @@
 ## What's changed
 
-- fix: open Android databases in app storage
+- fix: commit after one retry when a store read differs outside render
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.3.2...v3.3.3
+**Full changelog**: https://github.com/onejs/one/compare/v3.3.3...v3.3.4

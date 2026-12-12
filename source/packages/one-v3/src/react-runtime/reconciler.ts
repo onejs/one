@@ -672,6 +672,8 @@ class RuntimeRoot<I, C, H> {
   #journalCauses = { [Urgent]: 0, [Transition]: 0, [Store]: 0, [Default]: 0 }
   #journalScheduledAt = { [Urgent]: 0, [Transition]: 0, [Store]: 0, [Default]: 0 }
   readonly #changedStores?: Set<Owner>
+  // readers already retried once for a stale store read
+  readonly #storeRetries = new WeakSet<Owner>()
   #storeFramePending = false
   #hasSnapshotClasses = false
 
@@ -1265,23 +1267,29 @@ class RuntimeRoot<I, C, H> {
             break
           }
         }
+      let retryInLane = false
       if (stale) {
-        const retryLane = this.#changedStores ? lane : Urgent
         for (const snapshot of pass.snapshots!) {
           if (
             !matchesExternalSnapshot(snapshot.getSnapshot, snapshot.value) ||
             !matchesExternalSnapshot(snapshot.getSnapshot, snapshot.committed)
           ) {
+            // a getSnapshot may answer differently outside render (valtio keeps the
+            // committed snapshot until a layout effect), so a reader still stale after
+            // one retry gets an urgent pass that commits, as React's sync rerender does
+            const retry = !!this.#changedStores && !this.#storeRetries.has(snapshot.owner)
+            if (retry) this.#storeRetries.add(snapshot.owner)
+            retryInLane ||= retry
             this.#schedule(
               snapshot.owner,
-              retryLane,
+              retry ? lane : Urgent,
               'useSyncExternalStore',
               'store consistency',
             )
           }
         }
       }
-      if (stale && (lane !== Urgent || this.#changedStores)) {
+      if (stale && (lane !== Urgent || retryInLane)) {
         this.#discardDetachedTrees(pass)
         if (lane !== Urgent) this.#lanes |= lane
         return
@@ -1308,9 +1316,11 @@ class RuntimeRoot<I, C, H> {
         this.#lanes |= lane
         return
       }
-      if (this.#changedStores && pass.snapshots) {
-        for (const { owner } of pass.snapshots) this.#changedStores.delete(owner)
-      }
+      if (pass.snapshots)
+        for (const { owner } of pass.snapshots) {
+          this.#changedStores?.delete(owner)
+          this.#storeRetries.delete(owner)
+        }
       let journaled = false
       let causes = 0
       const timing = pass.timing
