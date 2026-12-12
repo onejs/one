@@ -267,7 +267,7 @@ struct Runtime {
   jmethodID configureViewFeedback = nullptr, updateViewHotspot = nullptr, setViewPressed = nullptr;
   jmethodID configureWebView = nullptr, commandWebView = nullptr;
   jmethodID statusBar = nullptr, embeddedAssetURL = nullptr, accessibilityInfo = nullptr;
-  jmethodID isFontLoaded = nullptr;
+  jmethodID isFontLoaded = nullptr, measureTextRun = nullptr;
   jmethodID launchScreen = nullptr;
   JSGlobalContextRef context = nullptr;
   void* nitro = nullptr;
@@ -2061,6 +2061,37 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     env->DeleteLocalRef(fields);
     return info;
   }
+  if (op == "androidTextMeasurementAvailable")
+    return JSValueMakeBoolean(context, activity && measureTextRun);
+  if (op == "androidMeasureText" && activity && measureTextRun) {
+    if (count != 6 || !JSValueIsString(context, arg(1)) || !JSValueIsString(context, arg(2)) ||
+        !JSValueIsNumber(context, arg(3)) || !JSValueIsNumber(context, arg(4)) || !JSValueIsBoolean(context, arg(5))) {
+      *error = text(context, "androidMeasureText requires text, family, size, weight, and italic");
+      return result;
+    }
+    const auto size = value(3), weight = value(4);
+    if (!std::isfinite(size) || size <= 0 || !std::isfinite(weight) || weight < 1 || weight > 1000) {
+      *error = text(context, "androidMeasureText requires a positive finite size and valid weight");
+      return result;
+    }
+    const auto input = javaString(env, context, arg(1), error);
+    const auto family = javaString(env, context, arg(2), error);
+    if (!input || !family) {
+      if (input) env->DeleteLocalRef(input);
+      if (family) env->DeleteLocalRef(family);
+      return result;
+    }
+    const auto width = env->CallDoubleMethod(activity, measureTextRun, input, family, size,
+        static_cast<jint>(weight), static_cast<jboolean>(JSValueToBoolean(context, arg(5))));
+    env->DeleteLocalRef(input);
+    env->DeleteLocalRef(family);
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      *error = text(context, "Android text measurement failed");
+      return result;
+    }
+    return JSValueMakeNumber(context, width);
+  }
   if (op == "androidFontLoaded" && activity) {
     const auto family = javaString(env, context, arg(1), error);
     if (!family) return result;
@@ -2670,6 +2701,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.captureElement = env->GetMethodID(type, "captureElement", "(IJZDDDDD)V");
     runtime.embeddedAssetURL = env->GetMethodID(type, "embeddedAssetURL", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.isFontLoaded = env->GetMethodID(type, "isFontLoaded", "(Ljava/lang/String;)Z");
+    runtime.measureTextRun = env->GetMethodID(type, "measureTextRun", "(Ljava/lang/String;Ljava/lang/String;DIZ)D");
     runtime.publish = env->GetMethodID(type, "publish", "(JI[JJ)V");
     runtime.platformAttachments = env->GetMethodID(type, "platformAttachments", "(Z)[J");
     runtime.pagerPageOffset = env->GetMethodID(type, "pagerPageOffset", "(J)[D");

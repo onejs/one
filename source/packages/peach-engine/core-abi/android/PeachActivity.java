@@ -2161,6 +2161,16 @@ public class PeachActivity extends FragmentActivity {
     return fonts::resolve;
   }
 
+  // Measure in One's logical pixels using the same typeface resolver as rendered text.
+  private double measureTextRun(String text, String family, double size, int weight, boolean italic) {
+    float density = getResources().getDisplayMetrics().density;
+    if (!(density > 0)) density = 1;
+    android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.SUBPIXEL_TEXT_FLAG);
+    paint.setTypeface(typefaceResolver().resolve(family, weight, italic));
+    paint.setTextSize((float) size * density);
+    return paint.measureText(text) / density;
+  }
+
   private boolean isFontLoaded(String family) {
     return fonts.isLoaded(family);
   }
