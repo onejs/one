@@ -101,6 +101,7 @@ export async function storedModule<Field extends string>(
       }
       const now = new Date()
       utimesSync(record, now, now)
+      utimesSync(directory, now, now)
       rmSync(claim, { force: true })
       return { directory, ...value }
     }

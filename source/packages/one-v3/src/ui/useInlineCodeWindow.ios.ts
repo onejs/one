@@ -63,14 +63,13 @@ export function useInlineCodeWindow(
           : Math.min(count, rowAt(offsets, count, y) + 1)
       }
 
-      let measureFrame: number | undefined
       function requestUpdate() {
         if (frame === undefined) frame = requestAnimationFrame(update)
       }
 
       function measure() {
         if (!body) return
-        measureFrame = undefined
+        positions.disconnect()
         let parent = body.parentElement
         while (parent && parent.scrollHeight <= parent.clientHeight + 1)
           parent = parent.parentElement
@@ -87,23 +86,28 @@ export function useInlineCodeWindow(
           if (content) observer.observe(content)
         }
         height = scroll?.clientHeight || window.innerHeight
-        // a list places its rows outside the layout offsets, so read where the body draws.
-        origin =
-          body.getBoundingClientRect().top -
-          (scroll
-            ? scroll.getBoundingClientRect().top + scroll.clientTop - scroll.scrollTop
-            : 0)
-        requestUpdate()
+        positions.observe(body)
+        if (scroll) positions.observe(scroll)
       }
 
-      const observer = new ResizeObserver(() => {
-        if (measureFrame === undefined) measureFrame = requestAnimationFrame(measure)
+      // a list places its rows outside the layout offsets. sample both boxes together.
+      const positions = new IntersectionObserver((entries) => {
+        positions.disconnect()
+        const row = entries.find((entry) => entry.target === body)
+        const parent = entries.find((entry) => entry.target === scroll)
+        if (!row || (scroll && !parent)) return
+        origin =
+          row.boundingClientRect.top -
+          (scroll && parent
+            ? parent.boundingClientRect.top + scroll.clientTop - scroll.scrollTop
+            : 0)
+        requestUpdate()
       })
+      const observer = new ResizeObserver(measure)
       observer.observe(body)
-      measureFrame = requestAnimationFrame(measure)
       return () => {
         if (frame !== undefined) cancelAnimationFrame(frame)
-        if (measureFrame !== undefined) cancelAnimationFrame(measureFrame)
+        positions.disconnect()
         scroll?.removeEventListener('scroll', requestUpdate)
         observer.disconnect()
       }

@@ -303,7 +303,8 @@ void peach_box_clip_difference(SkCanvas* canvas, double x, double y, double w, d
                                double tl, double tr, double br, double bl, double squircle);
 void peach_box_cached_outer_shadow(SkCanvas* canvas, float r, float g, float b, float a,
                                    double squircle, double sigma, double sx, double sy, double sw,
-                                   double sh, double stl, double str, double sbr, double sbl);
+                                   double sh, double stl, double str, double sbr, double sbl,
+                                   const SkPixmap* composite = nullptr);
 void peach_box_outline(SkCanvas* canvas, float r, float g, float b, float a, double x, double y,
                        double w, double h, double width, double offset, double tl, double tr,
                        double br, double bl, double squircle, int style);

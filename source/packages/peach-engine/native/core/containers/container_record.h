@@ -154,6 +154,14 @@ class Reader {
     return value;
   }
   std::string_view stringOr(std::string_view fallback) { return string().value_or(fallback); }
+  // a final string can be read without walking the variable-length fields before it
+  std::string_view lastString() const {
+    if (!hasFields()) return {};
+    const double length = Reader(kind_, fields_.last(8), {}).number();
+    if (!(length > 0 && length <= double(text_.size() - offset_)) || length != size_t(length))
+      return {};
+    return text_.substr(text_.size() - size_t(length));
+  }
   std::optional<BarImage> barImage() {
     const double type = number();
     if (std::isnan(type)) return std::nullopt;

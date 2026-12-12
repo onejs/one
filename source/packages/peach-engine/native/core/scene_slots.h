@@ -20,6 +20,7 @@ extern "C" void peach_node_record_parent(peach_node node, peach_node parent);
 namespace peach_core_scene {
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
 const std::string* remoteImageScope(int slot);
+void drainRemoteLiveTextures(double intervalMs);
 #endif
 // the engine's one surface over the table
 inline constexpr peach_surface kSceneSurface = 1;

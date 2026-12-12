@@ -442,11 +442,8 @@ static int rimMaskApron(float at, int first, int last, int extent) {
     return (first > 0 && at >= first ? 2 : 0) + (last < extent && at >= last ? 2 : 0);
 }
 
-static sk_sp<SkImage> padRimMask(SkSurface& surface, const SkIRect& center) {
-    if (center == SkIRect::MakeWH(surface.width(), surface.height()))
-        return surface.makeImageSnapshot();
-    SkPixmap mask;
-    if (!surface.peekPixels(&mask)) return nullptr;
+static sk_sp<SkImage> padRimMask(const SkBitmap& mask, const SkIRect& center) {
+    if (center == mask.bounds()) return SkImages::RasterFromBitmap(mask);
     const int width = mask.width(), height = mask.height();
     const int paddedW = width + rimMaskApron(width, center.left(), center.right(), width);
     const int paddedH = height + rimMaskApron(height, center.top(), center.bottom(), height);
@@ -455,7 +452,7 @@ static sk_sp<SkImage> padRimMask(SkSurface& surface, const SkIRect& center) {
     const int edges[] = {0, center.left(), center.right(), width};
     for (int y = 0; y < height; ++y) {
         const int outY = y + rimMaskApron(y, center.top(), center.bottom(), height);
-        const uint8_t* src = mask.addr8(0, y);
+        const uint8_t* src = mask.getAddr8(0, y);
         uint8_t* dst = padded.getAddr8(0, outY);
         for (int i = 0; i < 3; ++i) {
             const int first = edges[i], count = edges[i + 1] - first;
@@ -601,25 +598,31 @@ static bool drawRimShadowImage(SkCanvas* canvas, int slot,
     auto cached = std::find_if(rimShadowImages.begin(), rimShadowImages.end(),
                                [&](const RimShadowImage& entry) { return entry.key == key; });
     if (cached == rimShadowImages.end()) {
-        sk_sp<SkSurface> surface = SkSurfaces::Raster(SkImageInfo::MakeA8(maskW, maskH));
-        if (!surface) return false;
-        SkCanvas* mask = surface->getCanvas();
-        mask->translate(static_cast<float>(-(x + bounds.left())),
-                        static_cast<float>(-(y + bounds.top())));
+        SkBitmap bitmap;
+        if (!bitmap.tryAllocPixels(SkImageInfo::MakeA8(maskW, maskH))) return false;
+        SkCanvas mask(bitmap);
+        mask.translate(static_cast<float>(-(x + bounds.left())),
+                       static_cast<float>(-(y + bounds.top())));
+        const SkPixmap* composite = nullptr;
+#ifdef __EMSCRIPTEN__
+        // skia uses a scalar raster pipeline on wasm. native simd has its own rounding.
+        composite = &bitmap.pixmap();
+#endif
         for (const Layer& layer : layers) {
             const ShadowOp& op = *layer.op;
             peach_box_cached_outer_shadow(
-                    mask, op.color[0], op.color[1], op.color[2],
+                    &mask, op.color[0], op.color[1], op.color[2],
                     static_cast<float>(op.color[3] * shadowOpacity), layer.shape, op.sigma,
                     layer.rect.x(), layer.rect.y(), layer.rect.width() - shrinkX,
                     layer.rect.height() - shrinkY, layer.radii[0], layer.radii[1],
-                    layer.radii[2], layer.radii[3]);
+                    layer.radii[2], layer.radii[3], composite);
         }
         const auto center = SkIRect::MakeXYWH(shrinkX ? cx : 0, shrinkY ? cy : 0,
                                               shrinkX ? 2 : maskW, shrinkY ? 2 : maskH);
         auto vertices = rimShadowVertices(bounds, center, maskW, maskH);
         if (!vertices) return false;
-        auto image = padRimMask(*surface, center);
+        bitmap.setImmutable();
+        auto image = padRimMask(bitmap, center);
         if (!image) return false;
         auto shader = image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
                                         SkSamplingOptions(SkFilterMode::kLinear));

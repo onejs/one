@@ -10,6 +10,11 @@
 #include <string>
 #include <utility>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+dawn::platform::Platform* PeachDawnPlatform();
+#endif
+
 namespace peach::gpu {
 
 // the adapter features skia graphite uses when the adapter has them
@@ -39,7 +44,14 @@ inline wgpu::Instance createTimedWaitInstance(const wgpu::ChainedStruct* nextInC
   ensureDawnProcs();
   const auto timedWait = wgpu::InstanceFeatureName::TimedWaitAny;
   wgpu::InstanceDescriptor descriptor;
+#if defined(__APPLE__) && TARGET_OS_OSX
+  dawn::native::DawnInstanceDescriptor dawnDesc{};
+  dawnDesc.platform = PeachDawnPlatform();
+  dawnDesc.nextInChain = nextInChain;
+  descriptor.nextInChain = &dawnDesc;
+#else
   descriptor.nextInChain = nextInChain;
+#endif
   descriptor.requiredFeatureCount = 1;
   descriptor.requiredFeatures = &timedWait;
   return wgpu::CreateInstance(&descriptor);

@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import {
   frameworkGeneratedHeader,
   linkedSwiftRouteBindings,
@@ -1810,6 +1810,33 @@ export function swiftPodManifest(
   return { languageMode, mainActorIsolation }
 }
 
+// swiftpm builds a test target from Tests/<name> unless its path says otherwise, and never into the app
+function swiftTestFolders(packageDir: string): Set<string> {
+  const manifest = readFileSync(join(packageDir, 'Package.swift'), 'utf8')
+  const folders = new Set<string>()
+  for (const call of manifest.split(/\.testTarget\s*\(/).slice(1)) {
+    let depth = 1
+    let end = 0
+    while (end < call.length && depth > 0) {
+      if (call[end] === '"') {
+        end = call.indexOf('"', end + 1)
+        if (end < 0) break
+      } else if (call[end] === '(') depth++
+      else if (call[end] === ')') depth--
+      end++
+    }
+    const target = call.slice(0, end)
+    const path = /\bpath:\s*"([^"]*)"/.exec(target)?.[1]
+    const name = /\bname:\s*"([^"]*)"/.exec(target)?.[1]
+    if (path === undefined && name === undefined)
+      throw new Error(
+        `${packageDir}/Package.swift: a test target needs a literal name or path`,
+      )
+    folders.add(resolve(packageDir, path ?? `Tests/${name}`))
+  }
+  return folders
+}
+
 export function writeNativeSourceDeclaration(
   file: string,
   source = readFileSync(file, 'utf8'),
@@ -1865,7 +1892,9 @@ export function writeSwiftPackageArtifacts(
     linkedPlatform && linkedSwiftRouteBindings(packageDir, linkedPlatform)
   const sources = new Map<string, NativeSourceContract>()
   const generated = new Set<string>()
+  const tests = swiftTestFolders(packageDir)
   const visit = (dir: string) => {
+    if (tests.has(resolve(dir))) return
     const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
       a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
     )

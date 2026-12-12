@@ -834,14 +834,32 @@
       removalObserver.observe(document.body, { childList: true })
     }
 
+    let pendingHighlight = null
+    const highlight = new IntersectionObserver((entries) => {
+      const pending = pendingHighlight
+      if (!pending || !overlay) return
+      const entry = entries.find((sample) => sample.target === pending.el)
+      if (!entry) return
+      highlight.disconnect()
+      pendingHighlight = null
+      paintOverlay(entry.boundingClientRect, pending.source, pending.fromVscode)
+    })
+
     function hideOverlay() {
+      pendingHighlight = null
+      highlight.disconnect()
       if (overlay) overlay.style.display = 'none'
       if (tag) tag.style.display = 'none'
     }
 
     function showOverlay(el, source, fromVscode = false) {
       if (!host) createHost()
-      const rect = el.getBoundingClientRect()
+      if (pendingHighlight?.el !== el) highlight.disconnect()
+      pendingHighlight = { el, source, fromVscode }
+      highlight.observe(el)
+    }
+
+    function paintOverlay(rect, source, fromVscode) {
       overlay.style.display = 'block'
       overlay.style.top = rect.top + 'px'
       overlay.style.left = rect.left + 'px'

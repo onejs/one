@@ -25,6 +25,7 @@ export const oneAppleSourceRoot = fileURLToPath(
 const peachEngineRoot = frameworkFile('packages/peach-engine') + '/'
 const oneV3SourceRoot = frameworkFile('packages/one-v3/src') + '/'
 const gameEntry = nativeAppInput(resolve(oneV3SourceRoot, 'game/index.ts'))
+const physicsEntry = nativeAppInput(resolve(oneV3SourceRoot, 'game/physics/index.ts'))
 const onePlatformSourceRoot = fileURLToPath(
   new URL('../../one-v3/src/platform/', import.meta.url),
 )
@@ -467,7 +468,7 @@ export function discoverOneLinkSet(
   return {
     groups: [...groups].sort(),
     drawing: modules.some(({ id }) => id === oneDrawingInput),
-    physics: modules.some(({ id }) => id.endsWith('/game/physics/backend.ios.ts')),
+    physics: modules.some(({ id }) => id === physicsEntry),
     webgpu: webgpuUsed,
     gameAudio,
     runtimeCssCompiler,

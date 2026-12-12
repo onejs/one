@@ -199,10 +199,9 @@ class LayerCopy {
     drawing_ = std::make_shared<Drawing>(device());
   }
 
-  enum class Kind : char { Object, Pointer, Bool, Int32, UInt32, Int64, UInt64, Float, Double, Point, Size, Rect, Transform3D, Affine, Other };
   struct Property {
     SEL get, set;
-    Kind kind;
+    void (*copy)(CALayer*, CALayer*, const Property&);
     NSString* key;
     id fallbackObject;
     alignas(16) unsigned char fallback[sizeof(CATransform3D)];
@@ -225,74 +224,37 @@ class LayerCopy {
   template <class T> static T read(id object, SEL get) { return ((T(*)(id, SEL))objc_msgSend)(object, get); }
   template <class T> static void write(id object, SEL set, T value) { ((void (*)(id, SEL, T))objc_msgSend)(object, set, value); }
 
-  static Kind kindOf(const std::string& type) {
+  // specialize the getter, default comparison and setter together when building the plan.
+  template <class T> static void bind(Property& property, CALayer* defaults) {
+    static_assert(sizeof(T) <= sizeof(property.fallback));
+    const T fallback = read<T>(defaults, property.get);
+    std::memcpy(property.fallback, &fallback, sizeof(T));
+    property.copy = [](__unsafe_unretained CALayer* source, __unsafe_unretained CALayer* copy, const Property& p) {
+      const T value = read<T>(source, p.get);
+      if (std::memcmp(&value, p.fallback, sizeof(T))) write(copy, p.set, value);
+    };
+  }
+
+  static void bindProperty(Property& property, CALayer* defaults, const std::string& type) {
     switch (type[0]) {
-      case '@': return Kind::Object;
-      case '^': return Kind::Pointer;
-      case 'B': case 'c': return Kind::Bool;
-      case 'i': return Kind::Int32;
-      case 'I': return Kind::UInt32;
-      case 'q': case 'l': return Kind::Int64;
-      case 'Q': case 'L': return Kind::UInt64;
-      case 'f': return Kind::Float;
-      case 'd': return Kind::Double;
+      case '@': case '^': return bind<const void*>(property, defaults);
+      case 'B': case 'c': return bind<signed char>(property, defaults);
+      case 'i': case 'I': return bind<int32_t>(property, defaults);
+      case 'q': case 'l': case 'Q': case 'L': return bind<int64_t>(property, defaults);
+      case 'f': return bind<float>(property, defaults);
+      case 'd': return bind<double>(property, defaults);
     }
-    if (type.rfind("{CGPoint=", 0) == 0) return Kind::Point;
-    if (type.rfind("{CGSize=", 0) == 0) return Kind::Size;
-    if (type.rfind("{CGRect=", 0) == 0) return Kind::Rect;
-    if (type.rfind("{CATransform3D=", 0) == 0) return Kind::Transform3D;
-    if (type.rfind("{CGAffineTransform=", 0) == 0) return Kind::Affine;
-    return Kind::Other;
-  }
-
-  // reads a property into `out`; Other is copied by key-value coding instead.
-  static void load(id layer, const Property& property, void* out) {
-    switch (property.kind) {
-      case Kind::Object: case Kind::Pointer: *(const void**)out = read<const void*>(layer, property.get); break;
-      case Kind::Bool: *(signed char*)out = read<signed char>(layer, property.get); break;
-      case Kind::Int32: case Kind::UInt32: *(int32_t*)out = read<int32_t>(layer, property.get); break;
-      case Kind::Int64: case Kind::UInt64: *(int64_t*)out = read<int64_t>(layer, property.get); break;
-      case Kind::Float: *(float*)out = read<float>(layer, property.get); break;
-      case Kind::Double: *(double*)out = read<double>(layer, property.get); break;
-      case Kind::Point: *(CGPoint*)out = read<CGPoint>(layer, property.get); break;
-      case Kind::Size: *(CGSize*)out = read<CGSize>(layer, property.get); break;
-      case Kind::Rect: *(CGRect*)out = read<CGRect>(layer, property.get); break;
-      case Kind::Transform3D: *(CATransform3D*)out = read<CATransform3D>(layer, property.get); break;
-      case Kind::Affine: *(CGAffineTransform*)out = read<CGAffineTransform>(layer, property.get); break;
-      case Kind::Other: break;
-    }
-  }
-
-  static size_t sizeOf(Kind kind) {
-    switch (kind) {
-      case Kind::Object: case Kind::Pointer: return sizeof(void*);
-      case Kind::Bool: return 1;
-      case Kind::Int32: case Kind::UInt32: case Kind::Float: return 4;
-      case Kind::Int64: case Kind::UInt64: case Kind::Double: return 8;
-      case Kind::Point: return sizeof(CGPoint);
-      case Kind::Size: return sizeof(CGSize);
-      case Kind::Rect: return sizeof(CGRect);
-      case Kind::Transform3D: return sizeof(CATransform3D);
-      case Kind::Affine: return sizeof(CGAffineTransform);
-      case Kind::Other: return 0;
-    }
-  }
-
-  static void store(id layer, const Property& property, const void* value) {
-    switch (property.kind) {
-      case Kind::Object: case Kind::Pointer: write(layer, property.set, *(const void* const*)value); break;
-      case Kind::Bool: write(layer, property.set, *(const signed char*)value); break;
-      case Kind::Int32: case Kind::UInt32: write(layer, property.set, *(const int32_t*)value); break;
-      case Kind::Int64: case Kind::UInt64: write(layer, property.set, *(const int64_t*)value); break;
-      case Kind::Float: write(layer, property.set, *(const float*)value); break;
-      case Kind::Double: write(layer, property.set, *(const double*)value); break;
-      case Kind::Point: write(layer, property.set, *(const CGPoint*)value); break;
-      case Kind::Size: write(layer, property.set, *(const CGSize*)value); break;
-      case Kind::Rect: write(layer, property.set, *(const CGRect*)value); break;
-      case Kind::Transform3D: write(layer, property.set, *(const CATransform3D*)value); break;
-      case Kind::Affine: write(layer, property.set, *(const CGAffineTransform*)value); break;
-      case Kind::Other: break;
-    }
+    if (type.rfind("{CGPoint=", 0) == 0) return bind<CGPoint>(property, defaults);
+    if (type.rfind("{CGSize=", 0) == 0) return bind<CGSize>(property, defaults);
+    if (type.rfind("{CGRect=", 0) == 0) return bind<CGRect>(property, defaults);
+    if (type.rfind("{CATransform3D=", 0) == 0) return bind<CATransform3D>(property, defaults);
+    if (type.rfind("{CGAffineTransform=", 0) == 0) return bind<CGAffineTransform>(property, defaults);
+    property.fallbackObject = [defaults valueForKey:property.key];
+    property.copy = [](__unsafe_unretained CALayer* source, __unsafe_unretained CALayer* copy, const Property& p) {
+      id current = [source valueForKey:p.key];
+      if (current != p.fallbackObject && ![current isEqual:p.fallbackObject])
+        [copy setValue:current forKey:p.key];
+    };
   }
 
   // every writable property core animation declares for the layer's nearest core animation
@@ -336,10 +298,9 @@ class LayerCopy {
         if (getter.empty()) getter = key.UTF8String;
         if (setter.empty())
           setter = std::string("set") + char(toupper(key.UTF8String[0])) + (key.UTF8String + 1) + ":";
-        Property property{sel_registerName(getter.c_str()), sel_registerName(setter.c_str()), kindOf(type), key, nil, {}};
+        Property property{sel_registerName(getter.c_str()), sel_registerName(setter.c_str()), nullptr, key, nil, {}};
         if (![defaults respondsToSelector:property.get] || ![defaults respondsToSelector:property.set]) continue;
-        if (property.kind == Kind::Other) property.fallbackObject = [defaults valueForKey:property.key];
-        else load(defaults, property, property.fallback);
+        bindProperty(property, defaults, type);
         result.properties.push_back(property);
       }
       free(list);
@@ -351,18 +312,7 @@ class LayerCopy {
   CALayer* copyLayer(CALayer* source) {
     const Plan& layout = plan(object_getClass(source));
     CALayer* copy = [layout.base layer];
-    alignas(16) unsigned char value[sizeof(CATransform3D)];
-    for (const Property& property : layout.properties) {
-      if (property.kind == Kind::Other) {
-        id current = [source valueForKey:property.key];
-        if (current != property.fallbackObject && ![current isEqual:property.fallbackObject]) {
-          [copy setValue:current forKey:property.key];
-        }
-        continue;
-      }
-      load(source, property, value);
-      if (std::memcmp(value, property.fallback, sizeOf(property.kind))) store(copy, property, value);
-    }
+    for (const Property& property : layout.properties) property.copy(source, copy, property);
     // uikit backing stores sit the other way up from CGImage and IOSurface contents.
     if (id contents = source.contents; contents && !source.sublayers.count) {
       const CFTypeID type = CFGetTypeID((__bridge CFTypeRef)contents);

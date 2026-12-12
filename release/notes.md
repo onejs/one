@@ -1,162 +1,28 @@
 ## What's changed
 
-- docs: Android draws ShaderEffect children without a camera unchanged
-- fix: flatten a preserve-3d context at its root
-- fix: release imported image demand after resolution
-- perf: skip off-point style resolution and enumerator allocation during hit testing
-- fix: hold the iOS launch screen through development reloads
-- fix: exclude booted simulators from iPhone discovery
-- fix: rebuild the iOS dev app when imported Swift changes
-- fix: sample a ShaderEffect's children in the shader's own uv
-- fix: copy ShaderEffect children after their images decode and after they change
-- fix: make the document viewport scrollable for offscreen taps
-- perf: present only repainted pixels on CPU canvases
-- perf: reconcile animated exits with the existing list model update
-- perf: prepare keyboard toolbar symbols during idle input warmup
-- fix: keep a bundled package entry instead of its single mapped source
-- docs: document native.app.splash, teamId and motion rotation units
-- fix: name the style property and value a core write refuses
-- feat: start native text in the platform system font
-- fix: discover paired iphones and development profiles
-- docs: specify which test targets support touch gestures
-- fix: draw CSS filters on images and blends under the safe-area root
-- fix: flush concurrent source edits before bundling
-- fix: settle entrance animations before web audits
-- fix: keep web gestures active across focus changes
-- fix: match rendered button names in headless tests
-- fix: answer cross-origin test stubs and preflights
-- fix: select live diagnostics by device udid
-- docs: convert overflow uv to sample_content coordinates
-- fix: locate text in the headless render tree
-- docs: say native text starts in the CSS initial serif face
-- fix: clamp a motion border radius below zero instead of refusing the write
-- fix: serve bundled wasm in headless tests
-- fix: resolve framework imports in authored tests
-- perf: localize socket errors off the main thread
-- fix: show Refreshing… only for a rebuild slower than 300ms
-- feat: show Refreshing… on iOS while the dev server rebuilds an edit
-- perf: use the surface color depth for raster backdrop blur
-- feat: give an app without app.icon the One icon on iOS, macOS and Android
-- fix: present moving switcher cards with their labels
-- perf: reuse exact list membership for streaming row edits
-- fix: restore regular glass after sheet dismissal
-- perf: resolve menu rows from the mounted table hierarchy
-- feat: develop on Android with one dev --target android
-- perf: skip a full-screen draw during app transitions
-- docs: combine camera shaders and background frame processing
-- perf: replay a moving child’s own overview outside its parent recording
-- fix: keep Mac chat transcripts visible when reusing scroll views
-- fix: say why the core refused a frame or window update
-- fix: look up the html element after generated content restyles
-- feat: export Tidekeep as a runnable example on each One release
-- fix: drain pending pipelines before destroying a WebGPU device
-- fix: name the container and child testID in OneNativeInvalidChild
-- fix: link configured Nitro modules in Mac apps
-- fix: support macOS 26 and repair standalone starter workflows
-- fix: keep canvas rims aligned through pans and rest
-- fix: keep the scene's picture when only its size quality changes
-- perf: pad rim masks to shrink the draw mesh
-- fix: resolve host prelude imports through package exports
-- fix: size image decodes to their views and release evicted textures
-- fix: size the dark filter recipe past its drop-shadow inset
-- fix: refresh promoted backing during app animations
-- fix: keep completed image loads off the queue while detached
-- fix: prevent callback-only forms from submitting before hydration
-- fix: publish layout updates across roots before paint
-- perf: draw compact rim shadows in one pass
-- perf: keep a parent's transform change out of its svg subtree's restyle
-- fix: create the Mac app's Documents and Caches roots as an iOS container has them
-- fix: keep the Apple sign-in style builder in its framework
-- perf: publish store writes from a commit's layout effects in that commit
-- fix: defer the erased Apple sign-in style helper
-- fix: render shadows on foreground styles
-- perf: erase SDK modifier branches to cut first-mount conformance scans
-- fix: route native navigation bar touches to UIKit
-- perf: show decoded live video frames without a gpu readback
-- fix: measure growing list rows before paint
-- fix: repaint when the paint policy changes
-- perf: reuse scene digests for nodes mounted by deltas
-- fix: tick the world on display frames
-- fix: retain unchanged ancestors during descendant motion
-- fix: run Core Data derived counts and fetched properties
-- fix: compile macOS app programs before native work
-- fix: give an intercepted slot route its own screen
-- fix: set tier budgets where a real regression starts
-- fix: keep incoming list rows from overlapping
-- perf: remove the duplicate wait for routed pointers
-- perf: draw a single-paint svg element's opacity without a layer
-- feat: the viewer's ui worker pans the guest's scroll views
-- fix: retain prewarmed images across view detaches
-- perf: bundle native preview Metal shaders
-- fix: resume web list boot after reconnecting
-- perf: scan source-map words by character code
-- fix: wait for the first rendered game scene
-- feat: useScreen replaces useStack, useTabs, useSplit and useDrawer
-- perf: pack Android switch bitmaps losslessly
-- perf: omit dependency tracking without file watching
-- perf: remove the retired animation wire bridge
-- perf: allocate decoded paint cache on first use
-- fix: pin the rebuilt bun-engine 0.2.11 package with compressed ICU
-- fix: preserve WebSocket upgrades
-- fix: keep the 0.2.10 darwin host Bun with the 0.2.11 iOS runtime
-- fix: pin bun-engine 0.2.11, which copies the AOT method table on darwin
-- perf: run streamed navigation slides on the compositor
-- perf: keep automatic scroll timing passive
-- fix: record native timing for CSS scrolling
-- fix: preserve minimum text scale in hosted sizing
-- fix: keep project option declarations portable
-- fix: page the native paint extent caches
-- perf: bound exact measurement for older chat pages
-- fix: restore streamed toolbar icons during menu dismissal
-- perf: share ancestor clipping across native glass views
-- fix: compare imported Fabric paint visibility
-- fix: preserve Fabric visibility through scene updates
-- perf: skip redundant exact list measurements
-- fix: honor CALayer nearest magnification
-- fix: open native controls from the homepage in WebKit
-- perf: reuse Skia drawing objects by dependency contents
-- fix: resolve React exports from the runtime package
-- perf: reuse host objects across Skia snapshots
-- perf: reuse core objects across Skia snapshots
-- fix: repaint canvas tiles when live frames arrive
-- fix: resolve game peer from the app
-- fix: correct portable declaration boundaries
-- fix: bound Stage test hit requests
-- fix: verify Stage hit target before test taps
-- fix: keep plain nitro imports on native modules
-- fix: repair stage tests and native icon builds
-- fix: correct the 0.2.10 engine digest for the full package
-- perf: pin bun-engine 0.2.10 (0.2.8 base) with the darwin AOT clone fix
-- perf: pin bun-engine 0.2.9 with the darwin AOT clone fix
-- perf: run the x86_64 Android compiler natively on Linux x86_64
-- fix: resolve the framework's react entries before any dev build runs
-- feat: build android-x86_64 from every host and ship its runtime
-- fix: turn an iOS app's exit() into a crash report
-- fix: align staged payloads and wasm raster unaligned gathers
-- feat: keep focus when a phone tap lands on a control, as UIKit does
-- fix: name bundled faces in remote pictures instead of embedding them
-- feat: blur a focused field when a phone tap lands outside it
-- fix: mark the Apple-only release calls darwin for the toolchain audit
-- fix: a failed link prefetch never navigates
-- feat: build Android apps on Apple silicon Macs in a Linux VM
-- perf: composite a canvas rim's shadow mask over its corners only
-- docs: say how Nitro packages run and what Android costs
-- perf: find an image source's cache keys through the prefix index
-- feat: build the Nitro packages an Android app imports with Gradle
-- perf: keep a paint extent cache per paint mode
-- perf: decode a Canvas picture's images off the compositor frame
-- perf: a cold tile prewarm compiles its retained programs
-- perf: draw a canvas rim's shadow layers as one cached mask
-- fix: three memory errors AddressSanitizer found in headless CanvasKit
-- perf: compile live hosts' wasm at boot instead of on first call
-- fix: a tinted SwiftUI segmented picker keeps the default selected segment
-- fix: OneNativeInvalidChild names iOS.Slot, the namespace apps import
-- fix: native errors name the iOS namespace that apps import
-- docs: document Nitro packages and their platform limits
-- feat: build a Nitro package's CocoaPods dependencies from their trunk source
-- perf: name bundled color emoji faces in scene pictures instead of embedding them
-- feat: compile Nitro packages an app imports from their npm source
-- fix: open the simulator app without requiring route / and add an unfunded login fixture
-- feat: carry the arm64 Android runtime in every One release
+- perf: simplify pixel rounding during layout
+- perf: speed up native layer snapshots for effects and 3d cards
+- perf: share the 2 ms row capture budget with offscreen table rows
+- fix: retain both simulation poses between fixed steps
+- perf: reuse sibling ranks when ordering stacked views
+- fix: capture filtered CPU surfaces and omit replayed text
+- fix: measure empty iOS text inputs as text leaves
+- perf: shorten cold shader stalls on Mac simulators
+- perf: dispatch AOT render pass commands directly to Dawn
+- perf: composite canvas rim masks directly in WebAssembly
+- fix: preserve adopted Fabric stacking across the compositor
+- fix: keep cold tile prewarm pending for missing live pixels
+- fix: link physics when the app imports one/game/physics
+- perf: restore first-use Sketch latency in Safari
+- perf: smooth uneven arrivals in live canvas tiles
+- fix: leave a swift package's test targets out of the app
+- fix: restore repository-wide layout read checks
+- perf: share contour samples across both Sketch gradients
+- perf: observe webview clipping and developer tool geometry
+- perf: use observed bounds for pointer and scroll input
+- perf: load label symbols while SwiftUI starts
+- fix: commit a safe-area inset change at once instead of in a transition
+- fix: refresh the cache directory age when reusing native modules
+- fix: carry wheel interpolation forward between camera samples
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.2.9...v3.3.0
+**Full changelog**: https://github.com/onejs/one/compare/v3.3.0...v3.3.1

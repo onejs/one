@@ -822,6 +822,7 @@ export class World {
   private rows: Row[] = []
   private rowsUsed = 0
   private renderDirty = true
+  private followUpFrame = false
   private frameRequests = new Set<() => void>()
 
   constructor(options: WorldOptions = {}) {
@@ -892,6 +893,7 @@ export class World {
   get needsFrame() {
     return (
       this.renderDirty ||
+      this.followUpFrame ||
       this.commands.length > 0 ||
       this.stateTransitions.length > 0 ||
       this.dirtyMessages.length > 0
@@ -1899,6 +1901,7 @@ export class World {
     if (!this.started) this.start()
     this.storage?.start(this.version)
     const wasDirty = consumeDirty && this.consumeRenderDirty()
+    this.followUpFrame = false
     const frameDt = Math.min(Math.max(seconds, 0), 0.25)
     if (this.paused) {
       this.alpha = 1
@@ -1961,6 +1964,8 @@ export class World {
     if (ranFixed || wasDirty || this.renderDirty) {
       this.version++
       this.storage?.commit(this.version)
+      // keep on-demand systems awake without publishing this pose a second time.
+      if (consumeDirty) this.followUpFrame = this.consumeRenderDirty()
     }
     this.dispatch()
     this.notify()

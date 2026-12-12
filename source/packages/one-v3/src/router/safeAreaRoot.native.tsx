@@ -21,6 +21,7 @@ import {
 } from 'react'
 import {
   SafeAreaMetricsProvider,
+  safeAreaEdges,
   useSafeAreaMetrics,
   type SafeAreaInitialProps,
   type SafeAreaMetrics,
@@ -83,7 +84,7 @@ function useObservedSafeArea(initial: SafeAreaInitialProps, ref: RefObject<unkno
     () => initialWindowMetrics,
   )
   const { metrics: observed, update } = useSafeAreaMetrics(initial, windowMetrics)
-  const settled = useRef(false)
+  const delivered = useRef<SafeAreaMetrics['insets'] | null>(null)
   const [fullWindow, setFullWindow] = useState(
     () =>
       observed.frame.x === 0 &&
@@ -120,8 +121,11 @@ function useObservedSafeArea(initial: SafeAreaInitialProps, ref: RefObject<unkno
       } else if (!isPriorWindow && next.frame.width > 0 && next.frame.height > 0) {
         setFullWindow(false)
       }
-      if (!settled.current) {
-        settled.current = true
+      // new insets answer in the commit after the layout that produced them, as
+      // viewSafeAreaInsetsDidChange does on iOS; a frame-only move stays interruptible
+      const prior = delivered.current
+      delivered.current = next.insets
+      if (!prior || safeAreaEdges.some((edge) => prior[edge] !== next.insets[edge])) {
         runWithDiscreteEventPriority(() => update(next), false)
         return
       }

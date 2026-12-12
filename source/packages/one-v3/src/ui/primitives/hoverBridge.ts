@@ -1,4 +1,4 @@
-function inRect(x: number, y: number, rect: DOMRect, pad = 2) {
+function inRect(x: number, y: number, rect: DOMRectReadOnly, pad = 2) {
   return (
     x >= rect.left - pad &&
     x <= rect.right + pad &&
@@ -7,7 +7,12 @@ function inRect(x: number, y: number, rect: DOMRect, pad = 2) {
   )
 }
 
-function inTrapezoidY(x: number, y: number, top: DOMRect, bottom: DOMRect) {
+function inTrapezoidY(
+  x: number,
+  y: number,
+  top: DOMRectReadOnly,
+  bottom: DOMRectReadOnly,
+) {
   if (y < top.bottom || y > bottom.top) return false
   const span = bottom.top - top.bottom
   const t = span > 0 ? (y - top.bottom) / span : 0.5
@@ -16,7 +21,12 @@ function inTrapezoidY(x: number, y: number, top: DOMRect, bottom: DOMRect) {
   return x >= left && x <= right
 }
 
-function inTrapezoidX(x: number, y: number, leftRect: DOMRect, rightRect: DOMRect) {
+function inTrapezoidX(
+  x: number,
+  y: number,
+  leftRect: DOMRectReadOnly,
+  rightRect: DOMRectReadOnly,
+) {
   if (x < leftRect.right || x > rightRect.left) return false
   const span = rightRect.left - leftRect.right
   const t = span > 0 ? (x - leftRect.right) / span : 0.5
@@ -25,7 +35,7 @@ function inTrapezoidX(x: number, y: number, leftRect: DOMRect, rightRect: DOMRec
   return y >= top && y <= bottom
 }
 
-function inBridge(x: number, y: number, rects: readonly DOMRect[]) {
+function inBridge(x: number, y: number, rects: readonly DOMRectReadOnly[]) {
   if (rects.some((rect) => inRect(x, y, rect))) return true
   const a = rects[0]
   const b = rects[1]
@@ -53,20 +63,28 @@ export function trackHoverBridge(
     onLeave()
     return () => {}
   }
-  const rects = () =>
-    elements.flatMap((element) => (element ? [element.getBoundingClientRect()] : []))
   const isMember = (node: EventTarget | null) =>
     node instanceof Node && elements.some((element) => element?.contains(node))
-  if (
-    !isMember(target) &&
-    typeof leaving.clientX === 'number' &&
-    typeof leaving.clientY === 'number' &&
-    !inBridge(leaving.clientX, leaving.clientY, rects())
-  ) {
-    onLeave()
-    return () => {}
+  let point: Point | undefined
+  const observer = new IntersectionObserver((entries) => {
+    observer.disconnect()
+    if (
+      point &&
+      !inBridge(
+        point.x,
+        point.y,
+        entries.map((entry) => entry.boundingClientRect),
+      )
+    )
+      leave()
+  })
+  const sample = (target: EventTarget | null, x: number, y: number) => {
+    point = isMember(target) ? undefined : { x, y }
+    if (point) for (const element of elements) if (element) observer.observe(element)
   }
   const stop = () => {
+    observer.disconnect()
+    point = undefined
     document.removeEventListener('pointermove', move)
     document.removeEventListener('pointerdown', down, true)
     document.removeEventListener('pointerout', out)
@@ -77,8 +95,7 @@ export function trackHoverBridge(
     onLeave()
   }
   const move = (event: PointerEvent) => {
-    if (!isMember(event.target) && !inBridge(event.clientX, event.clientY, rects()))
-      leave()
+    sample(event.target, event.clientX, event.clientY)
   }
   const down = (event: PointerEvent) => {
     if (!isMember(event.target)) leave()
@@ -90,6 +107,8 @@ export function trackHoverBridge(
   document.addEventListener('pointerdown', down, true)
   document.addEventListener('pointerout', out)
   window.addEventListener('blur', leave)
+  if (typeof leaving.clientX === 'number' && typeof leaving.clientY === 'number')
+    sample(target, leaving.clientX, leaving.clientY)
   return stop
 }
 
@@ -100,14 +119,20 @@ const side = (p: Point, a: Point, b: Point) =>
 
 // safePolygon's aim: inside the triangle to the submenu's near edge, faster than 0.1px/ms
 export function aimAt(from: Point & { timeStamp: number }, submenu: Element) {
-  const rect = submenu.getBoundingClientRect()
-  const toRight = from.x <= rect.left + rect.width / 2
-  const edge = toRight ? rect.left : rect.right
-  const apex = { x: from.x + (toRight ? -1 : 1), y: from.y }
-  const top = { x: edge, y: rect.top }
-  const bottom = { x: edge, y: rect.bottom }
+  let rect: DOMRectReadOnly | undefined
+  const observer = new IntersectionObserver(([entry]) => {
+    rect = entry?.boundingClientRect
+    observer.disconnect()
+  })
+  observer.observe(submenu)
   let last = { x: from.x, y: from.y, t: from.timeStamp }
   return (x: number, y: number, t: number) => {
+    if (!rect) return true
+    const toRight = from.x <= rect.left + rect.width / 2
+    const edge = toRight ? rect.left : rect.right
+    const apex = { x: from.x + (toRight ? -1 : 1), y: from.y }
+    const top = { x: edge, y: rect.top }
+    const bottom = { x: edge, y: rect.bottom }
     const elapsed = t - last.t
     const slow = elapsed > 0 && Math.hypot(x - last.x, y - last.y) < elapsed * 0.1
     last = { x, y, t }

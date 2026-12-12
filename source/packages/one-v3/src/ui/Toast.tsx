@@ -13,6 +13,7 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { observeBounds, observedBounds } from '../platform/observedBounds'
 import { style } from '../style'
 import { renderPart, stateAttributes, useMergedRefs, type PartProps } from './parts'
 import { useFlag } from './primitives/flag'
@@ -224,7 +225,9 @@ export function Viewport({ children, offset, unstyled, ...props }: ToastViewport
   const newest = toasts.find((toast) => toast.transitionStatus !== 'ending')?.id
 
   const show = useCallback((node: HTMLElement | null) => {
-    if (node) showPopoverSafely(node, undefined, () => true)
+    if (!node) return
+    showPopoverSafely(node, undefined, () => true)
+    return observeBounds(node)
   }, [])
   const ref = useMergedRefs(element, show)
 
@@ -490,9 +493,8 @@ function useSwipe(
     setSwiping(false)
     if (current.touch) store.interact({ hovering: false })
     else {
-      const box = element.current
-        ?.closest('[data-one-ui-toasts]')
-        ?.getBoundingClientRect()
+      const viewport = element.current?.closest('[data-one-ui-toasts]')
+      const box = viewport && observedBounds(viewport)
       if (
         !box ||
         event.clientX < box.left ||

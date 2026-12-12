@@ -1,3 +1,5 @@
+import { observedBounds } from '../../platform/observedBounds'
+
 // a value on a stepped range: snapping, percent of the range, neighbor limits
 // for several thumbs, and the value under a pointer on a track
 
@@ -60,7 +62,8 @@ export function valueAtPointer(
     rtl,
   }: { min: number; max: number; vertical: boolean; rtl: boolean },
 ) {
-  const box = track.getBoundingClientRect()
+  const box = observedBounds(track)
+  if (!box || !(vertical ? box.height : box.width)) return
   const fraction = vertical
     ? (box.bottom - point.clientY) / box.height
     : rtl

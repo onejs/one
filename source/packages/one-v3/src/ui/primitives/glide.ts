@@ -3,7 +3,12 @@ import { animationsFinished } from './transitions'
 export type Point = { x: number; y: number }
 
 export function centerOf(element: Element): Point {
-  const rect = element.getBoundingClientRect()
+  return rectCenter(element.getBoundingClientRect())
+}
+
+export function rectCenter(
+  rect: Pick<DOMRectReadOnly, 'left' | 'top' | 'width' | 'height'>,
+): Point {
   return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
 }
 
@@ -12,8 +17,20 @@ const numbers = (value: string) =>
 
 // a popup's laid out box, its motion's translate, scale and transform undone
 export function laidOutRect(element: HTMLElement) {
-  const rect = element.getBoundingClientRect()
-  const style = getComputedStyle(element)
+  return untransformedRect(
+    element.getBoundingClientRect(),
+    getComputedStyle(element),
+    element.offsetWidth,
+    element.offsetHeight,
+  )
+}
+
+export function untransformedRect(
+  rect: DOMRectReadOnly,
+  style: CSSStyleDeclaration,
+  width: number,
+  height: number,
+) {
   const [tx = 0, ty = 0] = numbers(style.translate)
   const [scaleX = 1, scaleY = scaleX] = numbers(style.scale)
   const m = numbers(style.transform)
@@ -23,14 +40,9 @@ export function laidOutRect(element: HTMLElement) {
   return {
     left: rect.left - tx - scaleX * e - ox * (1 - scaleX * a),
     top: rect.top - ty - scaleY * f - oy * (1 - scaleY * d),
-    width: element.offsetWidth,
-    height: element.offsetHeight,
+    width,
+    height,
   }
-}
-
-export function laidOutCenter(element: HTMLElement): Point {
-  const box = laidOutRect(element)
-  return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
 }
 
 // Base UI's `--transform-origin`: on the popup's edge facing the anchor, across

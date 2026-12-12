@@ -54,7 +54,7 @@ thread_local JSObjectRef gSharedDeviceObject;
 
 struct DrawingBuffer;
 
-enum class K { GPU, Adapter, Device, Queue, Buffer, Texture, TextureView, Sampler, BindGroup, BindGroupLayout, PipelineLayout, ShaderModule, RenderPipeline, ComputePipeline, CommandEncoder, CommandBuffer, RenderPass, ComputePass, RenderBundleEncoder, RenderBundle, QuerySet, Canvas, COUNT };
+enum class K { GPU, Adapter, Device, Queue, Buffer, Texture, TextureView, Sampler, BindGroup, BindGroupLayout, PipelineLayout, ShaderModule, RenderPipeline, ComputePipeline, CommandEncoder, CommandBuffer, RenderPassEncoder, ComputePass, RenderBundleEncoder, RenderBundle, QuerySet, Canvas, COUNT };
 
 struct Obj {
   K kind;
@@ -1405,7 +1405,7 @@ FN(encoderBeginRenderPass) {
   }
   Obj* oq = P(c, get(c, d, "occlusionQuerySet"));
   if (oq) desc.occlusionQuerySet = oq->querySet;
-  Obj* o = make(K::RenderPass);
+  Obj* o = make(K::RenderPassEncoder);
   o->renderPass = SELF->encoder.BeginRenderPass(&desc);
   return wrap(c, o);
 }
@@ -1451,7 +1451,7 @@ FN(encoderFinish) {
 // ---------- passes ----------
 FN(passSetPipeline) {
   Obj* p = P(c, ARG(0));
-  if (SELF->kind == K::RenderPass) SELF->renderPass.SetPipeline(p->renderPipeline);
+  if (SELF->kind == K::RenderPassEncoder) SELF->renderPass.SetPipeline(p->renderPipeline);
   else if (SELF->kind == K::RenderBundleEncoder) SELF->renderBundleEncoder.SetPipeline(p->renderPipeline);
   else SELF->computePass.SetPipeline(p->computePipeline);
   return U(c);
@@ -1470,7 +1470,7 @@ FN(passSetBindGroup) {
     }
   }
   wgpu::BindGroup bg = g ? g->bindGroup : nullptr;
-  if (SELF->kind == K::RenderPass) SELF->renderPass.SetBindGroup(idx, bg, n, offs);
+  if (SELF->kind == K::RenderPassEncoder) SELF->renderPass.SetBindGroup(idx, bg, n, offs);
   else if (SELF->kind == K::RenderBundleEncoder) SELF->renderBundleEncoder.SetBindGroup(idx, bg, n, offs);
   else SELF->computePass.SetBindGroup(idx, bg, n, offs);
   return U(c);
@@ -1516,7 +1516,7 @@ FN(passSetViewport) { SELF->renderPass.SetViewport(num(c, ARG(0)), num(c, ARG(1)
 FN(passSetScissorRect) { SELF->renderPass.SetScissorRect((uint32_t)num(c, ARG(0)), (uint32_t)num(c, ARG(1)), (uint32_t)num(c, ARG(2)), (uint32_t)num(c, ARG(3))); return U(c); }
 FN(passSetBlendConstant) { wgpu::Color col = color(c, ARG(0)); SELF->renderPass.SetBlendConstant(&col); return U(c); }
 FN(passSetStencilReference) { SELF->renderPass.SetStencilReference((uint32_t)num(c, ARG(0))); return U(c); }
-FN(passEnd) { if (SELF->kind == K::RenderPass) SELF->renderPass.End(); else SELF->computePass.End(); return U(c); }
+FN(passEnd) { if (SELF->kind == K::RenderPassEncoder) SELF->renderPass.End(); else SELF->computePass.End(); return U(c); }
 FN(passDispatch) { SELF->computePass.DispatchWorkgroups((uint32_t)num(c, ARG(0)), (uint32_t)num(c, ARG(1), 1), (uint32_t)num(c, ARG(2), 1)); return U(c); }
 FN(passDispatchIndirect) { SELF->computePass.DispatchWorkgroupsIndirect(P(c, ARG(0))->buffer, (uint64_t)num(c, ARG(1))); return U(c); }
 FN(noop) { return U(c); }
@@ -1715,10 +1715,10 @@ void makeClasses() {
     {"copyTextureToBuffer", encoderCopyTextureToBuffer, OP}, {"copyTextureToTexture", encoderCopyTextureToTexture, OP},
     {"clearBuffer", encoderClearBuffer, OP}, {"resolveQuerySet", encoderResolveQuerySet, OP}, {"finish", encoderFinish, OP}});
   makeClass(K::CommandBuffer, "GPUCommandBuffer", {});
-  makeClass(K::RenderPass, "GPURenderPassEncoder", {
-    {"setPipeline", passSetPipeline, OP}, {"setBindGroup", passSetBindGroup, OP}, {"setVertexBuffer", passSetVertexBuffer<K::RenderPass>, OP},
-    {"setIndexBuffer", passSetIndexBuffer<K::RenderPass>, OP}, {"draw", passDraw<K::RenderPass>, OP}, {"drawIndexed", passDrawIndexed<K::RenderPass>, OP},
-    {"drawIndirect", passDrawIndirect<K::RenderPass>, OP}, {"drawIndexedIndirect", passDrawIndexedIndirect<K::RenderPass>, OP}, {"setViewport", passSetViewport, OP},
+  makeClass(K::RenderPassEncoder, "GPURenderPassEncoder", {
+    {"setPipeline", passSetPipeline, OP}, {"setBindGroup", passSetBindGroup, OP}, {"setVertexBuffer", passSetVertexBuffer<K::RenderPassEncoder>, OP},
+    {"setIndexBuffer", passSetIndexBuffer<K::RenderPassEncoder>, OP}, {"draw", passDraw<K::RenderPassEncoder>, OP}, {"drawIndexed", passDrawIndexed<K::RenderPassEncoder>, OP},
+    {"drawIndirect", passDrawIndirect<K::RenderPassEncoder>, OP}, {"drawIndexedIndirect", passDrawIndexedIndirect<K::RenderPassEncoder>, OP}, {"setViewport", passSetViewport, OP},
     {"setScissorRect", passSetScissorRect, OP}, {"setBlendConstant", passSetBlendConstant, OP},
     {"setStencilReference", passSetStencilReference, OP}, {"executeBundles", passExecuteBundles, OP}, {"end", passEnd, OP}, {"pushDebugGroup", noop, OP}, {"popDebugGroup", noop, OP}, {"insertDebugMarker", noop, OP}});
   makeClass(K::ComputePass, "GPUComputePassEncoder", {
@@ -1855,7 +1855,9 @@ JSObjectRef PeachWebGPUWrapHostDevice(JSGlobalContextRef ctx, WGPUDevice raw, Pe
 bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPU##kind* out) { \
   const auto klass = gClasses[int(K::kind)]; \
   if (!klass || !value || !JSValueIsObjectOfClass(context, value, klass)) return false; \
-  *out = P(context, value)->member.Get(); \
+  auto* object = static_cast<Obj*>(JSObjectGetPrivate((JSObjectRef)value)); \
+  if (!object) return false; \
+  *out = object->member.Get(); \
   return *out; \
 }
 PEACH_GPU_HANDLE(Device, device)
@@ -1863,6 +1865,7 @@ PEACH_GPU_HANDLE(Buffer, buffer)
 PEACH_GPU_HANDLE(BindGroup, bindGroup)
 PEACH_GPU_HANDLE(BindGroupLayout, bgl)
 PEACH_GPU_HANDLE(RenderPipeline, renderPipeline)
+PEACH_GPU_HANDLE(RenderPassEncoder, renderPass)
 PEACH_GPU_HANDLE(ComputePipeline, computePipeline)
 PEACH_GPU_HANDLE(Sampler, sampler)
 PEACH_GPU_HANDLE(Texture, texture)

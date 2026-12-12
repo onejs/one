@@ -101,14 +101,8 @@ static bool shaderComposited(PeachMacGPUView* view) {
 - (CALayer*)makeBackingLayer { return [CAMetalLayer layer]; }
 @end
 
-dawn::platform::Platform* PeachDawnPlatform();
-
 static const wgpu::Instance& macGPUInstance() {
-  static const wgpu::Instance instance = [] {
-    dawn::native::DawnInstanceDescriptor dawnDesc{};
-    dawnDesc.platform = PeachDawnPlatform();
-    return peach::gpu::createTimedWaitInstance(&dawnDesc);
-  }();
+  static const auto instance = peach::gpu::createTimedWaitInstance();
   return instance;
 }
 

@@ -61,11 +61,14 @@ inline std::optional<SwiftUIHeader> readSwiftUIHeader(Reader& in) {
   return out;
 }
 
-// the control a record configures, without reading the rest of it
-inline std::optional<std::string_view> swiftUIControl(std::span<const uint8_t> bytes) {
+// the last field of OneNativeLabel is systemImage (control-generator/leafCatalog.ts)
+inline std::optional<std::string_view> swiftUIControl(std::span<const uint8_t> bytes,
+                                                     std::string_view* labelImage = nullptr) {
   auto in = Reader::open(bytes);
   if (!in || in->kind() != kSwiftUI) return std::nullopt;
-  return in->string();
+  const auto control = in->string();
+  if (labelImage && control == "OneNativeLabel") *labelImage = in->lastString();
+  return control;
 }
 
 }  // namespace peach_container

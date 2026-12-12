@@ -28,6 +28,7 @@ bool PeachWebGPUReadHandle(JSContextRef, JSValueRef, WGPUBuffer*);
 bool PeachWebGPUReadHandle(JSContextRef, JSValueRef, WGPUBindGroup*);
 bool PeachWebGPUReadHandle(JSContextRef, JSValueRef, WGPUBindGroupLayout*);
 bool PeachWebGPUReadHandle(JSContextRef, JSValueRef, WGPURenderPipeline*);
+bool PeachWebGPUReadHandle(JSContextRef, JSValueRef, WGPURenderPassEncoder*);
 bool PeachWebGPUReadHandle(JSContextRef, JSValueRef, WGPUComputePipeline*);
 bool PeachWebGPUReadHandle(JSContextRef, JSValueRef, WGPUSampler*);
 bool PeachWebGPUReadHandle(JSContextRef, JSValueRef, WGPUTexture*);

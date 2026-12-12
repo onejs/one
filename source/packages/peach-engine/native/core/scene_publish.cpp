@@ -1,5 +1,6 @@
 #include "../text/word_fade_ink.h"
 #include "scene_publish.h"
+#include "one_surface.h"
 #include "paint_props_record.h"
 #include "paint_style_record.h"
 #include "image_record.h"
@@ -10,7 +11,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <iterator>
 #include <limits>
 #include <set>
 
@@ -725,15 +725,28 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
                        controllerLayout != nullptr))
         records.add(PEACH_SCENE_CONTROLLER_LAYOUT, handle, controllerLayout, layoutBytes);
     }
-    // a hoisted node's stacking host, then that host's paint order: the list a
-    // walk over the imported tree visits in place of the child list
-    if (const bool hasStacking = node->stacking.host != PEACH_NODE_NONE || node->stacking.hasOrder;
+    // the compositor has no UIKit adoption table. send both ends of the
+    // stacking relation on the view that actually paints the children.
+    auto stackingHost = node->stacking.host;
+    std::span<const peach_node> order;
+    if (node->stacking.hasOrder) order = node->stacking.order();
+#ifndef PEACH_CORE_ABI
+    if (source.publishImported && stackingHost) {
+      const int view = peach::one::reactAdoptingView(table_.resolve(stackingHost));
+      if (view >= 0) stackingHost = table_.handle(view);
+    }
+    if (source.publishImported && (integers[peach_scene::kFlags] & peach_scene::kHoistHost)) {
+      const int parent = peach::one::reactAdoptedOwner(slot);
+      if (parent >= 0) order = slotsBase[parent].record->stacking.order();
+      else if (!order.empty() && peach::one::reactAdoptingView(slot) >= 0) order = {};
+    }
+#endif
+    if (const bool hasStacking = stackingHost != PEACH_NODE_NONE || !order.empty();
         hasStacking || (!create && entry.hasCold && coldEntries_[slot].stacking)) {
       if (hasStacking) {
-        stacking_.assign(1, node->stacking.host);
-        if (node->stacking.hasOrder)
-          std::copy_if(node->stacking.order().begin(), node->stacking.order().end(),
-                       std::back_inserter(stacking_), [](peach_node member) { return member != PEACH_NODE_NONE; });
+        stacking_.assign(1, stackingHost);
+        for (auto member : order)
+          if (member) stacking_.push_back(member);
         const bool present = stacking_.size() > 1 || stacking_[0] != PEACH_NODE_NONE;
         if (sendOptional(coldAt(slot).stacking,
                          present ? hashPresent(stacking_.data(), stacking_.size() * sizeof(peach_node)) : 0,

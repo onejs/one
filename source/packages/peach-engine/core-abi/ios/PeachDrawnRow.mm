@@ -710,7 +710,6 @@ static PeachDrawnRowCache* rowCache(UIView* row, bool create) {
 @end
 
 static void enqueueDrawnRowDraw(PeachDrawnRowView* view);
-static void enqueueDrawnRowPrepare(UIView* row, CGFloat scale);
 
 @implementation PeachDrawnRowView {
   PeachDrawnRowShelf* _shelf;
@@ -1088,14 +1087,11 @@ PeachDrawnRowView* PeachDrawnRowForShelf(UIView* host) {
   return [host isKindOfClass:PeachDrawnRowShelf.class] ? static_cast<PeachDrawnRowShelf*>(host).owner : nil;
 }
 
-struct PendingDrawnPrepare {
-  __weak UIView* row;
-  CGFloat scale;
-};
+static void capturePreparedRow(UIView* row, PeachDrawnRowCache* cache);
 
 struct DrawnRowWorkQueue {
   std::deque<__weak PeachDrawnRowView*> draws;
-  std::deque<PendingDrawnPrepare> prepares;
+  std::deque<__weak UIView*> prepares;
   bool scheduled = false;
 };
 
@@ -1108,7 +1104,6 @@ static void scheduleDrawnRowDrain(bool yielded);
 
 static void drainDrawnRowQueue() {
   auto& q = drawnRowWorkQueue();
-  q.scheduled = false;
   // cap main-thread row capture per turn so scrolling stays inside the 120 Hz budget;
   // uncaptured rows remain visible live until their background raster completes.
   constexpr CFTimeInterval kBudgetSeconds = 0.002;
@@ -1124,17 +1119,19 @@ static void drainDrawnRowQueue() {
   }
   while (!q.prepares.empty()) {
     if (didWork && CACurrentMediaTime() - start >= kBudgetSeconds) break;
-    UIView* live = q.prepares.front().row;
-    const CGFloat scale = q.prepares.front().scale;
+    UIView* live = q.prepares.front();
     q.prepares.pop_front();
     if (!live) continue;
     PeachDrawnRowCache* current = rowCache(live, false);
     if (!current) continue;
+    if (!current.owner && live.window) {
+      capturePreparedRow(live, current);
+      didWork = true;
+    }
     current.prepareScheduled = NO;
-    if (current.owner || !live.window) continue;
-    PeachDrawnRowPrepare(live, scale);
-    didWork = true;
   }
+  // layout can enqueue more rows during capture. only this drain decides when to resume.
+  q.scheduled = false;
   if (!q.draws.empty() || !q.prepares.empty()) scheduleDrawnRowDrain(true);
 }
 
@@ -1156,11 +1153,6 @@ static void enqueueDrawnRowDraw(PeachDrawnRowView* view) {
   scheduleDrawnRowDrain(false);
 }
 
-static void enqueueDrawnRowPrepare(UIView* row, CGFloat scale) {
-  drawnRowWorkQueue().prepares.push_back({row, scale});
-  scheduleDrawnRowDrain(false);
-}
-
 void PeachDrawnRowChanged(UIView* row) {
   PeachDrawnRowCache* cache = rowCache(row, false);
   if (!cache) return;
@@ -1168,19 +1160,17 @@ void PeachDrawnRowChanged(UIView* row) {
   cache.stale = YES;
   if (PeachDrawnRowView* owner = cache.owner) {
     [owner invalidate];
-  } else if (cache.prepareScale > 0 && row.window && !cache.prepareScheduled) {
-    cache.prepareScheduled = YES;
-    enqueueDrawnRowPrepare(row, cache.prepareScale);
+  } else if (cache.prepareScale > 0 && !cache.prepareScheduled && row.window) {
+    PeachDrawnRowPrepare(row, cache.prepareScale);
   }
 }
 
 void PeachDrawnRowPrepare(UIView* row, CGFloat scale) {
   if (!row || scale <= 0) return;
   const CGSize size = row.bounds.size;
-  if (size.width <= 0 || size.height <= 0) return;
   PeachDrawnRowCache* cache = rowCache(row, true);
   cache.prepareScale = scale;
-  if (cache.owner) return;
+  if (cache.owner || cache.prepareScheduled) return;
   const UIUserInterfaceStyle style = row.traitCollection.userInterfaceStyle;
   if (cache.image && !cache.stale && CGSizeEqualToSize(cache.image.size, size) &&
       cache.image.scale == scale && cache.image.style == style)
@@ -1189,6 +1179,16 @@ void PeachDrawnRowPrepare(UIView* row, CGFloat scale) {
       CGSizeEqualToSize(cache.preparingSize, size) && cache.preparingScale == scale &&
       cache.preparingStyle == style)
     return;
+  cache.prepareScheduled = YES;
+  drawnRowWorkQueue().prepares.push_back(row);
+  scheduleDrawnRowDrain(false);
+}
+
+static void capturePreparedRow(UIView* row, PeachDrawnRowCache* cache) {
+  const CGSize size = row.bounds.size;
+  if (size.width <= 0 || size.height <= 0) return;
+  const CGFloat scale = cache.prepareScale;
+  const UIUserInterfaceStyle style = row.traitCollection.userInterfaceStyle;
   [row layoutIfNeeded];
   if (!viewsAreDrawable(row)) return;
   auto layer = std::make_shared<DrawnLayer>();

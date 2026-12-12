@@ -1,7 +1,6 @@
 import {
   createContext,
   use,
-  useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -11,6 +10,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react'
+import { observeBounds } from '../platform/observedBounds'
 import { SkinContext } from '../skin/context'
 import { FieldContext, useFieldControl } from './fieldContext'
 import {
@@ -19,6 +19,7 @@ import {
   hasSkinRole,
   RenderPart,
   renderPart,
+  useMergedRefs,
   stateAttributes,
   type PartProps,
 } from './parts'
@@ -147,13 +148,9 @@ export function Root({
   const fieldChange = field?.onChange
   const [dragging, setDragging] = useState(false)
   const control = useRef<HTMLElement>(null)
-  const controlRef = useCallback((element: HTMLElement | null) => {
-    control.current = element
-  }, [])
+  const controlRef = useMergedRefs(control, observeBounds)
   const track = useRef<HTMLElement>(null)
-  const trackRef = useCallback((element: HTMLElement | null) => {
-    track.current = element
-  }, [])
+  const trackRef = useMergedRefs(track, observeBounds)
   // a horizontal slider runs from the inline start, the right in right-to-left text
   const [rtl, setRtl] = useState(false)
   useLayoutEffect(() => {
@@ -355,6 +352,7 @@ export function Control(props: PartProps<SliderState>): ReactElement {
           event.preventDefault()
           const control = event.currentTarget
           const at = read(control, event)
+          if (at === undefined) return
           const pressed =
             event.target instanceof Element
               ? event.target.closest<HTMLElement>('[role="slider"]')
@@ -383,10 +381,12 @@ export function Control(props: PartProps<SliderState>): ReactElement {
         onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
           const current = dragOf(event)
           if (!current) return
+          const at = read(event.currentTarget, event)
+          if (at === undefined) return
           current.moved = true
           current.values = slider.move(
             current.index,
-            read(event.currentTarget, event) + current.offset,
+            at + current.offset,
             'drag',
             event.nativeEvent,
           )

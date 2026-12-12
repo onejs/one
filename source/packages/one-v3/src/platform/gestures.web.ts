@@ -36,6 +36,7 @@ import {
   type Pointer,
   type Slot,
 } from './gesturePlan'
+import { observeBounds, observedBounds } from './observedBounds'
 import { Values } from './values.web'
 import wasmUrl from './web/gestures.wasm?url'
 import type { ArenaConfig, ArenaEvent, RecognizerDesc } from './gesture/gestureContract'
@@ -94,7 +95,6 @@ class BrowserGestures {
   private touchListeners: AbortController | null = null
   private simultaneousScrollUsers = 0
   private readonly events: ArenaEvent[] = []
-  private readonly rects = new Map<Host, DOMRect>()
   private readonly listeners = new AbortController()
   private readonly arena: WheelGestureArena
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -111,7 +111,9 @@ class BrowserGestures {
       (tag) => {
         const binding = this.bindings.get(tag)
         if (!binding) return null
-        const { left, top, width, height } = this.rect(binding.element)
+        const rect = observedBounds(binding.element)
+        if (!rect) return null
+        const { left, top, width, height } = rect
         return { left, top, width, height, scroll: false }
       },
       (event) => this.events.push(event),
@@ -242,6 +244,7 @@ class BrowserGestures {
     const tags = this.targets.get(element) ?? []
     tags.push(...ownTags)
     this.targets.set(element, tags)
+    const releaseBounds = observeBounds(element)
     const touchAction = element.style.touchAction
     const callout = element.style.getPropertyValue('-webkit-touch-callout')
     let blockX = false
@@ -315,22 +318,13 @@ class BrowserGestures {
       )
       if (remaining.length) this.targets.set(element, remaining)
       else this.targets.delete(element)
-      this.rects.delete(element)
+      releaseBounds?.()
       if (!callout && element.style.getPropertyValue('-webkit-touch-callout') === 'none')
         element.style.removeProperty('-webkit-touch-callout')
       if (element.style.touchAction === assignedTouchAction)
         element.style.touchAction = touchAction
       this.schedule()
     }
-  }
-
-  private rect(element: Host) {
-    let rect = this.rects.get(element)
-    if (!rect) {
-      rect = element.getBoundingClientRect()
-      this.rects.set(element, rect)
-    }
-    return rect
   }
 
   private path(event: Event | readonly (EventTarget | undefined)[]) {
@@ -387,7 +381,6 @@ class BrowserGestures {
   }
 
   private touchStart(event: TouchEvent) {
-    this.rects.clear()
     const composedPath = event.composedPath()
     this.clearFinishingHolds(composedPath)
     const path = this.path(composedPath)
@@ -427,7 +420,6 @@ class BrowserGestures {
   }
 
   private touchMove(event: TouchEvent) {
-    this.rects.clear()
     let heldTouch = false
     for (let i = 0; i < event.changedTouches.length; i++) {
       const touch = event.changedTouches.item(i)
@@ -448,7 +440,6 @@ class BrowserGestures {
   }
 
   private touchEnd(phase: ArenaPhase, event: TouchEvent) {
-    this.rects.clear()
     for (let i = 0; i < event.changedTouches.length; i++) {
       const touch = event.changedTouches.item(i)
       if (!touch) continue
@@ -698,7 +689,6 @@ class BrowserGestures {
     if (!event) return
     const enabledTags = ownTags.filter((tag) => this.bindings.get(tag)?.config.enabled)
     if (!enabledTags.length) return
-    this.rects.clear()
     const now = performance.now()
     const pageHeight = this.doc.defaultView?.innerHeight || 800
 
@@ -752,7 +742,8 @@ class BrowserGestures {
     const axisLock: 'x' | null = lockedHorizontal ? 'x' : null
 
     if (options?.shouldConsume) {
-      const rect = this.rect(element)
+      const rect = observedBounds(element)
+      if (!rect) return
       const wheelEvent: GestureWheelEvent = {
         x: event.clientX - rect.left,
         y: event.clientY - rect.top,
@@ -796,7 +787,6 @@ class BrowserGestures {
     if (!data) return
     const enabledTags = ownTags.filter((tag) => this.bindings.get(tag)?.config.enabled)
     if (!enabledTags.length) return
-    this.rects.clear()
     const consumed = this.arena.wheel(
       enabledTags,
       ArenaWheelPhase.pinchStart,
@@ -818,7 +808,6 @@ class BrowserGestures {
       (changeEvent) => {
         const change = readSafariGestureEvent(changeEvent)
         if (!change || !this.safariActiveTags) return
-        this.rects.clear()
         if (
           this.arena.wheel(
             this.safariActiveTags,
@@ -866,7 +855,6 @@ class BrowserGestures {
   }
 
   private pointer(phase: ArenaPhase, event: PointerEvent) {
-    this.rects.clear()
     const { pointerId: id, clientX: x, clientY: y, timeStamp } = event
     if (phase === ArenaPhase.down) this.horizontalLock.clear()
     else if (phase === ArenaPhase.move) this.horizontalLock.onPointerMove(x, y)
@@ -951,7 +939,8 @@ class BrowserGestures {
           !gesture.handlers.onPointersBeforeStart)
       )
         continue
-      const rect = this.rect(binding.element)
+      const rect = observedBounds(binding.element)
+      if (!rect) continue
       const pointer = ({ id, x, y }: Contact): Pointer => ({
         id,
         x: x - rect.left,
@@ -1040,7 +1029,6 @@ class BrowserGestures {
     if (Number.isFinite(deadline)) {
       this.timer = setTimeout(
         () => {
-          this.rects.clear()
           this.arena.advance(performance.now())
           this.publish()
           this.schedule()

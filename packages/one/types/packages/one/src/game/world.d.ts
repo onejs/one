@@ -305,6 +305,7 @@ export declare class World {
     private rows;
     private rowsUsed;
     private renderDirty;
+    private followUpFrame;
     private frameRequests;
     constructor(options?: WorldOptions);
     setSpeed(speed: number): void;

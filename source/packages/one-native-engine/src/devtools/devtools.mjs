@@ -555,15 +555,23 @@
 
     function setupDrag() {
       const header = shadow.getElementById('panel-header')
+      let pw = 0
+      let ph = 0
+      const pad = 10
+      new ResizeObserver(([entry]) => {
+        pw = entry.borderBoxSize[0].inlineSize
+        ph = entry.borderBoxSize[0].blockSize
+      }).observe(panelDialog)
 
       header.addEventListener('mousedown', (e) => {
         if (e.target.closest('.panel-close')) return
         isDragging = true
-        const rect = panelDialog.getBoundingClientRect()
-        dragOffset.x = e.clientX - rect.left
-        dragOffset.y = e.clientY - rect.top
-        panelPos.x = rect.left
-        panelPos.y = rect.top
+        if (snappedEdge.h)
+          panelPos.x = snappedEdge.h === 'left' ? pad : window.innerWidth - pw - pad
+        if (snappedEdge.v)
+          panelPos.y = snappedEdge.v === 'top' ? pad : window.innerHeight - ph - pad
+        dragOffset.x = e.clientX - panelPos.x
+        dragOffset.y = e.clientY - panelPos.y
         snappedEdge = { h: null, v: null }
       })
 
@@ -574,9 +582,6 @@
         const snapDist = 20
         const w = window.innerWidth
         const h = window.innerHeight
-        const pw = panelDialog.offsetWidth
-        const ph = panelDialog.offsetHeight
-        const pad = 10
 
         let snapH = null
         let snapV = null

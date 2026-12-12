@@ -1,5 +1,6 @@
 /// <reference path="../../platform/web/assets.d.ts" />
 
+import { observeBounds, observedBounds } from '../../platform/observedBounds'
 import { sceneHooks } from './input'
 import wasmUrl from './world.wasm?url'
 import { createWorldHost } from './worldHost'
@@ -47,6 +48,7 @@ export function startBrowserScene(
     resources,
     (owner) => {
       const listeners = new AbortController()
+      const releaseBounds = observeBounds(canvas)
       let active = true
       let frame: number | undefined
       function wake() {
@@ -70,7 +72,8 @@ export function startBrowserScene(
           type,
           (event) => {
             if (phase === 0 && event.isTrusted) canvas.setPointerCapture(event.pointerId)
-            const rect = canvas.getBoundingClientRect()
+            const rect = observedBounds(canvas)
+            if (!rect) return
             const kind =
               event.pointerType === 'touch' ? 1 : event.pointerType === 'pen' ? 2 : 0
             host.browserPointer(
@@ -100,6 +103,7 @@ export function startBrowserScene(
           if (!active) return
           active = false
           if (frame !== undefined) cancelAnimationFrame(frame)
+          releaseBounds?.()
           listeners.abort()
           host.event(owner, 3)
           context.unconfigure()

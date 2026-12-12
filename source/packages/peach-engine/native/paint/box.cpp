@@ -1340,10 +1340,52 @@ EMSCRIPTEN_KEEPALIVE int peach_box_shadow(SkCanvas* canvas, float r, float g, fl
     return pathDraws;
 }
 
+// the rim's compact a8 layer has only scale and translation. fuse its four taps
+// in skia's accumulation order, with one src-over rounding per layer.
+static void compositeShadowPatch(const SkPixmap& dst, const SkPixmap& mask, float alpha,
+                                 const SkMatrix& matrix, const SkRect& from, const SkRect& to) {
+    SkIRect bounds = matrix.mapRect(to).round();
+    if (!bounds.intersect(dst.bounds())) return;
+    SkMatrix inverse;
+    if (!SkMatrix::Concat(matrix, SkMatrix::RectToRectOrIdentity(from, to)).invert(&inverse))
+        return;
+    struct Sample {
+        int lo, hi;
+        float frac;
+    };
+    const auto tap = [](int p, float scale, float translate, int size) {
+        const float t = (p + 0.5f) * scale + translate + 0.5f;
+        const int i = static_cast<int>(std::floor(t));
+        return Sample{std::clamp(i - 1, 0, size - 1), std::clamp(i, 0, size - 1), t - i};
+    };
+    std::vector<Sample> columns(bounds.width());
+    for (int i = 0; i < bounds.width(); ++i)
+        columns[i] = tap(bounds.left() + i, inverse.getScaleX(), inverse.getTranslateX(),
+                         mask.width());
+    constexpr float unit = 1.0f / 255;
+    for (int y = bounds.top(); y < bounds.bottom(); ++y) {
+        const auto row = tap(y, inverse.getScaleY(), inverse.getTranslateY(), mask.height());
+        const auto* top = mask.addr8(0, row.lo);
+        const auto* bottom = mask.addr8(0, row.hi);
+        const float y0 = 1 - row.frac, y1 = row.frac;
+        auto* out = dst.writable_addr8(bounds.left(), y);
+        for (int i = 0; i < bounds.width(); ++i) {
+            const auto& col = columns[i];
+            const float x0 = 1 - col.frac, x1 = col.frac;
+            const float coverage = x0 * y0 * (unit * top[col.lo]) +
+                                   x1 * y0 * (unit * top[col.hi]) +
+                                   x0 * y1 * (unit * bottom[col.lo]) +
+                                   x1 * y1 * (unit * bottom[col.hi]);
+            const float src = alpha * coverage;
+            out[i] = static_cast<uint8_t>((src + (unit * out[i]) * (1 - src)) * 255 + 0.5f);
+        }
+    }
+}
+
 static void drawShadowMask9Patch(SkCanvas* canvas, float r, float g, float b, float a,
                                  double squircle, double sigma, double x, double y, double w,
                                  double h, const Radii& radii, double offsetX, double offsetY,
-                                 int motion) {
+                                 int motion, const SkPixmap* composite = nullptr) {
     if (w <= 0 || h <= 0) return;
     const Radii clamped = clampRadii(w, h, radii);
     const Radii shape = motion ? clampRadii(w, h, {std::round(clamped.tl), std::round(clamped.tr),
@@ -1403,14 +1445,21 @@ static void drawShadowMask9Patch(SkCanvas* canvas, float r, float g, float b, fl
     // the fast constraint samples each span's neighbours in the small mask,
     // which hold the band's own values, so the pieces meet exactly as one
     // full mask would draw
+    SkPixmap texels;
+    if (composite && !mask->peekPixels(&texels)) return;
     double top = y + offsetY - pad;
     for (int j = 0; j < ny; j++) {
         double left = x + offsetX - pad;
         for (int i = 0; i < nx; i++) {
-            canvas->drawImageRect(mask, SkRect::MakeLTRB(srcX[i], srcY[j], srcX[i + 1], srcY[j + 1]),
-                                  xywh(left, top, dstW[i], dstH[j]),
-                                  SkSamplingOptions(SkFilterMode::kLinear), &paint,
-                                  SkCanvas::kFast_SrcRectConstraint);
+            const auto src = SkRect::MakeLTRB(srcX[i], srcY[j], srcX[i + 1], srcY[j + 1]);
+            const auto dst = xywh(left, top, dstW[i], dstH[j]);
+            if (composite) {
+                compositeShadowPatch(*composite, texels, paint.getAlphaf(),
+                                     canvas->getTotalMatrix(), src, dst);
+            } else {
+                canvas->drawImageRect(mask, src, dst, SkSamplingOptions(SkFilterMode::kLinear),
+                                      &paint, SkCanvas::kFast_SrcRectConstraint);
+            }
             left += dstW[i];
         }
         top += dstH[j];
@@ -1450,7 +1499,7 @@ void peach_box_clip_difference(SkCanvas* canvas, double x, double y, double w, d
 void peach_box_cached_outer_shadow(
         SkCanvas* canvas, float r, float g, float b, float a, double squircle, double sigma,
         double sx, double sy, double sw, double sh, double stl, double str, double sbr,
-        double sbl) {
+        double sbl, const SkPixmap* composite) {
     if (sw <= 0 || sh <= 0) return;
     double grid = 1.0;
     const double limit = sigma > 8 ? 8 : sigma > 4 ? 4 : 2;
@@ -1464,7 +1513,8 @@ void peach_box_cached_outer_shadow(
         canvas->scale(static_cast<float>(1 / grid), static_cast<float>(1 / grid));
     }
     drawShadowMask9Patch(canvas, r, g, b, a, squircle, sigma, sx * grid, sy * grid, sw * grid,
-                         sh * grid, {stl * grid, str * grid, sbr * grid, sbl * grid}, 0, 0, 0);
+                         sh * grid, {stl * grid, str * grid, sbr * grid, sbl * grid},
+                         0, 0, 0, composite);
     if (grid != 1.0) canvas->restore();
 }
 

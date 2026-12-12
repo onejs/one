@@ -596,7 +596,11 @@ std::vector<FadingEdgeRecord> fadingEdges;
 
 void demandImportedImage(int slot) {
     const auto rec = peach_image_record::read(slot);
-    if (rec.key().starts_with("live:")) return;
+    if (rec.key().starts_with("live:")) {
+        // keep the preview until the decoder supplies the scene's first image.
+        if (prewarmSlice.surface && prewarmSlice.resumable) leavePrewarmUnfinished(true);
+        return;
+    }
     uint64_t hash = 14695981039346656037ULL;
     for (const unsigned char c : rec.key()) {
         hash ^= c;
@@ -4051,33 +4055,36 @@ const std::vector<int32_t>& resolveChildOrder(int parent) {
             // fabric breaks z ties by tree preorder, including a hoisted
             // member's path through flattened ancestors. establish that
             // source order once so native z samples can restore later ties.
-            std::unordered_map<int32_t, std::vector<int32_t>> paths;
-            std::unordered_map<int32_t, int32_t> siblingIndices;
-            std::unordered_map<int32_t, int32_t> siblingCounts;
-            const auto siblingIndex = [&](int ancestor, int child) {
+            // slots are dense. a pass stamp lets each sibling list be indexed
+            // once without clearing the whole scene or trusting recycled slots.
+            struct Rank { uint64_t pass; int32_t index; };
+            static thread_local std::vector<Rank> ranks;
+            static thread_local uint64_t pass = 0;
+            ++pass;
+            const auto siblingIndex = [](int ancestor, int child) {
                 if (ancestor < 0) return 0;
-                if (const auto found = siblingIndices.find(child); found != siblingIndices.end())
-                    return found->second;
-                const auto [count, first] = siblingCounts.try_emplace(ancestor, 0);
-                if (first) {
-                    for (int sibling = ints(ancestor)[kFirstChild]; sibling >= 0;
-                         sibling = ints(sibling)[kNextSibling])
-                        siblingIndices.emplace(sibling, count->second++);
+                if (size_t(child) < ranks.size() && ranks[child].pass == pass) return ranks[child].index;
+                int index = 0;
+                for (int sibling = ints(ancestor)[kFirstChild]; sibling >= 0; sibling = ints(sibling)[kNextSibling]) {
+                    if (size_t(sibling) >= ranks.size()) ranks.resize(size_t(sibling) + 1);
+                    ranks[sibling] = {pass, index++};
                 }
-                const auto found = siblingIndices.find(child);
-                return found != siblingIndices.end() ? found->second : count->second;
+                return size_t(child) < ranks.size() && ranks[child].pass == pass ? ranks[child].index : index;
             };
+            struct Path { int32_t child; std::vector<std::pair<int32_t, int32_t>> key; };
+            std::vector<Path> paths;
+            paths.reserve(record.children.size());
             for (int child : record.children) {
-                std::vector<int32_t>& path = paths[child];
+                auto& path = paths.emplace_back(Path{child, {}}).key;
                 for (int at = child; at >= 0 && at != parent; at = ints(at)[kParent]) {
                     const int ancestor = ints(at)[kParent];
-                    path.push_back(siblingIndex(ancestor, at));
-                    path.push_back(peach_layout::isCssFlexContainer(ancestor) ? peach_layout::flexItemOrder(at) : 0);
+                    const int flexOrder = peach_layout::isCssFlexContainer(ancestor) ? peach_layout::flexItemOrder(at) : 0;
+                    path.emplace_back(flexOrder, siblingIndex(ancestor, at));
                 }
                 std::reverse(path.begin(), path.end());
             }
-            std::stable_sort(record.children.begin(), record.children.end(),
-                             [&](int32_t a, int32_t b) { return paths[a] < paths[b]; });
+            std::stable_sort(paths.begin(), paths.end(), [](const Path& a, const Path& b) { return a.key < b.key; });
+            for (size_t n = 0; n < paths.size(); ++n) record.children[n] = paths[n].child;
         }
         // preserve mount order for stable ties, including hoisted members.
         record.dynamic.clear();

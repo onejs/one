@@ -3739,7 +3739,8 @@ function domPointers(container: Container) {
   return (container.pointers ??= new DOMPointers<PeachInstance>(
     {
       hit: (x, y, root) => hitElement(container, x, y, root),
-      rect: (node) => node.getBoundingClientRect(),
+      rect: (node) =>
+        node.isConnected ? container.core.nodeBoundingClientRect(node.node) : undefined,
       contains: (ancestor, node) => ancestor.contains(node),
       parent(node) {
         for (let at = node.parent; at instanceof PeachInstance; at = at.parent)

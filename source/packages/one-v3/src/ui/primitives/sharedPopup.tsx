@@ -11,7 +11,14 @@ import {
 } from 'react'
 import { renderPart, stateAttributes, type PartProps } from '../parts'
 import { flushPopupChanges } from './flushPopupChanges'
-import { centerOf, glide, glideFrom, laidOutCenter, transformOrigin } from './glide'
+import {
+  centerOf,
+  glide,
+  glideFrom,
+  rectCenter,
+  untransformedRect,
+  transformOrigin,
+} from './glide'
 import { type PopoverEngine, type PopupSide } from './popover'
 import {
   PopupHandle,
@@ -233,17 +240,23 @@ export function usePopupArrow({
   const [arrow, setArrow] = useState<HTMLElement | null>(null)
   useLayoutEffect(() => {
     const popup = popupElement.current
-    if (!open || !arrow || !popup) return
+    const trigger = triggerRef.current
+    if (!open || !arrow || !popup || !trigger) return
     const inline = side === 'inline-start' || side === 'inline-end'
-    const placeArrow = () => {
-      const trigger = triggerRef.current
-      if (!trigger) return
-      const center = laidOutCenter(popup)
-      const target = centerOf(trigger)
-      const offset = inline ? target.y - center.y : target.x - center.x
-      const size = inline ? arrow.offsetHeight : arrow.offsetWidth
-      // the arrow stays clear of the rounded corners at either end of its edge
+    let box: ResizeObserverSize | undefined
+    let size = 0
+    const positions = new IntersectionObserver((entries) => {
+      positions.disconnect()
+      const drawn = entries.find((entry) => entry.target === popup)
+      const anchor = entries.find((entry) => entry.target === trigger)
+      if (!box || !drawn || !anchor) return
       const style = getComputedStyle(popup)
+      const center = rectCenter(
+        untransformedRect(drawn.boundingClientRect, style, box.inlineSize, box.blockSize),
+      )
+      const target = rectCenter(anchor.boundingClientRect)
+      const offset = inline ? target.y - center.y : target.x - center.x
+      // the arrow stays clear of the rounded corners at either end of its edge
       const near = inline ? target.x < center.x : target.y < center.y
       const corner = (vertical: 'top' | 'bottom', horizontal: 'left' | 'right') =>
         parseFloat(style.getPropertyValue(`border-${vertical}-${horizontal}-radius`)) || 0
@@ -269,11 +282,23 @@ export function usePopupArrow({
       arrow.style.setProperty('position', 'absolute')
       arrow.style.setProperty('rotate', '45deg')
       arrow.style.setProperty('translate', inline ? `${half} 0` : `0 ${half}`)
+    })
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const dimensions = entry.borderBoxSize[0]
+        if (!dimensions) continue
+        if (entry.target === popup) box = dimensions
+        else size = inline ? dimensions.blockSize : dimensions.inlineSize
+      }
+      positions.observe(popup)
+      positions.observe(trigger)
+    })
+    observer.observe(popup, { box: 'border-box' })
+    observer.observe(arrow, { box: 'border-box' })
+    return () => {
+      observer.disconnect()
+      positions.disconnect()
     }
-    placeArrow()
-    const observer = new ResizeObserver(placeArrow)
-    observer.observe(popup)
-    return () => observer.disconnect()
   }, [open, activeId, side, popupElement, triggerRef, arrow])
   return setArrow
 }
