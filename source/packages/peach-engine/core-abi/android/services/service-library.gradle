@@ -34,7 +34,7 @@ def oneAndroidServices = providers.gradleProperty('oneAndroidServices').get().sp
 dependencies {
     implementation project(':react-native-nitro-modules')
     implementation "com.facebook.react:react-android:${providers.gradleProperty('oneReactNativeVersion').get()}"
-    if ('OnePurchases' in oneAndroidServices) implementation 'com.android.billingclient:billing:9.1.0'
+    if ('OnePurchases' in oneAndroidServices) implementation rootProject.ext.playBilling
     implementation 'androidx.browser:browser:1.9.0'
     implementation 'androidx.camera:camera-core:1.6.2'
     implementation 'androidx.camera:camera-camera2:1.6.2'

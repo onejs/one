@@ -11,9 +11,15 @@ a timer. For CPU work while the app is open, see
 [Background work](background-computation.md).
 
 On iOS jobs run through `BGTaskScheduler`, and a background launch reaches
-the handlers you define in the native setup file. Android has no
-implementation yet. On web every call checks its arguments and then does
-nothing.
+the handlers you define in the native setup file. On Android each
+identifier is a persisted `JobScheduler` job, read from the same
+`native.app.ios.backgroundTasks` lists. A run reaches your handlers while
+the app's process is alive, including after it leaves the screen. In a
+process that was stopped, the job starts JavaScript without opening a
+window, as a background launch does on iOS; until the app opens, the
+handler can use `fetch`, storage, BackgroundTasks and FileSystem, and other
+One services reject. On web every call
+checks its arguments and then does nothing.
 
 ## Usage
 
@@ -179,9 +185,9 @@ fields. It aborts when the system expires the launch.
 
 | | iOS | Android | Web |
 | --- | --- | --- | --- |
-| Scheduler | `BGTaskScheduler` | Not implemented | None |
-| Launch | Setup file handlers | Never | Never |
-| Calls | Schedule and run | Not in the default host | Check arguments, do nothing |
+| Scheduler | `BGTaskScheduler` | `JobScheduler` | None |
+| Launch | Setup file handlers | Setup file handlers | Never |
+| Calls | Schedule and run | Schedule and run | Check arguments, do nothing |
 
 ## Limits and gotchas
 

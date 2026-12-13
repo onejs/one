@@ -842,6 +842,22 @@ export function UIKitStack({
     )
       dismiss(state.index - index, event === 'dismissed')
     else if (event === 'transitionStart' || event === 'transitionEnd') {
+      if (event === 'transitionStart' && closing) {
+        const closingRoute = routes.current.get(key)
+        const routeContainer = closingRoute?.container
+        const focusedNode = routeContainer?.core.focused?.(routeContainer.surface).node
+        const focused = focusedNode ? routeContainer?.nodes.get(focusedNode) : undefined
+        for (
+          let node = focused;
+          node;
+          node = node.parent ? routeContainer?.nodes.get(node.parent.node) : undefined
+        ) {
+          if (node === closingRoute) {
+            focused?.blur()
+            break
+          }
+        }
+      }
       // uikit drives the animation with the mounted route views. resuming effects
       // synchronously here makes the first frame pay for the whole react subtree.
       startTransition(() => {

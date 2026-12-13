@@ -1,6 +1,6 @@
 ---
 title: Picture in Picture
-description: Float any view in the system picture in picture window on iOS
+description: Float any view in the system picture in picture window on iOS and Android
 ---
 
 `UI.PictureInPicture` floats its children in the system picture in
@@ -10,7 +10,8 @@ delivery map.
 
 On iOS it uses `AVPictureInPictureController` with a sample buffer layer as
 the content source. On web the children render inline and the window never
-opens. Android, macOS and Linux have no implementation:
+opens. On Android the activity enters picture in picture and the window
+shows only the children. macOS and Linux have no implementation:
 `UI.PictureInPicture` is missing there.
 
 ## Usage
@@ -52,7 +53,8 @@ keeps `active` in step with what the system does.
 ## How it works
 
 **Config.** `pictureInPicture: true` makes prebuild add the `audio` background
-mode on iOS, which keeps the app running while the window is up.
+mode on iOS, which keeps the app running while the window is up, and marks
+the Android activity as supporting picture in picture.
 
 **iOS.** The system window shows a video layer, not views, so One turns your
 views into frames. About 30 times a second, a timer renders the component's children into
@@ -67,6 +69,13 @@ skip buttons.
 Picture in picture opens only with a playback audio session, so the component
 sets the session to playback with mixing and activates it, which leaves any
 audio already playing alone.
+
+**Android.** Android's window shows the whole activity, scaled down, so
+while it is up the component moves its children into a full-window layer
+above the app, keeping their state, and moves them back when it closes. The
+window's aspect ratio follows the component's layout box, clamped to the
+1:2.39 to 2.39:1 range Android allows, and `autoEnter` maps to entering on
+the way to the background.
 
 **Ending.** Returning to the app ends picture in picture and the content is
 back inline. Setting `active` to false ends it too, by stopping the
@@ -108,11 +117,11 @@ window's aspect ratio.
 
 ## Platform differences
 
-| | iOS | Web |
-| --- | --- | --- |
-| Window | Frames of the children, about 30 a second | Never opens; children render inline |
-| Aspect ratio | The component's layout box | |
-| `autoEnter` | Controller setting | |
+| | iOS | Android | Web |
+| --- | --- | --- | --- |
+| Window | Frames of the children, about 30 a second | The activity, showing only the children | Never opens; children render inline |
+| Aspect ratio | The component's layout box | The layout box, clamped to 1:2.39 to 2.39:1 | |
+| `autoEnter` | Controller setting | Enters on the way to the background | |
 
 ## Limits and gotchas
 

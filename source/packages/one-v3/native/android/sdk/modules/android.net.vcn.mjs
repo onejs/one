@@ -1,0 +1,12 @@
+import { javaClass } from 'one/android-runtime'
+export const VcnCellUnderlyingNetworkTemplate = /* @__PURE__ */ javaClass("android.net.vcn.VcnCellUnderlyingNetworkTemplate")
+export const VcnCellUnderlyingNetworkTemplate_Builder = /* @__PURE__ */ javaClass("android.net.vcn.VcnCellUnderlyingNetworkTemplate$Builder")
+export const VcnConfig = /* @__PURE__ */ javaClass("android.net.vcn.VcnConfig")
+export const VcnConfig_Builder = /* @__PURE__ */ javaClass("android.net.vcn.VcnConfig$Builder")
+export const VcnGatewayConnectionConfig = /* @__PURE__ */ javaClass("android.net.vcn.VcnGatewayConnectionConfig")
+export const VcnGatewayConnectionConfig_Builder = /* @__PURE__ */ javaClass("android.net.vcn.VcnGatewayConnectionConfig$Builder")
+export const VcnManager = /* @__PURE__ */ javaClass("android.net.vcn.VcnManager")
+export const VcnManager_VcnStatusCallback = /* @__PURE__ */ javaClass("android.net.vcn.VcnManager$VcnStatusCallback")
+export const VcnUnderlyingNetworkTemplate = /* @__PURE__ */ javaClass("android.net.vcn.VcnUnderlyingNetworkTemplate")
+export const VcnWifiUnderlyingNetworkTemplate = /* @__PURE__ */ javaClass("android.net.vcn.VcnWifiUnderlyingNetworkTemplate")
+export const VcnWifiUnderlyingNetworkTemplate_Builder = /* @__PURE__ */ javaClass("android.net.vcn.VcnWifiUnderlyingNetworkTemplate$Builder")

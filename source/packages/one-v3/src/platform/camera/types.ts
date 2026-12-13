@@ -84,8 +84,13 @@ export interface CameraRecording {
   height: number
 }
 
+export interface CameraTake {
+  // settles once per take, when stopRecording() ends it or the camera stops it
+  finished: Promise<CameraRecording>
+}
+
 export interface CameraHandle {
   takePicture(options?: CameraPictureOptions): Promise<CameraCapturedPicture>
-  startRecording(options?: CameraRecordingOptions): Promise<void>
+  startRecording(options?: CameraRecordingOptions): Promise<CameraTake>
   stopRecording(): Promise<CameraRecording>
 }

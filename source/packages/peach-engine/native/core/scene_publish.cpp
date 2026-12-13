@@ -365,7 +365,7 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
       hasBackgroundImages || hasCssPaintParents || hasWordFadeInk ||
       source.oneTransform || source.glassProgram || source.centeredPlacement ||
       source.scrollPaint || source.backdropGroup || source.listRow ||
-      source.caret || source.glassContent || source.flexTransform ||
+      source.caret || source.editMenu || source.glassContent || source.flexTransform ||
       source.glassGlow || source.foregroundMix || source.graphPresentation ||
       source.layoutTransition || source.mediaIntents || source.layerShader;
   if ((hasOptionalCallbacks || !optionalEntries_.empty()) &&
@@ -864,6 +864,14 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
       } else if (opt.caret) {
         opt.caret = 0;
         records.add(PEACH_SCENE_CARET, handle, nullptr, 0);
+      }
+      if (source.editMenu) {
+        const auto menu = source.editMenu(source.user, slot);
+        if (sendOptional(opt.editMenu, menu.empty() ? 0 : hashPresent(menu.data(), menu.size() * sizeof(double)), !menu.empty()))
+          records.add(PEACH_SCENE_EDIT_MENU, handle, menu.data(), menu.size() * sizeof(double));
+      } else if (opt.editMenu) {
+        opt.editMenu = 0;
+        records.add(PEACH_SCENE_EDIT_MENU, handle, nullptr, 0);
       }
       if (source.glassContent) {
         const auto glassContent = source.glassContent(source.user, slot);

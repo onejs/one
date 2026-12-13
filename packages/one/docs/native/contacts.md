@@ -10,8 +10,9 @@ permission, so prefer it for one-time flows like inviting a friend; use
 search and writes when your app manages contacts itself.
 
 On iOS it uses `CNContactStore` from the Contacts framework and
-`CNContactPickerViewController` from ContactsUI. Android has no
-implementation yet, and its host does not include `One.Contacts`. On web
+`CNContactPickerViewController` from ContactsUI. On Android it uses the
+Contacts Provider and the system contact picker; new contacts are stored
+on the device rather than in an account. On web
 the address book stays closed, but browsers with the Contact Picker API can
 pick one contact from a user gesture.
 
@@ -319,11 +320,11 @@ and `update` reject, and `delete` resolves.
 
 | | iOS | Android | Web |
 | --- | --- | --- | --- |
-| Store | `CNContactStore` | Not implemented | None, picker only |
-| Access | Full or limited | Not in the host | One pick at a time |
-| Search | By name | Not in the host | Empty list |
-| Writes | Create, update, delete | Not in the host | Reject; `delete` resolves |
-| Picker | No permission needed | Not in the host | Needs a user gesture |
+| Store | `CNContactStore` | Contacts Provider | None, picker only |
+| Access | Full or limited | Read and write together | One pick at a time |
+| Search | By name | By name | Empty list |
+| Writes | Create, update, delete | Create, update, delete | Reject; `delete` resolves |
+| Picker | No permission needed | Needs contacts access | Needs a user gesture |
 
 ## Limits and gotchas
 

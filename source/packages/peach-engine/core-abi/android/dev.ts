@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { loadOneOptions } from '@one/bundler/project-options'
 import { command } from '../../../one-native-engine/src/testNative/transport'
-import { androidDevApp, assembleInstalledAndroidApp } from './assemble'
+import { androidApp, assembleInstalledAndroidApp } from './assemble'
 import { androidABI, type AndroidRuntimeTarget } from './runtime'
+import { androidSdk } from './sdk'
 
 export function installedAndroidDevHost(
   root: string,
@@ -65,40 +66,57 @@ async function androidDevice(adb: string, emulator: string, device?: string) {
   return serial
 }
 
+// the device's ABI picks the runtime, so --target android runs on a phone and an emulator alike
 export async function openAndroidDevHost({
   root,
-  target,
   serverUrl,
   device,
   build,
 }: {
   root: string
-  target: AndroidRuntimeTarget
   serverUrl: URL
   device?: string
-  build: (output: string, devURL: URL) => Promise<string>
+  build: (target: AndroidRuntimeTarget, output: string, devURL: URL) => Promise<string>
 }) {
-  const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT
-  if (!sdk) throw new Error('Set ANDROID_HOME to the Android SDK')
+  const sdk = androidSdk()
   const adb = join(sdk, 'platform-tools/adb')
   const serial = await androidDevice(adb, join(sdk, 'emulator/emulator'), device)
   const shell = (...args: string[]) => command(adb, ['-s', serial, 'shell', ...args])
   const abi = await shell('getprop', 'ro.product.cpu.abi')
-  if (abi !== androidABI(target))
-    throw new Error(
-      `${serial} runs ${abi}; use --target ${abi === 'x86_64' ? 'android-x86_64' : 'android'}`,
-    )
+  const targets: AndroidRuntimeTarget[] = ['android', 'android-x86_64']
+  const target = targets.find((candidate) => androidABI(candidate) === abi)
+  if (!target)
+    throw new Error(`One runs on arm64-v8a and x86_64 Android; ${serial} runs ${abi}`)
   // the app reaches the dev server on its own loopback, through the device's ADB connection
   const port = serverUrl.port || (serverUrl.protocol === 'https:' ? '443' : '80')
   await command(adb, ['-s', serial, 'reverse', `tcp:${port}`, `tcp:${port}`])
   const devURL = new URL('/native.bundle', serverUrl)
   devURL.hostname = '127.0.0.1'
-  const apk = await build(join(root, '.one/native', target + '-dev'), devURL)
+  const apk = await build(target, join(root, '.one/native', target + '-dev'), devURL)
   const options = await loadOneOptions(root)
-  const app = androidDevApp(root, options.native ? options.native.app : undefined)
+  const app = androidApp(root, options.native ? options.native.app : undefined)
   const applicationId = app.android.applicationId
   console.log('Installing on Android')
-  await command(adb, ['-s', serial, 'install', '-r', apk], undefined, undefined, 120_000)
+  try {
+    await command(
+      adb,
+      ['-s', serial, 'install', '-r', apk],
+      undefined,
+      undefined,
+      120_000,
+    )
+  } catch (error) {
+    if (
+      !(
+        error instanceof Error &&
+        error.message.includes('INSTALL_FAILED_UPDATE_INCOMPATIBLE')
+      )
+    )
+      throw error
+    throw new Error(
+      `${serial} has ${applicationId} installed under another signing key. Remove it, which deletes its data, and run one dev again:\n  adb -s ${serial} uninstall ${applicationId}`,
+    )
+  }
   const component = (
     await shell('cmd', 'package', 'resolve-activity', '--brief', applicationId)
   )

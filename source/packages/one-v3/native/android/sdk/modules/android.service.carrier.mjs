@@ -1,0 +1,10 @@
+import { javaClass } from 'one/android-runtime'
+export const CarrierIdentifier = /* @__PURE__ */ javaClass("android.service.carrier.CarrierIdentifier")
+export const CarrierMessagingClientService = /* @__PURE__ */ javaClass("android.service.carrier.CarrierMessagingClientService")
+export const CarrierMessagingService = /* @__PURE__ */ javaClass("android.service.carrier.CarrierMessagingService")
+export const CarrierMessagingService_ResultCallback = /* @__PURE__ */ javaClass("android.service.carrier.CarrierMessagingService$ResultCallback")
+export const CarrierMessagingService_SendMmsResult = /* @__PURE__ */ javaClass("android.service.carrier.CarrierMessagingService$SendMmsResult")
+export const CarrierMessagingService_SendMultipartSmsResult = /* @__PURE__ */ javaClass("android.service.carrier.CarrierMessagingService$SendMultipartSmsResult")
+export const CarrierMessagingService_SendSmsResult = /* @__PURE__ */ javaClass("android.service.carrier.CarrierMessagingService$SendSmsResult")
+export const CarrierService = /* @__PURE__ */ javaClass("android.service.carrier.CarrierService")
+export const MessagePdu = /* @__PURE__ */ javaClass("android.service.carrier.MessagePdu")

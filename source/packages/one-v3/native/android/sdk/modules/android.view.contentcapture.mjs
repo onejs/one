@@ -1,0 +1,12 @@
+import { javaClass } from 'one/android-runtime'
+export const ContentCaptureCondition = /* @__PURE__ */ javaClass("android.view.contentcapture.ContentCaptureCondition")
+export const ContentCaptureContext = /* @__PURE__ */ javaClass("android.view.contentcapture.ContentCaptureContext")
+export const ContentCaptureContext_Builder = /* @__PURE__ */ javaClass("android.view.contentcapture.ContentCaptureContext$Builder")
+export const ContentCaptureManager = /* @__PURE__ */ javaClass("android.view.contentcapture.ContentCaptureManager")
+export const ContentCaptureSession = /* @__PURE__ */ javaClass("android.view.contentcapture.ContentCaptureSession")
+export const ContentCaptureSessionId = /* @__PURE__ */ javaClass("android.view.contentcapture.ContentCaptureSessionId")
+export const DataRemovalRequest = /* @__PURE__ */ javaClass("android.view.contentcapture.DataRemovalRequest")
+export const DataRemovalRequest_Builder = /* @__PURE__ */ javaClass("android.view.contentcapture.DataRemovalRequest$Builder")
+export const DataRemovalRequest_LocusIdRequest = /* @__PURE__ */ javaClass("android.view.contentcapture.DataRemovalRequest$LocusIdRequest")
+export const DataShareRequest = /* @__PURE__ */ javaClass("android.view.contentcapture.DataShareRequest")
+export const DataShareWriteAdapter = /* @__PURE__ */ javaClass("android.view.contentcapture.DataShareWriteAdapter")

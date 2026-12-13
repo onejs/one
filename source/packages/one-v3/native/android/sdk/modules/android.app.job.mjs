@@ -1,0 +1,11 @@
+import { javaClass } from 'one/android-runtime'
+export const JobInfo = /* @__PURE__ */ javaClass("android.app.job.JobInfo")
+export const JobInfo_Builder = /* @__PURE__ */ javaClass("android.app.job.JobInfo$Builder")
+export const JobInfo_TriggerContentUri = /* @__PURE__ */ javaClass("android.app.job.JobInfo$TriggerContentUri")
+export const JobParameters = /* @__PURE__ */ javaClass("android.app.job.JobParameters")
+export const JobScheduler = /* @__PURE__ */ javaClass("android.app.job.JobScheduler")
+export const JobService = /* @__PURE__ */ javaClass("android.app.job.JobService")
+export const JobServiceEngine = /* @__PURE__ */ javaClass("android.app.job.JobServiceEngine")
+export const JobWorkItem = /* @__PURE__ */ javaClass("android.app.job.JobWorkItem")
+export const JobWorkItem_Builder = /* @__PURE__ */ javaClass("android.app.job.JobWorkItem$Builder")
+export const PendingJobReasonsInfo = /* @__PURE__ */ javaClass("android.app.job.PendingJobReasonsInfo")

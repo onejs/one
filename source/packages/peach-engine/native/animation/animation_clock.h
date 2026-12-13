@@ -50,9 +50,6 @@ void peach_frame_enter_producer(uint64_t frame_number, double display_time_ms);
 void peach_frame_answer(uint32_t producer_id, uint64_t frame_number, double next_due_ms);
 void peach_frame_app_stage(uint32_t stage);
 int peach_frame_producers_ready(uint64_t frame_number);
-// waits natively until every registered producer answered frame_number or timeout_ms passes; returns
-// whether they all answered. only a worker may block, so only the compositor's display tick calls it
-int peach_frame_await_producers(uint64_t frame_number, double timeout_ms);
 // waits natively until producer_id answered frame_number (or is unregistered) or timeout_ms passes.
 int peach_frame_await_producer(uint32_t producer_id, uint64_t frame_number, double timeout_ms);
 // 0 once the app producer answered frame_number (or none is registered), else the
@@ -135,6 +132,10 @@ double animationEpochMs();
 double rawHostTimeMs();
 double frameTimeMs();
 double frameIntervalMs();
+void awaitCoalescedInput();
+void awaitUiInput(uint64_t frameNumber);
+void releaseUiInput(uint64_t frameNumber);
+double frameTimeOriginMs(double host_origin_ms);
 double pageEventFrameTimeMs(double page_time_ms, double page_origin_ms);
 double inputEventTimeMs();
 double pointerEventTimeMs(double supplied_ms);

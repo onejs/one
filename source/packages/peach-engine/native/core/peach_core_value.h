@@ -47,6 +47,8 @@ peach_status peach_value_batch_end(peach_core* core);
 // records: id u64, kind u32, byte length u32, four f64s, bytes padded to eight.
 peach_status peach_value_write(peach_core* core, const uint8_t* bytes, size_t length);
 peach_status peach_value_platform(peach_core* core, peach_platform_value field, peach_value* out);
+// tracks whether a host subscriber wants wakeups when this value changes natively.
+peach_status peach_value_observe(peach_core* core, peach_value value, uint32_t observed);
 // the named numeric slots receive active gesture samples. state also receives
 // transitions. zero leaves a channel unbound.
 typedef struct peach_gesture_values {

@@ -1,30 +1,17 @@
-import { callAndroidService } from '../androidService'
+import { callAndroidService, callAndroidServiceSync } from '../androidService'
 import { createNativeSecureStore, type SecureStoreDriver } from './nativeSecureStore'
 import type { SecureStoreOptions } from './types'
 
 export type { SecureStoreAccessibility, SecureStoreOptions } from './types'
 
-interface SecureStoreReply {
-  value?: string | null
-  error?: string
-}
-
-declare global {
-  function __peachCall(
-    op: 'androidSecureStore',
-    method: string,
-    options: string,
-  ): SecureStoreReply
-}
-
 function sync(method: string, key: string, options: SecureStoreOptions, value?: string) {
-  const result = __peachCall(
-    'androidSecureStore',
-    method,
-    JSON.stringify({ key, value, ...options }),
+  return (
+    callAndroidServiceSync<string | null | undefined>('SecureStore', method, {
+      key,
+      value,
+      ...options,
+    }) ?? undefined
   )
-  if (result.error !== undefined) throw new Error(result.error)
-  return result.value ?? undefined
 }
 
 const driver: SecureStoreDriver = {

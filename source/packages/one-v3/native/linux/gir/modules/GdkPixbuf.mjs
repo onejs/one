@@ -1,0 +1,26 @@
+import { giFunction, giType } from 'one/linux-runtime'
+export const Colorspace = {"RGB":0}
+export const InterpType = {"NEAREST":0,"TILES":1,"BILINEAR":2,"HYPER":3}
+export const Pixbuf = /* @__PURE__ */ giType("GdkPixbuf", "2.0", "Pixbuf")
+export const PixbufAlphaMode = {"BILEVEL":0,"FULL":1}
+export const PixbufAnimation = /* @__PURE__ */ giType("GdkPixbuf", "2.0", "PixbufAnimation")
+export const PixbufAnimationClass = /* @__PURE__ */ giType("GdkPixbuf", "2.0", "PixbufAnimationClass")
+export const PixbufAnimationIter = /* @__PURE__ */ giType("GdkPixbuf", "2.0", "PixbufAnimationIter")
+export const PixbufAnimationIterClass = /* @__PURE__ */ giType("GdkPixbuf", "2.0", "PixbufAnimationIterClass")
+export const PixbufError = {"CORRUPT_IMAGE":0,"INSUFFICIENT_MEMORY":1,"BAD_OPTION":2,"UNKNOWN_TYPE":3,"UNSUPPORTED_OPERATION":4,"FAILED":5,"INCOMPLETE_ANIMATION":6}
+export const PixbufFormat = /* @__PURE__ */ giType("GdkPixbuf", "2.0", "PixbufFormat")
+export const PixbufFormatFlags = {"WRITABLE":1,"SCALABLE":2,"THREADSAFE":4}
+export const PixbufLoader = /* @__PURE__ */ giType("GdkPixbuf", "2.0", "PixbufLoader")
+export const PixbufLoaderClass = /* @__PURE__ */ giType("GdkPixbuf", "2.0", "PixbufLoaderClass")
+export const PixbufModule = /* @__PURE__ */ giType("GdkPixbuf", "2.0", "PixbufModule")
+export const PixbufModulePattern = /* @__PURE__ */ giType("GdkPixbuf", "2.0", "PixbufModulePattern")
+export const PixbufNonAnim = /* @__PURE__ */ giType("GdkPixbuf", "2.0", "PixbufNonAnim")
+export const PixbufRotation = {"NONE":0,"COUNTERCLOCKWISE":90,"UPSIDEDOWN":180,"CLOCKWISE":270}
+export const PixbufSimpleAnim = /* @__PURE__ */ giType("GdkPixbuf", "2.0", "PixbufSimpleAnim")
+export const PixbufSimpleAnimClass = /* @__PURE__ */ giType("GdkPixbuf", "2.0", "PixbufSimpleAnimClass")
+export const PixbufSimpleAnimIter = /* @__PURE__ */ giType("GdkPixbuf", "2.0", "PixbufSimpleAnimIter")
+export const pixbuf_error_quark = /* @__PURE__ */ giFunction("GdkPixbuf", "2.0", "pixbuf_error_quark")
+export const PIXBUF_MAJOR = 2
+export const PIXBUF_MICRO = 5
+export const PIXBUF_MINOR = 44
+export const PIXBUF_VERSION = "2.44.5"

@@ -4,6 +4,7 @@
 #include "../../native/core/peach_core.h"
 
 void PeachProfilerInit(void);
+void PeachProfilerSetForeground(bool active, double now);
 // timeOriginMs: the display clock time at which the runtime's performance.now() reads 0
 void PeachProfilerAttachRuntime(JSGlobalContextRef context, peach_core* core, double timeOriginMs);
 void PeachProfilerDetachRuntime(JSGlobalContextRef context, peach_core* core);

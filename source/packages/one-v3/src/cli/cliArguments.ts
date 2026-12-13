@@ -262,7 +262,7 @@ const commands = {
   dev: {
     description: 'Start development for web or a native target',
     options: ['root', 'port', 'target', 'device', 'provisioning-profile'],
-    labels: { target: 'ios-simulator|ios|macos|android|android-x86_64' },
+    labels: { target: 'ios-simulator|ios|macos|android' },
     help: {
       target:
         'Open the app on an iPhone simulator, iPhone, Mac or Android device (default: web)',

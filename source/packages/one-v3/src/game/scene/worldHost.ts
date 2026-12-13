@@ -45,8 +45,9 @@ function record(value: unknown, length: number, floats = false): Uint8Array {
 export function createWorldHost(
   module: WebAssembly.Module,
   loadFeature: (feature: WorldFeature) => Promise<WebAssembly.Module>,
+  webGpuClasses?: Parameters<typeof prepareDirectWebGpu>[1],
 ) {
-  const gpu = prepareDirectWebGpu(enums, undefined, false)
+  const gpu = prepareDirectWebGpu(enums, webGpuClasses, false)
   let memory: WebAssembly.Memory
   const instance = new WebAssembly.Instance(module, {
     env: {
@@ -295,15 +296,24 @@ export function createWorldHost(
     {
       canvas,
       context,
-    }: { canvas: HTMLCanvasElement | OffscreenCanvas; context: GPUCanvasContext },
+    }: {
+      canvas: Pick<HTMLCanvasElement, 'width' | 'height'>
+      context: {
+        configure(configuration: GPUCanvasConfiguration): void
+        unconfigure(): void
+        getCurrentTexture(): unknown
+      }
+    },
     world: NativeWorld,
     shader: string,
     schema: Uint32Array,
     resources: Resources,
     attach: (owner: number) => WorldAttachment,
     producer?: {
-      port: MessagePort
+      port: { postMessage(...args: unknown[]): void }
       frame: { type: string; channel: string; bitmap: null }
+      onDemand?: (value: boolean) => boolean
+      onBindDemand?: (apply: (value: boolean) => void) => void
     },
   ) {
     const encoded = encoder.encode(shader)
@@ -328,6 +338,11 @@ export function createWorldHost(
         ),
     )
     const attachment = attach(owner)
+    producer?.onBindDemand?.((value) => {
+      if (!attachment.active) return
+      setDemand(owner, Number(value))
+      attachment.wake()
+    })
     let configured = false
     function call(op: 0, width: number, height: number, targets: Targets): void
     function call(
@@ -420,7 +435,10 @@ export function createWorldHost(
         case 9:
           return presented(owner)
         case 10:
-          setDemand(owner, Number(args[1]))
+          setDemand(
+            owner,
+            Number(producer?.onDemand ? producer.onDemand(args[1]) : args[1]),
+          )
           attachment.wake()
           return
         case 11:

@@ -3,6 +3,11 @@
 using namespace peach_walk;
 using namespace peach_scene;
 
+peach_box::ClipFrame::ClipFrame(int damageId) {
+    active = damageId ? &damages.at(damageId).clips : nullptr;
+    if (active) active->begin();
+}
+
 namespace peach_walk {
 
 // a css paint parent can skip layout ancestors without changing the placement
@@ -596,7 +601,8 @@ extern "C" int peach_damage_level0_clips(int id, double* out, int maxRects) {
 // the frame's replayed glasses sample like any backdrop sampler, and one that
 // moved under a new matrix skipped trackBackdropSignature's full redraw
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_end(int id) {
-    damages.at(id).end<kClientPaintWalk>(glasses.samples(), glasses.movedBounds());
+    damages.at(id).end<kClientPaintWalk>(glasses.samples(), glasses.sampleReaches(),
+                                         glasses.movedBounds());
 }
 
 // one rect to the out buffer as has, left, top, right, bottom, then whether

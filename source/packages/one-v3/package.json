@@ -115,6 +115,16 @@
     "./stage/embed.js": "./src/stage/embed.ts",
     "./stage/worker": "./src/stage/worker.tsx",
     "./android/back": "./src/platform/back.android.ts",
+    "./android/*": {
+      "types": "./native/android/sdk/types/*.d.ts",
+      "default": "./native/android/sdk/modules/*.mjs"
+    },
+    "./android-runtime": "./src/platform/sdk/androidRuntime.ts",
+    "./linux/*": {
+      "types": "./native/linux/gir/types/*.d.ts",
+      "default": "./native/linux/gir/modules/*.mjs"
+    },
+    "./linux-runtime": "./src/platform/sdk/linuxRuntime.ts",
     "./ios/web-view": "./src/platform/WebView.ios.tsx",
     "./router": "./src/router/index.ts",
     "./routes": "./src/routes.ts",

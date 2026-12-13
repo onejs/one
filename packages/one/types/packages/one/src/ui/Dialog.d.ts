@@ -34,7 +34,7 @@ export declare function Trigger(props: PartProps<DialogState>): import("react").
 export declare function Viewport({ keepMounted, nativeSheet: _nativeSheet, ...props }: PartProps<DialogState> & {
     keepMounted?: boolean;
     nativeSheet?: Pick<SheetProps, 'presentationDragIndicator' | 'presentationContentInteraction'>;
-}): import("react").JSX.Element | null;
+}): import("react").JSX.Element;
 export declare function Backdrop({ forceRender, onClick, onPointerDown, ...props }: PartProps<DialogState> & {
     forceRender?: boolean;
 }): import("react").ReactElement<unknown, string | import("react").JSXElementConstructor<any>>;

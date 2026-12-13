@@ -155,7 +155,7 @@ A reflection probe's `Transform` position is its capture origin. `extent` is the
 
 ## Materials, textures, and shader hooks
 
-One metallic-roughness PBR material with composable TypeGPU `vertex` and `surface` hooks. Water, ocean, and volumetric shaders live in `Scene.materials.water`, `Scene.materials.ocean`, and `Scene.materials.volume`.
+One metallic-roughness PBR material with composable TypeGPU `vertex`, `surface` and `light` hooks. Water, ocean, and volumetric shaders live in `Scene.materials.water`, `Scene.materials.ocean`, and `Scene.materials.volume`.
 
 ```typescript
 Scene.material(options?: {
@@ -172,6 +172,7 @@ Scene.material(options?: {
   alphaCutoff?: number, doubleSided?: boolean, depthWrite?: boolean, sort?: number,
   vertex?: TgpuFn<(input: typeof Scene.VertexInput) => typeof Scene.VertexOutput>,
   surface?: TgpuFn<(input: typeof Scene.SurfaceInput) => typeof Scene.Surface>,
+  light?: TgpuFn<(input: typeof Scene.LightInput) => typeof GPU.vec3f>,
   textures?: readonly TextureBinding[],
 }, asset?: AssetOptions): number
 
@@ -202,6 +203,8 @@ Color and emissive maps default to sRGB. ORM maps use occlusion, roughness and m
 
 The vertex hook receives world position and normal after hierarchy and billboard placement, the `local` position in the mesh's own space (after skinning), and the `transform` matrix that takes `local` to `world`, composed with any `Instances` placement. Displace `local` and multiply by `transform` to move a vertex in the model's own space. `instance` contains the model's `custom` value. Blended materials draw after opaque and masked geometry while testing depth. Depth writes default to off for blends, and lower `sort` values draw earlier within the transparent pass. Premultiplied output multiplies the shaded RGB by alpha before blending.
 
+The light hook replaces the built-in physically based response to each directional, point and spot light, like Godot's `light()` function or a three.js lighting model's `direct()`. It runs once per light per lit pixel and returns the light reflected toward the eye. `Scene.LightInput` holds the `albedo`, `normal`, `view` and `world` the surface hook produced, plus `roughness` and `metalness`. It also holds the `direction` toward the light, the light's `color` (intensity, distance and cone falloff included, shadowing not), and `shadow` from 0 to 1. Ambient, environment light, clearcoat and area lights keep the built-in response. Unlit materials ignore the hook, and materials without one compile exactly as before. A cartoon look, for example, bands `dot(normal, direction) * shadow` into flat steps.
+
 Clearcoat and transmission follow glTF's `KHR_materials_clearcoat`, `KHR_materials_transmission`, `KHR_materials_ior` and `KHR_materials_volume`, and `Scene.glb` imports them. `clearcoat` adds a dielectric layer with its own `clearcoatRoughness` over the base surface. `transmission` lets light through the surface: the material draws after opaque geometry and refracts what is behind it by `ior` over `thickness` world units, blurs it with roughness, and tints it toward `attenuationColor` once light has travelled `attenuationDistance` (unset means no tint). Transmission is independent of `alpha`, never writes depth (`depthWrite: true` throws), and sees only opaque and masked geometry, not other transparent surfaces. `specular` follows `KHR_materials_specular`'s `specularFactor`: it scales a non-metal's reflectance, which `ior` sets at normal incidence (0.04 at the default 1.5). `environmentIntensity` scales the environment light a material receives, diffuse and specular.
 
 Set `tonemapped: false` for screens, UI and video inside a lit scene. Exposure still applies, so an unlit colour or texture comes out exactly as authored, but tone mapping, grading, bloom, vignette and grain don't. These materials draw after post into a display layer, depth-tested against the scene, which the camera lays over its image. Anything drawn over them must also be `tonemapped: false`, because tone-mapped transparent surfaces sit under the layer. Cameras that write a render target or capture a probe draw them tone-mapped. Transmissive, water and `multiply` materials can't skip tone mapping.
@@ -231,7 +234,9 @@ Scene.effect({
   textures?: readonly TextureBinding[], fragment: TgpuFn,
 }, asset?: AssetOptions): number
 Scene.Effect({ effect: number, camera?: number, order?: number, weight?: number, params?: Vec4 })
-Scene.EffectInput // { color: vec4f, uv: vec2f, depth: f32, params: vec4f, time: f32, eye: vec3f, ray: vec3f }
+Scene.EffectInput // { color: vec4f, uv: vec2f, texel: vec2f, depth: f32, params: vec4f, time: f32, eye: vec3f, ray: vec3f }
+Scene.sampleSceneColor // (uv: vec2f) -> vec4f
+Scene.sampleSceneDepth // (uv: vec2f) -> f32, with reads.sceneDepth
 
 Scene.Instances({ mesh: number, material: number, count: number, place: TgpuFn })
 Scene.Particles({
@@ -247,7 +252,7 @@ Depth of field uses `focus` as the distance along the camera axis in metres. A l
 
 Motion blur samples in the direction of camera and opaque model motion. `intensity` is a multiplier on motion between frames. The default is 1 and zero disables the pass. Intensity blends through look volumes and can be overridden on the camera.
 
-Declare the fragment with `GPU.fn([Scene.EffectInput], GPU.vec4f)`. Include the uniform schema as the second argument when supplying `uniforms`. Uniform values belong to the effect asset. Change `Effect.params` for per-entity animation. UVs are local to the camera viewport. `eye` is the camera's world position, and `ray` is the normalized world direction obtained by unprojecting the pixel with the current view projection, including `viewOffset`. Enable `reads.sceneDepth` to receive WebGPU depth in `[0, 1]` with `1` for the sky. HDR effects receive scene-light color, and display effects receive display-encoded color after grading. Sample custom textures with a `Scene.textureSlot` as with a material. Effects run in ascending `order` within each stage. Attach an `Effect` to a `Volume` to multiply its `weight` by that volume's contribution to the camera. HDR render targets run the HDR stage only.
+Declare the fragment with `GPU.fn([Scene.EffectInput], GPU.vec4f)`. Include the uniform schema as the second argument when supplying `uniforms`. Uniform values belong to the effect asset. Change `Effect.params` for per-entity animation. UVs are local to the camera viewport. `eye` is the camera's world position, and `ray` is the normalized world direction obtained by unprojecting the pixel with the current view projection, including `viewOffset`. Enable `reads.sceneDepth` to receive WebGPU depth in `[0, 1]` with `1` for the sky. HDR effects receive scene-light color, and display effects receive display-encoded color after grading. To read neighbouring pixels (outlines, edge detection, blurs), add `Scene.sampleSceneColor` or `Scene.sampleSceneDepth` to the fragment's `$uses` and call them at any uv. `texel` is one pixel's size in uv, so `input.uv + vec2f(input.texel.x, 0.0)` is the pixel to the right. Reads clamp to the camera's viewport and see the scene before this effect. They follow Unity URP's `SampleSceneColor` and `SampleSceneDepth` and Godot's `SCREEN_PIXEL_SIZE`. Sample custom textures with a `Scene.textureSlot` as with a material. Effects run in ascending `order` within each stage. Attach an `Effect` to a `Volume` to multiply its `weight` by that volume's contribution to the camera. HDR render targets run the HDR stage only.
 
 `Instances.place` takes the zero-based instance index (`u32`) and returns a local transform matrix (`mat4x4f`). The GPU composes it with the entity's `Transform` and uses the same placements for shadows. The instances share the mesh and material in one instanced draw per pass.
 

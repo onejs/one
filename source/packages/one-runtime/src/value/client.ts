@@ -793,6 +793,7 @@ export class Value<T> {
       for (const [id, backend] of nextSlots) {
         if (!this.observedSlots.has(id)) {
           if (backend.observe?.(id, true)) {
+            backend.sampleObservedValues = sampleObservedValues
             this.observedSlots.set(id, backend)
             added = true
           } else {

@@ -1568,6 +1568,8 @@ export class PeachInstance extends ElementImage {
   }
 
   matches(selector: string) {
+    if (selector === ':popover-open')
+      return Boolean(this.presentation?.open && this.presentation.kind === 'popover')
     return this.selectByQuery(selector, SelectorQuery.matches).length > 0
   }
 

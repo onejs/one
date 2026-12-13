@@ -34,6 +34,24 @@ export const SurfaceInput = d.struct({
   occlusion: d.f32,
 })
 
+/** one direct light reaching a lit surface, as a material's `light` hook sees it */
+export const LightInput = d.struct({
+  /** the surface's base colour after its surface hook */
+  albedo: d.vec3f,
+  normal: d.vec3f,
+  /** toward the eye */
+  view: d.vec3f,
+  /** toward the light */
+  direction: d.vec3f,
+  /** the light's colour times its intensity here, distance and cone falloff included, before shadowing */
+  color: d.vec3f,
+  /** 0 fully shadowed to 1 fully lit */
+  shadow: d.f32,
+  roughness: d.f32,
+  metalness: d.f32,
+  world: d.vec3f,
+})
+
 export const Surface = d.struct({
   color: d.vec4f,
   normal: d.vec3f,

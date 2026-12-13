@@ -1,7 +1,7 @@
 export type { AppMeta } from "./app-info/types.js";
 export type { AudioPlayer, AudioPlayerOptions, AudioPlayerSubscription, AudioSource, AudioSourceObject, AudioStatus, } from "./audio/types.js";
 export type { BatteryLevelEvent, BatteryPowerModeEvent, BatteryPowerState, BatteryState, BatteryStateEvent, BatterySubscription, } from "./battery/types.js";
-export type { CameraCapturedPicture, CameraFrame, CameraPictureOptions, CameraHandle, } from "./camera/types.js";
+export type { CameraCapturedPicture, CameraFrame, CameraPictureOptions, CameraHandle, CameraRecording, CameraTake, } from "./camera/types.js";
 export type { CanvasColorMode, CanvasPoint, CanvasProps, CanvasRect, CanvasSize, CanvasSymbol, CanvasText, FillStyle, GraphicsContext, RoundedCornerStyle, StrokeStyle, } from "./canvas.js";
 export type { ComposeModalBottomSheetRef, ComposeSnackbarHostRef, ComposeSnackbarResult, ComposeSnackbarShowOptions, } from "./composeTypes.js";
 export type { EdgeFadeProps } from "./effects/types.js";

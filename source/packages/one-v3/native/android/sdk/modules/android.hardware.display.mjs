@@ -1,0 +1,13 @@
+import { javaClass } from 'one/android-runtime'
+export const DeviceProductInfo = /* @__PURE__ */ javaClass("android.hardware.display.DeviceProductInfo")
+export const DeviceProductInfo_Builder = /* @__PURE__ */ javaClass("android.hardware.display.DeviceProductInfo$Builder")
+export const DeviceProductInfo_EdidStructureMetadata = /* @__PURE__ */ javaClass("android.hardware.display.DeviceProductInfo$EdidStructureMetadata")
+export const DisplayManager = /* @__PURE__ */ javaClass("android.hardware.display.DisplayManager")
+export const DisplayManager_DisplayListener = /* @__PURE__ */ javaClass("android.hardware.display.DisplayManager$DisplayListener")
+export const DisplayTopology = /* @__PURE__ */ javaClass("android.hardware.display.DisplayTopology")
+export const HdrConversionMode = /* @__PURE__ */ javaClass("android.hardware.display.HdrConversionMode")
+export const VirtualDisplay = /* @__PURE__ */ javaClass("android.hardware.display.VirtualDisplay")
+export const VirtualDisplay_Callback = /* @__PURE__ */ javaClass("android.hardware.display.VirtualDisplay$Callback")
+export const VirtualDisplayConfig = /* @__PURE__ */ javaClass("android.hardware.display.VirtualDisplayConfig")
+export const VirtualDisplayConfig_BrightnessListener = /* @__PURE__ */ javaClass("android.hardware.display.VirtualDisplayConfig$BrightnessListener")
+export const VirtualDisplayConfig_Builder = /* @__PURE__ */ javaClass("android.hardware.display.VirtualDisplayConfig$Builder")

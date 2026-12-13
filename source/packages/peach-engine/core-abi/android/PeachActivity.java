@@ -11,8 +11,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
-import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.ContentObserver;
@@ -141,8 +139,6 @@ public class PeachActivity extends FragmentActivity {
     COMMAND_KEYS.put(KeyEvent.KEYCODE_ENTER, "enter");
     for (int code = KeyEvent.KEYCODE_F1; code <= KeyEvent.KEYCODE_F12; code++)
       COMMAND_KEYS.put(code, "f" + (code - KeyEvent.KEYCODE_F1 + 1));
-    System.loadLibrary("bun");
-    System.loadLibrary("peach");
   }
 
   private final SparseArray<PeachImageLoader.Picture> images = new SparseArray<>();
@@ -381,10 +377,31 @@ public class PeachActivity extends FragmentActivity {
   private NativeSources nativeSources;
   private PeachMediaPicker media;
   private PeachClipboard clipboard;
-  private PeachFileSystem fileSystem;
+  private PeachBattery battery;
+  private PeachDevice device;
+  private PeachNetwork network;
+  private PeachDisplay display;
+  private PeachShare share;
+  private PeachHost host;
   private final PeachFonts fonts = new PeachFonts(this);
   private PeachMotion motion;
+  private PeachLocation location;
+  private PeachImageManipulator imageManipulator;
+  private PeachContacts contacts;
+  private PeachCalendar calendar;
+  private PeachPrint print;
+  private PeachQuickActions quickActions;
+  private PeachShareTarget shareTarget;
+  private PeachDeviceAttestation deviceAttestation;
+  private PeachPhotoLibrary photoLibrary;
+  private PeachPictureInPicture pictureInPicture;
   private PeachScreenCapture screenCapture;
+  interface Purchases {
+    void call(String method, JSONObject options, BiConsumer<String, String> reply);
+    void resume();
+    void close();
+  }
+  private Purchases purchases;
   private PeachAppIcon appIcon;
   private PeachBrowser browser;
   private PeachSecureStore secureStore;
@@ -501,7 +518,6 @@ public class PeachActivity extends FragmentActivity {
   private double rippleDuration;
   private boolean rippleSurface;
   private final Handler runtimeHandler = new Handler(Looper.getMainLooper());
-  private final Runnable runtimeTimer = this::runRuntimeTasks;
   private final AccessibilityManager.AccessibilityStateChangeListener accessibilityChanged =
       enabled -> requestFrame();
   private final ContentObserver animatorScaleChanged = new ContentObserver(new Handler(Looper.getMainLooper())) {
@@ -578,6 +594,7 @@ public class PeachActivity extends FragmentActivity {
 
   @Override protected void onCreate(Bundle state) {
     super.onCreate(state);
+    host = PeachHost.get(this);
     browser = new PeachBrowser(this);
     readNotificationResponse(getIntent());
     accessibility = getSystemService(AccessibilityManager.class);
@@ -600,8 +617,24 @@ public class PeachActivity extends FragmentActivity {
     root = createRootView();
     touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
     media = new PeachMediaPicker(this);
+    device = new PeachDevice(this, this::emitNativeSourceEvent);
+    battery = new PeachBattery(this, this::emitNativeSourceEvent);
+    network = new PeachNetwork(this, this::emitNativeSourceEvent);
+    display = new PeachDisplay(this, this::emitNativeSourceEvent);
+    share = new PeachShare(this);
     clipboard = new PeachClipboard(this, this::emitNativeSourceEvent);
     motion = new PeachMotion(sensors, this::emitNativeSourceEvent);
+    location = new PeachLocation(this, this::emitNativeSourceEvent);
+    contacts = new PeachContacts(this);
+    calendar = new PeachCalendar(this);
+    quickActions = new PeachQuickActions(this, this::emitNativeSourceEvent);
+    PeachBackgroundTasks.attach(this::emitNativeSourceEvent);
+    PeachWidgets.attach(this::emitNativeSourceEvent);
+    shareTarget = new PeachShareTarget(this);
+    deviceAttestation = new PeachDeviceAttestation(this);
+    photoLibrary = new PeachPhotoLibrary(this);
+    pictureInPicture = new PeachPictureInPicture(this, this::emitNativeSourceEvent);
+    shareTarget.receive(getIntent());
     secureStore = new PeachSecureStore(this);
     speech = new PeachSpeech(this, this::emitNativeSourceEvent);
     synthesis = new PeachSpeechSynthesis(this, this::emitNativeSourceEvent);
@@ -686,7 +719,9 @@ public class PeachActivity extends FragmentActivity {
   @Override protected void onResume() {
     super.onResume();
     browser.onResume();
+    display.resume();
     resumed = true;
+    if (purchases != null) purchases.resume();
     PeachNotifications.resume(this);
     if (attached) reportAppState(true);
     if (hinge != null) sensors.registerListener(hingeListener, hinge, SensorManager.SENSOR_DELAY_NORMAL);
@@ -723,6 +758,8 @@ public class PeachActivity extends FragmentActivity {
     boolean reducedMotion = Settings.Global.getFloat(
         getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f;
     boolean highContrast = Build.VERSION.SDK_INT >= 34 && uiMode.getContrast() > 0f;
+    // the runtime the first attach starts calls services as it renders
+    host.attach(this);
     attach(root.getWidth() / density, root.getHeight() / density, windowHeight / density, density,
            safe.top / density, safe.right / density, safe.bottom / density, safe.left / density,
            dark, configuration.fontScale, hinge != null, hingeAngle, resumed, hasWindowFocus(),
@@ -769,11 +806,6 @@ public class PeachActivity extends FragmentActivity {
     if (!attached) return;
     reportAccessibilityState(event, enabled);
     requestFrame();
-  }
-
-  private void scheduleRuntimeTimer(double delay) {
-    runtimeHandler.removeCallbacks(runtimeTimer);
-    if (Double.isFinite(delay)) runtimeHandler.postDelayed(runtimeTimer, (long) Math.ceil(delay));
   }
 
   private void renderFrame(long time) {
@@ -949,10 +981,10 @@ public class PeachActivity extends FragmentActivity {
     });
   }
 
-  private boolean callNativeSource(int request, String payload) {
+  boolean callNativeSource(int request, String payload) {
     BiConsumer<String, String> reply = (result, error) -> root.post(() -> {
       if (!attached) return;
-      deliverNativeSourceReply(request, result, error);
+      PeachHost.deliverNativeSourceReply(request, result, error);
       requestFrame();
     });
     if (payload.startsWith("[\"@one/")) {
@@ -968,12 +1000,41 @@ public class PeachActivity extends FragmentActivity {
               appIcon.call(method, options, resumed, reply);
               break;
             case "@one/Browser": browser.call(method, options, reply); break;
+            case "@one/Device": device.call(method, reply); break;
+            case "@one/Network": network.call(method, reply); break;
+            case "@one/Battery": battery.call(method, reply); break;
+            case "@one/Brightness": display.brightness(method, options, reply); break;
+            case "@one/KeepAwake": display.keepAwake(method, options, reply); break;
+            case "@one/Share": share.share(options.getJSONArray("items"), resumed, reply); break;
+            case "@one/StoreReview": PeachAppNativeSources.requestReview(this, reply); break;
+            case "@one/BackgroundTasks": PeachBackgroundTasks.call(this, method, options, reply); break;
+            case "@one/DeviceAttestation": deviceAttestation.call(method, options, reply); break;
+            case "@one/Calendar": calendar.call(method, options, resumed, reply); break;
             case "@one/Clipboard": clipboard.call(method, options, reply); break;
-            case "@one/FileSystem": fileSystem().call(method, options, reply); break;
+            case "@one/Contacts": contacts.call(method, options, resumed, reply); break;
+            case "@one/FileSystem": host.fileSystem().call(method, options, reply); break;
             case "@one/Fonts": fonts.call(method, options, reply); break;
+            case "@one/ImageManipulator":
+              if (imageManipulator == null) imageManipulator = new PeachImageManipulator(this);
+              imageManipulator.call(method, options, reply);
+              break;
+            case "@one/Location": location.call(method, options, resumed, reply); break;
             case "@one/Media": media.call(method, options, reply); break;
+            case "@one/Print":
+              if (print == null) print = new PeachPrint(this);
+              print.call(method, options, resumed, reply);
+              break;
             case "@one/Motion": motion.call(method, options, reply); break;
+            case "@one/Purchases":
+              if (purchases == null) purchases = PeachAppNativeSources.purchases(this, () -> resumed, this::emitNativeSourceEvent);
+              purchases.call(method, options, reply);
+              break;
+            case "@one/PhotoLibrary": photoLibrary.call(method, options, resumed, reply); break;
+            case "@one/PictureInPicture": pictureInPicture.call(method, options, reply); break;
+            case "@one/QuickActions": quickActions.call(method, options, reply); break;
             case "@one/ScreenCapture": screenCapture.call(method, options, reply); break;
+            case "@one/ShareTarget": shareTarget.call(method, options, reply); break;
+            case "@one/Widgets": PeachWidgets.call(this, method, options, reply); break;
             case "@one/SecureStore": secureStore.call(method, options, reply); break;
             case "@one/Speech": speech.call(method, options, reply); break;
             case "@one/Synthesis": synthesis.call(method, options, reply); break;
@@ -999,7 +1060,7 @@ public class PeachActivity extends FragmentActivity {
   private void emitNativeSourceEvent(String channel, String payload) {
     root.post(() -> {
       if (!attached) return;
-      deliverNativeSourceEvent(channel, payload);
+      PeachHost.deliverNativeSourceEvent(channel, payload);
       requestFrame();
     });
   }
@@ -1011,15 +1072,6 @@ public class PeachActivity extends FragmentActivity {
 
   private int motionAvailability() { return motion.availability(); }
 
-  private String secureStore(String method, String options) {
-    return secureStore.sync(method, options);
-  }
-
-  private synchronized PeachFileSystem fileSystem() {
-    if (fileSystem == null) fileSystem = new PeachFileSystem(this);
-    return fileSystem;
-  }
-
   // an over-the-air update runs from a fresh process, as a cold launch does
   private void restartApp() {
     Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
@@ -1027,12 +1079,31 @@ public class PeachActivity extends FragmentActivity {
     Runtime.getRuntime().exit(0);
   }
 
-  private String androidAudio(String method, String input) {
-    return audio.sync(method, input);
+  // the attached activity's answer to a PeachHost.serviceSync call
+  String serviceSync(String service, String method, String options) {
+    switch (service) {
+      case "Audio": return audio.sync(method, options);
+      case "BackgroundTasks": return PeachBackgroundTasks.sync(this, method, options);
+      case "Device": return deviceSync(method);
+      case "DeviceAttestation": return deviceAttestation.sync(method, options);
+      case "Calendar": return calendar.sync(method, options);
+      case "Contacts": return contacts.sync(method, options);
+      case "FileSystem": return host.fileSystem().sync(method, options);
+      case "Location": return location.sync(method, options);
+      case "PhotoLibrary": return photoLibrary.sync(method, options);
+      case "QuickActions": return quickActions.sync(method, options);
+      case "SecureStore": return secureStore.sync(method, options);
+      default: return "{\"error\":\"E_NATIVE_SOURCE: Unknown One Android service " + service + "\"}";
+    }
   }
 
-  private String androidFileSystem(String method, String input) {
-    return fileSystem().sync(method, input);
+  private String deviceSync(String method) {
+    try {
+      return new org.json.JSONObject()
+          .put("value", new org.json.JSONArray(device.localization("getCalendars".equals(method)))).toString();
+    } catch (org.json.JSONException impossible) {
+      throw new IllegalStateException(impossible);
+    }
   }
 
   private void requestImage(int request, String url, String headers, boolean prefetch) {
@@ -1070,42 +1141,7 @@ public class PeachActivity extends FragmentActivity {
     else controller.hide(WindowInsetsCompat.Type.ime());
   }
 
-  private String[] appInfo() {
-    String id = getPackageName();
-    try {
-      PackageInfo info = getPackageManager().getPackageInfo(id, 0);
-      return new String[] {info.versionName, Long.toString(info.getLongVersionCode()), id};
-    } catch (PackageManager.NameNotFoundException unavailable) {
-      return new String[] {null, null, id};
-    }
-  }
-
-  private String androidStorage(String method, String key, String value) {
-    SharedPreferences storage = getSharedPreferences("one.storage", MODE_PRIVATE);
-    switch (method) {
-      case "get":
-        return new JSONArray().put(storage.getString(key, null)).toString();
-      case "set":
-        return storage.edit().putString(key, value).commit() ? "[]" : null;
-      case "remove":
-        return storage.edit().remove(key).commit() ? "[]" : null;
-      case "keys":
-        return new JSONArray(storage.getAll().keySet()).toString();
-      default:
-        return null;
-    }
-  }
-
   private boolean isImageCached(String url) { return imageLoader.isCached(url); }
-
-  private String[] sqlitePaths() {
-    java.io.File external = getExternalFilesDir(null);
-    return new String[] {
-      getDatabasePath("one.db").getParent() + java.io.File.separator,
-      getFilesDir().getPath(),
-      external == null ? null : external.getPath(),
-    };
-  }
 
   private long[] platformAttachments(boolean first) {
     return mount.platformAttachments(first, accessibility.isEnabled());
@@ -1767,9 +1803,7 @@ public class PeachActivity extends FragmentActivity {
   }
 
   private boolean showShare(String title, String message, String dialogTitle) {
-    Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain");
-    if (title != null) send.putExtra(Intent.EXTRA_SUBJECT, title);
-    if (message != null) send.putExtra(Intent.EXTRA_TEXT, message);
+    Intent send = PeachShare.send(title, message);
     Intent chooser = Intent.createChooser(send, dialogTitle).addCategory(Intent.CATEGORY_DEFAULT);
     return openIntent(chooser);
   }
@@ -1803,7 +1837,8 @@ public class PeachActivity extends FragmentActivity {
 
   @Override protected void onActivityResult(int code, int result, Intent data) {
     super.onActivityResult(code, result, data);
-    if (media.onResult(code, result, data)) return;
+    if (share.onResult(code, result, data) || media.onResult(code, result, data)
+        || contacts.onResult(code, result, data) || photoLibrary.onResult(code, result)) return;
     if (code != webFileRequestCode || webFileResult == null) return;
     if (result != RESULT_OK || data == null) {
       finishWebFileChooser(null);
@@ -1844,9 +1879,15 @@ public class PeachActivity extends FragmentActivity {
     }
   }
 
+  @Override public void onPictureInPictureModeChanged(boolean active, Configuration configuration) {
+    super.onPictureInPictureModeChanged(active, configuration);
+    pictureInPicture.onModeChanged(active);
+  }
+
   @Override protected void onNewIntent(Intent intent) {
     super.onNewIntent(intent);
-    if (browser.onNewIntent(intent)) return;
+    if (browser.onNewIntent(intent) || quickActions.onNewIntent(intent) || shareTarget.receive(intent))
+      return;
     setIntent(intent);
     readNotificationResponse(intent);
     String url = initialURL();
@@ -2004,7 +2045,10 @@ public class PeachActivity extends FragmentActivity {
   @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
     super.onRequestPermissionsResult(code, permissions, results);
     try {
-      if (media.onPermission(code) || speech.onPermission(code) || audio.onPermission(code) || code != NOTIFICATION_PERMISSION) return;
+      if (media.onPermission(code) || speech.onPermission(code) || audio.onPermission(code)
+          || location.onPermission(code) || contacts.onPermission(code)
+          || calendar.onPermission(code) || photoLibrary.onPermission(code)
+          || code != NOTIFICATION_PERMISSION) return;
       notificationPermissionPending = false;
       PeachNotifications.markPermissionRequested(this);
       emitNotification("permission", PeachNotifications.permission(this));
@@ -2202,26 +2246,9 @@ public class PeachActivity extends FragmentActivity {
     throw new UnsupportedOperationException("Reserved regions require the One Android host");
   }
 
+  // the app's binding constructs the camera, so an app that never shows one ships no CameraX
   final PeachMount.CameraView createCameraView(Context context, long node, BiConsumer<String, String> events) {
-    PeachCameraView camera = new PeachCameraView(this, context, node, events);
-    return new PeachMount.CameraView(context) {
-      {
-        addView(camera, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-      }
-
-      @Override void configure(PeachMount.CameraProps props) {
-        camera.configure(props.active, props.facing, props.codeTypes, props.flash, props.torch, props.zoom,
-            props.fps, props.hdr, props.stabilization, props.frameChannel);
-      }
-      @Override void applyZoom(double zoom) { camera.applyZoom(zoom); }
-      @Override void takePicture(int requestId, double quality, boolean base64) {
-        camera.takePicture(requestId, quality, base64);
-      }
-      @Override void showPreview(boolean shown) { camera.showPreview(shown); }
-      @Override void startRecording(int requestId, boolean audio) { camera.startRecording(requestId, audio); }
-      @Override void stopRecording(int requestId) { camera.stopRecording(requestId); }
-      @Override void dispose() { camera.dispose(); }
-    };
+    return PeachAppNativeSources.camera(this, context, node, events);
   }
 
   private void configureCamera(long node, byte[] props) { mount.configureCamera(node, props); }
@@ -2234,6 +2261,7 @@ public class PeachActivity extends FragmentActivity {
   private void cameraCommand(long node, String name, String args) { mount.cameraCommand(node, name, args); }
 
   private void configureVideo(long node, byte[] props) { mount.configureVideo(node, props); }
+  private void configureMap(long node, byte[] props) { mount.configureMap(node, props); }
 
   private void configureEffect(long node, String kind, byte[] props) {
     mount.configureEffect(node, kind, props);
@@ -2287,14 +2315,24 @@ public class PeachActivity extends FragmentActivity {
     mount.closePresentations();
     mount.closeWebViews();
     mount.closeVideoViews();
+    mount.closeMapViews();
     mount.closeComposeViews();
     mount.closeKotlinSourceViews();
     imageLoader.close();
     fonts.close();
     clipboard.close();
-    if (fileSystem != null) fileSystem.close();
+    device.close();
+    network.close();
+    battery.close();
+    display.close();
+    share.close();
+    if (purchases != null) purchases.close();
     browser.close();
     motion.close();
+    location.close();
+    calendar.close();
+    host.detach(this);
+    PeachWidgets.detach();
     screenCapture.close();
     secureStore.close();
     media.close();
@@ -2326,7 +2364,6 @@ public class PeachActivity extends FragmentActivity {
                              boolean highContrast, String cacheDirectory);
   private native void requestDisplay();
   private native void frame(double time);
-  private native void runRuntimeTasks();
   native void updateGPUSurface(long node, Surface surface);
   private native void setDrawnWindow(long node, Surface surface, int width, int height);
   native boolean retireGPUSurface(long node, SurfaceTexture texture);
@@ -2378,8 +2415,6 @@ public class PeachActivity extends FragmentActivity {
   private native void deliverInput(long node, String name, String payload);
   private native void deliverContainer(long node, String event, String payload);
   private native void deliverImageRequest(int request, int width, int height, String error);
-  private native void deliverNativeSourceReply(int request, String result, String error);
-  private native void deliverNativeSourceEvent(String channel, String payload);
   native boolean registerInlineFont(String family, byte[] bytes);
   private native boolean imageReady(int resource, int width, int height, byte[] encoded);
 }

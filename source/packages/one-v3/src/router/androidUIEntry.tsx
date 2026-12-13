@@ -3,8 +3,9 @@ import {
   androidLinking as Linking,
   setAndroidBackHandler,
 } from '@one/runtime/android/navigation'
-import { startAndroidRoot } from '@one/runtime/android/root'
+import { androidSceneReady, startAndroidRoot } from '@one/runtime/android/root'
 import { nativeCssColor } from '@one/runtime/ios/native-color'
+import { PictureInPictureHost } from '../platform/ui/PictureInPicture.plain.android'
 import { createAndroidTabsHost } from './androidTabsHost'
 import { prepareNativeInitialRoute } from './initialRoute'
 import { nativeRouteHref, type OneLinkingConfig } from './nativeLinks'
@@ -44,6 +45,7 @@ export async function createApp({
   preload,
   wrapper: Wrapper,
 }: Options) {
+  await androidSceneReady()
   const url = await Linking.initialURL()
   const runtime = createRouterRuntime({
     routes,
@@ -93,6 +95,7 @@ export async function createApp({
       <StackHostContext value={AndroidStack}>
         <TabsHostContext value={AndroidTabsHost}>
           {Wrapper ? <Wrapper>{app}</Wrapper> : app}
+          <PictureInPictureHost />
         </TabsHostContext>
       </StackHostContext>
     </SafeAreaRoot>,

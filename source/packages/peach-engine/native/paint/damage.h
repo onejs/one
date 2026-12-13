@@ -9,6 +9,7 @@
 #include "include/core/SkRect.h"
 #include "include/core/SkSurface.h"
 #include "../fatal.h"
+#include "box_geometry.h"
 
 #include <algorithm>
 #include <cmath>
@@ -122,6 +123,11 @@ inline Rect intersect(const Rect& rect, const Rect& clip) {
     if (!clip.has) return rect;
     return box(std::max(rect.left, clip.left), std::max(rect.top, clip.top),
                std::min(rect.right, clip.right), std::min(rect.bottom, clip.bottom));
+}
+
+inline Rect outset(const Rect& rect, double margin) {
+    if (!rect.has || isFull(rect) || !(margin > 0)) return rect;
+    return box(rect.left - margin, rect.top - margin, rect.right + margin, rect.bottom + margin);
 }
 
 inline bool contains(const Rect& outer, const Rect& inner) {
@@ -277,6 +283,7 @@ struct RetainedBase {
 };
 
 struct Accumulator {
+    peach_box::ClipHistory clips;
     // filled between frames and, for source, by the draw pass
     Rect source, portal, glassAnimation, backdropSample;
     // the finite boxes those unite, by the lowest level they repaint. a level
@@ -286,8 +293,10 @@ struct Accumulator {
     // damage with no such proof is the root's, which repaints every level
     LevelBoxes boxes[kMaxLevels];
     std::vector<Rect> backdropSamples, lastBackdropSamples;
-    // per sampler, the level it drew in
+    // per sampler, the level it drew in, and its local backdrop sampling reach
+    // (finite only for level-backed glass sampling a retained base pyramid)
     std::vector<uint8_t> backdropPhases, lastBackdropPhases;
+    std::vector<double> backdropReaches, lastBackdropReaches;
     bool backdropSamplesFinite = true, lastBackdropSamplesFinite = true;
     // glass content in first-damage order, and whether any producer reached
     // it this frame, even with nothing to add
@@ -312,6 +321,7 @@ struct Accumulator {
     // this frame, between begin and end: the clip the frame repaints
     Rect initial, clip;
     std::vector<Rect> region, pieces, scratch;
+    std::vector<int32_t> regionOwner;
     int reason = kNoDamageReason;
     // `changed` is the part of `area` the damage's own boxes cover
     double area = 0, ratio = 0, changed = 0;
@@ -373,11 +383,12 @@ struct Accumulator {
     // a level a producer named, inside the levels this surface paints
     int levelAt(int level) const { return std::clamp(level, 0, top); }
 
-    void addBackdropSample(const Rect& rect) {
+    void addBackdropSample(const Rect& rect, double reach = INFINITY) {
         unite(backdropSample, rect);
         if (!rect.has || isEmpty(rect)) return;
         backdropSamples.push_back(rect);
         backdropPhases.push_back(static_cast<uint8_t>(phase));
+        backdropReaches.push_back(reach);
         backdropSamplesFinite &= isFinite(rect);
     }
 
@@ -492,6 +503,7 @@ struct Accumulator {
         backdropSample = Rect{};
         backdropSamples.clear();
         backdropPhases.clear();
+        backdropReaches.clear();
         backdropSamplesFinite = true;
         frameDpr = dpr;
         phase = 0;
@@ -547,6 +559,7 @@ struct Accumulator {
         // a frame that cannot split takes a missing base from a whole repaint
         full |= lost;
         region.clear();
+        regionOwner.clear();
         // the producers' own boxes: samplers grow from them, and they measure
         // how much of the clip changed
         if (bounded && input.has && !isEmpty(input)) {
@@ -554,6 +567,7 @@ struct Accumulator {
                 region.insert(region.end(), level.source.begin(), level.source.end());
                 region.insert(region.end(), level.other.begin(), level.other.end());
             }
+            regionOwner.assign(region.size(), -1);
         }
         clearBoxes();
         grown = false;
@@ -582,18 +596,41 @@ struct Accumulator {
     // negative) it overlaps without covering, to a fixed point. returns
     // whether it grew
     bool growRegion(Rect& bounds, int phase) {
+        if (regionOwner.size() < region.size()) regionOwner.resize(region.size(), -1);
         bool any = false, expanded;
         do {
             expanded = false;
             for (size_t i = 0; i < lastBackdropSamples.size(); ++i) {
                 if (phase >= 0 && lastBackdropPhases[i] != phase) continue;
                 const Rect& sample = lastBackdropSamples[i];
-                if (!overlapsAny(region, sample)) continue;
-                uncovered(sample, region, pieces, scratch);
-                if (pieces.empty()) continue;
-                region.push_back(sample);
-                unite(bounds, sample);
-                expanded = any = true;
+                const double reach = (phase > 0 && i < lastBackdropReaches.size())
+                                             ? lastBackdropReaches[i]
+                                             : INFINITY;
+                if (!std::isfinite(reach)) {
+                    if (!overlapsAny(region, sample)) continue;
+                    uncovered(sample, region, pieces, scratch);
+                    if (pieces.empty()) continue;
+                    region.push_back(sample);
+                    regionOwner.push_back(-1);
+                    unite(bounds, sample);
+                    expanded = any = true;
+                    continue;
+                }
+                // a level-backed glass reads its retained base pyramid rather than the
+                // live canvas, so damage only affects pixels within its sampling reach.
+                const int32_t ownerId = static_cast<int32_t>(i);
+                const size_t currentCount = region.size();
+                for (size_t j = 0; j < currentCount; ++j) {
+                    if (regionOwner[j] == ownerId || !overlaps(region[j], sample)) continue;
+                    const Rect affected = intersect(sample, outset(region[j], reach));
+                    if (isEmpty(affected)) continue;
+                    uncovered(affected, region, pieces, scratch);
+                    if (pieces.empty()) continue;
+                    region.push_back(affected);
+                    regionOwner.push_back(ownerId);
+                    unite(bounds, affected);
+                    expanded = any = true;
+                }
             }
         } while (expanded);
         return any;
@@ -614,11 +651,15 @@ struct Accumulator {
             bool joined = false;
             for (size_t i = 0; i < lastBackdropSamples.size(); ++i) {
                 if (phase >= 0 && lastBackdropPhases[i] != phase) continue;
+                if (phase > 0 && i < lastBackdropReaches.size() &&
+                    std::isfinite(lastBackdropReaches[i]))
+                    continue;
                 const Rect& sample = lastBackdropSamples[i];
                 if (!slices(repaint, sample)) continue;
                 uncovered(sample, region, pieces, scratch);
                 if (pieces.empty()) continue;
                 region.push_back(sample);
+                regionOwner.push_back(-1);
                 unite(bounds, sample);
                 joined = any = true;
             }
@@ -728,6 +769,7 @@ struct Accumulator {
         }
         if (!contains(boxed, input)) return false;
         region.clear();
+        regionOwner.clear();
         Rect bounds, clips[kMaxLevels];
         bool any = false;
         // the lowest level under a missing base repaints whole, and so does
@@ -742,6 +784,7 @@ struct Accumulator {
             const size_t from = region.size();
             region.insert(region.end(), boxes[level].source.begin(), boxes[level].source.end());
             region.insert(region.end(), boxes[level].other.begin(), boxes[level].other.end());
+            regionOwner.resize(region.size(), -1);
             for (size_t i = from; i < region.size(); ++i) unite(bounds, region[i]);
             any |= growRegion(bounds, level);
             regionEnds[level] = region.size();
@@ -762,6 +805,7 @@ struct Accumulator {
                     buildDisjointLevel0(disjointRegion, bounds, width, height, threshold, dpr,
                                         level0Clips)) {
                     region.swap(disjointRegion);
+                    regionOwner.assign(region.size(), -1);
                     regionEnds[0] = region.size();
                     clips[0] = snapOut(clamp(bounds, width, height), dpr);
                     any = true;
@@ -801,7 +845,8 @@ struct Accumulator {
     // applied clip carries to the next frame, and this frame's backdrop
     // samplers become the next clip decision's
     template <bool RetainBases = true>
-    void end(const std::vector<Rect>& replayedGlass, const std::vector<Rect>& movedGlassBounds) {
+    void end(const std::vector<Rect>& replayedGlass, const std::vector<double>& replayedReaches,
+             const std::vector<Rect>& movedGlassBounds) {
         const Rect found = source;
         lastDamage = initial;
         unite(lastDamage, found);
@@ -861,6 +906,7 @@ struct Accumulator {
             if constexpr (RetainBases)
                 for (int level = 1; level <= top; ++level) drew += replayedAt[level] <= i;
             backdropPhases.push_back(drew);
+            backdropReaches.push_back(i < replayedReaches.size() ? replayedReaches[i] : INFINITY);
             backdropSamplesFinite &= isFinite(glass);
         }
         // the walk culls a sampler whose ink misses the clip, so a sampler no
@@ -869,6 +915,7 @@ struct Accumulator {
             for (size_t i = 0; i < lastBackdropSamples.size(); ++i) {
                 const Rect& sample = lastBackdropSamples[i];
                 const uint8_t drew = lastBackdropPhases[i];
+                const double reach = i < lastBackdropReaches.size() ? lastBackdropReaches[i] : INFINITY;
                 const size_t parts = splitFrame ? regionEnds[std::min<int>(drew, top)] : region.size();
                 bool reached = !splitFrame && region.empty() && overlaps(clip, sample);
                 for (size_t part = 0; part < parts; ++part) reached |= overlaps(region[part], sample);
@@ -881,14 +928,17 @@ struct Accumulator {
                 unite(lastBackdropSample, sample);
                 backdropSamples.push_back(sample);
                 backdropPhases.push_back(drew);
+                backdropReaches.push_back(reach);
                 backdropSamplesFinite &= isFinite(sample);
             }
         }
         lastBackdropSamples.swap(backdropSamples);
         lastBackdropPhases.swap(backdropPhases);
+        lastBackdropReaches.swap(backdropReaches);
         lastBackdropSamplesFinite = backdropSamplesFinite;
         backdropSamples.clear();
         backdropPhases.clear();
+        backdropReaches.clear();
         // a frame painted without every base step left the bases behind
         if constexpr (RetainBases) {
             const bool stepped = phase == top;

@@ -31,11 +31,11 @@ During server-side rendering there is no device or browser host, so device servi
 | [Effects](effects.md) | UIKit blur & masks | Core Animation | RenderEffect (API 31+) | CSS / fallback | CSS `backdrop-filter` |
 | [Safe area](safe-area.md) | Yes | Yes | Yes | Yes | CSS `env()` insets |
 | [Adaptive layout](adaptive-layout.md) | Size classes | Window width | Foldable & size classes | Window width | Responsive viewport |
-| [Map](map.md) | MapKit | Missing | Missing | Missing | Renders nothing |
+| [Map](map.md) | MapKit | Missing | Google Maps, with a key | Missing | Renders nothing |
 | [Pager](ui-pager.md) | Paging `UIScrollView` | Missing | `ViewPager2` | Missing | CSS scroll snap |
 | [Text Input (`UI.TextInput`)](text-input.md) | SwiftUI `TextField` | Missing (use `UI.Input`) | Missing (use `UI.Input`) | Missing (use `UI.Input`) | `<input>` / `<textarea>` |
 | [Portal](portal.md) | Yes | Missing | Yes | Yes | Yes |
-| [Picture in Picture](picture-in-picture.md) | Yes | Missing | Missing | Missing | Children render inline |
+| [Picture in Picture](picture-in-picture.md) | Yes | Missing | Yes | Missing | Children render inline |
 | [Camera preview](camera.md) | Yes | Unsupported | Yes | Unsupported | MediaDevices and BarcodeDetector |
 
 ## Platform-specific views
@@ -59,14 +59,14 @@ During server-side rendering there is no device or browser host, so device servi
 | [Updates (OTA)](updates.md) | Signed whole-app and module updates | Rejects | Signed whole-app updates | Reload refreshes, the rest rejects | Reload refreshes, the rest rejects |
 | [Profiler](profiler.md) | Yes (dev & release) | No-op | No-op | No-op | No-op (use Dev Tools) |
 | [App Info](app-info.md) | Yes | Yes | Yes | Yes | Version only |
-| [Background Tasks](background-tasks.md) | Yes | Rejects | Missing | Missing | No-op |
+| [Background Tasks](background-tasks.md) | Yes | Rejects | JobScheduler, in a live process | Missing | No-op |
 | [App Intents](app-intents.md) | Shortcuts | Rejects | Missing | Missing | No-op |
-| [Widgets & Live Activities](ios-widgets.md) | Yes | Rejects | Missing | Missing | Rejects |
+| [Widgets & Live Activities](ios-widgets.md) | Yes | Rejects | Widgets; activities reject | Missing | Rejects |
 | [App Icon](app-icon.md) | Yes | Yes | Yes | Missing | Rejects |
 | [Launch Screen](launch-screen.md) | Yes | Yes | Yes | No-op | No-op |
-| [Quick Actions](quick-actions.md) | Yes | Rejects | Missing | Missing | No-op |
-| [Store Review](store-review.md) | Yes | Rejects | Missing | Missing | No-op |
-| [Keep Awake](keep-awake.md) | Yes | Yes | Missing | Missing | Wake Lock |
+| [Quick Actions](quick-actions.md) | Yes | Rejects | App shortcuts | Missing | No-op |
+| [Store Review](store-review.md) | Yes | Rejects | Yes | Missing | No-op |
+| [Keep Awake](keep-awake.md) | Yes | Yes | Yes | Missing | Wake Lock |
 
 ## Identity, AI, and commerce
 
@@ -75,10 +75,10 @@ During server-side rendering there is no device or browser host, so device servi
 | [LanguageModel](language-model.md) | Foundation Models (iOS 26+) | Foundation Models (macOS 26+) | Gemini Nano (AICore) | Missing | Unsupported |
 | [Passkeys](passkeys.md) | `ASAuthorization` | `ASAuthorization` | Credential Manager (API 34+) | Missing | WebAuthn |
 | [Local Authentication](local-authentication.md) | Face ID / Touch ID | Touch ID | BiometricPrompt (API 30+) | Missing | Rejects |
-| [Purchases](purchases.md) | StoreKit 2 | Rejects | Missing in standalone builds | Missing | Empty products, the rest rejects |
+| [Purchases](purchases.md) | StoreKit 2 | Rejects | Google Play Billing | Missing | Empty products, the rest rejects |
 | [Sign in with Apple](auth.md) | Yes | Rejects | Missing | Missing | Rejects |
-| [Device Attestation](device-attestation.md) | App Attest | App Attest | Missing | Missing | Rejects |
-| [Crypto](crypto.md) | Native | Native | Missing | Missing | Web Crypto |
+| [Device Attestation](device-attestation.md) | App Attest | App Attest | Key attestation, Play Integrity | Missing | Rejects |
+| [Crypto](crypto.md) | Native | Native | Web Crypto with MD5 | Missing | Web Crypto |
 
 ## Storage, media, sensors, and sharing
 
@@ -92,19 +92,20 @@ During server-side rendering there is no device or browser host, so device servi
 | [DocumentPicker](document-picker.md) | Yes | Yes | Yes | GTK chooser | File dialog |
 | [Clipboard](clipboard.md) | Yes | Yes | Yes | Yes | Clipboard API |
 | [ImagePicker](image-picker.md) | Yes | Yes | Yes | Missing | File dialog |
-| [ImageManipulator](image-manipulator.md) | Yes | Rejects | Missing | Missing | Canvas |
-| [PhotoLibrary](photo-library.md) | Yes | Rejects | Missing | Missing | Empty |
+| [ImageManipulator](image-manipulator.md) | Yes | Rejects | Yes | Missing | Canvas |
+| [PhotoLibrary](photo-library.md) | Yes | Rejects | Yes, no albums | Missing | Empty |
 | [Audio](audio.md) | Yes | Yes | Yes | Yes | Browser APIs |
 | [Speech](speech.md), [SpeechSynthesis](speech-synthesis.md) | Yes | Yes | Yes | Missing | Browser APIs |
 | [Notifications](notifications.md) | Local & APNs | Local & APNs | Local & FCM | Missing | Browser Notifications |
-| [Share](share.md) | Yes | Yes | Missing (use `openShare`) | Missing | Web Share API |
-| [Share Target](share-target.md) | iOS Share Extension | Rejects | Missing | Missing | Rejects |
-| [Location](location.md) & [Geofencing](geofencing.md) | Yes | Rejects | Missing | Missing | Geolocation API |
-| [Map Services](map-services.md) | Search, autocomplete, directions | Rejects | Missing | Missing | Empty search, the rest rejects |
+| [Share](share.md) | Yes | Yes | Yes | Missing | Web Share API |
+| [Share Target](share-target.md) | iOS Share Extension | Rejects | Share intents | Missing | Rejects |
+| [Location](location.md) & [Geofencing](geofencing.md) | Yes | Rejects | Yes | Missing | Geolocation API |
+| [Map Services](map-services.md) | Search, autocomplete, directions | Rejects | Search; directions with a key | Missing | Empty search, the rest rejects |
 | [Haptics](haptics.md) | Yes | Yes | Yes | No-op | Browser API / No-op |
 | [Motion](motion.md) | Yes | Rejects | Yes | Missing | Browser API |
-| [Device](device.md), [Network](network.md), [Battery](battery.md), [Brightness](brightness.md) | Yes | Yes | Missing | Missing | Browser API / No-op |
-| [Contacts](contacts.md) | Yes | Rejects | Missing | Missing | Browser / Picker |
-| [Calendar](calendar.md), [Print](print.md), [Localization](localization.md) | Yes | Yes | Missing | Missing | Browser / Picker |
+| [Device](device.md), [Network](network.md), [Battery](battery.md), [Brightness](brightness.md) | Yes | Yes | Yes | Missing | Browser API / No-op |
+| [Contacts](contacts.md) | Yes | Rejects | Yes | Missing | Browser / Picker |
+| [Calendar](calendar.md), [Print](print.md) | Yes | Yes | Yes; no reminders | Missing | Browser / Picker |
+| [Localization](localization.md) | Yes | Yes | Yes | Missing | Browser |
 | [Browser](browser.md) | Yes | Yes | Yes | Missing | Browser |
 | [Open URL](open-url.md) | Yes | Yes | Yes | `Linking.open` only | Browser |

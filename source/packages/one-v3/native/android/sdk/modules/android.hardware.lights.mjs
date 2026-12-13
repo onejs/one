@@ -1,0 +1,12 @@
+import { javaClass } from 'one/android-runtime'
+export const ColorSequence = /* @__PURE__ */ javaClass("android.hardware.lights.ColorSequence")
+export const ColorSequence_Builder = /* @__PURE__ */ javaClass("android.hardware.lights.ColorSequence$Builder")
+export const Light = /* @__PURE__ */ javaClass("android.hardware.lights.Light")
+export const LightsManager = /* @__PURE__ */ javaClass("android.hardware.lights.LightsManager")
+export const LightsManager_LightsSession = /* @__PURE__ */ javaClass("android.hardware.lights.LightsManager$LightsSession")
+export const LightsRequest = /* @__PURE__ */ javaClass("android.hardware.lights.LightsRequest")
+export const LightsRequest_Builder = /* @__PURE__ */ javaClass("android.hardware.lights.LightsRequest$Builder")
+export const LightState = /* @__PURE__ */ javaClass("android.hardware.lights.LightState")
+export const LightState_Builder = /* @__PURE__ */ javaClass("android.hardware.lights.LightState$Builder")
+export const MultiLightEffect = /* @__PURE__ */ javaClass("android.hardware.lights.MultiLightEffect")
+export const MultiLightEffect_Builder = /* @__PURE__ */ javaClass("android.hardware.lights.MultiLightEffect$Builder")

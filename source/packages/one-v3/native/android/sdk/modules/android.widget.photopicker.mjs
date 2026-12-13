@@ -1,0 +1,11 @@
+import { javaClass } from 'one/android-runtime'
+export const EmbeddedPhotoPickerClient = /* @__PURE__ */ javaClass("android.widget.photopicker.EmbeddedPhotoPickerClient")
+export const EmbeddedPhotoPickerFeatureInfo = /* @__PURE__ */ javaClass("android.widget.photopicker.EmbeddedPhotoPickerFeatureInfo")
+export const EmbeddedPhotoPickerFeatureInfo_Builder = /* @__PURE__ */ javaClass("android.widget.photopicker.EmbeddedPhotoPickerFeatureInfo$Builder")
+export const EmbeddedPhotoPickerProvider = /* @__PURE__ */ javaClass("android.widget.photopicker.EmbeddedPhotoPickerProvider")
+export const EmbeddedPhotoPickerProviderFactory = /* @__PURE__ */ javaClass("android.widget.photopicker.EmbeddedPhotoPickerProviderFactory")
+export const EmbeddedPhotoPickerSession = /* @__PURE__ */ javaClass("android.widget.photopicker.EmbeddedPhotoPickerSession")
+export const PhotoPickerSelectionParams = /* @__PURE__ */ javaClass("android.widget.photopicker.PhotoPickerSelectionParams")
+export const PhotoPickerSelectionParams_Builder = /* @__PURE__ */ javaClass("android.widget.photopicker.PhotoPickerSelectionParams$Builder")
+export const PhotoPickerUiCustomizationParams = /* @__PURE__ */ javaClass("android.widget.photopicker.PhotoPickerUiCustomizationParams")
+export const PhotoPickerUiCustomizationParams_Builder = /* @__PURE__ */ javaClass("android.widget.photopicker.PhotoPickerUiCustomizationParams$Builder")

@@ -1,0 +1,13 @@
+import { javaClass } from 'one/android-runtime'
+export const ErrorListener = /* @__PURE__ */ javaClass("javax.xml.transform.ErrorListener")
+export const OutputKeys = /* @__PURE__ */ javaClass("javax.xml.transform.OutputKeys")
+export const Result = /* @__PURE__ */ javaClass("javax.xml.transform.Result")
+export const Source = /* @__PURE__ */ javaClass("javax.xml.transform.Source")
+export const SourceLocator = /* @__PURE__ */ javaClass("javax.xml.transform.SourceLocator")
+export const Templates = /* @__PURE__ */ javaClass("javax.xml.transform.Templates")
+export const Transformer = /* @__PURE__ */ javaClass("javax.xml.transform.Transformer")
+export const TransformerConfigurationException = /* @__PURE__ */ javaClass("javax.xml.transform.TransformerConfigurationException")
+export const TransformerException = /* @__PURE__ */ javaClass("javax.xml.transform.TransformerException")
+export const TransformerFactory = /* @__PURE__ */ javaClass("javax.xml.transform.TransformerFactory")
+export const TransformerFactoryConfigurationError = /* @__PURE__ */ javaClass("javax.xml.transform.TransformerFactoryConfigurationError")
+export const URIResolver = /* @__PURE__ */ javaClass("javax.xml.transform.URIResolver")

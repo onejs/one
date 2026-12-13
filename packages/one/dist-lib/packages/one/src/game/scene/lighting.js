@@ -1,4 +1,4 @@
-var a=16,r=9,e=24,t=3456,s=`
+var e=16,a=9,r=24,t=3456,o=`
 struct GpuLight {
   posRange: vec4f,
   colorIntensity: vec4f,
@@ -15,7 +15,7 @@ struct ClusterParams {
   lightCount: u32,
   maxPerCluster: u32,
   orthoHeight: f32,
-  _pad: u32,
+  projectionOffset: vec2f,
 }
 
 @group(0) @binding(0) var<uniform> params: ClusterParams;
@@ -34,25 +34,20 @@ struct ClusterParams {
   let zNear = params.near * pow(zRatio, f32(cz) / f32(24));
   let zFar = params.near * pow(zRatio, f32(cz + 1u) / f32(24));
 
-  let u0 = (f32(cx) / f32(16)) * 2.0 - 1.0;
-  let u1 = (f32(cx + 1u) / f32(16)) * 2.0 - 1.0;
-  let v0 = 1.0 - (f32(cy + 1u) / f32(9)) * 2.0;
-  let v1 = 1.0 - (f32(cy) / f32(9)) * 2.0;
+  let cell = vec2f(2.0 / f32(16), 2.0 / f32(9));
+  let lo = vec2f(f32(cx), f32(9u - 1u - cy)) * cell - vec2f(1.0) + params.projectionOffset;
+  let hi = lo + cell;
 
   var minP: vec3f;
   var maxP: vec3f;
   if (params.orthoHeight > 0.0) {
-    let hh = params.orthoHeight * 0.5;
-    let hw = hh * params.aspect;
-    minP = vec3f(u0 * hw, v0 * hh, -zFar);
-    maxP = vec3f(u1 * hw, v1 * hh, -zNear);
+    let extent = vec2f(params.aspect, 1.0) * (params.orthoHeight * 0.5);
+    minP = vec3f(lo * extent, -zFar);
+    maxP = vec3f(hi * extent, -zNear);
   } else {
-    let hyNear = zNear * params.tanHalfFov;
-    let hxNear = hyNear * params.aspect;
-    let hyFar = zFar * params.tanHalfFov;
-    let hxFar = hyFar * params.aspect;
-    minP = vec3f(min(u0 * hxNear, u0 * hxFar), min(v0 * hyNear, v0 * hyFar), -zFar);
-    maxP = vec3f(max(u1 * hxNear, u1 * hxFar), max(v1 * hyNear, v1 * hyFar), -zNear);
+    let slope = vec2f(params.aspect, 1.0) * params.tanHalfFov;
+    minP = vec3f(min(lo * zNear, lo * zFar) * slope, -zFar);
+    maxP = vec3f(max(hi * zNear, hi * zFar) * slope, -zNear);
   }
 
   let base = cid * params.maxPerCluster;
@@ -72,4 +67,4 @@ struct ClusterParams {
   }
   clusterCounts[cid] = count;
 }
-`;export{t as CLUSTER_COUNT,a as CLUSTER_X,r as CLUSTER_Y,e as CLUSTER_Z,s as clusterShader};
+`;export{t as CLUSTER_COUNT,e as CLUSTER_X,a as CLUSTER_Y,r as CLUSTER_Z,o as clusterShader};

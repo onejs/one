@@ -24,6 +24,8 @@ import { nitroPromiseReceiverPatch } from '../native/nitro-build'
 import { androidEffectSources } from './archive-inputs'
 import { androidControlSources, stageAndroidControlSources } from './control-sources'
 import { androidNitrogenInputs, generateAndroidNitro } from './nitro-inputs'
+import { androidServicesGradle } from './nitro-packages'
+import { androidSdk } from './sdk'
 import type { androidSQLiteInputs } from './sqlite-inputs'
 
 function files(root: string, pattern: RegExp) {
@@ -121,8 +123,7 @@ export async function stageOneAndroidServices(
   const packages = androidNitroPackages(nitroRoots)
   if (!sqlite && packages.some((item) => item.sqlite))
     throw new Error('a Nitro package includes sqlite3.h; link the app with --op-sqlite')
-  const sdk = process.env.ANDROID_HOME
-  if (!sdk) throw new Error('source the Android SDK environment first')
+  const sdk = androidSdk()
   const appRequire = createRequire(resolve(app, 'package.json'))
   const nitroPackage = 'react-native-nitro-modules/package.json'
   const nitro = dirname(appRequire.resolve(nitroPackage))
@@ -155,6 +156,7 @@ export async function stageOneAndroidServices(
   })
   const serviceNames = new Set(services.map(({ name }) => name))
   const selected = ({ file }: { file: string }) => {
+    if (file === 'dev/onejs/store/PlayBilling.kt') return serviceNames.has('OnePurchases')
     const name = hybridName(file)
     return !name || serviceNames.has(name)
   }
@@ -338,7 +340,7 @@ export async function stageOneAndroidServices(
           )
         }
         execFileSync(
-          'gradle',
+          await androidServicesGradle(),
           [
             '--no-daemon',
             '--max-workers',

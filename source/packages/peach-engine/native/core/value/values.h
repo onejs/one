@@ -38,6 +38,7 @@ struct ValueSlot {
   uint32_t generation = 1;
   uint32_t dependentEpoch = 0;
   uint64_t visit = 0;
+  uint32_t observers = 0;
   bool sampled = false;
   bool needsFrame = false;
   bool live = false, queued = false, platform = false;
@@ -81,6 +82,7 @@ struct Values {
   uint64_t visit = 0;
   std::vector<std::vector<ValueTarget>> bindings;
   bool applying = false;
+  bool observedEventQueued = false;
   uint32_t batchDepth = 0;
 };
 
@@ -139,6 +141,7 @@ class ValuesHost : public DomTree {
   virtual void transformChannelsChanged(int slot) = 0;
   virtual void transformMotion(int slot, peach_motion_property, std::optional<double> value) = 0;
   virtual bool isObserved(peach_value) const { return false; }
+  virtual void observedValuesChanged() {}
   virtual bool anchorsOnFrame() const { return false; }
 };
 
@@ -168,6 +171,7 @@ peach_status valueCreate(ValuesHost&, const peach_value_data* initial, peach_val
 peach_status valueSet(ValuesHost&, peach_value id, const peach_value_data* data);
 peach_status valueGet(ValuesHost&, peach_value id, peach_value_data* out);
 peach_status valueRelease(ValuesHost&, peach_value id);
+peach_status valueObserve(ValuesHost&, peach_value id, bool observed);
 peach_status valueUnbind(ValuesHost&, peach_node node, uint32_t field, bool restoreTransform = true);
 peach_status valueBindText(ValuesHost&, peach_node node, peach_value id);
 peach_status valueBindStyle(ValuesHost&, peach_node node, uint32_t field, uint32_t unit, peach_value id);

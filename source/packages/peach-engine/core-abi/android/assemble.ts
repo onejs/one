@@ -17,13 +17,15 @@ import { androidModuleInputs } from '../../../one-native-engine/src/androidModul
 import { resolveReactNativeManifest } from '../../../one-native-engine/src/hostPackages'
 import { writeNativeAssets } from '../../../one-native-engine/src/nativeAssets'
 import { requireNitroGenerator } from '../../../one-native-engine/src/serviceGraph'
-import { androidPushConfig } from '../../../one-v3/src/build/android/androidAppShell'
 import { androidKotlinSourceFiles } from '../../../one-v3/src/build/android/androidKotlinRoutes'
 import { generateAndroidApp } from '../../../one-v3/src/build/iosApp'
 import { embeddedUpdate } from '../../../one-v3/src/updates/embeddedUpdate'
 import { compileBunProgram } from '../closure/bun-program'
 import {
   androidAppNativeSources,
+  androidConfiguredServices,
+  androidLinkedArchives,
+  androidLinkedServices,
   androidNoNativeSources,
   packageAndroidHost,
 } from './host-apk'
@@ -36,13 +38,14 @@ import {
   nitroActivity,
   nitroActivitySource,
 } from './nitro-packages'
+import { type AndroidReleaseSigning, sdkTools } from './package-apk'
 import {
   androidABI,
   androidHostKey,
   readAndroidRuntime,
   type AndroidRuntimeTarget,
 } from './runtime'
-import type { AndroidReleaseSigning } from './package-apk'
+import { androidServiceLibraries } from './service-inputs'
 
 export async function assembleInstalledAndroidApp({
   root,
@@ -70,9 +73,6 @@ export async function assembleInstalledAndroidApp({
   // a development app loads and reloads its bundle from this dev server URL
   devURL?: URL
 }) {
-  const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT
-  if (!sdk) throw new Error('Set ANDROID_HOME to the Android SDK')
-  process.env.ANDROID_HOME = sdk
   mkdirSync(output, { recursive: true })
   const runtime = readAndroidRuntime(
     runtimeDirectory,
@@ -81,11 +81,19 @@ export async function assembleInstalledAndroidApp({
     output,
     join(toolDirectory, 'bin/one-linux-vm'),
   )
+  const { sdk } = sdkTools(37, process.env.ANDROID_NDK_ROOT ? undefined : runtime.ndk)
+  // gradle and the sdk tools the build starts find the same sdk
+  process.env.ANDROID_HOME = sdk
   const app = await generateAndroidApp(root, output)
   const native = app.options.native
-  const configured = native && (devURL ? androidDevApp(root, native.app) : native.app)
-  if (!native || !configured || !configured.android)
-    throw new Error('configure native.app.android in one.config.ts')
+  if (!native)
+    throw new Error('Remove native: false from one.config.ts to build for Android')
+  // a release keeps its application id for good, so it names one; other builds derive it as iOS does
+  if ((signing || unsigned) && !native.app?.android?.applicationId)
+    throw new Error(
+      'Set native.app.android.applicationId in one.config.ts to build an Android release',
+    )
+  const configured = androidApp(root, native.app)
   // without app.icon the app shows One's icon, which a Play release must not ship
   if (signing && !configured.icon)
     throw new Error('a signed Android release requires app.icon')
@@ -122,8 +130,11 @@ export async function assembleInstalledAndroidApp({
     )
   const kotlinRoutes = await androidKotlinSourceFiles(root, app.options)
   const appModules = androidModuleInputs(root, app.options)
-  if (androidPushConfig(manifest) || manifest.android.languageModel)
-    throw new Error('This One runtime has no push or on-device language model services')
+  const services = androidConfiguredServices(manifest)
+  if (reactNative && Object.values(services).some(Boolean))
+    throw new Error(
+      'The One React Native runtime has no push, on-device language model, Google Maps or Play Integrity services',
+    )
 
   const graph = await bundleCoreApp({
     root,
@@ -163,6 +174,7 @@ export async function assembleInstalledAndroidApp({
       entry: graph.aot.entry,
       workerEntries: graph.aot.workerEntries,
       aot: true,
+      trim: true,
       tsconfig: join(output, 'aot/tsconfig.json'),
       define: graph.aot.graph.define,
       template: runtime.template,
@@ -241,6 +253,27 @@ export async function assembleInstalledAndroidApp({
           routes: kotlinRoutes,
         })
       : []
+  // development and React Native apps carry no link set and keep every optional feature
+  const linkSet = reactNative ? undefined : graph.oneLinkSet
+  const linked = {
+    billing: !reactNative && !linkSet?.omittedServices.has('OnePurchases'),
+    review: !reactNative && !linkSet?.omittedServices.has('OneStoreReview'),
+    camera: !linkSet || linkSet.groups.includes('media'),
+    video: !linkSet || linkSet.groups.includes('video'),
+    ...services,
+  }
+  // a service library may need one an unlinked feature leaves out
+  const runtimeLibraries = await androidServiceLibraries(
+    androidLinkedServices
+      .filter((service) => linked[service.name])
+      .map((service) => service.library),
+    androidLinkedArchives(runtime.archives, linked),
+  )
+  const serviceClasses = androidLinkedServices.map((service) => {
+    const classes = runtime.services.get(service.name)
+    if (!classes) throw new Error('The installed One runtime has no ' + service.name)
+    return linked[service.name] ? classes.linked : classes.unlinked
+  })
   const appPath = join(output, unsigned ? 'app-release-unsigned.apk' : 'app.apk')
   await packageAndroidHost({
     manifest,
@@ -252,28 +285,32 @@ export async function assembleInstalledAndroidApp({
         ? 'dev.peach.core.PeachReactActivity'
         : 'dev.peach.core.PeachActivity',
     reactActivity: reactNative,
-    nativeSources: appKotlin.length ? androidAppNativeSources : androidNoNativeSources,
+    nativeSources: appKotlin.length
+      ? androidAppNativeSources(linked)
+      : androidNoNativeSources(linked),
     output: appPath,
     unsigned,
     signing,
     java: nitro ? [nitro.activity] : [],
     jars: [
       runtime.classes,
-      ...[...runtime.archives, ...(nitro?.archives ?? []), ...appKotlin].filter(
+      ...serviceClasses,
+      ...[...runtimeLibraries, ...(nitro?.archives ?? []), ...appKotlin].filter(
         (file) => extname(file) === '.jar',
       ),
     ],
-    archives: [...runtime.archives, ...(nitro?.archives ?? []), ...appKotlin].filter(
+    archives: [...runtimeLibraries, ...(nitro?.archives ?? []), ...appKotlin].filter(
       (file) => extname(file) === '.aar',
     ),
     excludeNativeLibraries: nitro ? ['libc++_shared.so'] : [],
+    development: devURL !== undefined,
   })
   return { appPath, manifest }
 }
 
-// a development app runs before the project names its Android identity, as iOS development
-// does, under the bundle id iOS would derive from the app name
-export function androidDevApp(root: string, app: OneNativeApp | undefined) {
+// an app that has not named its Android identity builds, as on iOS, under the
+// bundle id iOS derives from the app name
+export function androidApp(root: string, app: OneNativeApp | undefined) {
   const resolved = resolveAppleApp(root, app)
   return {
     ...resolved,

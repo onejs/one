@@ -180,11 +180,22 @@ export class TextureUploads {
       format,
       usage: GPUTextureUsage.TEXTURE_BINDING,
     })
+    const minFilter = options.sampler?.minFilter ?? 'linear'
+    const magFilter = options.sampler?.magFilter ?? 'linear'
+    const mipmapFilter = options.sampler?.mipmapFilter ?? 'linear'
+    const canAniso =
+      dimension === '2d' &&
+      levels > 1 &&
+      minFilter === 'linear' &&
+      magFilter === 'linear' &&
+      mipmapFilter === 'linear'
     const sampler = this.device.createSampler({
-      minFilter: 'linear',
-      magFilter: 'linear',
-      mipmapFilter: 'linear',
+      minFilter,
+      magFilter,
+      mipmapFilter,
       ...options.sampler,
+      // webgpu requires all three filters to be linear when maxAnisotropy > 1
+      maxAnisotropy: canAniso ? 8 : 1,
     })
     return { texture, view, sampler, bytes }
   }

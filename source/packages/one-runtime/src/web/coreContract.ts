@@ -86,6 +86,7 @@ export const EventType = {
   textLink: 20,
   listProjection: 21,
   contextMenu: 22,
+  valuesChanged: 23,
 } as const
 export type EventType = (typeof EventType)[keyof typeof EventType]
 

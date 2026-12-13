@@ -520,7 +520,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE double peach_paint_glass_query(
 #ifndef PEACH_GUEST
         case 20:
             for (const auto& [glass, publication] : glassPublications)
-                if (publication.tenant && glassPublicationInRoot(glass, slot)) return 1;
+                if ((a != 0 || publication.tenant) && glassPublicationInRoot(glass, slot)) return 1;
             return 0;
         case 21: {
             bool dirty = false;

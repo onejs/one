@@ -27,6 +27,7 @@ import {
   cloneElement,
   createContext,
   isValidElement,
+  memo,
   startTransition,
   useCallback,
   useContext,
@@ -479,6 +480,220 @@ function TabStack({
   )
 }
 
+const TAB_SWITCH_PAUSE_DELAY_MS = 320
+
+const UIKitTabItem = memo(function UIKitTabItem({
+  screen,
+  idleColor,
+  activeColor,
+  idleTint,
+  tint,
+  labelStyle,
+  processColor,
+  isVisited,
+  isActive,
+  adoptedScreens,
+  tabsLayoutFile,
+  dismissAdopted,
+}: {
+  screen: ScreenEntry
+  idleColor: ColorValue
+  activeColor: ColorValue
+  idleTint: ColorValue | undefined
+  tint: ColorValue | undefined
+  labelStyle: ScreenOptions['tabBarLabelStyle']
+  processColor: ContextType<typeof BarAppearanceContext>['processColor']
+  isVisited: boolean
+  isActive: boolean
+  adoptedScreens: readonly ScreenEntry[]
+  tabsLayoutFile: string | undefined
+  dismissAdopted: ComponentProps<
+    NonNullable<ContextType<typeof TabsHostContext>>
+  >['dismissAdopted']
+}) {
+  const { options } = screen
+  if (options.tabBarRole !== undefined)
+    assertSwiftUIValue(
+      'Tabs.Screen.options.tabBarRole',
+      'TabRole',
+      options.tabBarRole,
+      swiftSystemVersion(),
+    )
+  const { iconNodes, icon, selectedIcon } = useMemo(() => {
+    const idle = tabIconValue(options.tabBarIcon, {
+      focused: false,
+      color: idleColor,
+      size: 25,
+    })
+    const active = tabIconValue(options.tabBarIcon, {
+      focused: true,
+      color: activeColor,
+      size: 25,
+    })
+    return {
+      iconNodes: (
+        <>
+          {isValidElement(idle) ? (
+            <OneTabIcon screenKey={screen.key} selected={false} size={25}>
+              {idle}
+            </OneTabIcon>
+          ) : null}
+          {isValidElement(active) ? (
+            <OneTabIcon screenKey={screen.key} selected size={25}>
+              {active}
+            </OneTabIcon>
+          ) : null}
+        </>
+      ),
+      icon: resolveTabIcon(idle),
+      selectedIcon: resolveTabIcon(active),
+    }
+  }, [screen.key, options.tabBarIcon, idleColor, activeColor])
+  const repeat = options.tabBarRepeatedPressBehavior
+  const repeatedTabSelection =
+    repeat && typeof repeat === 'object'
+      ? {
+          popToRoot: !('popToTop' in repeat) || repeat.popToTop !== false,
+          scrollToTop: !('scrollToTop' in repeat) || repeat.scrollToTop !== false,
+        }
+      : undefined
+  const label =
+    typeof options.tabBarLabel === 'string'
+      ? options.tabBarLabel
+      : options.tabBarRole === 'search' ||
+          (options.tabBarSystemItem && options.tabBarSystemItem !== 'none')
+        ? undefined
+        : (options.title ?? screen.name)
+  const itemAppearance = {
+    tabBarItemTitleFontFamily: labelStyle?.fontFamily,
+    tabBarItemTitleFontSize: labelStyle?.fontSize,
+    tabBarItemTitleFontWeight:
+      labelStyle?.fontWeight == null ? undefined : String(labelStyle.fontWeight),
+    tabBarItemTitleFontStyle: labelStyle?.fontStyle,
+    tabBarItemBadgeBackgroundColor: processColor(
+      options.tabBarBadgeStyle?.backgroundColor,
+    ),
+    tabBarItemBadgeTextColor: processColor(options.tabBarBadgeStyle?.color),
+  }
+  const offsets = options.tabBarLabelPositionAdjustment
+  const layout = (offset: NonNullable<typeof offsets>['stacked']) => ({
+    normal: {
+      ...itemAppearance,
+      tabBarItemTitlePositionAdjustment: offset,
+      tabBarItemTitleFontColor: processColor(idleTint ?? labelStyle?.color),
+      tabBarItemIconColor: processColor(idleTint),
+    },
+    selected: {
+      ...itemAppearance,
+      tabBarItemTitlePositionAdjustment: offset,
+      tabBarItemTitleFontColor: processColor(tint ?? labelStyle?.color),
+      tabBarItemIconColor: processColor(tint),
+    },
+  })
+  const barAppearance = {
+    tabBarBackgroundColor: processColor(options.tabBarStyle?.backgroundColor),
+    tabBarShadowColor: processColor(options.tabBarStyle?.shadowColor),
+    tabBarBlurEffect: options.tabBarBlurEffect,
+    stacked: layout(offsets?.stacked),
+    inline: layout(offsets?.inline),
+    compactInline: layout(offsets?.compactInline),
+  }
+  const hasAppearance =
+    tint !== undefined ||
+    idleTint !== undefined ||
+    labelStyle !== undefined ||
+    options.tabBarBadgeStyle !== undefined ||
+    offsets !== undefined ||
+    barAppearance.tabBarBackgroundColor != null ||
+    barAppearance.tabBarShadowColor != null ||
+    options.tabBarBlurEffect !== undefined
+  const edge = options.tabBarScrollEdgeAppearance
+  const scrollEdgeAppearance =
+    edge === null
+      ? undefined
+      : edge === undefined
+        ? hasAppearance
+          ? barAppearance
+          : undefined
+        : {
+            ...barAppearance,
+            tabBarBackgroundColor: processColor(edge.backgroundColor),
+            tabBarShadowColor: processColor(edge.shadowColor),
+            tabBarBlurEffect: edge.blurEffect,
+          }
+  return (
+    <>
+      {iconNodes}
+      <RNSTabsScreenIOS
+        screenKey={screen.key}
+        title={label}
+        isTitleUndefined={label === undefined}
+        systemItem={options.tabBarSystemItem}
+        tabRole={options.tabBarRole === 'search' ? 'search' : undefined}
+        group={options.tabGroup}
+        placement={options.tabBarItemPlacement}
+        allowsHiding={options.tabBarItemAllowsHiding}
+        automaticallyActivatesSearch={options.tabBarSearchAutoFocus}
+        tabBarHidden={
+          options.tabBarHidden ??
+          (options.tabBarStyle?.display === undefined
+            ? undefined
+            : options.tabBarStyle.display === 'none')
+        }
+        tabBarHiddenAnimationEnabled={
+          options.tabBarHiddenAnimationEnabled ?? options.tabBarVisibilityAnimationEnabled
+        }
+        hasBottomAccessory={options.tabBarBottomAccessory !== undefined}
+        standardAppearance={hasAppearance ? barAppearance : undefined}
+        scrollEdgeAppearance={scrollEdgeAppearance}
+        iconType={icon?.type}
+        iconImageSource={icon?.source}
+        iconImageRenderingMode={icon?.imageMode}
+        iconResourceName={icon?.name}
+        iconSymbolRenderingMode={icon?.mode}
+        selectedIconType={selectedIcon?.type}
+        selectedIconImageSource={selectedIcon?.source}
+        selectedIconImageRenderingMode={selectedIcon?.imageMode}
+        selectedIconResourceName={selectedIcon?.name}
+        selectedIconSymbolRenderingMode={selectedIcon?.mode}
+        preventNativeSelection={options.tabBarSelectionEnabled === false}
+        specialEffects={repeatedTabSelection ? { repeatedTabSelection } : undefined}
+        badgeValue={
+          typeof options.tabBarBadge === 'string' ||
+          typeof options.tabBarBadge === 'number'
+            ? String(options.tabBarBadge)
+            : undefined
+        }
+        tabBarItemTestID={
+          typeof options.tabBarButtonTestID === 'string'
+            ? options.tabBarButtonTestID
+            : undefined
+        }
+        tabBarItemAccessibilityLabel={
+          typeof options.tabBarAccessibilityLabel === 'string'
+            ? options.tabBarAccessibilityLabel
+            : label === '' && typeof options.title === 'string'
+              ? options.title
+              : undefined
+        }
+      >
+        {options.tabBarSelectionEnabled === false ? null : options.lazy !== true ||
+          isVisited ||
+          options.tabBarRole === 'search' ? (
+          <UIKitRouteActivity inactive={options.inactive ?? 'pause'} active={isActive}>
+            <TabStack
+              screen={screen}
+              adoptedScreens={adoptedScreens}
+              tabsLayoutFile={tabsLayoutFile}
+              dismissAdopted={dismissAdopted}
+            />
+          </UIKitRouteActivity>
+        ) : null}
+      </RNSTabsScreenIOS>
+    </>
+  )
+})
+
 function UIKitTabsHost({
   screens,
   focused,
@@ -506,7 +721,15 @@ function UIKitTabsHost({
   const [accessoryEnvironment, setAccessoryEnvironment] = useState<'regular' | 'inline'>(
     'regular',
   )
-  useEffect(() => startTransition(() => setEffectsTab(focused.key)), [focused.key])
+  // pause the outgoing tab after the native tab bar transition settles so effect teardown
+  // does not contend with the tab pill animation
+  useEffect(() => {
+    if (effectsTab === focused.key) return
+    const timer = setTimeout(() => {
+      startTransition(() => setEffectsTab(focused.key))
+    }, TAB_SWITCH_PAUSE_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [effectsTab, focused.key])
   if (!visited.has(focused.key)) setVisited(new Set(visited).add(focused.key))
   const {
     tabBarMinimizeBehavior: minimizeBehavior,
@@ -610,195 +833,25 @@ function UIKitTabsHost({
         request.finish(accepted)
       }}
     >
-      {tabScreens.map((screen) => {
-        const { options } = screen
-        if (options.tabBarRole !== undefined)
-          assertSwiftUIValue(
-            'Tabs.Screen.options.tabBarRole',
-            'TabRole',
-            options.tabBarRole,
-            swiftSystemVersion(),
-          )
-        // uikit's tab bar image size; an element icon draws into a template image
-        const iconValues = [
-          tabIconValue(options.tabBarIcon, {
-            focused: false,
-            color: idleTint ?? colors.text,
-            size: 25,
-          }),
-          tabIconValue(options.tabBarIcon, {
-            focused: true,
-            color: tint ?? colors.primary,
-            size: 25,
-          }),
-        ]
-        const [icon, selectedIcon] = iconValues.map(resolveTabIcon)
-        const repeat = options.tabBarRepeatedPressBehavior
-        const repeatedTabSelection =
-          repeat && typeof repeat === 'object'
-            ? {
-                popToRoot: !('popToTop' in repeat) || repeat.popToTop !== false,
-                scrollToTop: !('scrollToTop' in repeat) || repeat.scrollToTop !== false,
-              }
-            : undefined
-        const label =
-          typeof options.tabBarLabel === 'string'
-            ? options.tabBarLabel
-            : options.tabBarRole === 'search' ||
-                (options.tabBarSystemItem && options.tabBarSystemItem !== 'none')
-              ? undefined
-              : (options.title ?? screen.name)
-        const itemAppearance = {
-          tabBarItemTitleFontFamily: labelStyle?.fontFamily,
-          tabBarItemTitleFontSize: labelStyle?.fontSize,
-          tabBarItemTitleFontWeight:
-            labelStyle?.fontWeight == null ? undefined : String(labelStyle.fontWeight),
-          tabBarItemTitleFontStyle: labelStyle?.fontStyle,
-          tabBarItemBadgeBackgroundColor: processColor(
-            options.tabBarBadgeStyle?.backgroundColor,
-          ),
-          tabBarItemBadgeTextColor: processColor(options.tabBarBadgeStyle?.color),
-        }
-        const offsets = options.tabBarLabelPositionAdjustment
-        const layout = (offset: NonNullable<typeof offsets>['stacked']) => ({
-          normal: {
-            ...itemAppearance,
-            tabBarItemTitlePositionAdjustment: offset,
-            tabBarItemTitleFontColor: processColor(idleTint ?? labelStyle?.color),
-            tabBarItemIconColor: processColor(idleTint),
-          },
-          selected: {
-            ...itemAppearance,
-            tabBarItemTitlePositionAdjustment: offset,
-            tabBarItemTitleFontColor: processColor(tint ?? labelStyle?.color),
-            tabBarItemIconColor: processColor(tint),
-          },
-        })
-        const barAppearance = {
-          tabBarBackgroundColor: processColor(options.tabBarStyle?.backgroundColor),
-          tabBarShadowColor: processColor(options.tabBarStyle?.shadowColor),
-          tabBarBlurEffect: options.tabBarBlurEffect,
-          stacked: layout(offsets?.stacked),
-          inline: layout(offsets?.inline),
-          compactInline: layout(offsets?.compactInline),
-        }
-        const hasAppearance =
-          tint !== undefined ||
-          idleTint !== undefined ||
-          labelStyle !== undefined ||
-          options.tabBarBadgeStyle !== undefined ||
-          offsets !== undefined ||
-          barAppearance.tabBarBackgroundColor != null ||
-          barAppearance.tabBarShadowColor != null ||
-          options.tabBarBlurEffect !== undefined
-        const edge = options.tabBarScrollEdgeAppearance
-        const scrollEdgeAppearance =
-          edge === null
-            ? undefined
-            : edge === undefined
-              ? hasAppearance
-                ? barAppearance
-                : undefined
-              : {
-                  ...barAppearance,
-                  tabBarBackgroundColor: processColor(edge.backgroundColor),
-                  tabBarShadowColor: processColor(edge.shadowColor),
-                  tabBarBlurEffect: edge.blurEffect,
-                }
-        return [
-          ...iconValues.flatMap((value, selected) =>
-            isValidElement(value)
-              ? [
-                  <OneTabIcon
-                    key={`${screen.key}:icon:${selected}`}
-                    screenKey={screen.key}
-                    selected={selected === 1}
-                    size={25}
-                  >
-                    {value}
-                  </OneTabIcon>,
-                ]
-              : [],
-          ),
-          <RNSTabsScreenIOS
-            key={screen.key}
-            screenKey={screen.key}
-            title={label}
-            isTitleUndefined={label === undefined}
-            systemItem={options.tabBarSystemItem}
-            tabRole={options.tabBarRole === 'search' ? 'search' : undefined}
-            group={options.tabGroup}
-            placement={options.tabBarItemPlacement}
-            allowsHiding={options.tabBarItemAllowsHiding}
-            automaticallyActivatesSearch={options.tabBarSearchAutoFocus}
-            tabBarHidden={
-              options.tabBarHidden ??
-              (options.tabBarStyle?.display === undefined
-                ? undefined
-                : options.tabBarStyle.display === 'none')
-            }
-            tabBarHiddenAnimationEnabled={
-              options.tabBarHiddenAnimationEnabled ??
-              options.tabBarVisibilityAnimationEnabled
-            }
-            hasBottomAccessory={options.tabBarBottomAccessory !== undefined}
-            standardAppearance={hasAppearance ? barAppearance : undefined}
-            scrollEdgeAppearance={scrollEdgeAppearance}
-            iconType={icon?.type}
-            iconImageSource={icon?.source}
-            iconImageRenderingMode={icon?.imageMode}
-            iconResourceName={icon?.name}
-            iconSymbolRenderingMode={icon?.mode}
-            selectedIconType={selectedIcon?.type}
-            selectedIconImageSource={selectedIcon?.source}
-            selectedIconImageRenderingMode={selectedIcon?.imageMode}
-            selectedIconResourceName={selectedIcon?.name}
-            selectedIconSymbolRenderingMode={selectedIcon?.mode}
-            preventNativeSelection={options.tabBarSelectionEnabled === false}
-            specialEffects={repeatedTabSelection ? { repeatedTabSelection } : undefined}
-            badgeValue={
-              typeof options.tabBarBadge === 'string' ||
-              typeof options.tabBarBadge === 'number'
-                ? String(options.tabBarBadge)
-                : undefined
-            }
-            tabBarItemTestID={
-              typeof options.tabBarButtonTestID === 'string'
-                ? options.tabBarButtonTestID
-                : undefined
-            }
-            tabBarItemAccessibilityLabel={
-              typeof options.tabBarAccessibilityLabel === 'string'
-                ? options.tabBarAccessibilityLabel
-                : label === '' && typeof options.title === 'string'
-                  ? options.title
-                  : undefined
-            }
-          >
-            {options.tabBarSelectionEnabled === false ? null : options.lazy !== true ||
-              visited.has(screen.key) ||
-              options.tabBarRole === 'search' ? (
-              <UIKitRouteActivity
-                inactive={options.inactive ?? 'pause'}
-                active={
-                  screen === focused ||
-                  screen.key === effectsTab ||
-                  screen.key === requestedTab
-                }
-              >
-                <TabStack
-                  screen={screen}
-                  adoptedScreens={
-                    adoptedScreensByTab?.get(screen.name) ?? emptyAdoptedScreens
-                  }
-                  tabsLayoutFile={tabsLayoutFile}
-                  dismissAdopted={dismissAdopted}
-                />
-              </UIKitRouteActivity>
-            ) : null}
-          </RNSTabsScreenIOS>,
-        ]
-      })}
+      {tabScreens.map((screen) => (
+        <UIKitTabItem
+          key={screen.key}
+          screen={screen}
+          idleColor={idleTint ?? colors.text}
+          activeColor={tint ?? colors.primary}
+          idleTint={idleTint}
+          tint={tint}
+          labelStyle={labelStyle}
+          processColor={processColor}
+          isVisited={visited.has(screen.key)}
+          isActive={
+            screen === focused || screen.key === effectsTab || screen.key === requestedTab
+          }
+          adoptedScreens={adoptedScreensByTab?.get(screen.name) ?? emptyAdoptedScreens}
+          tabsLayoutFile={tabsLayoutFile}
+          dismissAdopted={dismissAdopted}
+        />
+      ))}
       {bottomAccessory && (
         <NativeSafeAreaProviderHost style={{ position: 'absolute', top: 0, left: 0 }}>
           {bottomAccessory(accessoryEnvironment)}

@@ -1,6 +1,6 @@
 ---
 title: Device Attestation
-description: App Attest keys and assertions, or a DeviceCheck token, on iOS
+description: App Attest keys and assertions, or a DeviceCheck token, on iOS, and Keystore key attestation or a Play Integrity token on Android
 ---
 
 `One.DeviceAttestation` proves to your server that requests come from a
@@ -10,9 +10,11 @@ checks. DeviceCheck mints a token your server trades for two persistent
 device bits. Check availability before starting either flow: both depend
 on the device and app registration.
 
-On iOS it uses `DCAppAttestService` and `DCDevice` from DeviceCheck.
-Android has no implementation yet, and its host does not include
-`One.DeviceAttestation`. On web both capabilities read false, and every
+On iOS it uses `DCAppAttestService` and `DCDevice` from DeviceCheck. On
+Android the App Attest flow uses Android Keystore key attestation, and
+`generateDeviceToken` returns a Play Integrity token when the app sets
+`native.app.android.cloudProjectNumber`; without it DeviceCheck reads
+unavailable. On web both capabilities read false, and every
 key, token, attestation, and assertion call rejects.
 
 ## Usage
@@ -58,6 +60,16 @@ unless the entitlement says otherwise, and development keys never work
 in production. App Store and TestFlight distribution use production
 regardless of a development entitlement.
 
+On Android, `attestKey` mints a hardware-backed P-256 key with the hash
+as its attestation challenge and returns its certificate chain as a
+base64 PkiPath (an ASN.1 sequence of DER certificates, root first). Your
+server checks that the chain ends in a Google attestation root, that the
+leaf's attestation extension carries your challenge hash, your package
+name and signing certificate, and the security level you require.
+`generateAssertion` returns a base64 DER ECDSA signature over the hash,
+which your server verifies with the attested leaf's public key. Android
+keys have no counter, so bind each assertion to a fresh server challenge.
+
 Invalid key ids and hashes that are not canonical base64 of 32 bytes
 reject with `E_DEVICE_ATTESTATION_INPUT`. Unsupported hardware or app
 contexts reject with `E_DEVICE_ATTESTATION_UNAVAILABLE`. Apple's own
@@ -93,7 +105,7 @@ failures reject with `E_DEVICE_ATTESTATION_GENERATE`, `_ATTEST`,
     {
       "name": "generateDeviceToken",
       "type": "() => Promise<string>",
-      "description": "Mint a DeviceCheck token."
+      "description": "Mint a DeviceCheck token, or a Play Integrity token on Android."
     }
   ]}
 />
@@ -119,14 +131,19 @@ failures reject with `E_DEVICE_ATTESTATION_GENERATE`, `_ATTEST`,
 
 | | iOS | Android | Web |
 | --- | --- | --- | --- |
-| App Attest | DeviceCheck | Not implemented | Rejects |
-| DeviceCheck | DeviceCheck | Not in the host | Rejects |
-| Available | Per device | Not in the host | Never |
+| App Attest | DeviceCheck | Keystore key attestation | Rejects |
+| DeviceCheck | DeviceCheck | Play Integrity, with `cloudProjectNumber` | Rejects |
+| Available | Per device | Hardware keystore | Never |
 
 ## Limits and gotchas
 
 - **The client proves nothing by itself.** Every attestation,
-  assertion, and token needs your server to verify it with Apple.
+  assertion, and token needs your server to verify it: with Apple on
+  iOS, against Google's attestation roots on Android, and a Play
+  Integrity token by decoding it with Google's Play Integrity API.
+- **Formats differ per platform.** An Android attestation is a
+  certificate chain and an assertion a plain signature, not Apple's
+  CBOR; verify each platform's format on the server.
 - **One key per install.** Reuse the key id for the account and install.
   A new key per request loses the identity.
 - **Hashes are exactly 32 bytes.** Hash the challenge with SHA-256 and

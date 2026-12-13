@@ -286,6 +286,13 @@ bool validRecord(const peach_scene_record& head, const Record& record) {
       return std::all_of(caret.begin(), caret.end(), [](double value) { return std::isfinite(value); }) &&
           caret[2] >= 0 && caret[6] >= 0 && caret[6] <= 1;
     }
+    case PEACH_SCENE_EDIT_MENU: {
+      if (!record.length) return true;
+      if (record.length != 6 * sizeof(double)) return false;
+      const auto menu = read<std::array<double, 6>>(record.bytes);
+      return std::all_of(menu.begin(), menu.end(), [](double value) { return std::isfinite(value); }) &&
+          menu[2] >= 0 && menu[3] >= 0 && menu[5] > 0 && menu[5] < 32;
+    }
     case PEACH_SCENE_CENTERED: {
       if (!record.length) return true;
       if (record.length != sizeof(peach_scene_centered_record)) return false;

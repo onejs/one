@@ -158,6 +158,7 @@ export interface NativeAppManifest {
             pathPrefix?: string;
         }>;
         googleMapsApiKey?: string;
+        cloudProjectNumber?: string;
     };
 }
 export {};

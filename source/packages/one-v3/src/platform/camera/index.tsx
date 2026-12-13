@@ -2,7 +2,13 @@ import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } fro
 import { viewAttributes } from '../viewAttributes'
 import { domStyle } from '../web/DomView'
 import { checkFrameWidth, processorWorker } from './frameProcessor'
-import type { CameraCodeType, CameraHandle, CameraProps, CameraState } from './types'
+import type {
+  CameraCodeType,
+  CameraHandle,
+  CameraProps,
+  CameraRecording,
+  CameraState,
+} from './types'
 
 export type {
   CameraCapturedPicture,
@@ -14,7 +20,9 @@ export type {
   CameraHandle,
   CameraPictureOptions,
   CameraProps,
+  CameraRecording,
   CameraState,
+  CameraTake,
 } from './types'
 
 // the browser's barcode formats for ours
@@ -144,10 +152,7 @@ export function Camera<Result = unknown>({
   const track = useRef<MediaStreamTrack | null>(null)
   const recording = useRef<{
     recorder: MediaRecorder
-    chunks: Blob[]
-    microphone: MediaStream | null
-    started: number
-    ended: Promise<number>
+    finished: Promise<CameraRecording>
   } | null>(null)
   const latest = useRef({ onStateChange, onCodeScanned, onFrameResult })
   useLayoutEffect(() => {
@@ -268,7 +273,8 @@ export function Camera<Result = unknown>({
         const source = video.current?.srcObject
         if (!(source instanceof MediaStream) || !video.current?.videoWidth)
           throw new Error('Camera is not ready')
-        if (recording.current) throw new Error('Camera is already recording')
+        if (recording.current?.recorder.state === 'recording')
+          throw new Error('Camera is already recording')
         const microphone = audio
           ? await navigator.mediaDevices.getUserMedia({ audio: true })
           : null
@@ -282,40 +288,34 @@ export function Camera<Result = unknown>({
         recorder.ondataavailable = (event) => {
           if (event.data.size) chunks.push(event.data)
         }
+        const { videoWidth: width, videoHeight: height } = video.current
+        let started = 0
         // the recorder also stops by itself when the camera turns off
-        const ended = new Promise<number>((resolve) => {
-          recorder.onstop = () => resolve(performance.now())
+        const finished = new Promise<CameraRecording>((resolve) => {
+          recorder.onstop = () => {
+            microphone?.getTracks().forEach((each) => each.stop())
+            resolve({
+              uri: URL.createObjectURL(new Blob(chunks, { type: recorder.mimeType })),
+              duration: (performance.now() - started) / 1000,
+              width,
+              height,
+            })
+          }
         })
         await new Promise<void>((resolve, reject) => {
           recorder.onstart = () => resolve()
           recorder.onerror = () => reject(new Error('Camera could not start recording'))
           recorder.start()
         })
-        recording.current = {
-          recorder,
-          chunks,
-          microphone,
-          started: performance.now(),
-          ended,
-        }
+        started = performance.now()
+        recording.current = { recorder, finished }
+        return { finished }
       },
       async stopRecording() {
         const current = recording.current
         if (!current) throw new Error('Camera is not recording')
-        recording.current = null
-        const width = video.current?.videoWidth ?? 0
-        const height = video.current?.videoHeight ?? 0
         if (current.recorder.state !== 'inactive') current.recorder.stop()
-        const ended = await current.ended
-        current.microphone?.getTracks().forEach((each) => each.stop())
-        return {
-          uri: URL.createObjectURL(
-            new Blob(current.chunks, { type: current.recorder.mimeType }),
-          ),
-          duration: (ended - current.started) / 1000,
-          width,
-          height,
-        }
+        return current.finished
       },
       async takePicture(options = {}) {
         const { quality = 1, base64 = false } = options

@@ -1611,6 +1611,7 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
     SkIRect compositeRect = SkIRect::MakeEmpty();
     SkRect paintedDevBounds = SkRect::MakeEmpty();
     double* input = uikit_.input();
+    const size_t sampleIndex = glasses_.samples().size();
     const auto packed = peach_glass_input::packUIKit(
             v, x, y, w, h, matrix, dpr_, surface_->width(), surface_->height(),
             [&](const peach_glass_input::UIKitFrame& frame, bool levels) {
@@ -1955,6 +1956,15 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
     if (uikit_.draw(canvas, surface_, backdrop.get(), level,
                     (!cacheKey.empty() || groupHit || retainedPyramid) ? &retainedPyramid : nullptr,
                     backdropIsDst)) {
+        const bool projective = matrix[6] != 0 || matrix[7] != 0 || matrix[8] != 1;
+        if (level && v[21] == 0 && !projective && sampleIndex < glasses_.samples().size()) {
+            const double reach = uikit_.lastLocalReachPt();
+            if (std::isfinite(reach)) {
+                const double sx = std::hypot(matrix[0], matrix[3]) / std::max(1.0, dpr_);
+                const double sy = std::hypot(matrix[1], matrix[4]) / std::max(1.0, dpr_);
+                glasses_.setSampleReach(sampleIndex, reach * std::max({1.0, sx, sy}));
+            }
+        }
         if (!cacheKey.empty() && (aliasedCapture || retainedPyramid != previousPyramid))
             cache_.setPyramid(surfaceId_, cacheKey, retainedPyramid);
         if (grouped && merge != 0 && !groupHit && !level && backdrop && v[21] == 0)

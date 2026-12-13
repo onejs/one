@@ -1,11 +1,60 @@
 ## What's changed
 
-- fix: notify a sampled value's listeners once per frame when they read it
-- feat: compile react native module libraries that also support the new architecture
-- perf: avoid a second copy of inherited SVG paint
-- perf: skip redundant containing block checks in scroll layout
-- perf: skip CSS state lookups without matching rule keys
-- perf: keep cached layer positions out of the recursive visibility walk
-- feat: compile a react native app's own native libraries from their podspecs
+- fix: Android camera recordings keep media3's muxer and the take a background ends
+- feat: resolve each camera take's finished promise when the camera ends it
+- feat: build Kotlin modules that npm packages declare in package.json on Android
+- feat: material light hook and neighbour scene reads in effects
+- fix: report native crashes in saved iOS diagnostics
+- perf: measure transition intervals on the display clock
+- perf: trim unused iOS SDK methods and protocols from release bundles
+- perf: replace linear 624-case oneNativeSDKStyle switch with O(1) two-level dispatch
+- fix: deliver web value changes through the observing backend
+- fix: pause profiler frames and interactions while inactive
+- feat: return Play Integrity tokens from DeviceAttestation on Android
+- docs: document extend for subclassing Java classes on Android
+- feat: extend Java classes from JavaScript in the Android runtime
+- feat: resolve GNOME functions and classes on first use and document one/linux
+- feat: reach GNOME libraries from JavaScript on Linux through GObject Introspection
+- fix: bundle public files only for One apps
+- fix: read both desktop and split Bun call counts
+- perf: resolve iOS tab icons once per memoized tab item
+- fix: Android Compose controls with no width take their content's width
+- perf: Android hosts carry the shared 0.86 MB ICU data instead of Skia's 9 MB table
+- perf: a new Android runtime redexes only its own host jars in development builds
+- fix: refresh Android capabilities for headless startup
+- docs: one dev takes --target android for every Android device
+- fix: one dev --target android follows the attached device's ABI
+- fix: give plain Android apps with Nitro packages their push and share intents
+- feat: run Android background tasks from a stopped process
+- feat: link FCM, Gemini Nano and Maps from the prebuilt Android runtime
+- perf: Android releases ship the camera and video player only when the app shows them
+- feat: picture in picture on plain android
+- perf: link the Android Bun engine trimmable and trim release apps
+- feat: plain android location, maps, photos, pim, widgets and background tasks
+- docs: list the Android Device, Network, Battery, Brightness, Crypto, KeepAwake, Share, StoreReview, Localization and Purchases backends
+- feat: expose device services and sharing on standalone Android
+- fix: narrow the packed worker message before compiling the iOS app
+- feat: support Play Billing in standalone Android apps
+- fix: include the system font bridge in iOS kit and runtime keys
+- fix: type the Android SDK generator and runtime without assertions
+- feat: ship the Android SDK modules in the native compiler and document one/android/*
+- feat: generate one/android/<package> bindings for every public Android SDK class
+- perf: enable 2D anisotropic filtering and enforce quality.frameRate in browser scenes
+- fix: native clients read route loaders as JSON instead of evaluating them
+- perf: narrow native kit cache inputs, overlap Android Nitro Gradle build, and stream packRuntime via pigz
+- perf: decode JavaScriptCore value handles in a fixed buffer
+- fix: say when an Android development app cannot reach one dev
+- perf: dex Android development builds once per library instead of R8 per app
+- perf: parallelize public asset copy with O(1) collision checks and single-pass secret scan pre-filter
+- perf: narrow CSS child membership checks during tree updates
+- fix: send FormData as multipart from native fetch clients
+- fix: sign Android debug builds with Android's shared debug key
+- fix: sign Android apps without JDK native-access warnings
+- fix: build a debug Android app before the project names its application id
+- fix: find Android Studio's SDK and name every missing Android SDK package at once
+- perf: compile Linux host C++ in parallel with shared object cache and overlap compileOne
+- perf: avoid tab icon re-renders and mid-animation pause on iOS tab switch
+- perf: skip unchanged pixel grid writes during layout
+- fix: align clustered lighting with shifted cameras
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.4.0...v3.5.0
+**Full changelog**: https://github.com/onejs/one/compare/v3.5.0...v3.6.0

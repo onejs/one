@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useSyncExternalStore } from 'react'
+import { useContext, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import {
   createSchemeStore,
   SchemeContext,
@@ -131,6 +131,19 @@ export function MetaTheme({ color, darkColor, lightColor }: MetaThemeProps) {
   const { value } = useUserScheme()
   const forced = useContext(SchemeContext)
   const serverHtml = useRenderingServerHtml()
+  const metaRef = useRef<HTMLMetaElement>(null)
+  const resolved = color ?? (value === 'dark' ? darkColor : lightColor)
+
+  useLayoutEffect(() => {
+    // react 19 may append a fresh <meta> when the pre-hydration script mutated
+    // the ssr one's content; drop duplicates so safari reads the live tag
+    const active = metaRef.current
+    if (!active) return
+    for (const node of document.querySelectorAll('meta[name="theme-color"]')) {
+      if (node !== active) node.remove()
+    }
+  }, [resolved])
+
   const script =
     '(()=>{' +
     schemeBootstrap(forced) +
@@ -142,10 +155,11 @@ export function MetaTheme({ color, darkColor, lightColor }: MetaThemeProps) {
   return (
     <>
       <meta
+        ref={metaRef}
         suppressHydrationWarning
         id="vxrn-theme-color"
         name="theme-color"
-        content={color ?? (value === 'dark' ? darkColor : lightColor)}
+        content={resolved}
       />
       {serverHtml && (
         <script

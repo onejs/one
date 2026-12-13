@@ -1,5 +1,6 @@
 import { lstatSync, realpathSync } from 'node:fs'
 import {
+  copyFile,
   cp,
   mkdir,
   mkdtemp,
@@ -137,13 +138,25 @@ export async function buildApp(options: BuildAppOptions) {
   ) {
     throw new Error('version.json collides with generated output')
   }
-  const generated = [
+  const generatedSet = new Set([
     ...generatedPaths,
     ...client.urlAssets,
     ...serverUrlAssets,
     versionPath,
-  ]
-  async function copyPublic(source: string, destination: string) {
+  ])
+  const generatedAncestors = new Set<string>()
+  for (const path of generatedSet) {
+    for (
+      let parent = dirname(path);
+      parent !== assets && parent !== dirname(parent);
+      parent = dirname(parent)
+    ) {
+      if (generatedAncestors.has(parent)) break
+      generatedAncestors.add(parent)
+    }
+  }
+  const fileCopies: { from: string; to: string; symlink: boolean }[] = []
+  async function collectPublic(source: string, destination: string) {
     const entries = await readdir(source, { withFileTypes: true }).catch(
       (error: NodeJS.ErrnoException) => {
         if (source === publicRoot && error.code === 'ENOENT') return []
@@ -151,28 +164,36 @@ export async function buildApp(options: BuildAppOptions) {
       },
     )
     await mkdir(destination, { recursive: true })
+    const subdirs: Promise<void>[] = []
     for (const entry of entries) {
       const from = join(source, entry.name)
       const to = join(destination, entry.name)
-      if (
-        generated.some(
-          (path) =>
-            path === to || (!entry.isDirectory() && path.startsWith(`${to}${sep}`)),
-        )
-      ) {
+      if (generatedSet.has(to) || (!entry.isDirectory() && generatedAncestors.has(to))) {
         throw new Error(`public asset collides with generated output: ${from}`)
       }
       if (entry.isDirectory()) {
-        await copyPublic(from, to)
-      } else if (entry.isSymbolicLink()) {
-        if (lstatSync(to, { throwIfNoEntry: false })?.isSymbolicLink()) await unlink(to)
-        await cp(from, to, { dereference: true, recursive: true })
+        subdirs.push(collectPublic(from, to))
       } else {
-        await cp(from, to, { force: true })
+        fileCopies.push({ from, to, symlink: entry.isSymbolicLink() })
       }
     }
+    await Promise.all(subdirs)
   }
-  await copyPublic(publicRoot, assets)
+  await collectPublic(publicRoot, assets)
+  let nextCopy = 0
+  await Promise.all(
+    Array.from({ length: Math.min(32, fileCopies.length) }, async () => {
+      while (nextCopy < fileCopies.length) {
+        const { from, to, symlink } = fileCopies[nextCopy++]!
+        if (symlink) {
+          if (lstatSync(to, { throwIfNoEntry: false })?.isSymbolicLink()) await unlink(to)
+          await cp(from, to, { dereference: true, recursive: true })
+        } else {
+          await copyFile(from, to)
+        }
+      }
+    }),
+  )
   await writeFile(versionPath, JSON.stringify({ version: options.cacheKey }))
   const scan = oneOptions.build?.securityScan
   if (scan !== false) {

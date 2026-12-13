@@ -38,6 +38,7 @@ export function startBrowserScene(
   shader: string,
   schema: Uint32Array,
   resources: Resources,
+  frameDue: (time: number) => boolean,
 ) {
   return host.renderer(
     { canvas, context },
@@ -50,14 +51,27 @@ export function startBrowserScene(
       const releaseBounds = observeBounds(canvas)
       let active = true
       let frame: number | undefined
+      let pending = 0
+      const completed = () => {
+        pending--
+      }
       function wake() {
         if (active && frame === undefined) frame = requestAnimationFrame(draw)
       }
       const pollGamepads = sceneHooks.browser?.(world, wake, listeners.signal)
       function draw(time: number) {
         frame = undefined
+        // keep at most one frame queued behind the one executing on the GPU.
+        if (!frameDue(time) || pending >= 2) {
+          wake()
+          return
+        }
         const pads = pollGamepads?.()
-        if (host.event(owner, 1, time) || pads) wake()
+        if (host.event(owner, 1, time) || pads) {
+          pending++
+          void resources.device.queue.onSubmittedWorkDone().then(completed, completed)
+          wake()
+        }
       }
       const phases = [
         'pointerdown',

@@ -1,0 +1,11 @@
+import { javaClass } from 'one/android-runtime'
+export const AppContentProjectionService = /* @__PURE__ */ javaClass("android.media.projection.AppContentProjectionService")
+export const AppContentProjectionSession = /* @__PURE__ */ javaClass("android.media.projection.AppContentProjectionSession")
+export const AppContentRequest = /* @__PURE__ */ javaClass("android.media.projection.AppContentRequest")
+export const MediaProjection = /* @__PURE__ */ javaClass("android.media.projection.MediaProjection")
+export const MediaProjection_Callback = /* @__PURE__ */ javaClass("android.media.projection.MediaProjection$Callback")
+export const MediaProjectionAppContent = /* @__PURE__ */ javaClass("android.media.projection.MediaProjectionAppContent")
+export const MediaProjectionAppContent_Builder = /* @__PURE__ */ javaClass("android.media.projection.MediaProjectionAppContent$Builder")
+export const MediaProjectionConfig = /* @__PURE__ */ javaClass("android.media.projection.MediaProjectionConfig")
+export const MediaProjectionConfig_Builder = /* @__PURE__ */ javaClass("android.media.projection.MediaProjectionConfig$Builder")
+export const MediaProjectionManager = /* @__PURE__ */ javaClass("android.media.projection.MediaProjectionManager")

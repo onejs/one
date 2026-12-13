@@ -75,13 +75,8 @@ struct Varyings {
 }
 
 fn toHalf(v: f32) -> f32 {
-  let a = abs(v);
-  if (a < 6.1e-5) { return 0.0; }
-  var e = floor(log2(a));
-  if (exp2(e) > a) { e -= 1.0; }
-  if (exp2(e + 1.0) <= a) { e += 1.0; }
-  let s = exp2(10.0 - e);
-  return sign(v) * floor(a * s + 0.5) / s;
+  if (abs(v) < 6.1e-5) { return 0.0; }
+  return bitcast<f32>((bitcast<u32>(v) + 0x1000u) & 0xffffe000u);
 }
 
 fn continuousSdf(p: vec2f, halfSize: vec2f, radius: f32) -> f32 {
@@ -96,9 +91,10 @@ fn continuousSdf(p: vec2f, halfSize: vec2f, radius: f32) -> f32 {
   let rm = rs + (radius - rs) * max(cornerS.x, cornerS.y);
   let q = ap - halfSize + rm;
   let u = max(vec2f(0.0), (ap - halfSize + rs) / rs);
-  let L = length(u);
   let mx = max(u.x, u.y);
-  let t = select(clamp(min(u.x, u.y) / mx, 0.0, 1.0), 0.0, mx == 0.0);
+  if (mx == 0.0) { return max(q.x, q.y) - rs; }
+  let L = length(u);
+  let t = min(u.x, u.y) / mx;
   let poly = (((-0.9260540008544922 * t + 3.1560099124908447) * t - 3.6412200927734375) * t +
               1.268030047416687) * t + 0.2685309946537018;
   let f = (L + 1.0) - 1.0 / (1.0 - t * t * clamp(L, 0.0, 1.0) * poly);
@@ -158,8 +154,12 @@ R"(
 R"(
   let pair = select(quad.radii.wz, quad.radii.xy, p.y < 0.0);
   let radius = min(select(pair.y, pair.x, p.x < 0.0), min(halfSize.x, halfSize.y));
-  let d = select(circularSdf(p, halfSize, radius), continuousSdf(p, halfSize, radius),
-                 quad.continuous > 0.5);
+  var d: f32;
+  if (quad.continuous > 0.5) {
+    d = continuousSdf(p, halfSize, radius);
+  } else {
+    d = circularSdf(p, halfSize, radius);
+  }
   if (quad.shadow > 0.5) {
     let alpha = select(step(d, 0.0), 0.5 * (1.0 - erf(d / (quad.sigma * 1.4142135))), quad.sigma > 0.0);
     return quad.color * (alpha * quad.opacity);
@@ -369,6 +369,8 @@ class FrameProgram {
     procs_.bindGroupRelease(found->second.group);
     bound_.erase(found);
   }
+  void warmGlass() { glass_.warm(); }
+
   // lets go of the offscreens, bind groups and glass captures, which the next encode makes again
   void trim() {
     releaseOffscreens();
@@ -716,6 +718,12 @@ class FrameProgram {
              size_t end, const Target& target, bool clear, const std::array<uint32_t, 4>& scissor) {
     const std::array<uint32_t, 4> own = local(target, scissor);
     Op current{target.view, clear, false, {own[0], own[1], own[2], own[3]}, {}};
+    const size_t firstOp = ops_.size();
+    const auto flush = [&] {
+      if (current.draws.empty() && !current.clear) return;
+      ops_.push_back(std::move(current));
+      current = Op{target.view, false, false, {own[0], own[1], own[2], own[3]}, {}};
+    };
     for (; at < end; at++) {
       const Layer& layer = layers[at];
       const double kind = layer.fields[kKind];
@@ -752,18 +760,15 @@ class FrameProgram {
               continue;
             }
             const bool passClear = current.clear && current.draws.empty() && childScissor == scissor;
-            if (passClear) {
-              current.clear = false;
-            } else if (!current.draws.empty() || current.clear) {
-              ops_.push_back(std::move(current));
-              current = Op{target.view, false, false, {own[0], own[1], own[2], own[3]}, {}};
-            }
+            if (passClear) current.clear = false;
+            else flush();
             build(layers, textures, at, end, target, passClear, childScissor);
             continue;
           }
         }
-        ops_.push_back(std::move(current));
-        current = Op{target.view, false, false, {own[0], own[1], own[2], own[3]}, {}};
+        // the first independent offscreen can draw before the backings below it. later
+        // draws may sample a pooled texture the next group reuses.
+        if (whole_[at] || ops_.size() != firstOp) flush();
         // a color matrix or displacement reads its target wherever it draws
         if (target.seed >= 0 && effect != kPlainGroup && effect != kMaskGroup && effect != kBlurGroup &&
             effect != kSurfaceGroup && effect != kBackdropFilterGroup && effect != kUIMaterialGroup)
@@ -925,7 +930,7 @@ class FrameProgram {
         if (spared) release(spare);
       }
     }
-    ops_.push_back(std::move(current));
+    flush();
   }
 
   // `scissor` (surface pixels: left, top, width, height) within `target`, in its pixels

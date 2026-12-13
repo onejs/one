@@ -9,9 +9,12 @@ description: A MapKit map on iOS with markers, lines, shapes and circles as prop
 />
 
 `UI.Map` shows a map with markers, lines, shapes and circles that you
-describe as props. On iOS it is the SwiftUI `Map` from MapKit. On web it
-renders nothing, so draw a web map with a library there. Android, macOS
-and Linux have no implementation: `UI.Map` is missing there.
+describe as props. On iOS it is the SwiftUI `Map` from MapKit. On Android
+it is the Google Maps SDK, which needs your own key in
+`native.app.android.googleMapsApiKey` (see [Android builds](../guides-android-native.md#google-maps));
+without one, rendering `UI.Map` throws. On web it renders nothing, so
+draw a web map with a library there. macOS and Linux have no
+implementation: `UI.Map` is missing there.
 
 For place search and directions, use [Map Services](map-services.md). For
 MapKit features beyond this API, such as Look Around, use `iOS.Map`.
@@ -36,7 +39,7 @@ function FerryMap() {
 
 `cameraPosition` sets where the map starts. People pan and zoom freely
 after that, and the camera moves again only when you pass a different
-value. No API key is needed.
+value. iOS needs no API key.
 
 ## How it works
 

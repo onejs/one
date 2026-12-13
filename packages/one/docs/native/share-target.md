@@ -91,10 +91,16 @@ type ShareTargetDraft = {
 
 | Capability | iOS | macOS | Android | Linux | Web |
 | --- | --- | --- | --- | --- | --- |
-| Share extension and drafts | Yes, through an App Group | Rejects | Missing | Missing | Rejects |
+| Share extension and drafts | Yes, through an App Group | Rejects | Share intents, kept in the app | Missing | Rejects |
 
-On Android and Linux `One.ShareTarget` does not exist, so keep calls behind
-`process.env.ONE_PLATFORM`.
+On Android the same `native.app.ios.shareExtension.accepts` list adds
+share intent filters to the app, so it shows up in the system share sheet
+for those types. There is no compose screen and the Swift sources are not
+used: each share becomes a draft right away, with its shared text and
+copied files, `destinationId` and `pendingDelivery` `null`, and the
+`appGroup` argument is ignored. Read drafts when the app opens or comes to
+the foreground. On Linux `One.ShareTarget` does not exist, so keep calls
+behind `process.env.ONE_PLATFORM`.
 
 ## Related
 

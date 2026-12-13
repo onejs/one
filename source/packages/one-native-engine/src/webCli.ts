@@ -14,6 +14,7 @@ import {
   parseOneArguments,
 } from '../../one-v3/src/cli/cliArguments'
 import type { StandaloneCli } from './cliUpgrade'
+import type { NativeDevTarget } from './devTarget'
 
 type OneRelease = {
   root: URL
@@ -310,12 +311,11 @@ async function runCommand(
     target === 'ios-simulator' ||
     target === 'macos' ||
     target === 'ios' ||
-    target === 'android' ||
-    target === 'android-x86_64'
+    target === 'android'
       ? target
       : undefined
   if (target !== undefined && !devTarget) throw new Error(oneCommandUsage('dev'))
-  const androidDev = devTarget === 'android' || devTarget === 'android-x86_64'
+  const androidDev = devTarget === 'android'
   if (
     androidDev &&
     !(process.platform === 'linux' && process.arch === 'x64') &&
@@ -474,38 +474,47 @@ async function runCommand(
   const oneOptions = await loadOneOptions(root)
   async function loadNative() {
     const tools = releaseRoot ? await import('./nativeRelease') : undefined
+    const reactNative = oneOptions.native !== false && oneOptions.native.reactNative
     const installed =
       tools && releaseRoot
         ? await tools.nativeDevPackages(
             root,
             releaseRoot,
-            devTarget,
-            oneOptions.native !== false && oneOptions.native.reactNative,
+            // an Android device's ABI picks its runtime once it is attached
+            androidDev ? undefined : devTarget,
+            reactNative,
           )
         : undefined
     const compiler: typeof import('peach-engine/core-abi/apple/dev') = await import(
       installed ? pathToFileURL(installed.entry).href : sourceDevCompiler.href
     )
-    const runtime = installed?.runtime
-    const host =
-      tools && devTarget && installed && runtime
-        ? {
-            macFacades:
-              devTarget === 'macos'
-                ? compiler.installedAppleDevHost(root, devTarget, runtime).macFacades
-                : undefined,
-            build: async (output: string, url: URL) =>
-              tools.runNativeDevBuild(
-                root,
-                devTarget,
-                installed.entry,
-                runtime,
-                output,
-                url,
-              ),
-          }
-        : undefined
-    return { ...compiler, dependencyRoot: installed?.dependencyRoot, host }
+    const dependencyRoot = installed?.dependencyRoot
+    if (!tools || !releaseRoot || !devTarget || !installed)
+      return { ...compiler, dependencyRoot, host: undefined }
+    const buildTarget = async (target: NativeDevTarget, output: string, url: URL) => {
+      const packages =
+        installed.runtime && target === devTarget
+          ? installed
+          : await tools.nativeDevPackages(root, releaseRoot, target, reactNative)
+      if (!packages.runtime) throw new Error(`No One runtime for ${target}`)
+      return tools.runNativeDevBuild(
+        root,
+        target,
+        packages.entry,
+        packages.runtime,
+        output,
+        url,
+      )
+    }
+    const host = {
+      macFacades:
+        devTarget === 'macos' && installed.runtime
+          ? compiler.installedAppleDevHost(root, devTarget, installed.runtime).macFacades
+          : undefined,
+      build: (output: string, url: URL) => buildTarget(devTarget, output, url),
+      buildTarget,
+    }
+    return { ...compiler, dependencyRoot, host }
   }
   const targetPackages = devTarget ? await loadNative() : undefined
   const platform = devTarget === 'macos' ? 'macos' : androidDev ? 'android' : 'ios'
@@ -548,12 +557,12 @@ async function runCommand(
       const { nativeTargetNames } = await import('./nativeRelease')
       const build = targetPackages.host?.build
       let appName: string
-      if (devTarget === 'android' || devTarget === 'android-x86_64') {
-        if (!build)
+      if (devTarget === 'android') {
+        const buildTarget = targetPackages.host?.buildTarget
+        if (!buildTarget)
           throw new Error('Android development requires the installed framework')
         appName = await targetPackages.openAndroidDevHost({
-          target: devTarget,
-          build,
+          build: buildTarget,
           root,
           serverUrl: server.url,
           device: values.device,

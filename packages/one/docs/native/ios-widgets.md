@@ -50,7 +50,16 @@ On web there is no widget surface: widget writes and activity updates and
 endings resolve without effect, `claimActions` and `pushToken` resolve
 empty, and listeners never fire. Starting an activity rejects with
 `LiveActivities.start needs an iOS or Android build`. On macOS every call
-rejects. Android builds have no `one/widgets` or `one/widgets`.
+rejects.
+
+On Android the same `native.app.ios.widgets` block adds a home screen
+widget sized from its families (small is 2x2 cells, medium 4x2, large
+4x4; accessory families have no Android widget). The widget draws the
+latest `write` or `writeView` with the same layout rules, and a
+`WidgetUI.Button` queues its action for `claimActions` and `onAction`
+without opening the app. Android draws no SF Symbols, so `writeView`
+rejects a layout containing `WidgetUI.Image`, and Live Activities reject
+there.
 
 ## Widgets
 

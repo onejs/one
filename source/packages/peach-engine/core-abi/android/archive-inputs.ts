@@ -11,6 +11,8 @@ import {
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { storedModule } from '../build/store'
+import { androidServicesGradle } from './nitro-packages'
+import { androidSdk } from './sdk'
 
 export const androidArchiveInputsFile = fileURLToPath(import.meta.url)
 
@@ -19,8 +21,7 @@ export const androidEffectSources = ['OneNativeBlurView.kt', 'OneNativeMaskView.
 )
 
 export async function androidEffectArchives() {
-  const sdk = process.env.ANDROID_HOME
-  if (!sdk) throw new Error('source the Android SDK environment first')
+  const sdk = androidSdk()
   const templates = [
     'native-sources/settings.gradle',
     'services/build.gradle',
@@ -53,7 +54,7 @@ export async function androidEffectArchives() {
         for (const source of androidEffectSources)
           copyFileSync(source, join(library, 'authored', basename(source)))
         execFileSync(
-          'gradle',
+          await androidServicesGradle(),
           [
             '--no-daemon',
             '--max-workers',

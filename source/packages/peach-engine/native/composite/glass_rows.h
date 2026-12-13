@@ -53,7 +53,6 @@ inline void poseMaterial(const GlassMaterial& material, const double* fields, do
 template <class Procs>
 class GlassRows {
  public:
-    // compiles the glass pipelines on dawn's workers ahead of a level's first glass tick
     void warm() { glass_.warm(); }
 
     GlassRows(const Procs& procs, WGPUDevice device, WGPUTextureFormat format)

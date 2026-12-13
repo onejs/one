@@ -10,9 +10,10 @@ import {
 import { delimiter, dirname, join } from 'node:path'
 import { unpackAndroidArchives } from './archive-inputs'
 
-// compiles the Java host once into a class jar that each app's packager dexes. the
+// compiles the Java host once into class jars that each app's packager dexes. the
 // library resource classes are generated without final ids so the host reads the ids
-// each app's own resource link assigns. PeachAppNativeSources stays per app.
+// each app's own resource link assigns. PeachAppNativeSources stays per app. each
+// host class goes to the first output whose pattern its file name matches.
 export function compileAndroidHostClasses({
   sources,
   stub,
@@ -20,7 +21,7 @@ export function compileAndroidHostClasses({
   archives,
   api,
   tools,
-  output,
+  outputs,
 }: {
   sources: readonly string[]
   stub: string
@@ -28,10 +29,11 @@ export function compileAndroidHostClasses({
   archives: readonly string[]
   api: string
   tools: string
-  output: string
+  outputs: readonly { file: string; classes: RegExp }[]
 }) {
-  mkdirSync(dirname(output), { recursive: true })
-  const staging = mkdtempSync(join(dirname(output), '.host-classes-'))
+  const directory = dirname(outputs[0]!.file)
+  mkdirSync(directory, { recursive: true })
+  const staging = mkdtempSync(join(directory, '.host-classes-'))
   const run = (tool: string, args: string[]) =>
     execFileSync(tool, args, { stdio: 'inherit' })
   try {
@@ -85,16 +87,21 @@ export function compileAndroidHostClasses({
     const entries = readdirSync(host)
       .filter((file) => file.endsWith('.class') && !/^PeachAppNativeSources\b/.test(file))
       .sort()
-    const pending = join(staging, 'host.jar')
-    run('jar', [
-      '--create',
-      '--no-manifest',
-      '--file',
-      pending,
-      ...entries.flatMap((file) => ['-C', classes, join('dev/peach/core', file)]),
-    ])
-    renameSync(pending, output)
-    return output
+    for (const [index, output] of outputs.entries()) {
+      const owned = entries.filter(
+        (file) =>
+          outputs.findIndex((candidate) => candidate.classes.test(file)) === index,
+      )
+      const pending = join(staging, `classes-${index}.jar`)
+      run('jar', [
+        '--create',
+        '--no-manifest',
+        '--file',
+        pending,
+        ...owned.flatMap((file) => ['-C', classes, join('dev/peach/core', file)]),
+      ])
+      renameSync(pending, output.file)
+    }
   } finally {
     rmSync(staging, { recursive: true, force: true })
   }

@@ -17,6 +17,7 @@ inline constexpr int kStatusNeedsDrainCoreEvents = 1;
 inline constexpr int kStatusWokeTenantScroll = 2;
 inline constexpr int kStatusNeedsShellEffects = 4;
 inline constexpr int kStatusNeedsShellScrollFrame = 8;
+inline constexpr int kStatusForwardedDiscrete = 16;
 inline constexpr int kStatusTenantPointerIdle = 32;
 inline constexpr int kStatusNeedsSurfaceBind = 64;
 inline constexpr int kStatusRetryOnInboxSpace = 128;
@@ -34,19 +35,19 @@ struct OverflowRecord {
 
 // drain shared-memory ring and spill-ordered overflow records for `handle`;
 // returns a bitmask of kStatus* flags.
-int drain(int handle, double now_ms);
+int drain(int handle, double now_ms, bool sample_mouse = false);
 
 // enqueue a spill record fenced at the ring's current port_applied cursor.
 bool enqueue_overflow(int handle, int kind, double ack, const double* payload, size_t words);
 
 // writes a record into the ring a consumer bound as `publisher`'s event inbox
 // (input ring op 28), retaining overflow in delivery order.
+bool has_publisher(uint64_t publisher);
 bool write_to_publisher(uint64_t publisher, int kind, const double* payload, size_t words);
 bool flush_publisher_events();
 
-// the write cursor of the shell-scroll inbox bound to `handle` (input ring op 5),
-// 0 when none; the inbox's reader drains it on its next frame
-int32_t shell_scroll_inbox_written(int handle);
+// between frames, notify the app as soon as its pointer down is readable.
+int32_t begin_ui_pointer_inbox(int handle, bool discrete);
 // the ui worker's page pointer ring; a remote viewer's keeps its scroll control
 // packets for the display socket instead of forwarding pointers to a tenant
 void bind_ui_pointer_routing(int handle, bool remote);
@@ -54,7 +55,7 @@ void bind_ui_pointer_routing(int handle, bool remote);
 // length, surface, packet length, packet each)
 std::span<const double> take_remote_control_packets();
 void bind_ui_mounted_surface(int handle, uint32_t surface, uint32_t generation);
-bool flush_ui_pointer_inbox(int handle);
+bool flush_ui_pointer_inbox(int handle, int32_t written);
 
 // pop the next completed overflow ack id for `handle`, or -1 when empty.
 double take_overflow_ack(int handle);

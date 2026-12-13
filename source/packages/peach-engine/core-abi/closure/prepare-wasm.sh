@@ -39,8 +39,8 @@ node "${ENGINE_ROOT}/scripts/native-artifacts.ts" --write-site-seed
   ln -sfn "${ENGINE_ROOT}/native" "${SKIA}/modules/canvaskit/peach"
   trap 'rm -f "${SKIA}/modules/canvaskit/peach"' EXIT
   cd "${SKIA}"
-  cores=${TM_EXEC_CPU_CORES:-${CONTRAST_HEAVY_CPU_CORES:-16}}
+  cores=${TM_EXEC_CPU_CORES:-${CONTRAST_HEAVY_CPU_CORES:-8}}
   export BINARYEN_CORES=$(( cores > 16 ? 16 : cores ))
-  BUILD_DIR="${ROOT}/out" bash modules/canvaskit/compile.sh cpu no_canvas no_embedded_font no_alias_font closure_sksl_size
+  JOBS="${cores}" BUILD_DIR="${ROOT}/out" bash modules/canvaskit/compile.sh cpu no_canvas no_embedded_font no_alias_font closure_sksl_size
 )
 touch "${READY}"

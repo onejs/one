@@ -309,20 +309,62 @@ ${decode}
   ]
   // these SDK modifiers are absent when an iPhone app runs on macOS.
   const payLaterModifiers = new Set(['payLaterViewAction', 'payLaterViewDisplayStyle'])
-  const generatedCalls = derived
-    .map((modifier) =>
-      gate(
-        modifierGroups(modifier),
-        `      case ${JSON.stringify(modifier.name)}:${
-          payLaterModifiers.has(modifier.name)
-            ? `
-        precondition(!ProcessInfo.processInfo.isiOSAppOnMac, "${modifier.name} is unavailable on macOS")
-       `
-            : ''
-        } view = AnyView(view.oneNativeSDK${modifier.name[0].toUpperCase() + modifier.name.slice(1)}(value, emit: emit))`,
-        `      case ${JSON.stringify(modifier.name)}: ${compiledOut(modifierGroups(modifier), `modifier ${modifier.name}`)}`,
-      ),
-    )
+  // two-level (utf8.first, utf8.count) dispatch turns a 600+ linear string-equality
+  // ladder into O(1) integer jumps + 1..6 string comparisons per modifier.
+  const byFirst = new Map<number, Map<number, typeof derived>>()
+  for (const modifier of derived) {
+    const first = modifier.name.charCodeAt(0)
+    const len = Buffer.byteLength(modifier.name, 'utf8')
+    let byLen = byFirst.get(first)
+    if (!byLen) {
+      byLen = new Map()
+      byFirst.set(first, byLen)
+    }
+    let list = byLen.get(len)
+    if (!list) {
+      list = []
+      byLen.set(len, list)
+    }
+    list.push(modifier)
+  }
+  const generatedCalls = [...byFirst.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([first, byLen]) => {
+      const lenCases = [...byLen.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([len, list]) => {
+          const nameCases = list
+            .map((modifier) =>
+              gate(
+                modifierGroups(modifier),
+                `          case ${JSON.stringify(modifier.name)}:${
+                  payLaterModifiers.has(modifier.name)
+                    ? `
+            precondition(!ProcessInfo.processInfo.isiOSAppOnMac, "${modifier.name} is unavailable on macOS")
+           `
+                    : ''
+                } view = AnyView(view.oneNativeSDK${modifier.name[0].toUpperCase() + modifier.name.slice(1)}(value, emit: emit))`,
+                `          case ${JSON.stringify(modifier.name)}: ${compiledOut(modifierGroups(modifier), `modifier ${modifier.name}`)}`,
+              ),
+            )
+            .join('\n')
+          return [
+            `        case ${len}:`,
+            '          switch name {',
+            nameCases,
+            '          default: preconditionFailure("unknown sdk modifier: \\(name)")',
+            '          }',
+          ].join('\n')
+        })
+        .join('\n')
+      return [
+        `      case ${first}:`,
+        '        switch name.utf8.count {',
+        lenCases,
+        '        default: preconditionFailure("unknown sdk modifier: \\(name)")',
+        '        }',
+      ].join('\n')
+    })
     .join('\n')
   // the js names whose use needs a group: its derived modifier and view slot keys and
   // their framework-specific enum cases. a key needs every group that gates it.
@@ -2948,11 +2990,15 @@ extension AnyView {
   func oneNativeSDKStyle(
     _ modifiers: [[String]], emit: @escaping (String, String) -> Void = { _, _ in }
   ) -> AnyView {
+    guard !modifiers.isEmpty else { return self }
     var view = self
     for pair in modifiers {
       let name = pair[0]
       let value = pair[1]
-      switch name {
+      guard let first = name.utf8.first else {
+        preconditionFailure("unknown sdk modifier: \\(name)")
+      }
+      switch first {
 ${generatedCalls}
       default: preconditionFailure("unknown sdk modifier: \\(name)")
       }

@@ -350,6 +350,44 @@ public final class PeachMount {
     abstract void close();
   }
 
+  // UI.Map: the maps SDK view when the app carries a Maps key (maps/PeachMap.java). it owns
+  // the touches it starts, so pans and pinches reach the map
+  abstract static class MapHost extends FrameLayout {
+    private final Runnable takeNativeTouch;
+    private final BooleanSupplier canStartTouch;
+
+    MapHost(Context context, Runnable takeNativeTouch, BooleanSupplier canStartTouch) {
+      super(context);
+      this.takeNativeTouch = takeNativeTouch;
+      this.canStartTouch = canStartTouch;
+    }
+
+    abstract void configure(MapProps props);
+    abstract void close();
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+      if (event.getActionMasked() == MotionEvent.ACTION_DOWN && !canStartTouch.getAsBoolean())
+        return false;
+      boolean handled = super.dispatchTouchEvent(event);
+      if (handled && event.getActionMasked() == MotionEvent.ACTION_DOWN) takeNativeTouch.run();
+      return handled;
+    }
+  }
+
+  static final class MapProps {
+    final double latitude, longitude, zoom;
+    final String markers, overlays;
+
+    MapProps(byte[] bytes) {
+      PeachContainerRecord record = new PeachContainerRecord(bytes);
+      latitude = record.number();
+      longitude = record.number();
+      zoom = record.number();
+      markers = record.string("[]");
+      overlays = record.string("{}");
+    }
+  }
+
   static final class VideoProps {
     final String url, fit, command;
     final boolean autoplay;
@@ -592,6 +630,7 @@ public final class PeachMount {
   private final LongSparseArray<KotlinSourceProps> kotlinSourceProps = new LongSparseArray<>();
   private final LongSparseArray<CameraProps> cameraProps = new LongSparseArray<>();
   private final LongSparseArray<VideoProps> videoProps = new LongSparseArray<>();
+  private final LongSparseArray<MapProps> mapProps = new LongSparseArray<>();
   private final LongSparseArray<EffectProps> effects = new LongSparseArray<>();
   private final LongSparseArray<PeachWebView.Props> webViewProps = new LongSparseArray<>();
   private final LongSparseArray<Boolean> dirtySheets = new LongSparseArray<>();
@@ -803,6 +842,7 @@ public final class PeachMount {
       kotlinSourceProps.remove(handle);
       cameraProps.remove(handle);
       videoProps.remove(handle);
+      mapProps.remove(handle);
       gpuCanvases.remove(handle);
       effects.remove(handle);
       feedback.remove(handle);
@@ -821,7 +861,7 @@ public final class PeachMount {
         contextMenus, progressProps, dateInputProps, selectProps, switchProps, pagerProps,
         tabsProps, scrollMarkers, reservedRegions, sheetProps, domPresentationProps, swipeRows,
         tooltipText, stacks, toolbarProps, feedback, composeProps, kotlinSourceProps, cameraProps,
-        videoProps, effects, webViewProps, gpuCanvases, drawings};
+        videoProps, mapProps, effects, webViewProps, gpuCanvases, drawings};
     for (LongSparseArray<?> registry : registries)
       for (int index = 0; index < registry.size(); index++) handles.put(registry.keyAt(index), true);
     long[] attachments = new long[handles.size() + 1];
@@ -1072,10 +1112,17 @@ public final class PeachMount {
         }
         VideoProps video = videoProps.get(handle);
         if (video != null) {
-          VideoView view = new PeachVideoPlayer(context, takeNativeTouch,
+          VideoView view = PeachAppNativeSources.video(context, takeNativeTouch,
               () -> canStartNativeInput.test(handle),
               (event, payload) -> containerEvents.send(handle, event, payload));
           view.configure(video);
+          return new Node(view, null);
+        }
+        MapProps mapModel = mapProps.get(handle);
+        if (mapModel != null) {
+          MapHost view = new PeachMap(context, takeNativeTouch, () -> canStartNativeInput.test(handle),
+              (event, payload) -> containerEvents.send(handle, event, payload));
+          view.configure(mapModel);
           return new Node(view, null);
         }
         PeachStackToolbar.Props toolbar = toolbarProps.get(handle);
@@ -1739,6 +1786,20 @@ public final class PeachMount {
     if (view instanceof VideoView) ((VideoView) view).configure(props);
   }
 
+  void configureMap(long handle, byte[] bytes) {
+    MapProps props = new MapProps(bytes);
+    putViewProperties(mapProps, handle, props);
+    View view = view(handle);
+    if (view instanceof MapHost) ((MapHost) view).configure(props);
+  }
+
+  void closeMapViews() {
+    for (int i = 0; i < mapProps.size(); i++) {
+      View view = view(mapProps.keyAt(i));
+      if (view instanceof MapHost) ((MapHost) view).close();
+    }
+  }
+
   void closeVideoViews() {
     for (int i = 0; i < videoProps.size(); i++) {
       View view = view(videoProps.keyAt(i));
@@ -1987,6 +2048,8 @@ public final class PeachMount {
           && (node == null || !(node.view instanceof CameraView));
       boolean newVideo = videoProps.get(handle) != null
           && (node == null || !(node.view instanceof VideoView));
+      boolean newMap = mapProps.get(handle) != null
+          && (node == null || !(node.view instanceof MapHost));
       boolean newEffect = effects.get(handle) != null && (node == null || node.effect == null);
       boolean newWebView = webViewProps.get(handle) != null
           && (node == null || !(node.view instanceof WebViewHost));
@@ -1996,7 +2059,7 @@ public final class PeachMount {
           && (drawings.get(handle) != null) != (node.view instanceof PeachDrawing);
       replace = changedDateInput || changedSelect || newGesture || newRefresh || newMenu || newSwipe
           || newProgress || newSwitch || newTabs || newMarker || newSheet || newDOMPresentation || newToolbar || newWebView
-          || newCompose || newKotlinSource || newEffect || newPager || newRegions || newCamera || newVideo
+          || newCompose || newKotlinSource || newEffect || newPager || newRegions || newCamera || newVideo || newMap
           || newGPUCanvas || changedDrawing;
     }
     PeachEditText previousInput = null;

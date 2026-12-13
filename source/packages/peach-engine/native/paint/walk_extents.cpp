@@ -409,8 +409,7 @@ int paintFieldSelection(int slot) {
     using namespace peach_paint;
     const auto& owner = nodeFacts(slot);
     if (paintPersonality != 1 || !(owner.flags & kNodeTextInput)) return -1;
-    if ((owner.flags & kNodeSelection) && owner.selectionStart != owner.selectionEnd &&
-        ints(slot)[kPaintKind] != kKindText) return slot;
+    if ((owner.flags & kNodeSelection) && owner.selectionStart != owner.selectionEnd) return slot;
     for (int child = ints(slot)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling]) {
         const auto& facts = nodeFacts(child);
         if ((facts.flags & kNodeSelection) && facts.selectionStart != facts.selectionEnd) return child;
@@ -505,8 +504,8 @@ int nativePaintExtentParameters(int slot, double w, double h, bool subtree, doub
                 !peach_style_store::borderFillVisible(slot) &&
                 (!sfPtr || !potentialPaintColor(paintStyleValue(slot,"backgroundColor"))) &&
                 !peach_style_store::gradientLayerCount(slot);
-            if (!boxEmpty) {
-                const int selection = paintFieldSelection(slot);
+            const int selection = paintFieldSelection(slot);
+            if (!boxEmpty || selection >= 0) {
                 if (selection >= 0) {
                     output[12] = paintStyleValue(selection,"_swiftUIText").truthy() && !paintsAndroid ? 16 :
                                  paintPersonality == 1 ? 16.5 : 10;

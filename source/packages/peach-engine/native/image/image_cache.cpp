@@ -12,7 +12,7 @@ ImageCache& image_cache() {
   return cache;
 }
 
-int ImageCache::find(const std::string& key) const {
+int ImageCache::find(std::string_view key) const {
   if (key.empty()) return 0;
   const auto it = ids_.find(key);
   return it == ids_.end() ? 0 : it->second;
@@ -51,22 +51,24 @@ void ImageCache::index(int id, bool add) {
   Key& k = keys_[id];
   if (k.indexed == add) return;
   k.indexed = add;
-  const auto file = [&](std::unordered_map<std::string, std::vector<int>>& map,
-                        const std::string& prefix) {
-    auto& ids = map[prefix];
+  const auto file = [&](auto& map, std::string_view prefix) {
+    auto it = map.find(prefix);
     if (add) {
-      ids.push_back(id);
-    } else {
+      if (it == map.end()) it = map.emplace(std::string(prefix), std::vector<int>{}).first;
+      it->second.push_back(id);
+    } else if (it != map.end()) {
+      auto& ids = it->second;
       ids.erase(std::remove(ids.begin(), ids.end(), id), ids.end());
-      if (ids.empty()) map.erase(prefix);
+      if (ids.empty()) map.erase(it);
     }
   };
-  for (size_t end = k.text.find('#');; end = k.text.find('#', end + 1)) {
-    file(prefixes_, end == std::string::npos ? k.text : k.text.substr(0, end));
-    if (end == std::string::npos) break;
+  const std::string_view text = k.text;
+  for (size_t end = text.find('#');; end = text.find('#', end + 1)) {
+    file(prefixes_, end == std::string_view::npos ? text : text.substr(0, end));
+    if (end == std::string_view::npos) break;
   }
-  if (const size_t source = k.text.find('\0'); source != std::string::npos)
-    file(header_sources_, k.text.substr(0, source));
+  if (const size_t source = text.find('\0'); source != std::string_view::npos)
+    file(header_sources_, text.substr(0, source));
 }
 
 void ImageCache::unhold(int id, int node_id) {
@@ -689,7 +691,7 @@ void ImageCache::cache_insert(const std::string& key, double bytes, double pixel
   bytes_ += e.bytes;
 }
 
-int ImageCache::cached_entry(const std::string& key) const {
+int ImageCache::cached_entry(std::string_view key) const {
   const int id = find(key);
   return id && keys_[id].in_cache ? id : 0;
 }
@@ -765,22 +767,22 @@ bool ImageCache::drop_pending_id(int id) {
   return true;
 }
 
-bool ImageCache::demote(const std::string& key) {
+bool ImageCache::demote(std::string_view key) {
   const int id = find(key);
   return id && demote_id(id);
 }
 
-bool ImageCache::drop_cache(const std::string& key) {
+bool ImageCache::drop_cache(std::string_view key) {
   const int id = find(key);
   return id && drop_cache_id(id);
 }
 
-bool ImageCache::drop_pending(const std::string& key) {
+bool ImageCache::drop_pending(std::string_view key) {
   const int id = find(key);
   return id && drop_pending_id(id);
 }
 
-void ImageCache::touch_cache(const std::string& key) {
+void ImageCache::touch_cache(std::string_view key) {
   const int id = find(key);
   if (!id || !keys_[id].in_cache) return;
   Entry& e = keys_[id].cache;
@@ -788,7 +790,7 @@ void ImageCache::touch_cache(const std::string& key) {
   cache_order_.splice(cache_order_.end(), cache_order_, e.order);
 }
 
-void ImageCache::touch_pending(const std::string& key) {
+void ImageCache::touch_pending(std::string_view key) {
   const int id = find(key);
   if (!id || !keys_[id].in_pending) return;
   Entry& e = keys_[id].pending;
@@ -1066,7 +1068,7 @@ int ImageCache::job_next(const std::function<bool(int)>& visible) {
   return op;
 }
 
-bool ImageCache::key_active(const std::string& key) const {
+bool ImageCache::key_active(std::string_view key) const {
   const int id = find(key);
   if (!id) return false;
   for (const int node_id : keys_[id].holders) {
@@ -1076,17 +1078,17 @@ bool ImageCache::key_active(const std::string& key) const {
   return false;
 }
 
-bool ImageCache::contains(const std::string& key) const {
+bool ImageCache::contains(std::string_view key) const {
   const int id = find(key);
   return id && (keys_[id].in_cache || keys_[id].in_pending);
 }
 
-std::vector<int> ImageCache::holders(const std::string& key) const {
+std::vector<int> ImageCache::holders(std::string_view key) const {
   const int id = find(key);
   return id ? keys_[id].holders : std::vector<int>{};
 }
 
-std::vector<std::string> ImageCache::prefix_keys(const std::string& prefix) const {
+std::vector<std::string> ImageCache::prefix_keys(std::string_view prefix) const {
   std::vector<std::string> out;
   const auto it = prefixes_.find(prefix);
   if (it != prefixes_.end())
@@ -1095,7 +1097,7 @@ std::vector<std::string> ImageCache::prefix_keys(const std::string& prefix) cons
 }
 
 // keys equal to a source or extending it past a '#' or a headers '\0'
-std::vector<std::string> ImageCache::source_keys(const std::string& uri, bool pending) const {
+std::vector<std::string> ImageCache::source_keys(std::string_view uri, bool pending) const {
   std::vector<std::string> out;
   for (const auto* map : {&prefixes_, &header_sources_}) {
     const auto it = map->find(uri);
@@ -1111,7 +1113,7 @@ std::vector<std::string> ImageCache::source_keys(const std::string& uri, bool pe
   return out;
 }
 
-std::string ImageCache::same_uri_bucket(const std::string& uri, const std::string& exact,
+std::string ImageCache::same_uri_bucket(std::string_view uri, std::string_view exact,
                                         bool has_scale, double scale) const {
   const auto it = prefixes_.find(uri);
   if (it == prefixes_.end()) return {};

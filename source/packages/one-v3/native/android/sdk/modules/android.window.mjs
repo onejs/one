@@ -1,0 +1,12 @@
+import { javaClass } from 'one/android-runtime'
+export const BackEvent = /* @__PURE__ */ javaClass("android.window.BackEvent")
+export const InputTransferToken = /* @__PURE__ */ javaClass("android.window.InputTransferToken")
+export const OnBackAnimationCallback = /* @__PURE__ */ javaClass("android.window.OnBackAnimationCallback")
+export const OnBackInvokedCallback = /* @__PURE__ */ javaClass("android.window.OnBackInvokedCallback")
+export const OnBackInvokedDispatcher = /* @__PURE__ */ javaClass("android.window.OnBackInvokedDispatcher")
+export const SplashScreen = /* @__PURE__ */ javaClass("android.window.SplashScreen")
+export const SplashScreen_OnExitAnimationListener = /* @__PURE__ */ javaClass("android.window.SplashScreen$OnExitAnimationListener")
+export const SplashScreenView = /* @__PURE__ */ javaClass("android.window.SplashScreenView")
+export const SurfaceSyncGroup = /* @__PURE__ */ javaClass("android.window.SurfaceSyncGroup")
+export const SystemOnBackInvokedCallbacks = /* @__PURE__ */ javaClass("android.window.SystemOnBackInvokedCallbacks")
+export const TrustedPresentationThresholds = /* @__PURE__ */ javaClass("android.window.TrustedPresentationThresholds")

@@ -290,9 +290,7 @@ class PeachCameraView(
         val previewStreams: List<UseCase>,
     ) {
         var recording: Recording? = null
-        var stopId: Int? = null
         var started = false
-        var result: JSONObject? = null
     }
 
     @android.annotation.SuppressLint("MissingPermission")
@@ -320,10 +318,8 @@ class PeachCameraView(
             entry.recording = pending.start(sharedCaptureExecutor) { event ->
                 when (event) {
                     is VideoRecordEvent.Start -> post {
-                        if (movie === entry) {
-                            entry.started = true
-                            emitRecording(requestId)
-                        }
+                        entry.started = true
+                        emitRecording(requestId)
                     }
                     is VideoRecordEvent.Finalize -> {
                         val result = readRecording(entry.file, event)
@@ -340,30 +336,19 @@ class PeachCameraView(
         }
     }
 
+    // the take's result goes to its start request; stopping only ends the writer
     fun stopRecording(requestId: Int) {
-        val entry = movie
-        if (entry == null || entry.stopId != null) {
-            emitRecording(requestId, error = "E_CAMERA_RECORD: Camera is not recording")
-            return
-        }
-        entry.stopId = requestId
-        val ready = entry.result
-        if (ready != null) finishRecording(entry, ready)
-        else entry.recording?.stop()
+        movie?.recording?.stop()
     }
 
+    // a take answers its start request twice: once started, then with the finished movie or error
     private fun finishRecording(entry: Movie, result: JSONObject) {
-        if (movie !== entry) {
-            entry.file.delete()
-            return
+        if (movie === entry) {
+            movie = null
+            restorePreview(entry)
         }
-        if (entry.recording != null) restorePreview(entry)
-        entry.recording = null
-        val id = entry.stopId
-        if (!entry.started) emitRecording(entry.startId, result)
-        if (id != null) emitRecording(id, result)
-        if (id != null || !entry.started) movie = null
-        else entry.result = result
+        if (!entry.started && !result.has("error")) emitRecording(entry.startId)
+        emitRecording(entry.startId, result)
     }
 
     private fun restorePreview(entry: Movie) {
@@ -383,7 +368,9 @@ class PeachCameraView(
 
     private fun readRecording(file: File, event: VideoRecordEvent.Finalize): JSONObject {
         try {
-            if (event.hasError()) throw IllegalStateException(event.cause?.message ?: "Video capture failed")
+            // a take the camera ended keeps what it recorded, like iOS's successfully finished interruption
+            if (event.hasError() && event.error != VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE)
+                throw IllegalStateException(event.cause?.message ?: "Video capture failed")
             MediaMetadataRetriever().use { reader ->
                 reader.setDataSource(file.absolutePath)
                 val width = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
@@ -493,10 +480,7 @@ class PeachCameraView(
     private fun releaseSession() {
         movie?.let { entry ->
             movie = null
-            if (entry.recording != null) entry.recording?.stop()
-            else entry.file.delete()
-            if (!entry.started) emitRecording(entry.startId, error = "E_CAMERA_INACTIVE: Camera stopped")
-            entry.stopId?.let { emitRecording(it, error = "E_CAMERA_INACTIVE: Camera stopped") }
+            entry.recording?.stop()
         }
         frameTap?.stop()
         frameTap = null

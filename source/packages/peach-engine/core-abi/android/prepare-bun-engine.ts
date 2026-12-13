@@ -33,7 +33,7 @@ const files = ['libbun.so', 'embed.h', 'jsc', 'compiler']
 
 function engineKey(target: AndroidRuntimeTarget) {
   const key = createHash('sha256').update(
-    `${revision}:${engines[target].build}:lto:${androidBunNdk}:llvm-23.1.1:qemu-user-10.2.1:bionic-api-37`,
+    `${revision}:${engines[target].build}:lto:trimmable:${androidBunNdk}:llvm-23.1.1:qemu-user-10.2.1:bionic-api-37`,
   )
   for (const input of linkInputs) key.update(input)
   return key.digest('hex')

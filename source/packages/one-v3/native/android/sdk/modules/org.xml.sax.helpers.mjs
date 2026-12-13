@@ -1,0 +1,11 @@
+import { javaClass } from 'one/android-runtime'
+export const AttributeListImpl = /* @__PURE__ */ javaClass("org.xml.sax.helpers.AttributeListImpl")
+export const AttributesImpl = /* @__PURE__ */ javaClass("org.xml.sax.helpers.AttributesImpl")
+export const DefaultHandler = /* @__PURE__ */ javaClass("org.xml.sax.helpers.DefaultHandler")
+export const LocatorImpl = /* @__PURE__ */ javaClass("org.xml.sax.helpers.LocatorImpl")
+export const NamespaceSupport = /* @__PURE__ */ javaClass("org.xml.sax.helpers.NamespaceSupport")
+export const ParserAdapter = /* @__PURE__ */ javaClass("org.xml.sax.helpers.ParserAdapter")
+export const ParserFactory = /* @__PURE__ */ javaClass("org.xml.sax.helpers.ParserFactory")
+export const XMLFilterImpl = /* @__PURE__ */ javaClass("org.xml.sax.helpers.XMLFilterImpl")
+export const XMLReaderAdapter = /* @__PURE__ */ javaClass("org.xml.sax.helpers.XMLReaderAdapter")
+export const XMLReaderFactory = /* @__PURE__ */ javaClass("org.xml.sax.helpers.XMLReaderFactory")

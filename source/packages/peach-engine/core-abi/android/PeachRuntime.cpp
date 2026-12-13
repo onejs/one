@@ -36,6 +36,7 @@
 #include "../../native/scene_table.h"
 #include "../closure/android-text.h"
 #include "PeachGPU.h"
+#include "PeachJava.h"
 #include <android/hardware_buffer_jni.h>
 #include <charconv>
 #include "PeachText.h"
@@ -211,6 +212,11 @@ struct Runtime {
   JSObjectRef gpuAPI = nullptr;
   JNIEnv* env = nullptr;
   jobject activity = nullptr;
+  // the process's PeachHost: services, storage and the runtime timer answer there,
+  // with or without an activity
+  jobject host = nullptr;
+  // started by a background job, before any activity attached a window
+  bool headless = false;
   jmethodID scheduleDisplay = nullptr, publish = nullptr, loadImage = nullptr;
   jmethodID stepFrameScroll = nullptr, finishDisplayFrame = nullptr;
   jmethodID platformAttachments = nullptr;
@@ -235,8 +241,7 @@ struct Runtime {
   jmethodID copySelection = nullptr;
   jmethodID materialColor = nullptr;
   jmethodID appInfo = nullptr, androidStorage = nullptr;
-  jmethodID speechCapability = nullptr, motionAvailability = nullptr, secureStore = nullptr;
-  jmethodID fileSystem = nullptr, audio = nullptr;
+  jmethodID speechCapability = nullptr, motionAvailability = nullptr, serviceSync = nullptr;
   jmethodID localAuthenticationStatus = nullptr, authenticateLocally = nullptr;
   jmethodID passkeysAvailable = nullptr, performPasskey = nullptr;
   jmethodID notificationsCommand = nullptr, requestNotificationPermission = nullptr;
@@ -263,7 +268,7 @@ struct Runtime {
   jmethodID configureKotlinSource = nullptr;
   jmethodID configurePager = nullptr, commandPager = nullptr;
   jmethodID configureCamera = nullptr, cameraCommand = nullptr, showShaderEffect = nullptr, applyCameraZoom = nullptr;
-  jmethodID configureVideo = nullptr;
+  jmethodID configureVideo = nullptr, configureMap = nullptr;
   jmethodID configureViewFeedback = nullptr, updateViewHotspot = nullptr, setViewPressed = nullptr;
   jmethodID configureWebView = nullptr, commandWebView = nullptr;
   jmethodID statusBar = nullptr, embeddedAssetURL = nullptr, accessibilityInfo = nullptr;
@@ -1046,6 +1051,19 @@ struct Runtime {
     invoke("peachGesturePointer", 4, args);
   }
 
+  // the metrics the app's root reads as it creates its surface
+  void publishDeviceGlobal() {
+    const auto state = viewport();
+    set(context, state, "personality", number(device.personality));
+    set(context, state, "safeTop", number(device.safe_top));
+    set(context, state, "safeRight", number(device.safe_right));
+    set(context, state, "safeBottom", number(device.safe_bottom));
+    set(context, state, "safeLeft", number(device.safe_left));
+    set(context, state, "dark", JSValueMakeBoolean(context, device.dark));
+    set(context, state, "cornerRadii", cornerRadii());
+    set(context, JSContextGetGlobalObject(context), "peachDevice", state);
+  }
+
   bool start(bool hasHingeSensor, float hingeAngle) {
     static const char* const argv[] = {"one", nullptr};
     context = peach::createBunContext(1, argv);
@@ -1062,11 +1080,12 @@ struct Runtime {
     };
     loopHost.scheduleRuntime = [](void* user, double delay) {
       auto& runtime = *static_cast<Runtime*>(user);
-      if (runtime.activity) runtime.env->CallVoidMethod(runtime.activity, runtime.scheduleRuntimeTimer, delay);
+      runtime.env->CallVoidMethod(runtime.host, runtime.scheduleRuntimeTimer, delay);
     };
     loopHost.turn = [](void* user, double) {
       auto& runtime = *static_cast<Runtime*>(user);
-      runtime.scrolling = runtime.env->CallBooleanMethod(runtime.activity, runtime.stepFrameScroll) == JNI_TRUE;
+      runtime.scrolling = runtime.activity &&
+          runtime.env->CallBooleanMethod(runtime.activity, runtime.stepFrameScroll) == JNI_TRUE;
       runtime.runHostTasks();
       if (runtime.core && runtime.surface) runtime.attachDrawn();
       runtime.sampleValues();
@@ -1121,17 +1140,11 @@ struct Runtime {
         static_cast<Runtime*>(user)->gesturePointers(recognizer, phase, points, count, contentTouch != 0);
       }};
     if (peach_core_set_gesture_host(core, &gestures) != PEACH_OK) return false;
-    if (peachAndroidTextInstall(core, env, activity) != PEACH_OK) return false;
+    // a headless start installs text when the first activity attaches
+    if (activity && peachAndroidTextInstall(core, env, activity) != PEACH_OK) return false;
     const auto global = JSContextGetGlobalObject(context);
-    const auto state = viewport();
-    set(context, state, "personality", number(device.personality));
-    set(context, state, "safeTop", number(device.safe_top));
-    set(context, state, "safeRight", number(device.safe_right));
-    set(context, state, "safeBottom", number(device.safe_bottom));
-    set(context, state, "safeLeft", number(device.safe_left));
-    set(context, state, "dark", JSValueMakeBoolean(context, device.dark));
-    set(context, state, "cornerRadii", cornerRadii());
-    set(context, global, "peachDevice", state);
+    publishDeviceGlobal();
+    if (headless) set(context, global, "peachHeadless", JSValueMakeBoolean(context, true));
     const auto proxy = JSObjectMake(context, nullptr, nullptr);
     set(context, global, "nativeModuleProxy", proxy);
     {
@@ -1190,7 +1203,7 @@ struct Runtime {
       set(context, proxy, "PeachFontMetrics", fontMetrics);
     }
 #ifdef PEACH_ANDROID_SQLITE
-    const auto directories = static_cast<jobjectArray>(env->CallObjectMethod(activity, sqlitePaths));
+    const auto directories = static_cast<jobjectArray>(env->CallObjectMethod(host, sqlitePaths));
     if (!directories) return false;
     std::array<std::string, 3> paths;
     for (size_t i = 0; i < paths.size(); i++) {
@@ -1216,6 +1229,12 @@ struct Runtime {
     const auto klass = JSClassCreate(&definition);
     set(context, global, "__peachCall", JSObjectMake(context, klass, this));
     JSClassRelease(klass);
+    peach::java::install(env, {
+      context, vm, this,
+      [](void* user) { return static_cast<Runtime*>(user)->activity; },
+      [](void* user, JSValueRef error) { static_cast<Runtime*>(user)->reportException(error); },
+      [](void* user) { host::loopRuntimeTurn(static_cast<Runtime*>(user)->loop.get()); },
+    });
     peachInstallValues(context, core, peachAndroidVectorText);
     peach::world::jsc::install(context, core);
     peach::installSchedulerPolicy(context);
@@ -1592,10 +1611,9 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     return result;
   }
   if (op == "androidNativeSourceCall") {
-    if (!activity) return JSValueMakeBoolean(context, false);
     const auto payload = javaString(env, context, arg(2), error);
     if (!payload) return JSValueMakeBoolean(context, false);
-    const bool accepted = env->CallBooleanMethod(activity, callNativeSource,
+    const bool accepted = env->CallBooleanMethod(host, callNativeSource,
         static_cast<jint>(value(1)), payload);
     env->DeleteLocalRef(payload);
     return JSValueMakeBoolean(context, accepted);
@@ -1825,6 +1843,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       case peach_container::kAndroidProgressBar: method = configureProgress; break;
       case peach_container::kAndroidRefresh: method = configureRefresh; break;
       case peach_container::kAndroidVideo: method = configureVideo; break;
+      case peach_container::kAndroidMap: method = configureMap; break;
       case peach_container::kAndroidWebView: method = configureWebView; break;
       case peach_container::kAndroidDOMPresentation: method = configureDOMPresentation; break;
       case peach_container::kAndroidSheet: method = configureSheet; break;
@@ -2049,8 +2068,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     if (url) env->DeleteLocalRef(url);
     return JSValueMakeBoolean(context, handled);
   }
-  if (op == "androidAppInfo" && activity) {
-    const auto fields = static_cast<jobjectArray>(env->CallObjectMethod(activity, appInfo));
+  if (op == "androidAppInfo") {
+    const auto fields = static_cast<jobjectArray>(env->CallObjectMethod(host, appInfo));
     const auto info = JSObjectMake(context, nullptr, nullptr);
     constexpr std::array keys{"version", "build", "applicationId"};
     for (size_t index = 0; index < keys.size(); index++) {
@@ -2068,13 +2087,13 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     env->DeleteLocalRef(family);
     return JSValueMakeBoolean(context, loaded);
   }
-  if (op == "androidStorage" && activity) {
+  if (op == "androidStorage") {
     const auto method = javaString(env, context, arg(1), error);
     if (!method) return result;
     const auto key = count > 2 ? javaString(env, context, arg(2), error) : nullptr;
     const auto value = count > 3 ? javaString(env, context, arg(3), error) : nullptr;
     const auto response = *error ? nullptr : static_cast<jstring>(
-        env->CallObjectMethod(activity, androidStorage, method, key, value));
+        env->CallObjectMethod(host, androidStorage, method, key, value));
     env->DeleteLocalRef(method);
     if (key) env->DeleteLocalRef(key);
     if (value) env->DeleteLocalRef(value);
@@ -2087,16 +2106,16 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     env->DeleteLocalRef(response);
     return data ? data : result;
   }
-  if ((op == "androidSecureStore" || op == "androidFileSystem" || op == "androidAudio") &&
-      activity) {
-    const auto hostMethod = op == "androidSecureStore" ? secureStore
-        : op == "androidFileSystem" ? fileSystem : audio;
-    const auto method = javaString(env, context, arg(1), error);
-    if (!method) return result;
-    const auto options = count > 2 ? javaString(env, context, arg(2), error) : nullptr;
+  // a synchronous One service call: (service, method, options JSON) to a {value} or {error} reply
+  if (op == "androidServiceSync") {
+    const auto service = javaString(env, context, arg(1), error);
+    if (!service) return result;
+    const auto method = javaString(env, context, arg(2), error);
+    const auto options = *error ? nullptr : javaString(env, context, arg(3), error);
     const auto reply = *error ? nullptr : static_cast<jstring>(
-        env->CallObjectMethod(activity, hostMethod, method, options));
-    env->DeleteLocalRef(method);
+        env->CallObjectMethod(host, serviceSync, service, method, options));
+    env->DeleteLocalRef(service);
+    if (method) env->DeleteLocalRef(method);
     if (options) env->DeleteLocalRef(options);
     if (env->ExceptionCheck()) env->ExceptionClear();
     if (!reply) {
@@ -2663,7 +2682,6 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.scheduleDisplay = env->GetMethodID(type, "scheduleDisplay", "(D)V");
     runtime.stepFrameScroll = env->GetMethodID(type, "stepFrameScroll", "()Z");
     runtime.finishDisplayFrame = env->GetMethodID(type, "finishDisplayFrame", "(D)Z");
-    runtime.scheduleRuntimeTimer = env->GetMethodID(type, "scheduleRuntimeTimer", "(D)V");
     runtime.configureGPU = env->GetMethodID(type, "configureGPU", "(J)V");
     runtime.isShaderVisible = env->GetMethodID(type, "isShaderVisible", "(J)Z");
     runtime.captureSkinRipple = env->GetMethodID(type, "captureSkinRipple", "(Ljava/lang/String;D)V");
@@ -2677,7 +2695,6 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.scheduleMeasurements = env->GetMethodID(type, "scheduleMeasurements", "()V");
     runtime.loadImage = env->GetMethodID(type, "loadImage", "(ILjava/lang/String;)V");
     runtime.requestImage = env->GetMethodID(type, "requestImage", "(ILjava/lang/String;Ljava/lang/String;Z)V");
-    runtime.callNativeSource = env->GetMethodID(type, "callNativeSource", "(ILjava/lang/String;)Z");
 #ifdef PEACH_ANDROID_DRAWING
     runtime.configureDrawing = env->GetMethodID(type, "configureDrawing", "(JZ)V");
     runtime.invalidateDrawing = env->GetMethodID(type, "invalidateDrawing", "(J)V");
@@ -2690,17 +2707,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.openFile = env->GetMethodID(type, "openFile",
         "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.materialColor = env->GetMethodID(type, "materialColor", "(Ljava/lang/String;ZZ)Ljava/lang/String;");
-    runtime.appInfo = env->GetMethodID(type, "appInfo", "()[Ljava/lang/String;");
-    runtime.androidStorage = env->GetMethodID(type, "androidStorage",
-        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.speechCapability = env->GetMethodID(type, "speechCapability", "(Z)I");
     runtime.motionAvailability = env->GetMethodID(type, "motionAvailability", "()I");
-    runtime.secureStore = env->GetMethodID(type, "secureStore",
-        "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
-    runtime.fileSystem = env->GetMethodID(type, "androidFileSystem",
-        "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
-    runtime.audio = env->GetMethodID(type, "androidAudio",
-        "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.localAuthenticationStatus = env->GetMethodID(type, "localAuthenticationStatus", "()Ljava/lang/String;");
     runtime.authenticateLocally = env->GetMethodID(type, "authenticateLocally", "(Ljava/lang/String;)Z");
     runtime.passkeysAvailable = env->GetMethodID(type, "passkeysAvailable", "()Z");
@@ -2748,6 +2756,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.applyCameraZoom = env->GetMethodID(type, "applyCameraZoom", "(JD)V");
     runtime.cameraCommand = env->GetMethodID(type, "cameraCommand", "(JLjava/lang/String;Ljava/lang/String;)V");
     runtime.configureVideo = env->GetMethodID(type, "configureVideo", "(J[B)V");
+    runtime.configureMap = env->GetMethodID(type, "configureMap", "(J[B)V");
     runtime.configureScrollMarker = env->GetMethodID(type, "configureScrollMarker", "(J)V");
     runtime.configureReservedRegions = env->GetMethodID(type, "configureReservedRegions", "(J)V");
     runtime.configureSheet = env->GetMethodID(type, "configureSheet", "(J[B)V");
@@ -2768,9 +2777,6 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.accessibilityInfo = env->GetMethodID(type, "androidAccessibilityInfo",
         "(Ljava/lang/String;DLjava/lang/String;)D");
     runtime.launchScreen = env->GetMethodID(type, "launchScreen", "(ZZ)V");
-#ifdef PEACH_ANDROID_SQLITE
-    runtime.sqlitePaths = env->GetMethodID(type, "sqlitePaths", "()[Ljava/lang/String;");
-#endif
     env->DeleteLocalRef(type);
     for (const auto& [node, options] : runtime.scrollOptions)
       runtime.publishScrollOptions(node, &options);
@@ -2813,6 +2819,18 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
       return;
     }
   } else {
+    // a runtime a background job started opens its window: the root it deferred starts now
+    if (runtime.headless) {
+      runtime.headless = false;
+      if (peachAndroidTextInstall(runtime.core, env, activity) != PEACH_OK) {
+        if (!env->ExceptionCheck())
+          env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "One could not install Android text");
+        return;
+      }
+      runtime.publishDeviceGlobal();
+      runtime.invoke("peachAttachScene", 0, nullptr);
+      host::loopRuntimeTurn(runtime.loop.get());
+    }
     if (runtime.surface) {
       peach_css_set_reduced_motion(runtime.core, runtime.reducedMotion);
       if (contrastChanged)
@@ -3042,9 +3060,41 @@ host::FrameResult Runtime::mountFrame(double time) {
   return {status, next, peach_core_pending_events(core) != 0};
 }
 
-extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_runRuntimeTasks(
-    JNIEnv* env, jobject activity) {
-  if (env->IsSameObject(runtime.activity, activity)) runtime.runRuntimeTasks();
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachHost_runRuntimeTasks(JNIEnv*, jclass) {
+  if (runtime.context) runtime.runRuntimeTasks();
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachHost_bind(JNIEnv* env, jobject host) {
+  env->GetJavaVM(&runtime.vm);
+  runtime.host = env->NewGlobalRef(host);
+  const auto type = env->GetObjectClass(host);
+  runtime.scheduleRuntimeTimer = env->GetMethodID(type, "scheduleRuntimeTimer", "(D)V");
+  runtime.callNativeSource = env->GetMethodID(type, "callNativeSource", "(ILjava/lang/String;)Z");
+  runtime.serviceSync = env->GetMethodID(type, "serviceSync",
+      "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+  runtime.appInfo = env->GetMethodID(type, "appInfo", "()[Ljava/lang/String;");
+  runtime.androidStorage = env->GetMethodID(type, "androidStorage",
+      "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+#ifdef PEACH_ANDROID_SQLITE
+  runtime.sqlitePaths = env->GetMethodID(type, "sqlitePaths", "()[Ljava/lang/String;");
+#endif
+  env->DeleteLocalRef(type);
+}
+
+// runs the app's program with no window, as iOS does for a background launch: the
+// native setup file defines its handlers, and the root waits for an activity
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachHost_startHeadless(
+    JNIEnv* env, jobject, jboolean dark) {
+  if (runtime.context) return JNI_TRUE;
+  runtime.env = env;
+  runtime.headless = true;
+  runtime.windowHeight = runtime.measuredHeight = 1;
+  runtime.device = {PEACH_PERSONALITY_ANDROID, 1, 1, 1, 0, 0, 0, 0, static_cast<bool>(dark)};
+  if (!runtime.start(false, 0) || !runtime.registerRuntimeTasks()) {
+    __android_log_write(ANDROID_LOG_ERROR, "One", "the headless One runtime did not start");
+    return JNI_FALSE;
+  }
+  return JNI_TRUE;
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverLink(
@@ -3560,8 +3610,6 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverConta
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_detach(
     JNIEnv* env, jobject activity) {
   if (!env->IsSameObject(runtime.activity, activity)) return;
-  ALooper_removeFd(ALooper_forThread(), runtime.taskPollFd);
-  runtime.taskPollFd = -1;
   const peach_rect hidden{};
   peach_keyboard_update(runtime.core, &hidden, 0);
   runtime.layoutKeyboardHeight = runtime.settledKeyboardHeight = runtime.keyboardProgress = 0;
@@ -3740,9 +3788,9 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverImage
   host::loopRuntimeTurn(runtime.loop.get());
 }
 
-extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverNativeSourceReply(
-    JNIEnv* env, jobject activity, jint request, jstring result, jstring error) {
-  if (!env->IsSameObject(runtime.activity, activity)) return;
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachHost_deliverNativeSourceReply(
+    JNIEnv* env, jclass, jint request, jstring result, jstring error) {
+  if (!runtime.context) return;
   auto context = runtime.context;
   const JSValueRef args[] = {runtime.number(request),
       result ? jsString(env, context, result) : JSValueMakeNull(context),
@@ -3751,9 +3799,9 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverNativ
   host::loopRuntimeTurn(runtime.loop.get());
 }
 
-extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverNativeSourceEvent(
-    JNIEnv* env, jobject activity, jstring channel, jstring payload) {
-  if (!env->IsSameObject(runtime.activity, activity)) return;
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachHost_deliverNativeSourceEvent(
+    JNIEnv* env, jclass, jstring channel, jstring payload) {
+  if (!runtime.context) return;
   auto context = runtime.context;
   const JSValueRef args[] = {jsString(env, context, channel), jsString(env, context, payload)};
   runtime.invoke("peachAndroidNativeSourceEvent", 2, args);

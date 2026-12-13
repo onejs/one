@@ -405,21 +405,18 @@ private final class CameraPhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate
 
   private final class MovieRecording: NSObject, AVCaptureFileOutputRecordingDelegate, @unchecked Sendable {
     let startId: Int
-    let generation: Int
     let session: AVCaptureSession
     let output: AVCaptureMovieFileOutput
     let audio: AVCaptureDeviceInput?
     weak var owner: OneNativeCameraView?
-    var stopId: Int?
+    var stopping = false
     var started = false
-    var result: Result<SavedRecording, CaptureFailure>?
 
     init(
-      startId: Int, generation: Int, session: AVCaptureSession, output: AVCaptureMovieFileOutput,
+      startId: Int, session: AVCaptureSession, output: AVCaptureMovieFileOutput,
       audio: AVCaptureDeviceInput?, owner: OneNativeCameraView
     ) {
       self.startId = startId
-      self.generation = generation
       self.session = session
       self.output = output
       self.audio = audio
@@ -432,8 +429,8 @@ private final class CameraPhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate
       guard let owner else { return }
       owner.sessionQueue.async {
         self.started = true
-        owner.emitRecording(self.startId, generation: self.generation)
-        if self.stopId != nil || owner.recordingId != self.startId { self.output.stopRecording() }
+        owner.emitRecording(self.startId)
+        if self.stopping { self.output.stopRecording() }
       }
     }
 
@@ -461,18 +458,18 @@ private final class CameraPhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate
   public func startRecording(_ requestId: Int, audio: Bool) {
     let current = generation
     guard sessionReady, let coordinator = rotationCoordinator else {
-      emitRecording(requestId, generation: current, error: "E_CAMERA_NOT_READY: Camera is not ready")
+      emitRecording(requestId, error: "E_CAMERA_NOT_READY: Camera is not ready")
       return
     }
     let angle = coordinator.videoRotationAngleForHorizonLevelCapture
     let start = { [weak self] (allowed: Bool) in
       guard let self else { return }
       guard self.generation == current else {
-        self.emitRecording(requestId, generation: nil, error: "E_CAMERA_INACTIVE: Camera stopped")
+        self.emitRecording(requestId, error: "E_CAMERA_INACTIVE: Camera stopped")
         return
       }
       guard allowed else {
-        self.emitRecording(requestId, generation: current, error: "E_CAMERA_AUDIO_PERMISSION: Microphone access is required")
+        self.emitRecording(requestId, error: "E_CAMERA_AUDIO_PERMISSION: Microphone access is required")
         return
       }
       self.sessionQueue.async {
@@ -492,7 +489,7 @@ private final class CameraPhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate
 
   private func beginRecording(_ id: Int, generation: Int, audio: Bool, angle: CGFloat) {
     guard let session, session.isRunning, sessionGeneration == generation, recordingId == nil else {
-      emitRecording(id, generation: nil, error: "E_CAMERA_RECORD: Camera is unavailable or already recording")
+      emitRecording(id, error: "E_CAMERA_RECORD: Camera is unavailable or already recording")
       return
     }
     do {
@@ -502,7 +499,7 @@ private final class CameraPhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate
       var microphone: AVCaptureDeviceInput?
       if audio {
         guard let device = AVCaptureDevice.default(for: .audio) else {
-          emitRecording(id, generation: generation, error: "E_CAMERA_RECORD: No microphone is available")
+          emitRecording(id, error: "E_CAMERA_RECORD: No microphone is available")
           return
         }
         microphone = try AVCaptureDeviceInput(device: device)
@@ -510,14 +507,14 @@ private final class CameraPhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate
       session.beginConfiguration()
       if let microphone, !session.canAddInput(microphone) {
         session.commitConfiguration()
-        emitRecording(id, generation: generation, error: "E_CAMERA_RECORD: The session cannot add audio")
+        emitRecording(id, error: "E_CAMERA_RECORD: The session cannot add audio")
         return
       }
       if let microphone { session.addInput(microphone) }
       guard session.canAddOutput(output) else {
         if let microphone { session.removeInput(microphone) }
         session.commitConfiguration()
-        emitRecording(id, generation: generation, error: "E_CAMERA_RECORD: The session cannot record video")
+        emitRecording(id, error: "E_CAMERA_RECORD: The session cannot record video")
         return
       }
       session.addOutput(output)
@@ -531,72 +528,46 @@ private final class CameraPhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate
       }
       session.commitConfiguration()
       let movie = MovieRecording(
-        startId: id, generation: generation, session: session, output: output,
+        startId: id, session: session, output: output,
         audio: microphone, owner: self
       )
       recordings[id] = movie
       recordingId = id
       output.startRecording(to: file, recordingDelegate: movie)
     } catch {
-      emitRecording(id, generation: generation, error: "E_CAMERA_RECORD: \(error.localizedDescription)")
+      emitRecording(id, error: "E_CAMERA_RECORD: \(error.localizedDescription)")
     }
   }
 
+  // the take's result goes to its start request; stopping only ends the writer
   public func stopRecording(_ requestId: Int) {
-    let current = generation
     sessionQueue.async {
-      guard let id = self.recordingId, let movie = self.recordings[id], movie.stopId == nil else {
-        self.emitRecording(requestId, generation: current, error: "E_CAMERA_RECORD: Camera is not recording")
-        return
-      }
-      movie.stopId = requestId
-      if let result = movie.result {
-        self.finishRecording(movie, result: result)
-      } else if movie.started {
-        movie.output.stopRecording()
-      }
+      guard let id = self.recordingId, let movie = self.recordings[id] else { return }
+      self.stopMovie(movie)
     }
   }
 
+  private func stopMovie(_ movie: MovieRecording) {
+    movie.stopping = true
+    if movie.started { movie.output.stopRecording() }
+  }
+
+  // a take answers its start request twice: once started, then with the finished movie or error
   private func finishRecording(_ movie: MovieRecording, result: Result<SavedRecording, CaptureFailure>) {
-    guard recordingId == movie.startId else {
-      recordings[movie.startId] = nil
-      if case .success(let saved) = result, let url = URL(string: saved.uri) {
-        try? FileManager.default.removeItem(at: url)
-      }
-      return
-    }
-    if !movie.started {
-      switch result {
-      case .success:
-        emitRecording(movie.startId, generation: movie.generation)
-      case .failure(let error):
-        emitRecording(movie.startId, generation: movie.generation, error: "E_CAMERA_RECORD: \(error.message)")
-        if movie.stopId == nil {
-          recordingId = nil
-          recordings[movie.startId] = nil
-          return
-        }
-      }
-    }
-    let reply = movie.stopId
-    guard let reply else {
-      movie.result = result
-      return
-    }
     recordingId = nil
     recordings[movie.startId] = nil
     switch result {
-    case .success(let saved): emitRecording(reply, generation: movie.generation, saved: saved)
-    case .failure(let error): emitRecording(reply, generation: movie.generation, error: "E_CAMERA_RECORD: \(error.message)")
+    case .success(let saved):
+      if !movie.started { emitRecording(movie.startId) }
+      emitRecording(movie.startId, saved: saved)
+    case .failure(let error):
+      emitRecording(movie.startId, error: "E_CAMERA_RECORD: \(error.message)")
     }
   }
 
-  private func emitRecording(
-    _ id: Int, generation: Int?, saved: SavedRecording? = nil, error: String = ""
-  ) {
+  private func emitRecording(_ id: Int, saved: SavedRecording? = nil, error: String = "") {
     DispatchQueue.main.async { [weak self] in
-      guard let self, generation == nil || self.generation == generation else { return }
+      guard let self else { return }
       self.onRecording?(id, saved?.uri ?? "", saved?.duration ?? 0, saved?.width ?? 0, saved?.height ?? 0, error)
     }
   }
@@ -847,13 +818,7 @@ private final class CameraPhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate
   }
 
   private func stopCapture() {
-    if let id = recordingId, let movie = recordings[id] {
-      recordingId = nil
-      if !movie.started { emitRecording(id, generation: nil, error: "E_CAMERA_INACTIVE: Camera stopped") }
-      if let stop = movie.stopId { emitRecording(stop, generation: nil, error: "E_CAMERA_INACTIVE: Camera stopped") }
-      if let result = movie.result { finishRecording(movie, result: result) }
-      else if movie.started { movie.output.stopRecording() }
-    }
+    if let id = recordingId, let movie = recordings[id] { stopMovie(movie) }
     session?.stopRunning()
     frameTap?.clear()
     session = nil

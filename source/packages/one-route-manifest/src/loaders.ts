@@ -43,7 +43,7 @@ export type LoaderResult =
     }
 
 const searchKey = '__one_search'
-const loaderSuffix = /_(?:(\d+)_)?vxrn_loader\.js$|_vxrn_loader(\.native)\.js$/
+const loaderSuffix = /_(?:(\d+)_)?vxrn_loader\.js$|_vxrn_loader(\.native)\.json$/
 const loaderDirectory = /^\/(?:_one\/)?assets\//
 
 export function encodeReservedFilenameChars(path: string) {
@@ -86,7 +86,7 @@ export function loaderRequestPath({
   const token = refetch === undefined ? '' : `_refetch_${refetch}_`
   const suffix =
     native && !development && refetch === undefined
-      ? '_vxrn_loader.native.js'
+      ? '_vxrn_loader.native.json'
       : `_${cacheKey}_vxrn_loader.js`
   const query = new URLSearchParams()
   if (search) query.set(searchKey, search.replace(/^\?/, ''))
@@ -181,7 +181,8 @@ export function brandLoaderJSX<T extends object>(envelope: T): T {
   return Object.defineProperty(envelope, loaderJSXBrand, { value: true })
 }
 
-export function jsonExpression(value: unknown, inline = false) {
+// JSON for a value, with the paths of the loader JSX envelopes in it, whose brand JSON drops
+function loaderJSON(value: unknown) {
   const ancestry: { key: string; value: object }[] = []
   const envelopes: string[][] = []
   const json = JSON.stringify(value, function (this: object, key, item: unknown) {
@@ -195,6 +196,11 @@ export function jsonExpression(value: unknown, inline = false) {
     ancestry.push({ key, value: item })
     return item
   })
+  return { json, envelopes }
+}
+
+export function jsonExpression(value: unknown, inline = false) {
+  const { json, envelopes } = loaderJSON(value)
   let code = (json ?? 'undefined').replace(/([{,])"__proto__":/g, '$1["__proto__"]:')
   if (envelopes.length) {
     code =
@@ -211,9 +217,42 @@ export function jsonExpression(value: unknown, inline = false) {
   return inline ? code.replaceAll('<', '\\u003c') : code
 }
 
-export function loaderModuleSource(result: LoaderResult, native = false) {
-  const declaration = native ? 'exports.loader=function()' : 'export function loader()'
-  return declaration + '{return ' + jsonExpression(frameLoaderResult(result)) + '}'
+export function loaderModuleSource(result: LoaderResult) {
+  return (
+    'export function loader(){return ' + jsonExpression(frameLoaderResult(result)) + '}'
+  )
+}
+
+// the JSON a static export writes beside a loader module, at the path native clients request
+export function nativeLoaderFile(loaderPath: string) {
+  return loaderPath.replace(/_\d+_vxrn_loader\.js$/, '_vxrn_loader.native.json')
+}
+
+// a native client reads its loader result as JSON, so it never evaluates server code
+export function nativeLoaderSource(result: LoaderResult) {
+  const { json, envelopes } = loaderJSON(frameLoaderResult(result))
+  return `{"frame":${json},"jsx":${JSON.stringify(envelopes)}}`
+}
+
+export function readNativeLoader(text: string): unknown {
+  const body: unknown = JSON.parse(text)
+  if (typeof body !== 'object' || body === null)
+    throw new Error('Invalid One loader response')
+  const frame: unknown = Reflect.get(body, 'frame')
+  const jsx: unknown = Reflect.get(body, 'jsx') ?? []
+  if (!Array.isArray(jsx)) throw new Error('Invalid One loader response')
+  for (const path of jsx) {
+    let node: unknown = frame
+    for (const key of Array.isArray(path) ? path : [])
+      node =
+        typeof node === 'object' && node !== null
+          ? Reflect.get(node, String(key))
+          : undefined
+    if (typeof node !== 'object' || node === null)
+      throw new Error('Invalid One loader response')
+    brandLoaderJSX(node)
+  }
+  return frame
 }
 
 export function routeLoaderData(

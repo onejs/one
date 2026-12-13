@@ -23,7 +23,8 @@ import {
 import { oneNativeSources } from '../../../one-native-engine/src/serviceGraph'
 import { hashTree, storedModule } from '../build/store'
 import { androidControlSources, stageAndroidControlSources } from './control-sources'
-import { androidGradle } from './nitro-packages'
+import { androidServicesGradle } from './nitro-packages'
+import { androidSdk } from './sdk'
 import type { AndroidModuleInputs } from '../../../one-native-engine/src/androidModuleInputs'
 
 const archiveName = 'native-sources-release.aar'
@@ -183,8 +184,7 @@ export async function buildAndroidKotlinSources({
   if (sources.length === 0 && !appModules) throw new Error('no Kotlin sources to compile')
   if (installed && !appModules)
     throw new Error('an installed Kotlin build needs app module inputs')
-  const sdk = process.env.ANDROID_HOME
-  if (!sdk) throw new Error('source the Android SDK environment first')
+  const sdk = androidSdk()
   const root = resolve(app)
   const appRequire = createRequire(join(root, 'package.json'))
   const reactNative = appModules
@@ -208,6 +208,15 @@ export async function buildAndroidKotlinSources({
       )
   const services = join(import.meta.dirname, 'services')
   const template = join(import.meta.dirname, 'native-sources')
+  if (appModules && !installed) {
+    interfaces.push(
+      {
+        file: 'PlayBilling.kt',
+        path: join(android, 'services/kotlin/dev/onejs/store/PlayBilling.kt'),
+      },
+      { file: 'OnePurchases.kt', path: join(template, 'OnePurchases.kt') },
+    )
+  }
   const authored = sources.map((file) => resolve(file)).sort()
   const generated = new Map<string, string>()
   const compiled: KotlinSource[] = []
@@ -257,12 +266,7 @@ export async function buildAndroidKotlinSources({
   for (const file of authored)
     hash.update(relative(root, file)).update('\0').update(readFileSync(file))
   for (const [file, source] of generated) hash.update(file).update('\0').update(source)
-  // the services build's Android Gradle plugin needs Gradle 9.5, newer than
-  // the version React Native's Kotlin plugin builds with
-  const gradle = await androidGradle(
-    '9.5.0',
-    '553c78f50dafcd54d65b9a444649057857469edf836431389695608536d6b746',
-  )
+  const gradle = await androidServicesGradle()
   const buildInto = async (cache: string) => {
     const project = mkdtempSync(join(cache, 'gradle-'))
     try {

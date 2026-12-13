@@ -5,9 +5,10 @@ description: Read the connection type and whether the device is online, and hear
 
 `One.Network` tells you how the device is connected right now (Wi-Fi,
 cellular, Ethernet, or not at all) and calls you back when that changes. On
-iOS and macOS it uses `NWPathMonitor`; on web, `navigator.onLine` and the
-`online` and `offline` events. Android and Linux have no implementation:
-`One.Network` and `useNetworkState` are missing there.
+iOS and macOS it uses `NWPathMonitor`; on Android, `ConnectivityManager`
+and its network callbacks; on web, `navigator.onLine` and the `online` and
+`offline` events. Linux has no implementation: `One.Network` and
+`useNetworkState` are missing there.
 
 Use it to show an offline state, hold work until a connection returns, or
 save large downloads for Wi-Fi. It reports what the system knows about the

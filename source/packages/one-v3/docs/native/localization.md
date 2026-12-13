@@ -9,7 +9,7 @@ the `useLocales` and `useCalendars` hooks return the same values and
 update when the user changes language, region or time zone. No
 permission is needed.
 
-It works on iOS, macOS and web. Android and Linux have no implementation:
+It works on iOS, macOS, Android and web. Linux has no implementation:
 `One.Localization` and both hooks are missing there.
 
 ## Usage

@@ -1,0 +1,10 @@
+import { javaClass } from 'one/android-runtime'
+export const ApnSetting = /* @__PURE__ */ javaClass("android.telephony.data.ApnSetting")
+export const ApnSetting_Builder = /* @__PURE__ */ javaClass("android.telephony.data.ApnSetting$Builder")
+export const NetworkSliceInfo = /* @__PURE__ */ javaClass("android.telephony.data.NetworkSliceInfo")
+export const NetworkSliceInfo_Builder = /* @__PURE__ */ javaClass("android.telephony.data.NetworkSliceInfo$Builder")
+export const NetworkSlicingConfig = /* @__PURE__ */ javaClass("android.telephony.data.NetworkSlicingConfig")
+export const RouteSelectionDescriptor = /* @__PURE__ */ javaClass("android.telephony.data.RouteSelectionDescriptor")
+export const TrafficDescriptor = /* @__PURE__ */ javaClass("android.telephony.data.TrafficDescriptor")
+export const TrafficDescriptor_Builder = /* @__PURE__ */ javaClass("android.telephony.data.TrafficDescriptor$Builder")
+export const UrspRule = /* @__PURE__ */ javaClass("android.telephony.data.UrspRule")

@@ -11,7 +11,10 @@ first.
 On iOS it presents `UIPrintInteractionController`; on macOS it runs a
 PDFKit print operation. On web `isAvailable()` resolves `false` and
 `printPdf` rejects (`window.print` prints the current page, not a PDF).
-Android and Linux have no implementation: `One.Print` is missing there.
+On Android it opens the system print dialog through `PrintManager`, and
+`completed` is `false` when the person backs out before the job reaches
+the print spooler. Linux has no implementation: `One.Print` is missing
+there.
 
 ## Usage
 

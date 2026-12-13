@@ -1,26 +1,31 @@
 import { existsSync, readdirSync, realpathSync } from 'node:fs'
-import { basename, extname, join, resolve } from 'node:path'
+import { extname, join, resolve } from 'node:path'
 import { loadOneOptions } from '@one/bundler/project-options'
 import { androidModuleInputs } from '../../../one-native-engine/src/androidModuleInputs'
-import { androidPushConfig } from '../../../one-v3/src/build/android/androidAppShell'
 import { androidKotlinSourceFiles } from '../../../one-v3/src/build/android/androidKotlinRoutes'
 import { androidCredentialArchives, androidEffectArchives } from './archive-inputs'
 import {
   androidAppNativeSources,
+  androidConfiguredServices,
   androidHostJavaSources,
+  androidLinkedServices,
   androidNoNativeSources,
+  androidLinkedArchives,
   packageAndroidHost,
 } from './host-apk'
 import {
   androidModuleArchiveDirectory,
   buildAndroidKotlinSources,
 } from './native-sources'
-import { androidServiceLibraries, firebaseMessaging, genaiPrompt } from './service-inputs'
+import { androidServiceLibraries } from './service-inputs'
 
 const args = process.argv.slice(2)
 const unsigned = args.includes('--unsigned')
+const omitted = new Set(
+  args.filter((arg) => arg.startsWith('--omit=')).map((arg) => arg.slice(7)),
+)
 const [app, inputs, activity, apk, ...javaInputs] = args.filter(
-  (arg) => arg !== '--unsigned',
+  (arg) => arg !== '--unsigned' && !arg.startsWith('--omit='),
 )
 if (!app || !inputs || !activity || !apk)
   throw new Error(
@@ -37,11 +42,19 @@ const jars: string[] = []
 const archives: string[] = []
 const oneActivity = activity === 'dev.peach.core.PeachOneActivity'
 const reactActivity = oneActivity || activity === 'dev.peach.core.PeachReactActivity'
-const peachActivity = activity === 'dev.peach.core.PeachActivity' || reactActivity
-const plainPush =
-  activity === 'dev.peach.core.PeachActivity' && !!androidPushConfig(manifest)
-const languageModel =
-  activity === 'dev.peach.core.PeachActivity' && manifest.android?.languageModel === true
+const plain = activity === 'dev.peach.core.PeachActivity'
+const configured = androidConfiguredServices(manifest)
+const linked = {
+  billing: !reactActivity && !omitted.has('OnePurchases'),
+  review: !reactActivity && !omitted.has('OneStoreReview'),
+  camera: !omitted.has('media'),
+  video: !omitted.has('video'),
+  push: plain && configured.push,
+  languageModel: plain && configured.languageModel,
+  maps: plain && configured.maps,
+  integrity: plain && configured.integrity,
+}
+const peachActivity = plain || reactActivity
 if (options.native && !options.native.reactNative && reactActivity)
   throw new Error(`${activity} requires native.reactNative: true`)
 const kotlinSources = await androidKotlinSourceFiles(root, options)
@@ -97,28 +110,20 @@ for (const input of [...nativeArchives, ...javaInputs]) {
 if (peachActivity) {
   if (!oneActivity) archives.push(...(await androidEffectArchives()))
   if (oneActivity) archives.push(...(await androidCredentialArchives(false)))
-  const services = [
-    ...(plainPush ? [firebaseMessaging] : []),
-    ...(languageModel ? [genaiPrompt] : []),
-  ]
-  if (services.length) {
-    const libraries = await androidServiceLibraries(services, [...archives, ...jars])
-    if (libraries.some((file) => /^guava-\d.*\.jar$/.test(basename(file)))) {
-      const standaloneFuture = jars.findIndex(
-        (file) => basename(file) === 'listenablefuture-1.0.jar',
-      )
-      if (standaloneFuture !== -1) jars.splice(standaloneFuture, 1)
-    }
-    for (const file of libraries) {
-      if (extname(file) === '.aar') archives.push(file)
-      else if (extname(file) === '.jar') jars.push(file)
-    }
-  }
+  // a service library may need one an unlinked feature leaves out
+  const libraries = await androidServiceLibraries(
+    androidLinkedServices
+      .filter((service) => linked[service.name])
+      .map((service) => service.library),
+    [...(reactActivity ? archives : androidLinkedArchives(archives, linked)), ...jars],
+  )
+  jars.length = 0
+  archives.length = 0
+  for (const file of libraries) (extname(file) === '.jar' ? jars : archives).push(file)
   for (const path of androidHostJavaSources({
     oneActivity,
     reactActivity,
-    plainPush,
-    languageModel,
+    linked,
   })) {
     if (!sources.includes(path)) sources.push(path)
   }
@@ -133,13 +138,13 @@ console.log(
     nativeSources: !peachActivity
       ? undefined
       : standaloneKotlin
-        ? androidAppNativeSources
-        : androidNoNativeSources,
+        ? androidAppNativeSources(linked)
+        : androidNoNativeSources(linked),
     output,
     unsigned,
     java: sources,
     jars,
-    archives,
+    archives: peachActivity ? archives : androidLinkedArchives(archives, linked),
     ...(oneActivity ? { excludeNativeLibraries: ['libhermestooling.so'] } : {}),
   }),
 )

@@ -1,0 +1,13 @@
+import { javaClass } from 'one/android-runtime'
+export const Annotation = /* @__PURE__ */ javaClass("java.lang.annotation.Annotation")
+export const AnnotationFormatError = /* @__PURE__ */ javaClass("java.lang.annotation.AnnotationFormatError")
+export const AnnotationTypeMismatchException = /* @__PURE__ */ javaClass("java.lang.annotation.AnnotationTypeMismatchException")
+export const Documented = /* @__PURE__ */ javaClass("java.lang.annotation.Documented")
+export const ElementType = /* @__PURE__ */ javaClass("java.lang.annotation.ElementType")
+export const IncompleteAnnotationException = /* @__PURE__ */ javaClass("java.lang.annotation.IncompleteAnnotationException")
+export const Inherited = /* @__PURE__ */ javaClass("java.lang.annotation.Inherited")
+export const Native = /* @__PURE__ */ javaClass("java.lang.annotation.Native")
+export const Repeatable = /* @__PURE__ */ javaClass("java.lang.annotation.Repeatable")
+export const Retention = /* @__PURE__ */ javaClass("java.lang.annotation.Retention")
+export const RetentionPolicy = /* @__PURE__ */ javaClass("java.lang.annotation.RetentionPolicy")
+export const Target = /* @__PURE__ */ javaClass("java.lang.annotation.Target")

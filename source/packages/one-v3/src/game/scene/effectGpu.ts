@@ -234,7 +234,7 @@ ${declarations}
   let z = ${reads?.sceneDepth ? 'textureLoad(depth, vec2i(pos.xy), 0)' : '1.0'};
   let clip = uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
   let ray = normalize(frame.forward.xyz + frame.right.xyz * (clip.x + frame.right.w) + frame.up.xyz * (clip.y + frame.up.w));
-  let input = EffectInput(color, uv, z, frame.params, frame.timeWeight.x, frame.eye.xyz, ray);
+  let input = EffectInput(color, uv, 1.0 / frame.region.zw, z, frame.params, frame.timeWeight.x, frame.eye.xyz, ray);
   let result = userEffect(input${values ? ', effectValues' : ''});
   return mix(color, result, frame.timeWeight.y);
 }

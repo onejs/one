@@ -1,0 +1,11 @@
+import { javaClass } from 'one/android-runtime'
+export const IkeException = /* @__PURE__ */ javaClass("android.net.ipsec.ike.exceptions.IkeException")
+export const IkeInternalException = /* @__PURE__ */ javaClass("android.net.ipsec.ike.exceptions.IkeInternalException")
+export const IkeIOException = /* @__PURE__ */ javaClass("android.net.ipsec.ike.exceptions.IkeIOException")
+export const IkeNetworkLostException = /* @__PURE__ */ javaClass("android.net.ipsec.ike.exceptions.IkeNetworkLostException")
+export const IkeNonProtocolException = /* @__PURE__ */ javaClass("android.net.ipsec.ike.exceptions.IkeNonProtocolException")
+export const IkeProtocolException = /* @__PURE__ */ javaClass("android.net.ipsec.ike.exceptions.IkeProtocolException")
+export const IkeTimeoutException = /* @__PURE__ */ javaClass("android.net.ipsec.ike.exceptions.IkeTimeoutException")
+export const InvalidKeException = /* @__PURE__ */ javaClass("android.net.ipsec.ike.exceptions.InvalidKeException")
+export const InvalidMajorVersionException = /* @__PURE__ */ javaClass("android.net.ipsec.ike.exceptions.InvalidMajorVersionException")
+export const InvalidSelectorsException = /* @__PURE__ */ javaClass("android.net.ipsec.ike.exceptions.InvalidSelectorsException")

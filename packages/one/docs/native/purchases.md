@@ -3,9 +3,9 @@ title: "Purchases"
 description: "Sell in-app products and subscriptions with StoreKit 2 on iOS."
 ---
 
-`One.Purchases` sells in-app products and subscriptions through StoreKit 2 on iOS. It loads products with localized prices, shows the system purchase sheet, reports verified transactions, hears renewals and refunds, and finishes transactions once you have delivered what was bought.
+`One.Purchases` sells in-app products and subscriptions through StoreKit 2 on iOS and Google Play Billing on Android. It loads products with localized prices, shows the system purchase sheet, reports verified transactions, hears renewals and refunds, and finishes transactions once you have delivered what was bought.
 
-On web, `getProducts` resolves an empty list, listeners never fire, and every other call rejects. On macOS every call rejects and `addTransactionListener` throws. Android and Linux have no implementation: `One.Purchases` is missing there.
+On web, `getProducts` resolves an empty list, listeners never fire, and every other call rejects. On macOS every call rejects and `addTransactionListener` throws. On Android, calls reject when the device has no Google Play services, as on most emulators. Linux has no implementation: `One.Purchases` is missing there.
 
 To show Apple's own product and subscription views, use [iOS Store Views](ios-store.md). Both use the same StoreKit 2 transactions.
 

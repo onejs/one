@@ -174,26 +174,6 @@ void present(ValuesHost& host, peach_node node, Motion& motion) {
   const peach_kernel kernel{program.code.data(), program.code.size(), pool->data(), pool->size()};
   motion.external = host.present(node, motion, kernel, outputs.data(), value->outputCount);
 }
-void refreshPresentations(ValuesHost& host, peach_value id) {
-  if (!host.presents(true) && !host.presents(false)) return;
-  std::vector<peach_value> affected{id};
-  for (size_t i = 0; i < affected.size(); ++i) {
-    const auto source = affected[i];
-    const auto* value = slot(host, source);
-    for (const auto& reader : value->readers) {
-      if (!isMotionField(reader.field)) continue;
-      auto* motions = host.motions(host.resolve(reader.node));
-      if (!motions) continue;
-      for (auto& motion : *motions) {
-        if (motion.value != source || uint32_t(motion.property) != (reader.field & 0xffu)) continue;
-        cancelPresentation(host, reader.node, motion);
-        present(host, reader.node, motion);
-      }
-    }
-    for (const auto dependent : value->dependents)
-      if (std::find(affected.begin(), affected.end(), dependent) == affected.end()) affected.push_back(dependent);
-  }
-}
 const Data& current(const Slot& value) { return value.pending ? *value.pending : value.data; }
 void markDirtyKernel(ValuesHost& host, uint32_t index, Slot& target) {
   if (!target.live || !target.kernel || target.scroll) return;
@@ -315,9 +295,11 @@ peach_status valuesPrepare(ValuesHost& host, peach_txn* txn) {
 namespace {
 void publishValues(ValuesHost& host) {
   std::vector<int> changedTransforms;
+  bool observedChange = false;
   for (uint32_t index : host.values.dirty) {
     auto& value = host.values.slots[index];
     if (value.pending) {
+      observedChange = observedChange || (value.observers && !equal(value.data, *value.pending));
       value.data = std::move(*value.pending);
       value.pending.reset();
     }
@@ -346,6 +328,7 @@ void publishValues(ValuesHost& host) {
     host.transformChannelsChanged(*changed);
   host.values.dirty.clear();
   host.dirtyValues().clear();
+  if (observedChange) host.observedValuesChanged();
 }
 }
 void valuesCommitted(ValuesHost& host) {
@@ -576,14 +559,42 @@ void enqueueDependent(ValuesHost& host, peach_value id) {
   host.values.dependentQueue.push_back(id);
 }
 
-peach_status sampleDependentQueue(ValuesHost& host, double time, uint64_t visit) {
+void collectDependents(ValuesHost& host) {
   auto& queue = host.values.dependentQueue;
   for (size_t i = 0; i < queue.size(); ++i) {
     const auto* target = slot(host, queue[i]);
     if (!target) continue;
     for (const auto next : target->dependents) enqueueDependent(host, next);
   }
-  for (const auto dep : queue) {
+}
+
+void refreshPresentations(ValuesHost& host, peach_value id) {
+  if (!host.presents(true) && !host.presents(false)) return;
+  resetDependentQueue(host.values);
+  enqueueDependent(host, id);
+  collectDependents(host);
+  // presenter callbacks can reuse the dependency queue.
+  auto affected = std::move(host.values.dependentQueue);
+  for (const auto source : affected) {
+    const auto* value = slot(host, source);
+    if (!value) continue;
+    for (const auto& reader : value->readers) {
+      if (!isMotionField(reader.field)) continue;
+      auto* motions = host.motions(host.resolve(reader.node));
+      if (!motions) continue;
+      for (auto& motion : *motions) {
+        if (motion.value != source || uint32_t(motion.property) != (reader.field & 0xffu)) continue;
+        cancelPresentation(host, reader.node, motion);
+        present(host, reader.node, motion);
+      }
+    }
+  }
+  host.values.dependentQueue = std::move(affected);
+}
+
+peach_status sampleDependentQueue(ValuesHost& host, double time, uint64_t visit) {
+  collectDependents(host);
+  for (const auto dep : host.values.dependentQueue) {
     const auto status = sample(host, dep, time, visit);
     if (status != PEACH_OK) return status;
   }
@@ -703,7 +714,7 @@ peach_status valuesFrame(ValuesHost& host, double time, bool scrolling) {
     if (value.settledAtEnd && time >= value.until && !value.dirtyKernel) continue;
     // a compositor-presented motion drives the layer itself; skip per-frame cpu sampling
     // until it settles so it never wakes the display link or dirties the mount tree.
-    if (!value.dirtyKernel && time < value.until &&
+    if (!value.dirtyKernel && time < value.until && !value.observers &&
         !host.isObserved(handle(value, index)) && isExternallyPresented(host, value, index))
       continue;
     const auto status = sample(host, handle(value, index), time, visit);
@@ -776,7 +787,7 @@ bool valuesNextFrame(ValuesHost& host) {
     auto& value = host.values.slots[index];
     if (!value.live || !value.kernel || value.scroll) continue;
     if (!needsTime(host, value, visit, time)) continue;
-    if (value.needsFrameAnchor) return true;
+    if (value.needsFrameAnchor || value.observers) return true;
     bool presented = !value.readers.empty();
     for (const auto& reader : value.readers) {
       if (!(isMotionField(reader.field))) { presented = false; break; }
@@ -837,6 +848,17 @@ peach_status valueGet(ValuesHost& host, peach_value id, peach_value_data* out) {
   *out = {}; out->kind = data.kind;
   std::copy(data.number.begin(), data.number.end(), out->number);
   out->bytes = data.bytes.data(); out->length = data.bytes.size();
+  return PEACH_OK;
+}
+peach_status valueObserve(ValuesHost& host, peach_value id, bool observed) {
+  auto* value = slot(host, id);
+  if (!value) return PEACH_E_STALE_HANDLE;
+  if (observed) {
+    if (value->observers == UINT32_MAX) return PEACH_E_STATE;
+    if (!value->observers++ && value->kernel) host.wake(host.activeSurface());
+  } else if (value->observers) {
+    --value->observers;
+  }
   return PEACH_OK;
 }
 peach_status valueRelease(ValuesHost& host, peach_value id) {

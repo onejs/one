@@ -37,7 +37,7 @@ import org.json.JSONObject;
 // One.Audio on the One Android host: MediaPlayer playback, MediaRecorder
 // recording, audio focus and a MediaSession, all on the main thread where the
 // app's JavaScript runs. focus loss pauses playback and recording and emits
-// began; focus gain emits ended. background playback starts PeachAudioService
+// began; focus gain emits ended. background playback starts PeachForegroundService
 // only under native.app.audio.background.
 final class PeachAudio {
   private static final String E_MANIFEST = "E_AUDIO_MANIFEST";
@@ -1263,11 +1263,11 @@ final class PeachAudio {
         && !playbackEnded && playbackError == null)
         || (owner != null && owner.player != null && !owner.paused && !owner.ended && owner.error == null);
     if (playing) {
-      PeachAudioService.start(context,
+      PeachForegroundService.start(context, PeachForegroundService.AUDIO,
           nowPlayingInfo != null ? nowPlayingInfo.optString("title", "Audio playing") : "Audio playing");
       serviceRunning = true;
     } else if (serviceRunning) {
-      PeachAudioService.stop(context);
+      PeachForegroundService.stop(context, PeachForegroundService.AUDIO);
       serviceRunning = false;
     }
   }

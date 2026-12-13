@@ -1,0 +1,12 @@
+import { javaClass } from 'one/android-runtime'
+export const BloodGlucose = /* @__PURE__ */ javaClass("android.health.connect.datatypes.units.BloodGlucose")
+export const Energy = /* @__PURE__ */ javaClass("android.health.connect.datatypes.units.Energy")
+export const Length = /* @__PURE__ */ javaClass("android.health.connect.datatypes.units.Length")
+export const Mass = /* @__PURE__ */ javaClass("android.health.connect.datatypes.units.Mass")
+export const Percentage = /* @__PURE__ */ javaClass("android.health.connect.datatypes.units.Percentage")
+export const Power = /* @__PURE__ */ javaClass("android.health.connect.datatypes.units.Power")
+export const Pressure = /* @__PURE__ */ javaClass("android.health.connect.datatypes.units.Pressure")
+export const Temperature = /* @__PURE__ */ javaClass("android.health.connect.datatypes.units.Temperature")
+export const TemperatureDelta = /* @__PURE__ */ javaClass("android.health.connect.datatypes.units.TemperatureDelta")
+export const Velocity = /* @__PURE__ */ javaClass("android.health.connect.datatypes.units.Velocity")
+export const Volume = /* @__PURE__ */ javaClass("android.health.connect.datatypes.units.Volume")

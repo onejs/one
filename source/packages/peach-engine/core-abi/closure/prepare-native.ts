@@ -179,6 +179,51 @@ function build(output: string) {
     ],
     { ...environment, PEACH_NESTED_NINJA_JOBS: '1' },
   )
+  if (android) takeSharedICUData(output)
+}
+
+// Skia's Android ICU carries the whole 9 MB data table. Peach text everywhere else reads the
+// pinned 0.86 MB set Skia ships for Flutter, whose line breaking keeps the Thai, Lao, Khmer
+// and Burmese dictionaries, so the Android archive takes that set in its place
+function takeSharedICUData(output: string) {
+  const data = join(skia, 'third_party/externals/icu/flutter/icudtl.dat')
+  const bin = join(
+    nativeSkiaAndroidNdk(output),
+    'toolchains/llvm/prebuilt',
+    process.platform === 'darwin' ? 'darwin-x86_64' : 'linux-x86_64',
+    'bin',
+  )
+  const assembly = join(output, 'icudtl_dat.S')
+  const member = join(output, 'libicu.icudtl_dat.o')
+  writeFileSync(
+    assembly,
+    [
+      '.section .rodata',
+      '.globl icudt78_dat',
+      '.type icudt78_dat, @object',
+      '.p2align 4',
+      'icudt78_dat:',
+      `.incbin ${JSON.stringify(data)}`,
+      `.size icudt78_dat, ${readFileSync(data).length}`,
+      '',
+    ].join('\n'),
+  )
+  run(
+    join(bin, 'clang'),
+    [
+      `--target=${target === 'android' ? 'aarch64' : 'x86_64'}-linux-android29`,
+      '-c',
+      assembly,
+      '-o',
+      member,
+    ],
+    process.env,
+  )
+  const archive = join(output, 'libicu.a')
+  run(join(bin, 'llvm-ar'), ['d', archive, 'libicu.icudtl_dat.o'], process.env)
+  run(join(bin, 'llvm-ar'), ['r', archive, member], process.env)
+  rmSync(assembly)
+  rmSync(member)
 }
 
 function run(command: string, argv: string[], env: NodeJS.ProcessEnv) {

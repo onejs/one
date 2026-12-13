@@ -22,6 +22,7 @@ const frameworkInputs = [
   'packages/peach-engine/core-abi',
   'packages/peach-globals/build',
   'packages/peach-preview/framework',
+  'packages/peach-preview/ios/PeachSystemFonts.mm',
   'packages/peach-preview/package.json',
   'packages/one-bundler/src/nativeSourceContract.ts',
   'packages/one-v3/native',
@@ -177,12 +178,15 @@ function iosFrameworkSourceKey(
   )
 }
 
+export const ONE_RUNTIME_INPUT_PATHS = [...frameworkInputs, onePlatformRoot] as const
+
 export function oneRuntimeSourceKey(framework: string, commit?: string) {
   return iosFrameworkSourceKey(framework, [onePlatformRoot], commit)
 }
 
 // the Android runtime compiles the same framework inputs, its own host and no Apple host
 const NON_ANDROID_RUNTIME_PREFIXES = [
+  'packages/peach-preview/ios/',
   ...NON_IOS_RUNTIME_PREFIXES.filter((prefix) => !prefix.endsWith('/android/')),
   'packages/peach-engine/core-abi/apple/',
   'packages/peach-engine/core-abi/ios/',
@@ -198,6 +202,37 @@ export function oneAndroidRuntimeSourceKey(framework: string, commit?: string) {
       !NON_ANDROID_RUNTIME_PREFIXES.some((prefix) => path.startsWith(prefix)),
     commit,
   )
+}
+
+// compute both Apple and Android runtime keys from one `git ls-tree` walk.
+export function oneRuntimeSourceKeys(framework: string, commit: string) {
+  const result = spawnSync(
+    'git',
+    ['ls-tree', '-r', '-z', '--full-tree', commit, '--', ...ONE_RUNTIME_INPUT_PATHS],
+    { cwd: framework, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+  )
+  if (result.status !== 0) return
+  const appleEntries: string[] = []
+  const androidEntries: string[] = []
+  for (const entry of result.stdout.split('\0')) {
+    if (!entry) continue
+    const tab = entry.indexOf('\t')
+    const path = entry.slice(tab + 1)
+    if (path.endsWith('.md')) continue
+    const includeApple = !NON_IOS_RUNTIME_PREFIXES.some((prefix) =>
+      path.startsWith(prefix),
+    )
+    const includeAndroid = !NON_ANDROID_RUNTIME_PREFIXES.some((prefix) =>
+      path.startsWith(prefix),
+    )
+    if (!includeApple && !includeAndroid) continue
+    const [mode, type, object] = entry.slice(0, tab).split(' ')
+    if (type !== 'blob' || (mode !== '100644' && mode !== '100755')) return
+    const record = `${mode} ${object} 0\t${path}\0`
+    if (includeApple) appleEntries.push(record)
+    if (includeAndroid) androidEntries.push(record)
+  }
+  return { apple: keyEntries(appleEntries), android: keyEntries(androidEntries) }
 }
 
 export function iosNativeSourceKey(

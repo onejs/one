@@ -222,6 +222,7 @@ import com.facebook.imagepipeline.image.ImageInfo
 import dev.onejs.one.R as OneR
 import java.util.function.BiConsumer
 import org.json.JSONObject
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal typealias ComposeProperties = Map<String, Any?>
@@ -1354,20 +1355,49 @@ class PeachComposeNodeView(
     private var logicalParent: PeachComposeNodeView? = null
     internal val nestedInComposeTree: Boolean
         get() = logicalParent != null
+    private var intrinsicWidth = false
     private var intrinsicHeight = false
+    private var reportedContentWidth = -1
     private var reportedContentHeight = -1
     private val contentLayout = Runnable { layoutComposeContent() }
+    private var wrappedContentWidth = -1
 
-    internal fun setIntrinsicHeight(value: Boolean) {
-        if (intrinsicHeight == value) return
-        intrinsicHeight = value
+    // a root the layout gives no width takes its content's wrapped width; one the layout
+    // stretched or grew keeps that width
+    private fun ownsWidth() = intrinsicWidth && (width <= 0 || abs(width - reportedContentWidth) <= 1)
+
+    private fun availableWidth() =
+        (parent as? View)?.width?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+
+    // fillMaxSize, except that content whose width the host owns wraps and reports that width
+    private val contentFill = Modifier.layout { measurable, constraints ->
+        val wrap = ownsWidth()
+        val placeable = measurable.measure(
+            constraints.copy(
+                minWidth = if (!wrap && constraints.hasBoundedWidth) constraints.maxWidth else 0,
+                maxWidth = if (wrap) availableWidth() else constraints.maxWidth,
+                minHeight = if (constraints.hasBoundedHeight) constraints.maxHeight else constraints.minHeight,
+            ),
+        )
+        if (wrap && placeable.width != wrappedContentWidth) {
+            wrappedContentWidth = placeable.width
+            post(contentLayout)
+        }
+        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+
+    internal fun setIntrinsicSize(width: Boolean, height: Boolean) {
+        if (intrinsicWidth == width && intrinsicHeight == height) return
+        intrinsicWidth = width
+        intrinsicHeight = height
+        reportedContentWidth = -1
         reportedContentHeight = -1
         requestLayout()
     }
 
     override fun requestLayout() {
         super.requestLayout()
-        if (intrinsicHeight && logicalParent == null) {
+        if ((intrinsicWidth || intrinsicHeight) && logicalParent == null) {
             removeCallbacks(contentLayout)
             post(contentLayout)
         }
@@ -1380,10 +1410,7 @@ class PeachComposeNodeView(
         composeView.setContent {
             OneNativeMaterialTheme(committedProps.materialColorScheme ?: OneNativeMaterialColorScheme()) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    RenderComposeNode(
-                        this@PeachComposeNodeView,
-                        Modifier.fillMaxSize(),
-                    )
+                    RenderComposeNode(this@PeachComposeNodeView, contentFill)
                 }
             }
         }
@@ -1444,7 +1471,7 @@ class PeachComposeNodeView(
 
     fun configure(props: ComposeProperties) {
         val next = OneNativeComposeNodeProps.fromProps(props, context)
-        setIntrinsicHeight(props.optBoolean("intrinsicHeight"))
+        setIntrinsicSize(props.optBoolean("intrinsicWidth"), props.optBoolean("intrinsicHeight"))
         val semantics = ComposeSemantics(
             label = props.string("accessibilityLabel"),
             testId = props.string("testID"),
@@ -1613,18 +1640,33 @@ class PeachComposeNodeView(
     }
 
     private fun layoutComposeContent() {
-        if (!composeView.isAttachedToWindow || width <= 0 || (!intrinsicHeight && height <= 0)) return
-        composeView.measure(
-            MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-            if (intrinsicHeight) MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-            else MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
-        )
-        val contentHeight = if (intrinsicHeight) composeView.measuredHeight else height
-        composeView.layout(0, 0, width, contentHeight)
-        if (intrinsicHeight && contentHeight != reportedContentHeight) {
-            reportedContentHeight = contentHeight
-            emit("ContentSizeChange", "height" to contentHeight / resources.displayMetrics.density.toDouble())
+        if (!composeView.isAttachedToWindow) return
+        if (width <= 0 && ownsWidth()) {
+            composeView.measure(
+                MeasureSpec.makeMeasureSpec(availableWidth(), MeasureSpec.AT_MOST),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+            )
         }
+        var contentHeight = reportedContentHeight
+        if (width > 0 && (intrinsicHeight || height > 0)) {
+            composeView.measure(
+                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                if (intrinsicHeight) MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                else MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+            )
+            if (intrinsicHeight) contentHeight = composeView.measuredHeight
+            composeView.layout(0, 0, width, if (intrinsicHeight) contentHeight else height)
+        }
+        val contentWidth = if (ownsWidth()) wrappedContentWidth else reportedContentWidth
+        if (contentWidth == reportedContentWidth && contentHeight == reportedContentHeight) return
+        reportedContentWidth = contentWidth
+        reportedContentHeight = contentHeight
+        val density = resources.displayMetrics.density.toDouble()
+        emit(
+            "ContentSizeChange",
+            "width" to contentWidth.coerceAtLeast(0) / density,
+            "height" to contentHeight.coerceAtLeast(0) / density,
+        )
     }
 
     override fun onDetachedFromWindow() {
@@ -1635,8 +1677,11 @@ class PeachComposeNodeView(
 
     fun dispose() {
         removeCallbacks(contentLayout)
+        intrinsicWidth = false
         intrinsicHeight = false
+        reportedContentWidth = -1
         reportedContentHeight = -1
+        wrappedContentWidth = -1
         setCompositionActive(false)
         logicalChildren.forEach { child ->
             child.logicalParent = null

@@ -1,0 +1,11 @@
+import { javaClass } from 'one/android-runtime'
+export const ApplicationRuntime = /* @__PURE__ */ javaClass("dalvik.system.ApplicationRuntime")
+export const BaseDexClassLoader = /* @__PURE__ */ javaClass("dalvik.system.BaseDexClassLoader")
+export const DelegateLastClassLoader = /* @__PURE__ */ javaClass("dalvik.system.DelegateLastClassLoader")
+export const DexClassLoader = /* @__PURE__ */ javaClass("dalvik.system.DexClassLoader")
+export const DexFile = /* @__PURE__ */ javaClass("dalvik.system.DexFile")
+export const DexFile_OptimizationInfo = /* @__PURE__ */ javaClass("dalvik.system.DexFile$OptimizationInfo")
+export const InMemoryDexClassLoader = /* @__PURE__ */ javaClass("dalvik.system.InMemoryDexClassLoader")
+export const PathClassLoader = /* @__PURE__ */ javaClass("dalvik.system.PathClassLoader")
+export const ZipPathValidator = /* @__PURE__ */ javaClass("dalvik.system.ZipPathValidator")
+export const ZipPathValidator_Callback = /* @__PURE__ */ javaClass("dalvik.system.ZipPathValidator$Callback")

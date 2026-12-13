@@ -285,6 +285,8 @@ type CompileBunProgramOptions = {
   entry: string
   workerEntries?: readonly string[]
   aot: boolean
+  // leaves out the engine features the program never uses; needs a trimmable template
+  trim?: boolean
   keepNames?: boolean
   tsconfig?: string
   define: Record<string, string>
@@ -298,6 +300,7 @@ function bunCompileInvocation({
   entry,
   workerEntries = [],
   aot,
+  trim = false,
   keepNames = false,
   tsconfig,
   define,
@@ -313,6 +316,7 @@ function bunCompileInvocation({
     entry,
     ...workerEntries,
     ...(aot ? ['--no-script'] : ['--no-aot']),
+    ...(trim ? ['--trim'] : []),
     ...(keepNames
       ? [
           '--minify-whitespace',

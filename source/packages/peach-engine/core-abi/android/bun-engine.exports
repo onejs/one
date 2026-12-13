@@ -1,15 +1,11 @@
-{
-  global:
-    bun_embed_*;
-    JSEvaluateScript;
-    JSString*;
-    JSValue*;
-    JSGlobalContext*;
-    JSContext*;
-    JSObject*;
-    JSClass*;
-    JSPropertyName*;
-    kJSClassDefinitionEmpty;
-  local:
-    *;
-};
+# symbol patterns the Android host calls in libbun.so, one per line
+bun_embed_*
+JSEvaluateScript
+JSString*
+JSValue*
+JSGlobalContext*
+JSContext*
+JSObject*
+JSClass*
+JSPropertyName*
+kJSClassDefinitionEmpty

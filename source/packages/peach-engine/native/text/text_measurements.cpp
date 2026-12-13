@@ -1,4 +1,5 @@
 #include "text_measurements.h"
+#include "grapheme_boundaries.h"
 #include "text_whitespace.h"
 #include <algorithm>
 #include <cmath>
@@ -19,6 +20,31 @@ std::u16string trimStart(const std::u16string& text) {
 bool whitespace(const std::u16string& text) {
   return !text.empty() && std::all_of(text.begin(), text.end(), textWhitespace);
 }
+bool isSimpleAscii(const std::u16string& text) {
+  for (size_t i = 0; i < text.size(); ++i) {
+    const char16_t ch = text[i];
+    if (ch >= 0x80) return false;
+    if (ch == u'\r' && i + 1 < text.size() && text[i + 1] == u'\n') return false;
+  }
+  return true;
+}
+std::vector<int> fallbackBoundaries(const std::u16string& text) {
+  std::vector<int> out;
+  out.reserve(text.size() + 1);
+  out.push_back(0);
+  for (size_t i = 0; i < text.size();) {
+    size_t next = i + 1;
+    if (text[i] == u'\r' && next < text.size() && text[next] == u'\n') {
+      ++next;
+    } else if (text[i] >= 0xD800 && text[i] <= 0xDBFF && next < text.size() &&
+               text[next] >= 0xDC00 && text[next] <= 0xDFFF) {
+      ++next;
+    }
+    out.push_back(static_cast<int>(next));
+    i = next;
+  }
+  return out;
+}
 std::u16string join(const std::vector<std::u16string>& parts, size_t end) {
   std::u16string text;
   for (size_t i = 0; i < end; ++i) text += parts[i];
@@ -27,8 +53,12 @@ std::u16string join(const std::vector<std::u16string>& parts, size_t end) {
 }
 void TextWidthCache::clear() { widths_.clear(); order_.clear(); }
 void TextWidthCache::reset(uintptr_t provider, const std::u16string& state) {
-  if (provider_ == provider && state_ == state) return;
-  clear(); provider_ = provider; state_ = state;
+  if (!numericState_ && provider_ == provider && state_ == state) return;
+  clear(); provider_ = provider; state_ = state; numericState_ = false;
+}
+void TextWidthCache::reset(uintptr_t provider, uint64_t gen0, uint64_t gen1) {
+  if (numericState_ && provider_ == provider && gen0_ == gen0 && gen1_ == gen1) return;
+  clear(); provider_ = provider; gen0_ = gen0; gen1_ = gen1; numericState_ = true; state_.clear();
 }
 double TextWidthCache::measure(const std::u16string& style, const std::u16string& text,
     const TextWidth& shape, const std::function<double()>& misses) {
@@ -88,6 +118,36 @@ TailTruncation truncateTail(const std::u16string& text, double maximum, const Te
   };
   int64_t low = 1, high = static_cast<int64_t>(parts.size()) - 1;
   size_t count = 0;
+  const double target = maximum - token;
+  if (full > 0 && target > 0 && high - low > 4) {
+    const int64_t est = std::clamp<int64_t>(
+        static_cast<int64_t>(std::llround(static_cast<double>(parts.size()) * (target / full))),
+        low, high);
+    if (measure(prefixOf(static_cast<size_t>(est))) + token <= maximum) {
+      count = static_cast<size_t>(est);
+      low = est + 1;
+      const int64_t hiProbe = std::min(high, est + 4);
+      if (hiProbe >= low) {
+        if (measure(prefixOf(static_cast<size_t>(hiProbe))) + token <= maximum) {
+          count = static_cast<size_t>(hiProbe);
+          low = hiProbe + 1;
+        } else {
+          high = hiProbe - 1;
+        }
+      }
+    } else {
+      high = est - 1;
+      const int64_t loProbe = std::max(low, est - 4);
+      if (loProbe <= high) {
+        if (measure(prefixOf(static_cast<size_t>(loProbe))) + token <= maximum) {
+          count = static_cast<size_t>(loProbe);
+          low = loProbe + 1;
+        } else {
+          high = loProbe - 1;
+        }
+      }
+    }
+  }
   while (low <= high) {
     const size_t middle = (low + high) / 2;
     if (measure(prefixOf(middle)) + token <= maximum) { count = middle; low = middle + 1; }
@@ -98,32 +158,134 @@ TailTruncation truncateTail(const std::u16string& text, double maximum, const Te
   return exact(count);
 }
 std::u16string ellipsizeText(const std::u16string& text, double maximum, const std::string& mode,
-    bool even, const TextWidth& shape, std::optional<double> untruncated) {
-  const auto full = untruncated ? *untruncated : shape(text);
-  if (full <= maximum || mode == "clip") return text;
+    bool even, const TextWidth& shape, std::optional<double> untruncated, size_t hint,
+    bool knownOverflow) {
+  if (mode == "clip") return text;
+  double full = 0;
+  if (!knownOverflow) {
+    full = untruncated ? *untruncated : shape(text);
+    if (full <= maximum) return text;
+  } else if (untruncated) {
+    full = *untruncated;
+  }
+  std::vector<int> boundaries;
+  if (!isSimpleAscii(text)) {
+    int status = 0;
+    boundaries = graphemeBoundaries(text, status);
+    if (status != 0 || boundaries.size() < 2) boundaries = fallbackBoundaries(text);
+  }
+  const size_t count = boundaries.empty() ? text.size() : boundaries.size() - 1;
+  const auto cut = [&](size_t index) -> size_t {
+    if (boundaries.empty()) return index;
+    return static_cast<size_t>(boundaries[std::min(index, count)]);
+  };
   if (mode == "head") {
-    size_t low = 0, high = text.size(), best = text.size();
+    size_t low = 0, high = count, best = count;
+    if (full > 0 && maximum > 0 && high > 6) {
+      const size_t keep = std::clamp<size_t>(
+          static_cast<size_t>(std::llround(static_cast<double>(count) * (maximum / full))),
+          1, count - 1);
+      const size_t est = count - keep;
+      if (shape(headCandidate(text.substr(cut(est)), u"\u2026")) <= maximum) {
+        best = est;
+        high = est;
+        const size_t loProbe = est > 4 ? est - 4 : 0;
+        if (loProbe < high) {
+          if (shape(headCandidate(text.substr(cut(loProbe)), u"\u2026")) <= maximum) {
+            best = loProbe;
+            high = loProbe;
+          } else {
+            low = loProbe + 1;
+          }
+        }
+      } else {
+        low = est + 1;
+        const size_t hiProbe = std::min(high, est + 4);
+        if (hiProbe > low && hiProbe < high) {
+          if (shape(headCandidate(text.substr(cut(hiProbe)), u"\u2026")) <= maximum) {
+            best = hiProbe;
+            high = hiProbe;
+          } else {
+            low = hiProbe + 1;
+          }
+        }
+      }
+    }
     while (low < high) {
       const auto middle = (low + high) / 2;
-      if (shape(headCandidate(text.substr(middle), u"\u2026")) <= maximum) { best = middle; high = middle; }
+      if (shape(headCandidate(text.substr(cut(middle)), u"\u2026")) <= maximum) { best = middle; high = middle; }
       else low = middle + 1;
     }
-    return best >= text.size() ? u"\u2026" : headCandidate(text.substr(best), u"\u2026");
+    return best >= count ? u"\u2026" : headCandidate(text.substr(cut(best)), u"\u2026");
   }
-  int64_t low = 0, high = text.size();
+  const auto candidateAt = [&](size_t middle) {
+    if (mode == "tail") {
+      return middle < count ? tailCandidate(text.substr(0, cut(middle)), u"\u2026") : text;
+    }
+    const auto start = middleKeepStart(static_cast<int>(middle), even);
+    const auto end = static_cast<int>(middle) - start;
+    const size_t prefixEnd = cut(static_cast<size_t>(start));
+    const size_t suffixStart = cut(count - static_cast<size_t>(std::max(0, end)));
+    return middleCandidate(text, static_cast<int>(prefixEnd),
+                           static_cast<int>(text.size() - suffixStart), u"\u2026");
+  };
+  int64_t low = 0, high = static_cast<int64_t>(count);
   size_t best = 0;
+  int64_t est = -1;
+  if (hint > 0 && hint < text.size() && count > 1) {
+    if (boundaries.empty()) {
+      est = static_cast<int64_t>(hint);
+    } else {
+      const auto it = std::upper_bound(boundaries.begin(), boundaries.end(), static_cast<int>(hint));
+      const size_t idx = it == boundaries.begin() ? 0 : static_cast<size_t>(it - boundaries.begin() - 1);
+      est = std::clamp<int64_t>(static_cast<int64_t>(idx), 1, high - 1);
+    }
+  } else if (full > 0 && maximum > 0 && high > 6) {
+    est = std::clamp<int64_t>(
+        static_cast<int64_t>(std::llround(static_cast<double>(count) * (maximum / full))),
+        1, high - 1);
+  }
+  if (est >= low && est <= high && high - low > 4) {
+    if (shape(candidateAt(static_cast<size_t>(est))) <= maximum) {
+      best = static_cast<size_t>(est);
+      low = est + 1;
+      for (int64_t step = 4; low <= high; step *= 2) {
+        const int64_t hiProbe = std::min(high, est + step);
+        if (shape(candidateAt(static_cast<size_t>(hiProbe))) <= maximum) {
+          best = static_cast<size_t>(hiProbe);
+          low = hiProbe + 1;
+          if (hiProbe == high) break;
+        } else {
+          high = hiProbe - 1;
+          break;
+        }
+      }
+    } else {
+      high = est - 1;
+      const int64_t loProbe = std::max(low, est - 6);
+      if (loProbe <= high) {
+        if (shape(candidateAt(static_cast<size_t>(loProbe))) <= maximum) {
+          best = static_cast<size_t>(loProbe);
+          low = loProbe + 1;
+        } else {
+          high = loProbe - 1;
+        }
+      }
+    }
+  }
   while (low <= high) {
     const size_t middle = (low + high) / 2;
-    const auto start = middleKeepStart(middle, even);
-    const auto candidate = mode == "tail" ? middle < text.size() ? tailCandidate(text.substr(0, middle), u"\u2026") : text :
-        middleCandidate(text, start, middle - start, u"\u2026");
-    if (shape(candidate) <= maximum) { best = middle; low = middle + 1; }
+    if (shape(candidateAt(middle)) <= maximum) { best = middle; low = middle + 1; }
     else high = static_cast<int64_t>(middle) - 1;
   }
-  if (mode == "tail") return best >= text.size() ? text : tailCandidate(text.substr(0, best), u"\u2026");
+  if (mode == "tail") return best >= count ? text : tailCandidate(text.substr(0, cut(best)), u"\u2026");
   if (!best) return u"\u2026";
-  const auto start = middleKeepStart(best, even);
-  return middleCandidate(text, start, best - start, u"\u2026");
+  const auto start = middleKeepStart(static_cast<int>(best), even);
+  const auto end = static_cast<int>(best) - start;
+  const size_t prefixEnd = cut(static_cast<size_t>(start));
+  const size_t suffixStart = cut(count - static_cast<size_t>(std::max(0, end)));
+  return middleCandidate(text, static_cast<int>(prefixEnd),
+                         static_cast<int>(text.size() - suffixStart), u"\u2026");
 }
 double tighteningSpacingAt(const std::vector<std::u16string>& segments, size_t index, double tracking, double reduction) {
   const auto space = [&](size_t at) { return at < segments.size() && whitespace(segments[at]); };

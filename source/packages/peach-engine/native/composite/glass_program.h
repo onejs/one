@@ -583,22 +583,11 @@ class GlassProgram {
     }
 
  public:
-    // compiles every pipeline the glass rows draw with on dawn's workers, so a level's first glass
-    // tick finds them made instead of compiling them on the render thread; they land in the cache
-    // as the device ticks
     void warm() {
-        for (GlassShape shape :
-             {GlassShape::kSingle, GlassShape::kGroup, GlassShape::kSampled, GlassShape::kCorners}) {
-            request(GlassEffect::kMaterial, shape, target_, Blend::kSourceOver);
-            for (GlassEffect effect : {GlassEffect::kTint, GlassEffect::kHighlight, GlassEffect::kGlow})
-                request(effect, shape, target_, Blend::kReplace);
-        }
-        request(GlassEffect::kWarp, GlassShape::kSingle, target_, Blend::kSourceOver);
-        request(GlassEffect::kVariableBlur, GlassShape::kSingle, target_, Blend::kSourceOver);
         for (GlassEffect effect : {GlassEffect::kCapture, GlassEffect::kDownsample})
             request(effect, GlassShape::kSingle, WGPUTextureFormat_RGBA8Unorm, Blend::kReplace);
-        for (GlassEffect effect : {GlassEffect::kUnion, GlassEffect::kKernel})
-            request(effect, GlassShape::kSingle, WGPUTextureFormat_RGBA16Float, Blend::kReplace);
+        request(GlassEffect::kMaterial, GlassShape::kSingle, target_, Blend::kSourceOver);
+        request(GlassEffect::kHighlight, GlassShape::kSingle, target_, Blend::kReplace);
     }
 
  private:
@@ -614,7 +603,7 @@ class GlassProgram {
         if (pipelines_.count(key)) return;
         describe(effect, shape, format, blend, [&](const WGPURenderPipelineDescriptor& desc) {
             WGPUCreateRenderPipelineAsyncCallbackInfo callback = WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
-            callback.mode = WGPUCallbackMode_AllowProcessEvents;
+            callback.mode = WGPUCallbackMode_AllowSpontaneous;
             callback.callback = [](WGPUCreatePipelineAsyncStatus status, WGPURenderPipeline made, WGPUStringView,
                                    void* data, void*) {
                 std::unique_ptr<Pending> pending(static_cast<Pending*>(data));

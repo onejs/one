@@ -1258,7 +1258,20 @@ struct VariableBlurRecord {
     bool clipInset = false;
 };
 
-extern std::vector<MaterialRecord> materials;
+extern std::vector<std::unique_ptr<MaterialRecord>> materials;
+inline MaterialRecord* materialRecord(int slot) {
+    if (slot < 0 || slot >= static_cast<int>(materials.size())) return nullptr;
+    return materials[slot].get();
+}
+inline MaterialRecord& ensureMaterialRecord(int slot) {
+    if (slot >= static_cast<int>(materials.size())) materials.resize(slot + 1);
+    auto& entry = materials[slot];
+    if (!entry) entry = std::make_unique<MaterialRecord>();
+    return *entry;
+}
+inline void clearMaterialRecord(int slot) {
+    if (slot >= 0 && slot < static_cast<int>(materials.size())) materials[slot].reset();
+}
 extern std::unordered_map<int, VariableBlurRecord> variableBlurs;
 extern std::unordered_map<int, sk_sp<SkImageFilter>> materialBlurs;
 extern peach_uikit_glass::VariableBlur variableBlur;

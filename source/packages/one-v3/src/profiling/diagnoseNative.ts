@@ -394,21 +394,16 @@ function readTelemetry(file: string) {
   const incidents: Incident[] = []
   for (const row of telemetryEvents(file)) {
     const details = record(row.details) ?? row
-    if (Array.isArray(details.kinds) && Array.isArray(details.events))
-      journals.push(details)
-    const name = asStr(row.name)
+    const journal = Array.isArray(details.kinds) && Array.isArray(details.events)
+    if (journal) journals.push(details)
     const at = asNum(row.tsMs) || Date.parse(asStr(row.utc) || asStr(row.timestamp))
-    if (
-      Array.isArray(details.workWindows) ||
-      (Array.isArray(details.events) && Array.isArray(details.kinds))
-    )
+    const capturedAt = asNum(details.timeMs) || at
+    if (journal || Array.isArray(details.workWindows))
       snapshots.push({
         snapshot: details,
-        at:
-          asNum(details.timeMs) ||
-          at ||
-          asNum(details.startWallMs) + asNum(details.durationMs),
+        at: capturedAt || asNum(details.startWallMs) + asNum(details.durationMs),
       })
+    const name = asStr(row.name)
     if (
       profileUUID.test(asStr(details.executableUUID)) &&
       (name === 'perf.one_profiler' || 'spans' in details || 'worstStall' in details)
@@ -419,6 +414,15 @@ function readTelemetry(file: string) {
       reports.push({
         report,
         at: report.startWallMs ? report.startWallMs + report.durationMs : at,
+      })
+    }
+    // native reports use the upload filename as the event name.
+    if (details.reason === 'native-crash' && Number.isFinite(capturedAt)) {
+      const signal = asNum(details.signal)
+      const exception = asStr(record(details.objcException)?.name)
+      incidents.push({
+        at: capturedAt,
+        summary: [details.reason, signal && `signal ${signal}`, exception].filter(Boolean).join(' '),
       })
     } else if (
       Number.isFinite(at) &&

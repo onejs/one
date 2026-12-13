@@ -54,13 +54,19 @@ export { defaults, orbitControls, Pointer, project, ray } from './scene/input'
 export { ModelViewer } from './scene/ModelViewer'
 export { quality } from './scene/quality'
 export { View } from './scene/react'
-export { Surface, SurfaceInput, VertexInput, VertexOutput } from './scene/surface'
+export {
+  LightInput,
+  Surface,
+  SurfaceInput,
+  VertexInput,
+  VertexOutput,
+} from './scene/surface'
 export { aim, color, kelvin, lookAt, turn } from './math'
 export { texture, textureSlot } from './scene/texture'
 export { Instance, prefab } from './scene/prefab'
 export { renderTarget } from './scene/renderTarget'
 export { effect, Effect } from './scene/effects'
-export { EffectInput } from './scene/effectInput'
+export { EffectInput, sampleSceneColor, sampleSceneDepth } from './scene/effectInput'
 export { Instances } from './scene/instances'
 export { Particles } from './scene/particles'
 export { Atmosphere, ReflectionProbe, Skybox } from './scene/environment'

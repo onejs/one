@@ -737,8 +737,9 @@ bool hashDependencies(int slot, DepHasher& out) {
 bool hashVariableBlurOutput(int slot, DepHasher& out) {
     using namespace peach_scene;
     SkSurface* surface = glassPrograms.surface();
-    if (!surface || slot < 0 || slot >= static_cast<int>(materials.size())) return false;
-    const MaterialRecord& m = materials[slot];
+    const MaterialRecord* mat = materialRecord(slot);
+    if (!surface || !mat) return false;
+    const MaterialRecord& m = *mat;
     if (m.cssBackdrop || m.captureOnly || !(m.flags & kMaterialVariable) ||
         (m.flags & (kMaterialCapture | kMaterialBlur)))
         return false;
@@ -767,7 +768,7 @@ bool hashVariableBlurOutput(int slot, DepHasher& out) {
 
 bool hashMaterialOutput(int slot, DepHasher& out) {
     using namespace peach_scene;
-    if (slot < 0 || slot >= static_cast<int>(materials.size())) return false;
+    if (!materialRecord(slot)) return false;
     const auto drawn = frameMaterialImages.find(slot);
     if (drawn == frameMaterialImages.end()) return false;
     out.feedInt(-8);
@@ -1055,15 +1056,14 @@ bool captureSubtree(int slot, const CaptureCrop& crop, DepHasher& out,
     if (!isWalkRoot && (flags & kPortalView)) return true;
     const int kind = i[kPaintKind];
     const int bits = i[kPaintBits];
-    const bool captureOnlyMaterial = (bits & kPaintMaterial) &&
-                                     slot < static_cast<int>(materials.size()) &&
-                                     materials[slot].captureOnly;
+    const MaterialRecord* mat = (bits & kPaintMaterial) ? materialRecord(slot) : nullptr;
+    const bool captureOnlyMaterial = mat && mat->captureOnly;
     // a capture-only backdrop group box draws nothing onto the surface.
     if (captureOnlyMaterial && kind == kKindBox && i[kFirstChild] < 0 &&
         (bits & (kPaintFill | kPaintGradient | kPaintBorder | kPaintShadow | kPaintOutline |
                  kPaintGlass | kPaintMaterial | kPaintBlendLayer | kPaintMixBlend)) ==
                 kPaintMaterial &&
-        !(materials[slot].flags & kMaterialScroll)) {
+        !(mat->flags & kMaterialScroll)) {
         return true;
     }
     if (std::isnan(ancestors)) ancestors = ancestorGeneration(slot);
@@ -1570,11 +1570,10 @@ bool captureDependencies(int slot, const peach_damage::Damage& crop,
         // a filter whose blur rests at zero builds no chain and opens no layer
         FilterRecord* filter = filterRecord(parent);
         const bool parentMaterial = (ints(parent)[kPaintBits] & kPaintMaterial) != 0;
-        const bool parentCaptureOnly = parentMaterial &&
-            parent < static_cast<int>(materials.size()) && materials[parent].captureOnly;
-        const bool parentWithinBoundsHit = parentMaterial && allowOwnMaterial &&
-            parent < static_cast<int>(materials.size()) &&
-            (materials[parent].flags & kMaterialWithinBounds) &&
+        const MaterialRecord* parentMat = parentMaterial ? materialRecord(parent) : nullptr;
+        const bool parentCaptureOnly = parentMat && parentMat->captureOnly;
+        const bool parentWithinBoundsHit = parentMat && allowOwnMaterial &&
+            (parentMat->flags & kMaterialWithinBounds) &&
             frameMaterialImages.find(parent) != frameMaterialImages.end();
         const bool allowedParentMaterial = parentCaptureOnly || parentWithinBoundsHit;
         if (parentWithinBoundsHit) {

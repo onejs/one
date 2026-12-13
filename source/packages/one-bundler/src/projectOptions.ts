@@ -79,6 +79,7 @@ export interface OneIOSShareExtension {
   displayName?: string
   sources: readonly string[]
   principalClass: string
+  // also stamps the android share intent filters
   accepts: {
     text?: boolean
     webURLs?: number

@@ -23,7 +23,7 @@ export { useFonts } from './fonts/index.native'
 export * from './platformServices'
 export { useNativeState } from './syncNativeState'
 
-export const One = Object.freeze({
+export const One = /* @__PURE__ */ Object.freeze({
   platform,
   openSettings,
   AppState,

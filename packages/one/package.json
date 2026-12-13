@@ -1,6 +1,6 @@
 {
   "name": "one",
-  "version": "3.5.0",
+  "version": "3.6.0",
   "description": "The fastest cross-platform framework: native apps and the web from one binary.",
   "license": "MIT",
   "type": "module",
@@ -149,6 +149,20 @@
     },
     "./android/back": {
       "types": "./types/packages/one/src/platform/back.android.d.ts"
+    },
+    "./android/*": {
+      "types": "./types/packages/one/native/android/sdk/types/*.d.ts"
+    },
+    "./android-runtime": {
+      "types": "./types/packages/one/src/platform/sdk/androidRuntime.d.ts",
+      "default": "./dist-lib/packages/one/src/platform/sdk/androidRuntime.js"
+    },
+    "./linux/*": {
+      "types": "./types/packages/one/native/linux/gir/types/*.d.ts"
+    },
+    "./linux-runtime": {
+      "types": "./types/packages/one/src/platform/sdk/linuxRuntime.d.ts",
+      "default": "./dist-lib/packages/one/src/platform/sdk/linuxRuntime.js"
     },
     "./ios/web-view": {
       "types": "./types/packages/one/src/platform/WebView.ios.d.ts"

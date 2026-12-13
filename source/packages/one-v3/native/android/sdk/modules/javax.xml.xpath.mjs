@@ -1,0 +1,12 @@
+import { javaClass } from 'one/android-runtime'
+export const XPath = /* @__PURE__ */ javaClass("javax.xml.xpath.XPath")
+export const XPathConstants = /* @__PURE__ */ javaClass("javax.xml.xpath.XPathConstants")
+export const XPathException = /* @__PURE__ */ javaClass("javax.xml.xpath.XPathException")
+export const XPathExpression = /* @__PURE__ */ javaClass("javax.xml.xpath.XPathExpression")
+export const XPathExpressionException = /* @__PURE__ */ javaClass("javax.xml.xpath.XPathExpressionException")
+export const XPathFactory = /* @__PURE__ */ javaClass("javax.xml.xpath.XPathFactory")
+export const XPathFactoryConfigurationException = /* @__PURE__ */ javaClass("javax.xml.xpath.XPathFactoryConfigurationException")
+export const XPathFunction = /* @__PURE__ */ javaClass("javax.xml.xpath.XPathFunction")
+export const XPathFunctionException = /* @__PURE__ */ javaClass("javax.xml.xpath.XPathFunctionException")
+export const XPathFunctionResolver = /* @__PURE__ */ javaClass("javax.xml.xpath.XPathFunctionResolver")
+export const XPathVariableResolver = /* @__PURE__ */ javaClass("javax.xml.xpath.XPathVariableResolver")

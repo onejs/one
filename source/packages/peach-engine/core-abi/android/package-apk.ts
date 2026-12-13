@@ -14,6 +14,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hashTree, storedModule } from '../build/store'
@@ -22,6 +23,7 @@ import {
   androidBundletool,
   unpackAndroidArchives,
 } from './archive-inputs'
+import { androidSdk } from './sdk'
 
 const PACKAGER_FILE = fileURLToPath(import.meta.url)
 const HOST_RULES = fileURLToPath(new URL('peach-host.pro', import.meta.url))
@@ -52,35 +54,49 @@ interface AndroidApk {
   jars?: string[]
   archives?: string[]
   excludeNativeLibraries?: string[]
+  // dexes without R8, so a development build reuses each library's dex across apps
+  development?: boolean
 }
 
 function run(tool: string, args: string[]) {
   execFileSync(tool, args, { stdio: 'inherit' })
 }
 
-export function sdkTools(compileSdk: number) {
-  const sdk = process.env.ANDROID_HOME
-  if (!sdk) throw new Error('source the Android SDK environment first')
+// the SDK pieces a build reads, checked together so one message names everything missing
+export function sdkTools(compileSdk: number, ndk?: string) {
+  const sdk = androidSdk()
+  const platform = `android-${compileSdk === 37 ? '37.0' : compileSdk}`
   const commandLineTools = join(sdk, 'cmdline-tools')
-  const installed = readdirSync(commandLineTools)
-    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
-    .map((name) => join(commandLineTools, name, 'lib'))
-    .find((path) =>
-      existsSync(join(path, 'build-system/manifest-merger/tools.manifest-merger.jar')),
+  const installed = existsSync(commandLineTools)
+    ? readdirSync(commandLineTools)
+        .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+        .map((name) => join(commandLineTools, name, 'lib'))
+        .find((path) =>
+          existsSync(
+            join(path, 'build-system/manifest-merger/tools.manifest-merger.jar'),
+          ),
+        )
+    : undefined
+  const missing = [
+    ...(installed ? [] : ['cmdline-tools;latest']),
+    ...[
+      'build-tools;37.0.0',
+      `platforms;${platform}`,
+      ...(ndk ? [`ndk;${ndk}`] : []),
+    ].filter((name) => !existsSync(join(sdk, ...name.split(';')))),
+  ]
+  if (!installed || missing.length)
+    throw new Error(
+      `Install these Android SDK packages from Android Studio's SDK Manager, or run:\n  sdkmanager ${missing.map((name) => `"${name}"`).join(' ')}`,
     )
-  if (!installed) throw new Error('install Android SDK command-line tools')
   return {
+    sdk,
     manifestTools: [
       join(installed, 'apkanalyzer-classpath.jar'),
       join(installed, 'build-system/manifest-merger/tools.manifest-merger.jar'),
     ],
     tools: join(sdk, 'build-tools/37.0.0'),
-    api: join(
-      sdk,
-      'platforms',
-      `android-${compileSdk === 37 ? '37.0' : compileSdk}`,
-      'android.jar',
-    ),
+    api: join(sdk, 'platforms', platform, 'android.jar'),
   }
 }
 
@@ -93,10 +109,14 @@ function apkIdentity(path: string) {
   return `${dev}:${ino}:${size}:${mtimeNs}`
 }
 
-function debugKey(output: string) {
-  const key = join(output, 'debug.keystore')
+// the debug key Android's own tools share across projects, so one dev, one build and
+// Android Studio builds of an app replace each other on a device
+function debugKey() {
+  const directory = process.env.ANDROID_USER_HOME ?? join(homedir(), '.android')
+  const key = join(directory, 'debug.keystore')
   if (existsSync(key)) return key
-  const staging = mkdtempSync(join(output, '.signing-'))
+  mkdirSync(directory, { recursive: true })
+  const staging = mkdtempSync(join(directory, '.signing-'))
   try {
     const pending = join(staging, 'debug.keystore')
     run('keytool', [
@@ -105,14 +125,18 @@ function debugKey(output: string) {
       pending,
       '-storepass',
       'android',
+      '-keypass',
+      'android',
       '-alias',
-      'debug',
+      'androiddebugkey',
       '-keyalg',
       'RSA',
+      '-keysize',
+      '2048',
       '-validity',
       '10000',
       '-dname',
-      'CN=debug',
+      'CN=Android Debug,O=Android,C=US',
     ])
     try {
       linkSync(pending, key)
@@ -138,13 +162,14 @@ export async function packageAndroidApk(inputs: AndroidApk) {
     jars = [],
     archives = [],
     excludeNativeLibraries = [],
+    development = false,
   } = inputs
   const { tools, api, manifestTools } = sdkTools(inputs.compileSdk)
   const output = dirname(inputs.output)
   mkdirSync(output, { recursive: true })
   const signing = inputs.signing
   const bundle = signing && inputs.output.replace(/\.apk$/, '') + '.aab'
-  const key = inputs.unsigned ? undefined : (signing?.keystore ?? debugKey(output))
+  const key = inputs.unsigned ? undefined : (signing?.keystore ?? debugKey())
   const bundletool = bundle && (await androidBundletool())
   const aapt2 = join(tools, 'aapt2')
   const r8 = join(tools, 'lib', 'd8.jar')
@@ -156,7 +181,7 @@ export async function packageAndroidApk(inputs: AndroidApk) {
     ...[api, aapt2, r8, zipalign, apksigner, ...manifestTools].map(apkIdentity),
   ])
   const fingerprint = createHash('sha256').update(
-    JSON.stringify([sdkIdentity, minSdk, targetSdk, excludeNativeLibraries]),
+    JSON.stringify([sdkIdentity, minSdk, targetSdk, excludeNativeLibraries, development]),
   )
   hashFile(fingerprint, PACKAGER_FILE)
   hashFile(fingerprint, HOST_RULES)
@@ -249,12 +274,13 @@ export async function packageAndroidApk(inputs: AndroidApk) {
           .map((file) => join(symbols, file))
       : []
     const sources = [...java, ...generated]
-    const classJars = [...jars, ...unpacked.flatMap((archive) => archive.jars)]
+    const archiveJars = unpacked.flatMap((archive) => archive.jars)
     const dex =
-      sources.length || classJars.length
+      sources.length || jars.length || archiveJars.length
         ? await compileDex(
             sources,
-            classJars,
+            jars,
+            archiveJars,
             [
               HOST_RULES,
               resourceRules,
@@ -264,6 +290,7 @@ export async function packageAndroidApk(inputs: AndroidApk) {
             api,
             minSdk,
             sdkIdentity,
+            development,
           )
         : []
     const hostLibraries = join(libraries, 'lib')
@@ -316,6 +343,9 @@ export async function packageAndroidApk(inputs: AndroidApk) {
     if (key) {
       artifact = join(staging, 'signed.apk')
       run(apksigner, [
+        // apksigner's conscrypt loads a native library, which JDK 24+ warns about on every
+        // run; the wrapper turns -J-x into the JVM option --x
+        '-J-enable-native-access=ALL-UNNAMED',
         'sign',
         '--v4-signing-enabled',
         'false',
@@ -432,64 +462,136 @@ function packageAndroidBundle({
   return signed
 }
 
-// shrinks the host to what the app reaches: peach and nitro classes stay whole for JNI
+function compileJava(java: string[], jars: string[], api: string, classes: string) {
+  mkdirSync(classes, { recursive: true })
+  if (java.length)
+    run('javac', [
+      // generated R.java carries UTF-8 text whatever the host locale
+      '-encoding',
+      'UTF-8',
+      '--release',
+      '8',
+      '-classpath',
+      [api, ...jars].join(delimiter),
+      '-d',
+      classes,
+      ...java,
+    ])
+  return readdirSync(classes, { recursive: true, encoding: 'utf8' })
+    .filter((name) => name.endsWith('.class'))
+    .map((name) => join(classes, name))
+}
+
+const dexFiles = (directory: string) =>
+  readdirSync(directory)
+    .filter((file) => /^classes\d*\.dex$/.test(file))
+    .sort()
+    .map((file) => join(directory, file))
+
+// a release shrinks the host to what the app reaches: peach and nitro classes stay whole for JNI.
+// a development build skips shrinking, as Android's own debug builds do: the libraries dex once
+// into the store for every app, and only the app's own classes dex per build. the archives'
+// libraries change only with their versions and the host's jars with each runtime, so each set
+// dexes on its own and a new runtime redexes only the host
 async function compileDex(
   java: string[],
-  jars: string[],
+  hostJars: string[],
+  archiveJars: string[],
   rules: string[],
   r8: string,
   api: string,
   minSdk: number,
   sdkIdentity: string,
+  development: boolean,
 ) {
-  const fingerprint = createHash('sha256').update(JSON.stringify([sdkIdentity, minSdk]))
+  const d8 = (args: string[]) =>
+    run('java', [
+      '-cp',
+      r8,
+      'com.android.tools.r8.D8',
+      '--min-api',
+      String(minSdk),
+      '--lib',
+      api,
+      ...args,
+    ])
+  const jars = [...hostJars, ...archiveJars]
+  const dexLibraries = async (libraries: string[], classpath: string[]) =>
+    libraries.length
+      ? (
+          await storedModule(
+            'one-android-library-dex',
+            classpath
+              .reduce(
+                (key, jar) => hashFile(key, jar),
+                libraries
+                  .reduce(
+                    (key, jar) => hashFile(key, jar),
+                    createHash('sha256').update(JSON.stringify([sdkIdentity, minSdk])),
+                  )
+                  .update('\0classpath'),
+              )
+              .digest('hex'),
+            ['files'],
+            async (directory) => {
+              d8([
+                ...classpath.flatMap((jar) => ['--classpath', jar]),
+                '--output',
+                directory,
+                ...libraries,
+              ])
+              return { files: dexFiles(directory) }
+            },
+          )
+        ).files
+      : []
+  const libraries = development
+    ? [
+        ...(await dexLibraries(archiveJars, [])),
+        ...(await dexLibraries(hostJars, archiveJars)),
+      ]
+    : []
+  const fingerprint = createHash('sha256').update(
+    JSON.stringify([sdkIdentity, minSdk, development]),
+  )
   hashFile(fingerprint, PACKAGER_FILE)
-  for (const file of [...java, ...jars, ...rules])
+  for (const file of [...java, ...jars, ...(development ? [] : rules)])
     hashFile(fingerprint.update(basename(file)).update('\0'), file)
   const compiled = await storedModule(
-    'one-android-dex',
+    development ? 'one-android-development-dex' : 'one-android-dex',
     fingerprint.digest('hex'),
     ['files'],
     async (directory) => {
-      const classes = join(directory, 'classes')
-      mkdirSync(classes, { recursive: true })
-      if (java.length)
-        run('javac', [
-          // generated R.java carries UTF-8 text whatever the host locale
-          '-encoding',
-          'UTF-8',
+      const classFiles = compileJava(java, jars, api, join(directory, 'classes'))
+      if (development) {
+        if (classFiles.length)
+          d8([
+            ...jars.flatMap((jar) => ['--classpath', jar]),
+            '--output',
+            directory,
+            ...classFiles,
+          ])
+        // an APK loads classes2.dex onward beside classes.dex, so the libraries need no merge
+        let index = dexFiles(directory).length
+        for (const file of libraries)
+          linkSync(file, join(directory, `classes${++index}.dex`))
+      } else
+        run('java', [
+          '-cp',
+          r8,
+          'com.android.tools.r8.R8',
           '--release',
-          '8',
-          '-classpath',
-          [api, ...jars].join(delimiter),
-          '-d',
-          classes,
-          ...java,
+          '--lib',
+          api,
+          '--min-api',
+          String(minSdk),
+          ...rules.flatMap((file) => ['--pg-conf', file]),
+          '--output',
+          directory,
+          ...classFiles,
+          ...jars,
         ])
-      const classFiles = readdirSync(classes, { recursive: true, encoding: 'utf8' })
-        .filter((name) => name.endsWith('.class'))
-        .map((name) => join(classes, name))
-      run('java', [
-        '-cp',
-        r8,
-        'com.android.tools.r8.R8',
-        '--release',
-        '--lib',
-        api,
-        '--min-api',
-        String(minSdk),
-        ...rules.flatMap((file) => ['--pg-conf', file]),
-        '--output',
-        directory,
-        ...classFiles,
-        ...jars,
-      ])
-      return {
-        files: readdirSync(directory)
-          .filter((file) => /^classes\d*\.dex$/.test(file))
-          .sort()
-          .map((file) => join(directory, file)),
-      }
+      return { files: dexFiles(directory) }
     },
   )
   return compiled.files

@@ -549,8 +549,31 @@ struct ImportedParagraphCache {
         lru.emplace_front(key, std::move(entry));
         index.emplace(std::string_view(lru.front().first), lru.begin());
     }
+
+    void dropFonts(const skia::textlayout::FontCollection* fonts) {
+        if (!fonts || lru.empty()) return;
+        const uintptr_t fp = reinterpret_cast<uintptr_t>(fonts);
+        for (auto it = lru.begin(); it != lru.end(); ) {
+            if (it->first.size() >= sizeof fp &&
+                std::memcmp(it->first.data(), &fp, sizeof fp) == 0) {
+                index.erase(it->first);
+                it = lru.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
 };
+
+ImportedParagraphCache& importedParagraphCache() {
+    static thread_local ImportedParagraphCache cache;
+    return cache;
+}
 }  // namespace
+
+void dropImportedParagraphs(const skia::textlayout::FontCollection* fonts) {
+    importedParagraphCache().dropFonts(fonts);
+}
 
 bool Imported::prepare(const peach_text_record::View& program,
                        sk_sp<skia::textlayout::FontCollection> fonts, double generation, int slot) {
@@ -563,7 +586,7 @@ bool Imported::prepare(const peach_text_record::View& program,
     if (!changed) return true;
     std::copy_n(placement,portable::kLanes,lanes.data());
     paragraph.reset(); this->attributed.reset();
-    static thread_local ImportedParagraphCache paragraphCache;
+    auto& paragraphCache = importedParagraphCache();
     paragraphCache.syncGen(layoutGen);
     const std::string& cacheKey = paragraphCache.makeKey(
             fonts.get(), attributed, placement[13],

@@ -79,7 +79,10 @@ export declare function readLoaderResult(frame: unknown): LoaderResult;
 export declare const loaderJSXBrand: unique symbol;
 export declare function brandLoaderJSX<T extends object>(envelope: T): T;
 export declare function jsonExpression(value: unknown, inline?: boolean): string;
-export declare function loaderModuleSource(result: LoaderResult, native?: boolean): string;
+export declare function loaderModuleSource(result: LoaderResult): string;
+export declare function nativeLoaderFile(loaderPath: string): string;
+export declare function nativeLoaderSource(result: LoaderResult): string;
+export declare function readNativeLoader(text: string): unknown;
 export declare function routeLoaderData(pageData: unknown, layouts: readonly Pick<LoaderMatch, 'routeId' | 'loaderData'>[], failure?: {
     status: number;
     message?: string;

@@ -1,0 +1,12 @@
+import { javaClass } from 'one/android-runtime'
+export const FreeTextAnnotation = /* @__PURE__ */ javaClass("android.graphics.pdf.component.FreeTextAnnotation")
+export const HighlightAnnotation = /* @__PURE__ */ javaClass("android.graphics.pdf.component.HighlightAnnotation")
+export const PdfAnnotation = /* @__PURE__ */ javaClass("android.graphics.pdf.component.PdfAnnotation")
+export const PdfAnnotationType = /* @__PURE__ */ javaClass("android.graphics.pdf.component.PdfAnnotationType")
+export const PdfPageImageObject = /* @__PURE__ */ javaClass("android.graphics.pdf.component.PdfPageImageObject")
+export const PdfPageObject = /* @__PURE__ */ javaClass("android.graphics.pdf.component.PdfPageObject")
+export const PdfPageObjectType = /* @__PURE__ */ javaClass("android.graphics.pdf.component.PdfPageObjectType")
+export const PdfPagePathObject = /* @__PURE__ */ javaClass("android.graphics.pdf.component.PdfPagePathObject")
+export const PdfPageTextObject = /* @__PURE__ */ javaClass("android.graphics.pdf.component.PdfPageTextObject")
+export const PdfPageTextObjectFont = /* @__PURE__ */ javaClass("android.graphics.pdf.component.PdfPageTextObjectFont")
+export const StampAnnotation = /* @__PURE__ */ javaClass("android.graphics.pdf.component.StampAnnotation")

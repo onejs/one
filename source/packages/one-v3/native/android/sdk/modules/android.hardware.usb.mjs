@@ -1,0 +1,10 @@
+import { javaClass } from 'one/android-runtime'
+export const UsbAccessory = /* @__PURE__ */ javaClass("android.hardware.usb.UsbAccessory")
+export const UsbConfiguration = /* @__PURE__ */ javaClass("android.hardware.usb.UsbConfiguration")
+export const UsbConstants = /* @__PURE__ */ javaClass("android.hardware.usb.UsbConstants")
+export const UsbDevice = /* @__PURE__ */ javaClass("android.hardware.usb.UsbDevice")
+export const UsbDeviceConnection = /* @__PURE__ */ javaClass("android.hardware.usb.UsbDeviceConnection")
+export const UsbEndpoint = /* @__PURE__ */ javaClass("android.hardware.usb.UsbEndpoint")
+export const UsbInterface = /* @__PURE__ */ javaClass("android.hardware.usb.UsbInterface")
+export const UsbManager = /* @__PURE__ */ javaClass("android.hardware.usb.UsbManager")
+export const UsbRequest = /* @__PURE__ */ javaClass("android.hardware.usb.UsbRequest")

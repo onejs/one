@@ -260,7 +260,7 @@ void setSwiftKey(SwiftStyle& s, const peach_style_entry* item, size_t span) {
   } else if (f == field("axis")) {
     param(kAxis, text == "horizontal" ? 1 : text == "both" ? 3 : 2);
   } else if (f == field("space")) {
-    param(kSpaceKind, text == "text" ? 1 : text == "plain" ? 3 : 2);
+    param(kSpaceKind, text == "text" ? 1 : text == "plain" ? 3 : text == "listLabel" ? 4 : 2);
   } else if (f == field("boundsProposal")) {
     if (swiftNumber(entry) == 1) param(kBoundsProposal, 1);
   } else if (f == field("hostRow")) {

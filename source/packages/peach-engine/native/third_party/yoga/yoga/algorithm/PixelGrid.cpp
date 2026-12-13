@@ -46,15 +46,16 @@ static bool roundSubtree(
     yoga::Node* const node,
     const double absoluteLeft,
     const double absoluteTop) {
-  if (node->getLayout().zeroedForDisplayNone) return true;
+  auto& layout = node->getLayout();
+  if (layout.zeroedForDisplayNone) return true;
   const auto pointScaleFactor =
       static_cast<double>(node->getConfig()->getPointScaleFactor());
 
-  const double nodeLeft = node->getLayout().position(PhysicalEdge::Left);
-  const double nodeTop = node->getLayout().position(PhysicalEdge::Top);
+  const double nodeLeft = layout.position(PhysicalEdge::Left);
+  const double nodeTop = layout.position(PhysicalEdge::Top);
 
-  const double nodeWidth = node->getLayout().dimension(Dimension::Width);
-  const double nodeHeight = node->getLayout().dimension(Dimension::Height);
+  const double nodeWidth = layout.dimension(Dimension::Width);
+  const double nodeHeight = layout.dimension(Dimension::Height);
 
   const double absoluteNodeLeft = absoluteLeft + nodeLeft;
   const double absoluteNodeTop = absoluteTop + nodeTop;
@@ -73,42 +74,39 @@ static bool roundSubtree(
     const float top =
         roundValueToPixelGrid(nodeTop, pointScaleFactor, false, textRounding);
 
-    // We multiply dimension by scale factor and if the result is close to the
-    // whole number, we don't have any fraction To verify if the result is close
-    // to whole number we want to check both floor and ceil numbers
-
-    const double scaledNodeWith = nodeWidth * pointScaleFactor;
-    const bool hasFractionalWidth =
-        !yoga::inexactEquals(round(scaledNodeWith), scaledNodeWith);
-
-    const double scaledNodeHeight = nodeHeight * pointScaleFactor;
-    const bool hasFractionalHeight =
-        !yoga::inexactEquals(round(scaledNodeHeight), scaledNodeHeight);
+    const auto fractional = [pointScaleFactor](double size) {
+      const double scaled = size * pointScaleFactor;
+      return !yoga::inexactEquals(round(scaled), scaled);
+    };
+    const bool hasFractionalWidth = textRounding && fractional(nodeWidth);
+    const bool hasFractionalHeight = textRounding && fractional(nodeHeight);
 
     const float width = roundValueToPixelGrid(
                             absoluteNodeRight,
                             pointScaleFactor,
-                            (textRounding && hasFractionalWidth),
+                            hasFractionalWidth,
                             (textRounding && !hasFractionalWidth)) -
         roundValueToPixelGrid(
                             absoluteNodeLeft, pointScaleFactor, false, textRounding);
     const float height = roundValueToPixelGrid(
                              absoluteNodeBottom,
                              pointScaleFactor,
-                             (textRounding && hasFractionalHeight),
+                             hasFractionalHeight,
                              (textRounding && !hasFractionalHeight)) -
         roundValueToPixelGrid(
                              absoluteNodeTop, pointScaleFactor, false, textRounding);
 
-    fixed = sameBits(left, node->getLayout().position(PhysicalEdge::Left)) &&
-        sameBits(top, node->getLayout().position(PhysicalEdge::Top)) &&
-        sameBits(width, node->getLayout().dimension(Dimension::Width)) &&
-        sameBits(height, node->getLayout().dimension(Dimension::Height));
+    fixed = sameBits(left, layout.position(PhysicalEdge::Left)) &&
+        sameBits(top, layout.position(PhysicalEdge::Top)) &&
+        sameBits(width, layout.dimension(Dimension::Width)) &&
+        sameBits(height, layout.dimension(Dimension::Height));
 
-    node->setLayoutPosition(left, PhysicalEdge::Left);
-    node->setLayoutPosition(top, PhysicalEdge::Top);
-    node->getLayout().setDimension(Dimension::Width, width);
-    node->getLayout().setDimension(Dimension::Height, height);
+    if (!fixed) {
+      layout.setPosition(PhysicalEdge::Left, left);
+      layout.setPosition(PhysicalEdge::Top, top);
+      layout.setDimension(Dimension::Width, width);
+      layout.setDimension(Dimension::Height, height);
+    }
   }
 
   if (const auto* external = node->externalLayout()) {

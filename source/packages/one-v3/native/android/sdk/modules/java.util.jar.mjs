@@ -1,0 +1,12 @@
+import { javaClass } from 'one/android-runtime'
+export const Attributes = /* @__PURE__ */ javaClass("java.util.jar.Attributes")
+export const Attributes_Name = /* @__PURE__ */ javaClass("java.util.jar.Attributes$Name")
+export const JarEntry = /* @__PURE__ */ javaClass("java.util.jar.JarEntry")
+export const JarException = /* @__PURE__ */ javaClass("java.util.jar.JarException")
+export const JarFile = /* @__PURE__ */ javaClass("java.util.jar.JarFile")
+export const JarInputStream = /* @__PURE__ */ javaClass("java.util.jar.JarInputStream")
+export const JarOutputStream = /* @__PURE__ */ javaClass("java.util.jar.JarOutputStream")
+export const Manifest = /* @__PURE__ */ javaClass("java.util.jar.Manifest")
+export const Pack200 = /* @__PURE__ */ javaClass("java.util.jar.Pack200")
+export const Pack200_Packer = /* @__PURE__ */ javaClass("java.util.jar.Pack200$Packer")
+export const Pack200_Unpacker = /* @__PURE__ */ javaClass("java.util.jar.Pack200$Unpacker")

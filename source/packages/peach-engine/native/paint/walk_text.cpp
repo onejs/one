@@ -135,7 +135,8 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
     }
     selection(PaintStage::readonlyHighlight);
     if (clips) canvas->restore();
-    selection(PaintStage::handles, inlineField ? 0 : peach_text_input::textHandlesOnly);
+    selection(PaintStage::handles,
+              inlineField && paintFieldSelection(slot) != slot ? 0 : peach_text_input::textHandlesOnly);
     if (!(flags & 7)) selection(PaintStage::caret);
 }
 

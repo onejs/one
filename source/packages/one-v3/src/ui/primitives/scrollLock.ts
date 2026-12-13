@@ -32,26 +32,36 @@ export function lockPage() {
     const { scrollX, scrollY } = window
     const barX = innerWidth - html.clientWidth
     const barY = innerHeight - html.clientHeight
-    const margin = getComputedStyle(body)
-    const marginX = parseFloat(margin.marginLeft) + parseFloat(margin.marginRight)
-    const marginY = parseFloat(margin.marginTop) + parseFloat(margin.marginBottom)
-    const restoreHtml = setStyles(html, {
-      'overflow-x': barY > 0 ? 'scroll' : 'hidden',
-      'overflow-y': barX > 0 ? 'scroll' : 'hidden',
-      'scroll-behavior': 'auto',
-    })
-    const restoreBody = setStyles(body, {
-      position: 'relative',
-      'box-sizing': 'border-box',
-      overflow: 'hidden',
-      width: `calc(100vw - ${marginX + barX}px)`,
-      height: `calc(100dvh - ${marginY + barY}px)`,
-    })
-    body.scrollTo(scrollX, scrollY)
-    unlockPage = () => {
-      restoreBody()
-      window.scrollTo(scrollX, scrollY)
-      restoreHtml()
+    // on scrollbar-less viewports at scroll origin (mobile web), locking html
+    // alone avoids forcing WebKit to re-layer and re-rasterize the entire body
+    if (barX === 0 && barY === 0 && scrollX === 0 && scrollY === 0) {
+      const restoreHtml = setStyles(html, {
+        overflow: 'hidden',
+        'overscroll-behavior': 'none',
+      })
+      unlockPage = restoreHtml
+    } else {
+      const margin = getComputedStyle(body)
+      const marginX = parseFloat(margin.marginLeft) + parseFloat(margin.marginRight)
+      const marginY = parseFloat(margin.marginTop) + parseFloat(margin.marginBottom)
+      const restoreHtml = setStyles(html, {
+        'overflow-x': barY > 0 ? 'scroll' : 'hidden',
+        'overflow-y': barX > 0 ? 'scroll' : 'hidden',
+        'scroll-behavior': 'auto',
+      })
+      const restoreBody = setStyles(body, {
+        position: 'relative',
+        'box-sizing': 'border-box',
+        overflow: 'hidden',
+        width: `calc(100vw - ${marginX + barX}px)`,
+        height: `calc(100dvh - ${marginY + barY}px)`,
+      })
+      body.scrollTo(scrollX, scrollY)
+      unlockPage = () => {
+        restoreBody()
+        window.scrollTo(scrollX, scrollY)
+        restoreHtml()
+      }
     }
   }
   let held = true

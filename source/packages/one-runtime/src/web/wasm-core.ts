@@ -25,6 +25,7 @@ import {
   type WasmHtmlImports,
 } from '../core/web/wasm-runtime'
 import { dispatchNativeNodeEvents } from '../native/event-handlers'
+import { valueBackends } from '../value/transport-shared'
 import {
   DEFAULT_PARAGRAPH,
   PeachError,
@@ -606,11 +607,14 @@ export async function linkWasmCore<P extends Painter>(
     },
     drainEvents(): PeachEvent[] {
       const events: PeachEvent[] = []
+      let valuesChanged = false
       for (;;) {
         const count = int('peach_core_drain_events', core, eventBuffer, EVENT_CAP)
-        readEvents(view(), eventBuffer, count, events)
-        if (count < EVENT_CAP) return dispatchNativeNodeEvents(events)
+        valuesChanged = readEvents(view(), eventBuffer, count, events) || valuesChanged
+        if (count < EVENT_CAP) break
       }
+      if (valuesChanged) valueBackends.get(host)?.sampleObservedValues?.()
+      return dispatchNativeNodeEvents(events)
     },
     resourceCreate(url): PeachResource {
       const utf8 = encoder.encode(url)

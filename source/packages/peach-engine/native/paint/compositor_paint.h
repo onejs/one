@@ -57,7 +57,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE double peach_paint_layer_policy(int slot, int op
             double inset = 0;
             if (operation == 6) {
                 readPaintMaterial(slot);
-                inset = slot < static_cast<int>(materials.size()) ? materials[slot].insetX : 0;
+                const auto* mat = materialRecord(slot);
+                inset = mat ? mat->insetX : 0;
             }
             const double rounded = value < 4 ? std::round(value * 8) / 8 : std::round(value);
             return std::ceil(3 * std::max(0.01, rounded)) +

@@ -530,9 +530,10 @@ function ComposeNode({
   const nested = useContext(ComposeContext)
   const materialColorScheme = useContext(MaterialSchemeContext)
   const appliedScheme = useContext(AppliedSchemeContext)
-  const [contentHeight, setContentHeight] = useState<number>()
+  const [content, setContent] = useState<{ width: number; height: number }>()
   const rootStyle = flattenStyleObject(style)
   const layout: {
+    width?: unknown
     height?: unknown
     flex?: number
     flexGrow?: number
@@ -541,6 +542,8 @@ function ComposeNode({
     composeStyle?.width ?? (composeStyle?.fillMaxWidth ? '100%' : undefined)
   const composeHeight =
     composeStyle?.height ?? (composeStyle?.fillMaxHeight ? '100%' : undefined)
+  // a minimum, so a root the layout stretches keeps its stretched width
+  const intrinsicWidth = !nested && layout.width == null && composeWidth === undefined
   const intrinsicHeight =
     !nested &&
     layout.height == null &&
@@ -559,14 +562,15 @@ function ComposeNode({
     <NativeComposeNode
       {...props}
       composeStyle={composeStyle}
+      intrinsicWidth={intrinsicWidth}
       intrinsicHeight={intrinsicHeight}
       materialColorScheme={
         nested && materialColorScheme === appliedScheme ? undefined : materialColorScheme
       }
       onNativeComposeNodeContentSizeChange={
-        intrinsicHeight
-          ? ({ nativeEvent }: { nativeEvent: { height: number } }) =>
-              setContentHeight(nativeEvent.height)
+        intrinsicWidth || intrinsicHeight
+          ? ({ nativeEvent }: { nativeEvent: { width: number; height: number } }) =>
+              setContent({ width: nativeEvent.width, height: nativeEvent.height })
           : undefined
       }
       style={
@@ -575,7 +579,8 @@ function ComposeNode({
           : [
               {
                 width: composeWidth,
-                height: intrinsicHeight ? contentHeight : composeHeight,
+                minWidth: intrinsicWidth ? content?.width : undefined,
+                height: intrinsicHeight ? content?.height : composeHeight,
               },
               rootStyle,
             ]

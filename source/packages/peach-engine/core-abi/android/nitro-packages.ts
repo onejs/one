@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   cpSync,
@@ -23,29 +23,52 @@ import { compileAndroidObjects } from './compile-objects'
 const gradleVersion = '9.4.1'
 const gradleSha256 = '2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb'
 
-export async function androidGradle(version = gradleVersion, sha256 = gradleSha256) {
-  const cache = join(process.env.ONE_HOME || join(homedir(), '.one'), 'native/gradle')
-  const home = join(cache, 'gradle-' + version)
-  const gradle = join(home, 'bin/gradle')
-  if (existsSync(gradle)) return gradle
-  const name = `gradle-${version}-bin.zip`
-  const response = await fetch('https://services.gradle.org/distributions/' + name)
-  if (!response.ok) throw new Error(`Could not download ${name}: ${response.status}`)
-  const bytes = Buffer.from(await response.arrayBuffer())
-  if (createHash('sha256').update(bytes).digest('hex') !== sha256)
-    throw new Error(name + ' failed its checksum')
-  mkdirSync(cache, { recursive: true })
-  const staging = mkdtempSync(join(cache, '.gradle-'))
-  try {
-    writeFileSync(join(staging, name), bytes)
-    execFileSync('unzip', ['-q', join(staging, name), '-d', staging], {
-      stdio: 'inherit',
-    })
-    renameSync(join(staging, 'gradle-' + version), home)
-  } finally {
-    rmSync(staging, { recursive: true, force: true })
-  }
-  return gradle
+const pendingGradle = new Map<string, Promise<string>>()
+
+// the services build's Android Gradle plugin needs Gradle 9.5, newer than the
+// version React Native's Kotlin plugin builds with
+export const androidServicesGradle = () =>
+  androidGradle(
+    '9.5.0',
+    '553c78f50dafcd54d65b9a444649057857469edf836431389695608536d6b746',
+  )
+
+export function androidGradle(version = gradleVersion, sha256 = gradleSha256) {
+  const key = `${version}:${sha256}`
+  const inflight = pendingGradle.get(key)
+  if (inflight) return inflight
+  const promise = (async () => {
+    const cache = join(process.env.ONE_HOME || join(homedir(), '.one'), 'native/gradle')
+    const home = join(cache, 'gradle-' + version)
+    const gradle = join(home, 'bin/gradle')
+    if (existsSync(gradle)) return gradle
+    const name = `gradle-${version}-bin.zip`
+    const response = await fetch('https://services.gradle.org/distributions/' + name)
+    if (!response.ok) throw new Error(`Could not download ${name}: ${response.status}`)
+    const bytes = Buffer.from(await response.arrayBuffer())
+    if (createHash('sha256').update(bytes).digest('hex') !== sha256)
+      throw new Error(name + ' failed its checksum')
+    mkdirSync(cache, { recursive: true })
+    const staging = mkdtempSync(join(cache, '.gradle-'))
+    try {
+      writeFileSync(join(staging, name), bytes)
+      execFileSync('unzip', ['-q', join(staging, name), '-d', staging], {
+        stdio: 'inherit',
+      })
+      try {
+        renameSync(join(staging, 'gradle-' + version), home)
+      } catch (error) {
+        if (!existsSync(gradle)) throw error
+      }
+    } finally {
+      rmSync(staging, { recursive: true, force: true })
+    }
+    return gradle
+  })().finally(() => {
+    pendingGradle.delete(key)
+  })
+  pendingGradle.set(key, promise)
+  return promise
 }
 
 function androidLibrary(root: string) {
@@ -189,19 +212,27 @@ tasks.register('stageNitroPackages', Sync) {
 }
 `,
   )
-  execFileSync(
-    await androidGradle(),
-    [
-      '--no-daemon',
-      '--max-workers',
-      process.env.TM_EXEC_CPU_CORES ?? '8',
-      '-p',
-      project,
-      '-PreactNativeArchitectures=' + abi,
-      ':stageNitroPackages',
-    ],
-    { stdio: 'inherit' },
-  )
+  const gradle = await androidGradle()
+  await new Promise<void>((resolveRun, rejectRun) => {
+    const child = spawn(
+      gradle,
+      [
+        '--no-daemon',
+        '--max-workers',
+        process.env.TM_EXEC_CPU_CORES ?? '8',
+        '-p',
+        project,
+        '-PreactNativeArchitectures=' + abi,
+        ':stageNitroPackages',
+      ],
+      { stdio: 'inherit' },
+    )
+    child.on('error', rejectRun)
+    child.on('close', (code) => {
+      if (code === 0) resolveRun()
+      else rejectRun(new Error(`gradle :stageNitroPackages exited ${code ?? 'null'}`))
+    })
+  })
   const inputs = join(project, 'build/nitro-inputs')
   const files = readdirSync(inputs)
     .sort()

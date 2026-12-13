@@ -158,6 +158,7 @@ type MountScene = (renderer: Renderer) => NativeScene
 export async function prepareScene(
   canvas: HTMLCanvasElement,
   world: World,
+  frameDue: (time: number) => boolean,
 ): Promise<MountScene> {
   const start = globalThis.__peachStartWorldRenderer
   const schema = nativeEngineSchema()
@@ -186,6 +187,7 @@ export async function prepareScene(
       visibilityShader,
       schema,
       renderer.nativeResources(),
+      frameDue,
     )
   }
 }

@@ -375,14 +375,34 @@ function mayRequestGPUContext({
   return possible
 }
 
+// Android links Play Billing and Play Review independently of Apple's StoreKit controls.
+export const androidLinkSet: LinkSetCatalog = {
+  groups: {
+    ...oneLinkSet.groups,
+    store: {
+      frameworks: [],
+      components: [],
+      hybrids: ['OnePurchases'],
+      uses: ['Purchases'],
+    },
+    storeReview: {
+      frameworks: [],
+      components: [],
+      hybrids: ['OneStoreReview'],
+      uses: ['StoreReview'],
+    },
+  },
+}
+
 export function discoverOneLinkSet(
   repo: string,
   modules: NativeAotGraph['modules'],
   sdkFrameworks: readonly string[],
   needsWeb: boolean,
+  catalog = oneLinkSet,
 ) {
   const legacyOneInput = nativePackageInput(repo, 'one')
-  const keys = new Set(catalogNames(oneLinkSet).keys.keys())
+  const keys = new Set(catalogNames(catalog).keys.keys())
   const pattern = keyPattern(keys)
   const usage = emptyUsage()
   const isGameEntry = (specifier: string, target?: string) =>
@@ -415,7 +435,7 @@ export function discoverOneLinkSet(
       )
     if (usage.all) break
   }
-  const groups = new Set(groupsForUsage(usage, oneLinkSet))
+  const groups = new Set(groupsForUsage(usage, catalog))
   const gameAudio = modules.some(({ id, contents, dependencies }) => {
     const isGame = (specifier: string) => isGameEntry(specifier, dependencies[specifier])
     if (!Object.keys(dependencies).some(isGame)) return false
@@ -486,7 +506,7 @@ export function discoverOneLinkSet(
     modules.some(({ id, contents }) => {
       if (isFrameworkInternal(id)) return false
       return (
-        /\b(?:querySelector|querySelectorAll|insertRule|deleteRule|styleSheets|defineBreakpoints|createStyle)\b|\bstyle\s*\(|\.(?:matches|closest|animate)\s*\(|<style\b|createElement\(\s*['"]style['"]\s*\)|\bmatchMedia\s*\(|registerNativeStylesheet\s*\([^)]*['"]css['"]/.test(
+        /\b(?:querySelector|querySelectorAll|insertRule|deleteRule|styleSheets|defineBreakpoints|createStyle)\b|\bstyle\s*\(|\.(?:matches|closest|animate)\s*\(|<style\b|createElement\(\s*['"]style['"]\s*\)|\bmatchMedia\s*\(|registerNativeStylesheet\s*\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*,\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*,\s*['"]css['"]/.test(
           contents,
         ) ||
         (/\b(?:compiledStyle|compiledStyleComposition)\b/.test(contents) &&
@@ -502,7 +522,7 @@ export function discoverOneLinkSet(
   if (modules.some(({ id }) => id === skinSoundPlayer)) groups.add('media')
   const services = new Set<string>()
   const optionalServices = new Set<string>()
-  for (const [group, { frameworks, hybrids }] of Object.entries(oneLinkSet.groups)) {
+  for (const [group, { frameworks, hybrids }] of Object.entries(catalog.groups)) {
     if (frameworks.some((framework) => sdkFrameworks.includes(framework)))
       groups.add(group)
     for (const hybrid of hybrids) {
@@ -510,7 +530,7 @@ export function discoverOneLinkSet(
       if (groups.has(group)) services.add(hybrid)
     }
   }
-  const photos = oneLinkSet.groups.photos
+  const photos = catalog.groups.photos
   if (!photos) throw new Error('missing One photos link group')
   return {
     groups: [...groups].sort(),

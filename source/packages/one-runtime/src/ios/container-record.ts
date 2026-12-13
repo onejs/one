@@ -63,6 +63,7 @@ export const ContainerKind = {
   androidToolbar: 0x264,
   androidMenu: 0x265,
   androidCompose: 0x266,
+  androidMap: 0x267,
 } as const
 
 // container_record.h BarImage

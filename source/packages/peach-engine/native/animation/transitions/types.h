@@ -70,6 +70,8 @@ struct ZoomRelease {
   struct {
     double omega = 0, zeta = 0;
   } scaleSpring;
+  // the interactive drag at the lift, which the bar titles carry through a committed release
+  double drag = 0;
 };
 
 enum class SwipeAxis : uint8_t { Horizontal, Vertical };

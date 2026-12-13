@@ -29,6 +29,7 @@ import {
   discoverNitroPackages,
   discoverReactNativeLibraries,
   isNitroPackageFile,
+  androidLinkSet,
   discoverOneLinkSet,
   discoverOneSdkFrameworks,
   discoverOneServices,
@@ -310,7 +311,13 @@ export async function bundleCoreApp({
   const needsWeb = !nativeOptions || Boolean(domAssets?.size)
   const oneLinkSet =
     graph && (platform === 'ios' || platform === 'macos' || platform === 'android')
-      ? discoverOneLinkSet(root, graph.modules, oneSdkFrameworks, needsWeb)
+      ? discoverOneLinkSet(
+          root,
+          graph.modules,
+          oneSdkFrameworks,
+          needsWeb,
+          platform === 'android' ? androidLinkSet : undefined,
+        )
       : undefined
   let aot: { graph: NativeAotGraph; entry: string; workerEntries: string[] } | undefined
   if (graph) {

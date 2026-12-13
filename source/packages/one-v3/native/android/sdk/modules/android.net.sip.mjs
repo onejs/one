@@ -1,0 +1,12 @@
+import { javaClass } from 'one/android-runtime'
+export const SipAudioCall = /* @__PURE__ */ javaClass("android.net.sip.SipAudioCall")
+export const SipAudioCall_Listener = /* @__PURE__ */ javaClass("android.net.sip.SipAudioCall$Listener")
+export const SipErrorCode = /* @__PURE__ */ javaClass("android.net.sip.SipErrorCode")
+export const SipException = /* @__PURE__ */ javaClass("android.net.sip.SipException")
+export const SipManager = /* @__PURE__ */ javaClass("android.net.sip.SipManager")
+export const SipProfile = /* @__PURE__ */ javaClass("android.net.sip.SipProfile")
+export const SipProfile_Builder = /* @__PURE__ */ javaClass("android.net.sip.SipProfile$Builder")
+export const SipRegistrationListener = /* @__PURE__ */ javaClass("android.net.sip.SipRegistrationListener")
+export const SipSession = /* @__PURE__ */ javaClass("android.net.sip.SipSession")
+export const SipSession_Listener = /* @__PURE__ */ javaClass("android.net.sip.SipSession$Listener")
+export const SipSession_State = /* @__PURE__ */ javaClass("android.net.sip.SipSession$State")

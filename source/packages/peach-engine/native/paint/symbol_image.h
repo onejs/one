@@ -172,8 +172,8 @@ inline sk_sp<SkImage> draw(SkSurface* scratch, SkSurface* transport,
         }
         std::swap(prior, destination);
     }
-    // only the final device-resolution cache entry takes an immutable copy.
-    auto image = peach_surface_snapshot::snapshot(prior);
+    // only the final device-resolution cache entry takes an immutable copy of the active subrect.
+    auto image = peach_surface_snapshot::snapshot(prior, SkIRect::MakeWH(width, height));
     if (image && !imageBatches.empty()) {
         ImageEntry entry{contexts, infos, width, height, glyphScale, referenceHeight, left, top, {}, image};
         entry.layers.reserve(count);

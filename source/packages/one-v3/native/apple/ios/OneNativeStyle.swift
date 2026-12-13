@@ -681,1059 +681,2606 @@ extension AnyView {
   func oneNativeSDKStyle(
     _ modifiers: [[String]], emit: @escaping (String, String) -> Void = { _, _ in }
   ) -> AnyView {
+    guard !modifiers.isEmpty else { return self }
     var view = self
     for pair in modifiers {
       let name = pair[0]
       let value = pair[1]
-      switch name {
-      case "accentColor": view = view.oneNativeSDKAccentColor(value, emit: emit)
+      let utf8 = name.utf8
+      guard let first = utf8.first else { preconditionFailure("unknown sdk modifier: \(name)") }
+      switch first {
+      case 97: // "a"
+        switch utf8.count {
+        case 5:
+          switch name {
+          case "alert": view = view.oneNativeSDKAlert(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 9:
+          switch name {
+          case "animation": view = view.oneNativeSDKAnimation(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 11:
+          switch name {
+          case "accentColor": view = view.oneNativeSDKAccentColor(value, emit: emit)
+          case "actionSheet": view = view.oneNativeSDKActionSheet(value, emit: emit)
+          case "aspectRatio": view = view.oneNativeSDKAspectRatio(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 16:
+          switch name {
+          case "allowsHitTesting": view = view.oneNativeSDKAllowsHitTesting(value, emit: emit)
+          case "allowsTightening": view = view.oneNativeSDKAllowsTightening(value, emit: emit)
+          case "anchorPreference": view = view.oneNativeSDKAnchorPreference(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 18:
+          switch name {
+          case "accessibilityRotor": view = view.oneNativeSDKAccessibilityRotor(value, emit: emit)
+          case "autocapitalization": view = view.oneNativeSDKAutocapitalization(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 19:
+          switch name {
 #if ONE_GROUP_INTENTS
-      case "accessibilityAction": view = view.oneNativeSDKAccessibilityAction(value, emit: emit)
+          case "accessibilityAction": view = view.oneNativeSDKAccessibilityAction(value, emit: emit)
 #else
-      case "accessibilityAction": preconditionFailure("modifier accessibilityAction needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "accessibilityAction": preconditionFailure("modifier accessibilityAction needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          case "allowedDynamicRange": view = view.oneNativeSDKAllowedDynamicRange(value, emit: emit)
+#if ONE_GROUP_INTENTS
+          case "appEntityIdentifier": view = view.oneNativeSDKAppEntityIdentifier(value, emit: emit)
+#else
+          case "appEntityIdentifier": preconditionFailure("modifier appEntityIdentifier needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_INTENTS
-      case "accessibilityActionWithAppIntent": view = view.oneNativeSDKAccessibilityActionWithAppIntent(value, emit: emit)
+          case "appEntityUIElements": view = view.oneNativeSDKAppEntityUIElements(value, emit: emit)
 #else
-      case "accessibilityActionWithAppIntent": preconditionFailure("modifier accessibilityActionWithAppIntent needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "appEntityUIElements": preconditionFailure("modifier appEntityUIElements needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "accessibilityActivationPointWithActivationPointAndIsEnabled": view = view.oneNativeSDKAccessibilityActivationPointWithActivationPointAndIsEnabled(value, emit: emit)
-      case "accessibilityActivationPointWithUnitPoint": view = view.oneNativeSDKAccessibilityActivationPointWithUnitPoint(value, emit: emit)
-      case "accessibilityAddTraits": view = view.oneNativeSDKAccessibilityAddTraits(value, emit: emit)
-      case "accessibilityAdjustableAction": view = view.oneNativeSDKAccessibilityAdjustableAction(value, emit: emit)
-      case "accessibilityChartDescriptor": view = view.oneNativeSDKAccessibilityChartDescriptor(value, emit: emit)
-      case "accessibilityCustomContent": view = view.oneNativeSDKAccessibilityCustomContent(value, emit: emit)
-      case "accessibilityDefaultFocus": view = view.oneNativeSDKAccessibilityDefaultFocus(value, emit: emit)
-      case "accessibilityDirectTouch": view = view.oneNativeSDKAccessibilityDirectTouch(value, emit: emit)
-      case "accessibilityDragPointWithPointAndDescription": view = view.oneNativeSDKAccessibilityDragPointWithPointAndDescription(value, emit: emit)
-      case "accessibilityDragPointWithPointAndDescriptionAndIsEnabled": view = view.oneNativeSDKAccessibilityDragPointWithPointAndDescriptionAndIsEnabled(value, emit: emit)
-      case "accessibilityDropPointWithPointAndDescription": view = view.oneNativeSDKAccessibilityDropPointWithPointAndDescription(value, emit: emit)
-      case "accessibilityDropPointWithPointAndDescriptionAndIsEnabled": view = view.oneNativeSDKAccessibilityDropPointWithPointAndDescriptionAndIsEnabled(value, emit: emit)
-      case "accessibilityElement": view = view.oneNativeSDKAccessibilityElement(value, emit: emit)
-      case "accessibilityFocused": view = view.oneNativeSDKAccessibilityFocused(value, emit: emit)
-      case "accessibilityHeading": view = view.oneNativeSDKAccessibilityHeading(value, emit: emit)
-      case "accessibilityHiddenWithBool": view = view.oneNativeSDKAccessibilityHiddenWithBool(value, emit: emit)
-      case "accessibilityHiddenWithHiddenAndIsEnabled": view = view.oneNativeSDKAccessibilityHiddenWithHiddenAndIsEnabled(value, emit: emit)
-      case "accessibilityHintWithHintAndIsEnabled": view = view.oneNativeSDKAccessibilityHintWithHintAndIsEnabled(value, emit: emit)
-      case "accessibilityHintWithText": view = view.oneNativeSDKAccessibilityHintWithText(value, emit: emit)
-      case "accessibilityIdentifierWithIdentifierAndIsEnabled": view = view.oneNativeSDKAccessibilityIdentifierWithIdentifierAndIsEnabled(value, emit: emit)
-      case "accessibilityIdentifierWithString": view = view.oneNativeSDKAccessibilityIdentifierWithString(value, emit: emit)
-      case "accessibilityIgnoresInvertColors": view = view.oneNativeSDKAccessibilityIgnoresInvertColors(value, emit: emit)
-      case "accessibilityInputLabels": view = view.oneNativeSDKAccessibilityInputLabels(value, emit: emit)
-      case "accessibilityLabeledPair": view = view.oneNativeSDKAccessibilityLabeledPair(value, emit: emit)
-      case "accessibilityLabelWithLabelAndIsEnabled": view = view.oneNativeSDKAccessibilityLabelWithLabelAndIsEnabled(value, emit: emit)
-      case "accessibilityLabelWithText": view = view.oneNativeSDKAccessibilityLabelWithText(value, emit: emit)
-      case "accessibilityLinkedGroup": view = view.oneNativeSDKAccessibilityLinkedGroup(value, emit: emit)
-      case "accessibilityRemoveTraits": view = view.oneNativeSDKAccessibilityRemoveTraits(value, emit: emit)
-      case "accessibilityRespondsToUserInteractionWithBool": view = view.oneNativeSDKAccessibilityRespondsToUserInteractionWithBool(value, emit: emit)
-      case "accessibilityRespondsToUserInteractionWithRespondsToUserInteractionAndIsEnabled": view = view.oneNativeSDKAccessibilityRespondsToUserInteractionWithRespondsToUserInteractionAndIsEnabled(value, emit: emit)
-      case "accessibilityRotor": view = view.oneNativeSDKAccessibilityRotor(value, emit: emit)
-      case "accessibilityRotorEntry": view = view.oneNativeSDKAccessibilityRotorEntry(value, emit: emit)
-      case "accessibilityScrollAction": view = view.oneNativeSDKAccessibilityScrollAction(value, emit: emit)
-      case "accessibilityScrollStatus": view = view.oneNativeSDKAccessibilityScrollStatus(value, emit: emit)
-      case "accessibilityShowsLargeContentViewer": view = view.oneNativeSDKAccessibilityShowsLargeContentViewer(value, emit: emit)
-      case "accessibilitySortPriority": view = view.oneNativeSDKAccessibilitySortPriority(value, emit: emit)
-      case "accessibilityTextContentType": view = view.oneNativeSDKAccessibilityTextContentType(value, emit: emit)
-      case "accessibilityValueWithText": view = view.oneNativeSDKAccessibilityValueWithText(value, emit: emit)
-      case "accessibilityValueWithValueDescriptionAndIsEnabled": view = view.oneNativeSDKAccessibilityValueWithValueDescriptionAndIsEnabled(value, emit: emit)
-      case "accessibilityWithActivationPoint": view = view.oneNativeSDKAccessibilityWithActivationPoint(value, emit: emit)
-      case "accessibilityWithAddTraits": view = view.oneNativeSDKAccessibilityWithAddTraits(value, emit: emit)
-      case "accessibilityWithHidden": view = view.oneNativeSDKAccessibilityWithHidden(value, emit: emit)
-      case "accessibilityWithHint": view = view.oneNativeSDKAccessibilityWithHint(value, emit: emit)
-      case "accessibilityWithIdentifier": view = view.oneNativeSDKAccessibilityWithIdentifier(value, emit: emit)
-      case "accessibilityWithLabel": view = view.oneNativeSDKAccessibilityWithLabel(value, emit: emit)
-      case "accessibilityWithRemoveTraits": view = view.oneNativeSDKAccessibilityWithRemoveTraits(value, emit: emit)
-      case "accessibilityWithSortPriority": view = view.oneNativeSDKAccessibilityWithSortPriority(value, emit: emit)
-      case "accessibilityWithValue": view = view.oneNativeSDKAccessibilityWithValue(value, emit: emit)
-      case "accessibilityZoomAction": view = view.oneNativeSDKAccessibilityZoomAction(value, emit: emit)
-      case "actionSheet": view = view.oneNativeSDKActionSheet(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 20:
+          switch name {
+          case "accessibilityElement": view = view.oneNativeSDKAccessibilityElement(value, emit: emit)
+          case "accessibilityFocused": view = view.oneNativeSDKAccessibilityFocused(value, emit: emit)
+          case "accessibilityHeading": view = view.oneNativeSDKAccessibilityHeading(value, emit: emit)
+          case "asyncImageURLSession": view = view.oneNativeSDKAsyncImageURLSession(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 21:
+          switch name {
+          case "accessibilityWithHint": view = view.oneNativeSDKAccessibilityWithHint(value, emit: emit)
+#if ONE_GROUP_STORE
+          case "appStoreMerchandising": view = view.oneNativeSDKAppStoreMerchandising(value, emit: emit)
+#else
+          case "appStoreMerchandising": preconditionFailure("modifier appStoreMerchandising needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 22:
+          switch name {
+          case "accessibilityAddTraits": view = view.oneNativeSDKAccessibilityAddTraits(value, emit: emit)
+          case "accessibilityWithLabel": view = view.oneNativeSDKAccessibilityWithLabel(value, emit: emit)
+          case "accessibilityWithValue": view = view.oneNativeSDKAccessibilityWithValue(value, emit: emit)
+          case "autocorrectionDisabled": view = view.oneNativeSDKAutocorrectionDisabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 23:
+          switch name {
+          case "accessibilityRotorEntry": view = view.oneNativeSDKAccessibilityRotorEntry(value, emit: emit)
+          case "accessibilityWithHidden": view = view.oneNativeSDKAccessibilityWithHidden(value, emit: emit)
+          case "accessibilityZoomAction": view = view.oneNativeSDKAccessibilityZoomAction(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 24:
+          switch name {
+          case "accessibilityDirectTouch": view = view.oneNativeSDKAccessibilityDirectTouch(value, emit: emit)
+          case "accessibilityInputLabels": view = view.oneNativeSDKAccessibilityInputLabels(value, emit: emit)
+          case "accessibilityLabeledPair": view = view.oneNativeSDKAccessibilityLabeledPair(value, emit: emit)
+          case "accessibilityLinkedGroup": view = view.oneNativeSDKAccessibilityLinkedGroup(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 25:
+          switch name {
+          case "accessibilityDefaultFocus": view = view.oneNativeSDKAccessibilityDefaultFocus(value, emit: emit)
+          case "accessibilityHintWithText": view = view.oneNativeSDKAccessibilityHintWithText(value, emit: emit)
+          case "accessibilityRemoveTraits": view = view.oneNativeSDKAccessibilityRemoveTraits(value, emit: emit)
+          case "accessibilityScrollAction": view = view.oneNativeSDKAccessibilityScrollAction(value, emit: emit)
+          case "accessibilityScrollStatus": view = view.oneNativeSDKAccessibilityScrollStatus(value, emit: emit)
+          case "accessibilitySortPriority": view = view.oneNativeSDKAccessibilitySortPriority(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 26:
+          switch name {
+          case "accessibilityCustomContent": view = view.oneNativeSDKAccessibilityCustomContent(value, emit: emit)
+          case "accessibilityLabelWithText": view = view.oneNativeSDKAccessibilityLabelWithText(value, emit: emit)
+          case "accessibilityValueWithText": view = view.oneNativeSDKAccessibilityValueWithText(value, emit: emit)
+          case "accessibilityWithAddTraits": view = view.oneNativeSDKAccessibilityWithAddTraits(value, emit: emit)
 #if ONE_GROUP_WALLET
-      case "addPassToWalletButtonStyle": view = view.oneNativeSDKAddPassToWalletButtonStyle(value, emit: emit)
+          case "addPassToWalletButtonStyle": view = view.oneNativeSDKAddPassToWalletButtonStyle(value, emit: emit)
 #else
-      case "addPassToWalletButtonStyle": preconditionFailure("modifier addPassToWalletButtonStyle needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "addPassToWalletButtonStyle": preconditionFailure("modifier addPassToWalletButtonStyle needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "alert": view = view.oneNativeSDKAlert(value, emit: emit)
-      case "alignmentGuideWithHorizontalAlignment": view = view.oneNativeSDKAlignmentGuideWithHorizontalAlignment(value, emit: emit)
-      case "alignmentGuideWithVerticalAlignment": view = view.oneNativeSDKAlignmentGuideWithVerticalAlignment(value, emit: emit)
-      case "allowedDynamicRange": view = view.oneNativeSDKAllowedDynamicRange(value, emit: emit)
-      case "allowsHitTesting": view = view.oneNativeSDKAllowsHitTesting(value, emit: emit)
-      case "allowsTightening": view = view.oneNativeSDKAllowsTightening(value, emit: emit)
-      case "allowsWindowActivationEventsWithNoArguments": view = view.oneNativeSDKAllowsWindowActivationEventsWithNoArguments(value, emit: emit)
-      case "allowsWindowActivationEventsWithOptionalBool": view = view.oneNativeSDKAllowsWindowActivationEventsWithOptionalBool(value, emit: emit)
-      case "anchorPreference": view = view.oneNativeSDKAnchorPreference(value, emit: emit)
-      case "animation": view = view.oneNativeSDKAnimation(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 27:
+          switch name {
+          case "accessibilityHiddenWithBool": view = view.oneNativeSDKAccessibilityHiddenWithBool(value, emit: emit)
+          case "accessibilityWithIdentifier": view = view.oneNativeSDKAccessibilityWithIdentifier(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 28:
+          switch name {
+          case "accessibilityChartDescriptor": view = view.oneNativeSDKAccessibilityChartDescriptor(value, emit: emit)
+          case "accessibilityTextContentType": view = view.oneNativeSDKAccessibilityTextContentType(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 29:
+          switch name {
+          case "accessibilityAdjustableAction": view = view.oneNativeSDKAccessibilityAdjustableAction(value, emit: emit)
+          case "accessibilityWithRemoveTraits": view = view.oneNativeSDKAccessibilityWithRemoveTraits(value, emit: emit)
+          case "accessibilityWithSortPriority": view = view.oneNativeSDKAccessibilityWithSortPriority(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 32:
+          switch name {
 #if ONE_GROUP_INTENTS
-      case "appEntityIdentifier": view = view.oneNativeSDKAppEntityIdentifier(value, emit: emit)
+          case "accessibilityActionWithAppIntent": view = view.oneNativeSDKAccessibilityActionWithAppIntent(value, emit: emit)
 #else
-      case "appEntityIdentifier": preconditionFailure("modifier appEntityIdentifier needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "accessibilityActionWithAppIntent": preconditionFailure("modifier accessibilityActionWithAppIntent needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_INTENTS
-      case "appEntityUIElements": view = view.oneNativeSDKAppEntityUIElements(value, emit: emit)
-#else
-      case "appEntityUIElements": preconditionFailure("modifier appEntityUIElements needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
+          case "accessibilityIgnoresInvertColors": view = view.oneNativeSDKAccessibilityIgnoresInvertColors(value, emit: emit)
+          case "accessibilityWithActivationPoint": view = view.oneNativeSDKAccessibilityWithActivationPoint(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 33:
+          switch name {
+          case "accessibilityIdentifierWithString": view = view.oneNativeSDKAccessibilityIdentifierWithString(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 34:
+          switch name {
+          case "attributedTextFormattingDefinition": view = view.oneNativeSDKAttributedTextFormattingDefinition(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 35:
+          switch name {
+          case "alignmentGuideWithVerticalAlignment": view = view.oneNativeSDKAlignmentGuideWithVerticalAlignment(value, emit: emit)
 #if ONE_GROUP_STORE
-      case "appStoreMerchandising": view = view.oneNativeSDKAppStoreMerchandising(value, emit: emit)
+          case "appStoreOverlayWithAppConfiguration": view = view.oneNativeSDKAppStoreOverlayWithAppConfiguration(value, emit: emit)
 #else
-      case "appStoreMerchandising": preconditionFailure("modifier appStoreMerchandising needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "appStoreOverlayWithAppConfiguration": preconditionFailure("modifier appStoreOverlayWithAppConfiguration needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 36:
+          switch name {
+          case "accessibilityShowsLargeContentViewer": view = view.oneNativeSDKAccessibilityShowsLargeContentViewer(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 37:
+          switch name {
+          case "accessibilityHintWithHintAndIsEnabled": view = view.oneNativeSDKAccessibilityHintWithHintAndIsEnabled(value, emit: emit)
+          case "alignmentGuideWithHorizontalAlignment": view = view.oneNativeSDKAlignmentGuideWithHorizontalAlignment(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 38:
+          switch name {
+          case "assistiveAccessNavigationIconWithImage": view = view.oneNativeSDKAssistiveAccessNavigationIconWithImage(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 39:
+          switch name {
+          case "accessibilityLabelWithLabelAndIsEnabled": view = view.oneNativeSDKAccessibilityLabelWithLabelAndIsEnabled(value, emit: emit)
 #if ONE_GROUP_STORE
-      case "appStoreOverlayWithAppClipConfiguration": view = view.oneNativeSDKAppStoreOverlayWithAppClipConfiguration(value, emit: emit)
+          case "appStoreOverlayWithAppClipConfiguration": view = view.oneNativeSDKAppStoreOverlayWithAppClipConfiguration(value, emit: emit)
 #else
-      case "appStoreOverlayWithAppClipConfiguration": preconditionFailure("modifier appStoreOverlayWithAppClipConfiguration needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "appStoreOverlayWithAppClipConfiguration": preconditionFailure("modifier appStoreOverlayWithAppClipConfiguration needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 41:
+          switch name {
+          case "accessibilityActivationPointWithUnitPoint": view = view.oneNativeSDKAccessibilityActivationPointWithUnitPoint(value, emit: emit)
+          case "accessibilityHiddenWithHiddenAndIsEnabled": view = view.oneNativeSDKAccessibilityHiddenWithHiddenAndIsEnabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 43:
+          switch name {
+          case "allowsWindowActivationEventsWithNoArguments": view = view.oneNativeSDKAllowsWindowActivationEventsWithNoArguments(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 44:
+          switch name {
+          case "allowsWindowActivationEventsWithOptionalBool": view = view.oneNativeSDKAllowsWindowActivationEventsWithOptionalBool(value, emit: emit)
+          case "assistiveAccessNavigationIconWithSystemImage": view = view.oneNativeSDKAssistiveAccessNavigationIconWithSystemImage(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 45:
+          switch name {
+          case "accessibilityDragPointWithPointAndDescription": view = view.oneNativeSDKAccessibilityDragPointWithPointAndDescription(value, emit: emit)
+          case "accessibilityDropPointWithPointAndDescription": view = view.oneNativeSDKAccessibilityDropPointWithPointAndDescription(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 46:
+          switch name {
+          case "accessibilityRespondsToUserInteractionWithBool": view = view.oneNativeSDKAccessibilityRespondsToUserInteractionWithBool(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 49:
+          switch name {
+          case "accessibilityIdentifierWithIdentifierAndIsEnabled": view = view.oneNativeSDKAccessibilityIdentifierWithIdentifierAndIsEnabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 50:
+          switch name {
+          case "accessibilityValueWithValueDescriptionAndIsEnabled": view = view.oneNativeSDKAccessibilityValueWithValueDescriptionAndIsEnabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 57:
+          switch name {
+          case "accessibilityDragPointWithPointAndDescriptionAndIsEnabled": view = view.oneNativeSDKAccessibilityDragPointWithPointAndDescriptionAndIsEnabled(value, emit: emit)
+          case "accessibilityDropPointWithPointAndDescriptionAndIsEnabled": view = view.oneNativeSDKAccessibilityDropPointWithPointAndDescriptionAndIsEnabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 59:
+          switch name {
+          case "accessibilityActivationPointWithActivationPointAndIsEnabled": view = view.oneNativeSDKAccessibilityActivationPointWithActivationPointAndIsEnabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 79:
+          switch name {
+          case "accessibilityRespondsToUserInteractionWithRespondsToUserInteractionAndIsEnabled": view = view.oneNativeSDKAccessibilityRespondsToUserInteractionWithRespondsToUserInteractionAndIsEnabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 98: // "b"
+        switch utf8.count {
+        case 4:
+          switch name {
+          case "blur": view = view.oneNativeSDKBlur(value, emit: emit)
+          case "bold": view = view.oneNativeSDKBold(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 9:
+          switch name {
+          case "blendMode": view = view.oneNativeSDKBlendMode(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 10:
+          switch name {
+          case "brightness": view = view.oneNativeSDKBrightness(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 11:
+          switch name {
+          case "buttonStyle": view = view.oneNativeSDKButtonStyle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 12:
+          switch name {
+          case "badgeWithInt": view = view.oneNativeSDKBadgeWithInt(value, emit: emit)
+          case "buttonSizing": view = view.oneNativeSDKButtonSizing(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 14:
+          switch name {
+          case "baselineOffset": view = view.oneNativeSDKBaselineOffset(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 15:
+          switch name {
+          case "backgroundStyle": view = view.oneNativeSDKBackgroundStyle(value, emit: emit)
+          case "badgeProminence": view = view.oneNativeSDKBadgeProminence(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 17:
+          switch name {
+          case "buttonBorderShape": view = view.oneNativeSDKButtonBorderShape(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 20:
+          switch name {
+          case "buttonRepeatBehavior": view = view.oneNativeSDKButtonRepeatBehavior(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 21:
+          switch name {
+          case "badgeWithOptionalText": view = view.oneNativeSDKBadgeWithOptionalText(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 38:
+          switch name {
+          case "backgroundExtensionEffectWithIsEnabled": view = view.oneNativeSDKBackgroundExtensionEffectWithIsEnabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 40:
+          switch name {
+          case "backgroundExtensionEffectWithNoArguments": view = view.oneNativeSDKBackgroundExtensionEffectWithNoArguments(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 99: // "c"
+        switch utf8.count {
+        case 7:
+          switch name {
+          case "clipped": view = view.oneNativeSDKClipped(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 8:
+          switch name {
+          case "contrast": view = view.oneNativeSDKContrast(value, emit: emit)
+          case "copyable": view = view.oneNativeSDKCopyable(value, emit: emit)
+          case "cuttable": view = view.oneNativeSDKCuttable(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 9:
+          switch name {
+          case "clipShape": view = view.oneNativeSDKClipShape(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 11:
+          switch name {
+          case "colorEffect": view = view.oneNativeSDKColorEffect(value, emit: emit)
+          case "colorInvert": view = view.oneNativeSDKColorInvert(value, emit: emit)
+          case "colorScheme": view = view.oneNativeSDKColorScheme(value, emit: emit)
+          case "controlSize": view = view.oneNativeSDKControlSize(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 12:
+          switch name {
+          case "contentShape": view = view.oneNativeSDKContentShape(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 13:
+          switch name {
+          case "colorMultiply": view = view.oneNativeSDKColorMultiply(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 14:
+          switch name {
+          case "containerShape": view = view.oneNativeSDKContainerShape(value, emit: emit)
+          case "containerValue": view = view.oneNativeSDKContainerValue(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 15:
+          switch name {
+          case "coordinateSpace": view = view.oneNativeSDKCoordinateSpace(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 16:
+          switch name {
+          case "compositingGroup": view = view.oneNativeSDKCompositingGroup(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 17:
+          switch name {
+          case "contentTransition": view = view.oneNativeSDKContentTransition(value, emit: emit)
+          case "controlGroupStyle": view = view.oneNativeSDKControlGroupStyle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 21:
+          switch name {
+          case "containerCornerOffset": view = view.oneNativeSDKContainerCornerOffset(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 22:
+          switch name {
 #if ONE_GROUP_STORE
-      case "appStoreOverlayWithAppConfiguration": view = view.oneNativeSDKAppStoreOverlayWithAppConfiguration(value, emit: emit)
+          case "currentEntitlementTask": view = view.oneNativeSDKCurrentEntitlementTask(value, emit: emit)
 #else
-      case "appStoreOverlayWithAppConfiguration": preconditionFailure("modifier appStoreOverlayWithAppConfiguration needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "currentEntitlementTask": preconditionFailure("modifier currentEntitlementTask needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "aspectRatio": view = view.oneNativeSDKAspectRatio(value, emit: emit)
-      case "assistiveAccessNavigationIconWithImage": view = view.oneNativeSDKAssistiveAccessNavigationIconWithImage(value, emit: emit)
-      case "assistiveAccessNavigationIconWithSystemImage": view = view.oneNativeSDKAssistiveAccessNavigationIconWithSystemImage(value, emit: emit)
-      case "asyncImageURLSession": view = view.oneNativeSDKAsyncImageURLSession(value, emit: emit)
-      case "attributedTextFormattingDefinition": view = view.oneNativeSDKAttributedTextFormattingDefinition(value, emit: emit)
-      case "autocapitalization": view = view.oneNativeSDKAutocapitalization(value, emit: emit)
-      case "autocorrectionDisabled": view = view.oneNativeSDKAutocorrectionDisabled(value, emit: emit)
-      case "backgroundExtensionEffectWithIsEnabled": view = view.oneNativeSDKBackgroundExtensionEffectWithIsEnabled(value, emit: emit)
-      case "backgroundExtensionEffectWithNoArguments": view = view.oneNativeSDKBackgroundExtensionEffectWithNoArguments(value, emit: emit)
-      case "backgroundStyle": view = view.oneNativeSDKBackgroundStyle(value, emit: emit)
-      case "badgeProminence": view = view.oneNativeSDKBadgeProminence(value, emit: emit)
-      case "badgeWithInt": view = view.oneNativeSDKBadgeWithInt(value, emit: emit)
-      case "badgeWithOptionalText": view = view.oneNativeSDKBadgeWithOptionalText(value, emit: emit)
-      case "baselineOffset": view = view.oneNativeSDKBaselineOffset(value, emit: emit)
-      case "blendMode": view = view.oneNativeSDKBlendMode(value, emit: emit)
-      case "blur": view = view.oneNativeSDKBlur(value, emit: emit)
-      case "bold": view = view.oneNativeSDKBold(value, emit: emit)
-      case "brightness": view = view.oneNativeSDKBrightness(value, emit: emit)
-      case "buttonBorderShape": view = view.oneNativeSDKButtonBorderShape(value, emit: emit)
-      case "buttonRepeatBehavior": view = view.oneNativeSDKButtonRepeatBehavior(value, emit: emit)
-      case "buttonSizing": view = view.oneNativeSDKButtonSizing(value, emit: emit)
-      case "buttonStyle": view = view.oneNativeSDKButtonStyle(value, emit: emit)
-      case "clipped": view = view.oneNativeSDKClipped(value, emit: emit)
-      case "clipShape": view = view.oneNativeSDKClipShape(value, emit: emit)
-      case "colorEffect": view = view.oneNativeSDKColorEffect(value, emit: emit)
-      case "colorInvert": view = view.oneNativeSDKColorInvert(value, emit: emit)
-      case "colorMultiply": view = view.oneNativeSDKColorMultiply(value, emit: emit)
-      case "colorScheme": view = view.oneNativeSDKColorScheme(value, emit: emit)
-      case "compositingGroup": view = view.oneNativeSDKCompositingGroup(value, emit: emit)
-      case "containerCornerOffset": view = view.oneNativeSDKContainerCornerOffset(value, emit: emit)
-      case "containerRelativeFrameWithAxesAndAlignment": view = view.oneNativeSDKContainerRelativeFrameWithAxesAndAlignment(value, emit: emit)
-      case "containerRelativeFrameWithAxesAndCountAndSpanAndSpacingAndAlignment": view = view.oneNativeSDKContainerRelativeFrameWithAxesAndCountAndSpanAndSpacingAndAlignment(value, emit: emit)
-      case "containerShape": view = view.oneNativeSDKContainerShape(value, emit: emit)
-      case "containerValue": view = view.oneNativeSDKContainerValue(value, emit: emit)
-      case "contentMarginsWithEdgesAndLengthAndPlacement": view = view.oneNativeSDKContentMarginsWithEdgesAndLengthAndPlacement(value, emit: emit)
-      case "contentMarginsWithLengthAndPlacement": view = view.oneNativeSDKContentMarginsWithLengthAndPlacement(value, emit: emit)
-      case "contentShape": view = view.oneNativeSDKContentShape(value, emit: emit)
-      case "contentTransition": view = view.oneNativeSDKContentTransition(value, emit: emit)
-      case "contrast": view = view.oneNativeSDKContrast(value, emit: emit)
-      case "controlGroupStyle": view = view.oneNativeSDKControlGroupStyle(value, emit: emit)
-      case "controlSize": view = view.oneNativeSDKControlSize(value, emit: emit)
-      case "coordinateSpace": view = view.oneNativeSDKCoordinateSpace(value, emit: emit)
-      case "copyable": view = view.oneNativeSDKCopyable(value, emit: emit)
-      case "cornerRadiusWithRadiusAndAntialiased": view = view.oneNativeSDKCornerRadiusWithRadiusAndAntialiased(value, emit: emit)
-#if ONE_GROUP_STORE
-      case "currentEntitlementTask": view = view.oneNativeSDKCurrentEntitlementTask(value, emit: emit)
-#else
-      case "currentEntitlementTask": preconditionFailure("modifier currentEntitlementTask needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "cuttable": view = view.oneNativeSDKCuttable(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 36:
+          switch name {
+          case "contentMarginsWithLengthAndPlacement": view = view.oneNativeSDKContentMarginsWithLengthAndPlacement(value, emit: emit)
+          case "cornerRadiusWithRadiusAndAntialiased": view = view.oneNativeSDKCornerRadiusWithRadiusAndAntialiased(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 42:
+          switch name {
+          case "containerRelativeFrameWithAxesAndAlignment": view = view.oneNativeSDKContainerRelativeFrameWithAxesAndAlignment(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 44:
+          switch name {
+          case "contentMarginsWithEdgesAndLengthAndPlacement": view = view.oneNativeSDKContentMarginsWithEdgesAndLengthAndPlacement(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 67:
+          switch name {
+          case "containerRelativeFrameWithAxesAndCountAndSpanAndSpacingAndAlignment": view = view.oneNativeSDKContainerRelativeFrameWithAxesAndCountAndSpanAndSpacingAndAlignment(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 100: // "d"
+        switch utf8.count {
+        case 8:
+          switch name {
+          case "disabled": view = view.oneNativeSDKDisabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 9:
+          switch name {
+          case "draggable": view = view.oneNativeSDKDraggable(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 10:
+          switch name {
+          case "dialogIcon": view = view.oneNativeSDKDialogIcon(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 12:
+          switch name {
+          case "defaultFocus": view = view.oneNativeSDKDefaultFocus(value, emit: emit)
+          case "drawingGroup": view = view.oneNativeSDKDrawingGroup(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 13:
+          switch name {
 #if ONE_GROUP_DETECTION
-      case "dataDetection": view = view.oneNativeSDKDataDetection(value, emit: emit)
+          case "dataDetection": view = view.oneNativeSDKDataDetection(value, emit: emit)
 #else
-      case "dataDetection": preconditionFailure("modifier dataDetection needs the detection feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "dataDetection": preconditionFailure("modifier dataDetection needs the detection feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "datePickerStyle": view = view.oneNativeSDKDatePickerStyle(value, emit: emit)
-      case "defaultAdaptableTabBarPlacement": view = view.oneNativeSDKDefaultAdaptableTabBarPlacement(value, emit: emit)
-      case "defaultAppStorage": view = view.oneNativeSDKDefaultAppStorage(value, emit: emit)
-      case "defaultFocus": view = view.oneNativeSDKDefaultFocus(value, emit: emit)
-      case "defaultHoverEffect": view = view.oneNativeSDKDefaultHoverEffect(value, emit: emit)
-      case "defaultScrollAnchorWithAnchorAndRole": view = view.oneNativeSDKDefaultScrollAnchorWithAnchorAndRole(value, emit: emit)
-      case "defaultScrollAnchorWithOptionalUnitPoint": view = view.oneNativeSDKDefaultScrollAnchorWithOptionalUnitPoint(value, emit: emit)
-      case "defaultTabBarPlacement": view = view.oneNativeSDKDefaultTabBarPlacement(value, emit: emit)
-      case "defersSystemGestures": view = view.oneNativeSDKDefersSystemGestures(value, emit: emit)
-      case "deleteDisabled": view = view.oneNativeSDKDeleteDisabled(value, emit: emit)
-      case "dialogIcon": view = view.oneNativeSDKDialogIcon(value, emit: emit)
-      case "dialogSuppressionToggle": view = view.oneNativeSDKDialogSuppressionToggle(value, emit: emit)
-      case "dialogSuppressionToggleWithLabelAndIsSuppressed": view = view.oneNativeSDKDialogSuppressionToggleWithLabelAndIsSuppressed(value, emit: emit)
-      case "disableAutocorrection": view = view.oneNativeSDKDisableAutocorrection(value, emit: emit)
-      case "disabled": view = view.oneNativeSDKDisabled(value, emit: emit)
-      case "disclosureGroupStyle": view = view.oneNativeSDKDisclosureGroupStyle(value, emit: emit)
-      case "distortionEffect": view = view.oneNativeSDKDistortionEffect(value, emit: emit)
-      case "documentLaunchSubtitle": view = view.oneNativeSDKDocumentLaunchSubtitle(value, emit: emit)
-      case "documentLaunchTitle": view = view.oneNativeSDKDocumentLaunchTitle(value, emit: emit)
-      case "dragConfiguration": view = view.oneNativeSDKDragConfiguration(value, emit: emit)
-      case "dragContainer": view = view.oneNativeSDKDragContainer(value, emit: emit)
-      case "dragContainerSelection": view = view.oneNativeSDKDragContainerSelection(value, emit: emit)
-      case "draggable": view = view.oneNativeSDKDraggable(value, emit: emit)
-      case "draggableWithContainerItemID": view = view.oneNativeSDKDraggableWithContainerItemID(value, emit: emit)
-      case "drawingGroup": view = view.oneNativeSDKDrawingGroup(value, emit: emit)
-      case "dropConfiguration": view = view.oneNativeSDKDropConfiguration(value, emit: emit)
-      case "dropDestination": view = view.oneNativeSDKDropDestination(value, emit: emit)
-      case "dynamicTypeSize": view = view.oneNativeSDKDynamicTypeSize(value, emit: emit)
-      case "edgesIgnoringSafeArea": view = view.oneNativeSDKEdgesIgnoringSafeArea(value, emit: emit)
-      case "environment": view = view.oneNativeSDKEnvironment(value, emit: emit)
-      case "environmentAccessibilityEnabled": view = view.oneNativeSDKEnvironmentAccessibilityEnabled(value, emit: emit)
-      case "environmentAccessibilityPrefersCrossFadeTransitions": view = view.oneNativeSDKEnvironmentAccessibilityPrefersCrossFadeTransitions(value, emit: emit)
-      case "environmentAllowedDynamicRange": view = view.oneNativeSDKEnvironmentAllowedDynamicRange(value, emit: emit)
-      case "environmentAllowsTightening": view = view.oneNativeSDKEnvironmentAllowsTightening(value, emit: emit)
-      case "environmentAppearsActive": view = view.oneNativeSDKEnvironmentAppearsActive(value, emit: emit)
-      case "environmentAutocorrectionDisabled": view = view.oneNativeSDKEnvironmentAutocorrectionDisabled(value, emit: emit)
-      case "environmentBackgroundMaterial": view = view.oneNativeSDKEnvironmentBackgroundMaterial(value, emit: emit)
-      case "environmentBackgroundProminence": view = view.oneNativeSDKEnvironmentBackgroundProminence(value, emit: emit)
-      case "environmentBadgeProminence": view = view.oneNativeSDKEnvironmentBadgeProminence(value, emit: emit)
-      case "environmentCalendar": view = view.oneNativeSDKEnvironmentCalendar(value, emit: emit)
-      case "environmentColorScheme": view = view.oneNativeSDKEnvironmentColorScheme(value, emit: emit)
-      case "environmentContentTransition": view = view.oneNativeSDKEnvironmentContentTransition(value, emit: emit)
-      case "environmentContentTransitionAddsDrawingGroup": view = view.oneNativeSDKEnvironmentContentTransitionAddsDrawingGroup(value, emit: emit)
-      case "environmentControlSize": view = view.oneNativeSDKEnvironmentControlSize(value, emit: emit)
-      case "environmentDefaultMinListHeaderHeight": view = view.oneNativeSDKEnvironmentDefaultMinListHeaderHeight(value, emit: emit)
-      case "environmentDefaultMinListRowHeight": view = view.oneNativeSDKEnvironmentDefaultMinListRowHeight(value, emit: emit)
-      case "environmentDisableAutocorrection": view = view.oneNativeSDKEnvironmentDisableAutocorrection(value, emit: emit)
-      case "environmentDisplayScale": view = view.oneNativeSDKEnvironmentDisplayScale(value, emit: emit)
-      case "environmentDynamicTypeSize": view = view.oneNativeSDKEnvironmentDynamicTypeSize(value, emit: emit)
-      case "environmentFont": view = view.oneNativeSDKEnvironmentFont(value, emit: emit)
-      case "environmentHeaderProminence": view = view.oneNativeSDKEnvironmentHeaderProminence(value, emit: emit)
-      case "environmentHorizontalScrollBounceBehavior": view = view.oneNativeSDKEnvironmentHorizontalScrollBounceBehavior(value, emit: emit)
-      case "environmentHorizontalScrollIndicatorVisibility": view = view.oneNativeSDKEnvironmentHorizontalScrollIndicatorVisibility(value, emit: emit)
-      case "environmentHorizontalSizeClass": view = view.oneNativeSDKEnvironmentHorizontalSizeClass(value, emit: emit)
-      case "environmentImageScale": view = view.oneNativeSDKEnvironmentImageScale(value, emit: emit)
-      case "environmentIsEnabled": view = view.oneNativeSDKEnvironmentIsEnabled(value, emit: emit)
-      case "environmentIsFocusEffectEnabled": view = view.oneNativeSDKEnvironmentIsFocusEffectEnabled(value, emit: emit)
-      case "environmentIsHoverEffectEnabled": view = view.oneNativeSDKEnvironmentIsHoverEffectEnabled(value, emit: emit)
-      case "environmentIsLuminanceReduced": view = view.oneNativeSDKEnvironmentIsLuminanceReduced(value, emit: emit)
-      case "environmentIsSceneCaptured": view = view.oneNativeSDKEnvironmentIsSceneCaptured(value, emit: emit)
-      case "environmentIsScrollEnabled": view = view.oneNativeSDKEnvironmentIsScrollEnabled(value, emit: emit)
-      case "environmentLabelsVisibility": view = view.oneNativeSDKEnvironmentLabelsVisibility(value, emit: emit)
-      case "environmentLayoutDirection": view = view.oneNativeSDKEnvironmentLayoutDirection(value, emit: emit)
-      case "environmentLegibilityWeight": view = view.oneNativeSDKEnvironmentLegibilityWeight(value, emit: emit)
-      case "environmentLineHeight": view = view.oneNativeSDKEnvironmentLineHeight(value, emit: emit)
-      case "environmentLineLimit": view = view.oneNativeSDKEnvironmentLineLimit(value, emit: emit)
-      case "environmentLineSpacing": view = view.oneNativeSDKEnvironmentLineSpacing(value, emit: emit)
-      case "environmentLocale": view = view.oneNativeSDKEnvironmentLocale(value, emit: emit)
-      case "environmentMaterialActiveAppearance": view = view.oneNativeSDKEnvironmentMaterialActiveAppearance(value, emit: emit)
-      case "environmentMenuIndicatorVisibility": view = view.oneNativeSDKEnvironmentMenuIndicatorVisibility(value, emit: emit)
-      case "environmentMenuOrder": view = view.oneNativeSDKEnvironmentMenuOrder(value, emit: emit)
-      case "environmentMinimumScaleFactor": view = view.oneNativeSDKEnvironmentMinimumScaleFactor(value, emit: emit)
-      case "environmentMultilineTextAlignment": view = view.oneNativeSDKEnvironmentMultilineTextAlignment(value, emit: emit)
-      case "environmentObject": view = view.oneNativeSDKEnvironmentObject(value, emit: emit)
+          case "dragContainer": view = view.oneNativeSDKDragContainer(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 14:
+          switch name {
+          case "deleteDisabled": view = view.oneNativeSDKDeleteDisabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 15:
+          switch name {
+          case "datePickerStyle": view = view.oneNativeSDKDatePickerStyle(value, emit: emit)
+          case "dropDestination": view = view.oneNativeSDKDropDestination(value, emit: emit)
+          case "dynamicTypeSize": view = view.oneNativeSDKDynamicTypeSize(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 16:
+          switch name {
+          case "distortionEffect": view = view.oneNativeSDKDistortionEffect(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 17:
+          switch name {
+          case "defaultAppStorage": view = view.oneNativeSDKDefaultAppStorage(value, emit: emit)
+          case "dragConfiguration": view = view.oneNativeSDKDragConfiguration(value, emit: emit)
+          case "dropConfiguration": view = view.oneNativeSDKDropConfiguration(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 18:
+          switch name {
+          case "defaultHoverEffect": view = view.oneNativeSDKDefaultHoverEffect(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 19:
+          switch name {
+          case "documentLaunchTitle": view = view.oneNativeSDKDocumentLaunchTitle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 20:
+          switch name {
+          case "defersSystemGestures": view = view.oneNativeSDKDefersSystemGestures(value, emit: emit)
+          case "disclosureGroupStyle": view = view.oneNativeSDKDisclosureGroupStyle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 21:
+          switch name {
+          case "disableAutocorrection": view = view.oneNativeSDKDisableAutocorrection(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 22:
+          switch name {
+          case "defaultTabBarPlacement": view = view.oneNativeSDKDefaultTabBarPlacement(value, emit: emit)
+          case "documentLaunchSubtitle": view = view.oneNativeSDKDocumentLaunchSubtitle(value, emit: emit)
+          case "dragContainerSelection": view = view.oneNativeSDKDragContainerSelection(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 23:
+          switch name {
+          case "dialogSuppressionToggle": view = view.oneNativeSDKDialogSuppressionToggle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 28:
+          switch name {
+          case "draggableWithContainerItemID": view = view.oneNativeSDKDraggableWithContainerItemID(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 31:
+          switch name {
+          case "defaultAdaptableTabBarPlacement": view = view.oneNativeSDKDefaultAdaptableTabBarPlacement(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 36:
+          switch name {
+          case "defaultScrollAnchorWithAnchorAndRole": view = view.oneNativeSDKDefaultScrollAnchorWithAnchorAndRole(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 40:
+          switch name {
+          case "defaultScrollAnchorWithOptionalUnitPoint": view = view.oneNativeSDKDefaultScrollAnchorWithOptionalUnitPoint(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 47:
+          switch name {
+          case "dialogSuppressionToggleWithLabelAndIsSuppressed": view = view.oneNativeSDKDialogSuppressionToggleWithLabelAndIsSuppressed(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 101: // "e"
+        switch utf8.count {
+        case 9:
+          switch name {
+          case "equatable": view = view.oneNativeSDKEquatable(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 11:
+          switch name {
+          case "environment": view = view.oneNativeSDKEnvironment(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 15:
+          switch name {
+          case "environmentFont": view = view.oneNativeSDKEnvironmentFont(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 17:
+          switch name {
+          case "environmentLocale": view = view.oneNativeSDKEnvironmentLocale(value, emit: emit)
+          case "environmentObject": view = view.oneNativeSDKEnvironmentObject(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 19:
+          switch name {
+          case "environmentCalendar": view = view.oneNativeSDKEnvironmentCalendar(value, emit: emit)
+          case "environmentTextCase": view = view.oneNativeSDKEnvironmentTextCase(value, emit: emit)
+          case "environmentTimeZone": view = view.oneNativeSDKEnvironmentTimeZone(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 20:
+          switch name {
+          case "environmentIsEnabled": view = view.oneNativeSDKEnvironmentIsEnabled(value, emit: emit)
+          case "environmentLineLimit": view = view.oneNativeSDKEnvironmentLineLimit(value, emit: emit)
+          case "environmentMenuOrder": view = view.oneNativeSDKEnvironmentMenuOrder(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 21:
+          switch name {
+          case "edgesIgnoringSafeArea": view = view.oneNativeSDKEdgesIgnoringSafeArea(value, emit: emit)
+          case "environmentImageScale": view = view.oneNativeSDKEnvironmentImageScale(value, emit: emit)
+          case "environmentLineHeight": view = view.oneNativeSDKEnvironmentLineHeight(value, emit: emit)
+          case "environmentScenePhase": view = view.oneNativeSDKEnvironmentScenePhase(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 22:
+          switch name {
+          case "environmentColorScheme": view = view.oneNativeSDKEnvironmentColorScheme(value, emit: emit)
+          case "environmentControlSize": view = view.oneNativeSDKEnvironmentControlSize(value, emit: emit)
+          case "environmentLineSpacing": view = view.oneNativeSDKEnvironmentLineSpacing(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 23:
+          switch name {
+          case "environmentDisplayScale": view = view.oneNativeSDKEnvironmentDisplayScale(value, emit: emit)
+          case "environmentSizeCategory": view = view.oneNativeSDKEnvironmentSizeCategory(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 24:
+          switch name {
+          case "environmentAppearsActive": view = view.oneNativeSDKEnvironmentAppearsActive(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 25:
+          switch name {
+          case "environmentSidebarRowSize": view = view.oneNativeSDKEnvironmentSidebarRowSize(value, emit: emit)
+          case "environmentSymbolVariants": view = view.oneNativeSDKEnvironmentSymbolVariants(value, emit: emit)
+          case "environmentTruncationMode": view = view.oneNativeSDKEnvironmentTruncationMode(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 26:
+          switch name {
+          case "environmentBadgeProminence": view = view.oneNativeSDKEnvironmentBadgeProminence(value, emit: emit)
+          case "environmentDynamicTypeSize": view = view.oneNativeSDKEnvironmentDynamicTypeSize(value, emit: emit)
+          case "environmentIsSceneCaptured": view = view.oneNativeSDKEnvironmentIsSceneCaptured(value, emit: emit)
+          case "environmentIsScrollEnabled": view = view.oneNativeSDKEnvironmentIsScrollEnabled(value, emit: emit)
+          case "environmentLayoutDirection": view = view.oneNativeSDKEnvironmentLayoutDirection(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 27:
+          switch name {
+          case "environmentAllowsTightening": view = view.oneNativeSDKEnvironmentAllowsTightening(value, emit: emit)
+          case "environmentHeaderProminence": view = view.oneNativeSDKEnvironmentHeaderProminence(value, emit: emit)
+          case "environmentLabelsVisibility": view = view.oneNativeSDKEnvironmentLabelsVisibility(value, emit: emit)
+          case "environmentLegibilityWeight": view = view.oneNativeSDKEnvironmentLegibilityWeight(value, emit: emit)
+          case "environmentRedactionReasons": view = view.oneNativeSDKEnvironmentRedactionReasons(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 28:
+          switch name {
+          case "environmentContentTransition": view = view.oneNativeSDKEnvironmentContentTransition(value, emit: emit)
+          case "environmentVerticalSizeClass": view = view.oneNativeSDKEnvironmentVerticalSizeClass(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 29:
+          switch name {
+          case "environmentBackgroundMaterial": view = view.oneNativeSDKEnvironmentBackgroundMaterial(value, emit: emit)
+          case "environmentIsLuminanceReduced": view = view.oneNativeSDKEnvironmentIsLuminanceReduced(value, emit: emit)
+          case "environmentMinimumScaleFactor": view = view.oneNativeSDKEnvironmentMinimumScaleFactor(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 30:
+          switch name {
+          case "environmentAllowedDynamicRange": view = view.oneNativeSDKEnvironmentAllowedDynamicRange(value, emit: emit)
+          case "environmentHorizontalSizeClass": view = view.oneNativeSDKEnvironmentHorizontalSizeClass(value, emit: emit)
+          case "environmentSymbolRenderingMode": view = view.oneNativeSDKEnvironmentSymbolRenderingMode(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 31:
+          switch name {
+          case "environmentAccessibilityEnabled": view = view.oneNativeSDKEnvironmentAccessibilityEnabled(value, emit: emit)
+          case "environmentBackgroundProminence": view = view.oneNativeSDKEnvironmentBackgroundProminence(value, emit: emit)
+          case "environmentIsFocusEffectEnabled": view = view.oneNativeSDKEnvironmentIsFocusEffectEnabled(value, emit: emit)
+          case "environmentIsHoverEffectEnabled": view = view.oneNativeSDKEnvironmentIsHoverEffectEnabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 32:
+          switch name {
+          case "environmentDisableAutocorrection": view = view.oneNativeSDKEnvironmentDisableAutocorrection(value, emit: emit)
+          case "environmentTextSelectionAffinity": view = view.oneNativeSDKEnvironmentTextSelectionAffinity(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 33:
+          switch name {
+          case "environmentAutocorrectionDisabled": view = view.oneNativeSDKEnvironmentAutocorrectionDisabled(value, emit: emit)
+          case "environmentMultilineTextAlignment": view = view.oneNativeSDKEnvironmentMultilineTextAlignment(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 34:
+          switch name {
+          case "environmentDefaultMinListRowHeight": view = view.oneNativeSDKEnvironmentDefaultMinListRowHeight(value, emit: emit)
+          case "environmentMenuIndicatorVisibility": view = view.oneNativeSDKEnvironmentMenuIndicatorVisibility(value, emit: emit)
+          case "environmentSymbolVariableValueMode": view = view.oneNativeSDKEnvironmentSymbolVariableValueMode(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 35:
+          switch name {
+          case "environmentMaterialActiveAppearance": view = view.oneNativeSDKEnvironmentMaterialActiveAppearance(value, emit: emit)
+          case "environmentSymbolColorRenderingMode": view = view.oneNativeSDKEnvironmentSymbolColorRenderingMode(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 36:
+          switch name {
 #if ONE_GROUP_REALITY
-      case "environmentRealityViewCameraControls": view = view.oneNativeSDKEnvironmentRealityViewCameraControls(value, emit: emit)
+          case "environmentRealityViewCameraControls": view = view.oneNativeSDKEnvironmentRealityViewCameraControls(value, emit: emit)
 #else
-      case "environmentRealityViewCameraControls": preconditionFailure("modifier environmentRealityViewCameraControls needs the reality feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "environmentRealityViewCameraControls": preconditionFailure("modifier environmentRealityViewCameraControls needs the reality feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "environmentRedactionReasons": view = view.oneNativeSDKEnvironmentRedactionReasons(value, emit: emit)
-      case "environmentScenePhase": view = view.oneNativeSDKEnvironmentScenePhase(value, emit: emit)
-      case "environmentScrollDismissesKeyboardMode": view = view.oneNativeSDKEnvironmentScrollDismissesKeyboardMode(value, emit: emit)
-      case "environmentSidebarRowSize": view = view.oneNativeSDKEnvironmentSidebarRowSize(value, emit: emit)
-      case "environmentSizeCategory": view = view.oneNativeSDKEnvironmentSizeCategory(value, emit: emit)
-      case "environmentSymbolColorRenderingMode": view = view.oneNativeSDKEnvironmentSymbolColorRenderingMode(value, emit: emit)
-      case "environmentSymbolRenderingMode": view = view.oneNativeSDKEnvironmentSymbolRenderingMode(value, emit: emit)
-      case "environmentSymbolVariableValueMode": view = view.oneNativeSDKEnvironmentSymbolVariableValueMode(value, emit: emit)
-      case "environmentSymbolVariants": view = view.oneNativeSDKEnvironmentSymbolVariants(value, emit: emit)
-      case "environmentSystemPrefersReducedResourceUsage": view = view.oneNativeSDKEnvironmentSystemPrefersReducedResourceUsage(value, emit: emit)
-      case "environmentTextCase": view = view.oneNativeSDKEnvironmentTextCase(value, emit: emit)
-      case "environmentTextSelectionAffinity": view = view.oneNativeSDKEnvironmentTextSelectionAffinity(value, emit: emit)
-      case "environmentTimeZone": view = view.oneNativeSDKEnvironmentTimeZone(value, emit: emit)
-      case "environmentTruncationMode": view = view.oneNativeSDKEnvironmentTruncationMode(value, emit: emit)
-      case "environmentVerticalScrollBounceBehavior": view = view.oneNativeSDKEnvironmentVerticalScrollBounceBehavior(value, emit: emit)
-      case "environmentVerticalScrollIndicatorVisibility": view = view.oneNativeSDKEnvironmentVerticalScrollIndicatorVisibility(value, emit: emit)
-      case "environmentVerticalSizeClass": view = view.oneNativeSDKEnvironmentVerticalSizeClass(value, emit: emit)
-      case "equatable": view = view.oneNativeSDKEquatable(value, emit: emit)
-      case "fileDialogBrowserOptions": view = view.oneNativeSDKFileDialogBrowserOptions(value, emit: emit)
-      case "fileDialogConfirmationLabel": view = view.oneNativeSDKFileDialogConfirmationLabel(value, emit: emit)
-      case "fileDialogCustomizationID": view = view.oneNativeSDKFileDialogCustomizationID(value, emit: emit)
-      case "fileDialogDefaultDirectory": view = view.oneNativeSDKFileDialogDefaultDirectory(value, emit: emit)
-      case "fileDialogImportsUnresolvedAliases": view = view.oneNativeSDKFileDialogImportsUnresolvedAliases(value, emit: emit)
-      case "fileDialogMessage": view = view.oneNativeSDKFileDialogMessage(value, emit: emit)
-      case "fileDialogURLEnabled": view = view.oneNativeSDKFileDialogURLEnabled(value, emit: emit)
-      case "fileExporter": view = view.oneNativeSDKFileExporter(value, emit: emit)
-      case "fileExporterFilenameLabel": view = view.oneNativeSDKFileExporterFilenameLabel(value, emit: emit)
-      case "fileImporterWithIsPresentedAndAllowedContentTypesAndAllowsMultipleSelectionAndOnCompletion": view = view.oneNativeSDKFileImporterWithIsPresentedAndAllowedContentTypesAndAllowsMultipleSelectionAndOnCompletion(value, emit: emit)
-      case "fileImporterWithIsPresentedAndAllowedContentTypesAndOnCompletion": view = view.oneNativeSDKFileImporterWithIsPresentedAndAllowedContentTypesAndOnCompletion(value, emit: emit)
-      case "fileMover": view = view.oneNativeSDKFileMover(value, emit: emit)
-      case "findDisabled": view = view.oneNativeSDKFindDisabled(value, emit: emit)
-      case "findNavigator": view = view.oneNativeSDKFindNavigator(value, emit: emit)
-      case "fixedSizeWithHorizontalAndVertical": view = view.oneNativeSDKFixedSizeWithHorizontalAndVertical(value, emit: emit)
-      case "fixedSizeWithNoArguments": view = view.oneNativeSDKFixedSizeWithNoArguments(value, emit: emit)
-      case "flipsForRightToLeftLayoutDirection": view = view.oneNativeSDKFlipsForRightToLeftLayoutDirection(value, emit: emit)
-      case "focusableWithBool": view = view.oneNativeSDKFocusableWithBool(value, emit: emit)
-      case "focusableWithIsFocusableAndInteractions": view = view.oneNativeSDKFocusableWithIsFocusableAndInteractions(value, emit: emit)
-      case "focused": view = view.oneNativeSDKFocused(value, emit: emit)
-      case "focusedObject": view = view.oneNativeSDKFocusedObject(value, emit: emit)
-      case "focusedSceneObject": view = view.oneNativeSDKFocusedSceneObject(value, emit: emit)
-      case "focusedSceneValue": view = view.oneNativeSDKFocusedSceneValue(value, emit: emit)
-      case "focusedValue": view = view.oneNativeSDKFocusedValue(value, emit: emit)
-      case "focusEffectDisabled": view = view.oneNativeSDKFocusEffectDisabled(value, emit: emit)
-      case "font": view = view.oneNativeSDKFont(value, emit: emit)
-      case "fontDesignWithOptionalDesign": view = view.oneNativeSDKFontDesignWithOptionalDesign(value, emit: emit)
-      case "fontWeightWithOptionalWeight": view = view.oneNativeSDKFontWeightWithOptionalWeight(value, emit: emit)
-      case "fontWidth": view = view.oneNativeSDKFontWidth(value, emit: emit)
-      case "foregroundColor": view = view.oneNativeSDKForegroundColor(value, emit: emit)
-      case "formStyle": view = view.oneNativeSDKFormStyle(value, emit: emit)
-      case "frameWithMinWidthAndIdealWidthAndMaxWidthAndMinHeightAndIdealHeightAndMaxHeightAndAlignment": view = view.oneNativeSDKFrameWithMinWidthAndIdealWidthAndMaxWidthAndMinHeightAndIdealHeightAndMaxHeightAndAlignment(value, emit: emit)
-      case "frameWithNoArguments": view = view.oneNativeSDKFrameWithNoArguments(value, emit: emit)
-      case "frameWithWidthAndHeightAndAlignment": view = view.oneNativeSDKFrameWithWidthAndHeightAndAlignment(value, emit: emit)
-      case "gaugeStyle": view = view.oneNativeSDKGaugeStyle(value, emit: emit)
-      case "geometryGroup": view = view.oneNativeSDKGeometryGroup(value, emit: emit)
-      case "gesture": view = view.oneNativeSDKGesture(value, emit: emit)
-      case "gestureWithUITapRecognizer": view = view.oneNativeSDKGestureWithUITapRecognizer(value, emit: emit)
-      case "glassEffectID": view = view.oneNativeSDKGlassEffectID(value, emit: emit)
-      case "glassEffectTransition": view = view.oneNativeSDKGlassEffectTransition(value, emit: emit)
-      case "glassEffectUnion": view = view.oneNativeSDKGlassEffectUnion(value, emit: emit)
-      case "glassEffectWithGlass": view = view.oneNativeSDKGlassEffectWithGlass(value, emit: emit)
-      case "grayscale": view = view.oneNativeSDKGrayscale(value, emit: emit)
-      case "gridCellAnchor": view = view.oneNativeSDKGridCellAnchor(value, emit: emit)
-      case "gridCellColumns": view = view.oneNativeSDKGridCellColumns(value, emit: emit)
-      case "gridCellUnsizedAxes": view = view.oneNativeSDKGridCellUnsizedAxes(value, emit: emit)
-      case "gridColumnAlignment": view = view.oneNativeSDKGridColumnAlignment(value, emit: emit)
-      case "groupBoxStyle": view = view.oneNativeSDKGroupBoxStyle(value, emit: emit)
-      case "handGestureShortcut": view = view.oneNativeSDKHandGestureShortcut(value, emit: emit)
-      case "handlesExternalEvents": view = view.oneNativeSDKHandlesExternalEvents(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 37:
+          switch name {
+          case "environmentDefaultMinListHeaderHeight": view = view.oneNativeSDKEnvironmentDefaultMinListHeaderHeight(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 38:
+          switch name {
+          case "environmentScrollDismissesKeyboardMode": view = view.oneNativeSDKEnvironmentScrollDismissesKeyboardMode(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 39:
+          switch name {
+          case "environmentVerticalScrollBounceBehavior": view = view.oneNativeSDKEnvironmentVerticalScrollBounceBehavior(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 41:
+          switch name {
+          case "environmentHorizontalScrollBounceBehavior": view = view.oneNativeSDKEnvironmentHorizontalScrollBounceBehavior(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 44:
+          switch name {
+          case "environmentContentTransitionAddsDrawingGroup": view = view.oneNativeSDKEnvironmentContentTransitionAddsDrawingGroup(value, emit: emit)
+          case "environmentSystemPrefersReducedResourceUsage": view = view.oneNativeSDKEnvironmentSystemPrefersReducedResourceUsage(value, emit: emit)
+          case "environmentVerticalScrollIndicatorVisibility": view = view.oneNativeSDKEnvironmentVerticalScrollIndicatorVisibility(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 46:
+          switch name {
+          case "environmentHorizontalScrollIndicatorVisibility": view = view.oneNativeSDKEnvironmentHorizontalScrollIndicatorVisibility(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 51:
+          switch name {
+          case "environmentAccessibilityPrefersCrossFadeTransitions": view = view.oneNativeSDKEnvironmentAccessibilityPrefersCrossFadeTransitions(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 102: // "f"
+        switch utf8.count {
+        case 4:
+          switch name {
+          case "font": view = view.oneNativeSDKFont(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 7:
+          switch name {
+          case "focused": view = view.oneNativeSDKFocused(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 9:
+          switch name {
+          case "fileMover": view = view.oneNativeSDKFileMover(value, emit: emit)
+          case "fontWidth": view = view.oneNativeSDKFontWidth(value, emit: emit)
+          case "formStyle": view = view.oneNativeSDKFormStyle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 12:
+          switch name {
+          case "fileExporter": view = view.oneNativeSDKFileExporter(value, emit: emit)
+          case "findDisabled": view = view.oneNativeSDKFindDisabled(value, emit: emit)
+          case "focusedValue": view = view.oneNativeSDKFocusedValue(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 13:
+          switch name {
+          case "findNavigator": view = view.oneNativeSDKFindNavigator(value, emit: emit)
+          case "focusedObject": view = view.oneNativeSDKFocusedObject(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 15:
+          switch name {
+          case "foregroundColor": view = view.oneNativeSDKForegroundColor(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 17:
+          switch name {
+          case "fileDialogMessage": view = view.oneNativeSDKFileDialogMessage(value, emit: emit)
+          case "focusableWithBool": view = view.oneNativeSDKFocusableWithBool(value, emit: emit)
+          case "focusedSceneValue": view = view.oneNativeSDKFocusedSceneValue(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 18:
+          switch name {
+          case "focusedSceneObject": view = view.oneNativeSDKFocusedSceneObject(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 19:
+          switch name {
+          case "focusEffectDisabled": view = view.oneNativeSDKFocusEffectDisabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 20:
+          switch name {
+          case "fileDialogURLEnabled": view = view.oneNativeSDKFileDialogURLEnabled(value, emit: emit)
+          case "frameWithNoArguments": view = view.oneNativeSDKFrameWithNoArguments(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 24:
+          switch name {
+          case "fileDialogBrowserOptions": view = view.oneNativeSDKFileDialogBrowserOptions(value, emit: emit)
+          case "fixedSizeWithNoArguments": view = view.oneNativeSDKFixedSizeWithNoArguments(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 25:
+          switch name {
+          case "fileDialogCustomizationID": view = view.oneNativeSDKFileDialogCustomizationID(value, emit: emit)
+          case "fileExporterFilenameLabel": view = view.oneNativeSDKFileExporterFilenameLabel(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 26:
+          switch name {
+          case "fileDialogDefaultDirectory": view = view.oneNativeSDKFileDialogDefaultDirectory(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 27:
+          switch name {
+          case "fileDialogConfirmationLabel": view = view.oneNativeSDKFileDialogConfirmationLabel(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 28:
+          switch name {
+          case "fontDesignWithOptionalDesign": view = view.oneNativeSDKFontDesignWithOptionalDesign(value, emit: emit)
+          case "fontWeightWithOptionalWeight": view = view.oneNativeSDKFontWeightWithOptionalWeight(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 34:
+          switch name {
+          case "fileDialogImportsUnresolvedAliases": view = view.oneNativeSDKFileDialogImportsUnresolvedAliases(value, emit: emit)
+          case "fixedSizeWithHorizontalAndVertical": view = view.oneNativeSDKFixedSizeWithHorizontalAndVertical(value, emit: emit)
+          case "flipsForRightToLeftLayoutDirection": view = view.oneNativeSDKFlipsForRightToLeftLayoutDirection(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 35:
+          switch name {
+          case "frameWithWidthAndHeightAndAlignment": view = view.oneNativeSDKFrameWithWidthAndHeightAndAlignment(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 39:
+          switch name {
+          case "focusableWithIsFocusableAndInteractions": view = view.oneNativeSDKFocusableWithIsFocusableAndInteractions(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 64:
+          switch name {
+          case "fileImporterWithIsPresentedAndAllowedContentTypesAndOnCompletion": view = view.oneNativeSDKFileImporterWithIsPresentedAndAllowedContentTypesAndOnCompletion(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 90:
+          switch name {
+          case "fileImporterWithIsPresentedAndAllowedContentTypesAndAllowsMultipleSelectionAndOnCompletion": view = view.oneNativeSDKFileImporterWithIsPresentedAndAllowedContentTypesAndAllowsMultipleSelectionAndOnCompletion(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 91:
+          switch name {
+          case "frameWithMinWidthAndIdealWidthAndMaxWidthAndMinHeightAndIdealHeightAndMaxHeightAndAlignment": view = view.oneNativeSDKFrameWithMinWidthAndIdealWidthAndMaxWidthAndMinHeightAndIdealHeightAndMaxHeightAndAlignment(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 103: // "g"
+        switch utf8.count {
+        case 7:
+          switch name {
+          case "gesture": view = view.oneNativeSDKGesture(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 9:
+          switch name {
+          case "grayscale": view = view.oneNativeSDKGrayscale(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 10:
+          switch name {
+          case "gaugeStyle": view = view.oneNativeSDKGaugeStyle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 13:
+          switch name {
+          case "geometryGroup": view = view.oneNativeSDKGeometryGroup(value, emit: emit)
+          case "glassEffectID": view = view.oneNativeSDKGlassEffectID(value, emit: emit)
+          case "groupBoxStyle": view = view.oneNativeSDKGroupBoxStyle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 14:
+          switch name {
+          case "gridCellAnchor": view = view.oneNativeSDKGridCellAnchor(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 15:
+          switch name {
+          case "gridCellColumns": view = view.oneNativeSDKGridCellColumns(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 16:
+          switch name {
+          case "glassEffectUnion": view = view.oneNativeSDKGlassEffectUnion(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 19:
+          switch name {
+          case "gridCellUnsizedAxes": view = view.oneNativeSDKGridCellUnsizedAxes(value, emit: emit)
+          case "gridColumnAlignment": view = view.oneNativeSDKGridColumnAlignment(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 20:
+          switch name {
+          case "glassEffectWithGlass": view = view.oneNativeSDKGlassEffectWithGlass(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 21:
+          switch name {
+          case "glassEffectTransition": view = view.oneNativeSDKGlassEffectTransition(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 26:
+          switch name {
+          case "gestureWithUITapRecognizer": view = view.oneNativeSDKGestureWithUITapRecognizer(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 104: // "h"
+        switch utf8.count {
+        case 4:
+          switch name {
+          case "help": view = view.oneNativeSDKHelp(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 6:
+          switch name {
+          case "hidden": view = view.oneNativeSDKHidden(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 11:
+          switch name {
+          case "hueRotation": view = view.oneNativeSDKHueRotation(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 16:
+          switch name {
+          case "headerProminence": view = view.oneNativeSDKHeaderProminence(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 19:
+          switch name {
+          case "handGestureShortcut": view = view.oneNativeSDKHandGestureShortcut(value, emit: emit)
+          case "highPriorityGesture": view = view.oneNativeSDKHighPriorityGesture(value, emit: emit)
+          case "hoverEffectDisabled": view = view.oneNativeSDKHoverEffectDisabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 21:
+          switch name {
+          case "handlesExternalEvents": view = view.oneNativeSDKHandlesExternalEvents(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 26:
+          switch name {
+          case "hoverEffectWithHoverEffect": view = view.oneNativeSDKHoverEffectWithHoverEffect(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 27:
+          switch name {
 #if ONE_GROUP_CONTROLLERS
-      case "handlesGameControllerEvents": view = view.oneNativeSDKHandlesGameControllerEvents(value, emit: emit)
+          case "handlesGameControllerEvents": view = view.oneNativeSDKHandlesGameControllerEvents(value, emit: emit)
 #else
-      case "handlesGameControllerEvents": preconditionFailure("modifier handlesGameControllerEvents needs the controllers feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "handlesGameControllerEvents": preconditionFailure("modifier handlesGameControllerEvents needs the controllers feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "headerProminence": view = view.oneNativeSDKHeaderProminence(value, emit: emit)
-      case "help": view = view.oneNativeSDKHelp(value, emit: emit)
-      case "hidden": view = view.oneNativeSDKHidden(value, emit: emit)
-      case "highPriorityGesture": view = view.oneNativeSDKHighPriorityGesture(value, emit: emit)
-      case "hoverEffectDisabled": view = view.oneNativeSDKHoverEffectDisabled(value, emit: emit)
-      case "hoverEffectWithHoverEffect": view = view.oneNativeSDKHoverEffectWithHoverEffect(value, emit: emit)
-      case "hoverEffectWithHoverEffectFromSwiftUICore": view = view.oneNativeSDKHoverEffectWithHoverEffectFromSwiftUICore(value, emit: emit)
-      case "hueRotation": view = view.oneNativeSDKHueRotation(value, emit: emit)
-      case "id": view = view.oneNativeSDKId(value, emit: emit)
-      case "ignoresSafeAreaWithRegionsAndEdgesAndAlignment": view = view.oneNativeSDKIgnoresSafeAreaWithRegionsAndEdgesAndAlignment(value, emit: emit)
-      case "ignoresSafeAreaWithSafeAreaRegions": view = view.oneNativeSDKIgnoresSafeAreaWithSafeAreaRegions(value, emit: emit)
-      case "imageScale": view = view.oneNativeSDKImageScale(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 41:
+          switch name {
+          case "hoverEffectWithHoverEffectFromSwiftUICore": view = view.oneNativeSDKHoverEffectWithHoverEffectFromSwiftUICore(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 105: // "i"
+        switch utf8.count {
+        case 2:
+          switch name {
+          case "id": view = view.oneNativeSDKId(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 6:
+          switch name {
+          case "italic": view = view.oneNativeSDKItalic(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 10:
+          switch name {
+          case "imageScale": view = view.oneNativeSDKImageScale(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 12:
+          switch name {
+          case "itemProvider": view = view.oneNativeSDKItemProvider(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 14:
+          switch name {
+          case "indexViewStyle": view = view.oneNativeSDKIndexViewStyle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 20:
+          switch name {
 #if ONE_GROUP_STORE
-      case "inAppPurchaseOptions": view = view.oneNativeSDKInAppPurchaseOptions(value, emit: emit)
+          case "inAppPurchaseOptions": view = view.oneNativeSDKInAppPurchaseOptions(value, emit: emit)
 #else
-      case "inAppPurchaseOptions": preconditionFailure("modifier inAppPurchaseOptions needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "inAppPurchaseOptions": preconditionFailure("modifier inAppPurchaseOptions needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "indexViewStyle": view = view.oneNativeSDKIndexViewStyle(value, emit: emit)
-      case "inspectorColumnWidthWithCGFloat": view = view.oneNativeSDKInspectorColumnWidthWithCGFloat(value, emit: emit)
-      case "inspectorColumnWidthWithMinAndIdealAndMax": view = view.oneNativeSDKInspectorColumnWidthWithMinAndIdealAndMax(value, emit: emit)
-      case "interactionActivityTrackingTag": view = view.oneNativeSDKInteractionActivityTrackingTag(value, emit: emit)
-      case "interactiveDismissDisabled": view = view.oneNativeSDKInteractiveDismissDisabled(value, emit: emit)
-      case "invalidatableContent": view = view.oneNativeSDKInvalidatableContent(value, emit: emit)
-      case "italic": view = view.oneNativeSDKItalic(value, emit: emit)
-      case "itemProvider": view = view.oneNativeSDKItemProvider(value, emit: emit)
-      case "kerning": view = view.oneNativeSDKKerning(value, emit: emit)
-      case "keyboardShortcutWithKeyAndModifiers": view = view.oneNativeSDKKeyboardShortcutWithKeyAndModifiers(value, emit: emit)
-      case "keyboardShortcutWithKeyAndModifiersAndLocalization": view = view.oneNativeSDKKeyboardShortcutWithKeyAndModifiersAndLocalization(value, emit: emit)
-      case "keyboardShortcutWithKeyboardShortcut": view = view.oneNativeSDKKeyboardShortcutWithKeyboardShortcut(value, emit: emit)
-      case "keyboardShortcutWithOptionalKeyboardShortcut": view = view.oneNativeSDKKeyboardShortcutWithOptionalKeyboardShortcut(value, emit: emit)
-      case "keyboardType": view = view.oneNativeSDKKeyboardType(value, emit: emit)
-      case "keyframeAnimator": view = view.oneNativeSDKKeyframeAnimator(value, emit: emit)
-      case "labeledContentStyle": view = view.oneNativeSDKLabeledContentStyle(value, emit: emit)
-      case "labelIconToTitleSpacing": view = view.oneNativeSDKLabelIconToTitleSpacing(value, emit: emit)
-      case "labelReservedIconWidth": view = view.oneNativeSDKLabelReservedIconWidth(value, emit: emit)
-      case "labelsHidden": view = view.oneNativeSDKLabelsHidden(value, emit: emit)
-      case "labelStyle": view = view.oneNativeSDKLabelStyle(value, emit: emit)
-      case "labelsVisibility": view = view.oneNativeSDKLabelsVisibility(value, emit: emit)
-      case "layerEffect": view = view.oneNativeSDKLayerEffect(value, emit: emit)
-      case "layoutDirectionBehavior": view = view.oneNativeSDKLayoutDirectionBehavior(value, emit: emit)
-      case "layoutPriority": view = view.oneNativeSDKLayoutPriority(value, emit: emit)
-      case "layoutValue": view = view.oneNativeSDKLayoutValue(value, emit: emit)
-      case "lineHeight": view = view.oneNativeSDKLineHeight(value, emit: emit)
-      case "lineLimitWithClosedRange": view = view.oneNativeSDKLineLimitWithClosedRange(value, emit: emit)
-      case "lineLimitWithLimitAndReservesSpace": view = view.oneNativeSDKLineLimitWithLimitAndReservesSpace(value, emit: emit)
-      case "lineLimitWithOptionalInt": view = view.oneNativeSDKLineLimitWithOptionalInt(value, emit: emit)
-      case "lineLimitWithPartialRangeFrom": view = view.oneNativeSDKLineLimitWithPartialRangeFrom(value, emit: emit)
-      case "lineLimitWithPartialRangeThrough": view = view.oneNativeSDKLineLimitWithPartialRangeThrough(value, emit: emit)
-      case "lineSpacing": view = view.oneNativeSDKLineSpacing(value, emit: emit)
-      case "listItemTintWithOptionalColor": view = view.oneNativeSDKListItemTintWithOptionalColor(value, emit: emit)
-      case "listItemTintWithOptionalListItemTint": view = view.oneNativeSDKListItemTintWithOptionalListItemTint(value, emit: emit)
-      case "listRowInsets": view = view.oneNativeSDKListRowInsets(value, emit: emit)
-      case "listRowSeparator": view = view.oneNativeSDKListRowSeparator(value, emit: emit)
-      case "listRowSeparatorTint": view = view.oneNativeSDKListRowSeparatorTint(value, emit: emit)
-      case "listRowSpacing": view = view.oneNativeSDKListRowSpacing(value, emit: emit)
-      case "listSectionIndexVisibility": view = view.oneNativeSDKListSectionIndexVisibility(value, emit: emit)
-      case "listSectionMargins": view = view.oneNativeSDKListSectionMargins(value, emit: emit)
-      case "listSectionSeparator": view = view.oneNativeSDKListSectionSeparator(value, emit: emit)
-      case "listSectionSeparatorTint": view = view.oneNativeSDKListSectionSeparatorTint(value, emit: emit)
-      case "listSectionSpacingWithCGFloat": view = view.oneNativeSDKListSectionSpacingWithCGFloat(value, emit: emit)
-      case "listSectionSpacingWithListSectionSpacing": view = view.oneNativeSDKListSectionSpacingWithListSectionSpacing(value, emit: emit)
-      case "listStyle": view = view.oneNativeSDKListStyle(value, emit: emit)
+          case "invalidatableContent": view = view.oneNativeSDKInvalidatableContent(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 26:
+          switch name {
+          case "interactiveDismissDisabled": view = view.oneNativeSDKInteractiveDismissDisabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 30:
+          switch name {
+          case "interactionActivityTrackingTag": view = view.oneNativeSDKInteractionActivityTrackingTag(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 31:
+          switch name {
+          case "inspectorColumnWidthWithCGFloat": view = view.oneNativeSDKInspectorColumnWidthWithCGFloat(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 34:
+          switch name {
+          case "ignoresSafeAreaWithSafeAreaRegions": view = view.oneNativeSDKIgnoresSafeAreaWithSafeAreaRegions(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 41:
+          switch name {
+          case "inspectorColumnWidthWithMinAndIdealAndMax": view = view.oneNativeSDKInspectorColumnWidthWithMinAndIdealAndMax(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 46:
+          switch name {
+          case "ignoresSafeAreaWithRegionsAndEdgesAndAlignment": view = view.oneNativeSDKIgnoresSafeAreaWithRegionsAndEdgesAndAlignment(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 107: // "k"
+        switch utf8.count {
+        case 7:
+          switch name {
+          case "kerning": view = view.oneNativeSDKKerning(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 12:
+          switch name {
+          case "keyboardType": view = view.oneNativeSDKKeyboardType(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 16:
+          switch name {
+          case "keyframeAnimator": view = view.oneNativeSDKKeyframeAnimator(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 35:
+          switch name {
+          case "keyboardShortcutWithKeyAndModifiers": view = view.oneNativeSDKKeyboardShortcutWithKeyAndModifiers(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 36:
+          switch name {
+          case "keyboardShortcutWithKeyboardShortcut": view = view.oneNativeSDKKeyboardShortcutWithKeyboardShortcut(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 44:
+          switch name {
+          case "keyboardShortcutWithOptionalKeyboardShortcut": view = view.oneNativeSDKKeyboardShortcutWithOptionalKeyboardShortcut(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 50:
+          switch name {
+          case "keyboardShortcutWithKeyAndModifiersAndLocalization": view = view.oneNativeSDKKeyboardShortcutWithKeyAndModifiersAndLocalization(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 108: // "l"
+        switch utf8.count {
+        case 9:
+          switch name {
+          case "listStyle": view = view.oneNativeSDKListStyle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 10:
+          switch name {
+          case "labelStyle": view = view.oneNativeSDKLabelStyle(value, emit: emit)
+          case "lineHeight": view = view.oneNativeSDKLineHeight(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 11:
+          switch name {
+          case "layerEffect": view = view.oneNativeSDKLayerEffect(value, emit: emit)
+          case "layoutValue": view = view.oneNativeSDKLayoutValue(value, emit: emit)
+          case "lineSpacing": view = view.oneNativeSDKLineSpacing(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 12:
+          switch name {
+          case "labelsHidden": view = view.oneNativeSDKLabelsHidden(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 13:
+          switch name {
+          case "listRowInsets": view = view.oneNativeSDKListRowInsets(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 14:
+          switch name {
+          case "layoutPriority": view = view.oneNativeSDKLayoutPriority(value, emit: emit)
+          case "listRowSpacing": view = view.oneNativeSDKListRowSpacing(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 16:
+          switch name {
+          case "labelsVisibility": view = view.oneNativeSDKLabelsVisibility(value, emit: emit)
+          case "listRowSeparator": view = view.oneNativeSDKListRowSeparator(value, emit: emit)
 #if ONE_GROUP_MAPS
-      case "lookAroundViewer": view = view.oneNativeSDKLookAroundViewer(value, emit: emit)
+          case "lookAroundViewer": view = view.oneNativeSDKLookAroundViewer(value, emit: emit)
 #else
-      case "lookAroundViewer": preconditionFailure("modifier lookAroundViewer needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "lookAroundViewer": preconditionFailure("modifier lookAroundViewer needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "luminanceToAlpha": view = view.oneNativeSDKLuminanceToAlpha(value, emit: emit)
-#if ONE_GROUP_STORE
-      case "manageSubscriptionsSheet": view = view.oneNativeSDKManageSubscriptionsSheet(value, emit: emit)
+          case "luminanceToAlpha": view = view.oneNativeSDKLuminanceToAlpha(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 18:
+          switch name {
+          case "listSectionMargins": view = view.oneNativeSDKListSectionMargins(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 19:
+          switch name {
+          case "labeledContentStyle": view = view.oneNativeSDKLabeledContentStyle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 20:
+          switch name {
+          case "listRowSeparatorTint": view = view.oneNativeSDKListRowSeparatorTint(value, emit: emit)
+          case "listSectionSeparator": view = view.oneNativeSDKListSectionSeparator(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 22:
+          switch name {
+          case "labelReservedIconWidth": view = view.oneNativeSDKLabelReservedIconWidth(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 23:
+          switch name {
+          case "labelIconToTitleSpacing": view = view.oneNativeSDKLabelIconToTitleSpacing(value, emit: emit)
+          case "layoutDirectionBehavior": view = view.oneNativeSDKLayoutDirectionBehavior(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 24:
+          switch name {
+          case "lineLimitWithClosedRange": view = view.oneNativeSDKLineLimitWithClosedRange(value, emit: emit)
+          case "lineLimitWithOptionalInt": view = view.oneNativeSDKLineLimitWithOptionalInt(value, emit: emit)
+          case "listSectionSeparatorTint": view = view.oneNativeSDKListSectionSeparatorTint(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 26:
+          switch name {
+          case "listSectionIndexVisibility": view = view.oneNativeSDKListSectionIndexVisibility(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 29:
+          switch name {
+          case "lineLimitWithPartialRangeFrom": view = view.oneNativeSDKLineLimitWithPartialRangeFrom(value, emit: emit)
+          case "listItemTintWithOptionalColor": view = view.oneNativeSDKListItemTintWithOptionalColor(value, emit: emit)
+          case "listSectionSpacingWithCGFloat": view = view.oneNativeSDKListSectionSpacingWithCGFloat(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 32:
+          switch name {
+          case "lineLimitWithPartialRangeThrough": view = view.oneNativeSDKLineLimitWithPartialRangeThrough(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 34:
+          switch name {
+          case "lineLimitWithLimitAndReservesSpace": view = view.oneNativeSDKLineLimitWithLimitAndReservesSpace(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 36:
+          switch name {
+          case "listItemTintWithOptionalListItemTint": view = view.oneNativeSDKListItemTintWithOptionalListItemTint(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 40:
+          switch name {
+          case "listSectionSpacingWithListSectionSpacing": view = view.oneNativeSDKListSectionSpacingWithListSectionSpacing(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 109: // "m"
+        switch utf8.count {
+        case 8:
+          switch name {
+#if ONE_GROUP_MAPS
+          case "mapScope": view = view.oneNativeSDKMapScope(value, emit: emit)
 #else
-      case "manageSubscriptionsSheet": preconditionFailure("modifier manageSubscriptionsSheet needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_STORE
-      case "manageSubscriptionsSheetWithIsPresentedAndSubscriptionGroupID": view = view.oneNativeSDKManageSubscriptionsSheetWithIsPresentedAndSubscriptionGroupID(value, emit: emit)
-#else
-      case "manageSubscriptionsSheetWithIsPresentedAndSubscriptionGroupID": preconditionFailure("modifier manageSubscriptionsSheetWithIsPresentedAndSubscriptionGroupID needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "mapScope": preconditionFailure("modifier mapScope needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_MAPS
-      case "mapCameraKeyframeAnimator": view = view.oneNativeSDKMapCameraKeyframeAnimator(value, emit: emit)
+          case "mapStyle": view = view.oneNativeSDKMapStyle(value, emit: emit)
 #else
-      case "mapCameraKeyframeAnimator": preconditionFailure("modifier mapCameraKeyframeAnimator needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "mapStyle": preconditionFailure("modifier mapStyle needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_MAPS
-      case "mapControlVisibility": view = view.oneNativeSDKMapControlVisibility(value, emit: emit)
-#else
-      case "mapControlVisibility": preconditionFailure("modifier mapControlVisibility needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_MAPS
-      case "mapFeatureSelectionAccessory": view = view.oneNativeSDKMapFeatureSelectionAccessory(value, emit: emit)
-#else
-      case "mapFeatureSelectionAccessory": preconditionFailure("modifier mapFeatureSelectionAccessory needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_MAPS
-      case "mapFeatureSelectionContent": view = view.oneNativeSDKMapFeatureSelectionContent(value, emit: emit)
-#else
-      case "mapFeatureSelectionContent": preconditionFailure("modifier mapFeatureSelectionContent needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_MAPS
-      case "mapFeatureSelectionDisabled": view = view.oneNativeSDKMapFeatureSelectionDisabled(value, emit: emit)
-#else
-      case "mapFeatureSelectionDisabled": preconditionFailure("modifier mapFeatureSelectionDisabled needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_MAPS
-      case "mapItemDetailPopoverWithCurrentLocation": view = view.oneNativeSDKMapItemDetailPopoverWithCurrentLocation(value, emit: emit)
-#else
-      case "mapItemDetailPopoverWithCurrentLocation": preconditionFailure("modifier mapItemDetailPopoverWithCurrentLocation needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_MAPS
-      case "mapItemDetailPopoverWithCurrentLocationAndArrowEdge": view = view.oneNativeSDKMapItemDetailPopoverWithCurrentLocationAndArrowEdge(value, emit: emit)
-#else
-      case "mapItemDetailPopoverWithCurrentLocationAndArrowEdge": preconditionFailure("modifier mapItemDetailPopoverWithCurrentLocationAndArrowEdge needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_MAPS
-      case "mapItemDetailSheetWithCurrentLocation": view = view.oneNativeSDKMapItemDetailSheetWithCurrentLocation(value, emit: emit)
-#else
-      case "mapItemDetailSheetWithCurrentLocation": preconditionFailure("modifier mapItemDetailSheetWithCurrentLocation needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_MAPS
-      case "mapScope": view = view.oneNativeSDKMapScope(value, emit: emit)
-#else
-      case "mapScope": preconditionFailure("modifier mapScope needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_MAPS
-      case "mapStyle": view = view.oneNativeSDKMapStyle(value, emit: emit)
-#else
-      case "mapStyle": preconditionFailure("modifier mapStyle needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "matchedGeometryEffect": view = view.oneNativeSDKMatchedGeometryEffect(value, emit: emit)
-      case "matchedTransitionSource": view = view.oneNativeSDKMatchedTransitionSource(value, emit: emit)
-      case "materialActiveAppearance": view = view.oneNativeSDKMaterialActiveAppearance(value, emit: emit)
-      case "menuActionDismissBehavior": view = view.oneNativeSDKMenuActionDismissBehavior(value, emit: emit)
-      case "menuIndicator": view = view.oneNativeSDKMenuIndicator(value, emit: emit)
-      case "menuOrder": view = view.oneNativeSDKMenuOrder(value, emit: emit)
-      case "menuStyle": view = view.oneNativeSDKMenuStyle(value, emit: emit)
-      case "minimumScaleFactor": view = view.oneNativeSDKMinimumScaleFactor(value, emit: emit)
+          case "modifier": view = view.oneNativeSDKModifier(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 9:
+          switch name {
+          case "menuOrder": view = view.oneNativeSDKMenuOrder(value, emit: emit)
+          case "menuStyle": view = view.oneNativeSDKMenuStyle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 10:
+          switch name {
+          case "monospaced": view = view.oneNativeSDKMonospaced(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 12:
+          switch name {
 #if ONE_GROUP_SWIFTDATA
-      case "modelContainer": view = view.oneNativeSDKModelContainer(value, emit: emit)
+          case "modelContext": view = view.oneNativeSDKModelContext(value, emit: emit)
 #else
-      case "modelContainer": preconditionFailure("modifier modelContainer needs the swiftdata feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "modelContext": preconditionFailure("modifier modelContext needs the swiftdata feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
+          case "moveDisabled": view = view.oneNativeSDKMoveDisabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 13:
+          switch name {
+          case "menuIndicator": view = view.oneNativeSDKMenuIndicator(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 14:
+          switch name {
 #if ONE_GROUP_SWIFTDATA
-      case "modelContext": view = view.oneNativeSDKModelContext(value, emit: emit)
+          case "modelContainer": view = view.oneNativeSDKModelContainer(value, emit: emit)
 #else
-      case "modelContext": preconditionFailure("modifier modelContext needs the swiftdata feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "modelContainer": preconditionFailure("modifier modelContainer needs the swiftdata feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "modifier": view = view.oneNativeSDKModifier(value, emit: emit)
-      case "monospaced": view = view.oneNativeSDKMonospaced(value, emit: emit)
-      case "monospacedDigit": view = view.oneNativeSDKMonospacedDigit(value, emit: emit)
-      case "moveDisabled": view = view.oneNativeSDKMoveDisabled(value, emit: emit)
-      case "multilineTextAlignmentWithStrategy": view = view.oneNativeSDKMultilineTextAlignmentWithStrategy(value, emit: emit)
-      case "multilineTextAlignmentWithTextAlignment": view = view.oneNativeSDKMultilineTextAlignmentWithTextAlignment(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 15:
+          switch name {
+          case "monospacedDigit": view = view.oneNativeSDKMonospacedDigit(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 18:
+          switch name {
+          case "minimumScaleFactor": view = view.oneNativeSDKMinimumScaleFactor(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 19:
+          switch name {
 #if ONE_GROUP_MUSIC
-      case "musicPickerWithMusicVideo": view = view.oneNativeSDKMusicPickerWithMusicVideo(value, emit: emit)
+          case "musicPickerWithSong": view = view.oneNativeSDKMusicPickerWithSong(value, emit: emit)
 #else
-      case "musicPickerWithMusicVideo": preconditionFailure("modifier musicPickerWithMusicVideo needs the music feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "musicPickerWithSong": preconditionFailure("modifier musicPickerWithSong needs the music feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 20:
+          switch name {
+#if ONE_GROUP_MAPS
+          case "mapControlVisibility": view = view.oneNativeSDKMapControlVisibility(value, emit: emit)
+#else
+          case "mapControlVisibility": preconditionFailure("modifier mapControlVisibility needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_MUSIC
-      case "musicPickerWithSong": view = view.oneNativeSDKMusicPickerWithSong(value, emit: emit)
+          case "musicPickerWithTrack": view = view.oneNativeSDKMusicPickerWithTrack(value, emit: emit)
 #else
-      case "musicPickerWithSong": preconditionFailure("modifier musicPickerWithSong needs the music feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "musicPickerWithTrack": preconditionFailure("modifier musicPickerWithTrack needs the music feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 21:
+          switch name {
+          case "matchedGeometryEffect": view = view.oneNativeSDKMatchedGeometryEffect(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 22:
+          switch name {
 #if ONE_GROUP_MUSIC
-      case "musicPickerWithTrack": view = view.oneNativeSDKMusicPickerWithTrack(value, emit: emit)
+          case "musicSubscriptionOffer": view = view.oneNativeSDKMusicSubscriptionOffer(value, emit: emit)
 #else
-      case "musicPickerWithTrack": preconditionFailure("modifier musicPickerWithTrack needs the music feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "musicSubscriptionOffer": preconditionFailure("modifier musicSubscriptionOffer needs the music feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_MUSIC
-      case "musicSubscriptionOffer": view = view.oneNativeSDKMusicSubscriptionOffer(value, emit: emit)
-#else
-      case "musicSubscriptionOffer": preconditionFailure("modifier musicSubscriptionOffer needs the music feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "navigationBarBackButtonHidden": view = view.oneNativeSDKNavigationBarBackButtonHidden(value, emit: emit)
-      case "navigationBarHidden": view = view.oneNativeSDKNavigationBarHidden(value, emit: emit)
-      case "navigationBarTitleDisplayMode": view = view.oneNativeSDKNavigationBarTitleDisplayMode(value, emit: emit)
-      case "navigationBarTitleWithText": view = view.oneNativeSDKNavigationBarTitleWithText(value, emit: emit)
-      case "navigationBarTitleWithTitleAndDisplayMode": view = view.oneNativeSDKNavigationBarTitleWithTitleAndDisplayMode(value, emit: emit)
-      case "navigationDocument": view = view.oneNativeSDKNavigationDocument(value, emit: emit)
-      case "navigationLinkIndicatorVisibility": view = view.oneNativeSDKNavigationLinkIndicatorVisibility(value, emit: emit)
-      case "navigationSplitViewColumnWidthWithCGFloat": view = view.oneNativeSDKNavigationSplitViewColumnWidthWithCGFloat(value, emit: emit)
-      case "navigationSplitViewColumnWidthWithMinAndIdealAndMax": view = view.oneNativeSDKNavigationSplitViewColumnWidthWithMinAndIdealAndMax(value, emit: emit)
-      case "navigationSplitViewStyle": view = view.oneNativeSDKNavigationSplitViewStyle(value, emit: emit)
-      case "navigationSubtitle": view = view.oneNativeSDKNavigationSubtitle(value, emit: emit)
-      case "navigationTitleWithBindingString": view = view.oneNativeSDKNavigationTitleWithBindingString(value, emit: emit)
-      case "navigationTitleWithText": view = view.oneNativeSDKNavigationTitleWithText(value, emit: emit)
-      case "navigationTransition": view = view.oneNativeSDKNavigationTransition(value, emit: emit)
-      case "navigationViewStyle": view = view.oneNativeSDKNavigationViewStyle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 23:
+          switch name {
+          case "matchedTransitionSource": view = view.oneNativeSDKMatchedTransitionSource(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 24:
+          switch name {
 #if ONE_GROUP_STORE
-      case "offerCodeRedemption": view = view.oneNativeSDKOfferCodeRedemption(value, emit: emit)
+          case "manageSubscriptionsSheet": view = view.oneNativeSDKManageSubscriptionsSheet(value, emit: emit)
 #else
-      case "offerCodeRedemption": preconditionFailure("modifier offerCodeRedemption needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "manageSubscriptionsSheet": preconditionFailure("modifier manageSubscriptionsSheet needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "offset": view = view.oneNativeSDKOffset(value, emit: emit)
-      case "onAppear": view = view.oneNativeSDKOnAppear(value, emit: emit)
+          case "materialActiveAppearance": view = view.oneNativeSDKMaterialActiveAppearance(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 25:
+          switch name {
+#if ONE_GROUP_MAPS
+          case "mapCameraKeyframeAnimator": view = view.oneNativeSDKMapCameraKeyframeAnimator(value, emit: emit)
+#else
+          case "mapCameraKeyframeAnimator": preconditionFailure("modifier mapCameraKeyframeAnimator needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          case "menuActionDismissBehavior": view = view.oneNativeSDKMenuActionDismissBehavior(value, emit: emit)
+#if ONE_GROUP_MUSIC
+          case "musicPickerWithMusicVideo": view = view.oneNativeSDKMusicPickerWithMusicVideo(value, emit: emit)
+#else
+          case "musicPickerWithMusicVideo": preconditionFailure("modifier musicPickerWithMusicVideo needs the music feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 26:
+          switch name {
+#if ONE_GROUP_MAPS
+          case "mapFeatureSelectionContent": view = view.oneNativeSDKMapFeatureSelectionContent(value, emit: emit)
+#else
+          case "mapFeatureSelectionContent": preconditionFailure("modifier mapFeatureSelectionContent needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 27:
+          switch name {
+#if ONE_GROUP_MAPS
+          case "mapFeatureSelectionDisabled": view = view.oneNativeSDKMapFeatureSelectionDisabled(value, emit: emit)
+#else
+          case "mapFeatureSelectionDisabled": preconditionFailure("modifier mapFeatureSelectionDisabled needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 28:
+          switch name {
+#if ONE_GROUP_MAPS
+          case "mapFeatureSelectionAccessory": view = view.oneNativeSDKMapFeatureSelectionAccessory(value, emit: emit)
+#else
+          case "mapFeatureSelectionAccessory": preconditionFailure("modifier mapFeatureSelectionAccessory needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 34:
+          switch name {
+          case "multilineTextAlignmentWithStrategy": view = view.oneNativeSDKMultilineTextAlignmentWithStrategy(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 37:
+          switch name {
+#if ONE_GROUP_MAPS
+          case "mapItemDetailSheetWithCurrentLocation": view = view.oneNativeSDKMapItemDetailSheetWithCurrentLocation(value, emit: emit)
+#else
+          case "mapItemDetailSheetWithCurrentLocation": preconditionFailure("modifier mapItemDetailSheetWithCurrentLocation needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 39:
+          switch name {
+#if ONE_GROUP_MAPS
+          case "mapItemDetailPopoverWithCurrentLocation": view = view.oneNativeSDKMapItemDetailPopoverWithCurrentLocation(value, emit: emit)
+#else
+          case "mapItemDetailPopoverWithCurrentLocation": preconditionFailure("modifier mapItemDetailPopoverWithCurrentLocation needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          case "multilineTextAlignmentWithTextAlignment": view = view.oneNativeSDKMultilineTextAlignmentWithTextAlignment(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 51:
+          switch name {
+#if ONE_GROUP_MAPS
+          case "mapItemDetailPopoverWithCurrentLocationAndArrowEdge": view = view.oneNativeSDKMapItemDetailPopoverWithCurrentLocationAndArrowEdge(value, emit: emit)
+#else
+          case "mapItemDetailPopoverWithCurrentLocationAndArrowEdge": preconditionFailure("modifier mapItemDetailPopoverWithCurrentLocationAndArrowEdge needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 61:
+          switch name {
+#if ONE_GROUP_STORE
+          case "manageSubscriptionsSheetWithIsPresentedAndSubscriptionGroupID": view = view.oneNativeSDKManageSubscriptionsSheetWithIsPresentedAndSubscriptionGroupID(value, emit: emit)
+#else
+          case "manageSubscriptionsSheetWithIsPresentedAndSubscriptionGroupID": preconditionFailure("modifier manageSubscriptionsSheetWithIsPresentedAndSubscriptionGroupID needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 110: // "n"
+        switch utf8.count {
+        case 18:
+          switch name {
+          case "navigationDocument": view = view.oneNativeSDKNavigationDocument(value, emit: emit)
+          case "navigationSubtitle": view = view.oneNativeSDKNavigationSubtitle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 19:
+          switch name {
+          case "navigationBarHidden": view = view.oneNativeSDKNavigationBarHidden(value, emit: emit)
+          case "navigationViewStyle": view = view.oneNativeSDKNavigationViewStyle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 20:
+          switch name {
+          case "navigationTransition": view = view.oneNativeSDKNavigationTransition(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 23:
+          switch name {
+          case "navigationTitleWithText": view = view.oneNativeSDKNavigationTitleWithText(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 24:
+          switch name {
+          case "navigationSplitViewStyle": view = view.oneNativeSDKNavigationSplitViewStyle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 26:
+          switch name {
+          case "navigationBarTitleWithText": view = view.oneNativeSDKNavigationBarTitleWithText(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 29:
+          switch name {
+          case "navigationBarBackButtonHidden": view = view.oneNativeSDKNavigationBarBackButtonHidden(value, emit: emit)
+          case "navigationBarTitleDisplayMode": view = view.oneNativeSDKNavigationBarTitleDisplayMode(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 32:
+          switch name {
+          case "navigationTitleWithBindingString": view = view.oneNativeSDKNavigationTitleWithBindingString(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 33:
+          switch name {
+          case "navigationLinkIndicatorVisibility": view = view.oneNativeSDKNavigationLinkIndicatorVisibility(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 41:
+          switch name {
+          case "navigationBarTitleWithTitleAndDisplayMode": view = view.oneNativeSDKNavigationBarTitleWithTitleAndDisplayMode(value, emit: emit)
+          case "navigationSplitViewColumnWidthWithCGFloat": view = view.oneNativeSDKNavigationSplitViewColumnWidthWithCGFloat(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 51:
+          switch name {
+          case "navigationSplitViewColumnWidthWithMinAndIdealAndMax": view = view.oneNativeSDKNavigationSplitViewColumnWidthWithMinAndIdealAndMax(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 111: // "o"
+        switch utf8.count {
+        case 6:
+          switch name {
+          case "offset": view = view.oneNativeSDKOffset(value, emit: emit)
+          case "onDrag": view = view.oneNativeSDKOnDrag(value, emit: emit)
+          case "onDrop": view = view.oneNativeSDKOnDrop(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 7:
+          switch name {
+          case "onHover": view = view.oneNativeSDKOnHover(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 8:
+          switch name {
+          case "onAppear": view = view.oneNativeSDKOnAppear(value, emit: emit)
+          case "onChange": view = view.oneNativeSDKOnChange(value, emit: emit)
+          case "onSubmit": view = view.oneNativeSDKOnSubmit(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 9:
+          switch name {
+          case "onReceive": view = view.oneNativeSDKOnReceive(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 10:
+          switch name {
+          case "onKeyPress": view = view.oneNativeSDKOnKeyPress(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 11:
+          switch name {
+          case "onDisappear": view = view.oneNativeSDKOnDisappear(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 15:
+          switch name {
+          case "onPencilSqueeze": view = view.oneNativeSDKOnPencilSqueeze(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 17:
+          switch name {
+          case "onContinuousHover": view = view.oneNativeSDKOnContinuousHover(value, emit: emit)
+#if ONE_GROUP_MAPS
+          case "onMapCameraChange": view = view.oneNativeSDKOnMapCameraChange(value, emit: emit)
+#else
+          case "onMapCameraChange": preconditionFailure("modifier onMapCameraChange needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          case "onPencilDoubleTap": view = view.oneNativeSDKOnPencilDoubleTap(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 18:
+          switch name {
+          case "onLongPressGesture": view = view.oneNativeSDKOnLongPressGesture(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 19:
+          switch name {
+#if ONE_GROUP_STORE
+          case "offerCodeRedemption": view = view.oneNativeSDKOfferCodeRedemption(value, emit: emit)
+#else
+          case "offerCodeRedemption": preconditionFailure("modifier offerCodeRedemption needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          case "onScrollPhaseChange": view = view.oneNativeSDKOnScrollPhaseChange(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 20:
+          switch name {
 #if ONE_GROUP_INTENTS
-      case "onAppIntentExecution": view = view.oneNativeSDKOnAppIntentExecution(value, emit: emit)
+          case "onAppIntentExecution": view = view.oneNativeSDKOnAppIntentExecution(value, emit: emit)
 #else
-      case "onAppIntentExecution": preconditionFailure("modifier onAppIntentExecution needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_WALLET
-      case "onApplePayCouponCodeChange": view = view.oneNativeSDKOnApplePayCouponCodeChange(value, emit: emit)
-#else
-      case "onApplePayCouponCodeChange": preconditionFailure("modifier onApplePayCouponCodeChange needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_WALLET
-      case "onApplePayPaymentMethodChange": view = view.oneNativeSDKOnApplePayPaymentMethodChange(value, emit: emit)
-#else
-      case "onApplePayPaymentMethodChange": preconditionFailure("modifier onApplePayPaymentMethodChange needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_WALLET
-      case "onApplePayShippingContactChange": view = view.oneNativeSDKOnApplePayShippingContactChange(value, emit: emit)
-#else
-      case "onApplePayShippingContactChange": preconditionFailure("modifier onApplePayShippingContactChange needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_WALLET
-      case "onApplePayShippingMethodChange": view = view.oneNativeSDKOnApplePayShippingMethodChange(value, emit: emit)
-#else
-      case "onApplePayShippingMethodChange": preconditionFailure("modifier onApplePayShippingMethodChange needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "onAppIntentExecution": preconditionFailure("modifier onAppIntentExecution needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_VIDEO
-      case "onCameraCaptureEvent": view = view.oneNativeSDKOnCameraCaptureEvent(value, emit: emit)
+          case "onCameraCaptureEvent": view = view.oneNativeSDKOnCameraCaptureEvent(value, emit: emit)
 #else
-      case "onCameraCaptureEvent": preconditionFailure("modifier onCameraCaptureEvent needs the video feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "onCameraCaptureEvent": preconditionFailure("modifier onCameraCaptureEvent needs the video feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_VIDEO
-      case "onCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction": view = view.oneNativeSDKOnCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction(value, emit: emit)
-#else
-      case "onCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction": preconditionFailure("modifier onCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction needs the video feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_VIDEO
-      case "onCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction": view = view.oneNativeSDKOnCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction(value, emit: emit)
-#else
-      case "onCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction": preconditionFailure("modifier onCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction needs the video feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "onChange": view = view.oneNativeSDKOnChange(value, emit: emit)
-      case "onContinueUserActivity": view = view.oneNativeSDKOnContinueUserActivity(value, emit: emit)
-      case "onContinuousHover": view = view.oneNativeSDKOnContinuousHover(value, emit: emit)
-      case "onDisappear": view = view.oneNativeSDKOnDisappear(value, emit: emit)
-      case "onDrag": view = view.oneNativeSDKOnDrag(value, emit: emit)
-      case "onDragSessionUpdated": view = view.oneNativeSDKOnDragSessionUpdated(value, emit: emit)
-      case "onDrop": view = view.oneNativeSDKOnDrop(value, emit: emit)
-      case "onDropSessionUpdated": view = view.oneNativeSDKOnDropSessionUpdated(value, emit: emit)
-      case "onGeometryChangeWithSize": view = view.oneNativeSDKOnGeometryChangeWithSize(value, emit: emit)
-      case "onHover": view = view.oneNativeSDKOnHover(value, emit: emit)
+          case "onDragSessionUpdated": view = view.oneNativeSDKOnDragSessionUpdated(value, emit: emit)
+          case "onDropSessionUpdated": view = view.oneNativeSDKOnDropSessionUpdated(value, emit: emit)
 #if ONE_GROUP_STORE
-      case "onInAppPurchaseCompletion": view = view.oneNativeSDKOnInAppPurchaseCompletion(value, emit: emit)
+          case "onInAppPurchaseStart": view = view.oneNativeSDKOnInAppPurchaseStart(value, emit: emit)
 #else
-      case "onInAppPurchaseCompletion": preconditionFailure("modifier onInAppPurchaseCompletion needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "onInAppPurchaseStart": preconditionFailure("modifier onInAppPurchaseStart needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
+          case "onOpenURLWithPerform": view = view.oneNativeSDKOnOpenURLWithPerform(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 22:
+          switch name {
+          case "onContinueUserActivity": view = view.oneNativeSDKOnContinueUserActivity(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 23:
+          switch name {
+          case "onTapGestureWithPerform": view = view.oneNativeSDKOnTapGestureWithPerform(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 24:
+          switch name {
+          case "onGeometryChangeWithSize": view = view.oneNativeSDKOnGeometryChangeWithSize(value, emit: emit)
+          case "onScrollVisibilityChange": view = view.oneNativeSDKOnScrollVisibilityChange(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 25:
+          switch name {
 #if ONE_GROUP_STORE
-      case "onInAppPurchaseStart": view = view.oneNativeSDKOnInAppPurchaseStart(value, emit: emit)
+          case "onInAppPurchaseCompletion": view = view.oneNativeSDKOnInAppPurchaseCompletion(value, emit: emit)
 #else
-      case "onInAppPurchaseStart": preconditionFailure("modifier onInAppPurchaseStart needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "onInAppPurchaseCompletion": preconditionFailure("modifier onInAppPurchaseCompletion needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "onInteractiveResizeChange": view = view.oneNativeSDKOnInteractiveResizeChange(value, emit: emit)
-      case "onKeyPress": view = view.oneNativeSDKOnKeyPress(value, emit: emit)
-      case "onLongPressGesture": view = view.oneNativeSDKOnLongPressGesture(value, emit: emit)
+          case "onInteractiveResizeChange": view = view.oneNativeSDKOnInteractiveResizeChange(value, emit: emit)
+          case "onOpenURLWithPrefersInApp": view = view.oneNativeSDKOnOpenURLWithPrefersInApp(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 26:
+          switch name {
+#if ONE_GROUP_WALLET
+          case "onApplePayCouponCodeChange": view = view.oneNativeSDKOnApplePayCouponCodeChange(value, emit: emit)
+#else
+          case "onApplePayCouponCodeChange": preconditionFailure("modifier onApplePayCouponCodeChange needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 29:
+          switch name {
+#if ONE_GROUP_WALLET
+          case "onApplePayPaymentMethodChange": view = view.oneNativeSDKOnApplePayPaymentMethodChange(value, emit: emit)
+#else
+          case "onApplePayPaymentMethodChange": preconditionFailure("modifier onApplePayPaymentMethodChange needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 30:
+          switch name {
+#if ONE_GROUP_WALLET
+          case "onApplePayShippingMethodChange": view = view.oneNativeSDKOnApplePayShippingMethodChange(value, emit: emit)
+#else
+          case "onApplePayShippingMethodChange": preconditionFailure("modifier onApplePayShippingMethodChange needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          case "onScrollTargetVisibilityChange": view = view.oneNativeSDKOnScrollTargetVisibilityChange(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 31:
+          switch name {
+#if ONE_GROUP_WALLET
+          case "onApplePayShippingContactChange": view = view.oneNativeSDKOnApplePayShippingContactChange(value, emit: emit)
+#else
+          case "onApplePayShippingContactChange": preconditionFailure("modifier onApplePayShippingContactChange needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 32:
+          switch name {
 #if ONE_GROUP_MAPS
-      case "onMapCameraChange": view = view.oneNativeSDKOnMapCameraChange(value, emit: emit)
+          case "onMapCameraChangeWithEventStruct": view = view.oneNativeSDKOnMapCameraChangeWithEventStruct(value, emit: emit)
 #else
-      case "onMapCameraChange": preconditionFailure("modifier onMapCameraChange needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "onMapCameraChangeWithEventStruct": preconditionFailure("modifier onMapCameraChangeWithEventStruct needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_MAPS
-      case "onMapCameraChangeWithEventStruct": view = view.oneNativeSDKOnMapCameraChangeWithEventStruct(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 37:
+          switch name {
+          case "onScrollGeometryChangeWithContentSize": view = view.oneNativeSDKOnScrollGeometryChangeWithContentSize(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 38:
+          switch name {
+          case "onPreferenceChangePreferredColorScheme": view = view.oneNativeSDKOnPreferenceChangePreferredColorScheme(value, emit: emit)
+          case "onTapGestureWithPerformFromSwiftUICore": view = view.oneNativeSDKOnTapGestureWithPerformFromSwiftUICore(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 39:
+          switch name {
+          case "onScrollGeometryChangeWithContainerSize": view = view.oneNativeSDKOnScrollGeometryChangeWithContainerSize(value, emit: emit)
+          case "onScrollGeometryChangeWithContentOffset": view = view.oneNativeSDKOnScrollGeometryChangeWithContentOffset(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 67:
+          switch name {
+#if ONE_GROUP_VIDEO
+          case "onCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction": view = view.oneNativeSDKOnCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction(value, emit: emit)
 #else
-      case "onMapCameraChangeWithEventStruct": preconditionFailure("modifier onMapCameraChangeWithEventStruct needs the maps feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "onCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction": preconditionFailure("modifier onCameraCaptureEventWithIsEnabledAndPrimaryActionAndSecondaryAction needs the video feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "onOpenURLWithPerform": view = view.oneNativeSDKOnOpenURLWithPerform(value, emit: emit)
-      case "onOpenURLWithPrefersInApp": view = view.oneNativeSDKOnOpenURLWithPrefersInApp(value, emit: emit)
-      case "onPencilDoubleTap": view = view.oneNativeSDKOnPencilDoubleTap(value, emit: emit)
-      case "onPencilSqueeze": view = view.oneNativeSDKOnPencilSqueeze(value, emit: emit)
-      case "onPreferenceChangePreferredColorScheme": view = view.oneNativeSDKOnPreferenceChangePreferredColorScheme(value, emit: emit)
-      case "onReceive": view = view.oneNativeSDKOnReceive(value, emit: emit)
-      case "onScrollGeometryChangeWithContainerSize": view = view.oneNativeSDKOnScrollGeometryChangeWithContainerSize(value, emit: emit)
-      case "onScrollGeometryChangeWithContentOffset": view = view.oneNativeSDKOnScrollGeometryChangeWithContentOffset(value, emit: emit)
-      case "onScrollGeometryChangeWithContentSize": view = view.oneNativeSDKOnScrollGeometryChangeWithContentSize(value, emit: emit)
-      case "onScrollPhaseChange": view = view.oneNativeSDKOnScrollPhaseChange(value, emit: emit)
-      case "onScrollTargetVisibilityChange": view = view.oneNativeSDKOnScrollTargetVisibilityChange(value, emit: emit)
-      case "onScrollVisibilityChange": view = view.oneNativeSDKOnScrollVisibilityChange(value, emit: emit)
-      case "onSubmit": view = view.oneNativeSDKOnSubmit(value, emit: emit)
-      case "onTapGestureWithPerform": view = view.oneNativeSDKOnTapGestureWithPerform(value, emit: emit)
-      case "onTapGestureWithPerformFromSwiftUICore": view = view.oneNativeSDKOnTapGestureWithPerformFromSwiftUICore(value, emit: emit)
-      case "paddingWithSet": view = view.oneNativeSDKPaddingWithSet(value, emit: emit)
-      case "paletteSelectionEffect": view = view.oneNativeSDKPaletteSelectionEffect(value, emit: emit)
-      case "pasteDestination": view = view.oneNativeSDKPasteDestination(value, emit: emit)
-#if ONE_GROUP_WALLET
-      case "payLaterViewAction":
-        precondition(!ProcessInfo.processInfo.isiOSAppOnMac, "payLaterViewAction is unavailable on macOS")
-        view = view.oneNativeSDKPayLaterViewAction(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 90:
+          switch name {
+#if ONE_GROUP_VIDEO
+          case "onCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction": view = view.oneNativeSDKOnCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction(value, emit: emit)
 #else
-      case "payLaterViewAction": preconditionFailure("modifier payLaterViewAction needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "onCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction": preconditionFailure("modifier onCameraCaptureEventWithIsEnabledAndDefaultSoundDisabledAndPrimaryActionAndSecondaryAction needs the video feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_WALLET
-      case "payLaterViewDisplayStyle":
-        precondition(!ProcessInfo.processInfo.isiOSAppOnMac, "payLaterViewDisplayStyle is unavailable on macOS")
-        view = view.oneNativeSDKPayLaterViewDisplayStyle(value, emit: emit)
-#else
-      case "payLaterViewDisplayStyle": preconditionFailure("modifier payLaterViewDisplayStyle needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_WALLET
-      case "payWithApplePayButtonDisableCardArt": view = view.oneNativeSDKPayWithApplePayButtonDisableCardArt(value, emit: emit)
-#else
-      case "payWithApplePayButtonDisableCardArt": preconditionFailure("modifier payWithApplePayButtonDisableCardArt needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_WALLET
-      case "payWithApplePayButtonStyle": view = view.oneNativeSDKPayWithApplePayButtonStyle(value, emit: emit)
-#else
-      case "payWithApplePayButtonStyle": preconditionFailure("modifier payWithApplePayButtonStyle needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "persistentSystemOverlays": view = view.oneNativeSDKPersistentSystemOverlays(value, emit: emit)
-      case "phaseAnimator": view = view.oneNativeSDKPhaseAnimator(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 112: // "p"
+        switch utf8.count {
+        case 8:
+          switch name {
+          case "position": view = view.oneNativeSDKPosition(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 11:
+          switch name {
+          case "pickerStyle": view = view.oneNativeSDKPickerStyle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 12:
+          switch name {
 #if ONE_GROUP_PHOTOS
-      case "photosPicker": view = view.oneNativeSDKPhotosPicker(value, emit: emit)
+          case "photosPicker": view = view.oneNativeSDKPhotosPicker(value, emit: emit)
 #else
-      case "photosPicker": preconditionFailure("modifier photosPicker needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "photosPicker": preconditionFailure("modifier photosPicker needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_PHOTOS
-      case "photosPickerAccessoryVisibility": view = view.oneNativeSDKPhotosPickerAccessoryVisibility(value, emit: emit)
-#else
-      case "photosPickerAccessoryVisibility": preconditionFailure("modifier photosPickerAccessoryVisibility needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_PHOTOS
-      case "photosPickerDisabledCapabilities": view = view.oneNativeSDKPhotosPickerDisabledCapabilities(value, emit: emit)
-#else
-      case "photosPickerDisabledCapabilities": preconditionFailure("modifier photosPickerDisabledCapabilities needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_PHOTOS
-      case "photosPickerMetadataOptions": view = view.oneNativeSDKPhotosPickerMetadataOptions(value, emit: emit)
-#else
-      case "photosPickerMetadataOptions": preconditionFailure("modifier photosPickerMetadataOptions needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_PHOTOS
-      case "photosPickerSearchText": view = view.oneNativeSDKPhotosPickerSearchText(value, emit: emit)
-#else
-      case "photosPickerSearchText": preconditionFailure("modifier photosPickerSearchText needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_PHOTOS
-      case "photosPickerStyle": view = view.oneNativeSDKPhotosPickerStyle(value, emit: emit)
-#else
-      case "photosPickerStyle": preconditionFailure("modifier photosPickerStyle needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_PHOTOS
-      case "photosReferenceImageViewer": view = view.oneNativeSDKPhotosReferenceImageViewer(value, emit: emit)
-#else
-      case "photosReferenceImageViewer": preconditionFailure("modifier photosReferenceImageViewer needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_PHOTOS
-      case "photosSharedAlbumCreationSheet": view = view.oneNativeSDKPhotosSharedAlbumCreationSheet(value, emit: emit)
-#else
-      case "photosSharedAlbumCreationSheet": preconditionFailure("modifier photosSharedAlbumCreationSheet needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_PHOTOS
-      case "photosSharedAlbumCustomizationSheet": view = view.oneNativeSDKPhotosSharedAlbumCustomizationSheet(value, emit: emit)
-#else
-      case "photosSharedAlbumCustomizationSheet": preconditionFailure("modifier photosSharedAlbumCustomizationSheet needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_PHOTOS
-      case "photosSharedAlbumPostingSheet": view = view.oneNativeSDKPhotosSharedAlbumPostingSheet(value, emit: emit)
-#else
-      case "photosSharedAlbumPostingSheet": preconditionFailure("modifier photosSharedAlbumPostingSheet needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "pickerStyle": view = view.oneNativeSDKPickerStyle(value, emit: emit)
-      case "position": view = view.oneNativeSDKPosition(value, emit: emit)
-#if ONE_GROUP_PHOTOS
-      case "postToPhotosSharedAlbumSheet": view = view.oneNativeSDKPostToPhotosSharedAlbumSheet(value, emit: emit)
-#else
-      case "postToPhotosSharedAlbumSheet": preconditionFailure("modifier postToPhotosSharedAlbumSheet needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "preferencePreferredColorScheme": view = view.oneNativeSDKPreferencePreferredColorScheme(value, emit: emit)
-      case "preferredColorScheme": view = view.oneNativeSDKPreferredColorScheme(value, emit: emit)
-#if ONE_GROUP_STORE
-      case "preferredSubscriptionOffer": view = view.oneNativeSDKPreferredSubscriptionOffer(value, emit: emit)
-#else
-      case "preferredSubscriptionOffer": preconditionFailure("modifier preferredSubscriptionOffer needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_STORE
-      case "preferredSubscriptionPricingTerms": view = view.oneNativeSDKPreferredSubscriptionPricingTerms(value, emit: emit)
-#else
-      case "preferredSubscriptionPricingTerms": preconditionFailure("modifier preferredSubscriptionPricingTerms needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "presentationBackground": view = view.oneNativeSDKPresentationBackground(value, emit: emit)
-      case "presentationBackgroundInteraction": view = view.oneNativeSDKPresentationBackgroundInteraction(value, emit: emit)
-      case "presentationCompactAdaptationWithHorizontalAdaptationAndVerticalAdaptation": view = view.oneNativeSDKPresentationCompactAdaptationWithHorizontalAdaptationAndVerticalAdaptation(value, emit: emit)
-      case "presentationCompactAdaptationWithPresentationAdaptation": view = view.oneNativeSDKPresentationCompactAdaptationWithPresentationAdaptation(value, emit: emit)
-      case "presentationContentInteraction": view = view.oneNativeSDKPresentationContentInteraction(value, emit: emit)
-      case "presentationCornerRadius": view = view.oneNativeSDKPresentationCornerRadius(value, emit: emit)
-      case "presentationDetents": view = view.oneNativeSDKPresentationDetents(value, emit: emit)
-      case "presentationDragIndicator": view = view.oneNativeSDKPresentationDragIndicator(value, emit: emit)
-      case "presentationPlacement": view = view.oneNativeSDKPresentationPlacement(value, emit: emit)
-      case "presentationSizing": view = view.oneNativeSDKPresentationSizing(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 13:
+          switch name {
+          case "phaseAnimator": view = view.oneNativeSDKPhaseAnimator(value, emit: emit)
+          case "previewDevice": view = view.oneNativeSDKPreviewDevice(value, emit: emit)
+          case "previewLayout": view = view.oneNativeSDKPreviewLayout(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 14:
+          switch name {
+          case "paddingWithSet": view = view.oneNativeSDKPaddingWithSet(value, emit: emit)
 #if ONE_GROUP_WIDGETS
-      case "previewContext": view = view.oneNativeSDKPreviewContext(value, emit: emit)
+          case "previewContext": view = view.oneNativeSDKPreviewContext(value, emit: emit)
 #else
-      case "previewContext": preconditionFailure("modifier previewContext needs the widgets feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "previewContext": preconditionFailure("modifier previewContext needs the widgets feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "previewDevice": view = view.oneNativeSDKPreviewDevice(value, emit: emit)
-      case "previewDisplayName": view = view.oneNativeSDKPreviewDisplayName(value, emit: emit)
-      case "previewInterfaceOrientation": view = view.oneNativeSDKPreviewInterfaceOrientation(value, emit: emit)
-      case "previewLayout": view = view.oneNativeSDKPreviewLayout(value, emit: emit)
-      case "privacySensitive": view = view.oneNativeSDKPrivacySensitive(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 16:
+          switch name {
+          case "pasteDestination": view = view.oneNativeSDKPasteDestination(value, emit: emit)
+          case "privacySensitive": view = view.oneNativeSDKPrivacySensitive(value, emit: emit)
 #if ONE_GROUP_STORE
-      case "productDescription": view = view.oneNativeSDKProductDescription(value, emit: emit)
+          case "productViewStyle": view = view.oneNativeSDKProductViewStyle(value, emit: emit)
 #else
-      case "productDescription": preconditionFailure("modifier productDescription needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "productViewStyle": preconditionFailure("modifier productViewStyle needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_STORE
-      case "productIconBorder": view = view.oneNativeSDKProductIconBorder(value, emit: emit)
+          case "projectionEffect": view = view.oneNativeSDKProjectionEffect(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 17:
+          switch name {
+#if ONE_GROUP_PHOTOS
+          case "photosPickerStyle": view = view.oneNativeSDKPhotosPickerStyle(value, emit: emit)
 #else
-      case "productIconBorder": preconditionFailure("modifier productIconBorder needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_STORE
-      case "productViewStyle": view = view.oneNativeSDKProductViewStyle(value, emit: emit)
-#else
-      case "productViewStyle": preconditionFailure("modifier productViewStyle needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "progressViewStyle": view = view.oneNativeSDKProgressViewStyle(value, emit: emit)
-      case "projectionEffect": view = view.oneNativeSDKProjectionEffect(value, emit: emit)
-#if ONE_GROUP_QUICKLOOK
-      case "quickLookPreview": view = view.oneNativeSDKQuickLookPreview(value, emit: emit)
-#else
-      case "quickLookPreview": preconditionFailure("modifier quickLookPreview needs the quicklook feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_REALITY
-      case "realityViewCameraControls": view = view.oneNativeSDKRealityViewCameraControls(value, emit: emit)
-#else
-      case "realityViewCameraControls": preconditionFailure("modifier realityViewCameraControls needs the reality feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_REALITY
-      case "realityViewLayoutBehavior": view = view.oneNativeSDKRealityViewLayoutBehavior(value, emit: emit)
-#else
-      case "realityViewLayoutBehavior": preconditionFailure("modifier realityViewLayoutBehavior needs the reality feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "redacted": view = view.oneNativeSDKRedacted(value, emit: emit)
-      case "refreshable": view = view.oneNativeSDKRefreshable(value, emit: emit)
-#if ONE_GROUP_STORE
-      case "refundRequestSheet": view = view.oneNativeSDKRefundRequestSheet(value, emit: emit)
-#else
-      case "refundRequestSheet": preconditionFailure("modifier refundRequestSheet needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "renameAction": view = view.oneNativeSDKRenameAction(value, emit: emit)
-      case "reorderContainer": view = view.oneNativeSDKReorderContainer(value, emit: emit)
-      case "replaceDisabled": view = view.oneNativeSDKReplaceDisabled(value, emit: emit)
-      case "rotation3DEffect": view = view.oneNativeSDKRotation3DEffect(value, emit: emit)
-      case "rotationEffect": view = view.oneNativeSDKRotationEffect(value, emit: emit)
-      case "safeAreaPaddingWithCGFloat": view = view.oneNativeSDKSafeAreaPaddingWithCGFloat(value, emit: emit)
-      case "safeAreaPaddingWithSet": view = view.oneNativeSDKSafeAreaPaddingWithSet(value, emit: emit)
-      case "saturation": view = view.oneNativeSDKSaturation(value, emit: emit)
-      case "scaledToFill": view = view.oneNativeSDKScaledToFill(value, emit: emit)
-      case "scaledToFit": view = view.oneNativeSDKScaledToFit(value, emit: emit)
-      case "scaleEffectWithSAndAnchor": view = view.oneNativeSDKScaleEffectWithSAndAnchor(value, emit: emit)
-      case "scaleEffectWithXAndYAndAnchor": view = view.oneNativeSDKScaleEffectWithXAndYAndAnchor(value, emit: emit)
-      case "scenePaddingWithPaddingAndEdges": view = view.oneNativeSDKScenePaddingWithPaddingAndEdges(value, emit: emit)
-      case "scenePaddingWithSet": view = view.oneNativeSDKScenePaddingWithSet(value, emit: emit)
-      case "scrollBounceBehavior": view = view.oneNativeSDKScrollBounceBehavior(value, emit: emit)
-      case "scrollClipDisabled": view = view.oneNativeSDKScrollClipDisabled(value, emit: emit)
-      case "scrollContentBackground": view = view.oneNativeSDKScrollContentBackground(value, emit: emit)
-      case "scrollDisabled": view = view.oneNativeSDKScrollDisabled(value, emit: emit)
-      case "scrollDismissesKeyboard": view = view.oneNativeSDKScrollDismissesKeyboard(value, emit: emit)
-      case "scrollEdgeEffectHidden": view = view.oneNativeSDKScrollEdgeEffectHidden(value, emit: emit)
-      case "scrollEdgeEffectStyle": view = view.oneNativeSDKScrollEdgeEffectStyle(value, emit: emit)
-      case "scrollIndicators": view = view.oneNativeSDKScrollIndicators(value, emit: emit)
-      case "scrollIndicatorsFlash": view = view.oneNativeSDKScrollIndicatorsFlash(value, emit: emit)
-      case "scrollPositionWithBindingPoint": view = view.oneNativeSDKScrollPositionWithBindingPoint(value, emit: emit)
-      case "scrollPositionWithId": view = view.oneNativeSDKScrollPositionWithId(value, emit: emit)
-      case "scrollTargetBehavior": view = view.oneNativeSDKScrollTargetBehavior(value, emit: emit)
-      case "scrollTargetLayout": view = view.oneNativeSDKScrollTargetLayout(value, emit: emit)
-      case "scrollTransition": view = view.oneNativeSDKScrollTransition(value, emit: emit)
-      case "searchable": view = view.oneNativeSDKSearchable(value, emit: emit)
-      case "searchCompletion": view = view.oneNativeSDKSearchCompletion(value, emit: emit)
-      case "searchDictationBehavior": view = view.oneNativeSDKSearchDictationBehavior(value, emit: emit)
-      case "searchFocused": view = view.oneNativeSDKSearchFocused(value, emit: emit)
-      case "searchPresentationToolbarBehavior": view = view.oneNativeSDKSearchPresentationToolbarBehavior(value, emit: emit)
-      case "searchSelection": view = view.oneNativeSDKSearchSelection(value, emit: emit)
-      case "searchSuggestions": view = view.oneNativeSDKSearchSuggestions(value, emit: emit)
-      case "searchToolbarBehavior": view = view.oneNativeSDKSearchToolbarBehavior(value, emit: emit)
-      case "sectionIndexLabel": view = view.oneNativeSDKSectionIndexLabel(value, emit: emit)
-      case "selectionDisabled": view = view.oneNativeSDKSelectionDisabled(value, emit: emit)
-      case "sensoryFeedback": view = view.oneNativeSDKSensoryFeedback(value, emit: emit)
-      case "shadow": view = view.oneNativeSDKShadow(value, emit: emit)
-#if ONE_GROUP_INTENTS
-      case "shortcutsLinkStyle": view = view.oneNativeSDKShortcutsLinkStyle(value, emit: emit)
-#else
-      case "shortcutsLinkStyle": preconditionFailure("modifier shortcutsLinkStyle needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_ACCOUNT
-      case "signInWithAppleButtonStyle": view = view.oneNativeSDKSignInWithAppleButtonStyle(value, emit: emit)
-#else
-      case "signInWithAppleButtonStyle": preconditionFailure("modifier signInWithAppleButtonStyle needs the account feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "simultaneousGesture": view = view.oneNativeSDKSimultaneousGesture(value, emit: emit)
-#if ONE_GROUP_INTENTS
-      case "siriTipViewStyle": view = view.oneNativeSDKSiriTipViewStyle(value, emit: emit)
-#else
-      case "siriTipViewStyle": preconditionFailure("modifier siriTipViewStyle needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "sliderThumbVisibility": view = view.oneNativeSDKSliderThumbVisibility(value, emit: emit)
-      case "speechAdjustedPitch": view = view.oneNativeSDKSpeechAdjustedPitch(value, emit: emit)
-      case "speechAlwaysIncludesPunctuation": view = view.oneNativeSDKSpeechAlwaysIncludesPunctuation(value, emit: emit)
-      case "speechAnnouncementsQueued": view = view.oneNativeSDKSpeechAnnouncementsQueued(value, emit: emit)
-      case "speechSpellsOutCharacters": view = view.oneNativeSDKSpeechSpellsOutCharacters(value, emit: emit)
-      case "springLoadingBehavior": view = view.oneNativeSDKSpringLoadingBehavior(value, emit: emit)
-      case "statusBar": view = view.oneNativeSDKStatusBar(value, emit: emit)
-      case "statusBarHidden": view = view.oneNativeSDKStatusBarHidden(value, emit: emit)
-#if ONE_GROUP_STORE
-      case "storeButton": view = view.oneNativeSDKStoreButton(value, emit: emit)
-#else
-      case "storeButton": preconditionFailure("modifier storeButton needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "photosPickerStyle": preconditionFailure("modifier photosPickerStyle needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
 #if ONE_GROUP_STORE
-      case "storeProductsTask": view = view.oneNativeSDKStoreProductsTask(value, emit: emit)
+          case "productIconBorder": view = view.oneNativeSDKProductIconBorder(value, emit: emit)
 #else
-      case "storeProductsTask": preconditionFailure("modifier storeProductsTask needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "productIconBorder": preconditionFailure("modifier productIconBorder needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_STORE
-      case "storeProductTask": view = view.oneNativeSDKStoreProductTask(value, emit: emit)
-#else
-      case "storeProductTask": preconditionFailure("modifier storeProductTask needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "strikethrough": view = view.oneNativeSDKStrikethrough(value, emit: emit)
-      case "submitLabel": view = view.oneNativeSDKSubmitLabel(value, emit: emit)
-      case "submitScope": view = view.oneNativeSDKSubmitScope(value, emit: emit)
-#if ONE_GROUP_STORE
-      case "subscriptionIntroductoryOffer": view = view.oneNativeSDKSubscriptionIntroductoryOffer(value, emit: emit)
-#else
-      case "subscriptionIntroductoryOffer": preconditionFailure("modifier subscriptionIntroductoryOffer needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_STORE
-      case "subscriptionOfferViewButtonVisibility": view = view.oneNativeSDKSubscriptionOfferViewButtonVisibility(value, emit: emit)
-#else
-      case "subscriptionOfferViewButtonVisibility": preconditionFailure("modifier subscriptionOfferViewButtonVisibility needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_STORE
-      case "subscriptionOfferViewDetailAction": view = view.oneNativeSDKSubscriptionOfferViewDetailAction(value, emit: emit)
-#else
-      case "subscriptionOfferViewDetailAction": preconditionFailure("modifier subscriptionOfferViewDetailAction needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_STORE
-      case "subscriptionOfferViewStyle": view = view.oneNativeSDKSubscriptionOfferViewStyle(value, emit: emit)
-#else
-      case "subscriptionOfferViewStyle": preconditionFailure("modifier subscriptionOfferViewStyle needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_STORE
-      case "subscriptionPromotionalOffer": view = view.oneNativeSDKSubscriptionPromotionalOffer(value, emit: emit)
-#else
-      case "subscriptionPromotionalOffer": preconditionFailure("modifier subscriptionPromotionalOffer needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_STORE
-      case "subscriptionStatusTask": view = view.oneNativeSDKSubscriptionStatusTask(value, emit: emit)
-#else
-      case "subscriptionStatusTask": preconditionFailure("modifier subscriptionStatusTask needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_STORE
-      case "subscriptionStoreButtonLabel": view = view.oneNativeSDKSubscriptionStoreButtonLabel(value, emit: emit)
-#else
-      case "subscriptionStoreButtonLabel": preconditionFailure("modifier subscriptionStoreButtonLabel needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_STORE
-      case "subscriptionStoreControlBackground": view = view.oneNativeSDKSubscriptionStoreControlBackground(value, emit: emit)
-#else
-      case "subscriptionStoreControlBackground": preconditionFailure("modifier subscriptionStoreControlBackground needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_STORE
-      case "subscriptionStoreControlStyle": view = view.oneNativeSDKSubscriptionStoreControlStyle(value, emit: emit)
-#else
-      case "subscriptionStoreControlStyle": preconditionFailure("modifier subscriptionStoreControlStyle needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_STORE
-      case "subscriptionStoreOptionGroupStyle": view = view.oneNativeSDKSubscriptionStoreOptionGroupStyle(value, emit: emit)
-#else
-      case "subscriptionStoreOptionGroupStyle": preconditionFailure("modifier subscriptionStoreOptionGroupStyle needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_STORE
-      case "subscriptionStorePickerItemBackground": view = view.oneNativeSDKSubscriptionStorePickerItemBackground(value, emit: emit)
-#else
-      case "subscriptionStorePickerItemBackground": preconditionFailure("modifier subscriptionStorePickerItemBackground needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_STORE
-      case "subscriptionStorePolicyDestination": view = view.oneNativeSDKSubscriptionStorePolicyDestination(value, emit: emit)
-#else
-      case "subscriptionStorePolicyDestination": preconditionFailure("modifier subscriptionStorePolicyDestination needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_STORE
-      case "subscriptionStorePolicyForegroundStyle": view = view.oneNativeSDKSubscriptionStorePolicyForegroundStyle(value, emit: emit)
-#else
-      case "subscriptionStorePolicyForegroundStyle": preconditionFailure("modifier subscriptionStorePolicyForegroundStyle needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_STORE
-      case "subscriptionStoreSignInAction": view = view.oneNativeSDKSubscriptionStoreSignInAction(value, emit: emit)
-#else
-      case "subscriptionStoreSignInAction": preconditionFailure("modifier subscriptionStoreSignInAction needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "swipeActionsContainer": view = view.oneNativeSDKSwipeActionsContainer(value, emit: emit)
-      case "symbolColorRenderingMode": view = view.oneNativeSDKSymbolColorRenderingMode(value, emit: emit)
-      case "symbolEffect": view = view.oneNativeSDKSymbolEffect(value, emit: emit)
-      case "symbolEffectsRemoved": view = view.oneNativeSDKSymbolEffectsRemoved(value, emit: emit)
-      case "symbolRenderingMode": view = view.oneNativeSDKSymbolRenderingMode(value, emit: emit)
-      case "symbolVariableValueMode": view = view.oneNativeSDKSymbolVariableValueMode(value, emit: emit)
-      case "symbolVariant": view = view.oneNativeSDKSymbolVariant(value, emit: emit)
-      case "tabBarMinimizeBehavior": view = view.oneNativeSDKTabBarMinimizeBehavior(value, emit: emit)
-      case "tableColumnHeaders": view = view.oneNativeSDKTableColumnHeaders(value, emit: emit)
-      case "tableStyle": view = view.oneNativeSDKTableStyle(value, emit: emit)
-      case "tabViewCustomization": view = view.oneNativeSDKTabViewCustomization(value, emit: emit)
-      case "tabViewSearchActivation": view = view.oneNativeSDKTabViewSearchActivation(value, emit: emit)
-      case "tabViewStyle": view = view.oneNativeSDKTabViewStyle(value, emit: emit)
-      case "tag": view = view.oneNativeSDKTag(value, emit: emit)
-      case "task": view = view.oneNativeSDKTask(value, emit: emit)
-      case "textCase": view = view.oneNativeSDKTextCase(value, emit: emit)
-      case "textContentType": view = view.oneNativeSDKTextContentType(value, emit: emit)
-      case "textEditorStyle": view = view.oneNativeSDKTextEditorStyle(value, emit: emit)
-      case "textFieldStyle": view = view.oneNativeSDKTextFieldStyle(value, emit: emit)
-      case "textInputAutocapitalization": view = view.oneNativeSDKTextInputAutocapitalization(value, emit: emit)
-      case "textInputBorderShape": view = view.oneNativeSDKTextInputBorderShape(value, emit: emit)
-      case "textInputFormattingControlVisibility": view = view.oneNativeSDKTextInputFormattingControlVisibility(value, emit: emit)
-      case "textRenderer": view = view.oneNativeSDKTextRenderer(value, emit: emit)
-      case "textScale": view = view.oneNativeSDKTextScale(value, emit: emit)
-      case "textSelection": view = view.oneNativeSDKTextSelection(value, emit: emit)
-      case "textSelectionAffinity": view = view.oneNativeSDKTextSelectionAffinity(value, emit: emit)
-      case "tintWithOptionalColor": view = view.oneNativeSDKTintWithOptionalColor(value, emit: emit)
-      case "toggleStyle": view = view.oneNativeSDKToggleStyle(value, emit: emit)
-      case "toolbarBackground": view = view.oneNativeSDKToolbarBackground(value, emit: emit)
-      case "toolbarBackgroundVisibility": view = view.oneNativeSDKToolbarBackgroundVisibility(value, emit: emit)
-      case "toolbarColorScheme": view = view.oneNativeSDKToolbarColorScheme(value, emit: emit)
-      case "toolbarMinimizationBehavior": view = view.oneNativeSDKToolbarMinimizationBehavior(value, emit: emit)
-      case "toolbarMinimizationRestoration": view = view.oneNativeSDKToolbarMinimizationRestoration(value, emit: emit)
-      case "toolbarMinimizationSafeAreaAdjustment": view = view.oneNativeSDKToolbarMinimizationSafeAreaAdjustment(value, emit: emit)
-      case "toolbarRole": view = view.oneNativeSDKToolbarRole(value, emit: emit)
-      case "toolbarTitleDisplayMode": view = view.oneNativeSDKToolbarTitleDisplayMode(value, emit: emit)
-      case "toolbarVisibility": view = view.oneNativeSDKToolbarVisibility(value, emit: emit)
-      case "toolbarWithRemoving": view = view.oneNativeSDKToolbarWithRemoving(value, emit: emit)
-      case "toolbarWithVisibilityAndBars": view = view.oneNativeSDKToolbarWithVisibilityAndBars(value, emit: emit)
-      case "tracking": view = view.oneNativeSDKTracking(value, emit: emit)
-      case "transaction": view = view.oneNativeSDKTransaction(value, emit: emit)
-#if ONE_GROUP_CREDENTIALS
-      case "transactionTask": view = view.oneNativeSDKTransactionTask(value, emit: emit)
-#else
-      case "transactionTask": preconditionFailure("modifier transactionTask needs the credentials feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "transformAnchorPreference": view = view.oneNativeSDKTransformAnchorPreference(value, emit: emit)
-      case "transformEffect": view = view.oneNativeSDKTransformEffect(value, emit: emit)
-      case "transformEnvironmentAccessibilityEnabled": view = view.oneNativeSDKTransformEnvironmentAccessibilityEnabled(value, emit: emit)
-      case "transformEnvironmentAccessibilityPrefersCrossFadeTransitions": view = view.oneNativeSDKTransformEnvironmentAccessibilityPrefersCrossFadeTransitions(value, emit: emit)
-      case "transformEnvironmentAllowsTightening": view = view.oneNativeSDKTransformEnvironmentAllowsTightening(value, emit: emit)
-      case "transformEnvironmentAppearsActive": view = view.oneNativeSDKTransformEnvironmentAppearsActive(value, emit: emit)
-      case "transformEnvironmentAutocorrectionDisabled": view = view.oneNativeSDKTransformEnvironmentAutocorrectionDisabled(value, emit: emit)
-      case "transformEnvironmentContentTransitionAddsDrawingGroup": view = view.oneNativeSDKTransformEnvironmentContentTransitionAddsDrawingGroup(value, emit: emit)
-      case "transformEnvironmentDefaultMinListRowHeight": view = view.oneNativeSDKTransformEnvironmentDefaultMinListRowHeight(value, emit: emit)
-      case "transformEnvironmentDisplayScale": view = view.oneNativeSDKTransformEnvironmentDisplayScale(value, emit: emit)
-      case "transformEnvironmentIsEnabled": view = view.oneNativeSDKTransformEnvironmentIsEnabled(value, emit: emit)
-      case "transformEnvironmentIsFocusEffectEnabled": view = view.oneNativeSDKTransformEnvironmentIsFocusEffectEnabled(value, emit: emit)
-      case "transformEnvironmentIsHoverEffectEnabled": view = view.oneNativeSDKTransformEnvironmentIsHoverEffectEnabled(value, emit: emit)
-      case "transformEnvironmentIsLuminanceReduced": view = view.oneNativeSDKTransformEnvironmentIsLuminanceReduced(value, emit: emit)
-      case "transformEnvironmentIsSceneCaptured": view = view.oneNativeSDKTransformEnvironmentIsSceneCaptured(value, emit: emit)
-      case "transformEnvironmentIsScrollEnabled": view = view.oneNativeSDKTransformEnvironmentIsScrollEnabled(value, emit: emit)
-      case "transformEnvironmentLineSpacing": view = view.oneNativeSDKTransformEnvironmentLineSpacing(value, emit: emit)
-      case "transformEnvironmentMinimumScaleFactor": view = view.oneNativeSDKTransformEnvironmentMinimumScaleFactor(value, emit: emit)
-      case "transformEnvironmentSystemPrefersReducedResourceUsage": view = view.oneNativeSDKTransformEnvironmentSystemPrefersReducedResourceUsage(value, emit: emit)
-      case "transformPreferencePreferredColorScheme": view = view.oneNativeSDKTransformPreferencePreferredColorScheme(value, emit: emit)
-      case "transition": view = view.oneNativeSDKTransition(value, emit: emit)
-#if ONE_GROUP_TRANSLATION
-      case "translationPresentation": view = view.oneNativeSDKTranslationPresentation(value, emit: emit)
-#else
-      case "translationPresentation": preconditionFailure("modifier translationPresentation needs the translation feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-#if ONE_GROUP_TRANSLATION
-      case "translationTask": view = view.oneNativeSDKTranslationTask(value, emit: emit)
-#else
-      case "translationTask": preconditionFailure("modifier translationTask needs the translation feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
-#endif
-      case "truncationMode": view = view.oneNativeSDKTruncationMode(value, emit: emit)
-      case "typeSelectEquivalent": view = view.oneNativeSDKTypeSelectEquivalent(value, emit: emit)
-      case "typesettingLanguage": view = view.oneNativeSDKTypesettingLanguage(value, emit: emit)
-      case "underline": view = view.oneNativeSDKUnderline(value, emit: emit)
-      case "unredacted": view = view.oneNativeSDKUnredacted(value, emit: emit)
-      case "userActivity": view = view.oneNativeSDKUserActivity(value, emit: emit)
+          case "progressViewStyle": view = view.oneNativeSDKProgressViewStyle(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 18:
+          switch name {
 #if ONE_GROUP_WALLET
-      case "verifyIdentityWithWalletButtonStyle": view = view.oneNativeSDKVerifyIdentityWithWalletButtonStyle(value, emit: emit)
+          case "payLaterViewAction":
+            precondition(!ProcessInfo.processInfo.isiOSAppOnMac, "payLaterViewAction is unavailable on macOS")
+            view = view.oneNativeSDKPayLaterViewAction(value, emit: emit)
 #else
-      case "verifyIdentityWithWalletButtonStyle": preconditionFailure("modifier verifyIdentityWithWalletButtonStyle needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "payLaterViewAction": preconditionFailure("modifier payLaterViewAction needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "visualEffect": view = view.oneNativeSDKVisualEffect(value, emit: emit)
-#if ONE_GROUP_WEB
-      case "webViewBackForwardNavigationGestures": view = view.oneNativeSDKWebViewBackForwardNavigationGestures(value, emit: emit)
+          case "presentationSizing": view = view.oneNativeSDKPresentationSizing(value, emit: emit)
+          case "previewDisplayName": view = view.oneNativeSDKPreviewDisplayName(value, emit: emit)
+#if ONE_GROUP_STORE
+          case "productDescription": view = view.oneNativeSDKProductDescription(value, emit: emit)
 #else
-      case "webViewBackForwardNavigationGestures": preconditionFailure("modifier webViewBackForwardNavigationGestures needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "productDescription": preconditionFailure("modifier productDescription needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_WEB
-      case "webViewContentBackground": view = view.oneNativeSDKWebViewContentBackground(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 19:
+          switch name {
+          case "presentationDetents": view = view.oneNativeSDKPresentationDetents(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 20:
+          switch name {
+          case "preferredColorScheme": view = view.oneNativeSDKPreferredColorScheme(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 21:
+          switch name {
+          case "presentationPlacement": view = view.oneNativeSDKPresentationPlacement(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 22:
+          switch name {
+          case "paletteSelectionEffect": view = view.oneNativeSDKPaletteSelectionEffect(value, emit: emit)
+#if ONE_GROUP_PHOTOS
+          case "photosPickerSearchText": view = view.oneNativeSDKPhotosPickerSearchText(value, emit: emit)
 #else
-      case "webViewContentBackground": preconditionFailure("modifier webViewContentBackground needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "photosPickerSearchText": preconditionFailure("modifier photosPickerSearchText needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_WEB
-      case "webViewElementFullscreenBehavior": view = view.oneNativeSDKWebViewElementFullscreenBehavior(value, emit: emit)
+          case "presentationBackground": view = view.oneNativeSDKPresentationBackground(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 24:
+          switch name {
+#if ONE_GROUP_WALLET
+          case "payLaterViewDisplayStyle":
+            precondition(!ProcessInfo.processInfo.isiOSAppOnMac, "payLaterViewDisplayStyle is unavailable on macOS")
+            view = view.oneNativeSDKPayLaterViewDisplayStyle(value, emit: emit)
 #else
-      case "webViewElementFullscreenBehavior": preconditionFailure("modifier webViewElementFullscreenBehavior needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "payLaterViewDisplayStyle": preconditionFailure("modifier payLaterViewDisplayStyle needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_WEB
-      case "webViewLinkPreviews": view = view.oneNativeSDKWebViewLinkPreviews(value, emit: emit)
+          case "persistentSystemOverlays": view = view.oneNativeSDKPersistentSystemOverlays(value, emit: emit)
+          case "presentationCornerRadius": view = view.oneNativeSDKPresentationCornerRadius(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 25:
+          switch name {
+          case "presentationDragIndicator": view = view.oneNativeSDKPresentationDragIndicator(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 26:
+          switch name {
+#if ONE_GROUP_WALLET
+          case "payWithApplePayButtonStyle": view = view.oneNativeSDKPayWithApplePayButtonStyle(value, emit: emit)
 #else
-      case "webViewLinkPreviews": preconditionFailure("modifier webViewLinkPreviews needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "payWithApplePayButtonStyle": preconditionFailure("modifier payWithApplePayButtonStyle needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_WEB
-      case "webViewMagnificationGestures": view = view.oneNativeSDKWebViewMagnificationGestures(value, emit: emit)
+#if ONE_GROUP_PHOTOS
+          case "photosReferenceImageViewer": view = view.oneNativeSDKPhotosReferenceImageViewer(value, emit: emit)
 #else
-      case "webViewMagnificationGestures": preconditionFailure("modifier webViewMagnificationGestures needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "photosReferenceImageViewer": preconditionFailure("modifier photosReferenceImageViewer needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_WEB
-      case "webViewOnScrollGeometryChangeWithContainerSize": view = view.oneNativeSDKWebViewOnScrollGeometryChangeWithContainerSize(value, emit: emit)
+#if ONE_GROUP_STORE
+          case "preferredSubscriptionOffer": view = view.oneNativeSDKPreferredSubscriptionOffer(value, emit: emit)
 #else
-      case "webViewOnScrollGeometryChangeWithContainerSize": preconditionFailure("modifier webViewOnScrollGeometryChangeWithContainerSize needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "preferredSubscriptionOffer": preconditionFailure("modifier preferredSubscriptionOffer needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_WEB
-      case "webViewOnScrollGeometryChangeWithContentOffset": view = view.oneNativeSDKWebViewOnScrollGeometryChangeWithContentOffset(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 27:
+          switch name {
+#if ONE_GROUP_PHOTOS
+          case "photosPickerMetadataOptions": view = view.oneNativeSDKPhotosPickerMetadataOptions(value, emit: emit)
 #else
-      case "webViewOnScrollGeometryChangeWithContentOffset": preconditionFailure("modifier webViewOnScrollGeometryChangeWithContentOffset needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "photosPickerMetadataOptions": preconditionFailure("modifier photosPickerMetadataOptions needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_WEB
-      case "webViewOnScrollGeometryChangeWithContentSize": view = view.oneNativeSDKWebViewOnScrollGeometryChangeWithContentSize(value, emit: emit)
+          case "previewInterfaceOrientation": view = view.oneNativeSDKPreviewInterfaceOrientation(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 28:
+          switch name {
+#if ONE_GROUP_PHOTOS
+          case "postToPhotosSharedAlbumSheet": view = view.oneNativeSDKPostToPhotosSharedAlbumSheet(value, emit: emit)
 #else
-      case "webViewOnScrollGeometryChangeWithContentSize": preconditionFailure("modifier webViewOnScrollGeometryChangeWithContentSize needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "postToPhotosSharedAlbumSheet": preconditionFailure("modifier postToPhotosSharedAlbumSheet needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_WEB
-      case "webViewScrollPosition": view = view.oneNativeSDKWebViewScrollPosition(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 29:
+          switch name {
+#if ONE_GROUP_PHOTOS
+          case "photosSharedAlbumPostingSheet": view = view.oneNativeSDKPhotosSharedAlbumPostingSheet(value, emit: emit)
 #else
-      case "webViewScrollPosition": preconditionFailure("modifier webViewScrollPosition needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "photosSharedAlbumPostingSheet": preconditionFailure("modifier photosSharedAlbumPostingSheet needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-#if ONE_GROUP_WEB
-      case "webViewTextSelection": view = view.oneNativeSDKWebViewTextSelection(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 30:
+          switch name {
+#if ONE_GROUP_PHOTOS
+          case "photosSharedAlbumCreationSheet": view = view.oneNativeSDKPhotosSharedAlbumCreationSheet(value, emit: emit)
 #else
-      case "webViewTextSelection": preconditionFailure("modifier webViewTextSelection needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "photosSharedAlbumCreationSheet": preconditionFailure("modifier photosSharedAlbumCreationSheet needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "windowToolbarFullScreenVisibility": view = view.oneNativeSDKWindowToolbarFullScreenVisibility(value, emit: emit)
+          case "preferencePreferredColorScheme": view = view.oneNativeSDKPreferencePreferredColorScheme(value, emit: emit)
+          case "presentationContentInteraction": view = view.oneNativeSDKPresentationContentInteraction(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 31:
+          switch name {
+#if ONE_GROUP_PHOTOS
+          case "photosPickerAccessoryVisibility": view = view.oneNativeSDKPhotosPickerAccessoryVisibility(value, emit: emit)
+#else
+          case "photosPickerAccessoryVisibility": preconditionFailure("modifier photosPickerAccessoryVisibility needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 32:
+          switch name {
+#if ONE_GROUP_PHOTOS
+          case "photosPickerDisabledCapabilities": view = view.oneNativeSDKPhotosPickerDisabledCapabilities(value, emit: emit)
+#else
+          case "photosPickerDisabledCapabilities": preconditionFailure("modifier photosPickerDisabledCapabilities needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 33:
+          switch name {
+#if ONE_GROUP_STORE
+          case "preferredSubscriptionPricingTerms": view = view.oneNativeSDKPreferredSubscriptionPricingTerms(value, emit: emit)
+#else
+          case "preferredSubscriptionPricingTerms": preconditionFailure("modifier preferredSubscriptionPricingTerms needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          case "presentationBackgroundInteraction": view = view.oneNativeSDKPresentationBackgroundInteraction(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 35:
+          switch name {
+#if ONE_GROUP_WALLET
+          case "payWithApplePayButtonDisableCardArt": view = view.oneNativeSDKPayWithApplePayButtonDisableCardArt(value, emit: emit)
+#else
+          case "payWithApplePayButtonDisableCardArt": preconditionFailure("modifier payWithApplePayButtonDisableCardArt needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+#if ONE_GROUP_PHOTOS
+          case "photosSharedAlbumCustomizationSheet": view = view.oneNativeSDKPhotosSharedAlbumCustomizationSheet(value, emit: emit)
+#else
+          case "photosSharedAlbumCustomizationSheet": preconditionFailure("modifier photosSharedAlbumCustomizationSheet needs the photos feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 55:
+          switch name {
+          case "presentationCompactAdaptationWithPresentationAdaptation": view = view.oneNativeSDKPresentationCompactAdaptationWithPresentationAdaptation(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 74:
+          switch name {
+          case "presentationCompactAdaptationWithHorizontalAdaptationAndVerticalAdaptation": view = view.oneNativeSDKPresentationCompactAdaptationWithHorizontalAdaptationAndVerticalAdaptation(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 113: // "q"
+        switch utf8.count {
+        case 16:
+          switch name {
+#if ONE_GROUP_QUICKLOOK
+          case "quickLookPreview": view = view.oneNativeSDKQuickLookPreview(value, emit: emit)
+#else
+          case "quickLookPreview": preconditionFailure("modifier quickLookPreview needs the quicklook feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 114: // "r"
+        switch utf8.count {
+        case 8:
+          switch name {
+          case "redacted": view = view.oneNativeSDKRedacted(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 11:
+          switch name {
+          case "refreshable": view = view.oneNativeSDKRefreshable(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 12:
+          switch name {
+          case "renameAction": view = view.oneNativeSDKRenameAction(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 14:
+          switch name {
+          case "rotationEffect": view = view.oneNativeSDKRotationEffect(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 15:
+          switch name {
+          case "replaceDisabled": view = view.oneNativeSDKReplaceDisabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 16:
+          switch name {
+          case "reorderContainer": view = view.oneNativeSDKReorderContainer(value, emit: emit)
+          case "rotation3DEffect": view = view.oneNativeSDKRotation3DEffect(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 18:
+          switch name {
+#if ONE_GROUP_STORE
+          case "refundRequestSheet": view = view.oneNativeSDKRefundRequestSheet(value, emit: emit)
+#else
+          case "refundRequestSheet": preconditionFailure("modifier refundRequestSheet needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 25:
+          switch name {
+#if ONE_GROUP_REALITY
+          case "realityViewCameraControls": view = view.oneNativeSDKRealityViewCameraControls(value, emit: emit)
+#else
+          case "realityViewCameraControls": preconditionFailure("modifier realityViewCameraControls needs the reality feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+#if ONE_GROUP_REALITY
+          case "realityViewLayoutBehavior": view = view.oneNativeSDKRealityViewLayoutBehavior(value, emit: emit)
+#else
+          case "realityViewLayoutBehavior": preconditionFailure("modifier realityViewLayoutBehavior needs the reality feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 115: // "s"
+        switch utf8.count {
+        case 6:
+          switch name {
+          case "shadow": view = view.oneNativeSDKShadow(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 9:
+          switch name {
+          case "statusBar": view = view.oneNativeSDKStatusBar(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 10:
+          switch name {
+          case "saturation": view = view.oneNativeSDKSaturation(value, emit: emit)
+          case "searchable": view = view.oneNativeSDKSearchable(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 11:
+          switch name {
+          case "scaledToFit": view = view.oneNativeSDKScaledToFit(value, emit: emit)
+#if ONE_GROUP_STORE
+          case "storeButton": view = view.oneNativeSDKStoreButton(value, emit: emit)
+#else
+          case "storeButton": preconditionFailure("modifier storeButton needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          case "submitLabel": view = view.oneNativeSDKSubmitLabel(value, emit: emit)
+          case "submitScope": view = view.oneNativeSDKSubmitScope(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 12:
+          switch name {
+          case "scaledToFill": view = view.oneNativeSDKScaledToFill(value, emit: emit)
+          case "symbolEffect": view = view.oneNativeSDKSymbolEffect(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 13:
+          switch name {
+          case "searchFocused": view = view.oneNativeSDKSearchFocused(value, emit: emit)
+          case "strikethrough": view = view.oneNativeSDKStrikethrough(value, emit: emit)
+          case "symbolVariant": view = view.oneNativeSDKSymbolVariant(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 14:
+          switch name {
+          case "scrollDisabled": view = view.oneNativeSDKScrollDisabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 15:
+          switch name {
+          case "searchSelection": view = view.oneNativeSDKSearchSelection(value, emit: emit)
+          case "sensoryFeedback": view = view.oneNativeSDKSensoryFeedback(value, emit: emit)
+          case "statusBarHidden": view = view.oneNativeSDKStatusBarHidden(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 16:
+          switch name {
+          case "scrollIndicators": view = view.oneNativeSDKScrollIndicators(value, emit: emit)
+          case "scrollTransition": view = view.oneNativeSDKScrollTransition(value, emit: emit)
+          case "searchCompletion": view = view.oneNativeSDKSearchCompletion(value, emit: emit)
+#if ONE_GROUP_INTENTS
+          case "siriTipViewStyle": view = view.oneNativeSDKSiriTipViewStyle(value, emit: emit)
+#else
+          case "siriTipViewStyle": preconditionFailure("modifier siriTipViewStyle needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+#if ONE_GROUP_STORE
+          case "storeProductTask": view = view.oneNativeSDKStoreProductTask(value, emit: emit)
+#else
+          case "storeProductTask": preconditionFailure("modifier storeProductTask needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 17:
+          switch name {
+          case "searchSuggestions": view = view.oneNativeSDKSearchSuggestions(value, emit: emit)
+          case "sectionIndexLabel": view = view.oneNativeSDKSectionIndexLabel(value, emit: emit)
+          case "selectionDisabled": view = view.oneNativeSDKSelectionDisabled(value, emit: emit)
+#if ONE_GROUP_STORE
+          case "storeProductsTask": view = view.oneNativeSDKStoreProductsTask(value, emit: emit)
+#else
+          case "storeProductsTask": preconditionFailure("modifier storeProductsTask needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 18:
+          switch name {
+          case "scrollClipDisabled": view = view.oneNativeSDKScrollClipDisabled(value, emit: emit)
+          case "scrollTargetLayout": view = view.oneNativeSDKScrollTargetLayout(value, emit: emit)
+#if ONE_GROUP_INTENTS
+          case "shortcutsLinkStyle": view = view.oneNativeSDKShortcutsLinkStyle(value, emit: emit)
+#else
+          case "shortcutsLinkStyle": preconditionFailure("modifier shortcutsLinkStyle needs the intents feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 19:
+          switch name {
+          case "scenePaddingWithSet": view = view.oneNativeSDKScenePaddingWithSet(value, emit: emit)
+          case "simultaneousGesture": view = view.oneNativeSDKSimultaneousGesture(value, emit: emit)
+          case "speechAdjustedPitch": view = view.oneNativeSDKSpeechAdjustedPitch(value, emit: emit)
+          case "symbolRenderingMode": view = view.oneNativeSDKSymbolRenderingMode(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 20:
+          switch name {
+          case "scrollBounceBehavior": view = view.oneNativeSDKScrollBounceBehavior(value, emit: emit)
+          case "scrollPositionWithId": view = view.oneNativeSDKScrollPositionWithId(value, emit: emit)
+          case "scrollTargetBehavior": view = view.oneNativeSDKScrollTargetBehavior(value, emit: emit)
+          case "symbolEffectsRemoved": view = view.oneNativeSDKSymbolEffectsRemoved(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 21:
+          switch name {
+          case "scrollEdgeEffectStyle": view = view.oneNativeSDKScrollEdgeEffectStyle(value, emit: emit)
+          case "scrollIndicatorsFlash": view = view.oneNativeSDKScrollIndicatorsFlash(value, emit: emit)
+          case "searchToolbarBehavior": view = view.oneNativeSDKSearchToolbarBehavior(value, emit: emit)
+          case "sliderThumbVisibility": view = view.oneNativeSDKSliderThumbVisibility(value, emit: emit)
+          case "springLoadingBehavior": view = view.oneNativeSDKSpringLoadingBehavior(value, emit: emit)
+          case "swipeActionsContainer": view = view.oneNativeSDKSwipeActionsContainer(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 22:
+          switch name {
+          case "safeAreaPaddingWithSet": view = view.oneNativeSDKSafeAreaPaddingWithSet(value, emit: emit)
+          case "scrollEdgeEffectHidden": view = view.oneNativeSDKScrollEdgeEffectHidden(value, emit: emit)
+#if ONE_GROUP_STORE
+          case "subscriptionStatusTask": view = view.oneNativeSDKSubscriptionStatusTask(value, emit: emit)
+#else
+          case "subscriptionStatusTask": preconditionFailure("modifier subscriptionStatusTask needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 23:
+          switch name {
+          case "scrollContentBackground": view = view.oneNativeSDKScrollContentBackground(value, emit: emit)
+          case "scrollDismissesKeyboard": view = view.oneNativeSDKScrollDismissesKeyboard(value, emit: emit)
+          case "searchDictationBehavior": view = view.oneNativeSDKSearchDictationBehavior(value, emit: emit)
+          case "symbolVariableValueMode": view = view.oneNativeSDKSymbolVariableValueMode(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 24:
+          switch name {
+          case "symbolColorRenderingMode": view = view.oneNativeSDKSymbolColorRenderingMode(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 25:
+          switch name {
+          case "scaleEffectWithSAndAnchor": view = view.oneNativeSDKScaleEffectWithSAndAnchor(value, emit: emit)
+          case "speechAnnouncementsQueued": view = view.oneNativeSDKSpeechAnnouncementsQueued(value, emit: emit)
+          case "speechSpellsOutCharacters": view = view.oneNativeSDKSpeechSpellsOutCharacters(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 26:
+          switch name {
+          case "safeAreaPaddingWithCGFloat": view = view.oneNativeSDKSafeAreaPaddingWithCGFloat(value, emit: emit)
+#if ONE_GROUP_ACCOUNT
+          case "signInWithAppleButtonStyle": view = view.oneNativeSDKSignInWithAppleButtonStyle(value, emit: emit)
+#else
+          case "signInWithAppleButtonStyle": preconditionFailure("modifier signInWithAppleButtonStyle needs the account feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+#if ONE_GROUP_STORE
+          case "subscriptionOfferViewStyle": view = view.oneNativeSDKSubscriptionOfferViewStyle(value, emit: emit)
+#else
+          case "subscriptionOfferViewStyle": preconditionFailure("modifier subscriptionOfferViewStyle needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 28:
+          switch name {
+#if ONE_GROUP_STORE
+          case "subscriptionPromotionalOffer": view = view.oneNativeSDKSubscriptionPromotionalOffer(value, emit: emit)
+#else
+          case "subscriptionPromotionalOffer": preconditionFailure("modifier subscriptionPromotionalOffer needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+#if ONE_GROUP_STORE
+          case "subscriptionStoreButtonLabel": view = view.oneNativeSDKSubscriptionStoreButtonLabel(value, emit: emit)
+#else
+          case "subscriptionStoreButtonLabel": preconditionFailure("modifier subscriptionStoreButtonLabel needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 29:
+          switch name {
+          case "scaleEffectWithXAndYAndAnchor": view = view.oneNativeSDKScaleEffectWithXAndYAndAnchor(value, emit: emit)
+#if ONE_GROUP_STORE
+          case "subscriptionIntroductoryOffer": view = view.oneNativeSDKSubscriptionIntroductoryOffer(value, emit: emit)
+#else
+          case "subscriptionIntroductoryOffer": preconditionFailure("modifier subscriptionIntroductoryOffer needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+#if ONE_GROUP_STORE
+          case "subscriptionStoreControlStyle": view = view.oneNativeSDKSubscriptionStoreControlStyle(value, emit: emit)
+#else
+          case "subscriptionStoreControlStyle": preconditionFailure("modifier subscriptionStoreControlStyle needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+#if ONE_GROUP_STORE
+          case "subscriptionStoreSignInAction": view = view.oneNativeSDKSubscriptionStoreSignInAction(value, emit: emit)
+#else
+          case "subscriptionStoreSignInAction": preconditionFailure("modifier subscriptionStoreSignInAction needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 30:
+          switch name {
+          case "scrollPositionWithBindingPoint": view = view.oneNativeSDKScrollPositionWithBindingPoint(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 31:
+          switch name {
+          case "scenePaddingWithPaddingAndEdges": view = view.oneNativeSDKScenePaddingWithPaddingAndEdges(value, emit: emit)
+          case "speechAlwaysIncludesPunctuation": view = view.oneNativeSDKSpeechAlwaysIncludesPunctuation(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 33:
+          switch name {
+          case "searchPresentationToolbarBehavior": view = view.oneNativeSDKSearchPresentationToolbarBehavior(value, emit: emit)
+#if ONE_GROUP_STORE
+          case "subscriptionOfferViewDetailAction": view = view.oneNativeSDKSubscriptionOfferViewDetailAction(value, emit: emit)
+#else
+          case "subscriptionOfferViewDetailAction": preconditionFailure("modifier subscriptionOfferViewDetailAction needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+#if ONE_GROUP_STORE
+          case "subscriptionStoreOptionGroupStyle": view = view.oneNativeSDKSubscriptionStoreOptionGroupStyle(value, emit: emit)
+#else
+          case "subscriptionStoreOptionGroupStyle": preconditionFailure("modifier subscriptionStoreOptionGroupStyle needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 34:
+          switch name {
+#if ONE_GROUP_STORE
+          case "subscriptionStoreControlBackground": view = view.oneNativeSDKSubscriptionStoreControlBackground(value, emit: emit)
+#else
+          case "subscriptionStoreControlBackground": preconditionFailure("modifier subscriptionStoreControlBackground needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+#if ONE_GROUP_STORE
+          case "subscriptionStorePolicyDestination": view = view.oneNativeSDKSubscriptionStorePolicyDestination(value, emit: emit)
+#else
+          case "subscriptionStorePolicyDestination": preconditionFailure("modifier subscriptionStorePolicyDestination needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 37:
+          switch name {
+#if ONE_GROUP_STORE
+          case "subscriptionOfferViewButtonVisibility": view = view.oneNativeSDKSubscriptionOfferViewButtonVisibility(value, emit: emit)
+#else
+          case "subscriptionOfferViewButtonVisibility": preconditionFailure("modifier subscriptionOfferViewButtonVisibility needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+#if ONE_GROUP_STORE
+          case "subscriptionStorePickerItemBackground": view = view.oneNativeSDKSubscriptionStorePickerItemBackground(value, emit: emit)
+#else
+          case "subscriptionStorePickerItemBackground": preconditionFailure("modifier subscriptionStorePickerItemBackground needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 38:
+          switch name {
+#if ONE_GROUP_STORE
+          case "subscriptionStorePolicyForegroundStyle": view = view.oneNativeSDKSubscriptionStorePolicyForegroundStyle(value, emit: emit)
+#else
+          case "subscriptionStorePolicyForegroundStyle": preconditionFailure("modifier subscriptionStorePolicyForegroundStyle needs the store feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 116: // "t"
+        switch utf8.count {
+        case 3:
+          switch name {
+          case "tag": view = view.oneNativeSDKTag(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 4:
+          switch name {
+          case "task": view = view.oneNativeSDKTask(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 8:
+          switch name {
+          case "textCase": view = view.oneNativeSDKTextCase(value, emit: emit)
+          case "tracking": view = view.oneNativeSDKTracking(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 9:
+          switch name {
+          case "textScale": view = view.oneNativeSDKTextScale(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 10:
+          switch name {
+          case "tableStyle": view = view.oneNativeSDKTableStyle(value, emit: emit)
+          case "transition": view = view.oneNativeSDKTransition(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 11:
+          switch name {
+          case "toggleStyle": view = view.oneNativeSDKToggleStyle(value, emit: emit)
+          case "toolbarRole": view = view.oneNativeSDKToolbarRole(value, emit: emit)
+          case "transaction": view = view.oneNativeSDKTransaction(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 12:
+          switch name {
+          case "tabViewStyle": view = view.oneNativeSDKTabViewStyle(value, emit: emit)
+          case "textRenderer": view = view.oneNativeSDKTextRenderer(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 13:
+          switch name {
+          case "textSelection": view = view.oneNativeSDKTextSelection(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 14:
+          switch name {
+          case "textFieldStyle": view = view.oneNativeSDKTextFieldStyle(value, emit: emit)
+          case "truncationMode": view = view.oneNativeSDKTruncationMode(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 15:
+          switch name {
+          case "textContentType": view = view.oneNativeSDKTextContentType(value, emit: emit)
+          case "textEditorStyle": view = view.oneNativeSDKTextEditorStyle(value, emit: emit)
+#if ONE_GROUP_CREDENTIALS
+          case "transactionTask": view = view.oneNativeSDKTransactionTask(value, emit: emit)
+#else
+          case "transactionTask": preconditionFailure("modifier transactionTask needs the credentials feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          case "transformEffect": view = view.oneNativeSDKTransformEffect(value, emit: emit)
+#if ONE_GROUP_TRANSLATION
+          case "translationTask": view = view.oneNativeSDKTranslationTask(value, emit: emit)
+#else
+          case "translationTask": preconditionFailure("modifier translationTask needs the translation feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 17:
+          switch name {
+          case "toolbarBackground": view = view.oneNativeSDKToolbarBackground(value, emit: emit)
+          case "toolbarVisibility": view = view.oneNativeSDKToolbarVisibility(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 18:
+          switch name {
+          case "tableColumnHeaders": view = view.oneNativeSDKTableColumnHeaders(value, emit: emit)
+          case "toolbarColorScheme": view = view.oneNativeSDKToolbarColorScheme(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 19:
+          switch name {
+          case "toolbarWithRemoving": view = view.oneNativeSDKToolbarWithRemoving(value, emit: emit)
+          case "typesettingLanguage": view = view.oneNativeSDKTypesettingLanguage(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 20:
+          switch name {
+          case "tabViewCustomization": view = view.oneNativeSDKTabViewCustomization(value, emit: emit)
+          case "textInputBorderShape": view = view.oneNativeSDKTextInputBorderShape(value, emit: emit)
+          case "typeSelectEquivalent": view = view.oneNativeSDKTypeSelectEquivalent(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 21:
+          switch name {
+          case "textSelectionAffinity": view = view.oneNativeSDKTextSelectionAffinity(value, emit: emit)
+          case "tintWithOptionalColor": view = view.oneNativeSDKTintWithOptionalColor(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 22:
+          switch name {
+          case "tabBarMinimizeBehavior": view = view.oneNativeSDKTabBarMinimizeBehavior(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 23:
+          switch name {
+          case "tabViewSearchActivation": view = view.oneNativeSDKTabViewSearchActivation(value, emit: emit)
+          case "toolbarTitleDisplayMode": view = view.oneNativeSDKToolbarTitleDisplayMode(value, emit: emit)
+#if ONE_GROUP_TRANSLATION
+          case "translationPresentation": view = view.oneNativeSDKTranslationPresentation(value, emit: emit)
+#else
+          case "translationPresentation": preconditionFailure("modifier translationPresentation needs the translation feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 25:
+          switch name {
+          case "transformAnchorPreference": view = view.oneNativeSDKTransformAnchorPreference(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 27:
+          switch name {
+          case "textInputAutocapitalization": view = view.oneNativeSDKTextInputAutocapitalization(value, emit: emit)
+          case "toolbarBackgroundVisibility": view = view.oneNativeSDKToolbarBackgroundVisibility(value, emit: emit)
+          case "toolbarMinimizationBehavior": view = view.oneNativeSDKToolbarMinimizationBehavior(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 28:
+          switch name {
+          case "toolbarWithVisibilityAndBars": view = view.oneNativeSDKToolbarWithVisibilityAndBars(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 29:
+          switch name {
+          case "transformEnvironmentIsEnabled": view = view.oneNativeSDKTransformEnvironmentIsEnabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 30:
+          switch name {
+          case "toolbarMinimizationRestoration": view = view.oneNativeSDKToolbarMinimizationRestoration(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 31:
+          switch name {
+          case "transformEnvironmentLineSpacing": view = view.oneNativeSDKTransformEnvironmentLineSpacing(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 32:
+          switch name {
+          case "transformEnvironmentDisplayScale": view = view.oneNativeSDKTransformEnvironmentDisplayScale(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 33:
+          switch name {
+          case "transformEnvironmentAppearsActive": view = view.oneNativeSDKTransformEnvironmentAppearsActive(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 35:
+          switch name {
+          case "transformEnvironmentIsSceneCaptured": view = view.oneNativeSDKTransformEnvironmentIsSceneCaptured(value, emit: emit)
+          case "transformEnvironmentIsScrollEnabled": view = view.oneNativeSDKTransformEnvironmentIsScrollEnabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 36:
+          switch name {
+          case "textInputFormattingControlVisibility": view = view.oneNativeSDKTextInputFormattingControlVisibility(value, emit: emit)
+          case "transformEnvironmentAllowsTightening": view = view.oneNativeSDKTransformEnvironmentAllowsTightening(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 37:
+          switch name {
+          case "toolbarMinimizationSafeAreaAdjustment": view = view.oneNativeSDKToolbarMinimizationSafeAreaAdjustment(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 38:
+          switch name {
+          case "transformEnvironmentIsLuminanceReduced": view = view.oneNativeSDKTransformEnvironmentIsLuminanceReduced(value, emit: emit)
+          case "transformEnvironmentMinimumScaleFactor": view = view.oneNativeSDKTransformEnvironmentMinimumScaleFactor(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 39:
+          switch name {
+          case "transformPreferencePreferredColorScheme": view = view.oneNativeSDKTransformPreferencePreferredColorScheme(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 40:
+          switch name {
+          case "transformEnvironmentAccessibilityEnabled": view = view.oneNativeSDKTransformEnvironmentAccessibilityEnabled(value, emit: emit)
+          case "transformEnvironmentIsFocusEffectEnabled": view = view.oneNativeSDKTransformEnvironmentIsFocusEffectEnabled(value, emit: emit)
+          case "transformEnvironmentIsHoverEffectEnabled": view = view.oneNativeSDKTransformEnvironmentIsHoverEffectEnabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 42:
+          switch name {
+          case "transformEnvironmentAutocorrectionDisabled": view = view.oneNativeSDKTransformEnvironmentAutocorrectionDisabled(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 43:
+          switch name {
+          case "transformEnvironmentDefaultMinListRowHeight": view = view.oneNativeSDKTransformEnvironmentDefaultMinListRowHeight(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 53:
+          switch name {
+          case "transformEnvironmentContentTransitionAddsDrawingGroup": view = view.oneNativeSDKTransformEnvironmentContentTransitionAddsDrawingGroup(value, emit: emit)
+          case "transformEnvironmentSystemPrefersReducedResourceUsage": view = view.oneNativeSDKTransformEnvironmentSystemPrefersReducedResourceUsage(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 60:
+          switch name {
+          case "transformEnvironmentAccessibilityPrefersCrossFadeTransitions": view = view.oneNativeSDKTransformEnvironmentAccessibilityPrefersCrossFadeTransitions(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 117: // "u"
+        switch utf8.count {
+        case 9:
+          switch name {
+          case "underline": view = view.oneNativeSDKUnderline(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 10:
+          switch name {
+          case "unredacted": view = view.oneNativeSDKUnredacted(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 12:
+          switch name {
+          case "userActivity": view = view.oneNativeSDKUserActivity(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 118: // "v"
+        switch utf8.count {
+        case 12:
+          switch name {
+          case "visualEffect": view = view.oneNativeSDKVisualEffect(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 35:
+          switch name {
+#if ONE_GROUP_WALLET
+          case "verifyIdentityWithWalletButtonStyle": view = view.oneNativeSDKVerifyIdentityWithWalletButtonStyle(value, emit: emit)
+#else
+          case "verifyIdentityWithWalletButtonStyle": preconditionFailure("modifier verifyIdentityWithWalletButtonStyle needs the wallet feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 119: // "w"
+        switch utf8.count {
+        case 14:
+          switch name {
 #if ONE_GROUP_WORKOUT
-      case "workoutPreview": view = view.oneNativeSDKWorkoutPreview(value, emit: emit)
+          case "workoutPreview": view = view.oneNativeSDKWorkoutPreview(value, emit: emit)
 #else
-      case "workoutPreview": preconditionFailure("modifier workoutPreview needs the workout feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+          case "workoutPreview": preconditionFailure("modifier workoutPreview needs the workout feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
 #endif
-      case "writingDirection": view = view.oneNativeSDKWritingDirection(value, emit: emit)
-      case "writingToolsAffordanceVisibility": view = view.oneNativeSDKWritingToolsAffordanceVisibility(value, emit: emit)
-      case "writingToolsBehavior": view = view.oneNativeSDKWritingToolsBehavior(value, emit: emit)
-      case "zIndex": view = view.oneNativeSDKZIndex(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 16:
+          switch name {
+          case "writingDirection": view = view.oneNativeSDKWritingDirection(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 19:
+          switch name {
+#if ONE_GROUP_WEB
+          case "webViewLinkPreviews": view = view.oneNativeSDKWebViewLinkPreviews(value, emit: emit)
+#else
+          case "webViewLinkPreviews": preconditionFailure("modifier webViewLinkPreviews needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 20:
+          switch name {
+#if ONE_GROUP_WEB
+          case "webViewTextSelection": view = view.oneNativeSDKWebViewTextSelection(value, emit: emit)
+#else
+          case "webViewTextSelection": preconditionFailure("modifier webViewTextSelection needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          case "writingToolsBehavior": view = view.oneNativeSDKWritingToolsBehavior(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 21:
+          switch name {
+#if ONE_GROUP_WEB
+          case "webViewScrollPosition": view = view.oneNativeSDKWebViewScrollPosition(value, emit: emit)
+#else
+          case "webViewScrollPosition": preconditionFailure("modifier webViewScrollPosition needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 24:
+          switch name {
+#if ONE_GROUP_WEB
+          case "webViewContentBackground": view = view.oneNativeSDKWebViewContentBackground(value, emit: emit)
+#else
+          case "webViewContentBackground": preconditionFailure("modifier webViewContentBackground needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 28:
+          switch name {
+#if ONE_GROUP_WEB
+          case "webViewMagnificationGestures": view = view.oneNativeSDKWebViewMagnificationGestures(value, emit: emit)
+#else
+          case "webViewMagnificationGestures": preconditionFailure("modifier webViewMagnificationGestures needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 32:
+          switch name {
+#if ONE_GROUP_WEB
+          case "webViewElementFullscreenBehavior": view = view.oneNativeSDKWebViewElementFullscreenBehavior(value, emit: emit)
+#else
+          case "webViewElementFullscreenBehavior": preconditionFailure("modifier webViewElementFullscreenBehavior needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          case "writingToolsAffordanceVisibility": view = view.oneNativeSDKWritingToolsAffordanceVisibility(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 33:
+          switch name {
+          case "windowToolbarFullScreenVisibility": view = view.oneNativeSDKWindowToolbarFullScreenVisibility(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 36:
+          switch name {
+#if ONE_GROUP_WEB
+          case "webViewBackForwardNavigationGestures": view = view.oneNativeSDKWebViewBackForwardNavigationGestures(value, emit: emit)
+#else
+          case "webViewBackForwardNavigationGestures": preconditionFailure("modifier webViewBackForwardNavigationGestures needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 44:
+          switch name {
+#if ONE_GROUP_WEB
+          case "webViewOnScrollGeometryChangeWithContentSize": view = view.oneNativeSDKWebViewOnScrollGeometryChangeWithContentSize(value, emit: emit)
+#else
+          case "webViewOnScrollGeometryChangeWithContentSize": preconditionFailure("modifier webViewOnScrollGeometryChangeWithContentSize needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        case 46:
+          switch name {
+#if ONE_GROUP_WEB
+          case "webViewOnScrollGeometryChangeWithContainerSize": view = view.oneNativeSDKWebViewOnScrollGeometryChangeWithContainerSize(value, emit: emit)
+#else
+          case "webViewOnScrollGeometryChangeWithContainerSize": preconditionFailure("modifier webViewOnScrollGeometryChangeWithContainerSize needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+#if ONE_GROUP_WEB
+          case "webViewOnScrollGeometryChangeWithContentOffset": view = view.oneNativeSDKWebViewOnScrollGeometryChangeWithContentOffset(value, emit: emit)
+#else
+          case "webViewOnScrollGeometryChangeWithContentOffset": preconditionFailure("modifier webViewOnScrollGeometryChangeWithContentOffset needs the web feature group, which this build compiled out; run one prebuild --platform ios and rebuild")
+#endif
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
+      case 122: // "z"
+        switch utf8.count {
+        case 6:
+          switch name {
+          case "zIndex": view = view.oneNativeSDKZIndex(value, emit: emit)
+          default: preconditionFailure("unknown sdk modifier: \(name)")
+          }
+        default: preconditionFailure("unknown sdk modifier: \(name)")
+        }
       default: preconditionFailure("unknown sdk modifier: \(name)")
       }
     }

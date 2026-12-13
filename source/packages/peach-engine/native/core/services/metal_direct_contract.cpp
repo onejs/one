@@ -56,7 +56,7 @@ std::string colorFormatOr(const Value& v) {
   return v.has("colorFormat") ? v.get("colorFormat").text : "rgba8unorm";
 }
 double texelSize(std::string_view format) {
-  if (format == "r8unorm") return 1;
+  if (format == "r8unorm" || format == "a8unorm") return 1;
   if (format == "rg8unorm" || format == "r16float") return 2;
   if (format == "rgba32uint") return 16;
   return format == "rgba16float" ? 8 : 4;
@@ -68,26 +68,23 @@ bool indexedBytes(const Value& v) {
 bool resource(const Value& v) { return indexedBytes(v) && v.get("index").number < 31; }
 bool isTrue(const Value& value) { return value.kind == PEACH_SERVICE_BOOLEAN && value.truthy(); }
 bool texture(const Value& v, double limit) {
-  if (!resource(v) || !positive(v.get("width")) || !positive(v.get("height"))) return false;
+  if (!indexedBytes(v) || !positive(v.get("width")) || !positive(v.get("height"))) return false;
   const auto& bytes = v.get("bytes").text;
   const auto& format = v.get("format");
-  if (v.has("arrayLength")) {
-    const auto& layers = v.get("arrayLength");
-    const double size = v.get("width").number * layers.number * texelSize(format.text);
-    return positive(layers) && v.get("height").number == 1 && oneOf(format, {"r16float"}) &&
-        !v.has("privateTexture") && !v.has("attachment") && !v.has("storageWrite") &&
-        size <= limit && bytes.size() == base64Length(size);
-  }
+  const auto& layers = v.get("arrayLength");
+  if (v.has("arrayLength") && (!positive(layers) || v.has("privateTexture") ||
+      v.has("attachment") || v.has("storageWrite"))) return false;
   if (v.has("privateTexture"))
     return positive(v.get("privateTexture")) && !v.has("attachment") &&
         colorFormat(v.get("format")) && bytes.empty() &&
         (!v.has("storageWrite") || (isTrue(v.get("storageWrite")) && oneOf(v.get("format"), {"rgba8unorm"})));
-  const double size = v.get("width").number * v.get("height").number * texelSize(format.text);
+  const double size = v.get("width").number * v.get("height").number *
+      (v.has("arrayLength") ? layers.number : 1) * texelSize(format.text);
   if (v.has("storageWrite"))
     return isTrue(v.get("storageWrite")) && oneOf(format, {"bgra8unorm"}) &&
         nonnegative(v.get("attachment")) && size <= limit &&
         (bytes.empty() || bytes.size() == base64Length(size));
-  if (v.has("format") && !planeColorFormat(format)) return false;
+  if (v.has("format") && !planeColorFormat(format) && !oneOf(format, {"a8unorm"})) return false;
   return size <= limit && (v.has("attachment")
       ? !v.has("format") && nonnegative(v.get("attachment")) && bytes.empty()
       : bytes.size() == base64Length(size));
@@ -120,7 +117,7 @@ double bytes(const Value& v) {
   for (auto key : {"buffers", "textures"}) for (const auto& item : v.get(key).items) total += item.get("bytes").text.size();
   return total;
 }
-bool bindings(const Value& v, double limit) {
+bool bindings(const Value& v, double limit, size_t renderTextures = 0) {
   if (!object(v)) return false;
   const auto& buffers = v.get("buffers");
   const auto& textures = v.get("textures");
@@ -136,7 +133,14 @@ bool bindings(const Value& v, double limit) {
         return false;
     } else if (!resource(item) || item.get("bytes").text.empty()) return false;
   }
-  for (const auto& item : textures.items) if (!texture(item, limit)) return false;
+  for (const auto& item : textures.items) {
+    if (item.has("renderTexture")) {
+      const auto& id = item.get("renderTexture");
+      const auto& index = item.get("index");
+      if (!nonnegative(index) || index.number >= 31 || !nonnegative(id) ||
+          id.number >= renderTextures || item.keys.size() != 2) return false;
+    } else if (!texture(item, limit) || item.get("index").number >= 31) return false;
+  }
   for (const auto& item : samplers.items) if (!sampler(item)) return false;
   return unique(buffers) && unique(textures) && unique(samplers) && bytes(v) <= std::ceil(limit / 3) * 4;
 }
@@ -224,11 +228,11 @@ bool indices(const Value& v, double count) {
       boundedInteger(v.get("baseInstance"), 0, UINT32_MAX) &&
       decodedLength(v.get("bytes").text) == count * (v.get("format").text == "uint16" ? 2 : 4);
 }
-bool draw(const Value& v, double limit) {
+bool draw(const Value& v, double limit, size_t renderTextures) {
   if (!object(v) || !boundedInteger(v.get("start"), 0, UINT32_MAX) ||
       !boundedInteger(v.get("count"), 1, UINT32_MAX) ||
-      !boundedInteger(v.get("instances"), 1, UINT32_MAX) || !bindings(v.get("vertex"), limit) ||
-      !bindings(v.get("fragment"), limit)) return false;
+      !boundedInteger(v.get("instances"), 1, UINT32_MAX) || !bindings(v.get("vertex"), limit, renderTextures) ||
+      !bindings(v.get("fragment"), limit, renderTextures)) return false;
   const bool indexed = v.has("indices");
   const auto& topology = v.get("topology");
   const auto& raster = v.get("rasterization");
@@ -253,7 +257,7 @@ double renderBytes(const Value& v) {
     total += bytes(item.get("vertex")) + bytes(item.get("fragment")) + item.get("indices").get("bytes").text.size();
   return total;
 }
-bool renderPass(const Value& v, double limit) {
+bool renderPass(const Value& v, double limit, size_t renderTextures) {
   const auto& p = v.get("pipeline");
   const auto& clear = v.get("clear");
   const auto& depth = v.get("clearDepth");
@@ -264,6 +268,13 @@ bool renderPass(const Value& v, double limit) {
   const std::string_view depthFormat = v.has("depthStencilFormat")
       ? std::string_view(v.get("depthStencilFormat").text) : hasDepth ? "depth32float" : "";
   const bool hasStencil = depthFormat == "depth32float-stencil8";
+  if (v.has("privateDepthTexture") &&
+      (!hasDepth || v.has("samples") || !boundedInteger(v.get("privateDepthTexture"), 1, INT32_MAX)))
+    return false;
+  for (const auto* key : {"loadDepth", "storeDepth", "loadStencil", "storeStencil"})
+    if (v.has(key) && (!v.has("privateDepthTexture") || v.get(key).kind != PEACH_SERVICE_BOOLEAN))
+      return false;
+  if (!hasStencil && (v.has("loadStencil") || v.has("storeStencil"))) return false;
   const auto matches = [&](const Value& p) {
     return colorFormatOr(p) == format && p.get("samples").same(v.get("samples")) &&
         pipelineDepthFormat(p) == depthFormat;
@@ -285,13 +296,13 @@ bool renderPass(const Value& v, double limit) {
       (p.kind == PEACH_SERVICE_NULL && !draws.items.empty())) return false;
   for (const auto& item : draws.items) {
     if (hole(item)) continue;
-    if (!draw(item, limit) ||
+    if (!draw(item, limit, renderTextures) ||
         (item.has("scissor") && !scissorRect(item.get("scissor"), width, height)) ||
         (item.has("depth") && !hasDepth) ||
         ((item.has("stencil") || item.has("stencilReference")) && !hasStencil) ||
         (item.has("pipeline") && !matches(item.get("pipeline")))) return false;
   }
-  return renderBytes(v) <= base64Length(limit);
+  return true;
 }
 bool privateTexture(const Value& v) {
   return object(v) && positive(v.get("id")) && positive(v.get("width")) &&
@@ -331,7 +342,7 @@ bool computeStage(const Value& v, double limit) {
   return positive(v.get("id")) && text(v.get("function")) && !v.get("function").text.empty() &&
       bindings(v, limit) && dimensions(v.get("threads")) && dimensions(v.get("threadgroup"));
 }
-bool renderStages(const Value& v, bool sequence, double limit) {
+bool renderStages(const Value& v, bool sequence, double limit, size_t renderTextures, double payload) {
   if (v.kind != PEACH_SERVICE_ARRAY || v.items.size() < (sequence ? 1 : 2) ||
       v.items.size() > 65536) return false;
   struct Attachment {
@@ -340,7 +351,7 @@ bool renderStages(const Value& v, bool sequence, double limit) {
     double privateId;
   };
   std::map<double, Attachment> attachments;
-  double payload = 0, readback = 0;
+  double readback = 0;
   const double budget = base64Length(limit);
   bool hasStandaloneStage = false;
   for (const auto& stage : v.items) {
@@ -438,7 +449,7 @@ bool renderStages(const Value& v, bool sequence, double limit) {
         }
       }
     } else {
-      if (!renderPass(stage, limit) || !stage.has("attachment")) return false;
+      if (!renderPass(stage, limit, renderTextures) || !stage.has("attachment")) return false;
       const auto id = stage.get("attachment").number;
       const Attachment attachment{stage.get("width").number, stage.get("height").number,
           colorFormatOr(stage), stage.get("privateTexture").number};
@@ -542,9 +553,22 @@ bool operation(const Value& v) {
       }
       if (remaining <= 0) return false;
     }
-    if (type == "render") return renderPass(v, remaining);
-    return type == "renderBatch" ? renderStages(v.get("passes"), false, remaining)
-                                 : renderStages(v.get("stages"), true, remaining);
+    const auto& textures = v.get("renderTextures");
+    double payload = 0;
+    if (v.has("renderTextures")) {
+      if (textures.kind != PEACH_SERVICE_ARRAY || textures.items.size() > 65536) return false;
+      for (size_t i = 0; i < textures.items.size(); ++i) {
+        const auto& entry = textures.items[i];
+        if (!texture(entry, remaining) || entry.get("index").number != i ||
+            entry.has("attachment") || entry.has("privateTexture") || entry.has("renderTexture")) return false;
+        payload += entry.get("bytes").text.size();
+      }
+    }
+    const auto count = textures.items.size();
+    if (type == "render")
+      return renderPass(v, remaining, count) && payload + renderBytes(v) <= base64Length(remaining);
+    const bool sequence = type == "renderSequence";
+    return renderStages(v.get(sequence ? "stages" : "passes"), sequence, remaining, count, payload);
   }
   if (type == "privateTextureRegion") {
     const auto& region = v.get("region");

@@ -16,6 +16,7 @@ import type {
   CameraCapturedPicture,
   CameraCodeType,
   CameraRecording,
+  CameraTake,
   CameraState,
   CameraProps,
   CameraHandle,
@@ -32,6 +33,8 @@ export type {
   CameraState,
   CameraProps,
   CameraHandle,
+  CameraRecording,
+  CameraTake,
 } from './types'
 
 type PendingPicture = {
@@ -156,12 +159,18 @@ export function Camera<Result = unknown>({
   const zoomSource = typeof zoom === 'number' ? null : requireNativeValue(zoom)
   const nativeRef = useRef<React.ElementRef<typeof NativeCamera>>(null)
   const pending = useRef(new Map<number, PendingPicture>())
-  const recordings = useRef(
-    new Map<
-      number,
-      { resolve: (recording: CameraRecording) => void; reject: (error: Error) => void }
-    >(),
-  )
+  // native answers a take's start request twice: once started, then with its movie or error
+  const take = useRef<{
+    id: number
+    started: boolean
+    done: boolean
+    start: { resolve: () => void; reject: (error: Error) => void }
+    finish: {
+      resolve: (recording: CameraRecording) => void
+      reject: (error: Error) => void
+    }
+    finished: Promise<CameraRecording>
+  }>(null)
   const [binding, setBinding] = useState<{ source: typeof zoomSource; id: string }>()
   useLayoutEffect(() => {
     if (!zoomSource) return
@@ -200,14 +209,16 @@ export function Camera<Result = unknown>({
 
   useEffect(() => {
     const requests = pending.current
-    const videoRequests = recordings.current
     return () => {
-      for (const request of [...requests.values(), ...videoRequests.values()])
-        request.reject(
-          codedError('E_CAMERA_UNMOUNTED', 'Camera unmounted during capture'),
-        )
+      const error = codedError('E_CAMERA_UNMOUNTED', 'Camera unmounted during capture')
+      for (const request of requests.values()) request.reject(error)
       requests.clear()
-      videoRequests.clear()
+      const current = take.current
+      if (current && !current.done) {
+        current.done = true
+        if (!current.started) current.start.reject(error)
+        current.finish.reject(error)
+      }
     }
   }, [])
 
@@ -237,21 +248,38 @@ export function Camera<Result = unknown>({
           return Promise.reject(new TypeError('startRecording audio must be a boolean'))
         if (!view)
           return Promise.reject(codedError('E_CAMERA_UNMOUNTED', 'Camera is not mounted'))
-        const requestId = allocateRequestId()
-        return new Promise<void>((resolve, reject) => {
-          recordings.current.set(requestId, { resolve: () => resolve(), reject })
-          Commands.startRecording(view, requestId, audio)
+        if (take.current && !take.current.done)
+          return Promise.reject(
+            codedError('E_CAMERA_RECORD', 'Camera is already recording'),
+          )
+        const id = allocateRequestId()
+        let finish!: NonNullable<typeof take.current>['finish']
+        const finished = new Promise<CameraRecording>((resolve, reject) => {
+          finish = { resolve, reject }
+        })
+        // an app that only awaits stopRecording() never sees an unhandled rejection
+        finished.catch(() => {})
+        return new Promise<CameraTake>((resolve, reject) => {
+          take.current = {
+            id,
+            started: false,
+            done: false,
+            start: { resolve: () => resolve({ finished }), reject },
+            finish,
+            finished,
+          }
+          Commands.startRecording(view, id, audio)
         })
       },
       stopRecording() {
         const view = nativeRef.current
+        const current = take.current
         if (!view)
           return Promise.reject(codedError('E_CAMERA_UNMOUNTED', 'Camera is not mounted'))
-        const requestId = allocateRequestId()
-        return new Promise<CameraRecording>((resolve, reject) => {
-          recordings.current.set(requestId, { resolve, reject })
-          Commands.stopRecording(view, requestId)
-        })
+        if (!current)
+          return Promise.reject(codedError('E_CAMERA_RECORD', 'Camera is not recording'))
+        if (!current.done) Commands.stopRecording(view, current.id)
+        return current.finished
       },
     }),
     [],
@@ -301,12 +329,21 @@ export function Camera<Result = unknown>({
         })
       }}
       onNativeCameraRecording={({ nativeEvent }) => {
-        const request = recordings.current.get(nativeEvent.requestId)
-        if (!request) return
-        recordings.current.delete(nativeEvent.requestId)
-        if (nativeEvent.error) request.reject(nativeError(nativeEvent.error))
+        const current = take.current
+        if (current?.id !== nativeEvent.requestId || current.done) return
+        const error = nativeEvent.error ? nativeError(nativeEvent.error) : null
+        if (!current.started) {
+          if (!error) {
+            current.started = true
+            current.start.resolve()
+            return
+          }
+          current.start.reject(error)
+        }
+        current.done = true
+        if (error) current.finish.reject(error)
         else
-          request.resolve({
+          current.finish.resolve({
             uri: nativeEvent.uri,
             duration: nativeEvent.duration,
             width: nativeEvent.width,

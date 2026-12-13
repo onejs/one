@@ -90,8 +90,8 @@ finishes launching, before that tap can arrive.
 
 **Push tokens.** With `notifications: { push: true }`, iOS gets the APNs
 entitlement and calls `registerForRemoteNotifications`, and the token comes
-back as lowercase hex. On Android, push requires a source build to compile in
-Firebase Messaging and return the FCM registration token. Without `push`, Firebase stays out of the Android
+back as lowercase hex. On Android, push links Firebase Messaging and returns
+the FCM registration token. Without `push`, Firebase stays out of the Android
 app and `getDevicePushToken` rejects on both platforms.
 
 ## API reference

@@ -1,6 +1,7 @@
 #include <emscripten/emscripten.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <vector>
 #include <array>
 #include "../animation/motion.h"
@@ -26,6 +27,9 @@
 #include "../text/paragraph_style.h"
 #include "../text/text_ellipsis.h"
 #include "../text-data/icu-data.h"
+
+extern "C" void peach_scene_mark_paint_dirty(int slot, int, int);
+extern "C" void peach_damage_add(int id, int bucket, double left, double top, double right, double bottom);
 
 namespace {
 struct SurfaceLoupe {
@@ -76,6 +80,10 @@ double menuDpr = 1;
 double overlay[26] = {};
 uint32_t menuId = 0;
 peach_node guestEditor = PEACH_NODE_NONE;
+uint32_t activeActionMask = 0;
+int adoptedMenuSlot = -1;
+int lastDrawnMenuRoot = -1;
+SkRect lastDrawnMenuBar = SkRect::MakeEmpty();
 std::vector<double> overlayRects;
 
 peach_text::RunTypography menuStyle(int index, bool dark) {
@@ -163,6 +171,8 @@ bool clearMenu() {
   const bool wasVisible = overlay[0] != 0;
   overlay[0] = 0;
   guestEditor = PEACH_NODE_NONE;
+  activeActionMask = 0;
+  adoptedMenuSlot = -1;
   overlay[11] = 0;
   overlay[21] = 0;
   overlayRects.clear();
@@ -408,70 +418,239 @@ int drawMenu(const double* input) {
 }
 
 namespace peach_text_input {
+namespace {
+constexpr uint32_t kMenuCut = 1u << 0;
+constexpr uint32_t kMenuCopy = 1u << 1;
+constexpr uint32_t kMenuPaste = 1u << 2;
+constexpr uint32_t kMenuSelectWord = 1u << 3;
+constexpr uint32_t kMenuSelectAll = 1u << 4;
 
-void showEditMenu(peach_node node, bool canPaste) {
-  bool ios = false, secure = false, fieldEditable = false, isFocused = false, selectionActive = false;
-  auto inspect = editMenuHostHooks().inspectField;
-  const bool hasField = inspect && inspect(node, &ios, &secure, &fieldEditable, &isFocused, &selectionActive);
-  const bool one = !hasField && peach::one::hasTextControlSelection(node);
-  if (!one && (!hasField || !ios || secure || !isFocused)) return;
-  const bool editable = one || fieldEditable;
-  clearMenu();
-  static constexpr std::u16string_view titles[]{u"Cut", u"Copy", u"Paste"};
-  if (editable) items.push_back({u"cut", std::u16string(titles[0]), {}, NAN, 0, 0, 0, 0});
-  items.push_back({u"copy", std::u16string(titles[1]), {}, NAN, 0, 0, 0, 0});
-  if (editable && canPaste)
-    items.push_back({u"paste", std::u16string(titles[2]), {}, NAN, 0, 0, 0, 0});
-  guestEditor = node;
-  overlay[0] = ++menuId;
-  std::fill_n(overlay + 1, 10, 0);
+void populateMenuItems(uint32_t mask) {
+  items.clear();
+  menuText.clear();
+  if (mask & kMenuCut) items.push_back({u"cut", u"Cut", {}, NAN, 0, 0, 0, 0});
+  if (mask & kMenuCopy) items.push_back({u"copy", u"Copy", {}, NAN, 0, 0, 0, 0});
+  if (mask & kMenuSelectWord) items.push_back({u"selectWord", u"Select", {}, NAN, 0, 0, 0, 0});
+  if (mask & kMenuSelectAll) items.push_back({u"selectAll", u"Select All", {}, NAN, 0, 0, 0, 0});
+  if (mask & kMenuPaste) items.push_back({u"paste", u"Paste", {}, NAN, 0, 0, 0, 0});
+  for (const auto& item : items) menuText += item.label;
+  if (!menuText.empty()) peach_text::requestTextResources(menuText);
+  activeActionMask = mask;
   publishMenuItems();
 }
 
+void markEditMenuDirty(peach_node node) {
+  if (!node) return;
+  auto& table = peach_core_scene::sceneSlots();
+  const int slot = table.resolve(node);
+  if (slot < 0) return;
+  table.markWire(node, ++table.clocks[2], true, false);
+  table.markFrame(node, table.clocks[7]);
+}
+}  // namespace
+
+void showEditMenu(peach_node node, bool canPaste) {
+  bool ios = false, secure = false, fieldEditable = false, isFocused = false,
+       selectionActive = false, coversAll = false;
+  size_t valueLength = 0;
+  auto inspect = editMenuHostHooks().inspectField;
+  const bool hasField = inspect &&
+      inspect(node, &ios, &secure, &fieldEditable, &isFocused, &selectionActive, &valueLength, &coversAll);
+  const bool one = !hasField && peach::one::hasTextControlSelection(node);
+  if (!one && (!hasField || !ios || secure || !isFocused)) return;
+  const bool editable = one || fieldEditable;
+  uint32_t mask = 0;
+  if (one || selectionActive) {
+    if (editable) mask |= kMenuCut;
+    mask |= kMenuCopy;
+    if (editable && canPaste) mask |= kMenuPaste;
+    if (!one && valueLength > 0 && !coversAll) mask |= kMenuSelectAll;
+  } else {
+    if (valueLength > 0) mask |= kMenuSelectWord | kMenuSelectAll;
+    if (editable && canPaste) mask |= kMenuPaste;
+  }
+  const peach_node previous = guestEditor;
+  if (!mask) {
+    if (clearMenu()) markEditMenuDirty(previous);
+    return;
+  }
+  const auto anchor = editMenuAnchor(node);
+  if (!anchor) return;
+  clearMenu();
+  populateMenuItems(mask);
+  guestEditor = node;
+  overlay[0] = ++menuId;
+  std::fill_n(overlay + 1, 10, 0);
+  const auto& device = peach_core_scene::sceneDevice();
+  const double safeTop = device.safe_top > 0 ? device.safe_top : 20;
+  const double below = double(anchor->y - 15 - 44 < safeTop + 16);
+  const double fields[]{anchor->x, anchor->y, anchor->width, anchor->height, below};
+  std::copy_n(fields, 5, overlay + 1);
+  if (peach_text::fontCollection()) {
+    layoutMenu(false, int(below), {anchor->x, anchor->y, anchor->width, anchor->height},
+               device.width, device.height, device.safe_top > 0 ? device.safe_top : 20);
+  }
+  if (previous && previous != node) markEditMenuDirty(previous);
+  markEditMenuDirty(node);
+}
+
 void dismissEditMenu(peach_node editor) {
-  if (editor && editor == guestEditor) clearMenu();
+  if (!guestEditor) return;
+  if (editor && editor != guestEditor) return;
+  const peach_node prev = guestEditor;
+  if (clearMenu()) markEditMenuDirty(prev);
 }
 
 peach_node editMenuEditor() {
-  bool ios = false, secure = false, fieldEditable = false, isFocused = false, selectionActive = false;
+  if (!guestEditor || !overlay[0]) return PEACH_NODE_NONE;
+  if (adoptedMenuSlot >= 0) return guestEditor;
+  bool ios = false, secure = false, fieldEditable = false, isFocused = false,
+       selectionActive = false, coversAll = false;
+  size_t valueLength = 0;
   auto inspect = editMenuHostHooks().inspectField;
-  const bool hasField = inspect && inspect(guestEditor, &ios, &secure, &fieldEditable, &isFocused, &selectionActive);
+  const bool hasField = inspect &&
+      inspect(guestEditor, &ios, &secure, &fieldEditable, &isFocused, &selectionActive, &valueLength, &coversAll);
   if (!hasField && peach::one::hasTextControlSelection(guestEditor)) return guestEditor;
-  return hasField && isFocused && selectionActive ? guestEditor : PEACH_NODE_NONE;
+  return hasField && isFocused ? guestEditor : PEACH_NODE_NONE;
 }
 
 int hitEditMenu(double x, double y) {
-  if (!editMenuEditor() || !hasBar) return -1;
+  const auto editor = editMenuEditor();
+  if (!editor) return -1;
+  if (!hasBar && !items.empty() && peach_text::fontCollection()) {
+    const auto& device = peach_core_scene::sceneDevice();
+    layoutMenu(false, int(overlay[5]), {overlay[1], overlay[2], overlay[3], overlay[4]},
+               device.width, device.height, device.safe_top > 0 ? device.safe_top : 20);
+  }
+  if (!hasBar) return -1;
   for (size_t i = 0; i < hitRects.size(); ++i) {
     if (!inside(hitRects[i], x, y)) continue;
     if (items[i].action == u"cut") return int(EditMenuAction::cut);
     if (items[i].action == u"copy") return int(EditMenuAction::copy);
+    if (items[i].action == u"selectWord") return int(EditMenuAction::selectWord);
+    if (items[i].action == u"selectAll") return int(EditMenuAction::selectAll);
     return int(EditMenuAction::paste);
   }
   return inside(bar, x, y, 6) ? -2 : -1;
 }
 
-void drawEditMenu(SkCanvas* canvas, SkSurface* surface, int root, double dpr, double time) {
+bool peach_text_edit_menu_any() {
+  return (guestEditor != PEACH_NODE_NONE && activeActionMask != 0) || adoptedMenuSlot >= 0;
+}
+
+std::vector<double> peach_text_edit_menu_pack(int slot) {
   const auto editor = editMenuEditor();
-  if (!editor || !peach_text::fontCollection()) return;
+  if (!editor || !activeActionMask) return {};
+  if (adoptedMenuSlot >= 0 ? adoptedMenuSlot != slot
+                           : peach_core_scene::sceneSlots().resolve(editor) != slot)
+    return {};
+  return {overlay[1], overlay[2], overlay[3], overlay[4], overlay[5], double(activeActionMask)};
+}
+
+void peach_text_edit_menu_adopt(int slot, const uint8_t* bytes, size_t length) {
+  if (length == 6 * sizeof(double)) {
+    std::array<double, 6> packed{};
+    std::memcpy(packed.data(), bytes, sizeof packed);
+    const uint32_t mask = static_cast<uint32_t>(packed[5]);
+    if (!mask) {
+      if (adoptedMenuSlot == slot) {
+        clearMenu();
+#ifndef PEACH_STANDALONE_PAINT
+        peach_scene_mark_paint_dirty(slot, 0, 0);
+#endif
+      }
+      return;
+    }
+    const auto node = peach_core_scene::sceneSlots().handle(slot);
+    if (!node) return;
+    clearMenu();
+    populateMenuItems(mask);
+    adoptedMenuSlot = slot;
+    guestEditor = node;
+    overlay[0] = ++menuId;
+    std::fill_n(overlay + 1, 10, 0);
+    std::copy_n(packed.data(), 5, overlay + 1);
+#ifndef PEACH_STANDALONE_PAINT
+    peach_scene_mark_paint_dirty(slot, 0, 0);
+#endif
+  } else {
+    if (adoptedMenuSlot != slot) return;
+    clearMenu();
+#ifndef PEACH_STANDALONE_PAINT
+    peach_scene_mark_paint_dirty(slot, 0, 0);
+#endif
+  }
+}
+
+void addEditMenuDamage(int root, int damageId, double width, double height) {
+#ifndef PEACH_STANDALONE_PAINT
+  SkRect bounds = SkRect::MakeEmpty();
+  if (lastDrawnMenuRoot == root && !lastDrawnMenuBar.isEmpty()) bounds.join(lastDrawnMenuBar);
+  const auto editor = editMenuEditor();
+  if (editor && overlay[0]) {
+    auto& scene = peach_core_scene::sceneSlots();
+    auto ancestor = editor;
+    while (ancestor && scene.resolve(ancestor) != root) {
+      const auto* rec = scene.record(ancestor);
+      if (!rec) { ancestor = PEACH_NODE_NONE; break; }
+      ancestor = rec->parent;
+    }
+    if (ancestor) {
+      if (hasBar) {
+        bounds.join(SkRect::MakeXYWH(bar.x, bar.y, bar.width, bar.height).makeOutset(24, 24));
+      } else {
+        bounds.join(SkRect::MakeLTRB(0, std::max(0.0, overlay[2] - 88.0),
+                                     width, std::min(height, overlay[2] + overlay[4] + 88.0)));
+      }
+    }
+  }
+  if (!bounds.isEmpty())
+    peach_damage_add(damageId, 0, bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
+#endif
+}
+
+void drawEditMenu(SkCanvas* canvas, SkSurface* surface, int root, double dpr, double time,
+                  double glassSurface, bool dark) {
+  const auto editor = editMenuEditor();
+  if (!editor || !peach_text::fontCollection()) {
+    if (lastDrawnMenuRoot == root) {
+      lastDrawnMenuRoot = -1;
+      lastDrawnMenuBar = SkRect::MakeEmpty();
+    }
+    return;
+  }
   auto& scene = peach_core_scene::sceneSlots();
   auto ancestor = editor;
-  while (ancestor && scene.resolve(ancestor) != root) ancestor = scene.record(ancestor)->parent;
-  if (!ancestor) return;
-  const auto anchor = editMenuAnchor(editor);
-  if (!anchor) return;
+  while (ancestor && scene.resolve(ancestor) != root) {
+    const auto* rec = scene.record(ancestor);
+    if (!rec) { ancestor = PEACH_NODE_NONE; break; }
+    ancestor = rec->parent;
+  }
+  if (!ancestor) {
+    if (lastDrawnMenuRoot == root) {
+      lastDrawnMenuRoot = -1;
+      lastDrawnMenuBar = SkRect::MakeEmpty();
+    }
+    return;
+  }
   const auto& device = peach_core_scene::sceneDevice();
-  const double fallbackBottom = device.height - device.safe_bottom;
-  auto kbBottom = editMenuHostHooks().keyboardBottom;
-  const double bottom = kbBottom ? kbBottom(editor, fallbackBottom) : fallbackBottom;
-  const double fields[]{anchor->x, anchor->y, anchor->width, anchor->height,
-      double(bottom - (anchor->y + anchor->height) > anchor->y - device.safe_top)};
-  std::copy_n(fields, 5, overlay + 1);
+  if (adoptedMenuSlot < 0) {
+    const auto anchor = editMenuAnchor(editor);
+    if (!anchor) return;
+    const double safeTop = device.safe_top > 0 ? device.safe_top : 20;
+    const double fields[]{anchor->x, anchor->y, anchor->width, anchor->height,
+        double(anchor->y - 15 - 44 < safeTop + 16)};
+    std::copy_n(fields, 5, overlay + 1);
+  }
   const double draw[]{peach::pointerLane(canvas), peach::pointerLane(surface),
       peach::pointerLane(peach_text::fontCollection().get()), dpr, device.safe_top,
-      double(device.dark), peach::pointerLane(surface), time, double(device.dark),
-      0, 0, 0, 0, 1, 0, 0, 0, 0};
+      double(dark), glassSurface ? glassSurface : peach::pointerLane(surface), time, double(dark),
+      0, 0, 0.5, 0, 1, 0, 0, 0, 0};
   drawMenu(draw);
+  if (hasBar) {
+    lastDrawnMenuRoot = root;
+    lastDrawnMenuBar = SkRect::MakeXYWH(bar.x, bar.y, bar.width, bar.height).makeOutset(24, 24);
+  }
 }
 
 }  // namespace peach_text_input

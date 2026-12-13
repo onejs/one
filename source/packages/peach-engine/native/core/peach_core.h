@@ -402,6 +402,7 @@ typedef enum peach_event_type {
   PEACH_EVENT_TEXT_LINK = 20,
   PEACH_EVENT_LIST_PROJECTION = 21,
   PEACH_EVENT_CONTEXT_MENU = 22,
+  PEACH_EVENT_VALUES_CHANGED = 23,
 } peach_event_type;
 
 typedef enum peach_touch_phase {

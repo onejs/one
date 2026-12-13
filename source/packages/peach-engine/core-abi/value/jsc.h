@@ -11,6 +11,7 @@
 #include "../../native/core/one_host_calls.h"
 #include "../../native/core/scene_slots.h"
 #include <JavaScriptCore/JavaScript.h>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -383,7 +384,19 @@ inline JSValueRef call(JSContextRef context, JSObjectRef function, JSObjectRef,
         readKernel(context, args[1], size_t(inputs), kernel, exception));
   }
   if (op == "springLeaf" && count == 6) return springLeaf(context, args, exception);
-  const auto id = [&](size_t index) { return index < count ? std::strtoull(string(context, args[index]).c_str(), nullptr, 10) : uint64_t(0); };
+  const auto id = [&](size_t index) -> uint64_t {
+    const auto source = JSValueToStringCopy(context, args[index], exception);
+    if (!source) return 0;
+    char digits[21];
+    const auto length = JSStringGetLength(source);
+    const auto size = JSStringGetUTF8CString(source, digits, sizeof digits);
+    JSStringRelease(source);
+    if (!length || size != length + 1) return 0;
+    uint64_t result = 0;
+    const auto end = digits + length;
+    const auto parsed = std::from_chars(digits, end, result);
+    return parsed.ec == std::errc{} && parsed.ptr == end ? result : 0;
+  };
   const auto number = [&](size_t index) { return index < count ? JSValueToNumber(context, args[index], exception) : 0; };
   peach_status status = PEACH_E_INVALID;
   peach_value output = 0;

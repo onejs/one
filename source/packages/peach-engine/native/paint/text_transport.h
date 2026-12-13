@@ -45,6 +45,7 @@ private:
 };
 
 void archive(int slot, const Archive& input);
+void dropImportedParagraphs(const skia::textlayout::FontCollection* fonts);
 struct Imported {
     std::shared_ptr<skia::textlayout::Paragraph> paragraph;
     std::shared_ptr<peach_text::AttributedParagraph> attributed;

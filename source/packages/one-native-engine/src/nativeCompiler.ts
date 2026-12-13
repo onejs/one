@@ -213,7 +213,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
         ? iosAppIconPreviews(manifest)
         : undefined
   const publicFiles =
-    nativeAssets && mode === 'production'
+    oneOptions && nativeAssets && mode === 'production'
       ? nativePublicFiles(root, nativeOptions?.public ?? true)
       : []
   const publicWarning = nativePublicWarning(publicFiles)
@@ -289,19 +289,12 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
           path: join(onePlatform, 'syncInstaller.plain.ts'),
         }
       if (plainAndroid) {
-        if (specifier === './hybrid' && dirname(importer) === join(onePlatform, 'audio'))
-          return {
-            kind: 'file',
-            path: join(onePlatform, 'audio/hybrid.plain.android.ts'),
-          }
-        if (
-          specifier === './runtime.native' &&
-          importer === join(onePlatform, 'camera/index.native.tsx')
-        )
-          return {
-            kind: 'file',
-            path: join(onePlatform, 'camera/runtime.plain.android.ts'),
-          }
+        if (specifier.startsWith('.') && importer.startsWith(onePlatform + '/')) {
+          const path =
+            resolve(dirname(importer), specifier).replace(/\.native$/, '') +
+            '.plain.android.ts'
+          if (existsSync(path)) return { kind: 'file', path }
+        }
         if (
           specifier === './driver' &&
           importer === join(onePlatform, 'native-source/index.native.ts')
@@ -333,6 +326,30 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       }
       if (platform === 'android' && specifier === 'one/android/back')
         return { kind: 'file', path: join(onePlatform, 'back.android.ts') }
+      if (platform === 'android' && specifier === 'one/android-runtime')
+        return { kind: 'file', path: join(onePlatform, 'sdk/androidRuntime.ts') }
+      const androidPackage = /^one\/android\/(\w+(?:\.\w+)+)$/.exec(specifier)?.[1]
+      if (platform === 'android' && androidPackage)
+        return {
+          kind: 'file',
+          path: resolve(
+            oneSource,
+            '../native/android/sdk/modules',
+            androidPackage + '.mjs',
+          ),
+        }
+      if (platform === 'linux' && specifier === 'one/linux-runtime')
+        return { kind: 'file', path: join(onePlatform, 'sdk/linuxRuntime.ts') }
+      const linuxNamespace = /^one\/linux\/(\w+)$/.exec(specifier)?.[1]
+      if (platform === 'linux' && linuxNamespace)
+        return {
+          kind: 'file',
+          path: resolve(
+            oneSource,
+            '../native/linux/gir/modules',
+            linuxNamespace + '.mjs',
+          ),
+        }
       if (specifier === 'one/style' && (platform === 'ios' || plain))
         return {
           kind: 'file',

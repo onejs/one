@@ -116,6 +116,14 @@ static inline bool peekRgba8(const SkImage* img, SkPixmap& pm) {
            pm.height() > 0;
 }
 
+static PEACH_RASTER_INLINE Vec4 bilinear(uint32_t p00, uint32_t p10, uint32_t p01, uint32_t p11,
+                                         float w00, float w10, float w01, float w11) {
+    auto channels = [](uint32_t pixel) { return skvx::cast<float>(skvx::byte4::Load(&pixel)); };
+    const auto rgba = channels(p00) * w00 + channels(p10) * w10 +
+                      channels(p01) * w01 + channels(p11) * w11;
+    return {rgba[0], rgba[1], rgba[2], rgba[3]};
+}
+
 struct PixmapView {
     const uint32_t* base = nullptr;
     int width = 0;
@@ -159,20 +167,7 @@ struct PixmapView {
         const float w10 = tx * (1.0f - ty) * kInv;
         const float w01 = (1.0f - tx) * ty * kInv;
         const float w11 = tx * ty * kInv;
-        return {
-                static_cast<float>(p00 & 0xFFu) * w00 + static_cast<float>(p10 & 0xFFu) * w10 +
-                        static_cast<float>(p01 & 0xFFu) * w01 + static_cast<float>(p11 & 0xFFu) * w11,
-                static_cast<float>((p00 >> 8) & 0xFFu) * w00 +
-                        static_cast<float>((p10 >> 8) & 0xFFu) * w10 +
-                        static_cast<float>((p01 >> 8) & 0xFFu) * w01 +
-                        static_cast<float>((p11 >> 8) & 0xFFu) * w11,
-                static_cast<float>((p00 >> 16) & 0xFFu) * w00 +
-                        static_cast<float>((p10 >> 16) & 0xFFu) * w10 +
-                        static_cast<float>((p01 >> 16) & 0xFFu) * w01 +
-                        static_cast<float>((p11 >> 16) & 0xFFu) * w11,
-                static_cast<float>(p00 >> 24) * w00 + static_cast<float>(p10 >> 24) * w10 +
-                        static_cast<float>(p01 >> 24) * w01 + static_cast<float>(p11 >> 24) * w11,
-        };
+        return bilinear(p00, p10, p01, p11, w00, w10, w01, w11);
     }
 
     PEACH_RASTER_INLINE Vec4 sampleLinearDecal(float cx, float cy) const {
@@ -194,22 +189,7 @@ struct PixmapView {
             const uint32_t p10 = row0[x0 + 1];
             const uint32_t p01 = row1[x0];
             const uint32_t p11 = row1[x0 + 1];
-            return {
-                    static_cast<float>(p00 & 0xFFu) * w00 + static_cast<float>(p10 & 0xFFu) * w10 +
-                            static_cast<float>(p01 & 0xFFu) * w01 +
-                            static_cast<float>(p11 & 0xFFu) * w11,
-                    static_cast<float>((p00 >> 8) & 0xFFu) * w00 +
-                            static_cast<float>((p10 >> 8) & 0xFFu) * w10 +
-                            static_cast<float>((p01 >> 8) & 0xFFu) * w01 +
-                            static_cast<float>((p11 >> 8) & 0xFFu) * w11,
-                    static_cast<float>((p00 >> 16) & 0xFFu) * w00 +
-                            static_cast<float>((p10 >> 16) & 0xFFu) * w10 +
-                            static_cast<float>((p01 >> 16) & 0xFFu) * w01 +
-                            static_cast<float>((p11 >> 16) & 0xFFu) * w11,
-                    static_cast<float>(p00 >> 24) * w00 + static_cast<float>(p10 >> 24) * w10 +
-                            static_cast<float>(p01 >> 24) * w01 +
-                            static_cast<float>(p11 >> 24) * w11,
-            };
+            return bilinear(p00, p10, p01, p11, w00, w10, w01, w11);
         }
         if (x0 + 1 < 0 || x0 >= width || y0 + 1 < 0 || y0 >= height) return {0, 0, 0, 0};
         const bool inX0 = x0 >= 0 && x0 < width;
@@ -220,20 +200,7 @@ struct PixmapView {
         const uint32_t p10 = (inX1 && inY0) ? base[y0 * stride + (x0 + 1)] : 0u;
         const uint32_t p01 = (inX0 && inY1) ? base[(y0 + 1) * stride + x0] : 0u;
         const uint32_t p11 = (inX1 && inY1) ? base[(y0 + 1) * stride + (x0 + 1)] : 0u;
-        return {
-                static_cast<float>(p00 & 0xFFu) * w00 + static_cast<float>(p10 & 0xFFu) * w10 +
-                        static_cast<float>(p01 & 0xFFu) * w01 + static_cast<float>(p11 & 0xFFu) * w11,
-                static_cast<float>((p00 >> 8) & 0xFFu) * w00 +
-                        static_cast<float>((p10 >> 8) & 0xFFu) * w10 +
-                        static_cast<float>((p01 >> 8) & 0xFFu) * w01 +
-                        static_cast<float>((p11 >> 8) & 0xFFu) * w11,
-                static_cast<float>((p00 >> 16) & 0xFFu) * w00 +
-                        static_cast<float>((p10 >> 16) & 0xFFu) * w10 +
-                        static_cast<float>((p01 >> 16) & 0xFFu) * w01 +
-                        static_cast<float>((p11 >> 16) & 0xFFu) * w11,
-                static_cast<float>(p00 >> 24) * w00 + static_cast<float>(p10 >> 24) * w10 +
-                        static_cast<float>(p01 >> 24) * w01 + static_cast<float>(p11 >> 24) * w11,
-        };
+        return bilinear(p00, p10, p01, p11, w00, w10, w01, w11);
     }
 
     inline Vec4 sampleLinear(float cx, float cy, bool decal) const {
@@ -477,9 +444,19 @@ struct PyramidSampler {
     bool normalizeEdges = false;
     bool level0Decal = false;
 
+    SkPMColor4f scrim = {0, 0, 0, 0};
+
+    // the level scrim filters each shader child before mip interpolation.
+    PEACH_RASTER_INLINE Vec4 withScrim(Vec4 c) const {
+        if (scrim.fA == 0) return c;
+        const float keep = 1.0f - scrim.fA;
+        return {scrim.fR + keep * c.x, scrim.fG + keep * c.y,
+                scrim.fB + keep * c.z, scrim.fA + keep * c.w};
+    }
+
     PEACH_RASTER_INLINE Vec4 lvl(int k, float u, float v) const {
         if (k <= 0) {
-            return level0.sampleLinear(u * lv[0][2], v * lv[0][3], level0Decal);
+            return withScrim(level0.sampleLinear(u * lv[0][2], v * lv[0][3], level0Decal));
         }
         if (k >= 12) return {0, 0, 0, 0};
         const float rx = lv[k][0];
@@ -490,7 +467,7 @@ struct PyramidSampler {
         const float cy = v * rh;
         const float sx = clampf(cx, 0.5f, rw - 0.5f) + rx;
         const float sy = clampf(cy, 0.5f, rh - 0.5f) + ry;
-        Vec4 col = atlas.sampleLinearClamp(sx, sy);
+        Vec4 col = withScrim(atlas.sampleLinearClamp(sx, sy));
         if (normalizeEdges) {
             const float covX = clampf(cx + 0.5f, 0.0f, 1.0f) * clampf(rw + 0.5f - cx, 0.0f, 1.0f);
             const float covY = clampf(cy + 0.5f, 0.0f, 1.0f) * clampf(rh + 0.5f - cy, 0.0f, 1.0f);
@@ -1043,22 +1020,7 @@ inline bool drawVariableBlurRaster(SkCanvas* canvas, SkSurface* parent,
                     const uint32_t p01 = row1[x0], p11 = row1[x0 + 1];
                     const float w00 = (1.0f - tx) * wy0, w10 = tx * wy0;
                     const float w01 = (1.0f - tx) * wy1, w11 = tx * wy1;
-                    return {static_cast<float>(p00 & 0xFFu) * w00 +
-                                    static_cast<float>(p10 & 0xFFu) * w10 +
-                                    static_cast<float>(p01 & 0xFFu) * w01 +
-                                    static_cast<float>(p11 & 0xFFu) * w11,
-                            static_cast<float>((p00 >> 8) & 0xFFu) * w00 +
-                                    static_cast<float>((p10 >> 8) & 0xFFu) * w10 +
-                                    static_cast<float>((p01 >> 8) & 0xFFu) * w01 +
-                                    static_cast<float>((p11 >> 8) & 0xFFu) * w11,
-                            static_cast<float>((p00 >> 16) & 0xFFu) * w00 +
-                                    static_cast<float>((p10 >> 16) & 0xFFu) * w10 +
-                                    static_cast<float>((p01 >> 16) & 0xFFu) * w01 +
-                                    static_cast<float>((p11 >> 16) & 0xFFu) * w11,
-                            static_cast<float>(p00 >> 24) * w00 +
-                                    static_cast<float>(p10 >> 24) * w10 +
-                                    static_cast<float>(p01 >> 24) * w01 +
-                                    static_cast<float>(p11 >> 24) * w11};
+                    return bilinear(p00, p10, p01, p11, w00, w10, w01, w11);
                 }
                 if ((!row0 && !row1) || x0 + 1 < 0 || x0 >= imgW) return {0, 0, 0, 0};
                 const bool in0 = x0 >= 0 && x0 < imgW;
@@ -1069,22 +1031,7 @@ inline bool drawVariableBlurRaster(SkCanvas* canvas, SkSurface* parent,
                 const uint32_t p11 = (row1 && in1) ? row1[x0 + 1] : 0u;
                 const float w00 = (1.0f - tx) * wy0, w10 = tx * wy0;
                 const float w01 = (1.0f - tx) * wy1, w11 = tx * wy1;
-                return {static_cast<float>(p00 & 0xFFu) * w00 +
-                                static_cast<float>(p10 & 0xFFu) * w10 +
-                                static_cast<float>(p01 & 0xFFu) * w01 +
-                                static_cast<float>(p11 & 0xFFu) * w11,
-                        static_cast<float>((p00 >> 8) & 0xFFu) * w00 +
-                                static_cast<float>((p10 >> 8) & 0xFFu) * w10 +
-                                static_cast<float>((p01 >> 8) & 0xFFu) * w01 +
-                                static_cast<float>((p11 >> 8) & 0xFFu) * w11,
-                        static_cast<float>((p00 >> 16) & 0xFFu) * w00 +
-                                static_cast<float>((p10 >> 16) & 0xFFu) * w10 +
-                                static_cast<float>((p01 >> 16) & 0xFFu) * w01 +
-                                static_cast<float>((p11 >> 16) & 0xFFu) * w11,
-                        static_cast<float>(p00 >> 24) * w00 +
-                                static_cast<float>(p10 >> 24) * w10 +
-                                static_cast<float>(p01 >> 24) * w01 +
-                                static_cast<float>(p11 >> 24) * w11};
+                return bilinear(p00, p10, p01, p11, w00, w10, w01, w11);
             }
             const float cx = uCoord * rw;
             const float covX =
@@ -1102,20 +1049,7 @@ inline bool drawVariableBlurRaster(SkCanvas* canvas, SkSurface* parent,
             const float w10 = tx * covX * wy0;
             const float w01 = (1.0f - tx) * covX * wy1;
             const float w11 = tx * covX * wy1;
-            return {static_cast<float>(p00 & 0xFFu) * w00 + static_cast<float>(p10 & 0xFFu) * w10 +
-                            static_cast<float>(p01 & 0xFFu) * w01 +
-                            static_cast<float>(p11 & 0xFFu) * w11,
-                    static_cast<float>((p00 >> 8) & 0xFFu) * w00 +
-                            static_cast<float>((p10 >> 8) & 0xFFu) * w10 +
-                            static_cast<float>((p01 >> 8) & 0xFFu) * w01 +
-                            static_cast<float>((p11 >> 8) & 0xFFu) * w11,
-                    static_cast<float>((p00 >> 16) & 0xFFu) * w00 +
-                            static_cast<float>((p10 >> 16) & 0xFFu) * w10 +
-                            static_cast<float>((p01 >> 16) & 0xFFu) * w01 +
-                            static_cast<float>((p11 >> 16) & 0xFFu) * w11,
-                    static_cast<float>(p00 >> 24) * w00 + static_cast<float>(p10 >> 24) * w10 +
-                            static_cast<float>(p01 >> 24) * w01 +
-                            static_cast<float>(p11 >> 24) * w11};
+            return bilinear(p00, p10, p01, p11, w00, w10, w01, w11);
         }
     };
 
@@ -1305,6 +1239,7 @@ struct MaterialLayout {
 
 struct GlassDrawArgs {
     const MaterialLayout& layout;
+    SkPMColor4f scrim;
     const SkShader* bodyField;
     const double* matBuf;
     size_t matBufSize;
@@ -1373,6 +1308,7 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
 
     PyramidSampler sampler;
     if (!sampler.level0.init(l0Pm) || !sampler.atlas.init(atPm)) return false;
+    sampler.scrim = args.scrim;
     sampler.normalizeEdges = false;
     sampler.level0Decal = false;
     for (int i = 0; i < 12; ++i) {
@@ -1776,8 +1712,8 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
                          clampf(o.w, 0.0f, 1.0f)};
                     Vec4 dst = o;
                     if (o.w < 1.0f) {
-                        const Vec4 bg = bgView.sampleNearestClamp(u * bgScaleX + bgMapX,
-                                                                  v * bgScaleY + bgMapY);
+                        const Vec4 bg = sampler.withScrim(bgView.sampleNearestClamp(
+                                u * bgScaleX + bgMapX, v * bgScaleY + bgMapY));
                         const float invA = 1.0f - o.w;
                         dst = {clampf(o.x + invA * bg.x, 0.0f, 1.0f),
                                clampf(o.y + invA * bg.y, 0.0f, 1.0f),

@@ -11,6 +11,7 @@ import {
   QueryFeature,
   type QueryInstruction,
 } from './css-query-encode'
+import { getRegisteredNativeCssCompiler } from './pcss-runtime'
 import type { PeachCore } from '../../web/coreContract'
 
 declare function require(id: string): typeof import('./dom-media-parse')
@@ -104,6 +105,7 @@ export class MediaQueryList extends EventTarget {
     super()
     const parsed =
       parseSimpleMediaQuery(query) ??
+      getRegisteredNativeCssCompiler()?.parseMediaQueryWithCssTree?.(query) ??
       (process.env.PEACH_RUNTIME_CSS_COMPILER === '0'
         ? { media: 'not all', code: [instruction(QueryFeature.False)] }
         : require('./dom-media-parse').parseMediaQueryWithCssTree(query))

@@ -64,7 +64,6 @@ enum Op : int {
   kTagsBeginFrame = 64,
   kTransitionRetainedRefusal = 66,
   kTransitionFrameBlocker = 67,
-  kScrollDragEligibility = 68,
   kTransitionProgressEvent = 69,
   kTransitionReceiptEvent = 70,
   kPresentationInkPast = 71,
@@ -127,7 +126,6 @@ inline bool add(Op op, Handler handler) {
     case kLayerPromotion:
     case kScrollDragSample:
     case kScrollDragLayers:
-    case kScrollDragEligibility:
     case kSteppedLayers:
     case kAnimatedStyleWriter:
       break;

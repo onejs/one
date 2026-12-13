@@ -99,6 +99,7 @@ struct ClockRuntimeState {
   FrameRecord local_record{};
   std::atomic<uint64_t> local_status_backdrop{0};
   std::atomic<uint64_t> local_keyboard_shown[2]{};
+  std::atomic<uint64_t> local_ui_input{0};
   FrameRecord* bound_record = nullptr;
   FrameRecordTableRelay table_relay{};
   DisplayClockMemory display_clock{};
@@ -205,9 +206,10 @@ struct ClockRuntimeState {
       cur_bits = prev;
     }
   }
-  void frNotify(size_t offset, int32_t count = -1) {
+  void frSignal(size_t offset, std::atomic<uint32_t>& wake) {
+    frAddU32(offset, wake, 1u);
     if (table_relay.bound() && table_relay.notify) {
-      table_relay.notify(fieldOffset(offset), count);
+      table_relay.notify(fieldOffset(offset), -1);
     }
   }
   // blocks this thread while the i32 at offset still holds expected, for at most timeout_ms
@@ -322,15 +324,31 @@ double frameIntervalMs() {
   return FrameRecord::bitsToDouble(state.frLoadU64(offsetof(FrameRecord, interval_bits), record.interval_bits));
 }
 
-double pageEventFrameTimeMs(double page_time_ms, double page_origin_ms) {
+void awaitCoalescedInput() {
   const auto& state = clockState();
-  if (!state.table_relay.bound() || page_origin_ms == 0.0 ||
-      peach_frame_mode() != kFrameModeRealtime) return page_time_ms;
+  if (!state.table_relay.bound() || peach_frame_mode() != kFrameModeRealtime) return;
+  // the page writes the pointer before signaling demand. sampling the wake first
+  // closes the race with a move arriving as the ui worker takes its snapshot.
+  constexpr auto wake = offsetof(FrameRecord, demand_wake);
+  const uint32_t seen = state.frLoadU32(wake, state.record().demand_wake);
+  if (!(peach_frame_has_demand() & kDemandInput))
+    state.frWait(wake, seen, 0.5);
+}
+
+double frameTimeOriginMs(double host_origin_ms) {
+  const auto& state = clockState();
+  if (!state.table_relay.bound() || peach_frame_mode() != kFrameModeRealtime)
+    return host_origin_ms;
   // the browser display clock stores its origin after the guest clock trailer.
   constexpr size_t displayOriginOffset = kFrameRecordBytes + 56;
   const double origin = FrameRecord::bitsToDouble(
       state.table_relay.load_i64(state.fieldOffset(displayOriginOffset)));
-  return origin > 0.0 ? page_time_ms + (page_origin_ms - origin) : page_time_ms;
+  return origin > 0.0 ? origin : host_origin_ms;
+}
+
+double pageEventFrameTimeMs(double page_time_ms, double page_origin_ms) {
+  if (page_origin_ms == 0.0) return page_time_ms;
+  return page_time_ms + (page_origin_ms - frameTimeOriginMs(page_origin_ms));
 }
 
 double inputEventTimeMs() { return activeFrameTimeOrFallback(); }
@@ -341,7 +359,7 @@ double pointerEventTimeMs(double supplied_ms) {
 
 double animationTimeOriginMs() {
   const double origin = clockState().time_origin_ms;
-  return origin > 0.0 ? origin : peach_anim_origin();
+  return frameTimeOriginMs(origin > 0.0 ? origin : peach_anim_origin());
 }
 
 double mapHostToAnimationTimeMs(double host_ms) {
@@ -612,8 +630,7 @@ EMSCRIPTEN_KEEPALIVE void peach_frame_register_producer(uint32_t producer_id, in
   } else {
     state.frAndU32(offsetof(peach::animation::FrameRecord, registered_mask), rec.registered_mask,
                    ~bit);
-    state.frAddU32(offsetof(peach::animation::FrameRecord, ack_wake), rec.ack_wake, 1u);
-    state.frNotify(offsetof(peach::animation::FrameRecord, ack_wake), -1);
+    state.frSignal(offsetof(peach::animation::FrameRecord, ack_wake), rec.ack_wake);
   }
 }
 
@@ -643,8 +660,7 @@ EMSCRIPTEN_KEEPALIVE uint64_t peach_frame_begin_tick(double display_time_ms, dou
                    peach::animation::kDemandNone);
   state.frStoreU32(offsetof(FrameRecord, publish_seq), rec.publish_seq, odd_seq + 1u);
   peach::setFrameClock(next_n, display_time_ms, det ? 0.0 : interval_ms);
-  state.frAddU32(offsetof(FrameRecord, tick_wake), rec.tick_wake, 1u);
-  state.frNotify(offsetof(FrameRecord, tick_wake), -1);
+  state.frSignal(offsetof(FrameRecord, tick_wake), rec.tick_wake);
   return next_n;
 }
 
@@ -676,8 +692,7 @@ EMSCRIPTEN_KEEPALIVE void peach_frame_answer(uint32_t producer_id, uint64_t fram
     state.frMergeNextDue(next_due_ms);
   state.frStoreU64(offsetof(FrameRecord, answered) + producer_id * sizeof(uint64_t),
                    rec.answered[producer_id], frame_number);
-  state.frAddU32(offsetof(FrameRecord, ack_wake), rec.ack_wake, 1u);
-  state.frNotify(offsetof(FrameRecord, ack_wake), -1);
+  state.frSignal(offsetof(FrameRecord, ack_wake), rec.ack_wake);
 }
 
 // the shared frame page's guest and display clocks occupy bytes 128 through 191.
@@ -738,22 +753,10 @@ int peach_frame_producers_ready(uint64_t frame_number) {
   return 1;
 }
 
-int peach_frame_await_producers(uint64_t frame_number, double timeout_ms) {
-  using peach::animation::FrameRecord;
-  const auto& state = peach::animation::clockState();
-  using Clock = std::chrono::steady_clock;
-  const auto until = Clock::now() + std::chrono::duration<double, std::milli>(timeout_ms);
-  for (;;) {
-    // read the answer sequence before checking answers so a racing answer cannot go missing
-    const uint32_t seen = state.frLoadU32(offsetof(FrameRecord, ack_wake), state.record().ack_wake);
-    if (peach_frame_producers_ready(frame_number)) return 1;
-    const double left = std::chrono::duration<double, std::milli>(until - Clock::now()).count();
-    if (left <= 0.0) return 0;
-    state.frWait(offsetof(FrameRecord, ack_wake), seen, left);
-  }
-}
+constexpr size_t kUiInputOffset = kKeyboardShownOffset + 2 * sizeof(uint64_t);
 
-int peach_frame_await_producer(uint32_t producer_id, uint64_t frame_number, double timeout_ms) {
+static int awaitProducer(uint32_t producer_id, uint64_t frame_number, double timeout_ms,
+                         bool inputOnly) {
   using peach::animation::FrameRecord;
   if (producer_id >= peach::animation::kMaxFrameProducers || frame_number == 0u) return 1;
   const auto& state = peach::animation::clockState();
@@ -770,10 +773,16 @@ int peach_frame_await_producer(uint32_t producer_id, uint64_t frame_number, doub
     if (state.frLoadU64(offsetof(FrameRecord, answered) + producer_id * sizeof(uint64_t),
                         rec.answered[producer_id]) >= frame_number)
       return 1;
+    if (inputOnly && state.frLoadU64(kUiInputOffset, state.local_ui_input) == frame_number)
+      return 1;
     const double left = std::chrono::duration<double, std::milli>(until - Clock::now()).count();
     if (left <= 0.0) return 0;
     state.frWait(offsetof(FrameRecord, ack_wake), seen, left);
   }
+}
+
+int peach_frame_await_producer(uint32_t producer_id, uint64_t frame_number, double timeout_ms) {
+  return awaitProducer(producer_id, frame_number, timeout_ms, false);
 }
 
 uint32_t peach_frame_app_progress(uint64_t frame_number) {
@@ -819,8 +828,7 @@ EMSCRIPTEN_KEEPALIVE int peach_frame_request(uint32_t reason) {
   const uint32_t prev =
       state.frOrU32(offsetof(FrameRecord, demand_reasons), rec.demand_reasons, reason);
   if (prev == peach::animation::kDemandNone) {
-    state.frAddU32(offsetof(FrameRecord, demand_wake), rec.demand_wake, 1u);
-    state.frNotify(offsetof(FrameRecord, demand_wake), -1);
+    state.frSignal(offsetof(FrameRecord, demand_wake), rec.demand_wake);
     return 1;
   }
   return 0;
@@ -1101,3 +1109,16 @@ EMSCRIPTEN_KEEPALIVE int32_t peach_anim_has_active_scalars(void) {
 }
 
 }  // extern "C"
+
+namespace peach::animation {
+void awaitUiInput(uint64_t frameNumber) {
+  const bool realtime = peach_frame_mode() == kFrameModeRealtime;
+  awaitProducer(kProducerUi, frameNumber, realtime ? 4.0 : 5000.0, realtime);
+}
+
+void releaseUiInput(uint64_t frameNumber) {
+  auto& state = clockState();
+  state.frStoreU64(kUiInputOffset, state.local_ui_input, frameNumber);
+  state.frSignal(offsetof(FrameRecord, ack_wake), state.record().ack_wake);
+}
+}  // namespace peach::animation

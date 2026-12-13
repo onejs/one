@@ -202,6 +202,9 @@ const reactNativeRuntime =
   Boolean(runtimeOut) && process.env.PEACH_HOST_RUNTIME_REACT_NATIVE === '1'
 if (runtimeOut && !react)
   throw new Error('Apple runtime packaging requires an iOS react build')
+// the runtime lands in place by rename at the end of the build, which cannot replace a directory
+if (runtimeOut && existsSync(runtimeOut))
+  throw new Error('Remove the existing Apple runtime first: ' + runtimeOut)
 const appPackages = appPackageInputs(process.env.PEACH_HOST_PACKAGES)
 // library is the core with the whole engine beside it; simulator is the engine
 // as the wasm simulator compiles it, with none of the core

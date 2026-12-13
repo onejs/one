@@ -350,6 +350,10 @@ struct TextMeasure {
 peach_layout::HostMeasure gHostMeasure = nullptr;
 void* gHostMeasureUser = nullptr;
 bool gHostMeasureFailed = false;
+#ifndef PEACH_NO_SWIFT_LAYOUT
+bool gSynchronousClientMeasure = false;
+bool gSyncClientMeasureFailed = false;
+#endif
 std::vector<TextMeasure> gTextMeasures;
 struct HostMeasurement {
   double width, height;
@@ -847,6 +851,8 @@ struct Frame {
   uint32_t next;
   bool hidden;
   bool wrote;
+  // how far this pass moved the node's origin, summed over the layerless swiftui stacks above it
+  double dx = 0, dy = 0;
 };
 std::vector<Frame> gWalk;
 
@@ -975,6 +981,42 @@ thread_local bool gCardHostMiss = false;
 bool gColdCardNeedsOwner = false;
 bool gCanMeasureColdCards = false;
 #endif
+
+static const SuppliedMeasure* resolveMeasure(int32_t slot, double width, int32_t widthMode,
+                                             float height, int32_t heightMode) {
+  if (const SuppliedMeasure* supplied =
+          findSuppliedMeasure(slot, width, widthMode, height, heightMode))
+    return supplied;
+#ifndef PEACH_NO_SWIFT_LAYOUT
+#if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS)
+  const bool inCardBatch = gCardRoot != nullptr;
+#else
+  constexpr bool inCardBatch = false;
+#endif
+  if (gSynchronousClientMeasure && !gSyncClientMeasureFailed && !inCardBatch &&
+      peach_scene_text_children(slot) == 0) {
+    if (boundsOnlyCutLines(slot, heightMode) &&
+        !findExactMeasure(slot, width, widthMode, NAN, YGMeasureModeUndefined)) {
+      if (!peach_layout_run_client(0, slot, width, widthMode, NAN, YGMeasureModeUndefined)) {
+        gSyncClientMeasureFailed = true;
+        return nullptr;
+      }
+      if (const SuppliedMeasure* unbounded =
+              findSuppliedMeasure(slot, width, widthMode, height, heightMode))
+        return unbounded;
+    }
+    if (!peach_layout_run_client(0, slot, width, widthMode, height, heightMode)) {
+      gSyncClientMeasureFailed = true;
+      return nullptr;
+    }
+    if (const SuppliedMeasure* measured =
+            findSuppliedMeasure(slot, width, widthMode, height, heightMode))
+      return measured;
+  }
+#endif
+  requestMeasure(slot, width, widthMode, height, heightMode);
+  return nullptr;
+}
 
 // forced reads can sit below a yoga-cached ancestor. keep the path to them
 // marked so readback can skip every other unchanged branch.
@@ -1263,10 +1305,9 @@ bool textSize(int32_t slot, double maxWidth, YGMeasureMode widthMode, float heig
       measuredHeight = policy.fitHeight;
     } else if (!measureParagraph(slot, maxWidth, measuredWidth, measuredHeight)) {
       gTextMetadata.erase(slot);
-      const SuppliedMeasure* supplied = findSuppliedMeasure(
+      const SuppliedMeasure* supplied = resolveMeasure(
           slot, maxWidth, static_cast<int32_t>(widthMode), height, static_cast<int32_t>(heightMode));
       if (!supplied) {
-        requestMeasure(slot, maxWidth, static_cast<int32_t>(widthMode), height, static_cast<int32_t>(heightMode));
         measuredWidth = 0;
         measuredHeight = 0;
         return false;
@@ -1310,12 +1351,11 @@ YGSize measure(
   }
 #endif
   if (!(policy.policy & (kMeasureText | peach_layout::kMeasureHost))) {
-    const SuppliedMeasure* supplied = findSuppliedMeasure(
+    const SuppliedMeasure* supplied = resolveMeasure(
         slot, width, static_cast<int32_t>(widthMode), height, static_cast<int32_t>(heightMode));
     if (supplied) {
       return {static_cast<float>(supplied->measuredWidth), static_cast<float>(supplied->measuredHeight)};
     }
-    requestMeasure(slot, width, static_cast<int32_t>(widthMode), height, static_cast<int32_t>(heightMode));
     return {0.0f, 0.0f};
   }
   const double maxWidth =
@@ -1844,9 +1884,8 @@ peach_swift::Size swiftText(int32_t slot, peach_swift::Proposal proposal,
     const float limit = static_cast<float>(proposal.height);
     heightMode = kMeasureModeLines;
     const SuppliedMeasure* supplied =
-        findSuppliedMeasure(slot, maxWidth, widthMode, limit, kMeasureModeLines);
+        resolveMeasure(slot, maxWidth, widthMode, limit, kMeasureModeLines);
     if (!supplied) {
-      requestMeasure(slot, maxWidth, widthMode, limit, kMeasureModeLines);
       if (usedHeightMode) *usedHeightMode = heightMode;
       return {0, 0};
     }
@@ -1975,17 +2014,11 @@ class YogaSwiftTree final : public peach_swift::Tree {
       const int widthMode = bounded ? YGMeasureModeAtMost : YGMeasureModeUndefined;
       const float height = yogaLength(proposal.height);
       const int heightMode = std::isfinite(proposal.height) ? YGMeasureModeAtMost : YGMeasureModeUndefined;
-      const SuppliedMeasure* supplied = findSuppliedMeasure(slot, width, widthMode, height, heightMode);
-      if (!supplied) {
-        requestMeasure(slot, width, widthMode, height, heightMode);
-        return {};
-      }
+      const SuppliedMeasure* supplied = resolveMeasure(slot, width, widthMode, height, heightMode);
+      if (!supplied) return {};
       if (std::isfinite(proposal.height) && supplied->measuredHeight > proposal.height + 0.5) {
-        supplied = findSuppliedMeasure(slot, width, widthMode, height, kMeasureModeLines);
-        if (!supplied) {
-          requestMeasure(slot, width, widthMode, height, kMeasureModeLines);
-          return {};
-        }
+        supplied = resolveMeasure(slot, width, widthMode, height, kMeasureModeLines);
+        if (!supplied) return {};
       }
       return supplied->baselines;
     }
@@ -2263,8 +2296,6 @@ float borderValue(YGNodeConstRef node, int side, bool rtl) {
 // a css block container's tree over the yoga store: a block node's children
 // are its boxes, and any other node is an atomic box yoga lays out at the
 // width the block algorithm gives it. frames are written only when placing
-// each slot's block style, shared by probes within a layout pass
-std::vector<peach_block::Style> gBlockStyles;
 struct Replaced {
   peach_block::Size size{};
   peach_block::IntrinsicSize defaults{};
@@ -2303,7 +2334,6 @@ std::unordered_map<int32_t, std::array<double, 4>> gContentInsetObservers;
 std::unordered_map<int32_t, std::array<double, 4>> gMarginBoxObservers;
 std::unordered_set<int32_t> gOutsideMarkers;
 std::unordered_set<int32_t> gSingleLinePlaceholders;
-std::vector<uint32_t> gBlockStyleStamps;
 uint32_t gBlockStamp = 0;
 uint32_t gActiveBlockStyleStamp = 0;
 struct BlockStyleScope {
@@ -2311,11 +2341,6 @@ struct BlockStyleScope {
       : previous(std::exchange(gActiveBlockStyleStamp, reuse ? ++gBlockStamp : 0)) {}
   ~BlockStyleScope() { gActiveBlockStyleStamp = previous; }
   uint32_t previous;
-};
-struct BlockStyleOverride {
-  explicit BlockStyleOverride(int32_t slot) : slot(slot) { gBlockStyleStamps[slot] = 0; }
-  ~BlockStyleOverride() { gBlockStyleStamps[slot] = 0; }
-  int32_t slot;
 };
 uint64_t gBlockPass = 0;
 
@@ -2338,14 +2363,16 @@ struct GridMeasure {
   bool widthOnly;
 };
 
-struct BlockMeasurements {
+struct BlockCache {
+  peach_block::Style style;
+  uint32_t styleStamp = 0;
   uint64_t pass = 0;
   std::vector<BlockWidths> widths;
   std::vector<BlockMeasure> sizes;
   std::vector<GridMeasure> grid;
   size_t nextWidth = 0, nextSize = 0, nextGrid = 0;
 };
-std::vector<std::unique_ptr<BlockMeasurements>> gBlockMeasurements;
+std::vector<std::unique_ptr<BlockCache>> gBlockCache;
 
 struct BlockLeafProbe {
   float width, height;
@@ -2406,9 +2433,9 @@ bool canScopeTextBlock(YGNodeConstRef ref) {
       !found->second.baseline && !found->second.full;
 }
 
-BlockMeasurements& blockMeasurements(int32_t slot) {
-  auto& entry = gBlockMeasurements[slot];
-  if (!entry) entry = std::make_unique<BlockMeasurements>();
+BlockCache& blockCache(int32_t slot) {
+  auto& entry = gBlockCache[slot];
+  if (!entry) entry = std::make_unique<BlockCache>();
   if (entry->pass != gBlockPass) {
     entry->pass = gBlockPass;
     entry->widths.clear();
@@ -2418,6 +2445,12 @@ BlockMeasurements& blockMeasurements(int32_t slot) {
   }
   return *entry;
 }
+
+struct BlockStyleOverride {
+  explicit BlockStyleOverride(int32_t slot) : stamp(blockCache(slot).styleStamp) { stamp = 0; }
+  ~BlockStyleOverride() { stamp = 0; }
+  uint32_t& stamp;
+};
 
 template <class Measurement>
 void saveBlockMeasurement(std::vector<Measurement>& cache, size_t& next, const Measurement& entry) {
@@ -2475,9 +2508,10 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
     return slotOf(sourceChildren(slot)[index]);
   }
   const peach_block::Style& style(int32_t slot) override {
-    peach_block::Style& s = gBlockStyles[slot];
-    if (gBlockStyleStamps[slot] == stamp_) return s;
-    gBlockStyleStamps[slot] = stamp_;
+    auto& cache = blockCache(slot);
+    auto& s = cache.style;
+    if (cache.styleStamp == stamp_) return s;
+    cache.styleStamp = stamp_;
     YGNodeRef node = gNodes[slot];
     const YGDisplay display = YGNodeStyleGetDisplay(node);
     // without an inline engine, inline boxes lay out as blocks
@@ -2627,7 +2661,7 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
   }
   bool measuredWidths(int32_t slot, peach_block::WidthConstraint space, double& min,
                       double& max) override {
-    for (const auto& measurement : blockMeasurements(slot).widths) {
+    for (const auto& measurement : blockCache(slot).widths) {
       const auto& previous = measurement.space;
       if (!matchValue(space.containingWidth, previous.containingWidth) ||
           !matchValue(space.containingHeight, previous.containingHeight) ||
@@ -2641,12 +2675,12 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
   void rememberWidths(int32_t slot, peach_block::WidthConstraint space, double min,
                       double max) override {
     if (!gMeasureRequests.empty() || gHostMeasureFailed) return;
-    auto& cache = blockMeasurements(slot);
+    auto& cache = blockCache(slot);
     saveBlockMeasurement(cache.widths, cache.nextWidth, {space, min, max});
   }
   double measureContents(int32_t slot, double width, double height, const double (&inset)[4],
                          double* firstBaseline = nullptr) {
-    auto& cache = blockMeasurements(slot);
+    auto& cache = blockCache(slot);
     const std::array<double, 4> edges{inset[0], inset[1], inset[2], inset[3]};
     for (const auto& measurement : cache.sizes) {
       if (!matchValue(width, measurement.width) || !matchValue(height, measurement.height) ||
@@ -2785,7 +2819,7 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
     }
     if (inherited) return layoutGridItem(slot, request, containing, false, inherited);
     widthOnly &= !gridDisplay(gBlock[slot]) && !box.replaced && box.display != peach_block::kAtomic;
-    auto& cache = blockMeasurements(slot);
+    auto& cache = blockCache(slot);
     for (const auto& previous : cache.grid) {
       if ((!previous.widthOnly || widthOnly) &&
           previous.request[0].kind == request[0].kind &&
@@ -4248,7 +4282,7 @@ void invalidateColdCardAttempt(YGNodeRef column, YGNodeRef root) {
     node->setLayoutComputedFlexBasis({});
     node->roundedOrigin().fixed = false;
     gPlaced[slot] = {};
-    gBlockMeasurements[slot].reset();
+    gBlockCache[slot].reset();
     gBlockLeafMetrics.erase(slot);
     if (node == facebook::yoga::resolveRef(root)) break;
   }
@@ -4265,7 +4299,7 @@ void invalidateColdCardAttempt(YGNodeRef column, YGNodeRef root) {
     gFlags[slot] |= kForced | kPendingReadback;
     gPlaced[slot] = {};
     gBlockQueued[slot] = false;
-    gBlockMeasurements[slot].reset();
+    gBlockCache[slot].reset();
     gBlockLeafMetrics.erase(slot);
     gInlineFragments.erase(slot);
     gCollapsedTableBorders.erase(slot);
@@ -5284,9 +5318,7 @@ void peach_layout_node_new(int32_t slot, float pointScaleFactor, int measured) {
     gBlockQueued.resize(slot + 1);
     gFlowFlags.resize(slot + 1, 0);
     gPlaced.resize(slot + 1);
-    gBlockStyles.resize(slot + 1);
-    gBlockMeasurements.resize(slot + 1);
-    gBlockStyleStamps.resize(slot + 1, 0);
+    gBlockCache.resize(slot + 1);
   }
   YGNodeRef node = YGNodeNewWithConfig(configFor(pointScaleFactor));
   YGNodeSetContext(node, reinterpret_cast<void*>(static_cast<intptr_t>(slot)));
@@ -5350,7 +5382,7 @@ void peach_layout_node_free(int32_t slot) {
   gAbsolutePlacements.erase(slot);
   if (static_cast<size_t>(slot) < gCssScrollAxes.size()) gCssScrollAxes[slot] = -1;
   gReplacedSizes.erase(slot);
-  gBlockMeasurements[slot].reset();
+  gBlockCache[slot].reset();
   gBlockLeafMetrics.erase(slot);
   gTableStyles.erase(slot);
   gFloatShapes.erase(slot);
@@ -6309,7 +6341,11 @@ EMSCRIPTEN_KEEPALIVE void peach_layout_supply_measure(int32_t slot, double width
 #endif
     });
   }
+#ifndef PEACH_NO_SWIFT_LAYOUT
+  if (!gSynchronousClientMeasure && slot >= 0 && static_cast<size_t>(slot) < gNodes.size()) {
+#else
   if (slot >= 0 && static_cast<size_t>(slot) < gNodes.size()) {
+#endif
     YGNodeRef node = gNodes[slot];
     if (node && YGNodeHasMeasureFunc(node)) {
       YGNodeMarkDirty(node);
@@ -6497,12 +6533,19 @@ EMSCRIPTEN_KEEPALIVE void peach_layout_run(uint64_t rootHandle, float width, flo
     SwiftTextPlacements placements;
     bool success = true;
     for (int pass = 0; pass < 64; ++pass) {
+#ifndef PEACH_NO_SWIFT_LAYOUT
+      const bool prevSync = std::exchange(gSynchronousClientMeasure, true);
+      gSyncClientMeasureFailed = false;
+#endif
       calculateWithPlacements(slot, width, height, direction, apply ? &placements : nullptr);
+#ifndef PEACH_NO_SWIFT_LAYOUT
+      gSynchronousClientMeasure = prevSync;
+#endif
 #ifdef PEACH_NO_SWIFT_LAYOUT
       if (!peach_layout_run_client(1, slot, 0, 0, 0, 0)) { success = false; break; }
 #else
       peach_layout_text_lines_drain();
-      if (gHasFailure) { success = false; break; }
+      if (gHasFailure || gSyncClientMeasureFailed) { success = false; break; }
 #endif
       if (gMeasureRequests.empty()) break;
       const auto requests = gMeasureRequests;
@@ -6603,19 +6646,37 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
   gReadingBack = true;
   gWalk.push_back({root, 0, false, false});
   bool entering = true;
+  // swiftui stacks draw no layer of their own, so moving one moves its children within the host
+  const auto layerless = []([[maybe_unused]] int32_t slot) {
+#ifdef PEACH_NO_SWIFT_LAYOUT
+    return false;
+#else
+    using namespace peach_swift;
+    const uint8_t kind = gSwift[slot].kind;
+    return kind == kHStack || kind == kVStack || kind == kZStack || kind == kGrid || kind == kGridRow ||
+        kind == kViewThatFits || kind == kFitCandidate || kind == kCustom || kind == kGeometryReader;
+#endif
+  };
   while (!gWalk.empty()) {
     Frame& frame = gWalk.back();
     auto* node = facebook::yoga::resolveRef(frame.node);
     const int32_t slot = slotOf(node);
     if (entering) {
-      // a detached native view keeps its published frames until reattached.
+      // a detached native view keeps its published frames until reattached, at its place in the
+      // host while the stacks it left move
       if (gBindings[slot].retainFrame) {
+        if (frame.dx != 0 || frame.dy != 0) {
+          const double* old = peach_scene::scene_doubles + slot * peach_scene::kF64Stride;
+          gCommits.push_back(
+              {slot, gBindings[slot].tag, {old[0] - frame.dx, old[1] - frame.dy, old[2], old[3]}});
+        }
         clearReadbackFlags(slot, node);
         gFlags[slot] &= static_cast<uint8_t>(~kPendingReadback);
         gWalk.pop_back();
         entering = false;
         continue;
       }
+      if (!layerless(slot)) frame.dx = frame.dy = 0;
       if (node->style().display() == facebook::yoga::Display::None) frame.hidden = true;
       // yoga leaves descendants untouched when their constraints match. a new
       // layout, zeroed or not, only reaches a node through its owner's layout,
@@ -6674,6 +6735,10 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
           if (binding.rules && gFrameRules) gFrameRules(slot, binding.rules, placed);
           gReadback.push_back({slot * 4 + kOpWrite, placed[0], placed[1], placed[2], placed[3]});
           gReadback.back().marks = syncDirection(slot);
+          if (layerless(slot)) {
+            frame.dx += placed[0] - old[0];
+            frame.dy += placed[1] - old[1];
+          }
         } else {
           // css block and inline layout keep blink's 1/64 layout unit
           const double scale = mountedFrame ? 0 :
@@ -6694,6 +6759,10 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
             binding.pending[lane] = commit.frame[lane];
           }
           if (changed) gCommits.push_back(commit);
+          if (layerless(slot)) {
+            frame.dx += commit.frame[0] - old[0];
+            frame.dy += commit.frame[1] - old[1];
+          }
           if (frames)
             frames->push_back({slot, changed, (gFlags[slot] & (kForced | kFresh)) != 0,
                 {old[0], old[1], old[2], old[3]}});
@@ -6718,7 +6787,7 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
       break;
     }
     if (next) {
-      gWalk.push_back({next, 0, frame.hidden, false});
+      gWalk.push_back({next, 0, frame.hidden, false, frame.dx, frame.dy});
       entering = true;
       continue;
     }

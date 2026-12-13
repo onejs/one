@@ -1531,7 +1531,7 @@ void drawImage(Draw& d, int slot, Ctx& ctx) {
 
 // ---------------------------------------------------------------- patterns
 
-// a few sibling targets per parent surface, reused by size
+// a few sibling targets per parent surface (or shared GPU context), reused by size
 class SiblingPool {
   public:
     explicit SiblingPool(size_t capacity) : capacity_(capacity) {}
@@ -1548,7 +1548,40 @@ class SiblingPool {
                                                    kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
         sk_sp<SkSurface> surface = parent->makeSurface(info);
         if (!surface) return nullptr;
-        entries_.push_back({parent, surface, w, h, true, tick_});
+        entries_.push_back({parent, nullptr, info.colorType(), surface, w, h, true, tick_});
+        return entries_.back().surface.get();
+    }
+    // bucketed reuse for scratch targets whose callers clip/snapshot to the exact [0,w)x[0,h) subrect.
+    SkSurface* acquireAtLeast(SkSurface* parent, int w, int h) {
+        if (!parent || w < 1 || h < 1) return nullptr;
+        ++tick_;
+        const void* ctx = peach_symbol::imageContext(parent);
+        const SkColorType colorType = parent->imageInfo().colorType();
+        const int bw = bucketSize(w);
+        const int bh = bucketSize(h);
+        Entry* best = nullptr;
+        int64_t bestArea = 0;
+        for (auto& e : entries_) {
+            if (e.inUse || e.colorType != colorType) continue;
+            if (ctx ? (e.context != ctx) : (e.parent != parent)) continue;
+            if (e.w < w || e.h < h || e.w > bw * 2 || e.h > bh * 2) continue;
+            const int64_t area = static_cast<int64_t>(e.w) * e.h;
+            if (!best || area < bestArea) {
+                best = &e;
+                bestArea = area;
+            }
+        }
+        if (best) {
+            best->inUse = true;
+            best->last = tick_;
+            return best->surface.get();
+        }
+        const SkImageInfo info = SkImageInfo::Make(bw, bh, colorType,
+                                                   kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
+        sk_sp<SkSurface> surface = parent->makeSurface(info);
+        if (!surface) return nullptr;
+        // shared targets outlive their first parent, whose address can be reused by a raster surface.
+        entries_.push_back({ctx ? nullptr : parent, ctx, colorType, surface, bw, bh, true, tick_});
         return entries_.back().surface.get();
     }
     void release(SkSurface* surface) {
@@ -1564,13 +1597,25 @@ class SiblingPool {
     }
     void dispose(SkSurface* parent) {
         entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
-                                      [&](const Entry& e) { return e.parent == parent; }),
+                                      [&](const Entry& e) { return !e.context && e.parent == parent; }),
+                       entries_.end());
+    }
+    void disposeContext(const void* context) {
+        entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
+                                      [&](const Entry& e) { return e.context == context; }),
                        entries_.end());
     }
 
   private:
+    static int bucketSize(int n) {
+        int b = 64;
+        while (b < n && b < 4096) b <<= 1;
+        return std::max(b, n);
+    }
     struct Entry {
         SkSurface* parent;
+        const void* context;
+        SkColorType colorType;
         sk_sp<SkSurface> surface;
         int w, h;
         bool inUse;
@@ -1582,7 +1627,7 @@ class SiblingPool {
 };
 
 SiblingPool patternTiles(3);
-SiblingPool symbolTargets(4);
+SiblingPool symbolTargets(8);
 
 constexpr double kMaxPatternTilePixels = 1024;
 
@@ -2674,7 +2719,8 @@ std::optional<SymbolRect> symbolRectOf(int slot, double scale) {
 }
 
 struct SymbolImageKey {
-    SkSurface* surface;
+    const void* context;
+    SkColorType colorType;
     std::vector<std::string> paths;
     std::vector<double> key;
     bool operator==(const SymbolImageKey&) const = default;
@@ -2684,7 +2730,8 @@ struct SymbolImageKeyPtrHash {
     size_t operator()(const SymbolImageKey* k) const {
         uint64_t h = 14695981039346656037ull;
         const auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
-        mix(reinterpret_cast<uintptr_t>(k->surface));
+        mix(reinterpret_cast<uintptr_t>(k->context));
+        mix(static_cast<uint64_t>(k->colorType));
         for (double v : k->key) {
             const double canonical = v == 0.0 ? 0.0 : v;
             uint64_t bits = 0;
@@ -2712,6 +2759,7 @@ struct SymbolImage {
 std::list<SymbolImage> symbolImageLru;
 std::unordered_map<const SymbolImageKey*, std::list<SymbolImage>::iterator,
                    SymbolImageKeyPtrHash, SymbolImageKeyPtrEq> symbolImageIndex;
+std::unordered_map<const void*, std::unordered_set<SkSurface*>> symbolContextSurfaces;
 double symbolImageBytes = 0;
 constexpr double kSymbolImageMaxBytes = 8 * 1024 * 1024;
 constexpr size_t kSymbolImageMaxCount = 256;
@@ -2765,25 +2813,32 @@ void drawSymbolImage(Draw& d, int slot, const ViewBox& root) {
         canvas->restore();
         return;
     }
-    std::vector<double> key{width, height, rect->packed.glyphScale, rect->stretchX, rect->referenceHeight, rect->packed.insets[0],
-                            rect->packed.insets[1]};
+    std::vector<double> key;
+    key.reserve(7 + layers.size() * 2);
+    key.insert(key.end(), {width, height, rect->packed.glyphScale, rect->stretchX, rect->referenceHeight,
+                           rect->packed.insets[0], rect->packed.insets[1]});
     for (const auto& layer : layers) {
         key.push_back(layer.get("opacity").number);
         key.push_back(layer.get("eraser").truthy() ? 1 : 0);
     }
     std::vector<std::string> pathData;
+    pathData.reserve(paths.size());
     for (const PathCache* path : paths) pathData.push_back(path->data);
-    SymbolImageKey lookup{d.frame.surface, std::move(pathData), std::move(key)};
+    const void* symbolContext = d.frame.surface ? peach_symbol::imageContext(d.frame.surface) : nullptr;
+    if (symbolContext) symbolContextSurfaces[symbolContext].insert(d.frame.surface);
+    const SkColorType symbolColorType =
+        d.frame.surface ? d.frame.surface->imageInfo().colorType() : kUnknown_SkColorType;
+    SymbolImageKey lookup{symbolContext, symbolColorType, std::move(pathData), std::move(key)};
     sk_sp<SkImage> image;
     if (const auto cached = symbolImageIndex.find(&lookup); cached != symbolImageIndex.end()) {
         symbolImageLru.splice(symbolImageLru.end(), symbolImageLru, cached->second);
         image = cached->second->image;
     } else {
         const int w = static_cast<int>(width), h = static_cast<int>(height);
-        SkSurface* targets[4] = {symbolTargets.acquire(d.frame.surface, w * 4, h * 4),
-                                 symbolTargets.acquire(d.frame.surface, w * 4, h * 4),
-                                 symbolTargets.acquire(d.frame.surface, w, h),
-                                 symbolTargets.acquire(d.frame.surface, w, h)};
+        SkSurface* targets[4] = {symbolTargets.acquireAtLeast(d.frame.surface, w * 4, h * 4),
+                                 symbolTargets.acquireAtLeast(d.frame.surface, w * 4, h * 4),
+                                 symbolTargets.acquireAtLeast(d.frame.surface, w, h),
+                                 symbolTargets.acquireAtLeast(d.frame.surface, w, h)};
         if (std::all_of(std::begin(targets), std::end(targets), [](SkSurface* s) { return s; })) {
             peach_symbol::input.assign(paths.size() * 3, 0);
             for (size_t i = 0; i < paths.size(); ++i) {
@@ -3589,8 +3644,18 @@ bool hasAny() { return !geo::shapeRegions.empty(); }
 void disposeSurface(SkSurface* surface) {
     patternTiles.dispose(surface);
     symbolTargets.dispose(surface);
+    if (!surface) return;
+    const void* ctx = peach_symbol::imageContext(surface);
+    if (!ctx) return;
+    const auto found = symbolContextSurfaces.find(ctx);
+    if (found != symbolContextSurfaces.end()) {
+        found->second.erase(surface);
+        if (!found->second.empty()) return;
+        symbolContextSurfaces.erase(found);
+    }
+    symbolTargets.disposeContext(ctx);
     for (auto it = symbolImageLru.begin(); it != symbolImageLru.end();) {
-        if (it->id.surface == surface) {
+        if (it->id.context == ctx) {
             auto next = std::next(it);
             dropSymbolImage(it);
             it = next;

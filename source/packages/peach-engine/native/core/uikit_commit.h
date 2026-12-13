@@ -13,6 +13,8 @@
 namespace peach_pixel_surface { struct Entry; }
 
 namespace peach_uikit {
+inline uint64_t readinessRevision = 0;
+
 // little-endian version, reserved, record count, then 8-byte aligned records
 // with a kind, payload size and generation-checked node handle
 inline constexpr uint16_t kVersion = 1;

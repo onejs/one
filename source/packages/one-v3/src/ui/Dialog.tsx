@@ -261,6 +261,7 @@ export function Root({
   const overlapRef = useRef<KeyboardOverlap>({ inset: 0, top: 0 })
   const occludedRef = useRef(0)
   const restingGapRef = useRef(0)
+  const liftRef = useRef(0)
   // the color of a sheet that rests on the bottom edge runs on under Safari's
   // toolbar while the sheet covers that edge. one docked onto a keyboard has the
   // keyboard over the toolbar, and floats again once the keyboard has gone
@@ -371,9 +372,11 @@ export function Root({
       // what the keyboard still covers of a sheet that can rise no further scrolls into view
       occludedRef.current = keyboard - lift
       scroller.style.setProperty('--one-sheet-occluded', `${occludedRef.current}px`)
-      if (instant) scroller.style.transition = 'none'
-      viewport.style.setProperty('--one-sheet-lift', `${lift}px`)
-      if (instant) {
+      const liftChanged = lift !== liftRef.current
+      liftRef.current = lift
+      if (instant && liftChanged) scroller.style.transition = 'none'
+      if (liftChanged) viewport.style.setProperty('--one-sheet-lift', `${lift}px`)
+      if (instant && liftChanged) {
         void scroller.offsetHeight
         scroller.style.transition = ''
       }
@@ -526,7 +529,21 @@ export function Root({
             const height = Math.min(sheetReach(scroller), scroller.scrollTop)
             scroller.style.setProperty('--one-sheet-visible-height', `${height}px`)
           }
-          layoutSheet(true)
+          if (overlapRef.current.inset > 0) {
+            layoutSheet(true)
+          } else {
+            lowestRef.current = Math.min(
+              Math.min(
+                sheetReach(scroller),
+                scroller.scrollHeight - scroller.clientHeight,
+              ),
+              ...Array.from(
+                scroller.querySelectorAll<HTMLElement>('[data-snap-point]'),
+                (marker) => marker.offsetTop,
+              ),
+            )
+            followScroll()
+          }
           enterSheet(sheetTravel(scroller), 0)
         } else {
           void animationsFinished(dialog).then(() => {
@@ -593,7 +610,7 @@ export function Root({
       endEditing(dialog, popup)
     }
     close()
-  }, [open, mounted, layoutSheet, tintToolbar, show])
+  }, [open, mounted, layoutSheet, followScroll, tintToolbar, show])
 
   // a presentation change while open keeps the content and moves the sheet to
   // its top detent
@@ -824,7 +841,9 @@ const SHEET_EXIT = { duration: 320, easing: spring(3.5) }
 // through an on-screen keyboard's rounded, translucent glass, under the browser's
 // toolbar or past a rubber-band overscroll. it is the panel's own bottom border,
 // transparent over its background, so the surface has no seam and needs no color
-const SHEET_BLEED = '100vh'
+// 420px covers any iOS keyboard + rubber-band overscroll + Safari bottom toolbar
+// without forcing WebKit to allocate a 200vh 3x-DPR GPU backing layer on every open
+const SHEET_BLEED = '420px'
 
 // the UA styles a modal dialog's ::backdrop, which inline style cannot reach.
 // a sheet rises above an on-screen keyboard by its lift. it rides `translate`,
@@ -922,12 +941,17 @@ export function Viewport({
   >
 }) {
   const context = useDialogContext('Viewport')
-  if (!context.mounted && !keepMounted) return null
+  // keep DIALOG_CSS (including @property rules) mounted once so opening and closing
+  // a sheet never invalidates the whole document's custom-property style cache in WebKit
+  const sheetStyles = (
+    <style href="one-ui-dialog" precedence="one-ui">
+      {DIALOG_CSS}
+    </style>
+  )
+  if (!context.mounted && !keepMounted) return sheetStyles
   return (
     <>
-      <style href="one-ui-dialog" precedence="one-ui">
-        {DIALOG_CSS}
-      </style>
+      {sheetStyles}
       {renderPart(
         'dialog',
         state(context),
@@ -1039,6 +1063,7 @@ const SHEET_SCROLLER: CSSProperties = {
   overscrollBehavior: 'contain',
   scrollSnapType: 'y mandatory',
   scrollbarWidth: 'none',
+  willChange: 'transform',
 }
 
 function length(point: number) {

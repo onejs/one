@@ -10,9 +10,8 @@ when it ends. The display stays on while any tag is active.
 
 On iOS it sets the app-wide `isIdleTimerDisabled` flag. On macOS it holds
 a `ProcessInfo` activity that blocks display and system idle sleep. On
-web it holds a screen wake lock. Android has no implementation: `One.KeepAwake`
-and `useKeepAwake` are missing there, so keep calls behind
-`process.env.ONE_PLATFORM`.
+Android it sets `FLAG_KEEP_SCREEN_ON` on the app's window. On web it holds a
+screen wake lock.
 
 ## Usage
 

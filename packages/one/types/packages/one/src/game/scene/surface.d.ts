@@ -30,6 +30,17 @@ export declare const SurfaceInput: d.WgslStruct<{
     emissive: d.Vec3f;
     occlusion: d.F32;
 }>;
+export declare const LightInput: d.WgslStruct<{
+    albedo: d.Vec3f;
+    normal: d.Vec3f;
+    view: d.Vec3f;
+    direction: d.Vec3f;
+    color: d.Vec3f;
+    shadow: d.F32;
+    roughness: d.F32;
+    metalness: d.F32;
+    world: d.Vec3f;
+}>;
 export declare const Surface: d.WgslStruct<{
     color: d.Vec4f;
     normal: d.Vec3f;

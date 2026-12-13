@@ -545,6 +545,8 @@ export type MaterialOptions = MaterialTextures & {
   vertex?: TgpuFn
   /** surface hook: (SurfaceInput) -> Surface */
   surface?: TgpuFn
+  /** light hook: (LightInput) -> vec3f, the light this surface reflects toward the eye from one directional, point or spot light; replaces the built-in physically based response. ambient, environment and shadows still come from the scene */
+  light?: TgpuFn
 }
 
 type MaterialHooks = { volume?: TgpuFn; liquid?: TgpuFn; ocean?: TgpuFn }
@@ -573,6 +575,7 @@ export type Material = MaterialTextures &
     sort: number
     vertex?: TgpuFn
     surface?: TgpuFn
+    light?: TgpuFn
     instances?: { source: number; place: TgpuFn }
     particles?: ParticleProgram
     gltf?: {
@@ -735,6 +738,7 @@ export function registerMaterial(
     sort: options.sort ?? 0,
     vertex: options.vertex,
     surface: options.surface,
+    light: options.light,
     ...hooks,
     gltf,
   }

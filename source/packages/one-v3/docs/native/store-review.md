@@ -9,8 +9,9 @@ completed task, at a moment that does not interrupt. It takes no arguments
 and needs no configuration.
 
 On iOS it calls StoreKit's review request in the active window scene. On
-web it does nothing. On macOS it rejects. Android and Linux have no
-implementation: `One.StoreReview` is missing there.
+Android it launches Google Play's in-app review flow, and rejects with
+`E_STORE_REVIEW` when Play is unavailable. On web it does nothing. On macOS
+it rejects. Linux has no implementation: `One.StoreReview` is missing there.
 
 ## Usage
 

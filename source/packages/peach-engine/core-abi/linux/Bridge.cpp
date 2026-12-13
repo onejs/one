@@ -1,4 +1,5 @@
 #include "Desktop.h"
+#include "PeachGI.h"
 #include "VectorText.h"
 
 #include "../core/bridge-commit.h"
@@ -2058,6 +2059,7 @@ napi_value install(napi_env env, napi_value exports) {
     napi_create_function(env, name, NAPI_AUTO_LENGTH, callback, host, &fn);
     napi_set_named_property(env, exports, name, fn);
   }
+  peach::gi::install(env, exports);
   return exports;
 }
 

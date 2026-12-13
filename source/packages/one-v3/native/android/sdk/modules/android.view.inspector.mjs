@@ -1,0 +1,11 @@
+import { javaClass } from 'one/android-runtime'
+export const InspectionCompanion = /* @__PURE__ */ javaClass("android.view.inspector.InspectionCompanion")
+export const InspectionCompanion_UninitializedPropertyMapException = /* @__PURE__ */ javaClass("android.view.inspector.InspectionCompanion$UninitializedPropertyMapException")
+export const InspectionCompanionProvider = /* @__PURE__ */ javaClass("android.view.inspector.InspectionCompanionProvider")
+export const IntFlagMapping = /* @__PURE__ */ javaClass("android.view.inspector.IntFlagMapping")
+export const PropertyMapper = /* @__PURE__ */ javaClass("android.view.inspector.PropertyMapper")
+export const PropertyMapper_PropertyConflictException = /* @__PURE__ */ javaClass("android.view.inspector.PropertyMapper$PropertyConflictException")
+export const PropertyReader = /* @__PURE__ */ javaClass("android.view.inspector.PropertyReader")
+export const PropertyReader_PropertyTypeMismatchException = /* @__PURE__ */ javaClass("android.view.inspector.PropertyReader$PropertyTypeMismatchException")
+export const StaticInspectionCompanionProvider = /* @__PURE__ */ javaClass("android.view.inspector.StaticInspectionCompanionProvider")
+export const WindowInspector = /* @__PURE__ */ javaClass("android.view.inspector.WindowInspector")

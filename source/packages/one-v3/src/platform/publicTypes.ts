@@ -20,6 +20,8 @@ export type {
   CameraFrame,
   CameraPictureOptions,
   CameraHandle,
+  CameraRecording,
+  CameraTake,
 } from './camera/types'
 export type {
   CanvasColorMode,

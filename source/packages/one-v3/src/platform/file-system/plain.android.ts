@@ -1,12 +1,8 @@
-import { callAndroidService } from '../androidService'
+import { callAndroidService, callAndroidServiceSync } from '../androidService'
 import { setFileSystemNative, type FileSystemHybrid } from './nativeDriver'
 import type { FileEncoding, FileEntry } from './contracts'
 
 type Reply<T> = { value: T } | { error: string }
-
-declare global {
-  function __peachCall<T>(op: 'androidFileSystem', method: string, args: string): Reply<T>
-}
 
 function unwrap<T>(reply: Reply<T>): T {
   if ('error' in reply) throw new Error(reply.error)
@@ -14,7 +10,7 @@ function unwrap<T>(reply: Reply<T>): T {
 }
 
 function sync<Result>(method: string, args: object = {}): Result {
-  return unwrap(__peachCall<Result>('androidFileSystem', method, JSON.stringify(args)))
+  return callAndroidServiceSync('FileSystem', method, args)
 }
 
 async function call<Result>(method: string, args?: object): Promise<Result> {

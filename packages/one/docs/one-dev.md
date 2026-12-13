@@ -18,7 +18,7 @@ one dev [options]
 
 --root <directory>    # project root (default: current directory)
 --port <number>       # port to listen on (0 picks an open port)
---target <target>     # ios-simulator | ios | macos | android | android-x86_64 (default: web)
+--target <target>     # ios-simulator | ios | macos | android (default: web)
 --device <id>         # simulator (default: the booted one), paired iPhone or ADB serial
 --provisioning-profile <file> # development profile for --target ios
 ```
@@ -50,14 +50,13 @@ To develop on macOS, run:
 one dev --target macos
 ```
 
-To develop on Android, set `ANDROID_HOME` to the Android SDK and run, on Linux x86_64 or an Apple Silicon Mac:
+To develop on Android, install the Android SDK with Android Studio (or set `ANDROID_HOME` to another SDK) and run, on Linux x86_64 or an Apple Silicon Mac:
 
 ```sh
-one dev --target android         # an arm64 device or emulator
-one dev --target android-x86_64  # an x86_64 emulator
+one dev --target android
 ```
 
-One uses the connected device or emulator, or starts the first emulator the SDK lists, and reaches the dev server through `adb reverse`. Until `native.app.android.applicationId` is set, the development app uses the identifier iOS derives from the app name.
+One uses the connected device or emulator, or starts the first emulator the SDK lists, builds for its ARM64 or x86_64 processor, and reaches the dev server through `adb reverse`. Until `native.app.android.applicationId` is set, the development app uses the identifier iOS derives from the app name.
 
 The first run downloads what the build needs, then opens the app. Leave the command running while you edit. Saving a file updates the open app. On iOS, editing an imported Swift module rebuilds and reinstalls the app. Restart the command after changing other native modules or app configuration.
 

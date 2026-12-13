@@ -217,7 +217,21 @@ export function View({
     // onReady: unsettled, then settled after a tick, then fired on a frame drawn after it
     let readiness: 'waiting' | 'settled' | 'fired' = 'waiting'
 
-    void prepareScene(element, world)
+    // the simulation and the browser renderer get the same rAF timestamp.
+    // share one deadline and leave room for jitter without accumulating drift.
+    let lastFrame = -1
+    let nextFrame = 0
+    let due = false
+    const frameDue = (time: number) => {
+      if (time === lastFrame) return due
+      lastFrame = time
+      const rate = qualityRef.current.frameRate
+      const interval = rate === 'display' || readiness !== 'fired' ? 0 : 1000 / rate
+      due = !interval || time >= nextFrame - interval / 4
+      if (due) nextFrame = (time - nextFrame > interval / 4 ? time : nextFrame) + interval
+      return due
+    }
+    void prepareScene(element, world, frameDue)
       .then(async (mount) => {
         if (!live) return
         world.advance(0)
@@ -304,18 +318,22 @@ export function View({
           reportFrames(0)
           if (world.needsFrame || !armWake()) wake()
         }
-        const tick = () => {
+        const tick = (time = performance.now()) => {
           if (!live) return
+          if (!frameDue(time)) {
+            frame = requestAnimationFrame(tick)
+            return
+          }
           readNativePointers(world, player)
           readInput?.(() => player(14))
-          const now = performance.now()
-          const delta = Math.min(0.1, (now - lastTickAt) / 1000)
-          lastTickAt = now
+          const stepStart = performance.now()
+          const delta = Math.min(0.1, (stepStart - lastTickAt) / 1000)
+          lastTickAt = stepStart
           // assets that land mid-tick reach systems (prefab spawns, material swaps) next advance
           const loadedBefore = readiness !== 'fired' && !worldAssetStatus(world).loading
           world.advanceFrame(delta)
           if (!live) return
-          const sim = performance.now() - now
+          const sim = performance.now() - stepStart
           const requested = player(13)
           if (requested && scene.requestNativeAssets(requested)) {
             syncAssetLifetimes()

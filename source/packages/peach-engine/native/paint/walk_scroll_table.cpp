@@ -208,12 +208,12 @@ double readerReach(int slot) {
     if ((bits & kPaintGlass) && !glassPrograms.localReader(slot, d[kWidth], d[kHeight], reach))
         return -1;
     if (bits & kPaintMaterial) {
-        if (slot >= static_cast<int>(materials.size())) return -1;
-        const auto& material = materials[slot];
-        if (material.flags & (kMaterialVariable | kMaterialCapture)) return -1;
-        if (!(material.flags & kMaterialWithinBounds))
-            reach = std::max(reach, std::ceil(3 * std::max(material.lightSigma, material.darkSigma) *
-                                            jsMin(1, material.amount / 100)));
+        const auto* material = materialRecord(slot);
+        if (!material) return -1;
+        if (material->flags & (kMaterialVariable | kMaterialCapture)) return -1;
+        if (!(material->flags & kMaterialWithinBounds))
+            reach = std::max(reach, std::ceil(3 * std::max(material->lightSigma, material->darkSigma) *
+                                            jsMin(1, material->amount / 100)));
     }
     return reach;
 }

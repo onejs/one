@@ -20,12 +20,17 @@ export function readEvents(
   events: PeachEvent[],
   codeOf = sharedCodeOf,
 ) {
+  let valuesChanged = false
   let at = offset
   const f = (offset: number) => v.getFloat64(at + offset, true)
   const u = (offset: number) => v.getUint32(at + offset, true)
   const point = (offset: number) => ({ x: f(offset), y: f(offset + 8) })
   for (let index = 0; index < count; index++, at += EVENT_BYTES) {
     const type = u(0)
+    if (type === EventType.valuesChanged) {
+      valuesChanged = true
+      continue
+    }
     if (type === 9) continue
     const base = {
       surface: u(4),
@@ -176,4 +181,5 @@ export function readEvents(
       if (state !== undefined) events.push({ ...base, type, state })
     }
   }
+  return valuesChanged
 }

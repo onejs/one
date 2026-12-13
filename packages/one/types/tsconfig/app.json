@@ -135,6 +135,18 @@
       "one/android/back": [
         "../packages/one/src/platform/back.android.d.ts"
       ],
+      "one/android/*": [
+        "../packages/one/native/android/sdk/types/*.d.ts"
+      ],
+      "one/android-runtime": [
+        "../packages/one/src/platform/sdk/androidRuntime.d.ts"
+      ],
+      "one/linux/*": [
+        "../packages/one/native/linux/gir/types/*.d.ts"
+      ],
+      "one/linux-runtime": [
+        "../packages/one/src/platform/sdk/linuxRuntime.d.ts"
+      ],
       "one/ios/web-view": [
         "../packages/one/src/platform/WebView.ios.d.ts"
       ],

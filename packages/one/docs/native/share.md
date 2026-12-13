@@ -5,10 +5,9 @@ description: Share text, links, and files through the system share sheet, and le
 
 `One.Share.share` opens the system share sheet with any mix of text, links,
 and files, and resolves once people finish or cancel. On iOS it is
-`UIActivityViewController`, on macOS the system share picker, and on web
-`navigator.share`. Android and Linux have no implementation: `One.Share` is
-missing there. On Android, `One.openShare` (see below) shares text and a
-link.
+`UIActivityViewController`, on macOS the system share picker, on Android
+the system chooser for `ACTION_SEND`, and on web `navigator.share`. Linux
+has no implementation: `One.Share` is missing there.
 
 Use it to share files, or when you need to know the outcome.
 For a quick message and link, `One.openShare` on

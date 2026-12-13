@@ -26,6 +26,7 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { brotliCompress, constants } from 'node:zlib'
 import { projectRouteKey } from '@one/route-manifest'
+import { nativeLoaderFile } from '@one/route-manifest/loaders'
 import { build } from 'bun'
 import { createBunPlugin } from './bun'
 import { bunExecutable, bunEnvironment } from './bunProcess'
@@ -354,6 +355,8 @@ const getSetupPromise=${setupPromise};
   const loaderPaths = new Set<string>()
   const compressedPaths = new Set<string>()
   const compressHtml = !staticExport && options.target !== 'workerd'
+  // native clients read each static loader from a JSON twin
+  const native = options.oneOptions.native !== false
   const localFile = (file: string) => JSON.stringify(frameworkModule(file))
   const spaHtml = new Map<string, string>()
   const client = options.client
@@ -413,7 +416,7 @@ const worker=process.connected;
 if(worker)process.once('disconnect',()=>process.exit(1));
 const jobs=worker?await Bun.stdin.json():undefined;
 const info=JSON.parse(await readFile(join(import.meta.dir,'build-info.json'),'utf8'));
-const options={assets:join(import.meta.dir,'assets'),info,pages,compressHtml:${compressHtml},createRenderer:createServerApp,runWithAsyncLocalContext:runWithResponseHeaders};
+const options={assets:join(import.meta.dir,'assets'),info,pages,compressHtml:${compressHtml},native:${native},createRenderer:createServerApp,runWithAsyncLocalContext:runWithResponseHeaders};
 ${serverSetup ? 'await getSetupPromise();' : ''}
 if(worker){
   await renderStaticPagesInWorker(options,jobs);
@@ -475,9 +478,12 @@ process.exit(0);`
       const artifacts: StaticArtifacts = JSON.parse(
         await readFile(join(scratch, 'manifest.json'), 'utf8'),
       )
+      const loaders = Object.keys(artifacts.loaders).flatMap((path) =>
+        native ? [path, nativeLoaderFile(path)] : [path],
+      )
       const paths = new Set([
         ...Object.values(artifacts.routeMap),
-        ...Object.keys(artifacts.loaders),
+        ...loaders,
         ...(artifacts.sitemap ? [artifacts.sitemap] : []),
       ])
       if (compressHtml) {
@@ -499,8 +505,7 @@ process.exit(0);`
       }
       Object.assign(info.loaders, artifacts.loaders)
       Object.assign(info.routeMap, artifacts.routeMap)
-      for (const path of Object.keys(artifacts.loaders))
-        loaderPaths.add(join(directory, path))
+      for (const path of loaders) loaderPaths.add(join(directory, path))
     } finally {
       await rm(scratch, { recursive: true, force: true })
     }
@@ -561,36 +566,38 @@ process.exit(0);`
       compressedPaths.add(assetPath(input))
     }
     // the encoded copies are written beside the server bundle below
+    const brotliCores = Math.min(
+      16,
+      Number(process.env.TM_EXEC_CPU_CORES || process.env.CONTRAST_HEAVY_CPU_CORES) ||
+        availableParallelism(),
+    )
     compressAssets = () => {
       let next = 0
       return Promise.all(
-        Array.from(
-          { length: Math.min(availableParallelism(), files.length) },
-          async () => {
-            for (let input = files[next++]; input; input = files[next++]) {
-              const html = spaHtml.get(input)
-              const bytes = html ?? (await readFile(input))
-              // past 64 KiB, quality 11 takes over twice quality 10's time for ~2% fewer bytes
-              const large = bytes.length >= 64 * 1024
-              const quality =
-                html !== undefined
-                  ? 11
-                  : startup.has(assetPath(input))
-                    ? large
-                      ? 10
-                      : 11
-                    : large && /\.m?js$/.test(input)
-                      ? 8
-                      : 5
-              const encoded = await compress(bytes, {
-                params: {
-                  [constants.BROTLI_PARAM_QUALITY]: quality,
-                },
-              })
-              await writeFile(input + '.br', encoded)
-            }
-          },
-        ),
+        Array.from({ length: Math.min(brotliCores, files.length) }, async () => {
+          for (let input = files[next++]; input; input = files[next++]) {
+            const html = spaHtml.get(input)
+            const bytes = html ?? (await readFile(input))
+            // past 64 KiB, quality 11 takes over twice quality 10's time for ~2% fewer bytes
+            const large = bytes.length >= 64 * 1024
+            const quality =
+              html !== undefined
+                ? 11
+                : startup.has(assetPath(input))
+                  ? large
+                    ? 10
+                    : 11
+                  : large && /\.m?js$/.test(input)
+                    ? 8
+                    : 5
+            const encoded = await compress(bytes, {
+              params: {
+                [constants.BROTLI_PARAM_QUALITY]: quality,
+              },
+            })
+            await writeFile(input + '.br', encoded)
+          }
+        }),
       )
     }
     // the server may run on node, so content types come from the build: the client output

@@ -31,6 +31,12 @@ const accepted: readonly (string | RegExp)[] = [
   /sk_personal_data/,
 ]
 
+// case-insensitive superset pre-filter so clean files do 1 scan instead of 13.
+const anySecretPattern = new RegExp(
+  secretPatterns.map(([, pattern]) => `(?:${pattern.source})`).join('|'),
+  'i',
+)
+
 export async function scanBundleForSecrets(
   root: string,
   safePatterns: (string | RegExp)[] = [],
@@ -43,19 +49,38 @@ export async function scanBundleForSecrets(
           return pattern.test(value)
         },
   )
-  const findings: { file: string; line: number; label: string }[] = []
   const entries = await readdir(root, { recursive: true, withFileTypes: true })
+  const candidatePaths: string[] = []
   for (const entry of entries) {
     if (!entry.isFile() || !/\.(?:[cm]?js(?:\.map)?|html)$/.test(entry.name)) continue
-    const path = join(entry.parentPath, entry.name)
-    const contents = await readFile(path, 'utf8')
-    for (const [label, pattern] of secretPatterns) {
-      for (const match of contents.matchAll(pattern)) {
-        if (matchesSafePattern.some((accept) => accept(match[0]))) continue
-        const line = (contents.slice(0, match.index).match(/\n/g)?.length ?? 0) + 1
-        findings.push({ file: relative(root, path), line, label })
-      }
-    }
+    candidatePaths.push(join(entry.parentPath, entry.name))
   }
-  return findings
+  const perFile: { file: string; line: number; label: string }[][] = new Array(
+    candidatePaths.length,
+  )
+  let next = 0
+  await Promise.all(
+    Array.from({ length: Math.min(16, candidatePaths.length) }, async () => {
+      while (next < candidatePaths.length) {
+        const index = next++
+        const path = candidatePaths[index]!
+        const contents = await readFile(path, 'utf8')
+        if (!anySecretPattern.test(contents)) {
+          perFile[index] = []
+          continue
+        }
+        const fileFindings: { file: string; line: number; label: string }[] = []
+        const rel = relative(root, path)
+        for (const [label, pattern] of secretPatterns) {
+          for (const match of contents.matchAll(pattern)) {
+            if (matchesSafePattern.some((accept) => accept(match[0]))) continue
+            const line = (contents.slice(0, match.index).match(/\n/g)?.length ?? 0) + 1
+            fileFindings.push({ file: rel, line, label })
+          }
+        }
+        perFile[index] = fileFindings
+      }
+    }),
+  )
+  return perFile.flat()
 }

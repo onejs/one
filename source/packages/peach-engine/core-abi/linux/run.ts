@@ -131,6 +131,7 @@ type LinuxAddon = {
   setColorScheme(scheme: string): void
   imageSize(bytes: Uint8Array): [width: number, height: number]
   close(): void
+  gi(namespace: string, version: string, name: string): unknown
 }
 
 const [appId, title] = process.argv.slice(2)
@@ -598,6 +599,7 @@ Object.assign(globalThis, {
     }
   },
   peachLinuxAttachRoot: native.attachRoot,
+  __oneGI: native.gi,
 })
 
 function applyCommands(id: string, state: unknown, structure: number) {

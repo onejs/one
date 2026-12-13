@@ -25,6 +25,7 @@ import { hdrFormat, PostStack } from './post'
 import { resolveQuality, type Quality, type ResolvedQuality } from './quality'
 import {
   attributeStride,
+  LightInput,
   packVertexAttributes,
   Surface,
   SurfaceInput,
@@ -349,12 +350,12 @@ fn envSky(d: vec3f) -> vec3f {
   return select(mix(frame.skyHorizon.rgb, frame.skyGround.rgb, sqrt(min(-d.y, 1.0))), mix(frame.skyHorizon.rgb, frame.skyZenith.rgb, smoothstep(0.0, 0.68, d.y)), d.y >= 0.0);
 }
 
-fn envLight(d: vec3f, spread: f32, world: vec3f) -> vec3f {
+fn filteredSky(d: vec3f, spread: f32) -> vec3f {
   ${
     environment
       ? `
   if (environment.skybox.w > 0.0 || environment.rayleigh.w > 0.0) {
-    return probeLight(world, d, spread, environmentSky(d, envSky(d), spread)) * frame.displayParams.x;
+    return environmentSky(d, envSky(d), spread);
   }
   `
       : ''
@@ -371,7 +372,19 @@ fn envLight(d: vec3f, spread: f32, world: vec3f) -> vec3f {
       weight += cos(a);
     }
   }
-  return ${environment ? 'probeLight(world, d, spread, sum / weight)' : 'sum / weight'} * frame.displayParams.x;
+  return sum / weight;
+}
+
+fn envLight(d: vec3f, spread: f32, world: vec3f) -> vec3f {
+  ${
+    environment
+      ? `
+  let probe = probeLight(world, d, spread);
+  if (probe.a >= 1.0) { return probe.rgb * frame.displayParams.x; }
+  return mix(filteredSky(d, spread), probe.rgb, probe.a) * frame.displayParams.x;
+  `
+      : 'return filteredSky(d, spread) * frame.displayParams.x;'
+  }
 }
 
 var<private> transmissionBase: vec3f;
@@ -534,8 +547,9 @@ fn finish(rgb: vec3f, world: vec3f) -> vec3f {
     let dl = frame.dirLights[i];
     let l = dl.dirIlluminance.xyz;
     let shadow = select(1.0, sampleDirectionalShadow(in.world, sn), i == 0u && receivesShadow);
-    let lux = dl.colorAngular.rgb * dl.dirIlluminance.w * shadow;
-    radiance += evalBrdf(albedo, sn, view, l, roughness, metalness, lux);
+    let color = dl.colorAngular.rgb * dl.dirIlluminance.w;
+    let lux = color * shadow;
+    radiance += shadeLight(albedo, sn, view, l, color, shadow, roughness, metalness, in.world);
     if (coat > 0.0) { coated += coatSpecular(n, view, l, coatRoughness, lux); }
   }
 
@@ -577,8 +591,9 @@ fn finish(rgb: vec3f, world: vec3f) -> vec3f {
         let tileIdx = select(shadowSlot - 1u + cubeFaceIndex(-l), shadowSlot - 1u, kind == 1u);
         shadow = sampleAtlasShadow(tileIdx, in.world, sn);
       }
-      let lux = light.colorIntensity.rgb * (light.colorIntensity.w / (4.0 * PI)) * atten * spot * shadow;
-      radiance += evalBrdf(albedo, sn, view, l, roughness, metalness, lux);
+      let color = light.colorIntensity.rgb * (light.colorIntensity.w / (4.0 * PI)) * atten * spot;
+      let lux = color * shadow;
+      radiance += shadeLight(albedo, sn, view, l, color, shadow, roughness, metalness, in.world);
       if (coat > 0.0) { coated += coatSpecular(n, view, l, coatRoughness, lux); }
     }
   }
@@ -1111,6 +1126,13 @@ fn placeVertex(in: VertexIn, instance: u32) -> Placed {
 }
 ${maps?.declarations ?? ''}
 ${maps?.normalFunction ?? ''}
+fn shadeLight(albedo: vec3f, n: vec3f, v: vec3f, l: vec3f, color: vec3f, shadow: f32, roughness: f32, metalness: f32, world: vec3f) -> vec3f {
+  return ${
+    material.light
+      ? 'userLight(LightInput(albedo, n, v, l, color, shadow, roughness, metalness, world))'
+      : 'evalBrdf(albedo, n, v, l, roughness, metalness, color * shadow)'
+  };
+}
 fn materialVertex(in: VertexIn, placed: Placed, custom: vec4f) -> VertexOutput {
   return ${
     material.vertex
@@ -1156,6 +1178,7 @@ ${reflectionBound && liquid ? (ocean ? oceanShadeWGSL : material.liquid ? liquid
     material.liquid,
     material.ocean,
     material.surface,
+    material.light,
     ...(maps?.maps.flatMap(({ slot }) => [slot?.texture, slot?.sampler]) ?? []),
   ]
   const entries = resolvedModules.get(template) ?? []
@@ -1166,6 +1189,7 @@ ${reflectionBound && liquid ? (ocean ? oceanShadeWGSL : material.liquid ? liquid
     externals: {
       Surface,
       SurfaceInput,
+      LightInput,
       VertexInput,
       VertexOutput,
       ...(material.vertex && { userVertex: material.vertex }),
@@ -1174,6 +1198,7 @@ ${reflectionBound && liquid ? (ocean ? oceanShadeWGSL : material.liquid ? liquid
       liquidSurface: material.liquid ?? identityHooks.liquid,
       oceanShoal: material.ocean ?? identityHooks.ocean,
       userSurface: material.surface ?? defaultSurfaceHook,
+      ...(material.light && { userLight: material.light }),
     },
     template,
   })
@@ -1508,7 +1533,7 @@ export class Renderer {
     })
 
     this.clusterParamsBuffer = device.createBuffer({
-      size: 96,
+      size: 112,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     })
     this.clusterCountsBuffer = device.createBuffer({

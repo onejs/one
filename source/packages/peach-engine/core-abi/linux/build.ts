@@ -97,7 +97,7 @@ run(process.execPath, [join(here, '../closure/build.ts'), 'native', 'library'], 
   PEACH_CLOSURE_OUT: coreOutput,
   ...(sanitize ? { PEACH_SANITIZE: sanitize } : {}),
 })
-linkLinuxHost({
+await linkLinuxHost({
   output,
   coreArchive: join(coreOutput, 'native/libpeach-core.a'),
   skia,

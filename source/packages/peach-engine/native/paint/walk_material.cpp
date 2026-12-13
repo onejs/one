@@ -569,8 +569,9 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
     if (capture && !m.group.empty()) {
         if (divisor == 1.0) {
             for (const auto& [otherSlot, ov] : variableBlurs) {
-                if (otherSlot == slot || otherSlot >= static_cast<int>(materials.size())) continue;
-                const auto& om = materials[otherSlot];
+                const auto* omPtr = otherSlot == slot ? nullptr : materialRecord(otherSlot);
+                if (!omPtr) continue;
+                const auto& om = *omPtr;
                 if (om.group != m.group || ov.factor != factor) continue;
                 const double* oa = dark ? ov.dark : ov.light;
                 const bool oFillOn = std::fabs(oa[0]) + std::fabs(oa[1]) + std::fabs(oa[2]) > 0;
@@ -655,10 +656,10 @@ sk_sp<SkImageFilter> isolatedCssBackdrop(const CssBlendBackdrop* isolation,
 // live surface, so no record holds it
 void paintMaterial(Walk& walk, int slot, double x, double y, double w, double h,
                    FilterRecord* foreground) {
-    if (slot >= static_cast<int>(materials.size()) ||
-        (!materials[slot].effect && !materials[slot].cssBackdrop))
+    auto* mPtr = materialRecord(slot);
+    if (!mPtr || (!mPtr->effect && !mPtr->cssBackdrop))
         peach_fatal("a material box without its record");
-    MaterialRecord& m = materials[slot];
+    MaterialRecord& m = *mPtr;
     if (m.laneRadius) {
         const double radius = doubles(slot)[kRadii];
         m.radius = std::isfinite(radius) ? radius : 0;
@@ -1295,15 +1296,11 @@ extern "C" void peach_scene_set_css_filter(int slot, int count) {
 }
 
 extern "C" void peach_scene_set_css_backdrop_filter(int slot, int count) {
-    if (slot >= static_cast<int>(materials.size())) {
-        if (!count) return;
-        materials.resize(slot + 1);
-    }
-    auto& material = materials[slot];
     if (!count) {
-        if (material.cssBackdrop) material = {};
+        if (auto* mat = materialRecord(slot); mat && mat->cssBackdrop) clearMaterialRecord(slot);
         return;
     }
+    auto& material = ensureMaterialRecord(slot);
     material = {};
     material.cssBackdrop = std::make_unique<FilterRecord>();
     applyFilterInput(*material.cssBackdrop, count);
@@ -1312,15 +1309,16 @@ extern "C" void peach_scene_set_css_backdrop_filter(int slot, int count) {
 }
 
 static FilterRecord* cssFilterPaintRecord(int32_t slot, bool backdrop) {
-    if (backdrop)
-        return static_cast<size_t>(slot) < materials.size() ? materials[slot].cssBackdrop.get() : nullptr;
+    if (backdrop) {
+        auto* mat = materialRecord(slot);
+        return mat ? mat->cssBackdrop.get() : nullptr;
+    }
     return static_cast<size_t>(slot) < filters.size() && filters[slot].css ? &filters[slot] : nullptr;
 }
 
 static void installCssFilterMotion(int32_t slot, bool backdrop, FilterRecord&& record) {
     if (backdrop) {
-        if (static_cast<size_t>(slot) >= materials.size()) materials.resize(slot + 1);
-        auto& material = materials[slot];
+        auto& material = ensureMaterialRecord(slot);
         material = {};
         material.cssBackdrop = std::make_unique<FilterRecord>(std::move(record));
         material.lightSigma = material.darkSigma = filterReach(*material.cssBackdrop, slot) / 3;
@@ -1378,7 +1376,10 @@ static void interpolateFilterOps(std::vector<FilterOp>& ops, const std::vector<F
 static bool filterMotionSampled(FilterRecord& record, int32_t slot, bool backdrop) {
     record.built = false;
     record.active = !record.ops.empty();
-    if (backdrop) materials[slot].lightSigma = materials[slot].darkSigma = filterReach(record, slot) / 3;
+    if (backdrop) {
+        if (auto* mat = materialRecord(slot))
+            mat->lightSigma = mat->darkSigma = filterReach(record, slot) / 3;
+    }
     return !record.ops.empty();
 }
 
@@ -1409,7 +1410,7 @@ bool peach_paint::sampleCssFilterTransition(int32_t slot, bool backdrop, double 
         record->ops = std::move(transition.to);
         record->transition.reset();
         if (record->ops.empty()) {
-            if (backdrop) materials[slot] = {};
+            if (backdrop) clearMaterialRecord(slot);
             else setForegroundFilter(slot, 0);
             return false;
         }
@@ -1566,8 +1567,9 @@ bool readPaintMaterial(int slot) {
     const double sigma = peach_style_store::backdropSigma(slot);
     const uint32_t pbits = styleFacts(slot).policyBits;
     const bool blurs = sigma > 0;
+    auto* existingMat = materialRecord(slot);
     if (!blurs && !(pbits & (kPolicyBackdropGroupCapture | kPolicyTenantBlur)) &&
-        (slot >= static_cast<int>(materials.size()) || !(materials[slot].flags & kMaterialVariable)))
+        (!existingMat || !(existingMat->flags & kMaterialVariable)))
         return false;
     const auto& material = policyStyle(slot,"_uiBlurMaterial");
     const auto& light = material.get("light");
@@ -1581,10 +1583,9 @@ bool readPaintMaterial(int slot) {
         !capture.text.empty();
     const bool plain = !material.truthy();
     const bool usesVariableBlur = blurs && !plain && variable.truthy();
-    if (!usesVariableBlur && slot < static_cast<int>(materials.size()) &&
-        (materials[slot].flags & kMaterialVariable)) {
+    if (!usesVariableBlur && existingMat && (existingMat->flags & kMaterialVariable)) {
         if (!variableBlurs.empty()) variableBlurs.erase(slot);
-        materials[slot].flags &= ~kMaterialVariable;
+        existingMat->flags &= ~kMaterialVariable;
     }
 #ifdef PEACH_GUEST
     constexpr bool tenant = false;
@@ -1615,8 +1616,7 @@ bool readPaintMaterial(int slot) {
          dark.elements.size() != kMaterialRecipe ||
          (matrix.defined() && (matrix.kind != kArray || matrix.elements.size() != 20))))
         peach_fatal("a blur material without its recipe");
-    if (slot >= static_cast<int>(materials.size())) materials.resize(slot + 1);
-    auto& record = materials[slot];
+    auto& record = ensureMaterialRecord(slot);
     record.lastOutputImageId = 0;
     record.effect = uiMaterialEffect();
     record.colorFilter = nullptr;

@@ -8,16 +8,23 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { unzipSync, zipSync } from 'fflate'
 import { readCoreABI } from '../apple/runtime'
 import { nativeSkiaAndroidNdk, nativeSkiaLibraries } from '../closure/nativeSkia'
 import { androidEffectArchives } from './archive-inputs'
-import { androidHostJavaSources, androidNoNativeSources } from './host-apk'
+import {
+  androidHostJavaSources,
+  androidLinkedServices,
+  androidNoNativeSources,
+  type AndroidLinked,
+} from './host-apk'
 import { compileAndroidHostClasses } from './host-classes'
 import { linkAndroidHost } from './link-host'
 import { restoreLinuxVMKernel } from './linux-vm/kernel'
@@ -34,6 +41,8 @@ import {
   restoreAndroidBunEngine,
 } from './prepare-bun-engine'
 import { androidABI, androidHostKey, writeAndroidRuntime } from './runtime'
+import { androidSdk } from './sdk'
+import { androidServiceLibraries } from './service-inputs'
 
 const repo = resolve(import.meta.dirname, '../../../..')
 const { positionals, values } = parseArgs({
@@ -51,8 +60,7 @@ if ((target !== 'android' && target !== 'android-x86_64') || !values.out)
     'usage: produce-runtime.ts <android|android-x86_64> --out <slice> [--work <dir>] [--engine <dir>] [--react-native]',
   )
 const reactNative = values['react-native']
-const sdk = process.env.ANDROID_HOME
-if (!sdk) throw new Error('source the Android SDK environment first')
+const sdk = androidSdk()
 const work = resolve(values.work ?? values.out + '.work')
 const abi = androidABI(target)
 const ndk = process.env.ANDROID_NDK_ROOT ?? join(sdk, 'ndk', androidBunNdk)
@@ -99,44 +107,6 @@ const enginePromise = values.engine
   : restoreAndroidBunEngine(target)
 
 const nativePromise = (async () => {
-  await runAsync(join(import.meta.dirname, '../closure/prepare-native.ts'), target)
-  await runAsync(join(import.meta.dirname, '../closure/build.ts'), target, 'library')
-  const engine = await enginePromise
-  const libraries = process.env.PEACH_CLOSURE_LIBS ?? nativeSkiaLibraries(target)
-  const linkNdk = nativeSkiaAndroidNdk(libraries)
-  const arch = target === 'android' ? 'aarch64' : 'x86_64'
-  const compiler = join(
-    linkNdk,
-    'toolchains/llvm/prebuilt',
-    process.platform === 'darwin' ? 'darwin-x86_64' : 'linux-x86_64',
-    'bin',
-    `${arch}-linux-android29-clang++`,
-  )
-  await runAsync(
-    join(import.meta.dirname, '../markdown/build.ts'),
-    'android',
-    join(core, target, 'markdown'),
-    compiler,
-  )
-  const features = ['drawing']
-  const hosts: Record<string, string> = {}
-  await Promise.all(
-    [[], features].map(async (set) => {
-      const key = androidHostKey(set)
-      const inputs = join(work, 'host-' + key)
-      await linkAndroidHost({
-        target,
-        corePath: join(core, target),
-        bunLibrary: join(engine, 'libbun.so'),
-        jscHeaders: join(engine, 'jsc'),
-        embedHeaders: engine,
-        inputs,
-        drawing: set.includes('drawing'),
-        markdownReady: true,
-      })
-      hosts[key] = join(inputs, 'lib', abi, 'libpeach.so')
-    }),
-  )
   const repoRequire = createRequire(join(repo, 'package.json'))
   const nitroRoot = dirname(
     repoRequire.resolve('react-native-nitro-modules/package.json'),
@@ -146,7 +116,8 @@ const nativePromise = (async () => {
     version: repoRequire('react-native-nitro-modules/package.json').version,
     reactNative: repoRequire('react-native/package.json').version,
   }
-  const built = await buildAndroidNitroPackages({
+  // Nitro's Gradle/CMake build is independent of core Skia and host linking; overlap it.
+  const nitroBuiltPromise = buildAndroidNitroPackages({
     app: repo,
     roots: [],
     nitro: nitroRoot,
@@ -155,6 +126,51 @@ const nativePromise = (async () => {
     ndk,
     work,
   })
+  const coreAndHostsPromise = (async () => {
+    await runAsync(join(import.meta.dirname, '../closure/prepare-native.ts'), target)
+    await runAsync(join(import.meta.dirname, '../closure/build.ts'), target, 'library')
+    const engine = await enginePromise
+    const libraries = process.env.PEACH_CLOSURE_LIBS ?? nativeSkiaLibraries(target)
+    const linkNdk = nativeSkiaAndroidNdk(libraries)
+    const arch = target === 'android' ? 'aarch64' : 'x86_64'
+    const compiler = join(
+      linkNdk,
+      'toolchains/llvm/prebuilt',
+      process.platform === 'darwin' ? 'darwin-x86_64' : 'linux-x86_64',
+      'bin',
+      `${arch}-linux-android29-clang++`,
+    )
+    await runAsync(
+      join(import.meta.dirname, '../markdown/build.ts'),
+      'android',
+      join(core, target, 'markdown'),
+      compiler,
+    )
+    const features = ['drawing']
+    const hosts: Record<string, string> = {}
+    await Promise.all(
+      [[], features].map(async (set) => {
+        const key = androidHostKey(set)
+        const inputs = join(work, 'host-' + key)
+        await linkAndroidHost({
+          target,
+          corePath: join(core, target),
+          bunLibrary: join(engine, 'libbun.so'),
+          jscHeaders: join(engine, 'jsc'),
+          embedHeaders: engine,
+          inputs,
+          drawing: set.includes('drawing'),
+          markdownReady: true,
+        })
+        hosts[key] = join(inputs, 'lib', abi, 'libpeach.so')
+      }),
+    )
+    return { engine, compiler, features, hosts }
+  })()
+  const [{ engine, compiler, features, hosts }, built] = await Promise.all([
+    coreAndHostsPromise,
+    nitroBuiltPromise,
+  ])
   const link = join(work, 'nitro-link')
   mkdirSync(link, { recursive: true })
   for (const [library, archive] of [
@@ -190,26 +206,72 @@ const runtimeArchives = reactNative
   ? reactNativeArchives(archives, nitroArchives)
   : archives
 const { api, tools } = sdkTools(37)
-const classes = compileAndroidHostClasses({
-  sources: androidHostJavaSources({
-    oneActivity: false,
-    reactActivity: reactNative,
-    plainPush: false,
-    languageModel: false,
-  }),
-  stub: androidNoNativeSources,
-  jars: runtimeArchives.filter((file) => extname(file) === '.jar'),
-  archives: runtimeArchives.filter((file) => extname(file) === '.aar'),
-  api,
-  tools,
-  output: join(work, 'host.jar'),
-})
+const unlinked: AndroidLinked = {
+  billing: false,
+  review: false,
+  camera: false,
+  video: false,
+  push: false,
+  languageModel: false,
+  maps: false,
+  integrity: false,
+}
+const hostClasses = (
+  linked: AndroidLinked,
+  libraries: readonly string[],
+  outputs: { file: string; classes: RegExp }[],
+) =>
+  compileAndroidHostClasses({
+    sources: androidHostJavaSources({
+      oneActivity: false,
+      reactActivity: reactNative,
+      linked,
+    }),
+    stub: androidNoNativeSources(unlinked),
+    jars: libraries.filter((file) => extname(file) === '.jar'),
+    archives: libraries.filter((file) => extname(file) === '.aar'),
+    api,
+    tools,
+    outputs,
+  })
+const services = Object.fromEntries(
+  androidLinkedServices.map(({ name }) => [
+    name,
+    {
+      linked: join(work, `host-${name}-linked.jar`),
+      unlinked: join(work, `host-${name}-unlinked.jar`),
+    },
+  ]),
+)
+const serviceClasses = (state: 'linked' | 'unlinked') =>
+  androidLinkedServices.map((service) => ({
+    file: services[service.name]![state],
+    classes: service.classes,
+  }))
+const classes = join(work, 'host.jar')
+hostClasses(unlinked, runtimeArchives, [
+  ...serviceClasses('unlinked'),
+  { file: classes, classes: /^/ },
+])
+// the linked classes compile against the libraries an app's build resolves to link them
+hostClasses(
+  { ...unlinked, push: true, languageModel: true, maps: true, integrity: true },
+  await androidServiceLibraries(
+    androidLinkedServices.map((service) => service.library),
+    runtimeArchives,
+  ),
+  serviceClasses('linked'),
+)
 
 const { bun: compiler, sysroot, emulator } = androidBunCompilerFiles(engine, target)
 const sysrootFiles = readdirSync(sysroot, { recursive: true, encoding: 'utf8' })
   .filter((file) => statSync(join(sysroot, file)).isFile())
   .sort()
-for (const file of [...Object.values(hosts), classes])
+for (const file of [
+  ...Object.values(hosts),
+  classes,
+  ...Object.values(services).flatMap(({ linked, unlinked }) => [linked, unlinked]),
+])
   if (!existsSync(file)) throw new Error('Android runtime input missing: ' + file)
 console.log(
   writeAndroidRuntime(values.out, {
@@ -224,6 +286,7 @@ console.log(
     sysrootFiles,
     hosts,
     classes,
+    services,
     archives: runtimeArchives,
     nitro,
     features: [...features, 'bundledAssets', ...(reactNative ? ['reactNative'] : [])],
@@ -267,12 +330,16 @@ function reactNativeArchives(plain: string[], nitro: string[]) {
 // prefab carries C++ headers for native builds against the library; app Nitro packages
 // build against their own node_modules, and a release ships no source
 function withoutPrefab(file: string) {
-  const entries = execFileSync('unzip', ['-Z1', file], { encoding: 'utf8' }).split('\n')
-  if (!entries.some((entry) => entry.startsWith('prefab/'))) return file
+  const entries = unzipSync(readFileSync(file))
+  const keys = Object.keys(entries)
+  if (!keys.some((entry) => entry.startsWith('prefab/'))) return file
+  const filtered: Record<string, Uint8Array> = {}
+  for (const key of keys) {
+    if (!key.startsWith('prefab/')) filtered[key] = entries[key]!
+  }
   const copy = join(work, 'react-native-archives', basename(file))
   mkdirSync(dirname(copy), { recursive: true })
-  copyFileSync(file, copy)
-  execFileSync('zip', ['-q', '-d', copy, 'prefab/*'])
+  writeFileSync(copy, zipSync(filtered, { level: 6 }))
   return copy
 }
 

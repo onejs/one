@@ -1,4 +1,4 @@
-import { callAndroidService } from '../platform/androidService'
+import { callAndroidService, callAndroidServiceSync } from '../platform/androidService'
 import type { UpdatesDriver } from '../platform/updates/nativeUpdates'
 import type { OneUpdatesManifest } from './contract'
 
@@ -30,20 +30,12 @@ interface Manifest extends OneUpdatesManifest {
   format: string
 }
 
-type Reply<T> = { value: T } | { error: string }
-
-declare global {
-  function __peachCall<T>(op: 'androidFileSystem', method: string, args: string): Reply<T>
-}
-
 const format = 'one-android-source-v1'
 const contentHash = /^[A-Za-z0-9_-]{43}$/
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 function files<T>(method: string, args: object): T {
-  const reply = __peachCall<T>('androidFileSystem', method, JSON.stringify(args))
-  if ('error' in reply) throw new Error(reply.error)
-  return reply.value
+  return callAndroidServiceSync('FileSystem', method, args)
 }
 
 function readText(uri: string) {
@@ -391,7 +383,10 @@ function createAndroidUpdates(config: Config) {
       const record = state.records[running.id]
       save({
         ...state,
-        records: { ...state.records, [running.id]: { ...record, proven: true } },
+        records: {
+          ...state.records,
+          [running.id]: { ...record, proven: true },
+        },
         launching: null,
       })
       reap()

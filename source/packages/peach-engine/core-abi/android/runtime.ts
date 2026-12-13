@@ -21,7 +21,7 @@ import {
 } from '@one/native-engine/json'
 import { oneRuntimePackageName } from '@one/native-engine/native-release'
 
-const runtimeFormat = 2
+const runtimeFormat = 3
 const androidTargets = ['android', 'android-x86_64'] as const
 const isTarget = jsonOneOf(androidTargets)
 type FileReference = { file: number }
@@ -38,7 +38,10 @@ type AndroidRuntimeManifest = {
   kernel: FileReference
   sysroot: (FileReference & { path: string })[]
   hosts: Record<string, FileReference>
+  // the host classes but for the androidLinkedServices, which each have their own
+  // classes compiled linked to their Google library and unlinked
   classes: FileReference
+  services: Record<string, { linked: FileReference; unlinked: FileReference }>
   archives: FileReference[]
   // the Nitro add-on and the Nitro and react-android versions it links
   nitro: FileReference & { version: string; reactNative: string }
@@ -67,6 +70,14 @@ function isNitroEntry(value: unknown): value is AndroidRuntimeManifest['nitro'] 
   )
 }
 
+function isServiceEntry(
+  value: unknown,
+): value is AndroidRuntimeManifest['services'][string] {
+  return (
+    jsonObject(value) && isFileReference(value.linked) && isFileReference(value.unlinked)
+  )
+}
+
 function isRuntimeFile(value: unknown): value is { name: string; sha256: string } {
   return jsonObject(value) && isRuntimeFileName(value.name) && isSha256(value.sha256)
 }
@@ -87,6 +98,7 @@ function isManifest(value: unknown): value is AndroidRuntimeManifest {
     jsonArray(value.sysroot, isSysrootEntry) &&
     jsonRecord(value.hosts, isFileReference) &&
     isFileReference(value.classes) &&
+    jsonRecord(value.services, isServiceEntry) &&
     jsonArray(value.archives, isFileReference) &&
     isNitroEntry(value.nitro) &&
     jsonArray(value.files, isRuntimeFile) &&
@@ -128,6 +140,7 @@ export function writeAndroidRuntime(
     sysrootFiles: readonly string[]
     hosts: Readonly<Record<string, string>>
     classes: string
+    services: Readonly<Record<string, { linked: string; unlinked: string }>>
     archives: readonly string[]
     nitro: { library: string; version: string; reactNative: string }
   },
@@ -161,6 +174,12 @@ export function writeAndroidRuntime(
         Object.entries(runtime.hosts).map(([key, path]) => [key, saveFile(path)]),
       ),
       classes: saveFile(runtime.classes),
+      services: Object.fromEntries(
+        Object.entries(runtime.services).map(([name, { linked, unlinked }]) => [
+          name,
+          { linked: saveFile(linked), unlinked: saveFile(unlinked) },
+        ]),
+      ),
       archives: runtime.archives.map((path) => saveFile(path)),
       nitro: {
         ...saveFile(runtime.nitro.library),
@@ -253,6 +272,12 @@ export function readAndroidRuntime(
       Object.entries(manifest.hosts).map(([key, file]) => [key, path(file)]),
     ),
     classes: path(manifest.classes),
+    services: new Map(
+      Object.entries(manifest.services).map(([name, { linked, unlinked }]) => [
+        name,
+        { linked: path(linked), unlinked: path(unlinked) },
+      ]),
+    ),
     archives: manifest.archives.map(path),
     nitro: { ...manifest.nitro, library: path(manifest.nitro) },
   }

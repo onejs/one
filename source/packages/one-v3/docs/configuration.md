@@ -242,6 +242,7 @@ export default {
         googleServicesFile: './google-services.json',
         languageModel: true,
         playBillingPublicKey: process.env.PLAY_BILLING_KEY,
+        googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY,
       },
     },
     androidModules: {

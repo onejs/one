@@ -579,7 +579,7 @@ int viewBlendEffect(unsigned mode) {
     return mode == 2 ? 2 : mode == 11 && !paintsAndroid ? 1 : -1;
 }
 
-std::vector<MaterialRecord> materials;
+std::vector<std::unique_ptr<MaterialRecord>> materials;
 std::unordered_map<int, VariableBlurRecord> variableBlurs;
 std::unordered_map<int, sk_sp<SkImageFilter>> materialBlurs;
 peach_uikit_glass::VariableBlur variableBlur;
@@ -902,25 +902,21 @@ void paintFill(Walk& walk, float r, float g, float b, float a, double x, double 
         !(walk.flags & kWalkRecording) && !shader && !blender && blendMode < 0 &&
         tl == 0 && tr == 0 && br == 0 && bl == 0 && shape <= 0 &&
         walk.canvas == walk.surface->getCanvas() &&
-        peach_backdrop::persistentDevice(walk.canvas, SkCanvasPriv::TopDevice(walk.canvas)) &&
         glassMaterial.levels().current(walk.surface) != nullptr &&
         walk.canvas->getTotalMatrix().rectStaysRect();
     bool coversSurface = false;
     if (trackLevelScrim) {
-        const SkRect dev = walk.canvas->getTotalMatrix().mapRect(
-            SkRect::MakeXYWH(static_cast<float>(x), static_cast<float>(y),
-                             static_cast<float>(w), static_cast<float>(h)));
-        coversSurface = dev.left() <= 0.0f && dev.top() <= 0.0f &&
-            dev.right() >= static_cast<float>(walk.surface->width()) &&
-            dev.bottom() >= static_cast<float>(walk.surface->height());
+        auto* device = SkCanvasPriv::TopDevice(walk.canvas);
+        coversSurface = peach_backdrop::persistentDevice(walk.canvas, device) &&
+            device->isClipWideOpen() && walk.canvas->getTotalMatrix()
+                .mapRect(SkRect::MakeXYWH(x, y, w, h))
+                .contains(SkRect::MakeWH(walk.surface->width(), walk.surface->height()));
     }
-    if (coreAnimationRect &&
-        drawCoreAnimationRect(walk.canvas, {r, g, b, a}, SkRect::MakeXYWH(x, y, w, h))) {
-        if (coversSurface) glassMaterial.levels().noteScrim(walk.surface, {r, g, b, a});
-        return;
+    if (!coreAnimationRect ||
+        !drawCoreAnimationRect(walk.canvas, {r, g, b, a}, SkRect::MakeXYWH(x, y, w, h))) {
+        peach_box_fill(walk.canvas, r, g, b, a, x, y, w, h, tl, tr, br, bl, shape,
+                       antiAlias, blendMode, shader, blender, caRounded, recordingScale(walk));
     }
-    peach_box_fill(walk.canvas, r, g, b, a, x, y, w, h, tl, tr, br, bl, shape,
-                   antiAlias, blendMode, shader, blender, caRounded, recordingScale(walk));
     if (coversSurface) glassMaterial.levels().noteScrim(walk.surface, {r, g, b, a});
 }
 
@@ -1363,8 +1359,9 @@ bool simpleVariableBlurChild(const Walk& walk, int slot, double pathGen) {
     if ((slot < static_cast<int>(fadingEdges.size()) && fadingEdges[slot].edges) ||
         drawsIndicatorInWalk(slot))
         return false;
-    if (slot >= static_cast<int>(materials.size())) return false;
-    const MaterialRecord& m = materials[slot];
+    const MaterialRecord* mat = materialRecord(slot);
+    if (!mat) return false;
+    const MaterialRecord& m = *mat;
     return !m.cssBackdrop && !m.captureOnly && (m.flags & kMaterialVariable) &&
            !(m.flags & (kMaterialCapture | kMaterialBlur)) &&
            variableBlurs.find(slot) != variableBlurs.end();
@@ -1401,8 +1398,9 @@ bool simpleDirectMaskedChild(const Walk& walk, int slot, double pathGen) {
 #ifndef PEACH_GUEST
         if (peach_tenant_blur::read(slot)) return false;
 #endif
-        if (slot >= static_cast<int>(materials.size())) return false;
-        const MaterialRecord& m = materials[slot];
+        const MaterialRecord* mat = materialRecord(slot);
+        if (!mat) return false;
+        const MaterialRecord& m = *mat;
         return !m.cssBackdrop && !m.captureOnly && m.effect &&
                !(m.flags & (kMaterialCapture | kMaterialBlur | kMaterialVariable));
     }
@@ -1443,11 +1441,12 @@ bool foldableBackdropOpacity(const Walk& walk, int slot, double pathGen) {
                               kPaintClip;
         if ((bits & (kPaintMaterial | forbidden)) != kPaintMaterial) return false;
         if ((bits & kPaintFill) && floats(slot)[kFill + 3] > 0.001f) return false;
-        if (slot >= static_cast<int>(materials.size())) return false;
+        const MaterialRecord* mat = materialRecord(slot);
+        if (!mat) return false;
 #ifndef PEACH_GUEST
         if (peach_tenant_blur::read(slot)) return false;
 #endif
-        const MaterialRecord& m = materials[slot];
+        const MaterialRecord& m = *mat;
         return !m.cssBackdrop && !m.captureOnly && m.effect &&
                !(m.flags & (kMaterialCapture | kMaterialBlur | kMaterialVariable));
     }
@@ -1897,7 +1896,8 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     }
     const FilterRecord* foreground = !distributed && opacity < 1 ? filterRecord(slot) : nullptr;
     const bool filterOpacity = foreground && foreground->css;
-    const bool cssBackdrop = (bits & kPaintMaterial) && materials[slot].cssBackdrop;
+    const MaterialRecord* mat = (bits & kPaintMaterial) ? materialRecord(slot) : nullptr;
+    const bool cssBackdrop = mat && mat->cssBackdrop;
     const bool gradientMask = !capturingBackdrop && peach_paint::nodeFacts(slot).gradientMask &&
                               !drawsWireframe();
     const bool cssClip = !capturingBackdrop && peach_paint::nodeFacts(slot).cssClip && !drawsWireframe();
@@ -2560,7 +2560,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
 #ifndef PEACH_GUEST
         const SkMatrix total = canvas->getTotalMatrix();
         if (!(walk.flags & (kWalkNoBackdrop | kWalkPrewarm)) &&
-            peach_tenant_blur::paint(canvas, slot, x, y, w, h, materials[slot].radius))
+            peach_tenant_blur::paint(canvas, slot, x, y, w, h, mat ? mat->radius : 0))
             sampleBackdrop(canvas, walk.damageId, walk.dpr, total, x, y, w, h);
 #endif
     }
@@ -2826,7 +2826,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         }
     }
 
-    if (!wireframe && (bits & kPaintMaterial) && (materials[slot].flags & kMaterialScroll) &&
+    if (!wireframe && mat && (mat->flags & kMaterialScroll) &&
         !(walk.flags & kWalkNoBackdrop)) {
         if (SkSurface* surface = canvas->getSurface()) {
             auto& inputs = backdropGroupInputs[slot];
@@ -2840,12 +2840,12 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
             }
             uint32_t scrollCapId = 0;
             if (band)
-                scrollCapId = captureBackdropGroup(surface, walk.damageId, walk.dpr, materials[slot].capture,
+                scrollCapId = captureBackdropGroup(surface, walk.damageId, walk.dpr, mat->capture,
                                                    band[0] * walk.dpr, band[1] * walk.dpr, band[2] * walk.dpr,
                                                    band[3] * walk.dpr, &walk, slot, true);
-            else if (backdropGroups[surface].erase(materials[slot].capture) > 0) ++backdropGroupVersion;
-            if (materials[slot].captureOnly) {
-                auto& sm = materials[slot];
+            else if (backdropGroups[surface].erase(mat->capture) > 0) ++backdropGroupVersion;
+            if (mat->captureOnly) {
+                auto& sm = *materialRecord(slot);
                 const bool sameScrollCap = scrollCapId != 0 && scrollCapId == sm.lastOutputImageId &&
                     band && band[0] == sm.lastScrollBand[0] && band[1] == sm.lastScrollBand[1] &&
                     band[2] == sm.lastScrollBand[2] && band[3] == sm.lastScrollBand[3];
@@ -3015,8 +3015,8 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
             d = doubles(slot);
             const bool inlineField = fieldSelection == slot;
             drawFieldHandles(canvas, fieldSelection,
-                    x - (inlineField ? d[kX] : d[kScrollX]),
-                    y - (inlineField ? d[kY] : d[kScrollY]), walk.dpr);
+                    x - (inlineField ? d[kX] + d[kScrollX] : d[kScrollX]),
+                    y - (inlineField ? d[kY] + d[kScrollY] : d[kScrollY]), walk.dpr);
         }
         if (contentLayer) canvas->restoreToCount(contentLayer);
         tintLayer.close(canvas);
@@ -6463,6 +6463,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_paint_backing_count() { return backing
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_paint_backings_clear(SkCanvas* canvas) {
     if (canvas) backings.clearFor(canvas);
     else backings.clear();
+    const uintptr_t targetId = reinterpret_cast<uintptr_t>(canvas);
+    releaseScrollBackings(targetId);
+    releaseFrameTables(targetId);
     for (auto& records : retainedPaints) {
         for (const auto& record : records) {
             if (!canvas || record->stillKey.canvas == canvas) {
@@ -6741,6 +6744,7 @@ void retirePaintAdmission(int slot) {
         *filter = {};
     }
     if (!variableBlurs.empty()) variableBlurs.erase(slot);
+    clearMaterialRecord(slot);
     peach_glass_morph_frame::retire(slot);
 }
 bool hasAnyPaintAdmission() {
@@ -6868,7 +6872,7 @@ int buildBoxPaint(int slot) {
     if (!(pbits & kComplexBoxPolicyBits) &&
         peach_style_store::slotStyleFamilyMask(slot) == 0 &&
         !peach_glass_any_recorded() && !cssHasBackdropFilter(slot) &&
-        (slot >= static_cast<int>(materials.size()) || !(materials[slot].flags & kMaterialVariable))) {
+        (!materialRecord(slot) || !(materialRecord(slot)->flags & kMaterialVariable))) {
         const bool hasBorderOrVisual = derived && (derived->border || derived->visual);
         const bool clips = paintClips(slot);
         const bool ownClip = clips && (!derived || !derived->visual ||

@@ -502,43 +502,46 @@ const tailHostFlags = [
   ...includes.map((path) => '-I' + path),
 ]
 let nextHost = 0
+const hostJobs =
+  Number(
+    process.env.TM_EXEC_CPU_CORES ||
+      process.env.CONTRAST_HEAVY_CPU_CORES ||
+      process.env.JOBS,
+  ) || availableParallelism()
 await Promise.all(
-  Array.from(
-    { length: Math.min(availableParallelism(), hostSources.length) },
-    async () => {
-      while (nextHost < hostSources.length) {
-        const index = nextHost++
-        const source = hostSources[index]
-        await compileHostObject(
-          source,
-          hostObjects[index],
-          ['clang++', '-std=c++20'],
-          [
-            ...(source.startsWith(abi + '/')
-              ? [
-                  ...cppChecks(Boolean(devURL) || Boolean(sanitize)),
-                  ...sanitizerCompileFlags(sanitize),
-                ]
-              : []),
-            sanitize ? '-O1' : '-O2',
-            '-DNDEBUG',
-            '-fobjc-arc',
-            ...prefixMapFlags,
-            '-mmacosx-version-min=' + deploymentTarget,
-            '-iquote' + engineRoot,
-            ...(swiftServiceSourceSet.has(source)
-              ? macServices.swiftFlags
-              : macServices.nitroFlags),
-            ...tailHostFlags,
-            // last, so app module flags cannot turn rtti or arc back on: dawn is built without rtti
-            ...(source.endsWith('/dawn_platform.cpp')
-              ? ['-fno-rtti', '-fno-objc-arc']
-              : []),
-          ],
-        )
-      }
-    },
-  ),
+  Array.from({ length: Math.min(hostJobs, hostSources.length) }, async () => {
+    while (nextHost < hostSources.length) {
+      const index = nextHost++
+      const source = hostSources[index]
+      await compileHostObject(
+        source,
+        hostObjects[index],
+        ['clang++', '-std=c++20'],
+        [
+          ...(source.startsWith(abi + '/')
+            ? [
+                ...cppChecks(Boolean(devURL) || Boolean(sanitize)),
+                ...sanitizerCompileFlags(sanitize),
+              ]
+            : []),
+          sanitize ? '-O1' : '-O2',
+          '-DNDEBUG',
+          '-fobjc-arc',
+          ...prefixMapFlags,
+          '-mmacosx-version-min=' + deploymentTarget,
+          '-iquote' + engineRoot,
+          ...(swiftServiceSourceSet.has(source)
+            ? macServices.swiftFlags
+            : macServices.nitroFlags),
+          ...tailHostFlags,
+          // last, so app module flags cannot turn rtti or arc back on: dawn is built without rtti
+          ...(source.endsWith('/dawn_platform.cpp')
+            ? ['-fno-rtti', '-fno-objc-arc']
+            : []),
+        ],
+      )
+    }
+  }),
 )
 const [nitroInputs] = await Promise.all([nitroInputsPromise, markdownPromise])
 objects.push(...hostObjects)

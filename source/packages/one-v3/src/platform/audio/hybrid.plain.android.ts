@@ -1,19 +1,11 @@
-import { callAndroidService } from '../androidService'
+import { callAndroidService, callAndroidServiceSync } from '../androidService'
 import { listenToDeviceService } from '../deviceService'
 import type { OneAudio } from '../specs/OneAudio.nitro'
 import type { AudioInterruptionEvent, AudioRemoteCommandEvent } from './contracts'
 
-type Reply<T> = { value: T } | { error: string }
-
-declare global {
-  function __peachCall<T>(op: 'androidAudio', method: string, args: string): Reply<T>
-}
-
 // player calls are synchronous on the main thread the app runs on
 function sync<T>(method: string, args: object): T {
-  const reply = __peachCall<T>('androidAudio', method, JSON.stringify(args))
-  if ('error' in reply) throw new Error(reply.error)
-  return reply.value
+  return callAndroidServiceSync('Audio', method, args)
 }
 
 const call = <Result>(method: string, options?: object) =>

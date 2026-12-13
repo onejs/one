@@ -18,6 +18,8 @@ function alternateIcons(app: NativeAppManifest) {
   }))
 }
 
+// the versionName of an app whose config sets no app.version
+export const androidVersionName = (app: { version?: string }) => app.version ?? '1.0.0'
 export function androidAppIconPreviews(app?: NativeAppManifest) {
   if (!app?.android || !app.icon) return
   const alternates = alternateIcons(app)
@@ -60,6 +62,79 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function record(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {}
+}
+
+// the home screen widget the plain host draws from one/widgets writes; the
+// ios widgets block names it and its families size it (2x2, 4x2, 4x4 cells)
+function writeWidgetResources(
+  resources: string,
+  widgets: NonNullable<NonNullable<NativeAppManifest['ios']>['widgets']>,
+) {
+  const cells = new Map<string, readonly [number, number]>([
+    ['systemSmall', [2, 2]],
+    ['systemMedium', [4, 2]],
+    ['systemLarge', [4, 4]],
+  ])
+  const sizes = (widgets.families ?? ['systemSmall', 'systemMedium']).flatMap(
+    (family) => {
+      const size = cells.get(family)
+      return size ? [size] : []
+    },
+  )
+  if (!sizes.length) return ''
+  const [width, height] = sizes[0]
+  const maxWidth = Math.max(...sizes.map(([cellWidth]) => cellWidth))
+  const maxHeight = Math.max(...sizes.map(([, cellHeight]) => cellHeight))
+  const dp = (count: number) => `${count * 73 - 16}dp`
+  const resize = [
+    ...(maxWidth > width ? ['horizontal'] : []),
+    ...(maxHeight > height ? ['vertical'] : []),
+  ]
+  write(
+    join(resources, 'xml/one_widget.xml'),
+    `<appwidget-provider xmlns:android="${androidNamespace}" android:minWidth="${dp(width)}" android:minHeight="${dp(height)}" android:targetCellWidth="${width}" android:targetCellHeight="${height}" android:maxResizeWidth="${dp(maxWidth)}" android:maxResizeHeight="${dp(maxHeight)}" android:resizeMode="${resize.join('|') || 'none'}" android:updatePeriodMillis="0" android:initialLayout="@layout/one_widget_root" android:previewLayout="@layout/one_widget_root" android:description="@string/one_widget_description" android:widgetCategory="home_screen" />`,
+  )
+  write(
+    join(resources, 'values/one_widget.xml'),
+    `<resources><string name="one_widget_label">${xml(widgets.displayName)}</string><string name="one_widget_description">${xml(widgets.description)}</string></resources>`,
+  )
+  const ns = `xmlns:android="${androidNamespace}"`
+  const node = 'android:id="@+id/one_widget_node"'
+  const wrap = 'android:layout_width="wrap_content" android:layout_height="wrap_content"'
+  const fill = 'android:layout_width="match_parent" android:layout_height="match_parent"'
+  const primary = 'android:textColor="?android:attr/textColorPrimary"'
+  const layouts: Record<string, string> = {
+    // .containerBackground(.fill.tertiary) inside the system's 16pt content margins
+    one_widget_root: `<FrameLayout ${ns} android:id="@android:id/background" ${fill} android:background="?android:attr/colorBackground" android:padding="16dp"><LinearLayout android:id="@+id/one_widget_container" ${fill} android:gravity="start|center_vertical" /></FrameLayout>`,
+    one_widget_default: `<LinearLayout ${ns} ${wrap} android:orientation="vertical"><TextView android:id="@+id/one_widget_title" ${wrap} ${primary} android:textSize="17sp" android:fontFamily="sans-serif-medium" android:maxLines="1" android:ellipsize="end" /><TextView android:id="@+id/one_widget_value" ${wrap} ${primary} android:layout_marginTop="8dp" android:textSize="22sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" /><TextView android:id="@+id/one_widget_subtitle" ${wrap} ${primary} android:layout_marginTop="8dp" android:textSize="12sp" android:maxLines="1" android:ellipsize="end" /></LinearLayout>`,
+    one_widget_vstack: `<LinearLayout ${ns} ${node} ${wrap} android:orientation="vertical" />`,
+    one_widget_hstack: `<LinearLayout ${ns} ${node} ${wrap} android:orientation="horizontal" />`,
+    one_widget_zstack: `<FrameLayout ${ns} ${node} ${wrap} />`,
+    one_widget_cell: `<LinearLayout ${ns} ${node} ${fill} />`,
+    one_widget_text: `<TextView ${ns} ${node} ${wrap} ${primary} android:ellipsize="end" />`,
+    one_widget_gap: `<FrameLayout ${ns} ${node} android:layout_width="0dp" android:layout_height="0dp" />`,
+    one_widget_spacer: `<FrameLayout ${ns} ${node} android:layout_width="0dp" android:layout_height="0dp" android:layout_weight="1" />`,
+    one_widget_divider: `<FrameLayout ${ns} ${node} android:layout_width="match_parent" android:layout_height="1px" android:background="?android:attr/listDivider" />`,
+    one_widget_divider_vertical: `<FrameLayout ${ns} ${node} android:layout_width="1px" android:layout_height="match_parent" android:background="?android:attr/listDivider" />`,
+    one_widget_progress: `<ProgressBar ${ns} ${node} style="@android:style/Widget.Material.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="wrap_content" android:indeterminate="false" />`,
+    one_widget_gauge: `<ProgressBar ${ns} ${node} style="@android:style/Widget.Material.ProgressBar.Horizontal" android:layout_width="48dp" android:layout_height="48dp" android:indeterminate="false" android:progressDrawable="@drawable/one_widget_ring" />`,
+    one_widget_rectangle: `<FrameLayout ${ns} ${node} ${fill} android:background="@android:color/white" android:backgroundTint="?android:attr/textColorPrimary" />`,
+    one_widget_circle: `<FrameLayout ${ns} ${node} ${fill} android:background="@drawable/one_widget_oval" android:backgroundTint="?android:attr/textColorPrimary" />`,
+  }
+  for (const [name, layout] of Object.entries(layouts))
+    write(join(resources, `layout/${name}.xml`), layout)
+  write(
+    join(resources, 'drawable/one_widget_oval.xml'),
+    `<shape ${ns} android:shape="oval"><solid android:color="@android:color/white" /></shape>`,
+  )
+  write(
+    join(resources, 'drawable/one_widget_ring.xml'),
+    `<layer-list ${ns}><item android:id="@android:id/background"><shape android:shape="ring" android:innerRadiusRatio="2.6" android:thicknessRatio="12" android:useLevel="false"><solid android:color="?android:attr/colorControlHighlight" /></shape></item><item android:id="@android:id/progress"><rotate android:fromDegrees="270" android:toDegrees="270"><shape android:shape="ring" android:innerRadiusRatio="2.6" android:thicknessRatio="12" android:useLevel="true"><solid android:color="?android:attr/colorAccent" /></shape></rotate></item></layer-list>`,
+  )
+  return `<receiver android:name="dev.peach.core.PeachWidgets" android:exported="true" android:label="@string/one_widget_label">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/one_widget" />
+    </receiver>`
 }
 
 function writeFirebaseResources(resources: string, path: string, applicationId: string) {
@@ -106,6 +181,7 @@ function androidPermissions(app: NativeAppManifest) {
   const permissions = new Map<string, number | undefined>()
   const add = (name: string, maxSdk?: number) => permissions.set(permission(name), maxSdk)
   add('INTERNET')
+  add('ACCESS_NETWORK_STATE')
   add('USE_BIOMETRIC')
   add('DETECT_SCREEN_CAPTURE')
   add('DETECT_SCREEN_RECORDING')
@@ -115,6 +191,7 @@ function androidPermissions(app: NativeAppManifest) {
     add('READ_EXTERNAL_STORAGE', 32)
     add('READ_MEDIA_IMAGES')
     add('READ_MEDIA_VIDEO')
+    add('READ_MEDIA_VISUAL_USER_SELECTED')
   }
   if (app.photoLibrary?.addOnly !== undefined) add('WRITE_EXTERNAL_STORAGE', 28)
   if (app.contacts) {
@@ -128,8 +205,10 @@ function androidPermissions(app: NativeAppManifest) {
   if (app.location) {
     add('ACCESS_COARSE_LOCATION')
     add('ACCESS_FINE_LOCATION')
-    if (app.location.background) {
+    // android asks for the always grant separately, for region monitoring and background watches
+    if (app.location.alwaysAndWhenInUse !== undefined || app.location.background)
       add('ACCESS_BACKGROUND_LOCATION')
+    if (app.location.background) {
       add('FOREGROUND_SERVICE')
       add('FOREGROUND_SERVICE_LOCATION')
     }
@@ -144,6 +223,8 @@ function androidPermissions(app: NativeAppManifest) {
     add('POST_NOTIFICATIONS')
     add('RECEIVE_BOOT_COMPLETED')
   }
+  // background task jobs persist across a reboot
+  if (app.ios?.backgroundTasks) add('RECEIVE_BOOT_COMPLETED')
   for (const name of app.android?.permissions ?? []) add(name)
   const blocked = [...new Set((app.android?.blockedPermissions ?? []).map(permission))]
   for (const name of blocked) permissions.delete(name)
@@ -165,7 +246,7 @@ export function writeAndroidAppShell(
   root: string,
   output: string,
   activity: string,
-  extractNativeLibs: boolean,
+  reactActivity: boolean,
 ) {
   const android = app.android
   const packageName = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/i
@@ -196,7 +277,9 @@ export function writeAndroidAppShell(
     join(resources, 'values/strings.xml'),
     `<resources><string name="one_app_name">${strings}</string></resources>`,
   )
-  const firebase = activity === 'dev.peach.core.PeachActivity' && androidPushConfig(app)
+  // the plain host's activity, including the Nitro subclass of it
+  const plain = !reactActivity
+  const firebase = plain && androidPushConfig(app)
   if (firebase)
     writeFirebaseResources(resources, resolve(root, firebase), android.applicationId)
   for (const font of app.fonts ?? []) {
@@ -217,7 +300,9 @@ export function writeAndroidAppShell(
     android.adaptiveIcon ??
     (app.icon
       ? undefined
-      : { foreground: frameworkFile('packages/one-v3/src/build/one-icon.png') })
+      : {
+          foreground: frameworkFile('packages/one-v3/src/build/one-icon.png'),
+        })
   const alternates = alternateIcons(app)
   if (alternates.length && !app.icon)
     throw new Error('native.app.alternateIcons requires a primary icon')
@@ -314,6 +399,25 @@ public final class OneIconLauncherActivity extends Activity {
     if (app.splash) style('-night-v31', true, { ...app.splash, ...app.splash.dark })
   }
 
+  // one accepts list drives the iOS share extension and these share intents
+  const accepts = plain ? app.ios?.shareExtension?.accepts : undefined
+  const shareTypes = accepts
+    ? [
+        ...(accepts.text || accepts.webURLs ? [['text/plain', 1] as const] : []),
+        ...(accepts.images ? [['image/*', accepts.images] as const] : []),
+        ...(accepts.videos ? [['video/*', accepts.videos] as const] : []),
+        ...(accepts.files ? [['*/*', accepts.files] as const] : []),
+      ]
+    : []
+  const shareFilters = shareTypes.flatMap(([type, count]) =>
+    (count > 1 ? ['SEND', 'SEND_MULTIPLE'] : ['SEND']).map(
+      (action) => `<intent-filter>
+        <action android:name="android.intent.action.${action}" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="${type}" />
+      </intent-filter>`,
+    ),
+  )
   const schemes = [app.scheme ?? []]
     .flat()
     .map((scheme) => intentFilter(`android:scheme="${xml(scheme)}"`))
@@ -325,18 +429,56 @@ public final class OneIconLauncherActivity extends Activity {
   )
   const orientation =
     app.orientation && app.orientation !== 'default' ? app.orientation : 'unspecified'
-  const audioService =
-    activity === 'dev.peach.core.PeachActivity'
-      ? 'dev.peach.core.PeachAudioService'
-      : 'com.margelo.nitro.one.OneAudioService'
-  const backgroundAudio = app.audio?.background
-    ? `<meta-data android:name="one.audio.background" android:value="true" />\n    <service android:name="${audioService}" android:exported="false" android:foregroundServiceType="mediaPlayback" />`
+  const foregroundTypes = [
+    ...(app.audio?.background ? ['mediaPlayback'] : []),
+    ...(plain && app.location?.background ? ['location'] : []),
+  ]
+  const foregroundService = foregroundTypes.length
+    ? `${app.audio?.background ? '<meta-data android:name="one.audio.background" android:value="true" />\n    ' : ''}<service android:name="${plain ? 'dev.peach.core.PeachForegroundService' : 'com.margelo.nitro.one.OneAudioService'}" android:exported="false" android:foregroundServiceType="${foregroundTypes.join('|')}" />`
+    : ''
+  // one identifier list drives BGTaskScheduler and these JobScheduler jobs
+  const tasks = plain ? app.ios?.backgroundTasks : undefined
+  const backgroundTasks = tasks
+    ? `${(['refresh', 'processing'] as const)
+        .map((kind) =>
+          tasks[kind]?.length
+            ? `<meta-data android:name="one.backgroundTasks.${kind}" android:value="${xml(tasks[kind].join(','))}" />\n    `
+            : '',
+        )
+        .join(
+          '',
+        )}<service android:name="dev.peach.core.PeachBackgroundTasks" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />`
+    : ''
+  // saving to the media library needs no runtime permission, only this declaration
+  const photoAdd =
+    plain &&
+    (app.photoLibrary?.addOnly !== undefined || app.photoLibrary?.readWrite !== undefined)
+      ? '<meta-data android:name="one.photoLibrary.add" android:value="true" />'
+      : ''
+  const widgets =
+    plain && app.ios?.widgets ? writeWidgetResources(resources, app.ios.widgets) : ''
+  const mapsKey = android.googleMapsApiKey
+    ? `<meta-data android:name="com.google.android.geo.API_KEY" android:value="${xml(android.googleMapsApiKey)}" />`
+    : ''
+  const cloudProjectNumber = plain ? android.cloudProjectNumber : undefined
+  if (cloudProjectNumber !== undefined && !/^\d+$/.test(cloudProjectNumber))
+    throw new Error(
+      'native.app.android.cloudProjectNumber must be the digits of a Google Cloud project number',
+    )
+  // a string resource, since a manifest value this long would parse as a float
+  if (cloudProjectNumber)
+    write(
+      join(resources, 'values/one_integrity.xml'),
+      `<resources><string name="one_cloud_project_number" translatable="false">${cloudProjectNumber}</string></resources>`,
+    )
+  const integrity = cloudProjectNumber
+    ? '<meta-data android:name="one.integrity.cloudProjectNumber" android:resource="@string/one_cloud_project_number" />'
     : ''
   const billing = android.playBillingPublicKey
     ? `<meta-data android:name="one.playBilling.publicKey" android:value="${xml(android.playBillingPublicKey)}" />`
     : ''
   const notifications =
-    app.notifications && activity === 'dev.peach.core.PeachActivity'
+    app.notifications && plain
       ? `<receiver android:name="dev.peach.core.PeachNotifications" android:exported="false">
       <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
     </receiver>`
@@ -346,16 +488,15 @@ public final class OneIconLauncherActivity extends Activity {
       <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
     </service>`
     : ''
-  const fileProvider =
-    activity === 'dev.peach.core.PeachActivity'
-      ? `<provider android:name="androidx.core.content.FileProvider" android:authorities="${android.applicationId}.one.capture" android:exported="false" android:grantUriPermissions="true">
+  const fileProvider = plain
+    ? `<provider android:name="androidx.core.content.FileProvider" android:authorities="${android.applicationId}.one.capture" android:exported="false" android:grantUriPermissions="true">
       <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/one_capture" />
     </provider>`
-      : ''
+    : ''
   if (fileProvider)
     write(
       join(resources, 'xml/one_capture.xml'),
-      `<paths>${app.imagePicker?.camera === undefined ? '' : '<cache-path name="capture" path="one-capture/" />'}<cache-path name="clipboard" path="one-clipboard/" /></paths>`,
+      `<paths><cache-path name="cache" path="." /></paths>`,
     )
   const manifest = join(output, 'AndroidManifest.xml')
   const hostQueries = `<queries>
@@ -365,23 +506,36 @@ public final class OneIconLauncherActivity extends Activity {
   </queries>`
   write(
     manifest,
-    `<manifest xmlns:android="${androidNamespace}" xmlns:tools="http://schemas.android.com/tools" package="${android.applicationId}" android:versionCode="${versionCode}" android:versionName="${xml(app.version ?? '1.0.0')}">
+    `<manifest xmlns:android="${androidNamespace}" xmlns:tools="http://schemas.android.com/tools" package="${android.applicationId}" android:versionCode="${versionCode}" android:versionName="${xml(androidVersionName(app))}">
   ${androidPermissions(app).join('\n  ')}
   ${hostQueries}
-  <application android:label="@string/one_app_name" android:theme="@style/OneAppTheme" android:supportsRtl="true" android:extractNativeLibs="${extractNativeLibs}"${icon ? ` android:icon="${icon}"` : ''}>
+  <application android:label="@string/one_app_name" android:theme="@style/OneAppTheme" android:supportsRtl="true" android:extractNativeLibs="${reactActivity}"${icon ? ` android:icon="${icon}"` : ''}>
     <profileable android:shell="true" />
-    <activity android:name="${activity}" android:exported="true" android:launchMode="singleTask" android:screenOrientation="${orientation}" android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode" android:enableOnBackInvokedCallback="true">
+    <activity android:name="${activity}" android:exported="true" android:launchMode="singleTask" android:screenOrientation="${orientation}" android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"${plain && app.pictureInPicture ? ' android:supportsPictureInPicture="true"' : ''} android:enableOnBackInvokedCallback="true">
       ${launcherSource ? '' : launcherFilter}
-      ${[...schemes, ...appLinks].join('\n')}
+      ${[...schemes, ...appLinks, ...shareFilters].join('\n')}
     </activity>
     ${launchers}
-    ${backgroundAudio}
+    ${foregroundService}
+    ${backgroundTasks}
+    ${widgets}
+    ${photoAdd}
     ${billing}
+    ${mapsKey}
+    ${integrity}
     ${notifications}
     ${push}
     ${fileProvider}
   </application>
 </manifest>`,
   )
-  return { manifest, resources, assets, minSdk, targetSdk, compileSdk, launcherSource }
+  return {
+    manifest,
+    resources,
+    assets,
+    minSdk,
+    targetSdk,
+    compileSdk,
+    launcherSource,
+  }
 }

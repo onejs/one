@@ -9,8 +9,60 @@ private struct OneNativeSlotLayoutHostKey: EnvironmentKey {
   static let defaultValue: OneNativeSlotLayoutHost? = nil
 }
 
-private struct OneNativeSlotScrollingKey: EnvironmentKey {
-  static let defaultValue = false
+final class OneNativeSlotScrollState {
+  private weak var parent: OneNativeSlotScrollState?
+  private var localScrolling = false
+  private var lastNotified = false
+  private var listeners: [(id: ObjectIdentifier, callback: (Bool) -> Void)] = []
+
+  var isScrolling: Bool {
+    localScrolling || (parent?.isScrolling ?? false)
+  }
+
+  func setParent(_ next: OneNativeSlotScrollState?) {
+    guard parent !== next else { return }
+    parent?.removeListener(ObjectIdentifier(self))
+    parent = next
+    parent?.addListener(ObjectIdentifier(self)) { [weak self] _ in
+      self?.propagateChange()
+    }
+    propagateChange()
+  }
+
+  func setLocalScrolling(_ scrolling: Bool) {
+    guard localScrolling != scrolling else { return }
+    localScrolling = scrolling
+    propagateChange()
+  }
+
+  private func propagateChange() {
+    let now = isScrolling
+    guard now != lastNotified else { return }
+    lastNotified = now
+    for entry in listeners {
+      entry.callback(now)
+    }
+  }
+
+  func addListener(_ id: ObjectIdentifier, _ callback: @escaping (Bool) -> Void) {
+    if let index = listeners.firstIndex(where: { $0.id == id }) {
+      listeners[index].callback = callback
+    } else {
+      listeners.append((id, callback))
+    }
+  }
+
+  func removeListener(_ id: ObjectIdentifier) {
+    listeners.removeAll { $0.id == id }
+  }
+
+  deinit {
+    parent?.removeListener(ObjectIdentifier(self))
+  }
+}
+
+private struct OneNativeSlotScrollStateKey: EnvironmentKey {
+  static let defaultValue: OneNativeSlotScrollState? = nil
 }
 
 extension EnvironmentValues {
@@ -19,22 +71,23 @@ extension EnvironmentValues {
     set { self[OneNativeSlotLayoutHostKey.self] = newValue }
   }
 
-  var oneNativeSlotScrolling: Bool {
-    get { self[OneNativeSlotScrollingKey.self] }
-    set { self[OneNativeSlotScrollingKey.self] = newValue }
+  var oneNativeSlotScrollState: OneNativeSlotScrollState? {
+    get { self[OneNativeSlotScrollStateKey.self] }
+    set { self[OneNativeSlotScrollStateKey.self] = newValue }
   }
 }
 
 @available(iOS 18, *)
 private struct OneNativeSlotScrollTracking: ViewModifier {
-  @Environment(\.oneNativeSlotScrolling) private var ancestorScrolling
-  @State private var scrolling = false
+  @Environment(\.oneNativeSlotScrollState) private var ancestorScrollState
+  @State private var scrollState = OneNativeSlotScrollState()
 
   func body(content: Content) -> some View {
+    let _ = scrollState.setParent(ancestorScrollState)
     content
-      .environment(\.oneNativeSlotScrolling, ancestorScrolling || scrolling)
+      .environment(\.oneNativeSlotScrollState, scrollState)
       .onScrollPhaseChange { _, phase in
-        scrolling = phase != .idle
+        scrollState.setLocalScrolling(phase != .idle)
       }
   }
 }
@@ -56,7 +109,7 @@ extension View {
 extension UIHostingController: OneNativeSafeAreaRegionsHost {}
 
 struct OneNativeSlot: UIViewRepresentable {
-  @Environment(\.oneNativeSlotScrolling) private var scrolling
+  @Environment(\.oneNativeSlotScrollState) private var scrollState
   enum Mode { case fill, passive, presented }
   let content: UIView
   let mode: Mode
@@ -75,6 +128,7 @@ struct OneNativeSlot: UIViewRepresentable {
 
   func makeUIView(context: Context) -> Container { Container(content: content) }
   func updateUIView(_ view: Container, context: Context) {
+    var needsLayout = false
     if view.content !== content {
       // a recycled react view can already sit in another slot, so only release
       // the previous content while this slot still holds it. a live slot still
@@ -85,18 +139,25 @@ struct OneNativeSlot: UIViewRepresentable {
         Container.rehomeContent(previous, excluding: view)
       }
       view.content = content
+      needsLayout = true
     }
-    view.mode = mode
-    view.layoutHost = layoutHost
+    if view.mode != mode || view.layoutHost !== layoutHost {
+      view.mode = mode
+      view.layoutHost = layoutHost
+      view.invalidateReportedFrame()
+      needsLayout = true
+    }
     view.onLayout = onLayout
     view.onWindowChange = onWindowChange
-    view.scrolling = scrolling
+    if view.bindScrollState(scrollState) { needsLayout = true }
     view.registersContentScrollView = registersContentScrollView
     view.isUserInteractionEnabled = mode != .passive
     view.accessibilityElementsHidden = mode == .passive
+    let wasAttached = view.content.superview === view
     view.claimContent()
+    if !wasAttached && view.content.superview === view { needsLayout = true }
     view.syncContentScrollView()
-    view.setNeedsLayout()
+    if needsLayout || view.content.frame != view.bounds { view.setNeedsLayout() }
   }
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: Container, context: Context) -> CGSize? {
     CGSize(
@@ -106,6 +167,7 @@ struct OneNativeSlot: UIViewRepresentable {
   }
   static func dismantleUIView(_ view: Container, coordinator: ()) {
     view.onLayout = nil
+    view.bindScrollState(nil)
     view.clearContentScrollView()
     // swiftui can update this slot after its replacement mounted, handing the
     // content back here; hand it to a live slot on the way out instead of
@@ -178,17 +240,38 @@ struct OneNativeSlot: UIViewRepresentable {
     var onLayout: ((CGRect) -> Void)?
     var onWindowChange: ((ObjectIdentifier, Bool) -> Void)?
     var scrolling = false
+    private weak var scrollState: OneNativeSlotScrollState?
     var registersContentScrollView = false
     private weak var registeredScrollView: UIScrollView?
     private weak var registeredController: UIViewController?
     private var reportedFrame: CGRect?
     private var hasWindow = false
+    func invalidateReportedFrame() { reportedFrame = nil }
+    @discardableResult
+    func bindScrollState(_ next: OneNativeSlotScrollState?) -> Bool {
+      if scrollState !== next {
+        scrollState?.removeListener(ObjectIdentifier(self))
+        scrollState = next
+        next?.addListener(ObjectIdentifier(self)) { [weak self] isScrolling in
+          guard let self, self.scrolling != isScrolling else { return }
+          self.scrolling = isScrolling
+          if !isScrolling { self.setNeedsLayout() }
+        }
+      }
+      let nextScrolling = next?.isScrolling ?? false
+      guard scrolling != nextScrolling else { return false }
+      scrolling = nextScrolling
+      return !nextScrolling
+    }
     init(content: UIView) {
       self.content = content
       super.init(frame: .zero)
       Self.track(self, content: content)
     }
-    deinit { Self.untrack(self, content: content) }
+    deinit {
+      scrollState?.removeListener(ObjectIdentifier(self))
+      Self.untrack(self, content: content)
+    }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
     // swiftUI can update a slot it is about to tear down after its replacement
@@ -332,8 +415,13 @@ struct OneNativeSlot: UIViewRepresentable {
       // scrolling moves existing rows without changing their bounds. publish their
       // new origins once idle, but still size newly materialized lazy rows.
       if scrolling, reportedFrame?.size == bounds.size { return }
-      if mode == .presented { onLayout?(CGRect(origin: .zero, size: bounds.size)) }
-      else if let layoutHost, let hostWindow = layoutHost.window, let myWindow = window {
+      if mode == .presented {
+        let frame = CGRect(origin: .zero, size: bounds.size)
+        if reportedFrame != frame {
+          reportedFrame = frame
+          onLayout?(frame)
+        }
+      } else if let layoutHost, let hostWindow = layoutHost.window, let myWindow = window {
         let frame: CGRect
         if myWindow === hostWindow {
           frame = convert(bounds, to: layoutHost)
@@ -342,8 +430,10 @@ struct OneNativeSlot: UIViewRepresentable {
           let inHostWindow = myWindow.convert(inMyWindow, to: hostWindow)
           frame = layoutHost.convert(inHostWindow, from: hostWindow)
         }
-        reportedFrame = frame
-        onLayout?(frame)
+        if reportedFrame != frame {
+          reportedFrame = frame
+          onLayout?(frame)
+        }
       }
     }
   }

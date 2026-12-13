@@ -10,8 +10,10 @@ center, and a radius in meters. For one-off positions and address lookup,
 see [Location](location.md).
 
 On iOS regions run on `CLLocationManager` with `CLCircularRegion`, keeping
-Core Location's names and inputs. Android and macOS have no region
-monitoring yet. On web the calls validate their arguments and do nothing:
+Core Location's names and inputs. On Android they are `LocationManager`
+proximity alerts, which need the precise location grant, and
+`requestState` compares a fresh fix with the region. macOS has no region
+monitoring. On web the calls validate their arguments and do nothing:
 `startMonitoring` resolves, `monitoredRegions` is empty, `requestState`
 resolves `unknown`, listeners never fire, and `requestAlwaysAuthorization`
 resolves `denied`.

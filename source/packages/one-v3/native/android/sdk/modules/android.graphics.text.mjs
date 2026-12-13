@@ -1,0 +1,11 @@
+import { javaClass } from 'one/android-runtime'
+export const LineBreakConfig = /* @__PURE__ */ javaClass("android.graphics.text.LineBreakConfig")
+export const LineBreakConfig_Builder = /* @__PURE__ */ javaClass("android.graphics.text.LineBreakConfig$Builder")
+export const LineBreaker = /* @__PURE__ */ javaClass("android.graphics.text.LineBreaker")
+export const LineBreaker_Builder = /* @__PURE__ */ javaClass("android.graphics.text.LineBreaker$Builder")
+export const LineBreaker_ParagraphConstraints = /* @__PURE__ */ javaClass("android.graphics.text.LineBreaker$ParagraphConstraints")
+export const LineBreaker_Result = /* @__PURE__ */ javaClass("android.graphics.text.LineBreaker$Result")
+export const MeasuredText = /* @__PURE__ */ javaClass("android.graphics.text.MeasuredText")
+export const MeasuredText_Builder = /* @__PURE__ */ javaClass("android.graphics.text.MeasuredText$Builder")
+export const PositionedGlyphs = /* @__PURE__ */ javaClass("android.graphics.text.PositionedGlyphs")
+export const TextRunShaper = /* @__PURE__ */ javaClass("android.graphics.text.TextRunShaper")

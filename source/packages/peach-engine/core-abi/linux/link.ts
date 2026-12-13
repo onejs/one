@@ -1,6 +1,6 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, readdirSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
   cppChecks,
@@ -10,6 +10,7 @@ import {
   type SanitizerMode,
 } from '../build/cpp-checks'
 import { builderHome } from '../closure/nativeSkia'
+import { createObjectCompiler } from '../closure/objectCompiler'
 
 type LinuxHostLink = {
   output: string
@@ -27,11 +28,20 @@ function run(command: string, args: string[]) {
   execFileSync(command, args, { stdio: 'inherit' })
 }
 
+async function runAsync(command: string, args: string[]) {
+  const child = spawn(command, args, { stdio: 'inherit' })
+  const status = await new Promise<number | null>((resolveExit, reject) => {
+    child.on('error', reject)
+    child.on('close', resolveExit)
+  })
+  if (status !== 0) throw new Error(`${command} exited with status ${status ?? 'null'}`)
+}
+
 function pkgConfig(...args: string[]) {
   return execFileSync('pkg-config', args, { encoding: 'utf8' }).trim()
 }
 
-export function linkLinuxHost({
+export async function linkLinuxHost({
   output,
   coreArchive,
   skia,
@@ -42,10 +52,11 @@ export function linkLinuxHost({
   strip = false,
 }: LinuxHostLink) {
   const here = import.meta.dirname
-  mkdirSync(output, { recursive: true })
+  const repo = resolve(here, '../../../..')
+  const objDir = join(output, 'obj')
+  mkdirSync(objDir, { recursive: true })
   const markdown = join(here, '../markdown')
   const markdownBuild = join(output, 'markdown')
-  run(process.execPath, [join(markdown, 'build.ts'), 'native', markdownBuild, compiler])
   const dawn = [
     join(skia, 'third_party/externals/dawn/include'),
     join(libraries, 'gen/third_party/dawn/include'),
@@ -59,6 +70,7 @@ export function linkLinuxHost({
     'gstreamer-app-1.0',
     'vte-2.91-gtk4',
     'libsecret-1',
+    'girepository-2.0',
   ]
 
   const protocol = join(
@@ -73,7 +85,6 @@ export function linkLinuxHost({
     join(output, 'viewporter-client-protocol.h'),
   ])
   run('wayland-scanner', ['private-code', protocol, protocolSource])
-  run(compiler, ['-fPIC', '-x', 'c', '-c', protocolSource, '-o', protocolObject])
   const archives = readdirSync(libraries)
     .filter(
       (name) =>
@@ -90,30 +101,66 @@ export function linkLinuxHost({
     ...sanitizerCompileFlags(sanitize),
     '-D_GLIBCXX_ASSERTIONS',
   ]
-  run(compiler, [
+  const compileFlags = [
     '-std=c++20',
     ...checks,
-    ...sanitizerLinkFlags(sanitize),
     sanitize ? '-O1' : '-O2',
     '-fPIC',
     '-fvisibility=hidden',
-    `-ffile-prefix-map=${resolve(here, '../../../..')}=/src/contrast`,
+    `-ffile-prefix-map=${repo}=/src/contrast`,
     `-ffile-prefix-map=${builderHome}=/build`,
-    '-shared',
     '-I' + headers,
     ...[output, dirname(coreArchive), join(here, '..'), ...dawn].map(
       (path) => '-I' + path,
     ),
-    ...pkgConfig('--cflags', ...dependencies, 'webkitgtk-6.0').split(/\s+/),
+    ...pkgConfig('--cflags', ...dependencies, 'webkitgtk-6.0')
+      .split(/\s+/)
+      .filter(Boolean),
+  ]
+  const hostSources = [
     ...[
       'Accessibility.cpp',
       'Bridge.cpp',
       'Desktop.cpp',
       'Controls.cpp',
+      'PeachGI.cpp',
       'Presentation.cpp',
       'WaylandTarget.cpp',
     ].map((file) => join(here, file)),
     join(markdown, 'host-markdown.cpp'),
+  ]
+  const hostObjects = hostSources.map((source) => join(objDir, `${basename(source)}.o`))
+  const compileObject = createObjectCompiler({
+    output,
+    repo,
+    compiler,
+    version: execFileSync(compiler, ['--version'], { encoding: 'utf8' }).trim(),
+    mode: 'linux-host',
+    portablePrefixes: [
+      [skia, '<skia>'],
+      [libraries, '<libs>'],
+      [headers, '<node>'],
+      [dirname(coreArchive), '<core>'],
+      [builderHome, '<builders>'],
+    ],
+    run: runAsync,
+  })
+  await Promise.all([
+    runAsync(process.execPath, [
+      join(markdown, 'build.ts'),
+      'native',
+      markdownBuild,
+      compiler,
+    ]),
+    runAsync(compiler, ['-fPIC', '-x', 'c', '-c', protocolSource, '-o', protocolObject]),
+    ...hostSources.map((source, index) =>
+      compileObject(source, hostObjects[index]!, compileFlags, []),
+    ),
+  ])
+  run(compiler, [
+    ...sanitizerLinkFlags(sanitize),
+    '-shared',
+    ...hostObjects,
     protocolObject,
     '-Wl,--start-group',
     coreArchive,
@@ -125,7 +172,9 @@ export function linkLinuxHost({
     '-Wl,--exclude-libs,ALL',
     '-Wl,-rpath,$ORIGIN',
     ...(strip ? ['-Wl,--strip-all'] : []),
-    ...pkgConfig('--libs', ...dependencies).split(/\s+/),
+    ...pkgConfig('--libs', ...dependencies)
+      .split(/\s+/)
+      .filter(Boolean),
     '-ldl',
     '-pthread',
     '-o',
@@ -152,7 +201,7 @@ if (import.meta.main) {
     throw new Error(
       'usage: link.ts --out <dir> --core <archive> --skia <dir> --libraries <dir> --node-api-headers <dir> [--compiler c++] [--sanitize asan,ubsan|tsan]',
     )
-  linkLinuxHost({
+  await linkLinuxHost({
     output: resolve(out),
     coreArchive: resolve(core),
     skia: resolve(skia),

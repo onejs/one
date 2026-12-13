@@ -280,19 +280,17 @@ void StyleDocument::children(Node parent, std::span<const Node> childrenNow, boo
   }
   std::ranges::sort(seen);
   if (std::ranges::adjacent_find(seen) != seen.end()) return;
-  for (Slot ancestor = record->parent; ancestor != noSlot; ancestor = elements_[ancestor].parent)
-    if (std::ranges::binary_search(seen, ancestor)) return;
+  const auto contains = [&](Slot slot) {
+    if (seen.size() == 1) return seen.front() == slot;
+    return !seen.empty() && slot >= seen.front() && slot <= seen.back() && std::ranges::binary_search(seen, slot);
+  };
+  for (Slot ancestor = seen.empty() ? noSlot : record->parent; ancestor != noSlot; ancestor = elements_[ancestor].parent)
+    if (contains(ancestor)) return;
   for (const Node child : childrenNow) {
     if (const auto* oldParent = elementAt(elements_[child.slot].parent);
         oldParent && oldParent->node != parent) {
       auto siblings = childNodes(*oldParent);
-      if (seen.size() == 1) {
-        std::erase(siblings, child);
-      } else {
-        std::erase_if(siblings, [&](Node sibling) {
-          return std::ranges::binary_search(seen, sibling.slot);
-        });
-      }
+      std::erase_if(siblings, [&](Node sibling) { return contains(sibling.slot); });
       children(oldParent->node, siblings, oldParent->hasText);
     }
   }
@@ -307,7 +305,7 @@ void StyleDocument::children(Node parent, std::span<const Node> childrenNow, boo
     auto& child = elements_[old];
     const Slot slot = old;
     old = child.next;
-    if (std::ranges::binary_search(seen, slot)) continue;
+    if (contains(slot)) continue;
     const auto edges = child.edges;
     child.parent = child.previous = child.next = noSlot;
     child.edges = 0;

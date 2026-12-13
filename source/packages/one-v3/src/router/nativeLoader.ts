@@ -1,4 +1,4 @@
-import { loaderRequestPath } from '@one/route-manifest/loaders'
+import { loaderRequestPath, readNativeLoader } from '@one/route-manifest/loaders'
 import { getURL } from './nativeContext'
 import type { LoaderTransport } from './loaderStore'
 
@@ -9,11 +9,7 @@ export async function fetchNativeLoader(
   const response = await fetch(path, { signal, credentials: 'include' })
   if (!response.ok)
     throw new Error(`Loader request failed with status ${response.status}`)
-  const exports: { loader?: () => unknown } = {}
-  new Function('exports', await response.text())(exports)
-  if (typeof exports.loader !== 'function')
-    throw new Error(`Missing loader export in ${path}`)
-  return exports.loader()
+  return readNativeLoader(await response.text())
 }
 
 export function nativeLoaderURL(pathname: string, search?: string, refetch?: number) {

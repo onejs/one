@@ -8,6 +8,8 @@ import { publicPath, type PageRoute } from '@one/route-manifest'
 import {
   encodeReservedFilenameChars,
   loaderModuleSource,
+  nativeLoaderFile,
+  nativeLoaderSource,
   loaderRequestPath,
   routeLoaderData,
 } from '@one/route-manifest/loaders'
@@ -33,6 +35,8 @@ type StaticBuild = {
   info: WebServerBuild
   pages: Record<string, () => Promise<PageModule>>
   compressHtml: boolean
+  // the app has native clients, which read each loader as JSON
+  native: boolean
   createRenderer: () => WebServerRenderer | Promise<WebServerRenderer>
   runWithAsyncLocalContext: <T>(run: () => Promise<T>) => Promise<T>
 }
@@ -98,9 +102,7 @@ async function renderStaticPages(options: StaticBuild, jobs: Iterable<StaticPage
     if (written.status === 'rejected') throw written.reason
     if (rendered.status === 'rejected') throw rendered.reason
     const { html, matches } = rendered.value
-    const loader =
-      loaderPath &&
-      loaderModuleSource(routeLoaderData(matches.pop()?.loaderData, matches))
+    const result = loaderPath && routeLoaderData(matches.pop()?.loaderData, matches)
     writing = (async () => {
       await writeStaticFile(assets, htmlPath, html)
       if (compressHtml) {
@@ -109,7 +111,15 @@ async function renderStaticPages(options: StaticBuild, jobs: Iterable<StaticPage
         })
         await writeStaticFile(assets, htmlPath + '.br', encoded)
       }
-      if (loaderPath && loader) await writeStaticFile(assets, loaderPath, loader)
+      if (loaderPath && result) {
+        await writeStaticFile(assets, loaderPath, loaderModuleSource(result))
+        if (options.native)
+          await writeStaticFile(
+            assets,
+            nativeLoaderFile(loaderPath),
+            nativeLoaderSource(result),
+          )
+      }
     })()
   }
   await writing
@@ -206,12 +216,15 @@ export async function generateStaticPages(
           cacheKey: info.constants.CACHE_KEY,
         })
         reserve(loaderPath)
+        if (options.native) reserve(nativeLoaderFile(loaderPath))
         artifacts.loaders[loaderPath] = true
       }
       jobs.push({ route, path, params: raw, htmlPath, loaderPath })
     }
   }
-  const availableCores = availableParallelism()
+  const availableCores =
+    Number(process.env.TM_EXEC_CPU_CORES || process.env.CONTRAST_HEAVY_CPU_CORES) ||
+    availableParallelism()
   let processLimit = 4
   if (workerEntry && jobs.length >= 128 && availableCores >= 12) {
     processLimit = jobs.length >= 192 && availableCores >= 16 ? 8 : 6

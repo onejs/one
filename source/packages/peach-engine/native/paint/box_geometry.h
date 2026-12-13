@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace peach_box {
 
@@ -50,7 +51,33 @@ extern bool gMotionClipActive;
 extern bool gTrackRecordedSquircle;
 extern double gRecordingBaseScale;
 extern double gRecordedMaxSquircleRadius;
-void beginClipFrame();
+
+struct ClipEntry {
+    double cx, cy, dw, dh, dtl, dtr, dbr, dbl, squircle;
+
+    bool sameSize(const ClipEntry& b) const;
+    bool stationary(const ClipEntry& b) const;
+};
+
+struct ClipHistory {
+    std::vector<ClipEntry> previous, current;
+    bool sorted = false;
+
+    void begin() {
+        previous.swap(current);
+        current.clear();
+        sorted = false;
+    }
+
+    bool record(const ClipEntry& entry, bool motion);
+};
+
+struct ClipFrame {
+    inline static thread_local ClipHistory* active = nullptr;
+    ClipHistory* saved = active;
+    explicit ClipFrame(int damageId);
+    ~ClipFrame() { active = saved; }
+};
 
 inline bool squircleFitsAnalyticScale(double radius, double scale) {
     return radius > 0 && std::isfinite(radius) && scale > 0 && std::isfinite(scale) &&

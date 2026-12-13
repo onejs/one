@@ -1650,8 +1650,10 @@ InteractionSpans gInteractionSpans;
 CompletedSpan gLastInteractionSpanRecord;
 bool gHasLastInteractionSpan = false;
 
+bool gForeground = false;
+
 bool trackingInteractions() {
-  return (gSession.active || gOverlayVisible) && gInteractionMode != InteractionMode::Off;
+  return gForeground && (gSession.active || gOverlayVisible) && gInteractionMode != InteractionMode::Off;
 }
 
 void appendInteractionSpan(PeachInteractionKind kind, const char* route, const char* target,
@@ -1822,13 +1824,21 @@ void interactionTurn(double startSec, double turnSec, const double* phases, size
 
 }  // namespace
 
+void PeachProfilerSetForeground(bool active, double now) {
+  if (!active) {
+    if (PeachProfilerActive) PeachProfilerRecordInteractionTime(now);
+    flushInteractions(now);
+  } else {
+    resetIdleWindow(now);
+    gBudgetAt = now;
+    gCommitsThisFrame = 0;
+  }
+  gForeground = active;
+}
+
 void PeachProfilerInit(void) {
   if (gInitialized) return;
   gInitialized = YES;
-  [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification
-      object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) {
-    flushInteractions(CACurrentMediaTime());
-  }];
   NSString* bundleId = NSBundle.mainBundle.bundleIdentifier ?: @"dev.one.app";
   NSString* scopedName = [@"dev.one.profiler.command." stringByAppendingString:bundleId];
   notify_register_dispatch(scopedName.UTF8String, &gDarwinTokenBundle, dispatch_get_main_queue(), ^(int) {
@@ -1918,7 +1928,7 @@ BOOL PeachProfilerIsActive(void) { return gSession.active ? YES : NO; }
 BOOL PeachProfilerIsRecordingCapture(void) { return gSession.active && !gSession.telemetry; }
 
 void PeachProfilerRecordInteractionTime(double now) {
-  if (now <= gBudgetAt) return;
+  if (!gForeground || now <= gBudgetAt) return;
   const double idleAt = PeachDiagnosticsInteraction(now).idleAt;
   const auto addTime = [&](BudgetWindow& window, double start, double end) {
     const double split = std::clamp(idleAt, start, end);

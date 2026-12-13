@@ -7,10 +7,11 @@ description: Ask for location permission, read the device's position once or con
 position or a stream of them, keeps tracking in the background when you
 opt in, and converts between addresses and coordinates.
 
-On iOS it uses Core Location; on web, the Geolocation API. On macOS every
-call rejects (or throws, for `watchPosition`) with "unavailable on
-macOS", and the status reads `denied`. Android and Linux have no
-implementation: `One.Location` is missing there.
+On iOS it uses Core Location; on Android, the platform `LocationManager`
+and its fused provider, with no Google Play services library; on web, the
+Geolocation API. On macOS every call rejects (or throws, for
+`watchPosition`) with "unavailable on macOS", and the status reads
+`denied`. Linux has no implementation: `One.Location` is missing there.
 
 For alerts when people enter or leave an area, use
 [Geofencing](geofencing.md), which shares this permission.
@@ -80,6 +81,15 @@ background location mode.
 `reverseGeocode` turns a coordinate into places, both through Apple's
 `CLGeocoder`. Neither needs location permission, because you supply the
 address or coordinate.
+
+**Android.** Android lets people decline a prompt and be asked again, so
+the status stays `notDetermined` while Android would still show it, and
+reads `denied` once it would not. `requestAlwaysAuthorization` asks for
+the foreground grant first, then for "Allow all the time", which Android
+offers on its settings page; it needs `location.alwaysAndWhenInUse` or
+`location.background`, which add the background location permission. A
+background watch runs a location foreground service, which shows a
+notification while it lasts. Geocoding uses the platform `Geocoder`.
 
 **Web.** Positions come from `navigator.geolocation` with high accuracy, a
 30 second cache, and a 10 second timeout. `requestWhenInUsePermission` asks

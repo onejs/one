@@ -1,0 +1,11 @@
+import { javaClass } from 'one/android-runtime'
+export const SynthesisCallback = /* @__PURE__ */ javaClass("android.speech.tts.SynthesisCallback")
+export const SynthesisRequest = /* @__PURE__ */ javaClass("android.speech.tts.SynthesisRequest")
+export const TextToSpeech = /* @__PURE__ */ javaClass("android.speech.tts.TextToSpeech")
+export const TextToSpeech_Engine = /* @__PURE__ */ javaClass("android.speech.tts.TextToSpeech$Engine")
+export const TextToSpeech_EngineInfo = /* @__PURE__ */ javaClass("android.speech.tts.TextToSpeech$EngineInfo")
+export const TextToSpeech_OnInitListener = /* @__PURE__ */ javaClass("android.speech.tts.TextToSpeech$OnInitListener")
+export const TextToSpeech_OnUtteranceCompletedListener = /* @__PURE__ */ javaClass("android.speech.tts.TextToSpeech$OnUtteranceCompletedListener")
+export const TextToSpeechService = /* @__PURE__ */ javaClass("android.speech.tts.TextToSpeechService")
+export const UtteranceProgressListener = /* @__PURE__ */ javaClass("android.speech.tts.UtteranceProgressListener")
+export const Voice = /* @__PURE__ */ javaClass("android.speech.tts.Voice")

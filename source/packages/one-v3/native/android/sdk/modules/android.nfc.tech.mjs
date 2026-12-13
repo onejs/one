@@ -1,0 +1,12 @@
+import { javaClass } from 'one/android-runtime'
+export const IsoDep = /* @__PURE__ */ javaClass("android.nfc.tech.IsoDep")
+export const MifareClassic = /* @__PURE__ */ javaClass("android.nfc.tech.MifareClassic")
+export const MifareUltralight = /* @__PURE__ */ javaClass("android.nfc.tech.MifareUltralight")
+export const Ndef = /* @__PURE__ */ javaClass("android.nfc.tech.Ndef")
+export const NdefFormatable = /* @__PURE__ */ javaClass("android.nfc.tech.NdefFormatable")
+export const NfcA = /* @__PURE__ */ javaClass("android.nfc.tech.NfcA")
+export const NfcB = /* @__PURE__ */ javaClass("android.nfc.tech.NfcB")
+export const NfcBarcode = /* @__PURE__ */ javaClass("android.nfc.tech.NfcBarcode")
+export const NfcF = /* @__PURE__ */ javaClass("android.nfc.tech.NfcF")
+export const NfcV = /* @__PURE__ */ javaClass("android.nfc.tech.NfcV")
+export const TagTechnology = /* @__PURE__ */ javaClass("android.nfc.tech.TagTechnology")

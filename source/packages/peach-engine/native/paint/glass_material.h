@@ -812,7 +812,7 @@ half4 main(float2 p) {
 struct MaterialOffsets {
     int uvA = -1, uvB = -1, center = -1, halfSize = -1;
     int blurAlpha = -1, blurDist = -1, blurRadius = -1;
-    int fillOn = -1, fill = -1, bleed = -1, bleedMix = -1;
+    int refr = -1, fillOn = -1, fill = -1, bleed = -1, bleedMix = -1;
     int shadow = -1, ring = -1;
     int groupCount = -1, groupSpacing = -1, groupRect = -1, groupInfo = -1;
 #if PEACH_CPU_GLASS_RASTER
@@ -848,6 +848,7 @@ inline MaterialOffsets buildMaterialOffsets(const SkRuntimeEffect* material) {
     o.blurAlpha = off("blurAlpha");
     o.blurDist = off("blurDist");
     o.blurRadius = off("blurRadius");
+    o.refr = off("refr");
     o.fillOn = off("fillOn");
     o.fill = off("fill");
     o.bleed = off("bleed");
@@ -1209,6 +1210,12 @@ public:
         Pyramid pyramid;
         // each level the next one reads, kept for a partial rebuild
         std::vector<sk_sp<SkImage>> levels;
+#ifdef SK_GRAPHITE
+        // persistent graphite render targets updated in-place on partial base damage
+        sk_sp<SkSurface> level0Target;
+        sk_sp<SkSurface> atlasTarget;
+        std::vector<sk_sp<SkSurface>> levelTargets;
+#endif
         // device pixels the base changed in since the pyramid was built
         SkIRect dirty = SkIRect::MakeEmpty();
     };
@@ -1368,10 +1375,32 @@ public:
                 static_cast<int>(std::ceil(shared.dirty.right() / factor)) + 1,
                 static_cast<int>(std::ceil(shared.dirty.bottom() / factor)) + 1);
         const auto into = [&](const sk_sp<SkImage>& old, int width, int height,
-                              const SkIRect& area, sk_sp<SkShader> shader) -> sk_sp<SkImage> {
+                              const SkIRect& area, sk_sp<SkShader> shader
+#ifdef SK_GRAPHITE
+                              , sk_sp<SkSurface>* persistent = nullptr
+#endif
+                              ) -> sk_sp<SkImage> {
             if (!shader) return nullptr;
             const SkImageInfo info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
                                                        kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
+#ifdef SK_GRAPHITE
+            if (persistent && parent->recorder()) {
+                bool created = false;
+                if (!*persistent || (*persistent)->width() != width ||
+                    (*persistent)->height() != height) {
+                    *persistent = parent->makeSurface(info);
+                    if (!*persistent) return nullptr;
+                    created = true;
+                }
+                SkCanvas* canvas = (*persistent)->getCanvas();
+                SkPaint paint;
+                paint.setBlendMode(SkBlendMode::kSrc);
+                if (created && !whole && old) canvas->drawImage(old, 0, 0, SkSamplingOptions(), &paint);
+                paint.setShader(std::move(shader));
+                canvas->drawIRect(area, paint);
+                return SkSurfaces::AsImage(*persistent);
+            }
+#endif
             sk_sp<SkSurface> surface = parent->makeSurface(info);
             if (!surface) return nullptr;
             SkCanvas* canvas = surface->getCanvas();
@@ -1406,18 +1435,42 @@ public:
         SkIRect area = whole ? SkIRect::MakeWH(shared.width, shared.height)
                              : bounded(region, shared.width, shared.height);
         sk_sp<SkImage> level0 = into(shared.pyramid.level0, shared.width, shared.height, area,
-                                     fx.capture->makeShader(floats(capture, 4), captureChild));
+                                     fx.capture->makeShader(floats(capture, 4), captureChild)
+#ifdef SK_GRAPHITE
+                                     , &shared.level0Target
+#endif
+        );
         if (!level0) return nullptr;
 
         const SkImageInfo atlasInfo = SkImageInfo::Make(atlasW, atlasH, kRGBA_8888_SkColorType,
                                                         kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
-        sk_sp<SkSurface> atlasSurface = parent->makeSurface(atlasInfo);
-        if (!atlasSurface) return nullptr;
-        SkCanvas* atlasCanvas = atlasSurface->getCanvas();
+        SkSurface* atlasRaw = nullptr;
+        sk_sp<SkSurface> atlasOwned;
+        bool atlasCreated = false;
+#ifdef SK_GRAPHITE
+        if (parent->recorder()) {
+            if (!shared.atlasTarget || shared.atlasTarget->width() != atlasW ||
+                shared.atlasTarget->height() != atlasH) {
+                shared.atlasTarget = parent->makeSurface(atlasInfo);
+                atlasCreated = true;
+            }
+            atlasRaw = shared.atlasTarget.get();
+            if (shared.levelTargets.size() != static_cast<size_t>(shared.depth))
+                shared.levelTargets.resize(shared.depth);
+        } else
+#endif
+        {
+            atlasOwned = parent->makeSurface(atlasInfo);
+            atlasRaw = atlasOwned.get();
+            atlasCreated = true;
+        }
+        if (!atlasRaw) return nullptr;
+        SkCanvas* atlasCanvas = atlasRaw->getCanvas();
         SkPaint copy;
         copy.setBlendMode(SkBlendMode::kSrc);
         if (whole) atlasCanvas->clear(SK_ColorTRANSPARENT);
-        else atlasCanvas->drawImage(shared.pyramid.atlas, 0, 0, SkSamplingOptions(), &copy);
+        else if (atlasCreated && shared.pyramid.atlas)
+            atlasCanvas->drawImage(shared.pyramid.atlas, 0, 0, SkSamplingOptions(), &copy);
         std::vector<sk_sp<SkImage>> levels(shared.depth);
         sk_sp<SkImage> prev = level0;
         for (int i = 1; i < shared.depth; i++) {
@@ -1449,14 +1502,24 @@ public:
                 atlasCanvas->drawIRect(area, paint);
             } else {
                 levels[i] = into(i < static_cast<int>(shared.levels.size()) ? shared.levels[i] : nullptr,
-                                 w, h, area, std::move(shader));
+                                 w, h, area, std::move(shader)
+#ifdef SK_GRAPHITE
+                                 , parent->recorder() ? &shared.levelTargets[i] : nullptr
+#endif
+                );
                 if (!levels[i]) return nullptr;
                 atlasCanvas->drawImage(levels[i], 0, 0, SkSamplingOptions(), &copy);
                 prev = levels[i];
             }
             atlasCanvas->restore();
         }
-        shared.pyramid = {level0, peach_surface_snapshot::take(std::move(atlasSurface)),
+        sk_sp<SkImage> atlasImage;
+#ifdef SK_GRAPHITE
+        if (parent->recorder()) atlasImage = SkSurfaces::AsImage(shared.atlasTarget);
+        else
+#endif
+            atlasImage = peach_surface_snapshot::take(std::move(atlasOwned));
+        shared.pyramid = {level0, std::move(atlasImage),
                           std::vector<double>(rects, rects + kMaxLevels * 4), shared.depth};
         shared.levels = std::move(levels);
         shared.dirty = SkIRect::MakeEmpty();
@@ -1605,6 +1668,7 @@ class GlassMaterial {
 public:
     double* input() { return in_; }
     bool moving() const { return moving_; }
+    double lastLocalReachPt() const { return lastLocalReachPt_; }
     void frame() {
         pyramids_.clear();
         levels_.frame();
@@ -1649,6 +1713,7 @@ public:
               LevelBackdrops::Level* level = nullptr,
               std::shared_ptr<const peach_glass::GlassBackdropCache::UIKitPyramid>* retained = nullptr,
               bool backdropIsDst = false) {
+        lastLocalReachPt_ = INFINITY;
         const bool sampledField = in_[kInGrouped] == 2;
         const Effects& fx = sampledField ? fieldEffects() : in_[kInGrouped] != 0 ? groupEffects()
                             : in_[kInShapeArrow] != 0 ? popoverEffects()
@@ -1767,7 +1832,7 @@ public:
         // RasterResults runs zlib::compress2 on the backdrop and destination; skip it when
         // the compiled c++ raster evaluator handles the draw directly (faster than zlib).
 #if PEACH_CPU_GLASS_RASTER
-        const bool usesCppRaster = in[kInShapeArrow] == 0 && (!level || level->scrim.fA == 0.0f);
+        const bool usesCppRaster = in[kInShapeArrow] == 0;
 #else
         constexpr bool usesCppRaster = false;
 #endif
@@ -1843,6 +1908,16 @@ public:
             if (paramAt(off.fillOn) > 0) radiusBound = std::max(radiusBound, paramAt(off.fill));
             if (paramAt(off.bleedMix, 2) != 0) radiusBound = std::max(radiusBound, paramAt(off.bleed, 2));
             const int sampledDepth = sampledDepthFor(radiusBound);
+            if (level && outerCount == 0) {
+                const double renderDpr = std::max(1.0, in[kInRenderDpr]);
+                // 3.5-sigma Gaussian kernel reach in capture texels plus bilinear tap margin
+                const double blurReach =
+                        (3.5 * radiusBound + 4.0) * (capture[2] / renderDpr);
+                const double dispReach = std::max({std::fabs(paramAt(off.refr, 0)),
+                                                   std::fabs(paramAt(off.refr, 2)),
+                                                   std::fabs(paramAt(off.bleed, 0))});
+                lastLocalReachPt_ = blurReach + dispReach + 2.0;
+            }
             const LevelBackdrops::Shared* shared =
                     level ? LevelBackdrops::pyramid(*level, parent, capture[2], capture[3], sampledDepth)
                           : nullptr;
@@ -1933,22 +2008,6 @@ public:
                 uvB[0] = uvB[0] * sx + capture[0] / (shared->width * capture[2]);
                 uvB[1] = uvB[1] * sy + capture[1] / (shared->height * capture[2]);
             }
-            sk_sp<SkColorFilter> scrimFilter;
-            if (level && level->scrim.fA > 0.0f) {
-                scrimFilter = SkColorFilters::Blend(level->scrim, nullptr, SkBlendMode::kSrcOver);
-            }
-            const auto withScrim = [&](sk_sp<SkShader> s) {
-                return scrimFilter && s ? s->makeWithColorFilter(scrimFilter) : std::move(s);
-            };
-            SkRuntimeEffect::ChildPtr materialChildren[4];
-            size_t materialChildCount = 0;
-            materialChildren[materialChildCount++] = withScrim(clampLinear(level0));
-            materialChildren[materialChildCount++] = withScrim(clampLinear(atlas));
-            if (sampledField) materialChildren[materialChildCount++] = bodyField;
-            SkRuntimeEffect::ChildPtr shapeChildren[1];
-            const size_t shapeChildCount = sampledField ? 1 : 0;
-            if (sampledField) shapeChildren[0] = bodyField;
-            const SkSpan<SkRuntimeEffect::ChildPtr> shapeSpan(shapeChildren, shapeChildCount);
             const SkRect materialRect = rectAt(in + kInMaterialRect);
             const SkRect layers = rectAt(in + kInLayerRect);
             if (fuse) {
@@ -1982,6 +2041,7 @@ public:
                 const double* glow = in + kInValues + total + outerCount;
                 const raster_eval::GlassDrawArgs drawArgs{
                         off.raster,
+                        level ? level->scrim.premul() : SkPMColor4f{0, 0, 0, 0},
                         bodyField.get(),
                         materialBuf_.data(),
                         materialBuf_.size(),
@@ -2007,6 +2067,22 @@ public:
                 if (raster_eval::drawGlassMaterialRaster(canvas, parent, drawArgs)) return true;
             }
 #endif
+            sk_sp<SkColorFilter> scrimFilter;
+            if (level && level->scrim.fA > 0.0f) {
+                scrimFilter = SkColorFilters::Blend(level->scrim, nullptr, SkBlendMode::kSrcOver);
+            }
+            const auto withScrim = [&](sk_sp<SkShader> s) {
+                return scrimFilter && s ? s->makeWithColorFilter(scrimFilter) : std::move(s);
+            };
+            SkRuntimeEffect::ChildPtr materialChildren[4];
+            size_t materialChildCount = 0;
+            materialChildren[materialChildCount++] = withScrim(clampLinear(level0));
+            materialChildren[materialChildCount++] = withScrim(clampLinear(atlas));
+            if (sampledField) materialChildren[materialChildCount++] = bodyField;
+            SkRuntimeEffect::ChildPtr shapeChildren[1];
+            const size_t shapeChildCount = sampledField ? 1 : 0;
+            if (sampledField) shapeChildren[0] = bodyField;
+            const SkSpan<SkRuntimeEffect::ChildPtr> shapeSpan(shapeChildren, shapeChildCount);
             if (fuse) {
                 materialChildren[materialChildCount++] = withScrim(backdrop->makeShader(
                         SkTileMode::kClamp, SkTileMode::kClamp,
@@ -2084,6 +2160,7 @@ private:
 #endif
     GlassMotion motion_;
     bool moving_ = false;
+    double lastLocalReachPt_ = INFINITY;
     double in_[kInCapacity] = {};
 };
 

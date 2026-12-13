@@ -34,7 +34,10 @@ int editableTapField(int slot, peach_node control);
 bool readInputLayout(int slot, bool ios, InputLayout& result);
 std::optional<InputLayout> readEditorLayout(int slot, double x, double y, double width,
                                             double height, double bottom, double caret);
-enum FieldEditRef { kFieldFocus = 1, kFieldBlur, kFieldClear, kFieldCopy = 7, kFieldCursor, kFieldRange, kFieldWord, kFieldPaste, kFieldShowEditMenu };
+enum FieldEditRef {
+  kFieldFocus = 1, kFieldBlur, kFieldClear, kFieldCopy = 7, kFieldCursor, kFieldRange,
+  kFieldWord, kFieldPaste, kFieldShowEditMenu, kFieldSelectWordAtCaret, kFieldSelectAll,
+};
 bool usesGuestDrive(peach_node node);
 bool tapGuestField(peach_node node, double x, double y, double time);
 double dispatchFieldRef(peach_node node, int operation, double start, double end);

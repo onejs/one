@@ -20,6 +20,7 @@ export interface ValueBackend {
   flush(): void
   batchBegin(): void
   batchEnd(): void
+  sampleObservedValues?(): void
   observe?(id: bigint, observed: boolean): boolean
 }
 export const valueBackends = new WeakMap<PeachCore, ValueBackend>()

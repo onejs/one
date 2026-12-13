@@ -1,0 +1,10 @@
+import { javaClass } from 'one/android-runtime'
+export const GetWalletCardsCallback = /* @__PURE__ */ javaClass("android.service.quickaccesswallet.GetWalletCardsCallback")
+export const GetWalletCardsError = /* @__PURE__ */ javaClass("android.service.quickaccesswallet.GetWalletCardsError")
+export const GetWalletCardsRequest = /* @__PURE__ */ javaClass("android.service.quickaccesswallet.GetWalletCardsRequest")
+export const GetWalletCardsResponse = /* @__PURE__ */ javaClass("android.service.quickaccesswallet.GetWalletCardsResponse")
+export const QuickAccessWalletService = /* @__PURE__ */ javaClass("android.service.quickaccesswallet.QuickAccessWalletService")
+export const SelectWalletCardRequest = /* @__PURE__ */ javaClass("android.service.quickaccesswallet.SelectWalletCardRequest")
+export const WalletCard = /* @__PURE__ */ javaClass("android.service.quickaccesswallet.WalletCard")
+export const WalletCard_Builder = /* @__PURE__ */ javaClass("android.service.quickaccesswallet.WalletCard$Builder")
+export const WalletServiceEvent = /* @__PURE__ */ javaClass("android.service.quickaccesswallet.WalletServiceEvent")

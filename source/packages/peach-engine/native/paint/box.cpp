@@ -72,27 +72,43 @@ bool gTrackRecordedSquircle = false;
 double gRecordingBaseScale = 1;
 double gRecordedMaxSquircleRadius = 0;
 
-namespace {
-struct ClipEntry {
-    double cx, cy, dw, dh, dtl, dtr, dbr, dbl, squircle;
-};
-std::vector<ClipEntry> prevClipSizes;
-std::vector<ClipEntry> currClipSizes;
-
-bool sameClipSize(const ClipEntry& a, const ClipEntry& b) {
-    return std::fabs(a.dw - b.dw) <= 0.25 && std::fabs(a.dh - b.dh) <= 0.25 &&
-           std::fabs(a.dtl - b.dtl) <= 0.25 && std::fabs(a.dtr - b.dtr) <= 0.25 &&
-           std::fabs(a.dbr - b.dbr) <= 0.25 && std::fabs(a.dbl - b.dbl) <= 0.25 &&
-           a.squircle == b.squircle;
-}
-}  // namespace
-
-void beginClipFrame() {
-    prevClipSizes.swap(currClipSizes);
-    currClipSizes.clear();
-}
-
 #ifdef SK_GRAPHITE
+bool ClipEntry::sameSize(const ClipEntry& b) const {
+    return std::fabs(dw - b.dw) <= 0.25 && std::fabs(dh - b.dh) <= 0.25 &&
+           std::fabs(dtl - b.dtl) <= 0.25 && std::fabs(dtr - b.dtr) <= 0.25 &&
+           std::fabs(dbr - b.dbr) <= 0.25 && std::fabs(dbl - b.dbl) <= 0.25 &&
+           squircle == b.squircle;
+}
+
+bool ClipEntry::stationary(const ClipEntry& b) const {
+    return std::fabs(cx - b.cx) <= 0.5 && std::fabs(cy - b.cy) <= 0.5 && sameSize(b);
+}
+
+bool ClipHistory::record(const ClipEntry& entry, bool motion) {
+    if (!std::isfinite(entry.cx) || !std::isfinite(entry.cy)) return motion;
+    // the paint order usually holds across frames. compare in place before
+    // searching for a stationary match after an insertion or a partial walk.
+    const auto index = current.size();
+    current.push_back(entry);
+    if (index < previous.size() && previous[index].stationary(entry)) return false;
+    if (!sorted) {
+        std::sort(previous.begin(), previous.end(), [](const auto& a, const auto& b) { return a.cx < b.cx; });
+        sorted = true;
+    }
+    auto it = std::lower_bound(previous.begin(), previous.end(), entry.cx - 0.5,
+                               [](const auto& clip, double x) { return clip.cx < x; });
+    for (; it != previous.end() && it->cx <= entry.cx + 0.5; ++it)
+        if (it->stationary(entry)) return false;
+    if (motion) return true;
+    for (const auto& prev : previous) {
+        const bool translating = prev.sameSize(entry);
+        const double reachX = translating ? entry.dw * 0.5 + 128 : std::max(prev.dw, entry.dw) * 0.5 + 64;
+        const double reachY = translating ? entry.dh * 0.5 + 128 : std::max(prev.dh, entry.dh) * 0.5 + 64;
+        if (std::fabs(prev.cx - entry.cx) <= reachX && std::fabs(prev.cy - entry.cy) <= reachY) return true;
+    }
+    return false;
+}
+
 bool clipActivelyResizing(const SkCanvas* canvas, double x, double y, double w, double h,
                           double tl, double tr, double br, double bl, double squircle) {
     const SkMatrix& m = canvas->getTotalMatrix();
@@ -102,33 +118,7 @@ bool clipActivelyResizing(const SkCanvas* canvas, double x, double y, double w, 
     const SkPoint center = m.mapPoint({static_cast<float>(x + w * 0.5), static_cast<float>(y + h * 0.5)});
     const ClipEntry entry = {center.x(), center.y(), w * sx, h * sy,
                              tl * sr, tr * sr, br * sr, bl * sr, squircle};
-    bool dup = false;
-    for (const ClipEntry& existing : currClipSizes) {
-        if (sameClipSize(existing, entry) &&
-            std::fabs(existing.cx - entry.cx) <= 1.0 &&
-            std::fabs(existing.cy - entry.cy) <= 1.0) {
-            dup = true;
-            break;
-        }
-    }
-    if (!dup && currClipSizes.size() < 64) currClipSizes.push_back(entry);
-    bool matchedSame = false;
-    bool matchedChanged = false;
-    for (const ClipEntry& prev : prevClipSizes) {
-        if (sameClipSize(prev, entry)) {
-            matchedSame = true;
-            break;
-        }
-        // an overlapping clip whose device-space dimensions changed since the prior frame
-        // is actively resizing or scaling (including controller-driven menus and sheets).
-        const double reachX = std::max(prev.dw, entry.dw) * 0.5 + 64.0;
-        const double reachY = std::max(prev.dh, entry.dh) * 0.5 + 64.0;
-        if (std::fabs(prev.cx - entry.cx) <= reachX && std::fabs(prev.cy - entry.cy) <= reachY) {
-            matchedChanged = true;
-        }
-    }
-    if (matchedSame) return false;
-    return matchedChanged || gMotionClipActive;
+    return ClipFrame::active ? ClipFrame::active->record(entry, gMotionClipActive) : gMotionClipActive;
 }
 #endif
 }

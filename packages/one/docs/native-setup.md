@@ -39,6 +39,8 @@ Permission prompts and capabilities are set under `native.app` too, before you b
 - `android.googleServicesFile`: the Firebase configuration for push on Android
 - `android.playBillingPublicKey`: the Google Play Billing signing key
 - `android.languageModel`: Gemini Nano through AICore
+- `android.googleMapsApiKey`: your Google Maps Platform key for `UI.Map` and directions
+- `android.cloudProjectNumber`: the Google Cloud project number for Play Integrity tokens from `DeviceAttestation.generateDeviceToken`
 
 ## Build and run native targets
 
@@ -59,7 +61,7 @@ one build --target macos --outdir ./build-macos
 
 ### Android and Linux
 
-- **Android** (`--target android`, or `android-x86_64` for an x86_64 emulator): builds on Linux x86_64, Windows through WSL 2 or an Apple Silicon Mac, and needs the Android SDK with `ANDROID_HOME` set, the NDK and JDK 17, and `native.app.android` in `one.config.ts`.
+- **Android** (`--target android`, or `android-x86_64` for an x86_64 emulator): builds on Linux x86_64, Windows through WSL 2 or an Apple Silicon Mac, and needs the Android SDK (Android Studio's, or the one at `ANDROID_HOME`), the NDK and JDK 17, and `native.app.android` in `one.config.ts`.
 - **Linux** (`--target linux`): needs the development packages for GTK 4.12 or later and libadwaita 1.4 or later, or for a Flatpak, the GNOME SDK matching the app's runtime.
 
 ## Add platform-specific UI

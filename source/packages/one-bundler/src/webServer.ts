@@ -1,6 +1,8 @@
 import { publicPath, type PageRoute } from '@one/route-manifest'
 import {
   loaderModuleSource,
+  nativeLoaderFile,
+  nativeLoaderSource,
   type LoaderResult,
   loaderRequestPath,
   parseLoaderRequest,
@@ -68,8 +70,10 @@ function asResponse(result: unknown) {
 }
 
 function loaderModule(value: LoaderResult, native: boolean, headers = new Headers()) {
-  headers.set('content-type', 'text/javascript')
-  return new Response(loaderModuleSource(value, native), { headers })
+  headers.set('content-type', native ? 'application/json' : 'text/javascript')
+  return new Response(native ? nativeLoaderSource(value) : loaderModuleSource(value), {
+    headers,
+  })
 }
 
 function loaderResponse(
@@ -415,20 +419,10 @@ export function createWebServer(
           })
           if (!Object.hasOwn(info.loaders, pathname))
             return loaderModule({ kind: 'data', data: undefined }, loaderRoute.native)
-          if (!loaderRoute.native) return readStaticLoader(pathname, request)
-          const asset = await readStaticLoader(
-            pathname,
-            new Request(request.url, { method: request.method }),
+          return readStaticLoader(
+            loaderRoute.native ? nativeLoaderFile(pathname) : pathname,
+            request,
           )
-          if (!asset.ok) return asset
-          const body =
-            request.method === 'HEAD'
-              ? null
-              : (await asset.text()).replace(
-                  /^export function loader\(\)/,
-                  'exports.loader=function()',
-                )
-          return new Response(body, { headers: { 'content-type': 'text/javascript' } })
         }
         const matches = await Promise.all(
           [...route.layouts, route].map(async ({ file }) => {

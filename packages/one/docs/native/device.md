@@ -10,8 +10,8 @@ It reads system APIs directly and never prompts for permission. For the
 installed app's own version, build, and bundle ID, use
 [`One.AppInfo`](app-info.md).
 
-On iOS it reads `UIDevice`, `Locale`, and `TimeZone`. Android has no
-implementation yet, and its host does not include `One.Device`. On web the
+On iOS it reads `UIDevice`, `Locale`, and `TimeZone`. On Android it reads
+`Build`, the app-scoped `ANDROID_ID`, and the device's locale settings. On web the
 browser reports what it may: the platform string, `Intl` locale data, and
 preferred languages, with hardware identity left blank.
 

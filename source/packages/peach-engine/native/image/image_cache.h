@@ -170,11 +170,11 @@ class ImageCache {
                     double scale, bool retained, double retained_bytes, void* image,
                     double version, bool scale_present, double intrinsic_width);
   // the key id of `key`'s cached entry, else 0; that entry's image; a key id's key
-  int cached_entry(const std::string& key) const;
-  void mark_prewarmed(const std::string& key) {
+  int cached_entry(std::string_view key) const;
+  void mark_prewarmed(std::string_view key) {
     if (const int id = cached_entry(key)) keys_[id].cache.prewarmed = true;
   }
-  bool is_prewarmed(const std::string& key) const {
+  bool is_prewarmed(std::string_view key) const {
     const int id = cached_entry(key);
     return id && keys_[id].cache.prewarmed;
   }
@@ -185,11 +185,11 @@ class ImageCache {
   void (*release_image)(const std::string& key, void* image) = nullptr;
   void pending_insert(const std::string& key, double bytes, bool has_scale, double scale,
                       bool demote_cached);
-  bool demote(const std::string& key);
-  bool drop_cache(const std::string& key);
-  bool drop_pending(const std::string& key);
-  void touch_cache(const std::string& key);
-  void touch_pending(const std::string& key);
+  bool demote(std::string_view key);
+  bool drop_cache(std::string_view key);
+  bool drop_pending(std::string_view key);
+  void touch_cache(std::string_view key);
+  void touch_pending(std::string_view key);
   // the key id whose current cache entry `node_id` draws, else 0
   int node_entry(int node_id) const;
   std::array<double, 2> node_decode_facts(int node_id, void* image, double version);
@@ -209,12 +209,12 @@ class ImageCache {
   int job_next(const std::function<bool(int)>& visible);
   const std::string& job_key() const { return job_key_; }
 
-  bool key_active(const std::string& key) const;
-  bool contains(const std::string& key) const;
-  std::vector<int> holders(const std::string& key) const;
-  std::vector<std::string> prefix_keys(const std::string& prefix) const;
-  std::vector<std::string> source_keys(const std::string& uri, bool pending) const;
-  std::string same_uri_bucket(const std::string& uri, const std::string& exact, bool has_scale,
+  bool key_active(std::string_view key) const;
+  bool contains(std::string_view key) const;
+  std::vector<int> holders(std::string_view key) const;
+  std::vector<std::string> prefix_keys(std::string_view prefix) const;
+  std::vector<std::string> source_keys(std::string_view uri, bool pending) const;
+  std::string same_uri_bucket(std::string_view uri, std::string_view exact, bool has_scale,
                               double scale) const;
   double bytes() const { return bytes_; }
   int count() const { return static_cast<int>(cache_order_.size() + pending_order_.size()); }
@@ -283,7 +283,7 @@ class ImageCache {
   enum class Job { kNone, kEvict, kTrim };
 
   int intern(const std::string& key);
-  int find(const std::string& key) const;
+  int find(std::string_view key) const;
   void maybe_free(int id);
   void index(int id, bool add);
   void track(int node_id, Node& node, int key, int request);
@@ -307,15 +307,30 @@ class ImageCache {
   int evict_step(const std::function<bool(int)>& visible);
   std::vector<int> ranked(bool pending, bool shown_only);
 
+  struct StringViewHash {
+    using is_transparent = void;
+    size_t operator()(std::string_view value) const noexcept {
+      return std::hash<std::string_view>{}(value);
+    }
+    size_t operator()(const std::string& value) const noexcept {
+      return std::hash<std::string_view>{}(value);
+    }
+  };
+  struct StringViewEqual {
+    using is_transparent = void;
+    bool operator()(std::string_view a, std::string_view b) const noexcept { return a == b; }
+  };
+
   std::vector<Key> keys_{1};
   std::vector<int> free_keys_;
-  std::unordered_map<std::string, int> ids_;
-  std::unordered_map<std::string, std::vector<int>> prefixes_;
+  std::unordered_map<std::string, int, StringViewHash, StringViewEqual> ids_;
+  std::unordered_map<std::string, std::vector<int>, StringViewHash, StringViewEqual> prefixes_;
   // keys carrying request headers ('\0'-joined) by their source
-  std::unordered_map<std::string, std::vector<int>> header_sources_;
+  std::unordered_map<std::string, std::vector<int>, StringViewHash, StringViewEqual>
+      header_sources_;
   std::unordered_map<int, Node> nodes_;
   void (*retire_listener_)(int id) = nullptr;
-  std::unordered_set<std::string> painted_;
+  std::unordered_set<std::string, StringViewHash, StringViewEqual> painted_;
   std::deque<std::string> painted_order_;
   uint64_t painted_generation_ = 1;
   uint64_t held_image_epoch_ = 1;

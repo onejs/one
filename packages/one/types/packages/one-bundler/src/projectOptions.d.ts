@@ -292,6 +292,7 @@ export declare function resolveAppleApp(root: string, app: OneNativeApp | undefi
             pathPrefix?: string;
         }>;
         googleMapsApiKey?: string;
+        cloudProjectNumber?: string;
     } & {
         languageModel?: boolean;
         playBillingPublicKey?: string;

@@ -90,6 +90,7 @@ class ScenePublisher {
     peach_scene_scroll_paint_record (*scrollPaint)(void*, int);
     std::vector<double> (*backdropGroup)(void*, int);
     std::vector<double> (*caret)(void*, int);
+    std::vector<double> (*editMenu)(void*, int);
     std::vector<uint8_t> (*glassContent)(void*, int);
     std::span<const uint8_t> (*hit)(void*, int);
     bool (*scrollPosition)(void*, int, peach_scene_scroll_position_record&);
@@ -233,7 +234,7 @@ class ScenePublisher {
   // lazily allocated per-slot state for optional publisher callbacks
   struct OptionalEntry {
     uint64_t backgroundImages = 0, textFade = 0, listRow = 0, layerShader = 0;
-    uint64_t glassProgram = 0, scrollPaint = 0, backdropGroup = 0, caret = 0, glassContent = 0;
+    uint64_t glassProgram = 0, scrollPaint = 0, backdropGroup = 0, caret = 0, editMenu = 0, glassContent = 0;
     uint64_t cssPaintParent = 0;
     uint64_t flexTransform = 0, glassGlow = 0, foregroundMix = 0, graphPresentation = 0;
     uint64_t layoutTransition = 0, centered = 0, oneTransform = 0;

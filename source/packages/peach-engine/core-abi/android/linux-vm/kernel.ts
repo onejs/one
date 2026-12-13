@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -15,6 +16,7 @@ import { join, resolve } from 'node:path'
 import { withKernelLock } from '../../../../../scripts/lib/kernel-lock'
 import { builderArchive } from '../../../scripts/builder-archive'
 import { androidBunNdk } from '../prepare-bun-engine'
+import { androidSdk } from '../sdk'
 
 const here = import.meta.dirname
 const linux = '6.18.67'
@@ -36,6 +38,47 @@ function sharedArchive() {
   return archive
 }
 
+// the launcher that boots the kernel, ad hoc signed with the virtualization entitlement
+export function compileLinuxVMLauncher(launcher: string) {
+  const source = join(here, 'LinuxVM')
+  // runner-toolchain-platform: darwin
+  execFileSync('xcrun', [
+    'swiftc',
+    '-O',
+    '-target',
+    'arm64-apple-macos13',
+    '-o',
+    launcher,
+    source + '.swift',
+  ])
+  // runner-toolchain-platform: darwin
+  execFileSync('codesign', [
+    '--force',
+    '--sign',
+    '-',
+    '--entitlements',
+    source + '.entitlements',
+    launcher,
+  ])
+  return launcher
+}
+
+// a source build's launcher, cached by its source
+export function linuxVMLauncher() {
+  const digest = createHash('sha256')
+  for (const input of ['LinuxVM.swift', 'LinuxVM.entitlements'])
+    digest.update(readFileSync(join(here, input)))
+  const directory = join(output, '../../linux-vm-launcher', digest.digest('hex'))
+  const launcher = join(directory, 'one-linux-vm')
+  if (existsSync(launcher)) return launcher
+  mkdirSync(directory, { recursive: true })
+  const staged = mkdtempSync(join(directory, 'stage-'))
+  compileLinuxVMLauncher(join(staged, 'one-linux-vm'))
+  renameSync(join(staged, 'one-linux-vm'), launcher)
+  rmSync(staged, { recursive: true, force: true })
+  return launcher
+}
+
 export async function restoreLinuxVMKernel() {
   return withKernelLock(output + '.lock', async () => {
     if (!ready(output) && !(await sharedArchive().restore(output, ready)))
@@ -50,8 +93,7 @@ if (import.meta.main) {
   const [operation, source, ...extra] = process.argv.slice(2)
   if (operation !== '--publish' || !source || extra.length)
     throw new Error(`usage: kernel.ts --publish <Linux ${linux} source>`)
-  const sdk = process.env.ANDROID_HOME
-  if (!sdk) throw new Error('source the Android SDK environment first')
+  const sdk = androidSdk()
   const llvm = join(
     sdk,
     'ndk',
@@ -108,7 +150,13 @@ if (import.meta.main) {
       .split('\n'))
       if (!configured.includes(line + '\n'))
         throw new Error(`The kernel configuration dropped ${line}`)
-    make(build, '-j' + availableParallelism(), 'Image')
+    const jobs =
+      Number(
+        process.env.TM_EXEC_CPU_CORES ||
+          process.env.CONTRAST_HEAVY_CPU_CORES ||
+          process.env.JOBS,
+      ) || availableParallelism()
+    make(build, '-j' + jobs, 'Image')
     const image = join(stage, 'archive')
     mkdirSync(image)
     execFileSync('cp', [join(build, 'arch/arm64/boot/Image'), join(image, 'Image')])

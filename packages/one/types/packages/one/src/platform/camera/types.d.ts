@@ -58,8 +58,11 @@ export interface CameraRecording {
     width: number;
     height: number;
 }
+export interface CameraTake {
+    finished: Promise<CameraRecording>;
+}
 export interface CameraHandle {
     takePicture(options?: CameraPictureOptions): Promise<CameraCapturedPicture>;
-    startRecording(options?: CameraRecordingOptions): Promise<void>;
+    startRecording(options?: CameraRecordingOptions): Promise<CameraTake>;
     stopRecording(): Promise<CameraRecording>;
 }

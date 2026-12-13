@@ -237,5 +237,8 @@ export function installDOMFormData() {
       fillFormData(this, form, submitter)
     }
   }
+  // bun's FormData carries a toJSON that browsers lack, so a fetch client that
+  // picks JSON bodies by toJSON would stringify the form instead of sending it
+  Object.defineProperty(NativeFormData.prototype, 'toJSON', { value: undefined })
   Object.assign(globalThis, { FormData: NativeFormData, FormDataEvent })
 }

@@ -12,6 +12,7 @@ ext {
     compileSdkVersion = 37
     targetSdkVersion = 37
     minSdkVersion = 24
+    playBilling = "com.android.billingclient:billing:9.1.0"
     composeLibraries = [
         'androidx.compose.ui:ui:1.11.4',
         'androidx.compose.foundation:foundation:1.11.4',

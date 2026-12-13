@@ -1,0 +1,13 @@
+import { javaClass } from 'one/android-runtime'
+export const BackupAgent = /* @__PURE__ */ javaClass("android.app.backup.BackupAgent")
+export const BackupAgentHelper = /* @__PURE__ */ javaClass("android.app.backup.BackupAgentHelper")
+export const BackupDataInput = /* @__PURE__ */ javaClass("android.app.backup.BackupDataInput")
+export const BackupDataInputStream = /* @__PURE__ */ javaClass("android.app.backup.BackupDataInputStream")
+export const BackupDataOutput = /* @__PURE__ */ javaClass("android.app.backup.BackupDataOutput")
+export const BackupHelper = /* @__PURE__ */ javaClass("android.app.backup.BackupHelper")
+export const BackupManager = /* @__PURE__ */ javaClass("android.app.backup.BackupManager")
+export const FileBackupHelper = /* @__PURE__ */ javaClass("android.app.backup.FileBackupHelper")
+export const FullBackupDataOutput = /* @__PURE__ */ javaClass("android.app.backup.FullBackupDataOutput")
+export const FullRestoreDataInput = /* @__PURE__ */ javaClass("android.app.backup.FullRestoreDataInput")
+export const RestoreObserver = /* @__PURE__ */ javaClass("android.app.backup.RestoreObserver")
+export const SharedPreferencesBackupHelper = /* @__PURE__ */ javaClass("android.app.backup.SharedPreferencesBackupHelper")

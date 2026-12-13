@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <string_view>
 #include <memory>
 #include <type_traits>
 #include <vector>
@@ -42,25 +43,25 @@ struct peach_service_value {
     if (kind == PEACH_SERVICE_BOOLEAN || kind == PEACH_SERVICE_NUMBER) return number != 0 && !std::isnan(number);
     return kind != PEACH_SERVICE_TEXT || !text.empty();
   }
-  const peach_service_value& get(const std::string& name) const {
+  const peach_service_value& get(std::string_view name) const {
     static const peach_service_value absent;
     auto found = std::find(keys.begin(), keys.end(), name);
     return found == keys.end() ? absent : items[found - keys.begin()];
   }
   // reads like a javascript member access: an absent key or index is undefined
-  const peach_service_value& operator[](const std::string& name) const { return get(name); }
+  const peach_service_value& operator[](std::string_view name) const { return get(name); }
   const peach_service_value& operator[](size_t index) const {
     static const peach_service_value absent;
     return kind == PEACH_SERVICE_ARRAY && index < items.size() ? items[index] : absent;
   }
   // the named member to change in place, added as undefined when absent
-  peach_service_value& field(const std::string& name) {
+  peach_service_value& field(std::string_view name) {
     auto found = std::find(keys.begin(), keys.end(), name);
     if (found != keys.end()) return items[found - keys.begin()];
-    keys.push_back(name);
+    keys.emplace_back(name);
     return items.emplace_back();
   }
-  bool has(const std::string& name) const { return std::find(keys.begin(), keys.end(), name) != keys.end(); }
+  bool has(std::string_view name) const { return std::find(keys.begin(), keys.end(), name) != keys.end(); }
   peach_service_value& set(std::string name, peach_service_value value) {
     auto found = std::find(keys.begin(), keys.end(), name);
     if (found == keys.end()) { keys.push_back(std::move(name)); items.push_back(std::move(value)); }

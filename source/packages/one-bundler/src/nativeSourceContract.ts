@@ -1744,9 +1744,7 @@ export function nativeSourceContract(file: string, source: string): NativeSource
 
 export function kotlinSourceId(root: string, file: string): string {
   const path = relative(root, file).replaceAll('\\', '/')
-  if (path.startsWith('../') || !path.endsWith('.kt')) {
-    throw new Error(`${file} is not a kotlin source under ${root}`)
-  }
+  if (!path.endsWith('.kt')) throw new Error(`${file} is not a kotlin source`)
   return `K_${createHash('sha256').update(path).digest('hex').slice(0, 16)}`
 }
 

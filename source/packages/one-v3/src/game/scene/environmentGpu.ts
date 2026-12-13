@@ -97,7 +97,7 @@ fn probeCoordinates(d: vec3f) -> vec3f {
   return vec3f(xy * 0.5 + 0.5, face);
 }
 
-fn probeLight(world: vec3f, ray: vec3f, spread: f32, base: vec3f) -> vec3f {
+fn probeLight(world: vec3f, ray: vec3f, spread: f32) -> vec4f {
   var sampled = vec3f(0.0);
   var total = 0.0;
   for (var i = 0u; i < 4u; i++) {
@@ -117,7 +117,7 @@ fn probeLight(world: vec3f, ray: vec3f, spread: f32, base: vec3f) -> vec3f {
       * probe.centerGain.w * probe.levels.z * weight;
     total += weight;
   }
-  return mix(base, sampled / max(1e-5, total), min(1.0, total));
+  return vec4f(sampled / max(1e-5, total), min(1.0, total));
 }
 `
 

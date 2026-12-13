@@ -10,7 +10,9 @@ avatars, or to straighten a photo before replacing its library content.
 
 On iOS it renders through Core Image on its own serial queue, off the
 JavaScript thread. On web it draws to a canvas on the main thread and
-returns a blob URL. Android does not have it yet, and on macOS it rejects.
+returns a blob URL. On Android it decodes with `ImageDecoder`, which
+applies the file's orientation, and encodes with `Bitmap.compress` on a
+worker thread. On macOS it rejects.
 
 ## Usage
 
@@ -189,9 +191,9 @@ Failures reject with a coded error: `E_IMAGE_URI` (not a local file URI),
 
 | | iOS | Android | macOS | Web |
 | --- | --- | --- | --- | --- |
-| Engine | Core Image | Not yet | Rejects | Canvas 2D |
-| Accepts | Local files | | | URLs and blobs too |
-| Writes | Cache file | | | Blob URL |
+| Engine | Core Image | `ImageDecoder` and `Bitmap` | Rejects | Canvas 2D |
+| Accepts | Local files | Local files | | URLs and blobs too |
+| Writes | Cache file | Cache file | | Blob URL |
 
 ## Limits and gotchas
 

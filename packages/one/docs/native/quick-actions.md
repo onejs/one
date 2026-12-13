@@ -11,8 +11,10 @@ strings, whether they cold-start the app or land while it runs.
 On iOS items become `UIApplicationShortcutItem` entries. On web arguments
 are still checked, but setting does nothing, reads come back empty, and
 listeners never fire. On macOS `setItems` and `getItems` reject and
-`addListener` throws. Android and Linux have no implementation:
-`One.QuickActions` is missing there.
+`addListener` throws. On Android items become launcher app shortcuts,
+with the subtitle as the long label; how many show depends on the
+launcher. Linux has no implementation: `One.QuickActions` is missing
+there.
 
 ## Usage
 

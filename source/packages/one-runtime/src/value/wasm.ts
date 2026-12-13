@@ -1,3 +1,4 @@
+import { PeachStatus } from '../web/coreContract'
 import type { WasmAbi } from '../web/wasm-core'
 import type { ValueBackend, ValueData } from './transport-shared'
 
@@ -57,6 +58,8 @@ export function createWasmValueBackend(abi: WasmAbi): ValueBackend {
       }
     },
     release: (id) => abi.ok('peach_value_release', abi.core, id),
+    observe: (id, observed) =>
+      abi.int('peach_value_observe', abi.core, id, Number(observed)) === PeachStatus.ok,
     bindText: (node, id) => abi.ok('peach_value_bind_text', abi.core, BigInt(node), id),
     bindStyle: (node, field, unit, id) =>
       abi.ok('peach_value_bind_style', abi.core, BigInt(node), field, unit, id),

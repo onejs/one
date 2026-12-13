@@ -1,0 +1,10 @@
+import { javaClass } from 'one/android-runtime'
+export const WifiP2pDnsSdServiceInfo = /* @__PURE__ */ javaClass("android.net.wifi.p2p.nsd.WifiP2pDnsSdServiceInfo")
+export const WifiP2pDnsSdServiceRequest = /* @__PURE__ */ javaClass("android.net.wifi.p2p.nsd.WifiP2pDnsSdServiceRequest")
+export const WifiP2pServiceInfo = /* @__PURE__ */ javaClass("android.net.wifi.p2p.nsd.WifiP2pServiceInfo")
+export const WifiP2pServiceRequest = /* @__PURE__ */ javaClass("android.net.wifi.p2p.nsd.WifiP2pServiceRequest")
+export const WifiP2pUpnpServiceInfo = /* @__PURE__ */ javaClass("android.net.wifi.p2p.nsd.WifiP2pUpnpServiceInfo")
+export const WifiP2pUpnpServiceRequest = /* @__PURE__ */ javaClass("android.net.wifi.p2p.nsd.WifiP2pUpnpServiceRequest")
+export const WifiP2pUsdBasedServiceConfig = /* @__PURE__ */ javaClass("android.net.wifi.p2p.nsd.WifiP2pUsdBasedServiceConfig")
+export const WifiP2pUsdBasedServiceConfig_Builder = /* @__PURE__ */ javaClass("android.net.wifi.p2p.nsd.WifiP2pUsdBasedServiceConfig$Builder")
+export const WifiP2pUsdBasedServiceResponse = /* @__PURE__ */ javaClass("android.net.wifi.p2p.nsd.WifiP2pUsdBasedServiceResponse")

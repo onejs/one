@@ -2,7 +2,7 @@ import {
   androidLinking as Linking,
   setAndroidBackHandler,
 } from '@one/runtime/android/navigation'
-import { startAndroidRoot } from '@one/runtime/android/root'
+import { androidSceneReady, startAndroidRoot } from '@one/runtime/android/root'
 import { NativeViews } from '@one/runtime/react-native/native-views'
 import { BackHandler, DeviceEventEmitter } from 'react-native'
 import { prepareNativeInitialRoute } from './initialRoute'
@@ -31,6 +31,7 @@ export async function createApp({
   preload,
   wrapper: Wrapper,
 }: Options) {
+  await androidSceneReady()
   const url = await Linking.initialURL()
   const runtime = createRouterRuntime({
     routes,

@@ -1,0 +1,11 @@
+import { javaClass } from 'one/android-runtime'
+export const SentenceSuggestionsInfo = /* @__PURE__ */ javaClass("android.view.textservice.SentenceSuggestionsInfo")
+export const SpellCheckerInfo = /* @__PURE__ */ javaClass("android.view.textservice.SpellCheckerInfo")
+export const SpellCheckerSession = /* @__PURE__ */ javaClass("android.view.textservice.SpellCheckerSession")
+export const SpellCheckerSession_SpellCheckerSessionListener = /* @__PURE__ */ javaClass("android.view.textservice.SpellCheckerSession$SpellCheckerSessionListener")
+export const SpellCheckerSession_SpellCheckerSessionParams = /* @__PURE__ */ javaClass("android.view.textservice.SpellCheckerSession$SpellCheckerSessionParams")
+export const SpellCheckerSession_SpellCheckerSessionParams_Builder = /* @__PURE__ */ javaClass("android.view.textservice.SpellCheckerSession$SpellCheckerSessionParams$Builder")
+export const SpellCheckerSubtype = /* @__PURE__ */ javaClass("android.view.textservice.SpellCheckerSubtype")
+export const SuggestionsInfo = /* @__PURE__ */ javaClass("android.view.textservice.SuggestionsInfo")
+export const TextInfo = /* @__PURE__ */ javaClass("android.view.textservice.TextInfo")
+export const TextServicesManager = /* @__PURE__ */ javaClass("android.view.textservice.TextServicesManager")

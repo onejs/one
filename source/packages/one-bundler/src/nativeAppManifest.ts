@@ -273,9 +273,14 @@ export interface NativeAppManifest {
     googleServicesFile?: string
     // verified https app links routed to the app (android:autoVerify).
     appLinks?: Array<{ host: string; pathPrefix?: string }>
-    // google maps api key for UI.Map. setting it compiles the maps sdk
-    // into the app and stamps the key meta-data; without it the maps source
-    // set stays out and mounting UI.Map throws.
+    // the app's own google maps platform key, stamped as the
+    // com.google.android.geo.API_KEY meta-data. UI.Map draws with the maps
+    // sdk and MapServices.directions calls the routes api on it; without it
+    // both report unavailable.
     googleMapsApiKey?: string
+    // the google cloud project number play integrity tokens are issued for.
+    // DeviceAttestation.generateDeviceToken returns a play integrity token
+    // with it; without it deviceCheck reads unavailable.
+    cloudProjectNumber?: string
   }
 }

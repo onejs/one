@@ -49,9 +49,11 @@ std::shared_ptr<InlineStyle> InlineStyleCache::find(std::span<const InlineDeclar
 
 void InlineStyleCache::insert(std::span<const InlineDeclaration> declarations,
                               const std::shared_ptr<InlineStyle>& style) {
+  size_t bytes = 0;
   style->input.reserve(declarations.size());
   for (const auto& declaration : declarations) {
     const auto* text = std::get_if<std::string_view>(&declaration.value);
+    bytes += declaration.name.size() + (text ? text->size() : sizeof(double));
     using Value = decltype(InlineStyle::Input::value);
     style->input.push_back({std::string(declaration.name),
       text ? Value(std::string(*text)) : Value(std::bit_cast<uint64_t>(std::get<double>(declaration.value))),
@@ -59,7 +61,8 @@ void InlineStyleCache::insert(std::span<const InlineDeclaration> declarations,
   }
   style->base.reset();
   style->interned = true;
-  if (styles_.size() >= 256 && (styles_.size() & 255) == 0)
+  recent_[cursor_++ % recent_.size()] = declarations.size() <= 16 && bytes <= 256 ? style : nullptr;
+  if (cursor_ % 256 == 0)
     std::erase_if(styles_, [](const auto& entry) { return entry.second.expired(); });
   styles_.emplace(inlineHash(declarations), style);
 }

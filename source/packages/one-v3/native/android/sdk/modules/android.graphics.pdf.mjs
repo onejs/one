@@ -1,0 +1,13 @@
+import { javaClass } from 'one/android-runtime'
+export const LoadParams = /* @__PURE__ */ javaClass("android.graphics.pdf.LoadParams")
+export const LoadParams_Builder = /* @__PURE__ */ javaClass("android.graphics.pdf.LoadParams$Builder")
+export const PdfDocument = /* @__PURE__ */ javaClass("android.graphics.pdf.PdfDocument")
+export const PdfDocument_Page = /* @__PURE__ */ javaClass("android.graphics.pdf.PdfDocument$Page")
+export const PdfDocument_PageInfo = /* @__PURE__ */ javaClass("android.graphics.pdf.PdfDocument$PageInfo")
+export const PdfDocument_PageInfo_Builder = /* @__PURE__ */ javaClass("android.graphics.pdf.PdfDocument$PageInfo$Builder")
+export const PdfRenderer = /* @__PURE__ */ javaClass("android.graphics.pdf.PdfRenderer")
+export const PdfRenderer_Page = /* @__PURE__ */ javaClass("android.graphics.pdf.PdfRenderer$Page")
+export const PdfRendererPreV = /* @__PURE__ */ javaClass("android.graphics.pdf.PdfRendererPreV")
+export const PdfRendererPreV_Page = /* @__PURE__ */ javaClass("android.graphics.pdf.PdfRendererPreV$Page")
+export const RenderParams = /* @__PURE__ */ javaClass("android.graphics.pdf.RenderParams")
+export const RenderParams_Builder = /* @__PURE__ */ javaClass("android.graphics.pdf.RenderParams$Builder")

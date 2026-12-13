@@ -91,6 +91,7 @@ int peach_walk_painted_image_base();
 void peach_walk_drain_painted_images(int base);
 void peach_material_dispose(double surface);
 void peach_image_paint_dispose_surface(SkSurface* surface);
+void peach_paint_backings_clear(SkCanvas* canvas);
 double* peach_walk_retained_census();
 void peach_scene_bookkeeping_flush(int root, int fresh, int self);
 void peach_scene_bookkeeping_refresh();
@@ -271,6 +272,9 @@ SurfaceRendered renderSurface(const SurfaceRender& frame) {
   const bool forceFull = frame.forceFull || window.has_value();
   if (damageId) {
     if (zoom) addZoomDamage(root, damageId, frame.zoom);
+#ifndef PEACH_STANDALONE_PAINT
+    peach_text_input::addEditMenuDamage(root, damageId, width, height);
+#endif
     constexpr double kClipThreshold = 0.8;
     peach_damage_begin(damageId, width, height, dpr, kClipThreshold,
                        forceFull ? 1 : 0, root, frame.paintFloor);
@@ -311,7 +315,7 @@ SurfaceRendered renderSurface(const SurfaceRender& frame) {
   if (frame.clipReason) *frame.clipReason = reason;
   result.clipOutcome = clipped ? -1 : !damageId || forceFull ? -2 : reason + (grown ? 8 : 0);
   if (frame.imageOwner) peach_image::image_cache().paint_begin(frame.imageOwner, result.fullImageHistory);
-  peach_box::beginClipFrame();
+  peach_box::ClipFrame clipFrame(damageId);
   peach_glass_program_frame(frame.surface, frame.glassSurface, dpr, frame.frameMs);
   peach_glass_frame(frame.glassSurface, frame.physicalWidth, frame.physicalHeight,
                     frame.glassEpoch);
@@ -456,7 +460,8 @@ SurfaceRendered renderSurface(const SurfaceRender& frame) {
   peach_zoom::SourceBacking::retain(root, frame.surface, dpr);
   if (client) peach_symbol::endImageBatch();
 #ifndef PEACH_STANDALONE_PAINT
-  peach_text_input::drawEditMenu(canvas, frame.surface, root, dpr, frame.frameMs);
+  peach_text_input::drawEditMenu(canvas, frame.surface, root, dpr, frame.frameMs,
+                                 frame.glassSurface, peach_paint::effectiveDark());
 #endif
   result.motion = peach_walk_motion_take(damageId) != 0;
   result.continues = peach_walk_host_continues();
@@ -672,7 +677,7 @@ double surfaceRenderPass(int pass) {
   constexpr bool textOverlay = false;
 #else
   const int loupeFlags = peach_text_input_loupe_flags(r.loupe);
-  const bool textOverlay = (loupeFlags & 1) || peach_text_input_overlay_state(0, 0)[0];
+  const bool textOverlay = (loupeFlags & 1) != 0;
 #endif
   frame.forceFull = composite;
   frame.overlays = textOverlay || (loupeFlags & 2);
@@ -1106,6 +1111,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE double peach_surface_render_pass(int pass, doubl
     peach_paint_glass_query(24, 2, surface, surface, 1, 0);
     auto* target = peach::lanePointer<SkSurface>(surface);
     peach_image_paint_dispose_surface(target);
+    if (target) peach_paint_backings_clear(target->getCanvas());
     if (pass == kRasterRelease) target->unref();
     return 0;
   }

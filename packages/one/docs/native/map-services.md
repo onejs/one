@@ -6,9 +6,14 @@ description: "Search places, autocomplete addresses and compute directions with 
 `One.MapServices` searches for places, suggests completions as people
 type, and computes directions, without a third-party map SDK. On iOS it
 uses MapKit (`MKLocalSearch`, `MKLocalSearchCompleter`, `MKDirections`).
-On web, `search` and `autocomplete` resolve empty arrays and the other
-two reject. On macOS every method rejects. Android and Linux have no
-implementation: `One.MapServices` is missing there.
+On Android, `search` is the platform `Geocoder` bounded to the region and
+`directions` calls Google's Routes API with your own key from
+`native.app.android.googleMapsApiKey`, rejecting `E_MAP_UNAVAILABLE`
+without one; Android has no completion service, so `autocomplete`
+resolves an empty array and `resolveSuggestion` rejects. On web, `search`
+and `autocomplete` resolve empty arrays and the other two reject. On
+macOS every method rejects. Linux has no implementation:
+`One.MapServices` is missing there.
 
 To show results on a map, see [Map](map.md).
 

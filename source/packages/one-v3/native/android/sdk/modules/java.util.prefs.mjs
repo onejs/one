@@ -1,0 +1,10 @@
+import { javaClass } from 'one/android-runtime'
+export const AbstractPreferences = /* @__PURE__ */ javaClass("java.util.prefs.AbstractPreferences")
+export const BackingStoreException = /* @__PURE__ */ javaClass("java.util.prefs.BackingStoreException")
+export const InvalidPreferencesFormatException = /* @__PURE__ */ javaClass("java.util.prefs.InvalidPreferencesFormatException")
+export const NodeChangeEvent = /* @__PURE__ */ javaClass("java.util.prefs.NodeChangeEvent")
+export const NodeChangeListener = /* @__PURE__ */ javaClass("java.util.prefs.NodeChangeListener")
+export const PreferenceChangeEvent = /* @__PURE__ */ javaClass("java.util.prefs.PreferenceChangeEvent")
+export const PreferenceChangeListener = /* @__PURE__ */ javaClass("java.util.prefs.PreferenceChangeListener")
+export const Preferences = /* @__PURE__ */ javaClass("java.util.prefs.Preferences")
+export const PreferencesFactory = /* @__PURE__ */ javaClass("java.util.prefs.PreferencesFactory")

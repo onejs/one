@@ -490,14 +490,21 @@ void activateWork(double now) {
     PeachWorkTrackingEnabled = true;
     workWallOriginMs = NSDate.date.timeIntervalSince1970 * 1000 - now * 1000;
     workForeground = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    PeachProfilerSetForeground(workForeground, now);
     NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
     for (NSNotificationName name in @[UIApplicationDidBecomeActiveNotification, UIApplicationWillResignActiveNotification]) {
       [center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* note) {
         const double at = CACurrentMediaTime();
         workForeground = [note.name isEqualToString:UIApplicationDidBecomeActiveNotification];
-        if (workForeground && !timeline) syncSleep();
-        // a suspended gesture may never deliver its release.
-        if (!workForeground) touching = scrollDragging = scrollDecelerating = enteringRoute = leavingRoute = false;
+        PeachProfilerSetForeground(workForeground, at);
+        if (workForeground) {
+          if (!timeline) syncSleep();
+          [profilerDisplayLink observeInteraction];
+        } else {
+          [profilerDisplayLink stopObserving];
+          // a suspended gesture may never deliver its release.
+          touching = scrollDragging = scrollDecelerating = enteringRoute = leavingRoute = false;
+        }
         lastInputAt = at;
         syncWork(at);
       }];
@@ -1250,7 +1257,7 @@ bool PeachProfilerActive = false;
   [self syncClock];
 }
 - (void)observeInteraction {
-  if (!_active || (_continuous && _observing)) return;
+  if (!_active || !workForeground || (_continuous && _observing)) return;
   _observeUntil = CACurrentMediaTime() + idleAfterInput;
   if (_observing) return;
   _prevTs = 0;
@@ -1510,7 +1517,9 @@ void PeachDiagnosticEvent(PeachDiagnosticKind kind, uint32_t value) {
 }
 
 void PeachDiagnosticScroll(peach_core* core, peach_node node, peach_scroll_phase phase) {
-  if (PeachWorkTrackingEnabled && (phase == PEACH_SCROLL_DRAG_BEGAN || phase == PEACH_SCROLL_MOMENTUM_BEGAN)) {
+  // UIKit can start momentum after the app has resigned active.
+  if (!workForeground) return;
+  if (phase == PEACH_SCROLL_DRAG_BEGAN || phase == PEACH_SCROLL_MOMENTUM_BEGAN) {
     size_t length = 0;
     const auto source = peach_interaction_target(core, node, workScrollTarget, sizeof(workScrollTarget)-1, &length);
     if (source == PEACH_INTERACTION_SOURCE_NONE || source == PEACH_INTERACTION_SOURCE_IGNORED || length >= sizeof(workScrollTarget))

@@ -6,8 +6,12 @@ description: Read and write native calendar events and reminders
 `One.Calendar` reads and writes events in the user's calendars, and
 reminders with due dates and completion state in their Reminders lists.
 
-On iOS both go through `EKEventStore` from EventKit. Android has no
-implementation yet, and its host does not include `One.Calendar`. On web
+On iOS both go through `EKEventStore` from EventKit. On Android events go
+through the Calendar Provider and land in the device's primary writable
+calendar, which comes from an account such as Google; with none, `create`
+rejects with `E_CALENDAR_UNAVAILABLE`. Android has no reminders store, so
+reminder access reads `restricted`, reminder lists are empty and
+`createReminder` rejects. On web
 permissions read denied, lists are empty, `create`, `update` and
 `createReminder` reject, and the other calls resolve without doing
 anything.
@@ -332,10 +336,10 @@ again after completion. Invalid input rejects with `E_CALENDAR_INPUT`.
 
 | | iOS | Android | Web |
 | --- | --- | --- | --- |
-| Events | System calendars | Not implemented | Empty lists |
-| Reminders | System Reminders | Not implemented | Empty lists |
-| Access | Full or write-only | Not in the host | Denied |
-| Setup | A usage string each | None | None |
+| Events | System calendars | Calendar Provider | Empty lists |
+| Reminders | System Reminders | Restricted, empty lists | Empty lists |
+| Access | Full or write-only | Full or write-only | Denied |
+| Setup | A usage string each | `calendar.usage` adds the permissions | None |
 
 ## Limits and gotchas
 
@@ -346,6 +350,11 @@ again after completion. Invalid input rejects with `E_CALENDAR_INPUT`.
   changing every occurrence means changing each one.
 - **Write-only cannot read.** Even events the app created stay unreadable
   without full access.
+- **Android edits occurrences as exceptions.** In a calendar that has not
+  synced yet, such as a device-only calendar, Android's calendar provider
+  leaves a series' other occurrences out of `list` after one occurrence is
+  edited or deleted, until it next rebuilds its instances. Synced account
+  calendars are not affected.
 - **A repeat rule takes at most one end.** Count and end date together
   reject with `E_CALENDAR_INPUT`.
 - **Ask before changing calendars.** Creating, editing, and deleting change

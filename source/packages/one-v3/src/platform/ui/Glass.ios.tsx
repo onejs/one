@@ -3,7 +3,6 @@ import { configureSwiftUIElement } from '@one/runtime/ios/native-swift-ui'
 import { use, useLayoutEffect, useRef } from 'react'
 import { useSkin } from '../../skin/context'
 import { Skinned } from '../../skin/Skinned'
-import { swiftStyleProps } from '../Containers.native'
 import { swiftSystemVersion } from '../swiftUIRuntime.native'
 import type { GlassProps } from './glassTypes'
 
@@ -26,9 +25,9 @@ export function Glass({
   const drawsGlass = swiftSystemVersion() >= 26
   const effect = drawsGlass ? variant : 'identity'
   useLayoutEffect(() => {
-    const { swiftStyle } = swiftStyleProps({
-      ...(!drawsGlass && { material: variant === 'clear' ? 'thin' : 'regular' }),
-    })
+    const swiftStyle = drawsGlass
+      ? undefined
+      : { material: variant === 'clear' ? 'thin' : 'regular' }
     configureSwiftUIElement(host.current, 'OneNativeGlass', swiftStyle, {
       glassEffect: effect,
       interactive,

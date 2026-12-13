@@ -7,15 +7,20 @@ import { brotliDecompressSync } from 'node:zlib'
 
 export async function bundleMetalLibraries(
   bundle: string,
-  sdk: 'iphonesimulator' | 'iphoneos',
+  sdk: 'iphonesimulator' | 'iphoneos' | 'macosx',
   toolchainKey: string,
   packPath = join(import.meta.dir, 'dawn-metal-shaders.json.br'),
 ) {
   const pack = await readFile(packPath)
   const compiler = execFileSync('xcrun', ['--sdk', sdk, 'metal', '--version'])
-  const target =
-    sdk === 'iphonesimulator' ? 'air64-apple-ios26.0-simulator' : 'air64-apple-ios26.0'
-  const options = ['--sdk', sdk, 'metal', '-std=metal4.0', '-target', target]
+  const target = {
+    iphonesimulator: 'air64-apple-ios26.0-simulator',
+    iphoneos: 'air64-apple-ios26.0',
+    macosx: 'air64-apple-macosx27.0',
+  }[sdk]
+  const minor = sdk === 'macosx' ? 1 : 0
+  const languageVersion = (4 << 16) | minor
+  const options = ['--sdk', sdk, 'metal', `-std=metal4.${minor}`, '-target', target]
   const key = createHash('sha256')
     .update(pack)
     .update(toolchainKey)
@@ -36,7 +41,7 @@ export async function bundleMetalLibraries(
         [0, 1].map(async () => {
           for (const source of pending) {
             const hash = createHash('sha256').update(source).digest('hex')
-            const name = `${hash}-262144-0`
+            const name = `${hash}-${languageVersion}-0`
             const input = join(work, name + '.metal')
             await writeFile(input, source)
             const compiler = Bun.spawn(

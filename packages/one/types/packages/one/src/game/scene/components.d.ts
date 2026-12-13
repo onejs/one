@@ -290,6 +290,7 @@ export type MaterialOptions = MaterialTextures & {
     sort?: number;
     vertex?: TgpuFn;
     surface?: TgpuFn;
+    light?: TgpuFn;
 };
 type MaterialHooks = {
     volume?: TgpuFn;
@@ -319,6 +320,7 @@ export type Material = MaterialTextures & MaterialHooks & {
     sort: number;
     vertex?: TgpuFn;
     surface?: TgpuFn;
+    light?: TgpuFn;
     instances?: {
         source: number;
         place: TgpuFn;

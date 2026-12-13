@@ -3,6 +3,7 @@
 
 #include "value_tokens.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
@@ -53,6 +54,9 @@ public:
   std::shared_ptr<InlineStyle> find(std::span<const InlineDeclaration>);
   void insert(std::span<const InlineDeclaration>, const std::shared_ptr<InlineStyle>&);
 private:
+  // keep common declarations interned across a gap between unmount and replacement.
+  std::array<std::shared_ptr<InlineStyle>, 128> recent_;
+  size_t cursor_ = 0;
   std::unordered_multimap<size_t, std::weak_ptr<InlineStyle>> styles_;
 };
 

@@ -1,0 +1,11 @@
+import { javaClass } from 'one/android-runtime'
+export const AdvertisingRequest = /* @__PURE__ */ javaClass("android.net.nsd.AdvertisingRequest")
+export const AdvertisingRequest_Builder = /* @__PURE__ */ javaClass("android.net.nsd.AdvertisingRequest$Builder")
+export const DiscoveryRequest = /* @__PURE__ */ javaClass("android.net.nsd.DiscoveryRequest")
+export const DiscoveryRequest_Builder = /* @__PURE__ */ javaClass("android.net.nsd.DiscoveryRequest$Builder")
+export const NsdManager = /* @__PURE__ */ javaClass("android.net.nsd.NsdManager")
+export const NsdManager_DiscoveryListener = /* @__PURE__ */ javaClass("android.net.nsd.NsdManager$DiscoveryListener")
+export const NsdManager_RegistrationListener = /* @__PURE__ */ javaClass("android.net.nsd.NsdManager$RegistrationListener")
+export const NsdManager_ResolveListener = /* @__PURE__ */ javaClass("android.net.nsd.NsdManager$ResolveListener")
+export const NsdManager_ServiceInfoCallback = /* @__PURE__ */ javaClass("android.net.nsd.NsdManager$ServiceInfoCallback")
+export const NsdServiceInfo = /* @__PURE__ */ javaClass("android.net.nsd.NsdServiceInfo")

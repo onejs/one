@@ -52,8 +52,10 @@ export function nativeSubpaths(variant: NativeVariant): Record<string, string> {
     'one/widgets':
       platform === 'ios'
         ? 'src/platform/widgets/index.ios.ts'
-        : platform === 'macos'
-          ? 'src/subpaths/widgets.macos.ts'
-          : 'src/platform/widgets/index.ts',
+        : variant === 'android'
+          ? 'src/platform/widgets/plain.android.ts'
+          : platform === 'macos'
+            ? 'src/subpaths/widgets.macos.ts'
+            : 'src/platform/widgets/index.ts',
   }
 }

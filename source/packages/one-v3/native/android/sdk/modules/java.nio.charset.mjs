@@ -1,0 +1,13 @@
+import { javaClass } from 'one/android-runtime'
+export const CharacterCodingException = /* @__PURE__ */ javaClass("java.nio.charset.CharacterCodingException")
+export const Charset = /* @__PURE__ */ javaClass("java.nio.charset.Charset")
+export const CharsetDecoder = /* @__PURE__ */ javaClass("java.nio.charset.CharsetDecoder")
+export const CharsetEncoder = /* @__PURE__ */ javaClass("java.nio.charset.CharsetEncoder")
+export const CoderMalfunctionError = /* @__PURE__ */ javaClass("java.nio.charset.CoderMalfunctionError")
+export const CoderResult = /* @__PURE__ */ javaClass("java.nio.charset.CoderResult")
+export const CodingErrorAction = /* @__PURE__ */ javaClass("java.nio.charset.CodingErrorAction")
+export const IllegalCharsetNameException = /* @__PURE__ */ javaClass("java.nio.charset.IllegalCharsetNameException")
+export const MalformedInputException = /* @__PURE__ */ javaClass("java.nio.charset.MalformedInputException")
+export const StandardCharsets = /* @__PURE__ */ javaClass("java.nio.charset.StandardCharsets")
+export const UnmappableCharacterException = /* @__PURE__ */ javaClass("java.nio.charset.UnmappableCharacterException")
+export const UnsupportedCharsetException = /* @__PURE__ */ javaClass("java.nio.charset.UnsupportedCharsetException")

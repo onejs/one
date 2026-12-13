@@ -49,6 +49,7 @@ typedef enum peach_scene_record_op {
   PEACH_SCENE_TEXT_FADE = 40,
   PEACH_SCENE_LIST_ROW_PRESENTATION = 41,
   PEACH_SCENE_LAYER_SHADER = 42,
+  PEACH_SCENE_EDIT_MENU = 43,
 } peach_scene_record_op;
 
 typedef struct peach_scene_flex_transform_record {

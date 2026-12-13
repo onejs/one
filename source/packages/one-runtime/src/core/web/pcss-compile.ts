@@ -5,6 +5,7 @@ import { decodeIdentifier } from './css-identifiers'
 import { compileCSSPropertySyntax } from './css-property-compiler'
 import { compileCSSQueryPayload } from './css-query-compiler'
 import { compileDOMSelectorList, compileStyleRules } from './dom-stylesheet'
+export { parseMediaQueryWithCssTree } from './dom-media-parse'
 import {
   CUSTOM_PROPERTY,
   DeclarationFlag,

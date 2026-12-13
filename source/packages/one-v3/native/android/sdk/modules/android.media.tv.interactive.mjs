@@ -1,0 +1,10 @@
+import { javaClass } from 'one/android-runtime'
+export const AppLinkInfo = /* @__PURE__ */ javaClass("android.media.tv.interactive.AppLinkInfo")
+export const TvInteractiveAppManager = /* @__PURE__ */ javaClass("android.media.tv.interactive.TvInteractiveAppManager")
+export const TvInteractiveAppManager_TvInteractiveAppCallback = /* @__PURE__ */ javaClass("android.media.tv.interactive.TvInteractiveAppManager$TvInteractiveAppCallback")
+export const TvInteractiveAppService = /* @__PURE__ */ javaClass("android.media.tv.interactive.TvInteractiveAppService")
+export const TvInteractiveAppService_Session = /* @__PURE__ */ javaClass("android.media.tv.interactive.TvInteractiveAppService$Session")
+export const TvInteractiveAppServiceInfo = /* @__PURE__ */ javaClass("android.media.tv.interactive.TvInteractiveAppServiceInfo")
+export const TvInteractiveAppView = /* @__PURE__ */ javaClass("android.media.tv.interactive.TvInteractiveAppView")
+export const TvInteractiveAppView_OnUnhandledInputEventListener = /* @__PURE__ */ javaClass("android.media.tv.interactive.TvInteractiveAppView$OnUnhandledInputEventListener")
+export const TvInteractiveAppView_TvInteractiveAppCallback = /* @__PURE__ */ javaClass("android.media.tv.interactive.TvInteractiveAppView$TvInteractiveAppCallback")

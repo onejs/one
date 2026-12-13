@@ -7,49 +7,145 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { writeAndroidAppShell } from '../../../one-v3/src/build/android/androidAppShell'
+import { basename, dirname, join } from 'node:path'
+import {
+  androidPushConfig,
+  writeAndroidAppShell,
+} from '../../../one-v3/src/build/android/androidAppShell'
 import { packageAndroidApk, type AndroidReleaseSigning } from './package-apk'
 import type { OneNativeApp } from '@one/bundler/project-options'
+
+// optional host features an app links only when its release reaches them
+export type AndroidLinked = {
+  billing: boolean
+  review: boolean
+  camera: boolean
+  video: boolean
+  push: boolean
+  languageModel: boolean
+  maps: boolean
+  integrity: boolean
+}
+
+// the Google services a plain host links for an app that configures them. the
+// runtime ships each one's host classes compiled linked and unlinked, and an
+// app's build resolves the library through gradle
+export const androidLinkedServices: {
+  name: 'push' | 'languageModel' | 'maps' | 'integrity'
+  library: string
+  linked: string[]
+  unlinked: string[]
+  classes: RegExp
+}[] = [
+  {
+    name: 'push',
+    library: 'com.google.firebase:firebase-messaging:25.0.1',
+    linked: ['push/PeachPush.java', 'push/PeachPushService.java'],
+    unlinked: ['nopush/PeachPush.java'],
+    classes: /^PeachPush(?:Service)?\b/,
+  },
+  {
+    name: 'languageModel',
+    library: 'com.google.mlkit:genai-prompt:1.0.0-beta4',
+    linked: ['aicore/PeachLanguageModel.java'],
+    unlinked: ['no-aicore/PeachLanguageModel.java'],
+    classes: /^PeachLanguageModel\b/,
+  },
+  {
+    name: 'maps',
+    library: 'com.google.android.gms:play-services-maps:19.0.0',
+    linked: ['maps/PeachMap.java'],
+    unlinked: ['no-maps/PeachMap.java'],
+    classes: /^PeachMap\b/,
+  },
+  {
+    name: 'integrity',
+    library: 'com.google.android.play:integrity:1.6.0',
+    linked: ['integrity/PeachIntegrity.java'],
+    unlinked: ['no-integrity/PeachIntegrity.java'],
+    classes: /^PeachIntegrity\b/,
+  },
+]
+
+export const androidConfiguredServices = (app: OneNativeApp) => ({
+  push: Boolean(androidPushConfig(app)),
+  languageModel: app.android?.languageModel === true,
+  maps: Boolean(app.android?.googleMapsApiKey),
+  integrity: Boolean(app.android?.cloudProjectNumber),
+})
+
+// the runtime archives only each optional feature needs, named without their order prefix;
+// an archive stays when any feature that needs it is linked
+const optionalArchives: [keyof AndroidLinked, RegExp][] = [
+  ['billing', /^billing-\d/],
+  ['review', /^review-\d/],
+  // CameraX, its recorder's media3 muxer, and the ML Kit barcode scanner the camera's code scanning runs
+  [
+    'camera',
+    /^(?:camera-|media3-(?:common|container|muxer)-|barcode-scanning-|play-services-mlkit-barcode-scanning-|vision-common-|vision-interfaces-|common-\d)/,
+  ],
+  ['video', /^media3-/],
+]
+
+export function androidLinkedArchives(archives: string[], linked: AndroidLinked) {
+  return archives.filter((file) => {
+    const name = basename(file).replace(/^\d+-/, '')
+    const owners = optionalArchives.filter(([, pattern]) => pattern.test(name))
+    return !owners.length || owners.some(([feature]) => linked[feature])
+  })
+}
 
 // the Java host behind PeachActivity and its React subclasses
 export function androidHostJavaSources({
   oneActivity,
   reactActivity,
-  plainPush,
-  languageModel,
+  linked,
 }: {
   oneActivity: boolean
   reactActivity: boolean
-  plainPush: boolean
-  languageModel: boolean
+  linked: AndroidLinked
 }) {
   return [
     'PeachActivity.java',
+    'PeachHost.java',
     'PeachContainerRecord.java',
     'PeachAppIcon.java',
     'PeachBrowser.java',
+    'PeachBackgroundTasks.java',
+    'PeachCalendar.java',
+    'PeachDeviceAttestation.java',
+    'PeachPhotoLibrary.java',
+    'PeachPictureInPicture.java',
     'PeachClipboard.java',
+    'PeachBattery.java',
+    'PeachNetwork.java',
+    'PeachDevice.java',
+    'PeachDisplay.java',
+    'PeachShare.java',
+    'PeachContacts.java',
     'PeachFileSystem.java',
     'PeachFonts.java',
     'PeachMediaPicker.java',
     'PeachMotion.java',
+    'PeachPrint.java',
+    'PeachQuickActions.java',
+    'PeachImageManipulator.java',
+    'PeachLocation.java',
     'PeachScreenCapture.java',
     'PeachSecureStore.java',
+    'PeachShareTarget.java',
+    'PeachWidgets.java',
     'PeachSpeech.java',
     'PeachSpeechSynthesis.java',
     'PeachAudio.java',
-    'PeachAudioService.java',
-    languageModel
-      ? 'aicore/PeachLanguageModel.java'
-      : 'no-aicore/PeachLanguageModel.java',
+    'PeachForegroundService.java',
     'PeachPasskeys.java',
     'PeachNotifications.java',
-    plainPush ? 'push/PeachPush.java' : 'nopush/PeachPush.java',
-    ...(plainPush ? ['push/PeachPushService.java'] : []),
     ...(oneActivity ? ['PeachOneActivity.java', 'PeachOneViewHost.java'] : []),
     ...(reactActivity ? ['PeachReactActivity.java', 'PeachReactProps.java'] : []),
     'PeachMount.java',
+    'PeachJava.java',
+    'PeachSubclass.java',
     'PeachEdgeFade.java',
     'PeachComposeView.java',
     'PeachKotlinSourceView.java',
@@ -86,11 +182,90 @@ export function androidHostJavaSources({
     'PeachDrawnAccessibility.java',
     'PeachDrawnSurface.java',
     'PeachWorldAccessibility.java',
+    ...androidLinkedServices.flatMap((service) =>
+      linked[service.name] ? service.linked : service.unlinked,
+    ),
   ].map((name) => realpathSync(join(import.meta.dirname, name)))
 }
 
+function linkedBindings({ billing, review, camera, video }: AndroidLinked) {
+  return `  static PeachActivity.Purchases purchases(PeachActivity activity, java.util.function.BooleanSupplier active,
+      java.util.function.BiConsumer<String, String> emit) {
+    ${
+      billing
+        ? `dev.onejs.store.OnePurchases store = new dev.onejs.store.OnePurchases(activity, active, emit);
+    return new PeachActivity.Purchases() {
+      public void call(String method, org.json.JSONObject options, java.util.function.BiConsumer<String, String> reply) {
+        store.call(method, options, reply);
+      }
+      public void resume() { store.resume(); }
+      public void close() { store.close(); }
+    };`
+        : 'throw new IllegalStateException("Purchases is not linked");'
+    }
+  }
+
+  static void requestReview(PeachActivity activity, java.util.function.BiConsumer<String, String> reply) {
+    ${
+      review
+        ? `com.google.android.play.core.review.ReviewManager manager =
+        com.google.android.play.core.review.ReviewManagerFactory.create(activity);
+    manager.requestReviewFlow().addOnCompleteListener(request -> {
+      if (!request.isSuccessful()) {
+        reply.accept(null, "E_STORE_REVIEW: StoreReview.requestReview: " + request.getException());
+      } else if (activity.isFinishing() || activity.isDestroyed()) {
+        reply.accept(null, "E_STORE_REVIEW: StoreReview.requestReview: activity closed");
+      } else {
+        manager.launchReviewFlow(activity, request.getResult()).addOnCompleteListener(flow -> {
+          if (flow.isSuccessful()) reply.accept("null", null);
+          else reply.accept(null, "E_STORE_REVIEW: StoreReview.requestReview: " + flow.getException());
+        });
+      }
+    });`
+        : 'throw new IllegalStateException("StoreReview is not linked");'
+    }
+  }
+
+  static PeachMount.CameraView camera(PeachActivity activity, android.content.Context context, long node,
+      java.util.function.BiConsumer<String, String> events) {
+    ${
+      camera
+        ? `PeachCameraView camera = new PeachCameraView(activity, context, node, events);
+    return new PeachMount.CameraView(context) {
+      {
+        addView(camera, new android.widget.FrameLayout.LayoutParams(
+            android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+      }
+
+      @Override void configure(PeachMount.CameraProps props) {
+        camera.configure(props.active, props.facing, props.codeTypes, props.flash, props.torch, props.zoom,
+            props.fps, props.hdr, props.stabilization, props.frameChannel);
+      }
+      @Override void applyZoom(double zoom) { camera.applyZoom(zoom); }
+      @Override void takePicture(int requestId, double quality, boolean base64) {
+        camera.takePicture(requestId, quality, base64);
+      }
+      @Override void showPreview(boolean shown) { camera.showPreview(shown); }
+      @Override void startRecording(int requestId, boolean audio) { camera.startRecording(requestId, audio); }
+      @Override void stopRecording(int requestId) { camera.stopRecording(requestId); }
+      @Override void dispose() { camera.dispose(); }
+    };`
+        : 'throw new IllegalStateException("Camera is not linked");'
+    }
+  }
+
+  static PeachMount.VideoView video(android.content.Context context, Runnable takeNativeTouch,
+      java.util.function.BooleanSupplier canStartTouch, java.util.function.BiConsumer<String, String> events) {
+    ${
+      video
+        ? 'return new PeachVideoPlayer(context, takeNativeTouch, canStartTouch, events);'
+        : 'throw new IllegalStateException("Video is not linked");'
+    }
+  }`
+}
+
 // PeachActivity binds the app's Kotlin modules through this class
-export const androidAppNativeSources = `package dev.peach.core;
+export const androidAppNativeSources = (linked: AndroidLinked) => `package dev.peach.core;
 
 import android.content.Context;
 import dev.onejs.one.app.OneAppNativeSourceReply;
@@ -100,6 +275,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 
 final class PeachAppNativeSources {
+${linkedBindings(linked)}
   static PeachActivity.NativeSources attach(Context context, BiConsumer<String, String> emit) {
     OneAppNativeSources registry = new OneAppNativeSources(context, emit);
     return new PeachActivity.NativeSources() {
@@ -125,8 +301,9 @@ final class PeachAppNativeSources {
 `
 
 // an app without Kotlin modules gets no binding
-export const androidNoNativeSources = `package dev.peach.core;
+export const androidNoNativeSources = (linked: AndroidLinked) => `package dev.peach.core;
 final class PeachAppNativeSources {
+${linkedBindings(linked)}
   static PeachActivity.NativeSources attach(android.content.Context context,
       java.util.function.BiConsumer<String, String> emit) {
     return null;
@@ -149,6 +326,7 @@ export async function packageAndroidHost({
   jars,
   archives,
   excludeNativeLibraries,
+  development,
 }: {
   manifest: OneNativeApp
   root: string
@@ -164,6 +342,7 @@ export async function packageAndroidHost({
   jars: string[]
   archives: string[]
   excludeNativeLibraries?: string[]
+  development?: boolean
 }) {
   mkdirSync(dirname(output), { recursive: true })
   const staging = mkdtempSync(join(dirname(output), '.android-app-'))
@@ -194,6 +373,7 @@ export async function packageAndroidHost({
       jars,
       archives,
       excludeNativeLibraries,
+      development,
     })
   } finally {
     rmSync(staging, { recursive: true, force: true })

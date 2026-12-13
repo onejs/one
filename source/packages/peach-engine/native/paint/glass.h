@@ -2863,6 +2863,7 @@ public:
         epoch_ = epoch;
         inks_.clear();
         samples_.clear();
+        sampleReaches_.clear();
         movedBounds_.clear();
     }
     double surface() const { return surface_; }
@@ -2871,14 +2872,22 @@ public:
     void setInk(double id, const Ink& ink) { inks_[id] = ink; }
     // each replayed glass's backdrop sample bounds, kept apart: a union across
     // unrelated glasses would grow a clip that slices one of them over all
-    void sample(const peach_damage::Rect& bounds) { samples_.push_back(bounds); }
+    void sample(const peach_damage::Rect& bounds) {
+        samples_.push_back(bounds);
+        sampleReaches_.push_back(INFINITY);
+    }
+    void setSampleReach(size_t index, double reach) {
+        if (index < sampleReaches_.size()) sampleReaches_[index] = reach;
+    }
     void moved(const peach_damage::Rect& bounds) { movedBounds_.push_back(bounds); }
     const std::vector<peach_damage::Rect>& samples() const { return samples_; }
+    const std::vector<double>& sampleReaches() const { return sampleReaches_; }
     const std::vector<peach_damage::Rect>& movedBounds() const { return movedBounds_; }
 private:
     double surface_ = 0, epoch_ = 0;
     std::unordered_map<double, Ink> inks_;
     std::vector<peach_damage::Rect> samples_;
+    std::vector<double> sampleReaches_;
     std::vector<peach_damage::Rect> movedBounds_;
 };
 

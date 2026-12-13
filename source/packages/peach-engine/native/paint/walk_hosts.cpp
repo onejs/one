@@ -1071,6 +1071,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_host_ledger() {
 // scaled text needs additional strikes; retain them across motion
 [[maybe_unused]] const size_t fontCacheLimit =
     SkGraphics::SetFontCacheLimit(8 * 1024 * 1024);
+#ifdef __EMSCRIPTEN__
+// bound live FreeType/HarfBuzz strike contexts inside wasm's 768 MiB heap
+[[maybe_unused]] const int fontCacheCountLimit =
+    SkGraphics::SetFontCacheCountLimit(512);
+#endif
 
 // a new frame's promotion budget
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_host_frame() {

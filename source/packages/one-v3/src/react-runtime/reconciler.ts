@@ -656,7 +656,7 @@ class RuntimeRoot<I, C, H> {
   #performing = false
   #listPreparationOnly = false
   // the measured display interval and where host preparation stops in the current frame
-  #resumedAt = 0
+  #lastFrameTime = -Infinity
   #frameInterval = 0
   #frameEnd = 0
   #sliceEnd = 0
@@ -1039,16 +1039,15 @@ class RuntimeRoot<I, C, H> {
       pass.timing.yields++
     }
     pass.framePending = true
-    requestAnimationFrame(() => {
-      const now = performance.now()
-      const gap = now - this.#resumedAt
+    requestAnimationFrame((frameTime) => {
+      // a late callback can run just before the next one. measure the display clock.
+      const gap = frameTime - this.#lastFrameTime
       if (gap > minFrameIntervalMs) {
-        // consecutive resumes measure the display interval; keep the shortest measured
-        // interval across idle gaps so later navigations use their frame budget on the first resume.
-        this.#resumedAt = now
+        this.#lastFrameTime = frameTime
         if (gap <= maxFrameIntervalMs)
           this.#frameInterval = Math.min(this.#frameInterval || gap, gap)
-        this.#frameEnd = this.#frameInterval && now + this.#frameInterval - frameMarginMs
+        this.#frameEnd =
+          this.#frameInterval && performance.now() + this.#frameInterval - frameMarginMs
         this.#sliceEnd = 0
       }
       pass.framePending = false

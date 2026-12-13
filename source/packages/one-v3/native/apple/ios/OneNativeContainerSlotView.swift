@@ -18,7 +18,7 @@ private final class SlotModel: ObservableObject {
 
 private struct SlotContent: View {
   @Environment(\.oneNativeSlotLayoutHost) private var layoutHost
-  @Environment(\.oneNativeSlotScrolling) private var scrolling
+  @Environment(\.oneNativeSlotScrollState) private var scrollState
   @ObservedObject var model: SlotModel
   @ObservedObject var style: OneNativeContainerStyle
 
@@ -37,7 +37,7 @@ private struct SlotContent: View {
       }
       .oneNativeContainerStyle(style)
       .onGeometryChange(for: CGRect.self) { geometry in
-        scrolling ? .zero : geometry.frame(in: .global)
+        (scrollState?.isScrolling ?? false) ? .zero : geometry.frame(in: .global)
       } action: { _ in
         content.superview?.setNeedsLayout()
       }

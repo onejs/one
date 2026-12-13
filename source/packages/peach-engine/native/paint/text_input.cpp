@@ -568,7 +568,7 @@ void dirtyCursor(uint64_t node) {
   if (!peach_core_scene::sceneReplayed(slot)) {
     table.markWire(node, ++table.clocks[2], true, false);
     table.markFrame(node, table.clocks[7]);
-    if (const int child = peach_text_input::fieldTextChild(node); child >= 0) {
+    if (const int child = peach_text_input::fieldTextChild(node); child >= 0 && child != slot) {
       const auto childNode = table.handle(child);
       table.markWire(childNode, ++table.clocks[2], true, false);
       table.markFrame(childNode, table.clocks[7]);

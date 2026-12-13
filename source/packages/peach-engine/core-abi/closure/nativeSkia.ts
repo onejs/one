@@ -15,6 +15,7 @@ import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { nativeSkiaSourcesSha256 } from '../../scripts/canvaskit-manifest.ts'
+import { androidSdk } from '../android/sdk.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const engine = resolve(here, '../..')
@@ -109,7 +110,9 @@ export function nativeSkiaTree(target = 'host') {
     (skiaSources ??= nativeSkiaSourcesSha256(engine)),
   )
   const dawnPatch =
-    target === 'ios' || target === 'ios-simulator'
+    target === 'ios' ||
+    target === 'ios-simulator' ||
+    (target === 'host' && process.platform === 'darwin')
       ? join(here, 'dawn-metal-libraries.patch')
       : null
   if (dawnPatch) hash.update(readFileSync(dawnPatch))
@@ -132,11 +135,10 @@ export function prepareNativeSkiaSource(source: ReturnType<typeof nativeSkiaTree
   if (prepared.status !== 0) process.exit(prepared.status ?? 1)
 }
 
-// skia compiles engine headers in through modules/canvaskit/peach, so an archive depends on
-// the headers those includes reach as well as its source tree and gn arguments
-let engineHeaders: string | undefined
-export function nativeSkiaEngineHeadersHash() {
-  if (engineHeaders) return engineHeaders
+const native = join(engine, 'native')
+
+// only the engine headers included through modules/canvaskit/peach enter native archives.
+export function nativeSkiaEngineHeaders() {
   const prefix = 'modules/canvaskit/peach/'
   const found = spawnSync(
     'git',
@@ -157,7 +159,6 @@ export function nativeSkiaEngineHeadersHash() {
     { encoding: 'utf8' },
   )
   if (found.status !== 0 && found.status !== 1) throw new Error(found.stderr.trim())
-  const native = join(engine, 'native')
   const pending = found.stdout
     .split('\n')
     .filter(Boolean)
@@ -177,6 +178,13 @@ export function nativeSkiaEngineHeadersHash() {
       if (local) pending.push(local)
     }
   }
+  return headers
+}
+
+let engineHeaders: string | undefined
+export function nativeSkiaEngineHeadersHash() {
+  if (engineHeaders) return engineHeaders
+  const headers = nativeSkiaEngineHeaders()
   const hash = createHash('sha256')
   for (const header of [...headers.keys()].sort())
     hash.update(header.slice(native.length)).update(headers.get(header)!)
@@ -198,7 +206,7 @@ function nativeSkiaArchiveKey(target: string) {
       // the account path is remapped to /build in every object, so hosts with other user names share
       .update(args.replaceAll(builderHome, '/build'))
       .update(nativeSkiaEngineHeadersHash())
-      .update(target.startsWith('android') ? 'android-elf-archives' : '')
+      .update(target.startsWith('android') ? 'android-elf-archives:flutter-icu-data' : '')
       .digest('hex')
       .slice(0, 16)
   )
@@ -214,8 +222,7 @@ export function nativeSkiaLibraries(target: string) {
 }
 
 // the ndk the android toolchain installer pins (scripts/ops/beast/android-toolchain.sh)
-function androidNdk(sdk = process.env.ANDROID_HOME) {
-  if (!sdk) throw new Error('source the android environment first')
+function androidNdk(sdk = androidSdk()) {
   return join(sdk, 'ndk/27.1.12297006')
 }
 
@@ -229,11 +236,7 @@ export function nativeSkiaAndroidNdk(libraries: string) {
   return ndk
 }
 
-export function nativeSkiaArguments(
-  target: string,
-  includeDirs: string[],
-  androidSdk?: string,
-) {
+export function nativeSkiaArguments(target: string, includeDirs: string[], sdk?: string) {
   const ios = target === 'ios' || target === 'ios-simulator'
   const android = target === 'android' || target === 'android-x86_64'
   const args = {
@@ -283,7 +286,7 @@ export function nativeSkiaArguments(
         ? {
             target_os: 'android',
             target_cpu: target === 'android-x86_64' ? 'x64' : 'arm64',
-            ndk: androidNdk(androidSdk),
+            ndk: androidNdk(sdk),
             ndk_api: 29,
           }
         : {}),

@@ -32,6 +32,8 @@ dependencies {
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.6.4'
     new JsonSlurper().parse(file('dependencies.json')).each { implementation it }
     if (controls) {
+        implementation rootProject.ext.playBilling
+        implementation 'com.google.android.play:review:2.0.2'
         rootProject.ext.composeLibraries.each { implementation it }
         implementation 'androidx.graphics:graphics-shapes:1.1.0'
         implementation 'androidx.viewpager2:viewpager2:1.1.0'

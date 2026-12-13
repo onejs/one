@@ -6,7 +6,7 @@
  #include <tint/tint.h>
 +#include <TargetConditionals.h>
  
-+#if TARGET_OS_IOS
++#if TARGET_OS_IOS || TARGET_OS_OSX
 +#include <cstring>
 +#include <dlfcn.h>
 +#include <CommonCrypto/CommonDigest.h>
@@ -16,15 +16,18 @@
  #include <sstream>
  
  #include "dawn/platform/DawnPlatform.h"
-@@ -54,6 +62,44 @@
+@@ -54,6 +62,48 @@
  namespace dawn::native::metal {
  namespace {
  
-+#if TARGET_OS_IOS
++#if TARGET_OS_IOS || TARGET_OS_OSX
 +NSPRef<id<MTLLibrary>> LoadBundledLibrary(id<MTLDevice> device,
 +                                         const std::string& source,
 +                                         MTLCompileOptions* options) {
 +    static NSURL* const directory = []() -> NSURL* {
++#if TARGET_OS_OSX
++        NSBundle* bundle = [NSBundle mainBundle];
++#else
 +        Dl_info image{};
 +        if (!dladdr(reinterpret_cast<const void*>(&LoadBundledLibrary), &image) || !image.dli_fname) {
 +            return nil;
@@ -32,6 +35,7 @@
 +        NSString* path = [[NSFileManager defaultManager]
 +            stringWithFileSystemRepresentation:image.dli_fname length:std::strlen(image.dli_fname)];
 +        NSBundle* bundle = [NSBundle bundleWithPath:path.stringByDeletingLastPathComponent];
++#endif
 +        return [[bundle URLForResource:@"PeachMetalLibraries" withExtension:nil] retain];
 +    }();
 +    if (!directory) {
@@ -61,14 +65,14 @@
  using OptionalVertexPullingTransformConfig = std::optional<tint::VertexPullingConfig>;
  
  #define MSL_COMPILATION_REQUEST_MEMBERS(X)                                           \
-@@ -568,12 +614,20 @@
+@@ -568,12 +618,20 @@
      NSError* error = nullptr;
  
      NSPRef<id<MTLLibrary>> library;
 -    platform::metrics::DawnHistogramTimer timer(GetDevice()->GetPlatform());
 -    {
-+#if TARGET_OS_IOS
-+    if (@available(iOS 18.0, *)) {
++#if TARGET_OS_IOS || TARGET_OS_OSX
++    if (@available(macOS 15.0, iOS 18.0, *)) {
 +        if (!GetDevice()->IsToggleEnabled(Toggle::EnableShaderPrint)) {
 +            library = LoadBundledLibrary(mtlDevice, mslCompilation->msl, compileOptions.Get());
 +        }
@@ -84,7 +88,7 @@
      }
  
      if (error != nullptr) {
-@@ -586,7 +640,6 @@
+@@ -586,7 +644,6 @@
          // clang-format on
      }
      DAWN_ASSERT(library != nil);

@@ -74,16 +74,19 @@ export async function generateIOSApp(
   output: string,
   {
     defer = false,
+    development = defer,
     moduleSource = false,
     wasm = false,
   }: {
     defer?: boolean
+    development?: boolean
     moduleSource?: boolean
     wasm?: boolean
   } = {},
 ) {
   return generateNativeApp(projectRoot, output, {
     defer,
+    development,
     platform: 'ios',
     moduleSource,
     wasm,
@@ -137,6 +140,7 @@ async function generateNativeApp(
   output: string,
   {
     defer = false,
+    development = defer,
     platform,
     reactNative,
     moduleSource = false,
@@ -144,6 +148,7 @@ async function generateNativeApp(
     routerRoot: requestedRoot,
   }: {
     defer?: boolean
+    development?: boolean
     platform: 'ios' | 'macos' | 'android' | 'linux' | 'windows'
     reactNative?: boolean
     moduleSource?: boolean
@@ -326,7 +331,7 @@ async function generateNativeApp(
     frameworkFile('packages/one-runtime/src/web/dom-file.ts'),
   )
   const webFeatures =
-    platform !== 'windows' && !updatable && !defer
+    platform !== 'windows' && !updatable && !development
       ? scanProjectWebFeatures(projectRoot)
       : { fileInput: true, clipboard: true }
   const needsFilePicker = platform !== 'windows' && webFeatures.fileInput
@@ -342,7 +347,7 @@ async function generateNativeApp(
         }[platform],
       )
   const initialRouteFiles = new Set<string>()
-  if (platform === 'ios' && !moduleUpdates && !defer) {
+  if (platform === 'ios' && !moduleUpdates && !development) {
     const rootPage = routeManifest.pages.find((page) => {
       const normalized = page.pattern.replace(/\/\([^)]+\)/g, '') || '/'
       return normalized === '/'

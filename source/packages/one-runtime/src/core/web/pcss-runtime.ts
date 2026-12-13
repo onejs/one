@@ -1,11 +1,19 @@
-import type { compileDOMSelector, compileStylesheetRecords } from './pcss-compile'
-type NativeCssCompiler = {
+import type {
+  compileDOMSelector,
+  compileStylesheetRecords,
+  parseMediaQueryWithCssTree,
+} from './pcss-compile'
+export type NativeCssCompiler = {
   compileStylesheetRecords: typeof compileStylesheetRecords
   compileDOMSelector: typeof compileDOMSelector
+  parseMediaQueryWithCssTree?: typeof parseMediaQueryWithCssTree
 }
 let registered: NativeCssCompiler | null = null
 export function setNativeCssCompiler(compiler: NativeCssCompiler) {
   registered = compiler
+}
+export function getRegisteredNativeCssCompiler(): NativeCssCompiler | null {
+  return registered
 }
 declare function require(id: string): NativeCssCompiler
 export function getNativeCssCompiler(): NativeCssCompiler {

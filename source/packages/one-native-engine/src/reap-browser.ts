@@ -952,8 +952,13 @@ export function softwareChromeLaunchOptions(
     opts = { ...opts, env }
   }
   const callerArgs = Array.isArray(opts.args) ? opts.args.map(String) : []
-  if (runtime.platform === 'linux' && runtime.env.PEACH_NATIVE_COMPOSITOR === '1') {
-    // native workers own the gpu; chromium presents their bitmaps and DOM.
+  if (
+    runtime.platform === 'linux' &&
+    (runtime.env.PEACH_NATIVE_COMPOSITOR === '1' ||
+      (runtime.env.PEACH_CONFORMANCE_SHELL && !runtime.env.PEACH_TEST_COMPOSITOR_BACKEND))
+  ) {
+    // managed proofs on cpu hosts raster directly in CanvasKit. forcing
+    // Graphite over SwiftShader makes each readback wait on a software gpu.
     const native: Record<string, unknown> = {
       ...opts,
       // chrome 156's concurrent marker hits the filler-object check in
@@ -991,10 +996,7 @@ export function softwareChromeLaunchOptions(
   })
   const software: Record<string, unknown> = {
     ...opts,
-    // playwright's bundled software chromium exposes no navigator.gpu without
-    // --enable-unsafe-webgpu plus the Vulkan feature, and the compositor's only
-    // backend is webgpu. emitted here rather than per caller so a hosted-linux
-    // launch and a local gpu launch agree on what a sim needs.
+    // software webgpu requires both the unsafe switch and Vulkan.
     args: mergeFeatureSwitches(
       [
         ...unmanagedCallerArgs,

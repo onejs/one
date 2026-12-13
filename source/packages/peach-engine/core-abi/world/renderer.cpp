@@ -1865,13 +1865,13 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
   f[195] = reflectionScale > 0.f;
   queue.WriteBuffer(resources_.frame, 0, f.data(), f.size() * sizeof(float));
 
-  // ClusterParams (96 bytes: view mat4 + near, far, tanHalfFov, aspect, lightCount, maxPerCluster, orthoHeight, pad)
   if (localLightCount) {
-    struct ClusterParams {
+    struct alignas(16) ClusterParams {
       float view[16];
       float nearPlane, farPlane, tanHalfFov, aspect;
       uint32_t lightCount, maxPerCluster;
       float orthoHeight, pad;
+      float projectionOffset[2];
     } cp{};
     std::memcpy(cp.view, viewMat.m, 64);
     cp.nearPlane = camNear;
@@ -1881,6 +1881,8 @@ void Renderer::drawCamera(const Ticks& ticks, const SceneSettings& settings, con
     cp.lightCount = localLightCount;
     cp.maxPerCluster = resources_.lightsPerCluster;
     cp.orthoHeight = orthoHeight;
+    cp.projectionOffset[0] = projMat.m[8];
+    cp.projectionOffset[1] = projMat.m[9];
     queue.WriteBuffer(resources_.clusterParams, 0, &cp, sizeof(cp));
   }
 
