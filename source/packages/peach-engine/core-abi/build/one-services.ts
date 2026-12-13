@@ -72,6 +72,8 @@ const swiftUIControlsPrelude =
   '#include "engine/native/core/containers/swift_ui_record.h"\n'
 // backport https://github.com/margelo/nitro/pull/1469 and its reference lifetime fixes
 const nitroCachePatch = join(here, '../native/nitro-0.37.1-jsi-cache.patch')
+// Nitro packages include these as <one/...>
+const oneHeaders = join(here, '../native/jsi/one')
 const hostHeaders = [
   'PeachSwiftBridge.h',
   'PeachReactViewController.h',
@@ -260,6 +262,7 @@ export async function oneServicesModule(
     join(here, '../../../one-runtime/src/ios/swift-ui-record.ts'),
     ...hostHeaders.map((header) => join(ios, header)),
     ...swiftUIRecordHeaders.map((header) => join(engine, header)),
+    join(oneHeaders, 'IJavaScriptCore.hpp'),
     ...hostControlsSources,
     join(ios, 'PeachNativeHandleTable.swift'),
     join(ios, 'OneV3Updates.swift'),
@@ -365,6 +368,7 @@ export async function oneServicesModule(
         mkdirSync(dirname(target), { recursive: true })
         copyFileSync(join(engine, header), target)
       }
+      cpSync(oneHeaders, join(directory, 'nitro-include/one'), { recursive: true })
       const staged = {
         apple: join(directory, 'node_modules/one'),
         cpp: join(directory, 'node_modules/one/cpp'),

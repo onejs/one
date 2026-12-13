@@ -21,6 +21,9 @@ export function stageMacNitroHeaders(repo: string, output: string, kit: string) 
   for (const file of readdirSync(jsi)) {
     if (file.endsWith('.h')) copyFileSync(join(jsi, file), join(target, file))
   }
+  cpSync(join(import.meta.dirname, '../native/jsi/one'), join(kit, 'one'), {
+    recursive: true,
+  })
 }
 
 export async function compileMacNitroPackages(

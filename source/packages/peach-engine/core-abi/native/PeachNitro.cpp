@@ -1,4 +1,5 @@
 #include "PeachNitro.h"
+#include "PeachDispatcher.h"
 #include "jsi/JscRuntime.h"
 #include "PeachModuleRegistry.h"
 #include <NitroModules/InstallNitro.hpp>
@@ -62,9 +63,9 @@ extern "C" __attribute__((visibility("default"))) void PeachRegisterDeferredHybr
 
 namespace peach {
 std::unique_ptr<facebook::jsi::Runtime> createNitroRuntime(
-    JSGlobalContextRef context, std::shared_ptr<margelo::nitro::Dispatcher> dispatcher) {
+    JSGlobalContextRef context, std::shared_ptr<MainDispatcher> dispatcher) {
   if (!context || !dispatcher) throw std::invalid_argument("Nitro requires a context and dispatcher");
-  auto runtime = std::make_unique<JscRuntime>(context);
+  auto runtime = std::make_unique<JscRuntime>(context, [dispatcher] { dispatcher->wake(); });
   margelo::nitro::install(*runtime, dispatcher);
   installNativeModules(*runtime, std::move(dispatcher));
   auto schedule = nativeRuntimeScheduler(*runtime);

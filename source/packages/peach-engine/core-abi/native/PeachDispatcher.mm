@@ -77,6 +77,7 @@ bool MainDispatcher::drain() {
   wake_(true);
   return true;
 }
+void MainDispatcher::wake() { wake_(true); }
 void MainDispatcher::close() {
   std::deque<std::function<void()>> discarded;
   {
