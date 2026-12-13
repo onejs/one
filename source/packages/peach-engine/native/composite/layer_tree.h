@@ -1135,11 +1135,8 @@ class LayerTree {
   // translation in the parent's space, then the matrix, then scale about the anchor, all under the
   // parent's
   static void surfaceMatrix(const double* f, const double* parentMatrix, double* out) {
-    const double s = f[kScale], r = f[kRotate], ax = f[kAnchorX], ay = f[kAnchorY];
-    const double c = r == 0 ? 1.0 : std::cos(r), sn = r == 0 ? 0.0 : std::sin(r);
-    const double sc = s * c, ss = s * sn;
-    const double local[16] = {sc, ss, 0, 0, -ss, sc, 0, 0, 0, 0, 1, 0,
-                              ax - sc * ax + ss * ay, ay - ss * ax - sc * ay, 0, 1};
+    const double s = f[kScale], ax = f[kAnchorX], ay = f[kAnchorY];
+    const double local[16] = {s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, ax - s * ax, ay - s * ay, 0, 1};
     const double moved[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, f[kTranslateX], f[kTranslateY], 0, 1};
     multiply(f + kMatrix, local, out);
     multiply(moved, out, out);
@@ -1271,7 +1268,6 @@ class LayerTree {
     surfaceMatrix(f, parentMatrix, below);
     std::copy(below, below + 16, f + kMatrix);
     f[kScale] = 1;
-    f[kRotate] = 0;
     f[kTranslateX] = f[kTranslateY] = 0;
     const bool group = l->kind == kGroupLayer;
     const double own = f[kOpacity];

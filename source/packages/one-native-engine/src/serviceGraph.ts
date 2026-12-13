@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -15,6 +15,7 @@ import {
 import { parseSync, Visitor, type Node } from '@one/bundler/oxc'
 import { nativeAppInput, oneRuntimeInput } from '@one/native-engine/app-input'
 import { macSdkFacadeId, sdkFacades } from '../../one-v3/native/apple/sdk/facades'
+import { oneReactNativeLibraries } from './hostPackages'
 import { readOneServiceSpecs } from './nitroInputs'
 import { discoverOneSdkSelectionWithDiagnostics } from './sdkSelection'
 import type { NativeAotGraph } from '@one/native-engine/types'
@@ -92,6 +93,52 @@ export function discoverNitroPackages(
     .filter((root) => existsSync(join(root, 'nitro.json')))
     .map((root) => realpathSync(root))
     .filter((root) => nitroHybrids(root, platform).length)
+    .sort()
+}
+
+// the packages an app's javascript reaches whose own native sources a react native
+// build compiles: a podspec for apple, an android project for android
+export function discoverReactNativeLibraries(
+  inputs: readonly string[],
+  platform: 'apple' | 'android',
+) {
+  const roots = new Set(inputs.flatMap((input) => packageRoot.exec(input)?.[1] ?? []))
+  return [...roots]
+    .filter((root) => {
+      if (
+        isNitroRoot(root) ||
+        /\/node_modules\/(?:react-native|@react-native\/[^/]+)$/.test(root)
+      )
+        return false
+      const manifest: unknown = JSON.parse(
+        readFileSync(join(root, 'package.json'), 'utf8'),
+      )
+      if (typeof manifest !== 'object' || manifest === null) return false
+      const name = 'name' in manifest ? manifest.name : undefined
+      if (typeof name !== 'string' || oneReactNativeLibraries.has(name)) return false
+      // view libraries need a Fabric host, which One does not have
+      const codegen = 'codegenConfig' in manifest ? manifest.codegenConfig : undefined
+      if (
+        typeof codegen === 'object' &&
+        codegen !== null &&
+        'type' in codegen &&
+        codegen.type !== 'modules'
+      )
+        return false
+      return platform === 'apple'
+        ? readdirSync(root).some((file) => file.endsWith('.podspec')) &&
+            !['ios', 'apple'].some(
+              (folder) =>
+                existsSync(join(root, folder)) &&
+                readdirSync(join(root, folder), {
+                  recursive: true,
+                  encoding: 'utf8',
+                }).some((file) => file.endsWith('.swift')),
+            )
+        : existsSync(join(root, 'android/build.gradle')) ||
+            existsSync(join(root, 'android/build.gradle.kts'))
+    })
+    .map((root) => realpathSync(root))
     .sort()
 }
 

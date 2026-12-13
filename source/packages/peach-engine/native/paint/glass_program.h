@@ -912,14 +912,19 @@ class GlassPrograms {
     // the level whose base is this glass's backdrop: nothing has drawn on the
     // surface since the level's base step. joined members take their first
     // member's backdrop, as their shared capture does
-    peach_uikit_glass::LevelBackdrops::Level* levelBackdrop(const Operation& op, double merge) {
+    peach_uikit_glass::LevelBackdrops::Level* levelBackdrop(const Operation& op, double merge,
+                                                            bool allowScrim = false) {
         if (op.values[21] != 0) return nullptr;
         auto& levels = uikit_.levels();
         if (merge) {
-            for (const auto& [id, based] : merges_)
-                if (id == merge) return based ? levels.painting(surface_) : nullptr;
+            for (const auto& [id, based] : merges_) {
+                if (id != merge) continue;
+                auto* painting = based ? levels.painting(surface_) : nullptr;
+                return painting && (allowScrim || painting->scrim.fA == 0.0f) ? painting : nullptr;
+            }
         }
         auto* level = levels.current(surface_);
+        if (level && !allowScrim && level->scrim.fA > 0.0f) level = nullptr;
         if (merge) merges_.push_back({merge, level != nullptr});
         return level;
     }
@@ -1617,7 +1622,7 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
                                                         frame.painted[2], frame.painted[3]);
                 if (outputVisible && !canvas->quickReject(painted)) {
                     paintedDevBounds = canvas->getTotalMatrix().mapRect(painted);
-                    level = levels ? levelBackdrop(op, merge) : nullptr;
+                    level = levels ? levelBackdrop(op, merge, true) : nullptr;
                     if (key.census) {
                         key.census[kUIKitDraws]++;
                         key.census[kUIKitLevels] += level != nullptr;

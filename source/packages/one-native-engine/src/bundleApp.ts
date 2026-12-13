@@ -27,6 +27,7 @@ import {
 import { discoverOneSdkSelectionWithDiagnostics } from './sdkSelection'
 import {
   discoverNitroPackages,
+  discoverReactNativeLibraries,
   isNitroPackageFile,
   discoverOneLinkSet,
   discoverOneSdkFrameworks,
@@ -367,6 +368,15 @@ export async function bundleCoreApp({
       nativeOptions.reactNative === false &&
       (platform === 'ios' || platform === 'macos' || platform === 'android')
         ? discoverNitroPackages(inputs, platform === 'android' ? 'android' : 'apple')
+        : [],
+    reactNativeLibraries:
+      nativeOptions &&
+      nativeOptions.reactNative &&
+      (platform === 'ios' || platform === 'android')
+        ? discoverReactNativeLibraries(
+            inputs,
+            platform === 'android' ? 'android' : 'apple',
+          )
         : [],
     swiftPackages:
       platform === 'macos' || platform === 'ios'

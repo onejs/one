@@ -15,13 +15,10 @@ extern "C" void peach_host_invalidate(int slot, int geometry);
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
-#include <ctime>
 #include <limits>
 #include <map>
 #include <set>
-#include <unordered_map>
 
 namespace peach_activity_indicator {
 
@@ -305,85 +302,3 @@ void drawPaint(int slot, SkCanvas* canvas, double x, double y, double width, dou
 }
 
 }  // namespace peach_activity_indicator
-
-namespace peach_clock_hand {
-namespace {
-struct HandEntry {
-  peach_node handle = 0;
-  uint8_t kind = 0;
-};
-std::unordered_map<int, HandEntry> hands;
-
-bool handVisibleUnder(int slot, int root) {
-  using namespace peach_scene;
-  auto& table = peach_core_scene::sceneSlots();
-  bool reachedRoot = root < 0;
-  for (int at = slot; at >= 0; at = table.integers(at)[kParent]) {
-    const auto& facts = peach_paint::nodeFacts(at);
-    if (facts.flags & (peach_paint::kNodeHidden | peach_paint::kNodeDetached)) return false;
-    if (table.doubles(at)[kOpacity] <= 0) return false;
-    if (at == root) {
-      reachedRoot = true;
-      break;
-    }
-  }
-  return reachedRoot;
-}
-}  // namespace
-
-void setHand(int slot, uint8_t kind) {
-  if (slot < 0 || kind < 1 || kind > 3) return;
-  const peach_node handle = peach_core_scene::sceneSlots().handle(slot);
-  if (!handle) return;
-  auto& entry = hands[slot];
-  const bool changed = entry.handle != handle || entry.kind != kind;
-  entry = {handle, kind};
-#if !defined(PEACH_GUEST) && !defined(PEACH_STANDALONE_CORE)
-  if (changed) peach_host_invalidate(slot, 0);
-#endif
-}
-
-void retireHand(int slot) {
-  if (hands.empty()) return;
-  const bool erased = hands.erase(slot) > 0;
-#if !defined(PEACH_GUEST) && !defined(PEACH_STANDALONE_CORE)
-  if (erased) peach_host_invalidate(slot, 0);
-#endif
-}
-
-bool hasHand(int slot) { return !hands.empty() && hands.count(slot) > 0; }
-
-bool activeIn(int root) {
-  if (root < 0 || hands.empty()) return false;
-  auto& slots = peach_core_scene::sceneSlots();
-  for (const auto& [slot, entry] : hands) {
-    if (slots.handle(slot) == entry.handle && handVisibleUnder(slot, root)) return true;
-  }
-  return false;
-}
-
-void collectUnder(int root, std::vector<std::pair<int, uint8_t>>& out) {
-  out.clear();
-  if (root < 0 || hands.empty()) return;
-  auto& slots = peach_core_scene::sceneSlots();
-  for (const auto& [slot, entry] : hands) {
-    if (slots.handle(slot) == entry.handle && handVisibleUnder(slot, root))
-      out.emplace_back(slot, entry.kind);
-  }
-}
-
-double angleDegrees(uint8_t kind) {
-  const auto wall = std::chrono::duration<double, std::milli>(
-      std::chrono::system_clock::now().time_since_epoch()).count();
-  const std::time_t seconds = std::time_t(wall / 1000.0);
-  std::tm local{};
-  localtime_r(&seconds, &local);
-  const double localMs = wall + double(local.tm_gmtoff) * 1000.0;
-  const double day = std::fmod(std::fmod(localMs, 86400000.0) + 86400000.0, 86400000.0) / 1000.0;
-  const double h = std::floor(day / 3600.0), m = std::floor(std::fmod(day, 3600.0) / 60.0);
-  const double sec = std::fmod(day, 60.0);
-  if (kind == 1) return (std::fmod(h, 12.0) + (m + 3.0 + (sec - 30.0) / 60.0) / 60.0) * 30.0;
-  if (kind == 2) return (m + (sec - 30.0) / 60.0) * 6.0;
-  return sec * 6.0;
-}
-}  // namespace peach_clock_hand

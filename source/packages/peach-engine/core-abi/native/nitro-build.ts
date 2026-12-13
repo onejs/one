@@ -182,6 +182,8 @@ export function nitroBuildInputs(
     '../Libraries/Text/TextInput/Singleline',
     '../Libraries/Text/TextInput/Multiline',
     '../Libraries/Image',
+    // react native libraries import these headers through React-Core
+    ...(platform === 'ios' && includeReactNative ? ['CoreModules'] : []),
   ]) {
     for (const file of readdirSync(join(react, folder), {
       recursive: true,

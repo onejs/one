@@ -41,6 +41,14 @@ const reactNativeLibraries = new Map([
   ['react-native-safe-area-context', 'safe-area-context.tsx'],
 ])
 const framework = resolve(import.meta.dirname, '../..') + '/'
+
+// react native libraries One implements itself; an app's other native libraries compile
+// from their own sources
+export const oneReactNativeLibraries = new Set([
+  ...[...runtimePackages.keys()].filter((name) => name.startsWith('react-native-')),
+  ...reactNativeLibraries.keys(),
+  'react-native-screens',
+])
 const gestureImports = new Map([
   ['../../v3/detectors', 'gesture-handler-v3.ts'],
   ['../../v3/hooks/gestures', 'gesture-handler-v3.ts'],

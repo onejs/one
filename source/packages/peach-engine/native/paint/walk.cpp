@@ -898,10 +898,30 @@ void paintFill(Walk& walk, float r, float g, float b, float a, double x, double 
         walk.canvas->drawDrawable(draw.get());
         return;
     }
+    const bool trackLevelScrim = walk.surface && !walk.retaining &&
+        !(walk.flags & kWalkRecording) && !shader && !blender && blendMode < 0 &&
+        tl == 0 && tr == 0 && br == 0 && bl == 0 && shape <= 0 &&
+        walk.canvas == walk.surface->getCanvas() &&
+        peach_backdrop::persistentDevice(walk.canvas, SkCanvasPriv::TopDevice(walk.canvas)) &&
+        glassMaterial.levels().current(walk.surface) != nullptr &&
+        walk.canvas->getTotalMatrix().rectStaysRect();
+    bool coversSurface = false;
+    if (trackLevelScrim) {
+        const SkRect dev = walk.canvas->getTotalMatrix().mapRect(
+            SkRect::MakeXYWH(static_cast<float>(x), static_cast<float>(y),
+                             static_cast<float>(w), static_cast<float>(h)));
+        coversSurface = dev.left() <= 0.0f && dev.top() <= 0.0f &&
+            dev.right() >= static_cast<float>(walk.surface->width()) &&
+            dev.bottom() >= static_cast<float>(walk.surface->height());
+    }
     if (coreAnimationRect &&
-        drawCoreAnimationRect(walk.canvas, {r, g, b, a}, SkRect::MakeXYWH(x, y, w, h))) return;
+        drawCoreAnimationRect(walk.canvas, {r, g, b, a}, SkRect::MakeXYWH(x, y, w, h))) {
+        if (coversSurface) glassMaterial.levels().noteScrim(walk.surface, {r, g, b, a});
+        return;
+    }
     peach_box_fill(walk.canvas, r, g, b, a, x, y, w, h, tl, tr, br, bl, shape,
                    antiAlias, blendMode, shader, blender, caRounded, recordingScale(walk));
+    if (coversSurface) glassMaterial.levels().noteScrim(walk.surface, {r, g, b, a});
 }
 
 // whether ink in these device pixels can change a pixel the damage clip repaints
@@ -1968,9 +1988,8 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     }
     const auto* emptyBoxFilter = !boxInk ? filterRecord(slot) : nullptr;
     const bool cssBlendIsolation = peach_paint::nodeFacts(slot).cssBlendIsolation;
-    const uint8_t clockHand = slot != walk.flattened ? peach_paint::styleFacts(slot).clockHand : 0;
     if (!boxInk && kind != kKindMaskedView && !depth && !(flags & (kTransform | kTransformStyle)) &&
-        !clockHand && !cssClip && !cssBlendIsolation && !(emptyBoxFilter && emptyBoxFilter->css) && !(bits & kPaintClip)) {
+        !cssClip && !cssBlendIsolation && !(emptyBoxFilter && emptyBoxFilter->css) && !(bits & kPaintClip)) {
         if (bits & kPaintMixBlend) walk.flatDep = true;
         const bool fade = !distributed && (bits & kPaintLayer) && opacity < 1;
         if (fade) openOpacityLayer(x, y, w, h);
@@ -2061,7 +2080,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     }
     const bool clips = (bits & kPaintClip) != 0;
     const bool screenRim = rimShadowZoom > 0 && area;
-    const bool outerSave = transformed || clockHand != 0 || (flags & kTransformStyle) || clips || cssClip || screenRim;
+    const bool outerSave = transformed || (flags & kTransformStyle) || clips || cssClip || screenRim;
     if (outerSave) canvas->save();
 
     // the blend or isolation layer opens before the node's transform, as
@@ -2230,11 +2249,6 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
             childTxOffX += matrix[2];
             childTxOffY += matrix[5];
         }
-    }
-    if (clockHand >= 1 && clockHand <= 3) {
-        walk.unrecorded++;
-        canvas->rotate(static_cast<float>(peach_clock_hand::angleDegrees(clockHand)),
-                       static_cast<float>(x + w / 2), static_cast<float>(y + h / 2));
     }
     double shadowAlpha = fold ? opacity : 1;
     if (screenRim) {
@@ -3372,7 +3386,6 @@ void paintBox(Walk& walk, int slot, double parentX, double parentY, double txOff
         drawsIndicatorInWalk(slot) ||
         (slot < static_cast<int>(fadingEdges.size()) && fadingEdges[slot].edges) ||
         peach_activity_indicator::hasPaint(slot) ||
-        peach_clock_hand::hasHand(slot) ||
         cssPreservesDepth(slot) ||
         peach_style_store::visualVisibility(slot) != PEACH_ENUM_visibility_visible) {
         paintBoxEffects(walk, slot, parentX, parentY, txOffX, txOffY, clip, pathGen, kind);
@@ -4386,7 +4399,7 @@ static void settleOverAppPortals() {
             for (size_t j = 0; !listed && j + 2 < now.rows.size(); j += 3)
                 listed = now.rows[j] == slot && now.rows[j + 1] == tag;
             changed = !listed && slot >= 0 && ints(slot)[kTag] == tag &&
-                      (ints(slot)[kFlags] & kPortalView);
+                      (ints(slot)[kFlags] & kPortalView) && !peach_paint::paintNodeSkips(slot);
         }
         if (changed) overAppLeft++;
     }
@@ -6779,16 +6792,11 @@ inline double paintDecorationNumber(const PaintValue& value, double fallback) {
     return value.kind == kUndefined || value.kind == kNull ? fallback : value.numericValue();
 }
 void preparePaintDecorations(int slot) {
-    const auto& sf = styleFacts(slot);
-    const uint32_t pbits = sf.policyBits;
-    const uint8_t clockHand = sf.clockHand;
+    const uint32_t pbits = styleFacts(slot).policyBits;
     if (!(pbits & (kPolicyActivityIndicator | kPolicySkipFillEffect)) &&
-        !clockHand && !peach_clock_hand::hasHand(slot) &&
         !peach_activity_indicator::hasPaint(slot) && !glassEdge(slot) &&
         !androidRipple(slot) && !androidSwitch(slot))
         return;
-    if (clockHand >= 1 && clockHand <= 3) peach_clock_hand::setHand(slot, clockHand);
-    else if (peach_clock_hand::hasHand(slot)) peach_clock_hand::retireHand(slot);
     const auto& indicator = policyStyle(slot,"_peachActivityIndicator");
     if (indicator.defined()) peach_activity_indicator::setPaint(slot, indicator);
     else peach_activity_indicator::retirePaint(slot);
@@ -6858,7 +6866,6 @@ int buildBoxPaint(int slot) {
         kPolicySkipFillEffect | kPolicyActivityIndicator | kPolicyGlassMaterialTint;
     const uint32_t pbits = sfPtr ? sfPtr->policyBits : 0u;
     if (!(pbits & kComplexBoxPolicyBits) &&
-        !(sfPtr && sfPtr->clockHand) && !peach_clock_hand::hasHand(slot) &&
         peach_style_store::slotStyleFamilyMask(slot) == 0 &&
         !peach_glass_any_recorded() && !cssHasBackdropFilter(slot) &&
         (slot >= static_cast<int>(materials.size()) || !(materials[slot].flags & kMaterialVariable))) {

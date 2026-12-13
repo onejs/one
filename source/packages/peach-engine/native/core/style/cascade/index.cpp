@@ -93,7 +93,7 @@ void StyleDocument::indexElement(ElementIndex& index, const Element& element, bo
   if (element.id) update({SelectorOp::Id, element.id});
   for (const Atom name : element.classes()) update({SelectorOp::Class, name});
   for (const auto& attribute : element.attributes) update({SelectorOp::Attribute, attribute.key});
-  for (uint32_t state = element.state; state; state &= state - 1)
+  for (uint32_t state = element.state & ruleStates_; state; state &= state - 1)
     update({SelectorOp::State, state & (0u - state)});
 }
 
@@ -569,6 +569,7 @@ void StyleDocument::indexChunk(Sheet& sheet, uint32_t chunkOrder,
       ancestorFeatureMask_[(h >> 6) & 15] |= uint64_t(1) << (h & 63);
     }
     if (indexed.insert(rule.selector).second) {
+      if (selector.key.op == SelectorOp::State) ruleStates_ |= selector.key.atom;
       // classes are indexed at element identity changes, even before a rule reads them.
       if (selector.key && selector.key.op != SelectorOp::Class && !elementsByFeature_.contains(selector.key))
         added.try_emplace(selector.key);
@@ -624,6 +625,7 @@ void StyleDocument::rebuildIndex() {
     rootLayers_[root] = rank[root];
   }
   rules_.clear();
+  ruleStates_ = 0;
   ancestorFeatureMask_.fill(0);
   generatedMask_ = 0;
   generatedBloom_ = {};

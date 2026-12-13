@@ -230,10 +230,11 @@ extern "C" void peach_paint_effect_outsets(int slot, int clips) {
                   clips != 0, true, paintExtentOutput);
 }
 
-extern "C" void peach_paint_glass_author(int slot, int morph, int emptyDraw) {
+extern "C" void peach_paint_glass_author(int slot, int morph, int flags) {
     auto& record = peach_paint::glassContainerFacts[slot];
     record.morph = morph != 0;
-    record.emptyDraw = emptyDraw != 0;
+    record.emptyDraw = (flags & 1) != 0;
+    record.merged = (flags & 2) != 0;
     const double* input = paintStyleInput.data();
     peach_glass_container::author(slot, record.morph, record.emptyDraw,
                                   static_cast<int>(input[0]), static_cast<int>(input[1]),

@@ -820,7 +820,15 @@ const std::vector<Member>& containerMembers(int container) {
                        pose.fold ? pose.foldOpacity : 1});
     record.insert(record.end(), extent, extent + 4);
     paintInputRecord() = std::move(record);
-    peach_paint_glass_author(container, poses ? 1 : 0, emptyDraws.count(container) ? 1 : 0);
+    bool anyMerged = false;
+    if (mergeRects.size() > 1 && spacing > 0) {
+        for (size_t i = 0; i < mergeRects.size() && !anyMerged; ++i) {
+            if (memberMerge(mergeRects, static_cast<int>(i), spacing, containerId).has_value())
+                anyMerged = true;
+        }
+    }
+    peach_paint_glass_author(container, poses ? 1 : 0,
+                             (emptyDraws.count(container) ? 1 : 0) | (anyMerged ? 2 : 0));
     cache.frame = containerFrame;
     cache.spacing = spacing;
     cache.members = std::move(members);

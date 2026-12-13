@@ -20,6 +20,7 @@
 
 #include "include/core/SkBlender.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkColorFilter.h"
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkData.h"
 #include "include/core/SkImage.h"
@@ -1216,6 +1217,7 @@ public:
         int level = 0;
         sk_sp<SkImage> base;
         uint32_t generation = 0;
+        SkColor4f scrim = {0, 0, 0, 0};
         std::vector<Shared> pyramids;
         // refraction blurs of the whole base, by sigma and scale
         std::vector<std::pair<std::array<double, 2>, sk_sp<SkImage>>> blurs;
@@ -1269,7 +1271,28 @@ public:
         }
         found->base = std::move(image);
         found->generation = surface->generationID();
+        found->scrim = {0, 0, 0, 0};
         active_ = static_cast<int>(found - levels_.begin());
+    }
+
+    // record a uniform full-surface src-over scrim drawn immediately after the
+    // level base so glass on this level keeps sampling the cached pyramid.
+    void noteScrim(SkSurface* surface, const SkColor4f& color) {
+        if (active_ < 0 || !surface) return;
+        Level& level = levels_[active_];
+        if (level.surface != reinterpret_cast<uintptr_t>(surface)) return;
+        const float sa = std::clamp(color.fA, 0.0f, 1.0f);
+        if (sa > 0.0f) {
+            const float da = level.scrim.fA;
+            const float oa = sa + da * (1.0f - sa);
+            if (oa > 0.0f) {
+                level.scrim.fR = (color.fR * sa + level.scrim.fR * da * (1.0f - sa)) / oa;
+                level.scrim.fG = (color.fG * sa + level.scrim.fG * da * (1.0f - sa)) / oa;
+                level.scrim.fB = (color.fB * sa + level.scrim.fB * da * (1.0f - sa)) / oa;
+                level.scrim.fA = oa;
+            }
+        }
+        level.generation = surface->generationID();
     }
 
     // the level painting on `surface` when nothing has drawn there since its
@@ -1744,7 +1767,7 @@ public:
         // RasterResults runs zlib::compress2 on the backdrop and destination; skip it when
         // the compiled c++ raster evaluator handles the draw directly (faster than zlib).
 #if PEACH_CPU_GLASS_RASTER
-        const bool usesCppRaster = in[kInShapeArrow] == 0;
+        const bool usesCppRaster = in[kInShapeArrow] == 0 && (!level || level->scrim.fA == 0.0f);
 #else
         constexpr bool usesCppRaster = false;
 #endif
@@ -1910,10 +1933,17 @@ public:
                 uvB[0] = uvB[0] * sx + capture[0] / (shared->width * capture[2]);
                 uvB[1] = uvB[1] * sy + capture[1] / (shared->height * capture[2]);
             }
+            sk_sp<SkColorFilter> scrimFilter;
+            if (level && level->scrim.fA > 0.0f) {
+                scrimFilter = SkColorFilters::Blend(level->scrim, nullptr, SkBlendMode::kSrcOver);
+            }
+            const auto withScrim = [&](sk_sp<SkShader> s) {
+                return scrimFilter && s ? s->makeWithColorFilter(scrimFilter) : std::move(s);
+            };
             SkRuntimeEffect::ChildPtr materialChildren[4];
             size_t materialChildCount = 0;
-            materialChildren[materialChildCount++] = clampLinear(level0);
-            materialChildren[materialChildCount++] = clampLinear(atlas);
+            materialChildren[materialChildCount++] = withScrim(clampLinear(level0));
+            materialChildren[materialChildCount++] = withScrim(clampLinear(atlas));
             if (sampledField) materialChildren[materialChildCount++] = bodyField;
             SkRuntimeEffect::ChildPtr shapeChildren[1];
             const size_t shapeChildCount = sampledField ? 1 : 0;
@@ -1978,9 +2008,9 @@ public:
             }
 #endif
             if (fuse) {
-                materialChildren[materialChildCount++] = backdrop->makeShader(
+                materialChildren[materialChildCount++] = withScrim(backdrop->makeShader(
                         SkTileMode::kClamp, SkTileMode::kClamp,
-                        SkSamplingOptions(SkFilterMode::kNearest, SkMipmapMode::kNone));
+                        SkSamplingOptions(SkFilterMode::kNearest, SkMipmapMode::kNone)));
                 sk_sp<SkShader> shader = fx.fusedMaterial->makeShader(
                         floats(materialBuf_.data(), static_cast<int>(materialBuf_.size())),
                         SkSpan<SkRuntimeEffect::ChildPtr>(materialChildren, materialChildCount));

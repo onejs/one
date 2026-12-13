@@ -784,6 +784,12 @@ struct Accumulator {
         std::copy(clips, clips + kMaxLevels, levelClips);
         clip = levelClips[top];
         area = boxArea(clipped);
+        double boxesArea = 0;
+        for (const Rect& part : region) {
+            const Rect inside = intersect(part, clipped);
+            if (!isEmpty(inside)) boxesArea += boxArea(inside);
+        }
+        changed = region.empty() ? area : std::min(area, boxesArea);
         ratio = area / (width * height);
         reason = kClipApplied;
         grown = any;

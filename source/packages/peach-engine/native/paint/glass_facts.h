@@ -185,7 +185,7 @@ inline void updateGlassState(GlassContainerFacts& record) {
         stale = stale || !glassContentCurrent(member, record.version);
     }
     record.state.jsPaint = record.morph || record.emptyDraw ||
-                          (effect && (record.state.members.size() > 1 || stale));
+                          (effect && (record.merged || stale));
     if (!record.initialized) {
         record.previous = record.state;
         record.initialized = true;

@@ -73,9 +73,18 @@ double gRecordingBaseScale = 1;
 double gRecordedMaxSquircleRadius = 0;
 
 namespace {
-using ClipSizeKey = std::array<double, 7>;
-std::vector<ClipSizeKey> prevClipSizes;
-std::vector<ClipSizeKey> currClipSizes;
+struct ClipEntry {
+    double cx, cy, dw, dh, dtl, dtr, dbr, dbl, squircle;
+};
+std::vector<ClipEntry> prevClipSizes;
+std::vector<ClipEntry> currClipSizes;
+
+bool sameClipSize(const ClipEntry& a, const ClipEntry& b) {
+    return std::fabs(a.dw - b.dw) <= 0.25 && std::fabs(a.dh - b.dh) <= 0.25 &&
+           std::fabs(a.dtl - b.dtl) <= 0.25 && std::fabs(a.dtr - b.dtr) <= 0.25 &&
+           std::fabs(a.dbr - b.dbr) <= 0.25 && std::fabs(a.dbl - b.dbl) <= 0.25 &&
+           a.squircle == b.squircle;
+}
 }  // namespace
 
 void beginClipFrame() {
@@ -84,10 +93,42 @@ void beginClipFrame() {
 }
 
 #ifdef SK_GRAPHITE
-bool motionClipStable(double w, double h, double tl, double tr, double br, double bl, double squircle) {
-    const ClipSizeKey key = {w, h, tl, tr, br, bl, squircle};
-    if (currClipSizes.size() < 64) currClipSizes.push_back(key);
-    return std::find(prevClipSizes.begin(), prevClipSizes.end(), key) != prevClipSizes.end();
+bool clipActivelyResizing(const SkCanvas* canvas, double x, double y, double w, double h,
+                          double tl, double tr, double br, double bl, double squircle) {
+    const SkMatrix& m = canvas->getTotalMatrix();
+    const double sx = std::hypot(static_cast<double>(m.getScaleX()), static_cast<double>(m.getSkewY()));
+    const double sy = std::hypot(static_cast<double>(m.getSkewX()), static_cast<double>(m.getScaleY()));
+    const double sr = std::max(sx, sy);
+    const SkPoint center = m.mapPoint({static_cast<float>(x + w * 0.5), static_cast<float>(y + h * 0.5)});
+    const ClipEntry entry = {center.x(), center.y(), w * sx, h * sy,
+                             tl * sr, tr * sr, br * sr, bl * sr, squircle};
+    bool dup = false;
+    for (const ClipEntry& existing : currClipSizes) {
+        if (sameClipSize(existing, entry) &&
+            std::fabs(existing.cx - entry.cx) <= 1.0 &&
+            std::fabs(existing.cy - entry.cy) <= 1.0) {
+            dup = true;
+            break;
+        }
+    }
+    if (!dup && currClipSizes.size() < 64) currClipSizes.push_back(entry);
+    bool matchedSame = false;
+    bool matchedChanged = false;
+    for (const ClipEntry& prev : prevClipSizes) {
+        if (sameClipSize(prev, entry)) {
+            matchedSame = true;
+            break;
+        }
+        // an overlapping clip whose device-space dimensions changed since the prior frame
+        // is actively resizing or scaling (including controller-driven menus and sheets).
+        const double reachX = std::max(prev.dw, entry.dw) * 0.5 + 64.0;
+        const double reachY = std::max(prev.dh, entry.dh) * 0.5 + 64.0;
+        if (std::fabs(prev.cx - entry.cx) <= reachX && std::fabs(prev.cy - entry.cy) <= reachY) {
+            matchedChanged = true;
+        }
+    }
+    if (matchedSame) return false;
+    return matchedChanged || gMotionClipActive;
 }
 #endif
 }
@@ -551,6 +592,14 @@ int drawBox(SkCanvas* canvas, const SkPaint& paint, double x, double y, double w
             drawRRect(canvas, rrect(x, y, w, h, clamped), paint);
             return 0;
         }
+#ifdef SK_GRAPHITE
+        if (canvas->recorder() &&
+            peach_box::clipActivelyResizing(canvas, x, y, w, h, clamped.tl, clamped.tr,
+                                            clamped.br, clamped.bl, squircle)) {
+            drawRRect(canvas, rrect(x, y, w, h, clamped), paint);
+            return 0;
+        }
+#endif
         // blur mask filters are translation-invariant, so translating the canvas
         // lets blurred squircle shadows keep a stable (0,0) SkPath generation id.
         const bool local = (x != 0 || y != 0) && paint.getStyle() == SkPaint::kFill_Style &&
@@ -578,10 +627,11 @@ void clipContinuousBox(SkCanvas* canvas, double x, double y, double w, double h,
         return;
     }
 #ifdef SK_GRAPHITE
-    if (op == SkClipOp::kIntersect && peach_box::gMotionClipActive && canvas->recorder()) {
-        // resizing a squircle clip path every frame triggers full CPU mask rasterization
-        // in graphite; use an analytic rrect clip while the box size is actively changing.
-        if (!peach_box::motionClipStable(w, h, clamped.tl, clamped.tr, clamped.br, clamped.bl, squircle)) {
+    if (canvas->recorder()) {
+        // resizing or scaling a squircle clip path every frame triggers full CPU mask
+        // rasterization in graphite; use an analytic rrect clip while actively changing.
+        if (peach_box::clipActivelyResizing(canvas, x, y, w, h, clamped.tl, clamped.tr,
+                                            clamped.br, clamped.bl, squircle)) {
             canvas->clipRRect(rrect(x, y, w, h, clamped), op, true);
             return;
         }

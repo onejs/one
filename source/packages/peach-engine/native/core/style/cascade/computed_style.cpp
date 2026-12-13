@@ -1477,12 +1477,17 @@ void Compute::svgStyle(const std::vector<ResolvedDeclaration>& declarations) {
   // a cache entry retains this svg's parent style by identity.
   if (hints_.svgPresentationMask || (parent_ && (parent_->dependencies.bits & AttributeValue)))
     result.dependencies.bits |= AttributeValue;
-  SvgPaint inherited = parent_ && parent_->svgPaint ? *parent_->svgPaint : SvgPaint{};
-  for (auto* color : {&inherited.fill, &inherited.stroke})
-    if (*color && !(*color)->currentColorExpression.empty())
-      (*color)->color = resolveColor((*color)->currentColorExpression, current_, dark_, result.dependencies.bits)
+  static const SvgPaint defaults{};
+  const auto& inherited = parent_ && parent_->svgPaint ? *parent_->svgPaint : defaults;
+  auto storage = std::make_shared<SvgPaint>(inherited);
+  auto& paint = *storage;
+  const auto resolveInherited = [&](std::optional<PaintColorValue>& color) {
+    if (color && !color->currentColorExpression.empty())
+      color->color = resolveColor(color->currentColorExpression, current_, dark_, result.dependencies.bits)
           .value_or(current_);
-  auto paint = inherited;
+  };
+  resolveInherited(paint.fill);
+  resolveInherited(paint.stroke);
   paint.alphaMask.reset();
   paint.geometry = {};
   paint.specified = 0;
@@ -1559,6 +1564,7 @@ void Compute::svgStyle(const std::vector<ResolvedDeclaration>& declarations) {
       auto& resource = name == "fill" ? paint.fillResource : paint.strokeResource;
       if (inherit) {
         color = name == "fill" ? inherited.fill : inherited.stroke;
+        resolveInherited(color);
         resource = name == "fill" ? inherited.fillResource : inherited.strokeResource;
       } else {
         auto fallback = value;
@@ -1697,7 +1703,7 @@ void Compute::svgStyle(const std::vector<ResolvedDeclaration>& declarations) {
       applyPaint(name, std::span(&unset, 1), false, numeric);
     }
   }
-  result.svgPaint = std::make_shared<const SvgPaint>(std::move(paint));
+  result.svgPaint = std::move(storage);
 }
 
 void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {

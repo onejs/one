@@ -392,7 +392,7 @@ bool StyleDocument::needsGenerated(Node origin, GeneratedPseudo generated) const
   if (generatedUniversal_[gIdx] && matches({})) return true;
   bool found = false;
   eachFeature(*record, [&](Feature key) { if (!found) found = matches(key); });
-  for (uint32_t state = record->state; !found && state; state &= state - 1)
+  for (uint32_t state = record->state & ruleStates_; !found && state; state &= state - 1)
     found = matches({SelectorOp::State, state & (0u - state)});
   return found;
 }
@@ -448,7 +448,7 @@ void StyleDocument::collectMatchesRecord(const Element& target, Node node, std::
   };
   add({});
   eachFeature(*record, add);
-  for (uint32_t state = record->state; state; state &= state - 1)
+  for (uint32_t state = record->state & ruleStates_; state; state &= state - 1)
     add({SelectorOp::State, state & (0u - state)});
   auto buckets = overflow.empty() ? std::span(local.data(), used) : std::span(overflow);
   std::optional<AncestorFilter> rebuilt;

@@ -121,15 +121,115 @@ function expand(root: string, patterns: string[]) {
   )
 }
 
-// each pod a Nitro package's podspec names, with the pods those depend on, as
-// sources with their spec's flags and a `<Module/Header.h>` include root
-export async function nitroPodInputs(roots: readonly string[]) {
+type PodInputs = {
+  includes: string[]
+  sources: { file: string; flags: string[] }[]
+  linkFlags: Set<string>
+}
+
+// a pod's sources with its spec's flags and a `<Module/Header.h>` include root
+function addPod(spec: PodSpec, root: string, include: string, inputs: PodInputs) {
+  const excluded = expand(root, list(spec.exclude_files))
+  const files = [...expand(root, list(spec.source_files))].filter(
+    (file) => !excluded.has(file),
+  )
+  const module = spec.module_name ?? spec.header_dir ?? spec.name.split('/')[0]!
+  const headers = join(include, module)
+  if (!existsSync(include)) {
+    const staging = include + '.partial'
+    rmSync(staging, { recursive: true, force: true })
+    mkdirSync(join(staging, module), { recursive: true })
+    for (const file of files.filter((file) => /\.(?:h|hpp)$/.test(file)))
+      symlinkSync(join(root, file), join(staging, module, basename(file)))
+    renameSync(staging, include)
+  }
+  inputs.includes.push(include)
+  const arc = spec.requires_arc
+  // cocoapods compiles every file with arc unless requires_arc limits it
+  const arcFiles =
+    arc === undefined || typeof arc === 'boolean' ? undefined : expand(root, list(arc))
+  const config = spec.pod_target_xcconfig ?? {}
+  const standard = config.CLANG_CXX_LANGUAGE_STANDARD
+  const searchPaths = [
+    '-I' + headers,
+    ...[...new Set(files.map((file) => dirname(join(root, file))))].map(
+      (directory) => '-I' + directory,
+    ),
+  ]
+  const flags = [
+    ...list(spec.compiler_flags).flatMap((flag) => flag.split(/\s+/)),
+    ...(typeof standard === 'string' ? ['-std=' + standard] : []),
+    ...searchPaths,
+  ]
+  for (const file of files.filter((file) => /\.[sS]$/.test(file)))
+    inputs.sources.push({
+      file: join(root, file),
+      flags: ['-x', 'assembler-with-cpp', ...searchPaths],
+    })
+  for (const file of files.filter((file) => /\.(?:c|cc|cpp|m|mm)$/.test(file)))
+    inputs.sources.push({
+      file: join(root, file),
+      flags: [
+        ...flags,
+        (arcFiles ? arcFiles.has(file) : arc !== false) ? '-fobjc-arc' : '-fno-objc-arc',
+      ],
+    })
+  for (const library of list(spec.libraries)) inputs.linkFlags.add('-l' + library)
+  for (const framework of list(spec.frameworks))
+    inputs.linkFlags.add('-framework ' + framework)
+  if (files.some((file) => file.endsWith('.swift')))
+    throw new Error(`${spec.name} has Swift sources, which One does not compile yet`)
+}
+
+// the literal attributes of a package's own podspec, outside its new architecture
+// branch. a podspec that always installs the new architecture's dependencies builds only
+// with react native's codegen, which One does not run, so it has no spec here
+function localSpec(root: string): PodSpec {
+  const podspec = readdirSync(root).find((file) => file.endsWith('.podspec'))
+  if (!podspec) throw new Error('no podspec in ' + root)
+  const text = readFileSync(join(root, podspec), 'utf8').replace(
+    /^\s*if\s+(?:fabric_enabled|new_arch_enabled|ENV\[['"]RCT_NEW_ARCH_ENABLED['"]\][^\n]*)\n[\s\S]*?^\s*(?:else|end)\s*$/m,
+    '',
+  )
+  const values = (key: string) =>
+    [
+      ...text.matchAll(
+        new RegExp(
+          `(?<![\\w.])\\w+(?:\\.ios)?\\.${key}\\s*=\\s*(\\[[^\\]]*\\]|"[^"]*"|'[^']*')`,
+          'g',
+        ),
+      ),
+    ].flatMap(([, value = '']) =>
+      [...value.matchAll(/["']([^"']+)["']/g)].map(([, item = '']) => item),
+    )
+  return {
+    name: basename(podspec, '.podspec'),
+    version: '0',
+    source: {},
+    source_files: values('source_files'),
+    exclude_files: values('exclude_files'),
+    compiler_flags: values('compiler_flags'),
+    frameworks: values('frameworks'),
+    libraries: values('libraries'),
+  }
+}
+
+// each pod a Nitro package's podspec names, with the pods those depend on, and the
+// react native libraries an app imports, compiled from their own podspecs
+export async function podInputs(
+  roots: readonly string[],
+  libraries: readonly string[] = [],
+  work = '',
+) {
   const cache = join(process.env.ONE_HOME || join(homedir(), '.one'), 'native/pods')
-  const includes: string[] = []
-  const pending = roots.flatMap(podspecDependencies)
+  const inputs: PodInputs = { includes: [], sources: [], linkFlags: new Set() }
+  const compiled = libraries.map((root) => ({ root, spec: localSpec(root) }))
+  const pending = [...roots, ...compiled.map(({ root }) => root)].flatMap(
+    podspecDependencies,
+  )
+  for (const { root, spec } of compiled)
+    addPod(spec, root, join(work, 'pods', spec.name), inputs)
   const seen = new Map<string, string>()
-  const sources: { file: string; flags: string[] }[] = []
-  const linkFlags = new Set<string>()
   for (const { name, version } of pending) {
     const pod = name.split('/')[0]!
     if (seen.get(pod) === version) continue
@@ -138,58 +238,7 @@ export async function nitroPodInputs(roots: readonly string[]) {
     seen.set(pod, version)
     const directory = join(cache, pod, version)
     const spec = await trunkSpec(pod, version, directory)
-    const root = await podSource(spec, directory)
-    const excluded = expand(root, list(spec.exclude_files))
-    const files = [...expand(root, list(spec.source_files))].filter(
-      (file) => !excluded.has(file),
-    )
-    const include = join(directory, 'include')
-    const module = spec.module_name ?? spec.header_dir ?? pod
-    const headers = join(include, module)
-    if (!existsSync(include)) {
-      const staging = include + '.partial'
-      rmSync(staging, { recursive: true, force: true })
-      mkdirSync(join(staging, module), { recursive: true })
-      for (const file of files.filter((file) => /\.(?:h|hpp)$/.test(file)))
-        symlinkSync(join(root, file), join(staging, module, basename(file)))
-      renameSync(staging, include)
-    }
-    includes.push(include)
-    const arc = spec.requires_arc
-    // cocoapods compiles every file with arc unless requires_arc limits it
-    const arcFiles =
-      arc === undefined || typeof arc === 'boolean' ? undefined : expand(root, list(arc))
-    const config = spec.pod_target_xcconfig ?? {}
-    const standard = config.CLANG_CXX_LANGUAGE_STANDARD
-    const searchPaths = [
-      '-I' + headers,
-      ...[...new Set(files.map((file) => dirname(join(root, file))))].map(
-        (directory) => '-I' + directory,
-      ),
-    ]
-    const flags = [
-      ...list(spec.compiler_flags).flatMap((flag) => flag.split(/\s+/)),
-      ...(typeof standard === 'string' ? ['-std=' + standard] : []),
-      ...searchPaths,
-    ]
-    for (const file of files.filter((file) => /\.[sS]$/.test(file)))
-      sources.push({
-        file: join(root, file),
-        flags: ['-x', 'assembler-with-cpp', ...searchPaths],
-      })
-    for (const file of files.filter((file) => /\.(?:c|cc|cpp|m|mm)$/.test(file)))
-      sources.push({
-        file: join(root, file),
-        flags: [
-          ...flags,
-          (arcFiles ? arcFiles.has(file) : arc !== false)
-            ? '-fobjc-arc'
-            : '-fno-objc-arc',
-        ],
-      })
-    for (const library of list(spec.libraries)) linkFlags.add('-l' + library)
-    for (const framework of list(spec.frameworks))
-      linkFlags.add('-framework ' + framework)
+    addPod(spec, await podSource(spec, directory), join(directory, 'include'), inputs)
     for (const [dependency, [range] = []] of Object.entries(spec.dependencies ?? {})) {
       if (hostPods.test(dependency)) continue
       if (!range || !/^\d+(?:\.\d+)*$/.test(range))
@@ -200,8 +249,8 @@ export async function nitroPodInputs(roots: readonly string[]) {
     }
   }
   return {
-    includes,
-    sources,
-    linkFlags: [...linkFlags].flatMap((flag) => flag.split(' ')),
+    includes: inputs.includes,
+    sources: inputs.sources,
+    linkFlags: [...inputs.linkFlags].flatMap((flag) => flag.split(' ')),
   }
 }

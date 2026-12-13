@@ -524,7 +524,7 @@ bool operation(const Value& v) {
   constexpr auto limit = kMaxMetalResourceBytes;
   if (type == "registerPrivateTexture") return true;
   if (type == "registerPrivateBuffer") return positive(v.get("length"));
-  if (type == "renderPipeline") return pipeline(v);
+  if (type == "renderPipeline") return pipeline(v) && (!v.has("reflection") || isTrue(v.get("reflection")));
   if (type == "render" || type == "renderBatch" || type == "renderSequence") {
     double remaining = limit;
     if (v.has("renderBuffers")) {
@@ -580,8 +580,22 @@ WireResult response(const Value& v) {
     return {record({{"ok", true}, {"result", record({{"kind", kind}, {"id", result.get("id")}})}})};
   if (result.has("attachmentConfigApplied") && !isTrue(result.get("attachmentConfigApplied")))
     return {{}, "Malformed Metal attachment configuration acknowledgement"};
+  const auto functions = [&] {
+    return readMetalMetadata(record({
+        {"version", 4.0},
+        {"shader", record({{"vertexEntry", Value::null()}, {"fragmentEntry", Value::null()},
+                           {"computeEntry", Value::null()}})},
+        {"functions", result.get("functions")},
+        {"bindings", Value::array()},
+    }));
+  };
   if (oneOf(kind, {"pipeline"})) {
     auto ready = record({{"kind", kind}});
+    if (result.has("functions")) {
+      auto metadata = functions();
+      if (metadata.failed()) return metadata;
+      ready.set("functions", metadata.value.get("functions"));
+    }
     if (result.has("computeLimits")) {
       const auto& limits = result.get("computeLimits");
       const auto& width = limits.get("threadExecutionWidth");
@@ -599,13 +613,7 @@ WireResult response(const Value& v) {
     return {record({{"ok", true}, {"result", std::move(ready)}})};
   }
   if (oneOf(kind, {"library"}) && positive(result.get("id")) && result.has("functions")) {
-    auto metadata = readMetalMetadata(record({
-        {"version", 4.0},
-        {"shader", record({{"vertexEntry", Value::null()}, {"fragmentEntry", Value::null()},
-                           {"computeEntry", Value::null()}})},
-        {"functions", result.get("functions")},
-        {"bindings", Value::array()},
-    }));
+    auto metadata = functions();
     if (metadata.failed()) return metadata;
     return {record({{"ok", true}, {"result", record({{"kind", kind}, {"id", result.get("id")},
         {"functions", metadata.value.get("functions")}})}})};

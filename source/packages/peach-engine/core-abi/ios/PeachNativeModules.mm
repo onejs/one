@@ -72,6 +72,12 @@ jsi::Value javascript(jsi::Runtime& runtime, id value) {
   }
   throw jsi::JSError(runtime, "a native bridge returned a value that is not JSON");
 }
+// an NSString argument, not a collection whose elements are strings
+bool stringType(NSString* type) {
+  static NSRegularExpression* pattern = [NSRegularExpression
+    regularExpressionWithPattern:@"^\\s*(?:(?:nonnull|nullable|_Nonnull|_Nullable|const)\\s+)*NSString\\s*\\*" options:0 error:nil];
+  return [pattern firstMatchInString:type options:0 range:NSMakeRange(0, type.length)] != nil;
+}
 struct Pending {
   std::unique_ptr<jsi::Function> resolve;
   std::unique_ptr<jsi::Function> reject;
@@ -189,7 +195,10 @@ std::vector<Method> exportedMethods(Class module) {
       if (strncmp(sel_getName(metadataSelector), "__rct_export__", 14) != 0) continue;
       auto get = reinterpret_cast<const RCTMethodInfo* (*)(id, SEL)>(method_getImplementation(list[index]));
       auto info = get(current, metadataSelector);
-      NSString* declaration = [NSString stringWithUTF8String:info->objcName];
+      // the export macro expands __unused into an attribute whose parentheses would end the type early
+      NSString* exported = [NSString stringWithUTF8String:info->objcName];
+      NSString* declaration = [exported stringByReplacingOccurrencesOfString:@"__attribute__\\s*\\(\\(.*?\\)\\)\\s*"
+        withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0, exported.length)];
       NSMutableString* selectorName = [NSMutableString string];
       std::vector<NSString*> types;
       for (NSTextCheckingResult* match in [pattern matchesInString:declaration options:0 range:NSMakeRange(0, declaration.length)]) {
@@ -210,7 +219,7 @@ std::vector<Method> exportedMethods(Class module) {
         throw std::invalid_argument(std::string("invalid native promise: ") + selectorName.UTF8String);
       std::vector<bool> strings;
       std::vector<bool> callbacks;
-      for (NSString* type : types) strings.push_back([type containsString:@"NSString"]);
+      for (NSString* type : types) strings.push_back(stringType(type));
       for (NSString* type : types) callbacks.push_back([type containsString:@"RCTResponseSenderBlock"]);
       methods.push_back({name, selector, promise, info->isSync != NO, std::move(strings), std::move(callbacks), signature});
     }

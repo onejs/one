@@ -510,7 +510,9 @@ export class Value<T> {
         this.current = next
         this.revision++
         this.invalidate()
-        schedule()
+        // a sampled value notifies with its next frame or native sample; flushing on a read
+        // would wake a listener that reads it again, and again, for the whole animation
+        if (!frameValues.has(this) && !observedValues.has(this)) schedule()
       }
     }
     if (this.existing && !flushing) {

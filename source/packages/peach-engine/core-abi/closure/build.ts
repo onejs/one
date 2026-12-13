@@ -388,6 +388,7 @@ const nativeImports =
         oneSdkSelection: undefined,
         oneLinkSet: undefined,
         nitroPackages: [],
+        reactNativeLibraries: [],
         swiftPackages: [],
         nitroImage: false,
         nitroWebImage: false,

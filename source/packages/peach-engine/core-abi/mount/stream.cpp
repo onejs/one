@@ -299,7 +299,10 @@ struct peach_core_impl::LayerStream {
   }
   const ExtentOrigin& origin(peach_core* core, int slot) {
     auto& out = origins[slot];
-    if (out.read == read) return out;
+    if (out.read != read) computeOrigin(core, slot, out);
+    return out;
+  }
+  [[gnu::noinline]] void computeOrigin(peach_core* core, int slot, ExtentOrigin& out) {
     out = {.read = read};
     const auto* i = core->table->integers(slot);
     const auto* d = core->table->doubles(slot);
@@ -310,18 +313,18 @@ struct peach_core_impl::LayerStream {
     if (flags & kTransform) {
       const auto* matrix = d + peach_scene::kMatrix;
       if (!(matrix[0] > 0 && matrix[4] > 0 && matrix[1] == 0 && matrix[3] == 0 &&
-            matrix[6] == 0 && matrix[7] == 0 && matrix[8] == 1)) return out;
+            matrix[6] == 0 && matrix[7] == 0 && matrix[8] == 1)) return;
       out.x += matrix[2];
       out.y += matrix[5];
       out.scaleX = matrix[0];
       out.scaleY = matrix[4];
     } else if (flags & kTransformUnbounded) {
-      return out;
+      return;
     }
     const int parent = i[kParent];
     if (parent >= 0 && !(flags & kPortalView)) {
       const auto& ancestor = origin(core, parent);
-      if (!ancestor.axisAligned) return out;
+      if (!ancestor.axisAligned) return;
       const auto* p = core->table->doubles(parent);
       const double zoom = p[kZoomScale] > 0 ? p[kZoomScale] : 1;
       out.x = ancestor.x + ancestor.scaleX * (out.x * zoom - p[kScrollX]);
@@ -331,7 +334,6 @@ struct peach_core_impl::LayerStream {
     }
     out.axisAligned = std::isfinite(out.x) && std::isfinite(out.y) &&
       std::isfinite(out.scaleX) && std::isfinite(out.scaleY) && out.scaleX > 0 && out.scaleY > 0;
-    return out;
   }
   static peach_damage::Damage project(int slot, const ExtentOrigin& position,
                                      double left, double top, double right, double bottom) {

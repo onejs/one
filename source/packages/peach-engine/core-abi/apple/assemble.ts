@@ -154,7 +154,11 @@ export async function assembleInstalledAppleApp({
     app.options.nativeCompiler,
     graph.nitroPackages,
   )
-  if (nitroModules.size || graph.swiftPackages.length)
+  if (
+    nitroModules.size ||
+    graph.swiftPackages.length ||
+    graph.reactNativeLibraries.length
+  )
     runtime.requireCompileKitToolchain()
   const {
     groups,
@@ -250,6 +254,7 @@ export async function assembleInstalledAppleApp({
     swiftPackages: graph.swiftPackages,
     appPackages,
     reactNative,
+    reactNativeLibraries: graph.reactNativeLibraries,
   })
   const deferred = await Promise.all([
     ...[...deferredInputs].map(([name, inputs]) =>

@@ -284,10 +284,10 @@ void includeContentChild(peach_core* core, int child, ScrollExtent& extent, bool
   const bool expands = clipStyle.margin && !isScrollContainer(core, child);
   ScrollExtent overflow;
   if (hasChildren) {
-    const bool contains = cssAbsoluteContainingBlock(child, position);
     if (!clips || clipAxis != ClipBoth || expands)
-      overflow = cssContentSize(core, child, containsAbsolute || contains);
-    else if (containsAbsolute && !contains && !core->active->cssPositionNodes.empty())
+      overflow = cssContentSize(core, child, containsAbsolute || cssAbsoluteContainingBlock(child, position));
+    else if (containsAbsolute && !core->active->cssPositionNodes.empty() &&
+             !cssAbsoluteContainingBlock(child, position))
       overflow = cssContentSize(core, child, true, padX, padY, true);
   }
   if (clips && (clipAxis != ClipBoth || expands)) {
