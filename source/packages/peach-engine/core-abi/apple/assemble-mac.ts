@@ -3,7 +3,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path'
 import { resolveAppleApp } from '@one/bundler/project-options'
 import { bundleCoreApp } from '@one/native-engine/bundle-app'
 import { generateMacOSApp } from '../../../one-v3/src/build/iosApp'
-import { appPackageInputs } from '../build/app-inputs'
+import { appPackageInputs, applePackageInputs } from '../build/app-inputs'
 import { assembleMacOSApp, prepareMacOSLink } from '../macos/assemble'
 import { macCoreCompiler } from '../macos/compiler'
 import { distributeMacApp, macReleaseOptions } from '../macos/distribute'
@@ -13,6 +13,7 @@ import {
   macSwiftPackageSources,
 } from '../macos/swift-packages'
 import { appleNitroModules } from '../native/nitro-build'
+import { frameworkHostImports } from './deferred-framework'
 import type { readAppleRuntime } from './runtime'
 
 export type InstalledMacOptions = {
@@ -104,6 +105,8 @@ export async function assembleInstalledMacApp({
     runtime.deploymentTarget,
   )
   const appPackages = appPackageInputs(process.env.PEACH_HOST_PACKAGES)
+  const applePackages = applePackageInputs(graph.applePackages, 'macosx')
+  const appResources = [...appPackages.resources, ...applePackages.resources]
   const claimed = new Set([...appPackages.deferredSwiftPackages.values()].flat())
   // a package without its own inputs links every input no other package claims
   const sharedLinkFlags = appPackages.linkFlags.filter(
@@ -130,7 +133,7 @@ export async function assembleInstalledMacApp({
   )
   const resources = join(output, 'app-resources')
   rmSync(resources, { recursive: true, force: true })
-  for (const resource of appPackages.resources)
+  for (const resource of appResources)
     cpSync(resolve(resource), join(resources, basename(resource)), {
       recursive: true,
     })
@@ -160,12 +163,21 @@ export async function assembleInstalledMacApp({
     entitlements: options.entitlements
       ? resolve(options.entitlements)
       : join(import.meta.dirname, '../macos/One.entitlements'),
-    extraResources: appPackages.resources.length ? resources : undefined,
+    extraResources: appResources.length ? resources : undefined,
     nativeAssets: graph.nativeAssets,
     devURL,
     link,
     hostScript: runtime.hostScript,
-    inputs: [...runtime.inputs, ...nitroInputs],
+    inputs: [
+      ...runtime.inputs,
+      ...nitroInputs,
+      ...applePackages.linkFlags,
+      ...new Set(
+        applePackages.frameworks.flatMap((framework) =>
+          frameworkHostImports(framework).map((name) => '-Wl,-exported_symbol,' + name),
+        ),
+      ),
+    ],
     swiftDylibs: [
       support,
       ...packageDylibs,
@@ -173,6 +185,7 @@ export async function assembleInstalledMacApp({
         (flag) => isAbsolute(flag) && flag.endsWith('.dylib'),
       ),
     ],
+    frameworks: applePackages.frameworks,
     release,
   })
   if (release)

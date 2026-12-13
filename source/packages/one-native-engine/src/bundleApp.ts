@@ -26,6 +26,7 @@ import {
 } from './sdkFacadeGlobals'
 import { discoverOneSdkSelectionWithDiagnostics } from './sdkSelection'
 import {
+  discoverApplePackages,
   discoverNitroPackages,
   discoverReactNativeLibraries,
   isNitroPackageFile,
@@ -376,6 +377,8 @@ export async function bundleCoreApp({
       (platform === 'ios' || platform === 'macos' || platform === 'android')
         ? discoverNitroPackages(inputs, platform === 'android' ? 'android' : 'apple')
         : [],
+    applePackages:
+      platform === 'ios' || platform === 'macos' ? discoverApplePackages(inputs) : [],
     reactNativeLibraries:
       nativeOptions &&
       nativeOptions.reactNative &&

@@ -15,6 +15,7 @@ import {
   writePlist,
 } from '../../../one-v3/src/build/ios/iosAppShell'
 import { appleToolchainInfo } from '../../../one-v3/src/build/ios/iosArchive'
+import { checkDeferredFrameworkBindings } from '../apple/deferred-framework'
 import { linkAppleProgram } from '../apple/link'
 import {
   prepareBunProgram,
@@ -134,6 +135,7 @@ export function assembleMacOSApp({
   hostScript,
   inputs,
   swiftDylibs,
+  frameworks = [],
   release,
   developmentEntry,
 }: {
@@ -164,6 +166,7 @@ export function assembleMacOSApp({
   hostScript: string
   inputs: string[]
   swiftDylibs: string[]
+  frameworks?: string[]
   release?: MacRelease
   developmentEntry?: string
 }) {
@@ -288,6 +291,11 @@ export function assembleMacOSApp({
       codesign([...signingFlags, installed])
     }
   }
+  for (const framework of frameworks) {
+    const installed = join(swiftFrameworks, basename(framework))
+    cpSync(framework, installed, { recursive: true, verbatimSymlinks: true })
+    codesign([...signingFlags, installed])
+  }
   const embeddedSparkle = join(swiftFrameworks, 'Sparkle.framework')
   rmSync(embeddedSparkle, { recursive: true, force: true })
   if (release?.sparkle) {
@@ -322,6 +330,7 @@ export function assembleMacOSApp({
   console.error(
     `[mac-build] link and stamp ${((performance.now() - linkStarted) / 1000).toFixed(2)}s`,
   )
+  checkDeferredFrameworkBindings(binary, frameworks)
   const extractedDsym = !devURL || !release
   if (extractedDsym) {
     // runner-toolchain-platform: darwin
