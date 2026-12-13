@@ -44,9 +44,28 @@ For a view that runs only on iOS or Android, place the code in the matching plat
 
 `UI.Glass` takes div props, `style`, `variant` (`regular` or `clear`), `interactive`, `tint` and `skin` on every platform. iOS 26 and later draw SwiftUI glass in that variant (a regular or thin material on earlier iOS). macOS draws an `NSGlassEffectView`, which ignores `variant` and `tint`. Android fills it with Material 3 `surfaceContainer`. The web, Linux and Windows draw a backdrop blur with `tint` as its color. Its corners follow the style's `borderRadius`. For SwiftUI's own glass options on iOS, use `iOS.GlassEffect`. For a glass button on macOS, use `macOS.Button` with `bezelStyle="glass"`; `borderShape` takes AppKit's `automatic`, `capsule`, `roundedRectangle` or `circle`.
 
+## iOS SDK bindings
+
+Use a `.ios.tsx` file to import generated Apple frameworks from `one/ios/*`. Configure a `UIView` or `UIViewController` there, then pass its handle to `iOS.UIKitView`. UIKit manages its contents and interaction.
+
+```tsx CalendarView.ios.tsx
+import { iOS } from 'one/ios'
+import { UICalendarView } from 'one/ios/UIKit'
+
+export function createCalendarView() {
+  return UICalendarView.init()
+}
+
+export function CalendarView({ view }: { view: UICalendarView }) {
+  return <iOS.UIKitView view={view} style={{ height: 420 }} />
+}
+```
+
+Where `style` sets no width or height, One measures the view. Each open dimension takes the view's intrinsic content size. Without one, it fills the space the parent offers, or takes the size its Auto Layout constraints fit where that space is unbounded, as along a row. When the view's size changes, increase `measureRevision` to measure it again.
+
 ## macOS SDK bindings
 
-Use a `.macos.tsx` file to import generated Apple frameworks. AppKit calls that require the main actor return promises. Configure the native view during setup, then pass its handle to `macOS.AppKitView`. One lays out the view using `style`. AppKit manages its contents and interaction.
+Use a `.macos.tsx` file to import generated Apple frameworks. AppKit calls that require the main actor return promises. Configure the native view during setup, then pass its handle to `macOS.AppKitView`. AppKit manages its contents and interaction.
 
 ```tsx GlassView.macos.tsx
 import { macOS } from 'one/macos'
@@ -65,6 +84,8 @@ export function GlassView({ view }: { view: NSGlassEffectView }) {
 ```
 
 `setEffectIsInteractive` requires macOS 27. To mount a generated SwiftUI view, create an `NSHostingView` with `NSHostingView.initRootView` from `one/macos/SwiftUI` and pass its handle to the same component.
+
+Where `style` sets no width or height, the view takes its intrinsic content size, or its `fittingSize` when it has none in either dimension. When that size changes, increase `measureRevision` to measure it again.
 
 ## Android Material Theme
 

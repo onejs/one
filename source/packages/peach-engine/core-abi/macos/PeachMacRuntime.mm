@@ -249,6 +249,7 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   id _inputMonitor;
   BOOL _nativeTextPointer;
   NSMutableDictionary<NSNumber*, NSEvent*>* _heldWheels;
+  NSMutableDictionary<NSNumber*, NSNumber*>* _appKitViews;
   double _magnifyScale;
   std::shared_ptr<peach::MainDispatcher> _dispatcher;
   std::unique_ptr<facebook::jsi::Runtime> _nativeRuntime;
@@ -824,7 +825,13 @@ id foundationValue(JSContextRef context, JSValueRef value) {
       const auto viewID = readMacAppKitView(*reader);
       if (!viewID) break;
       if (*viewID == 0) {
+        [_appKitViews removeObjectForKey:@(target)];
         [_mount nativeView:target view:nil];
+        return nil;
+      }
+      // the view this node already hosts, sent again to be measured again
+      if ([_appKitViews[@(target)] isEqual:@(*viewID)]) {
+        peach_leaf_invalidate(_core, target);
         return nil;
       }
       Class registry = NSClassFromString(@"PeachMacSDKView");
@@ -837,6 +844,8 @@ id foundationValue(JSContextRef context, JSValueRef value) {
       view.frame = wrapper.bounds;
       [wrapper addSubview:view];
       [_mount nativeView:target view:wrapper];
+      if (!_appKitViews) _appKitViews = [NSMutableDictionary new];
+      _appKitViews[@(target)] = @(*viewID);
       return nil;
     }
     default:

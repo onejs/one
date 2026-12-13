@@ -42,6 +42,8 @@ export interface DisclosureGroupProps extends ViewProps {
 // `await UICalendarView.init()` from one/ios/UIKit. configure it there; this places it.
 export interface UIKitViewProps extends ViewProps {
   view: SDKHandle
+  // increase when the view's size changes to measure it again
+  measureRevision?: number
 }
 
 // a source from iOS.collectionCellSource or tableCellSource

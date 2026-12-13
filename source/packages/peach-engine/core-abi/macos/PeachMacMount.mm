@@ -1460,6 +1460,7 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
   NSNumber* key = @(node);
   [_controls[key] removeFromSuperview];
   _controls[key] = view;
+  if (view) peach_leaf_invalidate(_core, node);
   [self dirtyAttachment:key];
 }
 - (NSView*)nativeViewForNode:(peach_node)node { return _controls[@(node)]; }
