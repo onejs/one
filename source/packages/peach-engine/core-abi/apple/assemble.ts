@@ -24,13 +24,14 @@ import {
   validateIOSAppManifest,
 } from '../../../one-v3/src/build/ios/iosAppShell'
 import { generateIOSApp } from '../../../one-v3/src/build/iosApp'
-import { appPackageInputs } from '../build/app-inputs'
+import { appPackageInputs, applePackageInputs } from '../build/app-inputs'
 import { finishIOSApp, prepareIOSAppProgram, prepareIOSDevProgram } from '../ios/assemble'
 import { appleNitroModules } from '../native/nitro-build'
 import { compileInstalledAppNative } from './app-native'
 import { assembleInstalledMacApp, type InstalledMacOptions } from './assemble-mac'
 import {
   checkDeferredFrameworkBindings,
+  frameworkHostImports,
   linkDeferredAppleFramework,
 } from './deferred-framework'
 import { appleTarget, linkAppleProgram, type AppleSDK } from './link'
@@ -245,6 +246,7 @@ export async function assembleInstalledAppleApp({
     },
   }
   const appPackages = appPackageInputs(process.env.PEACH_HOST_PACKAGES)
+  const applePackages = applePackageInputs(graph.applePackages, sdk)
   const appNative = await compileInstalledAppNative({
     root,
     output,
@@ -261,6 +263,10 @@ export async function assembleInstalledAppleApp({
       linkDeferredAppleFramework(toolchain, output, name, [...new Set(inputs)]),
     ),
     ...appNative.deferred,
+    ...applePackages.frameworks.map((framework) => ({
+      framework,
+      exports: frameworkHostImports(framework),
+    })),
   ])
   const deferredFrameworks = deferred.map(({ framework }) => framework)
   const sdkLink = await linkInstalledSdkSelection({
@@ -297,6 +303,7 @@ export async function assembleInstalledAppleApp({
     ...appPackages.linkFlags.filter(
       (flag) => ![...appPackages.deferredSwiftPackages.values()].flat().includes(flag),
     ),
+    ...applePackages.linkFlags,
   ].filter((input) => {
     if (!isAbsolute(input)) return true
     if (linkedFiles.has(input)) return false
@@ -314,6 +321,7 @@ export async function assembleInstalledAppleApp({
     !appNative.objects.length &&
     !appNative.linkFlags.length &&
     !appPackages.linkFlags.length &&
+    !applePackages.linkFlags.length &&
     !process.env.LIBRARY_PATH
   ) {
     const hash = createHash('sha256').update(
@@ -363,7 +371,7 @@ export async function assembleInstalledAppleApp({
     bunProgram,
     hostProjectRoot: root,
     imageTool: runtime.imageTool,
-    resources: appPackages.resources,
+    resources: [...appPackages.resources, ...applePackages.resources],
     replaceResources: [],
     domAssets: graph.domAssets,
     nativeAssets: graph.nativeAssets,

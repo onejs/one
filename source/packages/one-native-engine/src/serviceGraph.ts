@@ -96,6 +96,28 @@ export function discoverNitroPackages(
     .sort()
 }
 
+// installed packages the app's JavaScript reaches that declare prebuilt Apple binaries
+export function discoverApplePackages(inputs: readonly string[]) {
+  const roots = new Set(inputs.flatMap((input) => packageRoot.exec(input)?.[1] ?? []))
+  const packages = [...roots]
+    .filter((root) => {
+      const manifest = join(root, 'package.json')
+      if (!existsSync(manifest)) return false
+      const value: unknown = JSON.parse(readFileSync(manifest, 'utf8'))
+      return (
+        typeof value === 'object' &&
+        value !== null &&
+        'one' in value &&
+        typeof value.one === 'object' &&
+        value.one !== null &&
+        'apple' in value.one
+      )
+    })
+    .map((root) => realpathSync(root))
+  // a package reached through a link and its target is one package
+  return [...new Set(packages)].sort()
+}
+
 // the packages an app's javascript reaches whose own native sources a react native
 // build compiles: a podspec for apple, an android project for android
 export function discoverReactNativeLibraries(

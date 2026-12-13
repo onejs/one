@@ -51,6 +51,11 @@ export async function linkDeferredAppleFramework(
   return { framework, exports: hostImports(binary) }
 }
 
+// the symbols a framework resolves from the executable at load
+export function frameworkHostImports(framework: string) {
+  return hostImports(join(framework, basename(framework, '.framework')))
+}
+
 function hostImports(binary: string) {
   const imports = execFileSync('xcrun', ['dyld_info', '-imports', binary], {
     encoding: 'utf8',
@@ -79,6 +84,6 @@ export function checkDeferredFrameworkBindings(
       (symbol) => !exports.has(symbol),
     )
     if (missing.length)
-      throw new Error(name + ' requires missing iOS host symbols: ' + missing.join(', '))
+      throw new Error(name + ' requires missing host symbols: ' + missing.join(', '))
   }
 }
