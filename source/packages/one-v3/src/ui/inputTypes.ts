@@ -50,7 +50,10 @@ export type InputOwnProps = TextControlOwnProps & {
   type?: 'text' | 'password' | 'email' | 'url' | 'tel' | 'search' | 'number'
 }
 
-type TextAreaOwnProps = TextControlOwnProps & { rows?: number }
+type TextAreaOwnProps = TextControlOwnProps & {
+  rows?: number
+  onPasteItems?: (event: import('./paste').TextAreaPasteEvent) => void
+}
 
 // a part's own props over the element's, on both platforms
 export type ControlProps<Own> = Omit<

@@ -77,6 +77,7 @@ export type DOMTextInputSpec = DOMInputIdentity & {
   spellCheck?: boolean
   maxLength?: number
   readOnly: boolean
+  inspectPaste?: boolean
   rows?: number
 }
 
@@ -492,6 +493,7 @@ export function commitDOMInput(
         revision: state.selectionRevision,
       },
       readOnly: !!props.readOnly,
+      inspectPaste: (multiline && !props.readOnly && !!props.onPaste) || undefined,
       rows: multiline ? instance.textareaRows : undefined,
       fontSize: entries?.find(({ field }) => field === FONT_SIZE)?.value[0] || 16,
       lineHeight: multiline
@@ -593,6 +595,18 @@ export function commitDOMInput(
       dispatchSelection()
     },
     submit,
+    (pasteItems) => {
+      if (inputs.get(instance) !== state || domDisabled(instance)) return false
+      const event = {
+        pasteItems,
+        defaultPrevented: false,
+        preventDefault() {
+          event.defaultPrevented = true
+        },
+      }
+      instance.dom?.props.onPaste?.(event)
+      return event.defaultPrevented
+    },
   ]
   if (multiline && 'focus' in spec && core.configureTextarea)
     core.configureTextarea(instance.node, spec, ...handlers)

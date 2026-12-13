@@ -24,6 +24,42 @@ The form and action controls under `one/ui` share one prop API on every platform
 | `UI.Group` | `Root`, `Item` | Controls in a row or column with joined edges, such as a segmented button. |
 | `UI.Progress`, `UI.Spinner` | `Progress.{Root,Track,Indicator,Label,Value}` | A progress bar, and an indeterminate spinner. |
 
+## Inspecting a TextArea paste
+
+Use `onPasteItems` to inspect a paste before the editor changes its selection. This example lets ordinary text paste normally and takes over the whole paste when it contains an attachment.
+
+```tsx
+import { TextArea, type TextAreaPasteItem } from 'one/ui'
+
+function Composer({ receive }: { receive: (items: readonly TextAreaPasteItem[]) => void }) {
+  return (
+    <TextArea
+      onPasteItems={(event) => {
+        if (event.items.some((item) => item.kind !== 'text')) {
+          event.preventDefault()
+          receive(event.items)
+        }
+      }}
+    />
+  )
+}
+```
+
+Call `preventDefault()` before returning or awaiting anything. It cancels the entire default action, including macOS file forwarding. Returning normally preserves the editor's selection replacement, length limits and change handling. Check `event.defaultPrevented` to see whether the action was canceled. On web an existing `onPaste` runs first.
+
+`TextAreaPasteEvent.items` follows the order the host exposes. A text item has `kind: 'text'` and `text`. An image or file has `kind: 'image' | 'file'`, a MIME `type`, and either a browser `file` or a native `url`. Use `'file' in item` after excluding text. Treat URLs and file contents as untrusted. Access to a URI can expire.
+
+| Host | What the handler receives |
+| --- | --- |
+| Web | Browser paste events expose plain text and available files. Without an item list, text precedes files. One's Paste menu reads one representation per item, preferring plain text, then images, then other binary data. Multiple text items insert with newline separators. Clipboard permissions or browser support can limit the menu to text or prevent the read. |
+| macOS | AppKit paste and paste as plain text inspect each pasteboard entry, preferring file URLs, then strings, then PNG or TIFF data URLs. A file URL has type `text/uri-list` even for an image file. Encoding large images can delay paste. |
+| Android | Paste and paste as plain text inspect ClipData in order. A URI takes precedence over text in the same entry. Unknown MIME types appear as `application/octet-stream`. |
+| iOS, Linux and Windows | The handler is unavailable. The system editor retains its usual behavior. |
+
+Keyboard, menu and accessibility requests that invoke these paste actions share the same handler. Direct text replacement, including some keyboard clipboard panels and accessibility value changes, can bypass paste. Hosts may merge entries or omit unsupported formats, so the list can be empty. This hook cannot enforce a content policy across all edits.
+
+Native support requires rebuilding the macOS or Android host and runtime from the matching source. Previously released binaries lack the callback.
+
 ## A form
 
 `Form`, `Field`, `Input`, `Switch`, `Slider` and `Button` compose so labels, descriptions and errors reach screen readers. Submitting validates every field and focuses the first invalid one; when all pass, `onFormSubmit` receives the values by field name.

@@ -34,6 +34,7 @@ export type InputOwnProps = TextControlOwnProps & {
 };
 type TextAreaOwnProps = TextControlOwnProps & {
     rows?: number;
+    onPasteItems?: (event: import("./paste.js").TextAreaPasteEvent) => void;
 };
 export type ControlProps<Own> = Omit<PartProps<InputState>, keyof Own | 'onChange' | 'children'> & Own;
 export type InputProps = ControlProps<InputOwnProps>;

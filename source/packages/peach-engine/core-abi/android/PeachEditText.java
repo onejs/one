@@ -1,5 +1,7 @@
 package dev.peach.core;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.content.res.Resources;
@@ -52,6 +54,7 @@ final class PeachEditText extends EditText {
   private static final int EDIT_INSERT = 0, EDIT_NEWLINE = 1, EDIT_BACKSPACE = 2,
       EDIT_DELETE = 3, EDIT_PASTE = 4, EDIT_COMPOSITION = 5, COMPOSITION_START = 6,
       COMPOSITION_UPDATE = 7, COMPOSITION_END = 8;
+  private boolean inspectPaste;
   private boolean multiline, pasting, composing, refused, textChanged;
   private boolean selectionChanged;
   private String marked;
@@ -207,9 +210,38 @@ final class PeachEditText extends EditText {
     return result;
   }
 
+  private static native boolean preventPaste(long node, String payload);
+
+  private boolean preventPaste() {
+    try {
+      ClipData clip = getContext().getSystemService(ClipboardManager.class).getPrimaryClip();
+      JSONArray items = new JSONArray();
+      for (int i = 0; clip != null && i < clip.getItemCount(); i++) {
+        ClipData.Item item = clip.getItemAt(i);
+        if (item.getUri() != null) {
+          String type = null;
+          try {
+            type = getContext().getContentResolver().getType(item.getUri());
+          } catch (SecurityException ignored) {
+            // A URI may be visible without granting access to its provider.
+          }
+          if (type == null) type = "application/octet-stream";
+          items.put(new JSONObject().put("kind", type.startsWith("image/") ? "image" : "file")
+              .put("url", item.getUri().toString()).put("type", type));
+        } else if (item.getText() != null) {
+          items.put(new JSONObject().put("kind", "text").put("text", item.getText().toString()));
+        }
+      }
+      return preventPaste(node, new JSONObject().put("items", items).toString());
+    } catch (SecurityException | org.json.JSONException ignored) {
+      return false;
+    }
+  }
+
   @Override public boolean onTextContextMenuItem(int id) {
     pasting = id == android.R.id.paste || id == android.R.id.pasteAsPlainText;
     try {
+      if (pasting && inspectPaste && isEnabled() && preventPaste()) return true;
       return super.onTextContextMenuItem(id);
     } finally {
       pasting = false;
@@ -420,6 +452,7 @@ final class PeachEditText extends EditText {
     multiline = props.optBoolean("multiline");
     boolean editable = props.optBoolean("editable", true);
     boolean readOnly = props.optBoolean("readOnly");
+    inspectPaste = multiline && !readOnly && editable && props.optBoolean("inspectPaste");
     submitBehavior = props.optString("submitBehavior", multiline ? "newline" : "blurAndSubmit");
     setShowSoftInputOnFocus(!readOnly && props.optBoolean("showSoftInputOnFocus", true));
     setCursorVisible(!readOnly && !props.optBoolean("caretHidden"));

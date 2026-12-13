@@ -166,6 +166,7 @@ export function Input(props: InputProps): ReactElement {
 // the native field grows with its text instead of holding rows
 export function TextArea({
   rows: _rows,
+  onPasteItems: _onPasteItems,
   type: _type,
   ...props
 }: TextAreaProps): ReactElement {

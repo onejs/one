@@ -20,6 +20,7 @@ export * as Fieldset from "./Fieldset.js";
 export * as Focus from "./Focus.js";
 export * as Form from "./Form.js";
 export * as Group from "./Group.js";
+export type { TextAreaPasteEvent, TextAreaPasteItem } from "./paste.js";
 export { Input, TextArea } from "./Input.js";
 export * as List from "./List.js";
 export * as ListItem from "./ListItem.js";

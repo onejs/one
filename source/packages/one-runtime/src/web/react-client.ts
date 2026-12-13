@@ -558,6 +558,11 @@ type DOMProps = VideoProps &
     popover?: string
     popoverTarget?: string
     popoverTargetAction?: 'show' | 'hide' | 'toggle'
+    onPaste?: (event: {
+      pasteItems: unknown[]
+      defaultPrevented: boolean
+      preventDefault(): void
+    }) => void
     onInput?: (event: DOMValueEvent) => void
     onBeforeInput?: (event: DOMEvent<'beforeinput'> & WebInputEvent) => void
     onChange?: (event: DOMValueEvent) => void

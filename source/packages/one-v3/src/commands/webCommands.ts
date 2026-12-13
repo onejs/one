@@ -1,3 +1,4 @@
+import { pasteFromMenu } from './webPaste'
 import { appleKeyboard, type CommandRole, type CommandTable } from './definitions'
 import { commandsChanged, configureWebCommands, runShortcut } from './runtime'
 
@@ -59,26 +60,10 @@ export function installWebCommands(commands: CommandTable) {
         const clipboard = navigator.clipboard
         if (!clipboard || !isPasteTarget(target)) return false
         if (perform) {
-          void clipboard.readText().then(
-            (text) => {
-              if (!text || !target.isConnected || !isPasteTarget(target)) return
-              const data = new DataTransfer()
-              data.setData('text/plain', text)
-              if (
-                !target.dispatchEvent(
-                  new ClipboardEvent('paste', {
-                    clipboardData: data,
-                    bubbles: true,
-                    cancelable: true,
-                    composed: true,
-                  }),
-                )
-              )
-                return
-              target.focus({ preventScroll: true })
-              document.execCommand('insertText', false, text)
-            },
-            () => {},
+          void pasteFromMenu(
+            clipboard,
+            target,
+            () => target.isConnected && isPasteTarget(target),
           )
         }
         return true

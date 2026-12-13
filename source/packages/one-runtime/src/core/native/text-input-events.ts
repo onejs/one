@@ -1,10 +1,10 @@
 const listeners = new Map<
   number,
-  (name: string, payload: Record<string, unknown>) => void
+  (name: string, payload: Record<string, unknown>) => boolean | void
 >()
 
 declare global {
-  var peachTextInputEvent: (node: string, name: string, payload: string) => void
+  var peachTextInputEvent: (node: string, name: string, payload: string) => boolean | void
 }
 
 globalThis.peachTextInputEvent = (node, name, payload) =>
@@ -12,7 +12,7 @@ globalThis.peachTextInputEvent = (node, name, payload) =>
 
 export function setTextInputListener(
   node: number,
-  listener: (name: string, payload: Record<string, unknown>) => void,
+  listener: (name: string, payload: Record<string, unknown>) => boolean | void,
 ) {
   listeners.set(node, listener)
 }

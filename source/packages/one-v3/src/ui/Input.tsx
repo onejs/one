@@ -1,4 +1,5 @@
 import { use, useCallback, useMemo, useRef, useState, type ReactElement } from 'react'
+import { handlePaste } from './paste'
 import { FieldContext, fieldControlProps, useFieldControl } from './fieldContext'
 import { RenderPart, stateAttributes, useMergedRefs } from './parts'
 import { changeDetails } from './primitives/changeDetails'
@@ -135,5 +136,18 @@ export function Input(props: InputProps): ReactElement {
 }
 
 export function TextArea(props: TextAreaProps): ReactElement {
-  return useTextControl('textarea', props)
+  const { onPasteItems, ...rest } = props
+  const original = rest.onPaste
+  return useTextControl(
+    'textarea',
+    onPasteItems
+      ? {
+          ...rest,
+          onPaste(event) {
+            original?.(event)
+            handlePaste(event, onPasteItems)
+          },
+        }
+      : rest,
+  )
 }
