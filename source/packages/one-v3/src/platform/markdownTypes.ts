@@ -13,6 +13,8 @@ export type MarkdownProps = {
   // padding around the content, as CSS padding; a wide table scrolls the full
   // width, with the side inset as its padding at either end
   inset?: number | { top?: number; right?: number; bottom?: number; left?: number }
+  // Literal rendered text. activeIndex is zero-based across the document.
+  search?: { query: string; activeIndex?: number }
   streaming?: boolean
   allowFontScaling?: boolean
   // text (the default) selects with native handles and Copy; none turns selection and Copy off

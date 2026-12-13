@@ -97,6 +97,41 @@ export async function POST(request: Request) {
 
 If a streamed block renders a `'use client'` component, also import that module in the route that shows the reply, so the client can hydrate it. Check request size and access in the endpoint as in any API route.
 
+## Highlight search results
+
+```tsx
+import { Markdown } from 'one/markdown'
+
+<Markdown
+  source="Find **red** apples and [red apples](/fruit)."
+  search={{ query: 'red apples', activeIndex: 1 }}
+/>
+```
+
+Both occurrences are highlighted. The second is active and remains a link.
+`activeIndex` counts non-overlapping matches from zero in document order.
+Omit it or pass an out-of-range index to leave all matches inactive.
+An empty query or omitted `search` restores ordinary rendering.
+Style the spans with `.one-md-match` and `.one-md-match.one-md-active`.
+
+Search compares literal, case-sensitive text after Markdown parsing and entity
+decoding, before CSS whitespace collapsing. It includes code and link labels,
+skips destinations, image metadata and custom component output, and can span
+inline formatting. Blocks, table cells, images and hard breaks separate matches.
+The index counts occurrences, never Markdown source offsets. Matching uses
+well-formed UTF-16 without normalization. For example, precomposed é and an e
+followed by a combining accent differ. A query can match part of a grapheme.
+
+While searching, web and native (including macOS) use the shared JSX parser
+and rescan text on updates, including streaming updates. For large documents
+this costs more than incremental rendering. Code appears without syntax colors.
+Native formatting may differ, and native image galleries and Markdown-specific
+font scaling are bypassed. Text selection follows `userSelect`, but changing
+the query or switching renderers may reset a selection. Moving the active index
+only changes highlight classes for unchanged text. Search does not scroll or
+change the selection to the active result. This prop applies to the live
+`Markdown` component, not previously rendered loader output.
+
 ## Style Markdown with CSS
 
 `Markdown` renders the same elements on web and native, so one stylesheet styles it everywhere. Pass `className` and write ordinary rules under it:

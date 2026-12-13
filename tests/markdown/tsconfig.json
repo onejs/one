@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "paths": {
+      "react": ["../../packages/one/dist-lib/node_modules/react"],
+      "react/*": ["../../packages/one/dist-lib/node_modules/react/*"],
+      "react-dom/*": ["../../packages/one/dist-lib/node_modules/react-dom/*"]
+    }
+  }
+}

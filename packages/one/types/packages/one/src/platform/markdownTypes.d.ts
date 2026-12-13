@@ -10,6 +10,10 @@ export type MarkdownProps = {
         bottom?: number;
         left?: number;
     };
+    search?: {
+        query: string;
+        activeIndex?: number;
+    };
     streaming?: boolean;
     allowFontScaling?: boolean;
     userSelect?: 'text' | 'none';

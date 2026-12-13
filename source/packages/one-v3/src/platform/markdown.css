@@ -270,3 +270,11 @@ button.one-markdown-image {
     animation: none;
   }
 }
+
+.one-markdown .one-md-match {
+  background-color: rgba(255, 207, 0, 0.45);
+}
+.one-markdown .one-md-match.one-md-active {
+  background-color: #ff9633;
+  color: #191919;
+}

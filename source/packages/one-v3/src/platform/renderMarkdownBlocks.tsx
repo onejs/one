@@ -1,8 +1,17 @@
-import { memo, useEffect, useMemo, useReducer, useState, type ReactNode } from 'react'
+import {
+  Fragment,
+  memo,
+  useEffect,
+  useMemo,
+  useReducer,
+  useState,
+  type ReactNode,
+} from 'react'
 import { isLoaderJSXEnvelope, ServerJSX } from '../router/loaderJSX'
 import { splitMarkdownBlocks, type MarkdownPart } from './markdownBlocks'
 import type { JSXEnvelope } from '../router/loaderJSXTypes'
-import type { MarkdownBlockRenderer } from './markdownTypes'
+import { markdownSearch } from './markdownSearch'
+import type { MarkdownBlockRenderer, MarkdownProps } from './markdownTypes'
 
 type BlockResult = { value: ReactNode | JSXEnvelope } | { failed: true }
 type BlockRequest = { promise?: Promise<unknown>; result?: BlockResult }
@@ -150,10 +159,16 @@ export function MarkdownBlocks({
   source,
   streaming,
   renderBlock,
+  search,
+  nativeLink,
+  searchImage,
   renderText,
 }: {
   source: string
   streaming: boolean
+  search?: MarkdownProps['search']
+  nativeLink?: MarkdownProps['onLinkPress']
+  searchImage?: Parameters<typeof markdownSearch>[2]
   renderBlock?: MarkdownBlockRenderer
   renderText: RenderText
 }) {
@@ -165,6 +180,9 @@ export function MarkdownBlocks({
   )
   if (partition?.prefix !== prefix) setPrefix(partition?.prefix)
   const parts: MarkdownPart[] = partition?.parts ?? [{ kind: 'text', offset: 0, source }]
+  const highlight = search?.query
+    ? markdownSearch(search, nativeLink, searchImage)
+    : undefined
   return parts.map((part, index) => {
     // one key per block offset, so a streaming preview grows into the closed block in place
     if (part.kind === 'component' && renderBlock) {
@@ -188,6 +206,13 @@ export function MarkdownBlocks({
       ) : null
     }
     if (parsesBlocks && !part.source.trim()) return null
+    if (highlight) {
+      return (
+        <Fragment key={part.offset}>
+          {highlight(part.source, streaming && index === parts.length - 1)}
+        </Fragment>
+      )
+    }
     return (
       <MarkdownText
         key={part.offset}

@@ -114,6 +114,7 @@ function OwnedMarkdown({
 
 export const NativeMarkdownControl = memo(function NativeMarkdownControl({
   source,
+  search,
   className,
   inset,
   streaming = false,
@@ -179,7 +180,10 @@ export const NativeMarkdownControl = memo(function NativeMarkdownControl({
   )
   const body = (
     <div {...markdownRootProps({ className, inset, userSelect })}>
-      <MarkdownBlocks {...{ source, streaming, renderBlock, renderText }} />
+      <MarkdownBlocks
+        nativeLink={onLinkPress}
+        {...{ search, source, streaming, renderBlock, renderText }}
+      />
     </div>
   )
   return items.length ? (
