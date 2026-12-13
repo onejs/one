@@ -11,6 +11,7 @@
 #include <cstring>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <emscripten/emscripten.h>
@@ -963,10 +964,19 @@ bool unpackRaster(uint32_t packing, size_t pixelCount, const uint8_t* pixels, si
     return read == storedBytes;
 }
 
+// the lazy image borrows its generator's id until the last reference goes away.
+std::unordered_set<uint32_t> transparentRasters;
+
 class PackedRasterGenerator final : public SkImageGenerator {
 public:
     PackedRasterGenerator(const SkImageInfo& info, uint32_t packing, sk_sp<SkData> data)
-        : SkImageGenerator(info), packing_(packing), data_(std::move(data)) {}
+        : SkImageGenerator(info), packing_(packing), data_(std::move(data)) {
+        // a validated indexed raster with no palette contains only transparent runs.
+        if (packing_ == kIndexedRaster && !info.isOpaque() && !data_->bytes()[0])
+            transparentRasters.insert(uniqueID());
+    }
+
+    ~PackedRasterGenerator() override { transparentRasters.erase(uniqueID()); }
 
 private:
     bool onGetPixels(const SkImageInfo& info, void* pixels, size_t rowBytes, const Options&) override {
@@ -1457,6 +1467,11 @@ Record makeRecord(const double* in) {
     record.live = true;
     std::copy_n(in, kLanes, record.lanes);
     record.image = sk_ref_sp(peach::lanePointer<SkImage>(in[kImage]));
+    if (record.image && record.image->isLazyGenerated() &&
+        transparentRasters.contains(record.image->uniqueID())) {
+        record.image.reset();
+        record.lanes[kImage] = 0;
+    }
     for (int i = 0; i < 9; ++i)
         record.patches[i] = sk_ref_sp(peach::lanePointer<SkImage>(in[kPatches + i]));
     return record;

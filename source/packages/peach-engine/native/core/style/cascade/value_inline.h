@@ -37,6 +37,8 @@ struct InlineStyle {
   };
   size_t suffixStart = 0;
   bool hasImportant = false;
+  bool hasRollback = false;
+  bool hasCustom = false;
   bool interned = false;
   std::vector<AuthoredValue> declarations;
   std::vector<Input> input;
@@ -54,6 +56,7 @@ private:
   std::unordered_multimap<size_t, std::weak_ptr<InlineStyle>> styles_;
 };
 
+bool rollbackKeyword(ValueView);
 bool updateInlineStyle(std::span<const InlineDeclaration>, InlineStyle&, ValueTokens& scratch,
                        uint32_t retained = 0);
 

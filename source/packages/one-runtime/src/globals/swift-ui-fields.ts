@@ -13,6 +13,7 @@ export type SwiftUIPropType =
   | 'records'
 export type SwiftUIProp = readonly [name: string, type: SwiftUIPropType]
 export type SwiftUIControlLayout = {
+  fill: boolean
   commands: readonly string[]
   props: readonly SwiftUIProp[]
 }
@@ -20,7 +21,12 @@ export type SwiftUIControlLayout = {
 // a json import types each component's props as the union of every component's
 type SchemaFields = Readonly<Record<string, { type: string } | undefined>>
 type Schema = {
-  components: readonly { name: string; props: SchemaFields; commands?: object }[]
+  components: readonly {
+    name: string
+    layout: { kind: string }
+    props: SchemaFields
+    commands?: object
+  }[]
 }
 const propTypes: Readonly<Record<string, SwiftUIPropType>> = {
   string: 'string',
@@ -32,7 +38,7 @@ const propTypes: Readonly<Record<string, SwiftUIPropType>> = {
 }
 
 // a schema component's props in schema order, as its generated reader reads them
-export function swiftUIProps(component: { name: string; props: SchemaFields }) {
+function swiftUIProps(component: { name: string; props: SchemaFields }) {
   return Object.entries(component.props).flatMap(([name, prop]): SwiftUIProp[] => {
     if (!prop) return []
     const { type } = prop
@@ -65,7 +71,7 @@ const split: readonly SwiftUIProp[] = [
 ]
 
 // One's Fabric components outside its SwiftUI schema that the host places itself
-export const swiftUIHostedProps: Readonly<Record<string, readonly SwiftUIProp[]>> = {
+const swiftUIHostedProps: Readonly<Record<string, readonly SwiftUIProp[]>> = {
   OneNativeArrangementView: [
     ['arrangementViewStyle', 'string'],
     ['splitAxes', 'string'],
@@ -136,11 +142,12 @@ export function swiftUISchemaLayouts(schema: Schema) {
   const layouts: Record<string, SwiftUIControlLayout> = {}
   for (const component of schema.components)
     layouts[component.name] = {
+      fill: component.layout.kind === 'fill',
       commands: Object.keys(component.commands ?? {}),
       props: swiftUIProps(component),
     }
   for (const [name, props] of Object.entries(swiftUIHostedProps))
-    layouts[name] = { commands: [], props }
+    layouts[name] = { fill: false, commands: [], props }
   return layouts
 }
 

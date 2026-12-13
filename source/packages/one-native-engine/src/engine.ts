@@ -345,6 +345,13 @@ async function createNativeEngine(
     __DEV__: String(dev),
     'process.env.ONE_PLATFORM': JSON.stringify(options.platform),
     ...options.define,
+    // a native dev bundle reaches loaders and public/ through the dev server unless the app names its own
+    ...(dev &&
+      options.platform !== 'web' &&
+      options.serverUrl &&
+      !process.env.ONE_SERVER_URL && {
+        'process.env.ONE_SERVER_URL': JSON.stringify(options.serverUrl),
+      }),
   }
   const compiler = options.platform === 'ios' && Bun.which(bun)
   const compilerStat = compiler ? statSync(compiler) : undefined
@@ -691,7 +698,7 @@ async function createNativeEngine(
           targets.map((target) => {
             if (
               target === '@one/refresh' ||
-              (!failedUpdate && modules.has(target)) ||
+              (!failedUpdate && modules.has(target) && revisions.get(target) !== '') ||
               compiled.has(target) ||
               seen.has(target)
             )
@@ -1332,6 +1339,16 @@ async function createNativeEngine(
     clearTimeout(scheduled)
     scheduled = undefined
     if (!dirty.size) return
+    // resolve deleted modules through their importers: the same edit can remove the edge.
+    const removed = new Set(
+      [...dirty].filter((id) => id !== entry && revisions.get(id) === ''),
+    )
+    if (removed.size) {
+      for (const { id, dependencies } of modules.values())
+        if (Object.values(dependencies).some((target) => removed.has(target)))
+          dirty.add(id)
+      for (const id of removed) dirty.delete(id)
+    }
     const changed = [...dirty]
     dirty.clear()
     options.onUpdate?.({ type: 'building' })

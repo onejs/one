@@ -11,6 +11,7 @@
 namespace peach_text {
 namespace {
 constexpr const char* kSystem = "SF Pro";
+constexpr const char* kVariant = "SF Pro Variant";
 constexpr const char* kEmoji = "SootSimEmojiMetrics";
 constexpr const char* kKeycap = ".SFCompact-LightG3";
 const std::pair<const char*, const char*> kDesigns[] = {
@@ -148,9 +149,28 @@ void FontRegistry::registerFamily(const std::string& family, bool lazy, bool app
   if (app) {
     insert(*families_);
   } else {
+    const bool firstVariant = lazy && family == kVariant &&
+                              !systemFamilies_.registered.contains(family);
     insert(baseFamilies_);
     insert(systemFamilies_);
-    for (auto* faces : widgetFamilies_) insert(*faces);
+    // the variant is opt-in. publish the face everywhere but only rebuild
+    // collections that could have resolved it differently.
+    const auto refresh = [](Families& faces) {
+      ++faces.localGenerations[1];
+      ++faces.localGenerations[2];
+      faces.awaitingVariant = false;
+    };
+    for (auto* faces : widgetFamilies_) {
+      if (firstVariant && (faces->awaitingVariant || faces->folded.contains(folded))) {
+        refresh(*faces);
+      }
+      insert(*faces);
+    }
+    if (firstVariant) {
+      refresh(baseFamilies_);
+      publishGenerations();
+      return;
+    }
   }
   auto& source = app ? families_->localGenerations : sharedGenerations_;
   if (!lazy) advanceGeneration(0, source);
@@ -225,9 +245,23 @@ void FontRegistry::noteLanguage(const std::string& family) {
   if (!family.empty() && family != kIosLastResortFamily) append(languages_, family);
   advanceGeneration(2, sharedGenerations_);
 }
-void FontRegistry::setCascade(std::vector<std::string> families) {
+void FontRegistry::setCascade(std::vector<std::string> families, bool lazy) {
+  const bool initial = lazy && cascade_.empty();
   cascade_ = std::move(families);
-  advanceGeneration(2, sharedGenerations_);
+  if (!initial) {
+    advanceGeneration(2, sharedGenerations_);
+    return;
+  }
+  // the coverage table installs no faces. only waiting widgets and those
+  // with an existing matching face can resolve text differently.
+  ++baseFamilies_.localGenerations[2];
+  for (auto* faces : widgetFamilies_) {
+    if (faces->awaitingCascade || std::any_of(cascade_.begin(), cascade_.end(),
+            [&](const auto& family) { return faces->registered.contains(family); }))
+      ++faces->localGenerations[2];
+    faces->awaitingCascade = false;
+  }
+  publishGenerations();
 }
 void FontRegistry::adoptLifetime(uint32_t registration, uint32_t collection, std::vector<std::string> languages) {
   sharedGenerations_[0] = registration - families_->localGenerations[0];
@@ -276,6 +310,7 @@ std::string FontRegistry::canonical(const std::string& family, bool android) con
     return cached->second;
   const auto first = firstFamily(family);
   const auto folded = fold(first);
+  if (folded == "sf pro variant" && !registered(kVariant)) families_->awaitingVariant = true;
   std::string result = refusedName(first) ? kIosRefusedNameFace : "";
   if (result.empty()) for (const auto& [key, value] : kDesigns) if (folded == key) { result = value; break; }
   if (result.empty()) {
@@ -397,7 +432,10 @@ std::vector<std::string> FontRegistry::resolve(const std::string& family, double
     primary = selected && registered(selected->family) ? selected->family : registered(requested) ? requested : defaultName;
   }
   std::vector<std::string> out{primary};
-  if (primary == defaultName && needsVariant(variants,family,caseForms,android) && registered("SF Pro Variant")) out.insert(out.begin(),"SF Pro Variant");
+  if (primary == defaultName && needsVariant(variants,family,caseForms,android)) {
+    if (registered(kVariant)) out.insert(out.begin(), kVariant);
+    else families_->awaitingVariant = true;
+  }
   append(out,defaultName);
   if (!android && defaultName != kSystem) append(out,kSystem);
   for (const auto& name : languages_) if (registered(name)) append(out,name);

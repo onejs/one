@@ -2793,10 +2793,12 @@ static void releaseTextRasterPixels(void*, const void* data, size_t size) {
 static sk_cfp<CGImageRef> grayRaster(const uint8_t* pixels, size_t width, size_t height, size_t stride) {
   for (size_t y = 0; y < height; ++y) {
     const auto* row = reinterpret_cast<const uint32_t*>(pixels + y * stride);
+    uint32_t mismatch = 0;
     for (size_t x = 0; x < width; ++x) {
       const uint32_t v = row[x];
-      if ((v & 0x00FFFFFFu) != 0 && v != (v >> 24) * 0x01010101u) return {};
+      mismatch |= (v & 0x00FFFFFFu) ? v ^ ((v >> 24) * 0x01010101u) : 0;
     }
+    if (mismatch) return {};
   }
   const size_t grayStride = (width * 2 + 63) & ~size_t(63);
   const size_t grayBytes = grayStride * height;

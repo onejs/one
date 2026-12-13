@@ -1832,8 +1832,10 @@ export function swiftPackageCompileFlags(packageDir: string): string[] {
 
 // swiftpm builds a test target from Tests/<name> unless its path says otherwise, and never into the app
 function swiftTestFolders(packageDir: string): Set<string> {
-  const manifest = readFileSync(join(packageDir, 'Package.swift'), 'utf8')
   const folders = new Set<string>()
+  const file = join(packageDir, 'Package.swift')
+  if (!existsSync(file)) return folders
+  const manifest = readFileSync(file, 'utf8')
   for (const call of manifest.split(/\.testTarget\s*\(/).slice(1)) {
     let depth = 1
     let end = 0
@@ -1849,9 +1851,7 @@ function swiftTestFolders(packageDir: string): Set<string> {
     const path = /\bpath:\s*"([^"]*)"/.exec(target)?.[1]
     const name = /\bname:\s*"([^"]*)"/.exec(target)?.[1]
     if (path === undefined && name === undefined)
-      throw new Error(
-        `${packageDir}/Package.swift: a test target needs a literal name or path`,
-      )
+      throw new Error(`${file}: a test target needs a literal name or path`)
     folders.add(resolve(packageDir, path ?? `Tests/${name}`))
   }
   return folders

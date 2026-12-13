@@ -424,7 +424,7 @@ uint32_t runElementDetail(uint32_t kind, const Run& r) {
 }
 
 peach_status mount(peach_markdown& d, peach_txn* txn, RowPlacement placement, std::span<Block> blocks,
-    std::span<const Mounted> previous, std::vector<Mounted>& next,
+    std::span<const Mounted> previous, std::span<Mounted> next,
     std::vector<peach_resource>& resources, uint64_t& writes, bool active = true, bool reorder = false) {
 #if defined(__APPLE__) && TARGET_OS_IOS
   constexpr bool nativeLinks = true;
@@ -432,7 +432,6 @@ peach_status mount(peach_markdown& d, peach_txn* txn, RowPlacement placement, st
   constexpr bool nativeLinks = false;
 #endif
   const bool html = d.options.element != nullptr;
-  next.reserve(blocks.size());
   for (size_t i = 0; i < blocks.size(); ++i) {
     auto& b = blocks[i];
     const bool wraps = floated(b);
@@ -446,13 +445,12 @@ peach_status mount(peach_markdown& d, peach_txn* txn, RowPlacement placement, st
         (b.parent < 0 || next[b.parent].node == previous[b.parent].node) &&
         (!html || (b.kind == PEACH_MARKDOWN_ITEM ? (old->block.detail >= 0xfffffffeu) == (b.detail >= 0xfffffffeu)
                                                  : bool(old->marker) == laterLine));
-    Mounted m;
+    auto& m = next[i];
     m.key = old ? old->key : ++d.nextKey;
     if (old) m.preceding = old->preceding;
     if (!active) {
       m.block = std::move(b);
       m.checked = old && old->block.detail == m.block.detail ? old->checked : m.block.detail == 0xffffffffu;
-      next.push_back(std::move(m));
       continue;
     }
     if (reuse) {
@@ -684,7 +682,6 @@ peach_status mount(peach_markdown& d, peach_txn* txn, RowPlacement placement, st
     }
     if (presentationChanged) m.presentation = ++d.nextPresentation;
     m.block = std::move(b);
-    next.push_back(std::move(m));
   }
   for (size_t i = 0; i < previous.size(); ++i) {
     if (previous[i].node && (i >= next.size() || previous[i].node != next[i].node)) {
@@ -701,7 +698,9 @@ uint32_t rowCount(const std::vector<Mounted>& blocks) {
 
 peach_status mountRows(peach_markdown& d, peach_txn* txn, std::vector<Block> blocks,
     const std::vector<Mounted>& previous, std::vector<Mounted>& next,
-    std::vector<peach_resource>& resources, uint64_t& writes, uint32_t row, BlockType& preceding) {
+    std::vector<peach_resource>& resources, uint64_t& writes, uint32_t& row, BlockType& preceding) {
+  const size_t base = next.size();
+  next.resize(base + blocks.size());
   size_t oldStart = 0;
   bool reorder = false;
   for (size_t start = 0; start < blocks.size(); ++row) {
@@ -716,7 +715,7 @@ peach_status mountRows(peach_markdown& d, peach_txn* txn, std::vector<Block> blo
       while (oldEnd < previous.size() && previous[oldEnd].block.depth) ++oldEnd;
     }
     const auto old = std::span(previous).subspan(oldStart, oldEnd - oldStart);
-    std::vector<Mounted> mounted;
+    auto mounted = std::span(next).subspan(base + start, end - start);
     const bool active = !d.virtualized || (row >= d.first && row < d.end);
     RowPlacement placement{d.root, 0, preceding};
     if (!d.virtualized && !d.options.element)
@@ -729,7 +728,6 @@ peach_status mountRows(peach_markdown& d, peach_txn* txn, std::vector<Block> blo
     }
     preceding = {root.block.kind, root.block.kind == PEACH_MARKDOWN_HEADING ? root.block.detail : 0};
     reorder |= !d.virtualized && (old.empty() || old.front().node != root.node);
-    std::move(mounted.begin(), mounted.end(), std::back_inserter(next));
     start = end;
     oldStart = oldEnd;
   }
@@ -779,7 +777,7 @@ peach_status windowRows(peach_markdown& d, uint32_t first, uint32_t end) {
       const bool active = row >= first && row < end;
       const auto old = std::span<const Mounted>(*previous).subspan(start, stop - start);
       if (active ? !old.front().row : old.front().node != 0) {
-        auto& change = changes.emplace_back(previous, start, std::vector<Mounted>{});
+        auto& change = changes.emplace_back(previous, start, std::vector<Mounted>(old.size()));
         std::vector<Block> blocks;
         blocks.reserve(old.size());
         for (const auto& m : old) blocks.push_back(m.block);
@@ -818,6 +816,16 @@ peach_status bindRows(peach_markdown& d, peach_txn* txn, const std::vector<Mount
     }
   }
   return PEACH_OK;
+}
+
+void acceptRows(peach_markdown& d, uint32_t row, BlockType lastSealed,
+    std::vector<Mounted> newSealed, std::vector<Mounted> nextTail, const GroupSizes& keptGroups) {
+  d.sealedRows = row - rowCount(nextTail);
+  d.lastSealed = lastSealed;
+  if (d.sealed.empty()) d.sealed = std::move(newSealed);
+  else std::move(newSealed.begin(), newSealed.end(), std::back_inserter(d.sealed));
+  d.tail = std::move(nextTail);
+  retainGroups(d.groups, keptGroups);
 }
 
 peach_status update(peach_markdown& d, std::string_view input, bool finish,
@@ -873,15 +881,11 @@ peach_status update(peach_markdown& d, std::string_view input, bool finish,
     const auto source = std::string_view(d.source).substr(at, end - at);
     parsed += source.size();
     if (!parse(source, blocks, !finish && streaming && end > sealed)) { status = PEACH_E_INVALID; break; }
-    std::vector<Mounted> mounted;
     const std::vector<Mounted> empty;
-    status = mountRows(d, txn, std::move(blocks), at == 0 ? d.tail : empty, mounted, resources, writes, row, preceding);
+    status = mountRows(d, txn, std::move(blocks), at == 0 ? d.tail : empty,
+        end <= sealed ? newSealed : nextTail, resources, writes, row, preceding);
     if (status) break;
-    row += rowCount(mounted);
-    if (end <= sealed) {
-      lastSealed = preceding;
-      std::move(mounted.begin(), mounted.end(), std::back_inserter(newSealed));
-    } else nextTail = std::move(mounted);
+    if (end <= sealed) lastSealed = preceding;
     at = end;
   }
   const auto keptGroups = groupsNeeded(d.virtualized || d.options.element ? 0 : row);
@@ -913,11 +917,7 @@ peach_status update(peach_markdown& d, std::string_view input, bool finish,
     return status;
   }
   d.sealedSourceLength += utf16Length(std::string_view(d.source).substr(0, sealed));
-  d.sealedRows = row - rowCount(nextTail);
-  d.lastSealed = lastSealed;
-  std::move(newSealed.begin(), newSealed.end(), std::back_inserter(d.sealed));
-  d.tail = std::move(nextTail);
-  retainGroups(d.groups, keptGroups);
+  acceptRows(d, row, lastSealed, std::move(newSealed), std::move(nextTail), keptGroups);
   d.source.erase(0, sealed);
   framer.scanned -= sealed;
   framer.start -= sealed;
@@ -954,6 +954,15 @@ peach_status applyParsed(peach_markdown& d, const ParsedSnapshot& parsed, bool r
   if (d.stats.finished) return PEACH_E_STATE;
   peach_txn* txn;
   if (auto status = peach_txn_begin(d.core, d.surface, &txn)) return status;
+  std::vector<Mounted> newSealed, nextTail;
+  if (parent) {
+    // a fresh document needs at least one node per block, before inline runs.
+    size_t sealed = 0, tail = 0;
+    for (const auto& chunk : parsed.chunks) (chunk.sealed ? sealed : tail) += chunk.blocks.size();
+    newSealed.reserve(sealed);
+    const size_t nodes = sealed + tail + (d.options.element ? 0 : 1);
+    if (auto status = peach_txn_reserve(txn, nodes)) { peach_txn_abandon(txn); return status; }
+  }
   if (parent && d.options.element) {
     // html: the document's elements are the host element's own children
     d.root = parent;
@@ -970,7 +979,6 @@ peach_status applyParsed(peach_markdown& d, const ParsedSnapshot& parsed, bool r
     if (auto status = setStyle(txn, d.root, root)) { peach_txn_abandon(txn); return status; }
   }
   const size_t original = d.source.size();
-  std::vector<Mounted> newSealed, nextTail;
   std::vector<peach_resource> resources;
   uint64_t writes = 0;
   uint32_t row = d.sealedRows;
@@ -981,16 +989,11 @@ peach_status applyParsed(peach_markdown& d, const ParsedSnapshot& parsed, bool r
   peach_status status = PEACH_OK;
   for (size_t index = 0; index < parsed.chunks.size(); ++index) {
     const auto& chunk = parsed.chunks[index];
-    std::vector<Block> blocks = chunk.blocks;
-    std::vector<Mounted> mounted;
     const std::vector<Mounted> empty;
-    status = mountRows(d, txn, std::move(blocks), index == 0 ? d.tail : empty, mounted, resources, writes, row, preceding);
+    status = mountRows(d, txn, chunk.blocks, index == 0 ? d.tail : empty,
+        chunk.sealed ? newSealed : nextTail, resources, writes, row, preceding);
     if (status) break;
-    row += rowCount(mounted);
-    if (chunk.sealed) {
-      lastSealed = preceding;
-      std::move(mounted.begin(), mounted.end(), std::back_inserter(newSealed));
-    } else nextTail = std::move(mounted);
+    if (chunk.sealed) lastSealed = preceding;
   }
   const auto keptGroups = groupsNeeded(d.virtualized || d.options.element ? 0 : row);
   if (!status) status = releaseGroups(txn, d.groups, keptGroups);
@@ -1019,11 +1022,7 @@ peach_status applyParsed(peach_markdown& d, const ParsedSnapshot& parsed, bool r
     return status;
   }
   d.sealedSourceLength += parsed.sealedUtf16Length;
-  d.sealedRows = row - rowCount(nextTail);
-  d.lastSealed = lastSealed;
-  std::move(newSealed.begin(), newSealed.end(), std::back_inserter(d.sealed));
-  d.tail = std::move(nextTail);
-  retainGroups(d.groups, keptGroups);
+  acceptRows(d, row, lastSealed, std::move(newSealed), std::move(nextTail), keptGroups);
   d.source = parsed.tailSource;
   d.framer = parsed.framer;
   d.pending = parsed.pending;

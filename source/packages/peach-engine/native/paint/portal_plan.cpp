@@ -109,7 +109,7 @@ std::string hostKey(bool onePortal, const PaintValue& name) {
 // not a number
 double zIndexOf(int slot) {
     const PaintValue& z = policyStyle(slot, "zIndex");
-    double value = z.kind == kObject || z.kind == kOpaqueArray
+    double value = z.kind == kUndefined || z.kind == kObject || z.kind == kOpaqueArray
                        ? policyNumber(slot, peach_scene::kZIndex)
                        : z.numericValue();
     return std::isnan(value) ? 0 : value;

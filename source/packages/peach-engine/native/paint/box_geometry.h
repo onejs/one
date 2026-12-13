@@ -46,9 +46,11 @@ inline bool radiiCircular(const double* r, double width, double height) {
 // shared across live fill/clip/shadow and retained picture playback so transitions match
 inline constexpr double kAnalyticSquircleMaxDevPx = 0.25;
 extern bool gForceAnalyticSquircle;
+extern bool gMotionClipActive;
 extern bool gTrackRecordedSquircle;
 extern double gRecordingBaseScale;
 extern double gRecordedMaxSquircleRadius;
+void beginClipFrame();
 
 inline bool squircleFitsAnalyticScale(double radius, double scale) {
     return radius > 0 && std::isfinite(radius) && scale > 0 && std::isfinite(scale) &&

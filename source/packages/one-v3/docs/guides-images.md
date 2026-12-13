@@ -93,3 +93,20 @@ const meta = await getImageData('/images/hero.webp')
 ```
 
 Any format `sharp` reads works, including JPEG, PNG, WebP, AVIF, GIF, TIFF and SVG. For image caching and transitions on native, see [`UI.Image`](native/image.md).
+
+## `public/` on native
+
+A root path such as `<img src="/images/hero.webp">`, or the `src` of an `?imagedata` import from `public/`, loads from `public/` on every platform. `one dev` serves it from the dev server. iOS, Android and macOS release builds copy `public/` into the app, so these images load offline.
+
+Keep large web-only files (videos, social cards) out of the app with [`native.public`](configuration.md#native):
+
+```ts fileName=one.config.ts
+import type { OneProjectOptions } from 'one'
+
+export default {
+  app: { name: 'Tidekeep' },
+  native: { public: ['images/**', 'poster.png'] },
+} satisfies OneProjectOptions
+```
+
+`one check` and native `one build` warn when the copied files pass 25 MB or 500 files, or when one is over 1 MB.

@@ -7,7 +7,6 @@
 #include <limits>
 #include <optional>
 namespace peach::scroll {
-// docs/ios/framework-oracle/pull-to-refresh-uikitcore.md
 inline constexpr double kRefreshHiddenHeight = 5;
 struct ControllerFrame { double x = 0, y = 0, width = 0, height = 0; };
 struct ControllerAnchor { uint64_t identity = 0; ControllerFrame frame; };

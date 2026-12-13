@@ -39,17 +39,20 @@ std::string_view trim(std::string_view value) {
   return value;
 }
 
+Text nextToken(std::string_view& rest) {
+  while (!rest.empty() && isSpace(rest.front())) rest.remove_prefix(1);
+  if (rest.empty()) return std::nullopt;
+  size_t end = 1;
+  while (end < rest.size() && !isSpace(rest[end])) ++end;
+  const auto token = rest.substr(0, end);
+  rest.remove_prefix(end);
+  return token;
+}
+
 std::vector<std::string_view> tokens(Text value) {
   std::vector<std::string_view> out;
-  if (!value) return out;
-  std::string_view rest = *value;
-  while (!rest.empty()) {
-    while (!rest.empty() && isSpace(rest.front())) rest.remove_prefix(1);
-    size_t end = 0;
-    while (end < rest.size() && !isSpace(rest[end])) ++end;
-    if (end) out.push_back(rest.substr(0, end));
-    rest.remove_prefix(end);
-  }
+  if (value)
+    while (auto token = nextToken(*value)) out.push_back(*token);
   return out;
 }
 
@@ -65,7 +68,7 @@ std::optional<double> number(Text value) {
   return parsed;
 }
 
-constexpr std::array kAriaRoles = {
+constexpr std::string_view kAriaRoles[] = {
     "alert", "alertdialog", "application", "article", "banner", "blockquote", "button", "caption",
     "cell", "checkbox", "code", "columnheader", "combobox", "complementary", "contentinfo",
     "definition", "deletion", "dialog", "directory", "document", "emphasis", "feed", "figure",
@@ -77,6 +80,7 @@ constexpr std::array kAriaRoles = {
     "spinbutton", "status", "strong", "subscript", "superscript", "switch", "tab", "table",
     "tablist", "tabpanel", "term", "textbox", "time", "timer", "toolbar", "tooltip", "tree",
     "treegrid", "treeitem"};
+static_assert(std::ranges::is_sorted(kAriaRoles));
 
 std::string_view implicitRole(std::string_view tag) {
   static constexpr std::pair<std::string_view, std::string_view> kImplicit[] = {
@@ -108,12 +112,13 @@ constexpr uint64_t kNonA11yAttributes =
 constexpr uint64_t kRangeAttributes =
     attrBit("aria-valuenow") | attrBit("value") | attrBit("defaultvalue") | attrBit("type");
 
-std::string role(const DomElementFacts& facts, std::string_view tag) {
-  if (facts.hasAttribute("role"))
-    for (const auto token : tokens(facts.attribute("role")))
-      for (const auto* known : kAriaRoles)
-        if (token == known)
-          return token == "img" ? "image" : token == "presentation" ? "none" : std::string(token);
+std::string_view role(const DomElementFacts& facts, std::string_view tag) {
+  if (facts.hasAttribute("role")) {
+    auto roles = facts.attribute("role").value_or("");
+    while (auto token = nextToken(roles))
+      if (std::ranges::binary_search(kAriaRoles, *token))
+        return *token == "img" ? "image" : *token == "presentation" ? "none" : *token;
+  }
   if (heading(tag)) return "heading";
   const auto labelled = [&] {
     const auto label = facts.hasAttribute("aria-label") ? facts.attribute("aria-label") : Text{};
@@ -149,7 +154,7 @@ std::string role(const DomElementFacts& facts, std::string_view tag) {
     return labelled() || !facts.withinAncestor({"article", "aside", "nav", "section"})
         ? "complementary" : "generic";
   if (tag == "section") return labelled() ? "region" : "generic";
-  return std::string(implicitRole(tag));
+  return implicitRole(tag);
 }
 
 bool in(std::string_view value, std::string_view spaced) {
@@ -424,9 +429,8 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
   r.related[1] = tokens(attr("aria-describedby"));
   r.related[2] = tokens(attr("aria-controls"));
   if (facts.hasAttribute("aria-activedescendant") && in(named, kActiveDescendant)) {
-    auto ids = tokens(attr("aria-activedescendant"));
-    if (ids.size() > 1) ids.resize(1);
-    r.related[3] = std::move(ids);
+    auto ids = attr("aria-activedescendant").value_or("");
+    if (auto id = nextToken(ids)) r.related[3].push_back(*id);
   }
   r.related[4] = tokens(attr("aria-owns"));
   if (invalid && *invalid) r.related[5] = tokens(attr("aria-errormessage"));
@@ -528,7 +532,7 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
                     roleTrait == PEACH_ACCESSIBILITY_ROLE_SWITCH ||
                     roleTrait == PEACH_ACCESSIBILITY_ROLE_CHECKBOX ||
                     roleTrait == PEACH_ACCESSIBILITY_ROLE_RADIO ||
-                    oneOf(std::string_view(named), {"option", "tab", "treeitem"})))
+                    oneOf(named, {"option", "tab", "treeitem"})))
     flags |= PEACH_ACCESSIBILITY_ACTIVATE;
   r.flags = flags;
 

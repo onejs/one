@@ -1,7 +1,6 @@
 #import "PeachDrawnRow.h"
 
 #import <IOSurface/IOSurfaceRef.h>
-#import <objc/message.h>
 #import <objc/runtime.h>
 
 #include <cmath>
@@ -164,17 +163,19 @@ Capture capture(CALayer* layer, DrawnLayer& out, bool axisAligned = true, bool u
       !layer.mask && !CGRectIsEmpty(layer.bounds))
     return Capture::Pending;
   id delegate = layer.delegate;
-  if ([delegate isKindOfClass:UIView.class] && [delegate respondsToSelector:@selector(isPendingImage)]) {
-    if (reinterpret_cast<BOOL (*)(id, SEL)>(objc_msgSend)(delegate, @selector(isPendingImage))) {
-      if ([delegate respondsToSelector:@selector(setOnAsyncImageReady:)]) {
-        __weak CALayer* weakLayer = layer;
-        void (^ready)(void) = ^{
-          if (CALayer* live = weakLayer) PeachDrawnRowContentsChanged(live);
-        };
-        reinterpret_cast<void (*)(id, SEL, void (^)(void))>(objc_msgSend)(delegate, @selector(setOnAsyncImageReady:), ready);
-      }
-      return Capture::Pending;
+  if ([delegate isKindOfClass:UIView.class] && [delegate respondsToSelector:@selector(isPendingImage)] &&
+      [delegate isPendingImage]) {
+    if ([delegate respondsToSelector:@selector(setOnAsyncImageReady:)]) {
+      __weak UIView<PeachAsyncImageView>* weakImage = delegate;
+      [delegate setOnAsyncImageReady:^{
+        UIView<PeachAsyncImageView>* image = weakImage;
+        if (!image) return;
+        // a symbol can signal readiness again on every layout.
+        image.onAsyncImageReady = nil;
+        PeachDrawnRowContentsChanged(image.layer);
+      }];
     }
+    return Capture::Pending;
   }
   if ([delegate isKindOfClass:UIImageView.class]) {
     UIImageView* imageView = static_cast<UIImageView*>(delegate);

@@ -1704,8 +1704,7 @@ InteractionSpans drainInteractionSpans() {
   return std::exchange(gInteractionSpans, {});
 }
 
-// finishes what is still open when the session ends, so a capture keeps the
-// scroll its stop interrupted
+// keep frames already measured when a capture or gesture is interrupted.
 void flushInteractions(double now) {
   while (!gInteractions.empty()) finishInteraction(gInteractions.size() - 1, now);
 }
@@ -1826,6 +1825,10 @@ void interactionTurn(double startSec, double turnSec, const double* phases, size
 void PeachProfilerInit(void) {
   if (gInitialized) return;
   gInitialized = YES;
+  [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification
+      object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) {
+    flushInteractions(CACurrentMediaTime());
+  }];
   NSString* bundleId = NSBundle.mainBundle.bundleIdentifier ?: @"dev.one.app";
   NSString* scopedName = [@"dev.one.profiler.command." stringByAppendingString:bundleId];
   notify_register_dispatch(scopedName.UTF8String, &gDarwinTokenBundle, dispatch_get_main_queue(), ^(int) {

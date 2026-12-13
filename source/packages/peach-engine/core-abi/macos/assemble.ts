@@ -16,23 +16,18 @@ import {
 } from '../../../one-v3/src/build/ios/iosAppShell'
 import { appleToolchainInfo } from '../../../one-v3/src/build/ios/iosArchive'
 import { linkAppleProgram } from '../apple/link'
-import { prepareBunProgram } from '../closure/bun-program'
+import {
+  prepareBunProgram,
+  prepareBunProgramAsync,
+  type PrepareBunProgramOptions,
+} from '../closure/bun-program'
 import type { MacRelease } from './distribute'
 import type { bundleCoreApp } from '@one/native-engine/bundle-app'
 import type { NativeAppManifest } from 'one/native'
 
 export const minimumMacOS = '27.0'
 
-export function prepareMacOSLink({
-  output,
-  aot,
-  bunCompiler,
-  engineObject,
-  sdkPath,
-  development = false,
-  developmentEntry,
-  keepNames = false,
-}: {
+type PrepareMacOSLinkOptions = {
   output: string
   aot?: Awaited<ReturnType<typeof bundleCoreApp>>['aot']
   bunCompiler: string
@@ -41,38 +36,69 @@ export function prepareMacOSLink({
   development?: boolean
   developmentEntry?: string
   keepNames?: boolean
-}) {
+}
+
+function macOSBunProgramOptions({
+  output,
+  aot,
+  bunCompiler,
+  engineObject,
+  sdkPath,
+  development = false,
+  developmentEntry,
+  keepNames = false,
+}: PrepareMacOSLinkOptions): PrepareBunProgramOptions {
   const entry = development ? (developmentEntry ?? join(output, 'entry.js')) : aot?.entry
   if (!entry) throw new Error('macOS app needs an AoT graph')
   if (development && !developmentEntry) writeFileSync(entry, "eval('void 0');\n")
-  const started = performance.now()
-  try {
-    const program = prepareBunProgram({
-      engineObject,
-      compiler: bunCompiler,
+  return {
+    engineObject,
+    compiler: bunCompiler,
+    sdk: 'macosx',
+    sdkPath,
+    aot: true,
+    keepNames,
+    entry,
+    workerEntries: aot?.workerEntries,
+    work: join(output, 'bun'),
+    define: aot?.graph.define ?? {},
+    tsconfig: development ? undefined : join(output, 'aot/tsconfig.json'),
+    cacheSources:
+      aot && !development ? join(output, 'aot/node_modules/one-native-aot') : undefined,
+  }
+}
+
+function macOSLinker(sdkPath: string, program: ReturnType<typeof prepareBunProgram>) {
+  return (binary: string, inputs: string[], deploymentTarget = minimumMacOS) => {
+    linkAppleProgram({
       sdk: 'macosx',
       sdkPath,
-      aot: true,
-      keepNames,
-      entry,
-      workerEntries: aot?.workerEntries,
-      work: join(output, 'bun'),
-      define: aot?.graph.define ?? {},
-      tsconfig: development ? undefined : join(output, 'aot/tsconfig.json'),
-      cacheSources:
-        aot && !development ? join(output, 'aot/node_modules/one-native-aot') : undefined,
+      deploymentTarget,
+      program: program.program,
+      binary,
+      inputs,
     })
-    return (binary: string, inputs: string[], deploymentTarget = minimumMacOS) => {
-      linkAppleProgram({
-        sdk: 'macosx',
-        sdkPath,
-        deploymentTarget,
-        program: program.program,
-        binary,
-        inputs,
-      })
-      program.stamp(binary)
-    }
+    program.stamp(binary)
+  }
+}
+
+export function prepareMacOSLink(options: PrepareMacOSLinkOptions) {
+  const bunOptions = macOSBunProgramOptions(options)
+  const started = performance.now()
+  try {
+    return macOSLinker(options.sdkPath, prepareBunProgram(bunOptions))
+  } finally {
+    console.error(
+      `[mac-build] Bun AOT ${((performance.now() - started) / 1000).toFixed(2)}s`,
+    )
+  }
+}
+
+export async function prepareMacOSLinkAsync(options: PrepareMacOSLinkOptions) {
+  const bunOptions = macOSBunProgramOptions(options)
+  const started = performance.now()
+  try {
+    return macOSLinker(options.sdkPath, await prepareBunProgramAsync(bunOptions))
   } finally {
     console.error(
       `[mac-build] Bun AOT ${((performance.now() - started) / 1000).toFixed(2)}s`,

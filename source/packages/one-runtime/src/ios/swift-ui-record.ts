@@ -142,9 +142,11 @@ const isPropType = (value: unknown): value is SwiftUIPropType =>
 // a layout a host answered as json
 export function parseSwiftUIControlLayout(value: unknown): SwiftUIControlLayout | null {
   if (!value || typeof value !== 'object') return null
+  const fill = entry(value, 'fill')
   const commands = entry(value, 'commands')
   const props = entry(value, 'props')
   if (
+    typeof fill !== 'boolean' ||
     !Array.isArray(commands) ||
     !commands.every((command) => typeof command === 'string') ||
     !Array.isArray(props)
@@ -156,5 +158,5 @@ export function parseSwiftUIControlLayout(value: unknown): SwiftUIControlLayout 
       return null
     layout.push([prop[0], prop[1]])
   }
-  return { commands, props: layout }
+  return { fill, commands, props: layout }
 }

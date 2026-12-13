@@ -189,7 +189,6 @@ struct EmojiMetrics {
 
 // coretext's two color-emoji cascades have different vertical metrics. the
 // named face changes ascent at 16 and 24pt; both faces have zero leading.
-// docs/ios/framework-oracle/emoji-color-font-line-and-ink-metrics-coretext.md
 inline EmojiMetrics iosEmojiMetrics(double fontSize, bool systemFont) {
   if (systemFont) return {fontSize * 0.9525, fontSize * 0.24125};
   const double ascent = fontSize <= 16  ? fontSize * 1.25

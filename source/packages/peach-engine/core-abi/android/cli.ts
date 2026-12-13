@@ -85,10 +85,10 @@ export async function buildInstalledAndroidApp(
       'One Android builds run on Linux x86_64 (on Windows, inside WSL 2) or an Apple silicon Mac',
     )
   const root = resolve(values.project)
-  const runtimePackage = androidRuntimePackageName(target)
   const manifest = values.runtime
     ? resolve(values.runtime, 'runtime.json')
-    : findProjectModule(root, runtimePackage + '/runtime.json')
+    : (findProjectModule(root, androidRuntimePackageName(target) + '/runtime.json') ??
+      findProjectModule(root, androidRuntimePackageName(target, true) + '/runtime.json'))
   if (!manifest) throw new Error(`This One release is missing the runtime for ${target}`)
   // the app graph reads the selected platform and mode from the environment
   process.env.NODE_ENV = 'production'

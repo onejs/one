@@ -1544,10 +1544,7 @@ export class World {
     const withoutIds: number[] = []
     for (const term of terms) {
       if ('not' in term) withoutIds.push(term.not)
-      else {
-        if (!withIds.includes(term.id)) withIds.push(term.id)
-        this.storeOf(registry[term.id])
-      }
+      else if (!withIds.includes(term.id)) withIds.push(term.id)
     }
     withIds.sort((a, b) => a - b)
     withoutIds.sort((a, b) => a - b)

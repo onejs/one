@@ -443,6 +443,7 @@ static bool isScreenBackdropShader(PeachGPUView* view) {
 - (BOOL)needsFrames {
   if (_skinRippleView) return YES;
   for (PeachGPUView* view in _views.objectEnumerator) {
+    if (view->world) continue; // advanceWorldsAt: schedules its own frames
     if (!view->clientDraws) return YES;
     if (!view->shader || !view->diagnosticAnimated || shaderUsesClock(view)) continue;
     if (view->effectNode && ![self effectShowing:view]) continue;

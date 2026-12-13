@@ -117,14 +117,18 @@ export async function linkAndroidHost({
   }
   if (appModules && nitroApp) {
     const app = resolve(nitroApp)
-    const modules = androidModuleInputs(app, await loadOneOptions(app))
-    if (!modules) throw new Error('configure native.androidModules in one.config.ts')
+    const options = await loadOneOptions(app)
+    const modules = androidModuleInputs(app, options)
+    const routes = await androidKotlinSourceFiles(app, options)
+    if (!modules && !routes.length)
+      throw new Error('configure native.androidModules in one.config.ts')
+    const inputsForModules = modules ?? { sources: [], archives: [], maven: [] }
     await buildAndroidKotlinSources({
       app,
-      sources: modules.sources,
+      sources: [...new Set([...inputsForModules.sources, ...routes])].sort(),
       inputs,
       ndk,
-      appModules: modules,
+      appModules: inputsForModules,
     })
   }
   const pending = join(output, `libpeach-${process.pid}.so`)

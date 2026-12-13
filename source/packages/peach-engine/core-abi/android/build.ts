@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { existsSync, readdirSync, realpathSync } from 'node:fs'
 import { basename, extname, join, resolve } from 'node:path'
 import { loadOneOptions } from '@one/bundler/project-options'
 import { androidModuleInputs } from '../../../one-native-engine/src/androidModuleInputs'
@@ -6,6 +6,7 @@ import { androidPushConfig } from '../../../one-v3/src/build/android/androidAppS
 import { androidKotlinSourceFiles } from '../../../one-v3/src/build/android/androidKotlinRoutes'
 import { androidCredentialArchives, androidEffectArchives } from './archive-inputs'
 import {
+  androidAppNativeSources,
   androidHostJavaSources,
   androidNoNativeSources,
   packageAndroidHost,
@@ -44,25 +45,32 @@ const languageModel =
 if (options.native && !options.native.reactNative && reactActivity)
   throw new Error(`${activity} requires native.reactNative: true`)
 const kotlinSources = await androidKotlinSourceFiles(root, options)
-if (kotlinSources.length && !oneActivity)
-  throw new Error('Kotlin source routes require dev.peach.core.PeachOneActivity')
 const serviceArchives = join(inputs, 'one-services')
 const sourceArchives = join(inputs, 'one-native-sources')
 const appModules = androidModuleInputs(root, options)
 const moduleArchives = join(inputs, androidModuleArchiveDirectory)
-if (appModules && activity !== 'dev.peach.core.PeachActivity') {
-  throw new Error('native.androidModules requires dev.peach.core.PeachActivity')
+// a standalone PeachActivity host compiles app modules and Kotlin routes together
+const standaloneKotlin =
+  activity === 'dev.peach.core.PeachActivity' &&
+  Boolean(appModules || kotlinSources.length)
+if (
+  (appModules || (kotlinSources.length && !oneActivity)) &&
+  activity !== 'dev.peach.core.PeachActivity'
+) {
+  throw new Error(
+    'native.androidModules and Kotlin source routes require dev.peach.core.PeachActivity',
+  )
 }
-if (appModules && !existsSync(moduleArchives)) {
+if (standaloneKotlin && !existsSync(moduleArchives)) {
   throw new Error(
     'Build the app modules with android/link-host.ts --app-modules before packaging',
   )
 }
-if (kotlinSources.length && !existsSync(sourceArchives))
+if (oneActivity && kotlinSources.length && !existsSync(sourceArchives))
   throw new Error(
     'Build the Kotlin sources with android/link-host.ts --one-services before packaging',
   )
-if (peachActivity && !oneActivity && !appModules) {
+if (peachActivity && !oneActivity && !standaloneKotlin) {
   await buildAndroidKotlinSources({
     app: root,
     sources: [],
@@ -73,7 +81,7 @@ if (peachActivity && !oneActivity && !appModules) {
 }
 const nativeArchives = [
   ...(oneActivity ? [serviceArchives] : []),
-  ...(kotlinSources.length ? [sourceArchives] : []),
+  ...(oneActivity && kotlinSources.length ? [sourceArchives] : []),
   ...(peachActivity && !oneActivity ? [moduleArchives] : []),
 ].flatMap((directory) =>
   readdirSync(directory)
@@ -124,11 +132,8 @@ console.log(
     reactActivity,
     nativeSources: !peachActivity
       ? undefined
-      : appModules
-        ? readFileSync(
-            join(import.meta.dirname, 'native-sources/PeachAppNativeSources.java'),
-            'utf8',
-          )
+      : standaloneKotlin
+        ? androidAppNativeSources
         : androidNoNativeSources,
     output,
     unsigned,

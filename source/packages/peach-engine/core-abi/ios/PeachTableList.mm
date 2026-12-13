@@ -419,7 +419,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   CFTimeInterval _lastScrollEmitTime;
   UIUpdateLink* _afterCommitLink;
   CGPoint _scrollVelocity;
-  BOOL _scrollWorkPending, _scrollUserInitiated;
+  BOOL _scrollWorkPending, _scrollUserInitiated, _scrollFromDrag;
   CGPoint _lastOffset;
   CFTimeInterval _lastOffsetTime;
   NSUInteger _continuousScrollTicks;
@@ -522,8 +522,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
             live->_navigationViewportPrepared || live->_clearingCoordinator ||
             live->_coveringCoordinator) return;
         live->_windowAttachPending = NO;
-        if (!live->_dragging && !live->_userDecelerating && !live->_commandScrolling)
-          [live flushRowHeights];
+        [live flushRowHeightsForVisibleChange:NO];
         [live updateRange];
       });
     }
@@ -549,8 +548,10 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   };
 }
 
-- (void)flushRowHeights {
-  if (!_rowHeightsDirty || _keysDirty || _inTableUpdate || !_table.window) return;
+- (BOOL)flushRowHeightsForVisibleChange:(BOOL)visibleHeightChanged {
+  if (!_rowHeightsDirty || _keysDirty || _inTableUpdate || !_table.window) return NO;
+  if (!visibleHeightChanged && (_dragging || _userDecelerating || _commandScrolling || _clearingCoordinator))
+    return NO;
   _window.invalidateGeometry();
   _rowHeightsDirty = NO;
   _deferredRowHeightMin = NSUIntegerMax;
@@ -564,6 +565,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
     [self->_table layoutIfNeeded];
   }];
   _inTableUpdate = NO;
+  return YES;
 }
 
 - (BOOL)isRestingAtTopWithInset:(CGFloat)topInset {
@@ -950,7 +952,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   _lastOffsetTime = 0;
   [_mount markBackdropDirtyInView:_table];
   [self writeScrollOffsetValue:offset.y];
-  if (notify) [self emitScrollPhase:@"scroll" velocity:CGPointZero throttle:NO userInitiated:NO];
+  if (notify) [self emitScrollPhase:@"scroll" coalesced:NO userInitiated:NO];
 }
 
 - (void)applySafeAreaIsolation:(BOOL)isolate revision:(uint64_t)safeRev toCell:(PeachTableCell*)cell {
@@ -972,16 +974,17 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   for (UITableViewCell* raw in _table.visibleCells) {
     if (![raw isKindOfClass:PeachTableCell.class]) continue;
     PeachTableCell* cell = static_cast<PeachTableCell*>(raw);
-    if (cell.hostedView && cell.safeAreaRevision != safeRev)
-      [self applySafeAreaIsolation:![mount subtreeUsesSafeArea:cell.hostedView] revision:safeRev toCell:cell];
+    if (cell.safeAreaRevision == safeRev) continue;
+    if (UIView* view = cell.hostedView)
+      [self applySafeAreaIsolation:![mount subtreeUsesSafeArea:view] revision:safeRev toCell:cell];
   }
 }
 
 - (void)attachRow:(NSInteger)rowIndex toCell:(PeachTableCell*)cell fitToHost:(BOOL)fitToHost {
   const auto* row = PeachFindMountedRow(_mountedRows, _denseMountedRange, rowIndex);
-  UIView* content = cell.contentView;
+  UIView* hosted = cell.hostedView;
   if (!row) {
-    const BOOL detached = cell.hostedView.superview == [cell hostForRow:cell.hostedView];
+    const BOOL detached = hosted.superview == [cell hostForRow:hosted];
     [cell clearHostedRow];
     if (detached) [_mount markBackdropDirtyInView:cell];
     return;
@@ -989,15 +992,15 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   const peach_node node = row->node;
   UIView* view = row->view;
   if (!view) return;
-  const CGRect bounds = content.bounds;
-  if (cell.hostedView == view && cell.hostedNode == node && view.superview == [cell hostForRow:view]) {
+  const CGRect bounds = cell.contentView.bounds;
+  if (hosted == view && cell.hostedNode == node && view.superview == [cell hostForRow:view]) {
     if (cell.safeAreaRevision != _mount.safeAreaConsumerRevision) [self syncSafeAreaForCell:cell view:view];
     if (fitToHost && !CGRectEqualToRect(view.frame, bounds)) view.frame = bounds;
     return;
   }
   if (PeachTableCell* previous = PeachCellHostingRow(view); previous && previous != cell)
     [previous clearHostedRowInto:_retainedRowsHost];
-  if (cell.hostedView != view) [cell clearHostedRowInto:_retainedRowsHost];
+  if (hosted != view) [cell clearHostedRowInto:_retainedRowsHost];
   if (!cell.runtime) cell.runtime = [self runtime];
   [_mount.gestures attachInput:cell];
   cell.hostedView = view;
@@ -1351,11 +1354,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
       PeachSetSelectionStyle(cell, [self isRowSelectable:row]);
       [self attachRow:row toCell:cell fitToHost:YES];
     }
-    const BOOL activeScroll = _dragging || _userDecelerating || _commandScrolling || _clearingCoordinator != nil;
-    if (visibleHeightChanged || !activeScroll) {
-      flushedRowHeights = _rowHeightsDirty && !_keysDirty && !_inTableUpdate && _table.window != nil;
-      [self flushRowHeights];
-    }
+    flushedRowHeights = [self flushRowHeightsForVisibleChange:visibleHeightChanged];
     if (_selectionDirty) {
       _selectionDirty = NO;
       [self syncControlledSelectionAnimated:YES];
@@ -1707,15 +1706,19 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   if (_requestFrame) _requestFrame();
 }
 
-- (void)emitScrollPhase:(NSString*)phase velocity:(CGPoint)velocity throttle:(BOOL)throttle
-         userInitiated:(BOOL)userInitiated {
+- (void)emitScrollPhase:(NSString*)phase coalesced:(BOOL)coalesced userInitiated:(BOOL)userInitiated {
   // a phase change reaches javascript after the scroll that preceded it.
-  if (!throttle && _scrollWorkPending) [self runScrollWorkAfterCommit];
+  if (!coalesced && _scrollWorkPending) [self runScrollWorkAfterCommit];
   if (!_observeScroll || !_emit) return;
   const CFTimeInterval now = CACurrentMediaTime();
-  if (throttle && _scrollEventThrottleMs > 0 && (now - _lastScrollEmitTime) * 1000.0 < _scrollEventThrottleMs)
+  if (coalesced && _scrollEventThrottleMs > 0 && (now - _lastScrollEmitTime) * 1000.0 < _scrollEventThrottleMs)
     return;
   _lastScrollEmitTime = now;
+  CGPoint velocity = coalesced ? _scrollVelocity : CGPointZero;
+  if (coalesced && _scrollFromDrag) {
+    const CGPoint pan = [_table.panGestureRecognizer velocityInView:_table];
+    velocity = CGPointMake(-pan.x, -pan.y);
+  }
   const CGPoint offset = _table.contentOffset;
   const CGSize viewport = _table.bounds.size;
   const CGSize content = _table.contentSize;
@@ -1860,13 +1863,11 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
     for (PeachTableCell* cell in _table.visibleCells)
       PeachStopTableMotion(cell);
   const CFTimeInterval now = CACurrentMediaTime();
-  CGPoint velocity = CGPointZero;
-  if (_dragging) {
-    const CGPoint pan = [scrollView.panGestureRecognizer velocityInView:scrollView];
-    velocity = CGPointMake(-pan.x, -pan.y);
-  } else if (_lastOffsetTime > 0 && now > _lastOffsetTime) {
+  _scrollFromDrag = _dragging;
+  _scrollVelocity = CGPointZero;
+  if (!_dragging && _lastOffsetTime > 0 && now > _lastOffsetTime) {
     const double dt = MAX(now - _lastOffsetTime, 1.0 / 120.0);
-    velocity = CGPointMake((offset.x - _lastOffset.x) / dt, (offset.y - _lastOffset.y) / dt);
+    _scrollVelocity = CGPointMake((offset.x - _lastOffset.x) / dt, (offset.y - _lastOffset.y) / dt);
   }
   const BOOL moved = offset.y != _lastOffset.y || offset.x != _lastOffset.x;
   const CGFloat deltaY = offset.y - _lastOffset.y;
@@ -1887,7 +1888,6 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
     [_mount markBackdropDirtyInView:_table];
   }
   [self writeScrollOffsetValue:offset.y];
-  _scrollVelocity = velocity;
   _scrollUserInitiated = !_commandScrolling && (scrollView.isTracking || _dragging || _userDecelerating);
   [self scheduleScrollWorkAfterCommit];
 }
@@ -1915,7 +1915,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
 - (void)runScrollWorkAfterCommit {
   _scrollWorkPending = NO;
   if (!_table) return;
-  [self emitScrollPhase:@"scroll" velocity:_scrollVelocity throttle:YES userInitiated:_scrollUserInitiated];
+  [self emitScrollPhase:@"scroll" coalesced:YES userInitiated:_scrollUserInitiated];
   // publish approaching rows before deciding which indices still need a request.
   [_mount materializeApproachingRowsInTable:self];
   [self updateRange];
@@ -1935,7 +1935,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   _commandScrolling = NO;
   PeachImageNoteScrollActivity();
   PeachDiagnosticScroll(_core, _node, PEACH_SCROLL_DRAG_BEGAN);
-  [self emitScrollPhase:@"drag-start" velocity:CGPointZero throttle:NO userInitiated:YES];
+  [self emitScrollPhase:@"drag-start" coalesced:NO userInitiated:YES];
 }
 
 - (void)endInterruptedScroll {
@@ -1943,7 +1943,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   if (_dragging) {
     _dragging = NO;
     PeachDiagnosticScroll(_core, _node, PEACH_SCROLL_DRAG_ENDED);
-    [self emitScrollPhase:@"drag-end" velocity:CGPointZero throttle:NO userInitiated:YES];
+    [self emitScrollPhase:@"drag-end" coalesced:NO userInitiated:YES];
   }
   if (_userDecelerating) [self endMomentum];
   _commandScrolling = NO;
@@ -1958,9 +1958,9 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   if (!_dragging) return;
   _dragging = NO;
   PeachDiagnosticScroll(_core, _node, PEACH_SCROLL_DRAG_ENDED);
-  [self emitScrollPhase:@"drag-end" velocity:CGPointZero throttle:NO userInitiated:YES];
+  [self emitScrollPhase:@"drag-end" coalesced:NO userInitiated:YES];
   if (!decelerate) {
-    [self flushRowHeights];
+    [self flushRowHeightsForVisibleChange:NO];
     [self updateRange];
   }
 }
@@ -1969,32 +1969,32 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   if (!scrollView.window) return;
   _userDecelerating = YES;
   PeachDiagnosticScroll(_core, _node, PEACH_SCROLL_MOMENTUM_BEGAN);
-  [self emitScrollPhase:@"momentum-start" velocity:CGPointZero throttle:NO userInitiated:YES];
+  [self emitScrollPhase:@"momentum-start" coalesced:NO userInitiated:YES];
 }
 
 - (void)endMomentum {
   _userDecelerating = NO;
   _window.invalidateGeometry();
   PeachDiagnosticScroll(_core, _node, PEACH_SCROLL_MOMENTUM_ENDED);
-  [self emitScrollPhase:@"momentum-end" velocity:CGPointZero throttle:NO userInitiated:YES];
+  [self emitScrollPhase:@"momentum-end" coalesced:NO userInitiated:YES];
 }
 
 - (void)scrollViewDidEndDecelerating:(UIScrollView*)scrollView {
   if (!_userDecelerating) return;
   [self endMomentum];
-  [self flushRowHeights];
+  [self flushRowHeightsForVisibleChange:NO];
   [self updateRange];
 }
 
 - (void)scrollViewDidEndScrollingAnimation:(UIScrollView*)scrollView {
   _commandScrolling = NO;
-  [self flushRowHeights];
+  [self flushRowHeightsForVisibleChange:NO];
   [self updateRange];
 }
 
 - (void)scrollViewDidScrollToTop:(UIScrollView*)scrollView {
   PeachDiagnosticScroll(_core, _node, PEACH_SCROLL_TO_TOP);
-  [self emitScrollPhase:@"scroll-to-top" velocity:CGPointZero throttle:NO userInitiated:YES];
+  [self emitScrollPhase:@"scroll-to-top" coalesced:NO userInitiated:YES];
 }
 
 #pragma mark - Navigation Selection Clearing
@@ -2009,7 +2009,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
     if (!owner || !owner->_table.window || owner->_navigationViewportPrepared ||
         owner->_clearingCoordinator || owner->_coveringCoordinator) return;
     if (std::exchange(owner->_restoreNavigationPrefetching, NO)) owner->_table.prefetchingEnabled = YES;
-    [owner flushRowHeights];
+    [owner flushRowHeightsForVisibleChange:NO];
     [owner->_mount requestTableRangeRefill:owner];
   });
 }
@@ -2124,7 +2124,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
 void PeachClearTableSelectionsInView(UIView* route,
                                      id<UIViewControllerTransitionCoordinator> coordinator,
                                      BOOL animated) {
-  for (PeachTableList* list in [PeachTableList.activeTables.allObjects copy]) {
+  for (PeachTableList* list in PeachTableList.activeTables.allObjects) {
     [list clearSelectionInRoute:route coordinator:coordinator animated:animated];
   }
 }
@@ -2160,7 +2160,7 @@ void PeachTableListDisableSafeAreaIsolationForView(UIView* view) {
 
 void PeachTableListSyncSafeAreaIsolation(PeachMount* mount) {
   if (!mount) return;
-  for (PeachTableList* list in [PeachTableList.activeTables.allObjects copy]) {
+  for (PeachTableList* list in PeachTableList.activeTables.allObjects) {
     [list syncSafeAreaIsolationForMount:mount];
   }
 }

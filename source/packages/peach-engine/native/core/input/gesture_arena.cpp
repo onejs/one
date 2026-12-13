@@ -6,6 +6,7 @@
 #include <bit>
 #include <numbers>
 #include <unordered_map>
+#include <utility>
 
 namespace peach::input::gesture {
 
@@ -23,7 +24,6 @@ enum Timer : int {
 };
 
 constexpr double kWheelPinchZoomRate = 0.01;
-constexpr double kWheelEndMs = 140.0;
 
 // avoids pulling musl libm exp (~3 KB brotli) into standalone gestures.wasm; accurate to <1e-9
 double wheel_exp(double x) {
@@ -1223,7 +1223,7 @@ constexpr size_t kPanHistory = 20;
 constexpr double kPanHorizonMs = 300, kPanStoppedMs = 40;
 constexpr size_t kPanMinSamples = 3;
 // UIPanGestureRecognizer.velocityInView blends the newest raw sample with the
-// previous one (docs/ios/framework-oracle/pan-velocity-samples-uikitcore-and-installed-rngh.md)
+// previous one
 constexpr double kUiKitNewestWeight = 0.19999999999999996, kUiKitPreviousWeight = 0.8;
 constexpr double kUiKitMinSampleMs = 1, kUiKitPreviousMinMs = 1000.0 / (1 << 23);
 
@@ -1510,7 +1510,7 @@ void Arena::tick_wheel(double now) {
 }
 
 bool Arena::wheel(const std::vector<int>& path, WheelPhase phase, const WheelEvent& event) {
-  // keep late samples on the current frame clock and their idle deadline on input time.
+  // only an in-flight ease has a sampled pose that late input must not rewind.
   const double ease_start = std::max(now_, event.time);
   now_ = event.time;
   if (phase == WheelPhase::kEnd || phase == WheelPhase::kCancel) {
@@ -1599,12 +1599,13 @@ bool Arena::wheel(const std::vector<int>& path, WheelPhase phase, const WheelEve
       r->wheel_active = true;
       r->wheel_start_t = r->wheel_last_t = event.time;
       r->wheel_from_scale = r->wheel_target_scale = r->wheel_cur_scale = 1.0;
-      r->wheel_ease_start = ease_start;
+      r->wheel_ease_start = event.time;
       r->wheel_rot = 0.0;
       emit_wheel(*r, kBegan, kPossible, 0, 0, false);
       emit_wheel(*r, kActive, kBegan, 0, 0, false);
+    } else {
+      r->wheel_from_scale += (r->wheel_target_scale - r->wheel_from_scale) * retarget(*r);
     }
-    r->wheel_from_scale += (r->wheel_target_scale - r->wheel_from_scale) * retarget(*r);
     r->wheel_target_scale *= wheel_exp(-event.dy * kWheelPinchZoomRate);
     schedule(*r, kWheelEnd, event.time + kWheelEndMs);
     if (r->config.wheel_smoothing_ms <= 0) {
@@ -1628,15 +1629,16 @@ bool Arena::wheel(const std::vector<int>& path, WheelPhase phase, const WheelEve
     r->wheel_start_t = r->wheel_last_t = event.time;
     r->wheel_from_x = r->wheel_target_x = r->wheel_cur_x = 0.0;
     r->wheel_from_y = r->wheel_target_y = r->wheel_cur_y = 0.0;
-    r->wheel_ease_start = ease_start;
+    r->wheel_ease_start = event.time;
     emit_wheel(*r, kBegan, kPossible, 0, 0, false);
     emit_wheel(*r, kActive, kBegan, 0, 0, false);
+  } else {
+    const double alpha = retarget(*r);
+    r->wheel_from_x += (r->wheel_target_x - r->wheel_from_x) * alpha;
+    r->wheel_from_y += (r->wheel_target_y - r->wheel_from_y) * alpha;
   }
   const double tx = -event.dx;
   const double ty = -event.dy;
-  const double alpha = retarget(*r);
-  r->wheel_from_x += (r->wheel_target_x - r->wheel_from_x) * alpha;
-  r->wheel_from_y += (r->wheel_target_y - r->wheel_from_y) * alpha;
   r->wheel_target_x += tx;
   r->wheel_target_y += ty;
   schedule(*r, kWheelEnd, event.time + kWheelEndMs);
@@ -1847,7 +1849,7 @@ void Arena::pan_fire(Recognizer& r) {
 // FlingGestureHandler. android owns the explicit native thresholds: 800 ms,
 // 2000 pt/s and a 30 degree alignment cone. ios hands the gesture to a
 // UISwipeGestureRecognizer (RNFlingHandler.m), whose private thresholds were
-// measured on ios 27 (docs/ios/swipe-recognizer.md): it fails 500 ms after
+// measured on ios 27: it fails 500 ms after
 // touch down, and recognizes on a move once the primary displacement reaches
 // 50 pt less 0.047 pt per ms since touch down while the cross axis stays
 // within 50 pt less 0.049 pt per ms. it fails on the first move that leaves
@@ -2485,37 +2487,33 @@ void Arena::cancel_native(const Event& event, bool visible) {
 }
 
 void ConfigGraphs::add(int tag, const Config& config) {
-  if (configs_.contains(tag)) return update(tag, config);
+  if (arena_.config(tag)) return update(tag, config);
   arena_.add(tag, config);
-  configs_[tag] = config;
-  relate();
+  relate(tag);
 }
 
 void ConfigGraphs::update(int tag, const Config& config) {
-  const auto found = configs_.find(tag);
-  if (found == configs_.end()) return;
-  auto& previous = found->second;
-  const bool relations_changed = previous.simultaneous_with != config.simultaneous_with ||
-      previous.require_to_fail != config.require_to_fail || previous.blocks != config.blocks ||
-      previous.groups != config.groups;
+  const Config* previous = arena_.config(tag);
+  if (!previous) return;
+  const bool relations_changed = previous->simultaneous_with != config.simultaneous_with ||
+      previous->require_to_fail != config.require_to_fail || previous->blocks != config.blocks ||
+      previous->groups != config.groups;
   arena_.update(tag, config);
-  previous = config;
-  if (relations_changed) relate();
+  if (relations_changed) relate(tag);
 }
 
 void ConfigGraphs::remove(int tag) {
-  if (!configs_.erase(tag)) return;
+  if (!arena_.config(tag)) return;
+  dirty_relations_.erase(tag);
   arena_.remove(tag);
   // a dropped blocker fails for everything still waiting on it
   arena_.arbitrate([&](peach::arbitration::Callbacks& relay) { arbitration_.drop(tag, relay); });
-  relate();
 }
 
 void ConfigGraphs::reset() {
   arena_.reset();
   arbitration_.clear();
-  configs_.clear();
-  relations_dirty_ = false;
+  dirty_relations_.clear();
 }
 
 void ConfigGraphs::begin_batch() {
@@ -2525,29 +2523,17 @@ void ConfigGraphs::begin_batch() {
 
 void ConfigGraphs::end_batch() {
   batching_ = false;
-  if (relations_dirty_) relate();
+  for (int tag : std::exchange(dirty_relations_, {})) relate(tag);
 }
 
-void ConfigGraphs::relate() {
+void ConfigGraphs::relate(int tag) {
   if (batching_) {
-    relations_dirty_ = true;
+    dirty_relations_.insert(tag);
     return;
   }
-  relations_dirty_ = false;
-  if (configs_.empty()) return;
-  peach::arbitration::Graph graph;
-  graph.generation = ++generation_;
-  for (const auto& [tag, config] : configs_) {
-    graph.members.push_back(tag);
-    graph.relations.push_back({tag, config.simultaneous_with, config.require_to_fail, config.blocks});
-    for (auto group : config.groups) {
-      for (auto& branch : group.members)
-        std::erase_if(branch, [&](int member) { return !configs_.contains(member); });
-      std::erase_if(group.members, [](const auto& branch) { return branch.empty(); });
-      if (!group.members.empty()) graph.groups.push_back(std::move(group));
-    }
-  }
-  arena_.arbitrate([&](peach::arbitration::Callbacks& relay) { arbitration_.upsert(std::move(graph), relay); });
+  const Config& config = *arena_.config(tag);
+  arbitration_.set_config_relations({tag, config.simultaneous_with, config.require_to_fail, config.blocks},
+                                    config.groups);
 }
 
 }  // namespace peach::input::gesture

@@ -77,9 +77,9 @@ Move browser-only CSS such as `cursor: 'pointer'` out of shared styles into `*.w
 
 ## 5. Cut over native targets
 
-One builds native apps on its own host by default (`native.reactNative: false`). While you migrate an iOS app, set `native.reactNative: true` so React Native views and converted HTML and one/ui screens can share one tree.
+One builds native apps on its own host by default (`native.reactNative: false`). While you migrate an iOS app, set `native.reactNative: true` so React Native views and converted HTML and one/ui screens can share one tree. The first native build with `true` downloads the React Native runtime, and each One release builds one React Native version: when the build names a different version than the app carries, add that `react-native` version first. React Native core, Nitro packages, React Navigation and `react-native-screens`, `react-native-gesture-handler`, `react-native-reanimated` and `react-native-safe-area-context` work: One runs its own implementation of those four libraries in place of their code. Other libraries with native code are not compiled yet. Android builds a React Native app, but React Navigation's native stack does not run there yet.
 
-Move custom CocoaPods modules to Swift packages or direct `.swift` imports. Guard any top-level `new NativeEventEmitter(NativeModules.MyPod)` so an optional pod that is not linked does not throw at startup. Once nothing imports React Native, remove `native.reactNative: true`.
+Move custom CocoaPods modules to Swift packages or direct `.swift` imports, and Android native modules to `native.androidModules` or a Nitro package. Guard any top-level `new NativeEventEmitter(NativeModules.MyPod)` so an optional pod that is not linked does not throw at startup. Once nothing imports React Native, remove `native.reactNative: true`.
 
 ## 6. Verify before shipping
 

@@ -36,9 +36,11 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
     const int owner = peach_text_input::textFieldOwner(slot);
     const bool input = (geometryFlags & text::kInput) && owner >= 0;
     const bool inputPadding = input && (geometryFlags & text::kInputPadding);
+    const bool inlineField = input && owner == slot;
+    const double selectionY = contentY + (inlineField ? g[text::kOffsetY] : 0);
     using peach_text_input::PaintStage;
     const auto selection = [&](PaintStage stage, uint32_t options = 0) {
-        peach_text_input::paintTextInput(stage, slot, canvas, contentX, contentY, walkDpr, options);
+        peach_text_input::paintTextInput(stage, slot, canvas, contentX, selectionY, walkDpr, options);
     };
     if (!rich) selection(PaintStage::highlight);
     x += record.padLeft;
@@ -133,7 +135,6 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
     }
     selection(PaintStage::readonlyHighlight);
     if (clips) canvas->restore();
-    const bool inlineField = ints(slot)[kPaintKind] == kKindText && peach_text_input::isField(slot);
     selection(PaintStage::handles, inlineField ? 0 : peach_text_input::textHandlesOnly);
     if (!(flags & 7)) selection(PaintStage::caret);
 }
@@ -148,7 +149,7 @@ void drawFieldHandles(SkCanvas* canvas, int slot, double x, double y, double dpr
     peach_text_input::paintTextInput(
             peach_text_input::PaintStage::handles, slot, canvas,
             x + d[kX] + g[text::kPadLeft] + g[text::kClipOffset] + g[text::kShiftX],
-            y + d[kY] + g[text::kPadTop], dpr);
+            y + d[kY] + g[text::kPadTop] + (peach_text_input::isField(slot) ? g[text::kOffsetY] : 0), dpr);
 }
 
 // the node's own matrix under the canvas's, at its painted origin

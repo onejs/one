@@ -1,7 +1,7 @@
 // builds the fixed engine half of a One Android app once: the host libraries linked
 // against the Bun template, the compiled Java host and its archives, and the Bun
 // template and compiler the installed build writes each app's program with.
-// usage: bun produce-runtime.ts <android|android-x86_64> --out <slice> [--work <dir>] [--engine <dir>]
+// usage: bun produce-runtime.ts <android|android-x86_64> --out <slice> [--work <dir>] [--engine <dir>] [--react-native]
 import { execFileSync, spawn } from 'node:child_process'
 import {
   copyFileSync,
@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, extname, join, resolve } from 'node:path'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { readCoreABI } from '../apple/runtime'
 import { nativeSkiaAndroidNdk, nativeSkiaLibraries } from '../closure/nativeSkia'
@@ -42,13 +42,15 @@ const { positionals, values } = parseArgs({
     out: { type: 'string' },
     work: { type: 'string' },
     engine: { type: 'string' },
+    'react-native': { type: 'boolean', default: false },
   },
 })
 const [target] = positionals
 if ((target !== 'android' && target !== 'android-x86_64') || !values.out)
   throw new Error(
-    'usage: produce-runtime.ts <android|android-x86_64> --out <slice> [--work <dir>] [--engine <dir>]',
+    'usage: produce-runtime.ts <android|android-x86_64> --out <slice> [--work <dir>] [--engine <dir>] [--react-native]',
   )
+const reactNative = values['react-native']
 const sdk = process.env.ANDROID_HOME
 if (!sdk) throw new Error('source the Android SDK environment first')
 const work = resolve(values.work ?? values.out + '.work')
@@ -72,39 +74,24 @@ const runAsync = (...args: string[]) =>
 mkdirSync(work, { recursive: true })
 
 const modules = join(work, 'modules')
-const javaAndArchivesPromise = Promise.all([
+const archivesPromise = Promise.all([
   buildAndroidKotlinSources({
     app: repo,
     sources: [],
     inputs: modules,
     ndk,
     appModules: { sources: [], archives: [], maven: [] },
+    omitRegistry: true,
   }),
   androidEffectArchives(),
 ]).then(([, effectArchives]) => {
   const moduleArchives = join(modules, androidModuleArchiveDirectory)
-  const archives = [
+  return [
     ...readdirSync(moduleArchives)
       .sort()
       .map((file) => join(moduleArchives, file)),
     ...effectArchives,
   ]
-  const { api, tools } = sdkTools(37)
-  const classes = compileAndroidHostClasses({
-    sources: androidHostJavaSources({
-      oneActivity: false,
-      reactActivity: false,
-      plainPush: false,
-      languageModel: false,
-    }),
-    stub: androidNoNativeSources,
-    jars: archives.filter((file) => extname(file) === '.jar'),
-    archives: archives.filter((file) => extname(file) === '.aar'),
-    api,
-    tools,
-    output: join(work, 'host.jar'),
-  })
-  return { archives, classes }
 })
 
 const enginePromise = values.engine
@@ -193,11 +180,30 @@ const nativePromise = (async () => {
     libraries: link,
     output: nitro.library,
   })
-  return { engine, features, hosts, nitro }
+  return { engine, features, hosts, nitro, nitroArchives: built.files }
 })()
 
-const [{ engine, features, hosts, nitro }, { archives, classes }, kernel] =
-  await Promise.all([nativePromise, javaAndArchivesPromise, restoreLinuxVMKernel()])
+const [{ engine, features, hosts, nitro, nitroArchives }, archives, kernel] =
+  await Promise.all([nativePromise, archivesPromise, restoreLinuxVMKernel()])
+
+const runtimeArchives = reactNative
+  ? reactNativeArchives(archives, nitroArchives)
+  : archives
+const { api, tools } = sdkTools(37)
+const classes = compileAndroidHostClasses({
+  sources: androidHostJavaSources({
+    oneActivity: false,
+    reactActivity: reactNative,
+    plainPush: false,
+    languageModel: false,
+  }),
+  stub: androidNoNativeSources,
+  jars: runtimeArchives.filter((file) => extname(file) === '.jar'),
+  archives: runtimeArchives.filter((file) => extname(file) === '.aar'),
+  api,
+  tools,
+  output: join(work, 'host.jar'),
+})
 
 const { bun: compiler, sysroot, emulator } = androidBunCompilerFiles(engine, target)
 const sysrootFiles = readdirSync(sysroot, { recursive: true, encoding: 'utf8' })
@@ -218,8 +224,78 @@ console.log(
     sysrootFiles,
     hosts,
     classes,
-    archives,
+    archives: runtimeArchives,
     nitro,
-    features: [...features, 'bundledAssets'],
+    features: [...features, 'bundledAssets', ...(reactNative ? ['reactNative'] : [])],
   }),
 )
+
+// a react native runtime also carries the react-android and nitro archives its
+// react activity links. one that shares classes with the plain archives is left out,
+// unless it is a newer version of that same library (soloader 0.12 for react native's
+// SoLoader.init(Context, SoMapping) over the plain 0.11), which replaces it as gradle
+// resolves one version
+function reactNativeArchives(plain: string[], nitro: string[]) {
+  const owners = new Map<string, string>()
+  for (const file of plain)
+    for (const name of archiveClasses(file, work)) owners.set(name, file)
+  const names = new Set(plain.map((file) => basename(file)))
+  const replaced = new Set<string>()
+  const added: string[] = []
+  for (const file of nitro) {
+    if (names.has(basename(file))) continue
+    const shared = new Set(
+      archiveClasses(file, work).flatMap((name) => owners.get(name) ?? []),
+    )
+    const library = archiveVersion(file)
+    if (
+      [...shared].every((old) => {
+        const installed = archiveVersion(old)
+        return (
+          installed.name === library.name &&
+          Bun.semver.order(library.version, installed.version) > 0
+        )
+      })
+    ) {
+      for (const old of shared) replaced.add(old)
+      added.push(file)
+    }
+  }
+  return [...plain.filter((file) => !replaced.has(file)), ...added.map(withoutPrefab)]
+}
+
+// prefab carries C++ headers for native builds against the library; app Nitro packages
+// build against their own node_modules, and a release ships no source
+function withoutPrefab(file: string) {
+  const entries = execFileSync('unzip', ['-Z1', file], { encoding: 'utf8' }).split('\n')
+  if (!entries.some((entry) => entry.startsWith('prefab/'))) return file
+  const copy = join(work, 'react-native-archives', basename(file))
+  mkdirSync(dirname(copy), { recursive: true })
+  copyFileSync(file, copy)
+  execFileSync('zip', ['-q', '-d', copy, 'prefab/*'])
+  return copy
+}
+
+function archiveVersion(file: string) {
+  const [, name = file, version = '0'] =
+    basename(file).match(/^(.+?)-(\d[\w.-]*?)\.(?:aar|jar)$/) ?? []
+  return { name, version }
+}
+
+function archiveClasses(file: string, work: string) {
+  const list = (jar: string) =>
+    execFileSync('unzip', ['-Z1', jar], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+      .split('\n')
+      .filter((name) => name.endsWith('.class'))
+  if (extname(file) === '.jar') return list(file)
+  const entries = execFileSync('unzip', ['-Z1', file], { encoding: 'utf8' }).split('\n')
+  if (!entries.includes('classes.jar')) return []
+  const bytes = execFileSync('unzip', ['-p', file, 'classes.jar'], {
+    maxBuffer: 256 * 1024 * 1024,
+  })
+  // a zip with no entries is its 22-byte end record alone, which unzip rejects
+  if (bytes.length <= 22) return []
+  const jar = join(work, 'archive-classes.jar')
+  writeFileSync(jar, bytes)
+  return list(jar)
+}

@@ -36,7 +36,7 @@ public:
                         [](const auto& a, const auto& b) { return a.second.time < b.second.time; });
                 records_.erase(oldest);
             }
-            records_.emplace(slot, Record{id, parent, now, now, corners});
+            records_.emplace(slot, Record{id, parent, now, now, now, corners});
             return 1;
         }
         Record& record = found->second;
@@ -47,11 +47,15 @@ public:
                 distance = std::max(distance, std::hypot(corners[i] - record.corners[i],
                                                         corners[i + 1] - record.corners[i + 1]));
             }
-            if (distance * 1000 / elapsed > threshold) record.fastUntil = now + holdMs;
+            const double speed = distance * 1000 / elapsed;
+            if (speed > threshold) record.fastUntil = now + holdMs;
+            else if (speed > 12.0 && divisor > 2.0) record.slowUntil = now + holdMs;
             record.time = now;
             record.corners = corners;
         }
-        return now < record.fastUntil ? divisor : 1;
+        if (now < record.fastUntil) return divisor;
+        if (now < record.slowUntil) return std::min(divisor, 2.0);
+        return 1;
     }
 
 private:
@@ -60,6 +64,7 @@ private:
         uintptr_t parent;
         double time;
         double fastUntil;
+        double slowUntil;
         std::array<double, 8> corners;
     };
     size_t capacity_ = 0;

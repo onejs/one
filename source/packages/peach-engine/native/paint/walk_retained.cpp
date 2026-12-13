@@ -136,19 +136,21 @@ bool classificationCurrent(const Walk& walk, int slot, double pathGen) {
         !(peach_paint::shadowBackdropWatched(slot) && peach_paint::policySamplesBackdrop(slot, true));
 }
 
+static const OverviewCache* retainedOverview(int slot, int flags) {
+    if (static_cast<size_t>(slot) >= retainedPaints.size()) return nullptr;
+    for (const auto& record : retainedPaints[slot])
+        if (record->key[13] == (flags & ~kRetainedFrameFlags)) return record->overview.get();
+    return nullptr;
+}
+
 bool retainedStatic(const Walk& walk, int slot, double pathGen) {
     if (walk.pathAlpha != 1 || mirrorChildren(slot) || peach_paint::surfaceFrameDraws(slot)) return false;
     const int32_t* i = ints(slot);
     const double* d = doubles(slot);
     if (!classificationCurrent(walk, slot, pathGen)) return false;
     // a moving child stays live in its parent, but can replay its own overview.
-    if (isChildMoving(slot)) {
-        if (walk.retaining || static_cast<size_t>(slot) >= retainedPaints.size()) return false;
-        const auto& records = retainedPaints[slot];
-        if (std::none_of(records.begin(), records.end(), [&](const auto& record) {
-                return record->overview && record->key[13] == (walk.flags & ~kRetainedFrameFlags);
-            })) return false;
-    }
+    if (isChildMoving(slot) && (walk.retaining || !retainedOverview(slot, walk.flags)))
+        return false;
     if (peach_animation::drivesSlot(slot) || presentedSite(slot) ||
         peach_classic_layout::active(slot) || stretches(slot) ||
         peach_paint::nodeFacts(slot).displaced || peach_style_store::backdropRecord(slot).warp ||
@@ -530,7 +532,8 @@ public:
         const auto p = peach_paint::projectedPlacement(fSlot);
         const double x = fX + p.x, y = fY + p.y;
         bool outside = false;
-        if (!isAnchor && !hasViewportCullTransform(fSlot, ints(fSlot)[kFlags]) &&
+        if (!isAnchor && !(overviewRasterizing && cprops.rimShadowZoom > 0) &&
+            !hasViewportCullTransform(fSlot, ints(fSlot)[kFlags]) &&
             paintBounded(walk, fSlot)) {
             const double* d = doubles(fSlot);
             const bool presented = ints(fSlot)[kFlags] & kPresentedBox;
@@ -834,6 +837,9 @@ private:
         walk.canvas = canvas;
         walk.pathAlpha = fAlpha;
         walk.flags = (fFlags & ~kRetainedFrameFlags) | (flags & kRetainedFrameFlags);
+        // the overview has already culled against the scaled shadow, which can
+        // reach a neighboring cell even when the entire box is outside it.
+        if (overviewRasterizing && cprops.rimShadowZoom > 0) walk.flags |= kWalkNoViewportCull;
         if (walk.retainedStats) walk.retainedStats[4]++;
         // the program replays outside the visit that pinned its scheme
         const SchemePin pin(walk, fScheme);
@@ -1557,6 +1563,7 @@ struct OverviewCache {
     // screen from the previous overview frame, never after the board left it
     double drawMs = 0;
     bool drawing = false;
+    bool filling = false;
     const void* owner = nullptr;
     SkColorInfo colorInfo;
     SkMatrix lastMatrix;
@@ -1630,6 +1637,11 @@ struct OverviewCache {
         return bytes + needBytes <= maxBytes;
     }
 };
+
+bool fillingOverview(int slot, int flags) {
+    const auto* cache = retainedOverview(slot, flags);
+    return cache && cache->drawing && cache->filling;
+}
 
 RetainedPaint::~RetainedPaint() {
     backings.release(picture);
@@ -2251,6 +2263,7 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
     }
     if (!usedFallback && !cache.fallbackCells.empty()) cache.clearFallback();
     if (cursor < childCount) drawRangeDirect(cursor, static_cast<uint32_t>(childCount));
+    cache.filling = inMotion && rasterizedCells == kOverviewMotionMaxCells;
     cache.drawing = true;
     cache.drawMs = walk.frameMs;
     return true;

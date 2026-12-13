@@ -759,9 +759,8 @@ double latest_ios_pan_velocity(const std::vector<VelocitySample>& samples) {
   return list.empty() ? 0 : iosPanVelocity(list, static_cast<int>(list.size()) - 1);
 }
 
-// UIScrollView's fast scroll, read from UIKitCore on ios 27 and replayed
-// against native flicks: from the third fast lift in a row (0.6pt/ms or more),
-// each drag raises a multiplier that scales later deceleration steps and the
+// UIScrollView's fast scroll on ios 27, replayed against native flicks:
+// from the third fast lift in a row (0.6pt/ms or more), each drag raises a multiplier that scales later deceleration steps and the
 // projected target, never the velocity. -[UIScrollView _beginTrackingWithEvent:]
 // keeps the run only when the touch catches a deceleration a lift started
 // within the last second.

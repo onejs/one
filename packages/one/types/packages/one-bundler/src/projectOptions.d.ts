@@ -139,6 +139,7 @@ export interface OneProjectOptions {
         reactNative?: boolean;
         androidModules?: OneAndroidModulesOptions;
         rootWrapper?: string;
+        public?: boolean | string[];
     };
     web?: {
         renderer?: 'dom' | 'canvas';
@@ -201,6 +202,7 @@ export type LoadedOneProjectOptions = Omit<OneProjectOptions, 'native'> & {
         app?: OneNativeApp;
         css: boolean;
         reactNative: boolean;
+        public: boolean | string[];
     });
 };
 export declare function resolveNativeApp(app: OneAppOptions | undefined, native: OneNativeAppOptions | undefined): OneNativeApp | undefined;
@@ -353,3 +355,12 @@ export declare function resolveAppleApp(root: string, app: OneNativeApp | undefi
 export declare function appEnvironment(app: OneAppOptions | undefined): Record<string, string>;
 export declare function loadOneOptions(root: string): Promise<LoadedOneProjectOptions>;
 export declare function loadProjectRoutes(root: string, options: OneProjectOptions, override?: string): Promise<ProjectRoutes>;
+export declare function nativePublicFiles(root: string, include: boolean | readonly string[]): {
+    path: string;
+    file: string;
+    size: number;
+}[];
+export declare function nativePublicWarning(files: readonly {
+    path: string;
+    size: number;
+}[]): string | undefined;

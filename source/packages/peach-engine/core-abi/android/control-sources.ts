@@ -1,21 +1,26 @@
-import { mkdirSync, readdirSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
+// absent in the installed CLI, which compiles app sources against the
+// prebuilt runtime instead of staging the controls
 const controls = join(import.meta.dirname, 'controls')
+const hasControls = existsSync(controls)
 const fonts = [
   'font/material_symbols_outlined.ttf',
   'font/material_symbols_filled.ttf',
   'raw/material_symbols_license.txt',
 ]
 
-export const androidControlSources = [
-  ...readdirSync(controls)
-    .filter((file) => file.endsWith('.kt'))
-    .sort()
-    .map((file) => join(controls, file)),
-  ...fonts.map((file) => join(controls, 'res', file)),
-  join(controls, 'ONE-LICENSE.txt'),
-]
+export const androidControlSources = hasControls
+  ? [
+      ...readdirSync(controls)
+        .filter((file) => file.endsWith('.kt'))
+        .sort()
+        .map((file) => join(controls, file)),
+      ...fonts.map((file) => join(controls, 'res', file)),
+      join(controls, 'ONE-LICENSE.txt'),
+    ]
+  : []
 
 export function stageAndroidControlSources(library: string, kotlin: string) {
   mkdirSync(kotlin, { recursive: true })

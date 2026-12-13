@@ -34,8 +34,8 @@ import { oneRuntimePackageName } from '@one/native-engine/native-release'
 import { generation } from '../../../one-v3/native/apple/sdk-generation.json'
 import type { AppleSDK } from './link'
 
-export function appleRuntimePackageName(sdk: AppleSDK) {
-  return oneRuntimePackageName(sdk + '-arm64')
+export function appleRuntimePackageName(sdk: AppleSDK, reactNative = false) {
+  return oneRuntimePackageName(sdk + '-arm64' + (reactNative ? '-react-native' : ''))
 }
 const isSha256 = jsonPattern(/^[0-9a-f]{64}$/)
 const orderFileFlag = '-Wl,-order_file,'
@@ -83,6 +83,8 @@ type AppleRuntimeManifest = {
   serviceInputs: Record<string, LinkInput[]>
   groupInputs: AppleRuntimeGroupInputs<LinkInput>[]
   features: string[]
+  // the react-native version a react native runtime's native sources came from
+  reactNativeVersion?: string
   compileKit?: CompileKit
   swiftPackageLibrary?: FileReference
 }
@@ -184,6 +186,7 @@ function isManifest(value: unknown): value is AppleRuntimeManifest {
     ) &&
     jsonArray(value.groupInputs, isGroupInputs(isLinkInput)) &&
     isStrings(value.features) &&
+    jsonOptional(value.reactNativeVersion, jsonString) &&
     jsonOptional(value.compileKit, isCompileKit) &&
     jsonOptional(value.swiftPackageLibrary, isFileReference)
   )
@@ -201,6 +204,7 @@ type RuntimeFiles = {
   serviceInputs?: Readonly<Record<string, readonly string[]>>
   groupInputs?: readonly AppleRuntimeGroupInputs[]
   compileKit?: AppleCompileKit
+  reactNativeVersion?: string
   // the Mac package host each app Swift package dylib links, its module in the kit
   swiftPackageLibrary?: string
 }
@@ -313,6 +317,7 @@ export function writeAppleRuntime(
         otherwise: otherwise.map(input),
       })),
       features: runtime.features,
+      reactNativeVersion: runtime.reactNativeVersion,
       inputs: runtime.inputs.map(input),
       files,
       compileKit:

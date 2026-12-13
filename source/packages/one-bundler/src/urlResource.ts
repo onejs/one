@@ -189,6 +189,7 @@ export function createUrlResource(root: string, publicDir = 'public', basePath =
         const inline =
           mode === 'inline' ||
           (mode !== 'no-inline' &&
+            !kernel &&
             environment.mode === 'production' &&
             content.length < 4096 &&
             !isLfs &&
@@ -202,7 +203,7 @@ export function createUrlResource(root: string, publicDir = 'public', basePath =
         else url = emitAssetUrl(file, content, environment)
         return {
           loader: 'js',
-          contents: `module.exports = ${JSON.stringify(url + suffix)}`,
+          contents: `${kernel ? 'export default' : 'module.exports ='} ${JSON.stringify(url + suffix)}`,
           watchFiles: [file],
         }
       },

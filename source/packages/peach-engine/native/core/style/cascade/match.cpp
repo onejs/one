@@ -53,12 +53,6 @@ void AncestorFilter::update(const Element& element, int step, const AncestorFeat
 void AncestorFilter::push(const Element& element, const AncestorFeatureMask* mask) { update(element, 1, mask); }
 void AncestorFilter::pop(const Element& element, const AncestorFeatureMask* mask) { update(element, -1, mask); }
 
-bool AncestorFilter::contains(Feature feature) const {
-  if (!feature) return true;
-  const auto hash = ancestorFilterHash(feature);
-  return counts_[hash & 511] && counts_[(hash >> 9) & 511];
-}
-
 // selectors-4 :lang(): the nearest lang attribute names the element's language,
 // and a range matches it whole or as a prefix ending at a subtag, with * as any
 // first subtag

@@ -2,19 +2,18 @@
 
 import { observeBounds, observedBounds } from '../../platform/observedBounds'
 import { sceneHooks } from './input'
+import animation from './world-animation.wasm?url'
+import effects from './world-effects.wasm?url'
+import environment from './world-environment.wasm?url'
+import lighting from './world-lighting.wasm?url'
+import particles from './world-particles.wasm?url'
 import wasmUrl from './world.wasm?url'
 import { createWorldHost } from './worldHost'
 import type { World } from '../world'
 import type { Resources } from './nativeScene'
 
 type Host = ReturnType<typeof createWorldHost>
-const loadWorldFeatures = [
-  () => import('./worldAnimationBrowser'),
-  () => import('./worldEffectsBrowser'),
-  () => import('./worldParticlesBrowser'),
-  () => import('./worldEnvironmentBrowser'),
-  () => import('./worldLightingBrowser'),
-] as const
+const featureUrls = [animation, effects, particles, environment, lighting] as const
 
 let loading: Promise<Host> | undefined
 
@@ -22,7 +21,7 @@ export function prepareBrowserWorld() {
   return (loading ??= WebAssembly.compileStreaming(fetch(wasmUrl))
     .then((module) =>
       createWorldHost(module, (feature) =>
-        loadWorldFeatures[feature]().then(({ load }) => load()),
+        WebAssembly.compileStreaming(fetch(featureUrls[feature])),
       ),
     )
     .catch((error: unknown) => {

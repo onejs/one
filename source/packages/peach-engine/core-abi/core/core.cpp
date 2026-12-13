@@ -3219,7 +3219,9 @@ struct CoreListHost final : peach::list::Host {
     placeListStyle(core, list, {{horizontal ? style::k_width : style::k_height, style::kUnitPoint, total}});
   }
   void shiftScroll(int scroll, bool horizontal, double delta, double velocity) override {
-    peach_core_impl::shiftScroll(core, scroll, horizontal, delta, velocity);
+    if (delta != 0) return peach_core_impl::shiftScroll(core, scroll, horizontal, delta, velocity);
+    const auto* d = core->table->doubles(scroll);
+    reportScrollMove(core, scroll, d[kScrollX], d[kScrollY], 0, 0, nowMs(), PEACH_SCROLL_LAYOUT, nullptr);
   }
   bool overflowAnchor(int scroll) override { return cssStyleScrollPresentation(core, scroll).overflowAnchor; }
   double followingEnd(int scroll, bool horizontal) override {

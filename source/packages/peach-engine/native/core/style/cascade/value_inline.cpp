@@ -64,6 +64,13 @@ void InlineStyleCache::insert(std::span<const InlineDeclaration> declarations,
   styles_.emplace(inlineHash(declarations), style);
 }
 
+bool rollbackKeyword(ValueView value) {
+  value = trimValue(value);
+  if (value.size() != 1 || value.front().kind != ValueTokenKind::Ident) return false;
+  const auto& name = value.front().text;
+  return cssEqual(name, "revert-layer") || cssEqual(name, "revert");
+}
+
 bool updateInlineStyle(std::span<const InlineDeclaration> declarations, InlineStyle& style,
                        ValueTokens& scratch, uint32_t retained) {
   auto& authored = style.declarations;
@@ -124,7 +131,12 @@ bool updateInlineStyle(std::span<const InlineDeclaration> declarations, InlineSt
   if (firstChange == previousSize && count == previousSize) return false;
   style.inlineSummaryCount = SIZE_MAX;
   authored.resize(count);
-  style.hasImportant = std::ranges::any_of(authored, &AuthoredValue::important);
+  style.hasImportant = style.hasRollback = style.hasCustom = false;
+  for (const auto& declaration : authored) {
+    style.hasImportant |= declaration.important;
+    style.hasRollback |= !declaration.inlineNumber && rollbackKeyword(declaration.tokens);
+    style.hasCustom |= declaration.name.starts_with("--");
+  }
   size_t suffix = count;
   while (suffix) {
     const auto& name = authored[suffix - 1].name;

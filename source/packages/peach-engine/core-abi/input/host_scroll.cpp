@@ -977,12 +977,14 @@ static bool hasScrollViewport(const double* bounds) {
   return bounds[kWidth] > 0 && bounds[kHeight] > 0;
 }
 
-static void captureLayoutAnchor(peach_core* core, int scroll, bool horizontal) {
-  const int axis = horizontal ? 0 : 1;
+static void captureLayoutAnchor(peach_core* core, int scroll, bool oneScroll) {
   const auto* d = core->table->doubles(scroll);
+  if (!hasScrollViewport(d)) return;
   const auto& props = core->active->input->props(scroll);
+  const bool horizontal = oneScroll && props.horizontal;
+  const int axis = horizontal ? 0 : 1;
   const double leadingInset = horizontal ? props.adjusted_inset_left : props.adjusted_inset_top;
-  if (!hasScrollViewport(d) || d[kScrollX + axis] <= -leadingInset ||
+  if (d[kScrollX + axis] <= -leadingInset ||
       !cssStyleScrollPresentation(core, scroll).overflowAnchor) return;
   std::array<double, 4> region{
     d[kScrollX] + d[kBorderWidths + 3], d[kScrollY] + d[kBorderWidths],
@@ -1048,7 +1050,7 @@ void captureScrollAnchors(peach_core* core) {
       if (css.programAxes & 2) captureLayoutAnchor(core, css.slot, false);
     for (int slot : core->active->nativeScrollNodes)
       if (cssStyleScrollPresentation(core, slot).oneScroll && !core->active->scrollAnchors.contains(slot))
-        captureLayoutAnchor(core, slot, core->active->input->props(slot).horizontal);
+        captureLayoutAnchor(core, slot, true);
   }
   for (auto& [scroll, anchor] : core->active->scrollAnchors)
     captureExplicitAnchor(core, scroll, anchor);
@@ -1068,7 +1070,7 @@ void captureScrollAnchors(peach_core* core, std::span<const peach_layout::Native
         captureExplicitAnchor(core, at, explicitAnchor->second);
       } else if (automatic && core->table->slot(at).kind == PEACH_NODE_SCROLL &&
                  cssStyleScrollPresentation(core, at).oneScroll) {
-        captureLayoutAnchor(core, at, surface.input->props(at).horizontal);
+        captureLayoutAnchor(core, at, true);
       } else if (automatic) {
         const auto* css = cssScrollFor(core, at);
         if (css && (css->programAxes & 2)) captureLayoutAnchor(core, at, false);

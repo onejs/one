@@ -19,10 +19,12 @@
 #include "include/core/SkPixmap.h"
 #include "include/core/SkRect.h"
 #include "include/core/SkSamplingOptions.h"
+#include "include/core/SkShader.h"
 #include "include/core/SkSurface.h"
 #include "include/core/SkTileMode.h"
 #include "src/core/SkCanvasPriv.h"
 #include "src/core/SkDevice.h"
+#include "src/core/SkVx.h"
 
 #include <algorithm>
 #include <array>
@@ -349,6 +351,32 @@ struct ShapeEvaluator {
         ContinuousShape shape;
     };
     Member group[9];
+    SkPixmap field;
+    SkMatrix toField;
+
+    bool setField(const SkShader& shader) {
+        SkMatrix local;
+        const auto* image = shader.isAImage(&local, nullptr);
+        return image && image->peekPixels(&field) && field.colorType() == kRGBA_F16_SkColorType &&
+               local.invert(&toField);
+    }
+
+    // sample the same filtered union as bodyField, including transparent taps outside the image.
+    Vec3 sampleField(float px, float py) const {
+        const auto p = toField.mapPointAffine({px, py});
+        const float x = p.x() - 0.5f, y = p.y() - 0.5f;
+        const int left = std::floor(x), top = std::floor(y);
+        const float u = x - left, v = y - top;
+        const auto tap = [&](int i, int j) -> skvx::float4 {
+            if (!field.bounds().contains(i, j)) return 0.0f;
+            return skvx::from_half(skvx::half4::Load(field.addr(i, j)));
+        };
+        const auto value = tap(left, top) * ((1 - u) * (1 - v)) + tap(left + 1, top) * (u * (1 - v)) +
+                           tap(left, top + 1) * ((1 - u) * v) + tap(left + 1, top + 1) * (u * v);
+        if (value[3] < 0.5f) return {10000, 1, 0};
+        const float mag = std::max(std::sqrt(value[1] * value[1] + value[2] * value[2]), 1e-6f);
+        return {value[0] / value[3], value[1] / mag, value[2] / mag};
+    }
 
     void initSingle(float cx, float cy, float hx, float hy, float r) {
         kind = Kind::single;
@@ -396,6 +424,7 @@ struct ShapeEvaluator {
                 nearest = mem.x;
                 owner = i;
             }
+            if (field.addr()) continue;
             if (i == 0) {
                 distance = mem.x;
                 gx = mem.y;
@@ -412,9 +441,19 @@ struct ShapeEvaluator {
                 gy = mixf(mem.z, gy, t);
             }
         }
+        if (field.addr()) {
+            const auto s = sampleField(px, py);
+            return {s.x, s.y, s.z, owner == groupOwner ? 1.0f : 0.0f};
+        }
         const float mag = std::max(std::sqrt(gx * gx + gy * gy), 0.05f);
         const float invMag = 1.0f / mag;
         return {distance * invMag, gx * invMag, gy * invMag, owner == groupOwner ? 1.0f : 0.0f};
+    }
+
+    Vec4 eval(float px, float py) const {
+        if (kind == Kind::group) return evalGroup(px, py);
+        const Vec3 s = evalLocal(px - centerX, py - centerY);
+        return {s.x, s.y, s.z, 1};
     }
 
     // evaluates shapeSdf(q) where q = p - center
@@ -424,6 +463,7 @@ struct ShapeEvaluator {
             const int idx = (qy < 0.0f ? 0 : 2) + (qx < 0.0f ? 0 : 1);
             return corners[idx].eval(qx, qy);
         }
+        if (field.addr()) return sampleField(qx + centerX, qy + centerY);
         const Vec4 gf = evalGroup(qx + centerX, qy + centerY);
         return {gf.x, gf.y, gf.z};
     }
@@ -1265,6 +1305,7 @@ struct MaterialLayout {
 
 struct GlassDrawArgs {
     const MaterialLayout& layout;
+    const SkShader* bodyField;
     const double* matBuf;
     size_t matBufSize;
     size_t baseSize;
@@ -1358,6 +1399,7 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
     ShapeEvaluator shape;
     if (args.grouped) {
         if (lo.groupCount < 0 || lo.groupRect < 0 || lo.groupInfo < 0) return false;
+        if (args.bodyField && !shape.setField(*args.bodyField)) return false;
         float gRect[36], gInfo[18];
         for (int i = 0; i < 36; ++i) gRect[i] = flt(lo.groupRect, i);
         for (int i = 0; i < 18; ++i) gInfo[i] = flt(lo.groupInfo, i);
@@ -1712,21 +1754,10 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
                     outRow[i] = 0u;
                     continue;
                 }
-                float d, nx, ny;
-                if (args.grouped) {
-                    const Vec4 gf = shape.evalGroup(px, py);
-                    if (gf.w < 0.5f) {
-                        outRow[i] = 0u;
-                        continue;
-                    }
-                    d = gf.x;
-                    nx = gf.y;
-                    ny = gf.z;
-                } else {
-                    const Vec3 s = shape.evalLocal(px - centerX, py - centerY);
-                    d = s.x;
-                    nx = s.y;
-                    ny = s.z;
+                const auto [d, nx, ny, owns] = shape.eval(px, py);
+                if (owns < 0.5f) {
+                    outRow[i] = 0u;
+                    continue;
                 }
                 const float fw = (std::fabs(nx) + std::fabs(ny)) * pxUniform;
                 const float kt = (args.hasTint && inLay) ? evalKt(d, fw) : 0.0f;
@@ -1793,21 +1824,10 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
                 float v = uvA1 * px0 + uvA3 * py + uvBy;
                 uint32_t* outRow = pixels + static_cast<size_t>(iy - matBounds.top()) * bw;
                 for (int i = 0; i < bw; ++i, px += invSx, u += duvx, v += duvy) {
-                    float d, nx, ny;
-                    if (args.grouped) {
-                        const Vec4 gf = shape.evalGroup(px, py);
-                        if (gf.w < 0.5f) {
-                            outRow[i] = 0u;
-                            continue;
-                        }
-                        d = gf.x;
-                        nx = gf.y;
-                        ny = gf.z;
-                    } else {
-                        const Vec3 s = shape.evalLocal(px - centerX, py - centerY);
-                        d = s.x;
-                        nx = s.y;
-                        ny = s.z;
+                    const auto [d, nx, ny, owns] = shape.eval(px, py);
+                    if (owns < 0.5f) {
+                        outRow[i] = 0u;
+                        continue;
                     }
                     const float fw = (std::fabs(nx) + std::fabs(ny)) * pxUniform;
                     float cov = 0.0f;
@@ -1848,21 +1868,10 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
             uint32_t* outRow = pixels + static_cast<size_t>(iy - layBounds.top()) * bw;
             for (int i = 0; i < bw; ++i, px += invSx) {
                 const uint32_t rawDst = dstRow[i];
-                float d, nx, ny;
-                if (args.grouped) {
-                    const Vec4 gf = shape.evalGroup(px, py);
-                    if (gf.w < 0.5f) {
-                        outRow[i] = rawDst;
-                        continue;
-                    }
-                    d = gf.x;
-                    nx = gf.y;
-                    ny = gf.z;
-                } else {
-                    const Vec3 s = shape.evalLocal(px - centerX, py - centerY);
-                    d = s.x;
-                    nx = s.y;
-                    ny = s.z;
+                const auto [d, nx, ny, owns] = shape.eval(px, py);
+                if (owns < 0.5f) {
+                    outRow[i] = rawDst;
+                    continue;
                 }
                 const float fw = (std::fabs(nx) + std::fabs(ny)) * pxUniform;
                 Vec4 dd = unpackRGBA(rawDst);

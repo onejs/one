@@ -261,7 +261,6 @@ void contour(Writer& out, const Record& r, double x, double y, double w, double 
   }
 }
 
-// docs/ios/framework-oracle/regular-glass-body-tint-designlibrary.md
 void bodyTintMatrix(const Rgba& tint, bool dark, double* matrix) {
   const double red = tint[0], green = tint[1], blue = tint[2];
   const double high = max(max(red, green), blue), low = min(min(red, green), blue);

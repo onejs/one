@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   constants,
@@ -23,6 +23,7 @@ import {
 import { oneNativeSources } from '../../../one-native-engine/src/serviceGraph'
 import { hashTree, storedModule } from '../build/store'
 import { androidControlSources, stageAndroidControlSources } from './control-sources'
+import { androidGradle } from './nitro-packages'
 import type { AndroidModuleInputs } from '../../../one-native-engine/src/androidModuleInputs'
 
 const archiveName = 'native-sources-release.aar'
@@ -165,14 +166,23 @@ export async function buildAndroidKotlinSources({
   inputs,
   ndk,
   appModules,
+  omitRegistry = false,
+  installed,
 }: {
   app: string
   sources: string[]
   inputs: string
   ndk: string
   appModules?: AndroidModuleInputs
+  // the prebuilt runtime carries no registry class: each app compiles its own
+  omitRegistry?: boolean
+  // compile only the app's sources against the prebuilt runtime's archives,
+  // in this work directory instead of the shared module store
+  installed?: { compileOnly: readonly string[]; work: string }
 }) {
   if (sources.length === 0 && !appModules) throw new Error('no Kotlin sources to compile')
+  if (installed && !appModules)
+    throw new Error('an installed Kotlin build needs app module inputs')
   const sdk = process.env.ANDROID_HOME
   if (!sdk) throw new Error('source the Android SDK environment first')
   const root = resolve(app)
@@ -181,15 +191,21 @@ export async function buildAndroidKotlinSources({
     ? undefined
     : appRequire('react-native/package.json').version
   const android = oneNativeSources.android
-  const interfaces = [
-    join(android, 'module-api'),
-    ...(appModules ? [] : [join(android, 'services/module-api')]),
-  ].flatMap((directory) =>
-    readdirSync(directory, { recursive: true, encoding: 'utf8' })
-      .filter((file) => file.endsWith('.kt'))
-      .sort()
-      .map((file) => ({ file, path: join(directory, file) })),
-  )
+  // the standalone interfaces add the Compose view dispatch; its React Native
+  // event module of the same name stays out, as the template provides it
+  const interfaces = installed
+    ? []
+    : [join(android, 'module-api'), join(android, 'services/module-api')].flatMap(
+        (directory) =>
+          readdirSync(directory, { recursive: true, encoding: 'utf8' })
+            .filter(
+              (file) =>
+                file.endsWith('.kt') &&
+                (!appModules || !file.endsWith('/source/OneNativeSourceEvents.kt')),
+            )
+            .sort()
+            .map((file) => ({ file, path: join(directory, file) })),
+      )
   const services = join(import.meta.dirname, 'services')
   const template = join(import.meta.dirname, 'native-sources')
   const authored = sources.map((file) => resolve(file)).sort()
@@ -198,9 +214,6 @@ export async function buildAndroidKotlinSources({
   for (const file of authored) {
     if (extname(file) !== '.kt') continue
     const contract = nativeSourceContract(file, readFileSync(file, 'utf8'))
-    if (appModules && contract.views.length > 0) {
-      throw new Error(`Kotlin Compose views in ${file} require PeachOneActivity`)
-    }
     const sourceId = kotlinSourceId(root, file)
     if (contract.modules.length === 0 && contract.views.length === 0) continue
     const glue = renderKotlinSourceGlue(sourceId, contract)
@@ -213,16 +226,20 @@ export async function buildAndroidKotlinSources({
       views: contract.views.map((view) => view.name),
     })
   }
-  const support = appModules
-    ? ['OneAppContext.kt', 'OneNativeSourceEvents.kt']
-    : ['OneAppNativeSourceRegistry.kt']
-  for (const file of ['OneAppNativeSourceReply.kt', ...support]) {
+  // the installed build takes these classes from the prebuilt runtime
+  const support = installed
+    ? []
+    : appModules
+      ? ['OneAppContext.kt', 'OneNativeSourceEvents.kt']
+      : ['OneAppNativeSourceRegistry.kt']
+  for (const file of [...(installed ? [] : ['OneAppNativeSourceReply.kt']), ...support]) {
     generated.set(file, readFileSync(join(template, file), 'utf8'))
   }
-  generated.set(
-    'OneAppNativeSources.kt',
-    registrySource(compiled, appModules !== undefined),
-  )
+  if (!omitRegistry)
+    generated.set(
+      'OneAppNativeSources.kt',
+      registrySource(compiled, appModules !== undefined),
+    )
   const hash = createHash('sha256').update(
     JSON.stringify([sdk, ndk, reactNative, appModules?.maven]),
   )
@@ -240,87 +257,105 @@ export async function buildAndroidKotlinSources({
   for (const file of authored)
     hash.update(relative(root, file)).update('\0').update(readFileSync(file))
   for (const [file, source] of generated) hash.update(file).update('\0').update(source)
-  const built = await storedModule(
-    'android-native-sources',
-    hash.digest('hex'),
-    ['files'],
-    async (cache) => {
-      const project = mkdtempSync(join(cache, 'gradle-'))
-      try {
-        copyFileSync(join(template, 'settings.gradle'), join(project, 'settings.gradle'))
-        for (const name of ['build.gradle', 'gradle.properties'])
-          copyFileSync(join(services, name), join(project, name))
-        const library = join(project, 'native-sources')
-        const apiLibrary = join(project, 'one-api')
-        const projects = appModules
-          ? [[library, 'standalone.gradle']]
-          : [
-              [library, 'library.gradle'],
-              [apiLibrary, 'api.gradle'],
-            ]
-        for (const [directory, script] of projects) {
-          mkdirSync(join(directory, 'src/main'), { recursive: true })
-          copyFileSync(join(template, script), join(directory, 'build.gradle'))
-          writeFileSync(join(directory, 'src/main/AndroidManifest.xml'), '<manifest />\n')
-        }
-        if (appModules) {
-          stageLocalArchives(library, appModules)
+  // the services build's Android Gradle plugin needs Gradle 9.5, newer than
+  // the version React Native's Kotlin plugin builds with
+  const gradle = await androidGradle(
+    '9.5.0',
+    '553c78f50dafcd54d65b9a444649057857469edf836431389695608536d6b746',
+  )
+  const buildInto = async (cache: string) => {
+    const project = mkdtempSync(join(cache, 'gradle-'))
+    try {
+      copyFileSync(join(template, 'settings.gradle'), join(project, 'settings.gradle'))
+      for (const name of ['build.gradle', 'gradle.properties'])
+        copyFileSync(join(services, name), join(project, name))
+      const library = join(project, 'native-sources')
+      const apiLibrary = join(project, 'one-api')
+      const projects = appModules
+        ? [[library, installed ? 'app.gradle' : 'standalone.gradle']]
+        : [
+            [library, 'library.gradle'],
+            [apiLibrary, 'api.gradle'],
+          ]
+      for (const [directory, script] of projects) {
+        mkdirSync(join(directory, 'src/main'), { recursive: true })
+        copyFileSync(join(template, script), join(directory, 'build.gradle'))
+        writeFileSync(join(directory, 'src/main/AndroidManifest.xml'), '<manifest />\n')
+      }
+      if (appModules) {
+        stageLocalArchives(library, appModules)
+        if (!installed)
           stageAndroidControlSources(library, join(library, 'authored/controls'))
-        }
-        for (const { file, path } of interfaces) {
-          const target = appModules
-            ? join(library, 'generated', file)
-            : join(apiLibrary, 'src/main/java', file)
-          mkdirSync(dirname(target), { recursive: true })
-          symlinkSync(path, target)
-        }
-        for (const file of authored) {
-          const target = join(library, 'authored', relative(root, file))
-          mkdirSync(dirname(target), { recursive: true })
-          symlinkSync(file, target)
-        }
-        for (const [file, source] of generated) {
-          const target = join(library, 'generated', file)
-          mkdirSync(dirname(target), { recursive: true })
-          writeFileSync(target, source)
-        }
-        await new Promise<void>((resolve, reject) => {
-          const child = spawn(
-            'gradle',
-            [
-              '--no-daemon',
-              '--max-workers',
-              process.env.TM_EXEC_CPU_CORES ?? '8',
-              '-p',
-              project,
-              '-PoneAndroidNdk=' + basename(ndk),
-              ...(reactNative === undefined
+      }
+      if (installed) stageCompileOnlyArchives(project, installed.compileOnly)
+      for (const { file, path } of interfaces) {
+        const target = appModules
+          ? join(library, 'generated', file)
+          : join(apiLibrary, 'src/main/java', file)
+        mkdirSync(dirname(target), { recursive: true })
+        symlinkSync(path, target)
+      }
+      for (const file of authored) {
+        const target = join(library, 'authored', relative(root, file))
+        mkdirSync(dirname(target), { recursive: true })
+        symlinkSync(file, target)
+      }
+      for (const [file, source] of generated) {
+        const target = join(library, 'generated', file)
+        mkdirSync(dirname(target), { recursive: true })
+        writeFileSync(target, source)
+      }
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(
+          gradle,
+          [
+            '--no-daemon',
+            '--max-workers',
+            process.env.TM_EXEC_CPU_CORES ?? '8',
+            '-p',
+            project,
+            '-PoneAndroidNdk=' + basename(ndk),
+            ...(installed
+              ? []
+              : reactNative === undefined
                 ? ['-PoneAndroidControls=true', '-PoneAndroidNamespace=dev.onejs.one']
                 : ['-PoneReactNativeVersion=' + reactNative]),
-              '-Pandroid.aapt2FromMavenOverride=' + join(sdk, 'build-tools/37.0.0/aapt2'),
-              appModules
-                ? ':native-sources:stageRuntime'
-                : ':native-sources:assembleRelease',
-            ],
-            { stdio: 'inherit' },
-          )
-          child.on('error', reject)
-          child.on('close', (code) => {
-            if (code === 0) resolve()
-            else reject(new Error(`gradle exited ${code ?? 'null'}`))
-          })
+            '-Pandroid.aapt2FromMavenOverride=' + join(sdk, 'build-tools/37.0.0/aapt2'),
+            appModules
+              ? ':native-sources:stageRuntime'
+              : ':native-sources:assembleRelease',
+          ],
+          { stdio: 'inherit' },
+        )
+        child.on('error', reject)
+        child.on('close', (code) => {
+          if (code === 0) resolve()
+          else reject(new Error(`gradle exited ${code ?? 'null'}`))
         })
-        const artifacts = appModules
-          ? join(project, 'build/apk-inputs')
-          : join(library, 'build/outputs/aar')
-        const files = readdirSync(artifacts).sort()
-        for (const file of files) renameSync(join(artifacts, file), join(cache, file))
-        return { files }
-      } finally {
-        rmSync(project, { force: true, recursive: true })
-      }
-    },
-  )
+      })
+      const artifacts = appModules
+        ? join(project, 'build/apk-inputs')
+        : join(library, 'build/outputs/aar')
+      const files = readdirSync(artifacts).sort()
+      for (const file of files) renameSync(join(artifacts, file), join(cache, file))
+      return { files }
+    } finally {
+      rmSync(project, { force: true, recursive: true })
+    }
+  }
+  const built = installed
+    ? await (async () => {
+        const directory = join(installed.work, 'app-kotlin-output')
+        rmSync(directory, { force: true, recursive: true })
+        mkdirSync(directory, { recursive: true })
+        return { directory, ...(await buildInto(directory)) }
+      })()
+    : await storedModule(
+        'android-native-sources',
+        hash.digest('hex'),
+        ['files'],
+        buildInto,
+      )
   const directory = join(
     inputs,
     appModules ? androidModuleArchiveDirectory : 'one-native-sources',
@@ -338,6 +373,26 @@ export async function buildAndroidKotlinSources({
     )
   }
   return { archive: join(directory, archiveName), sources: compiled }
+}
+
+// the runtime archives' classes, as the compile-only jars app.gradle reads
+function stageCompileOnlyArchives(project: string, archives: readonly string[]) {
+  const directory = join(project, 'compile-only')
+  mkdirSync(directory, { recursive: true })
+  archives.forEach((file, index) => {
+    const target = join(directory, `${index}-${basename(file, extname(file))}.jar`)
+    if (extname(file) === '.jar') {
+      copyFileSync(file, target)
+      return
+    }
+    const entries = execFileSync('unzip', ['-Z1', file], { encoding: 'utf8' }).split('\n')
+    if (!entries.includes('classes.jar')) return
+    const bytes = execFileSync('unzip', ['-p', file, 'classes.jar'], {
+      maxBuffer: 256 * 1024 * 1024,
+    })
+    // a zip with no entries is its 22-byte end record alone
+    if (bytes.length > 22) writeFileSync(target, bytes)
+  })
 }
 
 function stageLocalArchives(library: string, modules: AndroidModuleInputs) {

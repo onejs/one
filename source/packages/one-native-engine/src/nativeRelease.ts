@@ -248,6 +248,7 @@ export async function nativeBuildPackages(
   releaseRoot: URL | undefined,
   target: NativeBuildTarget,
   runtime?: string,
+  reactNative = false,
 ) {
   const platform = target.startsWith('android')
     ? 'android'
@@ -261,6 +262,7 @@ export async function nativeBuildPackages(
     nativeTargetNames[target] + ' build support',
     target,
     runtime,
+    reactNative,
   )
 }
 
@@ -268,6 +270,7 @@ export async function nativeDevPackages(
   root: string,
   releaseRoot: URL,
   target?: NativeDevTarget,
+  reactNative = false,
 ) {
   return nativeToolPackages(
     root,
@@ -275,7 +278,22 @@ export async function nativeDevPackages(
     'dev',
     'native development support',
     target,
+    undefined,
+    reactNative,
   )
+}
+
+// a react native app downloads the react native runtime slice for its target
+// instead of the plain one; every other app never fetches it
+function runtimeSlice(target: NativeBuildTarget, reactNative: boolean) {
+  const slice = nativeTargetSlices[target]
+  return reactNative &&
+    (target === 'ios' ||
+      target === 'ios-simulator' ||
+      target === 'android' ||
+      target === 'android-x86_64')
+    ? slice + '-react-native'
+    : slice
 }
 
 async function nativeToolPackages(
@@ -285,8 +303,10 @@ async function nativeToolPackages(
   label: string,
   target?: NativeBuildTarget,
   runtime?: string,
+  reactNative = false,
 ) {
-  const runtimePackage = target && oneRuntimePackageName(nativeTargetSlices[target])
+  const runtimePackage =
+    target && oneRuntimePackageName(runtimeSlice(target, reactNative))
   const packageRoot = releaseRoot
     ? await installNativeRelease(
         root,

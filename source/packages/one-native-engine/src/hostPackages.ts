@@ -30,20 +30,17 @@ const runtimePackages = new Map([
     'react-native-keyboard-controller',
     '../../one-v3/src/keyboard/reactNativeCompatibility.native.ts',
   ],
-  [
-    'react-native-gesture-handler',
-    '../../one-runtime/src/react-native/gesture-handler.tsx',
-  ],
-  ['react-native-reanimated', '../../one-runtime/src/react-native/reanimated.tsx'],
-  ['react-native-worklets', '../../one-runtime/src/react-native/reanimated-worklets.ts'],
-  [
-    'react-native-safe-area-context',
-    '../../one-runtime/src/react-native/safe-area-context.tsx',
-  ],
   ['react-native-svg', '../../one-runtime/src/vector/svg.tsx'],
 ])
 
 const adapters = join(import.meta.dirname, '../../one-runtime/src/react-native')
+const reactNativeLibraries = new Map([
+  ['react-native-gesture-handler', 'gesture-handler.tsx'],
+  ['react-native-reanimated', 'reanimated.tsx'],
+  ['react-native-worklets', 'reanimated-worklets.ts'],
+  ['react-native-safe-area-context', 'safe-area-context.tsx'],
+])
+const framework = resolve(import.meta.dirname, '../..') + '/'
 const gestureImports = new Map([
   ['../../v3/detectors', 'gesture-handler-v3.ts'],
   ['../../v3/hooks/gestures', 'gesture-handler-v3.ts'],
@@ -64,7 +61,12 @@ export function resolveMotionImport(specifier: string, importer: string) {
   }
 }
 
-export function resolveHostPackage(specifier: string) {
+export function resolveHostPackage(specifier: string, importer: string, plain: boolean) {
   const target = runtimePackages.get(specifier)
   if (target) return join(import.meta.dirname, target)
+  // releases ship no react native adapters: a plain app's own imports resolve from
+  // node_modules, where the bundle check names the react native module
+  const adapter = reactNativeLibraries.get(specifier)
+  if (adapter && (!plain || importer.startsWith(framework)))
+    return join(adapters, adapter)
 }

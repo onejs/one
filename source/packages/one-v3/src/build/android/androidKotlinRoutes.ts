@@ -30,14 +30,21 @@ export function androidKotlinRouteSource(file: string) {
   const acceptsNavigation = view.props.some(
     (prop) => prop.name === 'onNavigate' && prop.callback,
   )
+  // a native route sits inside the safe area, as a SwiftUI route does; a shown header already covers the top inset
   const params = frameworkFile('packages/one-v3/src/router/hooks.ts')
   const navigation = frameworkFile('packages/one-v3/src/router/nativeRouteNavigation.ts')
+  const safeArea = frameworkFile('packages/one-v3/src/router/safeArea.ts')
+  const header = frameworkFile('packages/one-runtime/src/ios/stack-header-contexts.ts')
   return `import { ${view.name} as NativePage } from ${JSON.stringify(file)}
 import { useParams } from ${JSON.stringify(params)}
+import { useSafeAreaInsets } from ${JSON.stringify(safeArea)}
+import { useHeaderHeight } from ${JSON.stringify(header)}
 ${acceptsNavigation ? `import { navigateNativeRoute } from ${JSON.stringify(navigation)}\n` : ''}
 export default function KotlinRoute() {
   const params = useParams()
-  return <NativePage {...params}${view.props.some((prop) => prop.name === 'params') ? ' params={params}' : ''}${acceptsNavigation ? ' onNavigate={navigateNativeRoute}' : ''} style={{ flex: 1 }} />
+  const insets = useSafeAreaInsets()
+  const headerHeight = useHeaderHeight()
+  return <NativePage {...params}${view.props.some((prop) => prop.name === 'params') ? ' params={params}' : ''}${acceptsNavigation ? ' onNavigate={navigateNativeRoute}' : ''} style={{ flex: 1, marginTop: headerHeight ? 0 : insets.top, marginRight: insets.right, marginBottom: insets.bottom, marginLeft: insets.left }} />
 }
 `
 }

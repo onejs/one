@@ -11,7 +11,7 @@
 #include <vector>
 
 // guest field 17: SwiftUI's animatable attribute retargeting
-// (specs/peach/swift/animation-values.md#retargeting) run on core curves and
+// runs on core curves and
 // springs, one channel per animated scalar style entry
 namespace peach_swift_animation {
 

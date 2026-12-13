@@ -170,7 +170,12 @@ export class CssRecords {
 
   append(bytes: Uint8Array | string) {
     this.align()
+    // resource URLs may already be encoded in an attribute, but commands need an aligned offset.
     const text = typeof bytes === 'string'
+    if (text && bytes.length >= 256 && this.strings.size) {
+      const previous = this.strings.get(bytes)
+      if (previous) return this.copyText(previous)
+    }
     const start = this.reserve(text ? bytes.length * 3 : bytes.length)
     if (text) this.offset = start + writeUtf8(bytes, this.bytes, start)
     else this.bytes.set(bytes, start)
@@ -198,6 +203,12 @@ export class CssRecords {
     this.view.setUint32(start, value, true)
   }
 
+  private copyText({ start, length }: { start: number; length: number }) {
+    const at = this.reserve(length)
+    this.bytes.copyWithin(at, start, start + length)
+    return at
+  }
+
   private text(value: string | undefined) {
     if (value === undefined) {
       this.word(0xffffffff)
@@ -212,8 +223,7 @@ export class CssRecords {
         return
       }
       this.word(previous.length)
-      const start = this.reserve(previous.length)
-      this.bytes.copyWithin(start, previous.start, previous.start + previous.length)
+      this.copyText(previous)
       return
     }
     const lengthAt = this.reserve(4 + value.length * 3)

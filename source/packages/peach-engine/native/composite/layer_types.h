@@ -38,8 +38,9 @@ enum LayerField : int {
   kShadowColor = 35,  // 4: premultiplied rgba, 0 to 1
   kCornerRadii = 39,  // 3: its top right, bottom right and bottom left corner radii
   kRecolor = 42,      // 12: a recoloring group's own parameters, beside the shape it covers
-  kBindingCount = 54,
-  kLayerFields = 55,
+  kRotate = 54,       // radians clockwise about the anchor
+  kBindingCount = 55,
+  kLayerFields = 56,
 };
 // what a layer draws: its backing under its shape and shadow, a material whose fields and
 // programs the material's own header defines, or a group: the rows up to its matching end drawn

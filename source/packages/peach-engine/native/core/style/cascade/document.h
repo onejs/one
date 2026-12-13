@@ -78,7 +78,11 @@ using AncestorFeatureMask = std::array<uint64_t, 16>;
 
 class AncestorFilter {
 public:
-  bool contains(Feature feature) const;
+  bool contains(Feature feature) const {
+    if (!feature) return true;
+    const auto hash = ancestorFilterHash(feature);
+    return counts_[hash & 511] && counts_[(hash >> 9) & 511];
+  }
   void push(const Element& element, const AncestorFeatureMask* mask = nullptr);
   void pop(const Element& element, const AncestorFeatureMask* mask = nullptr);
 

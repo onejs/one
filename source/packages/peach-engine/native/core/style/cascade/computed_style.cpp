@@ -15,6 +15,7 @@
 #include <cstring>
 #include <map>
 #include <unordered_map>
+#include <utility>
 
 namespace peach::css {
 namespace {
@@ -275,10 +276,6 @@ struct MaterializedBlock {
   bool hasCustom = false;
 };
 
-bool rollbackKeyword(ValueView value) {
-  return word(value, "revert-layer") || word(value, "revert");
-}
-
 uint64_t blockIdentity(const ValueBlock& block) {
   const auto& place = block.position;
   return mix(block.identity, (uint64_t(place.layer) << 4) | (uint64_t(place.origin) << 2) |
@@ -434,13 +431,6 @@ bool sameAfterReplace(const Records& candidate, const Records& base, uint32_t fi
   return equalRecords(target.first(prefix.size()), prefix) &&
       equalRecords(target.subspan(prefix.size(), replacement.size()), replacement) &&
       equalRecords(target.subspan(prefix.size() + replacement.size()), remaining);
-}
-
-uint64_t groupHash(const ComputedGroup& group) {
-  uint64_t hash = 0;
-  const auto bytes = std::as_bytes(std::span(group.entries));
-  for (auto byte : bytes) hash = (hash ^ std::to_integer<uint8_t>(byte)) * 1099511628211ULL;
-  return hash;
 }
 
 std::string_view defaultDisplay(std::string_view tag, bool input) {
@@ -1221,7 +1211,7 @@ void Compute::applyRn(const std::vector<ResolvedDeclaration>& declarations) {
   // resolve font-size and color first so em and currentColor on sibling properties see them
   for (const auto& decl : declarations) {
     if (decl.changed && !decl.substituted) continue;
-    const auto name = decl.authored->name;
+    const std::string_view name = decl.authored->name;
     const auto value = decl.value();
     const bool inlineNumber = decl.authored->inlineNumber;
     if (name == "font-size") {
@@ -1244,7 +1234,7 @@ void Compute::applyRn(const std::vector<ResolvedDeclaration>& declarations) {
 
   for (const auto& decl : declarations) {
     if (decl.changed && !decl.substituted) continue;
-    const auto name = decl.authored->name;
+    const std::string_view name = decl.authored->name;
     const auto value = decl.value();
     const bool inlineNumber = decl.authored->inlineNumber;
     if (name == "font-size" || name == "color") continue;
@@ -1698,7 +1688,7 @@ void Compute::svgStyle(const std::vector<ResolvedDeclaration>& declarations) {
     }
   }
   for (const auto& declaration : declarations) {
-    const auto name = declaration.authored->name;
+    const std::string_view name = declaration.authored->name;
     const auto value = declaration.value();
     const bool numeric = declaration.authored->inlineNumber;
     if (applyPaint(name, value, false, numeric)) accepted_ = true;
@@ -1749,8 +1739,9 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
       if (cssEqual(token.text, "ch")) used |= Ch;
       if (cssEqual(token.text, "ex")) used |= Ex;
     }
+    if (!used) continue;
     units |= used;
-    const auto name = declaration.authored->name;
+    const std::string_view name = declaration.authored->name;
     if (name == "font-size" || name == "font") inheritedUnits |= used;
   }
   const auto measureFontUnits = [&](unsigned used, double size) {
@@ -1792,7 +1783,7 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
   std::vector<std::optional<ShorthandText>> shorthandText;
   for (const auto& decl : declarations) {
     if (decl.pre && decl.pre->hasConstant) continue;
-    const auto name = decl.authored->name;
+    const std::string_view name = decl.authored->name;
     const auto value = decl.value();
     if (name == "direction") {
       if (auto direction = specifiedDirection(value, parent_ && parent_->text().rtl, decl.changed)) {
@@ -3750,6 +3741,7 @@ class ValueResolver::Cache {
   std::unordered_map<uint64_t, std::vector<MaterializedBlock>> chunks;
   uint64_t lastChunkIdentity = 0;
   std::vector<MaterializedBlock>* lastChunk = nullptr;
+  RecordMap scratch;
   std::array<ValueBlock, 48> matchedBlocks;
   std::array<std::shared_ptr<const ComputedStyle>, 2> textDefaults;
 
@@ -3837,19 +3829,22 @@ class ValueResolver::Cache {
     return parsed.emplace(hash, ParsedEntry{&property, parseSpecified(property, tokens, inlineNumber)})->second.value;
   }
 
-  std::shared_ptr<const ComputedGroup> share(ComputedGroup group, const ComputedText* text) {
-    uint64_t hash = mix(groupHash(group), text != nullptr);
+  std::shared_ptr<const ComputedGroup> share(Records&& entries, const ComputedText* text) {
+    uint64_t hash = 0;
+    for (auto byte : std::as_bytes(std::span(entries)))
+      hash = (hash ^ std::to_integer<uint8_t>(byte)) * 1099511628211ULL;
+    hash = mix(hash, text != nullptr);
     if (groups.size() >= 8192) groups.clear();
     auto [begin, end] = groups.equal_range(hash);
     for (auto it = begin; it != end;) {
       if (auto current = it->second.lock()) {
         if (bool(current->text) == bool(text) && (!text || *current->text == *text) &&
-            equalRecords(current->entries, group.entries)) return current;
+            equalRecords(current->entries, entries)) return current;
         ++it;
       } else it = groups.erase(it);
     }
-    if (text) group.text = std::make_unique<const ComputedText>(*text);
-    auto result = std::make_shared<ComputedGroup>(std::move(group));
+    auto result = std::make_shared<ComputedGroup>(std::move(entries),
+        text ? std::make_unique<const ComputedText>(*text) : nullptr);
     groups.emplace(hash, result);
     return result;
   }
@@ -3878,6 +3873,10 @@ std::shared_ptr<const ComputedStyle> ValueResolver::computeMatched(
     std::span<const MatchedBlock> blocks, const AtomTable& atoms, const StyleHints& hints,
     const std::shared_ptr<const ComputedStyle>& parent, const StyleInputs& inputs,
     const ComputedStyle* previous, const InlineStyle* inlineStyle) {
+  const auto inlineBlock = [&](std::span<const AuthoredValue> values, bool important) {
+    return ValueBlock{0, values, {UINT32_MAX, CascadeOrigin::Author, important, true},
+                      inlineStyle->hasRollback, nullptr, inlineStyle->hasCustom};
+  };
   if (inlineStyle && inlineStyle->hasImportant) {
     std::vector<AuthoredValue> normalInline, importantInline;
     for (const auto& declaration : inlineStyle->declarations)
@@ -3888,12 +3887,10 @@ std::shared_ptr<const ComputedStyle> ValueResolver::computeMatched(
     for (; it != blocks.end() && !it->position.important; ++it)
       ordered.push_back(cache_->materialize(*it, atoms));
     if (!normalInline.empty())
-      ordered.push_back({0, normalInline, {UINT32_MAX, CascadeOrigin::Author, false, true},
-        std::ranges::any_of(normalInline, [](const auto& value) { return rollbackKeyword(value.tokens); })});
+      ordered.push_back(inlineBlock(normalInline, false));
     for (; it != blocks.end() && it->position.origin == CascadeOrigin::Author; ++it)
       ordered.push_back(cache_->materialize(*it, atoms));
-    ordered.push_back({0, importantInline, {UINT32_MAX, CascadeOrigin::Author, true, true},
-      std::ranges::any_of(importantInline, [](const auto& value) { return rollbackKeyword(value.tokens); })});
+    ordered.push_back(inlineBlock(importantInline, true));
     for (; it != blocks.end(); ++it)
       ordered.push_back(cache_->materialize(*it, atoms));
     return computeUncached(ordered, hints, parent, inputs, previous);
@@ -3913,12 +3910,9 @@ std::shared_ptr<const ComputedStyle> ValueResolver::computeMatched(
   auto target = adapted.begin();
   for (auto it = blocks.begin(); it != important; ++it) *target++ = cache_->materialize(*it, atoms);
   const auto declarations = std::span(inlineStyle->declarations);
-  const bool inlineRollback = std::ranges::any_of(declarations, [](const AuthoredValue& declaration) {
-    return rollbackKeyword(declaration.tokens);
-  });
-  *target++ = {0, declarations, {UINT32_MAX, CascadeOrigin::Author, false, true}, inlineRollback};
+  *target++ = inlineBlock(declarations, false);
   for (auto it = important; it != blocks.end(); ++it) *target++ = cache_->materialize(*it, atoms);
-  if (hints.svg || hints.generated || hints.tag == "#text" || important != blocks.end() || inlineRollback)
+  if (hints.svg || hints.generated || hints.tag == "#text" || important != blocks.end() || inlineStyle->hasRollback)
     return computeUncached(adapted, hints, parent, inputs, previous);
   if (!previous || inlineStyle->suffixStart == declarations.size() || hints.tag == "#rn")
     return computeCached(adapted, hints, parent, inputs, previous, inlineStyle);
@@ -3991,7 +3985,7 @@ std::shared_ptr<const ComputedStyle> ValueResolver::computeMatched(
           previous->groups[static_cast<size_t>(Group::Inherited)];
     } else {
       style->groups[static_cast<size_t>(Group::Inherited)] =
-          cache_->share({replacingComputedField(inherited, entry.field, std::span(&entry, 1))}, inherited.text.get());
+          cache_->share(replacingComputedField(inherited, entry.field, std::span(&entry, 1)), inherited.text.get());
     }
     style->declaresColor = true;
   }
@@ -4170,6 +4164,7 @@ std::shared_ptr<const ComputedStyle> ValueResolver::computeUncached(
     return cache_->parse(property, value, inlineNumber);
   };
   Compute computation(hints, parent.get(), inputs, parse);
+  computation.records = std::exchange(cache_->scratch, {});
   computation.apply(blocks);
   for (size_t i = 0; i < groupCount; ++i) {
     auto& records = computation.records.groups[i];
@@ -4187,8 +4182,14 @@ std::shared_ptr<const ComputedStyle> ValueResolver::computeUncached(
       continue;
     }
     if (records.inherited) records.entries = records.inherited->entries;
-    computation.result.groups[i] = cache_->share({std::move(records.entries)}, text);
+    computation.result.groups[i] = cache_->share(std::move(records.entries), text);
   }
+  for (auto& group : computation.records.groups) {
+    group.fields.clear();
+    group.entries.clear();
+    group.inherited = nullptr;
+  }
+  cache_->scratch = std::move(computation.records);
   return std::make_shared<ComputedStyle>(std::move(computation.result));
 }
 

@@ -64,7 +64,7 @@ struct RingPublication {
 
 // once at boot. the ring is its own shared WebAssembly.Memory, reached through
 // the relay functions scripts/scene-commit-ring.wat installs in the engine table
-// at tableBase (reserve, write, stage, publish, cancel, wrap, fullRequested), the same relays
+// at tableBase (reserve, write, stage, publish, cancel, wrap, fullRequested, applied), the same relays
 // composite/scene_ring_reader.cpp and peach_react_bind_anim_ring_writer use
 // publisher is the tenant id the compositor bound the ring under (kShellTenant
 // for the shell). tableBase 0 unbinds

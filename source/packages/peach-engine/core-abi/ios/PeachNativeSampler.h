@@ -101,6 +101,7 @@ public:
   void start(double thresholdSec) {
     std::lock_guard<std::mutex> guard(lifecycle_);
     if (running_.load()) return;
+    busy_.store(false);
     pthread_t main = pthread_self();
     target_ = pthread_mach_thread_np(main);
     stackTop_ = uintptr_t(pthread_get_stackaddr_np(main));
@@ -155,7 +156,7 @@ private:
   bool pending(uint64_t handled) const { return busy_.load() && turn_.load() != handled; }
 
   void run() {
-    uint64_t handled = turn_.load();
+    uint64_t handled = 0;
     while (running_.load()) {
       if (!pending(handled)) {
         waiting_.store(true, std::memory_order_seq_cst);
@@ -165,26 +166,25 @@ private:
       }
       const uint64_t turn = turn_.load(std::memory_order_acquire);
       handled = turn;
-      // one backtrace per threshold while the turn stays stalled, each kept with probability
-      // 1/n, so the reported stack is a time-weighted pick across the whole stall.
+      // reservoir sampling keeps one time-weighted stack across the whole stall.
       uint64_t deadline = startTicks_.load(std::memory_order_relaxed);
-      for (uint32_t taken = 0;;) {
+      for (uint32_t n = 1;; ++n) {
         deadline += thresholdTicks_;
         mach_wait_until(deadline);
         if (!running_.load() || turn_.load(std::memory_order_acquire) != turn || !busy_.load(std::memory_order_acquire))
           break;
         // drawn before suspending: arc4random takes a process lock the suspended main thread may hold.
-        const bool keep = arc4random_uniform(taken + 1) == 0;
+        if (arc4random_uniform(n) != 0) continue;
         if (thread_suspend(target_) != KERN_SUCCESS) break;
         // the main thread cannot end its turn while suspended, so the check and the copy agree.
         const bool stalled = turn_.load(std::memory_order_relaxed) == turn && busy_.load(std::memory_order_relaxed);
-        if (stalled && (++taken, keep)) {
+        if (stalled) {
           depth_ = walkSuspended(target_, stackTop_, pcs_);
           captured_.store(turn, std::memory_order_release);
         }
         thread_resume(target_);
         if (!stalled) break;
-        if (taken == 1) captures_.fetch_add(1, std::memory_order_relaxed);
+        if (n == 1) captures_.fetch_add(1, std::memory_order_relaxed);
       }
     }
   }

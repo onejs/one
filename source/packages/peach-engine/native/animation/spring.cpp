@@ -92,7 +92,7 @@ bool uikitEnded(double stiffness, double damping, double displacement, double ve
 bool atRest(const Resolved& spring, double to, double position, double velocity) {
   if (!std::isnan(spring.animationKitScalarEpsilon)) {
     // animationkit scalars use their nominal epsilon, independent of view
-    // bounds (specs/peach/engine/menu-morph-oracle.md)
+    // bounds
     const double displacement = to - position;
     const double scaledVelocity = (spring.damping / spring.stiffness) * velocity;
     return displacement * displacement + scaledVelocity * scaledVelocity <=

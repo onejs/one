@@ -23,6 +23,7 @@
 #include "src/core/SkFontDescriptor.h"
 #include <algorithm>
 #include <cstring>
+#include <list>
 #include <mutex>
 #include <unordered_map>
 #include <utility>
@@ -485,6 +486,72 @@ void archive(int slot, const Archive& input) {
     publishChange();
 }
 
+namespace {
+struct ImportedParagraphCache {
+    static constexpr size_t kMaxEntries = 512;
+    struct Entry {
+        std::shared_ptr<skia::textlayout::Paragraph> paragraph;
+        std::shared_ptr<peach_text::AttributedParagraph> attributed;
+    };
+    uint64_t layoutGen = 0;
+    std::list<std::pair<std::string, Entry>> lru;
+    std::unordered_map<std::string_view, std::list<std::pair<std::string, Entry>>::iterator> index;
+    std::string scratchKey;
+
+    void syncGen(uint64_t gen) {
+        if (layoutGen == gen) return;
+        index.clear();
+        lru.clear();
+        layoutGen = gen;
+    }
+
+    const std::string& makeKey(const skia::textlayout::FontCollection* fonts, bool attributed,
+                               double width, const uint8_t* prog, size_t progSize,
+                               const uint8_t* ellip, size_t ellipSize,
+                               const uint8_t* dec, size_t decSize) {
+        scratchKey.clear();
+        const uintptr_t fp = reinterpret_cast<uintptr_t>(fonts);
+        const uint8_t attrByte = attributed ? 1 : 0;
+        const uint32_t sizes[3] = {
+            static_cast<uint32_t>(progSize),
+            static_cast<uint32_t>(attributed ? ellipSize : 0),
+            static_cast<uint32_t>(attributed ? decSize : 0),
+        };
+        scratchKey.reserve(sizeof fp + 1 + sizeof width + sizeof sizes +
+                           sizes[0] + sizes[1] + sizes[2]);
+        scratchKey.append(reinterpret_cast<const char*>(&fp), sizeof fp);
+        scratchKey.push_back(static_cast<char>(attrByte));
+        scratchKey.append(reinterpret_cast<const char*>(&width), sizeof width);
+        scratchKey.append(reinterpret_cast<const char*>(sizes), sizeof sizes);
+        if (sizes[0]) scratchKey.append(reinterpret_cast<const char*>(prog), sizes[0]);
+        if (sizes[1]) scratchKey.append(reinterpret_cast<const char*>(ellip), sizes[1]);
+        if (sizes[2]) scratchKey.append(reinterpret_cast<const char*>(dec), sizes[2]);
+        return scratchKey;
+    }
+
+    Entry* find(const std::string& key) {
+        const auto it = index.find(key);
+        if (it == index.end()) return nullptr;
+        lru.splice(lru.begin(), lru, it->second);
+        return &it->second->second;
+    }
+
+    void put(const std::string& key, Entry entry) {
+        if (const auto it = index.find(key); it != index.end()) {
+            it->second->second = std::move(entry);
+            lru.splice(lru.begin(), lru, it->second);
+            return;
+        }
+        while (lru.size() >= kMaxEntries) {
+            index.erase(lru.back().first);
+            lru.pop_back();
+        }
+        lru.emplace_front(key, std::move(entry));
+        index.emplace(std::string_view(lru.front().first), lru.begin());
+    }
+};
+}  // namespace
+
 bool Imported::prepare(const peach_text_record::View& program,
                        sk_sp<skia::textlayout::FontCollection> fonts, double generation, int slot) {
     namespace portable = peach_text_record;
@@ -494,30 +561,47 @@ bool Imported::prepare(const peach_text_record::View& program,
     changed = revision != program.revision || fontGeneration != generation ||
             layoutFontGeneration != layoutGen || (attributed ? !this->attributed : !paragraph);
     if (!changed) return true;
-    const peach_text::LazyFontScope fontWaiter(peach_core_scene::sceneSlots().handle(slot));
     std::copy_n(placement,portable::kLanes,lanes.data());
     paragraph.reset(); this->attributed.reset();
-    if (attributed) {
-        std::vector<uint8_t> bytes(program.part(portable::program),
-                program.part(portable::program) + program.size(portable::program));
-        const auto* mode = program.part(portable::ellipsize);
-        this->attributed = peach_text::readAttributedParagraph(fonts,
-                reinterpret_cast<uintptr_t>(bytes.data()), bytes.size(),
-                std::string(reinterpret_cast<const char*>(mode), program.size(portable::ellipsize)),
-                [](const std::u16string& text) {
-                    int status = 0;
-                    const auto boundaries = peach_text::graphemeBoundaries(text, status);
-                    return std::vector<uint32_t>(boundaries.begin(), boundaries.end());
-                });
-        if (!this->attributed) return false;
-        this->attributed->layout(placement[13]);
-        if (!peach_text_transport::decorations(this->attributed.get(),
-                program.part(portable::decorations), program.size(portable::decorations))) return false;
+    static thread_local ImportedParagraphCache paragraphCache;
+    paragraphCache.syncGen(layoutGen);
+    const std::string& cacheKey = paragraphCache.makeKey(
+            fonts.get(), attributed, placement[13],
+            program.part(portable::program), program.size(portable::program),
+            program.part(portable::ellipsize), program.size(portable::ellipsize),
+            program.part(portable::decorations), program.size(portable::decorations));
+    if (auto* cached = paragraphCache.find(cacheKey)) {
+        paragraph = cached->paragraph;
+        this->attributed = cached->attributed;
     } else {
-        paragraph = peach_text::buildProgram(fonts, program.part(portable::program),
-                program.size(portable::program));
-        if (!paragraph) return false;
-        paragraph->layout(placement[13]);
+        const peach_text::LazyFontScope fontWaiter(peach_core_scene::sceneSlots().handle(slot));
+        const uint32_t missBefore = peach_text::lazyFontMissCount();
+        if (attributed) {
+            std::vector<uint8_t> bytes(program.part(portable::program),
+                    program.part(portable::program) + program.size(portable::program));
+            const auto* mode = program.part(portable::ellipsize);
+            auto built = peach_text::readAttributedParagraph(fonts,
+                    reinterpret_cast<uintptr_t>(bytes.data()), bytes.size(),
+                    std::string(reinterpret_cast<const char*>(mode), program.size(portable::ellipsize)),
+                    [](const std::u16string& text) {
+                        int status = 0;
+                        const auto boundaries = peach_text::graphemeBoundaries(text, status);
+                        return std::vector<uint32_t>(boundaries.begin(), boundaries.end());
+                    });
+            if (!built) return false;
+            built->layout(placement[13]);
+            if (!peach_text_transport::decorations(built.get(),
+                    program.part(portable::decorations), program.size(portable::decorations))) return false;
+            this->attributed = std::move(built);
+        } else {
+            paragraph = peach_text::buildProgram(fonts, program.part(portable::program),
+                    program.size(portable::program));
+            if (!paragraph) return false;
+            paragraph->layout(placement[13]);
+        }
+        if (peach_text::lazyFontMissCount() == missBefore) {
+            paragraphCache.put(cacheKey, {paragraph, this->attributed});
+        }
     }
     overlay = peach_text_transport::picture(program.part(portable::overlay),
             program.size(portable::overlay));

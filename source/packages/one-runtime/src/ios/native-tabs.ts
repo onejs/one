@@ -96,8 +96,8 @@ const screenProps = new Set([
 
 // a host type's props carry the element's ref
 function supported(props: object, names: Set<string>, component: string) {
-  for (const [key, value] of Object.entries(props))
-    if (value !== undefined && key !== 'ref' && !names.has(key))
+  for (const key of Object.keys(props))
+    if (key !== 'ref' && !names.has(key) && Reflect.get(props, key) !== undefined)
       throw new Error(`${component} prop ${key} has no core host`)
 }
 
@@ -202,7 +202,6 @@ function tabIcon(
 }
 
 function isHost(props: object): props is Host {
-  supported(props, hostProps, RNSTabsHostIOS)
   return (
     'navStateRequest' in props &&
     typeof props.navStateRequest === 'object' &&
@@ -213,7 +212,6 @@ function isHost(props: object): props is Host {
 }
 
 function isScreen(props: object): props is Screen {
-  supported(props, screenProps, RNSTabsScreenIOS)
   return 'screenKey' in props && typeof props.screenKey === 'string'
 }
 
@@ -259,7 +257,10 @@ const SCREEN_FILL = {
 function tabsHost(appearance: BarAppearance) {
   return {
     kind: 'tabs',
-    box: (props: object) => ({ rnStyle: hostOf(props).style, accessibility: GROUP }),
+    box(props: object) {
+      supported(props, hostProps, RNSTabsHostIOS)
+      return { rnStyle: hostOf(props).style, accessibility: GROUP }
+    },
     record(props: object, children: readonly ContainerHostChild[]) {
       const host = hostOf(props)
       const accessory = host.bottomAccessoryHidden
@@ -292,8 +293,12 @@ function tabsHost(appearance: BarAppearance) {
       } else if (event === 'tabSelectionPrevented')
         host.onTabSelectionPrevented?.(nativeEvent)
       else
-        for (const { screen } of screens(children))
-          if (screen.screenKey === payload.screenKey) {
+        for (const { type, props: screen } of children)
+          if (
+            type === RNSTabsScreenIOS &&
+            isScreen(screen) &&
+            screen.screenKey === payload.screenKey
+          ) {
             if (event === 'willAppear') screen.onWillAppear?.({ nativeEvent: {} })
             else if (event === 'didAppear') screen.onDidAppear?.({ nativeEvent: {} })
             else if (event === 'willDisappear')
@@ -321,6 +326,7 @@ registerContainerPart(OneTabIcon, {
 
 registerContainerPart(RNSTabsScreenIOS, {
   box(props) {
+    supported(props, screenProps, RNSTabsScreenIOS)
     if (!isScreen(props)) throw new Error('RNSTabsScreenIOS requires a screenKey')
     return {
       rnStyle: [

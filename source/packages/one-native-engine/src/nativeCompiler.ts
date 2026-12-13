@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { clientTreeShake } from '@one/bundler/client-tree-shake'
@@ -14,6 +14,8 @@ import { nativeSource } from '@one/bundler/native-source'
 import { oneUI } from '@one/bundler/pipeline'
 import {
   appEnvironment,
+  nativePublicFiles,
+  nativePublicWarning,
   type LoadedOneProjectOptions,
 } from '@one/bundler/project-options'
 import { rawResource } from '@one/bundler/raw-resource'
@@ -42,7 +44,7 @@ import {
   resolveMotionImport,
   resolveReactNativeManifest,
 } from './hostPackages'
-import { nativeAssetModule } from './nativeAssets'
+import { nativeAssetModule, nativePublicAssets } from './nativeAssets'
 import { staticTemplateCompiler } from './staticTemplateCompiler'
 import type { CompilerPlugin } from '@one/bundler'
 import type { NativeEngineOptions } from '@one/native-engine'
@@ -75,6 +77,22 @@ const desktopControls = {
   Toggle: 'Toggle.macos.tsx',
 }
 const desktopControlsId = '@one/internal/desktop-controls'
+
+// the .kt files under the routes directory; the route scan in the Android
+// build picks the screens among them
+function androidRouteSources(root: string, routerRoot: string | undefined) {
+  if (!routerRoot) return []
+  const directory = resolve(root, routerRoot)
+  if (!existsSync(directory)) return []
+  const entries =
+    routerRoot === '.'
+      ? readdirSync(directory, { encoding: 'utf8' })
+      : readdirSync(directory, { recursive: true, encoding: 'utf8' })
+  return entries
+    .filter((file) => file.endsWith('.kt'))
+    .sort()
+    .map((file) => join(directory, file))
+}
 const oneAppleControls = new Map(
   Object.entries(onePackage.exports).filter(([name]) => name.startsWith('./ios/')),
 )
@@ -179,7 +197,11 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
   const plainAndroid = plain && platform === 'android'
   const standaloneAndroidSources =
     plainAndroid && oneOptions
-      ? new Set(androidModuleInputs(root, oneOptions)?.sources)
+      ? new Set([
+          ...(androidModuleInputs(root, oneOptions)?.sources ?? []),
+          // .kt route screens compile with the app modules in a standalone host
+          ...androidRouteSources(root, routerRoot),
+        ])
       : undefined
   const nativeAppCSS = nativeOptions?.css
   const controlCSS = isFrameworkApp
@@ -190,6 +212,13 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       : platform === 'ios'
         ? iosAppIconPreviews(manifest)
         : undefined
+  const publicFiles =
+    nativeAssets && mode === 'production'
+      ? nativePublicFiles(root, nativeOptions?.public ?? true)
+      : []
+  const publicWarning = nativePublicWarning(publicFiles)
+  if (publicWarning) console.warn(`warning ${publicWarning}`)
+  const publicAssets = nativeAssets && nativePublicAssets(publicFiles, nativeAssets)
   const publicValues = oneOptions?.skipEnv ? {} : publicEnvironment(root, mode)
   const environment = {
     ...publicValues,
@@ -422,7 +451,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       }
       // nitro's optional worklets import must resolve as an app dependency
       if (plain && specifier === 'react-native-worklets') return
-      const hostPackage = resolveHostPackage(specifier)
+      const hostPackage = resolveHostPackage(specifier, importer, plain)
       if (hostPackage) return { kind: 'file', path: hostPackage }
       const motion = resolveMotionImport(specifier, importer)
       if (motion) return { kind: 'file', path: motion }
@@ -572,8 +601,11 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
         ]),
       ),
       'process.env.ONE_SERVER_URL':
-        JSON.stringify(process.env.ONE_SERVER_URL) ?? 'undefined',
+        JSON.stringify(process.env.ONE_SERVER_URL ?? oneOptions?.app?.url) ?? 'undefined',
       'process.env.VXRN_PLATFORM': JSON.stringify(platform),
+      ...(publicFiles.length && {
+        'process.env.ONE_PUBLIC_ASSETS': JSON.stringify(JSON.stringify(publicAssets)),
+      }),
       ...(iconPreviews && {
         'process.env.ONE_APP_ICONS': JSON.stringify(JSON.stringify(iconPreviews)),
       }),
@@ -663,7 +695,14 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
             return import('../../../scripts/lib/reanimated-bundle-plugin').then(
               ({ transformNativeWorklet }) => ({
                 ...module,
-                ...transformNativeWorklet(source, path, module.map, require, kernels),
+                // the worklets version is the app's, resolved from its own modules
+                ...transformNativeWorklet(
+                  source,
+                  path,
+                  module.map,
+                  projectRequire,
+                  kernels,
+                ),
               }),
             )
           },

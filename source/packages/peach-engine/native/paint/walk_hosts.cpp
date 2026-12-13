@@ -1,4 +1,5 @@
 #include "walk_internal.h"
+#include "include/utils/SkNoDrawCanvas.h"
 
 using namespace peach_walk;
 using namespace peach_scene;
@@ -2011,6 +2012,27 @@ int recordHostChunks(int host, double childX, double childY, double dpr,
 }
 }  // namespace peach_walk
 
+namespace {
+// prepare the glyph atlas at the playback matrix without submitting the
+// tile's layers or storing a picture that the viewport search discards.
+class GlyphPrewarmCanvas final : public SkNoDrawCanvas {
+    SkSurface* surface_;
+    sk_sp<SkSurface> scratch_;
+    void onDrawTextBlob(const SkTextBlob* blob, SkScalar x, SkScalar y,
+                        const SkPaint& paint) override {
+        if (!scratch_) scratch_ = surface_->makeSurface(surface_->imageInfo());
+        if (!scratch_) return;
+        auto* target = scratch_->getCanvas();
+        target->setMatrix(getLocalToDevice());
+        target->drawTextBlob(blob, x, y, paint);
+    }
+
+public:
+    explicit GlyphPrewarmCanvas(SkSurface* surface)
+        : SkNoDrawCanvas(SkIRect::MakeWH(surface->width(), surface->height())), surface_(surface) {}
+};
+}
+
 const double* peach_render::prewarmSurface(const SurfaceRender& frame, SkSurface* realizeInto,
         bool resumable, double reachX, double reachY, double budgetMs, bool requireProgress,
         unsigned surface, double generation) {
@@ -2030,10 +2052,13 @@ const double* peach_render::prewarmSurface(const SurfaceRender& frame, SkSurface
               .makeOutset(static_cast<SkScalar>(reachX * frame.physicalWidth),
                           static_cast<SkScalar>(reachY * frame.physicalHeight))
         : SkRect::MakeLTRB(-1e6f, -1e6f, 1e6f, 1e6f);
-    auto* canvas = recorder.beginRecording(cull, &factory);
+    const bool viewportOnly = !realizeInto && reachX == 0 && reachY == 0 && frame.dpr > 0;
+    std::optional<GlyphPrewarmCanvas> glyphs;
+    SkCanvas* canvas = viewportOnly && resumable && surface && frame.surface &&
+            (frame.walkFlags & kWalkGpuBacked)
+        ? &glyphs.emplace(frame.surface) : recorder.beginRecording(cull, &factory);
     canvas->scale(static_cast<SkScalar>(frame.dpr), static_cast<SkScalar>(frame.dpr));
     if (frame.excluded) excludedInput = *frame.excluded;
-    const bool viewportOnly = !realizeInto && reachX == 0 && reachY == 0 && frame.dpr > 0;
     // viewport-only cold prewarm walks through hosts live so every leaf obeys the
     // slice deadline instead of entering an unbudgeted recordNatively subtree pass
     const int walkFlags = viewportOnly
@@ -2048,8 +2073,8 @@ const double* peach_render::prewarmSurface(const SurfaceRender& frame, SkSurface
                      0, 0, 0, 0, 0, 0, frame.frameMs, frame.swiftUIOpacity, frame.deviceScale,
                      frame.fonts);
     prewarmSlice.surface = 0;
-    const auto picture = recorder.finishRecordingAsPicture();
     if (!realizeInto) return out;
+    const auto picture = recorder.finishRecordingAsPicture();
 
     const double started = peach::wallClockNow();
     const SkRect bounds = picture->cullRect();

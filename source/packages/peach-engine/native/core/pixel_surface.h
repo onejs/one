@@ -165,7 +165,8 @@ class Pin {
   }
 
   Pin(Pin&& other) noexcept
-      : image(std::move(other.image)), binding_(std::move(other.binding_)),
+      : image(std::move(other.image)), rasters(std::move(other.rasters)),
+        binding_(std::move(other.binding_)),
         entry_(std::exchange(other.entry_, 0)), ref_(other.ref_), pixels_(other.pixels_) {}
   Pin(const Pin&) = delete;
   Pin& operator=(const Pin&) = delete;
@@ -183,6 +184,8 @@ class Pin {
   const Pixels& pixels() const { return pixels_; }
   const Reference& reference() const { return ref_; }
   mutable std::shared_ptr<SkImage> image;
+  struct Rasters;
+  mutable std::shared_ptr<Rasters> rasters;
   const void* localData() const {
     if (binding_->localTable.empty()) return nullptr;
     return reinterpret_cast<const void*>(binding_->localMemory.base + pixels_.offset);

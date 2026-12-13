@@ -217,7 +217,7 @@ class LayerCopy {
   uint64_t value_ = 0;
   wgpu::Device fenceDevice_;
   wgpu::SharedFence fence_;
-  std::unordered_map<void*, Plan> plans_;
+  std::unordered_map<void*, std::shared_ptr<const Plan>> plans_;
   std::unordered_map<void*, CALayer*> copies_;
   std::vector<std::pair<CALayer*, CALayer*>> fixups_;
 
@@ -259,19 +259,17 @@ class LayerCopy {
 
   // every writable property core animation declares for the layer's nearest core animation
   // class (uikit, avfoundation and mapkit subclasses copy as that class), with its default.
-  const Plan& plan(Class type) {
-    auto found = plans_.find((__bridge void*)type);
-    if (found != plans_.end()) return found->second;
+  const std::shared_ptr<const Plan>& plan(Class base) {
+    auto& cached = plans_[(__bridge void*)base];
+    if (cached) return cached;
     static NSBundle* core = [NSBundle bundleForClass:CALayer.class];
-    Class base = type;
-    while ([NSBundle bundleForClass:base] != core) base = class_getSuperclass(base);
-    auto known = plans_.find((__bridge void*)base);
-    if (known != plans_.end()) return plans_.emplace((__bridge void*)type, known->second).first->second;
+    if ([NSBundle bundleForClass:base] != core) return cached = plan(class_getSuperclass(base));
     static NSSet* skipped = [NSSet setWithArray:@[@"sublayers", @"superlayer", @"mask", @"delegate",
       @"unsafeUnretainedDelegate", @"layoutManager", @"frame", @"constraints", @"actions", @"style",
       @"states", @"stateTransitions", @"sourceLayer", @"hash", @"superclass",
       @"description", @"debugDescription"]];
-    Plan result{base, {}};
+    auto result = std::make_shared<Plan>();
+    result->base = base;
     CALayer* defaults = [base layer];
     NSMutableSet* seen = [NSMutableSet set];
     for (Class level = base; level && level != NSObject.class; level = class_getSuperclass(level)) {
@@ -301,16 +299,15 @@ class LayerCopy {
         Property property{sel_registerName(getter.c_str()), sel_registerName(setter.c_str()), nullptr, key, nil, {}};
         if (![defaults respondsToSelector:property.get] || ![defaults respondsToSelector:property.set]) continue;
         bindProperty(property, defaults, type);
-        result.properties.push_back(property);
+        result->properties.push_back(property);
       }
       free(list);
     }
-    plans_.emplace((__bridge void*)base, result);
-    return plans_.emplace((__bridge void*)type, std::move(result)).first->second;
+    return cached = std::move(result);
   }
 
   CALayer* copyLayer(CALayer* source) {
-    const Plan& layout = plan(object_getClass(source));
+    const Plan& layout = *plan(object_getClass(source));
     CALayer* copy = [layout.base layer];
     for (const Property& property : layout.properties) property.copy(source, copy, property);
     // uikit backing stores sit the other way up from CGImage and IOSurface contents.

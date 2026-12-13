@@ -126,7 +126,6 @@ bool PanContacts::begin(double id, double x, double y) {
 }
 
 // uikit ignores stationary contacts when the scroll view cannot pinch zoom
-// (docs/ios/framework-oracle/scroll-pan-overlapping-contact-handoff-uikitcore.md).
 int PanContacts::move(double id, bool repeated, bool ignores_stationary, const double* changes, size_t count) {
   if (std::none_of(contacts_.begin(), contacts_.end(), [id](const auto& c) { return c.id == id; })) return 0;
   if (repeated) return 2;

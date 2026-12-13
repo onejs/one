@@ -216,6 +216,7 @@ struct PaintStyleFacts {
     };
     uint32_t flags = 0;
     uint32_t policyBits = 0;
+    uint8_t clockHand = 0;
     uint64_t laneIdentity = 0;
     uint64_t revision = 0;
     std::vector<uint32_t> keyFields;
@@ -226,6 +227,7 @@ struct PaintStyleFacts {
         revision = rev;
         packed.revision = 0;
         policyBits = 0;
+        clockHand = 0;
         keyFields.resize(keys.size());
         constexpr uint32_t kFRepaint = paintField("_repaintBoundary");
         constexpr uint32_t kFLayoutOnly = paintField("_layoutOnly");
@@ -250,6 +252,7 @@ struct PaintStyleFacts {
         constexpr uint32_t kFAndroidRipple = paintField("_androidRipple");
         constexpr uint32_t kFAndroidSwitch = paintField("_androidSwitch");
         constexpr uint32_t kFActivityIndicator = paintField("_peachActivityIndicator");
+        constexpr uint32_t kFClockHand = paintField("_peachClockHand");
         constexpr uint32_t kFGlassEffectId = paintField("_glassEffectId");
         constexpr uint32_t kFGlassMaterialTint = paintField("_liquidGlassMaterialTint");
         constexpr uint32_t kFPreserveGlassFg = paintField("_preserveLiquidGlassForeground");
@@ -341,6 +344,10 @@ struct PaintStyleFacts {
                     break;
                 case kFActivityIndicator:
                     if (k.value.defined()) policyBits |= kPolicyActivityIndicator;
+                    break;
+                case kFClockHand:
+                    if (k.value.kind == kNumber && k.value.number >= 1 && k.value.number <= 3)
+                        clockHand = static_cast<uint8_t>(k.value.number);
                     break;
                 case kFGlassEffectId:
                     if (k.value.truthy()) policyBits |= kPolicyGlassEffectId;

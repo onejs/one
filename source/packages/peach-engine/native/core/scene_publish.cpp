@@ -392,7 +392,7 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
   const peach_paint::PaintNodeFacts* const factsBase =
       peach_paint::paintNodeFacts.empty() ? nullptr : peach_paint::paintNodeFacts.data();
   while (!pending_.empty()) {
-    const auto [handle, slot] = pending_.back();
+    const auto [handle, slot, transparent] = pending_.back();
     pending_.pop_back();
     const auto& slotMeta = slotsBase[slot];
     const auto* node = slotMeta.record.get();
@@ -980,18 +980,29 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
     const auto imageKey = leaf.type == PEACH_SCENE_IMAGE && leaf.length
         ? peach_image_record::View{leaf}.key() : std::string_view{};
     const ColdEntry* leafCold = coldConst(slot);
-    // a guest bitmap packs at the size its box fills, so a box that outgrows its
-    // raster sends the leaf again
-    const bool outgrown = leafCold && leafCold->rasterWidth &&
-        source.guestBitmapRasterWidth(imageKey, peach_image_record::View{leaf}.lanes(), frame[2],
-                                      frame[3]) > leafCold->rasterWidth;
-    const bool pictureRefresh = leaf.type == PEACH_SCENE_SVG_PICTURE && pictureStale(leafCold);
     const bool leafChanged = send(entry.leaf, leaf.revision);
+    BitmapPublication bitmap{};
+    const bool packedBefore = leafCold && leafCold->rasterWidth;
+    if ((leafChanged || packedBefore) && imageKey.starts_with(peach_image_record::kGuestBitmapPrefix)) {
+      // the compositor owns an imported image through its leaf, not the author's bitmap table.
+      if (source.publishImported && peach_image_record::View{leaf}.surface()) {
+        bitmap.pin = peach_leaf_record::pixels(slot);
+        if (!bitmap.pin) return fail(PEACH_E_STATE, "imported bitmap has no pinned pixels");
+      } else {
+        const auto found = source.guestBitmap ? source.guestBitmap(imageKey) : std::nullopt;
+        if (!found) return fail(PEACH_E_STATE, "guest bitmap pixels are missing from the scene publisher");
+        bitmap = *found;
+      }
+    }
+    const int rasterWidth = bitmap.pin && source.guestBitmapRaster
+        ? source.guestBitmapRasterWidth(*bitmap.pin, peach_image_record::View{leaf}.lanes(), frame[2], frame[3])
+        : 0;
+    const bool outgrown = packedBefore && rasterWidth > leafCold->rasterWidth;
+    const bool pictureRefresh = leaf.type == PEACH_SCENE_SVG_PICTURE && pictureStale(leafCold);
     if (!guestChanged && source.hasRemoteAssetProps &&
         ((leafChanged && !imageKey.empty()) || (paintPropsChanged && source.hasRemoteAssetProps(slot))))
       changed_.push_back(uint32_t(node->tag));
     if ((leafChanged || outgrown || pictureRefresh) && leaf.revision) {
-      BitmapPublication bitmap{};
       const uint64_t prevBitmap = leafCold ? leafCold->bitmap : 0;
       if (entry.hasCold) {
         auto& cold = coldEntries_[slot];
@@ -999,43 +1010,32 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
         cold.pictureDensity = 0;
         cold.pictureVariants = 0;
       }
-      if (!imageKey.empty()) {
-        const auto& key = imageKey;
-        if (key.starts_with(peach_image_record::kGuestBitmapPrefix)) {
-          // an imported guest bitmap already carries its shared surface trailer and pin
-          if (source.publishImported && !source.guestBitmapRaster &&
-              peach_image_record::View{leaf}.surface()) {
-            bitmap.pin = peach_leaf_record::pixels(slot);
-          } else {
-            const auto found = source.guestBitmap ? source.guestBitmap(key) : std::nullopt;
-            if (!found)
-              return fail(PEACH_E_STATE, "guest bitmap pixels are missing from the scene publisher");
-            bitmap = *found;
-            if (bitmap.id && source.guestBitmapRaster) {
-              auto* offers = source.remoteScroll->rasterOffers;
-              std::string_view uri;
-              std::array<double, peach_image_record::kLanes> lanes;
-              std::memcpy(lanes.data(), leaf.bytes, sizeof lanes);
-              const int width = source.guestBitmapRasterWidth(key, lanes.data(), frame[2], frame[3]);
-              const auto raster = source.guestBitmapRaster(key, lanes.data(), width, offers ? &uri : nullptr);
-              if (raster.empty())
-                return fail(PEACH_E_STATE, "guest bitmap raster is missing from the scene publisher");
-              coldAt(slot).rasterWidth = width;
-              if (!uri.empty()) {
-                offers->insert(offers->end(), {double(reinterpret_cast<uintptr_t>(uri.data())),
-                    double(uri.size()), double(reinterpret_cast<uintptr_t>(raster.data())),
-                    double(raster.size())});
-                lanes[peach_image_record::kKeyLength] = double(uri.size());
-                records.add(leaf.type, handle, lanes.data(), sizeof lanes, uri.data(), uri.size());
-              } else {
-                lanes[peach_image_record::kKeyLength] = -double(raster.size());
-                records.add(leaf.type, handle, lanes.data(), sizeof lanes, raster.data(), raster.size());
-              }
-            }
-          }
+      if (rasterWidth) {
+        auto* offers = source.remoteScroll->rasterOffers;
+        std::string_view uri;
+        std::array<double, peach_image_record::kLanes> lanes;
+        std::memcpy(lanes.data(), leaf.bytes, sizeof lanes);
+        const auto raster = source.guestBitmapRaster(*bitmap.pin, lanes.data(), rasterWidth, offers ? &uri : nullptr);
+        if (raster.empty())
+          return fail(PEACH_E_STATE, "guest bitmap raster is missing from the scene publisher");
+        coldAt(slot).rasterWidth = rasterWidth;
+        if (transparent && !uri.empty()) {
+          // cache the encoding now. send it behind the visible scene without
+          // charging the next input for the first encode of a hidden subtree.
+          entry.leaf = 0;
+          table_.markWire(handle, ++table_.clocks[2], false, false);
+          source.remoteScroll->deferredImages = true;
+        } else if (!uri.empty()) {
+          offers->insert(offers->end(), {double(reinterpret_cast<uintptr_t>(uri.data())),
+              double(uri.size()), double(reinterpret_cast<uintptr_t>(raster.data())),
+              double(raster.size())});
+          lanes[peach_image_record::kKeyLength] = double(uri.size());
+          records.add(leaf.type, handle, lanes.data(), sizeof lanes, uri.data(), uri.size());
+        } else {
+          lanes[peach_image_record::kKeyLength] = -double(raster.size());
+          records.add(leaf.type, handle, lanes.data(), sizeof lanes, raster.data(), raster.size());
         }
-      }
-      if (!bitmap.id || !source.guestBitmapRaster) {
+      } else {
         const auto trailer = bitmap.id != prevBitmap ? bitmap.record : std::span<const uint8_t>{};
         auto bytes = std::span<const uint8_t>(leaf.bytes, leaf.length);
         auto* offers = source.remoteScroll ? source.remoteScroll->rasterOffers : nullptr;
@@ -1082,10 +1082,14 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
     }
     }
     if (full) {
+      const bool hideImages = transparent ||
+          (fresh && source.remoteScroll && source.remoteScroll->rasterOffers && laneOpacity == 0 &&
+           (!checkOptional || (!optionalEntries_[slot].graphPresentation &&
+                              !optionalEntries_[slot].layoutTransition)));
       for (auto child = children.rbegin(); child != children.rend(); ++child) {
         const auto childSlot = table_.resolve(*child);
         if (childSlot < 0) return fail(PEACH_E_STALE_HANDLE, "stale child in scene walk");
-        pending_.emplace_back(*child, childSlot);
+        pending_.emplace_back(*child, childSlot, hideImages);
       }
     } else {
       for (auto child = children.rbegin(); child != children.rend(); ++child) {

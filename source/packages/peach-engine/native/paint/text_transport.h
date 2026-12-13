@@ -47,7 +47,7 @@ private:
 void archive(int slot, const Archive& input);
 struct Imported {
     std::shared_ptr<skia::textlayout::Paragraph> paragraph;
-    std::unique_ptr<peach_text::AttributedParagraph> attributed;
+    std::shared_ptr<peach_text::AttributedParagraph> attributed;
     sk_sp<SkPicture> overlay, underlay;
     std::vector<float> lineShifts;
     peach_text_draw::Numeric numeric;

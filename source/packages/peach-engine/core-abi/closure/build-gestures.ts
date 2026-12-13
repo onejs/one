@@ -14,11 +14,7 @@ import { brotliCompressSync, constants } from 'node:zlib'
 import { oneBrowserKernelPaths } from '../../../one-bundler/src/browserKernels.ts'
 import { canvasKitRevisions } from '../../scripts/canvaskit-manifest.ts'
 import { prepareWebGpuPort } from '../../scripts/canvaskit-webgpu-port.ts'
-import {
-  buildWorldWasm,
-  worldFeatures,
-  worldWasmSources,
-} from '../../scripts/canvaskit-world-build.ts'
+import { worldFeatures, worldWasmSources } from '../../scripts/canvaskit-world-build.ts'
 import { cppChecks } from '../build/cpp-checks.ts'
 import { TIER1_GESTURES_BROTLI, WORLD_WASM_BROTLI } from '../web/tier-budgets.ts'
 import { buildPhysics, physicsInputs } from '../world/physics/build.ts'
@@ -182,9 +178,12 @@ function linkBrowserWorld(cache: string, work: string) {
       }
     }
   }
-  buildWorldWasm(compiler, headers, engine, work, ([command, ...args]) => {
-    execFileSync(command, args, { stdio: ['ignore', 2, 2] })
-  })
+  // bundlers need a synchronous file path even on a cold parallel build.
+  execFileSync(
+    process.execPath,
+    [join(engine, 'scripts/canvaskit-world-build.ts'), compiler, headers, work],
+    { stdio: ['ignore', 2, 2] },
+  )
   return compiler
 }
 

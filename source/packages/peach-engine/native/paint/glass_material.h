@@ -15,7 +15,6 @@
 #include "glass_motion.h"
 #include "glass_cache_policy.h"
 #include "glass.h"
-#include "sdf_field.h"
 #include "../scene_table.h"
 #include "../fatal.h"
 
@@ -47,6 +46,7 @@
 
 #include "raster_results.h"
 #include "glass_material_raster.h"
+#include "sdf_field.h"
 
 namespace peach_uikit_glass {
 
@@ -1744,7 +1744,7 @@ public:
         // RasterResults runs zlib::compress2 on the backdrop and destination; skip it when
         // the compiled c++ raster evaluator handles the draw directly (faster than zlib).
 #if PEACH_CPU_GLASS_RASTER
-        const bool usesCppRaster = !sampledField && in[kInShapeArrow] == 0;
+        const bool usesCppRaster = in[kInShapeArrow] == 0;
 #else
         constexpr bool usesCppRaster = false;
 #endif
@@ -1947,11 +1947,12 @@ public:
                 }
             }
 #if PEACH_CPU_GLASS_RASTER
-            if (!sampledField && in[kInShapeArrow] == 0) {
+            if (usesCppRaster) {
                 const bool hasGlow = glowCount != 0;
                 const double* glow = in + kInValues + total + outerCount;
                 const raster_eval::GlassDrawArgs drawArgs{
                         off.raster,
+                        bodyField.get(),
                         materialBuf_.data(),
                         materialBuf_.size(),
                         baseSize,

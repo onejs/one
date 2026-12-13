@@ -200,7 +200,7 @@ class Table {
   double* layoutMatrix(int slot, bool create);
   // releases every slot a surface owns, live or speculative
   void releaseSurface(peach_surface surface);
-  peach_status retireBulk(const std::vector<int32_t>& slots, peach_surface surface,
+  peach_status retireBulk(std::vector<int32_t> retireList, peach_surface surface,
                           bool* hadScrollSlots = nullptr);
   // peach_node_create: live from allocation, released by its owner's
   // transaction rather than by a commit's reachability
@@ -265,6 +265,7 @@ class Table {
   void retire(int slot, bool live, bool clearOverflowClip = true, bool dropRecord = true,
               bool notifyImports = true, bool notifyInputObserver = true);
   void grow(size_t needed);
+  void resizeSlots(size_t count);
   size_t grownCapacity() const;
   void clearLanes(int slot);
   int stageIndex(int slot);

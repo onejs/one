@@ -13,7 +13,6 @@
 // how a symbol UIImage packs, aligns and places at a point size and display
 // scale. the catalog supplies each drawing's unrounded coreui metrics; every
 // rounding below is uikit's, in the order it rounds
-// (docs/ios/framework-oracle/sf-symbol-image-alignment-metrics-and-weight-scale-boundary-uikitcore-coreui.md).
 
 namespace peach_symbol_metrics {
 

@@ -1806,7 +1806,7 @@ R"glassprogram(
 // portal supplies only the separately scaled backdrop. background lookup
 // runs at each foreground tap, so the two displacement fields compose in
 // native order. inner refraction follows the signed-distance normal around
-// the whole shape (specs/sootsim-engine/held-tab-lens-foreground-optics.md).
+// the whole shape.
 // - scale: where iRimFold.z > 0, the walls' lens and the body beneath it
 //   draw the page in by the same length on both axes, the minor axis's
 //   share of iMagnification. on the ios 27 light oracle held on Library the
@@ -1817,10 +1817,9 @@ R"glassprogram(
 // - no fresnel: the walls' lens takes no edge lift. on that oracle the page
 //   in the bottom band reads its own level, 244 to 246 in green, where the
 //   lift added 2 to 3 levels in each of the two passes.
-// - highlights: the held lens has its own mounted recipe, recorded in
-//   floating-tab-held-lens-clear-recipe-inverted-shadow-and-rim-uikitcore.md.
+// - highlights: the held lens has its own mounted recipe.
 //   glassBackground has one colour-bias highlight; the separate key-fill
-//   layer uses that recipe's vibrant matrix and the full band coverage.
+//   layer uses the vibrant matrix and the full band coverage.
 //   foreground aberration supplies the chromatic fringe.
 inline sk_sp<SkRuntimeEffect> refractionEndsEffect() {
     static const sk_sp<SkRuntimeEffect> compiled = [] {
@@ -2191,9 +2190,9 @@ half4 main(float2 fragCoord) {
       ? sampleHeldLensBackground(localCoord)
       : sampleBackdrop(refractedPixel);
 )glassprogram"
-  // glassForeground (docs: specs/sootsim-engine/held-tab-lens-foreground-optics.md):
+  // glassForeground:
   // inside the edge gate, red, green and blue read the image along the
-  // aberration vector at the spec's seven taps; deeper than 0.2h the image
+  // aberration vector at seven taps; deeper than 0.2h the image
   // is untouched, so the face and its text stay legible.
 R"glassprogram(
   float fgGate = clamp(1.0 + dist / (0.2 * min(iSize.x, iSize.y)), 0.0, 1.0);

@@ -2321,7 +2321,7 @@ peach_status SceneImports::forget(const peach_scene_owner& scope) {
   }
   const bool prevBulk = bulkRetiring_;
   bulkRetiring_ = true;
-  const auto status = table_.retireBulk(retireSlots, kSceneSurface, &hadScrollSlots);
+  const auto status = table_.retireBulk(std::move(retireSlots), kSceneSurface, &hadScrollSlots);
   bulkRetiring_ = prevBulk;
   if (status != PEACH_OK) return status;
   if (hadScrollSlots) peach::scroll::importedSlotBasesChanged = true;

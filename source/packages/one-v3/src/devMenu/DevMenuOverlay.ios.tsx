@@ -1,12 +1,4 @@
-import {
-  Component,
-  startTransition,
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from 'react'
+import { startTransition, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { AppInfo } from '../platform/app-info/index.native'
 import { FileSystem } from '../platform/file-system/index.plain.ios'
 import { Gestures, useGesture } from '../platform/gestures.native'
@@ -63,20 +55,6 @@ type Mode =
 // marking ends this long after the last stroke
 const MARK_IDLE_MS = 1400
 
-// keeps the menu alive when the app's own tree throws during render
-class AppBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false }
-  static getDerivedStateFromError() {
-    return { failed: true }
-  }
-  componentDidCatch(error: unknown) {
-    recordDevError(error)
-  }
-  render() {
-    return this.state.failed ? null : this.props.children
-  }
-}
-
 function submitter(options: DevMenuOptions) {
   if (options.submitFeedback) return options.submitFeedback
   const origin = devServerOrigin()
@@ -89,13 +67,7 @@ function nextFrame() {
   return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 }
 
-export function DevMenuOverlay({
-  children,
-  route,
-}: {
-  children: ReactNode
-  route: () => string
-}) {
+export function DevMenuOverlay({ route }: { route: () => string }) {
   const options = useDevMenuOptions()
   const enabled = devMenuEnabled(options)
   const [mode, setMode] = useState<Mode>({ kind: 'closed' })
@@ -125,7 +97,7 @@ export function DevMenuOverlay({
     }
   }, [enabled])
 
-  if (!enabled) return children
+  if (!enabled) return null
   const submit = submitter(options)
 
   const captureForFeedback = async (renders: DevRenderSummary[]) => {
@@ -143,7 +115,6 @@ export function DevMenuOverlay({
 
   return (
     <>
-      <AppBoundary>{children}</AppBoundary>
       {(mode.kind === 'menu' ||
         mode.kind === 'opening-renders' ||
         mode.kind === 'opening-feedback') && (

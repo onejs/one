@@ -2194,7 +2194,7 @@ public class PeachActivity extends FragmentActivity {
 
   protected PeachMount.KotlinSourceView createKotlinSourceView(Context context, Runnable takeTouch,
       java.util.function.BiConsumer<String, String> events) {
-    throw new UnsupportedOperationException("Kotlin source views require the One Android host");
+    return new PeachKotlinSourceView(context, takeTouch, events);
   }
 
   protected PeachMount.ReservedRegionsView createReservedRegionsView(Context context,

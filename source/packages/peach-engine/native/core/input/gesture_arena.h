@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <vector>
 
 #include "gesture_arbitration.h"
@@ -116,6 +117,8 @@ struct PointerEvent {
 };
 
 enum class Phase : uint8_t { kDown, kMove, kUp, kCancel };
+
+inline constexpr double kWheelEndMs = 140.0;
 
 enum class WheelPhase : uint8_t {
   kDelta = 0,
@@ -365,14 +368,12 @@ class ConfigGraphs {
   void end_batch();
 
  private:
-  void relate();
+  void relate(int tag);
 
   Arena& arena_;
   peach::arbitration::Arbitrator& arbitration_;
-  std::map<int, Config> configs_;
   bool batching_ = false;
-  bool relations_dirty_ = false;
-  double generation_ = 0;
+  std::set<int> dirty_relations_;
 };
 
 }  // namespace peach::input::gesture

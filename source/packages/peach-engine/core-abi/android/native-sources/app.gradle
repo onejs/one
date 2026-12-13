@@ -1,0 +1,37 @@
+import groovy.json.JsonSlurper
+
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+android {
+    namespace 'dev.onejs.one.app.modules'
+    compileSdkVersion rootProject.ext.compileSdkVersion
+    defaultConfig.minSdkVersion rootProject.ext.minSdkVersion
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    sourceSets.main.java.srcDirs 'authored', 'generated'
+    buildFeatures.compose = true
+}
+
+repositories {
+    maven { url = uri('local-archives') }
+}
+
+dependencies {
+    // the prebuilt runtime's classes: One's controls, the module interfaces
+    // and the AndroidX and Kotlin libraries the runtime already ships
+    compileOnly fileTree(dir: rootProject.file('compile-only'), include: '*.jar')
+    new JsonSlurper().parse(file('dependencies.json')).each { implementation it }
+}
+
+tasks.register('stageRuntime', Sync) {
+    dependsOn 'assembleRelease'
+    into rootProject.layout.buildDirectory.dir('apk-inputs')
+    from configurations.releaseRuntimeClasspath.incoming.artifactView {
+        componentFilter { id -> id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+    }.files
+    from layout.buildDirectory.file('outputs/aar/native-sources-release.aar')
+}

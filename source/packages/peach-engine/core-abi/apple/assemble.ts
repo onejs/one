@@ -10,9 +10,11 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { resolveAppleApp } from '@one/bundler/project-options'
 import { bundleCoreApp } from '@one/native-engine/bundle-app'
+import { resolveReactNativeManifest } from '../../../one-native-engine/src/hostPackages'
 import { iosAppLinkSet, oneLinkSet } from '../../../one-native-engine/src/serviceGraph'
 import {
   hasIOSAppLink,
@@ -96,10 +98,38 @@ export async function assembleInstalledAppleApp({
   const options = app.options.native || undefined
   const manifest = resolveAppleApp(root, options?.app)
   validateIOSAppManifest(manifest)
-  if (options?.reactNative !== false)
-    throw new Error('Set native.reactNative to false to use the prebuilt One iOS runtime')
-  if (!runtime.features.includes('plainIOS'))
-    throw new Error('This One release cannot build iOS apps without React Native')
+  const reactNative = options?.reactNative === true
+  if (reactNative) {
+    if (!runtime.features.includes('reactNative') || !runtime.reactNativeVersion)
+      throw new Error(
+        'Set native.reactNative to false to use the prebuilt One iOS runtime',
+      )
+    // the runtime's native sources came from one react-native version, as an
+    // installed Nitro add-on links one react-native-nitro-modules version
+    const appManifest = resolveReactNativeManifest(
+      createRequire(join(root, 'package.json')),
+    )
+    if (!appManifest)
+      throw new Error(
+        `Add react-native@${runtime.reactNativeVersion} to build a React Native app`,
+      )
+    const version = JSON.parse(readFileSync(appManifest, 'utf8')).version
+    if (version !== runtime.reactNativeVersion)
+      throw new Error(
+        `This One release builds React Native ${runtime.reactNativeVersion} apps; the app has react-native@${version}. Add react-native@${runtime.reactNativeVersion}.`,
+      )
+  } else {
+    if (options?.reactNative !== false)
+      throw new Error(
+        'Set native.reactNative to false to use the prebuilt One iOS runtime',
+      )
+    if (runtime.features.includes('reactNative'))
+      throw new Error(
+        'Set native.reactNative to true to use the One React Native iOS runtime',
+      )
+    if (!runtime.features.includes('plainIOS'))
+      throw new Error('This One release cannot build iOS apps without React Native')
+  }
   if (manifest.ios.widgets || manifest.ios.appIntents || manifest.ios.backgroundTasks)
     throw new Error(
       'This One runtime has no widget, App Intent or background task inputs',
@@ -136,7 +166,7 @@ export async function assembleInstalledAppleApp({
     linksRuntimeCss,
     linksDevMenu,
   } = iosAppLinkSet(graph, {
-    plainIOS: true,
+    plainIOS: !reactNative,
     compiled: !devURL,
   })
   requireRuntimeCapabilities(graph, runtime, services)
@@ -219,6 +249,7 @@ export async function assembleInstalledAppleApp({
     nitroModules,
     swiftPackages: graph.swiftPackages,
     appPackages,
+    reactNative,
   })
   const deferred = await Promise.all([
     ...[...deferredInputs].map(([name, inputs]) =>

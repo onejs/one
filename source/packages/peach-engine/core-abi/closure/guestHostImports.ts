@@ -19,7 +19,8 @@ export function guestHostImportPolicy(native: string) {
   )
   const declarations = new Set<string>()
   for (const file of readdirSync(native, { recursive: true, encoding: 'utf8' })) {
-    if (!isGuestEngineSource(file) || !/\.(cpp|cc|h|hpp|inc|mm)$/.test(file)) continue
+    if (!isGuestEngineSource(file, native) || !/\.(cpp|cc|h|hpp|inc|mm)$/.test(file))
+      continue
     for (const [, name] of readFileSync(join(native, file), 'utf8').matchAll(
       /^\s*PEACH_HOST_IMPORT\s*\(\s*[^,]+,\s*(\w+)\s*,/gm,
     )) {

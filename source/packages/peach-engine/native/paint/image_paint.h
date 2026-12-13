@@ -203,16 +203,6 @@ struct GuestBitmap {
     sk_sp<SkImage> image;
     std::optional<peach_pixel_surface::Record> surface;
     std::shared_ptr<peach_pixel_surface::Pin> pin;
-#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
-    struct Raster {
-        int width;
-        bool shared;
-        sk_sp<const SkData> bytes;
-        std::string uri;
-    };
-    // packed at each width a remote scene draws it at
-    mutable std::vector<Raster> rasters;
-#endif
 };
 
 std::string guestBitmapKey(uint32_t scope, uint32_t id);
@@ -220,9 +210,9 @@ const GuestBitmap* guestBitmap(std::string_view key);
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
 // the width a remote viewer needs a guest bitmap leaf packed at: the device pixels
 // a box of `width` by `height` points fills, or 0 for a leaf with no guest bitmap
-int guestBitmapRasterWidth(std::string_view key, const double* lanes, double width, double height);
+int guestBitmapRasterWidth(const peach_pixel_surface::Pin& pin, const double* lanes, double width, double height);
 // its pixels packed at that width, with the leaf's image lanes rescaled to match
-std::span<const uint8_t> guestBitmapRaster(std::string_view key, double* lanes, int width,
+std::span<const uint8_t> guestBitmapRaster(const peach_pixel_surface::Pin& pin, double* lanes, int width,
                                            std::string_view* uri);
 // promotes a large inline image raster leaf to a WebP-encoded content-addressed shared raster
 std::span<const uint8_t> sharedInlineRaster(std::span<const uint8_t> raster, std::string_view* uri);

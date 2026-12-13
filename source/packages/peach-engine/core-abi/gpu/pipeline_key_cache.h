@@ -4,6 +4,7 @@
 // next launch precompiles them off the frame path before the first draw needs them.
 // instances live for the process: the debounced writer holds `this`.
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -35,10 +36,16 @@ inline std::unique_ptr<SkExecutor> enablePipelineExecutor(skgpu::graphite::Conte
 class PipelineKeyCache {
  public:
   PipelineKeyCache(std::string file, size_t capacity, size_t maxKeyBytes,
-                   uint64_t effectSignature = 0)
+                   uint64_t effectSignature = 0, const char* corpus = nullptr)
       : file_(std::move(file)), capacity_(capacity), maxKeyBytes_(maxKeyBytes),
         effectSignature_(effectSignature) {
-    FILE* in = std::fopen(file_.c_str(), "rb");
+    load(file_.c_str());
+    if (corpus) load(corpus);
+  }
+
+ private:
+  void load(const char* file) {
+    FILE* in = std::fopen(file, "rb");
     if (!in) return;
     char magic[4];
     uint64_t effectSignatureOnDisk = 0;
@@ -52,12 +59,14 @@ class PipelineKeyCache {
         if (std::fread(&size, sizeof size, 1, in) != 1 || size == 0 || size > maxKeyBytes_) break;
         std::vector<uint8_t> key(size);
         if (std::fread(key.data(), 1, size, in) != size) break;
-        keys_.push_back(std::move(key));
+        if (std::find(keys_.begin(), keys_.end(), key) == keys_.end())
+          keys_.push_back(std::move(key));
       }
     }
     std::fclose(in);
   }
 
+ public:
   std::vector<std::vector<uint8_t>> keys() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return keys_;

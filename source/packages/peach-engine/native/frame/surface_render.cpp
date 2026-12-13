@@ -41,6 +41,7 @@
 #include "../paint/text_edit_menu.h"
 #include "../paint/wireframe.h"
 #include "../paint/boundary_policy.h"
+#include "../paint/box_geometry.h"
 #include "../core/value_codec.h"
 #include "../paint/svg_client_wasm.h"
 #include "../paint/svg_paint.h"
@@ -96,6 +97,7 @@ void peach_scene_bookkeeping_refresh();
 void peach_damage_add(int id, int bucket, double left, double top, double right,
                       double bottom);
 void peach_damage_level_clip(int id, int level);
+int peach_damage_level0_clips(int id, double* out, int maxRects);
 void peach_damage_begin(int id, double width, double height, double dpr, double threshold,
                         int forced, int root, double paintFloor);
 void peach_damage_end(int id);
@@ -309,6 +311,7 @@ SurfaceRendered renderSurface(const SurfaceRender& frame) {
   if (frame.clipReason) *frame.clipReason = reason;
   result.clipOutcome = clipped ? -1 : !damageId || forceFull ? -2 : reason + (grown ? 8 : 0);
   if (frame.imageOwner) peach_image::image_cache().paint_begin(frame.imageOwner, result.fullImageHistory);
+  peach_box::beginClipFrame();
   peach_glass_program_frame(frame.surface, frame.glassSurface, dpr, frame.frameMs);
   peach_glass_frame(frame.glassSurface, frame.physicalWidth, frame.physicalHeight,
                     frame.glassEpoch);
@@ -324,10 +327,14 @@ SurfaceRendered renderSurface(const SurfaceRender& frame) {
   if (split) canvas->save();
   const SkColor4f clearColor{frame.clear[0], frame.clear[1], frame.clear[2],
                              window && window->opaque ? 1.0f : frame.clear[3]};
-  if (clipped)
+  double level0Boxes[8 * 4];
+  const int level0BoxCount = (split && damageId && !window)
+      ? peach_damage_level0_clips(damageId, level0Boxes, 8)
+      : 0;
+  if (clipped && level0BoxCount <= 1)
     canvas->clipRect(SkRect::MakeLTRB(active[0], active[1], active[2], active[3]),
                      SkClipOp::kIntersect, false);
-  canvas->clear(clearColor);
+  if (level0BoxCount <= 1) canvas->clear(clearColor);
   double viewWidth = width;
   double viewHeight = height;
   if (window) {
@@ -375,12 +382,6 @@ SurfaceRendered renderSurface(const SurfaceRender& frame) {
     }
   };
   if (zoom) peach_zoom::nativeFrame = true;
-  if (frame.rootWalks) {
-    result.drawn += 1;
-    walk(root, frame.paintSelf, frame.childX, frame.childY, walkFlags, 1);
-  } else {
-    walk(root, 1, 0, 0, walkFlags, 1);
-  }
   // each portal paints once in its physical host's layer, from its own origin
   // and unclipped. those under the first presentation paint with the root, and
   // each level past it after its base step, inside the clip that step leaves
@@ -392,7 +393,33 @@ SurfaceRendered renderSurface(const SurfaceRender& frame) {
     for (; next + 1 < listed.size() && listed[next + 1] <= level; next += 2)
       walk(listed[next], 1, 0, 0, portalFlags, 0);
   };
-  if (clientPasses) walkLevel(0);
+  if (level0BoxCount > 1) {
+    for (int box = 0; box < level0BoxCount; ++box) {
+      next = 0;
+      clipped = true;
+      std::copy_n(level0Boxes + box * 4, 4, active);
+      canvas->save();
+      canvas->clipRect(SkRect::MakeLTRB(active[0], active[1], active[2], active[3]),
+                       SkClipOp::kIntersect, false);
+      canvas->clear(clearColor);
+      if (frame.rootWalks) {
+        result.drawn += 1;
+        walk(root, frame.paintSelf, frame.childX, frame.childY, walkFlags, 1);
+      } else {
+        walk(root, 1, 0, 0, walkFlags, 1);
+      }
+      if (clientPasses) walkLevel(0);
+      canvas->restore();
+    }
+  } else {
+    if (frame.rootWalks) {
+      result.drawn += 1;
+      walk(root, frame.paintSelf, frame.childX, frame.childY, walkFlags, 1);
+    } else {
+      walk(root, 1, 0, 0, walkFlags, 1);
+    }
+    if (clientPasses) walkLevel(0);
+  }
   if (split) canvas->restore();
   // everything under a presentation level is painted: its retained base takes
   // that and, on a split frame, copies back over the level's clip, which then

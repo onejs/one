@@ -476,6 +476,7 @@ std::unordered_map<int32_t, std::vector<facebook::yoga::Node*>> gSplitChildren;
 std::vector<int32_t> gFreedNodes;
 std::vector<int32_t> gChildrenInput;
 std::vector<int32_t> gRemovedChildren;
+std::vector<facebook::yoga::Node*> gDesiredChildren, gAddedChildren;
 
 struct AlignmentGuide {
   int axis;
@@ -4478,26 +4479,27 @@ void setCssScrollAxes(int32_t slot, int8_t axes) {
   resolveRef(gNodes[slot])->markDirtyAndPropagate();
 }
 
+static double cssEdgeLength(YGValue value, double containingWidth) {
+  if (value.unit == YGUnitPoint) return value.value;
+  return value.unit == YGUnitPercent ? value.value * containingWidth * 0.01 : 0;
+}
+
 void cssTrailingPadding(int32_t slot, double* padding) {
-  constexpr int sides[] = {peach_block::kRight, peach_block::kBottom};
   const auto node = gNodes[slot];
   const auto rtl = rightToLeft(slot);
-  const auto owner = YGNodeGetOwner(node);
+  const auto right = edgeValue(YGNodeStyleGetPadding, node, peach_block::kRight, rtl);
+  const auto bottom = edgeValue(YGNodeStyleGetPadding, node, peach_block::kBottom, rtl);
+  const auto owner = right.unit == YGUnitPercent || bottom.unit == YGUnitPercent ? YGNodeGetOwner(node) : nullptr;
   const double inlineSize = owner ? YGNodeLayoutGetWidth(owner) -
       YGNodeLayoutGetPadding(owner, YGEdgeLeft) - YGNodeLayoutGetPadding(owner, YGEdgeRight) -
       YGNodeLayoutGetBorder(owner, YGEdgeLeft) - YGNodeLayoutGetBorder(owner, YGEdgeRight) : 0;
-  for (int axis = 0; axis < 2; ++axis) {
-    const auto value = edgeValue(YGNodeStyleGetPadding, node, sides[axis], rtl);
-    padding[axis] = value.unit == YGUnitPoint ? value.value :
-      value.unit == YGUnitPercent ? value.value * inlineSize * 0.01 : 0;
-  }
+  padding[0] = cssEdgeLength(right, inlineSize);
+  padding[1] = cssEdgeLength(bottom, inlineSize);
 }
 
 double cssEndMargin(int32_t slot, double containingWidth, bool horizontal) {
-  const auto value = edgeValue(YGNodeStyleGetMargin, gNodes[slot],
-                               horizontal ? peach_block::kRight : peach_block::kBottom, rightToLeft(slot));
-  if (value.unit == YGUnitPoint) return value.value;
-  return value.unit == YGUnitPercent ? value.value * containingWidth * 0.01 : 0;
+  const auto side = horizontal ? peach_block::kRight : peach_block::kBottom;
+  return cssEdgeLength(edgeValue(YGNodeStyleGetMargin, gNodes[slot], side, rightToLeft(slot)), containingWidth);
 }
 
 int32_t fixedContainingBlock(int32_t slot) {
@@ -6067,7 +6069,8 @@ uint32_t peach_layout_sync_children(int32_t parentSlot) {
   auto* parent = facebook::yoga::resolveRef(nodeAt(parentSlot, "sync_children"));
   gRemovedChildren.clear();
   if (!parent) return 0;
-  std::vector<facebook::yoga::Node*> desired;
+  auto& desired = gDesiredChildren;
+  desired.clear();
   desired.reserve(gChildrenInput.size());
   for (const int32_t slot : gChildrenInput) {
     auto* child = facebook::yoga::resolveRef(nodeAt(slot, "sync_children (child)"));
@@ -6084,7 +6087,8 @@ uint32_t peach_layout_sync_children(int32_t parentSlot) {
   }
   if (parent->getChildren() != desired) {
     ++gSplitShape;
-    std::vector<facebook::yoga::Node*> added;
+    auto& added = gAddedChildren;
+    added.clear();
     for (auto* child : desired) {
       auto* owner = child->getOwner();
       if (owner == parent) continue;
@@ -6695,8 +6699,8 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
                 {old[0], old[1], old[2], old[3]}});
           // only moved nodes and first frames need javascript notifications.
           if (changed || !binding.hasFrame) {
-            gReadback.push_back({slot * 4 + kOpCommitted, changed ? 1.0f : 0.0f, 0, 0, 0});
-            gReadback.back().marks = syncDirection(slot);
+            const auto marks = syncDirection(slot);
+            if (!frames) gReadback.emplace_back(slot * 4 + kOpCommitted, changed, 0, 0, 0).marks = marks;
           }
         }
         ++peach::diagnostics::tenant[kLayoutNodeFrames];

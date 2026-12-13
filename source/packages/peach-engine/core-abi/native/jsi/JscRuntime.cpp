@@ -102,25 +102,30 @@ size_t utf16ToUtf8Length(const JSChar* chars, size_t start, size_t units) {
   size_t i = start;
 #if defined(__aarch64__)
   const auto* u16 = reinterpret_cast<const uint16_t*>(chars);
-  const uint16x8_t highMask = vdupq_n_u16(0xFF80);
+  for (; i + 16 < units; i += 16) {
+    const auto lo = vld1q_u16(u16 + i);
+    const auto hi = vld1q_u16(u16 + i + 8);
+    length += 16;
+    if (vmaxvq_u16(vorrq_u16(lo, hi)) < 0x80) continue;
+    const auto extra = [](uint16x8_t code, uint16x8_t next) {
+      // comparisons yield -1. count three bytes per surrogate, less two at each pair start.
+      const auto high = vceqq_u16(vshrq_n_u16(code, 10), vdupq_n_u16(0xD800 >> 10));
+      const auto low = vceqq_u16(vshrq_n_u16(next, 10), vdupq_n_u16(0xDC00 >> 10));
+      const auto bytes = vaddq_u16(vcgeq_u16(code, vdupq_n_u16(0x80)), vcgeq_u16(code, vdupq_n_u16(0x800)));
+      return vsubq_u16(vshlq_n_u16(vandq_u16(high, low), 1), bytes);
+    };
+    length += vaddvq_u16(vaddq_u16(extra(lo, vextq_u16(lo, hi, 1)), extra(hi, vld1q_u16(u16 + i + 9))));
+  }
 #endif
   while (i < units) {
-#if defined(__aarch64__)
-    while (i + 16 <= units) {
-      const uint16x8_t lo = vld1q_u16(u16 + i);
-      const uint16x8_t hi = vld1q_u16(u16 + i + 8);
-      if (vmaxvq_u16(vandq_u16(vorrq_u16(lo, hi), highMask)) != 0) break;
-      length += 16;
-      i += 16;
-    }
-#else
+#if !defined(__aarch64__)
     while (i + 4 <= units) {
       if (((chars[i] | chars[i + 1] | chars[i + 2] | chars[i + 3]) & 0xFF80u) != 0) break;
       length += 4;
       i += 4;
     }
-#endif
     if (i >= units) break;
+#endif
     const uint16_t code = chars[i++];
     if (code < 0x80) {
       length += 1;
@@ -172,6 +177,7 @@ void encodeUtf16AsUtf8(const JSChar* chars, size_t start, size_t units, char* ou
     uint32_t cp = chars[i++];
     if (cp < 0x80) {
       *out++ = static_cast<char>(cp);
+      while (i < units && chars[i] < 0x80) *out++ = static_cast<char>(chars[i++]);
     } else if (cp < 0x800) {
       *out++ = static_cast<char>(0xC0 | (cp >> 6));
       *out++ = static_cast<char>(0x80 | (cp & 0x3F));
@@ -408,21 +414,17 @@ std::string JscRuntime::string(JSValueRef value) const {
       ++i;
     }
     if (i == units) return result;
-    const size_t tailLength = utf16ToUtf8Length(chars, i, units);
-    const size_t totalLength = i + tailLength;
-    if (totalLength > result.size()) {
-      std::string expanded(totalLength, '\0');
-      if (i > 0) std::memcpy(expanded.data(), result.data(), i);
-      result = std::move(expanded);
-    } else {
-      result.resize(totalLength);
-    }
+    std::string expanded(i + utf16ToUtf8Length(chars, i, units), '\0');
+    conversion.setBytes(expanded.size());
+    if (i > 0) std::memcpy(expanded.data(), result.data(), i);
+    result = std::move(expanded);
     encodeUtf16AsUtf8(chars, i, units, result.data() + i);
     return result;
   }
   std::string result(JSStringGetMaximumUTF8CStringSize(text), '\0');
   auto size = JSStringGetUTF8CString(text, result.data(), result.size());
   result.resize(size ? size - 1 : 0);
+  conversion.setBytes(result.size());
   result.shrink_to_fit();
   return result;
 }

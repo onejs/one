@@ -42,7 +42,6 @@ Resolved resolve(const Input& input);
 std::pair<double, double> uikitCoefficients(double response, double dampingRatio);
 
 // swiftui's fluid spring advances position before velocity
-// (docs/ios/framework-oracle/navigation-bar-item-clock-against-the-card-clock-swiftuicore-uikitcore.md)
 inline constexpr double kFluidStepsPerSecond = 300;
 inline constexpr double kFluidStepSeconds = 1 / kFluidStepsPerSecond;
 
@@ -56,7 +55,6 @@ inline void stepFluid(double target, double stiffnessPerMass, double dampingPerM
 // an in-process uikit spring ends on the first tick where
 // hypot(displacement, damping / stiffness * velocity) falls below its
 // property's epsilon, and presents its target at rest
-// (docs/ios/framework-oracle/in-process-uikit-springs-end-on-a-combined-displacement-velocity-epsilon-animationkit.md)
 bool uikitEnded(double stiffness, double damping, double displacement, double velocity,
                 double epsilon);
 

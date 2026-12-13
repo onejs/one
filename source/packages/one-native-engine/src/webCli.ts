@@ -124,7 +124,15 @@ async function runCommand(
     iosReleaseSelection(values)
     const { nativeBuildPackages, runNativeBuild, runNativeProgram } =
       await import('./nativeRelease')
-    const { entry, runtime } = await nativeBuildPackages(root, releaseRoot, 'ios')
+    const { loadOneOptions } = await import('@one/bundler/project-options')
+    const releaseOptions = await loadOneOptions(root)
+    const { entry, runtime } = await nativeBuildPackages(
+      root,
+      releaseRoot,
+      'ios',
+      undefined,
+      releaseOptions.native !== false && releaseOptions.native.reactNative,
+    )
     const options = [...commandArgs]
     if (!values['device-app']) {
       const app = runNativeBuild(
@@ -384,11 +392,14 @@ async function runCommand(
         )
       }
     }
+    const { loadOneOptions } = await import('@one/bundler/project-options')
+    const buildOptions = await loadOneOptions(root)
     const { entry, runtime: resolvedRuntime } = await nativeBuildPackages(
       root,
       releaseRoot,
       target,
       runtime,
+      buildOptions.native !== false && buildOptions.native.reactNative,
     )
     const options = [
       ...(resolvedRuntime ? ['--runtime', resolvedRuntime] : []),
@@ -465,7 +476,12 @@ async function runCommand(
     const tools = releaseRoot ? await import('./nativeRelease') : undefined
     const installed =
       tools && releaseRoot
-        ? await tools.nativeDevPackages(root, releaseRoot, devTarget)
+        ? await tools.nativeDevPackages(
+            root,
+            releaseRoot,
+            devTarget,
+            oneOptions.native !== false && oneOptions.native.reactNative,
+          )
         : undefined
     const compiler: typeof import('peach-engine/core-abi/apple/dev') = await import(
       installed ? pathToFileURL(installed.entry).href : sourceDevCompiler.href

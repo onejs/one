@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   closeSync,
@@ -6,14 +6,17 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
   writeSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { jsonArray, jsonCount, jsonObject, jsonString } from '@one/native-engine/json'
 import {
   formatAotCoverage,
@@ -132,6 +135,80 @@ function runBunCommand(command: string, args: string[], report?: string) {
   }
 }
 
+function runBunCommandAsync(command: string, args: string[], report?: string) {
+  return new Promise<void>((resolvePromise, rejectPromise) => {
+    const child = spawn(command, args, {
+      env: { ...process.env, NODE_ENV: 'production', BUN_AOT_REPLACE_WRITTEN: '1' },
+      stdio: report
+        ? ['ignore', 'pipe', 'pipe']
+        : ['ignore', process.stderr, process.stderr],
+    })
+    const stdoutChunks: Buffer[] = []
+    const stderrChunks: Buffer[] = []
+    if (report) {
+      child.stdout?.on('data', (chunk: Buffer) => stdoutChunks.push(chunk))
+      child.stderr?.on('data', (chunk: Buffer) => stderrChunks.push(chunk))
+    }
+    child.once('error', rejectPromise)
+    child.once('exit', (status, signal) => {
+      const stdout = report ? Buffer.concat(stdoutChunks).toString('utf8') : ''
+      const stderr = report ? Buffer.concat(stderrChunks).toString('utf8') : ''
+      if (report) writeFileSync(report, stdout + stderr)
+      if (status === 0) {
+        resolvePromise()
+        return
+      }
+      if (report) {
+        const trimmedStderr = stderr.trim()
+        const trimmedStdout = stdout.trim()
+        if (trimmedStderr) process.stderr.write(trimmedStderr.slice(-8192) + '\n')
+        if (trimmedStdout) process.stderr.write(trimmedStdout.slice(-4096) + '\n')
+      }
+      rejectPromise(
+        new Error(
+          `${command} exited ${status ?? signal}${report ? ` (report: ${report})` : ''}`,
+        ),
+      )
+    })
+  })
+}
+
+function bunProgramHostCacheRoot() {
+  const buildersRoot =
+    process.env.CONTRAST_BUILDERS_ROOT?.trim() || join(homedir(), 'builders')
+  return join(buildersRoot, 'cache', 'bun-aot-programs')
+}
+
+function sha256File(path: string) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+function publishDirectoryAtomically(
+  parentDir: string,
+  targetDir: string,
+  populate: (stageDir: string) => void,
+) {
+  mkdirSync(parentDir, { recursive: true })
+  const stage = mkdtempSync(join(parentDir, '.stage-'))
+  try {
+    populate(stage)
+    try {
+      renameSync(stage, targetDir)
+    } catch (error) {
+      if (!existsSync(targetDir)) throw error
+    }
+  } finally {
+    rmSync(stage, { recursive: true, force: true })
+  }
+}
+
+function relativeInsideOrSame(root: string, target: string): string | undefined {
+  const rel = relative(root, target)
+  if (rel === '..' || rel.startsWith('../') || rel.startsWith('..\\') || isAbsolute(rel))
+    return undefined
+  return rel
+}
+
 function createBunStamper({
   work,
   compiler,
@@ -203,20 +280,7 @@ function createBunStamper({
   }
 }
 
-// an AoT image names the os, architecture and runtime it was written for, so `command` runs
-// the target runtime's own bun, under an emulator when the build host differs.
-export function compileBunProgram({
-  command,
-  entry,
-  workerEntries = [],
-  aot,
-  keepNames = false,
-  tsconfig,
-  define,
-  template,
-  outfile,
-  work,
-}: {
+type CompileBunProgramOptions = {
   command: readonly [string, ...string[]]
   entry: string
   workerEntries?: readonly string[]
@@ -227,42 +291,68 @@ export function compileBunProgram({
   template: string
   outfile: string
   work: string
-}) {
+}
+
+function bunCompileInvocation({
+  command,
+  entry,
+  workerEntries = [],
+  aot,
+  keepNames = false,
+  tsconfig,
+  define,
+  template,
+  outfile,
+  work,
+}: CompileBunProgramOptions) {
   const report = join(work, 'aot-report.log')
   const [executable, ...prefix] = command
-  runBunCommand(
-    executable,
-    [
-      ...prefix,
-      'compile',
-      entry,
-      ...workerEntries,
-      ...(aot ? ['--no-script'] : ['--no-aot']),
-      ...(keepNames
-        ? [
-            '--minify-whitespace',
-            '--minify-syntax',
-            '--keep-names',
-            '--define=process.env.NODE_ENV="production"',
-          ]
-        : ['--production']),
-      '--no-compile-autoload-dotenv',
-      '--no-compile-autoload-bunfig',
-      ...(aot ? ['--explain=json', '--metafile=' + join(work, 'aot-metafile.json')] : []),
-      ...(aot ? ['--aot-symbols'] : []),
-      ...(tsconfig ? ['--tsconfig-override=' + tsconfig] : []),
-      ...Object.entries(define).map(([key, value]) => `--define=${key}=${value}`),
-      ...(aot ? ['--aot-huge-heap'] : []),
-      '--compile-executable-path=' + template,
-      '--outfile=' + outfile,
-    ],
-    report,
-  )
-  if (aot) {
-    const coverage = readAotCoverage(readFileSync(report, 'utf8'))
-    writeFileSync(join(work, 'aot-coverage.json'), JSON.stringify(coverage))
-    console.log(formatAotCoverage(coverage))
-  }
+  const args = [
+    ...prefix,
+    'compile',
+    entry,
+    ...workerEntries,
+    ...(aot ? ['--no-script'] : ['--no-aot']),
+    ...(keepNames
+      ? [
+          '--minify-whitespace',
+          '--minify-syntax',
+          '--keep-names',
+          '--define=process.env.NODE_ENV="production"',
+        ]
+      : ['--production']),
+    '--no-compile-autoload-dotenv',
+    '--no-compile-autoload-bunfig',
+    ...(aot ? ['--explain=json', '--metafile=' + join(work, 'aot-metafile.json')] : []),
+    ...(aot ? ['--aot-symbols'] : []),
+    ...(tsconfig ? ['--tsconfig-override=' + tsconfig] : []),
+    ...Object.entries(define).map(([key, value]) => `--define=${key}=${value}`),
+    ...(aot ? ['--aot-huge-heap'] : []),
+    '--compile-executable-path=' + template,
+    '--outfile=' + outfile,
+  ]
+  return { executable, args, report }
+}
+
+function recordAotCoverage(work: string, report: string, aot: boolean) {
+  if (!aot) return
+  const coverage = readAotCoverage(readFileSync(report, 'utf8'))
+  writeFileSync(join(work, 'aot-coverage.json'), JSON.stringify(coverage))
+  console.log(formatAotCoverage(coverage))
+}
+
+// an AoT image names the os, architecture and runtime it was written for, so `command` runs
+// the target runtime's own bun, under an emulator when the build host differs.
+export function compileBunProgram(options: CompileBunProgramOptions) {
+  const { executable, args, report } = bunCompileInvocation(options)
+  runBunCommand(executable, args, report)
+  recordAotCoverage(options.work, report, options.aot)
+}
+
+export async function compileBunProgramAsync(options: CompileBunProgramOptions) {
+  const { executable, args, report } = bunCompileInvocation(options)
+  await runBunCommandAsync(executable, args, report)
+  recordAotCoverage(options.work, report, options.aot)
 }
 
 // reuses a previously compiled Bun AoT program and host template, re-stamping only the new binary's uuid.
@@ -291,21 +381,7 @@ export function reuseBunProgram({
   }
 }
 
-// the engine's stamp binds a relocatable program to the final executable's uuid.
-export function prepareBunProgram({
-  engineObject,
-  compiler,
-  sdk,
-  entry,
-  work,
-  define,
-  tsconfig,
-  aot,
-  keepNames = false,
-  workerEntries = [],
-  cacheSources,
-  sdkPath,
-}: {
+export type PrepareBunProgramOptions = {
   engineObject: string
   compiler: string
   sdk: AppleSDK
@@ -319,9 +395,15 @@ export function prepareBunProgram({
   workerEntries?: readonly string[]
   cacheSources?: string
   sdkPath?: string
-}) {
-  const template = join(work, 'template', 'PeachCoreHost'),
-    compiled = join(work, 'compiled', 'PeachCoreHost')
+}
+
+function ensureBunTemplate({
+  engineObject,
+  sdk,
+  work,
+  sdkPath,
+}: Pick<PrepareBunProgramOptions, 'engineObject' | 'sdk' | 'work' | 'sdkPath'>) {
+  const template = join(work, 'template', 'PeachCoreHost')
   mkdirSync(join(work, 'template'), { recursive: true })
   mkdirSync(join(work, 'compiled'), { recursive: true })
   const stub = join(work, 'template.c')
@@ -330,8 +412,7 @@ export function prepareBunProgram({
     .update(
       JSON.stringify([
         sdk,
-        engineObject,
-        createHash('sha256').update(readFileSync(engineObject)).digest('hex'),
+        sha256File(engineObject),
         stubSource,
         sdkPath && readFileSync(join(sdkPath, 'SDKSettings.json'), 'utf8'),
         'signed-template',
@@ -340,110 +421,223 @@ export function prepareBunProgram({
     .digest('hex')
   const templateReceipt = template + '.inputs'
   if (
-    !existsSync(template) ||
-    !existsSync(templateReceipt) ||
-    readFileSync(templateReceipt, 'utf8') !== templateKey
+    existsSync(template) &&
+    existsSync(templateReceipt) &&
+    readFileSync(templateReceipt, 'utf8') === templateKey
   ) {
-    rmSync(templateReceipt, { force: true })
-    writeFileSync(stub, stubSource)
-    // runner-toolchain-platform: darwin
-    runBunCommand('xcrun', [
-      '--sdk',
-      sdk,
-      'clang',
-      stub,
-      engineObject,
-      '-lc++',
-      '-framework',
-      'CoreFoundation',
-      '-target',
-      appleTarget(sdk, sdk === 'macosx' ? '15.0' : '18.0'),
-      '-o',
-      template,
-    ])
-    const source = macho(template)
-    const encryption = source.commands.find((command) => command.type === 0x2c)
-    if (encryption) {
-      const end = 32 + source.bytes.readUInt32LE(20)
-      source.bytes.copyWithin(encryption.at, encryption.at + encryption.size, end)
-      source.bytes.fill(0, end - encryption.size, end)
-      source.bytes.writeUInt32LE(source.commands.length - 1, 16)
-      source.bytes.writeUInt32LE(end - 32 - encryption.size, 20)
-      writeFileSync(template, source.bytes)
+    return { template, templateKey }
+  }
+  const templatesRoot = join(bunProgramHostCacheRoot(), 'templates')
+  const cachedDir = join(templatesRoot, templateKey)
+  const cachedTemplate = join(cachedDir, 'PeachCoreHost')
+  const cachedSha = join(cachedDir, 'sha256')
+  if (existsSync(cachedTemplate) && existsSync(cachedSha)) {
+    const expected = readFileSync(cachedSha, 'utf8').trim()
+    if (expected && sha256File(cachedTemplate) === expected) {
+      copyFileSync(cachedTemplate, template, constants.COPYFILE_FICLONE)
+      writeFileSync(templateReceipt, templateKey)
+      return { template, templateKey }
     }
-    // runner-toolchain-platform: darwin
-    runBunCommand('codesign', ['--force', '--sign', '-', template])
-    writeFileSync(templateReceipt, templateKey)
   }
-  const program = join(work, 'program')
-  const programReceipt = join(work, 'program.inputs')
-  const symbolReceipt = join(work, 'aot-symbols.json')
-  const needsStamperSymbols = aot && sdk !== 'macosx'
-  const programKey =
-    cacheSources &&
-    createHash('sha256')
-      .update(
-        JSON.stringify([
-          sdk,
-          aot,
-          keepNames,
-          define,
-          entry,
-          workerEntries,
-          tsconfig,
-          process.cwd(),
-        ]),
-      )
-      .update(readFileSync(import.meta.path))
-      .update(readFileSync(compiler))
-      .update(readFileSync(template))
-      .update(
-        JSON.stringify(
-          [
-            entry,
-            ...workerEntries,
-            ...(tsconfig ? [tsconfig] : []),
-            ...readdirSync(cacheSources, { recursive: true, withFileTypes: true })
-              .filter((file) => file.isFile())
-              .map((file) => join(file.parentPath, file.name))
-              .sort(),
-          ].map((file) => [
-            file,
-            createHash('sha256').update(readFileSync(file)).digest('hex'),
-          ]),
-        ),
-      )
-      .digest('hex')
-  if (
-    programKey &&
-    existsSync(program) &&
-    (!needsStamperSymbols || existsSync(symbolReceipt)) &&
-    existsSync(programReceipt) &&
-    readFileSync(programReceipt, 'utf8') === programKey
-  ) {
-    const symbols = needsStamperSymbols
-      ? readProgramSymbols(JSON.parse(readFileSync(symbolReceipt, 'utf8')))
-      : undefined
-    return reuseBunProgram({ work, compiler, aot, symbols })
-  }
-  rmSync(programReceipt, { force: true })
-  rmSync(join(work, 'identity-stamp'), { force: true })
-  compileBunProgram({
-    command: [compiler],
-    entry,
-    workerEntries,
-    aot,
-    keepNames,
-    tsconfig,
-    define,
+  rmSync(templateReceipt, { force: true })
+  writeFileSync(stub, stubSource)
+  // runner-toolchain-platform: darwin
+  runBunCommand('xcrun', [
+    '--sdk',
+    sdk,
+    'clang',
+    stub,
+    engineObject,
+    '-lc++',
+    '-framework',
+    'CoreFoundation',
+    '-target',
+    appleTarget(sdk, sdk === 'macosx' ? '15.0' : '18.0'),
+    '-o',
     template,
-    outfile: compiled,
-    work,
+  ])
+  const source = macho(template)
+  const encryption = source.commands.find((command) => command.type === 0x2c)
+  if (encryption) {
+    const end = 32 + source.bytes.readUInt32LE(20)
+    source.bytes.copyWithin(encryption.at, encryption.at + encryption.size, end)
+    source.bytes.fill(0, end - encryption.size, end)
+    source.bytes.writeUInt32LE(source.commands.length - 1, 16)
+    source.bytes.writeUInt32LE(end - 32 - encryption.size, 20)
+    writeFileSync(template, source.bytes)
+  }
+  // runner-toolchain-platform: darwin
+  runBunCommand('codesign', ['--force', '--sign', '-', template])
+  writeFileSync(templateReceipt, templateKey)
+  const templateHash = sha256File(template)
+  publishDirectoryAtomically(templatesRoot, cachedDir, (stage) => {
+    copyFileSync(template, join(stage, 'PeachCoreHost'), constants.COPYFILE_FICLONE)
+    writeFileSync(join(stage, 'sha256'), templateHash)
   })
+  return { template, templateKey }
+}
+
+function computeProgramCacheKey({
+  sdk,
+  aot,
+  keepNames,
+  define,
+  entry,
+  workerEntries,
+  tsconfig,
+  cacheSources,
+  compiler,
+  templateKey,
+}: {
+  sdk: AppleSDK
+  aot: boolean
+  keepNames: boolean
+  define: Record<string, string>
+  entry: string
+  workerEntries: readonly string[]
+  tsconfig?: string
+  cacheSources?: string
+  compiler: string
+  templateKey: string
+}): { key: string; shareable: boolean } | undefined {
+  if (!cacheSources) return undefined
+  const resolvedEntry = resolve(entry)
+  const aotRoot = dirname(resolvedEntry)
+  const resolvedWorkers = workerEntries.map((file) => resolve(file))
+  const resolvedTsconfig = tsconfig ? resolve(tsconfig) : undefined
+  const resolvedSources = resolve(cacheSources)
+  const fileSet = new Set<string>([
+    resolvedEntry,
+    ...resolvedWorkers,
+    ...(resolvedTsconfig ? [resolvedTsconfig] : []),
+  ])
+  for (const file of readdirSync(resolvedSources, {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    if (file.isFile()) fileSet.add(resolve(join(file.parentPath, file.name)))
+  }
+  const files = [...fileSet].sort()
+  const shareable =
+    relativeInsideOrSame(aotRoot, resolvedSources) !== undefined &&
+    files.every((file) => relativeInsideOrSame(aotRoot, file) !== undefined)
+  const sortedDefine = Object.entries(define).sort(([a], [b]) => a.localeCompare(b))
+  const label = (file: string) =>
+    shareable ? relativeInsideOrSame(aotRoot, file)! : file
+  const key = createHash('sha256')
+    .update(
+      JSON.stringify([
+        'bun-aot-program-v1',
+        sdk,
+        aot,
+        keepNames,
+        sortedDefine,
+        label(resolvedEntry),
+        resolvedWorkers.map(label),
+        resolvedTsconfig ? label(resolvedTsconfig) : null,
+        templateKey,
+        ...(shareable ? [] : [process.cwd()]),
+      ]),
+    )
+    .update(readFileSync(import.meta.path))
+    .update(readFileSync(compiler))
+    .update(JSON.stringify(files.map((file) => [label(file), sha256File(file)])))
+    .digest('hex')
+  return { key, shareable }
+}
+
+const optionalAotArtifacts = ['aot-coverage.json', 'aot-metafile.json'] as const
+
+function restoreSharedProgram({
+  programKey,
+  work,
+  program,
+  programReceipt,
+  symbolReceipt,
+  aot,
+  needsStamperSymbols,
+  compiler,
+}: {
+  programKey: string
+  work: string
+  program: string
+  programReceipt: string
+  symbolReceipt: string
+  aot: boolean
+  needsStamperSymbols: boolean
+  compiler: string
+}) {
+  const cachedDir = join(bunProgramHostCacheRoot(), 'programs', programKey)
+  const manifestPath = join(cachedDir, 'manifest.json')
+  const cachedProgram = join(cachedDir, 'program')
+  if (!existsSync(manifestPath) || !existsSync(cachedProgram)) return undefined
+  let manifest: unknown
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  } catch {
+    return undefined
+  }
+  if (!jsonObject(manifest) || !jsonString(manifest.programSha256)) return undefined
+  if (sha256File(cachedProgram) !== manifest.programSha256) return undefined
+  const cachedSymbols = join(cachedDir, 'aot-symbols.json')
+  let symbols: BunProgramSymbol[] | undefined
+  if (aot) {
+    if (!existsSync(cachedSymbols)) return undefined
+    let parsedSymbols: unknown
+    try {
+      parsedSymbols = JSON.parse(readFileSync(cachedSymbols, 'utf8'))
+    } catch {
+      return undefined
+    }
+    if (
+      !jsonObject(parsedSymbols) ||
+      parsedSymbols.programSha256 !== manifest.programSha256
+    )
+      return undefined
+    const validated = readProgramSymbols(parsedSymbols)
+    if (needsStamperSymbols) symbols = validated
+    copyFileSync(cachedSymbols, symbolReceipt, constants.COPYFILE_FICLONE)
+  }
+  copyFileSync(cachedProgram, program, constants.COPYFILE_FICLONE)
+  for (const name of optionalAotArtifacts) {
+    const cachedFile = join(cachedDir, name)
+    if (existsSync(cachedFile)) {
+      copyFileSync(cachedFile, join(work, name), constants.COPYFILE_FICLONE)
+    }
+  }
+  writeFileSync(programReceipt, programKey)
+  console.error(`[bun-program] host cache hit ${programKey.slice(0, 12)}`)
+  return reuseBunProgram({ work, compiler, aot, symbols })
+}
+
+function finalizeCompiledBunProgram({
+  work,
+  compiler,
+  sdk,
+  aot,
+  template,
+  compiled,
+  program,
+  programReceipt,
+  symbolReceipt,
+  cache,
+}: {
+  work: string
+  compiler: string
+  sdk: AppleSDK
+  aot: boolean
+  template: string
+  compiled: string
+  program: string
+  programReceipt: string
+  symbolReceipt: string
+  cache?: { key: string; shareable: boolean }
+}) {
   const image = macho(compiled),
     section = image.section('__BUN', '__bun')
   const programAddress = section.address,
     bytes = image.bytes.subarray(section.offset, section.offset + section.size)
+  const programSha256 = createHash('sha256').update(bytes).digest('hex')
   let symbols: BunProgramSymbol[] | undefined
   if (aot) {
     // runner-toolchain-platform: darwin
@@ -463,15 +657,36 @@ export function prepareBunProgram({
       symbols.some(({ offset }) => offset < 0 || offset >= bytes.length)
     )
       throw new Error('Bun compiler did not emit valid JavaScript symbols')
-    if (sdk === 'macosx' || programKey) {
-      const programSha256 = createHash('sha256').update(bytes).digest('hex')
+    if (sdk === 'macosx' || cache) {
       writeFileSync(symbolReceipt, JSON.stringify({ programSha256, entries: symbols }), {
         mode: 0o600,
       })
     }
   }
   writeFileSync(program, bytes)
-  if (programKey) writeFileSync(programReceipt, programKey)
+  if (cache) {
+    writeFileSync(programReceipt, cache.key)
+    if (cache.shareable) {
+      const programsRoot = join(bunProgramHostCacheRoot(), 'programs')
+      publishDirectoryAtomically(programsRoot, join(programsRoot, cache.key), (stage) => {
+        copyFileSync(program, join(stage, 'program'), constants.COPYFILE_FICLONE)
+        if (aot && existsSync(symbolReceipt)) {
+          copyFileSync(
+            symbolReceipt,
+            join(stage, 'aot-symbols.json'),
+            constants.COPYFILE_FICLONE,
+          )
+        }
+        for (const name of optionalAotArtifacts) {
+          const sourceFile = join(work, name)
+          if (existsSync(sourceFile)) {
+            copyFileSync(sourceFile, join(stage, name), constants.COPYFILE_FICLONE)
+          }
+        }
+        writeFileSync(join(stage, 'manifest.json'), JSON.stringify({ programSha256 }))
+      })
+    }
+  }
   return {
     program,
     stamp: createBunStamper({
@@ -483,4 +698,117 @@ export function prepareBunProgram({
       symbols: sdk === 'macosx' ? undefined : symbols,
     }),
   }
+}
+
+function beginPrepareBunProgram(options: PrepareBunProgramOptions) {
+  const {
+    engineObject,
+    compiler,
+    sdk,
+    entry,
+    work,
+    define,
+    tsconfig,
+    aot,
+    keepNames = false,
+    workerEntries = [],
+    cacheSources,
+    sdkPath,
+  } = options
+  const compiled = join(work, 'compiled', 'PeachCoreHost')
+  const { template, templateKey } = ensureBunTemplate({
+    engineObject,
+    sdk,
+    work,
+    sdkPath,
+  })
+  const program = join(work, 'program')
+  const programReceipt = join(work, 'program.inputs')
+  const symbolReceipt = join(work, 'aot-symbols.json')
+  const needsStamperSymbols = aot && sdk !== 'macosx'
+  const cache = computeProgramCacheKey({
+    sdk,
+    aot,
+    keepNames,
+    define,
+    entry,
+    workerEntries,
+    tsconfig,
+    cacheSources,
+    compiler,
+    templateKey,
+  })
+  if (
+    cache &&
+    existsSync(program) &&
+    (!needsStamperSymbols || existsSync(symbolReceipt)) &&
+    existsSync(programReceipt) &&
+    readFileSync(programReceipt, 'utf8') === cache.key
+  ) {
+    const symbols = needsStamperSymbols
+      ? readProgramSymbols(JSON.parse(readFileSync(symbolReceipt, 'utf8')))
+      : undefined
+    return {
+      kind: 'hit' as const,
+      result: reuseBunProgram({ work, compiler, aot, symbols }),
+    }
+  }
+  if (cache?.shareable) {
+    const restored = restoreSharedProgram({
+      programKey: cache.key,
+      work,
+      program,
+      programReceipt,
+      symbolReceipt,
+      aot,
+      needsStamperSymbols,
+      compiler,
+    })
+    if (restored) return { kind: 'hit' as const, result: restored }
+  }
+  rmSync(programReceipt, { force: true })
+  rmSync(join(work, 'identity-stamp'), { force: true })
+  const command: readonly [string, ...string[]] = [compiler]
+  return {
+    kind: 'compile' as const,
+    compile: {
+      command,
+      entry,
+      workerEntries,
+      aot,
+      keepNames,
+      tsconfig,
+      define,
+      template,
+      outfile: compiled,
+      work,
+    },
+    finalize: {
+      work,
+      compiler,
+      sdk,
+      aot,
+      template,
+      compiled,
+      program,
+      programReceipt,
+      symbolReceipt,
+      cache,
+    },
+  }
+}
+
+// the engine's stamp binds a relocatable program to the final executable's uuid.
+export function prepareBunProgram(options: PrepareBunProgramOptions) {
+  const prepared = beginPrepareBunProgram(options)
+  if (prepared.kind === 'hit') return prepared.result
+  compileBunProgram(prepared.compile)
+  return finalizeCompiledBunProgram(prepared.finalize)
+}
+
+export async function prepareBunProgramAsync(options: PrepareBunProgramOptions) {
+  const prepared = beginPrepareBunProgram(options)
+  if (prepared.kind === 'hit') return prepared.result
+  await compileBunProgramAsync(prepared.compile)
+  return finalizeCompiledBunProgram(prepared.finalize)
 }

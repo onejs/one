@@ -1,5 +1,2497 @@
 ## What's changed
 
+- perf: read accessibility roles without copying or scanning every name
+- perf: skip duplicate container checks when classifying iOS layers
+- docs: say which react native apps a release builds
+- perf: skip parent layout reads for fixed scroll padding
+- fix: report end following changes when a resizing row stays in place
+- fix: fall back ONE_SERVER_URL to one.config app.url for standalone native builds
+- perf: reuse the mounted depth root when placing layer transforms
+- fix: resolve the app's worklets version from the app
+- docs: document react native release builds
+- fix: end interrupted profiler spans when the app resigns active
+- perf: batch glass visibility checks across painted layers
+- fix: resolve an app's React Native libraries from node_modules in a plain build
+- perf: avoid unused shader rebuilds and fetch scene kernels directly
+- perf: skip redundant row lookups during safe area updates
 - fix: copy resource folders such as <lang>.lproj into the app bundle
+- perf: keep the app outside the lazy dev menu overlay's suspense boundary
+- perf: track retired row layers by slot
+- perf: validate tab props on updates instead of every lifecycle event
+- perf: mount Markdown rows directly into their destination buffers
+- perf: reuse encoded attribute bytes in aligned commit payloads
+- perf: move Quick Look cache reads off the main thread
+- perf: share snapshot property tables across layer subclasses
+- perf: reuse the inline text attachment placement queue during layout
+- perf: look up scroll properties once per visible anchor viewport
+- perf: sample table pan velocity only for delivered scroll events
+- fix: drop a rewritten namespace import with no type references
+- fix: commit after one retry when a store read differs outside render
+- perf: mount AVKit with its first player
+- fix: inset Android Kotlin route screens by the safe area
+- feat: compile app Kotlin, Gradle deps and Compose views in installed Android builds
+- fix: enable GPU warmup in direct builds
+- perf: defer keyboard warmup across launch gestures
+- fix: name the config or Kotlin file that needs a source-built Android host
+- fix: generate standalone Swift routes without a package manifest
+- fix: open Android databases in app storage
+- perf: reuse mounted parent ids and sorted layer order
+- perf: compile motion expressions with fewer lookups
+- fix: reload surviving imports when source files are merged
+- fix: key module updates from the directory shared by the app and its outside modules
+- fix: read a Swift package's language mode without the pod dependency check
+- fix: compile each Swift package in the language mode its manifest names
+- docs: name the platforms that carry public/
+- fix: give native dev bundles the dev server url
+- docs: public/ images on native and native.public
+- feat: ship public/ files inside native apps
+- fix: keep fill controls out of SwiftUI leaf measurement
+- perf: share the 2 ms row capture budget with offscreen table rows
+- fix: retain both simulation poses between fixed steps
+- perf: reuse sibling ranks when ordering stacked views
+- fix: link physics when the app imports one/game/physics
+- fix: leave a swift package's test targets out of the app
+- perf: use observed bounds for pointer and scroll input
+- fix: commit a safe-area inset change at once instead of in a transition
+- fix: refresh the cache directory age when reusing native modules
+- docs: Android draws ShaderEffect children without a camera unchanged
+- fix: flatten a preserve-3d context at its root
+- perf: skip off-point style resolution and enumerator allocation during hit testing
+- fix: hold the iOS launch screen through development reloads
+- fix: exclude booted simulators from iPhone discovery
+- fix: rebuild the iOS dev app when imported Swift changes
+- fix: sample a ShaderEffect's children in the shader's own uv
+- fix: copy ShaderEffect children after their images decode and after they change
+- fix: make the document viewport scrollable for offscreen taps
+- perf: reconcile animated exits with the existing list model update
+- perf: prepare keyboard toolbar symbols during idle input warmup
+- fix: keep a bundled package entry instead of its single mapped source
+- docs: document native.app.splash, teamId and motion rotation units
+- fix: discover paired iphones and development profiles
+- docs: specify which test targets support touch gestures
+- fix: draw CSS filters on images and blends under the safe-area root
+- fix: flush concurrent source edits before bundling
+- fix: settle entrance animations before web audits
+- fix: keep web gestures active across focus changes
+- fix: match rendered button names in headless tests
+- fix: answer cross-origin test stubs and preflights
+- fix: select live diagnostics by device udid
+- docs: convert overflow uv to sample_content coordinates
+- fix: locate text in the headless render tree
+- docs: say native text starts in the CSS initial serif face
+- fix: serve bundled wasm in headless tests
+- fix: resolve framework imports in authored tests
+- perf: localize socket errors off the main thread
+- fix: show Refreshing… only for a rebuild slower than 300ms
+- feat: show Refreshing… on iOS while the dev server rebuilds an edit
+- feat: give an app without app.icon the One icon on iOS, macOS and Android
+- perf: reuse exact list membership for streaming row edits
+- perf: resolve menu rows from the mounted table hierarchy
+- feat: develop on Android with one dev --target android
+- docs: combine camera shaders and background frame processing
+- fix: say why the core refused a frame or window update
+- feat: export Tidekeep as a runnable example on each One release
+- fix: name the container and child testID in OneNativeInvalidChild
+- fix: link configured Nitro modules in Mac apps
+- fix: support macOS 26 and repair standalone starter workflows
+- fix: keep the scene's picture when only its size quality changes
+- fix: resolve host prelude imports through package exports
+- fix: prevent callback-only forms from submitting before hydration
+- fix: publish layout updates across roots before paint
+- fix: create the Mac app's Documents and Caches roots as an iOS container has them
+- perf: publish store writes from a commit's layout effects in that commit
+- fix: defer the erased Apple sign-in style helper
+- perf: erase SDK modifier branches to cut first-mount conformance scans
+- fix: measure growing list rows before paint
+- fix: tick the world on display frames
+- fix: give an intercepted slot route its own screen
+- fix: resume web list boot after reconnecting
+- perf: scan source-map words by character code
+- feat: useScreen replaces useStack, useTabs, useSplit and useDrawer
+- perf: omit dependency tracking without file watching
+- fix: pin the rebuilt bun-engine 0.2.11 package with compressed ICU
+- fix: preserve WebSocket upgrades
+- fix: keep the 0.2.10 darwin host Bun with the 0.2.11 iOS runtime
+- fix: pin bun-engine 0.2.11, which copies the AOT method table on darwin
+- fix: keep project option declarations portable
+- perf: bound exact measurement for older chat pages
+- perf: share ancestor clipping across native glass views
+- perf: skip redundant exact list measurements
+- fix: resolve React exports from the runtime package
+- fix: resolve game peer from the app
+- fix: correct portable declaration boundaries
+- fix: bound Stage test hit requests
+- fix: verify Stage hit target before test taps
+- fix: keep plain nitro imports on native modules
+- fix: repair stage tests and native icon builds
+- fix: correct the 0.2.10 engine digest for the full package
+- perf: pin bun-engine 0.2.10 (0.2.8 base) with the darwin AOT clone fix
+- perf: pin bun-engine 0.2.9 with the darwin AOT clone fix
+- perf: run the x86_64 Android compiler natively on Linux x86_64
+- fix: resolve the framework's react entries before any dev build runs
+- feat: build android-x86_64 from every host and ship its runtime
+- feat: keep focus when a phone tap lands on a control, as UIKit does
+- feat: blur a focused field when a phone tap lands outside it
+- fix: a failed link prefetch never navigates
+- feat: build Android apps on Apple silicon Macs in a Linux VM
+- docs: say how Nitro packages run and what Android costs
+- feat: build the Nitro packages an Android app imports with Gradle
+- fix: OneNativeInvalidChild names iOS.Slot, the namespace apps import
+- fix: native errors name the iOS namespace that apps import
+- docs: document Nitro packages and their platform limits
+- feat: build a Nitro package's CocoaPods dependencies from their trunk source
+- feat: compile Nitro packages an app imports from their npm source
+- feat: ship Android apps with release signing, App Bundles, OTA updates and One.Audio
+- perf: start the storage compaction thread only while a compaction is pending
+- docs: note Android runtime availability and actual APK output path
+- fix: register app.scheme in generated macOS app bundles
+- fix: build CSS in-process without self-spawning webCssBuild
+- fix: backdate ASC JWT iat and retry transient 401/5xx in iosProvisioning
+- fix: make one verify see a Stage app's render and its crashes
+- fix: start the Stage worker at the url its route chunks import
+- fix: keep a paused blur animator UIKit has not flushed
+- fix: compile requestAlwaysAuthorization only when location.alwaysAndWhenInUse is set
+- fix: keep a SwiftUI control's test id on the control only
+- feat: a web toolbar button carries its identifier as its test id
+- fix: type the web toolbar button color
+- feat: draw Stack.Toolbar header buttons on web
+- fix: keep an auto-sized menu at its trigger's size
+- fix: unblock plain Android builds for serviceDriver, physics backend, and values hooks
+- fix: a styled LinearGradient hosts its SwiftUI body instead of the bare layer
+- fix: keep tall VirtualList resize animations active across growth
+- fix: prevent stale clip-path polygon from blanking tall VirtualList rows
+- perf: pin bun-engine 0.2.8 and its darwin host Bun from one commit
+- feat: add useRouteValues and useWindowValues reactive hooks
+- fix: prune inactive Split column route bindings across detail navs
+- docs: document engine architecture in runtime.md
+- fix: refuse an iOS engine pin built from another commit than the darwin host Bun
+- fix: key prebuilt One runtimes on the Bun engine pin
+- fix: keep visible Split sidebars focused and stop detail navs from re-rendering them
+- fix: fill a menu with its trigger
+- fix: resolve the packed engine input directory per call
+- fix: let a SwiftUI Pager compose into a List row
+- fix: Mac single-line inputs center their text in the box as web inputs do
+- fix: register native Tabs, Select and Tooltip parts via context
+- fix: settle Markdown RenderedBlock when async renderer resolves before useEffect
+- perf: pin bun-engine 0.2.7 rebased on bun main
+- fix: count dependency calls in aot coverage
+- fix: Mac sidebar tab picker holds the pick until the tab commits
+- fix: map packed engine inputs to JavaScript from their new home
+- fix: refuse a background layer that carries position or size
+- fix: expand a layered background shorthand into one image list
+- fix: check traitOverrides.contains before reading sheet trait
+- fix: brand PreparedSource on web so unprepared kernels fail typecheck
+- perf: cache scene/post pipelines per GPUDevice and gate Scene.View rerenders
+- fix: keep prepareSource when compiling expr kernels on attach
+- perf: batch observeFrame, deduplicate DAG walks, and avoid expr relinking on attach
+- perf: share one GPU device across Scene and shader surfaces
+- perf: skip pending material lookups and prewarm 2d mip pipelines
+- perf: reuse resolved material WGSL across Scene renderers
+- fix: play One.Haptics in place when called on the main thread
+- fix: point moved nativeImports and reanimated-shared-transition at @one/runtime
+- feat: render Markdown blocks in the closing commit and stream them line by line
+- fix: export withAudioNative from audio/hybrid.native.ts
+- feat: implement simultaneous scroll and hold/release on web gestures
+- fix: scroll to a navigated hash target that mounts after the route commits
+- docs: drop internal host names from the benchmarks page
+- fix: point the windows release check and a Swift comment at the moved sources
+- perf: make HybridOneAudio.playerPlay async and fast-path stateless Skinned
+- fix: scroll markdown tables only sideways so Mac shows no vertical scroller beside them
+- fix: share one persistent macOS sidebar tab segmented control across tabs
+- fix: give web Markdown headings the same ids as the server renderer
+- fix: widen UI.Diff line-number gutter and wrap stacked code lines
+- fix: wrap long lines in split UI.Diff cells on Mac and web
+- fix: draw white checkmark on checked markdown checkboxes
+- perf: construct AVPlayer off the main thread in VideoPlayer
+- perf: skip inactive stateAttributes regex work and cache attribute names
+- feat: style Markdown with one stylesheet on web and native
+- docs: simplify doc titles, headings, tables, and split dialog/sheet/menu
+- docs: leave 3D status table details cell empty to match source
+- fix: resolve platform-specific siblings when specializing export-star barrels
+- docs: publish Dec 4-6 five-platform unbaked benchmark results
+- perf: precompile const style expressions, pipeline launch image decodes, and cut list mount overhead
+- fix: mount React content inside UIKit-owned views
+- fix: remove false-positive perf-query-options-in-render check
+- fix: stop OneNativeNavigationItemForwarder from clobbering headerBackVisible with SwiftUI defaults
+- fix: a hosted control follows the scheme of the view it sits in
+- fix: linear AgX output, reflection probe volumes, shared additive coverage
+- fix: expose accessibility props on standalone UIKit hosts
+- feat: tonemapped materials, View onReady and onError, vertex hook transform
+- feat: transmission, clearcoat, specular and environmentIntensity materials
+- fix: re-export shared controls from one/ui on macOS
+- fix: keep unsupported iOS subpath off native React Native modules
+- fix: VirtualList skips prefetch indices past a shrunk list
+- fix: strip Flow before syntax hooks and honor jsx loader
+- fix: forward accessibility identifier on OneNativeForm and fix pinch target id
+- fix: preserve pointer input through named iOS portals
+- fix: export SafeArea from safeAreaNative.plain.ios and resolve one/ui full entry
+- docs: migrate fenced snippets with file names to one/* subpath imports
+- perf: pass compact id map to serialize without spreading CompiledModule
+- perf: prepare sheet geometry without a temporary window mount
+- perf: compact production release module ids and drop unused DevMenuOverlay
+- perf: specialize pure package re-export barrels in oneUI
+- fix: type appState.ios.ts from appStateContract instead of inline shape
+- fix: resolve bar and tab SF Symbols synchronously through the in-process cache
+- perf: rewrite One.AppState and openShare so iOS bundles drop unused platform services
+- feat: add useCommandShortcut and let unhandled Escape leave text fields
+- fix: expose the iOS share draft store in standalone apps
+- fix: resume suspense when a new boundary wakes before commit
+- fix: remove the early bootstrap script after it runs
+- fix: resolve .web modules when registering loader client components
+- docs: publish refreshed 14-stage iOS MotionMark 1.3 benchmark receipt
+- perf: pool textarea and tap-menu buttons, guard menu primary-action churn, and move PiP audio session off main
+- fix: canonicalize Wasm runtime class names
+- fix: name the importer when an environment guard rejects a module
+- perf: resolve SF Symbol cache misses off main and warm weight interpolation
+- fix: retain entries used by aliased UIKit callbacks
+- fix: reject executable URL schemes in router navigation, Linking.open, skew recovery, and DevTools
+- fix: harden Host parsing, canonical asset headers, worker middleware, and webServer bounds
+- perf: warm video framework support off main
+- fix: preserve readZip entry filter parameter for one/skin callers
+- fix: bound native inputs and browser destinations
+- fix: enforce environment guards during bundling
+- perf: restore One SDK tree-shaking across iosNamespace re-exports and TextDecoder.decode
+- fix: frame loader responses and brand framework jsx
+- fix: reject mismatched Origin even when Sec-Fetch-Site is same-origin
+- fix: type feedback validation at the request boundary
+- fix: harden development server and mcp inputs
+- docs: align docs with shipped CSS, Android, Linux, and hybrid graphics support
+- perf: allocate request state only when used
+- fix: mount Android sheets at their measured size
+- fix: restore Android dialog touch and card bounds
+- fix: validate web VirtualList.scrollToIndex against committed items and defer while layout is pending
+- feat: add edgeSwipeWidth to UI.Pager via iOS container command
+- fix: use current offset for deferred scroll reports
+- fix: suppress child onClick on disabled Link asChild and honor prevented tabPress in AndroidTabsHost
+- fix: resolve SDK adb for Android rehearsals
+- fix: include the Android host rules in the native compiler
+- fix: bring Android controls and input to native parity
+- fix: clamp empty iOS DateField fallback within bounds and clamp iOS ProgressView share
+- fix: wait for measured list disclosure exits
+- fix: keep closed trigger Combobox hidden and harden Popover, List, Menu, and Data
+- fix: share focusTarget across Dialog and Focus.Scope and honor custom Tabs ids in ARIA links
+- fix: read hover bridge rects on every move and step NumberField by ten with Shift
+- perf: stabilize Radio input registration and MacRouteArea ref callbacks
+- fix: ship Linux desktop tests and window parity
+- fix: keep default-open selects through effect replay
+- fix: cancel stacked ContextMenu reopen frames and preserve seconds/NaN guard in DateField
+- fix: release control observers and guard disabled presses
+- fix: cancel stale Select open sync microtask and release Toast hover after outside mouse drag
+- fix: restore Linux desktop tests and window parity
+- fix: keep controls in sync through interaction changes
+- perf: stop Split from subscribing to SafeAreaFrameContext during resize and enable cssAnimate on macOS/Windows
+- fix: drive Linux native tests and restore desktop windows
+- fix: handle RTL slide/resize, modifier chords, and pointercancel in WebSplitHost
+- docs: document Menu open and defaultOpen on web
+- fix: use facing-edge trapezoid corridor and outside-click dismissal in trackHoverBridge
+- fix: leave platform chords alone and bring forms, sliders, tabs and toolbars to Base UI parity
+- fix: skip disabled triggers and wire onBlur in Menubar, and honor autofocus in Focus.Scope
+- fix: preserve modifier clicks on web Markdown links and keep native Markdown chunk memos stable
+- perf: stop Scroll from recreating ResizeObserver, wheel listeners, and native scroll observers on inline callback changes
+- fix: place popups before their first frame and stop popup flicker and hover leaks
+- perf: memoize AppKitTabsHost sidebarHeader so MacTabsSplitContext stays stable
+- perf: stop empty Toast viewports and closed Dialogs from subscribing to window resizes
+- perf: stop One.UI.Diff from re-rendering on every window resize tick
+- fix: polish Accordion data-closed, Swipeable tap reflows, Split Redirect, and Zoom source churn
+- fix: preserve authored transforms and avoid ref/subscription churn in web motionProps
+- perf: avoid rebuilding native Menu/ContextMenu on unchanged re-renders and support range/vertical Slider on iOS
+- fix: keep overlay focus, Escape and the page lock with the layer that owns them
+- fix: harden native macOS/iOS Tooltip, Popover and Toast parity
+- feat: open One.UI.Menu and ContextMenu as native AppKit menus
+- feat: add Purchases manage subscriptions and introPrice, fix delayed :active
+- fix: render One.LaunchScreen.Cover from bundled assets on plain iOS
+- fix: cancel WebView navigation task on teardown and guard Dawn unconfigure
+- perf: settle ExactList offscreen remeasurement after live resize
+- fix: link WebGPU for reachable canvas contexts
+- fix: close open popups when a press lands in a frame
+- fix: let a long sheet scroll through itself in Safari
+- fix: send a click held during deferred hydration once, after it settles
+- fix: expand CSS animation shorthands
+- fix: restore controlled forms after change handlers
+- fix: preserve initialization in CommonJS wrappers
+- fix: keep both popup anchors on a trigger that opens a menu and a tooltip
+- docs: clarify Android builds and React scheduling
+- fix: match App Store profiles to local signing identities
+- perf: reuse native link inputs across One JS edits
+- perf: pack simulator startup code
+- fix: let a sheet taller than the screen scroll through itself
+- perf: defer swiftui and remove eager startup work
+- fix: accept the appearance override in the headless iOS host
+- fix: serve the dev status probe before loading native tools
+- perf: restore the standalone route style bootstrap
+- perf: omit native stack handling from web
+- perf: shorten the web route startup path
+- perf: use menu anchors without a popup store
+- perf: defer opening response files until read
+- fix: expand the list style shorthand
+- fix: reuse native links for apps without webgpu
+- perf: commit a ready web route in its press, each new route suspends alone
+- fix: size standalone Forms from their scroll geometry
+- fix: keep swipe action callbacks active with their row
+- perf: prefetch a web route's stylesheets without applying them
+- feat: web tabs with lazy: false mount once the page is idle
+- fix: keep handle class registration in WebAssembly guests
+- perf: send static response headers before any disk work
+- fix: register WASI class names through OneSDKTable protocol
+- perf: resolve each served file once on the node server
+- fix: release a gesture mount when its ref detaches with null
+- fix: drop the cross-axis scroll indicator on iOS
+- fix: follow a list's end again when an anchored change lands the reader on it
+- fix: pack one without v3 paths and give release builds a host-sized grant
+- fix: start every Bun child through one helper, enforced by lint
+- fix: drop v3 branding from shipped tool text
+- fix: run every self-spawned script as Bun from the installed binary
+- fix: open a context menu at the press inside a filtered or transformed ancestor
+- fix: preserve segmented picker selection until delivery
+- fix: expose SwiftUI collection identifiers on their viewports
+- fix: parse jsx in .js modules for native aot
+- perf: yield offscreen list measurement during scroll input
+- fix: retain the last iOS lifecycle state across journal wrap
+- feat: measure loaded virtual list rows at their real width
+- fix: measure new visible rows in their first layout
+- fix: release the newest preview commit whose native build support is stored
+- fix: reuse native tabs for links opened from sheets
+- fix: run native dev bundles through Bun's CLI from the installed binary
+- fix: measure inserted rows before moving the visible list
+- feat: report the js sampled inside each telemetry stall
+- perf: report a value spring finished when its motion has settled
+- fix: preserve the native scroll spring at a stationary list end
+- fix: stop declaring app tracking for every iOS app
+- fix: preserve updates scheduled during a commit
+- perf: load react devtools only when the project installs it
+- fix: keep closing list details clipped through removal
+- fix: compose interactive glass with its children
+- feat: expose GestureEvent.source across web and native gesture recognizers
+- feat: add Values.decay native kernel and web sampler
+- fix: reveal an appended row from the list's old end
+- fix: keep wheel dispatch out of the light web gesture core
+- feat: add unified trackpad wheel pan and cursor-anchored pinch in gesture_arena
+- fix: share the deferred native revision parameter
+- perf: bundle the Fast Refresh runtime directly
+- fix: keep server runtime style buckets in precedence order
+- perf: limit device SDK bindings to used route APIs
+- fix: measure content-sized forms from their rows
+- fix: hold the reader when list chrome changes during a prepend
+- fix: preserve native chat anchors and report end following
+- fix: drop a styled web markdown's trailing block margin
+- fix: pin the painted list extent during resize retargets
+- feat: drive VirtualList motion from committed geometry
+- perf: load deferred Swift packages off the main thread
+- perf: share syntax highlighting across web and native
+- fix: restore shared webview with sdk resolution
+- fix: accept list prefetch hints in headless iOS
+- feat: add shared webview control
+- fix: keep reparented views attached when OneNativeGlass or SwiftUI unmounts them
+- feat: render camera and model motion blur
+- feat: retain presence exits outside layout
+- feat: add camera depth of field
+- feat: integrate shadowed volumetric fog
+- fix: preserve scanner scopes across streamed lines
+- feat: render rectangular area lights
+- fix: mark the EdgeFade stylesheet as web-only
+- fix: restore the hosted iOS WebView export
+- feat: render skyboxes, atmosphere and reflection probes
+- feat: provide water, ocean and volume materials
+- perf: package one CSS tokenizer
+- feat: simulate and draw GPU particles
+- docs: report thinned ios download sizes
+- perf: splice system color edits in source order
+- fix: keep the exact control catalog type exports
+- feat: make one/ui the control catalog
+- feat: expose camera rays to display effects
+- feat: locate overflow and clipped text in verify
+- feat: show rendered accessibility near failed checks
+- fix: select the pinned Bun at source build boundaries
+- feat: verify static routes and dynamic samples
+- docs: clarify benchmark summary, MotionMark and agent times
+- feat: add native skeletal animation
+- feat: filter authored tests by name
+- perf: parse route stylesheets only when joining
+- feat: draw TypeGPU instance placements
+- feat: draw custom HDR and display effects
+- feat: add opt-in jolt physics
+- feat: add camera look and ambient occlusion passes
+- feat: add spatial audio on web
+- feat: render ordered cameras into sampled targets
+- fix: keep One's package registration out of the service module
+- fix: keep shader declarations portable
+- feat: one/game/inspector live entity and component panel
+- feat: Debug line, ray, box, sphere, axes and grid gizmos
+- feat: render blended materials after opaques
+- feat: Scene.prefab and Scene.Instance spawn glTF hierarchies
+- feat: support material and glTF textures
+- fix: follow and fly controls use the engine +z forward convention
+- feat: follow and fly camera controllers; Scene as a module namespace
+- fix: answer the input op in the browser preview world host
+- feat: keyboard, gamepad and action input through Input
+- perf: compress the vendored Oxc compiler
+- fix: send the Mac glass container a typed record
+- fix: keep JSX runtime aliases during the client relink
+- fix: run PostCSS workers from the compiled CLI
+- fix: run the built-in type checker in Bun mode
+- fix: run on-disk build helpers in Bun mode
+- fix: glide on-screen rows when a web list follows its end instead of jumping
+- fix: emit web asset metadata in stable order
+- fix: keep a styled web markdown table at its given font size
+- fix: draw web markdown table cell dividers in the table's border color
+- fix: hold the web sidebar's slid-out frame until it is removed
+- fix: keep content gliding past the web split detail edge visible while the sidebar slides
+- perf: trim UIKit window-move, progress bar, and mount/retire work
+- fix: stream markdown image rows whole instead of resizing as each image arrives
+- feat: light scenes with the sky through Scene.EnvironmentLight
+- feat: slide the web split sidebar by transform when it hides or shows
+- perf: keep measured frame interval across navigations and stop yielding an extra frame after native prep
+- fix: export the shared presentation appearance helper
+- fix: scope native source exports to workspace packages
+- docs: require a GPU and forbid fallback renderers
+- perf: preserve package tree shaking in web builds
+- perf: skip the Swift package URL resource lookup
+- fix: use the display refresh interval for the frame clock
+- fix: sample the current live resize viewport
+- fix: type the deferred hydration mode as paint or intent
+- fix: hide the web split back button when the screen sets headerBackVisible false
+- perf: apply browser motion from the published value
+- perf: serve generated HTML without rebuilding the request
+- perf: let a resumed transition slice use the rest of its display frame
+- perf: read placement metadata without rebuilding mount nodes
+- perf: keep sdk binding selection active
+- fix: page and anchor older history on web wheel scroll
+- docs: drop the app screenshot from how it works
+- perf: check the native scheduler yield every 16th unit of work
+- feat: restore and document web hydration modes
+- docs: tighten getting started prose
+- docs: replace the stage-one engine plan with the approved engine plan
+- fix: invert the perspective view offset in Scene.ray
+- fix: mount portable iOS glass children at their own frames
+- fix: restore ocean shading and scale display colors by exposure
+- fix: restore baked startup for virtualized lists
+- fix: key cached shadow bounds by cascade count
+- feat: phase 1 ECS engine with a shared C++ frame core
+- fix: cache worker chunks in content-addressed folders
+- fix: keep one presentation appearance helper
+- fix: restore TypeScript routes after Swift navigation
+- fix: generate Swift-owned routes during Apple app builds
+- fix: link browser worker URLs in SSR
+- fix: stop erasing opaque SwiftUI types in native control builds
+- perf: split production worker imports
+- fix: keep the client bundle linked
+- fix: keep dismissed sheet backdrops transparent
+- fix: publish the private preview every three hours
+- fix: reuse Apple runtimes across compatible Xcode versions
+- fix: declare portable globals in fresh apps
+- fix: emit filesystem-safe server chunk names
+- feat: route game input through world camera entities
+- fix: resolve Nitrogen from the native build tools
+- fix: honor CSS color schemes in native subtrees
+- perf: load the game renderer with the first view that draws
+- fix: map bootstrap preloads after the client rewrite
+- perf: link WebGPU for apps that use CSS blend modes
+- fix: fingerprint rewritten client assets
+- fix: fingerprint bundled browser workers
+- perf: compress spa documents alongside server linking
+- fix: report unsupported SwiftUI enum props before native
+- fix: keep visible rows filled when list keys change
+- feat: add standard surfaces and gltf attributes
+- perf: reuse route elements across navigation updates
+- fix: register loader jsx client modules reached through dynamic imports
+- fix: inline the extracted style sheet with inlineLayoutCSS
+- fix: publish late game resources to native renderer
+- perf: keep the skin sound player out of apps without a skin
+- fix: close unused static response bodies
+- fix: show individual build diagnostics in the CLI
+- fix: mount iOS glass content inside its effect view
+- fix: verify native bundle entries by their canonical path
+- docs: update brand yellow in examples
+- fix: update dev menu brand yellow
+- fix: preserve native tool errors in the installed cli
+- fix: load dotenv from the selected project
+- fix: draw the iOS Input with its skin role like the web part
+- fix: render loader failures without reloading the page
+- perf: keep streamed markdown blocks mounted
+- fix: compile source-built Android apps ahead of time
+- fix: remove split and sidebar-tab dividers and tighten Mac sidebar tabs
+- fix: stop starting compiled runtime before window attach and remove CPU-heavy page touching
+- perf: serve scripts and json without a charset
+- perf: prepare a pressed link's route at touch down
+- perf: precompress SPA documents at build time
+- perf: prepare a web tab's route as a link to it would be
+- feat: mark Android apps profileable by the shell
+- docs: correct the helper reference pages against the router
+- perf: precompress web assets from 256 bytes
+- perf: inline route stylesheets under 4 KiB into the document
+- fix: handle empty stylesheet without runtime CSS compiler and keep compiler for style()
+- perf: compress what a document loads before input at brotli's best
+- fix: leave catch-all route paths to Bun's resolver
+- perf: commit a web tab press in its click
+- perf: prune unused WebGPU, ICU, media, clipboard, and runtime CSS via link set
+- perf: eliminate iPad first-frame list band and local image decode waterfall
+- perf: eliminate cold-launch stalls and redundant bundle work on iOS
+- perf: start compiled iOS apps early before scene delivery
+- perf: parallelize cold startup prefetch and defer fetch/reanimated/svgpath
+- perf: prefetch __TEXT,__bun and prewarm iOS host context at launch
+- perf: prune unused web and One services on RN-compat iOS builds
+- perf: keep One link-set pruning for RN compatibility and app native modules
+- perf: leave One's own components out of the web React Compiler
+- perf: load the value engine only with a skin spring or a zoom
+- perf: load Dialog's sheet parts with the first popup presented as a sheet
+- perf: resolve plain source files from directory listings
+- docs: correct the dev tools, native build and graphics guides
+- perf: resolve every web One.X read to its defining module
+- docs: correct the native and game pages
+- fix: declare the web globals every target runs in the portable app types
+- docs: correct the native capabilities, graphics, Stage and benchmark pages
+- docs: correct the code, controls, disclosure, overlay and list pages
+- perf: reuse unchanged iOS Simulator executables
+- docs: add the iPad Crypto 5k launch and memory rows
+- docs: say which shader effects each platform draws
+- perf: load the grammar highlighter when code first renders
+- perf: specialize one/* subpath imports and type-asserted One reads
+- docs: correct the testing, FAQ, status and features pages
+- docs: correct the skew protection, CSS, dark mode, auth, linking and image guides
+- fix: raise the macOS test app before a physical click
+- docs: correct the hook reference pages against the router
+- docs: mark which services each platform really lacks
+- fix: declare networking globals in the portable app preset
+- fix: install pinned Stage support for standalone apps
+- docs: say where storage through zoom transitions really run
+- docs: say where quick actions through speech synthesis really run
+- docs: describe how One.iOS stacks, lists, groups and controls are really hosted
+- docs: make the iOS widget, chart, media and presentation pages match the code
+- docs: correct the component reference pages against the router
+- docs: correct the configuration, environment and one build, dev and serve pages
+- docs: correct the data, markdown and common issues pages
+- docs: correct the routing pages and deployment guides against the server
+- docs: correct the upgrade, TypeScript and app model pages against the CLI and types
+- docs: describe the new color support and the long-word gap in the styling reference
+- feat: one check reports React Native names, dropped keywords and ignored at-rules
+- docs: correct data scanner, database, device and device attestation platform facts
+- docs: say which calendar, camera, clipboard, contacts and crypto features each platform has
+- docs: render the CLI reference from command help
+- docs: say where passkeys through purchases really run
+- fix: name iOS bundles after the configured app
+- fix: check docs against the installed framework
+- docs: say where audio, auth, background, barometer, battery and brightness really run
+- docs: correct adaptive, Android, app icon, info, intents, state and tracking pages
+- docs: say where maps, network, notifications and sensors really run
+- fix: keep one route export in the iOS entry
+- perf: preserve iOS link-set pruning for app native modules and RN-compat builds
+- fix: size ipad form sheets to fitted dialog content
+- fix: resolve adaptive dialogs on iOS by width, and fit sheets to the whole panel
+- docs: make the native config examples type-check and state the lead claim in the intro
+- fix: select the router proxy for the iOS route export
+- fix: restore standalone native development
+- perf: generate module source maps only when read
+- fix: content-hash precompiled style sheet ids for OTA portability
+- perf: resolve web platform files from directory listings
+- perf: precompress web assets beside the server bundle
+- fix: plain cd after one create, and one export says what it wrote
+- perf: create the drawing text segmenter on first use
+- fix: say what a native build is doing and name what it built
+- perf: trim native entry barrel imports and lazy-load iOS dev menu
+- perf: precompile iOS static style() rules and appearance CSS to pcss
+- feat: one <command> --help lists each option with what it does
+- perf: load the web command table after the first route
+- fix: accept one check --target again
+- docs: make the starter's agent instructions match what One ships
+- docs: add the iPad heavy-list launch rows and the current CSS WPT grade
+- docs: state the strict service count, current Tailwind grade and Pokedex turn caps
+- fix: break web dev server type inference cycle
+- docs: make the media, file and effect API pages match what each platform ships
+- fix: open a cold iOS simulator for installed development
+- docs: say which platforms keep-awake through location really run on
+- fix: square Linux window corners over the core surface
+- feat: unified Linux title bar with env(titlebar-area-*)
+- docs: date the Pokedex agent benchmark run
+- docs: give every benchmark row its device, build and date
+- docs: add a styling reference generated from the native engine for agents, the site and the factory
+- fix: read the engine's logical and border-side tables exactly in the capability manifest
+- fix: one dev says so when the folder has no routes
+- fix: keep manual popovers and native entries out of the Linux window
+- fix: fade the web split divider to a faint hairline
+- perf: commit already-loaded zero-loader routes synchronously and flush Mac split navigations
+- fix: use native nested scrolling in Android sheets
+- fix: tell a newcomer when there is no build to serve or no app to build
+- docs: describe the quick start by what it now covers
+- fix: keep JSX-generated React imports external
+- fix: unify cross-platform shader caching, macOS secondary window shaders, and bundled asset URLs
+- docs: rewrite the quick start and installation pages around the first hour
+- perf: parse each route stylesheet once when joining
+- fix: say what is wrong with a bad argument instead of printing every option
+- perf: optimize installed swift and icu
+- fix: export the desktop size class on Mac
+- fix: defer text focus until ios presentation finishes
+- fix: declare native bridge peers for CDN builds
+- fix: keep standalone ios service imports native
+- perf: prioritize missing visible list rows before overscan
+- fix: resolve the iOS route export explicitly
+- fix: tolerate percent-encoded loader delimiters and update v3 benchmarks
+- fix: forward swiftui slider editing changes
+- fix: recommit routes uncovered by intercepted sheets
+- fix: long menus stay on screen and scroll
+- fix: serve byte ranges for native dev assets
+- fix: request component-encoded loader assets on Workers
+- fix: share the ios app exports between hosts
+- fix: lower compatibility aot cycles without mutating inputs
+- fix: resolve runtime router exports from a standalone install
+- fix: surface failed native hot builds until the app compiles
+- fix: restore standalone ios namespace parity
+- feat: open native development apps from the installed CLI
+- fix: keep engine source out of the released web CLI
+- docs: drop the sync library, hide the native compiler, add Windows and run steps
+- perf: reuse the dev graph on body edits
+- fix: share the ios namespace between hosts
+- fix: use project identity for installed Apple apps
+- perf: ship the slim native compiler on current main
+- feat: one dev --target ios-simulator opens the app against the dev server
+- fix: honor tabs headers on iOS stack roots
+- perf: defer web route transitions and streamline initial rendering
+- fix: align Linux bundle and rehearsal with the merged runtime
+- fix: glass content stacks above its effect on ios
+- perf: scale prerender for larger sites
+- perf: reserve cpu headroom for prerender workers
+- perf: scale static generation across bun processes
+- perf: parallelize web compilation and prerender writes
+- perf: reduce cold web dev compilation work
+- fix: resolve native React from the app and installed compiler
+- fix: use Chrome for Testing for managed web checks
+- fix: provision a browser for standalone verification
+- fix: keep native support downloads quiet
+- fix: unify CLI help and usage errors
+- fix: make the starter exportable and testable
+- fix: make first-run CLI results easy to read
+- fix: verify web without a project browser dependency
+- perf: shrink navigation state and skip unchanged mount updates
+- perf: keep streaming markdown lists anchored
+- feat: wire installed Windows x64 runtime releases
+- perf: overlap type checking and trim AST work
+- perf: shorten web dev dependency discovery
+- perf: shorten cold web development bundling
+- fix: keep generated JSX imports in the dev graph
+- perf: shorten web startup and layout hydration
+- fix: protect SVG renderer bytes and preserve viewport styles
+- fix: render scheme bootstrap scripts only into server html
+- perf: ship the native compiler without sharp
+- feat: build installed apps for Linux x86_64
+- perf: skip intrinsic sizing when creating a Mac button
+- perf: reuse transforms with single-file source maps
+- perf: reuse React transforms across worktrees
+- perf: defer optional router and markdown code
+- perf: reuse Swift package links across worktrees
+- fix: run generation and updates in installed one
+- perf: bundle native compiler helpers and drop app pins
+- perf: trim default web navigation and skin bundles
+- perf: speed up standalone cli startup
+- perf: parallelize cold web dev compilation
+- fix: ship the web package without required dependencies
+- perf: remove babel from react compilation
+- perf: load the native file picker on first use
+- fix: preserve accessibility on rendered iOS menu triggers
+- fix: check React Compiler diagnostics for the selected platform
+- fix: keep iOS images out of hit testing
+- perf: bound cold loader and link prefetch results
+- perf: update web list heights incrementally
+- fix: present QuickLook gallery immediately and reuse URLCache
+- fix: pack protected native compiler inputs
+- perf: skip gallery parsing for markdown without image syntax
+- perf: send Mac table rows only when the model changes
+- fix: release web row measurements when items leave the list
+- docs: show how to publish signed iOS module updates
+- fix: use workspace roots for iOS updates and transform caching
+- fix: publish static exports after the entire build validates
+- fix: resolve native compiler and runtime from the same release
+- fix: preserve redirects and round-trip loader route paths
+- fix: recover web builds from CDN skew
+- fix: preserve native One values in SkinShader uniforms
+- feat: app block in one.config.ts read through One.AppInfo on every platform
+- fix: name web chunks by hash alone
+- fix: the web renderer names every svg presentation attribute dashed
+- fix: clamp iOS table list visible and windowed row indices to item count
+- feat: export App Store-eligible iOS builds with --app-store
+- fix: sign App Store exports with a listed, manually managed profile
+- fix: answer listItemFrame in the headless iOS host
+- fix: register visible content scroll views on SwiftUI NavigationSplitView and NavigationStack hosts
+- fix: popup flushes commit One DOM roots, and a shared popup glides from its offset to the anchor it leaves
+- feat: Popover presents natively on macOS, and a pressed shared popover follows the pointer to sibling triggers
+- feat: add data-to-render perf guidance and one check render warnings
+- perf: decide keyed placement in reconcile and skip unchanged leaf hosts in commit
+- feat: Markdown inset pads the document while wide tables scroll edge to edge
+- fix: hash client entry and recover stale CSS across deploys
+- feat: one build --target linux from a prebuilt Linux runtime
+- fix: flush One DOM roots in MediaViewer view transitions
+- perf: key normalized Markdown styles by value
+- feat: support standalone native builds from R2 preview runtimes
+- feat: add --version, self-upgrade, and preview standalone CLI publishing
+- docs: document repeating One.Values timelines
+- feat: let One.Values timelines repeat with iterations and direction
+- fix: import browser Camera explicitly in desktop app entries
+- fix: pin the iOS DNS resolver canary
+- fix: present every sheet through UIKit's sheet so a first open builds once
+- fix: keep one visible label on a composed date field
+- fix: resolve the iOS composition module before the portable field
+- fix: compose portable pickers in native SwiftUI fields
+- fix: populate iOS Select from supplied item data
+- fix: emit iOS sheet changes from interactive dismissal
+- fix: flush gallery siblings when UIKit settles
+- fix: keep shared photo previews responsive
+- perf: fold tiny side-effect-free web chunks into their loaders
+- fix: lay out a sheet's content before its first slide
+- fix: resolve JSX from the native runtime graph
+- fix: apply screen options to nested index routes
+- perf: convert an unchanged data-only style once
+- perf: apply a style as one equatable modifier
+- fix: export Presentations from the native preview entries
+- fix: open every image in a markdown document as one gallery
+- fix: a popup arrow stays clear of the popup's rounded corners
+- feat: markdown image rows share the width and images keep their corners
+- fix: native menu parts register as they render, so wrapped parts work
+- feat: markdown images join the enclosing MediaViewer gallery
+- fix: dismiss an iOS Dialog sheet with its route
+- feat: tab icons from components on every platform
+- fix: the React Compiler skips modules that write widget primitives
+- perf: let iPhone shaders redraw at native layout sizes
+- fix: useMarkdownImageReader and useToastManager on every platform
+- feat: run camera frame processors on Android
+- fix: SafeArea.View is a flex column in plain One, as in React Native mode
+- fix: a nested index screen is named by its file, as in Expo Router
+- fix: open group tabs on their shallowest route
+- fix: open a group tab on its shallowest route
+- fix: keep chunk names stable across deploys and recover pages caught by one
+- perf: carry scroll layout sizes through the native iPhone drain
+- feat: Tabs.Screen action pushes an href without selecting
+- docs: process camera frames in a background function
+- fix: give page-posted camera frames their media time
+- feat: run a camera frame processor on a background worker
+- fix: give held link taps back to the browser when the app fails to boot
+- fix: prove an OTA launch only when the first route renders
+- docs: wrap the useSearchParams loader example to the code width
+- feat: record video from the camera on iOS, Android and web
+- fix: type system colors, widget views and the docs check as apps see them
+- fix: load aliased native asset URLs
+- fix: build Android React Native services from source
+- fix: recover a stale-chunk navigation onto its destination
+- docs: open the intro and quick start with One's headline features
+- perf: shape iPhone scroll reports in the native drain
+- perf: link stylesheet assets at load outside the frame-path stylesheet host
+- docs: keep "ahead of time" for Bun on the intro and CSS pages
+- docs: explain Bun AOT, the DOM and the native core plainly on the first pages
+- docs: use web prop names and One.X services in the package docs
+- feat: record video from the native camera
+- feat: fade overlay EdgeFade edges with the scroll on iOS and Android
+- fix: initialize native camera texture fence descriptors
+- fix: hash preview font cache URLs with WebCrypto
+- fix: the Link marker attribute type-checks on the anchor props
+- feat: shade live Android camera frames natively
+- fix: a Link clicked before its part of the page hydrates follows through the router
+- fix: a link held before hydration navigates through the router, not its anchor
+- fix: a link tapped before the router starts navigates without reloading the page
+- fix: keep the standalone list binding in the headless harness
+- fix: target java 8 in font downloads
+- fix: restore browser Markdown in the headless iOS host
+- fix: hash public stylesheet assets on web
+- docs: declare camera platform support
+- fix: retain react native dependency image assets
+- fix: resolve stylesheet assets across web and native
+- fix: a closed iOS AlertDialog's host never takes a touch
+- fix: resolve app assets to native file urls
+- feat: EdgeFade over a scroll view fades only edges hiding content (Android)
+- feat: EdgeFade over a scroll view fades only edges hiding content (iOS)
+- feat: EdgeFade over a scroll view fades only edges hiding content (web)
+- feat: sheet and adaptive presentation for Popover, Select and Menu
+- feat: closable tabs
+- fix: One.Zoom.Source adds no box; its one child is the zoom's view
+- feat: Menu.Arrow on the shared popup base
+- feat: group label subtitle and command shortcuts in menus
+- fix: keep native shader activation and camera bounds typed
+- fix: skin focus-visible follows input modality on web
+- fix: keep a popup that fits on no side inside the viewport
+- fix: an iOS Menu.Trigger takes its child's size, and a span or div trigger opens on web
+- feat: One.UI.Camera on every platform, with a web camera
+- feat: shade live iOS camera frames natively
+- fix: ContextMenu.Trigger adds no layout box on any platform
+- feat: a native release build stops on code that reads a missing One export
+- fix: a sheet Dialog stays open when its panel moves under a press
+- fix: an invalid element type names the value, the owner component and its path
+- feat: one release ios builds and signs a device app for one release step
+- feat: One.iOS.UIMenu, One.Android.PopupMenu and One.openSettings
+- feat: Mac button takes AppKit's bezelStyle and borderShape
+- feat: iOS.Glass becomes iOS.GlassEffect, mirroring SwiftUI's glassEffect
+- perf: skip inactive list edge checks
+- feat: One.UI.Glass on every platform
+- fix: UI.Dialog takes presentation 'cover' on web as on iOS and Android
+- perf: use native shader drawable dimensions directly
+- perf: retain scene list rows in the core [phone-build]
+- fix: default scroll gestures to the browser adapter
+- perf: skip desktop timer work on iPhone scrolls
+- feat: public entries for server migrations, the CSS-free style core and iOS release steps
+- feat: one Markdown entry and no duplicate iOS entries
+- perf: record native iPhone host frame intervals
+- perf: commit iOS table records with their rows
+- fix: route Android back through the innermost navigator, as React Navigation does
+- fix: ship compile kit headers and build offline when native packages are installed
+- fix: declare every platform's routes when one check targets all
+- fix: bind iOS module updates under a symlinked output
+- fix: keep the archive CLI out of the bundled release command
+- fix: leave the Mac glass corner to NSGlassEffectView alone
+- feat: fetch the native compiler and runtimes from a pinned CDN release
+- fix: link shared Mac package inputs into packages without their own
+- feat: build, sign and distribute installed Mac apps with Swift packages and app libraries
+- feat: carry markdown and drawing as runtime link groups
+- fix: keep screen hrefs as strings in the docs carry
+- docs: install, quick start and upgrade run what the release rehearsal runs
+- docs: make packages/one-v3/docs the one source of the site's docs
+- feat: produce release artifacts with fingerprinted runtimes and a private store
+- feat: compile app-owned Swift and Nitro modules in installed iOS builds
+- fix: place every browser kernel One imports by url from one table
+- perf: apply the core row window in browser lists
+- feat: build Android APKs from a prebuilt runtime slice
+- feat: sign iOS releases with App Store profiles from the API
+- fix: fill iOS purpose strings and check store readiness in One v3
+- feat: resolve installed Apple runtimes
+- docs: make the data guide use only real limesync exports
+- fix: pass the SDK producer selection argument
+- fix: carry the local CA in simulator builds so any launch reaches a local https stack
+- fix: stop requesting extended virtual addressing for iOS apps
+- perf: link only the One services an iOS app reads
+- docs: keep one copy of the One v3 guides
+- fix: ship the public declaration graph
+- perf: select SDK entries in installed releases
+- fix: send native container payloads under the renamed field
+- feat: sheet insets per side, touch dragging, and a surface that runs under the keyboard
+- fix: resolve native resources from the published package
+- fix: route DOM inputs through the generic UIKit controls
+- perf: select installed runtime native link inputs
+- fix: include the regenerated SwiftUI shapes
+- perf: skip hinge startup before iOS 27.1
+- fix: select native services for exported apps
+- fix: keep each Mac app's storage and databases in its own folder
+- fix: type parsed profiler device conditions
+- feat: [phone-build] record iOS profiler device conditions
+- fix: give the Mac sidebar picker AppKit's own insets and edge, and its toolbar items the trailing edge
+- feat: let a Mac VirtualList select whole rows with listStyle plain
+- fix: seat the routed Mac sidebar picker right under the toolbar
+- perf: compile Android apps AoT with the engine's Android Bun
+- fix: handle Android appearance and rotation changes in place
+- fix: hold the macOS launch window until reveal
+- fix: narrow disabled native options before selecting services
+- fix: commit route changes inside a mounted compact UIKit split
+- fix: render routed Mac sidebar tabs with native segmented chrome
+- fix: keep core SVG separate from optional drawing
+- fix: preserve split selection when replacing its route
+- docs: state the React frame budget contract and its guards
+- fix: preserve native input in the Mac split sidebar
+- fix: keep split actions over the Mac sidebar
+- perf: link only reached macOS platform services
+- perf: link drawing archives only when requested
+- fix: close each headless test app once
+- fix: measure Split width when media queries are unavailable
+- feat: support native desktop window tabbing
+- feat: add a controlled Stack toolbar picker
+- feat: host routed Split in AppKit
+- feat: host routed Split in UIKit
+- fix: carry protected storage purpose into Mac app bundles
+- feat: add native macOS backends for unified platform services
+- fix: apply inactive boundaries in routed hosts
+- fix: report unsupported macOS services explicitly
+- feat: add the split route navigator and web host
+- feat: add inactive screen option, useInactive and InactiveBoundary
+- feat: render routed tabs on macOS and web
+- fix: keep native iOS host instances across Activity visibility
+- feat: host routed stacks in AppKit
+- feat: use native macOS clipboard and URL opening
+- fix: preserve display yields when reconciling iOS showcase
+- fix: drop the headless list motion filter callback
+- fix: keep the test list-row type inside the package
+- fix: keep list row testing declarations self-contained
+- fix: keep testing types inside the package so installs bundle them
+- fix: keep list motion diagnostics inside the test package
+- fix: expose native list motion to headless tests
+- perf: prepare visible transition host records in slices
+- perf: construct the iOS speech synthesizer on first use
+- fix: expose router store on standalone Android
+- perf: preload a dynamic import's static closure in web builds
+- perf: cut reconciler mount and update work on large trees
+- perf: index commit loops so a commit allocates no iterators
+- fix: preserve passive effect yielding before transitions
+- perf: discover vulkan while gtk opens the linux window
+- fix: measure newly mounted web list rows before ranging
+- fix: present iOS sheets from their own screen so they leave on a back swipe [phone-build]
+- feat: ShaderEffect draws its children from a native copy on iOS
+- fix: initialize generated module statements before app startup
+- feat: [phone-build] keep the opened row selected and in view when returning to a list
+- fix: restore native iOS sheet material
+- fix: present sheets directly through UIKit and forward sheet state
+- fix: reset simulator test navigation through the native tab router
+- fix: settle simulator tests after the native route mounts
+- perf: reuse native behavior test runtimes from R2
+- feat: add native touch and state assertions to one test
+- fix: pack the inputs for plain Apple apps
+- perf: prepare hidden iOS subtrees across frames
+- fix: schedule headless iOS React work on the virtual clock
+- fix: size the Wayland swapchain from the core device
+- perf: reuse the switch measured before mounting
+- fix: stop gtk motion echoes from waking idle frames
+- feat: mount iOS bundles in the headless test harness
+- fix: build installed ios runtimes in plain mode
+- fix: narrow the simulator identifier before closing over it
+- perf: load WebKitGTK on the first Linux iframe
+- perf: drive simulator tests through the native host and Indigo
+- fix: ignore empty children when choosing navigator contents
+- feat: report iOS commit slack and viewport backings
+- fix: [phone-build] tie background code and diff rows to the inputs that requested them
+- perf: prepare and window code off the main thread [phone-build]
+- feat: show synchronous passes in Sync & Slow Renders
+- perf: reuse the mounted key set across list window updates
+- fix: restore contract imports for Nitro specs
+- perf: prune component diagnostics outside component subtrees
+- fix: build plain Android apps that reach skin sound cues
+- perf: queue browser default updates on the scheduler
+- feat: boot desktop hosts from pinned embedded Bun
+- perf: scope safe area reads to feedback capture
+- perf: defer context updates for hidden routes
+- fix: use DXC for Windows software rendering
+- perf: scope screen option subscriptions by layout
+- perf: yield while preparing native table rows
+- fix: keep Linux frames ticking through GTK kinetic scrolling
+- perf: resolve browser mount context once per container
+- perf: initialize fresh browser elements without diffing props
+- perf: commit layout work only for affected fibers
+- perf: allocate descendant lanes only when needed
+- perf: schedule default updates after host frames
+- fix: use the Windows Skia shaper library name
+- perf: skip child work for empty host mounts
+- perf: schedule background mac state after a frame
+- fix: use GNU compiler checks for Linux packaging
+- fix: build and launch the Linux host in CI
+- perf: write literal browser attributes without binding work
+- perf: skip unchanged activity visibility work
+- perf: let the compositor start wheel scrolling
+- perf: skip unchanged web list range updates
+- fix: make accessibility apply public for modules that compile shape surfaces
+- fix: restore the supported native sheet presenter
+- fix: subscribe conservatively for all unclassified object menu children
+- fix: subscribe conservatively for non-array iterable menu children
+- feat: add the unifiedCompact window title bar on macOS
+- perf: mount standalone shapes and async images in UIKit
+- fix: export the derived value hooks from one instead of Values
+- perf: mount standalone share links and wheel pickers in UIKit
+- feat: add Values.useDerive, useDeriveFields and useInterpolate, and warn on values made during render
+- perf: mount standalone unavailable content in UIKit
+- fix: keep react native out of the native divider hairline
+- perf: mount standalone color pickers and links in UIKit
+- perf: mount standalone text editors in UIKit
+- perf: mount standalone dividers and spacers in UIKit
+- perf: mount standalone date pickers and steppers in UIKit
+- perf: mount standalone text fields in UIKit
+- perf: mount symbol buttons and images in UIKit
+- perf: mount standalone plain and styled text in UILabel
+- perf: mount standalone switch and progress variants in UIKit
+- perf: mount standalone labels and sliders in UIKit
+- fix: commit web virtual list motion atomically and keep server Pierre highlighting
+- fix: carry preceding row spring into appended web virtual list rows
+- perf: animate web virtual list directly and stream highlighted markdown
+- fix: fade streaming inline code on web and skip unchanged Mac toolbar badges
+- docs: document data and sync tiers and configure linux local dir
+- perf: defer closed native dialog subtrees and skip empty shader state commits
+- feat: enrich one profile commit attribution and simulator stall tags
+- feat: detect reparented subtrees in React commit diagnostics and profiler
+- fix: retain pending state in suspended store readers
+- fix: keep live stores updating through suspense
+- perf: skip redundant store consistency bookkeeping
+- perf: preserve layout keys on clearHistory and stabilize route memoization
+- fix: fix routeChainFor MatchedRoute type and Table.local property signature
+- feat: add local client tables, query builder analyzers, and provider stability lint
+- fix: detach iOS sheet hosting controllers after dismissal
+- feat: build web servers for Bun by default
+- fix: swap current root after resetAfterCommit succeeds
+- perf: batch external store updates on the concurrent root
+- perf: reuse React recovery checkpoints across render passes
+- perf: reuse compiled modules across dev starts
+- feat: report react lanes and iOS frame phase
+- fix: compare module updates against the graph the binary compiled
+- perf: OTA updates run only the changed modules as source over the compiled app
+- feat: generate macOS SDK bindings and mount AppKit views
+- perf: reuse unchanged modules in ios compiled updates
+- perf: reuse signed ios device frameworks
+- fix: symbolicate native stacks for individual interactions
+- perf: share the native OS version across iOS controls
+- fix: use immediate turns on node-compatible hosts
+- fix: preserve effect order across scheduled slices
+- fix: slice scheduled passive effects so input interleaves
+- perf: skip navigation pruning without retained metadata
+- perf: read each list offset parent once during measurement
+- fix: yield fallback scheduler continuations to host timers
+- perf: retain iOS table positions across row updates
+- perf: minimize host moves when keyed rows reorder
+- fix: let timers and urgent input interrupt sliced transition work
+- perf: bind reactive DOM styles directly during hydration
+- perf: scan loader data without allocating values arrays
+- perf: append initial host children without collecting arrays
+- perf: diff DOM styles without cloning their records
+- perf: preserve Link click bindings across renders
+- perf: skip unused link mouse enter bindings
+- perf: merge link classes without temporary arrays
+- perf: retain the scheduler port once per work burst
+- perf: bypass route group scanning on ordinary paths
+- perf: avoid parsing static route segments during interpolation
+- perf: encode scalar route parameters directly
+- perf: queue passive effects without wrapper closures
+- perf: share function state for hookless rows
+- perf: skip parsing links without a query or updates
+- perf: allocate context reads only when used
+- perf: patch DOM props without key arrays
+- perf: reuse the root hook render frame
+- perf: recycle React Compiler cache buffers
+- perf: resolve host context once per sibling list
+- perf: coalesce duplicate external-store refresh signals
+- perf: skip state queues without pending updates
+- fix: keep inserted web list rows aligned during reflow
+- perf: reuse iOS table configuration across callback changes
+- perf: compare host props before committing the render
+- fix: keep native hosts out of React Native adapter
+- fix: resolve shared Linux service implementations
+- perf: avoid swift conformance lookup decoding ios styles
+- fix: resolve native sync installer types
+- feat: expose ios profiling in the installed cli
+- perf: skip iOS table configuration on row-only commits
+- docs: remove stale menu generator header
+- perf: release serialized ast after parsing
+- fix: use native edge fade style type
+- fix: use native color and style types
+- perf: accumulate route captures without prefix copies
+- perf: recurse through route matches without closures
+- perf: skip URI decoding for unescaped route segments
+- perf: collect route segments and groups in one scan
+- perf: collect navigation query values in one pass
+- perf: keep scroll listeners stable across unrelated renders
+- perf: accumulate virtual list offsets in one pass
+- perf: allocate row tracking with its resize observer
+- perf: reuse virtual list row observer membership
+- perf: build unpinned virtual list ranges directly
+- perf: compare hook dependencies without closures
+- perf: compare context reads without callbacks
+- fix: retain exact stall evidence in rolling profiles
+- perf: build route preload promises in one pass
+- perf: share pending route module promises
+- perf: rank routes once before manifest sorting
+- perf: reuse hook records when nothing changed
+- perf: reuse canonical loader keys for active locations
+- perf: retain loader snapshot readers between renders
+- perf: skip parsing empty loader queries
+- perf: filter pointer targets before parsing links
+- perf: verify store snapshots without closures
+- perf: build component hook frames directly
+- perf: avoid allocating hook state initializers
+- perf: skip redundant urgent flush microtasks
+- fix: keep iOS table rows visible after insertions
+- perf: allocate pass bookkeeping only when used
+- perf: share empty hook records across rows
+- perf: keep virtual list row clicks stable
+- perf: allocate the replay list only for skipped lanes
+- perf: render forwardRef without copying props
+- fix: invalidate directory watchers only when their listing changes
+- perf: share hook plumbing across component renders
+- perf: skip the order map for prefix list updates
+- fix: keep web types independent of React Native
+- perf: compare props without key arrays
+- perf: allocate render recovery maps only when needed
+- perf: keep list rows stable across handler changes
+- perf: keep virtual list handlers stable across renders
+- perf: avoid repeated iOS table row renders and configuration
+- fix: make style pieces compile in the CDN
+- fix: share database contract across runtimes
+- fix: correct style and native boundary types
+- fix: align primitive event and ref types
+- feat: select Markdown text with native iOS handles and add userSelect
+- fix: align native and server type contracts
+- fix: resolve native router export conflicts
+- fix: restore preview invalidation and type stage events
+- fix: narrow ios release signing options
+- fix: isolate public types from nitro
+- fix: resolve app state types across platforms
+- fix: match media thumbnail props to each platform
+- fix: keep full-screen pushes above native tabs
+- fix: validate native imports from the app entry
+- perf: eliminate iOS WebView, symbol, and AVPlayer main-thread stalls
+- fix: publish native slot content changes
+- fix: check UISwitch track backdrop subview before reading UISwitch.style
+- fix: unblock cutover iOS hinge export, npm CSS artifacts, frozen auth neutralizer, and tar tests
+- fix: allow 3D model and binary asset extensions in nativeAssetPattern
+- fix: preserve native svg geometry in generated types
+- perf: promote typed CJS React overlays to ESM in AoT graph
+- feat: push non-modal sibling routes onto active NativeTabs stack by default on iOS
+- fix: accept portable host props in One UI parts
+- fix: type style() with portable CSS in portable programs
+- fix: unblock starter preview bundling, markdown pack-web, and native repack guard
+- fix: drop the server-import check
+- fix: share bundled React declarations and run loaders in headless preview
+- fix: place iOS list empty states below headers
+- fix: add browser export condition for one/markdown without node:fs
+- fix: make one/markdown load in browsers and workers
+- perf: restore TypeScript annotations after React Compiler for native AoT
+- fix: type PackageJson.version and resolve .d.ts in native service-graph
+- fix: unblock cutover native closures, game pack-web, and buildUserApp React deps
+- fix: emit the control selection style after the app head
+- fix: fail a computed dynamic import only when it runs
+- feat: report iOS React Compiler skips in one check
+- fix: keep iOS table rows inside their cells
+- feat: add styled toast viewport and list
+- fix: default to standalone native with CSS
+- fix: use release coordinates to dismiss iOS toasts
+- fix: end iOS table scrolling when navigation removes the table
+- fix: run Oxc React Compiler with typescript preserve on iOS production builds
+- feat: add ./web export and bin/one.js to workspace package
+- feat: attach main-thread stacks to iOS hitch reports
+- fix: restore iOS table row placement and markdown ARGB colors
+- fix: decode HybridOneFileSystem.readText directly in Swift UTF-8
+- fix: prevent iOS AttributeGraph and Gestures UpdateCycle aborts and Quick Look drag-down stalls
+- fix: inline ONE_SERVER_URL and wire setNativeApplicationContext for relative image URLs
+- perf: load the generator only when generating an app
+- fix: alias one/skin for web and list skin value inputs
+- fix: let skin borderRadius override One.iOS.Glass cornerRadius
+- feat: extend one/skin for dark mode, high-DPI frames, 2D strips and iOS Glass
+- fix: preserve wasm through split worker builds
+- fix: route VirtualRow through cssStyle and resolve relative DOM image URLs on native
+- fix: route Scroll, VirtualList, and WebView CSSProperties through CSS cascade on native
+- perf: cap iOS table rows in flight at two frames
+- fix: size iOS table row slots against the table
+- fix: deliver iOS test taps as explicit touch down and up
+- perf: pace iOS table window shifts to one row a frame
+- feat: animate VirtualList reflow and entry across core, web, and iOS UITableView
+- fix: preserve workerd wasm module imports
+- feat: expose one updates publish in the public CLI
+- perf: declare package sideEffects for CSS and iOS SDK modules only
+- feat: add one-command native diagnostics
+- perf: split mixed one web imports and destructured One.UI controls
+- fix: preserve iOS toolbar Swift.Slot content and edge/blur animators across app switches
+- fix: support CSS flex shorthands on native and guard warmState against crash loops
+- fix: make editor declarations self-contained
+- fix: include 3D asset extensions in urlResource and webServer
+- fix: match minified Postmark ServerClient and serverToken context
+- fix: require postmark context for browser uuid token scan
+- perf: decode gallery images before UIKit displays them
+- perf: avoid reconfiguring native text after a synchronous commit
+- perf: pause rolling iOS frame observation during idle
+- perf: wait for idle input before warming WebKit
+- fix: prevent selection on interactive controls
+- fix: apply horizontal content padding to iOS table chrome slots
+- fix: keep large diffs scrollable on iOS
+- perf: keep the gallery zoom source mounted
+- perf: present standalone Quick Look from UIKit
+- fix: preserve dev client entry preloads and export StylePiece interface
+- fix: tighten Diff mobile gutter and keep hunk headers single-line
+- fix: make iOS dev menu feedback draw via native gestures and wait for sheet dismiss
+- docs: document One.Android.MaterialTheme in native.md
+- feat: add dynamic One.Android.MaterialTheme color scheme input
+- fix: resolve Workerd package exports in worker builds
+- perf: render hot symbol and text leaves in UIKit
+- fix: keep client entry preload when routePreloads is absent
+- fix: resolve code imports in app builds
+- fix: keep memo-bailed rows out of render highlights
+- fix: retain the missing route during hydration
+- fix: preserve patch rows and large diff scrolling
+- fix: deliver class snapshots before host mutation
+- fix: emit a portable server app return type
+- fix: scroll split diff cells and pin gutter width
+- feat: add one/code, One.UI.Code, and One.UI.Diff on @pierre/highlights
+- fix: seed initialRouteName back stack on web for hard-loaded modals
+- fix: preserve relationship literal cardinalities and inherit markdown paragraph styles
+- docs: cover macos font keywords and android virtual keyboard
+- perf: stop the navigation forwarder stalling list mounts on iOS
+- feat: preserve ios scroll anchors and report user motion
+- fix: restore native iOS photo gallery dismissal
+- feat: present sheets from the top presentation and pause the route under the top
+- feat: use UIKit zoom for named stack routes
+- feat: animate native document and portal transitions
+- perf: mount native iOS menus with UIKit
+- feat: symbolicate profiler stacks into unified JS, bridge and native frames
+- feat: add a 16 ms stall watchdog and slow bridge call hook to the iOS profiler
+- perf: preload browser startup chunks from html
+- fix: extend detented sheet content to bottom edge
+- perf: mount standalone iOS menu pickers with UIKit
+- perf: mount simple iOS buttons, switches and progress bars with UIKit
+- perf: stop running passive render diagnostics while iOS dev menu is closed
+- fix: link iOS controls reached through named platform imports
+- perf: tree shake unused web platform namespaces
+- fix: skip static ASSETS fallback on non-GET/HEAD or consumed requests
+- fix: render +not-found instead of re-matching missing SSG routes on SSR
+- fix: preserve child className and style in Link asChild
+- fix: externalize bare Node builtins as node:* for workerd builds
+- perf: omit duplicate browser route segments
+- fix: bundle relative asset new URL(..., import.meta.url) in client builds
+- fix: fix iOS OTA per-route bindings, selection floor and crash rollback
+- fix: name native profiler frames by their enclosing function start
+- fix: animate web sheet open and close reliably on mobile Safari
+- fix: preserve SDK selection for literal wire calls
+- fix: isolate shared declarations from the Windows app entry
+- feat: sample native main-thread stacks in profiler sessions
+- perf: move native iOS work off main
+- perf: deduplicate generated route CSS rules
+- perf: store synced rows once with per-table indexes
+- fix: preserve migration identity across schema renames
+- feat: add typed SQLite schemas and migrations
+- perf: deliver native route and safe-area updates in startTransition
+- perf: move ios update staging off main
+- perf: share layout records in browser route manifests
+- perf: parse JSON natively and publish only changed watches
+- fix: stop double-quoting the iOS document picker import
+- perf: omit server API routes from browser entries
+- fix: remove transition-default React scheduling
+- fix: emit use background functions as web workers
+- fix: align iOS JavaScript samples with the profiler clock
+- fix: emit flat hashed client chunk paths under c/
+- fix: reject misplaced background directives
+- perf: reuse pull rows when acknowledging queries
+- perf: drain profiled React commits once per snapshot
+- perf: load only the selected web renderer
+- fix: wait for a scrollable native viewport before restoring
+- feat: add the Windows native host
+- fix: restore native lists after their row geometry is ready
+- docs: teach use background, UI resume state, and render highlights (AGENT SKILL)
+- fix: resume variable-height lists at the saved item
+- fix: apply saved native scroll after layout handlers
+- fix: expose inspector controls to accessibility
+- feat: restore virtual list scroll position
+- perf: cache content-addressed route styles
+- fix: open render inspector after menu dismissal
+- feat: inspect sync and slow renders
+- fix: resolve package asset imports
+- feat: persist scoped UI resume state
+- perf: start and stop dictation audio off the main thread
+- fix: mount SPA routes in one document
+- fix: deliver actions in standalone iOS popovers
+- fix: remove duplicate reconciler declarations
+- fix: load local HTML previews in iOS WebView
+- perf: avoid retaining stack for custom navigator markers
+- fix: install emnapi runtime for generators
+- perf: keep loader JSX registry out of UI bundles
+- perf: send page loader data once in HTML
+- fix: expose native events to OneDOM handlers
+- perf: defer React DOM when OneDOM mounts
+- fix: preserve OneDOM state across component edits
+- fix: match the workspace YAML range
+- feat: render Markdown components through loader JSX
+- fix: compose GTK dialogs in the owning window
+- fix: retarget explicit JSX sources in native builds
+- feat: dev menu with marked-screenshot feedback on iOS
+- fix: top-align multiline Android HTML fields
+- fix: render Android navigation toolbar actions
+- fix: support desktop menu commands in GTK windows
+- fix: render desktop attachments in AppKit
+- fix: reload OneDOM after dev module edits
+- fix: render embedded pages in the GTK host
+- fix: preserve iOS zoom source layout
+- fix: isolate app declarations from framework source
+- fix: keep web dev updates current during file bursts
+- fix: scope screen options to the owning navigator
+- fix: bind native zooms to compositor values
+- fix: resolve tinted blur edge fades
+- feat: mount native tabs on standalone Android
+- fix: compile control styles on desktop
+- fix: match portable types to host capabilities
+- docs: record complete R1+R2 Pokedex agent benchmark and hill-climb results
+- fix: measure fitted iOS sheets only while open
+- fix: restore standalone web package rehearsal
+- fix: mount Android controls on the standalone host
+- fix: measure fitted native Dialog height only while open
+- perf: propagate context changes to readers instead of reconciling the subtree
+- docs: add router hooks, safe-area guidance, and verified R1 cross-platform benchmark results
+- fix: expose SafeArea.View in standalone Android apps
+- perf: optimize swift controls and sdk bindings for size
+- perf: keep sdk pruning with borrowed handles
+- feat: report Quick Look paging and lend its controller
+- fix: link controls reached by rewritten iOS imports
+- perf: compress skia icu resources on demand
+- feat: add cross-platform agent benchmark harness and hill-climb one check diagnostics
+- feat: ship v3 agent kit with bundled docs, AGENTS.md, and one mcp
+- fix: track dependencies of Bun plugin modules
+- feat: lend each iOS stack screen's controllers through onNativeHandle
+- feat: add onNativeHandle and the remaining tier 2 navigation props
+- fix: leave omitted iOS navigation, tab and sheet values to UIKit
+- perf: link SDK delegates from bundled argument hints
+- feat: play in-memory audio blobs on native
+- fix: keep merged part refs stable across renders
+- feat: add AudioPlayer.pan and pan OneAmp balance on picked files
+- fix: stop urgent update loops after fifty nested commits
+- fix: settle effects that set equal state instead of looping in microtasks
+- perf: link SDK entries from bundled facades
+- feat: add Fonts, Image, Pager, Mask and Blur to standalone One Android
+- fix: present ios media galleries with quick look native viewer
+- perf: split preview3d link group into quicklook, reality, and music
+- fix: preserve list end through layout changes
+- fix: keep web list animations on target
+- perf: direct UIKit Liquid Glass and spinner fast paths, lazy leaf measure
+- fix: keep radio button refs stable across renders
+- feat: draw text in One.UI.Canvas with Skia's paragraph API
+- feat: run core VirtualList across all native hosts
+- feat: add One.UI.Canvas and One.UI.Drawing, move Shader onto One.UI
+- fix: restore undocumented one/zero/native bridge until limesync migration
+- feat: play picked files through One.Audio
+- feat: web-aligned file input on native hosts and Stage
+- feat: add list edge callbacks and end-sitting followEnd to VirtualList
+- feat: add One.UI.Presence and round projected clips on iOS and macOS
+- fix: follow Android keyboard insets through each frame
+- feat: render Glass as a Material 3 surface on Android
+- feat: add Android Play Billing purchases
+- feat: reveal web row actions with pointer drag
+- fix: report idle android cpu samples
+- feat: run platform tests and verify production web builds
+- feat: export DataScannerViewController on standalone iOS without React Native
+- perf: skip exit animation scan on initially closed collapse panels
+- fix: resolve published declaration imports in native AoT graphs
+- feat: add headless tests with a virtual clock
+- perf: cache OneSDK metatype reflection and skip class conformance scans
+- fix: refresh portable text selection capabilities
+- feat: open cached media in the Android system viewer
+- fix: enable CSS scrolling and image galleries on Android
+- fix: mount DOM form controls in Android compatibility apps
+- feat: expose standalone camera, media, speech, and Android language model APIs
+- fix: load configured transforms in standalone builds
+- fix: load Babel only for worklet transforms
+- perf: share the oxc source transform pass
+- fix: type the native dev response boundary
+- fix: restore native Android menu exports
+- perf: stop scanning and re-observing links on every scroll frame
+- fix: share React Native image loading on iOS and Android
+- fix: move Linux windows from CSS drag regions
+- feat: package iOS share extensions and expose Apple Foundation Models
+- fix: defer reentrant popover show to next animation frame
+- fix: route Linux edit commands to focused GTK fields
+- feat: expose local notifications and FCM push
+- fix: resolve Linux skin requests against the active window
+- feat: mount independent GTK windows in the Linux host
+- feat: link the standalone Android drawing canvas
+- fix: keep the browser focus ring off Stage mirror elements
+- fix: emit runtime style() rules for raw JSX spreads during SSR and SSG
+- fix: restore responsive iOS media gallery gestures
+- feat: expose macOS notifications and push capability
+- feat: compile standalone Android app modules and dependencies
+- fix: defer reentrant showPopover calls during an active show transition
+- perf: pin the compressed Bun runtime
+- fix: enable APNs in simulator builds and web notifications
+- fix: restore numeric handles during iOS startup hydration
+- feat: add native and browser passkeys
+- feat: share native Markdown across desktop and Android
+- fix: route skin ripples through the linux host
+- feat: default to the concurrent React runtime
+- fix: render completed suspense boundaries inline without B:0/S:0 reveals
+- feat: ripple between live skins
+- fix: preserve streamed Suspense hydration
+- feat: expose native local authentication
+- fix: resolve executable native JSX runtime entries
+- fix: forward native Android tab label visibility
+- fix: build the starter on native
+- fix: emit native JSX graphs without an unused base export
+- feat: composite webgpu canvas scenes
+- fix: resolve native React aliases from the runtime entry
+- perf: load compiled assets from app resources
+- feat: animate values and morph svg paths
+- fix: expose rendered markdown images to native galleries
+- fix: hide Activity hosts at the nearest boundary
+- perf: write scalar DOM text without child fibers
+- feat: enable native Markdown in the macOS host
+- fix: draw skinned controls with CSS parts on iOS
+- fix: retain stable external store subscriptions
+- fix: keep native list section traversal shallow
+- fix: make routing declarations portable
+- feat: make routes the starter default
+- feat: wire shared routes into web and native
+- feat: share route discovery and configuration
+- fix: route transition action failures to error boundaries
+- feat: apply WGSL effects to Stage frames
+- fix: keep text overlay state in full renderer builds
+- feat: embed Stage with one HTML script
+- perf: slim the Stage Wasm runtime
+- fix: release removed subtrees from React alternates
+- perf: reduce allocations when reordering keyed children
+- feat: haptic cues on skin parts
+- perf: yield browser transitions before the input deadline
+- fix: recover commit errors and reconnect Activity lifecycles
+- feat: enable equalizer on Android and Linux
+- perf: compact fibers and skip stable ancestor commits
+- feat: hydrate dedicated server-rendered browser roots
+- feat: equalize apple playback through the audio tap
+- perf: summarize rolling profiler data off main
+- feat: add player equalization on web and stage
+- perf: skip unchanged fibers and reuse child descriptions
+- perf: reuse scroll event geometry in virtual lists
+- fix: expose SwiftUI ZStack in standalone iOS
+- perf: omit unused media frameworks from standalone iOS apps
+- perf: order virtual rows by index
+- perf: lift sqlite read throughput and verify wal timings
+- perf: keep the prepared ios web renderer ready
+- perf: warm embedded iOS web views before first use
+- feat: stream bounded native profiler snapshots
+- perf: reuse sqlite batch buffers and benchmark typed persistence
+- fix: preserve nested stack identity on tab selection
+- fix: exclude dormant renderer initialization from stock web builds
+- fix: resolve native host instances from committed classes
+- fix: expose Keyboard.useValues on iOS, desktop, and web
+- feat: ship a standalone one executable with embedded react
+- fix: preserve scheduler exports in experimental renderer
+- feat: mount experimental renderer on core abi
+- feat: look up image dimensions before mounting a view
+- fix: restore baked lists inside scroll wrappers
+- perf: execute native sqlite off the app thread
+- fix: regenerate capabilities for appRegion
+- feat: load .oneskin skin bundles at runtime
+- feat: add experimental dom renderer and react parity cases
+- fix: count renders from the completed react tree
+- fix: restore the Android Compose entry used by native apps
+- fix: use Android path metadata for file existence
+- fix: paint CSS background sprites on Android
+- feat: add typed concurrent renderer foundation
+- feat: support shared desktop platform variants
+- fix: start Mac audio players and link Swift interop on macOS
+- fix: isolate skin audio from unskinned controls
+- feat: scaffold and serve apps with the canvas renderer
+- feat: play and sample audio on Linux
+- feat: support LiveActivities deep links and APNs contentState serialization
+- fix: bridge browser text editing into Stage
+- fix: type the audio status in skin sound cues
+- feat: play sound cues on skin state changes
+- feat: add skin motion profiles
+- feat: draw shader layers in skins and Stage
+- fix: exclude overlay HUD refresh time from rolling snapshot metrics
+- fix: address visual review feedback on floating performance overlay
+- feat: add native floating performance overlay HUD for iOS
+- fix: resolve platform modules in packed web builds
+- fix: honor disabled triggers during menubar navigation
+- fix: infer audio listener types from events
+- feat: play and sample audio on Apple hosts
+- feat: bridge Stage audio players to the page
+- fix: expose color scheme APIs in compiled web apps
+- fix: draw skinned sliders and toggles on iOS
+- perf: render visible virtual list rows ahead of overscan
+- fix: resolve Android standalone control exports
+- fix: yield iOS React rendering to the native run loop
+- fix: load aliased native assets as URLs
+- fix: open context menus from the keyboard
+- fix: hydrate reused ios startup images
+- feat: sample One.Audio players on web
+- perf: mount surrounding content before starting ios webviews
+- fix: expose the value initializer on the Linux host
+- fix: align checked capabilities with downstream apps
+- feat: mirror the Stage accessibility tree into the page
+- fix: export keyboard values from the Linux host
+- feat: check shared source compatibility from the CLI
+- feat: ship the portable TypeScript environment
+- fix: match classic skin details in OneAmp
+- feat: let a page hand data to its stage app
+- feat: render Kotlin page routes in the Android host
+- feat: import classic .wsz skins into OneAmp
+- feat: support web dev watch, request, documentHeaders, and conditions
+- feat: skins and stage mode, with the OneAmp player
+- feat: add native cross-platform scroll-offset value binding
+- fix: hand focus to the submenu trigger before closing
+- fix: preserve native overlay ownership and confirm iOS update launches
+- feat: expose named platform APIs and specialize UI imports
+- fix: preserve authored menu and popover ids
+- feat: rehearse packed Apple builds through one CLI
+- feat: recover native navigation and reactive platform contracts
+- fix: read DOM classes for pop focus only when a document has focus
+- fix: read the native sync global at its boundary and widen the style compile sink
+- fix: export Android styles and system colors in compatibility builds
+- feat: One.Focus scopes, groups and move, with One UI focus specs on the shared kit
+- feat: Scene.glb reads glTF binaries into a fitted ModelViewer
+- perf: skip unchanged native tab page updates
+- fix: keep covered UIKit stack screens out of keyboard focus
+- feat: support iOS Nitro module options, openSettings, and subpath exports
+- fix: recover web build and development bundler contracts
+- fix: use the native Android Linking bridge
+- feat: connect desktop commands to GTK menus
+- fix: expose SwiftUI Group in standalone iOS builds
+- feat: draw WebGPU canvases and shaders on Android Vulkan
+- perf: reuse standalone service objects after Fabric-only edits
+- feat: present shaders and WebGPU canvases on the GTK host
+- fix: resolve Linux-specific route files
+- feat: bundle the Wasm parser and React Compiler
+- fix: resolve standalone iOS compiler inputs from the framework
+- feat: stage signed iPhone apps without installing
+- fix: isolate standalone desktop builds from React Native
+- fix: register Android DevSettings in release builds
+- fix: fill the hosted width of standalone SwiftUI buttons
+- feat: a zoom crossfades a copy of its source with the opening content
+- fix: zoom presentations rise into the top layer above the whole window
+- feat: an interrupted zoom carries its speed into the reverse
+- fix: use platform values in zoom presentations
+- feat: mount WGSL and WebGPU canvases on the Apple hosts
+- fix: verify iPhone launch and honor provisioning entitlements
+- fix: keep the React Native zoom source out of desktop bundles
+- feat: restore focus to the uncovered screen after a pop, with a shared keyboard focus kit
+- feat: expose shared Android controls with their styles
+- fix: keep the bundled JSX source for keyed elements
+- feat: add WGSL shader components and an orbiting model viewer
+- fix: resolve packed web UI and JSON modules
+- feat: unify the packed web commands
+- feat: unified One.Zoom source, presentation and zoom navigation on every host
+- feat: expose native WebView messaging and script evaluation
+- fix: retain the native service build parameter
+- fix: isolate the browser gesture client from the engine
+- feat: read the embedded Bun program from a native executable
+- fix: follow the menu trigger direction for submenu keys
+- feat: generate portable engine capabilities
+- fix: narrow InspectableFiber type in react-client profiler root guard
+- feat: add runtime performance profiler and native CLI capture
+- fix: track Stage density and report worker failures
+- fix: give each Stage worker a fresh canvas
+- fix: preserve editor caret and manual tooltip focus
+- feat: support native app root wrappers and setup order
+- fix: dispatch AppKit mouse events through the DOM
+- fix: resolve standalone iOS build inputs from framework
+- fix: declare native updates and drop broken spinner branch
+- feat: sign and install production apps directly on iPhone
+- fix: preserve the native media query event name
+- fix: symbolicate TestFlight text crash reports
+- feat: add raw-key crypto primitives
+- fix: package apple native bindings and styles
+- fix: skip react native worklet lowering for standalone builds
+- perf: add VirtualList viewport+1 prefetch and eliminate Zero publish/pull JSON churn
+- fix: connect react devtools without react native
+- fix: restore browser tier budgets and compiler coverage
+- perf: compile static native screen templates
+- fix: pass stack frame fields to RouteView without spreading its key
+- fix: reopen the Mac main window while another window is visible
+- fix: read compiled css classes from the active surface transaction
+- fix: size the interactive keyboard dismissal area before editing
+- fix: land the media viewer zoom on the thumbnail crop
+- perf: adopt baked html without resending props
+- perf: compile cross-framework sdk entries only when the app asks for the framework
+- perf: import one names from their defining modules and compile app styles
+- fix: draw desktop input placeholders once
+- fix: root plain desktop apps in a native box so the window fills
+- fix: give plain desktop and Android apps the shared One.UI controls
+- fix: keep the iOS React Native media viewer out of desktop app graphs
+- perf: notify safe-area attachment subscribers only
+- perf: intern compiled css classes within commits
+- fix: import DOM globals from the standalone window module
+- perf: avoid worklet transforms for ordinary browser gestures
+- perf: compact compiled styles and combine initial route CSS
+- fix: align HTML form types and account for the animation ABI
+- perf: skip browser gesture wasm when every recognizer is disabled
+- fix: package the stylesheet compiler dependencies
+- feat: port DOM mutation observers and iOS clipboard
+- feat: port imperative DOM animation controls
+- feat: port form validation, local storage and client rects
+- feat: dispatch composition events around native UIKit text edits
+- fix: resolve standalone modules for the mac app
+- fix: keep Android stack containers on the native view host
+- fix: build browser gestures from the pinned closure
+- fix: expose Gauge in standalone iOS
+- fix: prefix extracted styles in static subpath exports
+- fix: expose EmptyView in standalone iOS
+- fix: preserve browser color schemes in compiled CSS
+- perf: remove repeated rules from route stylesheets
+- fix: keep standalone Android within shared browser budgets
+- fix: identify an iOS menu trigger on its native control
+- fix: honor disabled capitalization in HTML text controls
+- fix: keep client assets when materializing builds
+- fix: reconcile native input and conformance imports
+- perf: skip Tidekeep shoreline waves where shoaling is zero
+- perf: hold game scene shading to a fixed pixel budget
+- feat: add a VirtualList footer inside the followed end
+- feat: showcase streaming markdown and image galleries
+- fix: import the moved safe area observer and drop the stale iOS root
+- perf: append new atomic rules to native stylesheets
+- fix: link AVKit for standalone iOS video
+- fix: route hit testing and DOM startup through the active surface
+- fix: forward native values through the AppKit window bridge
+- fix: resolve gesture, geometry and text on their owning window
+- feat: expose VirtualList scroll and range controls
+- fix: retain nested CSS functions when expanding shorthand
+- fix: link AVKit through the packed iOS runtime
+- feat: expose native video and WebGPU element controls
+- fix: keep routed content attached to AppKit materials
+- fix: keep React Native service bridges out of standalone iOS
+- feat: add Tidekeep Ocean for iOS and web
+- fix: preserve native presentation and paint behavior in the merge
+- fix: derive window geometry from the AppKit frame
+- fix: report resized AppKit window content immediately
+- feat: host independent AppKit windows and materials
+- feat: expose native Apple sign-in in standalone iOS
+- feat: add native wave and fog controls demo
+- perf: deduplicate styles in the initial route document
+- fix: preserve layout data in page-only refetches
+- perf: specialize imports from the packed framework entry
+- fix: expose desktop gesture constructors
+- fix: keep native-source bindings standalone on macOS
+- feat: build macOS and Linux apps without React Native
+- perf: mount the authored web document before spa routes
+- perf: preload large initial route dependencies
+- perf: avoid linking AppIntents for core accessibility events
+- perf: keep WebKit out of compiled apps without web views
+- fix: omit Reanimated from standalone iOS
+- fix: paint iOS portal hosts in CSS tree order
+- fix: import the shared style helper for native edge fade
+- fix: select the native adaptive driver in standalone ios
+- fix: preserve traits on deferred native list rows
+- fix: host native arrangements in plain ios
+- fix: link CoreFoundation in Bun program templates
+- fix: prioritize queued browser edits over ssr builds
+- fix: use the DOM view in web entry
+- fix: declare the native command host calls
+- perf: hydrate the initial web layout before its route
+- perf: trim unused Tamagui code from browser routes
+- feat: build the matched Mac heavy list
+- perf: keep SDK imports from enabling every feature group
+- fix: route Return from fields mounted before the first frame
+- fix: let UIKit apply accepted text edits
+- fix: resolve native asset URL imports
+- fix: remove the retired iOS gesture entry
+- perf: link WebKit only for apps that need it
+- fix: restore the web window size hook
+- fix: restore compiled iOS startup images
+- fix: resolve generated loader imports outside the workspace
+- fix: schedule standalone callbacks without React Native
+- fix: use the shared style export in the SwiftUI host
+- fix: keep standalone services off React Native window lookup
+- fix: exclude compatibility adapters from standalone iOS
+- fix: host native swipe actions in standalone iOS
+- fix: expose native services and controls in standalone iOS
+- fix: carry layout data through loader navigation
+- fix: resolve prerendered routes by canonical path
+- fix: run middleware for generated loader responses
+- feat: rehearse web releases from packed artifacts
+- fix: retain portable sqlite and bounded image types
+- fix: align source types with their platform contracts
+- fix: expose native menu and workspace module types
+- fix: pass sheet interaction to the system presentation
+- fix: validate numeric kernel inputs at the value boundary
+- fix: honor platform command routing and clipboard state
+- fix: use the standalone iOS command button
+- fix: dispatch Android commands through the Java 8 host
+- feat: add focus-routed app commands
+- fix: apply native Mac text input padding from layout
+- fix: compile asset URL imports before the window opens
+- feat: assemble Apple apps from packed runtimes
+- fix: resolve system colours in the React Native SwiftUI bridge
+- fix: preserve system colours in native SwiftUI control props
+- feat: expose root gesture hooks and present composed motion
+- feat: bind gesture motion to core values
+- fix: keep standalone sheet content in its native presenter
+- perf: compile source host Swift without optimization
+- fix: resolve systemColor keywords in kit swift colors and add secondarySystemGroupedBackground
+- fix: measure block text inside flex boxes nested in fixed boxes
+- feat: expose native reserved regions in standalone iOS
+- fix: drop the popover box from the toast region
+- feat: archive and cloud-sign internal TestFlight builds
+- feat: package notarized macOS releases with Sparkle
+- feat: export static web apps under a base path
+- perf: skip responder lookup without a keyboard accessory
+- fix: use DOM views in the web platform
+- fix: let iOS column content reach the bottom edge under the keyboard
+- fix: draw inline text on macOS
+- feat: expose standalone iOS symbol icons
+- feat: export style at the root and extract static CSS
+- fix: keep the keyboard inset out of iOS column content
+- fix: preserve native portal replacement order
+- feat: load runtime fonts in standalone iOS
+- fix: declare runtime build inputs and dependencies
+- fix: drop the keyboard region from every iOS slot host
+- feat: expose SwiftUI attachment controls on standalone iOS
+- feat: expose shared Image on standalone iOS
+- fix: keep the keyboard inset out of iOS SwiftUI slots
+- feat: expose SwiftUI dialogs and WebView on standalone iOS
+- fix: render presented desktop dialogs inside their own window
+- feat: expose EdgeFade on standalone iOS
+- fix: mount interactive custom toolbar items
+- fix: share the SQLite API across iOS hosts
+- fix: paint the iOS portal host in css tree order
+- feat: expose native date pickers and UIKit toolbar on standalone iOS
+- feat: expose the native WebView on standalone Android
+- feat: expose native SwiftUI shapes in standalone iOS
+- feat: expose native attachment pickers on standalone iOS
+- fix: compile field and interactive control hooks
+- fix: keep native routes out of web bundles
+- feat: bind native Android keyboard gestures on the standalone host
+- fix: align single-row placeholders and index DOM ids
+- fix: provide requestIdleCallback on standalone iOS
+- fix: restore the standalone iOS database binding lost in a merge
+- feat: expose the running mobile bundle URL
+- feat: expose Android keyboard motion and focus on the standalone host
+- fix: render raster images and DOM links on Linux
+- feat: expose app identity, haptics and portals on standalone Android
+- fix: expose DOM menu items as actionable native controls
+- fix: present native DOM popovers and dialogs on desktop
+- feat: expose the native zoom detector and basic SwiftUI controls
+- feat: route standalone Android gestures through the shared recognizer records
+- fix: count layout-unit rounding of each text run in a span max-content width
+- fix: keep Android swipeable content at the authored row width
+- feat: expose native launch screen and tap haptics on standalone Android
+- feat: reveal native Android Material actions on swipeable rows
+- fix: expose a textarea host as its editor alone to accessibility
+- feat: use native Android tooltips for One UI triggers
+- feat: expose the safe area view in standalone iOS
+- fix: bind Android selectors and size popup content independently
+- fix: support DOM selector queries across hosts
+- fix: route SwiftUI pager children through native page slots
+- feat: expose native tab view slots in standalone iOS
+- fix: hand off Android DOM editor focus without restarting the keyboard
+- feat: expose the UIKit pager in standalone iOS
+- feat: expose native picture in picture in standalone iOS
+- fix: resolve closest selectors on desktop
+- fix: focus a native textarea once it joins a window
+- feat: expose native context menus in standalone iOS
+- fix: inset a native textarea's text by its padding
+- fix: expose computed styles on desktop hosts
+- feat: expose the native camera in standalone iOS
+- fix: expose Linux window size and app state
+- fix: use native Android date and time pickers for HTML fields
+- fix: clear a released node's handle and stringify image sources
+- fix: host Android modal dialogs and restore native label focus
+- feat: expose UIKit zoom transitions in standalone iOS
+- feat: expose native gestures, values and keyboard on desktop
+- feat: expose native SwiftUI tabs in standalone iOS
+- fix: sample browser motion without native initialization
+- feat: expose standalone iOS linear gradients
+- fix: make the core CSS header self-contained
+- fix: include vector in the core CSS header
+- fix: register native stylesheets on desktop
+- fix: mount Android popovers in a native popup window
+- feat: expose the native gallery in standalone iOS
+- fix: include core CSS colors in the macOS mount
+- fix: preserve CSS content insets in Android HTML editors
+- feat: expose native media controls in standalone iOS
+- fix: read iOS asset scale without a window
+- fix: connect Android HTML fields to the native editor
+- fix: resolve native asset URL imports without React Native
+- feat: export the Spinner control entry
+- feat: run plain One UI on Android with Material colors
+- feat: run gestures values and keyboard on web
+- fix: resolve web resource aliases and Bun SQLite
+- feat: resolve One.UI controls at build time
+- feat: expose desktop styles, inputs and Linux host events
+- fix: exclude React module registration from standalone iOS
+- feat: add scoped selectors, inline styles and element animations
+- fix: include Swift event headers in the standalone iOS host
+- fix: open native gallery thumbnails with One Button
+- fix: use One styles and direct iOS source drivers
+- fix: import host APIs for Swift source packages
+- fix: link Swift source bindings in standalone iOS
+- fix: select UIKit scroll and lists only on iOS
+- fix: reconcile Wave 80 native boot and HTML types
+- feat: expose scroll insets and native refresh
+- feat: expose virtualized rows through One
+- fix: honor refused iOS popover outside presses
+- fix: dismiss a toast on a quick flick and keep it pressable over a modal dialog
+- fix: keep the page still under a dialog, return focus and nest dialogs as Base UI does
+- fix: deliver manual presses with UIKit scroll content touches
+- fix: place the select list from its laid-out box and restart typeahead on open
+- feat: keep submenus on aim, open menus on press, add Menubar
+- fix: report initial iPhone video readiness events
+- fix: clear zero-size iPhone canvas textures
+- feat: present iPhone HTML canvas textures on the display frame
+- fix: honor scroll margin and padding in scrollIntoView
+- feat: host HTML video playback in AVPlayer on iOS
+- feat: open Popover on hover and share one popup across triggers
+- feat: size canvas drawing buffers from native attributes
+- fix: distinguish native geometry queries from the core ABI
+- fix: restore iPhone behavior for CSS scrollers
+- fix: measure iOS toast heights for stacking
+- fix: call the owned input bridge on focus changes
+- perf: preserve mounted children during insertions and transforms
+- fix: type the native popover source locally
+- fix: acknowledge released animations and prepare aliased replay workspaces
+- fix: reconcile native lease dispatch and runtime size checks
+- feat: the core runs a timed smooth scroll for scrollTo with behavior smooth
+- fix: honor CSS and keyboard traits in iOS text inputs
+- fix: retire tenant animation leases after native node release
+- fix: smooth scrollTo reaches a css scroll container's scroll view on ios
+- fix: reopen refused popover dismissals at the trigger
+- feat: aria relations and states in the core accessibility record
+- perf: reuse resolved transform records and batch matrix updates
+- perf: reuse layer order and avoid unused rounded paths
+- feat: share one Tooltip popup across triggers and glide it with css
+- feat: :lang() in the core selector matcher and the direction computed value
+- fix: rename the element geometry record past the integrated geometry namespace
+- perf: reuse style and mount work during CSS animations
+- perf: overlap live edits with deferred compilation
+- fix: keep the title of an iOS menu group that holds only a radio group
+- fix: include the CSS raster picture declarations on every platform
+- feat: getComputedStyle from the core cascade with blockification
+- feat: draw the iOS Tooltip trigger as a button without React Native
+- feat: present the iOS Popover from a popover element without React Native
+- feat: put the iOS Slider on elements without React Native
+- perf: avoid resending installed modules after edits
+- fix: preserve CSS corner geometry in solid paint
+- feat: element roles, elementFromPoint and iOS resize delivery
+- fix: retry browser imports across live edits
+- feat: let the iOS Input take a value set from outside and focus from code
+- feat: add Menu submenus with Base UI's SubmenuRoot and SubmenuTrigger
+- feat: draw the iOS Toast on elements without React Native
+- fix: restore web development startup and refresh
+- fix: complete the Wave 76 portal and display bindings
+- feat: cascade the browser sheet's element defaults in the core
+- fix: bind Apple and Android to native scheduler slice completion
+- fix: keep one iOS safe area corner probe
+- perf: compile concurrent browser imports in one batch
+- fix: resolve the one/controls entry in web builds
+- perf: reuse search schema scans across route edits
+- feat: build the iOS Menu on UIKit's menu with item subtitles
+- feat: attribute writes and live dataset on native elements
+- feat: hidden and inert reflection with inert hit testing in the core
+- feat: give Menu items an icon and a destructive role
+- feat: IntersectionObserver from core intersection registrations
+- fix: animated keyboard progress follows the core keyboard source
+- feat: scrollIntoView aligned by the core across nested scroll containers
+- feat: keep a touch a CSS scroller takes, cancelling only its pointer
+- perf: compress large production scripts more tightly
+- feat: matchMedia evaluated by the core against the @media environment
+- feat: send pointer and mouse hover events from one root hover recognizer
+- feat: img natural size, complete, decode and load events from a core resource query
+- fix: make React mouse leave and enter from the out event
+- feat: read :disabled from the core for fieldsets and optgroups
+- feat: element attributes, dataset and link reflection on native
+- fix: match :checked to checkedness, not the attribute
+- feat: include system gray and cyan colors
+- feat: add a css hit slop property
+- feat: document.visibilityState and visibilitychange from a core app-state event
+- feat: give radio inputs their groups, clicks and controlled state
+- feat: group details by name and toggle them from the summary
+- feat: expose select options and selectedIndex on refs
+- feat: window and document globals on native with size and resize
+- feat: activate labels and checkboxes as Chromium does
+- feat: write input values through refs and reset forms
+- feat: resolve swift control colors from css
+- feat: send contextmenu on a long press
+- fix: preserve CSS blends beside images and scroll boxes
+- fix: inherit pointer-events and grade disabled buttons and scroll cancel
+- perf: reuse unchanged computed style groups
+- fix: resolve browser module Worker URLs in development
+- feat: web pointer, touch and listener events on native elements
+- feat: resolve system colors in styles on web and ios
+- feat: match CSS text wrapping and native placeholder paint
+- feat: export named theme scopes
+- feat: paint CSS placeholders and selected text
+- perf: draw multiple CSS filters directly into Metal
+- fix: bundle and serve browser module workers
+- perf: retain filtered image pixels across transforms
+- fix: expose the system appearance hook across app hosts
+- feat: animate named CSS view transition snapshots
+- feat: shape bundled CSS variable font faces
+- feat: add a Spinner to One UI
+- perf: reuse learned CSS shader pipelines on launch
+- feat: support CSS list markers in native layout
+- perf: reuse parsed web development modules
+- fix: resolve named web imports to their exporting modules
+- feat: convert other font families and plain color functions in the layout codemod
+- feat: interpolate both CSS mask position axes
+- feat: write style() pieces from the Tamagui layout codemod
+- feat: export style from one on iOS and web
+- feat: interpolate registered CSS gradient stops in the core
+- fix: resolve the style entry in iOS builds
+- feat: balance headings and clamp native inline text
+- feat: expose the window size hook across hosts
+- feat: expose app lifecycle across hosts
+- feat: resolve CSS popup anchor positioning in native layout
+- perf: present CSS blend viewports without readback
+- feat: resolve a value's timing or spring source when it comes to rest
+- feat: bind colors and any numeric style key through the motion prop
+- fix: composite CSS blend modes with their backdrop
+- feat: drive CSS animations from native scroll offsets
+- feat: expose One.Gestures, One.Values, One.Keyboard and One.iOS.ActionMenu namespaces
+- feat: support CSS entry and exit transitions
+- fix: compile native CSS by default in iOS apps
+- feat: resolve scoped CSS generated counters
+- feat: render generated CSS boxes in the native core
+- feat: mount GTK menus and file drops and use the desktop keyring
+- fix: resolve SVG fragments used as CSS masks
+- feat: match relational css and grade beta paint
+- fix: the ios Input takes autoFocus and submits its form on Return
+- fix: a composed row's swiftStyle id is its ForEach identity, so ScrollViewReader reaches unloaded rows
+- feat: mount a native GTK terminal on Linux
+- perf: recolor inline text without rerasterizing glyphs
+- fix: animate native CSS background positions
+- feat: mount GTK activity indicators and expose rich text to AT-SPI
+- feat: expose UIKit WebView document messages and scroll control
+- fix: animate basic CSS clip shapes on the native cascade
+- feat: use GTK kinetic scrolling on Linux
+- feat: expose UIKit action menu visibility
+- perf: batch CSS foreground GPU readbacks on iOS
+- fix: ship one/env types like One 2 and type ONE_PLATFORM in One v3 and its example
+- feat: mount React Native Switch as a GTK control
+- fix: preserve SVG image paint under CSS filters on iOS
+- fix: preserve the source debugger build
+- feat: deliver Linux notifications through the desktop portal
+- feat: share UIKit blur and masks across iOS build modes
+- fix: let GTK pick mounted Linux text inputs
+- fix: keep inline text in filtered CSS groups
+- feat: use GTK for the Linux file picker and text clipboard
+- feat: migrate single template conditionals in Tamagui styles
+- feat: expose Linux accessibility and link the GTK host in a Flatpak SDK
+- feat: expose the shared glass control in standalone iOS
+- fix: embed the development background worker bootstrap
+- fix: a tap elsewhere in the list only closes an open Swipeable row
+- feat: deliver UIKit keyboard events in both iOS modes
+- feat: expose sqlite in standalone ios
+- feat: support long-press UIKit action menus
+- fix: run background functions in dev workers
+- fix: return false for directories in File.exists
+- feat: run three.js on the iOS host WebGPU device
+- feat: share the UIKit haptic tap wrapper across iOS modes
+- feat: preserve accessibility labels in the Tamagui migration
+- feat: host Linux desktop apps in GTK on Wayland
+- fix: tolerate concurrent native module cache pruning
+- feat: migrate single-line tail truncation to CSS
+- feat: expose installed app and update metadata in standalone iOS
+- perf: skip unchanged native CSS attributes
+- feat: expose the UIKit share service in standalone iOS
+- fix: Swipeable rows pass their touches on to the input view
+- feat: One UI Swipeable runs uikit's own swipe actions on ios
+- feat: share UIKit app linking with One UI callers
+- perf: defer keyboard warmup until interaction settles
+- feat: expose the current UIKit window size
+- feat: share UIKit alerts across iOS build modes
+- feat: use native sqlite for database services
+- feat: expose the system color scheme to One UI
+- perf: tree shake unused router components
+- fix: serve prerendered pages and route chunks on Workers
+- fix: record UIKit inline text for CSS raster effects
+- perf: rasterize native css foreground filters on the gpu
+- feat: expose the current native iOS app state
+- feat: drop the Tamagui compiler, mrmime, dotenv and bundled PostCSS from One's dependencies
+- fix: ios presses wait for uikit's content touch delay before highlighting
+- feat: run background worklets in the signed Bun image
+- feat: share native viewport visibility with One UI rows
+- feat: expose the UIKit scroll host to One UI
+- feat: split background functions into worker entries
+- feat: expose scroll offsets and events on plain elements
+- feat: expose native sheet controls in standalone ios
+- feat: expose native keyboard values and focus controls on iOS
+- fix: keep browser development imports resolvable
+- feat: attach core gestures to plain iOS elements
+- feat: expose stateful native portals in both iOS build modes
+- feat: expose the shared UIKit WebView to One UI
+- fix: open native Markdown links through UIKit by default
+- fix: preserve QuartzCore warp and alert dimming
+- feat: expose nested safe areas in standalone ios
+- feat: expose streaming markdown in both ios build modes
+- feat: share native iOS sheets across compatibility modes
+- feat: let standalone iOS apps hold their launch screen
+- fix: emit normalized channels for iOS asset colors
+- perf: use path status for file existence checks
+- feat: expose native textarea geometry and keyboard traits
+- feat: share native iOS deep links across compatibility modes
+- feat: edit multiline text with the native iOS textarea
+- feat: share iOS menu and lifecycle across compatibility modes
+- feat: use native clipboard, files and haptics in plain iOS
+- feat: run UIKit navigation in plain iOS apps
+- fix: migrate conditional spacing shorthands
+- feat: expose native crypto and lifecycle in plain iOS builds
+- feat: bind plain iOS themes to native appearance
+- feat: load bundled assets in plain iOS builds
+- feat: open native Zero in plain iOS builds
+- fix: restore routes without React Native
+- fix: reject React Native in plain iOS builds
+- feat: generate a plain iOS app entry
+- fix: preserve native refs during layout migration
+- fix: allow native compilation without react native installed
+- feat: migrate conditional layout styles
+- perf: mount media previews on demand
+- fix: retain inline type imports in bun aot
+- feat: restore authored types in zero primitives
+- fix: keep inline type re-exports in bun aot
+- fix: align release types with react runtimes
+- fix: preserve types through commonjs cycles
+- fix: preserve types through release react compilation
+- feat: hydrate startup before loading deferred iOS routes
+- fix: preserve value client types in Bun AoT
+- fix: retain types on unchanged react compiler inputs
+- feat: stage the native release startup image
+- fix: type React hook dispatch for Bun AoT
+- feat: compile literal styles in the Bun pipeline
+- fix: refine react aot runtime types
+- fix: register bundled fonts on Android
+- feat: report release aot call coverage
+- feat: register typed zero record proxy
+- perf: compile the reachable dev graph in one bun batch
+- fix: preserve main font cascade and measured wire size
+- fix: preserve synced layout, hyphenation, and release targets
+- fix: correct reconciler types for bun aot
+- fix: preserve genuine types in the aot graph
+- perf: retain chrome hosts during window moves
+- fix: type the merged native dialog and CSS fixtures
+- fix: restore native font and layout merge contracts
+- fix: restore root and native build contracts
+- fix: preserve main Metal and host bridge behavior
+- fix: resolve svg geometry and resources in native
+- fix: share font shorthand and longhand validation
+- fix: skip hidden inputs during focus navigation
+- fix: place fixed children inside a filtered body
+- fix: evaluate CSS feature queries with the native cascade
+- fix: extend native split scroll content to the window edge
+- feat: build Android Kotlin services for Bun apps
+- fix: use the native AppKit toolbar scroll edge
+- feat: generate routed Android apps
+- fix: extend the AppKit toolbar material to the detail edges
+- feat: blend AppKit split content beneath the toolbar
+- fix: measure AppKit accessory content before setting its height
+- feat: host native AppKit splits and Liquid Glass controls
+- feat: mount native Markdown on AppKit
+- feat: support unified AppKit workspace toolbars
+- feat: package AppKit Swift dependencies and signed apps
+- fix: keep roving focus off dom globals the ios core lacks
+- feat: host typed Swift views and press actions on Mac
+- fix: expose sampled CSS motion values
+- fix: mount compiled native stylesheets
+- fix: recognize size containment in native feature queries
+- fix: support shared Chats rendering and resize on AppKit
+- feat: build shared routes in the AppKit host
+- feat: match :popover-open, :modal, :placeholder-shown and :indeterminate natively
+- fix: draw native vectors on AppKit
+- fix: resolve the installed One macOS adapters
+- feat: deliver hardware keys to dom elements on ios
+- fix: separate route removal listeners from UIKit guards
+- feat: feed dom focus into the native cascade
+- feat: preserve native route lifetimes and screen configuration
+- fix: identify the executable in iOS diagnostics
+- feat: run one ui's self-drawn parts on their dom halves on ios
+- fix: honor native stack keyboard handling
+- fix: resolve default input styles in native
+- fix: restore remaining root router APIs
+- feat: expose native tab bar visibility and edge appearance
+- feat: support UIKit tab groups and prominent tabs
+- fix: serve ios routes added while the dev server runs
+- fix: restore public stack declaration exports
+- feat: add one ui sheet with a non-modal accessory form
+- feat: register UIKit tab transitions
+- feat: capture TestFlight launch diagnostics and chat settings
+- feat: insert style() rules into the native stylesheet on ios
+- fix: give the ios surface its root before routes load
+- perf: keep SVG masking within the browser Wasm budget
+- feat: configure native navigation bar minimization
+- fix: apply style() platform conditions on the platform the bundler names
+- feat: add one ui group and list item parts
+- feat: render native tab bar accessories
+- feat: use UIKit adaptive popover controllers
+- fix: reconcile native custom modal dismissals
+- perf: index precise layout origins by scene slot
+- perf: use Graphite for iOS backdrop captures
+- perf: process reactive inheritance in parent order
+- perf: omit client frame rendering from raster Wasm
+- perf: recompute shared styles once per reactive update
+- fix: transfer SwiftUI slot content with its controller ownership
+- perf: omit client paint state from raster Wasm
+- fix: validate native positions and document containment
+- fix: compute keyboard progress from a valid target height
+- fix: resolve native lane review findings
+- fix: scope WPT text hinting to the grader build
+- perf: omit client paint passes from raster Wasm
+- fix: preserve contextual CSS values through native resolution
+- fix: honor unitless inline SVG dimensions
+- fix: compare boolean style queries against registered defaults
+- fix: share signed CSS angle resolution
+- feat: resolve local SVG clip URLs for CSS boxes
+- feat: connect reactive queries to computed style
+- fix: reserve release restarts for One Updates
+- feat: register native stack and modal transitions
+- feat: emit native query and property programs
+- feat: composite CSS mask layers on iOS
+- feat: connect native rules to query programs
+- fix: preserve SVG save layers after the masking merge
+- feat: compute CSS values and share style records
+- fix: stretch normal CSS content alignment
+- fix: match UIKit compact presentation styles
+- feat: compile and match native style rules
+- feat: compile and index native style queries
+- fix: render rotated iOS backdrop filters
+- fix: match SVG mask luminance on iOS
+- feat: present UIKit popovers from native routes
+- fix: transform SVG clipping after object-box scaling
+- fix: preserve iOS backdrop blur at viewport edges
+- fix: apply CSS size containment to ordinary boxes
+- feat: render CSS conic masks with Core Animation
+- perf: compact precise layout origin storage
+- fix: parse CSS percentage RGB channels
+- fix: keep router tabs and UI controls exports distinct
+- fix: resolve currentColor inside filter shadow colors
+- fix: resolve nested SVG clips against the original target
+- fix: anchor positioned blocks at their insertion line
+- perf: accelerate scrolling CSS backdrop blur on iOS
+- fix: let UIKit draw default sheet materials
+- fix: inherit SVG mask and clip styles at their definition
+- perf: reuse unchanged iOS CSS backdrop captures
+- fix: continue sheet materials under native headers
+- feat: prototype a starting condition for entry styles
+- feat: clip nested SVG viewports in their local coordinates
+- feat: anchor native sheets and style their detents
+- fix: preserve inline bounds around forced breaks
+- feat: split a border whose var() fills its one missing component
+- fix: resolve lengths in SVG clips and masks
+- fix: preserve positioned frames and scroll overflow
+- fix: encode SVG clip paths with portable UTF-8
+- fix: reject invalid clip paths and mask geometry
+- feat: settle ordinary CSS scroll boxes at snap targets
+- feat: split the font and text-box shorthands into longhands
+- fix: replay intrinsic sizing for embedded media
+- feat: clip and mask native CSS backdrop panels
+- fix: expose idle validation before the router mounts
+- fix: honor visibility and CSS transforms in SVG clips
+- fix: group iOS backdrop filters with panel opacity
+- fix: reset the other half of a single-layer background
+- fix: release hosted DOM subscriptions during startup disposal
+- feat: present iOS filter groups with live children
+- fix: restore public Zero query resolution
+- feat: compose style pieces and spread them onto plain elements
+- feat: expose native sheet width and page sizing
+- fix: restore reactive router store snapshots
+- feat: bridge Android activity results and permissions for native services
+- fix: restore the browser client for hosted DOM components
+- feat: clip SVG shapes in their local geometry boxes
+- fix: match FreeType rasterization in CSS paint grades
+- feat: style() string values with per-token conditions
+- feat: render CSS filter chains on SVG shapes
+- feat: zoom routes from UIKit bar items
+- feat: style() object form with atomic longhand classes for one ui parts
+- fix: preserve the SourceInspector import
+- feat: resolve SVG clip resources on native
+- fix: restore inline DOM imperative handles
+- fix: package native libraries from Android AARs
+- fix: preserve the Navigator declaration shape
+- feat: draw spatial CSS filters on native iOS leaves
+- fix: restore short custom URI handling
+- fix: resolve CSS mask modes and SVG viewport dimensions
+- feat: mount CSS bitmap masks on iOS layers
+- fix: merge Android library manifests into SDK-built APKs
+- fix: keep crash reports without a usable stack
+- feat: expose UIKit transition presets on routes
+- feat: paint CSS underline thickness and offsets
+- fix: restore the public route error boundary
+- feat: animate CSS filter keyframes on the native clock
+- feat: select native sheet detents from route options
+- feat: apply CSS numeric font variants in inline layout
+- fix: restore public scroll behavior options
+- feat: hand tooltips over with a view transition
+- fix: restore the custom Navigator and typed route tree
+- fix: keep stack pop actions inside their target
+- feat: handle Android WebView file inputs and new windows
+- fix: restore headless drawer layouts and state
+- feat: drive one ui motion from standard css state
+- feat: apply native scroll edge effects to routes
+- feat: activate native search tabs through UIKit
+- fix: render CSS text case in native inline layout
+- feat: interpolate CSS filter and backdrop transitions
+- fix: navigate by name inside the owning layout
+- fix: restore public web and native color scheme APIs
+- fix: restore public web rendering and boundary props
+- feat: apply per-route styling to native tab scenes
+- fix: restore headless tab layouts and triggers
+- feat: composite sharp CSS drop shadows on iOS
+- fix: bundle raw resources for native apps
+- fix: restore development loader timing history
+- feat: resolve CSS fill and stroke for native SVG icons
+- fix: align drawn backdrops with native transforms
+- fix: resolve dimensional math inside CSS filters
+- fix: restore shared warm-start state and route APIs
+- feat: honor native stack swipe direction and response bounds
+- fix: apply CSS blur in transformed local space
+- feat: resolve CSS shape clip paths on native
+- feat: codemod tamagui layout and text elements to plain styled elements
+- feat: render mixed UIKit header items and custom Back indicators
+- fix: clip native CSS backdrops to rounded corners
+- fix: restore live router store snapshots and subscriptions
+- fix: resolve CSS container-relative lengths
+- feat: draw CSS backdrops on iOS
+- fix: restore the headless browser entry point
+- fix: match crash journals to their originating processes
+- fix: bind sheet content sizing to its UIKit route
+- fix: normalize CSS mask box keywords before shorthand expansion
+- feat: support a route-owned replacement navigation header
+- feat: export a tamagui config as one ui theme variables
+- fix: restore public route pattern helpers
+- feat: resolve margin-box clip paths on native
+- feat: present CSS color filters on native solid fills
+- fix: name the route discovery types so editor declarations emit
+- fix: preserve screen identity in navigation actions
+- fix: register one ui radios during commit so form reset finds them
+- fix: honor mask feature queries and inherited decoration colors
+- fix: restore scoped client match updates
+- feat: one ui checkbox, radio group, fieldset, collapsible and button
+- fix: restore nested router and link types
+- feat: apply UIKit route traits and custom navigation titles
+- fix: scope useNavigation to parent layouts
+- fix: resolve dimensional sign expressions in transform scales
+- perf: reuse parsed mask declarations and grade text decoration
+- feat: record and deliver iOS performance diagnostics
+- fix: preserve CSS mask colors and computed resets
+- fix: restore package imports and request helper types
+- fix: isolate native swift importer caches
+- feat: mount CSS clips and gradient masks on iOS
+- fix: resolve native links and scoped navigation actions
+- fix: match specific file routes before catchalls
+- fix: preserve computed CSS filter references
+- fix: restore router utilities and public types
+- fix: reject malformed CSS filter declarations
+- feat: apply native tab sidebar placement
+- fix: inherit explicit CSS paint colors
+- fix: keep positioned CSS in stacking order
+- feat: compose native navigation toolbars and bar images
+- perf: reuse signed shell outputs across rebuilds
+- fix: round mixed inline advances for intrinsic widths
+- fix: paint collapsed table borders and lay out anonymous inline tables
+- perf: reuse static native CSS defaults
+- feat: apply native tab item styles and visibility
+- feat: choose the screen when publishing an update
+- feat: lay out replaced media and CSS tables
+- fix: resolve logical floats in the containing block
+- fix: align zoom with the native destination safe area
+- fix: clear CSS filters after invalid substitution
+- perf: speed up browser startup and refresh
+- fix: preserve route input in native full-screen modals
+- fix: carry the shared UIKit pager into the owned Apple source
+- feat: carry CSS mask and clip-path paint records
+- fix: restore native package resolution for service discovery
+- perf: shrink the browser route manifest and chunk URLs
+- fix: honor native header options and modal ordering
+- perf: cache CSS substitution parsing across nodes
+- fix: declare native CSS startup once
+- fix: isolate transforms while painting sibling boxes
+- feat: carry sticky and last baseline through the CSS ABI
+- fix: use native large title translucency
+- fix: bundle portable Cloudflare worker imports
+- fix: preserve native replace and modal dismissal
+- perf: reuse CSS cascade during same-breakpoint resizes
+- feat: extend UIKit route options
+- feat: apply CSS caret colors to native text inputs
+- feat: apply CSS accent colors to native form controls
+- fix: resolve CSS gradient angles and default interpolation
+- fix: link simulator widget entitlements into Mach-O
+- perf: reuse compiled CSS if conditions
+- feat: resolve CSS overflow axes and feature queries
+- fix: restart compiled iOS apps in place
+- perf: omit unused SPA modules from production servers
+- fix: preserve native source ES module namespaces
+- perf: load development routes on demand and keep docs refresh
+- fix: resolve directional alignment and viewport sizing
+- fix: link the DOM browser client and selected resources
+- feat: load signed source for opted-in iOS screens
+- perf: shrink production web route scripts
+- feat: resolve nested CSS rules and mounted child selectors
+- fix: honor committed native back guards
+- feat: grade default Tailwind paint and transform utilities
+- fix: bundle the development server graph with bun
+- fix: preserve native presentation names
+- feat: expose route events and native removal policy
+- fix: mount native route zoom anchors
+- feat: host dom components in ios screens
+- fix: bind DOM assets to the running update
+- fix: preserve recursive worklet callback identity
+- fix: handle bun wrappers without a mode argument
+- fix: preserve native esm import namespaces
+- fix: support imperative redirect on iOS
+- feat: enable the simulator JavaScript debugger
+- fix: gate DevTools on the reloadable source runtime
+- fix: install the React Native error guard
+- fix: initialize native imports before registering refresh exports
+- fix: pass React Native headers into Apple service discovery
+- fix: share UIKit header context with elements consumers
+- fix: preserve file segments for retained screens
+- fix: use the WidgetKit extension entry point
+- fix: fill native tab pages before first selection
+- perf: serve precompressed web assets
+- feat: support iOS stack navigation without animation
+- feat: report when a route reopened at launch
+- feat: link the upstream PostHog iOS bridges
+- feat: preserve scroll between routes in a layout group
+- feat: run Bun module plugins on web and iOS
+- fix: preserve Android JavaScript error stacks in Logcat
+- fix: sign simulator widgets with supported entitlements
+- feat: support One 2 styles and the Bun upgrade path
+- fix: use the same nitro enums across the update bridge
+- fix: anchor native scroll content across history prepends
+- feat: validate route parameters before navigation
+- feat: wire Android app lifecycle and native SQLite
+- fix: preserve signed update check and publishing metadata
+- fix: preserve typed search parameter behavior
+- feat: project core accessibility onto Android views
+- fix: share safe area measurements with app libraries
+- feat: add the one ui accordion, toggle, toggle group and toolbar
+- feat: package Android native libraries with a shared Nitro registry
+- feat: add the one ui toast on web and ios
+- feat: stage signed source updates on ios
+- feat: apply Android window safe areas to native views
+- feat: grouped tooltips glide between triggers on web
+- feat: use Android EditText for React Native inputs
+- fix: keep native links as tappable text
+- feat: report Android window classes from the native host
+- feat: tooltip on web and ios
+- feat: link Android Nitro and the native launch screen (AGENT SKILL)
+- feat: switch, slider, select and date field join a field
+- feat: deliver Android touches and native scroll offsets
+- feat: field and form on web and ios with tamagui validation
+- feat: handle Android back gestures, links and alerts
+- perf: share route layouts in the browser manifest
+- fix: package the iOS app icons declared by the manifest
+- feat: tabs on web and ios over a roving focus primitive
+- fix: expose intercepted route controls
+- feat: preserve browser navigation blockers
+- fix: use standard provisioning for iOS source hosts
+- feat: progress on web and ios
+- feat: run compiled React Native apps on the Android core (AGENT SKILL)
+- feat: date field on web and ios
+- perf: serve precompressed static documents on Node
+- perf: reduce JavaScript and CSS for the initial route
+- feat: own loader JSX compilation and rendering
+- feat: input and textarea on web and ios
+- fix: keep iOS React inspection on the Bun host
+- feat: slider on web and ios
+- perf: prerender static routes on Bun workers
+- feat: switch on web and ios
+- feat: package Android APKs from the app manifest (AGENT SKILL)
+- perf: compact browser styles and honor production web transforms
+- feat: select at tamagui and base ui parity on a primitives layer
+- feat: render intercepted routes in their named slots
+- perf: stream prerendered HTML from the asset binding
+- fix: reopen the saved iOS route on launch
+- fix: expose existing platform services to iOS routes
+- fix: render named page exports during prerendering
+- fix: render route error boundaries with retry
+- feat: prefetch web routes without applying their styles
+- fix: resolve the initial client loader before rendering
+- fix: restore custom links and isolate loader refetches
+- fix: recover web navigation when deployment assets change
+- fix: hydrate SPA routes beneath their server-rendered layouts
+- feat: link the iOS guest preview framework
+- fix: share the app React instance with its web renderer
+- fix: preserve the iOS dSYM after generation
+- fix: import the compiled Swift bridge once
+- perf: deliver only the active route styles on first load
+- fix: preserve scroll and nested route state
+- feat: wire the iOS developer menu and inspector
+- fix: compose the platform namespace into web app imports
+- fix: route iOS developer sessions through the One daemon
+- fix: let the select item indicator replace the option checkmark
+- fix: expose the app delegate window during headless startup
+- fix: package server file URLs with their assets
+- feat: build and register iOS app intents and background tasks
+- feat: add the One UI Select on the customizable select and One's system picker
+- fix: show mapped iOS development errors and reload from the terminal
+- feat: stream documents from the shared web router
+- feat: mount the owned router in UIKit hosts
+- feat: add the action sheet form of AlertDialog and a Trigger for Dialog and AlertDialog
+- fix: recover compiled JavaScript frames from iOS crash reports
+- fix: preserve numeric asset IDs for require calls
+- feat: run headless tabs and route removal events
+- fix: connect hot reload through the iOS app server address
+- feat: emit web deployment artifacts and support docs CSS
+- feat: own stack state and browser safe area
+- feat: add the One UI AlertDialog on the Dialog engine and One's system alert
+- feat: package WidgetKit extensions and TestFlight builds
+- feat: run browser navigation and client loaders
+- fix: honor native development project configuration
+- feat: add the One UI Popover on a shared popover engine and One's system popover
+- feat: own web request dispatch and loader execution
+- feat: build the iOS app shell from the manifest
+- feat: own route grammar and type declarations
+- fix: preserve iOS error stacks and forward dev logs
+- feat: add the One UI ContextMenu on the menu engine and One's system context menu
+- fix: retain source maps for compiled errors
+- fix: honor disabled stack animation on iOS
+- fix: retain iOS release line tables
+- fix: link app-owned Swift Nitro modules on iOS
+- fix: mount One portal hosts in the core tree
+- feat: add the One UI Menu on the popover api and One's system menu
+- perf: split production web routes into lazy chunks
+- fix: enforce public web environment and scan client bundles
+- fix: render routed iOS apps through AppRegistry
+- fix: register UIKit zoom sources and destinations
+- fix: respect published dependency source entry points
+- fix: preserve native package resolution boundaries
+- feat: mount remaining iOS native hosts
+- feat: host context menu previews and fitted sheets
+- feat: apply shared native compiler options in Bun
+- feat: build Swift-root browser previews with Bun
+- feat: load public app environment with Bun
+- fix: select native package exports on iOS
+- feat: compile Tamagui CSS and regenerate route types with Bun
+- feat: host generated UIKit effects with their React paint
+- fix: compile web worklets without importing Vite
+- feat: host split-view columns in UIKit
+- feat: use the shared Bun compiler on Apple hosts
+- perf: refill distant native list jumps before the next frame
+- feat: complete Bun web rendering and build modes
+- fix: bundle iOS fonts declared by Expo
+- fix: load named iOS image assets
+- fix: resolve One from the app root
+- feat: host slider and stepper in the core
+- feat: build native startup images from production routes
+- fix: bind extensionless boundary externals to retained AoT sources
+- fix: keep typed package copies byte-for-byte erasable to npm
+- feat: compile typed React, reconciler and scheduler in native AoT graphs
+- fix: preserve native control widths in flex rows
+- fix: route tab input and present native modal headers
+- fix: mount siblings in their shared paint order
+- fix: accept default native stack animations
+- fix: carry structured box shadows into native mounts
+- fix: mount native image views and resolve bundled assets
+- fix: share One absorbed package contexts across native bundle passes
+- fix: include native service support source families
+- fix: resolve hoisted native service catalogs from apps
+- fix: compile native releases from typed source graphs
+- fix: preserve TypeScript sources through AoT compilation
+- fix: mount the shared AppKit text editor in the core host
+- fix: mount upstream Button and legacy text components
+- fix: connect Mac press responder negotiation
+- fix: keep overflowing Mac descendants visible
+- fix: preserve custom AppKit toolbar items during navigation
+- fix: keep AppKit stack chrome independent of native modules
+- fix: put Mac stack navigation in the native window toolbar
+- fix: keep Mac animation on the shared core value adapter
+- feat: link native animation when Mac imports require it
+- fix: link native Animated only for retained driver imports
+- feat: measure public refs after AppKit mounting
+- feat: bind keyboard layout to shared core values
+- fix: resolve compiled desktop platform siblings
+- feat: own iOS status bars in the core host controller
+- feat: deliver UIKit keyboard lifecycle through core events
+- feat: mount native stack routes with AppKit controllers
+- feat: publish AppKit safe area through core values
+- perf: shorten native refresh scheduling and compiler output paths
+- feat: link Mac native services from app imports
+- feat: refresh native Apple hosts without losing component state
+- fix: make Mac native startup and teardown safe
+- feat: link native Animated only for importing apps
+- fix: resolve native app assets and package boundaries
+- fix: ignore unrelated native development file saves
+- feat: schedule concurrent property motion and preserve 3D transforms
+- feat: present concurrent core properties with Core Animation
+- fix: normalize nullable native alert options
+- fix: link the native i18n source once
+- fix: compile native package sources in their original language
+- fix: prepare native Skia from pinned source inputs
+- fix: honor native view configuration display processors
+- fix: link upstream image services in their native module
+- fix: retain native tab roots for lazy screens
+- fix: link adaptive window service in the native host
+- feat: present core motion kernels with Core Animation
+- feat: drive native modal and sheet controllers from core state
+- feat: land the v3 native host, text, list, startup and gesture lane
+- fix: inline critical css in server builds
+- feat: serve development tools on native web engine
+- feat: adapt source inspector compiler transform
+- fix: refresh loader data after server changes
+- fix: serve development loader and stylesheet urls
+- fix: watch loader discovery dependencies
+- feat: register loader islands in web clients
+- fix: reject invalid loader cache keys
+- feat: tag loader client component exports
+- fix: bound startup style units to the image version
+- fix: reject unsupported startup nodes during generation
+- feat: restore baked core trees and hydrate react
+- fix: export native root across app module boundary
+- fix: preserve server loaders beneath native roots
+- fix: preserve absorbed package aliases
+- feat: load url resources across bundlers
+- feat: resolve path aliases in glob imports
+- feat: resolve aliases by environment
+- fix: include styles in dev server rendering
+- fix: allow repeated production builds
+- feat: let swift roots own app navigation (AGENT SKILL)
+- feat: add native file routes and bindings (AGENT SKILL)
+- feat: adapt native source modules to plugin host
+- feat: adapt image metadata plugin to neutral host
+- fix: invalidate plugin watched dependencies
+- fix: invalidate virtual module importers
+- feat: adapt client loader transform to plugin host
+- feat: add bundler neutral plugin host
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.3.5...v3.3.6
+**Full changelog**: https://github.com/onejs/one/compare/v3.3.6...v3.4.0

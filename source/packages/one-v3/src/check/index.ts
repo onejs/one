@@ -2,7 +2,12 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { bunExecutable, bunEnvironment } from '@one/bundler/bun-process'
 import { sourceLoader } from '@one/bundler/pipeline'
-import { loadOneOptions, loadProjectRoutes } from '@one/bundler/project-options'
+import {
+  loadOneOptions,
+  loadProjectRoutes,
+  nativePublicFiles,
+  nativePublicWarning,
+} from '@one/bundler/project-options'
 import { reactCompiler } from '@one/bundler/react-compiler'
 import { writeTypedRoutes } from '@one/bundler/typed-routes'
 import { platformSuffixes } from '@one/route-manifest'
@@ -411,6 +416,20 @@ export async function checkProject(
   }
   const { fixed, diagnostics } = sources
   for (const diagnostic of types) diagnostics.push(diagnostic)
+  const publicWarning =
+    oneOptions.native &&
+    target !== 'web' &&
+    target !== 'shared' &&
+    nativePublicWarning(nativePublicFiles(root, oneOptions.native.public))
+  if (publicWarning)
+    diagnostics.push({
+      code: 'native-public-size',
+      severity: 'warning',
+      file: 'public',
+      line: 1,
+      column: 1,
+      message: publicWarning,
+    })
   diagnostics.sort(
     (a, b) =>
       a.file.localeCompare(b.file) ||

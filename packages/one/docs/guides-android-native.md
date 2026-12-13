@@ -67,7 +67,7 @@ one build --target android --outdir ./build-android
 one build --target android-x86_64 --outdir ./build-android-x86
 ```
 
-The installed CLI downloads the release's prebuilt Android runtime for the target. App-authored Kotlin modules and routes, Firebase push and the on-device language model require building the app and its Android host together from source.
+The installed CLI downloads the release's prebuilt Android runtime for the target. It compiles app-authored Kotlin modules, Compose views and `.kt` routes against that runtime with Gradle, which it downloads on first use. Firebase push and the on-device language model require building the app and its Android host together from source.
 
 Without a signing key the build writes `./build-android/android/app.apk` (or `./build-android/android-x86_64/app.apk`), signed with a debug key it generates and keeps in the output directory so later builds update the installed app. Set `ONE_SERVER_URL` to your HTTPS origin when you build so loaders and API calls reach your server.
 
@@ -123,7 +123,7 @@ export function NotificationCard() {
 }
 ```
 
-With a source build, you can also import app-authored `OneModule` functions and `@Composable` views from TypeScript, or add `.kt` route screens in `routes/`. See [Swift and Kotlin](native-source.md) and [Android Compose](native/android-compose.md).
+You can also import app-authored `OneModule` functions and `@Composable` views from TypeScript, or add `.kt` route screens in `routes/`. See [Swift and Kotlin](native-source.md) and [Android Compose](native/android-compose.md).
 
 ## Push notifications, passkeys, and App Links
 

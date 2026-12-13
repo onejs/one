@@ -3,15 +3,18 @@ import {
   copyFileSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveAppleApp, type OneNativeApp } from '@one/bundler/project-options'
 import { bundleCoreApp } from '@one/native-engine/bundle-app'
+import { androidModuleInputs } from '../../../one-native-engine/src/androidModuleInputs'
+import { resolveReactNativeManifest } from '../../../one-native-engine/src/hostPackages'
 import { writeNativeAssets } from '../../../one-native-engine/src/nativeAssets'
 import { requireNitroGenerator } from '../../../one-native-engine/src/serviceGraph'
 import { androidPushConfig } from '../../../one-v3/src/build/android/androidAppShell'
@@ -19,7 +22,15 @@ import { androidKotlinSourceFiles } from '../../../one-v3/src/build/android/andr
 import { generateAndroidApp } from '../../../one-v3/src/build/iosApp'
 import { embeddedUpdate } from '../../../one-v3/src/updates/embeddedUpdate'
 import { compileBunProgram } from '../closure/bun-program'
-import { androidNoNativeSources, packageAndroidHost } from './host-apk'
+import {
+  androidAppNativeSources,
+  androidNoNativeSources,
+  packageAndroidHost,
+} from './host-apk'
+import {
+  androidModuleArchiveDirectory,
+  buildAndroidKotlinSources,
+} from './native-sources'
 import {
   buildAndroidNitroPackages,
   nitroActivity,
@@ -86,12 +97,31 @@ export async function assembleInstalledAndroidApp({
       versionCode: versionCode ?? configured.android.versionCode,
     },
   }
-  if (native.reactNative)
-    throw new Error(
-      'Set native.reactNative to false to use the prebuilt One Android runtime',
+  const reactNative = native.reactNative
+  if (reactNative) {
+    if (!runtime.features.includes('reactNative'))
+      throw new Error(
+        'Set native.reactNative to false to use the prebuilt One Android runtime',
+      )
+    // the runtime's react-android archives came from one react-native version
+    const appManifest = resolveReactNativeManifest(
+      createRequire(join(root, 'package.json')),
     )
-  if (native.androidModules || (await androidKotlinSourceFiles(root, app.options)).length)
-    throw new Error('This One runtime has no app-specific Kotlin build inputs')
+    if (!appManifest)
+      throw new Error(
+        `Add react-native@${runtime.nitro.reactNative} to build a React Native app`,
+      )
+    const version = JSON.parse(readFileSync(appManifest, 'utf8')).version
+    if (version !== runtime.nitro.reactNative)
+      throw new Error(
+        `This One release builds React Native ${runtime.nitro.reactNative} apps; the app has react-native@${version}. Add react-native@${runtime.nitro.reactNative}.`,
+      )
+  } else if (runtime.features.includes('reactNative'))
+    throw new Error(
+      'Set native.reactNative to true to use the One React Native Android runtime',
+    )
+  const kotlinRoutes = await androidKotlinSourceFiles(root, app.options)
+  const appModules = androidModuleInputs(root, app.options)
   if (androidPushConfig(manifest) || manifest.android.languageModel)
     throw new Error('This One runtime has no push or on-device language model services')
 
@@ -198,25 +228,42 @@ export async function assembleInstalledAndroidApp({
       ),
     )
   }
+  // an app with Kotlin modules or routes compiles just its own sources
+  // against the runtime; an app with neither runs no Gradle at all
+  const appKotlin =
+    appModules || kotlinRoutes.length
+      ? await appKotlinInputs({
+          root,
+          output,
+          runtime,
+          ndk,
+          modules: appModules ?? { sources: [], archives: [], maven: [] },
+          routes: kotlinRoutes,
+        })
+      : []
   const appPath = join(output, unsigned ? 'app-release-unsigned.apk' : 'app.apk')
   await packageAndroidHost({
     manifest,
     root,
     inputs,
-    activity: nitro ? nitroActivity : 'dev.peach.core.PeachActivity',
-    reactActivity: false,
-    nativeSources: androidNoNativeSources,
+    activity: nitro
+      ? nitroActivity
+      : reactNative
+        ? 'dev.peach.core.PeachReactActivity'
+        : 'dev.peach.core.PeachActivity',
+    reactActivity: reactNative,
+    nativeSources: appKotlin.length ? androidAppNativeSources : androidNoNativeSources,
     output: appPath,
     unsigned,
     signing,
     java: nitro ? [nitro.activity] : [],
     jars: [
       runtime.classes,
-      ...[...runtime.archives, ...(nitro?.archives ?? [])].filter(
+      ...[...runtime.archives, ...(nitro?.archives ?? []), ...appKotlin].filter(
         (file) => extname(file) === '.jar',
       ),
     ],
-    archives: [...runtime.archives, ...(nitro?.archives ?? [])].filter(
+    archives: [...runtime.archives, ...(nitro?.archives ?? []), ...appKotlin].filter(
       (file) => extname(file) === '.aar',
     ),
     excludeNativeLibraries: nitro ? ['libc++_shared.so'] : [],
@@ -295,6 +342,50 @@ async function nitroPackageInputs({
     ),
     activity: nitroActivitySource(join(output, 'nitro-java'), built.libraries),
   }
+}
+
+// compiles the app's Kotlin modules and routes against the runtime's
+// archives and drops the artifacts the runtime already ships, as the Nitro
+// package inputs do
+async function appKotlinInputs({
+  root,
+  output,
+  runtime,
+  ndk,
+  modules,
+  routes,
+}: {
+  root: string
+  output: string
+  runtime: ReturnType<typeof readAndroidRuntime>
+  ndk: string
+  modules: NonNullable<ReturnType<typeof androidModuleInputs>>
+  routes: string[]
+}) {
+  const inputs = join(output, 'app-kotlin')
+  const { archive } = await buildAndroidKotlinSources({
+    app: root,
+    sources: [...new Set([...modules.sources, ...routes])].sort(),
+    inputs,
+    ndk,
+    appModules: modules,
+    installed: {
+      compileOnly: runtime.archives,
+      work: join(output, 'app-kotlin-work'),
+    },
+  })
+  const directory = join(inputs, androidModuleArchiveDirectory)
+  const files = readdirSync(directory)
+    .sort()
+    .map((file) => join(directory, file))
+  const installed = new Set(
+    runtime.archives.flatMap((file) => archiveClasses(file, output)),
+  )
+  return files.filter(
+    (file) =>
+      basename(file) === basename(archive) ||
+      !archiveClasses(file, output).some((name) => installed.has(name)),
+  )
 }
 
 function archiveClasses(file: string, work: string) {

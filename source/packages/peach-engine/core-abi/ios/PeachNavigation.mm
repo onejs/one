@@ -23,7 +23,12 @@ using peach_container::StackHeader;
 using peach_container::StackHeaderItem;
 using peach_container::StackRoute;
 
-static NSUInteger routeStatusBarHiddenOverrides;
+static NSInteger routeStatusBarHiddenOverrides, routeWindowOverrides;
+
+static void countRouteOverrides(const peach_container::StackWindowTraits& traits, NSInteger delta) {
+  if (traits.statusBarHidden) routeStatusBarHiddenOverrides += delta;
+  if (traits.orientation || traits.autoHideHomeIndicator) routeWindowOverrides += delta;
+}
 
 @interface PeachRouteController : UIViewController <PeachScrollScreen, UIPopoverPresentationControllerDelegate, UISheetPresentationControllerDelegate> {
  @public
@@ -146,6 +151,7 @@ static PeachRouteController* routeWithTrait(UIViewController* owner, NSString* n
 NSNumber* PeachRouteWindowTrait(UIViewController* owner, NSString* name) {
   if (!routeStatusBarHiddenOverrides && [name isEqualToString:@"statusBarHidden"]) return nil;
   const BOOL windowTrait = [name isEqualToString:@"orientation"] || [name isEqualToString:@"autoHideHomeIndicator"];
+  if (windowTrait && !routeWindowOverrides) return nil;
   PeachRouteController* route = routeWithTrait(owner, name, windowTrait);
   id value = route ? routeTrait(route->windowTraits, name) : nil;
   if ([name isEqualToString:@"statusBarStyle"] && value) {
@@ -240,7 +246,7 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
 
 @implementation PeachRouteController
 - (void)dealloc {
-  if (windowTraits.statusBarHidden.has_value()) --routeStatusBarHiddenOverrides;
+  countRouteOverrides(windowTraits, -1);
 }
 - (void)viewDidLayoutSubviews {
   [super viewDidLayoutSubviews];
@@ -937,8 +943,8 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
     }
     controller.guardsRemoval = route.guardsRemoval.value_or(false);
     if (controller->windowTraits != route.windowTraits || !controller.windowTraitsApplied) {
-      if (controller->windowTraits.statusBarHidden.has_value()) --routeStatusBarHiddenOverrides;
-      if (route.windowTraits.statusBarHidden.has_value()) ++routeStatusBarHiddenOverrides;
+      countRouteOverrides(controller->windowTraits, -1);
+      countRouteOverrides(route.windowTraits, 1);
       controller->windowTraits = route.windowTraits;
       controller.windowTraitsApplied = YES;
       if (controller == _controller.topViewController || controller == _presented.lastObject)

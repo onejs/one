@@ -81,6 +81,19 @@ export function createRuntimeScheduler(
     deferredWake = undefined
   }
 
+  const schedulerChannel =
+    typeof MessageChannel === 'function' ? new MessageChannel() : null
+  if (schedulerChannel) {
+    schedulerChannel.port1.onmessage = (event: MessageEvent) => {
+      const generation: unknown = event.data
+      if (typeof generation === 'number') runEventLoop(generation, hostNow())
+    }
+    for (const port of [schedulerChannel.port1, schedulerChannel.port2]) {
+      const unref: unknown = Reflect.get(port, 'unref')
+      if (typeof unref === 'function') Reflect.apply(unref, port, [])
+    }
+  }
+
   function postEventLoop(generation: number, delay = 0) {
     if (generation < 0) return
     clearDeferredWake()
@@ -92,6 +105,8 @@ export function createRuntimeScheduler(
           runEventLoop(generation, hostNow())
         }, delay),
       }
+    } else if (schedulerChannel) {
+      schedulerChannel.port2.postMessage(generation)
     } else nativeSetTimeout(() => runEventLoop(generation, hostNow()), 0)
   }
 

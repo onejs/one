@@ -812,18 +812,19 @@ ${value ? `    onNative${name}ValueChange={({ nativeEvent }) => controlled.onNat
     // objective-c names the selector from the first label, so it is always unlabeled.
     if (!value && configure.length) configure[0].label = `_ ${configure[0].label}`
     const guards = ['active']
-    outputs.set(
-      `ios/Generated/${nativeName}View.swift`,
-      header +
-        `import SwiftUI
+    if (swiftBody !== null)
+      outputs.set(
+        `ios/Generated/${nativeName}View.swift`,
+        header +
+          `import SwiftUI
 import UIKit${(control.imports ?? []).map((framework) => `\nimport ${framework}`).join('')}
 
 private final class ${name}Model: ObservableObject {
 ${value ? `  @Published var controlled = OneNativeControlled<${swiftScalar(value.type)}>(${literal(value.initial)})\n` : ''}${
-          control.focus
-            ? '  @Published var controlledFocus = OneNativeControlled<Bool>(false)\n'
-            : ''
-        }${swiftFields}
+            control.focus
+              ? '  @Published var controlledFocus = OneNativeControlled<Bool>(false)\n'
+              : ''
+          }${swiftFields}
   @Published var accessibility = OneNativeAccessibility()
   @Published var swiftStyle = OneNativeStyle()
   var active = false
@@ -850,12 +851,12 @@ ${
 `
     : ''
 }${
-          value
-            ? `  var onChange: ((${swiftScalar(value.type)}, Int, Int) -> Void)?\n  func change(_ value: ${swiftScalar(value.type)}) {\n    guard ${[...guards, 'controlled.value != value'].join(', ')} else { return }\n    controlled.change(value)\n${value.sync ? `    if syncStateId != 0 { OneNativeSyncRegistry.set(Int32(syncStateId), value: value as NSObject) }\n` : ''}    onChange?(value, controlled.eventCount, controlled.revision)\n  }\n`
-            : ''
-        }${
-          control.focus
-            ? `  var hasNativeFocus = false
+            value
+              ? `  var onChange: ((${swiftScalar(value.type)}, Int, Int) -> Void)?\n  func change(_ value: ${swiftScalar(value.type)}) {\n    guard ${[...guards, 'controlled.value != value'].join(', ')} else { return }\n    controlled.change(value)\n${value.sync ? `    if syncStateId != 0 { OneNativeSyncRegistry.set(Int32(syncStateId), value: value as NSObject) }\n` : ''}    onChange?(value, controlled.eventCount, controlled.revision)\n  }\n`
+              : ''
+          }${
+            control.focus
+              ? `  var hasNativeFocus = false
   var onFocusChange: ((Bool, Int, Int) -> Void)?
   func changeFocus(_ value: Bool) {
     hasNativeFocus = value
@@ -864,12 +865,12 @@ ${
     onFocusChange?(value, controlledFocus.eventCount, controlledFocus.revision)
   }
 `
-            : ''
-        }${actions
-          .map((action) => {
-            const entries = Object.entries(action.payload ?? {})
-            const types = [...entries.map(([, type]) => swiftScalar(type)), 'Int']
-            return `  var on${action.event}: ((${types.join(', ')}) -> Void)?
+              : ''
+          }${actions
+            .map((action) => {
+              const entries = Object.entries(action.payload ?? {})
+              const types = [...entries.map(([, type]) => swiftScalar(type)), 'Int']
+              return `  var on${action.event}: ((${types.join(', ')}) -> Void)?
   private var ${lower(action.event)}Count = 0
   func ${lower(action.event)}(${entries.map(([key, type]) => `_ ${key}: ${swiftScalar(type)}`).join(', ')}) {
     guard ${guards.join(', ')} else { return }
@@ -877,26 +878,28 @@ ${
     on${action.event}?(${[...entries.map(([key]) => key), `${lower(action.event)}Count`].join(', ')})
   }
 `
-          })
-          .join('')}}
+            })
+            .join('')}}
 @objcMembers public final class ${nativeName}View: UIView, OneNativeComposable${slot ? ', OneNativeCompositionParent' : ''}${control.focus ? ', OneNativeFocusedContent' : ''} {
 ${hasSDKEvents ? '  public var onSDKEvent: ((String, String) -> Void)?\n' : ''}
 ${value ? `  public var onChange: ((${swiftScalar(value.type)}, Int, Int) -> Void)?\n` : ''}${
-          control.focus ? '  public var onFocusChange: ((Bool, Int, Int) -> Void)?\n' : ''
-        }${actions
-          .map(
-            (action) =>
-              `  public var on${action.event}: ((${[...Object.values(action.payload ?? {}).map(swiftScalar), 'Int'].join(', ')}) -> Void)?\n`,
-          )
-          .join('')}  private var model = ${name}Model()
+            control.focus
+              ? '  public var onFocusChange: ((Bool, Int, Int) -> Void)?\n'
+              : ''
+          }${actions
+            .map(
+              (action) =>
+                `  public var on${action.event}: ((${[...Object.values(action.payload ?? {}).map(swiftScalar), 'Int'].join(', ')}) -> Void)?\n`,
+            )
+            .join('')}  private var model = ${name}Model()
 ${controlledPresentation ? '  private var presenterOpen = false\n' : ''}${
-          slot
-            ? `  private let ${slot.name} = OneNativeChildren()
+            slot
+              ? `  private let ${slot.name} = OneNativeChildren()
   private var childViews: [UIView] = []
   public var compositionActive: Bool { model.active }
 `
-            : ''
-        }${control.focus ? '  @nonobjc var containsComposedFocus: Bool { model.hasNativeFocus }\n' : ''}${measured ? '  public var onHeight: ((CGFloat) -> Void)?\n' : ''}${layer ? `  public override class var layerClass: AnyClass { ${layer.type}.self }\n` : ''}${`  private var controller: OneNativeHostingController<${measured ? 'OneNativeMeasuredStandalone' : 'OneNativeStandalone'}<${name}Content>>?`}
+              : ''
+          }${control.focus ? '  @nonobjc var containsComposedFocus: Bool { model.hasNativeFocus }\n' : ''}${measured ? '  public var onHeight: ((CGFloat) -> Void)?\n' : ''}${layer ? `  public override class var layerClass: AnyClass { ${layer.type}.self }\n` : ''}${`  private var controller: OneNativeHostingController<${measured ? 'OneNativeMeasuredStandalone' : 'OneNativeStandalone'}<${name}Content>>?`}
   public override init(frame: CGRect) {${
     control.nonInteractive
       ? `
@@ -921,12 +924,12 @@ ${layer ? '      updateHost()\n' : ''}    }
   }
   public func configure(${configure.map((parameter) => `${parameter.label}: ${parameter.type}`).join(', ')}) {
 ${value ? '    if let next = model.controlled.applying(value, acknowledged: acknowledgedEvent, revision: revision) { model.controlled = next }\n' : ''}${value?.sync ? '    model.bindSyncState(syncStateId)\n' : ''}${
-          control.focus
-            ? '    if let next = model.controlledFocus.applying(focused, acknowledged: acknowledgedFocusEvent, revision: focusRevision) { model.controlledFocus = next }\n'
-            : ''
-        }${plainFields
-          .map(([key]) => `    if model.${key} != ${key} { model.${key} = ${key} }`)
-          .join('\n')}
+            control.focus
+              ? '    if let next = model.controlledFocus.applying(focused, acknowledged: acknowledgedFocusEvent, revision: focusRevision) { model.controlledFocus = next }\n'
+              : ''
+          }${plainFields
+            .map(([key]) => `    if model.${key} != ${key} { model.${key} = ${key} }`)
+            .join('\n')}
 ${layer ? '    updateHost()\n' : controlledPresentation ? '    if model.controlled.value && window != nil { updateHost() }\n' : ''}  }
 ${arrayFields
   .map(([key, field]) => {
@@ -991,18 +994,18 @@ ${
   private func bindCallbacks() {
 ${hasSDKEvents ? '    model.onSDKEvent = { [weak self] name, value in self?.onSDKEvent?(name, value) }\n' : ''}
 ${value ? '    model.onChange = { [weak self] value, count, revision in self?.onChange?(value, count, revision) }\n' : ''}${
-          control.focus
-            ? '    model.onFocusChange = { [weak self] value, count, revision in self?.onFocusChange?(value, count, revision) }\n'
-            : ''
-        }${actions
-          .map((action) => {
-            const names = [
-              ...Object.keys(action.payload ?? {}),
-              lower(action.event) + 'Count',
-            ]
-            return `    model.on${action.event} = { [weak self] ${names.join(', ')} in self?.on${action.event}?(${names.join(', ')}) }\n`
-          })
-          .join('')}  }
+            control.focus
+              ? '    model.onFocusChange = { [weak self] value, count, revision in self?.onFocusChange?(value, count, revision) }\n'
+              : ''
+          }${actions
+            .map((action) => {
+              const names = [
+                ...Object.keys(action.payload ?? {}),
+                lower(action.event) + 'Count',
+              ]
+              return `    model.on${action.event} = { [weak self] ${names.join(', ')} in self?.on${action.event}?(${names.join(', ')}) }\n`
+            })
+            .join('')}  }
 ${
   layer
     ? `  private func updateHost() {
@@ -1100,7 +1103,7 @@ ${
 }
 ${control.extraSwift ?? ''}
 `,
-    )
+      )
     if (measured) {
       outputs.set(
         `cpp/${nativeName}ShadowNode.h`,

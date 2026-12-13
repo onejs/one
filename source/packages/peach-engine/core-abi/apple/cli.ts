@@ -59,10 +59,10 @@ export async function buildInstalledAppleApp(
     throw new Error('One Apple builds require an Apple Silicon Mac with Xcode')
   const abi = readFileSync(resolve(toolDirectory, 'core-abi-version'), 'utf8').trim()
   const root = resolve(values.project)
-  const runtimePackage = appleRuntimePackageName(sdk)
   const manifest = values.runtime
     ? resolve(values.runtime, 'runtime.json')
-    : findProjectModule(root, runtimePackage + '/runtime.json')
+    : (findProjectModule(root, appleRuntimePackageName(sdk) + '/runtime.json') ??
+      findProjectModule(root, appleRuntimePackageName(sdk, true) + '/runtime.json'))
   if (!manifest) throw new Error(`This One release is missing the runtime for ${target}`)
   console.log(
     await assembleInstalledAppleApp({

@@ -23,16 +23,16 @@ import { compileAndroidObjects } from './compile-objects'
 const gradleVersion = '9.4.1'
 const gradleSha256 = '2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb'
 
-async function androidGradle() {
+export async function androidGradle(version = gradleVersion, sha256 = gradleSha256) {
   const cache = join(process.env.ONE_HOME || join(homedir(), '.one'), 'native/gradle')
-  const home = join(cache, 'gradle-' + gradleVersion)
+  const home = join(cache, 'gradle-' + version)
   const gradle = join(home, 'bin/gradle')
   if (existsSync(gradle)) return gradle
-  const name = `gradle-${gradleVersion}-bin.zip`
+  const name = `gradle-${version}-bin.zip`
   const response = await fetch('https://services.gradle.org/distributions/' + name)
   if (!response.ok) throw new Error(`Could not download ${name}: ${response.status}`)
   const bytes = Buffer.from(await response.arrayBuffer())
-  if (createHash('sha256').update(bytes).digest('hex') !== gradleSha256)
+  if (createHash('sha256').update(bytes).digest('hex') !== sha256)
     throw new Error(name + ' failed its checksum')
   mkdirSync(cache, { recursive: true })
   const staging = mkdtempSync(join(cache, '.gradle-'))
@@ -41,7 +41,7 @@ async function androidGradle() {
     execFileSync('unzip', ['-q', join(staging, name), '-d', staging], {
       stdio: 'inherit',
     })
-    renameSync(join(staging, 'gradle-' + gradleVersion), home)
+    renameSync(join(staging, 'gradle-' + version), home)
   } finally {
     rmSync(staging, { recursive: true, force: true })
   }

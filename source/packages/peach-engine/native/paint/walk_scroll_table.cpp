@@ -948,9 +948,9 @@ bool tableVisit(Walk& walk, int slot, double childX, double childY, double txOff
         tableAbort(kTableAbortFlags);
         return true;
     }
-    // opacity groups draw live: recording a saveLayer into a device-space run
-    // must not capture their children under the recording canvas's coordinates.
-    const bool live = tableSelfLive(table, slot) ||
+    // recording a layer in device space would capture its children's coordinates.
+    // an overview still filling cells needs the GPU recorder on the destination.
+    const bool live = tableSelfLive(table, slot) || fillingOverview(slot, walk.flags) ||
                       ((i[kPaintBits] & kPaintLayer) && d[kOpacity] < 1);
     // a portal view draws only as its walk's root or its host's hosted portal
     if (live && (i[kFlags] & kPortalView) && slot != walk.hosted) {

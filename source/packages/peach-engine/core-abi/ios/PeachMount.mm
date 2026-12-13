@@ -189,13 +189,9 @@ static bool PeachCanClipBoxInPlace(const LayerModel& model, peach_core* core, in
 + (Class)layerClass { return CALayer.class; }
 @end
 
-static void PeachSetLayerTransform(CALayer* layer, const CATransform3D& transform) {
-  if ([layer.delegate conformsToProtocol:@protocol(PeachSublayerTransform)]) layer.sublayerTransform = transform;
+static void PeachSetLayerTransform(CALayer* layer, const CATransform3D& transform, bool depthRoot) {
+  if (depthRoot) layer.sublayerTransform = transform;
   else layer.transform = transform;
-}
-
-static CATransform3D PeachLayerTransformOf(CALayer* layer) {
-  return [layer.delegate conformsToProtocol:@protocol(PeachSublayerTransform)] ? layer.sublayerTransform : layer.transform;
 }
 
 @interface PeachVirtualViewState : NSObject
@@ -1744,15 +1740,25 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   _backdropDirtyRect = CGRectIsNull(_backdropDirtyRect) ? inWindow : CGRectUnion(_backdropDirtyRect, inWindow);
 }
 
-- (void)refreshGlassVisibilityForLayer:(CALayer*)changed {
+- (void)refreshGlassVisibilityForLayers:(std::span<CALayer* const>)layers {
   if (!_glassControls.count) return;
-  NSMutableArray<OneNativeGlassView*>* views = [NSMutableArray arrayWithCapacity:_glassControls.count];
+  NSMutableArray<OneNativeGlassView*>* views = nil;
   for (PeachSwiftUI* glass in _glassControls) {
-    if (OneNativeGlassView* view = [glass glassViewAffectedByLayer:changed]) [views addObject:view];
+    for (CALayer* changed : layers) {
+      OneNativeGlassView* view = [glass glassViewAffectedByLayer:changed];
+      if (!view) continue;
+      if (!views) views = [NSMutableArray arrayWithCapacity:_glassControls.count];
+      [views addObject:view];
+      break;
+    }
   }
-  if (views.count)
+  if (views)
     [PEACH_SWIFTUI_CLASS(OneNativeGlassView, @"PeachOneControls.OneNativeGlassView")
         refreshDirectGlassVisibilityForViews:views];
+}
+
+- (void)refreshGlassVisibilityForLayer:(CALayer*)changed {
+  [self refreshGlassVisibilityForLayers:std::span(&changed, 1)];
 }
 
 - (void)markBackdropDirtyInView:(UIView*)view {
@@ -2274,7 +2280,7 @@ static bool hasCssForegroundImage(const std::vector<double>& items) {
       CGPointMake(backing.anchorPoint.x * backing.bounds.size.width, backing.anchorPoint.y * backing.bounds.size.height));
   if (kind == PEACH_NODE_IMAGE && !CATransform3DIsAffine(transform) && _layerBackedImages.contains(entry.handle)) return NO;
   const bool geometryChanged = !entry.view && !CATransform3DEqualToTransform(backing.transform, transform);
-  PeachSetLayerTransform(backing, transform);
+  PeachSetLayerTransform(backing, transform, [entry.view isKindOfClass:PeachDepthRootView.class]);
   const float opacity = model.fields[kOpacity];
   const bool opacityChanged = backing.opacity != opacity;
   if (opacityChanged) PeachSetMountedOpacity(entry.view, backing, opacity);
@@ -3434,7 +3440,8 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   const BOOL follows = _keyboardMotion && backing == mounted;
   const CGPoint position = backing.position;
   const CGRect priorBounds = backing.bounds;
-  const CATransform3D placed = PeachLayerTransformOf(backing);
+  const bool turnsChildren = depthRoot && !flat;
+  const CATransform3D placed = turnsChildren ? backing.sublayerTransform : backing.transform;
   CGPoint anchorOffset = CGPointZero;
   if (portal || safeAreaScope) {
     for (uint32_t id = layer; id > kFrameLayer;) {
@@ -3510,7 +3517,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       [cssScroll mountCSS:viewport values:*model.scroll offset:offset];
     }
     const auto transform = PeachAnchoredTransform(PeachLayerTransform(fields, scale), anchorOffset);
-    if (!CATransform3DEqualToTransform(placed, transform)) PeachSetLayerTransform(backing, transform);
+    if (!CATransform3DEqualToTransform(placed, transform)) PeachSetLayerTransform(backing, transform, turnsChildren);
   }
   if (follows) PeachFollowGeometry(backing, _keyboardMotion, position, priorBounds, placed);
   if (NSNumber* tag = scrollOptions[@"tag"]; tag && view.tag != tag.integerValue) view.tag = tag.integerValue;
@@ -3950,8 +3957,9 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   _dirtyAttachments.erase(node);
 }
 
-- (bool)collectRowLayer:(uint32_t)id into:(MountRow&)row retiring:(const std::unordered_set<uint32_t>*)retiring {
-  if (row.layers.size() >= 64 || (retiring && !retiring->contains(id))) return false;
+- (bool)collectRowLayer:(uint32_t)id into:(MountRow&)row retiring:(const std::vector<bool>*)retiring {
+  if (row.layers.size() >= 64) return false;
+  if (retiring && (id / 2 >= retiring->size() || !(*retiring)[id / 2])) return false;
   LayerModel model;
   if (!_tree.model(id, model)) return false;
   const auto& entry = _mounted.layer(id);
@@ -4050,7 +4058,9 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       PeachHasCountedDictNode(_placementOwners, node)) return;
 
   const auto parentNode = _core->table->handle(parent);
-  if (_containers.contains(parentNode) || _containers.contains(_mounted.layer(model.parent).handle)) return;
+  if (_containers.contains(parentNode)) return;
+  const auto mountedParent = _mounted.layer(model.parent).handle;
+  if (mountedParent && mountedParent != parentNode && _containers.contains(mountedParent)) return;
   if (text) {
     if (_accessibilityClientAttached || hasChildren || peach_core_impl::textFadeActive(_core, node) ||
         model.paint->size() != 4 || model.paint->front() != kPaintTextItem) return;
@@ -4480,7 +4490,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   const auto status = peach_layers_read(core, surface, [](void* user, const double* ops, size_t count) {
     auto& changes = *static_cast<Changes*>(user);
     PeachMount* owner = changes.owner;
-    std::unordered_set<uint32_t> destroyed;
+    std::vector<bool> destroyed;
     std::vector<uint32_t> retiredRows;
     for (size_t at = 0; at < count;) {
       const int op = int(ops[at]);
@@ -4550,7 +4560,8 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         }
       }
       if (op == kOpDestroy && !(id & 1u)) {
-        destroyed.insert(id);
+        if (id / 2 >= destroyed.size()) destroyed.resize(changes.kinds.size());
+        destroyed[id / 2] = true;
         if (owner->_mounted.layer(id).row) retiredRows.push_back(id);
       }
       if (op == kOpCreate && id > kFrameLayer && !(id & 1u) &&
@@ -5028,7 +5039,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     LayerModel model;
     if (!_tree.model(id, model)) {
       if (const auto node = _mounted.layer(id).handle) [self retire:node];
-      return;
+      return kDetachedParent;
     }
     [self mountLayer:id model:model changedParents:changes.parents scale:viewportScale];
     const auto mounted = _mounted.layer(id).handle;
@@ -5038,6 +5049,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       if (parent && _containers.contains(parent) && !_preparingListRows.contains(id))
         changes.parents.insert(model.parent);
     }
+    return model.parent;
   };
   if (changes.nodes.size() > 1) {
     std::unordered_set<const void*> retiringViews;
@@ -5089,10 +5101,8 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       std::vector<peach_node> rowTextNodes;
       while (pending.nextBacking < pending.backings.size() && CACurrentMediaTime() < deadline) {
         const auto layer = pending.backings[pending.nextBacking++];
-        mountChanged(layer);
-        LayerModel model;
-        if (_tree.model(layer, model) && layer != row && model.parent != kDetachedParent)
-          changes.parents.insert(model.parent);
+        const auto parent = mountChanged(layer);
+        if (layer != row && parent != kDetachedParent) changes.parents.insert(parent);
         const auto& backing = _mounted.layer(layer);
         if (backing.kind == PEACH_NODE_TEXT) rowTextNodes.push_back(backing.handle);
       }
@@ -5154,9 +5164,8 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   changes.parents.insert(_shiftedWrapperHosts.begin(), _shiftedWrapperHosts.end());
   _changedHosts.clear();
   const bool restoredWrapper = std::exchange(_restoredWrapperHost, false);
-  std::vector<uint32_t> parents;
-  if (restoredWrapper || changes.parents.size() > 1) {
-    std::vector<std::pair<size_t, uint32_t>> ordered;
+  std::vector<std::pair<size_t, uint32_t>> ordered;
+  if (changes.parents.size() > 1) {
     ordered.reserve(changes.parents.size());
     for (uint32_t parentId : changes.parents) {
       size_t count = 0;
@@ -5173,13 +5182,10 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     } else {
       std::ranges::sort(ordered, [](const auto& a, const auto& b) { return a.first > b.first; });
     }
-    parents.reserve(ordered.size());
-    for (const auto& [_, id] : ordered) parents.push_back(id);
   }
   std::vector<uint32_t> placedChildren;
-  auto unorderedParent = changes.parents.begin();
   for (size_t index = 0; index < changes.parents.size(); ++index) {
-    const uint32_t parentId = parents.empty() ? *unorderedParent++ : parents[index];
+    const uint32_t parentId = ordered.empty() ? *changes.parents.begin() : ordered[index].second;
     LayerModel parent;
     if (parentId != kRootLayer && !_tree.model(parentId, parent)) continue;
     const auto& parentNode = _mounted.layer(parentId);
@@ -5483,12 +5489,16 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   [self announceChangedLiveRegions];
   if (!paintOnly) {
     [self refreshGlassVisibilityForLayer:nil];
-  } else if (_glassControls.count) {
-    // kOpPaint can change a cover sibling's fill alpha or corner radius, so still
-    // notify glass controls scoped to each painted backing layer.
+  } else if (_glassControls.count && changes.nodes.size() == 1) {
+    if (CALayer* layer = _mounted.layer(changes.nodes.front()).backing) [self refreshGlassVisibilityForLayer:layer];
+  } else if (_glassControls.count && !changes.nodes.empty()) {
+    // several painted siblings can cover the same glass. share one clipping pass.
+    std::vector<CALayer*> layers;
+    layers.reserve(changes.nodes.size());
     for (uint32_t id : changes.nodes) {
-      if (CALayer* backing = _mounted.layer(id).backing) [self refreshGlassVisibilityForLayer:backing];
+      if (CALayer* backing = _mounted.layer(id).backing) layers.push_back(backing);
     }
+    if (!layers.empty()) [self refreshGlassVisibilityForLayers:layers];
   }
   [self.gestures synchronizeAfterLayout:!paintOnly];
   if (_gpu.hasBackdropShaders) {

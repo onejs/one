@@ -132,8 +132,47 @@ function loaderResponse(
   return response
 }
 
+function formatAggregateError(error: AggregateError): string {
+  const nonWarnings = error.errors.filter(
+    (entry) =>
+      !(
+        typeof entry === 'object' &&
+        entry !== null &&
+        'level' in entry &&
+        entry.level === 'warning'
+      ),
+  )
+  const items = (nonWarnings.length ? nonWarnings : error.errors).map((entry) => {
+    if (entry instanceof Error) return entry.message
+    if (
+      typeof entry === 'object' &&
+      entry !== null &&
+      'message' in entry &&
+      typeof entry.message === 'string'
+    ) {
+      const pos =
+        'position' in entry &&
+        typeof entry.position === 'object' &&
+        entry.position !== null &&
+        'file' in entry.position &&
+        typeof entry.position.file === 'string'
+          ? ` (${entry.position.file}${'line' in entry.position && typeof entry.position.line === 'number' ? `:${entry.position.line}` : ''})`
+          : ''
+      return `${entry.message}${pos}`
+    }
+    return String(entry)
+  })
+  return `${error.message || 'AggregateError'}: ${items.join('; ')}`
+}
+
 function internalError(error: unknown) {
-  console.error('[one] Request failed:', error)
+  // bun consumes BuildMessage entries on the first console.error(aggregateError) call,
+  // printing nothing on subsequent requests; format them explicitly so errors stay visible.
+  if (error instanceof AggregateError && error.errors.length) {
+    console.error('[one] Request failed:', formatAggregateError(error))
+  } else {
+    console.error('[one] Request failed:', error)
+  }
   return new Response('Internal Server Error', {
     status: 500,
     statusText: 'Internal Server Error',

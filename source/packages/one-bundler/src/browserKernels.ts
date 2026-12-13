@@ -20,27 +20,27 @@ export const oneBrowserKernelPaths = [
   },
   {
     name: 'world-animation',
-    module: 'src/game/scene/worldAnimationBrowser.ts',
+    module: 'src/game/scene/worldBrowser.ts',
     request: './world-animation.wasm',
   },
   {
     name: 'world-effects',
-    module: 'src/game/scene/worldEffectsBrowser.ts',
+    module: 'src/game/scene/worldBrowser.ts',
     request: './world-effects.wasm',
   },
   {
     name: 'world-particles',
-    module: 'src/game/scene/worldParticlesBrowser.ts',
+    module: 'src/game/scene/worldBrowser.ts',
     request: './world-particles.wasm',
   },
   {
     name: 'world-environment',
-    module: 'src/game/scene/worldEnvironmentBrowser.ts',
+    module: 'src/game/scene/worldBrowser.ts',
     request: './world-environment.wasm',
   },
   {
     name: 'world-lighting',
-    module: 'src/game/scene/worldLightingBrowser.ts',
+    module: 'src/game/scene/worldBrowser.ts',
     request: './world-lighting.wasm',
   },
   {

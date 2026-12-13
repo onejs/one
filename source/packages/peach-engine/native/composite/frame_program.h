@@ -327,9 +327,12 @@ constexpr uint64_t kQuadStride = 256;
 inline void layerToClip(const Layer& layer, uint32_t width, uint32_t height, double* out, double ox = 0,
                         double oy = 0) {
   const double* f = layer.fields;
-  const double s = f[kScale], ax = f[kAnchorX], ay = f[kAnchorY];
-  // scale about the anchor, then the base matrix, then the translation
-  const double local[16] = {s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, ax - s * ax, ay - s * ay, 0, 1};
+  const double s = f[kScale], r = f[kRotate], ax = f[kAnchorX], ay = f[kAnchorY];
+  // scale and rotate about the anchor, then the base matrix, then the translation
+  const double c = r == 0 ? 1.0 : std::cos(r), sn = r == 0 ? 0.0 : std::sin(r);
+  const double sc = s * c, ss = s * sn;
+  const double local[16] = {sc, ss, 0, 0, -ss, sc, 0, 0, 0, 0, 1, 0,
+                            ax - sc * ax + ss * ay, ay - ss * ax - sc * ay, 0, 1};
   const double moved[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, f[kTranslateX] - ox, f[kTranslateY] - oy, 0, 1};
   const double clip[16] = {2.0 / width, 0, 0, 0, 0, -2.0 / height, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1};
   double m[16];
@@ -557,7 +560,7 @@ class FrameProgram {
   bool fullBacking(const Layer& layer, WGPUTexture source, uint32_t width, uint32_t height) {
     if (!source) return false;
     const double* f = layer.fields;
-    if (f[kKind] != kBackingLayer || f[kOpacity] != 1 || f[kScale] != 1 ||
+    if (f[kKind] != kBackingLayer || f[kOpacity] != 1 || f[kScale] != 1 || f[kRotate] != 0 ||
         f[kTranslateX] != 0 || f[kTranslateY] != 0 || f[kWidth] != width || f[kHeight] != height ||
         f[kSource] != 0 || f[kSource+1] != 0 || f[kSource+2] != width || f[kSource+3] != height ||
         f[kRadius] != 0 || f[kCornerRadii] != 0 || f[kCornerRadii+1] != 0 || f[kCornerRadii+2] != 0 ||
@@ -1391,8 +1394,11 @@ class FrameProgram {
   // top, right, bottom
   static void placement(const Layer& layer, const std::array<uint32_t, 4>& scissor, double* affine, double* clip) {
     const double* f = layer.fields;
-    const double s = f[kScale], ax = f[kAnchorX], ay = f[kAnchorY];
-    const double local[16] = {s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, ax - s * ax, ay - s * ay, 0, 1};
+    const double s = f[kScale], r = f[kRotate], ax = f[kAnchorX], ay = f[kAnchorY];
+    const double c = r == 0 ? 1.0 : std::cos(r), sn = r == 0 ? 0.0 : std::sin(r);
+    const double sc = s * c, ss = s * sn;
+    const double local[16] = {sc, ss, 0, 0, -ss, sc, 0, 0, 0, 0, 1, 0,
+                              ax - sc * ax + ss * ay, ay - ss * ax - sc * ay, 0, 1};
     double toTarget[16];
     multiply(f + kMatrix, local, toTarget);
     affine[0] = toTarget[0];
@@ -1497,7 +1503,7 @@ class FrameProgram {
   bool passthroughPlainGroup(const Layer& layer, const std::array<uint32_t, 4>& scissor,
                              std::array<uint32_t, 4>& out) const {
     const double* f = layer.fields;
-    if (f[kOpacity] != 1.0) return false;
+    if (f[kOpacity] != 1.0 || f[kRotate] != 0.0) return false;
     if (f[kShadowSigma] != 0.0 || f[kShadowColor + 3] != 0.0) return false;
     if (f[kRadius] != 0.0 || f[kCornerRadii] != 0.0 || f[kCornerRadii + 1] != 0.0 ||
         f[kCornerRadii + 2] != 0.0)

@@ -32,9 +32,6 @@ export function renderKotlinSourceModule(
   const appManifest = join(root, 'package.json')
   const app = existsSync(appManifest) ? JSON.parse(readFileSync(appManifest, 'utf8')) : {}
   const contract = writeNativeSourceDeclaration(id)
-  if (standaloneAndroid && contract.views.length > 0) {
-    throw new Error(`[one] Kotlin Compose views in ${id} require PeachOneActivity`)
-  }
   const sourceId = kotlinSourceId(root, id)
   if (
     Object.hasOwn(app.dependencies ?? {}, 'expo') ||

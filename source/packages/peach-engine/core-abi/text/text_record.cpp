@@ -13,11 +13,11 @@
 #include <deque>
 #include <iterator>
 #include <limits>
-#include <map>
-#include <set>
-#include <utility>
+#include <queue>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 using namespace peach_core_impl;
@@ -167,8 +167,15 @@ struct peach_core_impl::TextModel : peach_text::TextRecords {
   size_t announcedFonts = 0;
   // room for a measure's attachment frames, which the host writes in run order
   std::vector<peach_rect> attachments;
-  std::map<int, size_t> inlineParagraphs;
-  std::set<int> pendingPlacements;
+  struct InlineParagraph { size_t count = 0; bool queued = false; };
+  std::unordered_map<int, InlineParagraph> inlineParagraphs;
+  std::priority_queue<int, std::vector<int>, std::greater<int>> pendingPlacements;
+  void queuePlacement(int slot, size_t count = 0) {
+    auto it = count ? inlineParagraphs.try_emplace(slot).first : inlineParagraphs.find(slot);
+    if (it == inlineParagraphs.end()) return;
+    if (count) it->second.count = count;
+    if (!std::exchange(it->second.queued, true)) pendingPlacements.push(slot);
+  }
   std::unordered_set<int> preparedDetachedText;
   // root Texts whose host measure failed during this layout, with the status
   std::vector<std::pair<int, peach_status>> failures;
@@ -445,8 +452,7 @@ void textPrepare(peach_core* core, int slot) {
     paintChanged(core, slot);
   }
   if (attachmentCount) {
-    m.inlineParagraphs.insert_or_assign(slot, attachmentCount);
-    m.pendingPlacements.insert(slot);
+    m.queuePlacement(slot, attachmentCount);
   } else if (!m.inlineParagraphs.empty()) {
     m.inlineParagraphs.erase(slot);
   }
@@ -487,17 +493,17 @@ bool textHasAttachments(peach_core* core) { return !model(core).inlineParagraphs
 void textPlaceAttachments(peach_core* core, std::vector<peach_layout::NativeFrame>& frames, size_t firstFrame) {
   auto& m = model(core);
   if (m.inlineParagraphs.empty()) {
-    m.pendingPlacements.clear();
+    m.pendingPlacements = {};
     return;
   }
-  for (size_t i = firstFrame; i < frames.size(); ++i)
-    if (m.inlineParagraphs.contains(frames[i].slot)) m.pendingPlacements.insert(frames[i].slot);
+  for (size_t i = firstFrame; i < frames.size(); ++i) m.queuePlacement(frames[i].slot);
   while (!m.pendingPlacements.empty()) {
-    const int slot = *m.pendingPlacements.begin();
-    m.pendingPlacements.erase(m.pendingPlacements.begin());
+    const int slot = m.pendingPlacements.top();
+    m.pendingPlacements.pop();
     const auto paragraph = m.inlineParagraphs.find(slot);
-    if (paragraph == m.inlineParagraphs.end() || textSpan(core, slot)) continue;
-    const auto count = paragraph->second;
+    if (paragraph == m.inlineParagraphs.end() || !std::exchange(paragraph->second.queued, false)) continue;
+    if (textSpan(core, slot)) continue;
+    const auto count = paragraph->second.count;
     textInsetsSettle(core, slot);
     const auto* record = m.read(slot);
     const auto* insets = record->content_insets;
@@ -535,8 +541,7 @@ void textPlaceAttachments(peach_core* core, std::vector<peach_layout::NativeFram
       if (!peach_layout::placeDetached(child, frame.x + insets[3], frame.y + insets[0], wasClipped)) continue;
       const size_t first = frames.size();
       peach_layout::readNativeFrames(child, frames);
-      for (size_t index = first; index < frames.size(); ++index)
-        if (m.inlineParagraphs.contains(frames[index].slot)) m.pendingPlacements.insert(frames[index].slot);
+      for (size_t index = first; index < frames.size(); ++index) m.queuePlacement(frames[index].slot);
       const double* result = peach_layout_commit(core->paintGen, core->boundsGen, 1e12);
       core->paintGen = result[1];
       core->boundsGen = result[2];

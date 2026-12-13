@@ -226,8 +226,8 @@ inline constexpr const char* kClipReasonNames[kClipReasonCount] = {
     "clipApplied", "noDamage", "fullDamage", "emptyDamage", "emptySurface", "threshold"};
 
 // the levels a surface paints in: the root's, then one per presentation over
-// the app that keeps a retained base under it
-constexpr int kMaxLevels = 4;
+// the app that keeps a retained base under it (e.g. tab bar, sheet, keyboard, dialog, menu)
+constexpr int kMaxLevels = 6;
 
 // damage a glass surface's content paints after its own backdrop capture,
 // keyed by glass id, and the level that glass paints in
@@ -349,8 +349,12 @@ struct Accumulator {
     bool overlayUnknown = false, lastOverlayUnknown = true;
     bool split = false;
     // a split frame's clip per level, and how much of `region` each level's
-    // decision had reached
+    // decision had reached. when level 0 holds disconnected small regions whose
+    // bounding box is much larger than their area (e.g. corner glass buttons
+    // flattening under a dimming sheet), `level0Clips` holds pairwise-disjoint
+    // snapped boxes so level 0 repaints only those regions.
     Rect levelClips[kMaxLevels];
+    std::vector<Rect> level0Clips;
     size_t regionEnds[kMaxLevels] = {};
     // since begin: the level painting (the base steps run so far), the
     // replayed glasses each step found, and the source damage each level's
@@ -492,6 +496,7 @@ struct Accumulator {
         frameDpr = dpr;
         phase = 0;
         split = false;
+        level0Clips.clear();
         for (int level = 0; level < kMaxLevels; ++level) {
             discovered[level] = levelClips[level] = Rect{};
             replayedAt[level] = SIZE_MAX;
@@ -640,10 +645,82 @@ struct Accumulator {
         }
     }
 
+    // coalesces level 0's `sourceRegion` boxes into up to 8 pairwise-disjoint snapped
+    // rects, growing to cover any phase-0 backdrop sampler they slice. returns
+    // true when >1 disjoint rects fit under `threshold` of the surface area.
+    bool buildDisjointLevel0(std::vector<Rect>& sourceRegion, Rect& bounds, double width,
+                             double height, double threshold, double dpr, std::vector<Rect>& out) {
+        out.clear();
+        const double surfaceArea = std::max(0.0, width) * std::max(0.0, height);
+        if (surfaceArea <= 0 || sourceRegion.size() <= 1) return false;
+        const auto addClamped = [&](const Rect& r) {
+            const Rect c = clamp(snapOut(clamp(r, width, height), dpr), width, height);
+            if (!isEmpty(c)) out.push_back(c);
+        };
+        for (const Rect& r : sourceRegion) addClamped(r);
+        constexpr size_t kMaxDisjoint = 8;
+        bool grewSampler = true;
+        for (int iter = 0; grewSampler && iter < 16; ++iter) {
+            // merge any overlapping or nearby boxes until pairwise disjoint
+            bool merged = true;
+            while (merged) {
+                merged = false;
+                for (size_t i = 0; i < out.size() && !merged; ++i) {
+                    for (size_t j = i + 1; j < out.size(); ++j) {
+                        const bool close =
+                            out[i].left <= out[j].right + kDamageBoxReach &&
+                            out[j].left <= out[i].right + kDamageBoxReach &&
+                            out[i].top <= out[j].bottom + kDamageBoxReach &&
+                            out[j].top <= out[i].bottom + kDamageBoxReach;
+                        if (!close) continue;
+                        unite(out[i], out[j]);
+                        out[i] = clamp(snapOut(out[i], dpr), width, height);
+                        out.erase(out.begin() + static_cast<ptrdiff_t>(j));
+                        merged = true;
+                        break;
+                    }
+                }
+            }
+            if (out.size() <= 1 || out.size() > kMaxDisjoint) {
+                out.clear();
+                return false;
+            }
+            grewSampler = false;
+            for (size_t i = 0; i < lastBackdropSamples.size(); ++i) {
+                if (lastBackdropPhases[i] != 0) continue;
+                const Rect& sample = lastBackdropSamples[i];
+                const Rect clamped = clamp(sample, width, height);
+                if (isEmpty(clamped) || !overlapsAny(out, clamped)) continue;
+                uncovered(clamped, out, pieces, scratch);
+                if (pieces.empty()) continue;
+                addClamped(clamped);
+                sourceRegion.push_back(sample);
+                grewSampler = true;
+            }
+        }
+        if (grewSampler) {
+            out.clear();
+            return false;
+        }
+        double totalArea = 0;
+        Rect combined;
+        for (const Rect& r : out) {
+            totalArea += boxArea(r);
+            unite(combined, r);
+        }
+        if (out.size() <= 1 || out.size() > kMaxDisjoint || totalArea >= threshold * surfaceArea) {
+            out.clear();
+            return false;
+        }
+        bounds = combined;
+        return true;
+    }
+
     // a split frame's clip per level, from boxes begin has not yet consumed.
     // false where the frame repaints as one: the root's damage passes the
     // threshold, or damage sits in no box
     bool beginSplit(const Rect& input, double width, double height, double dpr, double threshold) {
+        level0Clips.clear();
         Rect boxed;
         for (const LevelBoxes& level : boxes) {
             for (const Rect& part : level.source) unite(boxed, part);
@@ -676,18 +753,34 @@ struct Accumulator {
             }
             if (region.empty()) continue;
             if (level == 0) {
+                std::vector<Rect> disjointRegion;
+                if (region.size() > 1) disjointRegion = region;
                 Rect decided;
                 any |= resolveRegion(bounds, decided, width, height, threshold, dpr, 0);
-                regionEnds[0] = region.size();
-                if (reason == kClipApplied) clips[0] = snapOut(decided, dpr);
-                else if (reason != kEmptyDamage) return false;
+                if ((reason == kThreshold || (reason == kClipApplied && area > 2.5 * changed)) &&
+                    disjointRegion.size() > 1 &&
+                    buildDisjointLevel0(disjointRegion, bounds, width, height, threshold, dpr,
+                                        level0Clips)) {
+                    region.swap(disjointRegion);
+                    regionEnds[0] = region.size();
+                    clips[0] = snapOut(clamp(bounds, width, height), dpr);
+                    any = true;
+                } else {
+                    level0Clips.clear();
+                    regionEnds[0] = region.size();
+                    if (reason == kClipApplied) clips[0] = snapOut(decided, dpr);
+                    else if (reason != kEmptyDamage) return false;
+                }
                 continue;
             }
             const Rect clipped = clamp(bounds, width, height);
             if (!isEmpty(clipped)) clips[level] = snapOut(clipped, dpr);
         }
         const Rect clipped = clamp(bounds, width, height);
-        if (isEmpty(clipped)) return false;
+        if (isEmpty(clipped)) {
+            level0Clips.clear();
+            return false;
+        }
         std::copy(clips, clips + kMaxLevels, levelClips);
         clip = levelClips[top];
         area = boxArea(clipped);
@@ -710,8 +803,15 @@ struct Accumulator {
         const bool splitFrame = RetainBases && split;
         if (splitFrame) {
             kept = false;
-            for (int level = 0; level <= top; ++level)
-                kept |= discovered[level].has && !contains(levelClips[level], discovered[level]);
+            for (int level = 0; level <= top; ++level) {
+                if (!discovered[level].has) continue;
+                if (level == 0 && !level0Clips.empty()) {
+                    uncovered(discovered[0], level0Clips, pieces, scratch);
+                    kept |= !pieces.empty();
+                } else {
+                    kept |= !contains(levelClips[level], discovered[level]);
+                }
+            }
         } else {
             kept = clip.has && found.has && !contains(clip, found);
         }
@@ -730,7 +830,14 @@ struct Accumulator {
                 if constexpr (RetainBases)
                     for (int level = 1; level <= top; ++level) drew += movedAt[level] <= i;
                 const Rect& applied = splitFrame ? levelClips[drew] : clip;
-                if (!contains(applied, moved)) {
+                bool covered = false;
+                if (splitFrame && drew == 0 && !level0Clips.empty()) {
+                    uncovered(moved, level0Clips, pieces, scratch);
+                    covered = pieces.empty();
+                } else {
+                    covered = contains(applied, moved);
+                }
+                if (!covered) {
                     unite(source, moved);
                     addBox(boxes[drew].source, moved);
                 }
@@ -784,6 +891,7 @@ struct Accumulator {
         }
         overlayUnknown = false;
         clip = Rect{};
+        level0Clips.clear();
         split = false;
         phase = 0;
     }

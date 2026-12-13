@@ -87,7 +87,7 @@ On iOS, a package's `@main` type is its default export, a component that takes u
 
 ## Kotlin functions and Compose views
 
-App-authored Kotlin requires building the app and its Android host together from source. The installed CLI supports the built-in [Compose controls](native/android-compose.md). A source build finds Kotlin files anywhere in the app outside `android/`, `ios/`, `node_modules/`, `dist/`, `build/` and `types/`. An app that lists its Kotlin files under `native.androidModules.sources` in `one.config.ts` imports only those, and they cannot export Compose views.
+The installed CLI and a source build both compile app-authored Kotlin. A source build with React Native finds Kotlin files anywhere in the app outside `android/`, `ios/`, `node_modules/`, `dist/`, `build/` and `types/`. In One's own Android host, an app lists the Kotlin files it imports under `native.androidModules.sources` in `one.config.ts`, along with any Maven coordinates or local `.aar` and `.jar` files under `native.androidModules.dependencies`; `.kt` route screens need no listing.
 
 An `object` implementing `OneModule` becomes a named export whose methods are async functions; a `suspend` function is awaited. A `@Composable` function that is not `private` or `internal`, has a capitalized name and returns `Unit` becomes a React component. Its `Modifier` parameter must default to `Modifier`, and other parameters may only default to `null`:
 

@@ -196,6 +196,10 @@ function reportIOSPhase(phase: string, started?: number) {
   if (started === undefined) iosPhaseStarted = now
 }
 const runtimeOut = process.env.PEACH_HOST_RUNTIME_OUT
+// a runtime for react native apps: the same reusable build, compiled with
+// the react native host instead of the plain one
+const reactNativeRuntime =
+  Boolean(runtimeOut) && process.env.PEACH_HOST_RUNTIME_REACT_NATIVE === '1'
 if (runtimeOut && !react)
   throw new Error('Apple runtime packaging requires an iOS react build')
 const appPackages = appPackageInputs(process.env.PEACH_HOST_PACKAGES)
@@ -325,7 +329,8 @@ const oneOptions =
     ? await (await import('@one/bundler/project-options')).loadOneOptions(hostProjectRoot)
     : undefined)
 const nativeOptions = oneOptions?.native === false ? undefined : oneOptions?.native
-const plainIOS = Boolean(runtimeOut) || nativeOptions?.reactNative === false
+const plainIOS =
+  (Boolean(runtimeOut) && !reactNativeRuntime) || nativeOptions?.reactNative === false
 // inline text shapes through core text only on apple native builds; elsewhere it uses skparagraph
 const coreTextInline = !wasm && !android && process.platform === 'darwin'
 const deferredAppSwiftPackages =
@@ -1930,7 +1935,7 @@ if (react) {
     compile(
       moduleRegistry,
       'native-module-registry',
-      [...services.flags, ...noCallInvoker],
+      [...services.flags, ...(plainIOS ? noCallInvoker : [])],
       undefined,
       plainRegistry,
     )
@@ -2805,12 +2810,17 @@ if (runtimeOut) {
       features: [
         'nativeModules',
         'bundledAssets',
-        'plainIOS',
+        ...(plainIOS ? ['plainIOS'] : ['reactNative']),
         'markdown',
         'drawing',
         'physics',
         'gameAudio',
       ],
+      reactNativeVersion: plainIOS
+        ? undefined
+        : JSON.parse(
+            readFileSync(join(repo, 'node_modules/react-native/package.json'), 'utf8'),
+          ).version,
     }),
   )
   process.exit(0)

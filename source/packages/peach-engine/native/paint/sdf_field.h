@@ -16,6 +16,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
+#if PEACH_CPU_GLASS_RASTER
+#include "src/core/SkVx.h"
+#endif
 
 namespace peach_uikit_glass {
 
@@ -158,11 +162,48 @@ private:
         return kernel;
     }
 
+#if PEACH_CPU_GLASS_RASTER
+    // the other coordinate is always a texel center. keep the shader's pair order
+    // and let skia store each pass at its original half precision.
+    static void filterRaster(SkSurface* dst, const SkPixmap& src, const Kernel& kernel,
+                             int axis, int factor) {
+        const int size = axis ? src.height() : src.width();
+        const auto info = dst->imageInfo().makeWH(dst->width(), 1).makeColorType(kRGBA_F32_SkColorType);
+        std::vector<skvx::float4> row(dst->width());
+        for (int y = 0; y < dst->height(); ++y) {
+            for (int x = 0; x < dst->width(); ++x) {
+                const auto load = [&](int i) {
+                    i = std::clamp(i, 0, size - 1);
+                    return skvx::from_half(skvx::half4::Load(axis ? src.addr(x, i) : src.addr(i, y)));
+                };
+                const float center = ((axis ? y : x) + 0.5f) * factor;
+                const auto sample = [&](float p) {
+                    const int i = std::floor(p - 0.5f);
+                    const float frac = p + 0.5f - std::floor(p + 0.5f);
+                    return load(i) * (1 - frac) + load(i + 1) * frac;
+                };
+                skvx::float4 sum = 0.0f;
+                if (kernel.downsample) sum = sample(center) * kernel.weights[0];
+                for (int i = 0; i < 7; ++i) {
+                    const float weight = kernel.weights[i + kernel.downsample];
+                    if (weight == 0) break;
+                    const float offset = kernel.offsets[2 * i + axis];
+                    sum += (sample(center + offset) + sample(center - offset)) * weight;
+                }
+                row[x] = sum;
+            }
+            dst->writePixels(SkPixmap(info, row.data(), info.minRowBytes()), 0, y);
+        }
+    }
+#endif
+
 public:
     static sk_sp<SkImage> filter(SkSurface* parent, sk_sp<SkImage> input, float radius, float& scale) {
         if (radius <= 0) return input;
+#if !PEACH_CPU_GLASS_RASTER
         const auto effect = kernelEffect();
         if (!effect) return nullptr;
+#endif
         int width = input->width(), height = input->height();
         double variance = static_cast<double>(radius) * radius;
         const bool large = variance > 100;
@@ -173,6 +214,11 @@ public:
                                                 kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
             auto surface = parent->makeSurface(info);
             if (!surface) return false;
+#if PEACH_CPU_GLASS_RASTER
+            SkPixmap pixels;
+            if (!input->peekPixels(&pixels) || pixels.colorType() != kRGBA_F16_SkColorType) return false;
+            filterRaster(surface.get(), pixels, kernel, axis, factor);
+#else
             const auto child = input->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
                     SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone));
             if (!child) return false;
@@ -189,6 +235,7 @@ public:
             paint.setBlendMode(SkBlendMode::kSrc);
             paint.setShader(shader);
             surface->getCanvas()->drawRect(SkRect::MakeIWH(width, height), paint);
+#endif
             input = peach_surface_snapshot::take(std::move(surface));
             return input != nullptr;
         };

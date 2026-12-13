@@ -114,7 +114,7 @@ export type Control = {
   // when present, the generic leaf emitter derives `swift` from this recipe and the
   // SDK; the hand-written body stays as the byte-for-byte oracle until migration.
   leaf?: LeafRecipe
-  swift: string
+  swift: string | null
   extraSwift?: string
   modelLifecycle?: { declarations: string; reset: string }
   // standalone, the control draws into a Core Animation layer instead of a SwiftUI

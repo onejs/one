@@ -83,7 +83,7 @@ export function prepareIOSAppProgram({
     tsconfig: join(output, 'aot/tsconfig.json'),
     workerEntries: aot.workerEntries,
     work: join(output, 'bun-program'),
-    cacheSources: dirname(aot.entry),
+    cacheSources: join(output, 'aot/node_modules/one-native-aot'),
   })
 }
 

@@ -229,9 +229,8 @@ void writeRegularGlass(double radius, double* record, peach_paint::PaintValue* p
 void writeActionSheet(double radius, bool darkAlert, double* record, peach_paint::PaintValue* paintOut = nullptr);
 void writeToolbarCapsule(double radius, bool prominent, const double* tint, double* record,
                          peach_paint::PaintValue* paintOut = nullptr, int colorScheme = 0);
-void writeButtonGlass(double radius, bool prominent, bool enabled, const double* tint, double* record);
-void writeUIKitProminentGlass(double radius, bool enabled, const std::array<double, 4>* tint,
-                              double* record);
+void writeButtonGlass(double radius, bool prominent, bool enabled, bool uiKit,
+                      const std::array<double, 4>* tint, double* record);
 void writeSidebar(double radius, double* record);
 void drawToolbarOverlay(SkCanvas*, SkSurface*, double surfaceId, double dpr, double now,
                         double x, double y, double w, double h, double radius,

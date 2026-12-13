@@ -1,28 +1,12 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import {
+  isGuestEngineNativeInput,
+  isGuestEngineSource,
+  isStandaloneWasmSource,
+} from '../../../peach-globals/build/swift-guest-engine-inputs'
 
-const standaloneWasmSources = new Set([
-  join('peach', 'frame', 'frame_driver_wasm.cpp'),
-  join('peach', 'frame', 'shared_uikit_frame.cpp'),
-  join('peach', 'image', 'video_frame_publication.cpp'),
-])
-
-function isStandaloneWasmSource(path: string): boolean {
-  return standaloneWasmSources.has(path)
-}
-
-export function isGuestEngineSource(path: string): boolean {
-  return (
-    !isStandaloneWasmSource(path) &&
-    !path.startsWith('third_party/') &&
-    !path.startsWith('canvaskit/') &&
-    (!path.startsWith('peach/gif/') || path === 'peach/gif/archive-inflate.cpp') &&
-    path !== 'peach/composite/frame_program.cpp' &&
-    path !== 'composite/glass_program.cpp' &&
-    path !== 'text/core_text_inline.cpp' &&
-    path !== 'shell/notification_banner.cpp'
-  )
-}
+export { isGuestEngineNativeInput, isGuestEngineSource }
 
 function walkSources(
   native: string,

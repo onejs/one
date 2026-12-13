@@ -28,6 +28,7 @@ export async function compileInstalledAppNative({
   nitroModules,
   swiftPackages,
   appPackages,
+  reactNative = false,
 }: {
   root: string
   output: string
@@ -36,6 +37,7 @@ export async function compileInstalledAppNative({
   nitroModules: ReturnType<typeof appleNitroModules>
   swiftPackages: readonly string[]
   appPackages: ReturnType<typeof appPackageInputs>
+  reactNative?: boolean
 }) {
   const objects: string[] = []
   const linkFlags: string[] = []
@@ -94,7 +96,7 @@ export async function compileInstalledAppNative({
       work,
       kit.directory,
       [...kit.nativeFlags],
-      false,
+      reactNative,
     )
     const { module } = inputs
     if (modules.has(module)) throw new Error(`duplicate Nitro module ${module}`)

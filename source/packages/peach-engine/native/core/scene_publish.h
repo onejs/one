@@ -66,6 +66,7 @@ class ScenePublisher {
     PresentedScrolls* presented = nullptr;
     // the pixels per point the receiver shows this scene at
     double pixelsPerPoint = 0;
+    bool deferredImages = false;
   };
   struct PackedSpan {
     std::span<const uint8_t> bytes;
@@ -110,8 +111,8 @@ class ScenePublisher {
     std::span<const peach_node> (*withExits)(peach_node, std::span<const peach_node>,
                                              std::vector<peach_node>&) = nullptr;
     // the width a guest bitmap leaf packs at for a box of this size, and its packed pixels
-    int (*guestBitmapRasterWidth)(std::string_view, const double*, double, double) = nullptr;
-    std::span<const uint8_t> (*guestBitmapRaster)(std::string_view, double*, int, std::string_view*) = nullptr;
+    int (*guestBitmapRasterWidth)(const peach_pixel_surface::Pin&, const double*, double, double) = nullptr;
+    std::span<const uint8_t> (*guestBitmapRaster)(const peach_pixel_surface::Pin&, double*, int, std::string_view*) = nullptr;
     std::span<const uint8_t> (*sharedInlineRaster)(std::span<const uint8_t>, std::string_view*) = nullptr;
     // a picture leaf as a remote viewer receives it, its images offered as shared
     // rasters at the size it shows them (paint/text_transport.h), and the count of
@@ -265,7 +266,12 @@ class ScenePublisher {
   std::vector<uint32_t> changedMeta_;
   std::vector<peach_node> mediaNodes_;
   bool changedHasSplits_ = false;
-  std::vector<std::pair<peach_node, int>> pending_;
+  struct Visit {
+    peach_node handle;
+    int slot;
+    bool transparent = false;
+  };
+  std::vector<Visit> pending_;
   std::vector<peach_node> orphans_, stacking_;
   // nodes whose leaf pictures name shared images
   std::vector<peach_node> sharedPictures_;

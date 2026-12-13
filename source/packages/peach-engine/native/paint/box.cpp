@@ -67,9 +67,29 @@
 
 namespace peach_box {
 bool gForceAnalyticSquircle = false;
+bool gMotionClipActive = false;
 bool gTrackRecordedSquircle = false;
 double gRecordingBaseScale = 1;
 double gRecordedMaxSquircleRadius = 0;
+
+namespace {
+using ClipSizeKey = std::array<double, 7>;
+std::vector<ClipSizeKey> prevClipSizes;
+std::vector<ClipSizeKey> currClipSizes;
+}  // namespace
+
+void beginClipFrame() {
+    prevClipSizes.swap(currClipSizes);
+    currClipSizes.clear();
+}
+
+#ifdef SK_GRAPHITE
+bool motionClipStable(double w, double h, double tl, double tr, double br, double bl, double squircle) {
+    const ClipSizeKey key = {w, h, tl, tr, br, bl, squircle};
+    if (currClipSizes.size() < 64) currClipSizes.push_back(key);
+    return std::find(prevClipSizes.begin(), prevClipSizes.end(), key) != prevClipSizes.end();
+}
+#endif
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE SkData* peach_skpicture_serialize(const SkPicture* picture) {
@@ -157,10 +177,8 @@ struct Point {
     double x, y;
 };
 
-// ios continuous corners are what CALayer cornerCurve .continuous renders:
-// QuartzCore's supercircle shader, decoded in docs/ios-continuous-corners.md
-// on the iOS 27 simulator and matched to CALayer pixels by
-// scripts/debug/uikit-continuous-corner-probe. a corner of radius r
+// ios continuous corners are what CALayer cornerCurve .continuous renders.
+// a corner of radius r
 // owns a zone reaching kZone * r along both edges. in the zone's frame, scaled
 // so each edge sits at 1 and the zone's inner corner at the origin, the
 // outline is the zero set of
@@ -559,6 +577,16 @@ void clipContinuousBox(SkCanvas* canvas, double x, double y, double w, double h,
         canvas->clipRRect(rrect(x, y, w, h, clamped), op, true);
         return;
     }
+#ifdef SK_GRAPHITE
+    if (op == SkClipOp::kIntersect && peach_box::gMotionClipActive && canvas->recorder()) {
+        // resizing a squircle clip path every frame triggers full CPU mask rasterization
+        // in graphite; use an analytic rrect clip while the box size is actively changing.
+        if (!peach_box::motionClipStable(w, h, clamped.tl, clamped.tr, clamped.br, clamped.bl, squircle)) {
+            canvas->clipRRect(rrect(x, y, w, h, clamped), op, true);
+            return;
+        }
+    }
+#endif
     const SkM44 matrix = canvas->getLocalToDevice();
     canvas->translate(static_cast<float>(x), static_cast<float>(y));
     canvas->clipPath(squirclePath(0, 0, w, h, clamped, squircle), op, true);
@@ -831,7 +859,7 @@ size_t gShadowMaskBytes = 0;
 // quartz core's mask blur while the sigma in texels is at most 8: a separable
 // gaussian of kernel radius ceil(2.5 sigma) whose weights exp(-k^2 / (2 sigma^2))
 // are 14-bit fixed point summing to 1, run on the 8-bit mask along x then y
-// (docs/ios-framework-oracle/shadows-quartzcore.md). the caller halves the grid
+// the caller halves the grid
 // and sigma together so the sigma never exceeds 8
 void gaussianBlurMask(uint8_t* texels, int width, int height, double sigma) {
     const int radius = static_cast<int>(std::ceil(2.5 * sigma));
@@ -869,7 +897,7 @@ void gaussianBlurMask(uint8_t* texels, int width, int height, double sigma) {
 
 // quartz core scan-converts a shadowPath's corner arcs, which are cubics, as
 // pieces whose x is a quadratic of y, and a texel row sees the chord between
-// the edge's x at its top and bottom (docs/ios-framework-oracle/shadows-quartzcore.md).
+// the edge's x at its top and bottom.
 // a piece through the cubic's ends takes the leading coefficient 0.9 * S / dy^3,
 // S being cross terms of the control points; the cubic splits at t = 0.5 until
 // the area between it and the quadratic over each third of t is at most 0.125

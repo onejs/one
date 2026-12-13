@@ -151,6 +151,8 @@ private final class OneNativeVideoSession: ObservableObject {
   private static let teardownQueue = DispatchQueue(label: "one.ios.video-player.teardown", qos: .utility)
 
   @Published private(set) var player: AVPlayer?
+  // mount AVKit with the first player and keep its controller across URL changes.
+  private(set) var hasAttachedPlayer = false
   private var loaded: String?
   private var loadGeneration: UInt64 = 0
   private var pendingCommand: (command: String, revision: Double, seekToMs: Double)?
@@ -193,6 +195,7 @@ private final class OneNativeVideoSession: ObservableObject {
   }
 
   private func attach(_ next: AVPlayer, autoplay: Bool) {
+    hasAttachedPlayer = true
     player = next
     controlObservation = next.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
       DispatchQueue.main.async { self?.emit() }
@@ -291,12 +294,11 @@ private final class OneNativeVideoSession: ObservableObject {
     reportedError = nil
     if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
     endObserver = nil
-    let oldPlayer = player
     let oldTimeObserver = timeObserver
     timeObserver = nil
-    player = nil
     ended = false
-    if let oldPlayer {
+    if let oldPlayer = player {
+      player = nil
       // AVPlayer pause and item teardown block on mediaserverd XPC; run them off the main thread.
       Self.teardownQueue.async {
         if let oldTimeObserver { oldPlayer.removeTimeObserver(oldTimeObserver) }
@@ -314,7 +316,7 @@ private struct VideoPlayerSurface: View {
 
   var body: some View {
     Group {
-      if !frameworksReady { Color.clear }
+      if !frameworksReady || !session.hasAttachedPlayer { Color.clear }
       else if model.contentFit == "native" { VideoPlayer(player: session.player) }
       else { OneVideoController(player: session.player, contentFit: model.contentFit) { model.firstFrame() } }
     }

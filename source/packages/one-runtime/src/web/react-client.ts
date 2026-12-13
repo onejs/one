@@ -4332,6 +4332,7 @@ function nativeDOMProps(instance: PeachInstance, dom: DOMInstance): Props {
 
 declare global {
   var __oneServerURL: string | undefined
+  function __peachCall(op: 'assetURL', name: string): string
 }
 
 function isHttpURL(value: string | undefined): value is string {
@@ -4348,10 +4349,20 @@ function resolveDocumentBaseURI(): string | undefined {
   return isHttpURL(envUrl) ? envUrl : undefined
 }
 
+// root paths a native release build copied from public/, keyed to their bundled asset names;
+// literal `process.env.ONE_PUBLIC_ASSETS` so Bun's define inlines it
+const publicAssets: Record<string, string> | undefined = JSON.parse(
+  (typeof process !== 'undefined' && process.env
+    ? process.env.ONE_PUBLIC_ASSETS
+    : undefined) ?? 'null',
+)
+
 const imageSource = (value: unknown) => {
   if (value === undefined || value === null || value === '') return undefined
   const raw = String(value)
   if (raw.startsWith('/') && !raw.startsWith('//')) {
+    const asset = publicAssets?.[raw.replace(/[?#].*/, '')]
+    if (asset) return __peachCall('assetURL', asset)
     const base = resolveDocumentBaseURI()
     if (base) return URL.parse(raw, base)?.href ?? raw
   }
@@ -4512,6 +4523,7 @@ function materialize(
     typeof instance.props.children === 'string'
   const packed =
     txn.packsCssCreation && appendTo && appendTo.parent < 0 && (plainBox || plainText)
+  // svg shape styles belong to the vector's cascade, outside the layout tree
   instance.node = packed
     ? txn.createCssNode(
         instance.kind,
@@ -4521,7 +4533,7 @@ function materialize(
         appendTo.parent,
         appendTo.previous,
       )
-    : txn.create(instance.kind, detached === 'root')
+    : txn.create(instance.kind, detached === 'root' || !!instance.svgFacts)
   container.nodes.set(instance.node, instance)
   if (native && dom?.tag === 'svg') instance.svgStyleReference = ++native.nextVectorStyle
   if (packed) instance.seedTemplateCSS(dom.props)
@@ -4572,11 +4584,7 @@ function materialize(
         continue
       }
     }
-    if (child.svgFacts) {
-      txn.insert(container.root.node, child.node, NODE_NONE, NODE_NONE)
-      continue
-    }
-    if (child.presentation) continue
+    if (child.svgFacts || child.presentation) continue
     txn.insert(
       target?.node ?? instance.node,
       child.node,
@@ -5088,11 +5096,8 @@ function place(
   recordChildListMutation(parent, child, index, 'add')
   if (child.props.svgShape) {
     markVector(child)
-    if (container.nativeCSS && child.svgFacts && child.node === NODE_NONE) {
-      const txn = transaction(container)
-      materialize(container, txn, child)
-      txn.insert(container.root.node, child.node, NODE_NONE, NODE_NONE)
-    }
+    if (child.svgFacts && child.node === NODE_NONE)
+      materialize(container, transaction(container), child)
     return
   }
   const txn = transaction(container)

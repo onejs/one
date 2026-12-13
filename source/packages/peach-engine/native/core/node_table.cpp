@@ -421,6 +421,7 @@ bool Table::ensureFreeSlots(size_t count) {
 // adds a quarter, stepping to half past multi-tile canvas scale to curb realloc storms
 constexpr size_t kQuarterGrowthSlots = 2048;
 constexpr size_t kHalfGrowthSlots = 8192;
+constexpr size_t kRecordPoolLimit = 8192;
 
 size_t Table::grownCapacity() const {
   const size_t from = slots_.size();
@@ -446,6 +447,14 @@ bool Table::prepareFreeSlots(size_t count) {
   return false;
 }
 
+void Table::resizeSlots(size_t count) {
+  slots_.resize(count);
+  readSlots_.resize(count);
+  // a single commit can retire every live slot.
+  free_.reserve(count);
+  recordPool_.reserve(std::min(count, kRecordPoolLimit));
+}
+
 void Table::grow(size_t needed) {
   growthStep_ = 0;
   const size_t from = slots_.size();
@@ -462,8 +471,7 @@ void Table::grow(size_t needed) {
     doubles_.reserve(to * kF64Stride);
     floats_.reserve(to * kF32Stride);
   }
-  slots_.resize(to);
-  readSlots_.resize(to);
+  resizeSlots(to);
   stageOf_.resize(to, -1);
   parents_.resize(to, -1);
   previousSiblings_.resize(to, -1);
@@ -472,7 +480,6 @@ void Table::grow(size_t needed) {
   doubles_.resize(to * kF64Stride);
   floats_.resize(to * kF32Stride);
   const size_t existing = free_.size();
-  free_.reserve(existing + to - from);
   for (size_t slot = to; slot-- > from;) {
     auto* topology = integers(static_cast<int>(slot));
     topology[kParent] = topology[kFirstChild] = topology[kNextSibling] = -1;
@@ -799,8 +806,8 @@ void Table::restore(SnapshotReader& in) {
   in.vector(screenCards_);
   authoredTags_.clear();
   slots_.clear();
-  slots_.resize(in.value<uint32_t>());
-  readSlots_.assign(slots_.size(), {});
+  readSlots_.clear();
+  resizeSlots(in.value<uint32_t>());
   for (Slot& slot : slots_) {
     slot.generation = in.value<uint32_t>();
     slot.state = in.value<State>();
@@ -898,7 +905,7 @@ void Table::retire(int slot, bool live, bool clearOverflowClip, bool dropRecord,
   }
   readSlots_[slot] = {};
   if (dropRecord && hooks_.dropRecord) hooks_.dropRecord(hooks_.user, handle(slot));
-  if (entry.record && recordPool_.size() < 8192) {
+  if (entry.record && recordPool_.size() < kRecordPoolLimit) {
     NodeRecord* recycled = entry.record.release();
     recycled->resetForReuse(true);
     recordPool_.push_back(recycled);
@@ -933,21 +940,20 @@ void Table::releaseSurface(peach_surface surface) {
     hooks_.retireBatch(hooks_.user, false, owned.data(), owned.size());
 }
 
-peach_status Table::retireBulk(const std::vector<int32_t>& slots, peach_surface surface,
+peach_status Table::retireBulk(std::vector<int32_t> retireList, peach_surface surface,
                                bool* hadScrollSlots) {
-  if (slots.empty()) return PEACH_OK;
-  std::vector<int32_t> retireList;
-  retireList.reserve(slots.size());
+  if (retireList.empty()) return PEACH_OK;
+  size_t explicitCount = 0;
   bool anyNonImported = false;
   size_t totalRetiredChildren = 0;
   bool canSkipChildWalk = !hasGeneratedRecords_;
-  for (size_t i = 0; i < slots.size(); ++i) {
-    const int32_t slot = slots[i];
+  for (size_t i = 0; i < retireList.size(); ++i) {
+    const int32_t slot = retireList[i];
     if (slot < 0 || static_cast<size_t>(slot) >= slots_.size() ||
         slots_[slot].state == State::free)
       continue;
     if (slots_[slot].surface != surface) {
-      for (const int32_t s : retireList) stageOf_[s] = -1;
+      for (size_t j = 0; j < explicitCount; ++j) stageOf_[retireList[j]] = -1;
       refuse(peach_trace::kOtherSurface, i, static_cast<int32_t>(Txn::Op::release), handle(slot),
              PEACH_NODE_NONE, PEACH_NODE_NONE, surface);
       return PEACH_E_INVALID;
@@ -964,9 +970,9 @@ peach_status Table::retireBulk(const std::vector<int32_t>& slots, peach_surface 
       if (!rec || (rec->flags & kAuthoredChildren)) canSkipChildWalk = false;
       else totalRetiredChildren += rec->children.size();
     }
-    retireList.push_back(slot);
+    retireList[explicitCount++] = slot;
   }
-  const size_t explicitCount = retireList.size();
+  retireList.resize(explicitCount);
   if (peach_trace::on(peach_trace::kTxn) && explicitCount) {
     peach_trace::Record& record = peach_trace::push(peach_trace::kTxn, peach_trace::kCommit);
     record.i[0] = static_cast<int32_t>(explicitCount);
@@ -1091,9 +1097,6 @@ peach_status Table::retireBulk(const std::vector<int32_t>& slots, peach_surface 
     if (hooks_.retireSlotsBulk(hooks_.user, retireList.data(), firstChunk)) {
       usedBulkRetire = true;
       liveness_ += total;
-      free_.reserve(free_.size() + total);
-      const size_t poolNeed = std::min<size_t>(8192, recordPool_.size() + total);
-      if (recordPool_.capacity() < poolNeed) recordPool_.reserve(poolNeed);
       Slot* const slotsData = slots_.data();
       NodeRecordReadSlot* const readData = readSlots_.data();
       int32_t* const intsData = integers_.data();
@@ -1127,7 +1130,7 @@ peach_status Table::retireBulk(const std::vector<int32_t>& slots, peach_surface 
             }
             if (__builtin_expect(rec->scrollChrome != nullptr, 0)) rec->scrollChrome.reset();
             if (rec->hit) recycleHitRecord(rec->hit);
-            if (recordPool_.size() < 8192) {
+            if (recordPool_.size() < kRecordPoolLimit) {
               entry.record.release();
               rec->resetForReuse(true);
               recordPool_.push_back(rec);

@@ -1049,11 +1049,14 @@ bool measured(Lists& lists, Host& host) {
               : std::min(header, std::max(target, start + extent - viewport + trailing));
         }
         target = std::clamp(target, range.min, range.max);
-        // an anchored change that lands the reader on the end follows it again
+        // a resizing row can change end following without moving the viewport.
+        const bool wasFollowing = list.following;
         list.following = list.followEnd && target >= range.max - 0.01;
+        if (target == position && wasFollowing != list.following)
+          host.shiftScroll(scroll, horizontal, 0, 0);
         if (!list.following) {
           host.followingEnd(scroll, horizontal);
-          host.shiftScroll(scroll, horizontal, target - position, 0);
+          if (target != position) host.shiftScroll(scroll, horizontal, target - position, 0);
           list.anchorIndex = index;
           continue;
         }

@@ -106,11 +106,14 @@ export function iosHostSources(options: IOSHostSourcesOptions) {
         ? ['-DPEACH_NATIVE_SQLITE=1', '-I' + options.sqliteIncludeDir]
         : []),
       ...(source === 'PeachJSC' && options.drawing ? ['-DPEACH_NATIVE_DRAWING=1'] : []),
-      ...((source === 'PeachJSC' ||
-        source === 'PeachMount' ||
-        source === 'PeachGPU' ||
-        source === 'PeachNavigation') &&
-      options.linksWebGPU
+      ...(options.linksWebGPU &&
+      [
+        'PeachJSC',
+        'PeachMount',
+        'PeachGPU',
+        'PeachNavigation',
+        'PeachReactViewController',
+      ].includes(source)
         ? ['-DPEACH_NATIVE_WEBGPU=1']
         : []),
       ...(source === 'PeachWorldPhysics' && options.linksPhysics

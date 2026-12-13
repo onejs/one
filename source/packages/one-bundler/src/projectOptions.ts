@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs'
-import { basename, resolve } from 'node:path'
+import { existsSync, statSync } from 'node:fs'
+import { basename, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { discoverProjectRoutes, type ProjectRoutes } from '@one/route-manifest/project'
 import type { environmentGuard } from './environmentGuard'
@@ -182,6 +182,8 @@ export interface OneProjectOptions {
         reactNative?: boolean
         androidModules?: OneAndroidModulesOptions
         rootWrapper?: string
+        // public/ files copied into native apps: all by default, none, or those matching these globs
+        public?: boolean | string[]
       }
   web?: {
     renderer?: 'dom' | 'canvas'
@@ -234,6 +236,7 @@ export type LoadedOneProjectOptions = Omit<OneProjectOptions, 'native'> & {
         app?: OneNativeApp
         css: boolean
         reactNative: boolean
+        public: boolean | string[]
       })
 }
 
@@ -308,12 +311,23 @@ export async function loadOneOptions(root: string): Promise<LoadedOneProjectOpti
     (!native || typeof native !== 'object' || Array.isArray(native))
   )
     throw new Error(`${file}: native must be an options object or false`)
-  const { css = true, reactNative = false } = native ?? {}
+  const { css = true, reactNative = false, public: publicFiles = true } = native ?? {}
   if (typeof css !== 'boolean' || typeof reactNative !== 'boolean')
     throw new Error(`${file}: native.css and native.reactNative must be booleans`)
+  if (
+    typeof publicFiles !== 'boolean' &&
+    !(Array.isArray(publicFiles) && publicFiles.every((glob) => typeof glob === 'string'))
+  )
+    throw new Error(`${file}: native.public must be a boolean or an array of globs`)
   return {
     ...options,
-    native: { ...native, app: resolveNativeApp(app, native?.app), css, reactNative },
+    native: {
+      ...native,
+      app: resolveNativeApp(app, native?.app),
+      css,
+      reactNative,
+      public: publicFiles,
+    },
   }
 }
 
@@ -326,4 +340,39 @@ export function loadProjectRoutes(
     root,
     override ?? options.routesDirectory ?? options.router?.root,
   )
+}
+
+// the public/ files a native app ships, per native.public: all, none, or those matching its globs
+export function nativePublicFiles(root: string, include: boolean | readonly string[]) {
+  const directory = join(root, 'public')
+  if (include === false || !existsSync(directory)) return []
+  const globs =
+    include === true ? undefined : include.map((pattern) => new Bun.Glob(pattern))
+  return [...new Bun.Glob('**/*').scanSync({ cwd: directory })]
+    .map((file) => file.split(sep).join('/'))
+    .filter((file) => !globs || globs.some((glob) => glob.match(file)))
+    .sort()
+    .map((file) => ({
+      path: '/' + file,
+      file: join(directory, file),
+      size: statSync(join(directory, file)).size,
+    }))
+}
+
+const megabyte = 1024 * 1024
+const megabytes = (size: number) => `${(size / megabyte).toFixed(1)} MB`
+
+export function nativePublicWarning(files: readonly { path: string; size: number }[]) {
+  const total = files.reduce((sum, { size }) => sum + size, 0)
+  const large = files
+    .filter(({ size }) => size > megabyte)
+    .sort((a, b) => b.size - a.size)
+  if (total <= 25 * megabyte && files.length <= 500 && !large.length) return
+  const largest = large.length
+    ? `; over 1 MB: ${large
+        .slice(0, 5)
+        .map(({ path, size }) => `${path.slice(1)} ${megabytes(size)}`)
+        .join(', ')}${large.length > 5 ? `, ${large.length - 5} more` : ''}`
+    : ''
+  return `public/ adds ${megabytes(total)} (${files.length} files) to native apps${largest}. Set native.public to the files the app uses, or false.`
 }

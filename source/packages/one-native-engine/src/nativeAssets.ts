@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 import { basename, dirname, extname, join, relative } from 'node:path'
 import { isReactNativeImageAsset } from './assets'
@@ -118,4 +118,24 @@ export function writeNativeAssets(
   if (!assets?.size) return
   mkdirSync(directory, { recursive: true })
   for (const [name, bytes] of assets) writeFileSync(join(directory, name), bytes)
+}
+
+// copies public/ into the app's native assets and returns each root path's asset name
+export function nativePublicAssets(
+  files: readonly { path: string; file: string }[],
+  assets: Map<string, Uint8Array>,
+) {
+  const names: Record<string, string> = {}
+  for (const { path, file } of files) {
+    const bytes = readFileSync(file)
+    const name = `${createHash('md5').update(bytes).digest('hex')}@1x.${
+      extname(file)
+        .slice(1)
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '') || 'bin'
+    }`
+    assets.set(name, bytes)
+    names[path] = name
+  }
+  return names
 }

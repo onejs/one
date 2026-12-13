@@ -1487,6 +1487,8 @@ struct RetainedPaint {
 };
 extern std::vector<std::vector<std::shared_ptr<RetainedPaint>>> retainedPaints;
 
+bool fillingOverview(int slot, int flags);
+
 peach_host::Host* slotHost(int slot);
 const peach_paint::PaintValue& paintStyleValue(int slot, const char* name);
 bool potentialPaintColor(const peach_paint::PaintValue& value);

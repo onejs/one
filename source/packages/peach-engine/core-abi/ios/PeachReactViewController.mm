@@ -70,11 +70,18 @@ void PeachWarmKeyboardInputService(UIView* root) {
         [[UITextChecker new] rangeOfMisspelledWordInString:@"helo wrld" range:NSMakeRange(0, 9)
           startingAt:0 wrap:NO language:@"en_US"];
       });
-      [NSTimer scheduledTimerWithTimeInterval:1 repeats:NO block:^(NSTimer*) {
+      [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer* timer) {
         UIView* view = weakRoot;
         UIWindow* window = view.window;
-        if (!window.isKeyWindow || window.windowScene.activationState != UISceneActivationStateForegroundActive ||
-            !PeachDiagnosticsInteraction(CACurrentMediaTime()).idle) return;
+        const bool active = window.isKeyWindow && window.windowScene.activationState == UISceneActivationStateForegroundActive;
+        const double now = CACurrentMediaTime();
+        const auto input = PeachDiagnosticsInteraction(now);
+        if (active && !input.idle) {
+          if (std::isfinite(input.idleAt)) timer.fireDate = [NSDate dateWithTimeIntervalSinceNow:input.idleAt - now];
+          return;
+        }
+        [timer invalidate];
+        if (!active) return;
         // load TextInputUI and the shared toolbar symbols without taking first responder.
         (void)view.keyboardLayoutGuide;
         (void)view.inputAssistantItem;

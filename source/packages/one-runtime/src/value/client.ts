@@ -135,6 +135,27 @@ export type NumericExpr =
       readonly right: number
     }
 
+function evaluateBinary(op: BinaryNumericOp, a: number, b: number): number {
+  switch (op) {
+    case KERNEL_OP.add:
+      return a + b
+    case KERNEL_OP.sub:
+      return a - b
+    case KERNEL_OP.mul:
+      return a * b
+    case KERNEL_OP.div:
+      return b === 0 ? 0 : a / b
+    case KERNEL_OP.min:
+      return Math.min(a, b)
+    case KERNEL_OP.max:
+      return Math.max(a, b)
+    case KERNEL_OP.gt:
+      return a > b ? 1 : 0
+    case KERNEL_OP.gte:
+      return a >= b ? 1 : 0
+  }
+}
+
 const FUSED_EXPR_INSTRUCTION_BUDGET = 3072
 
 function interpolateRange(
@@ -290,34 +311,7 @@ export class Value<T> {
           expr.right,
         )
       } else if ('b' in expr) {
-        const a = read(expr.a)
-        const b = read(expr.b)
-        switch (expr.op) {
-          case KERNEL_OP.add:
-            result = a + b
-            break
-          case KERNEL_OP.sub:
-            result = a - b
-            break
-          case KERNEL_OP.mul:
-            result = a * b
-            break
-          case KERNEL_OP.div:
-            result = b === 0 ? 0 : a / b
-            break
-          case KERNEL_OP.min:
-            result = Math.min(a, b)
-            break
-          case KERNEL_OP.max:
-            result = Math.max(a, b)
-            break
-          case KERNEL_OP.gt:
-            result = a > b ? 1 : 0
-            break
-          case KERNEL_OP.gte:
-            result = a >= b ? 1 : 0
-            break
-        }
+        result = evaluateBinary(expr.op, read(expr.a), read(expr.b))
       } else {
         const a = read(expr.a)
         result = expr.op === KERNEL_OP.abs ? Math.abs(a) : Math.exp(a)
@@ -340,19 +334,19 @@ export class Value<T> {
     const code: KernelInstruction[] = []
     const pool: number[] = []
     const constants = new Map<number, number>()
-    const constValues = new Map<number, number>()
+    const constantAt = (index: number) => {
+      const instruction = code[index]!
+      return instruction[0] === KERNEL_OP.constant ? instruction[4] : undefined
+    }
     let negZeroIndex = -1
     const leafInputs: Value<number>[] = []
-    const leafIndex = new Map<Value<number>, number>()
     const compiled = new Map<Value<number>, number>()
-    const visiting = new Set<Value<number>>()
     const emitConst = (value: number): number => {
       if (!Number.isFinite(value)) throw new Error('invalid kernel source')
       if (Object.is(value, -0)) {
         if (negZeroIndex >= 0) return negZeroIndex
         negZeroIndex = code.length
         code.push([KERNEL_OP.constant, 0, 0, 0, value])
-        constValues.set(negZeroIndex, value)
         return negZeroIndex
       }
       const existing = constants.get(value)
@@ -360,13 +354,12 @@ export class Value<T> {
       const index = code.length
       code.push([KERNEL_OP.constant, 0, 0, 0, value])
       constants.set(value, index)
-      constValues.set(index, value)
       return index
     }
     const emitExpr = (expr: NumericExpr): number => {
       if (expr.op === KERNEL_OP.interpolate) {
         const source = emit(expr.input)
-        const cs = constValues.get(source)
+        const cs = constantAt(source)
         if (cs !== undefined) {
           return emitConst(
             interpolateRange(
@@ -401,26 +394,7 @@ export class Value<T> {
       }
       if ('b' in expr) {
         if (typeof expr.a === 'number' && typeof expr.b === 'number') {
-          const ca = expr.a
-          const cb = expr.b
-          switch (expr.op) {
-            case KERNEL_OP.add:
-              return emitConst(ca + cb)
-            case KERNEL_OP.sub:
-              return emitConst(ca - cb)
-            case KERNEL_OP.mul:
-              return emitConst(ca * cb)
-            case KERNEL_OP.div:
-              return emitConst(cb === 0 ? 0 : ca / cb)
-            case KERNEL_OP.min:
-              return emitConst(Math.min(ca, cb))
-            case KERNEL_OP.max:
-              return emitConst(Math.max(ca, cb))
-            case KERNEL_OP.gt:
-              return emitConst(ca > cb ? 1 : 0)
-            case KERNEL_OP.gte:
-              return emitConst(ca >= cb ? 1 : 0)
-          }
+          return emitConst(evaluateBinary(expr.op, expr.a, expr.b))
         }
         if (expr.op === KERNEL_OP.add) {
           if (expr.a === 0) return emit(expr.b)
@@ -437,27 +411,10 @@ export class Value<T> {
         }
         const a = emit(expr.a)
         const b = emit(expr.b)
-        const ca = constValues.get(a)
-        const cb = constValues.get(b)
+        const ca = constantAt(a)
+        const cb = constantAt(b)
         if (ca !== undefined && cb !== undefined) {
-          switch (expr.op) {
-            case KERNEL_OP.add:
-              return emitConst(ca + cb)
-            case KERNEL_OP.sub:
-              return emitConst(ca - cb)
-            case KERNEL_OP.mul:
-              return emitConst(ca * cb)
-            case KERNEL_OP.div:
-              return emitConst(cb === 0 ? 0 : ca / cb)
-            case KERNEL_OP.min:
-              return emitConst(Math.min(ca, cb))
-            case KERNEL_OP.max:
-              return emitConst(Math.max(ca, cb))
-            case KERNEL_OP.gt:
-              return emitConst(ca > cb ? 1 : 0)
-            case KERNEL_OP.gte:
-              return emitConst(ca >= cb ? 1 : 0)
-          }
+          return emitConst(evaluateBinary(expr.op, ca, cb))
         }
         if (expr.op === KERNEL_OP.add) {
           if (ca === 0) return b
@@ -483,7 +440,7 @@ export class Value<T> {
         return emitConst(expr.op === KERNEL_OP.abs ? Math.abs(expr.a) : Math.exp(expr.a))
       }
       const a = emit(expr.a)
-      const ca = constValues.get(a)
+      const ca = constantAt(a)
       if (ca !== undefined) {
         return emitConst(expr.op === KERNEL_OP.abs ? Math.abs(ca) : Math.exp(ca))
       }
@@ -494,6 +451,7 @@ export class Value<T> {
     const emit = (input: NumericInput): number => {
       if (typeof input === 'number') return emitConst(input)
       const existing = compiled.get(input)
+      if (existing === -1) throw new Error('cyclic derived value')
       if (existing !== undefined) return existing
       const expr = input.expr
       if (
@@ -501,24 +459,13 @@ export class Value<T> {
         !(core && input.attachments.has(core)) &&
         code.length < FUSED_EXPR_INSTRUCTION_BUDGET
       ) {
-        if (visiting.has(input)) throw new Error('cyclic derived value')
-        visiting.add(input)
-        let index: number
-        try {
-          index = emitExpr(expr)
-        } finally {
-          visiting.delete(input)
-        }
+        compiled.set(input, -1)
+        const index = emitExpr(expr)
         compiled.set(input, index)
         return index
       }
-      let slot = leafIndex.get(input)
-      if (slot === undefined) {
-        slot = leafInputs.push(input) - 1
-        leafIndex.set(input, slot)
-      }
       const index = code.length
-      code.push([KERNEL_OP.input, slot + 1, 0, 0, 0])
+      code.push([KERNEL_OP.input, leafInputs.push(input), 0, 0, 0])
       compiled.set(input, index)
       return index
     }

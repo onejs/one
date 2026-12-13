@@ -42,6 +42,8 @@ class FontRegistry {
     std::unordered_map<std::string, std::vector<RegisteredFontFace>> appFaces;
     std::unordered_map<std::string, FontMetrics> metrics;
     std::array<uint32_t, 3> localGenerations{};
+    bool awaitingCascade = false;
+    bool awaitingVariant = false;
   };
   Families* createWidgetFamilies();
   void dropWidgetFamilies(Families* families);
@@ -55,7 +57,7 @@ class FontRegistry {
   void markCompanion(const std::string& family);
   void markNamed(const std::string& postScript);
   void noteLanguage(const std::string& family);
-  void setCascade(std::vector<std::string> families);
+  void setCascade(std::vector<std::string> families, bool lazy);
   const std::vector<std::string>& languages() const { return languages_; }
   void adoptLifetime(uint32_t registration, uint32_t collection, std::vector<std::string> languages);
   uint32_t generation(size_t index, const Families* families) const;

@@ -114,10 +114,11 @@ function swiftUIControl(control: string) {
     )
     const [contentSize, setContentSize] = useState<Size>()
     const { children, style } = props
-    // a standalone control with no children is a hosted leaf that SwiftUI measures; one
-    // composed into another control is laid out by that control instead. a host without a
-    // core leaf measurer reports the leaf's measured size as events instead
-    const leaf = useContext(Content) === null && Children.toArray(children).length === 0
+    // fill controls take their parent's box and have no intrinsic size.
+    const leaf =
+      useContext(Content) === null &&
+      !layout.fill &&
+      Children.toArray(children).length === 0
     const spec: Record<string, unknown> = {}
     for (const [name, value] of Object.entries(props))
       if (typeof value !== 'function')
@@ -127,7 +128,8 @@ function swiftUIControl(control: string) {
       layout.props,
       {
         control,
-        intrinsicHeight: !declared || !Object.hasOwn(declared, 'height'),
+        intrinsicHeight:
+          !layout.fill && (!declared || !Object.hasOwn(declared, 'height')),
         boundedHeight: declared?.height != null && declared.height !== 'auto',
         contentSize,
         accessibility: nativeAccessibility(props),

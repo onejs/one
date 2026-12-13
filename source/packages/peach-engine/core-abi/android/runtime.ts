@@ -96,8 +96,14 @@ function isManifest(value: unknown): value is AndroidRuntimeManifest {
 
 export type AndroidRuntimeTarget = (typeof androidTargets)[number]
 
-export function androidRuntimePackageName(target: AndroidRuntimeTarget) {
-  return oneRuntimePackageName(target === 'android' ? 'android-arm64' : 'android-x86_64')
+export function androidRuntimePackageName(
+  target: AndroidRuntimeTarget,
+  reactNative = false,
+) {
+  return oneRuntimePackageName(
+    (target === 'android' ? 'android-arm64' : 'android-x86_64') +
+      (reactNative ? '-react-native' : ''),
+  )
 }
 
 export const androidABI = (target: AndroidRuntimeTarget) =>

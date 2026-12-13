@@ -255,8 +255,9 @@ export default {
 - `native.app.splash`: the launch screen, `{ source, backgroundColor, width?, resizeMode?, backgroundImage?, dark? }`. `source` is the centered artwork (PNG or SVG) drawn `width` points wide; `resizeMode: 'cover'` fills the iOS launch screen with it instead. `backgroundImage` adds a full-bleed image under the artwork on iOS, and `dark` takes its own `backgroundColor`, `source` and `backgroundImage` for dark appearance. Android's system splash shows the centered artwork on the color. Hold it past the first frame with [`One.LaunchScreen`](native/launch-screen.md).
 - `native.app.ios.teamId`: the Apple developer team that signs the app. It needs `bundleId` beside it.
 - `native.css`: `true` by default. Set `false` to skip compiling app stylesheets for native targets.
-- `native.reactNative`: `false` by default, which runs One's own native host. Set `true` for the React Native host while migrating a React Native app.
+- `native.reactNative`: `false` by default, which runs One's own native host. Set `true` for the React Native host while migrating a React Native iOS app; the [upgrade guide](./upgrade.md) lists which libraries work. The first native build with `true` downloads the React Native runtime; apps that leave it `false` never download it. Each One release builds one React Native version, and the build names it when the app carries another, so add that `react-native` version before building.
 - `native.rootWrapper`: a module whose default export wraps the native root component.
+- `native.public`: the `public/` files iOS, Android and macOS builds copy into the app, so a root path such as `<img src="/poster.png">` loads offline. Every file by default; `false` copies none, and an array of globs relative to `public/` (`['images/**', 'poster.png']`) copies only the files that match. A root path the app doesn't carry loads from `ONE_SERVER_URL`. `one check` and native `one build` warn when the copied files pass 25 MB or 500 files, or when one is over 1 MB.
 
 ## devtools
 

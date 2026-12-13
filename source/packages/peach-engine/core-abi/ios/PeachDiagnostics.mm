@@ -23,6 +23,7 @@
 #include <fcntl.h>
 #include <iterator>
 #include <mach/mach.h>
+#include <mach/mach_time.h>
 #include <mach-o/ldsyms.h>
 #include <mach-o/loader.h>
 #include <objc/objc-exception.h>
@@ -122,8 +123,20 @@ size_t nextThrow;
 objc_exception_preprocessor previousPreprocessor;
 NSUncaughtExceptionHandler* previousUncaughtHandler;
 
+// media time pauses during sleep. sample the difference only at lifecycle boundaries.
+std::atomic<double> sleepSeconds{0};
+
+void syncSleep() {
+  const auto awake = mach_absolute_time();
+  const auto slept = mach_continuous_time() - awake;
+  static const auto initial = slept;
+  mach_timebase_info_data_t scale;
+  mach_timebase_info(&scale);
+  sleepSeconds.store(std::max(0.0, double(slept) - double(initial)) * scale.numer / scale.denom * 1e-9, relaxed);
+}
+
 uint32_t clockMs(double now = CACurrentMediaTime()) {
-  return uint32_t(uint64_t(std::max(0.0, (now - timeline->start) * 1000)));
+  return uint32_t(uint64_t(std::max(0.0, (now - timeline->start + sleepSeconds.load(relaxed)) * 1000)));
 }
 
 void captureExceptionTrace(ExceptionTrace& trace) {
@@ -322,8 +335,7 @@ std::mutex slowTurnLock;
 SlowTurn slowTurns[slowTurnCapacity];
 uint64_t slowTurnCount = 0;
 std::atomic<bool> foreground{false};
-// frames whose interval spans a lifecycle change measure time away, not a hitch.
-std::atomic<double> lifecycleChangedAt{0};
+std::atomic<double> frameWindowStart{0};
 std::atomic<uint32_t> pendingHitch{0};
 std::atomic<uint32_t> navigationFinishedAt{0};
 bool observingFrames = false;
@@ -368,6 +380,7 @@ struct WorkOperation : WorkCost {
   WorkDriver drivers[3]{};
 };
 struct WorkWindow {
+  double sleep = 0;
   WorkState state = WorkState::Other;
   double start = 0;
   double end = 0;
@@ -410,6 +423,7 @@ int workOffender(const WorkWindow& window) {
 void sealWork(double now) {
   auto& window = currentWork;
   if (window.start && now > window.start && window.state != WorkState::Other) {
+    window.sleep = sleepSeconds.load(relaxed);
     window.end = now;
     {
       const std::lock_guard<std::mutex> guard(workLock);
@@ -472,6 +486,7 @@ void syncWork(double now, bool split = false) {
 
 void activateWork(double now) {
   if (!PeachWorkTrackingEnabled) {
+    syncSleep();
     PeachWorkTrackingEnabled = true;
     workWallOriginMs = NSDate.date.timeIntervalSince1970 * 1000 - now * 1000;
     workForeground = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
@@ -480,6 +495,7 @@ void activateWork(double now) {
       [center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* note) {
         const double at = CACurrentMediaTime();
         workForeground = [note.name isEqualToString:UIApplicationDidBecomeActiveNotification];
+        if (workForeground && !timeline) syncSleep();
         // a suspended gesture may never deliver its release.
         if (!workForeground) touching = scrollDragging = scrollDecelerating = enteringRoute = leavingRoute = false;
         lastInputAt = at;
@@ -512,7 +528,7 @@ NSArray* describeWork(const WorkWindow* windows, size_t count) {
                               @"drivers": drivers}];
     }
     [rows addObject:@{@"kind": window.state == WorkState::Idle ? @"idle" : window.state == WorkState::Scroll ? @"scroll" : @"animation", @"route": @(window.route) ?: @"unknown",
-                      @"target": @(window.target) ?: @"", @"startWallMs": @(workWallOriginMs + window.start * 1000),
+                      @"target": @(window.target) ?: @"", @"startWallMs": @(workWallOriginMs + (window.start + window.sleep) * 1000),
                       @"durationMs": @((window.end - window.start) * 1000), @"operations": operations}];
   }
   return rows;
@@ -523,7 +539,7 @@ NSArray* journalWork(double from, double until) {
   {
     const std::lock_guard<std::mutex> guard(workLock);
     for (const auto& window : recentWork) {
-      if (window.start >= from && window.end <= until) covered.push_back(window);
+      if (window.start + window.sleep >= from && window.end + window.sleep <= until) covered.push_back(window);
     }
   }
   return describeWork(covered.data(), covered.size());
@@ -780,9 +796,7 @@ uint8_t stallPhaseForKind(PeachDiagnosticKind kind) {
     NSProcessInfoPowerStateDidChangeNotification,
   ]) [center addObserver:self selector:@selector(notified:) name:name object:nil];
 
-  const uint32_t lifecycle = currentLifecycle();
-  foreground.store(lifecycle == 1, relaxed);
-  PeachDiagnosticEvent(Kind::Lifecycle, lifecycle);
+  PeachDiagnosticEvent(Kind::Lifecycle, currentLifecycle());
   PeachDiagnosticEvent(Kind::Thermal, uint32_t(NSProcessInfo.processInfo.thermalState));
   PeachDiagnosticEvent(Kind::LowPower, NSProcessInfo.processInfo.lowPowerModeEnabled);
   installMainObserverIfNeeded();
@@ -950,8 +964,9 @@ uint8_t stallPhaseForKind(PeachDiagnosticKind kind) {
     PeachDiagnosticEvent(Kind::LowPower, NSProcessInfo.processInfo.lowPowerModeEnabled);
   } else {
     const bool active = [name isEqualToString:UIApplicationDidBecomeActiveNotification];
-    foreground.store(active, relaxed);
-    lifecycleChangedAt.store(CACurrentMediaTime(), relaxed);
+    PeachDiagnosticEvent(Kind::Lifecycle, active ? 1 :
+      [name isEqualToString:UIApplicationWillResignActiveNotification] ? 2 :
+      [name isEqualToString:UIApplicationDidEnterBackgroundNotification] ? 3 : 4);
     if (active) {
       mainBusySince.store(CACurrentMediaTime(), relaxed);
       const uint32_t now = clockMs();
@@ -959,9 +974,6 @@ uint8_t stallPhaseForKind(PeachDiagnosticKind kind) {
     } else if (observingFrames) {
       [self pauseFrameObserver];
     }
-    PeachDiagnosticEvent(Kind::Lifecycle, active ? 1 :
-      [name isEqualToString:UIApplicationWillResignActiveNotification] ? 2 :
-      [name isEqualToString:UIApplicationDidEnterBackgroundNotification] ? 3 : 4);
     if (active) dispatch_async(_queue, ^{ [self upload]; });
   }
 }
@@ -1481,7 +1493,13 @@ NSString* PeachDiagnosticIdleOffender(double now) {
 }
 
 void PeachDiagnosticEvent(PeachDiagnosticKind kind, uint32_t value) {
-  if (kind == Kind::Lifecycle && timeline) timeline->lastLifecycle.store(uint8_t(value + 1), relaxed);
+  if (kind == Kind::Lifecycle && timeline) {
+    if (value == 4) syncSleep();
+    timeline->lastLifecycle.store(uint8_t(value + 1), relaxed);
+    foreground.store(value == 1, relaxed);
+    // the display link can tick after backgrounding and again before willEnterForeground.
+    frameWindowStart.store(value == 3 ? INFINITY : CACurrentMediaTime(), relaxed);
+  }
   if (kind == Kind::MemoryMiB) syncWork(CACurrentMediaTime());
   if (kind == Kind::Input) {
     noteInput();
@@ -1816,7 +1834,7 @@ void recordFrame(double timestamp, double interval, double previous, double prev
   const bool cadenceChanged = std::abs(interval - previousInterval) > 0.002;
   if (interval > 0 && cadenceChanged)
     append(Kind::DisplayInterval, uint32_t(std::min(interval * 1e6, double(maxValue))), now);
-  if (previous <= 0 || previous < lifecycleChangedAt.load(relaxed)) return;
+  if (previous <= 0 || previous < frameWindowStart.load(relaxed)) return;
   const double seconds = timestamp - previous;
   append(Kind::Frame, uint32_t(std::min(seconds * 1e6, double(maxValue))), now);
   if (interval <= 0 || cadenceChanged || seconds < 1.5 * interval) return;

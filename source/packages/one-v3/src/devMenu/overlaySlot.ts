@@ -1,9 +1,6 @@
-import type { ComponentType, ReactNode } from 'react'
+import type { ComponentType } from 'react'
 
-export type DevMenuOverlayComponent = ComponentType<{
-  children: ReactNode
-  route: () => string
-}>
+export type DevMenuOverlayComponent = ComponentType<{ route: () => string }>
 
 let registeredOverlay: DevMenuOverlayComponent | null = null
 

@@ -460,6 +460,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_base(int id, SkCanvas* canvas)
                         &copy);
         into->restore();
     };
+    const bool disjointLevel0 =
+        !whole && level == 1 && a.split && a.level0Clips.size() > 1;
     if (!owned || (!whole && !a.based)) {
         base = nullptr;
     } else if (whole) {
@@ -467,6 +469,52 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_base(int id, SkCanvas* canvas)
         retained.target.reset();
 #endif
         base = peach_surface_snapshot::snapshot(surface);
+    } else if (repainted && disjointLevel0) {
+        SkSurface* next = nullptr;
+        sk_sp<SkSurface> created;
+#ifdef SK_GRAPHITE
+        next = retained.target.get();
+#endif
+        if (!next) {
+            created = surface->makeSurface(surface->imageInfo());
+            next = created.get();
+        }
+        if (next) {
+            auto* into = next->getCanvas();
+            if (created)
+                into->drawImage(base, 0, 0, SkSamplingOptions(), &copy);
+            const SkIRect surfBounds = SkIRect::MakeWH(surface->width(), surface->height());
+            bool ok = true;
+            for (const peach_damage::Rect& box : a.level0Clips) {
+                SkIRect piece = damageDeviceRect(box, a.frameDpr);
+                if (!piece.intersect(surfBounds) || piece.isEmpty()) continue;
+                sk_sp<SkImage> patch = peach_surface_snapshot::snapshot(surface, piece);
+                if (!patch) {
+                    ok = false;
+                    break;
+                }
+                into->save();
+                into->clipIRect(piece);
+                into->drawImage(patch, static_cast<float>(piece.left()),
+                                static_cast<float>(piece.top()), SkSamplingOptions(), &copy);
+                into->restore();
+            }
+            if (!ok) {
+                base = nullptr;
+            } else {
+#ifdef SK_GRAPHITE
+                if (surface->recorder()) {
+                    if (created) {
+                        retained.target = std::move(created);
+                        base = SkSurfaces::AsImage(retained.target);
+                    }
+                } else
+#endif
+                    base = peach_surface_snapshot::take(std::move(created));
+            }
+        } else {
+            base = nullptr;
+        }
     } else if (repainted) {
         sk_sp<SkImage> patch = peach_surface_snapshot::snapshot(surface, painted);
         if (!patch) {
@@ -531,6 +579,18 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_base(int id, SkCanvas* canvas)
                                       static_cast<float>(clip.right),
                                       static_cast<float>(clip.bottom)),
                      SkClipOp::kIntersect, false);
+}
+
+extern "C" int peach_damage_level0_clips(int id, double* out, int maxRects) {
+    const auto& clips = damages.at(id).level0Clips;
+    const int count = std::min(static_cast<int>(clips.size()), maxRects);
+    for (int i = 0; i < count; ++i) {
+        out[i * 4 + 0] = clips[i].left;
+        out[i * 4 + 1] = clips[i].top;
+        out[i * 4 + 2] = clips[i].right;
+        out[i * 4 + 3] = clips[i].bottom;
+    }
+    return count;
 }
 
 // the frame's replayed glasses sample like any backdrop sampler, and one that

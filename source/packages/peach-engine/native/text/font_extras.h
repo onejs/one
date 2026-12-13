@@ -40,7 +40,8 @@ class SystemFontExtras {
   ExtraFaceInfo info(ExtraFace face) const;
   bool italic(bool requested, const std::string& family, bool android,
       const std::function<void(ExtraFace)>& request, const std::function<void()>& pending) const;
-  std::optional<std::vector<RunFontFeature>> features(std::string family,
+  // imported paragraphs already carry resolved face names, including private system faces.
+  std::optional<std::vector<RunFontFeature>> features(const std::string& family,
       std::optional<double> weight, std::optional<bool> italic, const std::vector<std::string>& variants,
       bool caseForms, bool disableKern, bool android, const std::function<void(ExtraFace)>& request,
       const std::function<void(size_t, bool)>& requestNamed, const std::function<void()>& pending) const;
