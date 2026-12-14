@@ -129,6 +129,7 @@ struct GuestControl {
   void (*reset)();
   PanAxis panAxis = PanAxis::horizontal;
   bool (*canStartDeferredPan)(int slot, double translation) = nullptr;
+  bool defersRemoval() const;
 };
 
 const GuestControl* guestControl(uint32_t kind);

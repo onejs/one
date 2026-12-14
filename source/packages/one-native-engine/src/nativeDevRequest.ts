@@ -47,7 +47,7 @@ export type NativeSocketData = {
   kind: 'native'
   epoch: string | null
   sequence: string | null
-  peach: boolean
+  peach: 'ios' | 'android' | false
 }
 
 export function nativeDevStatus(root: string) {

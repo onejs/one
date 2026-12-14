@@ -187,7 +187,6 @@ const flags = {
   },
   duration: {
     type: 'string',
-    default: '5',
     label: 'seconds',
     help: 'Capture window in seconds (default: 5)',
   },
@@ -353,6 +352,31 @@ const commands = {
     help: {
       target: 'headless (default), web, ios, macos, android or linux',
       runtime: 'An unpacked Stage runtime for headless runs',
+    },
+  },
+  capture: {
+    description: 'Save a screenshot or recording of a route',
+    syntax: '[path]',
+    maximum: 1,
+    options: [
+      'root',
+      'target',
+      'duration',
+      'url',
+      'app',
+      'device',
+      'bundle-id',
+      'scheme',
+      'json',
+    ],
+    labels: { target: 'web|ios' },
+    help: {
+      target: 'web (default) or ios',
+      duration: 'Also record an MP4 for this many seconds (ios target)',
+      url: 'Capture a web server that is already running (web target)',
+      app: 'A built iOS simulator .app to install',
+      device: 'iOS simulator UDID',
+      json: 'Print the capture as JSON',
     },
   },
   verify: {

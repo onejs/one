@@ -114,7 +114,7 @@ An app made with `one create` has an `AGENTS.md`, and every `one` command keeps 
 }
 ```
 
-Its tools are `one_docs_list`, `one_docs_read`, `one_docs_search`, `one_check`, `one_verify`, `one_feedback_list`, `one_feedback_get` and `one_feedback_resolve`.
+Its tools are `one_docs_list`, `one_docs_read`, `one_docs_search`, `one_check`, `one_verify`, `one_capture`, `one_feedback_list`, `one_feedback_get` and `one_feedback_resolve`.
 
 In an iOS development build, open the dev menu (**Cmd+D** or a four-finger tap) and tap **Feedback** to freeze the screen, circle a problem and add a note. The report is saved in `.one/feedback/` with the marked screenshot, the component names under the marks, the route and recent errors, for you or an agent to read and resolve with `one feedback` or over MCP.
 

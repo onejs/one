@@ -8,11 +8,10 @@ import { join } from 'node:path'
 // commit is the onejs/bun-engine commit the release is tagged at. One's darwin host Bun
 // (host-bun-pins.json) compiles programs for this runtime and is built from hostCommit
 export const appleRelease = {
-  version: '0.2.11-canary.upstream-main',
-  digest: '004a87e77d7032aa4285777691351797424fb1631bedd9942a512e905df0301f',
-  commit: '7981c2ab625defc70fd7ff47161c290886c2fce1',
-  // 0.2.11 changes only darwin runtime instance setup, so the 0.2.10 host (built with One's
-  // resolver profile patches) still compiles for it
+  version: '0.2.12-canary.upstream-main',
+  digest: 'dd16e0f8b5cfb06758c3029fdeb802e389654fac12ee511d0e0614e36e9376ea',
+  commit: '7604266c40dbdb2cd3cf0893160869a4d7ef367f',
+  // the darwin method-table fix and macos subprocess relink leave the 0.2.10 host compatible
   hostCommit: '193f9c832a949f70ae918f1e9cf53309ea7f4671',
 }
 

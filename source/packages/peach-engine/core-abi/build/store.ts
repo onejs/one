@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -72,10 +73,13 @@ export async function storedModule<Field extends string>(
     previousSiblings: string[],
   ) => Promise<Record<Field, string[]>>,
 ) {
-  const directory = join(store, name + '-' + key)
+  mkdirSync(store, { recursive: true })
+  // one store reached through two aliases must name every build path the same way,
+  // or swift state written under one alias is reused under the other
+  const root = realpathSync(store)
+  const directory = join(root, name + '-' + key)
   const record = join(directory, 'module.json')
   const lock = directory + '.lock'
-  mkdirSync(store, { recursive: true })
   // linking a file that already names its owner takes the lock and identifies it in one step
   const claim = lock + '.' + process.pid
   writeFileSync(claim, String(process.pid))
@@ -117,12 +121,12 @@ export async function storedModule<Field extends string>(
   }
   mkdirSync(directory, { recursive: true })
   // another module's name may extend this one, so a sibling is this name and a key
-  const siblings = readdirSync(store)
+  const siblings = readdirSync(root)
     .filter(
       (entry) =>
         entry.startsWith(name + '-') && /^[0-9a-f]+$/.test(entry.slice(name.length + 1)),
     )
-    .map((entry) => join(store, entry))
+    .map((entry) => join(root, entry))
   const complete = siblings.flatMap((sibling) => {
     const stamp = statSync(join(sibling, 'module.json'), { throwIfNoEntry: false })
     return stamp && Date.now() - stamp.mtimeMs <= unused
@@ -141,8 +145,8 @@ export async function storedModule<Field extends string>(
   if (!restored) await fleet?.publish()
   writeFileSync(record + '.tmp', JSON.stringify(value))
   renameSync(record + '.tmp', record)
-  for (const entry of readdirSync(store))
-    if (entry.startsWith(basename(lock))) rmSync(join(store, entry), { force: true })
+  for (const entry of readdirSync(root))
+    if (entry.startsWith(basename(lock))) rmSync(join(root, entry), { force: true })
   for (const sibling of siblings) {
     if (sibling === directory) continue
     const stamp =

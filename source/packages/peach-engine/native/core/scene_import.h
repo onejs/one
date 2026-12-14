@@ -48,10 +48,10 @@ class SceneImports {
                                bool canSkipFreshFull);
   // a refusal not caused by one record names the packet
   static constexpr uint32_t kPacket = UINT32_MAX;
-  // a node record's payload value: the batch replaces the owner's tree, and
-  // this batch created the local node
+  // local flags on the staged node record
   static constexpr int kNodeFull = 1;
   static constexpr int kNodeCreated = 2;
+  static constexpr int kNodeHasPaintProps = 4;
   struct Result {
     peach_status status;
     peach_node root;

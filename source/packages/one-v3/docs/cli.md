@@ -98,6 +98,29 @@ one verify [files...] [options]
   --json              Print results as JSON
 ```
 
+## one capture
+
+Save a PNG of a route to `.one/captures/`. The web target builds and serves the app in headless Chrome, or opens `--url` when a server is already running. The `ios` target opens the route in a development or diagnostics build on an iOS simulator, as `one test --target ios` does, and `--duration` also records an MP4. Simulator recordings hold only the frames where the screen changed.
+
+```text
+one capture [path] [options]
+
+  --root <directory>        Project root (default: current directory)
+  --target <target>         web (default) or ios
+  --duration <seconds>      Also record an MP4 for this many seconds (ios target)
+  --url <url>               Capture a web server that is already running (web target)
+  --app <path>              A built iOS simulator .app to install
+  --device <device>         iOS simulator UDID
+  --bundle-id <identifier>  Installed bundle or application ID
+  --scheme <scheme>         App URL scheme, for deep links
+  --json                    Print the capture as JSON
+```
+
+```sh
+one capture /settings
+one capture /settings --target ios --app .one/native/ios-simulator/MyApp.app --device <UDID> --scheme myapp --duration 3
+```
+
 ## one build
 
 Compile a production server build to `dist/`, or a native app when `--target` names a platform. See [one build](one-build.md).
@@ -183,7 +206,7 @@ one feedback resolve <id> --note "<text>"
 
 ## one mcp
 
-Start a zero-dependency stdio JSON-RPC 2.0 MCP server so coding agents can search bundled docs, run `one check`, run `one verify`, and inspect feedback reports.
+Start a zero-dependency stdio JSON-RPC 2.0 MCP server so coding agents can search bundled docs, run `one check`, run `one verify`, capture routes, and inspect feedback reports.
 
 ```text
 one mcp [options]

@@ -116,9 +116,11 @@ export async function swiftControls(
     .slice(0, 16)
   // the Swift driver records absolute source and dependency paths across content-addressed builds
   const state = join(dirname(directory), 'swift-controls-state', variant)
-  const interop = createHash('sha256').update(
-    readFileSync(join(directory, 'NitroModules.o.inputs')),
-  )
+  // state holds absolute paths, so its location is part of what it was built for
+  const interop = createHash('sha256')
+    .update(state)
+    .update('\0')
+    .update(readFileSync(join(directory, 'NitroModules.o.inputs')))
   const inputs = [
     'PeachSwiftIncludes.h',
     'OneServiceIncludes.h',

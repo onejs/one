@@ -4,7 +4,7 @@ This app is built with One: React, HTML and CSS in one set of files that runs on
 
 ## Read the docs in this project
 
-One's documentation is in `.one/docs/`. Start with `.one/docs/README.md`. `one mcp` gives a coding agent the same docs with search, plus `one check` and `one verify`. One 3 is not One 2, Vite, Metro or React Native, so look an API up before you use it.
+One's documentation is in `.one/docs/`. Start with `.one/docs/README.md`. `one mcp` gives a coding agent the same docs with search, plus `one check`, `one verify` and `one capture`. One 3 is not One 2, Vite, Metro or React Native, so look an API up before you use it.
 
 ## Write HTML and CSS
 
@@ -37,5 +37,6 @@ When the app should look like a Mac, iPhone or Android app, use the platform's o
 1. `one check` reports JSX, CSS, import and type errors for every platform. Fix all of them before you run or build.
 2. `one test` runs the `*.one.test.ts` files, written with `import { expect, open, test } from 'one/test'`. Use `one test --grep <pattern>` (or `-g`) to run cases whose names match a regular expression.
 3. `one verify` builds the production web app, runs the tests, and audits every static page and one path per dynamic route in light and dark.
+4. `one capture <path>` saves a PNG of a route so you can look at what you changed. Add `--target ios` with `--app` and `--device` for an iOS simulator.
 
 `one dev` runs the app with hot reload. `one build --target ios-simulator` builds a native app; the other targets are in `.one/docs/one-build.md`.

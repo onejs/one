@@ -92,7 +92,9 @@ function MenuPresentation({
         pickerControlled.onNativeChange(nativeEvent)
       }
     >
-      <MenuSlot collapsable={false}>{children}</MenuSlot>
+      <MenuSlot collapsable={false} style={{ flexGrow: 1, flexShrink: 1 }}>
+        {children}
+      </MenuSlot>
       {preview != null && (
         <MenuSlot
           collapsable={false}

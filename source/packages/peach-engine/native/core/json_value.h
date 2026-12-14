@@ -122,14 +122,12 @@ class Reader {
   bool string(std::string& out) {
     if (!take('"')) return false;
     while (at < input.size()) {
-      const char c = input[at++];
-      if (c == '"') return true;
-      if (static_cast<unsigned char>(c) < 32) return false;
-      if (c != '\\') {
-        out += c;
-        continue;
-      }
-      if (at == input.size()) return false;
+      const auto start = at;
+      while (at < input.size() && static_cast<unsigned char>(input[at]) >= 32 &&
+             input[at] != '"' && input[at] != '\\') ++at;
+      out.append(input.substr(start, at - start));
+      if (take('"')) return true;
+      if (!take('\\') || at == input.size()) return false;
       switch (input[at++]) {
         case '"':
           out += '"';

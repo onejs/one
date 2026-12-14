@@ -1772,7 +1772,8 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
   if (tag == "th" || tag == "caption") setKeyword("text-align", "center");
   if (!inputType_.empty() &&
       std::ranges::find(textInputTypes, inputType_) != std::end(textInputTypes))
-    setKeyword("text-align-vertical", "center");
+    records.set(Group::Inherited, PEACH_FIELD_textAlignVertical, PEACH_STYLE_NUMBER,
+                PEACH_ENUM_textAlignVertical_center);
   if (cssEqual(hints_.direction, "rtl") || cssEqual(hints_.direction, "ltr")) text_.rtl = cssEqual(hints_.direction, "rtl");
   if (hints_.link) {
     records.set(Group::Inherited, PEACH_FIELD_color, PEACH_STYLE_NUMBER, 0, 0, 238.0 / 255, 1);

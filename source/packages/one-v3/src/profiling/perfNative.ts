@@ -1572,7 +1572,7 @@ export async function profileNative(values: OneCliValues): Promise<number> {
     return 0
   }
 
-  const durationSec = Number(values.duration)
+  const durationSec = Number(values.duration ?? 5)
   if (!Number.isFinite(durationSec) || durationSec <= 0) {
     throw new Error('--duration must be a positive number of seconds')
   }

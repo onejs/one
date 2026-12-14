@@ -195,6 +195,10 @@ class ScenePublisher {
   void restore(SnapshotReader& in);
 
  private:
+  struct Listing {
+    uint32_t first = 0, count = 0;
+    int32_t tag = 0;
+  };
   // what the receiver holds of one node: revisions where the store keeps one,
   // a hash of the record bytes where it does not
   struct Entry {
@@ -202,8 +206,6 @@ class ScenePublisher {
     // the owner's identity at its last full publish; a full publish takes a
     // new one, which forgets every entry of the old tree at once
     uint32_t owner = 0;
-    // its published child list, in the owner's lists
-    uint32_t first = 0, count = 0;
     // the publish that last reached it or listed it as a child
     uint64_t seen = 0;
     // the publish that last walked it
@@ -216,7 +218,7 @@ class ScenePublisher {
     uint64_t guestPropsRevision = 0;
     double fabricTextEpsilon = 0;
     uint32_t text = 0;
-    int32_t tag = 0;
+    Listing listing;
     uint32_t hostFlags = 0;
     peach_node_kind kind{};
     bool hasCold = false;
@@ -250,9 +252,10 @@ class ScenePublisher {
     // the wire and frame clocks at the last publish
     double wire = 0, frame = 0;
     std::vector<peach_node> lists;
+    // a reused slot can leave its previous generation on screen for several publishes
+    std::map<peach_node, Listing> replaced;
     size_t dead = 0;
   };
-  const Entry* ownerEntry(peach_node node, uint32_t owner) const;
   Table& table_;
   std::map<std::pair<uint64_t, uint32_t>, Owner> owners_;
   std::map<uint64_t, std::map<std::string, uint32_t, std::less<>>> namedSurfaces_;

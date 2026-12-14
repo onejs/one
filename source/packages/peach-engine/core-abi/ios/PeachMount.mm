@@ -79,6 +79,7 @@
 #include "../../native/scene_table.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -430,6 +431,42 @@ struct PeachInlineInkMask {
 @end
 
 namespace {
+// these ancestor walks only insert, query and clear. keep non-owning identities
+// in one allocation instead of allocating and freeing a hash node per view.
+class MountViewSet {
+  std::vector<uintptr_t> slots;
+  size_t used = 0;
+
+  size_t index(uintptr_t key) const {
+    const size_t mask = slots.size() - 1;
+    size_t i = (key * 0x9e3779b97f4a7c15ULL) >> std::countl_zero(mask);
+    while (slots[i] && slots[i] != key) i = (i + 1) & mask;
+    return i;
+  }
+
+public:
+  void clear() {
+    std::fill(slots.begin(), slots.end(), 0);
+    used = 0;
+  }
+  bool insert(UIView* view) {
+    if (used * 2 >= slots.size()) {
+      std::vector<uintptr_t> old(std::max<size_t>(32, slots.size() * 2));
+      slots.swap(old);
+      for (auto key : old) if (key) slots[index(key)] = key;
+    }
+    const auto key = reinterpret_cast<uintptr_t>((__bridge void*)view);
+    auto& slot = slots[index(key)];
+    if (slot) return false;
+    slot = key;
+    ++used;
+    return true;
+  }
+  bool contains(UIView* view) const {
+    return used && slots[index(reinterpret_cast<uintptr_t>((__bridge void*)view))];
+  }
+};
+
 struct MountedNode {
   peach_node handle = 0;
   peach_node_kind kind = PEACH_NODE_BOX;
@@ -615,19 +652,14 @@ struct MountRow {
 }
 @end
 
-static inline id<PeachContainer> PeachFindContainer(
-    const std::unordered_map<peach_node, id<PeachContainer>>& containers, peach_node node) {
-  const auto it = containers.find(node);
-  return it != containers.end() ? it->second : nil;
+template <class T>
+static inline T PeachFindNodeObject(const std::unordered_map<peach_node, T>& objects, peach_node node) {
+  const auto it = objects.find(node);
+  return it != objects.end() ? it->second : nil;
 }
 
 static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_node node) {
   return dict.count && dict[@(node)] != nil;
-}
-
-static inline BOOL PeachHasCountedDictNode(
-    NSDictionary<NSNumber*, NSHashTable<id<PeachContainer>>*>* dict, peach_node node) {
-  return dict.count && dict[@(node)].count != 0;
 }
 
 @implementation PeachMount {
@@ -707,13 +739,13 @@ static inline BOOL PeachHasCountedDictNode(
   uint64_t _safeAreaConsumerRevision;
   uint64_t _checkedSafeAreaRevision;
   std::unordered_set<peach_node> _safeAreaConsumerNodes;
-  std::unordered_set<const void*> _safeAreaSubtreeAncestors;
+  MountViewSet _safeAreaSubtreeAncestors;
   BOOL _safeAreaSubtreeCacheValid;
   BOOL _cssControlsConfigured;
   NSMutableSet<NSNumber*>* _cssTextControls;
-  NSMutableDictionary<NSNumber*, NSHashTable<id<PeachContainer>>*>* _placementOwners;
+  std::unordered_map<peach_node, NSHashTable<id<PeachContainer>>*> _placementOwners;
   NSMutableDictionary<NSNumber*, NSMutableDictionary<NSNumber*, PeachMotion*>*>* _motions;
-  NSMutableDictionary<NSNumber*, NSString*>* _portalNames;
+  std::unordered_map<peach_node, NSString*> _portalNames;
   PeachGPU* _gpu;
   PeachViewPool* _pool;
   NSObject* _accessibilityLifetime;
@@ -782,9 +814,7 @@ static inline BOOL PeachHasCountedDictNode(
     _safeAreas = [NSMutableDictionary dictionary];
     _tooltips = [NSMutableDictionary dictionary];
     _nativeHandles = [NSMutableDictionary dictionary];
-    _placementOwners = [NSMutableDictionary dictionary];
     _motions = [NSMutableDictionary dictionary];
-    _portalNames = [NSMutableDictionary dictionary];
 #if PEACH_NATIVE_WEBGPU
     __weak PeachMount* owner = self;
     _gpu = [[PeachGPU alloc] initWithCssForegroundReady:^{
@@ -1069,7 +1099,7 @@ static inline BOOL PeachHasCountedDictNode(
 #if !PEACH_PLAIN_IOS
   target = [_inputs accessibilityView:node];
 #endif
-  id<PeachContainer> container = PeachFindContainer(_containers, node);
+  id<PeachContainer> container = PeachFindNodeObject(_containers, node);
   if (!target && [container respondsToSelector:@selector(accessibilityView)]) target = [container accessibilityView];
   if (!target) target = view.isAccessibilityElement ? view : entry.paragraph.accessibilityElements.firstObject;
   if (target) UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, target);
@@ -1254,7 +1284,7 @@ static inline BOOL PeachHasCountedDictNode(
   if (widthMode == PEACH_MEASURE_EXACTLY && heightMode == PEACH_MEASURE_EXACTLY)
     return CGSizeMake(width, height);
   NSNumber* key = @(node);
-  id<PeachContainer> container = PeachFindContainer(_containers, node);
+  id<PeachContainer> container = PeachFindNodeObject(_containers, node);
   const BOOL swiftAtMostHeight =
       heightMode == PEACH_MEASURE_AT_MOST && [container isKindOfClass:PeachSwiftUIClassIfLoaded()];
   const CGSize proposal = CGSizeMake(
@@ -1432,8 +1462,8 @@ static bool PeachScrollCanPrepareListRow(PeachScrollView* scroll, CGRect extent,
 }
 
 - (void)portal:(peach_node)node name:(NSString*)name {
-  if (name.length) _portalNames[@(node)] = name;
-  else [_portalNames removeObjectForKey:@(node)];
+  if (name.length) _portalNames[node] = name;
+  else _portalNames.erase(node);
   [self attachNode:node];
   _dirtyAttachments.insert(node);
 }
@@ -1554,7 +1584,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
     if (behavior && behavior.integerValue != UIScrollViewContentInsetAdjustmentNever) consumes = YES;
   }
   if (!consumes) {
-    id<PeachContainer> container = PeachFindContainer(_containers, node);
+    id<PeachContainer> container = PeachFindNodeObject(_containers, node);
     if (container && !PeachContainerIsSafeAreaFree(container)) consumes = YES;
   }
   const BOOL changed = consumes
@@ -1568,12 +1598,12 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
     _safeAreaSubtreeAncestors.clear();
     for (const peach_node node : _safeAreaConsumerNodes) {
       for (UIView* current = _mounted[node].view; current; current = current.superview) {
-        if (!_safeAreaSubtreeAncestors.insert((__bridge const void*)current).second) break;
+        if (!_safeAreaSubtreeAncestors.insert(current)) break;
       }
     }
     _safeAreaSubtreeCacheValid = YES;
   }
-  return _safeAreaSubtreeAncestors.contains((__bridge const void*)view);
+  return _safeAreaSubtreeAncestors.contains(view);
 }
 #if ONE_GROUP_WEB
 - (void)webView:(peach_node)node props:(NSDictionary*)props emit:(PeachContainerEmit)emit {
@@ -1871,7 +1901,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   LayerModel model;
   while (_tree.model(layer, model) && model.parent > kFrameLayer && model.parent != kDetachedParent) {
     const auto parent = _mounted.layer(model.parent).handle;
-    if (parent && [PeachFindContainer(_containers, parent) isKindOfClass:PeachTableList.class]) {
+    if (parent && [PeachFindNodeObject(_containers, parent) isKindOfClass:PeachTableList.class]) {
       if (row) *row = _mounted.layer(layer).handle;
       return parent;
     }
@@ -1966,7 +1996,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
     : [kind isEqualToString:@"blur"] ? PeachBlur.class
     : [kind isEqualToString:@"edgeFade"] ? PeachEdgeFade.class : nil;
   if (effect && !_containers.contains(node)) _containers[node] = [effect new];
-  id<PeachContainer> container = PeachFindContainer(_containers, node);
+  id<PeachContainer> container = PeachFindNodeObject(_containers, node);
   BOOL existed = container != nil;
   if (!container && [kind isEqualToString:@"popover"]) {
     __weak PeachMount* weakSelf = self;
@@ -2144,7 +2174,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
 }
 
 - (void)containerCommand:(peach_node)node name:(NSString*)name payload:(NSDictionary*)payload {
-  id<PeachContainer> container = PeachFindContainer(_containers, node);
+  id<PeachContainer> container = PeachFindNodeObject(_containers, node);
   if (![container respondsToSelector:@selector(command:payload:)])
     [NSException raise:NSInvalidArgumentException format:@"no native container for command %@", name];
   [container command:name payload:payload];
@@ -2208,7 +2238,7 @@ static bool hasCssForegroundImage(const std::vector<double>& items) {
          (uint32_t((*childModel.scroll)[kScrollFlags]) & kScrollEnabled)))
       return NO;
     if (metadata.kind == PEACH_NODE_TEXT && !peach_layout::inBlockFlow(int((child - 2) / 2))) return NO;
-    if ([self drawsNatively:metadata.node] || PeachHasDictNode(_portalNames, metadata.node) ||
+    if ([self drawsNatively:metadata.node] || _portalNames.contains(metadata.node) ||
         PeachHasDictNode(_motions, metadata.node) || _cssTransitionNamed.contains(metadata.node)) return NO;
     if (metadata.kind == PEACH_NODE_IMAGE && ![_images prepareCssPaintImage:metadata.node]) {
       _cssPaintImagesPending = YES;
@@ -2258,8 +2288,8 @@ static bool hasCssForegroundImage(const std::vector<double>& items) {
     return NO;
   }
   if (_attachments.contains(entry.handle) || _containers.contains(entry.handle) ||
-      PeachHasDictNode(_safeAreas, entry.handle) || PeachHasDictNode(_portalNames, entry.handle) ||
-      PeachHasDictNode(_motions, entry.handle) || PeachHasCountedDictNode(_placementOwners, entry.handle) ||
+      PeachHasDictNode(_safeAreas, entry.handle) || _portalNames.contains(entry.handle) ||
+      PeachHasDictNode(_motions, entry.handle) || PeachFindNodeObject(_placementOwners, entry.handle).count ||
       PeachHasDictNode(_cssBackdrops, entry.handle) || entry.cssScroll || entry.cssClip) return NO;
   const int slot = int((layer - 2) / 2);
   const auto kind = _core->table->slot(slot).kind;
@@ -2340,7 +2370,7 @@ static bool inlineInkTranslation(const LayerModel& model, CATransform3D mounted,
   }
   CALayer* layer = entry.backing;
   if (!layer || layer.hidden || _attachments.contains(entry.handle) ||
-      PeachHasDictNode(_motions, entry.handle) || PeachHasDictNode(_portalNames, entry.handle) ||
+      PeachHasDictNode(_motions, entry.handle) || _portalNames.contains(entry.handle) ||
       PeachHasDictNode(_cssBackdrops, entry.handle) ||
       (parent && (layer.superlayer != parent || layer.mask || layer.masksToBounds ||
                   !CATransform3DIsIdentity(layer.transform)))) return NO;
@@ -2439,7 +2469,7 @@ static bool inlineInkTranslation(const LayerModel& model, CATransform3D mounted,
   if (!_core->cold[slot].accessibility.empty() || peach_paint::projectedPlacement(slot).clips) return NO;
   if ([_inputs holds:node.node] || _attachments.contains(node.node) ||
       _containers.contains(node.node) || PeachHasDictNode(_safeAreas, node.node) ||
-      PeachHasDictNode(_portalNames, node.node) || PeachHasCountedDictNode(_placementOwners, node.node) ||
+      _portalNames.contains(node.node) || PeachFindNodeObject(_placementOwners, node.node).count ||
       PeachHasDictNode(_motions, node.node) || !CGRectIsNull(entry.projectedClip)) return NO;
   if (entry.flat && [entry.backing isKindOfClass:PeachPassiveParagraphLayer.class])
     return [static_cast<PeachPassiveParagraphLayer*>(entry.backing) retintInlineInk:node.node core:_core scale:scale];
@@ -2486,8 +2516,8 @@ static bool inlineInkTranslation(const LayerModel& model, CATransform3D mounted,
       const auto node = _core->table->handle(slot);
       if (!_core->cold[slot].accessibility.empty() || _mounted[node].view || _containers.contains(node) ||
           PeachHasDictNode(_safeAreas, node) || PeachHasDictNode(_motions, node) ||
-          PeachHasDictNode(_portalNames, node) || _gestureNodeSet.contains(node) ||
-          _attachments.contains(node) || PeachHasCountedDictNode(_placementOwners, node)) break;
+          _portalNames.contains(node) || _gestureNodeSet.contains(node) ||
+          _attachments.contains(node) || PeachFindNodeObject(_placementOwners, node).count) break;
     }
     const auto matrix = PeachLayerTransform(fields, 1);
     if (!CATransform3DIsAffine(matrix) || matrix.m11 != matrix.m22 || matrix.m12 != -matrix.m21 ||
@@ -2560,8 +2590,8 @@ static bool inlineInkTranslation(const LayerModel& model, CATransform3D mounted,
       const auto node = _core->table->handle(slot);
       if (!_core->cold[slot].accessibility.empty() || _mounted[node].view || _containers.contains(node) ||
           PeachHasDictNode(_safeAreas, node) || PeachHasDictNode(_motions, node) ||
-          PeachHasDictNode(_portalNames, node) || _gestureNodeSet.contains(node) ||
-          _attachments.contains(node) || PeachHasCountedDictNode(_placementOwners, node)) break;
+          _portalNames.contains(node) || _gestureNodeSet.contains(node) ||
+          _attachments.contains(node) || PeachFindNodeObject(_placementOwners, node).count) break;
     }
     const auto matrix = PeachLayerTransform(fields, 1);
     if (!CATransform3DIsAffine(matrix)) break;
@@ -2629,9 +2659,9 @@ static bool inlineInkTranslation(const LayerModel& model, CATransform3D mounted,
           _core->table->slot(slot).kind != PEACH_NODE_IMAGE || !peach_layout::usesCssLayout(slot) ||
           peach_paint::cssPaintEffects(slot)) break;
       if (_mounted[node].view || _containers.contains(node) || PeachHasDictNode(_safeAreas, node) ||
-          PeachHasDictNode(_motions, node) || PeachHasDictNode(_portalNames, node) ||
+          PeachHasDictNode(_motions, node) || _portalNames.contains(node) ||
           _gestureNodeSet.contains(node) || _attachments.contains(node) ||
-          PeachHasCountedDictNode(_placementOwners, node) ||
+          PeachFindNodeObject(_placementOwners, node).count ||
           width <= 0 || height <= 0 || fields[kTexture] || fields[kRadius] ||
           fields[kCornerRadii] || fields[kCornerRadii + 1] || fields[kCornerRadii + 2]) break;
     }
@@ -3160,7 +3190,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   peach_node row = PEACH_NODE_NONE;
   const auto table = [self enclosingTableForLayer:peach_layers_id(node) row:&row];
   if (!table || !row) return nil;
-  auto* list = static_cast<PeachTableList*>(PeachFindContainer(_containers, table));
+  auto* list = static_cast<PeachTableList*>(PeachFindNodeObject(_containers, table));
   return [list tableForContextMenuInRow:[self viewForTableRow:row]];
 }
 
@@ -3175,11 +3205,11 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
 
 - (void)visit:(const peach_mount_node*)node layer:(uint32_t)layer model:(LayerModel)model scale:(double)scale {
   _retainedAttachments.erase(node->node);
-  id<PeachContainer> placer = PeachFindContainer(_containers, node->parent);
+  id<PeachContainer> placer = PeachFindNodeObject(_containers, node->parent);
   if (placer) [self attachNode:node->node];
   const bool hasAttachment = placer || _attachments.contains(node->node);
   auto& entry = _mounted.slot(layer);
-  id<PeachContainer> container = hasAttachment ? PeachFindContainer(_containers, node->node) : nil;
+  id<PeachContainer> container = hasAttachment ? PeachFindNodeObject(_containers, node->node) : nil;
   PeachSwiftUI* swiftControl = [(id)container isKindOfClass:PeachSwiftUIClassIfLoaded()] ? (PeachSwiftUI*)container : nil;
   NSMutableArray* rowChildren = nil;
   if ([swiftControl usesSectionRowBoundaryIn:placer]) {
@@ -3187,12 +3217,12 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     for (uint32_t child : *model.children) {
       peach_mount_node rowChild;
       if (peach_layers_node(_core, child, &rowChild) != PEACH_OK || rowChild.parent != node->node) continue;
-      [rowChildren addObject:PeachFindContainer(_containers, rowChild.node) ?: NSNull.null];
+      [rowChildren addObject:PeachFindNodeObject(_containers, rowChild.node) ?: NSNull.null];
     }
   }
   if ([swiftControl composeIn:placer rowChildren:rowChildren measuredLeaf:node->kind == PEACH_NODE_LEAF] &&
       !_gestureNodeSet.contains(node->node) && !PeachHasDictNode(_motions, node->node) &&
-      !PeachHasCountedDictNode(_placementOwners, node->node)) {
+      !PeachFindNodeObject(_placementOwners, node->node).count) {
     _cssForegroundGroups.erase(node->node);
     [entry.view removeFromSuperview];
     [entry.backing removeFromSuperlayer];
@@ -3240,8 +3270,8 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   const BOOL projectsScroll = !entry.flat && node->kind == PEACH_NODE_BOX && !model.scroll->empty();
   PeachBoxView* cssClip = entry.cssClip;
   const auto hasNodeExtras = [&] {
-    return PeachHasDictNode(_portalNames, node->node) ||
-        PeachHasCountedDictNode(_placementOwners, node->node) || PeachHasDictNode(_motions, node->node) ||
+    return _portalNames.contains(node->node) ||
+        PeachFindNodeObject(_placementOwners, node->node).count || PeachHasDictNode(_motions, node->node) ||
         _cssTransitionNamed.contains(node->node);
   };
   const bool flatImage = node->kind == PEACH_NODE_IMAGE && model.parent == kRootLayer &&
@@ -3434,7 +3464,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   }
   entry.backing = backing;
   const double* fields = model.fields;
-  NSString* portal = hasAttachment && _portalNames.count ? _portalNames[@(node->node)] : nil;
+  NSString* portal = hasAttachment ? PeachFindNodeObject(_portalNames, node->node) : nil;
   NSDictionary* scrollOptions = _scrollOptions.count ? _scrollOptions[@(node->node)] : nil;
   CGPoint origin = CGPointZero;
   const BOOL follows = _keyboardMotion && backing == mounted;
@@ -3836,14 +3866,13 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   const BOOL attachment = _attachments.contains(node);
   BOOL retainsAttachment = NO;
   BOOL owned = NO;
-  if (_placementOwners.count) {
-    NSNumber* key = @(node);
+  if (auto* owners = PeachFindNodeObject(_placementOwners, node)) {
     if (view) {
-      for (id<PeachContainer> container in _placementOwners[key]) {
+      for (id<PeachContainer> container in owners) {
         if ((owned = [container ownsView:view])) break;
       }
     }
-    [_placementOwners removeObjectForKey:key];
+    _placementOwners.erase(node);
   }
   if (entry.pooled) {
     if (view) [static_cast<PeachBoxView*>(view) resetForReuse];
@@ -3900,15 +3929,15 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     [_nativeHandles[key] publish:nil];
     [_nativeHandles removeObjectForKey:key];
     PeachSafeAreaScope* safeArea = _safeAreas[key];
-    id<PeachContainer> container = PeachFindContainer(_containers, node);
+    id<PeachContainer> container = PeachFindNodeObject(_containers, node);
     PeachContextMenu* contextMenu = _contextMenuInteractions[key];
     const BOOL canUnmount = [container respondsToSelector:@selector(unmount)];
-    if (safeArea || canUnmount || contextMenu || _portalNames[key] || [_gpu holdsNode:node]) {
+    if (safeArea || canUnmount || contextMenu || _portalNames.contains(node) || [_gpu holdsNode:node]) {
       const int slot = peach_core_impl::slotOf(_core, node);
       retainsAttachment = slot >= 0 && peach_core_impl::live(_core, slot);
     }
     if (!retainsAttachment) {
-      [_portalNames removeObjectForKey:key];
+      _portalNames.erase(node);
       [_zoomInteractions[key] setContent:nil];
       [_zoomInteractions removeObjectForKey:key];
     }
@@ -3970,8 +3999,8 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   if (entry.cssScroll || (clips && (uint32_t((*model.scroll)[kScrollFlags]) & kScrollEnabled))) return false;
   // incoming gesture peers bind after the new backing is placed.
   if (_attachments.contains(entry.handle) || (retiring && _gestureNodeSet.contains(entry.handle)) ||
-      PeachHasCountedDictNode(_placementOwners, entry.handle) ||
-      PeachHasDictNode(_portalNames, entry.handle)) return false;
+      PeachFindNodeObject(_placementOwners, entry.handle).count ||
+      _portalNames.contains(entry.handle)) return false;
   bool clipView = clips && !entry.clipsOwnBounds;
   if (clips && !retiring) {
     LayerModel paint;
@@ -4055,8 +4084,8 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   if (_attachments.contains(node) || _gestureNodeSet.contains(node) ||
       _safeAreaConsumerNodes.contains(node) || !_core->cold[slot].motions.empty() ||
       (values && bindingIndex < values->bindings.size() && !values->bindings[bindingIndex].empty()) ||
-      PeachHasDictNode(_motions, node) || PeachHasDictNode(_portalNames, node) ||
-      PeachHasCountedDictNode(_placementOwners, node)) return;
+      PeachHasDictNode(_motions, node) || _portalNames.contains(node) ||
+      PeachFindNodeObject(_placementOwners, node).count) return;
 
   const auto parentNode = _core->table->handle(parent);
   if (_containers.contains(parentNode)) return;
@@ -4201,7 +4230,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       !_keyboardMotion && !_cssEffectsViewportDrawn && _cssForegroundGroups.empty()) {
     if (!_attachments.contains(entry.handle) && !_gestureNodeSet.contains(entry.handle) &&
         !PeachHasDictNode(_motions, entry.handle) &&
-        !PeachHasCountedDictNode(_placementOwners, entry.handle) &&
+        !PeachFindNodeObject(_placementOwners, entry.handle).count &&
         (_cssTransitionNamed.empty() || !_cssTransitionNamed.contains(entry.handle)) &&
         !_containers.contains(_mounted.layer(model.parent).handle) &&
         (!_cssCoveredLayers.count || ![_cssCoveredLayers containsObject:entry.backing])) return;
@@ -4219,7 +4248,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         (paint.empty() || (paint.size() == 6 && paint.front() == kPaintFillItem))) {
       CALayer* backing = entry.backing;
       if (!_attachments.contains(entry.handle) && !PeachHasDictNode(_motions, entry.handle) &&
-          !PeachHasCountedDictNode(_placementOwners, entry.handle) &&
+          !PeachFindNodeObject(_placementOwners, entry.handle).count &&
           !_containers.contains(_mounted.layer(model.parent).handle) &&
           CGPointEqualToPoint(backing.anchorPoint, CGPointZero) &&
           (!_cssCoveredLayers.count || ![_cssCoveredLayers containsObject:backing])) {
@@ -4326,7 +4355,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     if (host == _root && [self detachedCssBatchMember:child]) continue;
     const auto& entry = _mounted.layer(child);
     CALayer* layer = entry.backing;
-    if (!layer || PeachHasDictNode(_portalNames, entry.handle)) continue;
+    if (!layer || _portalNames.contains(entry.handle)) continue;
     if (!CGRectIsNull(entry.projectedClip)) {
       if (!clipHost || !CGRectEqualToRect(entry.projectedClip, clipBounds) || entry.projectedClipShape)
         return NO;
@@ -4482,7 +4511,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     const peach_node node = key.unsignedLongLongValue;
     peach_css_text_style style;
     if (!peach_node_css_text_style(core, node, &style)) continue;
-    if ([PeachFindContainer(_containers, node) applyTextStyleWithFontSize:MAX(style.font_size, 0.01)
+    if ([PeachFindNodeObject(_containers, node) applyTextStyleWithFontSize:MAX(style.font_size, 0.01)
         color:uiColor(style.color) caret:style.has_caret ? uiColor(style.caret) : nil
         placeholder:style.has_placeholder ? uiColor(style.placeholder) : nil])
       peach_leaf_invalidate(core, node);
@@ -4693,7 +4722,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
 #ifndef PEACH_NO_CSS_CASCADE
   if (cssMoved) for (NSNumber* key in _cssColoredControls.allObjects) {
     const peach_node node = key.unsignedLongLongValue;
-    id<PeachContainer> target = PeachFindContainer(_containers, node);
+    id<PeachContainer> target = PeachFindNodeObject(_containers, node);
     if ([target respondsToSelector:@selector(updateCSSColors:core:)])
       [target updateCSSColors:node core:core];
   }
@@ -4733,7 +4762,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         const bool frameAdvanced = pending.frame != _listFrame;
         bool remainsOffscreen;
         if (pending.table) {
-          remainsOffscreen = PeachFindContainer(_containers, _mounted.layer(model.parent).handle) == pending.table &&
+          remainsOffscreen = PeachFindNodeObject(_containers, _mounted.layer(model.parent).handle) == pending.table &&
               [pending.table canPrepareRowOffscreen:pending.row];
         } else {
           CGRect extent, viewport;
@@ -4770,9 +4799,9 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         const bool externallyPlaced = prepare && pending.nextBacking == 0 && std::ranges::any_of(pending.backings,
             [&](uint32_t candidate) {
               const auto node = core->table->handle(int((candidate - 2) / 2));
-              id<PeachContainer> container = PeachFindContainer(_containers, node);
+              id<PeachContainer> container = PeachFindNodeObject(_containers, node);
               return (container && !(pending.table && [container isKindOfClass:PeachSwipeActions.class])) ||
-                  PeachHasDictNode(_portalNames, node) || PeachHasCountedDictNode(_placementOwners, node);
+                  _portalNames.contains(node) || PeachFindNodeObject(_placementOwners, node).count;
             });
         if (prepare && !externallyPlaced) {
           for (auto id : std::span(pending.backings).subspan(pending.nextBacking)) changes.full(id);
@@ -4795,7 +4824,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       LayerModel model;
       if (_mounted.layer(layer).handle || !_tree.model(layer, model) || model.parent <= kFrameLayer ||
           model.parent == kDetachedParent) continue;
-      id<PeachContainer> parent = PeachFindContainer(_containers, _mounted.layer(model.parent).handle);
+      id<PeachContainer> parent = PeachFindNodeObject(_containers, _mounted.layer(model.parent).handle);
       const auto row = core->table->handle(int((layer - 2) / 2));
       if ([(id)parent isKindOfClass:PeachTableList.class]) {
         PeachTableList* table = static_cast<PeachTableList*>(parent);
@@ -4854,7 +4883,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     for (uint32_t id : originalChangedNodes) {
       const auto& entry = _mounted.layer(id);
       if (entry.backing && ![_gpu hasShaderForNode:entry.handle] &&
-          !(entry.handle && [PeachFindContainer(_containers, entry.handle) isKindOfClass:PeachTableList.class]))
+          !(entry.handle && [PeachFindNodeObject(_containers, entry.handle) isKindOfClass:PeachTableList.class]))
         [self markBackdropDirtyInLayer:entry.backing order:&order];
     }
   }
@@ -5059,13 +5088,13 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     return model.parent;
   };
   if (retiringLayers.size() > 1) {
-    std::unordered_set<const void*> retiringViews;
+    MountViewSet retiringViews;
     std::vector<UIView*> retiringOrdered;
     for (uint32_t layer : retiringLayers) {
       const auto& entry = _mounted.layer(layer);
       if (!entry.handle || entry.pooled || !entry.view || !entry.view.window) continue;
-      if (PeachHasCountedDictNode(_placementOwners, entry.handle)) continue;
-      retiringViews.insert((__bridge const void*)entry.view);
+      if (PeachFindNodeObject(_placementOwners, entry.handle).count) continue;
+      retiringViews.insert(entry.view);
       retiringOrdered.push_back(entry.view);
     }
     if (retiringOrdered.size() > 1) {
@@ -5073,7 +5102,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         if (!view.window) continue;
         bool ancestorRetiring = false;
         for (UIView* p = view.superview; p && p != _root; p = p.superview) {
-          if (retiringViews.contains((__bridge const void*)p)) {
+          if (retiringViews.contains(p)) {
             ancestorRetiring = true;
             break;
           }
@@ -5198,7 +5227,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     const auto children = _mounted.placedLayers(_tree, modelChildren, placedChildren);
     if (!_shiftedWrapperHosts.empty() && _shiftedWrapperHosts.contains(parentId)) for (uint32_t child : children) {
       const auto& mounted = _mounted.layer(child);
-      if (!mounted.backing || PeachHasDictNode(_portalNames, mounted.handle)) continue;
+      if (!mounted.backing || _portalNames.contains(mounted.handle)) continue;
       auto& entry = _mounted.slot(child);
       CALayer* backing = entry.backing;
       if (children.data() == modelChildren.data() &&
@@ -5214,7 +5243,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     }
     UIView* host = parentId == kRootLayer ? _root : parentNode.childHost();
     CALayer* hostLayer = host ? host.layer : parentNode.backing;
-    id<PeachContainer> container = parentNode.handle ? PeachFindContainer(_containers, parentNode.handle) : nil;
+    id<PeachContainer> container = parentNode.handle ? PeachFindNodeObject(_containers, parentNode.handle) : nil;
     if ([host isKindOfClass:PeachBoxView.class]) {
       PeachBoxView* box = static_cast<PeachBoxView*>(host);
       const bool virtualHits = !container && std::ranges::any_of(modelChildren, [&](uint32_t child) {
@@ -5255,7 +5284,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       UIView* view = entry.view;
       CALayer* layer = entry.backing;
       if ((container && !PeachIsCssPlaceholder(_core, entry.handle)) ||
-          PeachHasDictNode(_portalNames, entry.handle) || !layer) continue;
+          _portalNames.contains(entry.handle) || !layer) continue;
       const CGRect projectedClip = entry.projectedClip;
       if (CGRectIsNull(projectedClip)) {
         clippingHost = nil;
@@ -5329,7 +5358,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     const auto containerLayer = peach_layers_id(containerNode);
     LayerModel model;
     if (!_tree.model(containerLayer, model)) continue;
-    id<PeachContainer> container = PeachFindContainer(_containers, containerNode);
+    id<PeachContainer> container = PeachFindNodeObject(_containers, containerNode);
     PeachSwiftUI* swift = [(id)container isKindOfClass:PeachSwiftUIClassIfLoaded()] ? (PeachSwiftUI*)container : nil;
     const auto& mounted = _mounted[containerNode];
     UIView* hostView = mounted.view;
@@ -5354,7 +5383,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         }
         if (!mountedChild.row || !mountedChild.elided) [self attachNode:child];
         if (swift) {
-          id<PeachContainer> control = PeachFindContainer(_containers, child);
+          id<PeachContainer> control = PeachFindNodeObject(_containers, child);
           [swift child:child control:[(id)control isKindOfClass:PeachSwiftUIClassIfLoaded()] ? (PeachSwiftUI*)control : nil];
         } else [container child:child];
       }
@@ -5377,17 +5406,16 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       if (_preparingListRows.contains(layer)) continue;
       const auto& child = _mounted.layer(layer);
       if (!child.handle) continue;
-      NSNumber* content = @(child.handle);
       UIView* view = child.view;
       if (view && PeachIsCssPlaceholder(_core, child.handle)) {
         [view.superview bringSubviewToFront:view];
         continue;
       }
       if (view && [container ownsView:view]) {
-        NSHashTable<id<PeachContainer>>* owners = _placementOwners[content];
-        if (!owners) _placementOwners[content] = owners = [NSHashTable weakObjectsHashTable];
+        auto& owners = _placementOwners[child.handle];
+        if (!owners) owners = [NSHashTable weakObjectsHashTable];
         [owners addObject:container];
-        [_safeAreas[content] bindSize];
+        [_safeAreas[@(child.handle)] bindSize];
       }
     }
   }
@@ -5410,7 +5438,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     for (NSNumber* key in _nativeHandles) {
       const peach_node node = key.unsignedLongLongValue;
       const auto& entry = _mounted[node];
-      [_nativeHandles[key] publish:[self nativeHandlesForView:entry.cssScroll ?: entry.view container:PeachFindContainer(_containers, node)]];
+      [_nativeHandles[key] publish:[self nativeHandlesForView:entry.cssScroll ?: entry.view container:PeachFindNodeObject(_containers, node)]];
     }
   }
   if (_zoomInteractions.count) {
@@ -5512,7 +5540,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       for (uint32_t id : originalChangedNodes) {
         const auto& entry = _mounted.layer(id);
         if (entry.backing && ![_gpu hasShaderForNode:entry.handle] &&
-            !(entry.handle && [PeachFindContainer(_containers, entry.handle) isKindOfClass:PeachTableList.class]))
+            !(entry.handle && [PeachFindNodeObject(_containers, entry.handle) isKindOfClass:PeachTableList.class]))
           [self markBackdropDirtyInLayer:entry.backing order:&order];
       }
       [self markBackdropDirtyForMotionsAndScrollCommands];

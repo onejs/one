@@ -225,6 +225,32 @@ const TOOLS = [
     },
   },
   {
+    name: 'one_capture',
+    description:
+      'Capture a route of the One app as a PNG and return the image. The web target builds and serves the app in headless Chrome, or uses url when a server is running. The ios target opens the route in an installed app on a simulator and can also record an MP4 for duration seconds.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: 'Optional project root directory' },
+        path: { type: 'string', description: 'Route path (default /)' },
+        target: { type: 'string', description: 'web (default) or ios' },
+        url: { type: 'string', description: 'Running web server to capture (web)' },
+        device: { type: 'string', description: 'Simulator UDID (ios)' },
+        app: { type: 'string', description: 'Built .app to install (ios)' },
+        bundleId: { type: 'string', description: 'Installed bundle ID (ios)' },
+        scheme: {
+          type: 'string',
+          description: 'App URL scheme, for paths other than / (ios)',
+        },
+        duration: {
+          type: 'number',
+          description: 'Also record an MP4 for this many seconds (ios)',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'one_feedback_list',
     description:
       'List feedback people sent from the running app with the dev menu: their message, route, and the marked elements with text and component names. Open reports only unless all is true.',
@@ -389,6 +415,34 @@ export async function handleMcpRequest(
           })),
         }
         return textResult(JSON.stringify(summary, null, 2), !report.passed)
+      }
+      if (name === 'one_capture') {
+        const { captureRoute } = await import('./capture')
+        const duration = args.duration
+        if (duration !== undefined && typeof duration !== 'number') {
+          throw new Error('duration must be a number')
+        }
+        const capture = await captureRoute({
+          root: resolve(asString(args.root) ?? context.root),
+          path: typeof args.path === 'string' ? args.path : undefined,
+          target: asString(args.target),
+          url: asString(args.url),
+          device: asString(args.device),
+          app: asString(args.app),
+          bundleId: asString(args.bundleId),
+          scheme: asString(args.scheme),
+          duration: duration !== undefined ? String(duration) : undefined,
+        })
+        return reply({
+          content: [
+            { type: 'text', text: JSON.stringify(capture, null, 2) },
+            {
+              type: 'image',
+              mimeType: 'image/png',
+              data: (await readFile(capture.screenshot)).toString('base64'),
+            },
+          ],
+        })
       }
       if (name === 'one_feedback_list') {
         const { describeFeedback, listFeedback } = await import('./feedbackInbox')

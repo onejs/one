@@ -23,15 +23,85 @@ inline GradientMesh gradientMesh(const GradientPaint& mesh, double x, double y, 
   if (columns < 2 || rows < 2 || mesh.meshPoints.size() != size_t(rows) * columns * 2 ||
       mesh.rgba.size() != size_t(rows) * columns * 4 || patches > 0xffff / 4)
     return {};
+  const auto point = [&](int r, int c, int axis) {
+    return mesh.meshPoints[(r * columns + c) * 2 + axis];
+  };
+  // uniform rectilinear meshes with linear color interpolation need no cubic Hermite
+  // or cosine subdivision; size the shared grid from the maximum bilinear twist.
+  if (!mesh.meshSmoothsColors) {
+    bool uniformGrid = true;
+    const double invCols = 1.0 / (columns - 1), invRows = 1.0 / (rows - 1);
+    for (int r = 0; r < rows && uniformGrid; ++r) {
+      const double expectedY = r * invRows;
+      for (int c = 0; c < columns; ++c) {
+        if (std::fabs(point(r, c, 0) - c * invCols) > 1e-5 ||
+            std::fabs(point(r, c, 1) - expectedY) > 1e-5) {
+          uniformGrid = false;
+          break;
+        }
+      }
+    }
+    if (uniformGrid) {
+      float maxTwist = 0;
+      for (int pr = 0; pr < rows - 1; ++pr) {
+        for (int pc = 0; pc < columns - 1; ++pc) {
+          const float* c00 = mesh.rgba.data() + (pr * columns + pc) * 4;
+          const float* c01 = c00 + 4;
+          const float* c10 = c00 + columns * 4;
+          const float* c11 = c10 + 4;
+          for (int k = 0; k < 4; ++k) {
+            const float tw = std::fabs(c00[k] - c01[k] - c10[k] + c11[k]);
+            if (tw > maxTwist) maxTwist = tw;
+          }
+        }
+      }
+      int seg = std::max(1, static_cast<int>(std::ceil(std::sqrt(double(maxTwist) / 0.008))));
+      seg = std::min(seg, 16);
+      while (seg > 1 && size_t((columns - 1) * seg + 1) * size_t((rows - 1) * seg + 1) > 65535) --seg;
+      const int gw = (columns - 1) * seg + 1, gh = (rows - 1) * seg + 1;
+      GradientMesh out;
+      out.positions.resize(size_t(gw) * gh * 2);
+      out.colors.resize(size_t(gw) * gh * 4);
+      out.indices.reserve(size_t(gw - 1) * (gh - 1) * 6);
+      const float invSeg = 1.0f / seg;
+      const double stepX = w / (gw - 1), stepY = h / (gh - 1);
+      for (int gy = 0; gy < gh; ++gy) {
+        const int pr = std::min(rows - 2, gy / seg);
+        const float v = (gy - pr * seg) * invSeg;
+        const float py = static_cast<float>(y + gy * stepY);
+        for (int gx = 0; gx < gw; ++gx) {
+          const int pc = std::min(columns - 2, gx / seg);
+          const float u = (gx - pc * seg) * invSeg;
+          const size_t vi = size_t(gy) * gw + gx;
+          out.positions[vi * 2] = static_cast<float>(x + gx * stepX);
+          out.positions[vi * 2 + 1] = py;
+          const float* c00 = mesh.rgba.data() + (pr * columns + pc) * 4;
+          const float* c01 = c00 + 4;
+          const float* c10 = c00 + columns * 4;
+          const float* c11 = c10 + 4;
+          for (int k = 0; k < 4; ++k) {
+            const float upper = c00[k] + (c01[k] - c00[k]) * u;
+            const float lower = c10[k] + (c11[k] - c10[k]) * u;
+            out.colors[vi * 4 + k] = upper + (lower - upper) * v;
+          }
+        }
+      }
+      for (int gy = 0; gy < gh - 1; ++gy) {
+        for (int gx = 0; gx < gw - 1; ++gx) {
+          const uint16_t a = static_cast<uint16_t>(gy * gw + gx);
+          const uint16_t b = static_cast<uint16_t>(a + gw);
+          out.indices.insert(out.indices.end(), {a, uint16_t(a + 1), b, uint16_t(a + 1), uint16_t(b + 1), b});
+        }
+      }
+      return out;
+    }
+  }
   const int segments = std::min(16, static_cast<int>(std::floor(std::sqrt(65535.0 / patches))) - 1);
   const int side = segments + 1, perPatch = side * side;
   GradientMesh out;
   out.positions.resize(patches * perPatch * 2);
   out.colors.resize(patches * perPatch * 4);
   out.indices.reserve(patches * segments * segments * 6);
-  const auto point = [&](int r, int c, int axis) {
-    return mesh.meshPoints[(r * columns + c) * 2 + axis];
-  };
   const auto tangent = [&](int r, int c, int dr, int dc, int axis) {
     const bool previous = r - dr >= 0 && c - dc >= 0;
     const bool next = r + dr < rows && c + dc < columns;

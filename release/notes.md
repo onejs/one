@@ -2,27 +2,20 @@
 
 ### Features
 
-- Pick a folder on macOS with DocumentPicker.getDirectory #1401
+- Capture a route as a PNG or simulator recording with one capture and one_capture
 
 ### Fixes
 
-- Build React Native apps that do not install react-native-worklets
-- Compile op-sqlite from a React Native app's own package #1382
-- Sign Mac releases with the selected CI keychain
-- Prefer Swift async imports over completion handlers
+- Serve Android previews with the Android compiler
+- Stretch MenuSlot to fill sized iOS.Menu and iOS.ContextMenu hosts
+- Harden one capture path validation, simctl timeouts, and iOS target lookup
+- Restore subprocesses in packaged macos apps
 
 ### Performance
 
-- Reuse prepared expression kernels across values of the same shape
-- Copy a constant blank Yoga layout on node creation and reset
-- Avoid temporary container strings and unused menu toggle arrays
-- Reuse SVG attribute token storage during style resolution
-- Collect retiring views during the mount ancestor walk
-- Recycle view children in one pass and clear stale UIKit color
-- Defer OneNativeContainerView list host attach until bounds are non-empty
+- Warm the Metal pipeline before the first layer snapshot
+- Retire iOS SVG branches and Markdown with their host nodes
+- Index portal and placement ownership by native node handle
+- Reuse contiguous storage for view ancestor checks
 
-### Docs
-
-- Say how native host changes get tested in the public repo #1402
-
-**Full changelog**: https://github.com/onejs/one/compare/v3.7.0...v3.8.0
+**Full changelog**: https://github.com/onejs/one/compare/v3.8.0...v3.9.0

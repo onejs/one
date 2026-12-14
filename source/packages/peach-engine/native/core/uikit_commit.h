@@ -248,6 +248,7 @@ void finish(uint32_t scope = 0);
 void requestTextFocus(peach_node node, bool focused);
 void requestKeyboardSuppressionSync(peach_node node);
 void drainTextFocus();
+bool activeTextEnvironment(double& fontManager, int& flags);
 }
 
 #endif

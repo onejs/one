@@ -804,6 +804,7 @@ export class PeachInstance extends ElementImage {
   private appliedCSSFacts?: ReturnType<typeof elementFacts<DOMProps>>
   private documentId = ''
   video?: DOMVideo
+  declare nativeContent?: NativeContent
   beforeRemove?: (removeNow: () => void) => boolean
   offscreen = false
   containsStyle = false
@@ -4635,7 +4636,13 @@ function materialize(
   return !!packed
 }
 
+type NativeContent = {
+  release: (node: PeachNode) => void
+  deferred: boolean
+}
+
 type NativeRetirement = {
+  content?: Map<PeachNode, NativeContent>
   nodes: PeachNode[]
   detachable: boolean
 }
@@ -4672,6 +4679,8 @@ function releaseInstance(
   instance: PeachInstance,
   retirement?: NativeRetirement,
 ) {
+  // svg style nodes are separate from the mounted branch.
+  if (instance.svgFacts) retirement = undefined
   if (
     retirement?.detachable &&
     (!instance.dom ||
@@ -4681,7 +4690,9 @@ function releaseInstance(
       instance.details ||
       instance.nativeContainer ||
       instance.beforeRemove ||
-      (instance.kind !== NodeKind.box && instance.kind !== NodeKind.text) ||
+      (instance.kind !== NodeKind.box &&
+        instance.kind !== NodeKind.text &&
+        instance.dom.tag !== 'svg') ||
       instance.dom.tag === 'style' ||
       instance.dom.tag === 'select' ||
       instance.dom.tag === 'canvas' ||
@@ -4728,8 +4739,13 @@ function releaseInstance(
   instance.video?.detach()
   if (instance.dom?.tag === 'canvas') instance.releaseCanvas()
   if (instance.nativeContainer) container.core.releaseNativeContainer?.(instance.node)
-  if (retirement) retirement.nodes.push(instance.node)
-  else txn.release(instance.node)
+  if (retirement) {
+    retirement.nodes.push(instance.node)
+    if (instance.nativeContent) {
+      const content = (retirement.content ??= new Map())
+      content.set(instance.node, instance.nativeContent)
+    }
+  } else txn.release(instance.node)
   container.nodes.delete(instance.node)
   container.scrolling?.delete(instance.node)
   container.gesturing?.delete(instance.recognizer)
@@ -5224,15 +5240,20 @@ function remove(container: Container, parent: Parent, child: PeachInstance) {
           : undefined
       release(container, txn, child, retireBranches ? child : undefined, retirement)
       if (retirement) {
-        const { nodes, detachable } = retirement
+        const { nodes, detachable, content } = retirement
         if (detachable && nodes.length >= detachedNodesPerCommit) {
           txn.remove(nativeRoot, true)
+          if (content) for (const value of content.values()) value.deferred = true
           let released = 0
           const scheduler = runtimeScheduler(globalThis.nativeRuntimeScheduler)
           enqueueDetachedRetirement(container, scheduler, (limit) => {
             const releaseTxn = transaction(container)
             const end = Math.min(released + limit, nodes.length)
-            while (released < end) releaseTxn.release(nodes[released++]!)
+            while (released < end) {
+              const node = nodes[released++]!
+              content?.get(node)?.release(node)
+              releaseTxn.release(node)
+            }
             flushCoreCommit(container)
             return released < nodes.length
           })

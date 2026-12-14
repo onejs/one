@@ -1444,7 +1444,8 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
     if (edit.stateUnchanged) continue;
     const peach_node target = edit.added ? edit.added : edit.old;
     const int slot = edit.added ? -1 : table_.resolve(target);
-    const uint32_t payloadFlags = (full ? kNodeFull : 0) | (edit.added ? kNodeCreated : 0);
+    const uint32_t payloadFlags = (full ? kNodeFull : 0) | (edit.added ? kNodeCreated : 0) |
+        (edit.has(PEACH_SCENE_PAINT_PROPS) ? kNodeHasPaintProps : 0);
     const auto status = (slot < 0 || table_.slot(slot).surface == kSceneSurface)
         ? txn.stagePayloadVerified(PEACH_SCENE_NODE, target, payloadFlags,
                                    record.bytes, record.length, true)

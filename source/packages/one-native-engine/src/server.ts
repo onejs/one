@@ -100,10 +100,15 @@ type PeachDevCompiler = {
   }>
 }
 
-async function loadPeachCompiler(root: string): Promise<PeachDevCompiler> {
-  // packed release compilers relocate peach-engine inputs into native-app-inputs
-  // and target the hosted One tenant; source checkouts use the monorepo compiler.
-  if (basename(frameworkFile('packages/peach-engine')) === packedEngineInputDirectory) {
+async function loadPeachCompiler(
+  root: string,
+  platform: 'ios' | 'android',
+): Promise<PeachDevCompiler> {
+  // only a source checkout can link an app-specific Swift host for iOS.
+  if (
+    platform === 'android' ||
+    basename(frameworkFile('packages/peach-engine')) === packedEngineInputDirectory
+  ) {
     return import('./peachHosted')
   }
   const source = frameworkFile('packages/one-native-engine/src/')
@@ -151,35 +156,49 @@ export function createNativeDevRoutes(
   },
 ) {
   const clients = new Set<NativeClient>()
-  const peachClients = new Set<NativeClient>()
   const compileErrors = new Map<Set<NativeClient>, string>()
   const url = options.serverUrl
-  // the hosted preview runs the app on its browser core, so it takes the build of the same
-  // app compiled against that core, with the same platform
-  let peach: ReturnType<typeof createPeach> | undefined
-  function createPeach() {
-    return loadPeachCompiler(options.root)
-      .then(({ createPeachDevBundle }) =>
-        createPeachDevBundle({
-          root: options.root,
-          output: join(options.cacheDir, 'peach'),
-          bun: options.bun ?? bunExecutable,
-          dependencyRoot: options.dependencyRoot,
-          origin: url,
-          serverUrl: url,
-          hotPath: '/native.hot?host=peach',
-          deferredRouteUrl: new URL(deferredRoutePath + '?host=peach', url).href,
-          // a production React renderer cannot refresh components in place
-          onUpdate: (update) =>
-            send(peachClients, update.type === 'update' ? { type: 'reload' } : update),
-        }),
-      )
-      .catch((error: unknown) => {
-        peach = undefined
-        throw error
+  // each platform generates its own entry and owns its route revisions and hot socket.
+  const previews = { ios: preview('ios'), android: preview('android') }
+  const hosted = Object.values(previews)
+  const clientGroups = [clients, ...hosted.map(({ targets }) => targets)]
+  function preview(platform: 'ios' | 'android') {
+    const targets = new Set<NativeClient>()
+    const query = '?host=peach&platform=' + platform
+    let pending: ReturnType<typeof create> | undefined
+    let files: Map<string, Blob> | undefined
+    async function create() {
+      const { createPeachDevBundle } = await loadPeachCompiler(options.root, platform)
+      const engine = await createPeachDevBundle({
+        root: options.root,
+        platform,
+        output: join(options.cacheDir, 'peach', platform),
+        bun: options.bun ?? bunExecutable,
+        dependencyRoot: options.dependencyRoot,
+        origin: url,
+        serverUrl: url,
+        hotPath: '/native.hot' + query,
+        deferredRouteUrl: new URL(deferredRoutePath + query, url).href,
+        // a production React renderer cannot refresh components in place
+        onUpdate: (update) =>
+          send(targets, update.type === 'update' ? { type: 'reload' } : update),
       })
+      files = engine.files
+      return engine
+    }
+    return {
+      targets,
+      ready: () =>
+        (pending ??= create().catch((error: unknown) => {
+          pending = undefined
+          throw error
+        })),
+      get pending() {
+        return pending
+      },
+      file: (path: string) => files?.get(path),
+    }
   }
-  const peachDev = () => (peach ??= createPeach())
   function send(
     targets: Set<NativeClient>,
     update:
@@ -274,6 +293,9 @@ module.exports = url.href;`,
     upgrade: (data: NativeSocketData) => boolean,
   ): Promise<Response | 'upgraded' | undefined> {
     const { pathname, searchParams } = new URL(request.url)
+    const peach =
+      searchParams.get('host') === 'peach' &&
+      (searchParams.get('platform') === 'android' ? 'android' : 'ios')
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: peachHeaders })
     }
@@ -282,7 +304,7 @@ module.exports = url.href;`,
         kind: 'native',
         epoch: searchParams.get('epoch'),
         sequence: searchParams.get('sequence'),
-        peach: searchParams.get('host') === 'peach',
+        peach,
       })
         ? 'upgraded'
         : new Response(null, { status: 400 })
@@ -315,8 +337,8 @@ module.exports = url.href;`,
         openEditor(sourceFile, options.editor)
         return new Response(null, { status: 204, headers: noStore })
       }
-      if (searchParams.get('host') === 'peach') {
-        const flavor = await peachDev()
+      if (peach && (pathname === '/native.bundle' || pathname === deferredRoutePath)) {
+        const flavor = await previews[peach].ready()
         if (pathname === '/native.bundle') {
           const { code, swiftInputs } = await flavor.getBundle()
           const expected = searchParams.get(nativeSwiftInputsParam)
@@ -333,16 +355,15 @@ module.exports = url.href;`,
             },
           })
         }
-        if (pathname === deferredRoutePath)
-          return await serveDeferredRoute(
-            searchParams,
-            (...args) =>
-              flavor.routeBundle(
-                searchParams.get(deferredRouteNativeRevisionParam),
-                ...args,
-              ),
-            peachHeaders,
-          )
+        return await serveDeferredRoute(
+          searchParams,
+          (...args) =>
+            flavor.routeBundle(
+              searchParams.get(deferredRouteNativeRevisionParam),
+              ...args,
+            ),
+          peachHeaders,
+        )
       }
       if (pathname === '/native.bundle' && searchParams.has('asset')) {
         const asset = assets.get(searchParams.get('asset')!)
@@ -351,7 +372,7 @@ module.exports = url.href;`,
           'cache-control': 'public, max-age=31536000, immutable',
         })
       }
-      const file = peach && (await peach).files.get(pathname)
+      const file = previews.ios.file(pathname) ?? previews.android.file(pathname)
       if (file) return nativeAssetResponse(request, file, peachHeaders)
       if (pathname !== '/native.bundle' && pathname !== '/native.map') return
       const bundle = await (await ready()).getBundle()
@@ -369,7 +390,7 @@ module.exports = url.href;`,
       )
       return new Response(error instanceof Error ? error.message : String(error), {
         status: 500,
-        headers: searchParams.get('host') === 'peach' ? peachHeaders : undefined,
+        headers: peach ? peachHeaders : undefined,
       })
     }
   }
@@ -381,12 +402,13 @@ module.exports = url.href;`,
     fetch,
     socket: {
       open(client: NativeClient, data: NativeSocketData) {
-        const engine = data.peach ? peachDev() : ready()
+        const preview = data.peach && previews[data.peach]
+        const engine = preview ? preview.ready() : ready()
         void engine
           .then((engine) => engine.revision())
           .then(({ epoch, sequence }) => {
             if (client.readyState !== WebSocket.OPEN) return
-            const targets = data.peach ? peachClients : clients
+            const targets = preview ? preview.targets : clients
             const message = compileErrors.get(targets)
             if (message !== undefined)
               client.send(JSON.stringify({ type: 'error', message }))
@@ -399,8 +421,7 @@ module.exports = url.href;`,
           .catch(() => client.terminate())
       },
       close(client: NativeClient) {
-        clients.delete(client)
-        peachClients.delete(client)
+        for (const targets of clientGroups) targets.delete(client)
       },
       message(client: NativeClient, data: string | Buffer) {
         if (typeof data !== 'string') return
@@ -423,15 +444,18 @@ module.exports = url.href;`,
       },
     },
     reload() {
-      for (const client of [...clients, ...peachClients]) client.send('{"type":"reload"}')
+      for (const targets of clientGroups)
+        for (const client of targets) client.send('{"type":"reload"}')
     },
     async regeneratePeach() {
-      await peach?.then((flavor) => flavor.regenerate())
+      await Promise.all(
+        hosted.map(({ pending }) => pending?.then((flavor) => flavor.regenerate())),
+      )
     },
     async close() {
       await Promise.all([
         device?.then((engine) => engine.close()),
-        peach?.then((flavor) => flavor.close()),
+        ...hosted.map(({ pending }) => pending?.then((flavor) => flavor.close())),
       ])
     },
   }

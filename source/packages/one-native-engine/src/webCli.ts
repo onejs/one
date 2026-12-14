@@ -285,6 +285,16 @@ async function runCommand(
     await runMcpServer({ root, releaseRoot })
     return
   }
+  if (command === 'capture') {
+    const { captureCommand } = await import('./capture')
+    process.exitCode = await captureCommand({
+      ...values,
+      bundleId: values['bundle-id'],
+      root,
+      path: positionals[0],
+    })
+    return
+  }
   if (command === 'test' || command === 'verify') {
     const { testCommand, verifyCommand } = await import('./testCommands')
     const run = command === 'verify' ? verifyCommand : testCommand

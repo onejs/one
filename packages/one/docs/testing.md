@@ -104,6 +104,7 @@ Pass `--json` for structured output, and `--fps` to also sample frame rate durin
 | `one_docs_search` | Search bundled One docs by API name or keyword. |
 | `one_check` | Run `one check` on the project and return structured `{ errors, fixed, diagnostics }`. |
 | `one_verify` | Run `one verify` on the project and return structured build, test, accessibility, overflow, and scroll audit results. |
+| `one_capture` | Run `one capture` and return the capture as JSON plus its PNG (`path`, `target`, `url`, `device`, `app`, `bundleId`, `scheme`, `duration`). |
 | `one_feedback_list` | List open dev menu feedback reports (`all: true` includes resolved ones). |
 | `one_feedback_get` | Read one report as JSON plus its marked screenshot. |
 | `one_feedback_resolve` | Mark a report resolved with a short note. |

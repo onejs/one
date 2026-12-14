@@ -54,4 +54,4 @@ See the [Status page](status.md) for target readiness across web, iOS, macOS, An
 | Cross-target tests (`one/test`, `one test`) | Write `*.one.test.ts` suites with `getByRole`, `getByTestId`, `getByText`, controlled clock, and network stubs across headless, Chromium, iOS, macOS, Android, and Linux. |
 | Production audit (`one verify`) | Builds for production, runs tests, and audits accessibility, overflow, 200% text size, and scroll frame budget at 390 px and 1024 px in light and dark. |
 | Runtime profiler (`One.Profiler`) | Zero-cost-when-off JSC sampling, native phase breakdown, floating UIKit HUD, and native iOS render highlights. |
-| MCP server (`one mcp`) | Gives coding agents local docs search, `one check`, `one verify`, and dev-menu feedback reports. |
+| MCP server (`one mcp`) | Gives coding agents local docs search, `one check`, `one verify`, route screenshots (`one capture`), and dev-menu feedback reports. |

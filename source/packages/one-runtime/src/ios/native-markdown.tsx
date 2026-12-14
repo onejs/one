@@ -27,6 +27,10 @@ declare global {
   function __peachCall(op: 'markdownImageSource', node: number): string | undefined
 }
 
+function releaseMarkdown(node: number) {
+  __peachCall('markdownRelease', node)
+}
+
 const markdownHosts = new WeakMap<PeachInstance, Set<number>>()
 
 // native inline runs can own links or task gestures. passive glyphs bubble through
@@ -712,6 +716,8 @@ export const NativeMarkdown: ForwardRefExoticComponent<Props & RefAttributes<unk
     useLayoutEffect(() => {
       const host = ref.current!
       const node = host.node
+      const content = { release: releaseMarkdown, deferred: false }
+      host.nativeContent = content
       markdownHosts.set(host, controls)
       host.container.nativeTapTarget = markdownTapTarget
       return () => {
@@ -722,7 +728,8 @@ export const NativeMarkdown: ForwardRefExoticComponent<Props & RefAttributes<unk
           for (const unsubscribe of dispose) unsubscribe()
         subscriptions.current.clear()
         presentation.current = null
-        __peachCall('markdownRelease', node)
+        host.nativeContent = undefined
+        if (!content.deferred) content.release(node)
       }
     }, [])
     if (props.html) return <div ref={attachElement} className="one-markdown-text" />

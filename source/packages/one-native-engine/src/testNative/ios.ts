@@ -196,8 +196,6 @@ function isTestEvent(value: unknown): value is TestEvent {
 export async function iosTarget(config: NativeOptions) {
   if (!config.device) throw new Error('The iOS target requires --device <simulator UDID>')
   const device = config.device
-  const axeBinary = Bun.which('axe')
-  if (!axeBinary) throw new Error('The iOS target requires AXe on PATH')
   const uiEnv = xcodeUiEnv()
   const sim = (...args: string[]) => command('xcrun', ['simctl', ...args])
   let bundle = config.bundleId
@@ -323,7 +321,11 @@ export async function iosTarget(config: NativeOptions) {
         let sample: ReturnType<NonNullable<typeof performance>> | undefined
         const stopSampling = performance && (() => (sample ??= performance()))
         const touch = async (samples: readonly TouchSample[]) => {
-          input ??= await iosTestInput(axeBinary, device)
+          if (!input) {
+            const axeBinary = Bun.which('axe')
+            if (!axeBinary) throw new Error('The iOS target requires AXe on PATH')
+            input = await iosTestInput(axeBinary, device)
+          }
           const counts = await app.connection.request('inputCounts')
           if (
             !Array.isArray(counts) ||

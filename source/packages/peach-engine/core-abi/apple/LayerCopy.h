@@ -78,8 +78,7 @@ class LayerCopy {
     return value;
   }
 
-  // initialize CARenderer and its Metal binary archive off the main thread so the first
-  // captureElement or backdrop draw never stalls loading and verifying shader archives.
+  // warm the snapshot renderer after launch on a utility queue.
   static void prewarm() {
     @autoreleasepool {
       id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
@@ -88,14 +87,18 @@ class LayerCopy {
       if (!ready->queue || !ready->event) return;
       MTLTextureDescriptor* desc = [MTLTextureDescriptor
           texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
-                                       width:1 height:1 mipmapped:NO];
+                                       width:8 height:8 mipmapped:NO];
       desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
       id<MTLTexture> tex = [dev newTextureWithDescriptor:desc];
       if (!tex) return;
-      CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-      ready->renderer = [CARenderer rendererWithMTLTexture:tex options:@{
-          kCARendererMetalCommandQueue: ready->queue, kCARendererColorSpace: (__bridge id)space}];
-      CGColorSpaceRelease(space);
+      // creating a renderer loads the archive, but Metal compiles the pipeline on first draw.
+      [CATransaction begin];
+      CALayer* tile = [CALayer layer];
+      tile.frame = CGRectMake(0, 0, tex.width, tex.height);
+      tile.cornerRadius = 2;
+      tile.backgroundColor = CGColorGetConstantColor(kCGColorWhite);
+      [CATransaction commit];
+      ready->draw(tile, tile.bounds.size, 1, tex, CACurrentMediaTime(), 0);
       if (!ready->renderer) return;
       auto& slot = prewarmedSlot();
       std::lock_guard lock(slot.mu);
@@ -141,6 +144,8 @@ class LayerCopy {
             kCARendererMetalCommandQueue: queue, kCARendererColorSpace: (__bridge id)space}];
         CGColorSpaceRelease(space);
       }
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
       if (!frame) {
         frame = [CALayer layer];
         frame.anchorPoint = CGPointZero;
@@ -148,15 +153,15 @@ class LayerCopy {
         frame.geometryFlipped = YES;
         renderer.layer = frame;
       }
-      [CATransaction begin];
-      [CATransaction setDisableActions:YES];
       // mirror the flipped render tree so copied contents are upright in the texture.
       frame.bounds = CGRectMake(0, 0, size.width, size.height);
       frame.transform = CATransform3DConcat(CATransform3DMakeScale(scale, -scale, 1),
           CATransform3DMakeTranslation(0, destination.height, 0));
       frame.sublayers = copy ? @[copy] : nil;
       [CATransaction commit];
-      [CATransaction flush];
+      // the private warm-up transaction must never flush pending UIKit work on its worker.
+      const bool warming = value == 0;
+      if (!warming) [CATransaction flush];
       [renderer setDestination:destination];
       renderer.bounds = CGRectMake(0, 0, destination.width, destination.height);
       [renderer beginFrameAtTime:time timeStamp:nullptr];
@@ -167,6 +172,7 @@ class LayerCopy {
       [CATransaction setDisableActions:YES];
       frame.sublayers = nil;
       [CATransaction commit];
+      if (warming) return;
       id<MTLCommandBuffer> signal = [queue commandBuffer];
       [signal encodeSignalEvent:event value:value];
       [signal commit];

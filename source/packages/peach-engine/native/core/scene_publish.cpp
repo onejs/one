@@ -283,6 +283,7 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
   if (full || retire) {
     owner.id = ++ids_;
     owner.lists.clear();
+    owner.replaced.clear();
     if (full && !retire && owner.lists.capacity() < table_.capacity())
       owner.lists.reserve(table_.capacity());
     owner.dead = 0;
@@ -333,7 +334,11 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
   changedMeta_.clear();
   mediaNodes_.clear();
   changedHasSplits_ = false;
-  std::map<peach_node, Entry> replaced;
+  const auto dropChildren = [&](const Listing& listing) {
+    orphans_.insert(orphans_.end(), owner.lists.begin() + listing.first,
+                    owner.lists.begin() + listing.first + listing.count);
+    owner.dead += listing.count;
+  };
   if (!full && !retire && owner.root && owner.root != request.root) orphans_.push_back(owner.root);
   if (request.root) {
     const auto rootSlot = table_.resolve(request.root);
@@ -397,6 +402,7 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
     const auto& slotMeta = slotsBase[slot];
     const auto* node = slotMeta.record.get();
     Entry& entry = entriesBase[slot];
+    auto& listing = entry.listing;
     const bool held = entry.handle == handle && entry.owner == owner.id;
     if (node->origin && !source.publishImported)
       return fail(PEACH_E_STATE, "imported node in authored scene");
@@ -436,13 +442,13 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
         !std::isfinite(frame[2]) || frame[2] < 0 || !std::isfinite(frame[3]) || frame[3] < 0)
       return fail(PEACH_E_SCHEMA, "invalid node tag or frame");
     if (!held) {
-      if (entry.owner == owner.id && entry.handle) replaced.emplace(entry.handle, entry);
+      if (entry.owner == owner.id && entry.handle) owner.replaced.emplace(entry.handle, listing);
       if (entry.owner != 0) {
         if (entry.hasCold) {
           coldEntries_[slot] = ColdEntry{};
           entry.hasCold = false;
         }
-        entry.count = 0;
+        listing.count = 0;
         entry.style = 0;
         entry.text = 0;
         entry.leaf = 0;
@@ -470,13 +476,13 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
           (node->read(kSvgColorUsesPaintOpacity) != 0 ? kNodeHostSvgColorUsesPaintOpacity : 0u);
       fabricTextEpsilon = node->read(kFabricTextEpsilon);
     }
-    if (create || entry.kind != kind || entry.tag != node->tag ||
+    if (create || entry.kind != kind || listing.tag != node->tag ||
         entry.hostFlags != hostFlags || entry.fabricTextEpsilon != fabricTextEpsilon) {
       const peach_scene_node_record value{
           static_cast<uint32_t>(kind), node->tag, hostFlags, 0, fabricTextEpsilon};
       records.addFixed(PEACH_SCENE_NODE, handle, value);
       entry.kind = kind;
-      entry.tag = node->tag;
+      listing.tag = node->tag;
       entry.hostFlags = hostFlags;
       entry.fabricTextEpsilon = fabricTextEpsilon;
     }
@@ -485,16 +491,12 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
         ? sceneChildren(table_, slot, *node, sceneChildrenScratch, hasGenerated)
         : std::span<const peach_node>(node->children);
     if (source.withExits) children = source.withExits(handle, children, exitsScratch);
-    if (create || entry.children != node->childrenRevision || entry.count != children.size() ||
+    if (create || entry.children != node->childrenRevision || listing.count != children.size() ||
         (hasGenerated &&
-         !std::equal(children.begin(), children.end(), owner.lists.begin() + entry.first))) {
-      if (entry.count) {
-        orphans_.insert(orphans_.end(), owner.lists.begin() + entry.first,
-                        owner.lists.begin() + entry.first + entry.count);
-        owner.dead += entry.count;
-      }
-      entry.first = static_cast<uint32_t>(owner.lists.size());
-      entry.count = static_cast<uint32_t>(children.size());
+         !std::equal(children.begin(), children.end(), owner.lists.begin() + listing.first))) {
+      if (listing.count) dropChildren(listing);
+      listing.first = static_cast<uint32_t>(owner.lists.size());
+      listing.count = static_cast<uint32_t>(children.size());
       if (children.size() == 1)
         owner.lists.push_back(children[0]);
       else if (!children.empty())
@@ -1120,24 +1122,24 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
     const peach_node node = orphans_[index];
     const auto slot = static_cast<uint32_t>(node);
     Entry* entry = slot < entries_.size() ? &entries_[slot] : nullptr;
-    if (!entry || entry->handle != node || entry->owner != owner.id) {
-      const auto old = replaced.find(node);
-      entry = old == replaced.end() ? nullptr : &old->second;
-    }
-    if ((entry && entry->seen == serial) || !released.insert(node).second) continue;
+    const bool current = entry && entry->handle == node && entry->owner == owner.id;
+    if ((current && entry->seen == serial) || !released.insert(node).second) continue;
     records.add(PEACH_SCENE_RELEASE, node, nullptr, 0);
     if (source.remoteScroll && source.remoteScroll->presented)
       source.remoteScroll->presented->erase(node);
-    if (!entry) continue;
-    removed_.push_back(entry->tag);
-    orphans_.insert(orphans_.end(), owner.lists.begin() + entry->first,
-                    owner.lists.begin() + entry->first + entry->count);
-    owner.dead += entry->count;
-    if (entry->hasCold && slot < coldEntries_.size() && entry == &entries_[slot])
-      coldEntries_[slot] = ColdEntry{};
-    *entry = Entry{};
-    if (slot < optionalEntries_.size() && entry == &entries_[slot])
-      optionalEntries_[slot] = OptionalEntry{};
+    Listing removed;
+    if (current) {
+      removed = entry->listing;
+      if (entry->hasCold) coldEntries_[slot] = ColdEntry{};
+      *entry = Entry{};
+      if (slot < optionalEntries_.size()) optionalEntries_[slot] = OptionalEntry{};
+    } else {
+      auto old = owner.replaced.extract(node);
+      if (!old) continue;
+      removed = old.mapped();
+    }
+    removed_.push_back(removed.tag);
+    dropChildren(removed);
   }
   if (!records.valid)
     return fail(PEACH_E_NO_MEMORY, target ? "scene packet ring full" : "scene packet size overflow");
@@ -1146,13 +1148,15 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
   if (owner.dead > 4096 && owner.dead > owner.lists.size() / 2) {
     std::vector<peach_node> lists;
     lists.reserve(owner.lists.size() - owner.dead);
-    for (Entry& entry : entries_) {
-      if (entry.owner != owner.id || !entry.handle) continue;
+    const auto compact = [&](Listing& listing) {
       const auto first = static_cast<uint32_t>(lists.size());
-      lists.insert(lists.end(), owner.lists.begin() + entry.first,
-                   owner.lists.begin() + entry.first + entry.count);
-      entry.first = first;
-    }
+      lists.insert(lists.end(), owner.lists.begin() + listing.first,
+                   owner.lists.begin() + listing.first + listing.count);
+      listing.first = first;
+    };
+    for (Entry& entry : entries_)
+      if (entry.owner == owner.id && entry.handle) compact(entry.listing);
+    for (auto& [_, listing] : owner.replaced) compact(listing);
     owner.lists.swap(lists);
     owner.dead = 0;
   }
@@ -1250,13 +1254,6 @@ uint32_t ScenePublisher::route(uint64_t publisher, std::string_view name, Route 
       return 0;
   }
   return 0;
-}
-
-const ScenePublisher::Entry* ScenePublisher::ownerEntry(peach_node node, uint32_t owner) const {
-  const auto slot = uint32_t(node);
-  if (slot >= entries_.size()) return nullptr;
-  const auto& entry = entries_[slot];
-  return entry.handle == node && entry.owner == owner ? &entry : nullptr;
 }
 
 void ScenePublisher::snapshot(SnapshotWriter& out) const {
