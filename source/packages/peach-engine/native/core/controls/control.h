@@ -118,6 +118,7 @@ const peach_device& device();
 
 bool valid(uint32_t kind, size_t fields);
 enum class PanAxis : uint8_t { horizontal, vertical, free };
+enum class SheetTouch : uint8_t { block, share, none };
 
 struct GuestControl {
   uint32_t kind;
@@ -129,6 +130,7 @@ struct GuestControl {
   void (*reset)();
   PanAxis panAxis = PanAxis::horizontal;
   bool (*canStartDeferredPan)(int slot, double translation) = nullptr;
+  SheetTouch (*sheetTouch)(peach_node, double x, double y) = nullptr;
   bool defersRemoval() const;
 };
 

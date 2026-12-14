@@ -297,8 +297,7 @@ class GlassPrograms {
             program.ops[2].kind != MaterialEnd) return nullptr;
         const auto& op = program.ops[1];
         const double* v = op.values.data();
-        if (v[5] != 0 || v[21] != 0 || v[53] != 0 ||
-            v[peach_glass_input::kUIKitHasInk] != 1) return nullptr;
+        if (v[5] != 0 || v[21] != 0 || v[53] != 0) return nullptr;
         rect[0] = op.x;
         rect[1] = op.y;
         rect[2] = op.fixed ? op.w : program.w + op.w;

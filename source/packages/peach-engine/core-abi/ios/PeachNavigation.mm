@@ -23,9 +23,11 @@ using peach_container::StackHeader;
 using peach_container::StackHeaderItem;
 using peach_container::StackRoute;
 
-static NSInteger routeStatusBarHiddenOverrides, routeWindowOverrides;
+static NSInteger routeOverrides, routeStatusBarHiddenOverrides, routeWindowOverrides;
 
 static void countRouteOverrides(const peach_container::StackWindowTraits& traits, NSInteger delta) {
+  if (traits == peach_container::StackWindowTraits{}) return;
+  routeOverrides += delta;
   if (traits.statusBarHidden) routeStatusBarHiddenOverrides += delta;
   if (traits.orientation || traits.autoHideHomeIndicator) routeWindowOverrides += delta;
 }
@@ -149,6 +151,7 @@ static PeachRouteController* routeWithTrait(UIViewController* owner, NSString* n
 }
 
 NSNumber* PeachRouteWindowTrait(UIViewController* owner, NSString* name) {
+  if (!routeOverrides) return nil;
   if (!routeStatusBarHiddenOverrides && [name isEqualToString:@"statusBarHidden"]) return nil;
   const BOOL windowTrait = [name isEqualToString:@"orientation"] || [name isEqualToString:@"autoHideHomeIndicator"];
   if (windowTrait && !routeWindowOverrides) return nil;
@@ -185,6 +188,8 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
   UIWindow* window = owner.viewIfLoaded.window;
   UIViewController* root = window.rootViewController;
   if (!root) return;
+  NSDictionary* previous = objc_getAssociatedObject(window, &kPeachAppliedWindowTraitsKey);
+  if (!routeOverrides && !previous) return;
   UIViewController* presented = root;
   while (presented.presentedViewController && !presented.presentedViewController.isBeingDismissed)
     presented = presented.presentedViewController;
@@ -192,7 +197,6 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
   id statusBarHidden = PeachRouteWindowTrait(presented, @"statusBarHidden") ?: NSNull.null;
   NSNumber* autoHide = PeachRouteWindowTrait(root, @"autoHideHomeIndicator") ?: @NO;
   id orientations = PeachRouteWindowTrait(root, @"orientation") ?: NSNull.null;
-  NSDictionary* previous = objc_getAssociatedObject(window, &kPeachAppliedWindowTraitsKey);
   NSNumber* presentedPtr = @((unsigned long long)(uintptr_t)presented);
   const BOOL presentedChanged = previous && ![previous[@"presented"] isEqual:presentedPtr];
   const BOOL hasStatusBar = statusBarStyle != NSNull.null || statusBarHidden != NSNull.null ||
@@ -206,13 +210,13 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
     (previous && previous[@"orientation"] != NSNull.null);
   const BOOL orientationChanged = hasOrientation && (!previous || presentedChanged ||
     ![previous[@"orientation"] isEqual:orientations]);
-  objc_setAssociatedObject(window, &kPeachAppliedWindowTraitsKey, @{
+  objc_setAssociatedObject(window, &kPeachAppliedWindowTraitsKey, routeOverrides ? @{
     @"style": statusBarStyle,
     @"hidden": statusBarHidden,
     @"autoHide": autoHide,
     @"orientation": orientations,
     @"presented": presentedPtr,
-  }, OBJC_ASSOCIATION_COPY_NONATOMIC);
+  } : nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
   if (statusBarChanged) {
     void (^updateStatusBar)(void) = ^{
       [root setNeedsStatusBarAppearanceUpdate];

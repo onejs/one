@@ -160,7 +160,8 @@ bool peach_core_impl::nodeRendered(const DomTree& tree, int slot) {
   return true;
 }
 
-peach_rect peach_core_impl::projectNodeBox(const DomTree& tree, int slot, peach_rect box, int stop) {
+peach_rect peach_core_impl::projectNodeBox(const DomTree& tree, int slot, peach_rect box, int stop,
+                                           bool ignorePresentation) {
   double corners[4][2] = {{box.x, box.y}, {box.x + box.width, box.y},
                           {box.x, box.y + box.height}, {box.x + box.width, box.y + box.height}};
   const int container = tree.container();
@@ -169,7 +170,8 @@ peach_rect peach_core_impl::projectNodeBox(const DomTree& tree, int slot, peach_
   for (int at = slot; at >= 0 && at != container && at != stop;) {
     const auto* d = tree.doubles(at);
     const int flags = tree.integers(at)[kFlags];
-    if (flags & kTransform) {
+    const bool presentation = ignorePresentation && (flags & kPresentationLayerTransform);
+    if (!presentation && (flags & kTransform)) {
       if (!transformed) {
         for (auto& [cx, cy] : corners) {
           cx += ox;
@@ -192,7 +194,7 @@ peach_rect peach_core_impl::projectNodeBox(const DomTree& tree, int slot, peach_
         cy = (m[3] * cx + m[4] * cy + m[5]) / w;
         cx = px;
       }
-    } else {
+    } else if (!presentation) {
       ox += d[kTranslateX];
       oy += d[kTranslateY];
     }
@@ -226,8 +228,8 @@ peach_rect peach_core_impl::projectNodeBox(const DomTree& tree, int slot, peach_
   return {left, top, right - left, bottom - top};
 }
 
-peach_rect peach_core_impl::nodeClientRect(const DomTree& tree, int slot) {
-  return projectNodeBox(tree, slot, localBox(slot, tree.doubles(slot)));
+peach_rect peach_core_impl::nodeClientRect(const DomTree& tree, int slot, bool ignorePresentation) {
+  return projectNodeBox(tree, slot, localBox(slot, tree.doubles(slot)), -1, ignorePresentation);
 }
 
 peach_rect peach_core_impl::nodeClientRectIn(const DomTree& tree, int slot, int stop) {

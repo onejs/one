@@ -16,6 +16,7 @@ bool parseReactColor(std::string_view token, float outRgba[4]);
 bool parseStyleColor(std::string_view token, float outRgba[4]);
 void hslToRgb(double hueDegrees, double saturation, double lightness, float outRgb[3]);
 double linearFromSrgb(double channel);
+std::array<double, 3> srgbToOklab(const float rgb[3]);
 std::array<double, 3> oklabToSrgb(double lightness, double a, double b, bool clampGamut = true);
 void oklabToSrgb(double lightness, double a, double b, float outRgb[3], bool clampGamut = true);
 

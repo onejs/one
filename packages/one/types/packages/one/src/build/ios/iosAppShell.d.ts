@@ -89,6 +89,7 @@ export declare function installIOSAppFramework({ source, name, bundle, output, }
 }): void;
 export declare function installIOSAppDeferredFrameworks(sources: string[], bundle: string, output: string): void;
 export declare function compileIOSAppImageTool(output: string): string;
+export declare function iosAppShellKey(app: NativeAppManifest | undefined, root: string): string;
 export declare function buildIOSAppResources({ app, expoFonts, root, bundle, output, sdk, deploymentTarget, toolchainKey, imageTool, }: {
     app?: NativeAppManifest;
     expoFonts?: string[];

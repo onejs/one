@@ -1567,13 +1567,18 @@ void peach_box_clip_difference(SkCanvas* canvas, double x, double y, double w, d
 void peach_box_cached_outer_shadow(
         SkCanvas* canvas, float r, float g, float b, float a, double squircle, double sigma,
         double sx, double sy, double sw, double sh, double stl, double str, double sbr,
-        double sbl, const SkPixmap* composite) {
+        double sbl, const SkPixmap* composite, int motion, double divisor) {
     if (sw <= 0 || sh <= 0) return;
     double grid = 1.0;
-    const double limit = sigma > 8 ? 8 : sigma > 4 ? 4 : 2;
-    while (sigma > limit) {
-        grid /= 2;
-        sigma /= 2;
+    if (motion && divisor > 0) {
+        grid = 1.0 / std::max(1.0, divisor);
+        sigma = std::round(sigma * grid * 2.0) / 2.0;
+    } else {
+        const double limit = sigma > 8 ? 8 : sigma > 4 ? 4 : 2;
+        while (sigma > limit) {
+            grid /= 2;
+            sigma /= 2;
+        }
     }
     if (static_cast<double>(static_cast<float>(sigma)) <= 0.6) sigma = 0;
     if (grid != 1.0) {
@@ -1582,7 +1587,7 @@ void peach_box_cached_outer_shadow(
     }
     drawShadowMask9Patch(canvas, r, g, b, a, squircle, sigma, sx * grid, sy * grid, sw * grid,
                          sh * grid, {stl * grid, str * grid, sbr * grid, sbl * grid},
-                         0, 0, 0, composite);
+                         0, 0, motion, composite);
     if (grid != 1.0) canvas->restore();
 }
 

@@ -539,9 +539,9 @@ public final class OneNotificationsCenter: NSObject, UNUserNotificationCenterDel
     completion(Int(options.rawValue))
   }
 
-  // c++ interop (which nitro needs) imports this requirement's options
-  // block as (Int) -> Void; any other type leaves the method unbound and ios
-  // never calls it.
+  // c++ interop imports the options block as Int. bind the selector explicitly
+  // so a Swift overlay using the option set also sees the optional delegate.
+  @objc(userNotificationCenter:willPresentNotification:withCompletionHandler:)
   public func userNotificationCenter(
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (Int) -> Void

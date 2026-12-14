@@ -866,6 +866,12 @@ enum DrawnStatus { kDrawnUnplaced = 0, kDrawnPlaced = 1, kDrawnNoOutline = -1, k
 
 // whether the filter is metal shader effects alone
 bool metalFilterOnly(int slot) {
+    const auto& ops = peach_style_store::effectRecord(slot).filterOps;
+    if (!ops.empty()) {
+        for (const auto& op : ops)
+            if (static_cast<int>(op[0]) != peach_filter_ops::kMetal) return false;
+        return true;
+    }
     const auto& filter = peach_paint::policyStyle(slot, "_filter");
     if (filter.kind != peach_paint::kArray) return false;
     for (const auto& op : filter.elements)
@@ -892,11 +898,24 @@ int growDrawnBounds(DrawnBounds& bounds, int slot, double x, double y, double dp
         if (ink[2] > 0 && ink[3] > 0) bounds.grow(x + ink[0], y + ink[1], ink[2], ink[3]);
         return kDrawnPlaced;
     }
-    if (policyKind(slot, "svg-root") && nodeProps(slot).get("sfSymbolImage").truthy()) {
-        const auto content = peach_svg::symbolContent(slot, paintDevice.scale, x, y);
-        if (!content) return kDrawnNoSymbol;
-        bounds.grow((*content)[0], (*content)[1], (*content)[2], (*content)[3]);
-        return kDrawnPlaced;
+    if (policyKind(slot, "svg-root")) {
+        if (nodeProps(slot).get("sfSymbolImage").truthy()) {
+            const auto content = peach_svg::symbolContent(slot, paintDevice.scale, x, y);
+            if (!content) return kDrawnNoSymbol;
+            bounds.grow((*content)[0], (*content)[1], (*content)[2], (*content)[3]);
+            return kDrawnPlaced;
+        }
+        const auto& facts = styleFacts(slot);
+        const auto* gx = facts.key(paintField("sfSymbolGlyphX"));
+        const auto* gy = facts.key(paintField("sfSymbolGlyphY"));
+        const auto* gw = facts.key(paintField("sfSymbolGlyphWidth"));
+        const auto* gh = facts.key(paintField("sfSymbolGlyphHeight"));
+        if (gx && gy && gw && gh && gx->value.kind == kNumber && gy->value.kind == kNumber &&
+            gw->value.kind == kNumber && gh->value.kind == kNumber &&
+            gw->value.number > 0 && gh->value.number > 0) {
+            bounds.grow(x + gx->value.number, y + gy->value.number, gw->value.number, gh->value.number);
+            return kDrawnPlaced;
+        }
     }
     const bool clips = paintClips(slot);
     if (!policyKind(slot, "view") && !policyKind(slot, "portal-view")) {

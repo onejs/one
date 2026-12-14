@@ -91,6 +91,7 @@ export type OneProfilerStall = {
     route: string;
     idle: boolean;
     nativeStack: string[];
+    mainCpuShare?: number;
     jsSamples?: number;
     topJsFunctions?: OneProfilerTelemetryFunctionEntry[];
 };

@@ -555,6 +555,11 @@ export function Root({
         const dimmed = dim()
         layoutSheet(true)
         enterSheet(from, dimmed)
+      } else {
+        // card or cover reopened while its exit transition was still running
+        void animationsFinished(dialog).then(() => {
+          if (run === generation.current) latest.current.onOpenChangeComplete?.(true)
+        })
       }
       return () => {
         sheetEnteringRef.current = false
@@ -579,11 +584,8 @@ export function Root({
             : triggerRef.current
         target?.focus({ preventScroll: true })
       }
-      void animationsFinished(dialog).then(() => {
-        if (run !== generation.current) return
-        setMounted(false)
-        latest.current.onOpenChangeComplete?.(false)
-      })
+      setMounted(false)
+      latest.current.onOpenChangeComplete?.(false)
     }
     const popup = popupRef.current
     if (sheet && scroller && popup && dialog.open) {
@@ -608,6 +610,14 @@ export function Root({
         return
       }
       endEditing(dialog, popup)
+    } else if (!sheet && dialog.open && !reducedMotion) {
+      // keep the dialog in the top layer until its backdrop and popup exit
+      // transitions finish; WebKit drops top-layer elements to display:none
+      // immediately on dialog.close(), skipping exit animations
+      if (popup) void getComputedStyle(popup).opacity
+      if (backdrop) void getComputedStyle(backdrop).opacity
+      void animationsFinished(dialog).then(close)
+      return
     }
     close()
   }, [open, mounted, layoutSheet, followScroll, tintToolbar, show])
@@ -958,7 +968,7 @@ export function Viewport({
           style: {
             ...VIEWPORT_STYLE,
             ...sheetInsetStyle(context.inset),
-            pointerEvents: context.modal ? undefined : 'none',
+            pointerEvents: !context.open || !context.modal ? 'none' : undefined,
           },
           ...attributes(context),
           ...nestingAttributes(context),
@@ -992,7 +1002,8 @@ function outsidePress(
     },
     onClick: (event: MouseEvent<HTMLElement>) => {
       const began = pressesInsidePanel.delete(event.currentTarget)
-      if (pressesClosingPopup.delete(event.currentTarget) || began) return
+      if (!context.open || pressesClosingPopup.delete(event.currentTarget) || began)
+        return
       const { target } = event
       if (target instanceof Node && panel?.(event.currentTarget)?.contains(target)) return
       context.requestClose('outside-press', event.nativeEvent)

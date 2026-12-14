@@ -246,6 +246,9 @@ function parseStall(value: unknown): OneProfilerStall | null {
     route: str(value.route),
     idle: value.idle === true,
     nativeStack: parseFrames(value.nativeStack),
+    ...(typeof value.mainCpuShare === 'number'
+      ? { mainCpuShare: value.mainCpuShare }
+      : {}),
     ...(typeof value.jsSamples === 'number'
       ? {
           jsSamples: value.jsSamples,

@@ -1,5 +1,6 @@
 import { type ReactElement, type ReactNode, type RefObject } from 'react';
 import { type PartProps } from "../parts.js";
+import { type GlideFrom } from "./glide.js";
 import { type PopoverEngine, type PopupSide } from "./popover.js";
 import { PopupHandle, type PopupRootEvents, type PopupSnapshot, type PopupStore } from "./popupHandle.js";
 type Previous = {
@@ -13,7 +14,7 @@ export type SharedPopup<Payload, Events extends PopupRootEvents> = {
     store: PopupStore<Payload, Events>;
     snapshot: PopupSnapshot<Payload>;
     previous: Previous | null;
-    moveTo: (id: string, show: () => void, from?: HTMLElement | null) => void;
+    moveTo: (id: string, show: () => void, from?: HTMLElement | null, fromSnapshot?: GlideFrom | null) => void;
     registerViewport: (capture: () => Previous | null) => () => void;
     popupElement: RefObject<HTMLElement | null>;
 };

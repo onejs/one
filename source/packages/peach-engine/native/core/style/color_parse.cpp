@@ -399,6 +399,19 @@ void hslToRgb(double hDeg, double s01, double l01, float outRgb[3]) {
   outRgb[2] = clamp01(hueToRgb(p, q, h - 1.0 / 3.0));
 }
 
+std::array<double, 3> srgbToOklab(const float rgba[3]) {
+  const double lr = linearFromSrgb(rgba[0]);
+  const double lg = linearFromSrgb(rgba[1]);
+  const double lb = linearFromSrgb(rgba[2]);
+  double l = std::cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+  double m = std::cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+  double s = std::cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+  const double lightness = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+  const double a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const double b = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  return {lightness, a, b};
+}
+
 std::array<double, 3> oklabToSrgb(double l, double a, double b, bool clampGamut) {
   double l_ = l + 0.3963377774 * a + 0.2158037573 * b;
   double m_ = l - 0.1055613458 * a - 0.0638541728 * b;

@@ -160,13 +160,17 @@ struct Cache {
   };
   Proposal proposals[kCacheEntries];
   Size sizes[kCacheEntries];
+  Proposal contentProposals[4];
+  Size contentSizes[4];
   uint8_t count = 0;
   uint8_t next = 0;
+  uint8_t contentCount = 0;
+  uint8_t contentNext = 0;
   uint8_t guides = 0xff;
   ListMargins listMargins;
   Size container{NAN, NAN};
   PlacedState placed;
-  void clear() { count = next = 0; guides = 0xff; placed.valid = false; }
+  void clear() { count = next = contentCount = contentNext = 0; guides = 0xff; placed.valid = false; }
 };
 
 struct GridTrack {

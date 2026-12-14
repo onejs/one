@@ -1,4 +1,4 @@
-import { animationsFinished } from './transitions'
+import type { PopupSide } from './popover'
 
 export type Point = { x: number; y: number }
 
@@ -37,9 +37,13 @@ export function untransformedRect(
   const [a = 1, d = 1, e = 0, f = 0] =
     m.length === 16 ? [m[0], m[5], m[12], m[13]] : [m[0], m[3], m[4], m[5]]
   const [ox = 0, oy = 0] = numbers(style.transformOrigin)
+  const left = rect.left - tx - scaleX * e - ox * (1 - scaleX * a)
+  const top = rect.top - ty - scaleY * f - oy * (1 - scaleY * d)
   return {
-    left: rect.left - tx - scaleX * e - ox * (1 - scaleX * a),
-    top: rect.top - ty - scaleY * f - oy * (1 - scaleY * d),
+    left,
+    top,
+    right: left + width,
+    bottom: top + height,
     width,
     height,
   }
@@ -65,9 +69,56 @@ export function transformOrigin(element: HTMLElement, anchor: Element) {
   element.style.setProperty('--transform-origin', `${originX}px ${originY}px`)
 }
 
+// places an arrow on the popup's edge facing its trigger, clamped clear of
+// rounded corners. reads both boxes synchronously so there is no async frame
+// skew during a glide or initial open.
+export function positionPopupArrow(
+  popup: HTMLElement,
+  trigger: Element,
+  arrow: HTMLElement,
+  side: PopupSide,
+) {
+  const style = getComputedStyle(popup)
+  const rtl = style.direction === 'rtl'
+  const inline = side === 'inline-start' || side === 'inline-end'
+  const near =
+    side === 'bottom' ? true : side === 'top' ? false : (side === 'inline-end') !== rtl
+  const laidOut = laidOutRect(popup)
+  const size = inline ? arrow.offsetHeight : arrow.offsetWidth
+  // beforetoggle fires before :popover-open lays the popup out (0x0 box); skip
+  // until the element has geometry so we never compute an offset against (0, 0).
+  if (laidOut.width <= 0 || laidOut.height <= 0 || size <= 0) return
+  const center = rectCenter(laidOut)
+  const target = centerOf(trigger)
+  const offset = inline ? target.y - center.y : target.x - center.x
+  const corner = (vertical: 'top' | 'bottom', horizontal: 'left' | 'right') =>
+    parseFloat(style.getPropertyValue(`border-${vertical}-${horizontal}-radius`)) || 0
+  const start = inline
+    ? corner('top', near ? 'left' : 'right')
+    : corner(near ? 'top' : 'bottom', 'left')
+  const end = inline
+    ? corner('bottom', near ? 'left' : 'right')
+    : corner(near ? 'top' : 'bottom', 'right')
+  for (const inset of ['top', 'right', 'bottom', 'left'])
+    arrow.style.removeProperty(inset)
+  arrow.style.setProperty(
+    inline ? 'top' : 'left',
+    `clamp(${start}px, calc(50% + ${offset - size / 2}px), calc(100% - ${size + end}px))`,
+  )
+  arrow.style.setProperty(
+    inline ? (near ? 'left' : 'right') : near ? 'top' : 'bottom',
+    '0',
+  )
+  const half = near ? '-50%' : '50%'
+  arrow.style.setProperty('position', 'absolute')
+  arrow.style.setProperty('rotate', '45deg')
+  arrow.style.setProperty('translate', inline ? `${half} 0` : `0 ${half}`)
+  arrow.style.removeProperty('visibility')
+}
+
 // a popup's place and size as drawn, read before it moves to another anchor, and
 // its offset from the anchor it leaves
-type GlideFrom = Point & { width: string; height: string; offset?: Point }
+export type GlideFrom = Point & { width: string; height: string; offset?: Point }
 
 export function glideFrom(element: HTMLElement, anchor?: Element | null): GlideFrom {
   const style = getComputedStyle(element)
@@ -81,13 +132,55 @@ export function glideFrom(element: HTMLElement, anchor?: Element | null): GlideF
   }
 }
 
-const runs = new WeakMap<HTMLElement, number>()
+function splitCssList(value: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i]
+    if (ch === '(') depth += 1
+    else if (ch === ')') depth = Math.max(0, depth - 1)
+    else if (ch === ',' && depth === 0) {
+      parts.push(value.slice(start, i).trim())
+      start = i + 1
+    }
+  }
+  const tail = value.slice(start).trim()
+  if (tail) parts.push(tail)
+  return parts
+}
 
-// moves a popup that was just laid out at its new anchor back to where it was
-// drawn, then lets go, so the app's css transition on `translate` carries it
-// over. `--popup-width` and `--popup-height` hold the old size and then the new
-// one while it moves, for css that animates `width: var(--popup-width, auto)`,
-// and are removed once the motion ends
+function parseDurationMs(value: string | undefined): number {
+  if (!value) return 0
+  const trimmed = value.trim()
+  if (trimmed.endsWith('ms')) return parseFloat(trimmed) || 0
+  if (trimmed.endsWith('s')) return (parseFloat(trimmed) || 0) * 1000
+  return 0
+}
+
+function transitionSpec(
+  computed: CSSStyleDeclaration,
+  property: string,
+): { duration: number; easing: string } | null {
+  const props = splitCssList(computed.transitionProperty)
+  if (props.length === 0) return null
+  const index = props.lastIndexOf(property)
+  const match = index >= 0 ? index : props.lastIndexOf('all')
+  if (match < 0) return null
+  const durations = splitCssList(computed.transitionDuration)
+  const easings = splitCssList(computed.transitionTimingFunction)
+  const duration = parseDurationMs(durations[match % durations.length])
+  if (duration <= 0) return null
+  const easing = easings[match % easings.length] || 'ease'
+  return { duration, easing }
+}
+
+const runs = new WeakMap<HTMLElement, number>()
+const activeGlides = new WeakMap<HTMLElement, Animation[]>()
+
+// glides a popup laid out at its new anchor from where it was drawn, using
+// WAAPI with the duration and curve declared on the element's CSS transitions
+// so repeated handovers animate reliably in both Chromium and WebKit.
 export function glide(
   element: HTMLElement,
   from: GlideFrom,
@@ -95,17 +188,17 @@ export function glide(
 ): Promise<boolean> {
   const run = (runs.get(element) ?? 0) + 1
   runs.set(element, run)
+  const prior = activeGlides.get(element)
+  if (prior) {
+    for (const animation of prior) animation.cancel()
+    activeGlides.delete(element)
+  }
   const { style } = element
-  const transition = style.transition
-  style.transition = 'none'
-  style.translate = 'none'
   style.removeProperty('--popup-width')
   style.removeProperty('--popup-height')
   const computed = getComputedStyle(element)
   const width = computed.width
   const height = computed.height
-  style.setProperty('--popup-width', from.width)
-  style.setProperty('--popup-height', from.height)
   // chrome lays a popup out against a new anchor in a scrolled container as if
   // unscrolled until its next frame, so a popup leaving another anchor starts from
   // the same offset at this one instead of where it reads as laid out
@@ -114,16 +207,35 @@ export function glide(
     at && from.offset
       ? { x: at.x + from.offset.x, y: at.y + from.offset.y }
       : centerOf(element)
-  style.translate = `${from.x - to.x}px ${from.y - to.y}px`
-  void computed.translate
-  style.transition = transition
-  style.translate = ''
-  style.setProperty('--popup-width', width)
-  style.setProperty('--popup-height', height)
-  return animationsFinished(element).then(() => {
-    if (runs.get(element) !== run) return false
-    style.removeProperty('--popup-width')
-    style.removeProperty('--popup-height')
-    return true
-  })
+  const dx = from.x - to.x
+  const dy = from.y - to.y
+  const animations: Animation[] = []
+  if (typeof element.animate === 'function') {
+    const moveSpec = transitionSpec(computed, 'translate')
+    if (moveSpec && (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5)) {
+      animations.push(
+        element.animate(
+          [{ translate: `${dx}px ${dy}px` }, { translate: '0px 0px' }],
+          moveSpec,
+        ),
+      )
+    }
+    const widthSpec = transitionSpec(computed, 'width')
+    if (widthSpec && from.width !== width) {
+      animations.push(element.animate([{ width: from.width }, { width }], widthSpec))
+    }
+    const heightSpec = transitionSpec(computed, 'height')
+    if (heightSpec && from.height !== height) {
+      animations.push(element.animate([{ height: from.height }, { height }], heightSpec))
+    }
+  }
+  if (animations.length === 0) return Promise.resolve(true)
+  activeGlides.set(element, animations)
+  return Promise.allSettled(animations.map((animation) => animation.finished)).then(
+    () => {
+      if (runs.get(element) !== run) return false
+      activeGlides.delete(element)
+      return true
+    },
+  )
 }

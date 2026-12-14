@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -185,6 +186,17 @@ export function distributeMacApp(
     // runner-toolchain-platform: darwin
     execFileSync('ditto', [bundle, join(volume, basename(bundle))])
     symlinkSync('/Applications', join(volume, 'Applications'))
+    // apfs needs room for copy transactions beyond the final file sizes
+    const files = new Bun.Glob('**/*').scanSync({
+      cwd: volume,
+      dot: true,
+      onlyFiles: true,
+      followSymlinks: false,
+    })
+    let bytes = 0
+    for (const path of files)
+      bytes += Math.ceil(statSync(join(volume, path)).size / 4096) * 4096
+    const sizeMiB = Math.ceil((bytes * 1.1) / 1024 ** 2) + 64
     // runner-toolchain-platform: darwin
     execFileSync(
       'hdiutil',
@@ -192,6 +204,8 @@ export function distributeMacApp(
         'create',
         '-srcfolder',
         volume,
+        '-size',
+        `${sizeMiB}m`,
         '-volname',
         name,
         '-fs',

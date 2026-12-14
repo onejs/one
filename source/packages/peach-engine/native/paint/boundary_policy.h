@@ -38,6 +38,7 @@ struct PaintPolicyContext {
     bool usesLegacyShadows() const { return !android; }
 };
 inline PaintPolicyContext policyContext;
+bool setGlassAppearance(double tint, bool reduceTransparency, bool increaseContrast);
 int walkPinnedColorScheme();
 bool effectiveDark();
 void syncPaintContext();

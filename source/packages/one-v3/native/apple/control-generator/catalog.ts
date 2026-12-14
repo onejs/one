@@ -1656,6 +1656,7 @@ export const components = [
       initial: { indexDisplayMode: '"automatic"' },
       modifiers: [
         '.tabViewStyle(.page(indexDisplayMode: oneNativeSDKValuePageTabViewStyleIndexDisplayMode(@indexDisplayMode, "Pager.indexDisplayMode")))',
+        '.animation(.default, value: model.controlled.value)',
       ],
       layout: 'container',
       scheme: true,

@@ -1441,11 +1441,10 @@ void peach_core_impl::layersProjectedPlacementChanged(peach_core* core, int slot
   if (!stream) return;
   if (size_t(slot) < stream->entries.size()) {
     const auto& entry = stream->entries[slot];
-    if (entry.emitted && entry.node == core->table->handle(slot) && entry.projected) {
+    // the host needs the shape of every inherited clip even when the offset is unchanged.
+    if (entry.emitted && entry.projected && !entry.projectedClip && entry.node == core->table->handle(slot)) {
       const auto placement = peach_paint::projectedPlacement(slot);
-      // the host also reads the shape of every inherited clip.
-      if (!placement.clips && !entry.projectedClip &&
-          placement.x == entry.projectedX && placement.y == entry.projectedY) return;
+      if (!placement.clips && placement.x == entry.projectedX && placement.y == entry.projectedY) return;
     }
   }
   layersChanged(core, slot);

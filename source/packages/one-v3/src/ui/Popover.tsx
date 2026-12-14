@@ -597,6 +597,7 @@ export function Arrow(props: PartProps<PopupState>) {
     {
       ...stateAttributes({ side: popover.side, align: popover.align }),
       ref: setArrow,
+      style: { position: 'absolute', pointerEvents: 'none', rotate: '45deg' },
       'aria-hidden': true,
     },
     props,

@@ -29,6 +29,16 @@
   position-try-fallbacks: none !important;
 }
 
+/* keeps a closing popover drawn through its exit in browsers without CSS overlay transitions */
+@supports not (overlay: auto) {
+  [data-one-exiting]:not(:popover-open) {
+    display: block !important;
+    position: fixed !important;
+    z-index: 2147483647 !important;
+    pointer-events: none !important;
+  }
+}
+
 /* a sheet menu shows only its deepest open page (ui/Menu.tsx Popup) */
 [data-one-sheet-page]:has(~ [data-one-sheet-pages] > [data-one-sheet-page]),
 [data-one-sheet-pages] > [data-one-sheet-page]:has(~ [data-one-sheet-page]) {

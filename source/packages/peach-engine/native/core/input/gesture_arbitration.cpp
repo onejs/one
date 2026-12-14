@@ -78,7 +78,7 @@ bool Arbitrator::upsert(Graph incoming, Callbacks& callbacks) {
     suppressed_.erase(tag);
     visible_.erase(tag);
     pointers_.erase(tag);
-    policy_.erase(tag);
+    policies_.erase(tag);
     uikit_.erase(tag);
     uikit_pending_.erase(tag);
   }
@@ -134,7 +134,7 @@ void Arbitrator::drop(int tag, Callbacks& callbacks) {
   suppressed_.erase(tag);
   last_event_.erase(tag);
   pointers_.erase(tag);
-  policy_.erase(tag);
+  policies_.erase(tag);
   coexists_.erase(tag);
   uikit_.erase(tag);
   uikit_pending_.erase(tag);
@@ -173,7 +173,7 @@ void Arbitrator::clear() {
   suppressed_.clear();
   last_event_.clear();
   pointers_.clear();
-  policy_.clear();
+  policies_.clear();
   coexists_.clear();
   uikit_.clear();
   uikit_pending_.clear();
@@ -192,7 +192,7 @@ void Arbitrator::clear_owner(const Owner& owner) {
       suppressed_.erase(tag);
       last_event_.erase(tag);
       pointers_.erase(tag);
-      policy_.erase(tag);
+      policies_.erase(tag);
       coexists_.erase(tag);
       uikit_.erase(tag);
       uikit_pending_.erase(tag);
@@ -211,8 +211,7 @@ void Arbitrator::handle(const EventRef& event, Callbacks& callbacks) {
     handle_uikit(event, callbacks);
     return;
   }
-  const Policy* policy = policy_.find(tag);
-  if (policy && policy->target_actions) {
+  if (policy_for(tag).target_actions) {
     callbacks.emit(event, -1);
     return;
   }
@@ -301,8 +300,16 @@ void Arbitrator::set_tracked_pointers(int tag, const std::vector<int>& pointers)
 
 const std::vector<int>* Arbitrator::tracked_pointers(int tag) const { return pointers_.find(tag); }
 
+Policy Arbitrator::policy_for(int tag) const {
+  const auto found = policies_.find(tag);
+  return found == policies_.end() ? Policy{} : found->second;
+}
+
 void Arbitrator::configure(int tag, const Policy& policy) {
-  policy_.set(tag, policy);
+  if (policy == Policy{})
+    policies_.erase(tag);
+  else
+    policies_.insert_or_assign(tag, policy);
   if (policy.target_actions) {
     visible_.erase(tag);
     pending_.erase(tag);
@@ -573,10 +580,10 @@ bool Arbitrator::same_owner(int a, int b) const {
 }
 
 bool Arbitrator::common_pointers(int a, int b) const {
-  const Policy* first_policy = policy_.find(a);
-  const Policy* second_policy = policy_.find(b);
-  if ((first_policy && first_policy->target_actions) || (second_policy && second_policy->target_actions)) return false;
-  if ((first_policy && first_policy->hover) != (second_policy && second_policy->hover)) return false;
+  const Policy first_policy = policy_for(a);
+  const Policy second_policy = policy_for(b);
+  if (first_policy.target_actions || second_policy.target_actions || first_policy.hover != second_policy.hover)
+    return false;
   const std::vector<int>* first = pointers_.find(a);
   const std::vector<int>* second = pointers_.find(b);
   if (!first || !second) return false;
@@ -616,35 +623,26 @@ bool Arbitrator::active_winner_against(int tag) const {
 }
 
 bool Arbitrator::native_view_interruptible(const Policy& native_view, int other) const {
-  if (!native_view.disallow_interruption) return true;
-  const Policy* policy = policy_.find(other);
-  return native_view.yields_to_continuous && policy && policy->continuous;
+  return !native_view.disallow_interruption || (native_view.yields_to_continuous && policy_for(other).continuous);
 }
 
 bool Arbitrator::coexists_with_active_native(int candidate, int native_tag) const {
-  const Policy* policy = policy_.find(native_tag);
-  return policy && policy->native_view && coexists_.has(candidate) && !has_blocking_relation(candidate, native_tag);
+  return coexists_.has(candidate) && !has_blocking_relation(candidate, native_tag);
 }
 
 bool Arbitrator::active_blocks_beginning(int active, int candidate) const {
-  const Policy* policy = policy_.find(active);
-  if (policy && policy->native_view) {
+  const Policy policy = policy_for(active);
+  if (policy.native_view) {
     if (coexists_with_active_native(candidate, active)) return false;
-    return !native_view_interruptible(*policy, candidate);
+    return !native_view_interruptible(policy, candidate);
   }
-  const Policy* candidate_policy = policy_.find(candidate);
-  return !(candidate_policy && candidate_policy->native_view);
+  return !policy_for(candidate).native_view;
 }
 
-bool Arbitrator::should_cancel_active(int loser, int winner) const {
-  const Policy* loser_policy = policy_.find(loser);
-  if (loser_policy && loser_policy->native_view) return native_view_interruptible(*loser_policy, winner);
-  const Policy* winner_policy = policy_.find(winner);
-  if (winner_policy && winner_policy->native_view) {
-    if (coexists_with_active_native(loser, winner)) return false;
-    return !native_view_interruptible(*winner_policy, loser);
-  }
-  return true;
+bool Arbitrator::should_cancel_active(int loser, int winner, const Policy& winner_policy) const {
+  const Policy loser_policy = policy_for(loser);
+  if (loser_policy.native_view) return native_view_interruptible(loser_policy, winner);
+  return !winner_policy.native_view || !native_view_interruptible(winner_policy, loser);
 }
 
 std::vector<int> Arbitrator::blockers_for(int tag) const {
@@ -677,8 +675,7 @@ std::vector<int> Arbitrator::blockers_for(int tag) const {
   }
   blockers.erase(std::remove_if(blockers.begin(), blockers.end(),
                                 [&](int blocker) {
-                                  const Policy* policy = policy_.find(blocker);
-                                  return simultaneous(tag, blocker) || (policy && policy->target_actions);
+                                  return simultaneous(tag, blocker) || policy_for(blocker).target_actions;
                                 }),
                  blockers.end());
   return blockers;
@@ -737,10 +734,12 @@ void Arbitrator::cancel_competing(int winner, const EventRef& event, Callbacks& 
         losers.push_back(entry.first);
   }
   for (int loser : losers) {
-    if (simultaneous(winner, loser) || suppressed_.has(loser) || coexists_with_active_native(loser, winner)) continue;
+    if (simultaneous(winner, loser) || suppressed_.has(loser)) continue;
+    const Policy winner_policy = policy_for(winner);
+    if (winner_policy.native_view && coexists_with_active_native(loser, winner)) continue;
     const int state = visible_or(loser, kUndetermined);
     if (terminal(state)) continue;
-    if (state == kActive && !should_cancel_active(loser, winner)) continue;
+    if (state == kActive && !should_cancel_active(loser, winner, winner_policy)) continue;
     // a waiter keeps advancing while its events are buffered; unless it was
     // already visible ACTIVE, its next ACTIVE waits for this winner's end
     if (state != kActive && contains(blockers_for(loser), winner)) continue;

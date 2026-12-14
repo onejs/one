@@ -15,6 +15,7 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { renderPart, stateAttributes, useMergedRefs, type PartProps } from './parts'
+import { glideFrom, type GlideFrom } from './primitives/glide'
 import { trackHoverBridge } from './primitives/hoverBridge'
 import { focusVisible, trackInputModality } from './primitives/inputModality'
 import {
@@ -77,9 +78,11 @@ type ProviderValue = {
   // a tooltip opened within the timeout of another closing opens at once
   warm: () => boolean
   open: () => GroupMember | null
+  // the last closed tooltip's position while still within the warm timeout
+  lastFrom: () => GlideFrom | null
   // the provider shows one at a time, so opening one replaces the open one
   opened: (member: GroupMember) => GroupMember | null
-  closed: (member: GroupMember) => void
+  closed: (member: GroupMember, from: GlideFrom | null) => void
 }
 
 type GroupMember = { popup: () => HTMLElement | null; replace: () => void }
@@ -97,9 +100,14 @@ export function Provider({
   children,
 }: TooltipProviderProps) {
   // when a tooltip last closed, infinity while one is open
-  const group = useRef<{ lastClosed: number; active: GroupMember | null }>({
+  const group = useRef<{
+    lastClosed: number
+    active: GroupMember | null
+    lastFrom: GlideFrom | null
+  }>({
     lastClosed: Number.NEGATIVE_INFINITY,
     active: null,
+    lastFrom: null,
   })
   const value = useMemo<ProviderValue>(
     () => ({
@@ -109,15 +117,23 @@ export function Provider({
       timeout,
       warm: () => performance.now() - group.current.lastClosed < timeout,
       open: () => group.current.active,
+      lastFrom: () =>
+        performance.now() - group.current.lastClosed < timeout
+          ? group.current.lastFrom
+          : null,
       opened: (member) => {
         const previous = group.current.active
-        group.current = { lastClosed: Number.POSITIVE_INFINITY, active: member }
+        group.current = {
+          lastClosed: Number.POSITIVE_INFINITY,
+          active: member,
+          lastFrom: null,
+        }
         return previous === member ? null : previous
       },
-      closed: (member) => {
+      closed: (member, from) => {
         const { active } = group.current
         if (active && active !== member) return
-        group.current = { lastClosed: performance.now(), active: null }
+        group.current = { lastClosed: performance.now(), active: null, lastFrom: from }
       },
     }),
     [delay, closeDelay, restDelay, timeout],
@@ -215,7 +231,11 @@ export function Root<Payload>({
         provider.opened(self)?.replace()
         setInstant(warm)
       } else {
-        provider.closed(self)
+        const from =
+          !handedOver && popupElement.current && popupElement.current.offsetWidth > 0
+            ? glideFrom(popupElement.current)
+            : null
+        provider.closed(self, from)
         setInstant(handedOver)
       }
     },
@@ -259,11 +279,12 @@ export function Root<Payload>({
       cancel()
       if (latest.current.disabled) return
       const handingOver = latest.current.provider?.open()
-      moveTo(
-        id,
-        () => show(reason, event),
-        handingOver && handingOver !== self ? handingOver.popup() : null,
-      )
+      const handoverPopup =
+        handingOver && handingOver !== self ? handingOver.popup() : null
+      const handoverFrom = handoverPopup
+        ? null
+        : (latest.current.provider?.lastFrom() ?? null)
+      moveTo(id, () => show(reason, event), handoverPopup, handoverFrom)
     }
     const startOpen = (
       id: string,
@@ -553,6 +574,7 @@ export function Arrow(props: PartProps<TooltipPopupState>) {
     {
       ...stateAttributes({ side: tooltip.side, align: tooltip.align }),
       ref: setArrow,
+      style: { position: 'absolute', pointerEvents: 'none', rotate: '45deg' },
       'aria-hidden': true,
     },
     props,

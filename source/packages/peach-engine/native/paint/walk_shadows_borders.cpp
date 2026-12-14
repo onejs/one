@@ -695,8 +695,8 @@ void paintShadows(SkCanvas* canvas, int damageId, int slot, int kind, double x, 
         const double shape = op.shapeMode == 1 ? op.shape
                              : op.shapeMode == 2 && peach_box::radiiCircular(radii, w, h) ? 1 : -1;
         const bool keepsCssHole = cssBox && op.kind == kShadowOuter && op.hole;
-        const bool keepsBoxHole = !cssBox && op.kind == kShadowOuter && cachedRimShadow &&
-                op.sigma > 0 && op.hole;
+        const bool keepsBoxHole = !cssBox && op.kind == kShadowOuter && op.sigma > 0 && op.hole &&
+                (cachedRimShadow || shape >= 0);
         if (!keepsCssHole && !keepsBoxHole) holeClip.reset();
         else if (holeClip.save >= 0 &&
                  (holeClip.css != keepsCssHole || (!keepsCssHole && holeClip.shape != shape)))
@@ -858,7 +858,21 @@ void paintShadows(SkCanvas* canvas, int damageId, int slot, int kind, double x, 
         double shadowRadii[4];
         for (int corner = 0; corner < 4; corner++)
             shadowRadii[corner] = shape < 0 ? peach_box::spreadRadius(radii[corner], op.spread) : radii[corner];
-        if (cachedRimShadow && op.sigma > 0) {
+        const double motion = !cachedRimShadow && op.sigma > 0 && shape >= 0
+                ? shadowMotionDivisor(slot, ints(slot)[kTag], sw, sh, shadowRadii, op.sigma,
+                                      motionMs)
+                : 0;
+        if (op.sigma > 0 && (cachedRimShadow || (shape >= 0 && (motion > 0 || op.sigma > 8)))) {
+            const double sx = x + op.offsetX - op.spread;
+            const double sy = y + op.offsetY - op.spread;
+            // during motion keep the coarse 9-patch blur mask around 2.5 texels sigma so
+            // animated zoom/sheet shadows rasterize in <0.1ms and hit the mask cache.
+            const double coarseDivisor = motion > 0 ? std::max(1.0, op.sigma / 2.5) : 0;
+            if (motion > 0) {
+                const double pad = std::ceil(3 * op.sigma) + 2 * coarseDivisor;
+                noteMotion(canvas, damageId, rootScale, sx - pad, sy - pad, sw + 2 * pad,
+                           sh + 2 * pad);
+            }
             if (op.hole && holeClip.save < 0) {
                 holeClip.save = canvas->save();
                 holeClip.css = false;
@@ -868,8 +882,8 @@ void paintShadows(SkCanvas* canvas, int damageId, int slot, int kind, double x, 
             }
             peach_box_cached_outer_shadow(
                     canvas, op.color[0], op.color[1], op.color[2], boxAlpha, shape, op.sigma,
-                    x + op.offsetX - op.spread, y + op.offsetY - op.spread, sw, sh,
-                    shadowRadii[0], shadowRadii[1], shadowRadii[2], shadowRadii[3]);
+                    sx, sy, sw, sh, shadowRadii[0], shadowRadii[1], shadowRadii[2],
+                    shadowRadii[3], nullptr, motion > 0 ? 1 : 0, coarseDivisor);
             continue;
         }
         peach_box_shadow(canvas, op.color[0], op.color[1], op.color[2], boxAlpha, op.blur.get(),

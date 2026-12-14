@@ -93,6 +93,14 @@ inline uint32_t walkSuspended(thread_t target, uintptr_t stackTop, uintptr_t* pc
   return uint32_t(kMaxFrames);
 }
 
+inline uint64_t threadCpuUs(thread_t thread) {
+  thread_basic_info_data_t info{};
+  mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+  if (thread_info(thread, THREAD_BASIC_INFO, thread_info_t(&info), &count) != KERN_SUCCESS) return 0;
+  return uint64_t(info.user_time.seconds + info.system_time.seconds) * 1000000ull +
+         uint64_t(info.user_time.microseconds + info.system_time.microseconds);
+}
+
 // takes one main thread backtrace when a single run loop turn is still busy at the threshold.
 // a fast turn costs at most one wakeup of this thread and never suspends the main thread.
 class StallWatch {
@@ -108,6 +116,7 @@ public:
     mach_timebase_info_data_t timebase{};
     mach_timebase_info(&timebase);
     thresholdTicks_ = uint64_t(thresholdSec * 1e9 * timebase.denom / timebase.numer);
+    tickSec_ = 1e-9 * timebase.numer / timebase.denom;
     if (!wake_) wake_ = dispatch_semaphore_create(0);
     running_.store(true);
     pthread_attr_t attributes;
@@ -144,6 +153,15 @@ public:
     return depth_;
   }
 
+  // called on the main thread after a turn ends: the share of the turn past the threshold the
+  // main thread spent on a cpu, or -1 when the turn ended before the threshold. a stall the
+  // thread spent blocked, preempted or suspended scores near 0 whatever its backtrace shows.
+  double cpuShare() {
+    if (cpuTurn_.load(std::memory_order_acquire) != turn_.load(std::memory_order_relaxed)) return -1;
+    const double wall = double(mach_absolute_time() - cpuTicks_) * tickSec_;
+    return wall > 0 ? std::clamp(double(threadCpuUs(target_) - cpuUs_) * 1e-6 / wall, 0.0, 1.0) : -1;
+  }
+
   uint64_t captures() const { return captures_.load(std::memory_order_relaxed); }
 
 private:
@@ -173,6 +191,11 @@ private:
         mach_wait_until(deadline);
         if (!running_.load() || turn_.load(std::memory_order_acquire) != turn || !busy_.load(std::memory_order_acquire))
           break;
+        if (n == 1) {
+          cpuTicks_ = deadline;
+          cpuUs_ = threadCpuUs(target_);
+          cpuTurn_.store(turn, std::memory_order_release);
+        }
         // drawn before suspending: arc4random takes a process lock the suspended main thread may hold.
         if (arc4random_uniform(n) != 0) continue;
         if (thread_suspend(target_) != KERN_SUCCESS) break;
@@ -197,6 +220,10 @@ private:
   std::atomic<uint64_t> startTicks_{0};
   std::atomic<uint64_t> captured_{0};
   std::atomic<uint64_t> captures_{0};
+  std::atomic<uint64_t> cpuTurn_{0};
+  uint64_t cpuTicks_ = 0;
+  uint64_t cpuUs_ = 0;
+  double tickSec_ = 0;
   uint64_t thresholdTicks_ = 0;
   dispatch_semaphore_t wake_ = nullptr;
   pthread_t thread_{};

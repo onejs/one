@@ -239,7 +239,7 @@ peach_status stageLongPressSlot(peach_txn* txn, peach_node node, LongPressSlot g
 peach_status stageInputTarget(peach_txn* txn, peach_node node, InputTarget target);
 peach_status stageSizeEvent(peach_txn* txn, peach_node node, EventSlot event);
 bool sizeChanged(peach_node node, double width, double height);
-void deliverSizeEvent(peach_node node);
+void deliverSizeEvents(std::span<const peach_node> nodes);
 peach_status stageTextInput(peach_txn* txn, peach_node node, uint32_t fieldCount,
                            std::span<const uint8_t> record);
 peach_status stagePath(peach_txn* txn, peach_node node, std::span<const uint8_t> payload);

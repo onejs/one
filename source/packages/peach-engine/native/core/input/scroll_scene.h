@@ -64,7 +64,7 @@ std::optional<SlotBinding> publishedSlotBinding(int slot);
 inline bool importedSlotBasesChanged = false;
 ControllerState* const* controllerStateAddresses(size_t capacity);
 void configureController(int slot, const double* values, size_t count);
-void setNavigationInsets(peach_node node, double top, double bottom);
+void setNavigationInsets(peach_node node, double top, double bottom, bool reservedTitle = false);
 void setControllerBottomInset(peach_node node, double bottom);
 bool stageSwiftLayoutInsets(int slot, double top, double bottom);
 bool swiftLayoutInsetsChanged(const SceneController& controller);

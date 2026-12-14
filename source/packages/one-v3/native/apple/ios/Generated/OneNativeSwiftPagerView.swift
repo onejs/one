@@ -34,6 +34,7 @@ private struct SwiftPagerContent: View {
       }
     })
     .tabViewStyle(.page(indexDisplayMode: oneNativeSDKValuePageTabViewStyleIndexDisplayMode(model.indexDisplayMode, "Pager.indexDisplayMode")))
+    .animation(.default, value: model.controlled.value)
     .id(model.pageRevision)
     .oneNativeContainerStyle(style, skipWhenEmpty: true)
     .oneNativeScheme(standalone, bridge.scheme)

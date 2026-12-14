@@ -10,8 +10,14 @@ using services::Value;
 inline void appendString(std::string& out, const std::string& value) {
   constexpr char hex[] = "0123456789abcdef";
   out += '"';
+  size_t start = 0;
   for (size_t i = 0; i < value.size(); ++i) {
     const unsigned char c = value[i];
+    const bool surrogate = c == 0xed && i + 2 < value.size() &&
+        (uint8_t(value[i + 1]) & 0xe0) == 0xa0 && (uint8_t(value[i + 2]) & 0xc0) == 0x80;
+    if (c >= 32 && c != '"' && c != '\\' && !surrogate) continue;
+    out.append(value, start, i - start);
+    start = i + 1;
     switch (c) {
       case '"':
         out += "\\\"";
@@ -36,17 +42,15 @@ inline void appendString(std::string& out, const std::string& value) {
         continue;
     }
     uint16_t unit = c;
-    if (c == 0xed && i + 2 < value.size() && (uint8_t(value[i + 1]) & 0xe0) == 0xa0 &&
-        (uint8_t(value[i + 2]) & 0xc0) == 0x80) {
+    if (surrogate) {
       unit = 0xd000 | ((uint8_t(value[i + 1]) & 63) << 6) | (uint8_t(value[i + 2]) & 63);
       i += 2;
-    } else if (c >= 32) {
-      out += char(c);
-      continue;
+      start += 2;
     }
     out += "\\u";
     for (int shift : {12, 8, 4, 0}) out += hex[(unit >> shift) & 15];
   }
+  out.append(value, start);
   out += '"';
 }
 

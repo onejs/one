@@ -1,6 +1,7 @@
 #if ONE_GROUP_QUICKLOOK
 import SwiftUI
 import UIKit
+import AVKit
 import QuickLook
 import Foundation
 import ImageIO
@@ -236,15 +237,16 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
     }
   }
 
-  enum PreparedImage: Sendable {
+  enum PreparedContent: Sendable {
     case photo(UIImage)
+    case movie
     case document(UIImage?)
 
     private static let queue = DispatchQueue(label: "one.quicklook.images", qos: .userInitiated)
 
-    var isPhoto: Bool {
-      if case .photo = self { return true }
-      return false
+    var usesGallery: Bool {
+      if case .document = self { return false }
+      return true
     }
 
     private static func imageSource(_ url: URL) -> CGImageSource? {
@@ -258,6 +260,9 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
       await withCheckedContinuation { continuation in
         queue.async {
           let prepared: Self = autoreleasepool {
+            if UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true {
+              return .movie
+            }
             guard let source = imageSource(url),
                   let image = UIImage(contentsOfFile: url.path)?.preparingForDisplay() else {
               return .document(nil)
@@ -374,12 +379,12 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
     let source: PreviewSource
     let sourceIndex: Int
     var item: Item?
-    var prepared: PreparedImage?
+    var prepared: PreparedContent?
     var errorMessage: String?
     private var loadTask: Task<Void, Never>?
     private var waiters: [() -> Void] = []
 
-    init(_ source: PreviewSource, index: Int, item: Item? = nil, prepared: PreparedImage? = nil) {
+    init(_ source: PreviewSource, index: Int, item: Item? = nil, prepared: PreparedContent? = nil) {
       self.source = source
       self.sourceIndex = index
       self.item = item
@@ -412,9 +417,9 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
         do {
           let local = try await Coordinator.resolveSource(source, index: index, folder: files.directory)
           try Task.checkCancellation()
-          let content = await PreparedImage.load(local)
+          let content = await PreparedContent.load(local)
           try Task.checkCancellation()
-          let resolved = try Coordinator.makePreviewItem(local, source: source, index: index, nativePhoto: content.isPhoto)
+          let resolved = try Coordinator.makePreviewItem(local, source: source, index: index, nativeMedia: content.usesGallery)
           guard let self, !Task.isCancelled else { return }
           self.item = resolved
           self.prepared = content
@@ -447,6 +452,8 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
     private let slots: [Slot]
     private let files: PreviewFiles
     private var current: Page
+    private var pages: [Int: Page] = [:]
+    private var appeared = false
     private let pager = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
     private let barItem = UINavigationItem()
     private lazy var shareButton = UIBarButtonItem(barButtonSystemItem: .action, target: self, action: #selector(share))
@@ -486,8 +493,17 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
         }
       }
       bind(current)
+      pages[selectedIndex] = current
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    private func page(at index: Int) -> Page {
+      if let page = pages[index] { return page }
+      let page = Page(slots[index], files: files)
+      bind(page)
+      pages[index] = page
+      return page
+    }
 
     private func bind(_ page: Page) {
       page.onResolved = { [weak self, weak page] in
@@ -505,11 +521,14 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
       shareButton.isEnabled = current.slot.item != nil
     }
 
+    // once the gallery is up, neighbors also build their pages, so a movie's player
+    // loads before a swipe reaches it instead of stalling the drag or the opening zoom.
     private func warmNeighbors(around index: Int) {
-      for offset in [-1, 1] {
-        let target = index + offset
-        guard slots.indices.contains(target) else { continue }
+      let kept = (index - 1)...(index + 1)
+      pages = pages.filter { kept.contains($0.key) }
+      for target in kept where target != index && slots.indices.contains(target) {
         slots[target].ensureLoaded(files: files)
+        if appeared { page(at: target).loadViewIfNeeded() }
       }
     }
 
@@ -557,6 +576,10 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
 
     override func viewDidAppear(_ animated: Bool) {
       super.viewDidAppear(animated)
+      appeared = true
+      if current.slot.prepared != nil {
+        warmNeighbors(around: current.slot.sourceIndex)
+      }
       guard coveredView == nil, let underlay = presentingViewController?.viewIfLoaded else { return }
       coveredView = underlay
       coveredAccessibilityHidden = underlay.accessibilityElementsHidden
@@ -586,10 +609,7 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
     private func adjacent(to controller: UIViewController, offset: Int) -> UIViewController? {
       guard let page = controller as? Page else { return nil }
       let target = page.slot.sourceIndex + offset
-      guard slots.indices.contains(target) else { return nil }
-      let next = Page(slots[target], files: files)
-      bind(next)
-      return next
+      return slots.indices.contains(target) ? self.page(at: target) : nil
     }
 
     func pageViewController(_ pager: UIPageViewController, viewControllerBefore controller: UIViewController) -> UIViewController? {
@@ -635,6 +655,7 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
     private let errorLabel = UILabel()
     private let scroll = UIScrollView()
     private let imageView = UIImageView()
+    private var moviePlayer: AVPlayer?
     private var viewport = CGSize.zero
 
     init(_ slot: Slot, files: PreviewFiles) {
@@ -693,18 +714,32 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
       spinner.startAnimating()
     }
 
-    private func install(_ content: PreparedImage, item: Item) {
+    private func install(_ content: PreparedContent, item: Item) {
       switch content {
       case .document(let transitionImage):
-        let document = Preview(items: [item], index: 0, files: nil, transitionImage: transitionImage)
-        addChild(document)
-        document.view.frame = view.bounds
-        document.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(document.view)
-        document.didMove(toParent: self)
+        installChild(Preview(items: [item], index: 0, files: nil, transitionImage: transitionImage))
       case .photo(let image):
         installPhoto(image, title: item.title)
+      case .movie:
+        let controller = AVPlayerViewController()
+        let player = AVPlayer(url: item.url)
+        controller.player = player
+        moviePlayer = player
+        installChild(controller)
       }
+    }
+
+    private func installChild(_ child: UIViewController) {
+      addChild(child)
+      child.view.frame = view.bounds
+      child.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      view.addSubview(child.view)
+      child.didMove(toParent: self)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+      super.viewDidDisappear(animated)
+      moviePlayer?.pause()
     }
 
     private func installPhoto(_ image: UIImage, title: String) {
@@ -804,7 +839,11 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
       try FileManager.default.createDirectory(at: page, withIntermediateDirectories: true)
       let name = source.title.isEmpty ? (response?.suggestedFilename ?? url.lastPathComponent) : source.title
       var destination = page.appendingPathComponent(URL(fileURLWithPath: name).lastPathComponent)
-      if destination.pathExtension.isEmpty {
+      if let mime = response?.mimeType, let type = UTType(mimeType: mime),
+         type != .data, let ext = type.preferredFilenameExtension,
+         UTType(filenameExtension: destination.pathExtension) != type {
+        destination = destination.deletingPathExtension().appendingPathExtension(ext)
+      } else if destination.pathExtension.isEmpty {
         var ext = url.pathExtension.isEmpty ? URL(fileURLWithPath: response?.suggestedFilename ?? "").pathExtension : url.pathExtension
         if ext.isEmpty,
            let image = CGImageSourceCreateWithData(data as CFData, nil),
@@ -864,9 +903,9 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
     }
 
     @MainActor
-    static func makePreviewItem(_ local: URL, source: PreviewSource, index: Int, nativePhoto: Bool) throws -> Item {
+    static func makePreviewItem(_ local: URL, source: PreviewSource, index: Int, nativeMedia: Bool) throws -> Item {
       guard FileManager.default.isReadableFile(atPath: local.path),
-            nativePhoto || QLPreviewController.canPreview(local as NSURL) else {
+            nativeMedia || QLPreviewController.canPreview(local as NSURL) else {
         throw NSError(domain: "One.QuickLook", code: 2, userInfo: [NSLocalizedDescriptionKey: "This file cannot be previewed."])
       }
       return Item(local, title: source.title, sourceIdentifier: source.sourceIdentifier, sourceIndex: index)
@@ -904,10 +943,10 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
         do {
           let selectedURL = try await Self.resolveSource(sources[selected], index: selected, folder: files.directory, download: false)
           try Task.checkCancellation()
-          let prepared = selectedURL.isFileURL ? await PreparedImage.load(selectedURL) : nil
+          let prepared = selectedURL.isFileURL ? await PreparedContent.load(selectedURL) : nil
           try Task.checkCancellation()
           let selectedItem = try prepared.map {
-            try Self.makePreviewItem(selectedURL, source: sources[selected], index: selected, nativePhoto: $0.isPhoto)
+            try Self.makePreviewItem(selectedURL, source: sources[selected], index: selected, nativeMedia: $0.usesGallery)
           }
           guard self.request == request, model.active, model.controlled.value,
                 let root = host.window?.rootViewController else {
@@ -915,7 +954,7 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
             return
           }
           // the gallery shows progress while an uncached selection downloads.
-          guard let selectedItem, let prepared, !prepared.isPhoto else {
+          guard let selectedItem, let prepared, !prepared.usesGallery else {
             let slots = sources.enumerated().map { index, source in
               index == selected
                 ? Slot(source, index: index, item: selectedItem, prepared: prepared)
@@ -939,7 +978,7 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
               continue
             }
             if let url = URL(string: source.url), url.isFileURL {
-              if let sibling = try? Self.makePreviewItem(url, source: source, index: index, nativePhoto: false) {
+              if let sibling = try? Self.makePreviewItem(url, source: source, index: index, nativeMedia: false) {
                 initialResolved.append(sibling)
               }
             } else {
@@ -977,7 +1016,7 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
               var resolvedByIndex = localByIndex
               for (index, source, local) in resolvedURLs {
                 guard !Task.isCancelled else { return }
-                if let item = try? Self.makePreviewItem(local, source: source, index: index, nativePhoto: false) {
+                if let item = try? Self.makePreviewItem(local, source: source, index: index, nativeMedia: false) {
                   resolvedByIndex[index] = item
                 }
               }

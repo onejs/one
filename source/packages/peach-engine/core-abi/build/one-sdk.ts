@@ -17,6 +17,7 @@ import {
   type SdkLinkSelection,
 } from '../../../one-v3/native/apple/sdk-generator/app'
 import { sdkGeneratorRevision } from '../../../one-v3/native/apple/sdk-generator/cache'
+import { sdkVersion } from '../../../one-v3/native/apple/sdk-generator/graph'
 import { builderArchive } from '../../scripts/builder-archive'
 import type { AppleSdkPlatform } from '../../../one-v3/native/apple/sdk-generator/target'
 import type { OneNativeControlsSDKInput } from '../../../peachsim/src/one-native-controls-package'
@@ -106,7 +107,12 @@ export async function oneSdkControlsInputs(
   selection: SdkLinkSelection | undefined,
 ): Promise<OneNativeControlsSDKInput | undefined> {
   if (!frameworks.length) return
-  const key = oneSdkControlsCacheKey(frameworks, selection)
+  // the mac re-emitter maps diagnostics against sources from its selected sdk.
+  const portableKey = oneSdkControlsCacheKey(frameworks, selection)
+  const key =
+    process.platform === 'darwin'
+      ? createHash('sha256').update(portableKey).update(sdkVersion()).digest('hex')
+      : portableKey
   const cacheRoot = join(homedir(), '.cache', 'one', 'sdk-controls-inputs')
   const cacheDir = join(cacheRoot, key)
   const archive = builderArchive('one-sdk-controls-inputs', key)
@@ -122,9 +128,7 @@ export async function oneSdkControlsInputs(
       | Promise<NonNullable<Awaited<ReturnType<typeof oneSdkInputs>>>>
       | undefined
     return {
-      files: cached.files,
-      modules: cached.modules,
-      defines: cached.defines,
+      ...cached,
       ...(process.platform === 'darwin'
         ? {
             async reemitForWasi(diagnostic: string) {
@@ -167,10 +171,12 @@ export async function oneSdkControlsInputs(
   } finally {
     rmSync(stage, { recursive: true, force: true })
   }
-  const marker = `${cacheDir}.published`
-  if (archive && !existsSync(marker)) {
-    await archive.publish(cacheDir, [CONTROLS_MANIFEST, ...fileNames])
-    writeFileSync(marker, key)
+  if (archive) {
+    const entries = [CONTROLS_MANIFEST, ...fileNames]
+    await archive.publish(cacheDir, entries)
+    // linux consumes the published sources and keys wasi corrections by their bytes.
+    const portable = builderArchive('one-sdk-controls-inputs', portableKey)
+    if (portable && !(await portable.exists())) await portable.publish(cacheDir, entries)
   }
   return {
     files,

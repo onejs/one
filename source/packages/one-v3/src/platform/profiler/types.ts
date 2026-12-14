@@ -124,6 +124,9 @@ export type OneProfilerStall = {
   route: string
   idle: boolean
   nativeStack: string[]
+  // share of the stall past its first 6 ms the main thread spent on a cpu. near 0 means it was
+  // blocked, preempted or suspended, and the backtrace shows where it waited rather than work
+  mainCpuShare?: number
   // rolling telemetry with js sampling: the js sampled inside the stall itself
   jsSamples?: number
   topJsFunctions?: OneProfilerTelemetryFunctionEntry[]

@@ -1,4 +1,5 @@
 #include "walk_internal.h"
+#include <array>
 
 using namespace peach_walk;
 using namespace peach_scene;
@@ -949,6 +950,7 @@ struct OverviewOverlay {
 
 struct OverviewItem {
     SkRect bounds = SkRect::MakeEmpty();
+    SkRect bodyBounds = SkRect::MakeEmpty();
     uint64_t hash = 0;
     int nodes = 0;
     uint32_t staticImgStart = 0;
@@ -1054,11 +1056,9 @@ inline bool overviewSlotImage(const Walk& walk, int slot, int tag, double recW, 
             liveImages[slot].tag == tag &&
             liveImages[slot].output != LiveImageCache::Output::Other;
     if (hasLive) {
-        const LiveImageCache& entry = liveImages[slot];
-        if (entry.output != LiveImageCache::Output::Image) return false;
-        if (!entry.frameSlot || !entry.frameSlot->held) return false;
         // live tile screens always draw as sub-overlays on top of baked static
-        // overview cells so tiles waking or settling never churn subOverlayHash
+        // overview cells so tiles waking, swapping, or settling never split runs
+        // or churn subOverlayHash
         outActiveLive = true;
         return false;
     }
@@ -1103,7 +1103,30 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
             const auto* rd = static_cast<const RetainedDraw*>(drawable);
             if (!rd->fRecord) return false;
             const RetainedPaint& rec = *rd->fRecord;
-            if (rec.slot < 0 || ints(rec.slot)[kTag] != rec.key[0] || rec.moved) return false;
+            if (rec.slot < 0 || ints(rec.slot)[kTag] != rec.key[0]) return false;
+            auto clippedOverlay = [&]() -> bool {
+                const int rFlags = ints(rec.slot)[kFlags];
+                if ((rFlags & kOverflowClip) != 0 &&
+                    !(rFlags & (kTransform | kTransformStyle | kPresentedBox | kStickyHeader |
+                                kPortalView | kSourceLayerProjection)) &&
+                    !(ints(rec.slot)[kPaintBits] & kPaintShadow)) {
+                    const double* rdD = doubles(rec.slot);
+                    const auto p = peach_paint::projectedPlacement(rec.slot);
+                    const double bw = rdD[kWidth], bh = rdD[kHeight];
+                    if (bw > 0 && bh > 0) {
+                        const SkRect b = SkRect::MakeXYWH(
+                                static_cast<float>(ox + rd->fDx + p.x + rdD[kX]),
+                                static_cast<float>(oy + rd->fDy + p.y + rdD[kY]),
+                                static_cast<float>(bw), static_cast<float>(bh));
+                        if (b.isFinite() && !b.isEmpty()) {
+                            out.bounds = b;
+                            out.overlay = true;
+                        }
+                    }
+                }
+                return false;
+            };
+            if (rec.moved) return clippedOverlay();
             if (!rec.live && rec.picture) {
                 if (!rec.bounds.isFinite()) return false;
                 out.bounds = rec.bounds.makeOffset(static_cast<float>(ox + rd->fDx),
@@ -1130,6 +1153,7 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
                 h = overviewFnvDouble(h, ox + rd->fDx);
                 h = overviewFnvDouble(h, oy + rd->fDy);
                 SkRect bounds = SkRect::MakeEmpty();
+                SkRect bodyBounds = SkRect::MakeEmpty();
                 int nodes = rd->fAccount ? rec.nodes : 0;
                 if (rd->fAccount) {
                     for (int32_t img : rec.images) paintedImgSlots.push_back(img);
@@ -1152,14 +1176,17 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
                         paintedImgSlots.resize(out.paintedImgStart);
                         anchors.resize(out.anchorStart);
                         subOverlays.resize(out.subOverlayStart);
-                        return false;
+                        return clippedOverlay();
                     }
                     if (!sub.empty) {
+                        const SkRect& subBody =
+                                sub.bodyBounds.isEmpty() ? sub.bounds : sub.bodyBounds;
                         if (!overlayBounds.isEmpty() &&
-                            SkRect::Intersects(overlayBounds, sub.bounds)) {
+                            SkRect::Intersects(overlayBounds, subBody)) {
                             forceWholeOverlay = true;
                         }
                         bounds.join(sub.bounds);
+                        bodyBounds.join(subBody);
                     }
                     h = overviewFnvMix(h, sub.hash);
                     nodes += sub.nodes;
@@ -1177,6 +1204,7 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
                     return false;
                 }
                 out.bounds = bounds;
+                out.bodyBounds = bodyBounds;
                 out.hash = h;
                 out.nodes = nodes;
                 out.empty = bounds.isEmpty();
@@ -1201,10 +1229,11 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
                     if (b.isFinite() && !b.isEmpty()) {
                         out.bounds = b;
                         out.overlay = true;
+                        return false;
                     }
                 }
             }
-            return false;
+            return clippedOverlay();
         }
         case peach_recorded::kWalkDrawableLive: {
             const auto* ld = static_cast<const LiveRetainedDraw*>(drawable);
@@ -1362,10 +1391,11 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
                 return overlayFallback();
             const double rimZoom = std::max(0.01, zoom);
             const float dx = static_cast<float>(1.0 / rimZoom);
-            SkRect rimBounds = SkRect::MakeXYWH(static_cast<float>(nodeX) - dx,
-                                                static_cast<float>(nodeY) - dx,
-                                                static_cast<float>(nodeW) + 2.0f * dx,
-                                                static_cast<float>(nodeH) + 2.0f * dx);
+            const SkRect bodyRect = SkRect::MakeXYWH(static_cast<float>(nodeX) - dx,
+                                                     static_cast<float>(nodeY) - dx,
+                                                     static_cast<float>(nodeW) + 2.0f * dx,
+                                                     static_cast<float>(nodeH) + 2.0f * dx);
+            SkRect rimBounds = bodyRect;
             const float* fill = floats(fSlot) + kFill;
             uint64_t h = overviewFnvMix(kFnvOffset, 5);
             h = overviewFnvMix(h, static_cast<uint32_t>(ld->fTag));
@@ -1407,6 +1437,7 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
                 }
             }
             out.bounds = rimBounds;
+            out.bodyBounds = bodyRect;
             out.hash = h;
             out.nodes = 1;
             out.empty = false;
@@ -1505,6 +1536,7 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
 struct OverviewCache {
     struct CellKey {
         uint32_t runIdx;
+        uint32_t scaleKey;
         int32_t gx;
         int32_t gy;
         bool operator==(const CellKey&) const = default;
@@ -1513,10 +1545,21 @@ struct OverviewCache {
         size_t operator()(const CellKey& k) const {
             uint64_t h = 14695981039346656037ull;
             h = overviewFnvMix(h, k.runIdx);
+            h = overviewFnvMix(h, k.scaleKey);
             h = overviewFnvMix(h, static_cast<uint32_t>(k.gx));
             h = overviewFnvMix(h, static_cast<uint32_t>(k.gy));
             return static_cast<size_t>(h);
         }
+    };
+    struct LiveMotionSnapshot {
+        sk_sp<SkImage> image;
+        SkRect srcRect = SkRect::MakeEmpty();
+        SkRect dstRect = SkRect::MakeEmpty();
+        double rasterScale = 0;
+        uint64_t subOverlayHash = 0;
+        uint32_t runIdx = 0;
+        double bytes = 0;
+        double capturedMs = -1e9;
     };
     struct Cell {
         sk_sp<SkImage> image;
@@ -1548,10 +1591,10 @@ struct OverviewCache {
         sk_sp<SkImage> image;
         SkRect srcRect = SkRect::MakeEmpty();
         SkRect dstRect = SkRect::MakeEmpty();
-        double bytes = 0;
     };
     std::unordered_map<CellKey, Cell, CellKeyHash> cells;
     std::vector<FallbackCell> fallbackCells;
+    LiveMotionSnapshot liveSnapshot;
     uint64_t boardSubOverlayHash = 0;
     uint64_t fallbackSubOverlayHash = 0;
     double bytes = 0;
@@ -1565,6 +1608,7 @@ struct OverviewCache {
     bool drawing = false;
     bool filling = false;
     const void* owner = nullptr;
+    const SkSurface* surface = nullptr;
     SkColorInfo colorInfo;
     SkMatrix lastMatrix;
     bool hasLastMatrix = false;
@@ -1577,8 +1621,16 @@ struct OverviewCache {
     std::vector<OverviewOverlay> subOverlayScratch;
     std::vector<uint32_t> cellItemScratch;
     std::vector<std::pair<int32_t, int32_t>> gridOrderScratch;
+    std::array<std::vector<SkRect>, 256> overlayGrid;
 
     ~OverviewCache() { clear(); }
+
+    void clearLiveSnapshot() {
+        if (!liveSnapshot.image && liveSnapshot.bytes == 0) return;
+        motionBytes -= liveSnapshot.bytes;
+        bytes -= liveSnapshot.bytes;
+        liveSnapshot = LiveMotionSnapshot{};
+    }
 
     void clearFallback() {
         if (fallbackCells.empty() && fallbackBytes == 0) return;
@@ -1589,6 +1641,7 @@ struct OverviewCache {
     }
 
     void clear() {
+        clearLiveSnapshot();
         clearFallback();
         motionBytes -= bytes;
         bytes = 0;
@@ -1602,21 +1655,26 @@ struct OverviewCache {
             return;
         }
         SkCanvas* target = peach_recorded::ProgramCanvas::target(canvas);
-        SkSurface* surface = target ? target->getSurface() : nullptr;
-        const void* targetOwner = nullptr;
-        if (surface) {
-#ifdef SK_GRAPHITE
-            targetOwner = surface->recorder() ? static_cast<const void*>(surface->recorder())
-                                              : static_cast<const void*>(surface->recordingContext());
-#else
-            targetOwner = surface->recordingContext();
-#endif
+        SkSurface* targetSurface = target ? target->getSurface() : nullptr;
+        if (targetSurface && surface == targetSurface) clear();
+    }
+
+    void eraseCell(decltype(cells)::iterator it) {
+        const auto& cell = it->second;
+        // a scale transition can still hold the image after its cache key is evicted.
+        if (std::any_of(fallbackCells.begin(), fallbackCells.end(), [&](const auto& fb) {
+                return fb.image.get() == cell.image.get();
+            })) {
+            fallbackBytes += cell.bytes;
+        } else {
+            bytes -= cell.bytes;
+            motionBytes -= cell.bytes;
         }
-        if (owner == targetOwner) clear();
+        cells.erase(it);
     }
 
     bool evictToFit(double needBytes, double maxBytes, double frameMs) {
-        while (bytes + needBytes > maxBytes && (!cells.empty() || !fallbackCells.empty())) {
+        while (bytes + needBytes > maxBytes) {
             auto victim = cells.end();
             for (auto it = cells.begin(); it != cells.end(); ++it) {
                 if (it->second.lastFrameMs == frameMs) continue;
@@ -1628,13 +1686,15 @@ struct OverviewCache {
                     clearFallback();
                     continue;
                 }
+                if (liveSnapshot.image) {
+                    clearLiveSnapshot();
+                    continue;
+                }
                 return false;
             }
-            bytes -= victim->second.bytes;
-            motionBytes -= victim->second.bytes;
-            cells.erase(victim);
+            eraseCell(victim);
         }
-        return bytes + needBytes <= maxBytes;
+        return true;
     }
 };
 
@@ -1688,7 +1748,7 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
         if (record.overview) record.overview->drawing = false;
         return false;
     }
-    if (!(zoom > 0.002)) return false;
+    if (!(zoom > 0.0005)) return false;
 
     SkCanvas* device = peach_recorded::ProgramCanvas::target(target);
     SkSurface* deviceSurface = device ? device->getSurface() : nullptr;
@@ -1700,6 +1760,15 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
     SkRect local1, localDpr;
     if (!pc.localCullBounds(target, walk.scissored, walk.dpr, local1, localDpr)) return false;
 
+    if (!record.overview && record.slot >= 0 &&
+        static_cast<size_t>(record.slot) < retainedPaints.size()) {
+        for (auto& existing : retainedPaints[record.slot]) {
+            if (existing.get() != &record && existing->overview) {
+                record.overview = std::move(existing->overview);
+                break;
+            }
+        }
+    }
     if (!record.overview) record.overview = std::make_unique<OverviewCache>();
     OverviewCache& cache = *record.overview;
     const bool continuous = cache.drawing;
@@ -1713,7 +1782,10 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
             cache.lastMatrix.getScaleY() == total.getScaleY();
     cache.lastMatrix = total;
     cache.hasLastMatrix = true;
-    const bool inMotion = cameraMotion || (walk.flags & kWalkAppMotion) != 0 || moved;
+    // kWalkAppMotion stays true whenever agent cursors animate on the board;
+    // overview cell caching and the live motion snapshot must gate on actual
+    // camera motion so idle Fit warms both immediately and flights blit in 1 draw.
+    const bool inMotion = cameraMotion || moved;
 
     const SkColorInfo colorInfo = target->imageInfo().colorInfo();
     if (cache.owner != owner || cache.colorInfo != colorInfo ||
@@ -1724,11 +1796,14 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
         cache.paintEpoch = walk.paintEpoch;
         cache.dpr = walk.dpr;
     }
+    cache.surface = deviceSurface;
 
     // a rim is one screen pixel. magnifying the old overview during a pan
     // would expand it around the live image, which draws at display scale.
+    // cells are keyed by scaleKey, so switch rasterScale without wiping cached
+    // fit cells or the idle-warmed live motion snapshot needed on Return-to-Fit.
     if (translating && zoom > kOverviewCreateMaxZoom && cache.rasterScale != totalScale) {
-        cache.clear();
+        cache.clearFallback();
         cache.rasterScale = totalScale;
     }
     const bool hasCells = !cache.cells.empty();
@@ -1748,31 +1823,38 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
             cache.clearFallback();
             cache.fallbackSubOverlayHash = cache.boardSubOverlayHash;
             cache.fallbackCells.reserve(cache.cells.size());
-            for (auto& [k, c] : cache.cells) {
+            for (const auto& [k, c] : cache.cells) {
                 if (!c.image || !onScreen(c)) continue;
-                cache.fallbackBytes += c.bytes;
-                cache.fallbackCells.push_back(
-                        {std::move(c.image), c.srcRect, c.dstRect, c.bytes});
+                cache.fallbackCells.push_back({c.image, c.srcRect, c.dstRect});
             }
-            if (cache.bytes > cache.fallbackBytes) {
-                motionBytes -= (cache.bytes - cache.fallbackBytes);
-                cache.bytes = cache.fallbackBytes;
-            }
-            cache.cells.clear();
         } else {
-            cache.clear();
+            cache.clearFallback();
         }
+        const double idleMinScale = kOverviewIdleMinZoom * dpr;
+        // Bound rasterScale so the visible viewport's overview cells fit well inside
+        // kOverviewBudgetBytes (~24 MB) on huge boards (800+ tiles) instead of thrashing
+        // 500+ MB of 1024px cells and falling back to uncached direct draws every frame.
+        const double visibleWorldArea =
+                std::max(1.0, static_cast<double>(localDpr.width()) *
+                                      static_cast<double>(localDpr.height()));
+        const double budgetMaxScale =
+                std::max(totalScale, std::sqrt(6.0e6 / visibleWorldArea));
+        const double cappedIdleMinScale = std::min(idleMinScale, budgetMaxScale);
         const double desiredScale = inMotion
-                ? ((prevScale > 0 && totalScale > prevScale) ? kOverviewCreateMaxZoom * dpr
-                                                             : totalScale * 1.45)
-                : std::max(totalScale * 1.45, kOverviewIdleMinZoom * dpr);
-        const double targetScale = std::clamp(desiredScale, totalScale, kOverviewCreateMaxZoom * dpr);
+                ? ((prevScale > 0 && totalScale > prevScale)
+                           ? std::min(kOverviewCreateMaxZoom * dpr, budgetMaxScale)
+                           : std::max(totalScale * 1.35, cappedIdleMinScale))
+                : std::max(totalScale * 1.35, cappedIdleMinScale);
+        const double targetScale = std::clamp(
+                desiredScale, totalScale,
+                std::min(kOverviewCreateMaxZoom * dpr, budgetMaxScale));
         cache.rasterScale = targetScale;
     } else if (!inMotion && !cache.fallbackCells.empty()) {
         cache.clearFallback();
     }
 
     const double rasterScale = cache.rasterScale;
+    const uint32_t scaleKey = static_cast<uint32_t>(std::lround(rasterScale * 10000.0));
     const double rasterZoom = rasterScale / dpr;
     const size_t childCount = record.directChildren.size();
     cache.items.resize(childCount);
@@ -1793,6 +1875,45 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
     SkRect runOverlayBounds = SkRect::MakeEmpty();
     bool inRun = false;
     bool hasAnyBigRun = false;
+    constexpr float kOverlayGridCell = 1024.0f;
+    auto clearOverlayGrid = [&]() {
+        for (auto& bucket : cache.overlayGrid) bucket.clear();
+    };
+    auto addOverlayRect = [&](const SkRect& r) {
+        if (r.isEmpty() || !r.isFinite()) return;
+        const int gx0 = static_cast<int>(std::floor(r.left() / kOverlayGridCell));
+        const int gx1 = static_cast<int>(std::floor(r.right() / kOverlayGridCell));
+        const int gy0 = static_cast<int>(std::floor(r.top() / kOverlayGridCell));
+        const int gy1 = static_cast<int>(std::floor(r.bottom() / kOverlayGridCell));
+        if (gx1 - gx0 > 15 || gy1 - gy0 > 15) {
+            for (auto& bucket : cache.overlayGrid) bucket.push_back(r);
+            return;
+        }
+        for (int gy = gy0; gy <= gy1; ++gy) {
+            const uint32_t row = static_cast<uint32_t>(gy & 15) << 4;
+            for (int gx = gx0; gx <= gx1; ++gx) {
+                cache.overlayGrid[row | static_cast<uint32_t>(gx & 15)].push_back(r);
+            }
+        }
+    };
+    auto hitsOverlayGrid = [&](const SkRect& r) -> bool {
+        const int gx0 = static_cast<int>(std::floor(r.left() / kOverlayGridCell));
+        const int gx1 = static_cast<int>(std::floor(r.right() / kOverlayGridCell));
+        const int gy0 = static_cast<int>(std::floor(r.top() / kOverlayGridCell));
+        const int gy1 = static_cast<int>(std::floor(r.bottom() / kOverlayGridCell));
+        const int xEnd = std::min(gx1, gx0 + 15);
+        const int yEnd = std::min(gy1, gy0 + 15);
+        for (int gy = gy0; gy <= yEnd; ++gy) {
+            const uint32_t row = static_cast<uint32_t>(gy & 15) << 4;
+            for (int gx = gx0; gx <= xEnd; ++gx) {
+                for (const SkRect& ov : cache.overlayGrid[row | static_cast<uint32_t>(gx & 15)]) {
+                    if (SkRect::Intersects(ov, r)) return true;
+                }
+            }
+        }
+        return false;
+    };
+    clearOverlayGrid();
     auto closeRun = [&](uint32_t end, uint32_t anchorEnd, uint32_t subOverlayEnd) {
         if (!inRun) return;
         if (runNonEmpty >= kOverviewMinRun && !runBounds.isEmpty() && runBounds.isFinite()) {
@@ -1810,6 +1931,7 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
         runHasEmptyAnchor = false;
         runBounds.setEmpty();
         runOverlayBounds.setEmpty();
+        clearOverlayGrid();
     };
     for (uint32_t idx = 0; idx < childCount; ++idx) {
         OverviewItem& item = cache.items[idx];
@@ -1818,27 +1940,14 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                 cache.staticImgScratch, cache.paintedImgScratch, cache.anchorScratch,
                 cache.subOverlayScratch);
         if (ok) {
+            const SkRect& overlapBox =
+                    item.bodyBounds.isEmpty() ? item.bounds : item.bodyBounds;
             if (inRun && !item.empty &&
                 (runOverlayStart < cache.liveOverlayScratch.size() ||
                  runSubOverlayStart < item.subOverlayStart) &&
-                SkRect::Intersects(runOverlayBounds, item.bounds)) {
-                bool hitsOverlay = false;
-                for (uint32_t o = runOverlayStart; o < cache.liveOverlayScratch.size(); ++o) {
-                    if (SkRect::Intersects(cache.items[cache.liveOverlayScratch[o]].bounds,
-                                           item.bounds)) {
-                        hitsOverlay = true;
-                        break;
-                    }
-                }
-                if (!hitsOverlay) {
-                    for (uint32_t o = runSubOverlayStart; o < item.subOverlayStart; ++o) {
-                        if (SkRect::Intersects(cache.subOverlayScratch[o].bounds, item.bounds)) {
-                            hitsOverlay = true;
-                            break;
-                        }
-                    }
-                }
-                if (hitsOverlay) closeRun(idx, item.anchorStart, item.subOverlayStart);
+                SkRect::Intersects(runOverlayBounds, overlapBox) &&
+                hitsOverlayGrid(overlapBox)) {
+                closeRun(idx, item.anchorStart, item.subOverlayStart);
             }
             if (!inRun) {
                 inRun = true;
@@ -1858,7 +1967,9 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                 runHasEmptyAnchor = true;
             }
             for (uint32_t k = 0; k < item.subOverlayCount; ++k) {
-                runOverlayBounds.join(cache.subOverlayScratch[item.subOverlayStart + k].bounds);
+                const SkRect& subBounds = cache.subOverlayScratch[item.subOverlayStart + k].bounds;
+                runOverlayBounds.join(subBounds);
+                addOverlayRect(subBounds);
             }
         } else if (inRun && item.overlay && !item.bounds.isEmpty() && item.bounds.isFinite()) {
             bool hitsEarlier = false;
@@ -1875,6 +1986,7 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
             if (!hitsEarlier) {
                 cache.liveOverlayScratch.push_back(idx);
                 runOverlayBounds.join(item.bounds);
+                addOverlayRect(item.bounds);
             } else {
                 closeRun(idx, item.anchorStart, item.subOverlayStart);
             }
@@ -1995,7 +2107,7 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                 }
                 if (cache.cellItemScratch.empty()) continue;
 
-                const OverviewCache::CellKey key{runIdx, gx, gy};
+                const OverviewCache::CellKey key{runIdx, scaleKey, gx, gy};
                 auto found = cache.cells.find(key);
                 if (found != cache.cells.end() && found->second.image &&
                     found->second.contentHash == contentHash &&
@@ -2018,28 +2130,31 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                     continue;
                 }
 
-                // pace overview cell rebuilds during camera motion by blitting prior
-                // cells once the per-frame cell budget is spent
+                // during camera motion, reuse an already-cached cell at this scale and
+                // sub-overlay layout instead of spending 15-20ms mid-flight re-rasterizing
+                // static tile frames; it refreshes cleanly on the first settled frame.
+                if (inMotion && found != cache.cells.end() && found->second.image &&
+                    found->second.subOverlayHash == subOverlayHash &&
+                    found->second.rasterScale == rasterScale) {
+                    auto& cell = found->second;
+                    cell.lastFrameMs = walk.frameMs;
+                    target->drawImageRect(cell.image.get(), cell.srcRect, cell.dstRect,
+                                          SkSamplingOptions(SkFilterMode::kLinear), nullptr,
+                                          SkCanvas::kFast_SrcRectConstraint);
+                    noteMotion(target, walk.damageId, walk.dpr, cell.dstRect.left(),
+                               cell.dstRect.top(), cell.dstRect.width(), cell.dstRect.height());
+                    if (walk.collect) walk.ink.join(total.mapRect(cell.dstRect));
+                    walk.unrecorded++;
+                    walk.drawn += cell.nodes;
+                    for (int32_t s : cell.staticImgSlots) recordStaticImagePainted(s);
+                    for (int32_t p : cell.paintedImgSlots) paintedImages.push_back(p);
+                    usedFallback = true;
+                    continue;
+                }
+
+                // pace missing overview cell builds during camera motion by blitting prior
+                // scale fallback cells once the per-frame cell budget is spent
                 if (inMotion && rasterizedCells >= kOverviewMotionMaxCells) {
-                    if (found != cache.cells.end() && found->second.image &&
-                        onScreen(found->second) &&
-                        found->second.subOverlayHash == subOverlayHash &&
-                        found->second.rasterScale == rasterScale) {
-                        auto& cell = found->second;
-                        cell.lastFrameMs = walk.frameMs;
-                        target->drawImageRect(cell.image.get(), cell.srcRect, cell.dstRect,
-                                              SkSamplingOptions(SkFilterMode::kLinear), nullptr,
-                                              SkCanvas::kFast_SrcRectConstraint);
-                        noteMotion(target, walk.damageId, walk.dpr, cell.dstRect.left(),
-                                   cell.dstRect.top(), cell.dstRect.width(), cell.dstRect.height());
-                        if (walk.collect) walk.ink.join(total.mapRect(cell.dstRect));
-                        walk.unrecorded++;
-                        walk.drawn += cell.nodes;
-                        for (int32_t s : cell.staticImgSlots) recordStaticImagePainted(s);
-                        for (int32_t p : cell.paintedImgSlots) paintedImages.push_back(p);
-                        usedFallback = true;
-                        continue;
-                    }
                     if (!cache.fallbackCells.empty() &&
                         cache.fallbackSubOverlayHash == cache.boardSubOverlayHash) {
                         bool drewFb = false;
@@ -2092,9 +2207,7 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                     const SkImageInfo info = target->imageInfo().makeWH(surfW, surfH);
                     const double estimate = static_cast<double>(info.minRowBytes()) * surfH;
                     if (found != cache.cells.end()) {
-                        cache.bytes -= found->second.bytes;
-                        motionBytes -= found->second.bytes;
-                        cache.cells.erase(found);
+                        cache.eraseCell(found);
                         found = cache.cells.end();
                     }
                     if (cache.evictToFit(estimate, kOverviewBudgetBytes, walk.frameMs) &&
@@ -2224,16 +2337,131 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
             }
         }
         if (run.subOverlayStart < run.subOverlayEnd) {
+            uint32_t visibleSubCount = 0;
+            SkRect visibleSubBounds = SkRect::MakeEmpty();
             for (uint32_t o = run.subOverlayStart; o < run.subOverlayEnd; ++o) {
                 const auto& ov = cache.subOverlayScratch[o];
                 if (!SkRect::Intersects(ov.bounds, localDpr)) continue;
-                peach_recorded::ProgramCanvas::TranslateScope translateScope(pc, ov.ox, ov.oy);
-                const double savedTx = walk.retainedTx, savedTy = walk.retainedTy;
-                walk.retainedTx += ov.ox + ov.dtx;
-                walk.retainedTy += ov.oy + ov.dty;
-                if (!ov.drawable->dispatchDirect(target, pc)) ov.drawable->draw(target);
-                walk.retainedTx = savedTx;
-                walk.retainedTy = savedTy;
+                ++visibleSubCount;
+                visibleSubBounds.join(ov.bounds);
+            }
+            auto& snap = cache.liveSnapshot;
+            const bool snapMatchesBoard = snap.image &&
+                    snap.subOverlayHash == cache.boardSubOverlayHash;
+            // Warm the full-board live sub-overlay snapshot while idle at Fit/overview
+            // (only for the full board when runs == 1, never overwriting with a partial run).
+            if (!inMotion && cache.runs.size() == 1 && visibleSubCount >= 48 &&
+                zoom <= kOverviewCreateMaxZoom &&
+                !run.bounds.isEmpty() && run.bounds.isFinite() &&
+                (!snapMatchesBoard || walk.frameMs - snap.capturedMs >= 2500.0)) {
+                const int maxSnapSide = std::min(2048, static_cast<int>(hosts.params.maxSidePx));
+                const double maxDim = std::max(static_cast<double>(run.bounds.width()),
+                                               static_cast<double>(run.bounds.height()));
+                if (maxDim > 0 && maxSnapSide > 0) {
+                    const double snapScale = std::min(
+                            std::max(totalScale * 1.45, rasterScale * 0.8),
+                            static_cast<double>(maxSnapSide) / maxDim);
+                    const int snapW = std::clamp(
+                            static_cast<int>(std::ceil(run.bounds.width() * snapScale)), 1,
+                            maxSnapSide);
+                    const int snapH = std::clamp(
+                            static_cast<int>(std::ceil(run.bounds.height() * snapScale)), 1,
+                            maxSnapSide);
+                    const SkImageInfo snapInfo = target->imageInfo().makeWH(snapW, snapH);
+                    const double snapEst = static_cast<double>(snapInfo.minRowBytes()) * snapH;
+                    cache.clearLiveSnapshot();
+                    if (cache.evictToFit(snapEst, kOverviewBudgetBytes, walk.frameMs) &&
+                        backings.makeRoom(snapEst, motionMaxBytes, walk.frameMs)) {
+                        sk_sp<SkSurface> snapSurf = target->makeSurface(snapInfo);
+                        if (snapSurf) {
+                            SkCanvas* snapCanvas = snapSurf->getCanvas();
+                            snapCanvas->clear(SK_ColorTRANSPARENT);
+                            snapCanvas->scale(static_cast<float>(snapScale),
+                                              static_cast<float>(snapScale));
+                            snapCanvas->translate(-run.bounds.left(), -run.bounds.top());
+                            SkCanvas* savedCanvas = walk.canvas;
+                            const bool savedScissored = walk.scissored;
+                            const bool savedCollect = walk.collect;
+                            walk.canvas = snapCanvas;
+                            walk.scissored = false;
+                            walk.collect = false;
+                            {
+                                peach_recorded::PooledProgramCanvas snapPc(snapCanvas);
+                                for (uint32_t o = run.subOverlayStart; o < run.subOverlayEnd; ++o) {
+                                    const auto& ov = cache.subOverlayScratch[o];
+                                    peach_recorded::ProgramCanvas::TranslateScope ts(
+                                            *snapPc.canvas, ov.ox, ov.oy);
+                                    const double savedTx = walk.retainedTx;
+                                    const double savedTy = walk.retainedTy;
+                                    walk.retainedTx += ov.ox + ov.dtx;
+                                    walk.retainedTy += ov.oy + ov.dty;
+                                    if (!ov.drawable->dispatchDirect(snapCanvas, *snapPc.canvas))
+                                        ov.drawable->draw(snapCanvas);
+                                    walk.retainedTx = savedTx;
+                                    walk.retainedTy = savedTy;
+                                }
+                            }
+                            walk.collect = savedCollect;
+                            walk.scissored = savedScissored;
+                            walk.canvas = savedCanvas;
+                            sk_sp<SkImage> snapImg =
+                                    peach_surface_snapshot::take(std::move(snapSurf));
+                            if (snapImg) {
+                                const double actualBytes = std::max(
+                                        snapEst, static_cast<double>(snapImg->textureSize()));
+                                snap.image = std::move(snapImg);
+                                snap.srcRect = SkRect::MakeWH(static_cast<float>(snapW),
+                                                              static_cast<float>(snapH));
+                                snap.dstRect = SkRect::MakeXYWH(
+                                        run.bounds.left(), run.bounds.top(),
+                                        static_cast<float>(snapW / snapScale),
+                                        static_cast<float>(snapH / snapScale));
+                                snap.rasterScale = snapScale;
+                                snap.subOverlayHash = cache.boardSubOverlayHash;
+                                snap.runIdx = runIdx;
+                                snap.bytes = actualBytes;
+                                snap.capturedMs = walk.frameMs;
+                                cache.bytes += actualBytes;
+                                motionBytes += actualBytes;
+                            }
+                        }
+                    }
+                }
+            }
+            bool drewLiveSnapshot = false;
+            SkRect snapCoverage = SkRect::MakeEmpty();
+            if (inMotion && visibleSubCount >= 48 && zoom <= kOverviewCreateMaxZoom * 1.85 &&
+                !visibleSubBounds.isEmpty() && visibleSubBounds.isFinite()) {
+                const bool snapValid = snapMatchesBoard && snap.runIdx == runIdx &&
+                        totalScale <= snap.rasterScale * 12.0 &&
+                        totalScale >= snap.rasterScale * 0.20;
+                if (snapValid) {
+                    target->drawImageRect(snap.image.get(), snap.srcRect, snap.dstRect,
+                                          SkSamplingOptions(SkFilterMode::kLinear), nullptr,
+                                          SkCanvas::kFast_SrcRectConstraint);
+                    noteMotion(target, walk.damageId, walk.dpr, visibleSubBounds.left(),
+                               visibleSubBounds.top(), visibleSubBounds.width(),
+                               visibleSubBounds.height());
+                    if (walk.collect) walk.ink.join(total.mapRect(visibleSubBounds));
+                    walk.unrecorded++;
+                    walk.drawn += static_cast<int>(visibleSubCount);
+                    drewLiveSnapshot = true;
+                    snapCoverage = snap.dstRect.makeOutset(2.0f, 2.0f);
+                }
+            }
+            if (!drewLiveSnapshot || !snapCoverage.contains(visibleSubBounds)) {
+                for (uint32_t o = run.subOverlayStart; o < run.subOverlayEnd; ++o) {
+                    const auto& ov = cache.subOverlayScratch[o];
+                    if (!SkRect::Intersects(ov.bounds, localDpr)) continue;
+                    if (drewLiveSnapshot && snapCoverage.contains(ov.bounds)) continue;
+                    peach_recorded::ProgramCanvas::TranslateScope translateScope(pc, ov.ox, ov.oy);
+                    const double savedTx = walk.retainedTx, savedTy = walk.retainedTy;
+                    walk.retainedTx += ov.ox + ov.dtx;
+                    walk.retainedTy += ov.oy + ov.dty;
+                    if (!ov.drawable->dispatchDirect(target, pc)) ov.drawable->draw(target);
+                    walk.retainedTx = savedTx;
+                    walk.retainedTy = savedTy;
+                }
             }
         }
         if (run.anchorStart < run.anchorEnd &&
@@ -2599,10 +2827,16 @@ std::shared_ptr<RetainedPaint> retainPaint(Walk& walk, int slot, double parentX,
     bool dataGenChanged = false;
     if (found != records.end()) {
         dataGenChanged = backings.revision((*found)->picture) != backings.revision(record->picture);
-        if (!record->directChildren.empty() && (*found)->overview)
+        if ((*found)->overview)
             record->overview = std::move((*found)->overview);
         *found = record;
     } else {
+        for (auto& existing : records) {
+            if (existing->overview) {
+                record->overview = std::move(existing->overview);
+                break;
+            }
+        }
         dataGenChanged = true;
         records.push_back(record);
     }

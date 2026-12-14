@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -55,6 +56,7 @@ struct Policy {
   bool continuous = false, native_view = false, disallow_interruption = false, yields_to_continuous = false;
   bool target_actions = false;
   bool hover = false;
+  bool operator==(const Policy&) const = default;
 };
 
 // a recognition event the host holds under id
@@ -178,12 +180,13 @@ class Arbitrator {
   bool simultaneous(int a, int b) const;
   bool same_graph(int a, int b) const;
   bool same_owner(int a, int b) const;
+  Policy policy_for(int tag) const;
   bool common_pointers(int a, int b) const;
   bool active_winner_against(int tag) const;
   bool native_view_interruptible(const Policy& native_view, int other) const;
   bool coexists_with_active_native(int candidate, int native_tag) const;
   bool active_blocks_beginning(int active, int candidate) const;
-  bool should_cancel_active(int loser, int winner) const;
+  bool should_cancel_active(int loser, int winner, const Policy& winner_policy) const;
   std::vector<int> blockers_for(int tag) const;
   bool blocker_pending(int blocker, int waiter) const;
   bool blocker_won(int tag) const;
@@ -208,7 +211,7 @@ class Arbitrator {
   OrderedMap<int, bool> suppressed_;
   OrderedMap<int, EventRef> last_event_;
   OrderedMap<int, std::vector<int>> pointers_;
-  OrderedMap<int, Policy> policy_;
+  std::unordered_map<int, Policy> policies_;
   // handlers the host marked as coexisting with a native scroll on their
   // touch path (strict ancestor, no blocking edge): uikit never cancels
   // ancestor recognizers when a scroll view tracks

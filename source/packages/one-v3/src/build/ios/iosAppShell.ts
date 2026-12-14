@@ -1062,6 +1062,42 @@ export function compileIOSAppImageTool(output: string) {
   return output
 }
 
+// the app shell's own inputs: icons, launch screen, accent and asset catalog, with
+// the contents of every file they name
+export function iosAppShellKey(app: NativeAppManifest | undefined, root: string) {
+  const ios = app?.ios
+  const icon = app?.icon ?? {
+    source: frameworkFile('packages/one-v3/src/build/one-icon.png'),
+  }
+  const alternates = app?.alternateIcons
+  const splash = app?.splash
+  const customCatalog = ios?.assetCatalog && resolve(root, ios.assetCatalog)
+  const key = createHash('sha256').update(
+    JSON.stringify([
+      icon,
+      alternates,
+      splash,
+      ios?.accentColor,
+      customCatalog,
+      readFileSync(frameworkFile('packages/one-v3/src/build/ios/iosAppShell.ts'), 'utf8'),
+    ]),
+  )
+  for (const file of [
+    ...[icon, ...Object.values(alternates ?? {})].flatMap((item) => [
+      item.source,
+      item.dark?.source,
+      item.tinted?.source,
+    ]),
+    splash?.source,
+    splash?.dark?.source,
+    splash?.backgroundImage,
+    splash?.dark?.backgroundImage,
+  ])
+    if (file) key.update(file).update(readFileSync(resolve(root, file)))
+  if (customCatalog) hashDirectory(key, customCatalog)
+  return key.digest('hex')
+}
+
 export function buildIOSAppResources({
   app,
   expoFonts = [],
@@ -1104,34 +1140,11 @@ export function buildIOSAppResources({
   ]
   const imageSource =
     imageTool ?? frameworkFile('packages/one-v3/src/build/ios/ios-app-image.swift')
-  const assets = createHash('sha256').update(
-    JSON.stringify([
-      toolchainKey,
-      sdk,
-      deploymentTarget,
-      devices,
-      icon,
-      alternates,
-      splash,
-      accent,
-      customCatalog,
-      readFileSync(frameworkFile('packages/one-v3/src/build/ios/iosAppShell.ts'), 'utf8'),
-    ]),
-  )
-  const iconSources = Object.values({ [primary]: icon, ...alternates }).flatMap(
-    (item) => [item?.source, item?.dark?.source, item?.tinted?.source],
-  )
-  assets.update(readFileSync(imageSource))
-  for (const file of [
-    ...iconSources,
-    splash?.source,
-    splash?.dark?.source,
-    splash?.backgroundImage,
-    splash?.dark?.backgroundImage,
-  ])
-    if (file) assets.update(file).update(readFileSync(resolve(root, file)))
-  if (customCatalog) hashDirectory(assets, customCatalog)
-  const assetKey = assets.digest('hex')
+  const assetKey = createHash('sha256')
+    .update(JSON.stringify([toolchainKey, sdk, deploymentTarget, devices]))
+    .update(iosAppShellKey(app, root))
+    .update(readFileSync(imageSource))
+    .digest('hex')
   installShellStep(bundle, cache, assetKey, (staging) => {
     const catalog = join(cache, 'Images.xcassets')
     rmSync(catalog, { recursive: true, force: true })

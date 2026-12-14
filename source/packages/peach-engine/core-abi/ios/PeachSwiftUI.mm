@@ -158,7 +158,11 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
   } else {
     _deferredRow = nil;
   }
-  if (_composed) _intrinsic = nil;
+  if (_composed) {
+    _intrinsic = nil;
+    // a composed label contributes its intrinsic size to its parent
+    if (std::exchange(_intrinsicDirty, NO)) composer->_intrinsicDirty = YES;
+  }
   return _composed;
 }
 - (CALayer*)contentPaintLayer { return _contentPaint; }
@@ -720,6 +724,7 @@ void PeachSwiftUICompleteAction(NSString* identifier, NSDictionary* result) {
     }
     _presentedInput.inputOriginNode = contentNode;
     if (![_children isEqualToArray:next]) {
+      _intrinsicDirty = YES;
       if ([view isKindOfClass:OneNativeLazyVStackView.class] ||
           [view isKindOfClass:OneNativeLazyHStackView.class] ||
           [view isKindOfClass:OneNativeLazyVGridView.class] ||

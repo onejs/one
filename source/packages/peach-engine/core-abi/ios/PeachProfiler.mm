@@ -82,6 +82,7 @@ struct StallRecord {
   double phaseSec[kPhaseCount]{};
   char route[128]{};
   bool idle = false;
+  double cpuShare = -1;
   uint32_t depth = 0;
   uintptr_t pcs[peach_native_sampler::kMaxFrames]{};
 };
@@ -510,7 +511,7 @@ id describeStall(const StallRecord& stall, NSString* phase = nil) {
   const double otherSec = std::max(0.0, stall.durationSec - attributed);
   if (otherSec >= 0.00005) phases[@"otherMs"] = @(roundMs(otherSec));
   if (otherSec > dominantSec) dominant = @"Other";
-  return @{
+  NSMutableDictionary* described = [@{
     @"startWallMs": @(stall.startWallMs),
     @"durationMs": @(roundMs(stall.durationSec)),
     @"phase": phase ?: dominant,
@@ -518,7 +519,9 @@ id describeStall(const StallRecord& stall, NSString* phase = nil) {
     @"route": utf8(stall.route),
     @"idle": @(stall.idle),
     @"nativeStack": stack,
-  };
+  } mutableCopy];
+  if (stall.cpuShare >= 0) described[@"mainCpuShare"] = @(std::round(stall.cpuShare * 100) / 100);
+  return described;
 }
 
 // keep the worst call even if newer calls filled the ring.
@@ -610,6 +613,7 @@ void recordStall(StallRecord& stall, double startSec, double turnSec,
   strlcpy(stall.route, PeachDiagnosticsCurrentRouteName(), sizeof(stall.route));
   stall.idle = PeachDiagnosticsInteraction(CACurrentMediaTime()).idle;
   stall.depth = gStallWatch.take(stall.pcs);
+  stall.cpuShare = gStallWatch.cpuShare();
 }
 
 void resetStallWindow() {

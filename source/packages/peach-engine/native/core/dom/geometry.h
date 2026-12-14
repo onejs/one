@@ -66,9 +66,10 @@ class GeometryHost : public DomTree {
 
 // a box in the slot's border box space to the surface (or to an ancestor slot
 // when stop >= 0), through every ancestor's transform and scroll offset
-peach_rect projectNodeBox(const DomTree&, int slot, peach_rect box, int stop = -1);
+peach_rect projectNodeBox(const DomTree&, int slot, peach_rect box, int stop = -1,
+                          bool ignorePresentation = false);
 // getBoundingClientRect: the slot's box, or its inline fragments' bounds
-peach_rect nodeClientRect(const DomTree&, int slot);
+peach_rect nodeClientRect(const DomTree&, int slot, bool ignorePresentation = false);
 peach_rect nodeClientRectIn(const DomTree&, int slot, int stop);
 bool nodeRendered(const DomTree&, int slot);
 

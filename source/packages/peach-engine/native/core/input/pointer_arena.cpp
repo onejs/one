@@ -452,13 +452,15 @@ bool PointerArena::inspect_drag(uint32_t pointer, std::vector<int>* pending) con
   bool tracking = false;
   for (const int tag : stream->recognizers) {
     const auto* config = recognizers_.config(tag);
-    if (!config || !config->enabled ||
-        (config->kind != gesture::Kind::kPan && config->kind != gesture::Kind::kFling)) continue;
+    if (!config || !config->enabled) continue;
+    const bool two_touch = config->kind == gesture::Kind::kPinch || config->kind == gesture::Kind::kRotation;
+    if (config->kind != gesture::Kind::kPan && config->kind != gesture::Kind::kFling && (!two_touch || pending))
+      continue;
     const int state = recognizers_.visible(tag);
     if (pending) {
       if (state != gesture::kBegan || config->kind != gesture::Kind::kPan ||
           !std::isfinite(config->active_offset_x[1])) continue;
-    } else if (state != gesture::kActive) continue;
+    } else if (state != gesture::kActive && !(two_touch && state == gesture::kBegan)) continue;
     const auto* pointers = arbitration_.tracked_pointers(tag);
     if (!pointers || std::ranges::find(*pointers, int(pointer)) == pointers->end()) continue;
     if (!pending) return true;

@@ -69,13 +69,18 @@ extern "C" EMSCRIPTEN_KEEPALIVE double peach_paint_layer_policy(int slot, int op
             peach_paint_glass_inputs_publish(slot);
             return glassNeedsJsPaint(slot);
         case 9: {
+            if (policyNumber(slot, kShadowOpacity) <= 0) return 0;
             const auto* key = styleFacts(slot).key(paintField("boxShadow"));
-            if (!key || key->value.kind == kNull || key->value.kind == kUndefined || policyText(key->value,"none")) return 0;
-            if (!key->staticShadowInput() ||
-                (key->value.kind != kString && key->value.kind != kArray) ||
-                policyStyle(slot,"_boxShadowOpacity").defined()) return NAN;
+            const size_t count = store::boxShadowCount(slot);
+            if ((!key || key->value.kind == kNull || key->value.kind == kUndefined || policyText(key->value,"none")) &&
+                count == 0) return 0;
+            if (key && key->value.kind != kNull && key->value.kind != kUndefined && !policyText(key->value,"none") &&
+                (!key->staticShadowInput() ||
+                 (key->value.kind != kString && key->value.kind != kArray) ||
+                 policyStyle(slot,"_boxShadowOpacity").defined())) return NAN;
+            if (policyNumber(slot, kShadowOpacity) != 1) return NAN;
             double reach = 0;
-            for (size_t i = 0; i < store::boxShadowCount(slot); i++) {
+            for (size_t i = 0; i < count; i++) {
                 const auto shadow = store::boxShadow(slot,i,policyContext.dark);
                 if (shadow.inset) return NAN;
                 reach = std::max(reach,std::max(std::abs(shadow.offsetX),std::abs(shadow.offsetY)) +

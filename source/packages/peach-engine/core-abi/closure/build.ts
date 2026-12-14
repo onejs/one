@@ -566,7 +566,11 @@ const devHost =
     ? iosDevHostReceipt(
         output,
         bundle,
-        { ...linkConfig, devURL: devURL.href },
+        {
+          ...linkConfig,
+          devURL: devURL.href,
+          appShell: iosShell?.iosAppShellKey(manifest, hostProjectRoot),
+        },
         linkFiles,
         () => iosNativeSourceKey(repo, hostProjectRoot),
       )

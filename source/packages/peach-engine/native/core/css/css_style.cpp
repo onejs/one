@@ -359,8 +359,11 @@ struct peach_core_impl::CssStyle {
   };
   std::unordered_map<int, std::optional<AnchorPlacement>> anchors;
   std::unordered_map<int, std::shared_ptr<const ComputedStyle>> textNodes;
-  std::unordered_map<int, std::vector<int>> textChildren;
-  std::vector<int> childTextScratch;
+  // an element links to its first styled text child, a text leaf to its next styled text sibling.
+  std::vector<int> textLinks;
+  int nextText(int slot) const {
+    return size_t(slot) < textLinks.size() ? textLinks[slot] : -1;
+  }
   ElementInput elementInput{};
   std::vector<Node> children, retired;
   std::vector<int> animationChanges, transformChanges;
@@ -416,7 +419,7 @@ CssStyle& ensureDocument(CssHost& host) {
 }
 
 void collectStyleChildren(CssHost& host, CssStyle& style, int slot, int parent,
-                          std::vector<int>& text, bool& hasText) {
+                          int& lastText, bool& hasText) {
   for (int child = host.firstChild(slot); child >= 0;
        child = host.nextSibling(child)) {
     const auto handle = styleNode(host, child);
@@ -426,10 +429,16 @@ void collectStyleChildren(CssHost& host, CssStyle& style, int slot, int parent,
         style.children.push_back(handle);
     } else if (slot == parent && host.kind(child) == PEACH_NODE_TEXT) {
       hasText |= !host.text(child).empty();
-      if (style.textNodes.contains(child)) text.push_back(child);
+      if (style.textNodes.contains(child)) {
+        auto& links = style.textLinks;
+        const size_t size = size_t(std::max(lastText, child)) + 1;
+        if (links.size() < size) links.resize(size, -1);
+        links[lastText] = child;
+        lastText = child;
+      }
     } else {
       // native hosts have layout nodes but do not participate in css ancestry
-      collectStyleChildren(host, style, child, parent, text, hasText);
+      collectStyleChildren(host, style, child, parent, lastText, hasText);
     }
   }
 }
@@ -440,18 +449,12 @@ void adoptChildren(CssHost& host, CssStyle& style, int slot) {
   if (!parent || (!parent->html && parent->generated != GeneratedPseudo::Placeholder &&
                   parent->generated != GeneratedPseudo::FirstLetter)) return;
   style.children.clear();
-  const auto prior = style.textChildren.find(slot);
-  auto& text = prior == style.textChildren.end() ? style.childTextScratch : prior->second;
-  text.clear();
+  int lastText = slot;
   bool hasText = false;
-  collectStyleChildren(host, style, slot, slot, text, hasText);
-  if (text.empty()) {
-    if (prior != style.textChildren.end()) style.textChildren.erase(prior);
-    style.textParents.erase(slot);
-  } else {
-    if (prior == style.textChildren.end()) style.textChildren.emplace(slot, std::move(text));
-    style.textParents.insert(slot);
-  }
+  collectStyleChildren(host, style, slot, slot, lastText, hasText);
+  if (size_t(lastText) < style.textLinks.size()) style.textLinks[lastText] = -1;
+  if (lastText == slot) style.textParents.erase(slot);
+  else style.textParents.insert(slot);
   style.document.children(node, style.children, hasText);
   for (const auto handle : style.children) {
     const auto* child = style.document.element(handle);
@@ -797,7 +800,7 @@ bool syncCounters(CssHost& host, CssStyle& style) {
 }
 
 void markTextParents(CssStyle& style, const Element& element, bool throughContents) {
-  if (style.textChildren.contains(element.node.slot)) style.textParents.insert(element.node.slot);
+  if (style.nextText(element.node.slot) >= 0) style.textParents.insert(element.node.slot);
   if (!throughContents) return;
   for (auto child = style.document.elementAt(element.first); child;
        child = style.document.elementAt(child->next))
@@ -847,7 +850,7 @@ void peach_core_impl::cssStyleRetire(CssHost& host, int slot) {
     if (style->virtualBody == slot) style->virtualBody = -1;
     if (!style->textParents.empty()) style->textParents.erase(slot);
     if (!style->textNodes.empty()) style->textNodes.erase(slot);
-    if (!style->textChildren.empty()) style->textChildren.erase(slot);
+    if (size_t(slot) < style->textLinks.size()) style->textLinks[slot] = -1;
     style->queries.retire(node);
     style->animations.retire(slot, style->values);
     style->transitions.retire(slot);
@@ -1503,7 +1506,7 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
     StyleHints hints;
     hints.tag = "#text";
     auto& recipes = inheritedText[parentStyle.get()];
-    for (const int child : style->textChildren.at(parent)) {
+    for (int child = style->nextText(parent); child >= 0; child = style->nextText(child)) {
       auto& current = style->textNodes.at(child);
       const auto& text = host.text(child);
       hints.collapseWhitespace = flex && onlyCollapsibleWhitespace(text);

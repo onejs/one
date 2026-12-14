@@ -3842,10 +3842,8 @@ class ValueResolver::Cache {
   }
 
   std::shared_ptr<const ComputedGroup> share(Records&& entries, const ComputedText* text) {
-    uint64_t hash = 0;
-    for (auto byte : std::as_bytes(std::span(entries)))
-      hash = (hash ^ std::to_integer<uint8_t>(byte)) * 1099511628211ULL;
-    hash = mix(hash, text != nullptr);
+    const uint64_t hash = entries.empty() ? uint64_t(text != nullptr) :
+        textHash(text != nullptr, {reinterpret_cast<const char*>(entries.data()), entries.size() * sizeof(peach_style_entry)});
     if (groups.size() >= 8192) groups.clear();
     auto [begin, end] = groups.equal_range(hash);
     for (auto it = begin; it != end;) {

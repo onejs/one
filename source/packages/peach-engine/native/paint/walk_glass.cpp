@@ -403,6 +403,20 @@ bool glassPublicationInRoot(int slot, int root) {
 }
 }
 
+bool peach_paint::setGlassAppearance(double tint, bool reduceTransparency, bool increaseContrast) {
+    auto& policy = policyContext;
+    if (policy.glassTintAmount == tint && policy.reduceTransparency == reduceTransparency &&
+        policy.increaseContrast == increaseContrast) return false;
+    policy.glassTintAmount = tint;
+    policy.reduceTransparency = reduceTransparency;
+    policy.increaseContrast = increaseContrast;
+    // glass programs bake the material and its shader uniforms at authoring time.
+    for (const auto& [slot, publication] : glassPublications)
+        if (!publication.replayed || policyStyle(slot, "_liquidGlass").kind == kObject)
+            glassPrograms.drop(slot);
+    return true;
+}
+
 extern "C" void peach_glass_publish(int slot, double flattening, bool tenant,
                                      double image, double scale) {
     auto& before = glassPublications[slot];
@@ -677,8 +691,13 @@ bool peach_glass_program_receive(const uint8_t* bytes, size_t length, int slot) 
     if (!glassPrograms.receive(bytes, length, slot, localTag)) return false;
     if (slot >= 0) {
         forgetGlassPublication(slot);
-        if (glassPrograms.hasRegularGlass(slot, ints(slot)[kTag]))
-            glassPublications[slot].replayed = true;
+        if (glassPrograms.hasRegularGlass(slot, ints(slot)[kTag])) {
+            if (peach_paint::policyStyle(slot, "_liquidGlass").kind == peach_paint::kObject &&
+                !peach_glass_author::materialDraws(slot))
+                glassPrograms.drop(slot);
+            else
+                glassPublications[slot].replayed = true;
+        }
     }
     return true;
 }

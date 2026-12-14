@@ -1777,6 +1777,9 @@ struct SwiftNode {
   std::vector<peach_swift::GridTrack> tracks;
   int32_t trackCount = 0;
   int32_t selection = -1;
+  int32_t absHostSlot = -1;
+  double absHostW = NAN;
+  double absHostH = NAN;
 };
 std::vector<SwiftNode> gSwift;
 float gSwiftInput[peach_swift::kParamCount];
@@ -2056,8 +2059,21 @@ class YogaSwiftTree final : public peach_swift::Tree {
   bool canSkipCleanPlacement(int32_t slot) override {
     if (gSwiftTextPlacements) return false;
     auto* node = facebook::yoga::resolveRef(gNodes[slot]);
-    return node && !node->isDirty() && !node->getLayout().zeroedForDisplayNone &&
-        lists(slot).absolute.empty();
+    if (!node || node->isDirty() || node->getLayout().zeroedForDisplayNone) return false;
+    const auto& absChildren = lists(slot).absolute;
+    if (absChildren.empty()) return true;
+    const auto& placed = gSwift[slot].cache.placed;
+    if (!placed.valid) return false;
+    for (const int32_t absolute : absChildren) {
+      auto* abs = facebook::yoga::resolveRef(gNodes[absolute]);
+      const auto& absState = gSwift[absolute];
+      if (!abs || abs->isDirty() || abs->getLayout().zeroedForDisplayNone ||
+          absState.absHostSlot != slot ||
+          absState.absHostW != placed.size.width || absState.absHostH != placed.size.height) {
+        return false;
+      }
+    }
+    return true;
   }
   void place(int32_t slot, double x, double y, peach_swift::Size size,
              peach_swift::Proposal proposal, peach_swift::Insets insets) override {
@@ -2111,18 +2127,30 @@ class YogaSwiftTree final : public peach_swift::Tree {
     }
     writeFrame(node, x, y, size.width, size.height, preserveOrigin);
     for (const int32_t absolute : lists(slot).absolute) {
-      YGNodeRef node = gNodes[absolute];
-      if (!absoluteRoot_) absoluteRoot_ = YGNodeNewWithConfig(YGNodeGetConfig(node));
-      const YGNodeRef owner = YGNodeGetOwner(node);
+      YGNodeRef absNode = gNodes[absolute];
+      auto* child = facebook::yoga::resolveRef(absNode);
+      auto& absState = gSwift[absolute];
+      if (!gSwiftTextPlacements && !child->isDirty() &&
+          !child->getLayout().zeroedForDisplayNone &&
+          absState.absHostSlot == slot &&
+          absState.absHostW == size.width && absState.absHostH == size.height) {
+        continue;
+      }
+      if (!absoluteRoot_) absoluteRoot_ = YGNodeNewWithConfig(YGNodeGetConfig(absNode));
+      const YGNodeRef owner = YGNodeGetOwner(absNode);
       auto* root = facebook::yoga::resolveRef(absoluteRoot_);
-      auto* child = facebook::yoga::resolveRef(node);
       root->setChildren({child});
       child->setOwner(root);
       root->setDirty(true);
       YGNodeCalculateLayout(absoluteRoot_, static_cast<float>(size.width),
                             static_cast<float>(size.height), YGDirectionLTR);
-      writeFrame(node, YGNodeLayoutGetLeft(node), YGNodeLayoutGetTop(node),
-                 YGNodeLayoutGetWidth(node), YGNodeLayoutGetHeight(node));
+      writeFrame(absNode, YGNodeLayoutGetLeft(absNode), YGNodeLayoutGetTop(absNode),
+                 YGNodeLayoutGetWidth(absNode), YGNodeLayoutGetHeight(absNode));
+      if (!gSwiftTextPlacements) {
+        absState.absHostSlot = slot;
+        absState.absHostW = size.width;
+        absState.absHostH = size.height;
+      }
       child->setOwner(facebook::yoga::resolveRef(owner));
       root->setChildren({});
     }
@@ -2250,6 +2278,7 @@ void clearSwiftCaches(const std::vector<facebook::yoga::Node*>& children) {
     if (!child->isDirty() && !child->getLayout().zeroedForDisplayNone) continue;
     auto& state = gSwift[slotOf(child)];
     state.cache.clear();
+    state.absHostSlot = -1;
     if (!peach_swift::hostLaysOutChildren(state.kind)) {
       clearSwiftCaches(child->getChildren());
     }

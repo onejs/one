@@ -23,7 +23,7 @@ void onRetireNode(peach_node node);
 void setBarInset(peach_node view, double overlap, std::array<double, 2> reserved = {}, double leading = 0);
 std::array<double, 2> reservedNavigationBodyInsets(peach_node view);
 double navigationScrollTopInset(peach_node scroll);
-double navigationScrollBottomInset(peach_node scroll);
+double navigationScrollBottomInset(peach_node scroll, bool adjusts = true);
 uint64_t navigationBarInsetRevision();
 // the height a controller's bars cover at the bottom of a view laid out under
 // them, excluding descendants of excludedSubtree; 0 removes it

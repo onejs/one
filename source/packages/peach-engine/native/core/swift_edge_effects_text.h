@@ -6,10 +6,13 @@
 
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
+#include <string>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace peach_uikit {
 
@@ -19,6 +22,13 @@ inline void setShaderImageContext(double scale, bool dark) {
   if (std::isfinite(scale) && scale > 0) shaderImageScale = scale;
   shaderImageDark = dark;
 }
+
+struct BlurMaterial {
+  peach_paint::PaintValue value;
+  double sigma;
+  bool sampleClipInset;
+};
+std::optional<BlurMaterial> blurMaterial(double variant, double colorScheme, double amount);
 
 // reserved Field enum slots 70..74 for swift-edge-effects-text
 peach_status stageMetalEffect(peach_txn* txn, uint32_t scope, peach_node node,
@@ -47,9 +57,14 @@ void commitEffectsText();
 void abandonEffectsText();
 void resetEffectsText();
 
+using MeasurementBatches = std::map<std::pair<uint32_t, uint32_t>, std::vector<std::string>>;
+void appendMeasurementSample(MeasurementBatches& batches, uint32_t scope, uint32_t root,
+                             uint32_t handler, std::span<const double> values);
+void dispatchMeasurementBatches(const MeasurementBatches& batches);
+
 bool hasGeometryEffect(peach_node node);
 bool geometryEffectChanged(peach_node node);
-void deliverGeometryEffect(peach_node node);
+void collectGeometryEffect(peach_node node, MeasurementBatches& batches);
 void deliverGeometryEffectsAfterScroll();
 peach_status finishHeldLensPacket(peach_txn* txn);
 peach_status releaseHeldLens(peach_txn* txn, peach_node node);

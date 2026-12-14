@@ -103,7 +103,7 @@ struct LayoutPacket {
 
 enum class Query : uint32_t {
   measure, place, raster, rasterPixels, rasterSymbol, measureParagraph, layerPresentation, rasterNode, windowFrames, windowOrigin,
-  geometryReads, canvasSymbol
+  geometryReads, canvasSymbol, toolbarItemFrame
 };
 
 struct WindowFrame {

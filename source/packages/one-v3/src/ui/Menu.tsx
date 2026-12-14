@@ -614,6 +614,7 @@ export function Arrow(props: MenuArrowProps) {
     {
       ...stateAttributes({ side: menu.side, align: menu.align }),
       ref: setArrow,
+      style: { position: 'absolute', pointerEvents: 'none', rotate: '45deg' },
       'aria-hidden': true,
     },
     props,

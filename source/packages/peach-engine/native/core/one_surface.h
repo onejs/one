@@ -79,7 +79,7 @@ bool surfaceDevice(peach_surface surface, peach_device* out);
 peach_surface surfaceForNode(peach_node node);
 bool inTransaction(peach_surface surface);
 bool nodeRelativeRect(peach_node node, peach_node ancestor, peach_rect* out);
-bool nodeClientRect(peach_node node, peach_rect* out);
+bool nodeClientRect(peach_node node, peach_rect* out, bool ignorePresentation = false);
 // [localX, localY, pageWidth, pageHeight, pageX, pageY]
 bool nodeGeometry(peach_node node, double out[6]);
 peach_node findGestureScroll(peach_surface surface, peach_recognizer handle, int axis);
@@ -176,6 +176,7 @@ void paintTextSelection(int slot, SkCanvas* canvas, double originX, double origi
 struct PointerHit {
   uint32_t pointer;
   int slot;
+  std::optional<uint32_t> companion = std::nullopt;
 };
 peach_status inputPointers(peach_surface surface, peach_pointer_phase phase,
                            const peach_pointer_point* points, size_t count, double timeMs,

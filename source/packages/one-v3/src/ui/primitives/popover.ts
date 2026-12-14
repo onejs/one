@@ -344,7 +344,7 @@ export function usePopoverEngine<Reason extends string>({
       const anchor = trigger.current
       if (!anchor || !element.matches(':popover-open') || generation.current !== current)
         return
-      const rect = element.getBoundingClientRect()
+      const rect = laidOutRect(element)
       const anchorRect = anchor.getBoundingClientRect()
       const rtl = getComputedStyle(element).direction === 'rtl'
       const right = rect.left >= anchorRect.right - 1
@@ -399,7 +399,10 @@ export function usePopoverEngine<Reason extends string>({
         const opening = event.newState === 'open'
         withActiveShow(opening, () => {
           if (!opening) heldFocus = element.contains(document.activeElement)
-          if (opening) unpin(element)
+          if (opening) {
+            element.removeAttribute('data-one-exiting')
+            unpin(element)
+          }
           const cause = pending.current
           pending.current = undefined
           if (reopening.current) {
@@ -452,6 +455,8 @@ export function usePopoverEngine<Reason extends string>({
           if (opening) place()
           else pin(element)
           if (controlled.current === undefined) flushPopupChanges(() => setOpen(opening))
+          if (!opening && !element.hasAttribute('data-instant'))
+            element.setAttribute('data-one-exiting', '')
         })
       }
 
@@ -471,10 +476,18 @@ export function usePopoverEngine<Reason extends string>({
           ;(returnFocus.current ?? trigger.current)?.focus({ preventScroll: true })
         }
         if (!opening) returnFocus.current = null
-        void animationsFinished(element).then(() => {
-          if (generation.current !== current) return
-          callbacks.current.onOpenChangeComplete?.(opening)
-        })
+        const finish = () =>
+          void animationsFinished(element).then(() => {
+            if (generation.current !== current) return
+            if (!opening) element.removeAttribute('data-one-exiting')
+            callbacks.current.onOpenChangeComplete?.(opening)
+          })
+        if (!opening && element.hasAttribute('data-one-exiting')) {
+          void getComputedStyle(element).opacity
+          finish()
+        } else {
+          finish()
+        }
       }
 
       element.addEventListener('beforetoggle', onBeforeToggle)

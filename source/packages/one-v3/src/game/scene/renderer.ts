@@ -332,6 +332,14 @@ fn distributionGGX(ndh: f32, roughness: f32) -> f32 {
   return a2 / (PI * d * d);
 }
 
+// geometric specular antialiasing (Kaplanyan et al. 2016, as Filament does it):
+// a normal that turns faster than a pixel widens the lobe, so thin curved
+// highlights stop breaking into stair steps
+fn filteredRoughness(roughness: f32, kernel: f32) -> f32 {
+  let a = roughness * roughness;
+  return sqrt(sqrt(clamp(a * a + kernel, 0.0, 1.0)));
+}
+
 fn geometrySchlickGGX(ndv: f32, roughness: f32) -> f32 {
   let r = roughness + 1.0;
   let k = (r * r) / 8.0;
@@ -508,6 +516,10 @@ fn finish(rgb: vec3f, world: vec3f) -> vec3f {
   let view = normalize(eyePosition() - in.world);
   let screen = (in.clip.xy - frame.viewportOrigin.xy) / max(vec2f(frame.clusterParams.w, frame.viewportParams.x), vec2f(1.0));
   let surf = evalSurface(in, n, view, screen);
+  let sn = normalize(surf.normal);
+  let du = dpdx(sn);
+  let dv = dpdy(sn);
+  let normalKernel = min(0.3 * (dot(du, du) + dot(dv, dv)), 0.2);
   if (matUniform.pbr.z > 0.5 && surf.color.a < matUniform.emissive.w) { discard; }
   if (reflectionPass && in.world.y < frame.skyGround.w) { discard; }
   if (matUniform.pbr.w > 0.5) { return vec4f(surf.color.rgb * surf.color.a, surf.color.a); }
@@ -515,10 +527,9 @@ fn finish(rgb: vec3f, world: vec3f) -> vec3f {
   transmissionBase = surf.color.rgb;
   transmissionRoughness = surf.roughness;
   let albedo = surf.color.rgb * (1.0 - matUniform.layers.x);
-  let sn = normalize(surf.normal);
-  let roughness = clamp(surf.roughness, 0.04, 1.0);
+  let roughness = filteredRoughness(clamp(surf.roughness, 0.04, 1.0), normalKernel);
   let coat = matUniform.layers.w;
-  let coatRoughness = clamp(matUniform.mapParams.z, 0.04, 1.0);
+  let coatRoughness = filteredRoughness(clamp(matUniform.mapParams.z, 0.04, 1.0), normalKernel);
   var coated = vec3f(0.0);
   let metalness = clamp(surf.metalness, 0.0, 1.0);
   let receivesShadow = (in.entityFlags & ${noShadowReceiveBit}u) == 0u;
