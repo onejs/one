@@ -27,10 +27,10 @@ export declare class AUAppleCustomViewLoader extends SDKHandle {
 }
 export declare class AUAudioUnit extends SDKHandle {
     /**
-     * func requestViewController(completionHandler: @escaping @Sendable (UIViewController?) -> Void)
+     * func requestViewController() async -> UIViewController?
      * @availability iOS 9.0+
      */
-    requestViewController(completionHandler: ((arg0: (_UIKit_UIViewController) | null) => void)): void;
+    requestViewController(): Promise<$SDK0>;
     /**
      * func select(_ viewConfiguration: AUAudioUnitViewConfiguration)
      * @availability iOS 11.0+

@@ -9,7 +9,6 @@ type $SDK5 = NativeMap<unknown, unknown>;
 type $SDK6 = (UNNotificationActionIcon) | null;
 type $SDK8 = Array<UNNotificationAction>;
 type $SDK9 = (UNNotificationTrigger) | null;
-type $SDK11 = (((arg0: (NativeError) | null) => void)) | null;
 export declare class NSString extends SDKHandle {
     /**
      * class func localizedUserNotificationString(forKey key: String, arguments: [Any]?) -> String
@@ -1133,30 +1132,30 @@ export declare class UNUserNotificationCenter extends SDKHandle {
      */
     static current(): UNUserNotificationCenter;
     /**
-     * func add(_ request: UNNotificationRequest, withCompletionHandler completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func add(_ request: UNNotificationRequest) async throws
      * @availability macOS 10.14+
      */
-    add(request: UNNotificationRequest, completionHandler?: $SDK11): void;
+    add(request: UNNotificationRequest): Promise<void>;
     /**
-     * func getDeliveredNotifications(completionHandler: @escaping @Sendable ([UNNotification]) -> Void)
+     * func deliveredNotifications() async -> [UNNotification]
      * @availability macOS 10.14+
      */
-    getDeliveredNotifications(completionHandler: ((arg0: Array<UNNotification>) => void)): void;
+    deliveredNotifications(): Promise<Array<UNNotification>>;
     /**
-     * func getNotificationCategories(completionHandler: @escaping @Sendable (Set<UNNotificationCategory>) -> Void)
+     * func notificationCategories() async -> Set<UNNotificationCategory>
      * @availability macOS 10.14+
      */
-    getNotificationCategories(completionHandler: ((arg0: Array<UNNotificationCategory>) => void)): void;
+    notificationCategories(): Promise<Array<UNNotificationCategory>>;
     /**
-     * func getNotificationSettings(completionHandler: @escaping @Sendable (UNNotificationSettings) -> Void)
+     * func notificationSettings() async -> UNNotificationSettings
      * @availability macOS 10.14+
      */
-    getNotificationSettings(completionHandler: ((arg0: UNNotificationSettings) => void)): void;
+    notificationSettings(): Promise<UNNotificationSettings>;
     /**
-     * func getPendingNotificationRequests(completionHandler: @escaping @Sendable ([UNNotificationRequest]) -> Void)
+     * func pendingNotificationRequests() async -> [UNNotificationRequest]
      * @availability macOS 10.14+
      */
-    getPendingNotificationRequests(completionHandler: ((arg0: Array<UNNotificationRequest>) => void)): void;
+    pendingNotificationRequests(): Promise<Array<UNNotificationRequest>>;
     /**
      * func removeAllDeliveredNotifications()
      * @availability macOS 10.14+
@@ -1178,15 +1177,15 @@ export declare class UNUserNotificationCenter extends SDKHandle {
      */
     removePendingNotificationRequests(identifiers: Array<string>): void;
     /**
-     * func requestAuthorization(options: UNAuthorizationOptions = [], completionHandler: @escaping @Sendable (Bool, (any Error)?) -> Void)
+     * func requestAuthorization(options: UNAuthorizationOptions = []) async throws -> Bool
      * @availability macOS 10.14+
      */
-    requestAuthorization(options: UNAuthorizationOptions, completionHandler: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
+    requestAuthorization(options?: UNAuthorizationOptions): Promise<boolean>;
     /**
-     * func setBadgeCount(_ newBadgeCount: Int, withCompletionHandler completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func setBadgeCount(_ newBadgeCount: Int) async throws
      * @availability macOS 13.0+
      */
-    setBadgeCount(newBadgeCount: number, completionHandler?: $SDK11): void;
+    setBadgeCount(newBadgeCount: number): Promise<void>;
     /**
      * func setNotificationCategories(_ categories: Set<UNNotificationCategory>)
      * @availability macOS 10.14+

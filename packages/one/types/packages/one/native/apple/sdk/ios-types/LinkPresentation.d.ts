@@ -2,7 +2,6 @@
 import { SDKHandle, type NativeError } from "../../../../src/platform/sdk/index.js";
 import type { URLRequest as _Foundation_URLRequest, NSItemProvider as _Foundation_NSItemProvider } from "../dist/ios-types/Foundation.js";
 type $SDK0 = (_Foundation_NSItemProvider) | null;
-type $SDK1 = ((arg0: (LPLinkMetadata) | null, arg1: (NativeError) | null) => void);
 /**
  * nonisolated struct LinkMetadata
  * @availability iOS 26.4+
@@ -243,15 +242,15 @@ export declare class LPMetadataProvider extends SDKHandle {
     /** init() */
     static init(): LPMetadataProvider;
     /**
-     * func startFetchingMetadata(for request: URLRequest, completionHandler: @escaping @Sendable (LPLinkMetadata?, (any Error)?) -> Void)
+     * func startFetchingMetadata(for request: URLRequest) async throws -> LPLinkMetadata
      * @availability iOS 15.0+
      */
-    startFetchingMetadataForCompletionHandler(request: _Foundation_URLRequest, completionHandler: $SDK1): void;
+    startFetchingMetadataFor(request: _Foundation_URLRequest): Promise<LPLinkMetadata>;
     /**
-     * func startFetchingMetadata(for URL: URL, completionHandler: @escaping @Sendable (LPLinkMetadata?, (any Error)?) -> Void)
+     * func startFetchingMetadata(for URL: URL) async throws -> LPLinkMetadata
      * @availability iOS 13.0+
      */
-    startFetchingMetadataForCompletionHandler54315(URL: string, completionHandler: $SDK1): void;
+    startFetchingMetadataForAsync(URL: string): Promise<LPLinkMetadata>;
     /**
      * var shouldFetchSubresources: Bool { get set }
      * @availability iOS 13.0+

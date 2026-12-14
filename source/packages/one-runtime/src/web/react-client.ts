@@ -6591,7 +6591,7 @@ function rootHandle(
     get commits() {
       return container.commits
     },
-    hasContent: () => container.root.children.length > 0,
+    hasContent: () => container.root.children.some((child) => child.dom?.tag !== 'style'),
     snapshot() {
       return { children: container.root.children.map(snapshotNode) }
     },

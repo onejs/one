@@ -96,8 +96,12 @@ static inline UIColor* PeachProcessedColor(id value) {
   return nil;
 }
 
+static inline NSString* PeachRecordString(const std::string& value) {
+  return value.empty() ? @"" : [[NSString alloc] initWithBytes:value.data() length:value.size() encoding:NSUTF8StringEncoding];
+}
+
 static inline NSString* PeachRecordString(const std::optional<std::string>& value) {
-  return value ? [[NSString alloc] initWithBytes:value->data() length:value->size() encoding:NSUTF8StringEncoding] : nil;
+  return value ? PeachRecordString(*value) : nil;
 }
 
 static inline UIColor* PeachRecordColor(const peach_container::Color& color) {

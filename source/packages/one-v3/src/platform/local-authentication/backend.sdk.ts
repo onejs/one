@@ -9,7 +9,6 @@ import {
   kLAErrorUserFallback,
   LAContext,
   LAError,
-  NSError,
 } from './sdk'
 import type { LocalAuthenticationStatus } from './contracts'
 
@@ -44,35 +43,33 @@ async function evaluatePolicy(reason: string): Promise<boolean> {
   ) {
     throw failure('E_LOCAL_AUTH_MANIFEST', 'set native.app.ios.faceIdUsageDescription')
   }
-  return new Promise((resolve, reject) => {
-    context.evaluatePolicy(policy, reason, (success, error) => {
-      if (success) {
-        resolve(true)
-        return
-      }
-      const nativeError = error ? new NSError(error.$handle) : null
-      const errorCode =
-        nativeError?.domain === LAError.errorDomain ? nativeError.code : undefined
-      if (
-        errorCode === kLAErrorUserCancel ||
-        errorCode === kLAErrorAppCancel ||
-        errorCode === kLAErrorSystemCancel ||
-        errorCode === kLAErrorUserFallback
-      ) {
-        resolve(false)
-        return
-      }
-      const code =
-        errorCode === kLAErrorBiometryLockout
-          ? 'E_LOCAL_AUTH_LOCKOUT'
-          : errorCode === kLAErrorBiometryNotEnrolled
-            ? 'E_LOCAL_AUTH_NOT_ENROLLED'
-            : errorCode === kLAErrorPasscodeNotSet
-              ? 'E_LOCAL_AUTH_PASSCODE_NOT_SET'
-              : 'E_LOCAL_AUTH_FAILED'
-      reject(failure(code, nativeError?.localizedDescription ?? 'authentication failed'))
-    })
-  })
+  try {
+    return await context.evaluatePolicy(policy, reason)
+  } catch (error) {
+    const errorCode =
+      error instanceof Error &&
+      'domain' in error &&
+      error.domain === LAError.errorDomain &&
+      'nativeCode' in error
+        ? error.nativeCode
+        : undefined
+    if (
+      errorCode === kLAErrorUserCancel ||
+      errorCode === kLAErrorAppCancel ||
+      errorCode === kLAErrorSystemCancel ||
+      errorCode === kLAErrorUserFallback
+    )
+      return false
+    const code =
+      errorCode === kLAErrorBiometryLockout
+        ? 'E_LOCAL_AUTH_LOCKOUT'
+        : errorCode === kLAErrorBiometryNotEnrolled
+          ? 'E_LOCAL_AUTH_NOT_ENROLLED'
+          : errorCode === kLAErrorPasscodeNotSet
+            ? 'E_LOCAL_AUTH_PASSCODE_NOT_SET'
+            : 'E_LOCAL_AUTH_FAILED'
+    throw failure(code, error instanceof Error ? error.message : 'authentication failed')
+  }
 }
 
 const backend = { canEvaluatePolicy, evaluatePolicy }

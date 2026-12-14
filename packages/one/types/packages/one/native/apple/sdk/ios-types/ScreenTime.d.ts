@@ -2,7 +2,6 @@
 import { SDKHandle, type NativeError } from "../../../../src/platform/sdk/index.js";
 import type { DispatchQueue as _Dispatch_DispatchQueue } from "../dist/ios-types/Dispatch.js";
 import type { DateInterval as _Foundation_DateInterval } from "../dist/ios-types/Foundation.js";
-type $SDK1 = ((arg0: (Array<string>) | null, arg1: (NativeError) | null) => void);
 type $SDK2 = (STWebHistory_ProfileIdentifier) | null;
 /**
  * class STScreenTimeConfiguration
@@ -76,15 +75,15 @@ export declare class STWebHistory extends SDKHandle {
      */
     deleteHistoryFor(url: string): void;
     /**
-     * func fetchAllHistory(completionHandler: @escaping @Sendable (Set<URL>?, (any Error)?) -> Void)
+     * func fetchAllHistory() async throws -> Set<URL>
      * @availability iOS 18.4+
      */
-    fetchAllHistory(completionHandler: $SDK1): void;
+    fetchAllHistory(): Promise<Array<string>>;
     /**
-     * func fetchHistory(during interval: DateInterval, completionHandler: @escaping @Sendable (Set<URL>?, (any Error)?) -> Void)
+     * func fetchHistory(during interval: DateInterval) async throws -> Set<URL>
      * @availability iOS 18.4+
      */
-    fetchHistory(interval: _Foundation_DateInterval, completionHandler: $SDK1): void;
+    fetchHistory(interval: _Foundation_DateInterval): Promise<Array<string>>;
     /**
      * init(bundleIdentifier: String) throws
      * @availability iOS 14.0+

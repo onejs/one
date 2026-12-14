@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto'
 import {
+  closeSync,
   constants,
   copyFileSync,
   existsSync,
+  fsyncSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -18,6 +22,47 @@ import {
   nativeSkiaLayoutKey,
   type NativeSkiaInputs,
 } from './nativeSkia'
+
+// wasm, ELF, Mach-O (thin and fat) and LLVM bitcode (bare and wrapped) objects.
+// a crash after a rename but before its data reached disk leaves an all-zero file
+const OBJECT_MAGICS = [
+  '0061736d',
+  '7f454c46',
+  'cffaedfe',
+  'cefaedfe',
+  'cafebabe',
+  '4243c0de',
+  'dec0170b',
+]
+
+function isObjectFile(path: string): boolean {
+  let fd: number
+  try {
+    fd = openSync(path, 'r')
+  } catch {
+    return false
+  }
+  try {
+    const head = Buffer.alloc(4)
+    return (
+      readSync(fd, head, 0, 4, 0) === 4 && OBJECT_MAGICS.includes(head.toString('hex'))
+    )
+  } finally {
+    closeSync(fd)
+  }
+}
+
+// a cache entry is renamed into place only once its bytes are on disk
+function publishDurably(from: string, to: string, suffix: string) {
+  copyFileSync(from, to + suffix, constants.COPYFILE_FICLONE)
+  const fd = openSync(to + suffix, 'r+')
+  try {
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+  renameSync(to + suffix, to)
+}
 
 type ObjectCompiler = {
   output: string
@@ -181,7 +226,7 @@ export function createObjectCompiler({
     const previous = identity()
     if (
       previous &&
-      existsSync(object) &&
+      isObjectFile(object) &&
       existsSync(receipt) &&
       readFileSync(receipt, 'utf8') === previous
     ) {
@@ -232,7 +277,7 @@ export function createObjectCompiler({
         // manifestPath holds the latest branch's dep list for sourceKey, so
         // another branch can overwrite parsed.digest while older <digest>.o
         // objects remain valid on disk for exact (sourceKey, deps) bytes.
-        if (digest && existsSync(cachedObject)) {
+        if (digest && isObjectFile(cachedObject)) {
           const resolvedDeps = parsed.deps.map(resolveBuildPath)
           copyFileSync(cachedObject, object, constants.COPYFILE_FICLONE)
           writeDependencies(resolvedDeps.map((path) => normalizeBuildPath(path)))
@@ -265,10 +310,7 @@ export function createObjectCompiler({
       mkdirSync(metaDir, { recursive: true })
       const cachedObject = join(objDir, `${digest}.o`)
       const suffix = `.${process.pid}.${Math.random().toString(36).slice(2)}`
-      if (!existsSync(cachedObject)) {
-        copyFileSync(object, cachedObject + suffix, constants.COPYFILE_FICLONE)
-        renameSync(cachedObject + suffix, cachedObject)
-      }
+      if (!isObjectFile(cachedObject)) publishDurably(object, cachedObject, suffix)
       writeFileSync(manifestPath + suffix, JSON.stringify({ deps: normDeps, digest }))
       renameSync(manifestPath + suffix, manifestPath)
     }

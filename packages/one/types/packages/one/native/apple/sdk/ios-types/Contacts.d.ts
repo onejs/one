@@ -942,10 +942,10 @@ export declare class CNContactStore extends SDKHandle {
     /** init() */
     static init(): CNContactStore;
     /**
-     * func requestAccess(for entityType: CNEntityType, completionHandler: @escaping @Sendable (Bool, (any Error)?) -> Void)
+     * func requestAccess(for entityType: CNEntityType) async throws -> Bool
      * @availability iOS 9.0+
      */
-    requestAccess(entityType: CNEntityType, completionHandler: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
+    requestAccess(entityType: CNEntityType): Promise<boolean>;
     /**
      * func unifiedContact(withIdentifier identifier: String, keysToFetch keys: [any CNKeyDescriptor]) throws -> CNContact
      * @availability iOS 9.0+

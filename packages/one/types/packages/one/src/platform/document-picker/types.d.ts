@@ -1,3 +1,4 @@
+import type { Directory } from "../file-system/classes.js";
 export interface DocumentPickerAsset {
     uri: string;
     name: string;
@@ -13,6 +14,13 @@ export interface DocumentPickerCanceledResult {
     assets: null;
 }
 export type DocumentPickerResult = DocumentPickerSuccessResult | DocumentPickerCanceledResult;
+export type DocumentPickerDirectoryResult = {
+    canceled: false;
+    directory: Directory;
+} | {
+    canceled: true;
+    directory: null;
+};
 export interface DocumentPickerOptions {
     type?: string | string[];
     multiple?: boolean;

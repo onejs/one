@@ -1,4 +1,4 @@
-export { Bundle, NSError } from 'one/macos/Foundation'
+export { Bundle } from 'one/macos/Foundation'
 export {
   kLAErrorAppCancel,
   kLAErrorBiometryLockout,

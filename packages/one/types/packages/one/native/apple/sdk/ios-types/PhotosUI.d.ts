@@ -160,10 +160,10 @@ export declare class PHPhotoLibrary extends SDKHandle {
      */
     presentLimitedLibraryPickerFrom(controller: _UIKit_UIViewController): void;
     /**
-     * func presentLimitedLibraryPicker(from controller: UIViewController, completionHandler: @escaping @Sendable ([String]) -> Void)
+     * func presentLimitedLibraryPicker(from controller: UIViewController) async -> [String]
      * @availability iOS 15.0+
      */
-    presentLimitedLibraryPickerFromCompletionHandler(controller: _UIKit_UIViewController, completionHandler: ((arg0: Array<string>) => void)): void;
+    presentLimitedLibraryPickerFromAsync(controller: _UIKit_UIViewController): Promise<Array<string>>;
     readonly $type: {
         "c:objc(cs)PHPhotoLibrary": true;
         "c:objc(cs)NSObject": true;

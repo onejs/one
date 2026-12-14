@@ -22,7 +22,7 @@ import {
   prepareBunProgramAsync,
   type PrepareBunProgramOptions,
 } from '../closure/bun-program'
-import type { MacRelease } from './distribute'
+import { codesign, type MacRelease } from './distribute'
 import type { bundleCoreApp } from '@one/native-engine/bundle-app'
 import type { NativeAppManifest } from 'one/native'
 
@@ -360,11 +360,6 @@ export function assembleMacOSApp({
     `[mac-build] sign ${((performance.now() - signStarted) / 1000).toFixed(2)}s`,
   )
   return bundle
-}
-
-function codesign(args: string[]) {
-  // runner-toolchain-platform: darwin
-  execFileSync('codesign', args, { stdio: 'inherit' })
 }
 
 // a squircle on the macOS icon grid at every size an .icns carries

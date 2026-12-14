@@ -33,7 +33,6 @@ type $SDK13 = {
 type $SDK14 = ((arg0: boolean, arg1: (NativeError) | null) => void);
 type $SDK15 = (Array<ARReferenceImage>) | null;
 type $SDK16 = Array<ARReferenceObject>;
-type $SDK24 = ((arg0: (ARFrame) | null, arg1: (NativeError) | null) => void);
 type $SDK32 = (_Dispatch_DispatchQueue) | null;
 /**
  * class ARAnchor
@@ -2610,10 +2609,10 @@ export declare class ARReferenceImage extends SDKHandle {
      */
     static initOrientationPhysicalWidth40754(pixelBuffer: _CoreVideo_CVBuffer, orientation: _ImageIO_CGImagePropertyOrientation, physicalWidth: number): ARReferenceImage;
     /**
-     * func validate(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
+     * func validate() async throws
      * @availability iOS 13.0+
      */
-    validate(completionHandler: ((arg0: (NativeError) | null) => void)): void;
+    validate(): Promise<void>;
     /**
      * var name: String? { get set }
      * @availability iOS 11.3+
@@ -2951,34 +2950,34 @@ export declare class ARSession extends SDKHandle {
      */
     add(anchor: ARAnchor): void;
     /**
-     * func captureHighResolutionFrame(using photoSettings: AVCapturePhotoSettings?, completion: @escaping @Sendable (ARFrame?, (any Error)?) -> Void)
+     * func captureHighResolutionFrame(using photoSettings: AVCapturePhotoSettings?) async throws -> ARFrame
      * @availability iOS 26.0+
      */
-    captureHighResolutionFrameUsingCompletion(photoSettings: (_AVFoundation_AVCapturePhotoSettings) | null, completion: $SDK24): void;
+    captureHighResolutionFrameUsing(photoSettings?: (_AVFoundation_AVCapturePhotoSettings) | null): Promise<ARFrame>;
     /**
-     * func captureHighResolutionFrame(completion: @escaping @Sendable (ARFrame?, (any Error)?) -> Void)
+     * func captureHighResolutionFrame() async throws -> ARFrame
      * @availability iOS 16.0+
      */
-    captureHighResolutionFrameCompletion(completion: $SDK24): void;
+    captureHighResolutionFrame(): Promise<ARFrame>;
     /**
-     * func createReferenceObject(transform: simd_float4x4, center: simd_float3, extent: simd_float3, completionHandler: @escaping @Sendable (ARReferenceObject?, (any Error)?) -> Void)
+     * func createReferenceObject(transform: simd_float4x4, center: simd_float3, extent: simd_float3) async throws -> ARReferenceObject
      * @availability iOS 12.0+
      * @deprecated iOS 27.0
      */
-    createReferenceObject(transform: SDKHandle, center: SDKHandle, extent: SDKHandle, completionHandler: ((arg0: (ARReferenceObject) | null, arg1: (NativeError) | null) => void)): void;
+    createReferenceObject(transform: SDKHandle, center: SDKHandle, extent: SDKHandle): Promise<ARReferenceObject>;
     /**
-     * func getCurrentWorldMap(completionHandler: @escaping @Sendable (ARWorldMap?, (any Error)?) -> Void)
+     * func currentWorldMap() async throws -> ARWorldMap
      * @availability iOS 12.0+
      */
-    getCurrentWorldMap(completionHandler: ((arg0: (ARWorldMap) | null, arg1: (NativeError) | null) => void)): void;
+    currentWorldMap(): Promise<ARWorldMap>;
     /**
-     * func getGeoLocation(forPoint position: simd_float3, completionHandler: @escaping @Sendable (CLLocationCoordinate2D, CLLocationDistance, (any Error)?) -> Void)
+     * func geoLocation(forPoint position: simd_float3) async throws -> (CLLocationCoordinate2D, CLLocationDistance)
      * @availability iOS 14.0+
      */
-    getGeoLocation(position: SDKHandle, completionHandler: ((arg0: {
+    geoLocation(position: SDKHandle): Promise<[{
         latitude: number;
         longitude: number;
-    }, arg1: number, arg2: (NativeError) | null) => void)): void;
+    }, number]>;
     /** init() */
     static init(): ARSession;
     /**

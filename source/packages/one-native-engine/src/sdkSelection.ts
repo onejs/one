@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   parseSync,
@@ -140,6 +140,10 @@ function computePrimitiveInstanceMembers(declarations: Iterable<string>): Set<st
   return safe
 }
 
+// keep path-identity lookups off static `new URL(...)` literals so check-commit
+// import graphs do not pull all of packages/one-v3/src into native build checks.
+const oneV3SrcDir = resolve(dirname(fileURLToPath(import.meta.url)), '../../one-v3/src')
+const oneV3SrcRoot = oneV3SrcDir + '/'
 const sdkRuntimeFiles = new Set(
   [
     'platform/sdk/iosRuntime.native.ts',
@@ -147,20 +151,11 @@ const sdkRuntimeFiles = new Set(
     'platform/sdk/index.ts',
     'platform/sdk/wire.ts',
     'platform/sdk/react.ts',
-  ].map((file) => fileURLToPath(new URL('../../one-v3/src/' + file, import.meta.url))),
+  ].map((file) => resolve(oneV3SrcDir, file)),
 )
-
-const nativeHandleFile = fileURLToPath(
-  new URL('../../one-v3/src/platform/nativeHandle.ios.ts', import.meta.url),
-)
-
-const oneV3SrcRoot = fileURLToPath(new URL('../../one-v3/src/', import.meta.url))
-const uikitContentModule = fileURLToPath(
-  new URL('../../one-v3/src/platform/UIKitContent.native.tsx', import.meta.url),
-)
-const iosNamespaceModule = fileURLToPath(
-  new URL('../../one-v3/src/platform/iosNamespace.ts', import.meta.url),
-)
+const nativeHandleFile = resolve(oneV3SrcDir, 'platform/nativeHandle.ios.ts')
+const uikitContentModule = resolve(oneV3SrcDir, 'platform/UIKitContent.native.tsx')
+const iosNamespaceModule = resolve(oneV3SrcDir, 'platform/iosNamespace.ts')
 
 const sdkSafeRuntimeImports = new Set([
   'SDKHandle',

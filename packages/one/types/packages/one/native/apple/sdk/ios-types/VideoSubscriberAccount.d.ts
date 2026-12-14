@@ -52,10 +52,10 @@ export declare class VSAccountApplicationProvider extends SDKHandle {
  */
 export declare class VSAccountManager extends SDKHandle {
     /**
-     * func checkAccessStatus(options: [VSCheckAccessOption : Any] = [:], completionHandler: @escaping @Sendable (VSAccountAccessStatus, (any Error)?) -> Void)
+     * func checkAccessStatus(options: [VSCheckAccessOption : Any] = [:]) async throws -> VSAccountAccessStatus
      * @availability iOS 10.0+
      */
-    checkAccessStatus(options: NativeMap<VSCheckAccessOption, unknown>, completionHandler: ((arg0: VSAccountAccessStatus, arg1: (NativeError) | null) => void)): void;
+    checkAccessStatus(options?: NativeMap<VSCheckAccessOption, unknown>): Promise<VSAccountAccessStatus>;
     /**
      * func enqueue(_ request: VSAccountMetadataRequest, completionHandler: @escaping (VSAccountMetadata?, (any Error)?) -> Void) -> VSAccountManagerResult
      * @availability iOS 10.0+

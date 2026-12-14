@@ -307,6 +307,14 @@ static NSTextField* toolbarTitleField(NSView* view) {
 }
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return YES; }
+- (NSButton*)standardWindowButton:(NSWindowButton)button {
+  // skip AppKit's full contentView walk (_NSViewStandardButtonSearch) for absent titlebar buttons
+  if (button == NSWindowToolbarButton || button == NSWindowDocumentVersionsButton ||
+      (button == NSWindowDocumentIconButton && !self.representedURL)) {
+    return nil;
+  }
+  return [super standardWindowButton:button];
+}
 // appkit stacks the compact title at 13pt over its subtitle on a 14pt baseline step, high in the
 // 40pt band; 12pt on a 13pt step centres the pair. appkit resets the font with each title change.
 - (void)applyCompactTitleMetrics {

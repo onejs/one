@@ -468,8 +468,8 @@ export declare class MCSession extends SDKHandle {
      * @deprecated macOS 27.0
      */
     static initPeerSecurityIdentityEncryptionPreference(myPeerID: MCPeerID, identity: (Array<unknown>) | null, encryptionPreference: MCEncryptionPreference): MCSession;
-    /** func nearbyConnectionData(forPeer peerID: MCPeerID, withCompletionHandler completionHandler: @escaping @Sendable (Data?, (any Error)?) -> Void) */
-    nearbyConnectionData(peerID: MCPeerID, completionHandler: ((arg0: (ArrayBuffer) | null, arg1: (NativeError) | null) => void)): void;
+    /** func nearbyConnectionData(forPeer peerID: MCPeerID) async throws -> Data */
+    nearbyConnectionData(peerID: MCPeerID): Promise<ArrayBuffer>;
     /**
      * func send(_ data: Data, toPeers peerIDs: [MCPeerID], with mode: MCSessionSendDataMode) throws
      * @availability macOS 10.10+

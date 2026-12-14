@@ -12,7 +12,6 @@ type $SDK2 = (_CoreGraphics_CGColor) | null;
 type $SDK5 = (Array<EKRecurrenceRule>) | null;
 type $SDK6 = (_Foundation_TimeZone) | null;
 type $SDK9 = (Array<EKCalendar>) | null;
-type $SDK10 = ((arg0: boolean, arg1: (NativeError) | null) => void);
 type $SDK14 = (Array<EKRecurrenceDayOfWeek>) | null;
 type $SDK15 = (Array<_Foundation_NSNumber>) | null;
 type $SDK16 = (EKRecurrenceEnd) | null;
@@ -775,26 +774,26 @@ export declare class EKEventStore extends SDKHandle {
      */
     removeCommit(reminder: EKReminder, commit: boolean): void;
     /**
-     * func requestAccess(to entityType: EKEntityType, completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
+     * func requestAccess(to entityType: EKEntityType) async throws -> Bool
      * @availability macOS 10.0+
      * @deprecated macOS 14.0
      */
-    requestAccess(entityType: EKEntityType, completion: $SDK10): void;
+    requestAccess(entityType: EKEntityType): Promise<boolean>;
     /**
-     * func requestFullAccessToEvents(completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
+     * func requestFullAccessToEvents() async throws -> Bool
      * @availability macOS 14.0+
      */
-    requestFullAccessToEvents(completion: $SDK10): void;
+    requestFullAccessToEvents(): Promise<boolean>;
     /**
-     * func requestFullAccessToReminders(completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
+     * func requestFullAccessToReminders() async throws -> Bool
      * @availability macOS 14.0+
      */
-    requestFullAccessToReminders(completion: $SDK10): void;
+    requestFullAccessToReminders(): Promise<boolean>;
     /**
-     * func requestWriteOnlyAccessToEvents(completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
+     * func requestWriteOnlyAccessToEvents() async throws -> Bool
      * @availability macOS 14.0+
      */
-    requestWriteOnlyAccessToEvents(completion: $SDK10): void;
+    requestWriteOnlyAccessToEvents(): Promise<boolean>;
     /**
      * func reset()
      * @availability macOS 10.8+
@@ -1374,15 +1373,15 @@ export declare class EKVirtualConferenceDescriptor extends SDKHandle {
  */
 export declare class EKVirtualConferenceProvider extends SDKHandle {
     /**
-     * func fetchAvailableRoomTypes(completionHandler: @escaping @Sendable ([EKVirtualConferenceRoomTypeDescriptor]?, (any Error)?) -> Void)
+     * func fetchAvailableRoomTypes() async throws -> [EKVirtualConferenceRoomTypeDescriptor]
      * @availability macOS 12.0+
      */
-    fetchAvailableRoomTypes(completionHandler: ((arg0: (Array<EKVirtualConferenceRoomTypeDescriptor>) | null, arg1: (NativeError) | null) => void)): void;
+    fetchAvailableRoomTypes(): Promise<Array<EKVirtualConferenceRoomTypeDescriptor>>;
     /**
-     * func fetchVirtualConference(identifier: EKVirtualConferenceRoomTypeIdentifier, completionHandler: @escaping @Sendable (EKVirtualConferenceDescriptor?, (any Error)?) -> Void)
+     * func fetchVirtualConference(identifier: EKVirtualConferenceRoomTypeIdentifier) async throws -> EKVirtualConferenceDescriptor
      * @availability macOS 12.0+
      */
-    fetchVirtualConference(identifier: string, completionHandler: ((arg0: (EKVirtualConferenceDescriptor) | null, arg1: (NativeError) | null) => void)): void;
+    fetchVirtualConference(identifier: string): Promise<EKVirtualConferenceDescriptor>;
     /** init() */
     static init(): EKVirtualConferenceProvider;
     readonly $type: {

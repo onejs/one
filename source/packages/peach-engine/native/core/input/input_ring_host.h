@@ -56,6 +56,8 @@ void bind_ui_pointer_routing(int handle, bool remote);
 std::span<const double> take_remote_control_packets();
 void bind_ui_mounted_surface(int handle, uint32_t surface, uint32_t generation);
 bool flush_ui_pointer_inbox(int handle, int32_t written);
+// syncs worklet scroll slot offsets into this worker's imported mirror surface.
+void sync_imported_scroll_slots(std::string_view surface);
 
 // pop the next completed overflow ack id for `handle`, or -1 when empty.
 double take_overflow_ack(int handle);

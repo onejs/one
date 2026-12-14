@@ -28,10 +28,10 @@ export declare class HMAccessControl extends SDKHandle {
  */
 export declare class HMAccessory extends SDKHandle {
     /**
-     * func identify(completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func identify() async throws
      * @availability iOS 8.0+
      */
-    identify(completion: $SDK0): void;
+    identify(): Promise<void>;
     /**
      * init()
      * @availability iOS 8.0+
@@ -39,10 +39,10 @@ export declare class HMAccessory extends SDKHandle {
      */
     static init(): HMAccessory;
     /**
-     * func updateName(_ name: String, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateName(_ name: String) async throws
      * @availability iOS 8.0+
      */
-    updateName(name: string, completion: $SDK0): void;
+    updateName(name: string): Promise<void>;
     /**
      * var isBlocked: Bool { get }
      * @availability iOS 8.0+
@@ -381,10 +381,10 @@ export declare class HMAccessorySetupManager extends SDKHandle {
      */
     static init(): HMAccessorySetupManager;
     /**
-     * func performAccessorySetup(using request: HMAccessorySetupRequest, completionHandler completion: @escaping @Sendable (HMAccessorySetupResult?, (any Error)?) -> Void)
+     * func performAccessorySetup(using request: HMAccessorySetupRequest) async throws -> HMAccessorySetupResult
      * @availability iOS 15.4+
      */
-    performAccessorySetup(request: HMAccessorySetupRequest, completion: ((arg0: (HMAccessorySetupResult) | null, arg1: (NativeError) | null) => void)): void;
+    performAccessorySetup(request: HMAccessorySetupRequest): Promise<HMAccessorySetupResult>;
     readonly $type: {
         "c:objc(cs)HMAccessorySetupManager": true;
         "c:objc(cs)NSObject": true;
@@ -515,20 +515,20 @@ export declare class HMAction extends SDKHandle {
  */
 export declare class HMActionSet extends SDKHandle {
     /**
-     * func addAction(_ action: HMAction, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func addAction(_ action: HMAction) async throws
      * @availability iOS 8.0+
      */
-    addAction(action: HMAction, completion: $SDK0): void;
+    addAction(action: HMAction): Promise<void>;
     /**
-     * func removeAction(_ action: HMAction, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func removeAction(_ action: HMAction) async throws
      * @availability iOS 8.0+
      */
-    removeAction(action: HMAction, completion: $SDK0): void;
+    removeAction(action: HMAction): Promise<void>;
     /**
-     * func updateName(_ name: String, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateName(_ name: String) async throws
      * @availability iOS 8.0+
      */
-    updateName(name: string, completion: $SDK0): void;
+    updateName(name: string): Promise<void>;
     /**
      * var actionSetType: String { get }
      * @availability iOS 9.0+
@@ -979,10 +979,10 @@ export declare class HMCameraStream extends HMCameraStream_base {
      */
     setAudioStreamSetting(audioStreamSetting: HMCameraAudioStreamSetting): void;
     /**
-     * func updateAudioStreamSetting(_ audioStreamSetting: HMCameraAudioStreamSetting, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateAudioStreamSetting(_ audioStreamSetting: HMCameraAudioStreamSetting) async throws
      * @availability iOS 10.0+
      */
-    updateAudioStreamSetting(audioStreamSetting: HMCameraAudioStreamSetting, completion: $SDK0): void;
+    updateAudioStreamSetting(audioStreamSetting: HMCameraAudioStreamSetting): Promise<void>;
     /**
      * var audioStreamSetting: HMCameraAudioStreamSetting { get }
      * @availability iOS 10.0+
@@ -1107,10 +1107,10 @@ export declare class HMCameraView extends SDKHandle {
  */
 export declare class HMCharacteristic extends SDKHandle {
     /**
-     * func enableNotification(_ enable: Bool, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func enableNotification(_ enable: Bool) async throws
      * @availability iOS 8.0+
      */
-    enableNotification(enable: boolean, completion: $SDK0): void;
+    enableNotification(enable: boolean): Promise<void>;
     /**
      * init()
      * @availability iOS 8.0+
@@ -1118,20 +1118,20 @@ export declare class HMCharacteristic extends SDKHandle {
      */
     static init(): HMCharacteristic;
     /**
-     * func readValue(completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func readValue() async throws
      * @availability iOS 8.0+
      */
-    readValue(completion: $SDK0): void;
+    readValue(): Promise<void>;
     /**
-     * func updateAuthorizationData(_ data: Data?, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateAuthorizationData(_ data: Data?) async throws
      * @availability iOS 8.0+
      */
-    updateAuthorizationData(data: (ArrayBuffer) | null, completion: $SDK0): void;
+    updateAuthorizationData(data?: (ArrayBuffer) | null): Promise<void>;
     /**
-     * func writeValue(_ value: Any?, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func writeValue(_ value: Any?) async throws
      * @availability iOS 8.0+
      */
-    writeValue(value: (unknown) | null, completion: $SDK0): void;
+    writeValue(value?: (unknown) | null): Promise<void>;
     /**
      * var characteristicType: String { get }
      * @availability iOS 8.0+
@@ -2633,25 +2633,25 @@ export type HMErrorBlock = ((arg0: (NativeError) | null) => Promise<void>);
  */
 export declare class HMTrigger extends SDKHandle {
     /**
-     * func addActionSet(_ actionSet: HMActionSet, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func addActionSet(_ actionSet: HMActionSet) async throws
      * @availability iOS 8.0+
      */
-    addActionSet(actionSet: HMActionSet, completion: $SDK0): void;
+    addActionSet(actionSet: HMActionSet): Promise<void>;
     /**
-     * func enable(_ enable: Bool, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func enable(_ enable: Bool) async throws
      * @availability iOS 8.0+
      */
-    enable(enable: boolean, completion: $SDK0): void;
+    enable(enable: boolean): Promise<void>;
     /**
-     * func removeActionSet(_ actionSet: HMActionSet, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func removeActionSet(_ actionSet: HMActionSet) async throws
      * @availability iOS 8.0+
      */
-    removeActionSet(actionSet: HMActionSet, completion: $SDK0): void;
+    removeActionSet(actionSet: HMActionSet): Promise<void>;
     /**
-     * func updateName(_ name: String, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateName(_ name: String) async throws
      * @availability iOS 8.0+
      */
-    updateName(name: string, completion: $SDK0): void;
+    updateName(name: string): Promise<void>;
     /**
      * var actionSets: [HMActionSet] { get }
      * @availability iOS 8.0+
@@ -2763,30 +2763,30 @@ export declare class HMEventTrigger extends HMTrigger {
      */
     removeEvent(event: HMEvent, completion: $SDK0): void;
     /**
-     * func updateEndEvents(_ endEvents: [HMEvent], completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateEndEvents(_ endEvents: [HMEvent]) async throws
      * @availability iOS 11.0+
      */
-    updateEndEvents(endEvents: Array<HMEvent>, completion: $SDK0): void;
+    updateEndEvents(endEvents: Array<HMEvent>): Promise<void>;
     /**
-     * func updateEvents(_ events: [HMEvent], completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateEvents(_ events: [HMEvent]) async throws
      * @availability iOS 11.0+
      */
-    updateEvents(events: Array<HMEvent>, completion: $SDK0): void;
+    updateEvents(events: Array<HMEvent>): Promise<void>;
     /**
-     * func updateExecuteOnce(_ executeOnce: Bool, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateExecuteOnce(_ executeOnce: Bool) async throws
      * @availability iOS 11.0+
      */
-    updateExecuteOnce(executeOnce: boolean, completion: $SDK0): void;
+    updateExecuteOnce(executeOnce: boolean): Promise<void>;
     /**
-     * func updatePredicate(_ predicate: NSPredicate?, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updatePredicate(_ predicate: NSPredicate?) async throws
      * @availability iOS 9.0+
      */
-    updatePredicate(predicate: $SDK23, completion: $SDK0): void;
+    updatePredicate(predicate?: $SDK23): Promise<void>;
     /**
-     * func updateRecurrences(_ recurrences: [DateComponents]?, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateRecurrences(_ recurrences: [DateComponents]?) async throws
      * @availability iOS 11.0+
      */
-    updateRecurrences(recurrences: $SDK22, completion: $SDK0): void;
+    updateRecurrences(recurrences?: $SDK22): Promise<void>;
     /**
      * var endEvents: [HMEvent] { get }
      * @availability iOS 11.0+
@@ -2853,84 +2853,84 @@ export declare const HMEventTriggerActivationState: {
  * @availability iOS 8.0+
  */
 export declare class HMHome extends SDKHandle {
-    /** func addAccessory(_ accessory: HMAccessory, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void) */
-    addAccessory(accessory: HMAccessory, completion: $SDK0): void;
-    /** func addActionSet(withName actionSetName: String, completionHandler completion: @escaping @Sendable (HMActionSet?, (any Error)?) -> Void) */
-    addActionSet(actionSetName: string, completion: ((arg0: (HMActionSet) | null, arg1: (NativeError) | null) => void)): void;
+    /** func addAccessory(_ accessory: HMAccessory) async throws */
+    addAccessory(accessory: HMAccessory): Promise<void>;
+    /** func addActionSet(named actionSetName: String) async throws -> HMActionSet */
+    addActionSet(actionSetName: string): Promise<HMActionSet>;
     /**
-     * func addAndSetupAccessories(completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func addAndSetUpAccessories() async throws
      * @availability iOS 10.0+
      * @deprecated iOS 15.4
      */
-    addAndSetupAccessoriesCompletionHandler(completion: $SDK0): void;
+    addAndSetUpAccessories(): Promise<void>;
     /**
-     * func addAndSetupAccessories(with payload: HMAccessorySetupPayload, completionHandler completion: @escaping @Sendable ([HMAccessory]?, (any Error)?) -> Void)
+     * func addAndSetUpAccessories(payload: HMAccessorySetupPayload) async throws -> [HMAccessory]
      * @availability iOS 11.3+
      * @deprecated iOS 15.0
      */
-    addAndSetupAccessoriesWithCompletionHandler(payload: HMAccessorySetupPayload, completion: ((arg0: (Array<HMAccessory>) | null, arg1: (NativeError) | null) => void)): void;
-    /** func addRoom(withName roomName: String, completionHandler completion: @escaping @Sendable (HMRoom?, (any Error)?) -> Void) */
-    addRoom(roomName: string, completion: ((arg0: (HMRoom) | null, arg1: (NativeError) | null) => void)): void;
-    /** func addServiceGroup(withName serviceGroupName: String, completionHandler completion: @escaping @Sendable (HMServiceGroup?, (any Error)?) -> Void) */
-    addServiceGroup(serviceGroupName: string, completion: ((arg0: (HMServiceGroup) | null, arg1: (NativeError) | null) => void)): void;
-    /** func addTrigger(_ trigger: HMTrigger, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void) */
-    addTrigger(trigger: HMTrigger, completion: $SDK0): void;
+    addAndSetUpAccessoriesPayload(payload: HMAccessorySetupPayload): Promise<Array<HMAccessory>>;
+    /** func addRoom(named roomName: String) async throws -> HMRoom */
+    addRoom(roomName: string): Promise<HMRoom>;
+    /** func addServiceGroup(named serviceGroupName: String) async throws -> HMServiceGroup */
+    addServiceGroup(serviceGroupName: string): Promise<HMServiceGroup>;
+    /** func addTrigger(_ trigger: HMTrigger) async throws */
+    addTrigger(trigger: HMTrigger): Promise<void>;
     /**
      * func addUser(completionHandler completion: @escaping @Sendable (HMUser?, (any Error)?) -> Void)
      * @availability iOS 8.0+
      * @deprecated iOS 9.0
      */
     addUser(completion: ((arg0: (HMUser) | null, arg1: (NativeError) | null) => void)): void;
-    /** func addZone(withName zoneName: String, completionHandler completion: @escaping @Sendable (HMZone?, (any Error)?) -> Void) */
-    addZone(zoneName: string, completion: ((arg0: (HMZone) | null, arg1: (NativeError) | null) => void)): void;
-    /** func assignAccessory(_ accessory: HMAccessory, to room: HMRoom, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void) */
-    assignAccessory(accessory: HMAccessory, room: HMRoom, completion: $SDK0): void;
+    /** func addZone(named zoneName: String) async throws -> HMZone */
+    addZone(zoneName: string): Promise<HMZone>;
+    /** func assignAccessory(_ accessory: HMAccessory, to room: HMRoom) async throws */
+    assignAccessory(accessory: HMAccessory, room: HMRoom): Promise<void>;
     /**
      * func builtinActionSet(ofType actionSetType: String) -> HMActionSet?
      * @availability iOS 9.0+
      */
     builtinActionSet(actionSetType: string): (HMActionSet) | null;
-    /** func executeActionSet(_ actionSet: HMActionSet, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void) */
-    executeActionSet(actionSet: HMActionSet, completion: $SDK0): void;
+    /** func executeActionSet(_ actionSet: HMActionSet) async throws */
+    executeActionSet(actionSet: HMActionSet): Promise<void>;
     /**
      * func homeAccessControl(for user: HMUser) -> HMHomeAccessControl
      * @availability iOS 9.0+
      */
     homeAccessControl(user: HMUser): HMHomeAccessControl;
     /**
-     * func manageUsers(completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func manageUsers() async throws
      * @availability iOS 9.0+
      */
-    manageUsers(completion: $SDK0): void;
-    /** func removeAccessory(_ accessory: HMAccessory, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void) */
-    removeAccessory(accessory: HMAccessory, completion: $SDK0): void;
-    /** func removeActionSet(_ actionSet: HMActionSet, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void) */
-    removeActionSet(actionSet: HMActionSet, completion: $SDK0): void;
-    /** func removeRoom(_ room: HMRoom, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void) */
-    removeRoom(room: HMRoom, completion: $SDK0): void;
-    /** func removeServiceGroup(_ group: HMServiceGroup, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void) */
-    removeServiceGroup(group: HMServiceGroup, completion: $SDK0): void;
-    /** func removeTrigger(_ trigger: HMTrigger, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void) */
-    removeTrigger(trigger: HMTrigger, completion: $SDK0): void;
+    manageUsers(): Promise<void>;
+    /** func removeAccessory(_ accessory: HMAccessory) async throws */
+    removeAccessory(accessory: HMAccessory): Promise<void>;
+    /** func removeActionSet(_ actionSet: HMActionSet) async throws */
+    removeActionSet(actionSet: HMActionSet): Promise<void>;
+    /** func removeRoom(_ room: HMRoom) async throws */
+    removeRoom(room: HMRoom): Promise<void>;
+    /** func removeServiceGroup(_ group: HMServiceGroup) async throws */
+    removeServiceGroup(group: HMServiceGroup): Promise<void>;
+    /** func removeTrigger(_ trigger: HMTrigger) async throws */
+    removeTrigger(trigger: HMTrigger): Promise<void>;
     /**
      * func removeUser(_ user: HMUser, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 8.0+
      * @deprecated iOS 9.0
      */
     removeUser(user: HMUser, completion: $SDK0): void;
-    /** func removeZone(_ zone: HMZone, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void) */
-    removeZone(zone: HMZone, completion: $SDK0): void;
+    /** func removeZone(_ zone: HMZone) async throws */
+    removeZone(zone: HMZone): Promise<void>;
     /** func roomForEntireHome() -> HMRoom */
     roomForEntireHome(): HMRoom;
     /** func servicesWithTypes(_ serviceTypes: [String]) -> [HMService]? */
     servicesWithTypes(serviceTypes: Array<string>): (Array<HMService>) | null;
-    /** func unblockAccessory(_ accessory: HMAccessory, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void) */
-    unblockAccessory(accessory: HMAccessory, completion: $SDK0): void;
+    /** func unblockAccessory(_ accessory: HMAccessory) async throws */
+    unblockAccessory(accessory: HMAccessory): Promise<void>;
     /**
-     * func updateName(_ name: String, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateName(_ name: String) async throws
      * @availability iOS 8.0+
      */
-    updateName(name: string, completion: $SDK0): void;
+    updateName(name: string): Promise<void>;
     /** var accessories: [HMAccessory] { get } */
     get accessories(): Array<HMAccessory>;
     /** var actionSets: [HMActionSet] { get } */
@@ -3130,31 +3130,31 @@ export declare const HMHomeHubState: {
  */
 export declare class HMHomeManager extends SDKHandle {
     /**
-     * func addHome(withName homeName: String, completionHandler completion: @escaping @Sendable (HMHome?, (any Error)?) -> Void)
+     * func addHome(named homeName: String) async throws -> HMHome
      * @availability iOS 8.0+
      */
-    addHome(homeName: string, completion: ((arg0: (HMHome) | null, arg1: (NativeError) | null) => void)): void;
+    addHome(homeName: string): Promise<HMHome>;
     /**
-     * func findVendorAccessory(hapPublicKey: Data, completionHandler completion: @escaping @Sendable (HMAccessory?, (any Error)?) -> Void)
+     * func findVendorAccessory(hapPublicKey: Data) async throws -> HMAccessory?
      * @availability iOS 26.1+
      */
-    findVendorAccessory(hapPublicKey: ArrayBuffer, completion: ((arg0: (HMAccessory) | null, arg1: (NativeError) | null) => void)): void;
+    findVendorAccessory(hapPublicKey: ArrayBuffer): Promise<(HMAccessory) | null>;
     /**
      * init()
      * @availability iOS 8.0+
      */
     static init(): HMHomeManager;
     /**
-     * func removeHome(_ home: HMHome, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func removeHome(_ home: HMHome) async throws
      * @availability iOS 8.0+
      */
-    removeHome(home: HMHome, completion: $SDK0): void;
+    removeHome(home: HMHome): Promise<void>;
     /**
-     * func updatePrimaryHome(_ home: HMHome, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updatePrimaryHome(_ home: HMHome) async throws
      * @availability iOS 8.0+
      * @deprecated iOS 16.1
      */
-    updatePrimaryHome(home: HMHome, completion: $SDK0): void;
+    updatePrimaryHome(home: HMHome): Promise<void>;
     /**
      * var authorizationStatus: HMHomeManagerAuthorizationStatus { get }
      * @availability iOS 13.0+
@@ -3692,10 +3692,10 @@ export declare const HMPresenceEventUserType: {
  */
 export declare class HMRoom extends SDKHandle {
     /**
-     * func updateName(_ name: String, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateName(_ name: String) async throws
      * @availability iOS 8.0+
      */
-    updateName(name: string, completion: $SDK0): void;
+    updateName(name: string): Promise<void>;
     /**
      * var accessories: [HMAccessory] { get }
      * @availability iOS 8.0+
@@ -3733,15 +3733,15 @@ export declare class HMService extends SDKHandle {
      */
     static init(): HMService;
     /**
-     * func updateAssociatedServiceType(_ serviceType: String?, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateAssociatedServiceType(_ serviceType: String?) async throws
      * @availability iOS 8.0+
      */
-    updateAssociatedServiceType(serviceType: (string) | null, completion: $SDK0): void;
+    updateAssociatedServiceType(serviceType?: (string) | null): Promise<void>;
     /**
-     * func updateName(_ name: String, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateName(_ name: String) async throws
      * @availability iOS 8.0+
      */
-    updateName(name: string, completion: $SDK0): void;
+    updateName(name: string): Promise<void>;
     /**
      * weak var accessory: HMAccessory? { get }
      * @availability iOS 8.0+
@@ -3820,20 +3820,20 @@ export declare class HMService extends SDKHandle {
  */
 export declare class HMServiceGroup extends SDKHandle {
     /**
-     * func addService(_ service: HMService, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func addService(_ service: HMService) async throws
      * @availability iOS 8.0+
      */
-    addService(service: HMService, completion: $SDK0): void;
+    addService(service: HMService): Promise<void>;
     /**
-     * func removeService(_ service: HMService, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func removeService(_ service: HMService) async throws
      * @availability iOS 8.0+
      */
-    removeService(service: HMService, completion: $SDK0): void;
+    removeService(service: HMService): Promise<void>;
     /**
-     * func updateName(_ name: String, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateName(_ name: String) async throws
      * @availability iOS 8.0+
      */
-    updateName(name: string, completion: $SDK0): void;
+    updateName(name: string): Promise<void>;
     /**
      * var name: String { get }
      * @availability iOS 8.0+
@@ -3894,21 +3894,21 @@ export declare class HMTimerTrigger extends HMTrigger {
      */
     static initNameFireDateTimeZoneRecurrenceRecurrenceCalendar(name: string, fireDate: globalThis.Date, timeZone?: $SDK39, recurrence?: $SDK21, recurrenceCalendar?: (_Foundation_Calendar) | null): HMTimerTrigger;
     /**
-     * func updateFireDate(_ fireDate: Date, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateFireDate(_ fireDate: Date) async throws
      * @availability iOS 8.0+
      */
-    updateFireDate(fireDate: globalThis.Date, completion: $SDK0): void;
+    updateFireDate(fireDate: globalThis.Date): Promise<void>;
     /**
-     * func updateRecurrence(_ recurrence: DateComponents?, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateRecurrence(_ recurrence: DateComponents?) async throws
      * @availability iOS 8.0+
      */
-    updateRecurrence(recurrence: $SDK21, completion: $SDK0): void;
+    updateRecurrence(recurrence?: $SDK21): Promise<void>;
     /**
-     * func updateTimeZone(_ timeZone: TimeZone?, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateTimeZone(_ timeZone: TimeZone?) async throws
      * @availability iOS 8.0+
      * @deprecated iOS 16.4
      */
-    updateTimeZone(timeZone: $SDK39, completion: $SDK0): void;
+    updateTimeZone(timeZone?: $SDK39): Promise<void>;
     /**
      * var fireDate: Date { get }
      * @availability iOS 8.0+
@@ -3978,20 +3978,20 @@ export declare class HMUser extends SDKHandle {
  */
 export declare class HMZone extends SDKHandle {
     /**
-     * func addRoom(_ room: HMRoom, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func addRoom(_ room: HMRoom) async throws
      * @availability iOS 8.0+
      */
-    addRoom(room: HMRoom, completion: $SDK0): void;
+    addRoom(room: HMRoom): Promise<void>;
     /**
-     * func removeRoom(_ room: HMRoom, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func removeRoom(_ room: HMRoom) async throws
      * @availability iOS 8.0+
      */
-    removeRoom(room: HMRoom, completion: $SDK0): void;
+    removeRoom(room: HMRoom): Promise<void>;
     /**
-     * func updateName(_ name: String, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func updateName(_ name: String) async throws
      * @availability iOS 8.0+
      */
-    updateName(name: string, completion: $SDK0): void;
+    updateName(name: string): Promise<void>;
     /**
      * var name: String { get }
      * @availability iOS 8.0+

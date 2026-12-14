@@ -9,6 +9,7 @@ import {
   kernelRecord,
   resolveSource,
   prepareSource,
+  rebindSource,
   sampleSource,
   linkedSource,
   MotionProperty,
@@ -16,6 +17,7 @@ import {
   type MotionSource,
   type KernelSource,
   type KernelOutputs,
+  type PreparedSource,
   type RGBA,
 } from './motion'
 import type { Value as OneValue } from '../../../one-v3/src/platform/valueContract'
@@ -157,6 +159,10 @@ function evaluateBinary(op: BinaryNumericOp, a: number, b: number): number {
 }
 
 const FUSED_EXPR_INSTRUCTION_BUDGET = 3072
+// apps build the same derived shapes per mounted item, over different leaves.
+const preparedKernels = new Map<string, { prepared: PreparedSource; leaves: number[] }>()
+const PREPARED_KERNEL_LIMIT = 256
+const shapeNumber = (value: number) => (Object.is(value, -0) ? '-0' : String(value))
 
 function interpolateRange(
   x: number,
@@ -329,6 +335,63 @@ export class Value<T> {
       schedule()
     }
     return result
+  }
+  // compileExpr is a pure function of this key, so a repeated shape reuses its
+  // prepared kernel. the walk visits a superset of compileExpr's nodes, and
+  // `leaves` maps compileExpr's inputs into the walk's leaf order.
+  private prepareKernel(core: PeachCore): PreparedSource {
+    const walked: Value<number>[] = []
+    const ids = new Map<Value<number>, number>()
+    let key = ''
+    let steps = 0
+    const visit = (input: NumericInput): boolean => {
+      if (++steps >= FUSED_EXPR_INSTRUCTION_BUDGET) return false
+      if (typeof input === 'number') {
+        key += shapeNumber(input) + ','
+        return true
+      }
+      const id = ids.get(input)
+      if (id !== undefined) {
+        key += '@' + id + ','
+        return true
+      }
+      ids.set(input, ids.size)
+      const expr = input.expr
+      if (!expr || input.attachments.has(core)) {
+        walked.push(input)
+        key += 'L,'
+        return true
+      }
+      return visitExpr(expr)
+    }
+    const visitExpr = (expr: NumericExpr): boolean => {
+      if (expr.op === KERNEL_OP.interpolate) {
+        key += `i${expr.left}:${expr.right}[${expr.inputRange.map(shapeNumber)}|${expr.outputRange.map(shapeNumber)}](`
+        if (!visit(expr.input)) return false
+      } else {
+        key += expr.op + '('
+        if (!visit(expr.a) || ('b' in expr && !visit(expr.b))) return false
+      }
+      key += '),'
+      return true
+    }
+    if (!visitExpr(this.expr!)) return prepareSource(this.compileExpr(core))
+    const cached = preparedKernels.get(key)
+    if (cached) {
+      preparedKernels.delete(key)
+      preparedKernels.set(key, cached)
+      return rebindSource(
+        cached.prepared,
+        cached.leaves.map((index) => walked[index]!),
+      )
+    }
+    const prepared = prepareSource(this.compileExpr(core))
+    const leaves = (prepared.inputs ?? []).map((input) => walked.indexOf(input))
+    // the cached entry holds no values, so it keeps no unmounted graph alive.
+    preparedKernels.set(key, { prepared: rebindSource(prepared, []), leaves })
+    if (preparedKernels.size > PREPARED_KERNEL_LIMIT)
+      preparedKernels.delete(preparedKernels.keys().next().value!)
+    return prepared
   }
   private compileExpr(core?: PeachCore): KernelSource {
     const code: KernelInstruction[] = []
@@ -966,10 +1029,7 @@ export class Value<T> {
       if (wasActive) this.unlinkKernelInputs()
       // prepareSource binds the native motion handle on iOS/Android; compiling before
       // activate() avoids linking and immediately unlinking raw expr inputs.
-      this.animation = {
-        source: prepareSource(this.compileExpr(core)),
-        readsClock: false,
-      }
+      this.animation = { source: this.prepareKernel(core), readsClock: false }
       if (wasActive) this.linkKernelInputs()
     }
     this.activate()

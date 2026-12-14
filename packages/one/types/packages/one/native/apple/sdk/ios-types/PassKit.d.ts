@@ -11,7 +11,6 @@ type $SDK18 = (PKPaymentNetwork) | null;
 type $SDK19 = (Implements<PKAddSecureElementPassViewControllerDelegate> | SDKHandle) | null;
 type $SDK20 = (PKSecureElementPass) | null;
 type $SDK22 = Array<PKShareablePassMetadata>;
-type $SDK23 = ((arg0: (PKAddShareablePassConfiguration) | null, arg1: (NativeError) | null) => void);
 type $SDK24 = (_Foundation_PersonNameComponents) | null;
 type $SDK25 = (_Contacts_CNPhoneNumber) | null;
 type $SDK26 = (_Contacts_CNPostalAddress) | null;
@@ -19,9 +18,7 @@ type $SDK27 = (globalThis.Date) | null;
 type $SDK29 = Array<PKPaymentSummaryItem>;
 type $SDK30 = (Array<_Foundation_Locale_Region>) | null;
 type $SDK35 = (_Foundation_Locale_Region) | null;
-type $SDK38 = ((arg0: Array<PKIssuerProvisioningExtensionPassEntry>) => void);
 type $SDK43 = (((arg0: boolean, arg1: NativeError) => void)) | null;
-type $SDK46 = ((arg0: PKPassLibraryAddPassesStatus) => void);
 type $SDK57 = (Array<NativeError>) | null;
 type $SDK58 = (PKPaymentOrderDetails) | null;
 type $SDK62 = (PKAutomaticReloadPaymentRequest) | null;
@@ -318,10 +315,10 @@ export declare class PKAddCarKeyPassConfiguration extends PKAddSecureElementPass
  */
 export declare class PKAddIdentityDocumentConfiguration extends PKAddSecureElementPassConfiguration {
     /**
-     * class func forMetadata(_ metadata: PKIdentityDocumentMetadata, completion: @escaping @Sendable (PKAddIdentityDocumentConfiguration?, (any Error)?) -> Void)
+     * class func forMetadata(_ metadata: PKIdentityDocumentMetadata) async throws -> PKAddIdentityDocumentConfiguration
      * @availability iOS 18.0+
      */
-    static forMetadata(metadata: PKIdentityDocumentMetadata, completion: ((arg0: (PKAddIdentityDocumentConfiguration) | null, arg1: (NativeError) | null) => void)): void;
+    static forMetadata(metadata: PKIdentityDocumentMetadata): Promise<PKAddIdentityDocumentConfiguration>;
     /**
      * var metadata: PKIdentityDocumentMetadata { get }
      * @availability iOS 18.0+
@@ -936,16 +933,16 @@ export interface PKAddSecureElementPassViewControllerDelegate {
  */
 export declare class PKAddShareablePassConfiguration extends PKAddSecureElementPassConfiguration {
     /**
-     * class func forPassMetadata(_ passMetadata: [PKShareablePassMetadata], action: PKAddShareablePassConfigurationPrimaryAction, completion: @escaping @Sendable (PKAddShareablePassConfiguration?, (any Error)?) -> Void)
+     * class func forPassMetadata(_ passMetadata: [PKShareablePassMetadata], action: PKAddShareablePassConfigurationPrimaryAction) async throws -> PKAddShareablePassConfiguration
      * @availability iOS 16.0+
      */
-    static forPassMetadata(passMetadata: $SDK22, action: PKAddShareablePassConfigurationPrimaryAction, completion: $SDK23): void;
+    static forPassMetadata(passMetadata: $SDK22, action: PKAddShareablePassConfigurationPrimaryAction): Promise<PKAddShareablePassConfiguration>;
     /**
-     * class func forPassMetaData(_ passMetadata: [PKShareablePassMetadata], provisioningPolicyIdentifier: String, action: PKAddShareablePassConfigurationPrimaryAction, completion: @escaping @Sendable (PKAddShareablePassConfiguration?, (any Error)?) -> Void)
+     * class func forPassMetaData(_ passMetadata: [PKShareablePassMetadata], provisioningPolicyIdentifier: String, action: PKAddShareablePassConfigurationPrimaryAction) async throws -> PKAddShareablePassConfiguration
      * @availability iOS 14.0+
      * @deprecated iOS 16.0
      */
-    static forPassMetaData(passMetadata: $SDK22, provisioningPolicyIdentifier: string, action: PKAddShareablePassConfigurationPrimaryAction, completion: $SDK23): void;
+    static forPassMetaData(passMetadata: $SDK22, provisioningPolicyIdentifier: string, action: PKAddShareablePassConfigurationPrimaryAction): Promise<PKAddShareablePassConfiguration>;
     /**
      * var credentialsMetadata: [PKShareablePassMetadata] { get }
      * @availability iOS 14.0+
@@ -1752,17 +1749,17 @@ export declare class PKIdentityAuthorizationController extends SDKHandle {
      */
     cancelRequest(): void;
     /**
-     * func checkCanRequestDocument(_ descriptor: any PKIdentityDocumentDescriptor, completion: @escaping @Sendable (Bool) -> Void)
+     * func canRequestDocument(_ descriptor: any PKIdentityDocumentDescriptor) async -> Bool
      * @availability iOS 16.0+
      */
-    checkCanRequestDocument(descriptor: SDKHandle, completion: ((arg0: boolean) => void)): void;
+    canRequestDocument(descriptor: SDKHandle): Promise<boolean>;
     /** init() */
     static init(): PKIdentityAuthorizationController;
     /**
-     * func requestDocument(_ request: PKIdentityRequest, completion: @escaping @Sendable (PKIdentityDocument?, (any Error)?) -> Void)
+     * func requestDocument(_ request: PKIdentityRequest) async throws -> PKIdentityDocument
      * @availability iOS 16.0+
      */
-    requestDocument(request: PKIdentityRequest, completion: ((arg0: (PKIdentityDocument) | null, arg1: (NativeError) | null) => void)): void;
+    requestDocument(request: PKIdentityRequest): Promise<PKIdentityDocument>;
     readonly $type: {
         "c:objc(cs)PKIdentityAuthorizationController": true;
         "c:objc(cs)NSObject": true;
@@ -2212,27 +2209,27 @@ export declare const PKIssuerProvisioningExtensionAuthorizationResult: {
  */
 export declare class PKIssuerProvisioningExtensionHandler extends SDKHandle {
     /**
-     * func generateAddPaymentPassRequestForPassEntryWithIdentifier(_ identifier: String, configuration: PKAddPaymentPassRequestConfiguration, certificateChain certificates: [Data], nonce: Data, nonceSignature: Data, completionHandler completion: @escaping @Sendable (PKAddPaymentPassRequest?) -> Void)
+     * func generateAddPaymentPassRequestForPassEntryWithIdentifier(_ identifier: String, configuration: PKAddPaymentPassRequestConfiguration, certificateChain certificates: [Data], nonce: Data, nonceSignature: Data) async -> PKAddPaymentPassRequest?
      * @availability iOS 14.0+
      */
-    generateAddPaymentPassRequestForPassEntryWithIdentifier(identifier: string, configuration: PKAddPaymentPassRequestConfiguration, certificates: Array<ArrayBuffer>, nonce: ArrayBuffer, nonceSignature: ArrayBuffer, completion: ((arg0: (PKAddPaymentPassRequest) | null) => void)): void;
+    generateAddPaymentPassRequestForPassEntryWithIdentifier(identifier: string, configuration: PKAddPaymentPassRequestConfiguration, certificates: Array<ArrayBuffer>, nonce: ArrayBuffer, nonceSignature: ArrayBuffer): Promise<(PKAddPaymentPassRequest) | null>;
     /** init() */
     static init(): PKIssuerProvisioningExtensionHandler;
     /**
-     * func passEntries(completion: @escaping @Sendable ([PKIssuerProvisioningExtensionPassEntry]) -> Void)
+     * func passEntries() async -> [PKIssuerProvisioningExtensionPassEntry]
      * @availability iOS 14.0+
      */
-    passEntries(completion: $SDK38): void;
+    passEntries(): Promise<Array<PKIssuerProvisioningExtensionPassEntry>>;
     /**
-     * func remotePassEntries(completion: @escaping @Sendable ([PKIssuerProvisioningExtensionPassEntry]) -> Void)
+     * func remotePassEntries() async -> [PKIssuerProvisioningExtensionPassEntry]
      * @availability iOS 14.0+
      */
-    remotePassEntries(completion: $SDK38): void;
+    remotePassEntries(): Promise<Array<PKIssuerProvisioningExtensionPassEntry>>;
     /**
-     * func status(completion: @escaping @Sendable (PKIssuerProvisioningExtensionStatus) -> Void)
+     * func status() async -> PKIssuerProvisioningExtensionStatus
      * @availability iOS 14.0+
      */
-    status(completion: ((arg0: PKIssuerProvisioningExtensionStatus) => void)): void;
+    status(): Promise<PKIssuerProvisioningExtensionStatus>;
     readonly $type: {
         "c:objc(cs)PKIssuerProvisioningExtensionHandler": true;
         "c:objc(cs)NSObject": true;
@@ -2674,30 +2671,30 @@ export declare class PKPassLibrary extends SDKHandle {
      */
     activateWithActivationDataCompletion(paymentPass: PKPaymentPass, activationData: ArrayBuffer, completion?: $SDK43): void;
     /**
-     * func activate(_ secureElementPass: PKSecureElementPass, activationData: Data, completion: (@Sendable (Bool, (any Error)?) -> Void)? = nil)
+     * func activate(_ secureElementPass: PKSecureElementPass, activationData: Data) async throws -> Bool
      * @availability iOS 13.4+
      */
-    activateActivationDataCompletion(secureElementPass: PKSecureElementPass, activationData: ArrayBuffer, completion?: (((arg0: boolean, arg1: (NativeError) | null) => void)) | null): void;
+    activateActivationData(secureElementPass: PKSecureElementPass, activationData: ArrayBuffer): Promise<boolean>;
     /**
-     * func addPasses(_ passes: [PKPass], withCompletionHandler completion: (@Sendable (PKPassLibraryAddPassesStatus) -> Void)? = nil)
+     * func addPasses(_ passes: [PKPass]) async -> PKPassLibraryAddPassesStatus
      * @availability iOS 7.0+
      */
-    addPassesWithCompletionHandler(passes: Array<PKPass>, completion?: (((arg0: PKPassLibraryAddPassesStatus) => void)) | null): void;
+    addPasses(passes: Array<PKPass>): Promise<PKPassLibraryAddPassesStatus>;
     /**
-     * func addPasses(fromArchiveAt passesArchiveFileURL: URL, completion completionHandler: @escaping @Sendable (PKPassLibraryAddPassesStatus) -> Void)
+     * func addPasses(fromArchiveAt passesArchiveFileURL: URL) async -> PKPassLibraryAddPassesStatus
      * @availability iOS 27.0+
      */
-    addPassesFromArchiveAtCompletion(passesArchiveFileURL: string, completionHandler: $SDK46): void;
+    addPassesFromArchiveAt(passesArchiveFileURL: string): Promise<PKPassLibraryAddPassesStatus>;
     /**
-     * func addPasses(fromArchiveData passesArchiveData: Data, completion completionHandler: @escaping @Sendable (PKPassLibraryAddPassesStatus) -> Void)
+     * func addPasses(fromArchiveData passesArchiveData: Data) async -> PKPassLibraryAddPassesStatus
      * @availability iOS 27.0+
      */
-    addPassesFromArchiveDataCompletion(passesArchiveData: ArrayBuffer, completionHandler: $SDK46): void;
+    addPassesFromArchiveData(passesArchiveData: ArrayBuffer): Promise<PKPassLibraryAddPassesStatus>;
     /**
-     * func addPasses(data passesData: [Data], completion completionHandler: @escaping @Sendable (PKPassLibraryAddPassesStatus) -> Void)
+     * func addPasses(data passesData: [Data]) async -> PKPassLibraryAddPassesStatus
      * @availability iOS 27.0+
      */
-    addPassesDataCompletion(passesData: Array<ArrayBuffer>, completionHandler: $SDK46): void;
+    addPassesData(passesData: Array<ArrayBuffer>): Promise<PKPassLibraryAddPassesStatus>;
     /**
      * func authorizationStatus(for capability: PKPassLibrary.Capability) -> PKPassLibrary.AuthorizationStatus
      * @availability iOS 26.0+
@@ -2725,10 +2722,10 @@ export declare class PKPassLibrary extends SDKHandle {
      */
     containsPass(pass: PKPass): boolean;
     /**
-     * func encryptedServiceProviderData(for secureElementPass: PKSecureElementPass, completion: @escaping @Sendable ([AnyHashable : Any]?, (any Error)?) -> Void)
+     * func encryptedServiceProviderData(for secureElementPass: PKSecureElementPass) async throws -> [AnyHashable : Any]
      * @availability iOS 16.0+
      */
-    encryptedServiceProviderData(secureElementPass: PKSecureElementPass, completion: ((arg0: (NativeMap<unknown, unknown>) | null, arg1: (NativeError) | null) => void)): void;
+    encryptedServiceProviderData(secureElementPass: PKSecureElementPass): Promise<NativeMap<unknown, unknown>>;
     /** init() */
     static init(): PKPassLibrary;
     /**
@@ -2795,21 +2792,21 @@ export declare class PKPassLibrary extends SDKHandle {
      */
     replacePass(pass: PKPass): boolean;
     /**
-     * func requestAuthorization(for capability: PKPassLibrary.Capability, completion: @escaping @Sendable (PKPassLibrary.AuthorizationStatus) -> Void)
+     * func requestAuthorization(for capability: PKPassLibrary.Capability) async -> PKPassLibrary.AuthorizationStatus
      * @availability iOS 26.0+
      */
-    requestAuthorization(capability: PKPassLibrary_Capability, completion: ((arg0: PKPassLibrary_AuthorizationStatus) => void)): void;
+    requestAuthorization(capability: PKPassLibrary_Capability): Promise<PKPassLibrary_AuthorizationStatus>;
     /**
-     * func serviceProviderData(for secureElementPass: PKSecureElementPass, completion: @escaping @Sendable (Data?, (any Error)?) -> Void)
+     * func serviceProviderData(for secureElementPass: PKSecureElementPass) async throws -> Data
      * @availability iOS 15.0+
      */
-    serviceProviderData(secureElementPass: PKSecureElementPass, completion: ((arg0: (ArrayBuffer) | null, arg1: (NativeError) | null) => void)): void;
+    serviceProviderData(secureElementPass: PKSecureElementPass): Promise<ArrayBuffer>;
     /**
-     * func sign(_ signData: Data, using secureElementPass: PKSecureElementPass, completion: @escaping @Sendable (Data?, Data?, (any Error)?) -> Void)
+     * func sign(_ signData: Data, using secureElementPass: PKSecureElementPass) async throws -> (Data, Data)
      * @availability iOS 13.4+
      * @deprecated iOS 26.0
      */
-    sign(signData: ArrayBuffer, secureElementPass: PKSecureElementPass, completion: ((arg0: (ArrayBuffer) | null, arg1: (ArrayBuffer) | null, arg2: (NativeError) | null) => void)): void;
+    sign(signData: ArrayBuffer, secureElementPass: PKSecureElementPass): Promise<[ArrayBuffer, ArrayBuffer]>;
     /**
      * var remoteSecureElementPasses: [PKSecureElementPass] { get }
      * @availability iOS 13.4+
@@ -3141,10 +3138,10 @@ export declare class PKPaymentAuthorizationController extends SDKHandle {
      */
     static supportsDisbursementsUsingCapabilities(supportedNetworks: Array<PKPaymentNetwork>, capabilties: PKMerchantCapability): boolean;
     /**
-     * func dismiss(completion: (@Sendable () -> Void)? = nil)
+     * func dismiss() async
      * @availability iOS 10.0+
      */
-    dismiss(completion?: ((() => void)) | null): void;
+    dismiss(): Promise<void>;
     /**
      * convenience init(disbursementRequest request: PKDisbursementRequest)
      * @availability iOS 17.0+
@@ -3156,10 +3153,10 @@ export declare class PKPaymentAuthorizationController extends SDKHandle {
      */
     static initPaymentRequest(request: PKPaymentRequest): PKPaymentAuthorizationController;
     /**
-     * func present(completion: (@Sendable (Bool) -> Void)? = nil)
+     * func present() async -> Bool
      * @availability iOS 10.0+
      */
-    present(completion?: (((arg0: boolean) => void)) | null): void;
+    present(): Promise<boolean>;
     /**
      * weak var delegate: (any PKPaymentAuthorizationControllerDelegate)? { get set }
      * @availability iOS 10.0+
@@ -5336,10 +5333,10 @@ export declare const PKVehicleConnectionErrorCode: {
  */
 export declare class PKVehicleConnectionSession extends SDKHandle {
     /**
-     * class func session(for pass: PKSecureElementPass, delegate: any PKVehicleConnectionDelegate, completion: @escaping @Sendable (PKVehicleConnectionSession?, (any Error)?) -> Void)
+     * class func session(for pass: PKSecureElementPass, delegate: any PKVehicleConnectionDelegate) async throws -> PKVehicleConnectionSession
      * @availability iOS 15.4+
      */
-    static session(pass: PKSecureElementPass, delegate: Implements<PKVehicleConnectionDelegate> | SDKHandle, completion: ((arg0: (PKVehicleConnectionSession) | null, arg1: (NativeError) | null) => void)): void;
+    static session(pass: PKSecureElementPass, delegate: Implements<PKVehicleConnectionDelegate> | SDKHandle): Promise<PKVehicleConnectionSession>;
     /**
      * func invalidate()
      * @availability iOS 15.4+

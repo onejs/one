@@ -324,10 +324,23 @@ static void applyBorders(CALayer* layer, const double* values, double scale,
 - (NSArray*)accessibilityChildrenInNavigationOrder { return self.accessibilityChildren; }
 - (id)accessibilityHitTest:(NSPoint)point {
   if (!NSPointInRect(point, self.accessibilityFrame)) return nil;
+  id fallback = nil;
   for (id child in self.accessibilityChildren.reverseObjectEnumerator) {
-    if (id hit = [child accessibilityHitTest:point]) return hit;
+    if (id hit = [child accessibilityHitTest:point]) {
+      if ([hit isKindOfClass:PeachMacAccessibilityElement.class]) {
+        PeachMacAccessibilityElement* ax = (PeachMacAccessibilityElement*)hit;
+        if (![_mount accessibilityActivatableForNode:ax.node] &&
+            ![_mount accessibilityAdjustableForNode:ax.node]) {
+          if (!fallback) fallback = hit;
+          continue;
+        }
+      }
+      return hit;
+    }
   }
-  return self;
+  if ([_mount accessibilityActivatableForNode:_node] || [_mount accessibilityAdjustableForNode:_node])
+    return self;
+  return fallback ?: self;
 }
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
   if (selector == @selector(accessibilityPerformPress)) return [_mount accessibilityActivatableForNode:_node];
@@ -464,9 +477,21 @@ void PeachMacPointerOverText(BOOL text) {
   if (_accessibilityMount && self.layer) {
     id parent = NSAccessibilityUnignoredAncestor(self);
     NSArray* layerChildren = [_accessibilityMount accessibilityLayerChildrenForLayer:self.layer container:self parent:parent];
+    id fallback = nil;
     for (id child in layerChildren.reverseObjectEnumerator) {
-      if (id hit = [child accessibilityHitTest:point]) return hit;
+      if (id hit = [child accessibilityHitTest:point]) {
+        if ([hit isKindOfClass:PeachMacAccessibilityElement.class]) {
+          PeachMacAccessibilityElement* ax = (PeachMacAccessibilityElement*)hit;
+          if (![_accessibilityMount accessibilityActivatableForNode:ax.node] &&
+              ![_accessibilityMount accessibilityAdjustableForNode:ax.node]) {
+            if (!fallback) fallback = hit;
+            continue;
+          }
+        }
+        return hit;
+      }
     }
+    if (fallback) return fallback;
   }
   return [super accessibilityHitTest:point];
 }
@@ -3411,12 +3436,15 @@ static bool retainsOpaqueBackground(CALayer* root, CALayer* paint) {
     }
     if (portal && !NSEqualRects(content.frame, portal.bounds)) content.frame = portal.bounds;
   }
+  [_navigation beginUpdates];
+  BOOL tabVisibilityChanged = NO;
+  for (NSNumber* key in _tabHosts) tabVisibilityChanged |= [_tabHosts[key] applyVisibilityInViews:_views];
+  for (NSNumber* key in _splits) [_splits[key] mountIn:_views[key] views:_views surface:surface];
   for (NSNumber* key in _containers) [_containers[key] mountIn:_views[key] views:_views];
   if (!changes.nodes.empty() || !changes.parents.empty())
     for (PeachMacTable* table in _tables.objectEnumerator) [table updateSelectedTextContrast];
-  for (NSNumber* key in _splits) [_splits[key] mountIn:_views[key] views:_views surface:surface];
-  BOOL tabVisibilityChanged = NO;
-  for (NSNumber* key in _tabHosts) tabVisibilityChanged |= [_tabHosts[key] mountIn:_views[key] views:_views];
+  for (NSNumber* key in _tabHosts) [_tabHosts[key] mountChromeIn:_views[key] visibilityChanged:tabVisibilityChanged];
+  [_navigation endUpdates];
   if (tabVisibilityChanged) [self updateWindowBackdrop];
   if (_presentations.count) {
     NSArray<NSNumber*>* presentationKeys = [_presentations.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSNumber* a, NSNumber* b) {

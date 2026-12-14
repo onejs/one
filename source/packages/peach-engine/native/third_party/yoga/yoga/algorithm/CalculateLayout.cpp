@@ -756,7 +756,7 @@ static bool measureNodeWithFixedSize(
 
 void zeroOutLayoutRecursively(yoga::Node* const node) {
   if (node->getLayout().zeroedForDisplayNone) return;
-  node->getLayout() = {};
+  node->resetLayout();
   node->getLayout().zeroedForDisplayNone = true;
   node->setLayoutDimension(0, Dimension::Width);
   node->setLayoutDimension(0, Dimension::Height);
@@ -775,7 +775,7 @@ void cleanupContentsNodesRecursively(
     node->cloneContentsChildrenIfNeeded();
     for (auto child : node->getChildren()) {
       if (child->style().display() == Display::Contents) {
-        child->getLayout() = {};
+        child->resetLayout();
         child->setLayoutDimension(0, Dimension::Width);
         child->setLayoutDimension(0, Dimension::Height);
         if (didPerformLayout) {

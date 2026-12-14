@@ -21,10 +21,10 @@ export declare class LSLinkSecurityManager extends SDKHandle {
      */
     addFlaggedURLs(urls: Array<string>): void;
     /**
-     * func checkIsFlaggedURL(_ url: URL, completion: @escaping @Sendable (Bool) -> Void)
+     * func isFlaggedURL(_ url: URL) async -> Bool
      * @availability iOS 27.0+
      */
-    checkIsFlaggedURL(url: string, completion: ((arg0: boolean) => void)): void;
+    isFlaggedURL(url: string): Promise<boolean>;
     /** init() */
     static init(): LSLinkSecurityManager;
     /**

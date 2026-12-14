@@ -1978,10 +1978,10 @@ export declare class NSCoreDataCoreSpotlightDelegate extends SDKHandle {
      */
     attributeSet(object: NSManagedObject): (_CoreSpotlight_CSSearchableItemAttributeSet) | null;
     /**
-     * func deleteSpotlightIndex(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
+     * func deleteSpotlightIndex() async throws
      * @availability macOS 11.0+
      */
-    deleteSpotlightIndex(completionHandler: ((arg0: (NativeError) | null) => void)): void;
+    deleteSpotlightIndex(): Promise<void>;
     /**
      * func domainIdentifier() -> String
      * @availability macOS 10.13+

@@ -474,8 +474,8 @@ export declare class AVPlaybackSpeed extends SDKHandle {
  * @availability macOS 10.9+
  */
 export declare class AVPlayerView extends SDKHandle {
-    /** func beginTrimming(completionHandler handler: (@Sendable (AVPlayerViewTrimResult) -> Void)? = nil) */
-    beginTrimming(handler?: (((arg0: AVPlayerViewTrimResult) => void)) | null): Promise<void>;
+    /** func beginTrimming() async -> AVPlayerViewTrimResult */
+    beginTrimming(): Promise<AVPlayerViewTrimResult>;
     /** func flashChapterNumber(_ chapterNumber: Int, chapterTitle: String?) */
     flashChapterNumber(chapterNumber: number, chapterTitle?: (string) | null): Promise<void>;
     /** init() */

@@ -880,6 +880,9 @@ private struct OneNativeHostRoot: View {
   @nonobjc func updateHost() {
     guard compositionParent == nil else { return }
     guard window != nil else { controller?.hostLeftWindow(self); propagateActive(false); return }
+    // wait for first layout before creating a list host so fillsScreen and safeAreaRegions
+    // settle on first attach instead of flipping asynchronously on the next run-loop turn.
+    if controller == nil, showsList, bounds.isEmpty { return }
     let overlap = presentedSheetBottomOverlap()
     if controller == nil {
       pendingHostInsetBottom = nil

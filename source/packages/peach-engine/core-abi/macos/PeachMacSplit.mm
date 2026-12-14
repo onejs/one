@@ -66,7 +66,12 @@ NSRect paneFrame(NSView* pane, NSView* host, CALayer* presentedHost) {
 
 // keeps every tab's split in a window at one shared sidebar width and ensures
 // AppKit's toolbar tracking separator sees only the currently visible split
-@interface PeachMacWindowSplitState : NSObject
+@interface PeachMacWindowSplitState : NSObject {
+@public
+  BOOL hasSharedSidebarHeaderEdges;
+  peach_node sharedSidebarHeaderNode;
+  Edges sharedSidebarHeaderEdges;
+}
 @property(nonatomic) BOOL hasSidebarWidth;
 @property(nonatomic) CGFloat sidebarWidth;
 @property(nonatomic, weak) PeachMacSplit* activeSplit;
@@ -220,19 +225,25 @@ static PeachMacWindowSplitState* windowSplitState(NSWindow* window) {
   const CGFloat minimum = _sidebarItem.minimumThickness;
   const CGFloat maximum = _sidebarItem.maximumThickness > 0 ? _sidebarItem.maximumThickness : width;
   const CGFloat clamped = std::clamp(width, minimum, std::max(minimum, maximum));
+  BOOL changed = std::fabs(_sidebarWidth - clamped) >= 0.5;
   _sidebarWidth = clamped;
   const CGFloat hostWidth = NSWidth(_host.bounds);
   if (hostWidth > 1) {
-    _sidebarItem.preferredThicknessFraction = clamped / hostWidth;
+    const CGFloat fraction = clamped / hostWidth;
+    if (std::fabs(_sidebarItem.preferredThicknessFraction - fraction) >= 1e-4) {
+      _sidebarItem.preferredThicknessFraction = fraction;
+      changed = YES;
+    }
   }
   if (!_collapsed && self.splitView.arrangedSubviews.count > 1 && NSWidth(self.splitView.bounds) > clamped) {
     if (std::fabs(NSWidth(_sidebar.frame) - clamped) >= 0.5) {
       _syncingWidth = YES;
       [self.splitView setPosition:clamped ofDividerAtIndex:0];
       _syncingWidth = NO;
+      changed = YES;
     }
   }
-  [self reportLayout];
+  if (changed) [self reportLayout];
 }
 
 // the toggle sidebar item and view menu ask the split's owner, which may keep its column
@@ -313,7 +324,7 @@ static PeachMacWindowSplitState* windowSplitState(NSWindow* window) {
     if (_collapsed != nextCollapsed) {
       _collapsed = nextCollapsed;
       layoutChanged = YES;
-      if (_hasLayout && self.view.window && !chromeVisibilityChanged) {
+      if (_hasLayout && self.view.window && !self.view.hiddenOrHasHiddenAncestor && !chromeVisibilityChanged) {
         const NSUInteger transition = ++_transition;
         _animating = YES;
         __weak PeachMacSplit* weak = self;
@@ -374,8 +385,22 @@ static void mountPane(NSView* pane, NSView* view) {
   } else if (!host.hiddenOrHasHiddenAncestor && state.activeSplit != self) {
     [state activateSplit:self inWindow:host.window];
     if (_sharedSidebarHeader) {
-      _lastEdges[SidebarHeader] = {};
-      [self reportLayout];
+      // ensure the persistent header matches this tab's sidebar visibility without forcing Yoga relayout
+      NSView* headerPane = _sidebarHeader.view;
+      const BOOL hosted = headerPane && headerPane.window == host.window && !headerPane.hiddenOrHasHiddenAncestor;
+      NSView* overlayHost = _sharedSidebarHeader.superview;
+      if (overlayHost && hosted) {
+        NSRect overlayFrame = paneFrame(headerPane, overlayHost, nil);
+        if (_sharedSidebarHeader.hidden) _sharedSidebarHeader.hidden = NO;
+        if (!NSEqualRects(_sharedSidebarHeader.frame, overlayFrame)) {
+          _sharedSidebarHeader.frame = overlayFrame;
+          [self reportLayout];
+        } else if (!state->hasSharedSidebarHeaderEdges || state->sharedSidebarHeaderNode != _panes[SidebarHeader]) {
+          [self reportLayout];
+        }
+      } else if (!_sharedSidebarHeader.hidden) {
+        _sharedSidebarHeader.hidden = YES;
+      }
     }
   }
   if (_chromeSpec && (_chromeDirty || _chromeWindow != host.window)) {
@@ -386,7 +411,7 @@ static void mountPane(NSView* pane, NSView* view) {
       PeachMacSplit* split = weak;
       if (!split || !split->_host.window) return;
       [windowSplitState(split->_host.window) activateSplit:split inWindow:split->_host.window];
-    } emit:_emit];
+    } splitView:self.splitView emit:_emit];
   }
   mountPane(_sidebar, views[@(_panes[Sidebar])]);
   mountPane(_middle, views[@(_panes[Middle])]);
@@ -415,8 +440,10 @@ static void mountPane(NSView* pane, NSView* view) {
     const CGFloat width = NSWidth(_sidebar.frame);
     const CGFloat minimum = _sidebarItem.minimumThickness;
     const CGFloat maximum = _sidebarItem.maximumThickness > 0 ? _sidebarItem.maximumThickness : width;
-    if (width >= minimum - 1.0 && width <= std::max(minimum, maximum) + 1.0) {
+    if (width >= minimum - 1.0 && width <= std::max(minimum, maximum) + 1.0 &&
+        std::fabs(_sidebarWidth - width) >= 0.5) {
       _sidebarWidth = width;
+      [_chrome rebindSidebarTrackingSeparator];
       [windowSplitState(_host.window) updateSidebarWidth:width from:self];
     }
   }
@@ -431,6 +458,7 @@ static void mountPane(NSView* pane, NSView* view) {
 
 - (BOOL)flushLayout {
   if (!_layoutPending) return NO;
+  if (!_host.window || _host.hiddenOrHasHiddenAncestor) return NO;
   _layoutPending = NO;
   const BOOL sent = [self sendLayout];
   if (_animating) [self reportLayout];
@@ -441,8 +469,8 @@ static void mountPane(NSView* pane, NSView* view) {
 - (BOOL)settleLayoutDuringLiveResize:(BOOL)liveResize {
   NSView* host = _host;
   if (!host.window || host.hiddenOrHasHiddenAncestor) return NO;
-  if (_hasLayout && !_animating && !_layoutPending) return NO;
-  if (_hasLayout && !_animating && (liveResize || host.inLiveResize)) return NO;
+  if (_hasLayout && (_animating || !_layoutPending)) return NO;
+  if (_hasLayout && (liveResize || host.inLiveResize)) return NO;
   [host layoutSubtreeIfNeeded];
   return [self flushLayout];
 }
@@ -460,6 +488,7 @@ static void mountPane(NSView* pane, NSView* view) {
   if (!NSEqualRects(_content.frame, detail)) _content.frame = detail;
   if (NSIsEmptyRect(_content.bounds)) return NO;
   CALayer* presentedHost = _animating ? host.layer.presentationLayer : nil;
+  PeachMacWindowSplitState* state = windowSplitState(host.window);
   NSView* views[] = {_sidebar, _content, _sidebarHeader.view, _middle};
   std::array<Edges, PaneCount> edges;
   std::array<bool, PaneCount> changed;
@@ -479,7 +508,9 @@ static void mountPane(NSView* pane, NSView* view) {
         if (!_sharedSidebarHeader.hidden) _sharedSidebarHeader.hidden = YES;
         edges[index] = _lastEdges[index];
       }
-      changed[index] = _panes[index] && hosted && (!_hasLayout || edges[index] != _lastEdges[index]);
+      const BOOL sharedMatches = state && state->hasSharedSidebarHeaderEdges &&
+        state->sharedSidebarHeaderNode == _panes[index] && state->sharedSidebarHeaderEdges == edges[index];
+      changed[index] = _panes[index] && hosted && !sharedMatches;
       continue;
     }
     NSRect frame = hosted ? paneFrame(pane, host, presentedHost) : pane.bounds;
@@ -488,7 +519,10 @@ static void mountPane(NSView* pane, NSView* view) {
     else edges[index] = paneEdges(frame, host.bounds.size);
     changed[index] = _panes[index] && (!_hasLayout || edges[index] != _lastEdges[index]);
   }
-  if (std::ranges::none_of(changed, [](bool changed) { return changed; })) return NO;
+  if (std::ranges::none_of(changed, [](bool changed) { return changed; })) {
+    _hasLayout = YES;
+    return NO;
+  }
 
   peach_txn* txn;
   if (peach_txn_begin(_core, _surface, &txn) != PEACH_OK) return NO;
@@ -508,6 +542,11 @@ static void mountPane(NSView* pane, NSView* view) {
   if (peach_txn_commit(txn) != PEACH_OK) {
     peach_txn_abandon(txn);
     return NO;
+  }
+  if (state && changed[SidebarHeader] && _sharedSidebarHeader) {
+    state->hasSharedSidebarHeaderEdges = YES;
+    state->sharedSidebarHeaderNode = _panes[SidebarHeader];
+    state->sharedSidebarHeaderEdges = edges[SidebarHeader];
   }
   _lastEdges = edges;
   _hasLayout = YES;

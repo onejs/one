@@ -77,6 +77,12 @@ export function prepareSource(source: KernelSource): PreparedSource {
   const inputs = source.inputs?.slice()
   return { handle: __peachValue('prepareMotion', source, inputs?.length ?? 0), inputs }
 }
+export function rebindSource(
+  prepared: PreparedSource,
+  inputs: readonly Value<number>[],
+): PreparedSource {
+  return { handle: prepared.handle, inputs }
+}
 
 export function sampleSource(source: PreparedSource, clock: number): RGBA {
   return __peachValue(

@@ -8,7 +8,6 @@ import {
   EKRecurrenceRule,
   EKReminder,
   NativeCalendar,
-  NSError,
   NSString,
   type EKCalendarItem,
 } from './sdk'
@@ -90,30 +89,22 @@ function access(operation: string, reminders = false, needsAccess = true): void 
 
 function request(reminders: boolean): Promise<CalendarPermissionStatus> {
   const operation = reminders ? 'requestRemindersPermission' : 'requestPermission'
-  // the old queue returned after starting the dialog. hold the chain only for
-  // the manifest check and initiation, then wait for the callback outside so a
-  // human dialog never blocks later operations.
+  // release the queue while the system permission dialog is open.
   let dialog!: Promise<CalendarPermissionStatus>
   return exclusive(async () => {
     access(operation, reminders, false)
-    dialog = new Promise<CalendarPermissionStatus>((resolve, reject) => {
-      const completion = (
-        _granted: boolean,
-        error: { $handle: NSError['$handle'] } | null,
-      ) => {
-        const status = reminders ? getRemindersPermissionStatus() : getPermissionStatus()
-        if (status === 'notDetermined' && error) {
-          reject(
-            failure(
-              `${reminders ? 'REMINDERS' : 'CALENDAR'}_PERMISSION`,
-              operation,
-              new NSError(error.$handle).localizedDescription,
-            ),
-          )
-        } else resolve(status)
-      }
-      if (reminders) store().requestFullAccessToReminders(completion)
-      else store().requestFullAccessToEvents(completion)
+    const status = reminders ? getRemindersPermissionStatus : getPermissionStatus
+    const pending = reminders
+      ? store().requestFullAccessToReminders()
+      : store().requestFullAccessToEvents()
+    dialog = pending.then(status, (error: unknown) => {
+      const current = status()
+      if (current !== 'notDetermined') return current
+      throw failure(
+        `${reminders ? 'REMINDERS' : 'CALENDAR'}_PERMISSION`,
+        operation,
+        detail(error),
+      )
     })
   }).then(() => dialog)
 }

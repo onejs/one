@@ -66,9 +66,10 @@ BOOL PeachIsHitView(UIView* view) {
 }
 
 - (void)resetForReuse {
+  // clear the view before its layer so UIKit discards the saved color.
+  if (self.backgroundColor) self.backgroundColor = nil;
   PeachResetMountedLayer(self.layer);
-  self.backgroundColor = nil;
-  self.userInteractionEnabled = YES;
+  if (!self.userInteractionEnabled) self.userInteractionEnabled = YES;
   self.peachHit = PEACH_MOUNT_HIT_SELF | PEACH_MOUNT_HIT_CHILDREN;
   self.peachNode = 0;
   self.hitCore = nullptr;
@@ -77,8 +78,8 @@ BOOL PeachIsHitView(UIView* view) {
   self.ancestorClip = nil;
   self.hitChildren = nil;
   self.multipleTouchEnabled = NO;
-  self.exclusiveTouch = NO;
-  self.tag = 0;
+  if (self.exclusiveTouch) self.exclusiveTouch = NO;
+  if (self.tag) self.tag = 0;
   self.tintColor = nil;
   self.accessibilityOrder = nil;
   PeachResetBoxAccessibility(self);
@@ -162,9 +163,9 @@ static void detachRow(id root) {
 - (void)put:(PeachBoxView*)view {
   if (_views.count >= 256 || UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning() ||
       PeachViewContainsFirstResponder(view) || view.gestureRecognizers.count || view.interactions.count) return;
-  [view removeFromSuperview];
-  while (UIView* child = view.subviews.lastObject) [child removeFromSuperview];
-  while (CALayer* layer = view.layer.sublayers.lastObject) [layer removeFromSuperlayer];
+  NSArray<UIView*>* children = view.subviews;
+  for (NSUInteger i = children.count; i > 0; --i) [children[i - 1] removeFromSuperview];
+  if (view.layer.sublayers.count) view.layer.sublayers = nil;
   [view resetForReuse];
   if (view.hidden) view.hidden = NO;
   [_views addObject:view];

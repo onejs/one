@@ -149,11 +149,11 @@ export declare class MPSAccelerationStructure extends MPSAccelerationStructure_b
      */
     rebuild(): void;
     /**
-     * func rebuild(completionHandler: @escaping @Sendable (MPSAccelerationStructure?) -> Void)
+     * func rebuild() async -> MPSAccelerationStructure?
      * @availability iOS 12.0+
      * @deprecated iOS 17.0
      */
-    rebuildCompletionHandler(completionHandler: ((arg0: (MPSAccelerationStructure) | null) => void)): void;
+    rebuildAsync(): Promise<(MPSAccelerationStructure) | null>;
     /**
      * var boundingBox: MPSAxisAlignedBoundingBox { get }
      * @availability iOS 12.0+

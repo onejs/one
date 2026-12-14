@@ -312,8 +312,8 @@ class YG_EXPORT Node : public ::YGNode {
     style_ = style;
   }
 
-  void setLayout(const LayoutResults& layout) {
-    layout_ = layout;
+  void resetLayout() {
+    layout_ = emptyLayout;
   }
 
   void setLineIndex(size_t lineIndex) {
@@ -432,7 +432,8 @@ class YG_EXPORT Node : public ::YGNode {
   YGBaselineFunc baselineFunc_ = nullptr;
   YGDirtiedFunc dirtiedFunc_ = nullptr;
   Style style_;
-  LayoutResults layout_;
+  static constexpr LayoutResults emptyLayout{};
+  LayoutResults layout_ = emptyLayout;
   RoundedOrigin roundedOrigin_{};
   size_t lineIndex_ = 0;
   size_t contentsChildrenCount_ = 0;

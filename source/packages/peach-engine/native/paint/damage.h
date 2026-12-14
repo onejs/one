@@ -282,6 +282,8 @@ struct RetainedBase {
 #endif
 };
 
+enum Schedule { kSourceFull = 1, kDeferred = 2, kPending = 4 };
+
 struct Accumulator {
     peach_box::ClipHistory clips;
     // filled between frames and, for source, by the draw pass
@@ -437,6 +439,10 @@ struct Accumulator {
         }
     }
 
+    bool hasDamage() const {
+        return source.has || portal.has || glassAnimation.has || glassContentTouched;
+    }
+
     // render()'s frame start: the source, portal, glass animation and glass
     // content damage become the frame's initial damage (none when the source is
     // unknown), grown to contain any backdrop sampler it would slice, then the
@@ -447,9 +453,7 @@ struct Accumulator {
     bool begin(double width, double height, double dpr, double threshold, bool forced) {
         cacheSource = sourceUnknown ? Rect{}
                       : source.has  ? source
-                      : glassAnimation.has || portal.has || glassContentTouched
-                              ? box(0, 0, 0, 0)
-                              : Rect{};
+                      : hasDamage() ? box(0, 0, 0, 0) : Rect{};
         cachePortal = portal;
         unite(cachePortal, glassAnimation);
         cacheSourceBoxes.clear();

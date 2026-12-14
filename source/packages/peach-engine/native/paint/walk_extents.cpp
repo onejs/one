@@ -814,6 +814,7 @@ InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
         for (int child = ints(slot)[kFirstChild]; child >= 0;
              child = ints(child)[kNextSibling]) {
             if (skipPortalViews && (ints(child)[kFlags] & kPortalView)) continue;
+            if ((ints(child)[kFlags] & kHoisted) && peach_paint::nativePlacementParent(child) >= 0) continue;
             const double* d = doubles(child);
             const InkExtent ce = paintExtent(child, childX + d[kX], childY + d[kY],
                                              d[kWidth], d[kHeight], skipPortalViews, true,
@@ -823,6 +824,17 @@ InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
                                      extent.ancestorDependent || ce.ancestorDependent);
             }
             extent.join(ce);
+        }
+        // mounted children change independently of their host's subtree generation.
+        if ((ints(slot)[kFlags] & kHoistHost) && size_t(slot) < peach_paint::cssStackingMembers.size()) {
+            for (const int child : peach_paint::cssStackingMembers[slot]) {
+                if (peach_paint::nativePlacementParent(child) != slot) continue;
+                const double* d = doubles(child);
+                const auto ce = paintExtent(child, childX, childY, d[kWidth], d[kHeight], skipPortalViews, true);
+                if (!ce.known) return unknownExtent(true, extent.ancestorDependent || ce.ancestorDependent);
+                extent.join(ce);
+                extent.positionDependent = true;
+            }
         }
         // a host's hosted portals paint over its children from its child
         // origin (walkHosted), each in its own portal pass's terms. the plan

@@ -46,6 +46,10 @@ one dev --target macos
 - `source/`: framework packages and the C++ core engine source at the release commit.
 - `release/manifest.json`: SHA-256 digests for every standalone binary and native runtime archive in the release.
 
+## Contributing
+
+`source/` is a snapshot of each release. Check changes to the TypeScript packages with `bun scripts/check.ts`. The macOS, iOS and Android hosts can't be built from this repository yet, because their build needs native inputs and scripts that aren't published. For a native change, open a pull request that says how you tested it. Maintainers build the hosts, test the change end to end, and carry it into a release with credit.
+
 ## License
 
 [MIT](LICENSE).

@@ -2,7 +2,6 @@
 import { SDKHandle, type NativeMap, type NativeError } from "../../../../src/platform/sdk/index.js";
 import type { NSString as _Foundation_NSString, NSArray as _Foundation_NSArray, NSNotification_Name as _Foundation_NSNotification_Name } from "./Foundation.js";
 type $SDK0 = (ACAccountCredential) | null;
-type $SDK3 = (((arg0: boolean, arg1: (NativeError) | null) => void)) | null;
 type $SDK8 = ((arg0: boolean, arg1: (NativeError) | null) => Promise<void>);
 /**
  * class ACAccount
@@ -128,29 +127,29 @@ export declare class ACAccountStore extends SDKHandle {
     /** init() */
     static init(): ACAccountStore;
     /**
-     * func removeAccount(_ account: ACAccount!, withCompletionHandler completionHandler: (@Sendable (Bool, (any Error)?) -> Void)!)
+     * func removeAccount(_ account: ACAccount!) async throws -> Bool
      * @availability macOS 10.8+
      * @deprecated macOS 12.0
      */
-    removeAccount(account?: (ACAccount) | null, completionHandler?: $SDK3): void;
+    removeAccount(account?: (ACAccount) | null): Promise<boolean>;
     /**
-     * func renewCredentials(for account: ACAccount!, completion completionHandler: (@Sendable (ACAccountCredentialRenewResult, (any Error)?) -> Void)!)
+     * func renewCredentials(for account: ACAccount!) async throws -> ACAccountCredentialRenewResult
      * @availability macOS 10.8+
      * @deprecated macOS 12.0
      */
-    renewCredentials(account?: (ACAccount) | null, completionHandler?: (((arg0: ACAccountCredentialRenewResult, arg1: (NativeError) | null) => void)) | null): void;
+    renewCredentials(account?: (ACAccount) | null): Promise<ACAccountCredentialRenewResult>;
     /**
-     * func requestAccessToAccounts(with accountType: ACAccountType!, options: [AnyHashable : Any]! = [:], completion: (@Sendable (Bool, (any Error)?) -> Void)!)
+     * func requestAccessToAccounts(with accountType: ACAccountType!, options: [AnyHashable : Any]! = [:]) async throws -> Bool
      * @availability macOS 10.8+
      * @deprecated macOS 12.0
      */
-    requestAccessToAccounts(accountType?: (ACAccountType) | null, options?: (NativeMap<unknown, unknown>) | null, completion?: $SDK3): void;
+    requestAccessToAccounts(accountType?: (ACAccountType) | null, options?: (NativeMap<unknown, unknown>) | null): Promise<boolean>;
     /**
-     * func saveAccount(_ account: ACAccount!, withCompletionHandler completionHandler: (@Sendable (Bool, (any Error)?) -> Void)!)
+     * func saveAccount(_ account: ACAccount!) async throws -> Bool
      * @availability macOS 10.8+
      * @deprecated macOS 12.0
      */
-    saveAccount(account?: (ACAccount) | null, completionHandler?: $SDK3): void;
+    saveAccount(account?: (ACAccount) | null): Promise<boolean>;
     /**
      * weak var accounts: NSArray! { get }
      * @availability macOS 10.8+

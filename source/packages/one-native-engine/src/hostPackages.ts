@@ -42,9 +42,10 @@ const reactNativeLibraries = new Map([
 ])
 const framework = resolve(import.meta.dirname, '../..') + '/'
 
-// react native libraries One implements itself; an app's other native libraries compile
-// from their own sources
+// react native libraries One implements or compiles itself; an app's other native
+// libraries compile from their own podspecs
 export const oneReactNativeLibraries = new Set([
+  '@op-engineering/op-sqlite',
   ...[...runtimePackages.keys()].filter((name) => name.startsWith('react-native-')),
   ...reactNativeLibraries.keys(),
   'react-native-screens',

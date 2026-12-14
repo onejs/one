@@ -106,6 +106,12 @@ bool isSceneCore(const peach_core* core);
 uint64_t topologyRevision();
 uint64_t insetContainerRevision();
 void setInsetOwningContainer(peach_node node, bool owns);
+// advances whenever a node's visibility (opacity 0 <-> >0), z-index, clip,
+// display-contents, glass presence, or over-app portal changes
+uint64_t promotionStateRevision();
+void notePromotionStyleChange(double prevOpacity, double nextOpacity,
+                              double prevZ, double nextZ,
+                              int prevFlags, int nextFlags);
 uint64_t sceneBindingEpoch();
 
 // shared guest scope operations for One surfaces over the shipping scene table

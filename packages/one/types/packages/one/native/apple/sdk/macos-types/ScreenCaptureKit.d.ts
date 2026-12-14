@@ -8,7 +8,6 @@ import type { CMTime as _CoreMedia_CMTime, CMSampleBuffer as _CoreMedia_CMSample
 import type { DispatchQueue as _Dispatch_DispatchQueue } from "./Dispatch.js";
 import type { NSURL as _Foundation_NSURL } from "./Foundation.js";
 import type { UTType as _UniformTypeIdentifiers_UTType, UTTypeReference as _UniformTypeIdentifiers_UTTypeReference } from "./UniformTypeIdentifiers.js";
-type $SDK0 = (((arg0: (NativeError) | null) => void)) | null;
 type $SDK2 = Array<SCRunningApplication>;
 type $SDK3 = {
     x: number;
@@ -18,8 +17,6 @@ type $SDK3 = {
 };
 type $SDK4 = Implements<SCContentSharingPickerObserver> | SDKHandle;
 type $SDK5 = (SCContentSharingPickerConfiguration) | null;
-type $SDK12 = (((arg0: (_CoreGraphics_CGImage) | null, arg1: (NativeError) | null) => void)) | null;
-type $SDK14 = (((arg0: (SCScreenshotOutput) | null, arg1: (NativeError) | null) => void)) | null;
 type $SDK16 = (_CoreGraphics_CGImage) | null;
 type $SDK17 = ((arg0: (SCShareableContent) | null, arg1: (NativeError) | null) => void);
 type $SDK18 = Implements<SCStreamOutput> | SDKHandle;
@@ -53,10 +50,10 @@ export declare const SCCaptureResolutionType: {
  */
 export declare class SCClipBufferingOutput extends SDKHandle {
     /**
-     * func exportClip(to url: URL, duration: TimeInterval, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func exportClip(to url: URL, duration: TimeInterval) async throws
      * @availability macOS 27.0+
      */
-    exportClip(url: string, duration: number, completionHandler?: $SDK0): void;
+    exportClip(url: string, duration: number): Promise<void>;
     /**
      * init(delegate: (any SCClipBufferingOutputDelegate)?)
      * @availability macOS 27.0+
@@ -431,10 +428,10 @@ export declare class SCRecordingEditor extends SDKHandle {
      */
     static init(url: string): SCRecordingEditor;
     /**
-     * func present(from window: NSWindow, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
+     * func present(from window: NSWindow) async throws
      * @availability macOS 27.0+
      */
-    present(window: _AppKit_NSWindow, completionHandler: ((arg0: (NativeError) | null) => void)): void;
+    present(window: _AppKit_NSWindow): Promise<void>;
     /**
      * weak var delegate: (any SCRecordingEditorDelegate)? { get set }
      * @availability macOS 27.0+
@@ -720,30 +717,30 @@ export declare const SCScreenshotConfiguration_DynamicRange: {
  */
 export declare class SCScreenshotManager extends SDKHandle {
     /**
-     * class func captureImage(in rect: CGRect, completionHandler: (@Sendable (CGImage?, (any Error)?) -> Void)? = nil)
+     * class func captureImage(in rect: CGRect) async throws -> CGImage
      * @availability macOS 15.2+
      */
-    static captureImageInCompletionHandler(rect: $SDK3, completionHandler?: $SDK12): void;
+    static captureImageIn(rect: $SDK3): Promise<_CoreGraphics_CGImage>;
     /**
-     * class func captureImage(contentFilter: SCContentFilter, configuration config: SCStreamConfiguration, completionHandler: (@Sendable (CGImage?, (any Error)?) -> Void)? = nil)
+     * class func captureImage(contentFilter: SCContentFilter, configuration config: SCStreamConfiguration) async throws -> CGImage
      * @availability macOS 14.0+
      */
-    static captureImageContentFilterConfigurationCompletionHandler(contentFilter: SCContentFilter, config: SCStreamConfiguration, completionHandler?: $SDK12): void;
+    static captureImageContentFilterConfiguration(contentFilter: SCContentFilter, config: SCStreamConfiguration): Promise<_CoreGraphics_CGImage>;
     /**
-     * class func captureSampleBuffer(contentFilter: SCContentFilter, configuration config: SCStreamConfiguration, completionHandler: (@Sendable (CMSampleBuffer?, (any Error)?) -> Void)? = nil)
+     * class func captureSampleBuffer(contentFilter: SCContentFilter, configuration config: SCStreamConfiguration) async throws -> CMSampleBuffer
      * @availability macOS 14.0+
      */
-    static captureSampleBuffer(contentFilter: SCContentFilter, config: SCStreamConfiguration, completionHandler?: (((arg0: (_CoreMedia_CMSampleBuffer) | null, arg1: (NativeError) | null) => void)) | null): void;
+    static captureSampleBuffer(contentFilter: SCContentFilter, config: SCStreamConfiguration): Promise<_CoreMedia_CMSampleBuffer>;
     /**
-     * class func captureScreenshot(contentFilter: SCContentFilter, configuration config: SCScreenshotConfiguration, completionHandler: (@Sendable (SCScreenshotOutput?, (any Error)?) -> Void)? = nil)
+     * class func captureScreenshot(contentFilter: SCContentFilter, configuration config: SCScreenshotConfiguration) async throws -> SCScreenshotOutput
      * @availability macOS 26.0+
      */
-    static captureScreenshotContentFilterConfigurationCompletionHandler(contentFilter: SCContentFilter, config: SCScreenshotConfiguration, completionHandler?: $SDK14): void;
+    static captureScreenshotContentFilterConfiguration(contentFilter: SCContentFilter, config: SCScreenshotConfiguration): Promise<SCScreenshotOutput>;
     /**
-     * class func captureScreenshot(rect: CGRect, configuration config: SCScreenshotConfiguration, completionHandler: (@Sendable (SCScreenshotOutput?, (any Error)?) -> Void)? = nil)
+     * class func captureScreenshot(rect: CGRect, configuration config: SCScreenshotConfiguration) async throws -> SCScreenshotOutput
      * @availability macOS 26.0+
      */
-    static captureScreenshotRectConfigurationCompletionHandler(rect: $SDK3, config: SCScreenshotConfiguration, completionHandler?: $SDK14): void;
+    static captureScreenshotRectConfiguration(rect: $SDK3, config: SCScreenshotConfiguration): Promise<SCScreenshotOutput>;
     readonly $type: {
         "c:objc(cs)SCScreenshotManager": true;
         "c:objc(cs)NSObject": true;
@@ -795,20 +792,20 @@ export declare class SCShareableContent extends SDKHandle {
      */
     static getCurrentProcessShareableContent(completionHandler: $SDK17): void;
     /**
-     * class func getExcludingDesktopWindows(_ excludeDesktopWindows: Bool, onScreenWindowsOnly: Bool, completionHandler: @escaping @Sendable (SCShareableContent?, (any Error)?) -> Void)
+     * class func excludingDesktopWindows(_ excludeDesktopWindows: Bool, onScreenWindowsOnly: Bool) async throws -> SCShareableContent
      * @availability macOS 12.3+
      */
-    static getExcludingDesktopWindowsOnScreenWindowsOnlyCompletionHandler(excludeDesktopWindows: boolean, onScreenWindowsOnly: boolean, completionHandler: $SDK17): void;
+    static excludingDesktopWindowsOnScreenWindowsOnly(excludeDesktopWindows: boolean, onScreenWindowsOnly: boolean): Promise<SCShareableContent>;
     /**
-     * class func getExcludingDesktopWindows(_ excludeDesktopWindows: Bool, onScreenWindowsOnlyAbove window: SCWindow, completionHandler: @escaping @Sendable (SCShareableContent?, (any Error)?) -> Void)
+     * class func excludingDesktopWindows(_ excludeDesktopWindows: Bool, onScreenWindowsOnlyAbove window: SCWindow) async throws -> SCShareableContent
      * @availability macOS 12.3+
      */
-    static getExcludingDesktopWindowsOnScreenWindowsOnlyAboveCompletionHandler(excludeDesktopWindows: boolean, window: SCWindow, completionHandler: $SDK17): void;
+    static excludingDesktopWindowsOnScreenWindowsOnlyAbove(excludeDesktopWindows: boolean, window: SCWindow): Promise<SCShareableContent>;
     /**
-     * class func getExcludingDesktopWindows(_ excludeDesktopWindows: Bool, onScreenWindowsOnlyBelow window: SCWindow, completionHandler: @escaping @Sendable (SCShareableContent?, (any Error)?) -> Void)
+     * class func excludingDesktopWindows(_ excludeDesktopWindows: Bool, onScreenWindowsOnlyBelow window: SCWindow) async throws -> SCShareableContent
      * @availability macOS 12.3+
      */
-    static getExcludingDesktopWindowsOnScreenWindowsOnlyBelowCompletionHandler(excludeDesktopWindows: boolean, window: SCWindow, completionHandler: $SDK17): void;
+    static excludingDesktopWindowsOnScreenWindowsOnlyBelow(excludeDesktopWindows: boolean, window: SCWindow): Promise<SCShareableContent>;
     /**
      * class func getWithCompletionHandler(_ completionHandler: @escaping @Sendable (SCShareableContent?, (any Error)?) -> Void)
      * @availability macOS 12.3+
@@ -929,25 +926,25 @@ export declare class SCStream extends SDKHandle {
      */
     removeStreamOutput(output: $SDK18, type: SCStreamOutputType): void;
     /**
-     * func startCapture(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func startCapture() async throws
      * @availability macOS 12.3+
      */
-    startCapture(completionHandler?: $SDK0): void;
+    startCapture(): Promise<void>;
     /**
-     * func stopCapture(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func stopCapture() async throws
      * @availability macOS 12.3+
      */
-    stopCapture(completionHandler?: $SDK0): void;
+    stopCapture(): Promise<void>;
     /**
-     * func updateConfiguration(_ streamConfig: SCStreamConfiguration, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func updateConfiguration(_ streamConfig: SCStreamConfiguration) async throws
      * @availability macOS 12.3+
      */
-    updateConfiguration(streamConfig: SCStreamConfiguration, completionHandler?: $SDK0): void;
+    updateConfiguration(streamConfig: SCStreamConfiguration): Promise<void>;
     /**
-     * func updateContentFilter(_ contentFilter: SCContentFilter, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func updateContentFilter(_ contentFilter: SCContentFilter) async throws
      * @availability macOS 12.3+
      */
-    updateContentFilter(contentFilter: SCContentFilter, completionHandler?: $SDK0): void;
+    updateContentFilter(contentFilter: SCContentFilter): Promise<void>;
     /**
      * var isCapturing: Bool { get }
      * @availability macOS 27.0+

@@ -23,7 +23,6 @@ import type { PickedFile } from '../filePicker.macos'
 import type { ImagePickerNativeResult } from '../specs/OneImagePicker.nitro'
 import type { ResolvedImagePickerOptions } from './options'
 import type { ImagePickerAsset, ImagePickerPermissionResponse } from './types'
-import type { AVAssetTrack } from 'one/macos/AVFoundation'
 
 function cameraDevice() {
   return Bundle.main.object('NSCameraUsageDescription')
@@ -61,10 +60,8 @@ async function describe(file: PickedFile, quality: number): Promise<ImagePickerA
     const asset = AVURLAsset.initUrl(uri)
     const seconds = asset.duration.seconds
     if (Number.isFinite(seconds)) result.duration = seconds * 1000
-    const tracks = await new Promise<AVAssetTrack[] | null>((resolve) => {
-      asset.loadTracksWithMediaTypeCompletionHandler('video', resolve)
-    })
-    const track = tracks?.[0]
+    const tracks = await asset.loadTracksWithMediaType('video').catch(() => [])
+    const track = tracks[0]
     if (track) {
       const size = CGSizeApplyAffineTransform(track.naturalSize, track.preferredTransform)
       result.width = Math.abs(size.width)
@@ -199,7 +196,7 @@ const backend = {
   },
   async requestCameraPermissions() {
     if (cameraPermission().status === 'undetermined') {
-      await new Promise((resolve) => AVCaptureDevice.requestAccess('video', resolve))
+      await AVCaptureDevice.requestAccess('video')
     }
     return cameraPermission()
   },

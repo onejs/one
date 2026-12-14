@@ -59,6 +59,7 @@ NSMenu* PeachMacMenu(const std::vector<MenuElement>& entries, id target, SEL act
 }
 @property(nonatomic, copy) void (^back)(void);
 @property(nonatomic, copy) void (^activate)(void);
+@property(nonatomic, weak) NSSplitView* splitView;
 @property(nonatomic, copy) PeachMacContainerEmit emit;
 @end
 @implementation PeachMacRouteCommand
@@ -72,7 +73,8 @@ NSMenu* PeachMacMenu(const std::vector<MenuElement>& entries, id target, SEL act
 @property(nonatomic, readonly) void (^back)(void);
 - (instancetype)initWithRoot:(NSView*)root changed:(void (^)(void))changed;
 - (void)update:(NSView*)scope spec:(const MacChrome*)spec back:(void (^)(void))back
-    activate:(void (^)(void))activate emit:(PeachMacContainerEmit)emit;
+    activate:(void (^)(void))activate splitView:(NSSplitView*)splitView emit:(PeachMacContainerEmit)emit;
+- (void)applyWindowChrome;
 - (void)close;
 @end
 
@@ -99,8 +101,42 @@ NSMenu* PeachMacMenu(const std::vector<MenuElement>& entries, id target, SEL act
   return self;
 }
 - (NSView*)splitScope { return _splitScope; }
+- (void)applyWindowChrome {
+  NSWindow* window = _root.window;
+  if (!window) return;
+  if (!_lastTitle || ![window.title isEqualToString:_lastTitle]) _baseTitle = window.title;
+  if (!_lastSubtitle || ![window.subtitle isEqualToString:_lastSubtitle]) _baseSubtitle = window.subtitle;
+  if (!_lastTitle) _baseTitleVisibility = window.titleVisibility;
+  NSString* title = _active ? MacOptionalRecordString(_active->spec.title) : nil;
+  NSString* subtitle = _active ? MacOptionalRecordString(_active->spec.subtitle) : nil;
+  if (title || subtitle || _lastTitle) {
+    NSString* nextTitle = title ?: _baseTitle;
+    NSString* nextSubtitle = subtitle ?: (title ? @"" : _baseSubtitle);
+    const BOOL titleChanged = ![window.title isEqualToString:nextTitle ?: @""];
+    const BOOL subtitleChanged = ![window.subtitle isEqualToString:nextSubtitle ?: @""];
+    const NSWindowTitleVisibility nextVisibility = title ? NSWindowTitleVisible : _baseTitleVisibility;
+    const BOOL visibilityChanged = window.titleVisibility != nextVisibility;
+    if (titleChanged || subtitleChanged || visibilityChanged) {
+      [NSAnimationContext beginGrouping];
+      NSAnimationContext.currentContext.duration = 0;
+      NSAnimationContext.currentContext.allowsImplicitAnimation = NO;
+      if (titleChanged) window.title = nextTitle ?: @"";
+      if (subtitleChanged) window.subtitle = nextSubtitle ?: @"";
+      if (visibilityChanged) window.titleVisibility = nextVisibility;
+      [NSAnimationContext endGrouping];
+    }
+    _lastTitle = title || subtitle ? window.title : nil;
+    _lastSubtitle = title || subtitle ? window.subtitle : nil;
+  }
+  const BOOL transparent = _active && _active->spec.headerTransparent;
+  if (transparent != _setTitlebarTransparent) {
+    if (transparent) _baseTitlebarTransparent = window.titlebarAppearsTransparent;
+    window.titlebarAppearsTransparent = transparent || _baseTitlebarTransparent;
+    _setTitlebarTransparent = transparent;
+  }
+}
 - (void)update:(NSView*)scope spec:(const MacChrome*)spec back:(void (^)(void))back
-    activate:(void (^)(void))activate emit:(PeachMacContainerEmit)emit {
+    activate:(void (^)(void))activate splitView:(NSSplitView*)splitView emit:(PeachMacContainerEmit)emit {
   PeachMacRouteCommand* route = nil;
   BOOL updated = NO;
   if (spec) {
@@ -110,6 +146,7 @@ NSMenu* PeachMacMenu(const std::vector<MenuElement>& entries, id target, SEL act
     if (updated) route->spec = *spec;
     route.back = back;
     route.activate = activate;
+    route.splitView = splitView;
     route.emit = emit;
   } else if (scope) [_routes removeObjectForKey:scope];
   NSView* active = nil;
@@ -147,40 +184,8 @@ NSMenu* PeachMacMenu(const std::vector<MenuElement>& entries, id target, SEL act
   _back = activeBack;
   // promote the newly visible split before the toolbar refreshes its tracking separator
   if (splitChanged && _split.activate) _split.activate();
-  NSWindow* window = _root.window;
-  if (window) {
-    if (!_lastTitle || ![window.title isEqualToString:_lastTitle]) _baseTitle = window.title;
-    if (!_lastSubtitle || ![window.subtitle isEqualToString:_lastSubtitle]) _baseSubtitle = window.subtitle;
-    if (!_lastTitle) _baseTitleVisibility = window.titleVisibility;
-    NSString* title = _active ? MacOptionalRecordString(_active->spec.title) : nil;
-    NSString* subtitle = _active ? MacOptionalRecordString(_active->spec.subtitle) : nil;
-    if (title || subtitle || _lastTitle) {
-      NSString* nextTitle = title ?: _baseTitle;
-      NSString* nextSubtitle = subtitle ?: (title ? @"" : _baseSubtitle);
-      const BOOL titleChanged = ![window.title isEqualToString:nextTitle ?: @""];
-      const BOOL subtitleChanged = ![window.subtitle isEqualToString:nextSubtitle ?: @""];
-      const NSWindowTitleVisibility nextVisibility = title ? NSWindowTitleVisible : _baseTitleVisibility;
-      const BOOL visibilityChanged = window.titleVisibility != nextVisibility;
-      if (titleChanged || subtitleChanged || visibilityChanged) {
-        [NSAnimationContext beginGrouping];
-        NSAnimationContext.currentContext.duration = 0;
-        NSAnimationContext.currentContext.allowsImplicitAnimation = NO;
-        if (titleChanged) window.title = nextTitle ?: @"";
-        if (subtitleChanged) window.subtitle = nextSubtitle ?: @"";
-        if (visibilityChanged) window.titleVisibility = nextVisibility;
-        [NSAnimationContext endGrouping];
-      }
-      _lastTitle = title || subtitle ? window.title : nil;
-      _lastSubtitle = title || subtitle ? window.subtitle : nil;
-    }
-    const BOOL transparent = _active && _active->spec.headerTransparent;
-    if (transparent != _setTitlebarTransparent) {
-      if (transparent) _baseTitlebarTransparent = window.titlebarAppearsTransparent;
-      window.titlebarAppearsTransparent = transparent || _baseTitlebarTransparent;
-      _setTitlebarTransparent = transparent;
-    }
-  }
   if (_changed) _changed();
+  else [self applyWindowChrome];
 }
 - (void)close {
   _changed = nil;
@@ -201,6 +206,9 @@ NSMenu* PeachMacMenu(const std::vector<MenuElement>& entries, id target, SEL act
 @interface PeachMacWindowToolbar : NSObject <NSToolbarDelegate, NSToolbarItemValidation, NSSearchFieldDelegate, NSMenuDelegate>
 - (instancetype)initWithRoot:(NSView*)root;
 - (void)update;
+- (void)beginUpdates;
+- (void)endUpdates;
+- (void)rebindSidebarTrackingSeparator;
 - (void)searchCommand:(const MacSearchCommand&)command;
 @property(nonatomic) BOOL routerToolbarDisabled;
 @property(nonatomic, readonly) PeachMacRouteState* navigation;
@@ -216,6 +224,9 @@ NSMenu* PeachMacMenu(const std::vector<MenuElement>& entries, id target, SEL act
   NSDictionary<NSString*, PeachMacToolbarDefinition*>* _definitions;
   NSMutableSet<NSString*>* _dirtyMenus;
   __weak NSView* _trackedSplitScope;
+  NSUInteger _batchDepth;
+  BOOL _needsUpdate;
+  BOOL _rebindTrackingSeparator;
 }
 static NSString* const backIdentifier = @"One.Navigation.Back";
 static char toolbarMenuIdKey;
@@ -440,7 +451,7 @@ static void applyToolbarGroupBadges(NSToolbarItemGroup* group, const MacToolbarI
   const auto& choice = definition->item.items[size_t(index)];
   NSString* commandId = MacRecordString(choice.id);
   const NSInteger selected = NSInteger(definition->item.selectedIndex);
-  if (selected != index) group.selectedIndex = selected;
+  if (!definition->routerTabs && selected != index) group.selectedIndex = selected;
   if (definition->routerTabs) {
     PeachMacContainerEmit emit = _navigation.tabs.emit;
     if (emit) dispatch_async(dispatch_get_main_queue(), ^{ emit(@"tabPress", @{@"id": commandId}); });
@@ -452,7 +463,27 @@ static void applyToolbarGroupBadges(NSToolbarItemGroup* group, const MacToolbarI
   PeachMacToolbarDefinition* definition = _definitions[item.itemIdentifier];
   return !definition || definition->item.kind == ItemKind::group || !definition->item.choice.disabled;
 }
+- (void)beginUpdates {
+  ++_batchDepth;
+}
+- (void)endUpdates {
+  if (_batchDepth == 0) return;
+  if (--_batchDepth == 0 && _needsUpdate) {
+    _needsUpdate = NO;
+    [self update];
+  }
+}
+- (void)rebindSidebarTrackingSeparator {
+  if (_trackedSplitScope == _navigation.splitScope) return;
+  _rebindTrackingSeparator = YES;
+  [self update];
+}
 - (void)update {
+  if (_batchDepth > 0) {
+    _needsUpdate = YES;
+    return;
+  }
+  [_navigation applyWindowChrome];
   NSWindow* window = _root.window;
   if (_window != window) {
     [self detach];
@@ -510,12 +541,12 @@ static void applyToolbarGroupBadges(NSToolbarItemGroup* group, const MacToolbarI
   appendRouteItems(route.left, YES);
   if (!route.left.empty() || !route.right.empty() || route.search || visibleTabs)
     [identifiers addObject:NSToolbarFlexibleSpaceItemIdentifier];
-  if (tabs.tabs) {
+  if (visibleTabs) {
     NSString* identifier = @"One.Navigation.Tabs";
     PeachMacToolbarDefinition* definition = [PeachMacToolbarDefinition new];
     definition->item = *tabs.tabs;
     definition->routerTabs = YES;
-    definition->hidden = tabs.tabsHidden;
+    definition->hidden = NO;
     definitions[identifier] = definition;
     [identifiers addObject:identifier];
   }
@@ -543,35 +574,47 @@ static void applyToolbarGroupBadges(NSToolbarItemGroup* group, const MacToolbarI
   }
   if (_window.toolbar != _toolbar) _window.toolbar = _toolbar;
   NSView* splitScope = _navigation.splitScope;
-  const BOOL splitChanged = _trackedSplitScope != splitScope;
-  _trackedSplitScope = splitScope;
-  if (splitChanged) {
+  const BOOL shouldRebind = _rebindTrackingSeparator && _trackedSplitScope != splitScope;
+  _rebindTrackingSeparator = NO;
+  if (shouldRebind) {
+    _trackedSplitScope = splitScope;
+    NSSplitView* activeSplitView = _navigation.split.splitView;
     NSArray<NSToolbarItem*>* currentItems = _toolbar.items;
     for (NSUInteger index = currentItems.count; index > 0; --index) {
-      if ([currentItems[index - 1].itemIdentifier isEqualToString:NSToolbarSidebarTrackingSeparatorItemIdentifier]) {
-        [_toolbar removeItemAtIndex:(NSInteger)index - 1];
+      NSToolbarItem* item = currentItems[index - 1];
+      if ([item.itemIdentifier isEqualToString:NSToolbarSidebarTrackingSeparatorItemIdentifier]) {
+        if (activeSplitView && [item isKindOfClass:NSTrackingSeparatorToolbarItem.class]) {
+          ((NSTrackingSeparatorToolbarItem*)item).splitView = activeSplitView;
+        } else {
+          [_toolbar removeItemAtIndex:(NSInteger)index - 1];
+        }
       }
     }
   }
   NSArray<NSToolbarItem*>* existingItems = _toolbar.items;
   if (![[existingItems valueForKey:@"itemIdentifier"] isEqual:identifiers]) {
-    NSCountedSet<NSToolbarItemIdentifier>* remaining = [[NSCountedSet alloc] initWithArray:identifiers];
-    for (NSUInteger index = existingItems.count; index > 0; --index) {
-      NSToolbarItemIdentifier identifier = existingItems[index - 1].itemIdentifier;
-      if ([remaining countForObject:identifier]) [remaining removeObject:identifier];
-      else [_toolbar removeItemAtIndex:(NSInteger)index - 1];
-    }
-    for (NSUInteger index = 0; index < identifiers.count; ++index) {
-      NSArray<NSToolbarItem*>* current = _toolbar.items;
-      NSToolbarItemIdentifier identifier = identifiers[index];
-      if (index < current.count && [current[index].itemIdentifier isEqualToString:identifier]) continue;
-      for (NSUInteger from = index + 1; from < current.count; ++from) {
-        if (![current[from].itemIdentifier isEqualToString:identifier]) continue;
-        [_toolbar removeItemAtIndex:(NSInteger)from];
-        break;
+    // snap toolbar items with the route switch so macOS does not animate item insertions across frames
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+      context.duration = 0;
+      context.allowsImplicitAnimation = NO;
+      NSCountedSet<NSToolbarItemIdentifier>* remaining = [[NSCountedSet alloc] initWithArray:identifiers];
+      for (NSUInteger index = existingItems.count; index > 0; --index) {
+        NSToolbarItemIdentifier identifier = existingItems[index - 1].itemIdentifier;
+        if ([remaining countForObject:identifier]) [remaining removeObject:identifier];
+        else [_toolbar removeItemAtIndex:(NSInteger)index - 1];
       }
-      [_toolbar insertItemWithItemIdentifier:identifier atIndex:(NSInteger)index];
-    }
+      for (NSUInteger index = 0; index < identifiers.count; ++index) {
+        NSArray<NSToolbarItem*>* current = _toolbar.items;
+        NSToolbarItemIdentifier identifier = identifiers[index];
+        if (index < current.count && [current[index].itemIdentifier isEqualToString:identifier]) continue;
+        for (NSUInteger from = index + 1; from < current.count; ++from) {
+          if (![current[from].itemIdentifier isEqualToString:identifier]) continue;
+          [_toolbar removeItemAtIndex:(NSInteger)from];
+          break;
+        }
+        [_toolbar insertItemWithItemIdentifier:identifier atIndex:(NSInteger)index];
+      }
+    }];
   }
   for (NSToolbarItem* item in _toolbar.items) {
     PeachMacToolbarDefinition* definition = definitions[item.itemIdentifier];
@@ -654,25 +697,34 @@ void peachMacSetRouterToolbarEnabled(NSView* root, BOOL enabled) {
   return self;
 }
 - (void)update:(NSView*)scope spec:(const MacChrome*)spec back:(void (^)(void))back emit:(PeachMacContainerEmit)emit {
-  [self update:scope spec:spec back:back activate:nil emit:emit];
+  [self update:scope spec:spec back:back activate:nil splitView:nil emit:emit];
 }
 - (void)update:(NSView*)scope spec:(const MacChrome*)spec back:(void (^)(void))back
-    activate:(void (^)(void))activate emit:(PeachMacContainerEmit)emit {
+    activate:(void (^)(void))activate splitView:(NSSplitView*)splitView emit:(PeachMacContainerEmit)emit {
   NSView* previous = [_anchors objectForKey:scope];
   NSWindow* window = scope.window;
   NSView* anchor = spec && window ? (window == _root.window ? _root : window.contentView) : nil;
   if (previous && previous != anchor) {
-    [windowToolbar(previous).navigation update:scope spec:nullptr back:nil activate:nil emit:nil];
+    [windowToolbar(previous).navigation update:scope spec:nullptr back:nil activate:nil splitView:nil emit:nil];
     [_anchors removeObjectForKey:scope];
   }
   if (anchor) {
     [_anchors setObject:anchor forKey:scope];
     windowToolbar(anchor).nodeImage = _nodeImage;
-    [windowToolbar(anchor).navigation update:scope spec:spec back:back activate:activate emit:emit];
+    [windowToolbar(anchor).navigation update:scope spec:spec back:back activate:activate splitView:splitView emit:emit];
   }
 }
+- (void)beginUpdates {
+  if (_root.window) [windowToolbar(_root) beginUpdates];
+}
+- (void)endUpdates {
+  if (_root.window) [windowToolbar(_root) endUpdates];
+}
+- (void)rebindSidebarTrackingSeparator {
+  if (_root.window) [windowToolbar(_root) rebindSidebarTrackingSeparator];
+}
 - (void)refresh {
-  if (_root.window) [windowToolbar(_root).navigation update:nil spec:nullptr back:nil activate:nil emit:nil];
+  if (_root.window) [windowToolbar(_root).navigation update:nil spec:nullptr back:nil activate:nil splitView:nil emit:nil];
 }
 - (void)searchCommand:(const MacSearchCommand&)command scope:(NSView*)scope {
   if (NSView* anchor = [_anchors objectForKey:scope]) [windowToolbar(anchor) searchCommand:command];
@@ -699,10 +751,7 @@ void peachMacSetRouterToolbarEnabled(NSView* root, BOOL enabled) {
 - (BOOL)ownsScreenNode:(uint64_t)node {
   return std::find(_spec.screenNodes.begin(), _spec.screenNodes.end(), node) != _spec.screenNodes.end();
 }
-- (BOOL)mountIn:(NSView*)scope views:(NSDictionary<NSNumber*, NSView*>*)views {
-  if (_scope && _scope != scope) [_chrome update:_scope spec:nullptr back:nil emit:nil];
-  const BOOL scopeChanged = _scope != scope;
-  _scope = scope;
+- (BOOL)applyVisibilityInViews:(NSDictionary<NSNumber*, NSView*>*)views {
   BOOL visibilityChanged = NO;
   for (uint64_t screenNode : _spec.screenNodes) {
     NSView* view = views[@(screenNode)];
@@ -713,12 +762,22 @@ void peachMacSetRouterToolbarEnabled(NSView* root, BOOL enabled) {
       visibilityChanged = YES;
     }
   }
+  return visibilityChanged;
+}
+- (void)mountChromeIn:(NSView*)scope visibilityChanged:(BOOL)visibilityChanged {
+  if (_scope && _scope != scope) [_chrome update:_scope spec:nullptr back:nil emit:nil];
+  const BOOL scopeChanged = _scope != scope;
+  _scope = scope;
   NSWindow* window = scope.window;
   if (scope && (_dirty || scopeChanged || _window != window || visibilityChanged)) {
     _dirty = NO;
     _window = window;
     [_chrome update:scope spec:&_spec back:nil emit:_emit];
   }
+}
+- (BOOL)mountIn:(NSView*)scope views:(NSDictionary<NSNumber*, NSView*>*)views {
+  const BOOL visibilityChanged = [self applyVisibilityInViews:views];
+  [self mountChromeIn:scope visibilityChanged:visibilityChanged];
   return visibilityChanged;
 }
 - (void)close {

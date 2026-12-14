@@ -765,7 +765,7 @@ class Compute {
   void textStyle(const std::vector<ResolvedDeclaration>& declarations);
   bool cornerShape(std::string_view name, const ResolvedDeclaration& declaration);
   void svgStyle(const std::vector<ResolvedDeclaration>& declarations);
-  std::optional<ValueTokens> attributeTokens(std::string_view name);
+  bool attributeTokens(std::string_view name, ValueTokens& tokens);
   void defaultStyle(const std::vector<ResolvedDeclaration>& declarations);
   bool declaration(const ResolvedDeclaration& declaration);
   void finish();
@@ -1054,8 +1054,9 @@ void Compute::apply(std::span<const ValueBlock> blocks) {
   std::optional<AuthoredValue> svgColor;
   if ((hints_.svgPresentationMask & (uint64_t(1) << kSvgColorBit)) &&
       (inputs_.functions.attributeText || inputs_.functions.attribute)) {
-    if (auto tokens = attributeTokens("color")) {
-      svgColor.emplace(AuthoredValue{"color", std::move(*tokens), false});
+    ValueTokens tokens;
+    if (attributeTokens("color", tokens)) {
+      svgColor.emplace(AuthoredValue{"color", std::move(tokens), false});
       declarations.insert(declarations.begin(), {&*svgColor, std::nullopt, false, nullptr});
     }
   }
@@ -1455,22 +1456,26 @@ void Compute::applyRn(const std::vector<ResolvedDeclaration>& declarations) {
 }
 
 // presentation attributes take var() like authored declarations
-std::optional<ValueTokens> Compute::attributeTokens(std::string_view name) {
+bool Compute::attributeTokens(std::string_view name, ValueTokens& tokens) {
   std::optional<std::string_view> text;
   SharedValue raw;
   if (inputs_.functions.attributeText) {
     text = inputs_.functions.attributeText(name);
-    if (!text) return std::nullopt;
+    if (!text) return false;
   } else {
     const ValueToken key{Kind::Ident, std::string(name)};
     raw = inputs_.functions.attribute(std::span(&key, 1));
-    if (!raw || raw->empty()) return std::nullopt;
+    if (!raw || raw->empty()) return false;
     text = raw->front().text;
   }
-  auto tokens = tokenizeValue(*text);
-  if (!tokens || !lookup_ || !hasValueSubstitution(*tokens)) return tokens;
-  return substituteValue(*tokens, *lookup_, inputs_.functions, inputs_.query, inputs_.registration,
-                         result.dependencies);
+  if (!tokenizeValue(*text, tokens)) return false;
+  if (lookup_ && hasValueSubstitution(tokens)) {
+    auto value = substituteValue(tokens, *lookup_, inputs_.functions, inputs_.query, inputs_.registration,
+                                 result.dependencies);
+    if (!value) return false;
+    tokens = std::move(*value);
+  }
+  return true;
 }
 
 void Compute::svgStyle(const std::vector<ResolvedDeclaration>& declarations) {
@@ -1659,35 +1664,32 @@ void Compute::svgStyle(const std::vector<ResolvedDeclaration>& declarations) {
     return true;
   };
   if (hints_.svgPresentationMask && (inputs_.functions.attributeText || inputs_.functions.attribute)) {
-    constexpr uint64_t geometryMask = (uint64_t(1) << svgGeometry.size()) - 1;
-    constexpr uint64_t paintMask = ((uint64_t(1) << std::size(svgPaintAttributes)) - 1) << kSvgPaintBase;
+    ValueTokens tokens;
+    constexpr uint64_t paintMask = (uint64_t(1) << kSvgBoxBase) - 1;
     constexpr uint64_t boxMask = ((uint64_t(1) << std::size(svgBoxAttributes)) - 1) << kSvgBoxBase;
-    for (uint64_t bits = hints_.svgPresentationMask & geometryMask; bits; bits &= bits - 1) {
-      const auto name = svgGeometry[std::countr_zero(bits)];
-      if (const auto value = attributeTokens(name)) applyPaint(name, *value, true, true);
-    }
     for (uint64_t bits = hints_.svgPresentationMask & paintMask; bits; bits &= bits - 1) {
-      const auto name = svgPaintAttributes[std::countr_zero(bits) - kSvgPaintBase];
-      if (const auto value = attributeTokens(name)) applyPaint(name, *value, true, true);
+      const size_t bit = std::countr_zero(bits);
+      const auto name = bit < kSvgPaintBase ? svgGeometry[bit] : svgPaintAttributes[bit - kSvgPaintBase];
+      if (attributeTokens(name, tokens)) applyPaint(name, tokens, true, true);
     }
     for (uint64_t bits = hints_.svgPresentationMask & boxMask; bits; bits &= bits - 1) {
       const auto name = svgBoxAttributes[std::countr_zero(bits) - kSvgBoxBase];
-      if (auto value = attributeTokens(name)) {
-        const AuthoredValue authored{std::string(name), std::move(*value), false};
+      if (attributeTokens(name, tokens)) {
+        const AuthoredValue authored{std::string(name), std::move(tokens), false};
         declaration({&authored, std::nullopt, false});
       }
     }
     if (hints_.tag == "svg" && (hints_.svgPresentationMask & (uint64_t(1) << kSvgTransformBit)))
-      if (const auto transform = attributeTokens("transform"))
-        if (auto value = svgTransformAttribute(*transform))
+      if (attributeTokens("transform", tokens))
+        if (auto value = svgTransformAttribute(tokens))
           result.transforms.back() = std::make_shared<const Records>(std::move(*value));
     if (hints_.svgPresentationMask & (uint64_t(1) << kSvgTransformOriginBit)) {
-      if (auto origin = attributeTokens("transform-origin")) {
-        for (auto& part : *origin) if (part.kind == Kind::Number) {
+      if (attributeTokens("transform-origin", tokens)) {
+        for (auto& part : tokens) if (part.kind == Kind::Number) {
           part.kind = Kind::Dimension;
           part.text = "px";
         }
-        if (auto value = transformValue("transform-origin", *origin, lengths_, result.dependencies.bits, false);
+        if (auto value = transformValue("transform-origin", tokens, lengths_, result.dependencies.bits, false);
             value && !value->empty())
           records.set(Group::Rare, *value);
       }
@@ -1768,6 +1770,9 @@ void Compute::textStyle(const std::vector<ResolvedDeclaration>& declarations) {
     records.set(Group::Inherited, PEACH_FIELD_fontWeight, PEACH_STYLE_NUMBER, 700);
   if (tag == "em" || tag == "i") setKeyword("font-style", "italic");
   if (tag == "th" || tag == "caption") setKeyword("text-align", "center");
+  if (!inputType_.empty() &&
+      std::ranges::find(textInputTypes, inputType_) != std::end(textInputTypes))
+    setKeyword("text-align-vertical", "center");
   if (cssEqual(hints_.direction, "rtl") || cssEqual(hints_.direction, "ltr")) text_.rtl = cssEqual(hints_.direction, "rtl");
   if (hints_.link) {
     records.set(Group::Inherited, PEACH_FIELD_color, PEACH_STYLE_NUMBER, 0, 0, 238.0 / 255, 1);

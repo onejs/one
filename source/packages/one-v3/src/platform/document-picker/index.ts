@@ -1,4 +1,5 @@
 import { pickFiles } from '../pickFiles'
+import { getDirectory } from './directory'
 import { resolveDocumentPickerOptions } from './options'
 import type { DocumentPickerOptions, DocumentPickerResult } from './types'
 
@@ -35,4 +36,5 @@ function getDocument(options: DocumentPickerOptions = {}): Promise<DocumentPicke
 
 export const DocumentPicker = Object.freeze({
   getDocument,
+  getDirectory,
 })

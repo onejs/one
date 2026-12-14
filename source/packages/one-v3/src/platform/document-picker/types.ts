@@ -3,6 +3,8 @@
 // supports: options are type and multiple, and picked files are always copied
 // into the app cache.
 
+import type { Directory } from '../file-system/classes'
+
 export interface DocumentPickerAsset {
   // file uri of the picked file, copied into the app cache
   uri: string
@@ -26,6 +28,11 @@ export interface DocumentPickerCanceledResult {
 export type DocumentPickerResult =
   | DocumentPickerSuccessResult
   | DocumentPickerCanceledResult
+
+// a picked folder is used in place, not copied
+export type DocumentPickerDirectoryResult =
+  | { canceled: false; directory: Directory }
+  | { canceled: true; directory: null }
 
 export interface DocumentPickerOptions {
   // mime types to offer, exact ('application/pdf') or wildcard ('image/*').

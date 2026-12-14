@@ -38,8 +38,6 @@ type $SDK25 = {
 };
 type $SDK29 = (MKPointOfInterestCategory) | null;
 type $SDK30 = (Record<string, unknown>) | null;
-type $SDK31 = (((arg0: boolean) => void)) | null;
-type $SDK40 = ((arg0: (MKMapSnapshotter_Snapshot) | null, arg1: (NativeError) | null) => void);
 type $SDK42 = {
     top: number;
     left: number;
@@ -969,15 +967,15 @@ export declare class MKCoordinateSpan extends SDKHandle {
  */
 export declare class MKDirections extends SDKHandle {
     /**
-     * func calculate(completionHandler: @escaping @Sendable (MKDirections.Response?, (any Error)?) -> Void)
+     * func calculate() async throws -> MKDirections.Response
      * @availability iOS 7.0+
      */
-    calculate(completionHandler: ((arg0: (MKDirections_Response) | null, arg1: (NativeError) | null) => void)): void;
+    calculate(): Promise<MKDirections_Response>;
     /**
-     * func calculateETA(completionHandler: @escaping @Sendable (MKDirections.ETAResponse?, (any Error)?) -> Void)
+     * func calculateETA() async throws -> MKDirections.ETAResponse
      * @availability iOS 7.0+
      */
-    calculateETA(completionHandler: ((arg0: (MKDirections_ETAResponse) | null, arg1: (NativeError) | null) => void)): void;
+    calculateETA(): Promise<MKDirections_ETAResponse>;
     /**
      * func cancel()
      * @availability iOS 7.0+
@@ -1887,10 +1885,10 @@ export declare class MKLocalSearch extends SDKHandle {
      */
     static initRequest3144(request: MKLocalSearch_Request): MKLocalSearch;
     /**
-     * func start(completionHandler: @escaping @MainActor @Sendable (MKLocalSearch.Response?, (any Error)?) -> Void)
+     * func start() async throws -> MKLocalSearch.Response
      * @availability iOS 6.1+
      */
-    start(completionHandler: ((arg0: (MKLocalSearch_Response) | null, arg1: (NativeError) | null) => void)): void;
+    start(): Promise<MKLocalSearch_Response>;
     /**
      * var isSearching: Bool { get }
      * @availability iOS 6.1+
@@ -2671,10 +2669,10 @@ export declare class MKMapItem extends SDKHandle {
      */
     static openMapsWithLaunchOptions(mapItems: Array<MKMapItem>, launchOptions?: $SDK30): boolean;
     /**
-     * class func openMaps(with mapItems: [MKMapItem], launchOptions: [String : Any]? = nil, from scene: UIScene?, completionHandler completion: (@Sendable (Bool) -> Void)? = nil)
+     * class func openMaps(with mapItems: [MKMapItem], launchOptions: [String : Any]? = nil, from scene: UIScene?) async -> Bool
      * @availability iOS 13.2+
      */
-    static openMapsWithLaunchOptionsFromCompletionHandler(mapItems: Array<MKMapItem>, launchOptions?: $SDK30, scene?: (_UIKit_UIScene) | null, completion?: $SDK31): void;
+    static openMapsWithLaunchOptionsFrom(mapItems: Array<MKMapItem>, launchOptions?: $SDK30, scene?: (_UIKit_UIScene) | null): Promise<boolean>;
     /**
      * init(location: CLLocation, address: MKAddress?)
      * @availability iOS 26.0+
@@ -2692,10 +2690,10 @@ export declare class MKMapItem extends SDKHandle {
      */
     openInMapsLaunchOptions(launchOptions?: $SDK30): boolean;
     /**
-     * func openInMaps(launchOptions: [String : Any]? = nil, from scene: UIScene?, completionHandler completion: (@Sendable (Bool) -> Void)? = nil)
+     * func openInMaps(launchOptions: [String : Any]? = nil, from scene: UIScene?) async -> Bool
      * @availability iOS 13.2+
      */
-    openInMapsLaunchOptionsFromCompletionHandler(launchOptions?: $SDK30, scene?: (_UIKit_UIScene) | null, completion?: $SDK31): void;
+    openInMapsLaunchOptionsFrom(launchOptions?: $SDK30, scene?: (_UIKit_UIScene) | null): Promise<boolean>;
     /**
      * var address: MKAddress? { get }
      * @availability iOS 26.0+
@@ -3115,15 +3113,15 @@ export declare class MKMapSnapshotter extends SDKHandle {
      */
     static init(options: MKMapSnapshotter_Options): MKMapSnapshotter;
     /**
-     * func start(completionHandler: @escaping @MainActor @Sendable (MKMapSnapshotter.Snapshot?, (any Error)?) -> Void)
+     * func start() async throws -> MKMapSnapshotter.Snapshot
      * @availability iOS 7.0+
      */
-    startCompletionHandler(completionHandler: $SDK40): void;
+    start(): Promise<MKMapSnapshotter_Snapshot>;
     /**
-     * func start(with queue: dispatch_queue_t, completionHandler: @escaping @Sendable (MKMapSnapshotter.Snapshot?, (any Error)?) -> Void)
+     * func start(with queue: dispatch_queue_t) async throws -> MKMapSnapshotter.Snapshot
      * @availability iOS 7.0+
      */
-    startWithCompletionHandler(queue: _Dispatch_DispatchQueue, completionHandler: $SDK40): void;
+    startWith(queue: _Dispatch_DispatchQueue): Promise<MKMapSnapshotter_Snapshot>;
     /**
      * var isLoading: Bool { get }
      * @availability iOS 7.0+
@@ -5266,8 +5264,8 @@ export declare class MKTileOverlay extends SDKHandle {
      * @availability iOS 7.0+
      */
     static init(URLTemplate?: (string) | null): MKTileOverlay;
-    /** func loadTile(at path: MKTileOverlayPath, result: @escaping @Sendable (Data?, (any Error)?) -> Void) */
-    loadTile(path: MKTileOverlayPath, result: ((arg0: (ArrayBuffer) | null, arg1: (NativeError) | null) => void)): void;
+    /** func loadTile(at path: MKTileOverlayPath) async throws -> Data */
+    loadTile(path: MKTileOverlayPath): Promise<ArrayBuffer>;
     /**
      * var urlTemplate: String? { get }
      * @availability iOS 7.0+

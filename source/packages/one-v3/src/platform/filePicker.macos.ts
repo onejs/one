@@ -27,19 +27,31 @@ export function pickFiles(
   contentTypes: UTType[],
   multiple: boolean,
 ): Promise<string[] | null> {
-  return withMacPicker(async () => {
-    const panel = await NSOpenPanel.init()
+  return openPanel(async (panel) => {
     await panel.setCanChooseDirectories(false)
     await panel.setAllowsMultipleSelection(multiple)
     await panel.setAllowedContentTypes(contentTypes)
+  })
+}
+
+export async function pickDirectory(): Promise<string | null> {
+  const urls = await openPanel(async (panel) => {
+    await panel.setCanChooseFiles(false)
+    await panel.setCanChooseDirectories(true)
+    await panel.setCanCreateDirectories(true)
+  })
+  return urls?.[0] ?? null
+}
+
+function openPanel(
+  configure: (panel: NSOpenPanel) => Promise<void>,
+): Promise<string[] | null> {
+  return withMacPicker(async () => {
+    const panel = await NSOpenPanel.init()
+    await configure(panel)
     const window = await (await NSApplication.shared).keyWindow
     const okay = await NSApplication_ModalResponse.OK
-    const response = await new Promise<Awaited<typeof okay>>((resolve, reject) => {
-      const pending = window
-        ? panel.beginSheetModal(window, resolve)
-        : panel.begin(resolve)
-      void pending.catch(reject)
-    })
+    const response = window ? await panel.beginSheetModal(window) : await panel.begin()
     if (response !== okay) return null
     return await panel.urls
   })

@@ -4,7 +4,6 @@ import type { CGImage as _CoreGraphics_CGImage } from "./CoreGraphics.js";
 import type { NSPredicate as _Foundation_NSPredicate } from "./Foundation.js";
 type $SDK1 = Array<CLSProgressReportingCapability>;
 type $SDK3 = (_CoreGraphics_CGImage) | null;
-type $SDK6 = ((arg0: Array<CLSContext>, arg1: (NativeError) | null) => void);
 /**
  * class CLSObject
  * @availability macOS 11.0+
@@ -204,8 +203,8 @@ export declare class CLSContext extends CLSObject {
      * @availability macOS 11.0+
      */
     createNewActivity(): CLSActivity;
-    /** func descendant(matchingIdentifierPath identifierPath: [String], completion: @escaping @Sendable (CLSContext?, (any Error)?) -> Void) */
-    descendant(identifierPath: Array<string>, completion: ((arg0: (CLSContext) | null, arg1: (NativeError) | null) => void)): void;
+    /** func descendant(matchingIdentifierPath identifierPath: [String]) async throws -> CLSContext */
+    descendant(identifierPath: Array<string>): Promise<CLSContext>;
     /**
      * init(type: CLSContextType, identifier: String, title: String)
      * @availability macOS 11.0+
@@ -444,40 +443,40 @@ export declare class CLSDataStore extends SDKHandle {
      */
     static get shared(): CLSDataStore;
     /**
-     * func checkIsAssignedDocument(_ documentURL: URL, completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
+     * func isAssignedDocument(_ documentURL: URL) async throws -> Bool
      * @availability macOS 26.4+
      */
-    checkIsAssignedDocument(documentURL: string, completion: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
+    isAssignedDocument(documentURL: string): Promise<boolean>;
     /**
      * func completeAllAssignedActivities(matching contextPath: [String])
      * @availability macOS 11.0+
      */
     completeAllAssignedActivities(contextPath: Array<string>): void;
     /**
-     * func contexts(matchingIdentifierPath identifierPath: [String], completion: @escaping @Sendable ([CLSContext], (any Error)?) -> Void)
+     * func contexts(matchingIdentifierPath identifierPath: [String]) async throws -> [CLSContext]
      * @availability macOS 11.0+
      */
-    contextsMatchingIdentifierPathCompletion(identifierPath: Array<string>, completion: $SDK6): void;
+    contextsMatchingIdentifierPath(identifierPath: Array<string>): Promise<Array<CLSContext>>;
     /**
-     * func contexts(matching predicate: NSPredicate, completion: @escaping @Sendable ([CLSContext], (any Error)?) -> Void)
+     * func contexts(matching predicate: NSPredicate) async throws -> [CLSContext]
      * @availability macOS 11.0+
      */
-    contextsMatchingCompletion(predicate: _Foundation_NSPredicate, completion: $SDK6): void;
+    contextsMatching(predicate: _Foundation_NSPredicate): Promise<Array<CLSContext>>;
     /**
-     * func fetchActivity(for url: URL, completion: @escaping @Sendable (CLSActivity?, (any Error)?) -> Void)
+     * func fetchActivity(for url: URL) async throws -> CLSActivity
      * @availability macOS 11.3+
      */
-    fetchActivity(url: string, completion: ((arg0: (CLSActivity) | null, arg1: (NativeError) | null) => void)): void;
+    fetchActivity(url: string): Promise<CLSActivity>;
     /**
      * func remove(_ context: CLSContext)
      * @availability macOS 11.0+
      */
     remove(context: CLSContext): void;
     /**
-     * func save(completion: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func save() async throws
      * @availability macOS 11.0+
      */
-    save(completion?: (((arg0: (NativeError) | null) => void)) | null): void;
+    save(): Promise<void>;
     /**
      * var activeContext: CLSContext? { get }
      * @availability macOS 11.0+

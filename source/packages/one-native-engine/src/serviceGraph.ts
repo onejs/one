@@ -54,9 +54,7 @@ const componentHostTables = new Set([
     ),
   ),
 ])
-const skinSoundPlayer = fileURLToPath(
-  new URL('../../one-v3/src/skin/skinSoundPlayer.ios.ts', import.meta.url),
-)
+const skinSoundPlayer = resolve(oneV3SourceRoot, 'skin/skinSoundPlayer.ios.ts')
 
 export function oneServices(
   platform = onePlatformSourceRoot,
@@ -256,8 +254,7 @@ export function discoverOneServices(
   installed?: readonly string[],
   useSourceSelection = false,
 ) {
-  const source = new URL('../../one-v3/src/', import.meta.url)
-  const namespace = fileURLToPath(new URL('platform/namespace.ios.ts', source))
+  const namespace = resolve(oneV3SourceRoot, 'platform/namespace.ios.ts')
   if (
     inputs.includes(namespace) ||
     (!useSourceSelection && inputs.some(nativePackageInput(repo, 'one')))
@@ -319,7 +316,7 @@ export function discoverOneServices(
     ['platform/updates/index.native.ts', 'OneUpdates'],
     ['platform/updates/index.plain.ios.ts', 'OneUpdates'],
   ].flatMap(([file, service]) =>
-    inputs.includes(fileURLToPath(new URL(file, source))) ? [service] : [],
+    inputs.includes(resolve(oneV3SourceRoot, file)) ? [service] : [],
   )
 }
 

@@ -64,10 +64,29 @@ export const ActiveLocationContext = createContext<Location | null>(null)
 const FocusContext = createContext(true)
 export const subscribeToShell = () => () => {}
 export let activeRuntime: Runtime | undefined
+const mountedRuntimes: Runtime[] = []
+let detachActiveRuntime: (() => void) | undefined
 const routerStoreListeners = new Set<() => void>()
 
 function notifyRouterStore() {
   for (const listener of routerStoreListeners) listener()
+}
+
+function syncActiveRuntime() {
+  const next = mountedRuntimes[0]
+  if (activeRuntime === next) return
+  detachActiveRuntime?.()
+  detachActiveRuntime = undefined
+  activeRuntime = next
+  if (process.env.VXRN_PLATFORM === 'ios') {
+    Object.assign(globalThis, {
+      __oneStageNativeCard: next
+        ? sessionFor(next).active?.stageCard.bind(sessionFor(next).active)
+        : undefined,
+    })
+  }
+  if (next) detachActiveRuntime = sessionFor(next).subscribe(notifyRouterStore)
+  notifyRouterStore()
 }
 
 export function subscribeToStore(listener: () => void) {
@@ -261,28 +280,17 @@ export function RouterRoot({
     )
       syncNavigation()
     if (!isClient) return unsubscribeNav
-    activeRuntime = app
-    if (process.env.VXRN_PLATFORM === 'ios') {
-      Object.assign(globalThis, {
-        __oneStageNativeCard: session.active?.stageCard.bind(session.active),
-      })
-    }
+    mountedRuntimes.push(app)
+    syncActiveRuntime()
     const disconnect =
       connectSession?.(session) ?? (session.active && connect?.(session.active))
-    const unsubscribe = session.subscribe(notifyRouterStore)
-    notifyRouterStore()
     return () => {
       unsubscribeNav()
-      unsubscribe()
       session.active?.cancelPending()
       disconnect?.()
-      if (activeRuntime === app) {
-        if (process.env.VXRN_PLATFORM === 'ios') {
-          Object.assign(globalThis, { __oneStageNativeCard: undefined })
-        }
-        activeRuntime = undefined
-        notifyRouterStore()
-      }
+      const index = mountedRuntimes.indexOf(app)
+      if (index !== -1) mountedRuntimes.splice(index, 1)
+      syncActiveRuntime()
     }
   }, [app, connect, connectSession, isClient, scheduleNavigation, session])
 

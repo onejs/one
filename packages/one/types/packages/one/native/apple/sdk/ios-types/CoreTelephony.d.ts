@@ -3,9 +3,6 @@ import { SDKHandle, type Implements, type NativeError } from "../../../../src/pl
 import type { Locale_Region as _Foundation_Locale_Region, DateComponents as _Foundation_DateComponents, Notification as _Foundation_Notification, NSNotification_Name as _Foundation_NSNotification_Name } from "../dist/ios-types/Foundation.js";
 type $SDK5 = (CTCellularPlanProperties_lifecycle) | null;
 type $SDK6 = Array<_Foundation_Locale_Region>;
-type $SDK7 = ((arg0: CTCellularPlanProvisioningAddPlanResult) => void);
-type $SDK9 = ((arg0: (NativeError) | null) => void);
-type $SDK11 = ((arg0: CTCellularPlanStatusAuthorization, arg1: (NativeError) | null) => void);
 type $SDK14 = ((arg0: CTQuickSwitchState, arg1: (NativeError) | null) => void);
 type $SDK17 = Array<CTSlicingManager_AppCategory>;
 type $SDK19 = Array<CTSlicingManager_TrafficClass>;
@@ -231,15 +228,15 @@ export declare class CTCellularPlanProperties_lifecycle extends SDKHandle {
  */
 export declare class CTCellularPlanProvisioning extends SDKHandle {
     /**
-     * func addPlan(with request: CTCellularPlanProvisioningRequest, completionHandler: @escaping @Sendable (CTCellularPlanProvisioningAddPlanResult) -> Void)
+     * func addPlan(with request: CTCellularPlanProvisioningRequest) async -> CTCellularPlanProvisioningAddPlanResult
      * @availability iOS 12.0+
      */
-    addPlanWithCompletionHandler(request: CTCellularPlanProvisioningRequest, completionHandler: $SDK7): void;
+    addPlanWith(request: CTCellularPlanProvisioningRequest): Promise<CTCellularPlanProvisioningAddPlanResult>;
     /**
-     * func addPlan(request: CTCellularPlanProvisioningRequest, properties: CTCellularPlanProperties?, completionHandler: @escaping @Sendable (CTCellularPlanProvisioningAddPlanResult) -> Void)
+     * func addPlan(request: CTCellularPlanProvisioningRequest, properties: CTCellularPlanProperties?) async -> CTCellularPlanProvisioningAddPlanResult
      * @availability iOS 26.0+
      */
-    addPlanRequestPropertiesCompletionHandler(request: CTCellularPlanProvisioningRequest, properties: (CTCellularPlanProperties) | null, completionHandler: $SDK7): void;
+    addPlanRequestProperties(request: CTCellularPlanProvisioningRequest, properties?: (CTCellularPlanProperties) | null): Promise<CTCellularPlanProvisioningAddPlanResult>;
     /** init() */
     static init(): CTCellularPlanProvisioning;
     /**
@@ -248,10 +245,10 @@ export declare class CTCellularPlanProvisioning extends SDKHandle {
      */
     supportsCellularPlan(): boolean;
     /**
-     * func update(_ properties: CTCellularPlanProperties, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
+     * func update(_ properties: CTCellularPlanProperties) async throws
      * @availability iOS 26.0+
      */
-    update(properties: CTCellularPlanProperties, completionHandler: $SDK9): void;
+    update(properties: CTCellularPlanProperties): Promise<void>;
     /**
      * var supportsEmbeddedSIM: Bool { get }
      * @availability iOS 16.0+
@@ -339,30 +336,30 @@ export declare class CTCellularPlanProvisioningRequest extends SDKHandle {
  */
 export declare class CTCellularPlanStatus extends SDKHandle {
     /**
-     * class func checkValidity(ofToken token: String, completionHandler: @escaping @Sendable (Bool, (any Error)?) -> Void)
+     * class func checkValidity(ofToken token: String) async throws -> Bool
      * @availability iOS 26.0+
      */
-    static checkValidity(token: string, completionHandler: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
+    static checkValidity(token: string): Promise<boolean>;
     /**
-     * class func getAuthorizationStatus(forPhoneNumber phoneNumber: String, completion completionHandler: @escaping @Sendable (CTCellularPlanStatusAuthorization, (any Error)?) -> Void)
+     * class func authorizationStatus(forPhoneNumber phoneNumber: String) async throws -> CTCellularPlanStatusAuthorization
      * @availability iOS 27.0+
      */
-    static getAuthorizationStatus(phoneNumber: string, completionHandler: $SDK11): void;
+    static authorizationStatus(phoneNumber: string): Promise<CTCellularPlanStatusAuthorization>;
     /**
-     * class func getHintForPhoneNumber(_ phoneNumber: String, completion completionHandler: @escaping @Sendable (CTCellularPlanStatusAvailability, CTCellularPlanStatusAvailabilityConfidence, (any Error)?) -> Void)
+     * class func hint(forPhoneNumber phoneNumber: String) async throws -> (CTCellularPlanStatusAvailability, CTCellularPlanStatusAvailabilityConfidence)
      * @availability iOS 27.0+
      */
-    static getHintForPhoneNumber(phoneNumber: string, completionHandler: ((arg0: CTCellularPlanStatusAvailability, arg1: CTCellularPlanStatusAvailabilityConfidence, arg2: (NativeError) | null) => void)): void;
+    static hint(phoneNumber: string): Promise<[CTCellularPlanStatusAvailability, CTCellularPlanStatusAvailabilityConfidence]>;
     /**
-     * class func getTokenWithCompletion(_ completionHandler: @escaping @Sendable (String?, (any Error)?) -> Void)
+     * class func token() async throws -> String
      * @availability iOS 26.0+
      */
-    static getTokenWithCompletion(completionHandler: ((arg0: (string) | null, arg1: (NativeError) | null) => void)): void;
+    static token(): Promise<string>;
     /**
-     * class func requestAuthorization(forPhoneNumber phoneNumber: String, completion completionHandler: @escaping @Sendable (CTCellularPlanStatusAuthorization, (any Error)?) -> Void)
+     * class func requestAuthorization(forPhoneNumber phoneNumber: String) async throws -> CTCellularPlanStatusAuthorization
      * @availability iOS 27.0+
      */
-    static requestAuthorization(phoneNumber: string, completionHandler: $SDK11): void;
+    static requestAuthorization(phoneNumber: string): Promise<CTCellularPlanStatusAuthorization>;
     /** init() */
     static init(): CTCellularPlanStatus;
     readonly $type: {
@@ -428,25 +425,25 @@ export declare class CTError extends SDKHandle {
  */
 export declare class CTQuickSwitchManager extends SDKHandle {
     /**
-     * class func registerForLaunch(onQuickSwitchStateEvents completionHandler: @escaping @Sendable ((any Error)?) -> Void)
+     * class func registerForLaunchOnQuickSwitchStateEvents() async throws
      * @availability iOS 27.0+
      */
-    static registerForLaunch(completionHandler: $SDK9): void;
+    static registerForLaunchOnQuickSwitchStateEvents(): Promise<void>;
     /**
-     * class func unregisterForLaunch(onQuickSwitchStateEvents completionHandler: @escaping @Sendable ((any Error)?) -> Void)
+     * class func unregisterForLaunchOnQuickSwitchStateEvents() async throws
      * @availability iOS 27.0+
      */
-    static unregisterForLaunch(completionHandler: $SDK9): void;
+    static unregisterForLaunchOnQuickSwitchStateEvents(): Promise<void>;
     /**
      * func getDeviceState(_ completionHandler: @escaping @Sendable (CTQuickSwitchState, (any Error)?) -> Void)
      * @availability iOS 27.0+
      */
     getDeviceState(completionHandler: $SDK14): void;
     /**
-     * func getPhoneNumberState(forSuffix phoneNumberSuffix: String, completion completionHandler: @escaping @Sendable (CTQuickSwitchState, (any Error)?) -> Void)
+     * func phoneNumberState(forSuffix phoneNumberSuffix: String) async throws -> CTQuickSwitchState
      * @availability iOS 27.0+
      */
-    getPhoneNumberState(phoneNumberSuffix: string, completionHandler: $SDK14): void;
+    phoneNumberState(phoneNumberSuffix: string): Promise<CTQuickSwitchState>;
     /** init() */
     static init(): CTQuickSwitchManager;
     /**

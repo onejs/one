@@ -141,6 +141,7 @@ export declare const platformServices: {
     }>;
     DocumentPicker: Readonly<{
         getDocument: (options?: import("./document-picker/types.js").DocumentPickerOptions) => Promise<import("./document-picker/types.js").DocumentPickerResult>;
+        getDirectory: typeof import("./document-picker/directory.js").getDirectory;
     }>;
     FileSystem: Readonly<{
         getDirectories: () => import("./file-system/contracts.js").FileDirectories;

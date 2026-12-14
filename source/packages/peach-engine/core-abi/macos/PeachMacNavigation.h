@@ -22,8 +22,12 @@ NSMenu* PeachMacMenu(const std::vector<peach_container::MenuElement>& entries, i
 - (void)update:(NSView*)scope spec:(const peach_container::MacChrome*)spec
     back:(void (^)(void))back emit:(PeachMacContainerEmit)emit;
 - (void)update:(NSView*)scope spec:(const peach_container::MacChrome*)spec
-    back:(void (^)(void))back activate:(void (^)(void))activate emit:(PeachMacContainerEmit)emit;
+    back:(void (^)(void))back activate:(void (^)(void))activate
+    splitView:(NSSplitView*)splitView emit:(PeachMacContainerEmit)emit;
 - (void)searchCommand:(const peach_container::MacSearchCommand&)command scope:(NSView*)scope;
+- (void)beginUpdates;
+- (void)endUpdates;
+- (void)rebindSidebarTrackingSeparator;
 - (void)refresh;
 @end
 
@@ -40,6 +44,8 @@ void peachMacSetRouterToolbarEnabled(NSView* root, BOOL enabled);
 @interface PeachMacTabsChrome : NSObject
 - (instancetype)initWithChrome:(PeachMacNavigationChrome*)chrome;
 - (void)configure:(const peach_container::MacChrome&)spec emit:(PeachMacContainerEmit)emit;
+- (BOOL)applyVisibilityInViews:(NSDictionary<NSNumber*, NSView*>*)views;
+- (void)mountChromeIn:(NSView*)scope visibilityChanged:(BOOL)visibilityChanged;
 - (BOOL)mountIn:(NSView*)scope views:(NSDictionary<NSNumber*, NSView*>*)views;
 - (BOOL)ownsScreenNode:(uint64_t)node;
 - (void)close;

@@ -15,7 +15,6 @@ type $SDK10 = (_Foundation_DateComponents) | null;
 type $SDK15 = (INDateComponentsRange) | null;
 type $SDK17 = (INSpeakableString) | null;
 type $SDK18 = (Array<INSpeakableString>) | null;
-type $SDK20 = (((arg0: (NativeError) | null) => void)) | null;
 type $SDK22 = (_Foundation_DateInterval) | null;
 type $SDK30 = Array<INObjectSection<SDKHandle>>;
 type $SDK33 = (_Foundation_PersonNameComponents) | null;
@@ -1462,10 +1461,10 @@ export declare class INFocusStatusCenter extends SDKHandle {
     /** init() */
     static init(): INFocusStatusCenter;
     /**
-     * func requestAuthorization(completionHandler: (@Sendable (INFocusStatusAuthorizationStatus) -> Void)? = nil)
+     * func requestAuthorization() async -> INFocusStatusAuthorizationStatus
      * @availability macOS 12.0+
      */
-    requestAuthorization(completionHandler?: (((arg0: INFocusStatusAuthorizationStatus) => void)) | null): void;
+    requestAuthorization(): Promise<INFocusStatusAuthorizationStatus>;
     /**
      * var authorizationStatus: INFocusStatusAuthorizationStatus { get }
      * @availability macOS 12.0+
@@ -1959,25 +1958,25 @@ export interface INIntentSetImageKeyPath {
  */
 export declare class INInteraction extends SDKHandle {
     /**
-     * class func deleteAll(completion: (@Sendable ((any Error)?) -> Void)? = nil)
+     * class func deleteAll() async throws
      * @availability macOS 11.0+
      */
-    static deleteAll(completion?: $SDK20): void;
+    static deleteAll(): Promise<void>;
     /**
-     * class func delete(with groupIdentifier: String, completion: (@Sendable ((any Error)?) -> Void)? = nil)
+     * class func delete(with groupIdentifier: String) async throws
      * @availability macOS 11.0+
      */
-    static deleteWithCompletion(groupIdentifier: string, completion?: $SDK20): void;
+    static deleteWith(groupIdentifier: string): Promise<void>;
     /**
-     * class func delete(with identifiers: [String], completion: (@Sendable ((any Error)?) -> Void)? = nil)
+     * class func delete(with identifiers: [String]) async throws
      * @availability macOS 11.0+
      */
-    static deleteWithCompletion91169(identifiers: Array<string>, completion?: $SDK20): void;
+    static deleteWithAsync(identifiers: Array<string>): Promise<void>;
     /**
-     * func donate(completion: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func donate() async throws
      * @availability macOS 11.0+
      */
-    donate(completion?: $SDK20): void;
+    donate(): Promise<void>;
     /**
      * init(intent: INIntent, response: INIntentResponse?)
      * @availability macOS 11.0+
@@ -4103,15 +4102,15 @@ export declare class INVoiceShortcutCenter extends SDKHandle {
      */
     static get shared(): INVoiceShortcutCenter;
     /**
-     * func getAllVoiceShortcuts(completion completionHandler: @escaping @Sendable ([INVoiceShortcut]?, (any Error)?) -> Void)
+     * func allVoiceShortcuts() async throws -> [INVoiceShortcut]
      * @availability macOS 12.0+
      */
-    getAllVoiceShortcuts(completionHandler: ((arg0: (Array<INVoiceShortcut>) | null, arg1: (NativeError) | null) => void)): void;
+    allVoiceShortcuts(): Promise<Array<INVoiceShortcut>>;
     /**
-     * func getVoiceShortcut(with identifier: UUID, completion completionHandler: @escaping @Sendable (INVoiceShortcut?, (any Error)?) -> Void)
+     * func getVoiceShortcut(with identifier: UUID) async throws -> INVoiceShortcut
      * @availability macOS 12.0+
      */
-    getVoiceShortcut(identifier: string, completionHandler: ((arg0: (INVoiceShortcut) | null, arg1: (NativeError) | null) => void)): void;
+    getVoiceShortcut(identifier: string): Promise<INVoiceShortcut>;
     /**
      * func setShortcutSuggestions(_ suggestions: [INShortcut])
      * @availability macOS 12.0+

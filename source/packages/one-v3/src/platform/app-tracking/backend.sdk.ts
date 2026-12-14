@@ -25,11 +25,7 @@ async function request(): Promise<AppTrackingPermissionStatus> {
       },
     )
   }
-  return new Promise((resolve) => {
-    ATTrackingManager.requestTrackingAuthorization((value) => {
-      resolve(value)
-    })
-  })
+  return ATTrackingManager.requestTrackingAuthorization()
 }
 
 const backend = {

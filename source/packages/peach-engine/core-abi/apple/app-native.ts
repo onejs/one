@@ -13,7 +13,11 @@ import { appSwiftCompileFlags, type appPackageInputs } from '../build/app-inputs
 import { deferredNitroSources } from '../build/deferred-nitro'
 import { swiftModule, type SwiftToolchain } from '../build/swift-module'
 import { createObjectCompiler } from '../closure/objectCompiler'
-import { type appleNitroModules, nitroPackageInputs } from '../native/nitro-build'
+import {
+  type appleNitroModules,
+  nitroPackageInputs,
+  sqliteBuildInputs,
+} from '../native/nitro-build'
 import { linkDeferredAppleFramework } from './deferred-framework'
 import { podInputs } from './nitro-pods'
 import type { AppleCompileKit } from './runtime'
@@ -30,6 +34,7 @@ export async function compileInstalledAppNative({
   appPackages,
   reactNative = false,
   reactNativeLibraries = [],
+  sqlite = false,
 }: {
   root: string
   output: string
@@ -40,12 +45,18 @@ export async function compileInstalledAppNative({
   appPackages: ReturnType<typeof appPackageInputs>
   reactNative?: boolean
   reactNativeLibraries?: readonly string[]
+  sqlite?: boolean
 }) {
   const objects: string[] = []
   const linkFlags: string[] = []
   const deferred: Array<Promise<Awaited<ReturnType<typeof linkDeferredAppleFramework>>>> =
     []
-  if (!nitroModules.size && !swiftPackages.length && !reactNativeLibraries.length)
+  if (
+    !nitroModules.size &&
+    !swiftPackages.length &&
+    !reactNativeLibraries.length &&
+    !sqlite
+  )
     return { objects, linkFlags, deferred }
   if (!kit) throw new Error('Install a One iOS runtime that compiles app native modules')
   const work = join(output, 'app-native')
@@ -94,6 +105,38 @@ export async function compileInstalledAppNative({
     }),
   )
   linkFlags.push(...pods.linkFlags)
+  // op-sqlite's podspec branches on its package.json options, so it compiles as a
+  // source build compiles it, with its bundled sqlite3.c
+  if (sqlite) {
+    const sql = sqliteBuildInputs(root, true)
+    const sources = [
+      ...sql.sources.map((file) => ({
+        file,
+        flags: [...kit.nativeFlags, '-I' + nitroIncludes, ...sql.flags],
+      })),
+      {
+        file: sql.cSource,
+        flags: [
+          ...sql.flags.filter((flag) => !flag.startsWith('-std=')),
+          '-x',
+          'c',
+          '-std=c11',
+        ],
+      },
+    ]
+    await Promise.all(
+      sources.map(({ file, flags }, index) => {
+        const object = join(work, `sqlite-${index}-${basename(file)}.o`)
+        objects.push(object)
+        return compileObject(
+          file,
+          object,
+          base.filter((flag) => !flag.startsWith('-std=')),
+          flags,
+        )
+      }),
+    )
+  }
   const modules = new Set<string>()
   for (const [directory, options] of nitroModules) {
     if (options.swiftPackage)

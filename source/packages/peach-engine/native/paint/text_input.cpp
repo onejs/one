@@ -457,7 +457,15 @@ static std::optional<std::array<double, 7>> localCaret(int slot, uint64_t node, 
     const double boxH = number(slot, peach_scene::kHeight) - inset[0] - inset[2];
     if (boxH > 0) height = std::min(height, boxH);
     if (height > 0) {
-      return std::array{inset[3] + 1, inset[0], height,
+      double top = inset[0];
+      if (t[peach_style_store::kTOutHasTextAlignVertical] &&
+          t[peach_style_store::kTOutTextAlignVertical] == 3 && boxH > height) {
+        double centered = (boxH - height) / 2;
+        if (device.personality == PEACH_PERSONALITY_IOS && device.scale > 0)
+          centered = std::round(centered * device.scale) / device.scale;
+        top += centered;
+      }
+      return std::array{inset[3] + 1, top, height,
                         double(tint[0]), double(tint[1]), double(tint[2]), blink.opacity()};
     }
   }

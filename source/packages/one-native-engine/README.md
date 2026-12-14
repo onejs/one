@@ -92,13 +92,6 @@ The release assembler keeps the compiled program in BunCompat's
 `__TEXT,__bun`, preserving the published engine's App Store segment and ICU
 handling. Its Mach-O template and extraction code is TypeScript.
 
-Run the focused integration proof with
-`bun scripts/ops/one-native-engine-proof.ts --bun <compiler> --output <task-scratch-directory>`.
-The compiler needs the named default hook binding repair described in the gap
-report; stock Bun 1.4.4 fails that route shape.
-Coverage, remaining gaps and measurements are recorded in
-[`plans/one/one-v3/bun-native.md`](../../plans/one/one-v3/bun-native.md).
-
 ## Hosted preview readiness
 
 The packaged One tenant publishes `one-peach-first-frame` after its first app

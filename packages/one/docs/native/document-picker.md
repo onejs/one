@@ -13,6 +13,10 @@ iOS opens `UIDocumentPickerViewController` in copy mode, Android fires
 file chooser, and web opens a file dialog. No platform asks for a
 permission.
 
+On macOS, `One.DocumentPicker.getDirectory` picks a folder. The app reads
+and writes inside it in place with [`One.FileSystem`](file-system.md), and
+keeps that access after it restarts.
+
 ## Usage
 
 ```tsx
@@ -64,6 +68,11 @@ on iOS and macOS, `E_MEDIA_PICKER_BUSY` or `E_MEDIA_PICKER` on Android.
       "name": "getDocument",
       "type": "(options?: DocumentPickerOptions) => Promise<DocumentPickerResult>",
       "description": "Pick files. With no options, offers every file and allows one."
+    },
+    {
+      "name": "getDirectory",
+      "type": "() => Promise<DocumentPickerDirectoryResult>",
+      "description": "Pick one folder on macOS. Resolves { canceled: false, directory } with a One.FileSystem.Directory, or { canceled: true, directory: null }. Rejects with E_DOCUMENT_PICKER_UNAVAILABLE on other platforms."
     }
   ]}
 />
@@ -161,6 +170,11 @@ on iOS and macOS, `E_MEDIA_PICKER_BUSY` or `E_MEDIA_PICKER` on Android.
 - **Canceling is not an error.** A dismissed picker resolves with
   `canceled: true`. Branch on the flag, not on a catch.
 - **One picker at a time.** Await each pick before offering the next.
+- **A picked folder stays accessible.** Store `directory.uri` and create
+  `new One.FileSystem.Directory(uri)` after a restart. A Mac App Store app
+  needs the `com.apple.security.files.user-selected.read-write` and
+  `com.apple.security.files.bookmarks.app-scope` entitlements. Access ends
+  when the user moves or deletes the folder.
 - **Bad options throw before any UI.** An empty type list, a string that
   is not a mime type, or a non-boolean `multiple` throws synchronously.
 
@@ -207,5 +221,28 @@ export async function readTextFile(): Promise<string | undefined> {
   const [first] = picked.assets
   if (!first) return undefined
   return (await fetch(first.uri)).text()
+}
+```
+
+### Save notes into a folder on macOS
+
+```tsx fileName=components/NotesFolder.macos.tsx
+import { useState } from 'react'
+import { One } from 'one'
+
+export function NotesFolder() {
+  const [folder, setFolder] = useState<string | null>(null)
+  return (
+    <button
+      onClick={async () => {
+        const picked = await One.DocumentPicker.getDirectory()
+        if (picked.canceled) return
+        await new One.FileSystem.File(picked.directory, 'today.md').write('# Today')
+        setFolder(picked.directory.uri)
+      }}
+    >
+      {folder ?? 'Choose a notes folder'}
+    </button>
+  )
 }
 ```

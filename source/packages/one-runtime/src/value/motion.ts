@@ -160,6 +160,12 @@ export function prepareSource(source: KernelSource): PreparedSource {
     throw new Error('invalid kernel source')
   return { [preparedSource]: true, source, inputs: source.inputs }
 }
+export function rebindSource(
+  prepared: PreparedSource,
+  inputs: readonly Value<number>[],
+): PreparedSource {
+  return { [preparedSource]: true, source: { ...prepared.source, inputs }, inputs }
+}
 export function sampleSource(
   prepared: PreparedSource,
   clock: number,

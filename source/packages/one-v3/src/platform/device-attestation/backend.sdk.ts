@@ -4,12 +4,10 @@ import {
   DCAppAttestService,
   DCDevice,
   NSData,
-  NSError,
   NSMaxRange,
   NSString,
   NSUTF8StringEncoding,
 } from './sdk'
-import type { NativeError } from '../sdk/wire'
 
 function failure(code: string, message: string): Error {
   return Object.assign(new Error(message), { code })
@@ -50,19 +48,16 @@ function validatedHash(keyId: string, hashBase64: string): ArrayBuffer | null {
   return hash
 }
 
-function dataResult(
-  code: string,
-  invoke: (
-    callback: (data: ArrayBuffer | null, error: NativeError | null) => void,
-  ) => void,
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    invoke((data, error) => {
-      if (error) reject(failure(code, new NSError(error.$handle).localizedDescription))
-      else if (data) resolve(NSData.initData(data).base64EncodedString())
-      else reject(failure(code, 'DeviceCheck returned no data'))
-    })
-  })
+async function result<T>(code: string, pending: Promise<T>): Promise<T> {
+  try {
+    return await pending
+  } catch (error) {
+    throw failure(code, error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function dataResult(code: string, pending: Promise<ArrayBuffer>): Promise<string> {
+  return NSData.initData(await result(code, pending)).base64EncodedString()
 }
 
 const backend = {
@@ -75,25 +70,7 @@ const backend = {
   async generateKey(): Promise<string> {
     const service = DCAppAttestService.shared
     if (!service.isSupported) throw unavailable()
-    return new Promise((resolve, reject) => {
-      service.generateKey((keyId, error) => {
-        if (error)
-          reject(
-            failure(
-              'E_DEVICE_ATTESTATION_GENERATE',
-              new NSError(error.$handle).localizedDescription,
-            ),
-          )
-        else if (keyId !== null) resolve(keyId)
-        else
-          reject(
-            failure(
-              'E_DEVICE_ATTESTATION_GENERATE',
-              'App Attest returned no key identifier',
-            ),
-          )
-      })
-    })
+    return result('E_DEVICE_ATTESTATION_GENERATE', service.generateKey())
   },
   async attestKey(keyId: string, clientDataHashBase64: string): Promise<string> {
     const hash = validatedHash(keyId, clientDataHashBase64)
@@ -104,9 +81,7 @@ const backend = {
       )
     const service = DCAppAttestService.shared
     if (!service.isSupported) throw unavailable()
-    return dataResult('E_DEVICE_ATTESTATION_ATTEST', (callback) =>
-      service.attestKey(keyId, hash, callback),
-    )
+    return dataResult('E_DEVICE_ATTESTATION_ATTEST', service.attestKey(keyId, hash))
   },
   async generateAssertion(keyId: string, clientDataHashBase64: string): Promise<string> {
     const hash = validatedHash(keyId, clientDataHashBase64)
@@ -117,8 +92,9 @@ const backend = {
       )
     const service = DCAppAttestService.shared
     if (!service.isSupported) throw unavailable()
-    return dataResult('E_DEVICE_ATTESTATION_ASSERTION', (callback) =>
-      service.generateAssertion(keyId, hash, callback),
+    return dataResult(
+      'E_DEVICE_ATTESTATION_ASSERTION',
+      service.generateAssertion(keyId, hash),
     )
   },
   async generateDeviceToken(): Promise<string> {
@@ -129,9 +105,7 @@ const backend = {
         'DeviceCheck is unavailable on this device',
       )
     }
-    return dataResult('E_DEVICE_ATTESTATION_TOKEN', (callback) =>
-      device.generateToken(callback),
-    )
+    return dataResult('E_DEVICE_ATTESTATION_TOKEN', device.generateToken())
   },
 }
 

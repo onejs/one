@@ -91,7 +91,8 @@ export async function assembleInstalledAppleApp({
       toolDirectory,
       options: mac,
       devURL,
-      requireRuntimeCapabilities: (graph) => requireRuntimeCapabilities(graph, runtime),
+      requireRuntimeCapabilities: (graph) =>
+        requireRuntimeCapabilities(graph, runtime, false),
     }).then((bundle) => recordBundle(root, bundle))
 
   const app = await generateIOSApp(root, output, { moduleSource: !devURL })
@@ -154,10 +155,12 @@ export async function assembleInstalledAppleApp({
     app.options.nativeCompiler,
     graph.nitroPackages,
   )
+  const sqlite = reactNative && graph.nativeSQLite
   if (
     nitroModules.size ||
     graph.swiftPackages.length ||
-    graph.reactNativeLibraries.length
+    graph.reactNativeLibraries.length ||
+    sqlite
   )
     runtime.requireCompileKitToolchain()
   const {
@@ -173,7 +176,7 @@ export async function assembleInstalledAppleApp({
     plainIOS: !reactNative,
     compiled: !devURL,
   })
-  requireRuntimeCapabilities(graph, runtime, services)
+  requireRuntimeCapabilities(graph, runtime, reactNative, services)
   const nativeLinkSet = new Set([
     ...(groups ?? (devURL ? Object.keys(oneLinkSet.groups) : [])),
     ...services,
@@ -255,6 +258,7 @@ export async function assembleInstalledAppleApp({
     appPackages,
     reactNative,
     reactNativeLibraries: graph.reactNativeLibraries,
+    sqlite,
   })
   const deferred = await Promise.all([
     ...[...deferredInputs].map(([name, inputs]) =>
@@ -298,6 +302,7 @@ export async function assembleInstalledAppleApp({
       (flag) => ![...appPackages.deferredSwiftPackages.values()].flat().includes(flag),
     ),
   ].filter((input) => {
+    if (sqlite && input === '-lsqlite3') return false
     if (!isAbsolute(input)) return true
     if (linkedFiles.has(input)) return false
     linkedFiles.add(input)
@@ -379,6 +384,7 @@ export async function assembleInstalledAppleApp({
 function requireRuntimeCapabilities(
   graph: Awaited<ReturnType<typeof bundleCoreApp>>,
   runtime: ReturnType<typeof readAppleRuntime>,
+  reactNative: boolean,
   selectedServices: readonly string[] = graph.oneServices,
 ) {
   const sdkFrameworks = graph.oneSdkFrameworks.filter(
@@ -393,7 +399,7 @@ function requireRuntimeCapabilities(
     ...(graph.drawing ? ['drawing'] : []),
     ...(graph.oneLinkSet?.physics ? ['physics'] : []),
     ...(graph.oneLinkSet?.gameAudio ? ['gameAudio'] : []),
-    ...(graph.nativeSQLite ? ['SQLite'] : []),
+    ...(graph.nativeSQLite && !reactNative ? ['SQLite'] : []),
     ...(graph.guestPreview ? ['guest preview'] : []),
     ...(graph.nitroImage || graph.nitroWebImage ? ['Nitro image'] : []),
     ...(graph.posthogPackages.length ? ['PostHog'] : []),

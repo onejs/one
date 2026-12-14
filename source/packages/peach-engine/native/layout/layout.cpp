@@ -4297,7 +4297,7 @@ void invalidateColdCardAttempt(YGNodeRef column, YGNodeRef root) {
     pending.pop_back();
     auto* node = facebook::yoga::resolveRef(ref);
     const auto slot = slotOf(node);
-    node->setLayout({});
+    node->resetLayout();
     node->roundedOrigin() = {};
     node->setDirty(true);
     node->setHasNewLayout(true);
@@ -6145,7 +6145,7 @@ uint32_t peach_layout_sync_children(int32_t parentSlot) {
         if (gFlags[slot] & kWantedChild) continue;
         gRemovedChildren.push_back(slot);
         if (child->getOwner() != parent) continue;
-        child->setLayout({});
+        child->resetLayout();
         child->setOwner(nullptr);
         updateBlockRoots(slot);
         const auto dirtied = child->getDirtiedFunc();

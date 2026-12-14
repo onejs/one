@@ -1,5 +1,4 @@
 export { Bundle } from 'one/ios/Foundation/Bundle'
-export { NSError } from 'one/ios/Foundation/NSError'
 export { kLAErrorAppCancel } from 'one/ios/LocalAuthentication/kLAErrorAppCancel'
 export { kLAErrorBiometryLockout } from 'one/ios/LocalAuthentication/kLAErrorBiometryLockout'
 export { kLAErrorBiometryNotEnrolled } from 'one/ios/LocalAuthentication/kLAErrorBiometryNotEnrolled'

@@ -60,7 +60,7 @@ async function requestPermissions(): Promise<SpeechPermissionResponse> {
       )
     }
   }
-  await new Promise((resolve) => AVCaptureDevice.requestAccess('audio', resolve))
+  await AVCaptureDevice.requestAccess('audio')
   await new Promise((resolve) => SFSpeechRecognizer.requestAuthorization(resolve))
   return permission()
 }

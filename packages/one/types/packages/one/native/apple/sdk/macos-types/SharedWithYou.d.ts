@@ -214,10 +214,10 @@ export declare class SWCollaborationView extends SDKHandle {
      */
     get menuFormRepresentation(): Promise<_AppKit_NSMenuItem>;
     /**
-     * func dismissPopover(_ completion: (() -> Void)? = nil)
+     * func dismissPopover() async
      * @availability macOS 13.0+
      */
-    dismissPopover(completion?: ((() => void)) | null): Promise<void>;
+    dismissPopover(): Promise<void>;
     /**
      * init(itemProvider: NSItemProvider)
      * @availability macOS 13.0+
@@ -353,20 +353,20 @@ export declare class SWHighlightCenter extends SDKHandle {
      */
     collaborationHighlightForIdentifier(collaborationIdentifier: _SharedWithYouCore_SWCollaborationIdentifier): SWCollaborationHighlight;
     /**
-     * func getCollaborationHighlight(for URL: URL, completionHandler: @escaping @Sendable (SWCollaborationHighlight?, (any Error)?) -> Void)
+     * func collaborationHighlight(for URL: URL) async throws -> SWCollaborationHighlight
      * @availability macOS 13.0+
      */
-    getCollaborationHighlight(URL: string, completionHandler: ((arg0: (SWCollaborationHighlight) | null, arg1: (NativeError) | null) => void)): void;
+    collaborationHighlightFor(URL: string): Promise<SWCollaborationHighlight>;
     /**
-     * func getHighlightFor(_ URL: URL, completionHandler: @escaping @Sendable (SWHighlight?, (any Error)?) -> Void)
+     * func highlight(for URL: URL) async throws -> SWHighlight
      * @availability macOS 13.0+
      */
-    getHighlightFor(URL: string, completionHandler: ((arg0: (SWHighlight) | null, arg1: (NativeError) | null) => void)): void;
+    highlight(URL: string): Promise<SWHighlight>;
     /**
-     * func getSignedIdentityProof(for collaborationHighlight: SWCollaborationHighlight, using data: Data, completionHandler: @escaping @Sendable (SWPerson.SignedIdentityProof?, (any Error)?) -> Void)
+     * func signedIdentityProof(for collaborationHighlight: SWCollaborationHighlight, using data: Data) async throws -> SWPerson.SignedIdentityProof
      * @availability macOS 13.0+
      */
-    getSignedIdentityProof(collaborationHighlight: SWCollaborationHighlight, data: ArrayBuffer, completionHandler: ((arg0: (_SharedWithYouCore_SWPerson_SignedIdentityProof) | null, arg1: (NativeError) | null) => void)): void;
+    signedIdentityProof(collaborationHighlight: SWCollaborationHighlight, data: ArrayBuffer): Promise<_SharedWithYouCore_SWPerson_SignedIdentityProof>;
     /** init() */
     static init(): SWHighlightCenter;
     /**

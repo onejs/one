@@ -42,10 +42,10 @@ export declare class LAAuthenticationView extends SDKHandle {
 export type LAPresentationContext = _AppKit_NSWindow;
 export declare class LARight extends SDKHandle {
     /**
-     * func authorize(localizedReason: String, in presentationContext: LAPresentationContext, completion handler: @escaping @Sendable ((any Error)?) -> Void)
+     * func authorize(localizedReason: String, in presentationContext: LAPresentationContext) async throws
      * @availability macOS 13.0+
      */
-    authorize(localizedReason: string, presentationContext: _AppKit_NSWindow, handler: ((arg0: (NativeError) | null) => void)): void;
+    authorize(localizedReason: string, presentationContext: _AppKit_NSWindow): Promise<void>;
     readonly $type: {
         "c:objc(cs)LARight": true;
         "c:objc(cs)NSObject": true;

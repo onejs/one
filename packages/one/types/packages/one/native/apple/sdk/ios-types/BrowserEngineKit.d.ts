@@ -25,7 +25,6 @@ type $SDK17 = {
     width: number;
     height: number;
 };
-type $SDK21 = ((arg0: boolean, arg1: (ArrayBuffer) | null) => void);
 type $SDK24 = ((arg0: SDKHandle, arg1: ArrayBuffer) => void);
 type $SDK29 = Array<RestrictedSandboxRevision>;
 /** struct BEAccessibility */
@@ -1597,27 +1596,27 @@ export declare class BEWebContentFilter extends SDKHandle {
      */
     static get shouldEvaluateURLs(): boolean;
     /**
-     * func allow(_ url: URL, completionHandler: @escaping @Sendable (Bool, (any Error)?) -> Void)
+     * func allow(_ url: URL) async throws -> Bool
      * @availability iOS 26.2+
      */
-    allow(url: string, completionHandler: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
+    allow(url: string): Promise<boolean>;
     /**
-     * func evaluateURL(_ url: URL, completionHandler: @escaping @Sendable (Bool, Data?) -> Void)
+     * func evaluateURL(_ url: URL) async -> (Bool, Data?)
      * @availability iOS 26.2+
      */
-    evaluateURLCompletionHandler(url: string, completionHandler: $SDK21): void;
+    evaluateURL(url: string): Promise<[boolean, (ArrayBuffer) | null]>;
     /**
-     * func evaluateURL(_ url: URL, mainFrameURL: URL, isMainFrame: Bool, completionHandler: @escaping @Sendable (Bool, Data?) -> Void)
+     * func evaluateURL(_ url: URL, mainFrameURL: URL, isMainFrame: Bool) async -> (Bool, Data?)
      * @availability iOS 27.0+
      */
-    evaluateURLMainFrameURLIsMainFrameCompletionHandler(url: string, mainFrameURL: string, isMainFrame: boolean, completionHandler: $SDK21): void;
+    evaluateURLMainFrameURLIsMainFrame(url: string, mainFrameURL: string, isMainFrame: boolean): Promise<[boolean, (ArrayBuffer) | null]>;
     /** init() */
     static init(): BEWebContentFilter;
     /**
-     * func requestPermission(for url: URL, referrerURL: URL?, presenting presentingView: UIView?, completionHandler: @escaping @Sendable (BEWebContentFilter.PermissionDecision, (any Error)?) -> Void)
+     * func requestPermission(for url: URL, referrerURL: URL?, presenting presentingView: UIView?) async throws -> BEWebContentFilter.PermissionDecision
      * @availability iOS 27.0+
      */
-    requestPermission(url: string, referrerURL: (string) | null, presentingView: (_UIKit_UIView) | null, completionHandler: ((arg0: BEWebContentFilter_PermissionDecision, arg1: (NativeError) | null) => void)): void;
+    requestPermission(url: string, referrerURL?: (string) | null, presentingView?: (_UIKit_UIView) | null): Promise<BEWebContentFilter_PermissionDecision>;
     readonly $type: {
         "c:objc(cs)BEWebContentFilter": true;
         "c:objc(cs)NSObject": true;

@@ -574,13 +574,13 @@ static uint32_t gSettlingContextMenuCount = 0;
 static NSArray<NSDictionary*>* menuPayload(const std::vector<peach_container::NativeMenuItem>& items) {
   NSMutableArray<NSDictionary*>* payload = [NSMutableArray arrayWithCapacity:items.size()];
   for (const auto& item : items) {
-    NSMutableArray<NSNumber*>* values = [NSMutableArray arrayWithCapacity:item.values.size()];
+    NSMutableArray<NSNumber*>* values = item.values.empty() ? nil : [NSMutableArray arrayWithCapacity:item.values.size()];
     for (const bool value : item.values) [values addObject:@(value)];
     [payload addObject:@{@"parentId": PeachRecordString(item.parentId), @"type": PeachRecordString(item.type),
       @"id": PeachRecordString(item.id), @"title": PeachRecordString(item.title),
       @"systemImage": PeachRecordString(item.systemImage), @"role": PeachRecordString(item.role),
       @"disabled": @(item.disabled), @"hidden": @(item.hidden), @"help": PeachRecordString(item.help),
-      @"controlGroupStyle": PeachRecordString(item.controlGroupStyle), @"values": values,
+      @"controlGroupStyle": PeachRecordString(item.controlGroupStyle), @"values": values ?: @[],
       @"selection": PeachRecordString(item.selection), @"menuOrder": PeachRecordString(item.menuOrder),
       @"menuActionDismissBehavior": PeachRecordString(item.menuActionDismissBehavior)}];
   }

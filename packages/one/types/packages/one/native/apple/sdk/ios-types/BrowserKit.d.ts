@@ -8,10 +8,10 @@ type $SDK4 = (globalThis.Date) | null;
  */
 export declare class BEAvailability extends SDKHandle {
     /**
-     * class func isEligible(for context: BEAvailability.Context, completionHandler: @escaping @Sendable (Bool, (any Error)?) -> Void)
+     * class func isEligible(for context: BEAvailability.Context) async throws -> Bool
      * @availability iOS 18.4+
      */
-    static isEligible(context: BEAvailability_Context, completionHandler: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
+    static isEligible(context: BEAvailability_Context): Promise<boolean>;
     /** init() */
     static init(): BEAvailability;
     readonly $type: {
@@ -37,10 +37,10 @@ export declare const BEAvailability_Context: {
  */
 export declare class BEBrowserContentFilter extends SDKHandle {
     /**
-     * func evaluateURL(_ url: URL, completionHandler: @escaping @Sendable (Bool) -> Void)
+     * func evaluateURL(_ url: URL) async -> Bool
      * @availability iOS 27.0+
      */
-    evaluateURL(url: string, completionHandler: ((arg0: boolean) => void)): void;
+    evaluateURL(url: string): Promise<boolean>;
     /** init() */
     static init(): BEBrowserContentFilter;
     readonly $type: {
@@ -190,10 +190,10 @@ export declare class BEBrowserDataExportManager extends SDKHandle {
      */
     static init(scene: _UIKit_UIWindowScene): Promise<BEBrowserDataExportManager>;
     /**
-     * func requestExport(for metadata: BEExportMetadata, token: UUID?, completionHandler: @escaping @Sendable (BEExportOptions?, (any Error)?) -> Void)
+     * func requestExport(for metadata: BEExportMetadata, token: UUID?) async throws -> BEExportOptions
      * @availability iOS 26.4+
      */
-    requestExport(metadata: BEExportMetadata, token: (string) | null, completionHandler: ((arg0: (BEExportOptions) | null, arg1: (NativeError) | null) => void)): void;
+    requestExport(metadata: BEExportMetadata, token?: (string) | null): Promise<BEExportOptions>;
     /**
      * @nonobjc final func exportBrowserData(_ browserDataStream: AsyncStream<BEBrowserData>) async throws
      * @availability iOS 26.4+
@@ -366,10 +366,10 @@ export declare class BEBrowserDataImportManager extends SDKHandle {
      */
     static initScene(scene?: (_UIKit_UIWindowScene) | null): Promise<BEBrowserDataImportManager>;
     /**
-     * func requestImport(for metadata: BEImportMetadata, completionHandler: @escaping @Sendable (BEImportOptions?, (any Error)?) -> Void)
+     * func requestImport(for metadata: BEImportMetadata) async throws -> BEImportOptions
      * @availability iOS 26.4+
      */
-    requestImport(metadata: BEImportMetadata, completionHandler: ((arg0: (BEImportOptions) | null, arg1: (NativeError) | null) => void)): void;
+    requestImport(metadata: BEImportMetadata): Promise<BEImportOptions>;
     /**
      * @nonobjc final func importBrowserData(token: UUID) -> AsyncThrowingStream<BEBrowserData, any Error>
      * @availability iOS 26.4+

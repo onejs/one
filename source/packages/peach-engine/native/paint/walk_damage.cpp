@@ -84,9 +84,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_paint_subtree_damage(int slot, int
         return coveredActive && std::binary_search(
             paintStyleInput.begin(), paintStyleInput.begin() + coveredCount, parent);
     };
-    for (int parent = ints(slot)[kParent]; parent >= 0; parent = ints(parent)[kParent]) {
+    for (int child = slot, parent; (parent = nativeInputParent(child)) >= 0; child = parent) {
         const auto& pf = nodeFacts(parent);
         if (pf.kind == paintField("portal-view")) break;
+        // a mounted fabric subtree paints at its uikit host's origin.
+        if (nativePlacementParent(child) >= 0) {
+            target = parent;
+            projectionSafe = false;
+        }
         if (coveredActive) {
             if (const auto* sf = findStyleFacts(parent); sf && (sf->policyBits & kPolicyLiquidGlass))
                 coveredActive = false;
@@ -147,11 +152,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_paint_resize_damage(int slot) {
     constexpr int flags = kPortalView | kPortalHost | kPresentationLayerTransform | kTransformUnbounded |
         kOverflowClip | kTransform | kTransformStyle | kLayoutTransform | kPresentedBox | kPresentationStyle |
         kMaskSlot | kStickyHeader | kHoistHost | kLiquidGlassStyle | kDisplayContents | kSourceLayerProjection;
-    if (ints(slot)[kFlags] & flags) return 0;
+    if ((ints(slot)[kFlags] & flags) || nativePlacementParent(slot) >= 0) return 0;
     for (int parent = ints(slot)[kParent]; parent >= 0; parent = ints(parent)[kParent]) {
         const auto& node = nodeFacts(parent);
         const double zoom = doubles(parent)[kZoomScale];
-        if (node.kind == paintField("portal-view") || node.kind == paintField("svg-root") ||
+        if (nativePlacementParent(parent) >= 0 ||
+            node.kind == paintField("portal-view") || node.kind == paintField("svg-root") ||
             (node.flags & kNodeLayoutAnimation) || (ints(parent)[kFlags] & kStickyHeader) ||
             (zoom != 0 && zoom != 1) || peach_style_store::transformHasNonTranslate(parent)) return 0;
     }
@@ -356,8 +362,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_level_clip(int id, int level) 
 // a known source that damages nothing yet: the frame's damage is present and
 // empty, never absent
 extern "C" bool peach_damage_deferred(int id) {
-    const auto& damage = damages.at(id);
-    return damage.source.has || damage.glassAnimation.has;
+    return damages.at(id).hasDamage();
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_touch(int id) {
@@ -612,10 +617,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_end(int id) {
 extern "C" EMSCRIPTEN_KEEPALIVE uintptr_t peach_damage_read(int id, int which) {
     auto& a = damages.at(id);
     if (which == -1) {
-        const bool deferred = a.source.has || a.glassAnimation.has;
+        const bool deferred = a.hasDamage();
         const bool pending = deferred || a.sourceUnknown || a.forceFull;
-        damageOut[0] = int(peach_damage::isFull(a.source)) | (int(deferred) << 1) |
-                       (int(pending) << 2);
+        damageOut[0] = (peach_damage::isFull(a.source) ? peach_damage::kSourceFull : 0) |
+                       (deferred ? peach_damage::kDeferred : 0) |
+                       (pending ? peach_damage::kPending : 0);
         return static_cast<uintptr_t>(damageOut[0]);
     }
     const peach_damage::Rect* rect = damageBucket(a, which);

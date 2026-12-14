@@ -1,3 +1,4 @@
+import { restoreDirectoryAccess } from './directoryAccess'
 import type { OneFileSystem } from '../specs/OneFileSystem.nitro'
 import type { HybridObject } from 'react-native-nitro-modules'
 
@@ -13,7 +14,11 @@ export function setFileSystemNative(load: () => FileSystemDriver) {
 
 function nativeDriver(): FileSystemDriver {
   if (!loadNative) throw new Error('One.FileSystem needs a native FileSystem driver')
-  return (driver ??= loadNative())
+  if (!driver) {
+    restoreDirectoryAccess()
+    driver = loadNative()
+  }
+  return driver
 }
 
 export function fileSystemNative(): FileSystemHybrid {

@@ -2823,11 +2823,11 @@ export declare const SRSensor: {
  */
 export declare class SRSensorReader extends SDKHandle {
     /**
-     * class func requestAuthorization(sensors: Set<SRSensor>, completion: @escaping @Sendable ((any Error)?) -> Void)
+     * class func requestAuthorization(sensors: Set<SRSensor>) async throws
      * @availability iOS 13.0+
      * @deprecated iOS 27.0
      */
-    static requestAuthorization(sensors: Array<SRSensor>, completion: ((arg0: (NativeError) | null) => void)): void;
+    static requestAuthorization(sensors: Array<SRSensor>): Promise<void>;
     /**
      * func fetch(_ request: SRFetchRequest)
      * @availability iOS 13.0+

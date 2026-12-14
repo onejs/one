@@ -5,7 +5,6 @@ import type { CGImage as _CoreGraphics_CGImage } from "../dist/ios-types/CoreGra
 import type { CVBuffer as _CoreVideo_CVBuffer } from "../dist/ios-types/CoreVideo.js";
 import type { Progress as _Foundation_Progress } from "../dist/ios-types/Foundation.js";
 import type { VTDecompressionSession as _VideoToolbox_VTDecompressionSession } from "../dist/ios-types/VideoToolbox.js";
-type $SDK1 = ((arg0: (SCSensitivityAnalysis) | null, arg1: (NativeError) | null) => void);
 /**
  * class SCSensitivityAnalysis
  * @availability iOS 17.0+
@@ -90,15 +89,15 @@ export declare const SCSensitivityAnalysisPolicy: {
  */
 export declare class SCSensitivityAnalyzer extends SDKHandle {
     /**
-     * func analyzeImage(_ image: CGImage, completionHandler: @escaping @Sendable (SCSensitivityAnalysis?, (any Error)?) -> Void)
+     * func analyzeImage(_ image: CGImage) async throws -> SCSensitivityAnalysis
      * @availability iOS 17.0+
      */
-    analyzeImageCompletionHandler(image: _CoreGraphics_CGImage, completionHandler: $SDK1): void;
+    analyzeImage(image: _CoreGraphics_CGImage): Promise<SCSensitivityAnalysis>;
     /**
-     * func analyzeImage(at fileURL: URL, completionHandler: @escaping @Sendable (SCSensitivityAnalysis?, (any Error)?) -> Void)
+     * func analyzeImage(at fileURL: URL) async throws -> SCSensitivityAnalysis
      * @availability iOS 17.0+
      */
-    analyzeImageAtCompletionHandler(fileURL: string, completionHandler: $SDK1): void;
+    analyzeImageAt(fileURL: string): Promise<SCSensitivityAnalysis>;
     /**
      * init()
      * @availability iOS 17.0+

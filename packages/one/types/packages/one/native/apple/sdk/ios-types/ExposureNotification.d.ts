@@ -6,9 +6,7 @@ type $SDK4 = Array<_Foundation_NSNumber>;
 type $SDK5 = (NativeMap<_Foundation_NSNumber, _Foundation_NSNumber>) | null;
 type $SDK6 = (NativeMap<unknown, unknown>) | null;
 type $SDK7 = (ENExposureSummaryItem) | null;
-type $SDK13 = ((arg0: (NativeError) | null) => void);
 type $SDK14 = ((arg0: (ENExposureDetectionSummary) | null, arg1: (NativeError) | null) => void);
-type $SDK15 = ((arg0: (Array<ENTemporaryExposureKey>) | null, arg1: (NativeError) | null) => void);
 /**
  * struct ENActivityFlags
  * @availability iOS 12.5+
@@ -835,11 +833,11 @@ export declare class ENManager extends SDKHandle {
      */
     static get authorizationStatus(): ENAuthorizationStatus;
     /**
-     * func activate(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
+     * func activate() async throws
      * @availability iOS 12.5+
      * @deprecated iOS 27.0
      */
-    activate(completionHandler: $SDK13): void;
+    activate(): Promise<void>;
     /**
      * func detectExposures(configuration: ENExposureConfiguration, completionHandler: @escaping ENDetectExposuresHandler) -> Progress
      * @availability iOS 12.5+
@@ -853,11 +851,11 @@ export declare class ENManager extends SDKHandle {
      */
     detectExposuresConfigurationDiagnosisKeyURLsCompletionHandler(configuration: ENExposureConfiguration, diagnosisKeyURLs: Array<string>, completionHandler: $SDK14): _Foundation_Progress;
     /**
-     * func getDiagnosisKeys(completionHandler: @escaping @Sendable ([ENTemporaryExposureKey]?, (any Error)?) -> Void)
+     * func diagnosisKeys() async throws -> [ENTemporaryExposureKey]
      * @availability iOS 12.5+
      * @deprecated iOS 27.0
      */
-    getDiagnosisKeys(completionHandler: $SDK15): void;
+    diagnosisKeys(): Promise<Array<ENTemporaryExposureKey>>;
     /**
      * func getExposureInfo(summary: ENExposureDetectionSummary, userExplanation: String, completionHandler: @escaping ENGetExposureInfoHandler) -> Progress
      * @availability iOS 13.5+
@@ -871,17 +869,17 @@ export declare class ENManager extends SDKHandle {
      */
     getExposureWindows(summary: ENExposureDetectionSummary, completionHandler: ((arg0: (Array<ENExposureWindow>) | null, arg1: (NativeError) | null) => void)): _Foundation_Progress;
     /**
-     * func getTestDiagnosisKeys(completionHandler: @escaping @Sendable ([ENTemporaryExposureKey]?, (any Error)?) -> Void)
+     * func testDiagnosisKeys() async throws -> [ENTemporaryExposureKey]
      * @availability iOS 12.5+
      * @deprecated iOS 27.0
      */
-    getTestDiagnosisKeys(completionHandler: $SDK15): void;
+    testDiagnosisKeys(): Promise<Array<ENTemporaryExposureKey>>;
     /**
-     * func getUserTraveled(completionHandler: @escaping @Sendable (Bool, (any Error)?) -> Void)
+     * func userTraveled() async throws -> Bool
      * @availability iOS 12.5+
      * @deprecated iOS 27.0
      */
-    getUserTraveled(completionHandler: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
+    userTraveled(): Promise<boolean>;
     /** init() */
     static init(): ENManager;
     /**
@@ -891,23 +889,23 @@ export declare class ENManager extends SDKHandle {
      */
     invalidate(): void;
     /**
-     * func preAuthorizeDiagnosisKeys(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
+     * func preAuthorizeDiagnosisKeys() async throws
      * @availability iOS 14.4+
      * @deprecated iOS 27.0
      */
-    preAuthorizeDiagnosisKeys(completionHandler: $SDK13): void;
+    preAuthorizeDiagnosisKeys(): Promise<void>;
     /**
-     * func requestPreAuthorizedDiagnosisKeys(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
+     * func requestPreAuthorizedDiagnosisKeys() async throws
      * @availability iOS 14.4+
      * @deprecated iOS 27.0
      */
-    requestPreAuthorizedDiagnosisKeys(completionHandler: $SDK13): void;
+    requestPreAuthorizedDiagnosisKeys(): Promise<void>;
     /**
-     * func setExposureNotificationEnabled(_ enabled: Bool, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
+     * func setExposureNotificationEnabled(_ enabled: Bool) async throws
      * @availability iOS 12.5+
      * @deprecated iOS 27.0
      */
-    setExposureNotificationEnabled(enabled: boolean, completionHandler: $SDK13): void;
+    setExposureNotificationEnabled(enabled: boolean): Promise<void>;
     /**
      * var diagnosisKeysAvailableHandler: ENDiagnosisKeysAvailableHandler? { get set }
      * @availability iOS 14.4+

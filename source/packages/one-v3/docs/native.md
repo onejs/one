@@ -190,7 +190,7 @@ export async function showExportReady() {
 
 ## Camera, photos, and files
 
-Use `One.ImagePicker` and `One.DocumentPicker`. Call `One.ImagePicker.launchLibrary()` for media and `One.DocumentPicker.getDocument()` for files. Canceled pickers resolve to `{ canceled: true, assets: null }`. Successful native picks return cached file URLs.
+Use `One.ImagePicker` and `One.DocumentPicker`. Call `One.ImagePicker.launchLibrary()` for media and `One.DocumentPicker.getDocument()` for files, or `One.DocumentPicker.getDirectory()` for a folder on macOS. Canceled pickers resolve to `{ canceled: true, assets: null }`. Successful native picks return cached file URLs.
 
 Set `native.app.imagePicker.camera` to the camera usage description before calling `requestCameraPermissions()` and `launchCamera()`.
 

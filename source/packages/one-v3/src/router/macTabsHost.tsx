@@ -57,10 +57,8 @@ function MacTabsSegmentedHeader({
   // a selection commits in a transition, so the control keeps the pick until the
   // focused tab moves; acknowledging the old index would snap the control back
   const [pick, setPick] = useState<{ index: number; from: number }>()
+  if (pick && pick.from !== selectedIndex) setPick(undefined)
   const shownIndex = pick?.from === selectedIndex ? pick.index : selectedIndex
-  useLayoutEffect(() => {
-    if (pick && pick.from !== selectedIndex) setPick(undefined)
-  }, [pick, selectedIndex])
   const onSelectSegment = useCallback(
     ({ nativeEvent }: { nativeEvent: { selectedIndex: number; eventCount: number } }) => {
       setPick(

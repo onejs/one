@@ -11,8 +11,6 @@ type $SDK8 = (((arg0: SDKHandle) => Promise<void>)) | null;
 type $SDK9 = (((arg0: SDKHandle) => void)) | null;
 type $SDK15 = ((arg0: (CKUserIdentity) | null, arg1: (NativeError) | null) => void);
 type $SDK17 = ((arg0: (CKShare_Participant) | null, arg1: (NativeError) | null) => void);
-type $SDK18 = ((arg0: (CKRecord_ID) | null, arg1: (NativeError) | null) => void);
-type $SDK19 = ((arg0: CKContainer_ApplicationPermissionStatus, arg1: (NativeError) | null) => void);
 type $SDK22 = Record<string, SDKHandle>;
 type $SDK23 = Record<string, CKUserIdentity>;
 type $SDK25 = NativeMap<CKRecord_ID, SDKHandle>;
@@ -322,8 +320,8 @@ export declare class CKContainer extends SDKHandle {
      * @availability macOS 10.12+
      */
     acceptCompletionHandler(metadata: CKShare_Metadata, completionHandler: ((arg0: (CKShare) | null, arg1: (NativeError) | null) => void)): void;
-    /** func accountStatus(completionHandler: @escaping @Sendable (CKAccountStatus, (any Error)?) -> Void) */
-    accountStatus(completionHandler: ((arg0: CKAccountStatus, arg1: (NativeError) | null) => void)): void;
+    /** func accountStatus() async throws -> CKAccountStatus */
+    accountStatus(): Promise<CKAccountStatus>;
     /**
      * func add(_ operation: CKOperation)
      * @availability macOS 10.10+
@@ -378,20 +376,20 @@ export declare class CKContainer extends SDKHandle {
      * @availability macOS 10.12+
      */
     fetchShareParticipantWithUserRecordIDCompletionHandler(userRecordID: CKRecord_ID, completionHandler: $SDK17): void;
-    /** func fetchUserRecordID(completionHandler: @escaping @Sendable (CKRecord.ID?, (any Error)?) -> Void) */
-    fetchUserRecordID(completionHandler: $SDK18): void;
+    /** func userRecordID() async throws -> CKRecord.ID */
+    userRecordID(): Promise<CKRecord_ID>;
     /**
-     * func requestApplicationPermission(_ applicationPermission: CKContainer.ApplicationPermissions, completionHandler: @escaping @Sendable (CKContainer.ApplicationPermissionStatus, (any Error)?) -> Void)
+     * func requestApplicationPermission(_ applicationPermission: CKContainer.ApplicationPermissions) async throws -> CKContainer.ApplicationPermissionStatus
      * @availability macOS 10.0+
      * @deprecated macOS 14.0
      */
-    requestApplicationPermission(applicationPermission: CKContainer_ApplicationPermissions, completionHandler: $SDK19): void;
+    requestApplicationPermission(applicationPermission: CKContainer_ApplicationPermissions): Promise<CKContainer_ApplicationPermissionStatus>;
     /**
-     * func status(forApplicationPermission applicationPermission: CKContainer.ApplicationPermissions, completionHandler: @escaping @Sendable (CKContainer.ApplicationPermissionStatus, (any Error)?) -> Void)
+     * func applicationPermissionStatus(for applicationPermission: CKContainer.ApplicationPermissions) async throws -> CKContainer.ApplicationPermissionStatus
      * @availability macOS 10.0+
      * @deprecated macOS 14.0
      */
-    status(applicationPermission: CKContainer_ApplicationPermissions, completionHandler: $SDK19): void;
+    applicationPermissionStatus(applicationPermission: CKContainer_ApplicationPermissions): Promise<CKContainer_ApplicationPermissionStatus>;
     /**
      * var containerIdentifier: String? { get }
      * @availability macOS 10.10+
@@ -667,10 +665,10 @@ export declare class CKDatabase extends SDKHandle {
      * @availability macOS 10.10+
      */
     add(operation: CKDatabaseOperation): void;
-    /** func delete(withRecordID recordID: CKRecord.ID, completionHandler: @escaping @Sendable (CKRecord.ID?, (any Error)?) -> Void) */
-    deleteWithRecordIDCompletionHandler(recordID: CKRecord_ID, completionHandler: $SDK18): void;
-    /** func delete(withRecordZoneID zoneID: CKRecordZone.ID, completionHandler: @escaping @Sendable (CKRecordZone.ID?, (any Error)?) -> Void) */
-    deleteWithRecordZoneIDCompletionHandler(zoneID: CKRecordZone_ID, completionHandler: ((arg0: (CKRecordZone_ID) | null, arg1: (NativeError) | null) => void)): void;
+    /** func delete(withRecordID recordID: CKRecord.ID) async throws -> CKRecord.ID */
+    deleteWithRecordID(recordID: CKRecord_ID): Promise<CKRecord_ID>;
+    /** func delete(withRecordZoneID zoneID: CKRecordZone.ID) async throws -> CKRecordZone.ID */
+    deleteWithRecordZoneID(zoneID: CKRecordZone_ID): Promise<CKRecordZone_ID>;
     /** func fetchAllRecordZones(completionHandler: @escaping @Sendable ([CKRecordZone]?, (any Error)?) -> Void) */
     fetchAllRecordZones(completionHandler: ((arg0: (Array<CKRecordZone>) | null, arg1: (NativeError) | null) => void)): void;
     /**
@@ -678,10 +676,10 @@ export declare class CKDatabase extends SDKHandle {
      * @availability macOS 10.10+
      */
     fetchAllSubscriptions(completionHandler: ((arg0: (Array<CKSubscription>) | null, arg1: (NativeError) | null) => void)): void;
-    /** func fetch(withRecordID recordID: CKRecord.ID, completionHandler: @escaping @Sendable (CKRecord?, (any Error)?) -> Void) */
-    fetchWithRecordIDCompletionHandler(recordID: CKRecord_ID, completionHandler: $SDK36): void;
-    /** func fetch(withRecordZoneID zoneID: CKRecordZone.ID, completionHandler: @escaping @Sendable (CKRecordZone?, (any Error)?) -> Void) */
-    fetchWithRecordZoneIDCompletionHandler(zoneID: CKRecordZone_ID, completionHandler: $SDK37): void;
+    /** func fetch(withRecordID recordID: CKRecord.ID) async throws -> CKRecord */
+    fetchWithRecordID(recordID: CKRecord_ID): Promise<CKRecord>;
+    /** func fetch(withRecordZoneID zoneID: CKRecordZone.ID) async throws -> CKRecordZone */
+    fetchWithRecordZoneID(zoneID: CKRecordZone_ID): Promise<CKRecordZone>;
     /**
      * func perform(_ query: CKQuery, inZoneWith zoneID: CKRecordZone.ID?, completionHandler: @escaping @Sendable ([CKRecord]?, (any Error)?) -> Void)
      * @availability macOS 10.10+

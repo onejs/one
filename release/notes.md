@@ -2,27 +2,27 @@
 
 ### Features
 
-- Link a package's Kotlin modules only when the app imports it #1394
-- Fire the web's onPaste on native Input and TextArea on macOS and Android #1385
+- Pick a folder on macOS with DocumentPicker.getDirectory #1401
 
 ### Fixes
 
-- Run the enabled command handler and repeat a held chord on web
-- Log caught HTTP 500 dev server errors to stderr
-- Run "use background" functions on native workers on macOS #1396
-- Hold the system launch background for apps without a storyboard
-- Ship WebKit's SDK bindings in the prebuilt iOS and macOS runtimes #1393
-- Type portable clipboardData so React DOM props still accept it
-- Dispatch native paste as a bubbling ClipboardEvent
-- Keep a pasted Android file's own name
+- Build React Native apps that do not install react-native-worklets
+- Compile op-sqlite from a React Native app's own package #1382
+- Sign Mac releases with the selected CI keychain
+- Prefer Swift async imports over completion handlers
 
 ### Performance
 
-- Register sheet insets outside the dialog lifecycle
-- Include pending store readers in default renders
+- Reuse prepared expression kernels across values of the same shape
+- Copy a constant blank Yoga layout on node creation and reset
+- Avoid temporary container strings and unused menu toggle arrays
+- Reuse SVG attribute token storage during style resolution
+- Collect retiring views during the mount ancestor walk
+- Recycle view children in one pass and clear stale UIKit color
+- Defer OneNativeContainerView list host attach until bounds are non-empty
 
 ### Docs
 
-- Point agents at native components for native-looking apps
+- Say how native host changes get tested in the public repo #1402
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.6.0...v3.7.0
+**Full changelog**: https://github.com/onejs/one/compare/v3.7.0...v3.8.0

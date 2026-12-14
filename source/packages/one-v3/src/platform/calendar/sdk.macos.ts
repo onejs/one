@@ -10,6 +10,5 @@ export {
   Bundle,
   Calendar as NativeCalendar,
   CharacterSet,
-  NSError,
   NSString,
 } from 'one/macos/Foundation'

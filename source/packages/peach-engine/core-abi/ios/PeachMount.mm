@@ -4999,9 +4999,15 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   }
   for (uint32_t parent : changes.parents)
     if (parent > kFrameLayer && !(parent & 1u)) changes.full(parent);
+  std::vector<uint32_t> retiringLayers;
   for (size_t index = 0; index < changes.nodes.size(); ++index) {
+    const auto layer = changes.nodes[index];
     LayerModel model;
-    if (_tree.model(changes.nodes[index], model) && model.parent != kDetachedParent && model.parent > kFrameLayer &&
+    if (!_tree.model(layer, model)) {
+      if (_mounted.layer(layer).view) retiringLayers.push_back(layer);
+      continue;
+    }
+    if (model.parent != kDetachedParent && model.parent > kFrameLayer &&
         changes.kind(model.parent) == PeachLayerUpdate::Unchanged) {
       changes.kind(model.parent) = PeachLayerUpdate::Descendant;
       changes.nodes.push_back(model.parent);
@@ -5052,13 +5058,10 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     }
     return model.parent;
   };
-  if (changes.nodes.size() > 1) {
+  if (retiringLayers.size() > 1) {
     std::unordered_set<const void*> retiringViews;
     std::vector<UIView*> retiringOrdered;
-    for (uint32_t layer : changes.nodes) {
-      if (!changes.preparingBackings.empty() && [self preparingListRowForLayer:layer]) continue;
-      LayerModel model;
-      if (_tree.model(layer, model)) continue;
+    for (uint32_t layer : retiringLayers) {
       const auto& entry = _mounted.layer(layer);
       if (!entry.handle || entry.pooled || !entry.view || !entry.view.window) continue;
       if (PeachHasCountedDictNode(_placementOwners, entry.handle)) continue;

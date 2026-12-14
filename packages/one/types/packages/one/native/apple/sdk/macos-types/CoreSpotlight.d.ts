@@ -3,7 +3,6 @@ import { SDKHandle, type NativeMap, type NativeError } from "../../../../src/pla
 import type { FileProtectionType as _Foundation_FileProtectionType, ComparisonResult as _Foundation_ComparisonResult, NSNumber as _Foundation_NSNumber, AttributedString as _Foundation_AttributedString, NSAttributedString_Key as _Foundation_NSAttributedString_Key } from "./Foundation.js";
 import type { UTType as _UniformTypeIdentifiers_UTType } from "./UniformTypeIdentifiers.js";
 type $SDK1 = (((arg0: (NativeError) | null) => void)) | null;
-type $SDK2 = ((arg0: (ArrayBuffer) | null, arg1: (NativeError) | null) => void);
 type $SDK3 = (_Foundation_FileProtectionType) | null;
 type $SDK4 = (globalThis.Date) | null;
 type $SDK5 = (_Foundation_NSNumber) | null;
@@ -243,45 +242,45 @@ export declare class CSSearchableIndex extends SDKHandle {
      */
     beginBatch(): void;
     /**
-     * func deleteAllSearchableItems(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func deleteAllSearchableItems() async throws
      * @availability macOS 10.11+
      */
-    deleteAllSearchableItems(completionHandler?: $SDK1): void;
+    deleteAllSearchableItems(): Promise<void>;
     /**
-     * func deleteSearchableItems(withDomainIdentifiers domainIdentifiers: [String], completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func deleteSearchableItems(withDomainIdentifiers domainIdentifiers: [String]) async throws
      * @availability macOS 10.11+
      */
-    deleteSearchableItemsWithDomainIdentifiersCompletionHandler(domainIdentifiers: Array<string>, completionHandler?: $SDK1): void;
+    deleteSearchableItemsWithDomainIdentifiers(domainIdentifiers: Array<string>): Promise<void>;
     /**
-     * func deleteSearchableItems(withIdentifiers identifiers: [String], completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func deleteSearchableItems(withIdentifiers identifiers: [String]) async throws
      * @availability macOS 10.11+
      */
-    deleteSearchableItemsWithIdentifiersCompletionHandler(identifiers: Array<string>, completionHandler?: $SDK1): void;
+    deleteSearchableItemsWithIdentifiers(identifiers: Array<string>): Promise<void>;
     /**
-     * func endBatch(withClientState clientState: Data, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func endBatch(withClientState clientState: Data) async throws
      * @availability macOS 10.11+
      */
-    endBatch(clientState: ArrayBuffer, completionHandler?: $SDK1): void;
+    endBatch(clientState: ArrayBuffer): Promise<void>;
     /**
-     * func endIndexBatch(expectedClientState: Data?, newClientState: Data, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func endIndexBatch(expectedClientState: Data?, newClientState: Data) async throws
      * @availability macOS 15.0+
      */
-    endIndexBatch(expectedClientState: (ArrayBuffer) | null, newClientState: ArrayBuffer, completionHandler?: $SDK1): void;
+    endIndexBatch(expectedClientState: (ArrayBuffer) | null, newClientState: ArrayBuffer): Promise<void>;
     /**
-     * func fetchData(forBundleIdentifier bundleIdentifier: String, itemIdentifier: String, contentType: UTType, completionHandler: @escaping @Sendable (Data?, (any Error)?) -> Void)
+     * func fetchData(forBundleIdentifier bundleIdentifier: String, itemIdentifier: String, contentType: UTType) async throws -> Data
      * @availability macOS 13.0+
      */
-    fetchData(bundleIdentifier: string, itemIdentifier: string, contentType: _UniformTypeIdentifiers_UTType, completionHandler: $SDK2): void;
+    fetchData(bundleIdentifier: string, itemIdentifier: string, contentType: _UniformTypeIdentifiers_UTType): Promise<ArrayBuffer>;
     /**
-     * func fetchLastClientState(completionHandler: @escaping @Sendable (Data?, (any Error)?) -> Void)
+     * func fetchLastClientState() async throws -> Data
      * @availability macOS 10.11+
      */
-    fetchLastClientState(completionHandler: $SDK2): void;
+    fetchLastClientState(): Promise<ArrayBuffer>;
     /**
-     * func indexSearchableItems(_ items: [CSSearchableItem], completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func indexSearchableItems(_ items: [CSSearchableItem]) async throws
      * @availability macOS 10.11+
      */
-    indexSearchableItems(items: Array<CSSearchableItem>, completionHandler?: $SDK1): void;
+    indexSearchableItems(items: Array<CSSearchableItem>): Promise<void>;
     /**
      * init(name: String)
      * @availability macOS 10.11+

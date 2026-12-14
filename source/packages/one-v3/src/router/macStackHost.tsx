@@ -62,11 +62,6 @@ const keptScreenStyle = {
   zIndex: 1,
 } as const
 
-const keptHiddenScreenStyle = {
-  ...keptScreenStyle,
-  pointerEvents: 'none',
-} as const
-
 export function AppKitNavigatorScreens({
   screens,
   focused,
@@ -88,7 +83,7 @@ export function AppKitNavigatorScreens({
             if (view) screenViews.current.set(screen.key, view)
             else screenViews.current.delete(screen.key)
           }}
-          style={hidden ? keptHiddenScreenStyle : keptScreenStyle}
+          style={keptScreenStyle}
         >
           <HostInactiveBoundary hidden={hidden} inactive={screen.options.inactive}>
             {screen.element}

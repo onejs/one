@@ -24,11 +24,11 @@ export declare class NSExtensionContext extends SDKHandle {
      */
     completeRequestWithBroadcastSetupInfo(broadcastURL: string, setupInfo?: $SDK0): void;
     /**
-     * func loadBroadcastingApplicationInfo(completion handler: @escaping @Sendable (String, String, UIImage?) -> Void)
+     * func loadBroadcastingApplicationInfo() async -> (String, String, UIImage?)
      * @availability iOS 10.0+
      * @deprecated iOS 27.0
      */
-    loadBroadcastingApplicationInfo(handler: ((arg0: string, arg1: string, arg2: (_UIKit_UIImage) | null) => void)): void;
+    loadBroadcastingApplicationInfo(): Promise<[string, string, (_UIKit_UIImage) | null]>;
     readonly $type: {
         "c:objc(cs)NSExtensionContext": true;
         "c:objc(cs)NSObject": true;
@@ -436,23 +436,23 @@ export declare class RPScreenRecorder extends SDKHandle {
      */
     discardRecording(handler: (() => void)): void;
     /**
-     * func exportClip(to url: URL, duration: TimeInterval, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func exportClip(to url: URL, duration: TimeInterval) async throws
      * @availability iOS 15.0+
      * @deprecated iOS 27.0
      */
-    exportClip(url: string, duration: number, completionHandler?: $SDK12): void;
+    exportClip(url: string, duration: number): Promise<void>;
     /**
-     * func startCapture(handler captureHandler: ((CMSampleBuffer, RPSampleBufferType, (any Error)?) -> Void)?, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func startCapture(handler captureHandler: ((CMSampleBuffer, RPSampleBufferType, (any Error)?) -> Void)?) async throws
      * @availability iOS 11.0+
      * @deprecated iOS 27.0
      */
-    startCapture(captureHandler?: (((arg0: _CoreMedia_CMSampleBuffer, arg1: RPSampleBufferType, arg2: (NativeError) | null) => void)) | null, completionHandler?: $SDK12): void;
+    startCapture(captureHandler?: (((arg0: _CoreMedia_CMSampleBuffer, arg1: RPSampleBufferType, arg2: (NativeError) | null) => void)) | null): Promise<void>;
     /**
-     * func startClipBuffering(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func startClipBuffering() async throws
      * @availability iOS 15.0+
      * @deprecated iOS 27.0
      */
-    startClipBuffering(completionHandler?: $SDK12): void;
+    startClipBuffering(): Promise<void>;
     /**
      * func startRecording(handler: (((any Error)?) -> Void)? = nil)
      * @availability iOS 10.0+
@@ -472,11 +472,11 @@ export declare class RPScreenRecorder extends SDKHandle {
      */
     stopCapture(handler?: $SDK12): void;
     /**
-     * func stopClipBuffering(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func stopClipBuffering() async throws
      * @availability iOS 15.0+
      * @deprecated iOS 27.0
      */
-    stopClipBuffering(completionHandler?: $SDK12): void;
+    stopClipBuffering(): Promise<void>;
     /**
      * func stopRecording(handler: ((RPPreviewViewController?, (any Error)?) -> Void)? = nil)
      * @availability iOS 9.0+
@@ -484,11 +484,11 @@ export declare class RPScreenRecorder extends SDKHandle {
      */
     stopRecordingHandler(handler?: (((arg0: (RPPreviewViewController) | null, arg1: (NativeError) | null) => void)) | null): void;
     /**
-     * func stopRecording(withOutput url: URL, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func stopRecording(withOutput url: URL) async throws
      * @availability iOS 14.0+
      * @deprecated iOS 27.0
      */
-    stopRecordingWithOutputCompletionHandler(url: string, completionHandler?: $SDK12): void;
+    stopRecordingWithOutput(url: string): Promise<void>;
     /**
      * var isAvailable: Bool { get }
      * @availability iOS 9.0+

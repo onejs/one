@@ -7,10 +7,10 @@ import type { CLRegion as _CoreLocation_CLRegion } from "../dist/ios-types/CoreL
  */
 export declare class APActivationPayload extends SDKHandle {
     /**
-     * func confirmAcquired(in region: CLRegion, completionHandler: @escaping @Sendable (Bool, (any Error)?) -> Void)
+     * func confirmAcquired(in region: CLRegion) async throws -> Bool
      * @availability iOS 14.0+
      */
-    confirmAcquired(region: _CoreLocation_CLRegion, completionHandler: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
+    confirmAcquired(region: _CoreLocation_CLRegion): Promise<boolean>;
     /**
      * var url: URL? { get }
      * @availability iOS 14.0+

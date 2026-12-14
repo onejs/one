@@ -712,14 +712,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
             return import('../../../scripts/lib/reanimated-bundle-plugin').then(
               ({ transformNativeWorklet }) => ({
                 ...module,
-                // the worklets version is the app's, resolved from its own modules
-                ...transformNativeWorklet(
-                  source,
-                  path,
-                  module.map,
-                  projectRequire,
-                  kernels,
-                ),
+                ...transformNativeWorklet(source, path, module.map, kernels),
               }),
             )
           },

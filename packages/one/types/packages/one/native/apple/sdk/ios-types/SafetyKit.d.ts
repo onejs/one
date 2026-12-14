@@ -79,10 +79,10 @@ export declare class SACrashDetectionManager extends SDKHandle {
     /** init() */
     static init(): SACrashDetectionManager;
     /**
-     * func requestAuthorization(completionHandler handler: @escaping @Sendable (SAAuthorizationStatus, (any Error)?) -> Void)
+     * func requestAuthorization() async throws -> SAAuthorizationStatus
      * @availability iOS 16.0+
      */
-    requestAuthorization(handler: ((arg0: SAAuthorizationStatus, arg1: (NativeError) | null) => void)): void;
+    requestAuthorization(): Promise<SAAuthorizationStatus>;
     /**
      * var authorizationStatus: SAAuthorizationStatus { get }
      * @availability iOS 16.0+
@@ -120,10 +120,10 @@ export interface SAEmergencyResponseDelegate {
  */
 export declare class SAEmergencyResponseManager extends SDKHandle {
     /**
-     * func dialVoiceCall(toPhoneNumber phoneNumber: String, completionHandler handler: @escaping @Sendable (Bool, (any Error)?) -> Void)
+     * func dialVoiceCall(toPhoneNumber phoneNumber: String) async throws -> Bool
      * @availability iOS 16.0+
      */
-    dialVoiceCall(phoneNumber: string, handler: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
+    dialVoiceCall(phoneNumber: string): Promise<boolean>;
     /** init() */
     static init(): SAEmergencyResponseManager;
     /**

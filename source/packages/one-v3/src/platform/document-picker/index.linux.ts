@@ -1,3 +1,4 @@
+import { getDirectory } from './directory'
 import { resolveDocumentPickerOptions } from './options'
 import type { DocumentPickerOptions, DocumentPickerResult } from './types'
 
@@ -16,4 +17,7 @@ function getDocument(options?: DocumentPickerOptions): Promise<DocumentPickerRes
   return __peachCall('pickLinuxDocuments', types, multiple)
 }
 
-export const DocumentPicker = Object.freeze({ getDocument })
+export const DocumentPicker = Object.freeze({
+  getDocument,
+  getDirectory,
+})

@@ -72,6 +72,7 @@ export type Painter = Pick<PeachCore, 'font'> & {
 export type FetchImageBlob = (url: string) => Promise<Blob>
 
 type WasmHost = Pick<Required<PeachCore>, 'animateScroll'> & {
+  pendingImageCount(): number
   applyCommit: NonNullable<PeachCore['applyCommit']>
   onFrameRequest(listener: (() => void) | null): void
   nextFrame(surface: PeachSurface, timeMs: number): number
@@ -149,6 +150,7 @@ export async function linkWasmCore<P extends Painter>(
   let html: WasmHtmlImports | undefined
   let nestedHandler: NestedScrollHandler | null = null
   let frameListener: (() => void) | null = null
+  let pendingImages = 0
   let responder: ((node: number, action: number, phase: number) => number) | null = null
   const bytes = () => new Uint8Array(buffer())
   const view = () => new DataView(buffer())
@@ -202,20 +204,19 @@ export async function linkWasmCore<P extends Painter>(
     peach_web_load_resource(resource: number, pointer: number, length: number) {
       const url = decodeNativeText(bytes().subarray(pointer, pointer + length))
       const failed = () => call('peach_web_resource', core, resource, 0, 0, 0, 0)
-      const loaded = extension.loadImage?.(resource, url)
-      if (loaded) {
-        void loaded.catch(failed)
-        return
-      }
-      fetchImageBlob(url)
-        .then(async (blob) => {
+      const loaded =
+        extension.loadImage?.(resource, url) ??
+        fetchImageBlob(url).then(async (blob) => {
           if (extension.imageBytes && blob.type.split(';', 1)[0] === 'image/svg+xml') {
             extension.imageBytes(resource, new Uint8Array(await blob.arrayBuffer()))
           } else {
             await extension.image(resource, await createImageBitmap(blob), url)
           }
         })
-        .catch(failed)
+      pendingImages++
+      void loaded.catch(failed).finally(() => {
+        pendingImages--
+      })
     },
   })
   buffer = linked.buffer
@@ -445,6 +446,7 @@ export async function linkWasmCore<P extends Painter>(
     device.personality ? mouse.delete(surface) : mouse.add(surface)
   const host: PeachCore & P & WasmHost = {
     ...extension,
+    pendingImageCount: () => pendingImages,
     pointerType: (surface) => (mouse.has(surface) ? 'mouse' : undefined),
     onFrameRequest(listener) {
       frameListener = listener

@@ -3,7 +3,6 @@ import { SDKHandle, type Implements, type NativeMap, type NativeError } from "..
 import type { CGImage as _CoreGraphics_CGImage } from "./CoreGraphics.js";
 import type { NSMutableDictionary as _Foundation_NSMutableDictionary, Progress as _Foundation_Progress, NSNumber as _Foundation_NSNumber, NSMutableArray as _Foundation_NSMutableArray, IndexSet as _Foundation_IndexSet } from "./Foundation.js";
 type $SDK0 = (NativeMap<ICSessionOptions, unknown>) | null;
-type $SDK1 = ((arg0: (NativeError) | null) => void);
 type $SDK3 = (_CoreGraphics_CGImage) | null;
 type $SDK4 = (_Foundation_NSMutableDictionary) | null;
 type $SDK5 = (_Foundation_Progress) | null;
@@ -12,7 +11,6 @@ type $SDK12 = NativeMap<ICDeviceStatus, unknown>;
 type $SDK13 = (NativeMap<unknown, unknown>) | null;
 type $SDK14 = (globalThis.Date) | null;
 type $SDK17 = ((arg0: (string) | null, arg1: (NativeError) | null) => void);
-type $SDK20 = ((arg0: (ArrayBuffer) | null, arg1: (NativeError) | null) => void);
 type $SDK26 = {
     width: number;
     height: number;
@@ -48,10 +46,10 @@ export declare class ICDevice extends SDKHandle {
      */
     requestCloseSession(): void;
     /**
-     * func requestCloseSession(options: [ICSessionOptions : Any]? = nil, completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func requestCloseSession(options: [ICSessionOptions : Any]? = nil) async throws
      * @availability macOS 10.15+
      */
-    requestCloseSessionOptionsCompletion(options: $SDK0, completion: $SDK1): void;
+    requestCloseSessionOptions(options?: $SDK0): Promise<void>;
     /**
      * func requestEject()
      * @availability macOS 10.4+
@@ -64,20 +62,20 @@ export declare class ICDevice extends SDKHandle {
      */
     requestEjectOrDisconnect(): void;
     /**
-     * func requestEject(completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func requestEject() async throws
      * @availability macOS 10.15+
      */
-    requestEjectCompletion(completion: $SDK1): void;
+    requestEjectAsync(): Promise<void>;
     /**
      * func requestOpenSession()
      * @availability macOS 10.4+
      */
     requestOpenSession(): void;
     /**
-     * func requestOpenSession(options: [ICSessionOptions : Any]? = nil, completion: @escaping @Sendable ((any Error)?) -> Void)
+     * func requestOpenSession(options: [ICSessionOptions : Any]? = nil) async throws
      * @availability macOS 10.15+
      */
-    requestOpenSessionOptionsCompletion(options: $SDK0, completion: $SDK1): void;
+    requestOpenSessionOptions(options?: $SDK0): Promise<void>;
     /**
      * func requestYield()
      * @availability macOS 10.4+
@@ -272,10 +270,10 @@ export declare class ICCameraDevice extends ICCameraDevice_base {
      */
     requestEnableTethering(): void;
     /**
-     * func requestSendPTPCommand(_ ptpCommand: Data, outData ptpData: Data?, completion: @escaping @Sendable (Data, Data, (any Error)?) -> Void)
+     * func requestSendPTPCommand(_ ptpCommand: Data, outData ptpData: Data?) async throws -> (Data, Data)
      * @availability macOS 10.15+
      */
-    requestSendPTPCommand(ptpCommand: ArrayBuffer, ptpData: (ArrayBuffer) | null, completion: ((arg0: ArrayBuffer, arg1: ArrayBuffer, arg2: (NativeError) | null) => void)): void;
+    requestSendPTPCommand(ptpCommand: ArrayBuffer, ptpData?: (ArrayBuffer) | null): Promise<[ArrayBuffer, ArrayBuffer]>;
     /**
      * func requestSyncClock()
      * @availability macOS 10.4+
@@ -689,30 +687,30 @@ export declare class ICCameraFile extends ICCameraFile_base {
      */
     requestDownload(options: (NativeMap<ICDownloadOption, unknown>) | null, completion: $SDK17): $SDK5;
     /**
-     * func requestFingerprint(completion: @escaping @Sendable (String?, (any Error)?) -> Void)
+     * func requestFingerprint() async throws -> String
      * @availability macOS 15.0+
      */
-    requestFingerprint(completion: $SDK17): void;
+    requestFingerprint(): Promise<string>;
     /**
-     * func requestMetadataDictionary(options: [ICCameraItemMetadataOption : Any]? = nil, completion: @escaping @Sendable ([AnyHashable : Any]?, (any Error)?) -> Void)
+     * func requestMetadataDictionary(options: [ICCameraItemMetadataOption : Any]? = nil) async throws -> [AnyHashable : Any]
      * @availability macOS 10.15+
      */
-    requestMetadataDictionary(options: (NativeMap<ICCameraItemMetadataOption, unknown>) | null, completion: ((arg0: (NativeMap<unknown, unknown>) | null, arg1: (NativeError) | null) => void)): void;
+    requestMetadataDictionary(options?: (NativeMap<ICCameraItemMetadataOption, unknown>) | null): Promise<NativeMap<unknown, unknown>>;
     /**
-     * func requestReadData(atOffset offset: off_t, length: off_t, completion: @escaping @Sendable (Data?, (any Error)?) -> Void)
+     * func requestReadData(atOffset offset: off_t, length: off_t) async throws -> Data
      * @availability macOS 10.15+
      */
-    requestReadData(offset: SDKHandle, length: SDKHandle, completion: $SDK20): void;
+    requestReadData(offset: SDKHandle, length: SDKHandle): Promise<ArrayBuffer>;
     /**
-     * func requestSecurityScopedURL(completion: @escaping @Sendable (URL?, (any Error)?) -> Void)
+     * func requestSecurityScopedURL() async throws -> URL
      * @availability macOS 14.0+
      */
-    requestSecurityScopedURL(completion: $SDK17): void;
+    requestSecurityScopedURL(): Promise<string>;
     /**
-     * func requestThumbnailData(options: [ICCameraItemThumbnailOption : Any]? = nil, completion: @escaping @Sendable (Data?, (any Error)?) -> Void)
+     * func requestThumbnailData(options: [ICCameraItemThumbnailOption : Any]? = nil) async throws -> Data
      * @availability macOS 10.15+
      */
-    requestThumbnailData(options: (NativeMap<ICCameraItemThumbnailOption, unknown>) | null, completion: $SDK20): void;
+    requestThumbnailData(options?: (NativeMap<ICCameraItemThumbnailOption, unknown>) | null): Promise<ArrayBuffer>;
     /**
      * var burstFavorite: Bool { get }
      * @availability macOS 10.10+

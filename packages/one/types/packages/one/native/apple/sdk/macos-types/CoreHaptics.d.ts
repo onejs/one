@@ -3,7 +3,6 @@ import { SDKHandle, type NativeMap, type NativeError } from "../../../../src/pla
 import type { NSString as _Foundation_NSString } from "./Foundation.js";
 type $SDK0 = Array<CHHapticDynamicParameter>;
 type $SDK1 = ((arg0: (NativeError) | null) => Promise<void>);
-type $SDK3 = (((arg0: (NativeError) | null) => void)) | null;
 type $SDK4 = ((arg0: CHHapticEngine_StoppedReason) => Promise<void>);
 type $SDK7 = Array<CHHapticEventParameter>;
 type $SDK8 = Array<CHHapticParameterCurve_ControlPoint>;
@@ -225,15 +224,15 @@ export declare class CHHapticEngine extends SDKHandle {
      */
     start(): void;
     /**
-     * func start(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func start() async throws
      * @availability macOS 10.15+
      */
-    startCompletionHandler(completionHandler?: $SDK3): void;
+    startAsync(): Promise<void>;
     /**
-     * func stop(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
+     * func stop() async throws
      * @availability macOS 10.15+
      */
-    stop(completionHandler?: $SDK3): void;
+    stop(): Promise<void>;
     /**
      * func unregisterAudioResource(_ resourceID: CHHapticAudioResourceID) throws
      * @availability macOS 10.15+
