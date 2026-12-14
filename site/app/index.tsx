@@ -589,12 +589,12 @@ const card = style({
     label: 'One.UI',
     caption: 'Adaptive native primitives: UIKit sheets, Liquid Glass, Material 3, virtualized 120 fps lists, and system haptics from one API.',
     code: `import { One } from 'one'
-import { Dialog } from 'one/ui'
+import { Dialog, VirtualList } from 'one/ui'
 
 export function Inbox({ rows, open, setOpen }: Props) {
   return (
     <>
-      <One.UI.VirtualList
+      <VirtualList
         items={rows}
         itemKey={(r) => r.id}
         estimatedRowHeight={56}
@@ -622,6 +622,7 @@ export function Inbox({ rows, open, setOpen }: Props) {
     label: 'Native & Workers',
     caption: 'Move heavy work off the UI thread with one directive, call 60+ OS services, or drop into typed Swift, Objective-C, and Kotlin anywhere.',
     code: `import { One } from 'one'
+import { Glass } from 'one/ui'
 
 export async function summarizeThread(text: string) {
   'use background'
@@ -632,13 +633,13 @@ export async function summarizeThread(text: string) {
 
 export function GlassToolbar({ children }: Props) {
   return (
-    <One.UI.Glass
+    <Glass
       variant="regular"
       interactive
       style={{ borderRadius: 20 }}
     >
       {children}
-    </One.UI.Glass>
+    </Glass>
   )
 }`,
   },
@@ -880,8 +881,9 @@ Add \`.mcp.json\` to the project root so you can query bundled local docs and ru
 
 ## 5. One coding conventions
 
-- Use semantic HTML (\`main\`, \`section\`, \`button\`, \`input\`), CSS / \`style()\` from \`one\`, \`One.UI.*\` native controls (lists, sheets, menus, dialogs, tabs, popovers, Canvas, ShaderEffect), and \`One.*\` device services (haptics, notifications, passkeys, camera, secure storage).
+- Use semantic HTML (\`main\`, \`section\`, \`button\`, \`input\`), CSS / \`style()\` from \`one\`, \`one/ui\` controls (lists, sheets, menus, dialogs, tabs, popovers, Canvas, ShaderEffect, Camera), and \`One.*\` device services (haptics, notifications, passkeys, secure storage).
 - Never import React Native UI primitives (\`View\`, \`Text\`, \`StyleSheet\`) or One v2 / Vite / Metro APIs unless migrating an existing RN screen with \`native.reactNative: true\`.
+- When an app should look like a Mac, iPhone, or Android app, use \`one/macos\` (AppKit), \`one/ios\` (SwiftUI), and \`one/android\` (Compose) components in \`*.macos.tsx\`, \`*.ios.tsx\`, and \`*.android.tsx\` files for its chrome and controls.
 - Put heavy CPU work in a top-level \`export async function\` whose first statement is \`'use background'\`.
 
 Example component:

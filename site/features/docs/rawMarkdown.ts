@@ -124,7 +124,8 @@ ${overview}
 - Start a project: \`one create my-app && cd my-app && one dev\` (or drop a single \`index.tsx\` in an empty directory and run \`one dev\`).
 - Native builds: \`one build --target ios-simulator\`, \`one build --target macos\`, \`one build --target android\`, and \`one build --target linux\`.
 - Point your editor or coding agent at \`one mcp\` over stdio, or read bundled local docs in \`.one/docs/README.md\`.
-- Always write standard HTML, CSS, \`style()\`, \`One.UI.*\`, and \`One.*\` services. Never import React Native UI primitives or One v2 / Vite / Metro APIs.
+- Always write standard HTML, CSS, \`style()\`, \`one/ui\` controls, and \`One.*\` services. Never import React Native UI primitives or One v2 / Vite / Metro APIs.
+- When an app should look like a Mac, iPhone, or Android app, build its chrome and controls from \`one/macos\` (AppKit), \`one/ios\` (SwiftUI), and \`one/android\` (Compose) components in platform files. See [Native components](${origin}/docs/native-components.md).
 - Put heavy CPU work in a top-level \`export async function\` starting with \`'use background'\`.
 - Verify changes with \`one check\`, \`one test\`, and \`one verify\`.
 - Full single-file reference: ${origin}/llms-full.txt
