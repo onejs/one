@@ -3989,7 +3989,7 @@ export declare class INFocusStatusCenter extends SDKHandle {
     /** init() */
     static init(): INFocusStatusCenter;
     /**
-     * func requestAuthorization() async -> INFocusStatusAuthorizationStatus
+     * func requestAuthorization(completionHandler: (@Sendable (INFocusStatusAuthorizationStatus) -> Void)? = nil)
      * @availability iOS 15.0+
      */
     requestAuthorization(completionHandler?: (((arg0: INFocusStatusAuthorizationStatus) => void)) | null): void;
@@ -5438,22 +5438,22 @@ export interface INIntentSetImageKeyPath {
  */
 export declare class INInteraction extends SDKHandle {
     /**
-     * class func deleteAll() async throws
+     * class func deleteAll(completion: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 10.0+
      */
     static deleteAll(completion?: $SDK45): void;
     /**
-     * class func delete(with groupIdentifier: String) async throws
+     * class func delete(with groupIdentifier: String, completion: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 10.0+
      */
     static deleteWithCompletion(groupIdentifier: string, completion?: $SDK45): void;
     /**
-     * class func delete(with identifiers: [String]) async throws
+     * class func delete(with identifiers: [String], completion: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 10.0+
      */
     static deleteWithCompletion91169(identifiers: Array<string>, completion?: $SDK45): void;
     /**
-     * func donate() async throws
+     * func donate(completion: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 10.0+
      */
     donate(completion?: $SDK45): void;
@@ -8813,7 +8813,7 @@ export declare class INRelevantShortcutStore extends SDKHandle {
      */
     static get default(): INRelevantShortcutStore;
     /**
-     * func setRelevantShortcuts(_ shortcuts: [INRelevantShortcut]) async throws
+     * func setRelevantShortcuts(_ shortcuts: [INRelevantShortcut], completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 12.0+
      */
     setRelevantShortcuts(shortcuts: Array<INRelevantShortcut>, completionHandler?: $SDK45): void;
@@ -15691,12 +15691,12 @@ export declare class INVoiceShortcutCenter extends SDKHandle {
      */
     static get shared(): INVoiceShortcutCenter;
     /**
-     * func allVoiceShortcuts() async throws -> [INVoiceShortcut]
+     * func getAllVoiceShortcuts(completion completionHandler: @escaping @Sendable ([INVoiceShortcut]?, (any Error)?) -> Void)
      * @availability iOS 12.0+
      */
     getAllVoiceShortcuts(completionHandler: ((arg0: (Array<INVoiceShortcut>) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func getVoiceShortcut(with identifier: UUID) async throws -> INVoiceShortcut
+     * func getVoiceShortcut(with identifier: UUID, completion completionHandler: @escaping @Sendable (INVoiceShortcut?, (any Error)?) -> Void)
      * @availability iOS 12.0+
      */
     getVoiceShortcut(identifier: string, completionHandler: ((arg0: (INVoiceShortcut) | null, arg1: (NativeError) | null) => void)): void;

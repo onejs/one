@@ -128,22 +128,45 @@ inline SkPath outline(hb_font_t* font, SkGlyphID glyphID, SkMatrix matrix) {
     return builder.path.detach();
 }
 
-inline void raster(hb_font_t* font, SkMatrix matrix,
-                   const SkGlyph& glyph, void* image) {
-    matrix.postTranslate(-glyph.left(), -glyph.top());
-    // quantize and integrate in the native upward coordinate system.
-    // rounding a downward endpoint before reflection changes half-grid ties.
-    matrix.postScale(1, -1);
-    matrix.postTranslate(0, glyph.height());
-    // overlapping contours must be resolved before coverage is integrated.
-    // adding signed areas alone would overfill the joins in letters like e.
-    // simplify returns even-odd contours with arbitrary directions. orient
-    // their boundaries by nesting before integrating signed coverage; holes
-    // must subtract even when their direction matches the outer contour.
-    const auto simplified = Simplify(outline(font, glyph.getGlyphID(), matrix));
-    if (!simplified) return;
-    std::vector<std::vector<Point>> contours;
-    SkPath::Iter iter(*simplified, true);
+using Contours = std::vector<std::vector<Point>>;
+
+// a flattened outline needs pathops only where its winding regions overlap.
+// bound the pairwise test to short outlines. touching or collinear edges also
+// go through pathops, which can split or merge them before band clipping.
+inline bool separateEdges(const Contours& contours) {
+    const auto apart = [](int64_t u, int64_t v) {
+        return (u < 0 && v < 0) || (u > 0 && v > 0);
+    };
+    const auto side = [](Point a, Point b, Point p) {
+        return int64_t(b.x - a.x) * (p.y - a.y) - int64_t(b.y - a.y) * (p.x - a.x);
+    };
+    for (const auto& loop : contours) {
+        if (loop.size() < 4 || loop.front().x != loop.back().x || loop.front().y != loop.back().y)
+            return false;
+        for (size_t i = 1; i < loop.size(); ++i) {
+            const Point a = loop[i - 1], b = loop[i];
+            const Point c = i + 1 == loop.size() ? loop[1] : loop[i + 1];
+            if (float(b.x - a.x) * (c.y - b.y) == float(b.y - a.y) * (c.x - b.x)) return false;
+            for (const auto& other : contours) {
+                const bool same = &other == &loop;
+                for (size_t j = 1; j < (same ? i - 1 : other.size()); ++j) {
+                    if (same && j == 1 && i + 1 == loop.size()) continue;
+                    const Point p = other[j - 1], q = other[j];
+                    if (std::max(a.x, b.x) < std::min(p.x, q.x) || std::min(a.x, b.x) > std::max(p.x, q.x) ||
+                        std::max(a.y, b.y) < std::min(p.y, q.y) || std::min(a.y, b.y) > std::max(p.y, q.y)) continue;
+                    if (!apart(side(a, b, p), side(a, b, q)) &&
+                        !apart(side(p, q, a), side(p, q, b))) return false;
+                }
+                if (same) break;
+            }
+        }
+    }
+    return true;
+}
+
+inline bool readContours(const SkPath& path, Contours& contours, bool original) {
+    contours.clear();
+    SkPath::Iter iter(path, true);
     SkPoint points[4];
     for (auto verb = iter.next(points); verb != SkPath::kDone_Verb; verb = iter.next(points)) {
         if (verb == SkPath::kMove_Verb) contours.emplace_back();
@@ -153,6 +176,10 @@ inline void raster(hb_font_t* font, SkMatrix matrix,
                                        static_cast<int32_t>(std::round(p.y() * 4096.0))});
         }
     }
+    if (original && !separateEdges(contours)) return false;
+    // nonzero winding and even-odd coverage agree when directions alternate
+    // with nesting. simplify returns even-odd contours in arbitrary directions.
+    bool reversed = false;
     for (auto& contour : contours) {
         if (contour.size() < 2) continue;
         int64_t area = 0;
@@ -185,7 +212,27 @@ inline void raster(hb_font_t* font, SkMatrix matrix,
                 }
             }
         }
-        if ((area < 0) != hole) std::reverse(contour.begin(), contour.end());
+        const bool reverse = (area < 0) != hole;
+        if (original && &contour != &contours.front() && reverse != reversed) return false;
+        reversed = reverse;
+        if (reverse) std::reverse(contour.begin(), contour.end());
+    }
+    return true;
+}
+
+inline void raster(hb_font_t* font, SkMatrix matrix,
+                   const SkGlyph& glyph, void* image) {
+    matrix.postTranslate(-glyph.left(), -glyph.top());
+    // quantize and integrate in the native upward coordinate system.
+    // rounding a downward endpoint before reflection changes half-grid ties.
+    matrix.postScale(1, -1);
+    matrix.postTranslate(0, glyph.height());
+    const auto path = outline(font, glyph.getGlyphID(), matrix);
+    Contours contours;
+    if (path.countPoints() > 96 || !readContours(path, contours, true)) {
+        const auto simplified = Simplify(path);
+        if (!simplified) return;
+        readContours(*simplified, contours, false);
     }
     // core graphics clips the union into sixteen-row bands before deriving
     // scanline slopes; retain the fractional intersections until division.

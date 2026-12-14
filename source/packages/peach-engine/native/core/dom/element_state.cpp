@@ -63,7 +63,7 @@ bool editable(const std::optional<std::string_view>& value) {
 
 DomElementState domElementState(const DomElementFacts& facts) {
   DomElementState state;
-  const auto tag = facts.tag();
+  const auto tag = facts.tag;
   const auto type = facts.attribute("type");
   const auto href = facts.attribute("href");
   const auto tabIndex = facts.attribute("tabindex");
@@ -76,7 +76,7 @@ DomElementState domElementState(const DomElementFacts& facts) {
       (tabIndex || oneOf(tag, {"button", "input", "select", "textarea", "summary"}) || link ||
        editable(contentEditable) || contentEditable == "plaintext-only");
   uint32_t flags = focusable ? PEACH_FOCUS_FOCUSABLE : 0;
-  if (facts.attribute("inert") || facts.attribute("hidden")) flags |= PEACH_FOCUS_INERT;
+  if (facts.hasAttribute("inert") || facts.hasAttribute("hidden")) flags |= PEACH_FOCUS_INERT;
   // an element taking typed input shows focus whatever the modality
   if (tag == "textarea" ||
       (tag == "input" && !oneOf(type.value_or("text"), {"checkbox", "radio", "button", "submit",
@@ -117,7 +117,7 @@ DomElementState domElementState(const DomElementFacts& facts) {
                            !(facts.capabilities & PEACH_DOM_NATIVE_CHECKBOX))));
   const uint32_t heard = facts.listen.capture | facts.listen.bubble | facts.ownListen;
   constexpr uint32_t mouse = ((1u << (PEACH_DOM_MOUSELEAVE + 1)) - 1) & ~((1u << PEACH_DOM_MOUSEDOWN) - 1);
-  state.tap = !facts.attribute("disabled") && !proxy &&
+  state.tap = !facts.hasAttribute("disabled") && !proxy &&
       (tap || (heard & (mouse | 1u << PEACH_DOM_CLICK)));
   state.hold = heard & 1u << PEACH_DOM_CONTEXTMENU;
   state.accessibility = domElementAccessibility(facts, state.tap);

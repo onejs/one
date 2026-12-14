@@ -113,6 +113,28 @@ export function FilterBar() {
 }
 ```
 
+## Paste text, images and files
+
+`UI.Input` and `UI.TextArea` take the web's `onPaste`. `event.clipboardData` lists the pasted items in clipboard order, so a paste can carry text, images and files together. `preventDefault()` keeps the field unchanged so the app can handle the paste itself. It runs for the keyboard shortcut, the Edit and context menus and accessibility paste on the web, macOS and Android. A pasted file is read only when the app reads it.
+
+```tsx fileName=components/Composer.tsx
+import * as UI from 'one/ui'
+
+export function Composer({ attach }: { attach: (files: File[]) => void }) {
+  return (
+    <UI.TextArea
+      rows={3}
+      onPaste={(event) => {
+        const files = [...event.clipboardData.files]
+        if (!files.length) return // text pastes as usual
+        event.preventDefault()
+        attach(files)
+      }}
+    />
+  )
+}
+```
+
 ## Progress and Spinner
 
 `UI.Progress` shows how far a task has got; a `value` of `null` makes it indeterminate. `UI.Spinner` shows that something is loading. It is SwiftUI's `ProgressView` on iOS and Android's `ProgressBar`, in `regular` or `large` size:

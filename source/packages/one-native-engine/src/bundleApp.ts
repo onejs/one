@@ -26,6 +26,7 @@ import {
 } from './sdkFacadeGlobals'
 import { discoverOneSdkSelectionWithDiagnostics } from './sdkSelection'
 import {
+  discoverAndroidModulePackages,
   discoverNitroPackages,
   discoverReactNativeLibraries,
   isNitroPackageFile,
@@ -203,6 +204,57 @@ export async function buildCoreAppRelease(
   return { ...release, domAssets: await dom?.build() }
 }
 
+// bundle a production AOT module graph into one tree-shaken, minified IIFE so
+// shipped bundles drop unused framework exports and per-module ESM interop helpers.
+export async function bundleReleaseAot(aot: NativeAotGraph): Promise<string> {
+  const byId = new Map(aot.modules.map((module) => [module.id, module]))
+  const result = await Bun.build({
+    entrypoints: [aot.entry],
+    target: 'browser',
+    format: 'iife',
+    minify: true,
+    define: aot.define,
+    plugins: [
+      {
+        name: 'one-release-aot',
+        setup(build) {
+          build.onResolve({ filter: /.*/ }, (args) => {
+            if (!args.importer) return { path: aot.entry, namespace: 'aot' }
+            const deps = byId.get(args.importer)?.dependencies
+            const target = deps?.[args.path] ?? deps?.['\0require:' + args.path]
+            if (!target) {
+              // dead conditional requires (e.g. stock reconciler under ONE_REACT_RUNTIME=one)
+              // are pruned from the AOT dependency map; stub them so Bun dead-code eliminates them
+              if (args.kind === 'require-call') {
+                return { path: args.path, namespace: 'aot-dead' }
+              }
+              throw new Error(
+                `Unresolved release import ${JSON.stringify(args.path)} from ${args.importer}`,
+              )
+            }
+            return { path: target, namespace: 'aot' }
+          })
+          build.onLoad({ filter: /.*/, namespace: 'aot-dead' }, (args) => ({
+            contents: `throw new Error(${JSON.stringify('Unresolved optional require: ' + args.path)});`,
+            loader: 'js',
+          }))
+          build.onLoad({ filter: /.*/, namespace: 'aot' }, (args) => {
+            const mod = byId.get(args.path)
+            if (!mod) throw new Error(`Missing release module: ${args.path}`)
+            return { contents: mod.contents, loader: mod.loader }
+          })
+        },
+      },
+    ],
+  })
+  if (!result.success) {
+    throw new AggregateError(result.logs, 'One release bundle failed')
+  }
+  const output = result.outputs[0]
+  if (!output) throw new Error('One release bundle emitted no output')
+  return output.text()
+}
+
 export function createCoreAppDevEngine(
   input: CoreAppBundleInput &
     Pick<
@@ -370,6 +422,10 @@ export async function bundleCoreApp({
     oneSdkFrameworks,
     oneSdkSelection,
     oneLinkSet,
+    androidModulePackages:
+      nativeOptions && !nativeOptions.reactNative && platform === 'android'
+        ? discoverAndroidModulePackages(inputs)
+        : [],
     nitroPackages:
       nativeOptions &&
       nativeOptions.reactNative === false &&

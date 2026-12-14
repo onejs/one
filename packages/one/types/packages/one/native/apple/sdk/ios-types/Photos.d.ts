@@ -1149,7 +1149,7 @@ export declare class PHAssetResourceManager extends SDKHandle {
      */
     requestData(resource: PHAssetResource, options: $SDK15, handler: ((arg0: ArrayBuffer) => void), completionHandler: $SDK17): number;
     /**
-     * func writeData(for resource: PHAssetResource, toFile fileURL: URL, options: PHAssetResourceRequestOptions?) async throws
+     * func writeData(for resource: PHAssetResource, toFile fileURL: URL, options: PHAssetResourceRequestOptions?, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 9.0+
      */
     writeData(resource: PHAssetResource, fileURL: string, options: $SDK15, completionHandler: $SDK17): void;
@@ -2440,12 +2440,12 @@ export declare class PHLivePhotoEditingContext extends SDKHandle {
      */
     static init(livePhotoInput: PHContentEditingInput): (PHLivePhotoEditingContext) | null;
     /**
-     * func livePhotoForPlayback(targetSize: CGSize, options: [String : Any]? = nil) async throws -> PHLivePhoto
+     * func prepareLivePhotoForPlayback(withTargetSize targetSize: CGSize, options: [String : Any]? = nil, completionHandler handler: @escaping @Sendable (PHLivePhoto?, (any Error)?) -> Void)
      * @availability iOS 10.0+
      */
     prepareLivePhotoForPlayback(targetSize: $SDK29, options: $SDK51, handler: ((arg0: (PHLivePhoto) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func saveLivePhoto(to output: PHContentEditingOutput, options: [String : Any]? = nil) async throws
+     * func saveLivePhoto(to output: PHContentEditingOutput, options: [String : Any]? = nil, completionHandler handler: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability iOS 10.0+
      */
     saveLivePhoto(output: PHContentEditingOutput, options: $SDK51, handler: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
@@ -2787,7 +2787,7 @@ export declare class PHPhotoLibrary extends SDKHandle {
      */
     static requestAuthorization(handler: $SDK58): void;
     /**
-     * class func requestAuthorization(for accessLevel: PHAccessLevel) async -> PHAuthorizationStatus
+     * class func requestAuthorization(for accessLevel: PHAccessLevel, handler: @escaping @Sendable (PHAuthorizationStatus) -> Void)
      * @availability iOS 14.0+
      */
     static requestAuthorizationForHandler(accessLevel: PHAccessLevel, handler: $SDK58): void;
@@ -2814,7 +2814,7 @@ export declare class PHPhotoLibrary extends SDKHandle {
     /** init() */
     static init(): PHPhotoLibrary;
     /**
-     * func performChanges(_ changeBlock: @escaping () -> Void) async throws
+     * func performChanges(_ changeBlock: @escaping () -> Void, completionHandler: (@Sendable (Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 8.0+
      */
     performChanges(changeBlock: (() => void), completionHandler?: (((arg0: boolean, arg1: (NativeError) | null) => void)) | null): void;

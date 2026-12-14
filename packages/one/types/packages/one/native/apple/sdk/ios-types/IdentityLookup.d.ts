@@ -304,7 +304,7 @@ export declare class ILMessageFilterExtension extends SDKHandle {
  */
 export declare class ILMessageFilterExtensionContext extends SDKHandle {
     /**
-     * func deferQueryRequestToNetwork() async throws -> ILNetworkResponse
+     * func deferQueryRequestToNetwork(completion: @escaping @Sendable (ILNetworkResponse?, (any Error)?) -> Void)
      * @availability iOS 11.0+
      */
     deferQueryRequestToNetwork(completion: ((arg0: (ILNetworkResponse) | null, arg1: (NativeError) | null) => void)): void;

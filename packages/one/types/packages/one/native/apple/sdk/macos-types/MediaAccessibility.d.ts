@@ -160,7 +160,7 @@ export declare class MAMusicHapticsManager extends SDKHandle {
      */
     addStatusObserver(statusHandler: ((arg0: string, arg1: boolean) => void)): (SDKHandle) | null;
     /**
-     * func isHapticTrackAvailable(forMediaMatching internationalStandardRecordingCode: String) async -> Bool
+     * func checkHapticTrackAvailabilityForMedia(matchingCode internationalStandardRecordingCode: String, completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability macOS 15.0+
      */
     checkHapticTrackAvailabilityForMedia(internationalStandardRecordingCode: string, completionHandler?: (((arg0: boolean) => void)) | null): void;

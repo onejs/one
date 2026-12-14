@@ -1,12 +1,12 @@
 import { MacSplitContainer } from '@one/runtime/macos/split-container'
 import { useMacWindowLayoutWidth } from '@one/runtime/macos/window-root'
-import { use, useContext, useLayoutEffect, useMemo, type ReactNode } from 'react'
+import { use, useContext, useLayoutEffect } from 'react'
 import { AppKitNavigatorScreens, AppKitStackHost, headerItems } from './macStackHost'
 import { MacTabsSplitContext } from './macTabsHost'
 import { useAppRuntime } from './routeContext'
 import { useRouteScope } from './routeRenderContext'
 import { SafeAreaFrameContext } from './safeArea'
-import { SplitHostContext, type SplitHostProps } from './Split'
+import { LayoutSplit, type SplitHostProps, type SplitProps } from './Split'
 import { compactWindowWidth } from './windowCompact'
 import type { MacToolbarItem } from '@one/runtime/macos/toolbar-record'
 
@@ -102,10 +102,14 @@ function AppKitSplitHost(props: SplitHostProps) {
   )
 }
 
-export function AppKitSplitProvider({ children }: { children: ReactNode }) {
+export function AppKitSplit(props: SplitProps) {
   const layoutWidth = useMacWindowLayoutWidth()
   const width = layoutWidth ?? use(SafeAreaFrameContext)?.width ?? 0
-  const collapsed = width < compactWindowWidth
-  const value = useMemo(() => ({ Host: AppKitSplitHost, collapsed }), [collapsed])
-  return <SplitHostContext value={value}>{children}</SplitHostContext>
+  return (
+    <LayoutSplit
+      {...props}
+      Host={AppKitSplitHost}
+      collapsed={width < compactWindowWidth}
+    />
+  )
 }

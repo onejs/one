@@ -10,12 +10,12 @@ type $SDK3 = ((arg0: (SFSafariWindow) | null) => void);
  */
 export declare class SFContentBlockerManager extends SDKHandle {
     /**
-     * class func stateOfContentBlocker(withIdentifier identifier: String) async throws -> SFContentBlockerState
+     * class func getStateOfContentBlocker(withIdentifier identifier: String, completionHandler: @escaping @Sendable (SFContentBlockerState?, (any Error)?) -> Void)
      * @availability macOS 10.12+
      */
     static getStateOfContentBlocker(identifier: string, completionHandler: ((arg0: (SFContentBlockerState) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * class func reloadContentBlocker(withIdentifier identifier: String) async throws
+     * class func reloadContentBlocker(withIdentifier identifier: String, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability macOS 10.12+
      */
     static reloadContentBlocker(identifier: string, completionHandler?: $SDK1): void;
@@ -64,27 +64,27 @@ export declare const SFErrorCode: {
  */
 export declare class SFSafariApplication extends SDKHandle {
     /**
-     * class func dispatchMessage(withName messageName: String, toExtensionWithIdentifier identifier: String, userInfo: [String : Any]? = nil) async throws
+     * class func dispatchMessage(withName messageName: String, toExtensionWithIdentifier identifier: String, userInfo: [String : Any]? = nil, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability macOS 10.12+
      */
     static dispatchMessage(messageName: string, identifier: string, userInfo?: $SDK2, completionHandler?: $SDK1): void;
     /**
-     * class func activeWindow() async -> SFSafariWindow?
+     * class func getActiveWindow(completionHandler: @escaping @Sendable (SFSafariWindow?) -> Void)
      * @availability macOS 10.12+
      */
     static getActiveWindow(completionHandler: $SDK3): void;
     /**
-     * class func allWindows() async -> [SFSafariWindow]
+     * class func getAllWindows(completionHandler: @escaping @Sendable ([SFSafariWindow]) -> Void)
      * @availability macOS 10.14+
      */
     static getAllWindows(completionHandler: ((arg0: Array<SFSafariWindow>) => void)): void;
     /**
-     * class func hostApplication() async -> NSRunningApplication
+     * class func getHostApplication(completionHandler: @escaping @Sendable (NSRunningApplication) -> Void)
      * @availability macOS 10.13+
      */
     static getHostApplication(completionHandler: ((arg0: _AppKit_NSRunningApplication) => void)): void;
     /**
-     * class func openWindow(with url: URL) async -> SFSafariWindow?
+     * class func openWindow(with url: URL, completionHandler: (@Sendable (SFSafariWindow?) -> Void)? = nil)
      * @availability macOS 10.12+
      */
     static openWindow(url: string, completionHandler?: (((arg0: (SFSafariWindow) | null) => void)) | null): void;
@@ -94,7 +94,7 @@ export declare class SFSafariApplication extends SDKHandle {
      */
     static setToolbarItemsNeedUpdate(): void;
     /**
-     * class func showPreferencesForExtension(withIdentifier identifier: String) async throws
+     * class func showPreferencesForExtension(withIdentifier identifier: String, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability macOS 10.12+
      */
     static showPreferencesForExtension(identifier: string, completionHandler?: $SDK1): void;
@@ -109,7 +109,7 @@ export declare class SFSafariApplication extends SDKHandle {
  */
 export declare class SFSafariExtension extends SDKHandle {
     /**
-     * class func baseURI() async -> URL?
+     * class func getBaseURI(completionHandler: @escaping @Sendable (URL?) -> Void)
      * @availability macOS 10.14+
      */
     static getBaseURI(completionHandler: ((arg0: (string) | null) => void)): void;
@@ -179,7 +179,7 @@ export interface SFSafariExtensionHandling {
  */
 export declare class SFSafariExtensionManager extends SDKHandle {
     /**
-     * class func stateOfSafariExtension(withIdentifier identifier: String) async throws -> SFSafariExtensionState
+     * class func getStateOfSafariExtension(withIdentifier identifier: String, completionHandler: @escaping @MainActor @Sendable (SFSafariExtensionState?, (any Error)?) -> Void)
      * @availability macOS 10.12+
      */
     static getStateOfSafariExtension(identifier: string, completionHandler: ((arg0: (SFSafariExtensionState) | null, arg1: (NativeError) | null) => void)): void;
@@ -240,17 +240,17 @@ export declare class SFSafariPage extends SDKHandle {
      */
     dispatchMessageToScript(messageName: string, userInfo?: $SDK2): void;
     /**
-     * func containingTab() async -> SFSafariTab
+     * func getContainingTab(completionHandler: @escaping @Sendable (SFSafariTab) -> Void)
      * @availability macOS 10.14+
      */
     getContainingTab(completionHandler: ((arg0: SFSafariTab) => void)): void;
     /**
-     * func properties() async -> SFSafariPageProperties?
+     * func getPropertiesWithCompletionHandler(_ completionHandler: @escaping @Sendable (SFSafariPageProperties?) -> Void)
      * @availability macOS 10.12+
      */
     getPropertiesWithCompletionHandler(completionHandler: ((arg0: (SFSafariPageProperties) | null) => void)): void;
     /**
-     * func screenshotOfVisibleArea() async -> NSImage?
+     * func getScreenshotOfVisibleArea(completionHandler: @escaping @Sendable (NSImage?) -> Void)
      * @availability macOS 10.14+
      */
     getScreenshotOfVisibleArea(completionHandler: ((arg0: (_AppKit_NSImage) | null) => void)): void;
@@ -323,7 +323,7 @@ export type SFSafariSettingsError = "notAllowed" | "failed";
  */
 export declare class SFSafariTab extends SDKHandle {
     /**
-     * func activate() async
+     * func activate(completionHandler: (@Sendable () -> Void)? = nil)
      * @availability macOS 10.12+
      */
     activate(completionHandler?: ((() => void)) | null): void;
@@ -333,17 +333,17 @@ export declare class SFSafariTab extends SDKHandle {
      */
     close(): void;
     /**
-     * func activePage() async -> SFSafariPage?
+     * func getActivePage(completionHandler: @escaping @Sendable (SFSafariPage?) -> Void)
      * @availability macOS 10.12+
      */
     getActivePage(completionHandler: ((arg0: (SFSafariPage) | null) => void)): void;
     /**
-     * func containingWindow() async -> SFSafariWindow?
+     * func getContainingWindow(completionHandler: @escaping @Sendable (SFSafariWindow?) -> Void)
      * @availability macOS 10.14+
      */
     getContainingWindow(completionHandler: $SDK3): void;
     /**
-     * func pages() async -> [SFSafariPage]?
+     * func getPagesWithCompletionHandler(_ completionHandler: @escaping @Sendable ([SFSafariPage]?) -> Void)
      * @availability macOS 10.12+
      */
     getPagesWithCompletionHandler(completionHandler: ((arg0: (Array<SFSafariPage>) | null) => void)): void;
@@ -409,22 +409,22 @@ export declare class SFSafariWindow extends SDKHandle {
      */
     close(): void;
     /**
-     * func activeTab() async -> SFSafariTab?
+     * func getActiveTab(completionHandler: @escaping @Sendable (SFSafariTab?) -> Void)
      * @availability macOS 10.12+
      */
     getActiveTab(completionHandler: ((arg0: (SFSafariTab) | null) => void)): void;
     /**
-     * func allTabs() async -> [SFSafariTab]
+     * func getAllTabs(completionHandler: @escaping @Sendable ([SFSafariTab]) -> Void)
      * @availability macOS 10.14+
      */
     getAllTabs(completionHandler: ((arg0: Array<SFSafariTab>) => void)): void;
     /**
-     * func toolbarItem() async -> SFSafariToolbarItem?
+     * func getToolbarItem(completionHandler: @escaping @Sendable (SFSafariToolbarItem?) -> Void)
      * @availability macOS 10.12+
      */
     getToolbarItem(completionHandler: ((arg0: (SFSafariToolbarItem) | null) => void)): void;
     /**
-     * func openTab(with url: URL, makeActiveIfPossible activateTab: Bool) async -> SFSafariTab?
+     * func openTab(with url: URL, makeActiveIfPossible activateTab: Bool, completionHandler: (@Sendable (SFSafariTab?) -> Void)? = nil)
      * @availability macOS 10.12+
      */
     openTab(url: string, activateTab: boolean, completionHandler?: (((arg0: (SFSafariTab) | null) => void)) | null): void;

@@ -60,6 +60,8 @@ static FILE* testFrameLog() {
 @property(nonatomic) BOOL flushingResizeDrag;
 @property(nonatomic) BOOL geometryPending;
 @property(nonatomic) BOOL awaitingClose;
+// the root a left press went down in, which gets that press's drags and release
+@property(nonatomic, weak) PeachMacRoot* pressRoot;
 // only transparent-background windows have an arbitrary alpha silhouette whose shadow changes per frame
 @property(nonatomic) BOOL dynamicShadow;
 // the app's display link has drawn this window
@@ -192,7 +194,10 @@ static NSArray<NSString*>* extractDroppablePaths(NSPasteboard* pasteboard) {
   NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
   peach_input_pointer(_runtime.core, _runtime.surface, phase, 1,
       point.x + _coreOrigin.x, point.y + _coreOrigin.y, event.timestamp * 1000);
-  if (phase == PEACH_POINTER_DOWN) [self focusDrawingSelection];
+  if (phase == PEACH_POINTER_DOWN) {
+    if ([self.window isKindOfClass:PeachMacWindow.class]) static_cast<PeachMacWindow*>(self.window).pressRoot = self;
+    [self focusDrawingSelection];
+  }
   if (_runtime.wake) _runtime.wake();
 }
 - (void)mouseDown:(NSEvent*)event {
@@ -287,7 +292,6 @@ static NSTextField* toolbarTitleField(NSView* view) {
 
 @implementation PeachMacWindow {
   BOOL _shadowed;
-  BOOL _titlebarNoDrag;
   NSEvent* _pendingResizeDrag;
   NSView* _resizeZoomMenu;
   __weak NSButton* _resizeZoomButton;
@@ -507,31 +511,34 @@ static NSView* zoomMenuBridge(NSButton* button) {
 - (void)sendEvent:(NSEvent*)event {
   os_signpost_event_emit(peachMacTrace(), OS_SIGNPOST_ID_EXCLUSIVE, "Input", "%lu %.3f", (unsigned long)event.type,
     (CACurrentMediaTime() - event.timestamp) * 1000);
-  if (_liveResizing && _linked && event.type == NSEventTypeLeftMouseDragged) {
+  const NSEventType type = event.type;
+  if (_liveResizing && _linked && type == NSEventTypeLeftMouseDragged) {
     _pendingResizeDrag = event;
     [self wake];
     return;
   }
-  if (event.type == NSEventTypeLeftMouseUp || event.type == NSEventTypeFlagsChanged)
-    [self flushResizeDrag];
-  if (_root && _runtime) {
-    const NSEventType type = event.type;
-    if (type == NSEventTypeLeftMouseDown) {
-      const NSPoint point = [_root convertPoint:event.locationInWindow fromView:nil];
-      const CGFloat titlebarTop = MAX(_root.safeAreaInsets.top, NSHeight(self.frame) - NSMaxY(self.contentLayoutRect));
-      if (point.y >= 0 && point.y < titlebarTop &&
-          peach_mount_app_region_at(_runtime.core, _runtime.surface, point.x, point.y) == PEACH_ENUM_appRegion_no_drag) {
-        if (!self.isKeyWindow) [self makeKeyAndOrderFront:nil];
-        _titlebarNoDrag = YES;
-        [_root pointer:event phase:PEACH_POINTER_DOWN];
-        return;
-      }
-    } else if (_titlebarNoDrag && type == NSEventTypeLeftMouseDragged) {
-      [_root pointer:event phase:PEACH_POINTER_MOVE];
+  if (type == NSEventTypeLeftMouseUp || type == NSEventTypeFlagsChanged) [self flushResizeDrag];
+  if (type == NSEventTypeLeftMouseDown) _pressRoot = nil;
+  // appkit sends a release to the view the press went down in, which the mount may have
+  // moved since (an :active transform reparents a clipped view), so the root takes it here
+  if (PeachMacRoot* root = _pressRoot) {
+    if (type == NSEventTypeLeftMouseDragged) {
+      [root pointer:event phase:PEACH_POINTER_MOVE];
       return;
-    } else if (_titlebarNoDrag && type == NSEventTypeLeftMouseUp) {
-      _titlebarNoDrag = NO;
-      [_root pointer:event phase:PEACH_POINTER_UP];
+    }
+    if (type == NSEventTypeLeftMouseUp) {
+      _pressRoot = nil;
+      [root pointer:event phase:PEACH_POINTER_UP];
+      return;
+    }
+  }
+  if (_root && _runtime && type == NSEventTypeLeftMouseDown) {
+    const NSPoint point = [_root convertPoint:event.locationInWindow fromView:nil];
+    const CGFloat titlebarTop = MAX(_root.safeAreaInsets.top, NSHeight(self.frame) - NSMaxY(self.contentLayoutRect));
+    if (point.y >= 0 && point.y < titlebarTop &&
+        peach_mount_app_region_at(_runtime.core, _runtime.surface, point.x, point.y) == PEACH_ENUM_appRegion_no_drag) {
+      if (!self.isKeyWindow) [self makeKeyAndOrderFront:nil];
+      [_root pointer:event phase:PEACH_POINTER_DOWN];
       return;
     }
   }

@@ -55,22 +55,22 @@ export declare class GKAccessPoint extends SDKHandle {
     /** init() */
     static init(): GKAccessPoint;
     /**
-     * func triggerForArcade() async
+     * func triggerForArcade(handler: (@Sendable () -> Void)? = nil)
      * @availability iOS 26.2+
      */
     triggerForArcade(handler?: ((() => void)) | null): void;
     /**
-     * func triggerForChallenges() async
+     * func triggerForChallenges(handler: (@Sendable () -> Void)? = nil)
      * @availability iOS 26.0+
      */
     triggerForChallenges(handler?: ((() => void)) | null): void;
     /**
-     * func triggerForFriending() async
+     * func triggerForFriending(handler: (@Sendable () -> Void)? = nil)
      * @availability iOS 26.0+
      */
     triggerForFriending(handler?: ((() => void)) | null): void;
     /**
-     * func triggerForPlayTogether() async
+     * func triggerForPlayTogether(handler: (@Sendable () -> Void)? = nil)
      * @availability iOS 26.0+
      */
     triggerForPlayTogether(handler?: ((() => void)) | null): void;
@@ -80,17 +80,17 @@ export declare class GKAccessPoint extends SDKHandle {
      */
     triggerAchievementIDHandler(achievementID: string, handler?: ((() => void)) | null): void;
     /**
-     * func trigger(challengeDefinitionID: String) async
+     * func trigger(challengeDefinitionID: String, handler: (@Sendable () -> Void)? = nil)
      * @availability iOS 26.0+
      */
     triggerChallengeDefinitionIDHandler(challengeDefinitionID: string, handler?: ((() => void)) | null): void;
     /**
-     * func trigger(gameActivity: GKGameActivity) async
+     * func trigger(gameActivity: GKGameActivity, handler: (@Sendable () -> Void)? = nil)
      * @availability iOS 26.0+
      */
     triggerGameActivityHandler53451(gameActivity: GKGameActivity, handler?: ((() => void)) | null): void;
     /**
-     * func trigger(gameActivityDefinitionID: String) async
+     * func trigger(gameActivityDefinitionID: String, handler: (@Sendable () -> Void)? = nil)
      * @availability iOS 26.0+
      */
     triggerGameActivityDefinitionIDHandler47507(gameActivityDefinitionID: string, handler?: ((() => void)) | null): void;
@@ -196,23 +196,23 @@ export declare const GKAccessPoint_Location: {
  */
 export declare class GKAchievement extends SDKHandle {
     /**
-     * class func loadAchievements() async throws -> [GKAchievement]
+     * class func loadAchievements(completionHandler: (@Sendable ([GKAchievement]?, (any Error)?) -> Void)? = nil)
      * @availability iOS 4.1+
      */
     static loadAchievements(completionHandler?: (((arg0: (Array<GKAchievement>) | null, arg1: (NativeError) | null) => void)) | null): void;
     /**
-     * class func report(_ achievements: [GKAchievement]) async throws
+     * class func report(_ achievements: [GKAchievement], withCompletionHandler completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 6.0+
      */
     static reportWithCompletionHandler(achievements: Array<GKAchievement>, completionHandler?: $SDK3): void;
     /**
-     * class func report(_ achievements: [GKAchievement], withEligibleChallenges challenges: [GKChallenge]) async throws
+     * class func report(_ achievements: [GKAchievement], withEligibleChallenges challenges: [GKChallenge], withCompletionHandler completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 7.0+
      * @deprecated iOS 26.0
      */
     static reportWithEligibleChallengesWithCompletionHandler(achievements: Array<GKAchievement>, challenges: Array<GKChallenge>, completionHandler?: $SDK3): void;
     /**
-     * class func resetAchievements() async throws
+     * class func resetAchievements(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 4.1+
      */
     static resetAchievements(completionHandler?: $SDK3): void;
@@ -257,7 +257,7 @@ export declare class GKAchievement extends SDKHandle {
      */
     selectChallengeablePlayerIDs(playerIDs?: (Array<string>) | null, completionHandler?: $SDK7): void;
     /**
-     * func selectChallengeablePlayers(_ players: [GKPlayer]) async throws -> [GKPlayer]
+     * func selectChallengeablePlayers(_ players: [GKPlayer], withCompletionHandler completionHandler: (@Sendable ([GKPlayer]?, (any Error)?) -> Void)? = nil)
      * @availability iOS 8.0+
      * @deprecated iOS 26.0
      */
@@ -322,7 +322,7 @@ export declare class GKAchievement extends SDKHandle {
  */
 export declare class GKChallenge extends SDKHandle {
     /**
-     * class func loadReceivedChallenges() async throws -> [GKChallenge]
+     * class func loadReceivedChallenges(completionHandler: (@Sendable ([GKChallenge]?, (any Error)?) -> Void)? = nil)
      * @availability iOS 6.0+
      * @deprecated iOS 26.0
      */
@@ -438,7 +438,7 @@ export declare class GKAchievementDescription extends SDKHandle {
     /** class func incompleteAchievementImage() -> UIImage */
     static incompleteAchievementImage(): _UIKit_UIImage;
     /**
-     * class func loadAchievementDescriptions() async throws -> [GKAchievementDescription]
+     * class func loadAchievementDescriptions(completionHandler: (@Sendable ([GKAchievementDescription]?, (any Error)?) -> Void)? = nil)
      * @availability iOS 4.1+
      */
     static loadAchievementDescriptions(completionHandler?: (((arg0: (Array<GKAchievementDescription>) | null, arg1: (NativeError) | null) => void)) | null): void;
@@ -446,7 +446,7 @@ export declare class GKAchievementDescription extends SDKHandle {
     static placeholderCompletedAchievementImage(): _UIKit_UIImage;
     /** init() */
     static init(): GKAchievementDescription;
-    /** func loadImage() async throws -> UIImage */
+    /** func loadImage(completionHandler: (@Sendable (UIImage?, (any Error)?) -> Void)? = nil) */
     loadImage(completionHandler?: $SDK12): void;
     /**
      * var achievedDescription: String { get }
@@ -571,19 +571,19 @@ export type GKChallengeComposeHandler = ((arg0: _UIKit_UIViewController, arg1: b
  */
 export declare class GKChallengeDefinition extends SDKHandle {
     /**
-     * class var all: [GKChallengeDefinition] { get async throws }
+     * class func loadChallengeDefinitions(completionHandler: @escaping @Sendable ([GKChallengeDefinition]?, (any Error)?) -> Void)
      * @availability iOS 26.0+
      */
     static loadChallengeDefinitions(completionHandler: ((arg0: (Array<GKChallengeDefinition>) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * var hasActiveChallenges: Bool { get async throws }
+     * func hasActiveChallenges(completionHandler: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability iOS 26.0+
      */
     hasActiveChallenges(completionHandler: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
     /** init() */
     static init(): GKChallengeDefinition;
     /**
-     * var image: UIImage? { get async throws }
+     * func loadImage(completionHandler: @escaping @Sendable (UIImage?, (any Error)?) -> Void)
      * @availability iOS 26.0+
      */
     loadImage(completionHandler: $SDK17): void;
@@ -695,7 +695,7 @@ declare const GKCloudPlayer_base: Omit<typeof GKBasePlayer, "init" | "prototype"
  */
 export declare class GKCloudPlayer extends GKCloudPlayer_base {
     /**
-     * class func currentSignedInPlayer(forContainer containerName: String?) async throws -> GKCloudPlayer
+     * class func getCurrentSignedInPlayer(forContainer containerName: String?, completionHandler handler: @escaping @Sendable (GKCloudPlayer?, (any Error)?) -> Void)
      * @availability iOS 10.0+
      * @deprecated iOS 12.0
      */
@@ -1048,7 +1048,7 @@ export declare const GKFriendsAuthorizationStatus: {
  */
 export declare class GKGameActivity extends SDKHandle {
     /**
-     * class var hasPendingGameActivities: Bool { get async }
+     * class func checkPendingGameActivityExistence(completionHandler: @escaping @Sendable (Bool) -> Void)
      * @availability iOS 26.0+
      */
     static checkPendingGameActivityExistence(completionHandler: ((arg0: boolean) => void)): void;
@@ -1078,12 +1078,12 @@ export declare class GKGameActivity extends SDKHandle {
      */
     end(): void;
     /**
-     * func findMatch() async throws -> GKMatch
+     * func findMatch(completionHandler: @escaping @Sendable (GKMatch?, (any Error)?) -> Void)
      * @availability iOS 26.0+
      */
     findMatch(completionHandler: ((arg0: (GKMatch) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func findPlayersForHostedMatch() async throws -> [GKPlayer]
+     * func findPlayersForHostedMatch(completionHandler: @escaping @Sendable ([GKPlayer]?, (any Error)?) -> Void)
      * @availability iOS 26.0+
      */
     findPlayersForHostedMatch(completionHandler: $SDK23): void;
@@ -1256,27 +1256,27 @@ export declare const GKGameActivity_State: {
  */
 export declare class GKGameActivityDefinition extends SDKHandle {
     /**
-     * class var all: [GKGameActivityDefinition] { get async throws }
+     * class func loadGameActivityDefinitions(completionHandler: @escaping @Sendable ([GKGameActivityDefinition]?, (any Error)?) -> Void)
      * @availability iOS 26.0+
      */
     static loadGameActivityDefinitionsCompletionHandler(completionHandler: $SDK26): void;
     /**
-     * class func loadGameActivityDefinitions(IDs activityDefinitionIDs: [String]?) async throws -> [GKGameActivityDefinition]
+     * class func loadGameActivityDefinitions(IDs activityDefinitionIDs: [String]?, completionHandler: @escaping @Sendable ([GKGameActivityDefinition]?, (any Error)?) -> Void)
      * @availability iOS 26.0+
      */
     static loadGameActivityDefinitionsIDsCompletionHandler(activityDefinitionIDs: (Array<string>) | null, completionHandler: $SDK26): void;
     /**
-     * var achievementDescriptions: [GKAchievementDescription] { get async throws }
+     * func loadAchievementDescriptions(completionHandler: @escaping @Sendable ([GKAchievementDescription]?, (any Error)?) -> Void)
      * @availability iOS 26.0+
      */
     loadAchievementDescriptions(completionHandler: ((arg0: (Array<GKAchievementDescription>) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * var image: UIImage? { get async throws }
+     * func loadImage(completionHandler: @escaping @Sendable (UIImage?, (any Error)?) -> Void)
      * @availability iOS 26.0+
      */
     loadImage(completionHandler: $SDK17): void;
     /**
-     * var leaderboards: [GKLeaderboard] { get async throws }
+     * func loadLeaderboards(completionHandler: @escaping @Sendable ([GKLeaderboard]?, (any Error)?) -> Void)
      * @availability iOS 26.0+
      */
     loadLeaderboards(completionHandler: $SDK28): void;
@@ -1482,19 +1482,19 @@ export declare class GKGameSession extends SDKHandle {
      */
     static add(listener: $SDK30): void;
     /**
-     * class func createSession(inContainer containerName: String?, withTitle title: String, maxConnectedPlayers maxPlayers: Int) async throws -> GKGameSession
+     * class func createSession(inContainer containerName: String?, withTitle title: String, maxConnectedPlayers maxPlayers: Int, completionHandler: @escaping @Sendable (GKGameSession?, (any Error)?) -> Void)
      * @availability iOS 10.0+
      * @deprecated iOS 12.0
      */
     static createSession(containerName: (string) | null, title: string, maxPlayers: number, completionHandler: $SDK31): void;
     /**
-     * class func load(withIdentifier identifier: String) async throws -> GKGameSession
+     * class func load(withIdentifier identifier: String, completionHandler: @escaping @Sendable (GKGameSession?, (any Error)?) -> Void)
      * @availability iOS 10.0+
      * @deprecated iOS 12.0
      */
     static load(identifier: string, completionHandler: $SDK31): void;
     /**
-     * class func loadSessions(inContainer containerName: String?) async throws -> [GKGameSession]
+     * class func loadSessions(inContainer containerName: String?, completionHandler: @escaping @Sendable ([GKGameSession]?, (any Error)?) -> Void)
      * @availability iOS 10.0+
      * @deprecated iOS 12.0
      */
@@ -1506,19 +1506,19 @@ export declare class GKGameSession extends SDKHandle {
      */
     static removeListener(listener: $SDK30): void;
     /**
-     * class func remove(withIdentifier identifier: String) async throws
+     * class func remove(withIdentifier identifier: String, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 10.0+
      * @deprecated iOS 12.0
      */
     static removeWithIdentifierCompletionHandler(identifier: string, completionHandler: $SDK33): void;
     /**
-     * func clearBadge(for players: [GKCloudPlayer]) async throws
+     * func clearBadge(for players: [GKCloudPlayer], completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 10.0+
      * @deprecated iOS 12.0
      */
     clearBadge(players: Array<GKCloudPlayer>, completionHandler: $SDK33): void;
     /**
-     * func shareURL() async throws -> URL
+     * func getShareURL(completionHandler: @escaping @Sendable (URL?, (any Error)?) -> Void)
      * @availability iOS 10.0+
      * @deprecated iOS 12.0
      */
@@ -1526,7 +1526,7 @@ export declare class GKGameSession extends SDKHandle {
     /** init() */
     static init(): GKGameSession;
     /**
-     * func loadData() async throws -> Data
+     * func loadData(completionHandler: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability iOS 10.0+
      * @deprecated iOS 12.0
      */
@@ -1544,19 +1544,19 @@ export declare class GKGameSession extends SDKHandle {
      */
     save(data: ArrayBuffer, completionHandler: $SDK35): void;
     /**
-     * func send(_ data: Data, with transport: GKTransportType) async throws
+     * func send(_ data: Data, with transport: GKTransportType, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 10.0+
      * @deprecated iOS 12.0
      */
     send(data: ArrayBuffer, transport: GKTransportType, completionHandler: $SDK33): void;
     /**
-     * func sendMessage(withLocalizedFormatKey key: String, arguments: [String], data: Data?, to players: [GKCloudPlayer], badgePlayers: Bool) async throws
+     * func sendMessage(withLocalizedFormatKey key: String, arguments: [String], data: Data?, to players: [GKCloudPlayer], badgePlayers: Bool, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 10.0+
      * @deprecated iOS 12.0
      */
     sendMessage(key: string, arguments_: Array<string>, data: (ArrayBuffer) | null, players: Array<GKCloudPlayer>, badgePlayers: boolean, completionHandler: $SDK33): void;
     /**
-     * func setConnectionState(_ state: GKConnectionState) async throws
+     * func setConnectionState(_ state: GKConnectionState, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 10.0+
      * @deprecated iOS 12.0
      */
@@ -1920,18 +1920,18 @@ export declare const GKInviteRecipientResponse: {
  */
 export declare class GKLeaderboard extends SDKHandle {
     /**
-     * class func loadLeaderboards() async throws -> [GKLeaderboard]
+     * class func loadLeaderboards(completionHandler: (@Sendable ([GKLeaderboard]?, (any Error)?) -> Void)? = nil)
      * @availability iOS 6.0+
      * @deprecated iOS 14.0
      */
     static loadLeaderboardsCompletionHandler(completionHandler?: $SDK36): void;
     /**
-     * class func loadLeaderboards(IDs leaderboardIDs: [String]?) async throws -> [GKLeaderboard]
+     * class func loadLeaderboards(IDs leaderboardIDs: [String]?, completionHandler: @escaping @Sendable ([GKLeaderboard]?, (any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     static loadLeaderboardsIDsCompletionHandler(leaderboardIDs: (Array<string>) | null, completionHandler: $SDK28): void;
     /**
-     * class func submitScore(_ score: Int, context: Int, player: GKPlayer, leaderboardIDs: [String]) async throws
+     * class func submitScore(_ score: Int, context: Int, player: GKPlayer, leaderboardIDs: [String], completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     static submitScoreContextPlayerLeaderboardIDsCompletionHandler(score: number, context: number, player: GKPlayer, leaderboardIDs: Array<string>, completionHandler: $SDK33): void;
@@ -1948,22 +1948,22 @@ export declare class GKLeaderboard extends SDKHandle {
      */
     static initPlayers(players: Array<GKPlayer>): GKLeaderboard;
     /**
-     * func loadEntries(for playerScope: GKLeaderboard.PlayerScope, timeScope: GKLeaderboard.TimeScope, range: NSRange) async throws -> (GKLeaderboard.Entry?, [GKLeaderboard.Entry], Int)
+     * func loadEntries(for playerScope: GKLeaderboard.PlayerScope, timeScope: GKLeaderboard.TimeScope, range: NSRange, completionHandler: @escaping @Sendable (GKLeaderboard.Entry?, [GKLeaderboard.Entry]?, Int, (any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     loadEntriesForTimeScopeRangeCompletionHandler(playerScope: GKLeaderboard_PlayerScope, timeScope: GKLeaderboard_TimeScope, range: SDKHandle, completionHandler: ((arg0: (GKLeaderboard_Entry) | null, arg1: (Array<GKLeaderboard_Entry>) | null, arg2: number, arg3: (NativeError) | null) => void)): void;
     /**
-     * func loadEntries(for players: [GKPlayer], timeScope: GKLeaderboard.TimeScope) async throws -> (GKLeaderboard.Entry?, [GKLeaderboard.Entry])
+     * func loadEntries(for players: [GKPlayer], timeScope: GKLeaderboard.TimeScope, completionHandler: @escaping @Sendable (GKLeaderboard.Entry?, [GKLeaderboard.Entry]?, (any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     loadEntriesForTimeScopeCompletionHandler(players: Array<GKPlayer>, timeScope: GKLeaderboard_TimeScope, completionHandler: ((arg0: (GKLeaderboard_Entry) | null, arg1: (Array<GKLeaderboard_Entry>) | null, arg2: (NativeError) | null) => void)): void;
     /**
-     * func loadImage() async throws -> UIImage
+     * func loadImage(completionHandler: (@Sendable (UIImage?, (any Error)?) -> Void)? = nil)
      * @availability iOS 7.0+
      */
     loadImage(completionHandler?: $SDK12): void;
     /**
-     * func loadPreviousOccurrence() async throws -> GKLeaderboard?
+     * func loadPreviousOccurrence(completionHandler: @escaping @Sendable (GKLeaderboard?, (any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     loadPreviousOccurrence(completionHandler: ((arg0: (GKLeaderboard) | null, arg1: (NativeError) | null) => void)): void;
@@ -1974,7 +1974,7 @@ export declare class GKLeaderboard extends SDKHandle {
      */
     loadScores(completionHandler?: (((arg0: (Array<GKScore>) | null, arg1: (NativeError) | null) => void)) | null): void;
     /**
-     * func submitScore(_ score: Int, context: Int, player: GKPlayer) async throws
+     * func submitScore(_ score: Int, context: Int, player: GKPlayer, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     submitScoreContextPlayerCompletionHandler(score: number, context: number, player: GKPlayer, completionHandler: $SDK33): void;
@@ -2261,19 +2261,19 @@ export declare class GKLeaderboardScore extends SDKHandle {
  */
 export declare class GKLeaderboardSet extends SDKHandle {
     /**
-     * class func loadLeaderboardSets() async throws -> [GKLeaderboardSet]
+     * class func loadLeaderboardSets(completionHandler: (@Sendable ([GKLeaderboardSet]?, (any Error)?) -> Void)? = nil)
      * @availability iOS 7.0+
      */
     static loadLeaderboardSets(completionHandler?: (((arg0: (Array<GKLeaderboardSet>) | null, arg1: (NativeError) | null) => void)) | null): void;
     /** init() */
     static init(): GKLeaderboardSet;
     /**
-     * func loadImage() async throws -> UIImage
+     * func loadImage(completionHandler: (@Sendable (UIImage?, (any Error)?) -> Void)? = nil)
      * @availability iOS 7.0+
      */
     loadImage(completionHandler?: $SDK12): void;
     /**
-     * func loadLeaderboards() async throws -> [GKLeaderboard]
+     * func loadLeaderboards(completionHandler: (@Sendable ([GKLeaderboard]?, (any Error)?) -> Void)? = nil)
      * @availability iOS 7.0+
      * @deprecated iOS 14.0
      */
@@ -2329,7 +2329,7 @@ export declare class GKPlayer extends GKPlayer_base {
     /** init() */
     static init(): GKPlayer;
     /**
-     * func loadPhoto(for size: GKPlayer.PhotoSize) async throws -> UIImage
+     * func loadPhoto(for size: GKPlayer.PhotoSize, withCompletionHandler completionHandler: (@Sendable (UIImage?, (any Error)?) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     loadPhoto(size: GKPlayer_PhotoSize, completionHandler?: $SDK12): void;
@@ -2408,22 +2408,22 @@ export declare class GKLocalPlayer extends GKLocalPlayer_base {
      */
     static get local(): GKLocalPlayer;
     /**
-     * func deleteSavedGames(withName name: String) async throws
+     * func deleteSavedGames(withName name: String, completionHandler handler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 8.0+
      */
     deleteSavedGames(name: string, handler?: $SDK3): void;
     /**
-     * func fetchItemsForIdentityVerificationSignature() async throws -> (URL, Data, Data, UInt64)
+     * func fetchItems(forIdentityVerificationSignature completionHandler: (@Sendable (URL?, Data?, Data?, UInt64, (any Error)?) -> Void)? = nil)
      * @availability iOS 13.5+
      */
     fetchItems(completionHandler?: $SDK43): void;
     /**
-     * func fetchSavedGames() async throws -> [GKSavedGame]
+     * func fetchSavedGames(completionHandler handler: (@Sendable ([GKSavedGame]?, (any Error)?) -> Void)? = nil)
      * @availability iOS 8.0+
      */
     fetchSavedGames(handler?: $SDK44): void;
     /**
-     * func generateIdentityVerificationSignature() async throws -> (URL, Data, Data, UInt64)
+     * func generateIdentityVerificationSignature(completionHandler: (@Sendable (URL?, Data?, Data?, UInt64, (any Error)?) -> Void)? = nil)
      * @availability iOS 7.0+
      * @deprecated iOS 13.5
      */
@@ -2431,12 +2431,12 @@ export declare class GKLocalPlayer extends GKLocalPlayer_base {
     /** init() */
     static init(): GKLocalPlayer;
     /**
-     * func loadChallengableFriends() async throws -> [GKPlayer]
+     * func loadChallengableFriends(completionHandler: (@Sendable ([GKPlayer]?, (any Error)?) -> Void)? = nil)
      * @availability iOS 4.1+
      */
     loadChallengableFriends(completionHandler?: $SDK8): void;
     /**
-     * func loadDefaultLeaderboardIdentifier() async throws -> String
+     * func loadDefaultLeaderboardIdentifier(completionHandler: (@Sendable (String?, (any Error)?) -> Void)? = nil)
      * @availability iOS 7.0+
      * @deprecated iOS 26.2
      */
@@ -2448,12 +2448,12 @@ export declare class GKLocalPlayer extends GKLocalPlayer_base {
      */
     loadFriendPlayers(completionHandler?: $SDK8): void;
     /**
-     * func loadFriends() async throws -> [GKPlayer]
+     * func loadFriends(_ completionHandler: @escaping @Sendable ([GKPlayer]?, (any Error)?) -> Void)
      * @availability iOS 14.5+
      */
     loadFriends(completionHandler: $SDK23): void;
     /**
-     * func loadFriendsAuthorizationStatus() async throws -> GKFriendsAuthorizationStatus
+     * func loadFriendsAuthorizationStatus(_ completionHandler: @escaping @Sendable (GKFriendsAuthorizationStatus, (any Error)?) -> Void)
      * @availability iOS 14.5+
      */
     loadFriendsAuthorizationStatus(completionHandler: ((arg0: GKFriendsAuthorizationStatus, arg1: (NativeError) | null) => void)): void;
@@ -2464,12 +2464,12 @@ export declare class GKLocalPlayer extends GKLocalPlayer_base {
      */
     loadFriendsObsoleted(completionHandler?: $SDK7): void;
     /**
-     * func loadFriends(identifiedBy identifiers: [String]) async throws -> [GKPlayer]
+     * func loadFriends(identifiedBy identifiers: [String], completionHandler: @escaping @Sendable ([GKPlayer]?, (any Error)?) -> Void)
      * @availability iOS 14.5+
      */
     loadFriendsIdentifiedByCompletionHandler(identifiers: Array<string>, completionHandler: $SDK23): void;
     /**
-     * func loadRecentPlayers() async throws -> [GKPlayer]
+     * func loadRecentPlayers(completionHandler: (@Sendable ([GKPlayer]?, (any Error)?) -> Void)? = nil)
      * @availability iOS 10.0+
      */
     loadRecentPlayers(completionHandler?: $SDK8): void;
@@ -2484,17 +2484,17 @@ export declare class GKLocalPlayer extends GKLocalPlayer_base {
      */
     register(listener: SDKHandle): void;
     /**
-     * func resolveConflictingSavedGames(_ conflictingSavedGames: [GKSavedGame], with data: Data) async throws -> [GKSavedGame]
+     * func resolveConflictingSavedGames(_ conflictingSavedGames: [GKSavedGame], with data: Data, completionHandler handler: (@Sendable ([GKSavedGame]?, (any Error)?) -> Void)? = nil)
      * @availability iOS 8.0+
      */
     resolveConflictingSavedGames(conflictingSavedGames: Array<GKSavedGame>, data: ArrayBuffer, handler?: $SDK44): void;
     /**
-     * func saveGameData(_ data: Data, withName name: String) async throws -> GKSavedGame
+     * func saveGameData(_ data: Data, withName name: String, completionHandler handler: (@Sendable (GKSavedGame?, (any Error)?) -> Void)? = nil)
      * @availability iOS 8.0+
      */
     saveGameData(data: ArrayBuffer, name: string, handler?: (((arg0: (GKSavedGame) | null, arg1: (NativeError) | null) => void)) | null): void;
     /**
-     * func setDefaultLeaderboardIdentifier(_ leaderboardIdentifier: String) async throws
+     * func setDefaultLeaderboardIdentifier(_ leaderboardIdentifier: String, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 7.0+
      * @deprecated iOS 26.2
      */
@@ -2671,7 +2671,7 @@ export declare class GKMatch extends SDKHandle {
      */
     chooseBestHostPlayer(completionHandler: ((arg0: (string) | null) => void)): void;
     /**
-     * func chooseBestHostingPlayer() async -> GKPlayer?
+     * func chooseBestHostingPlayer(completionHandler: @escaping @Sendable (GKPlayer?) -> Void)
      * @availability iOS 8.0+
      */
     chooseBestHostingPlayer(completionHandler: ((arg0: (GKPlayer) | null) => void)): void;
@@ -2683,7 +2683,7 @@ export declare class GKMatch extends SDKHandle {
     /** init() */
     static init(): GKMatch;
     /**
-     * func rematch() async throws -> GKMatch
+     * func rematch(completionHandler: (@Sendable (GKMatch?, (any Error)?) -> Void)? = nil)
      * @availability iOS 6.0+
      */
     rematch(completionHandler?: $SDK53): void;
@@ -2841,7 +2841,7 @@ export declare class GKMatchmaker extends SDKHandle {
      */
     static shared(): GKMatchmaker;
     /**
-     * func addPlayers(to match: GKMatch, matchRequest: GKMatchRequest) async throws
+     * func addPlayers(to match: GKMatch, matchRequest: GKMatchRequest, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 4.1+
      */
     addPlayers(match: GKMatch, matchRequest: GKMatchRequest, completionHandler?: $SDK3): void;
@@ -2862,12 +2862,12 @@ export declare class GKMatchmaker extends SDKHandle {
      */
     cancelPendingInvite(player: GKPlayer): void;
     /**
-     * func findMatch(for request: GKMatchRequest) async throws -> GKMatch
+     * func findMatch(for request: GKMatchRequest, withCompletionHandler completionHandler: (@Sendable (GKMatch?, (any Error)?) -> Void)? = nil)
      * @availability iOS 4.1+
      */
     findMatch(request: GKMatchRequest, completionHandler?: $SDK53): void;
     /**
-     * func findMatchedPlayers(_ request: GKMatchRequest) async throws -> GKMatchedPlayers
+     * func findMatchedPlayers(_ request: GKMatchRequest, withCompletionHandler completionHandler: @escaping @Sendable (GKMatchedPlayers?, (any Error)?) -> Void)
      * @availability iOS 17.2+
      */
     findMatchedPlayers(request: GKMatchRequest, completionHandler: ((arg0: (GKMatchedPlayers) | null, arg1: (NativeError) | null) => void)): void;
@@ -2878,7 +2878,7 @@ export declare class GKMatchmaker extends SDKHandle {
      */
     findPlayersForHostedMatchRequestWithCompletionHandler(request: GKMatchRequest, completionHandler?: $SDK7): void;
     /**
-     * func findPlayers(forHostedRequest request: GKMatchRequest) async throws -> [GKPlayer]
+     * func findPlayers(forHostedRequest request: GKMatchRequest, withCompletionHandler completionHandler: (@Sendable ([GKPlayer]?, (any Error)?) -> Void)? = nil)
      * @availability iOS 8.0+
      */
     findPlayersForHostedRequestWithCompletionHandler(request: GKMatchRequest, completionHandler?: $SDK8): void;
@@ -2890,22 +2890,22 @@ export declare class GKMatchmaker extends SDKHandle {
     /** init() */
     static init(): GKMatchmaker;
     /**
-     * func match(for invite: GKInvite) async throws -> GKMatch
+     * func match(for invite: GKInvite, completionHandler: (@Sendable (GKMatch?, (any Error)?) -> Void)? = nil)
      * @availability iOS 6.0+
      */
     match(invite: GKInvite, completionHandler?: $SDK53): void;
     /**
-     * func queryActivity() async throws -> Int
+     * func queryActivity(completionHandler: (@Sendable (Int, (any Error)?) -> Void)? = nil)
      * @availability iOS 4.1+
      */
     queryActivity(completionHandler?: $SDK58): void;
     /**
-     * func queryPlayerGroupActivity(_ playerGroup: Int) async throws -> Int
+     * func queryPlayerGroupActivity(_ playerGroup: Int, withCompletionHandler completionHandler: (@Sendable (Int, (any Error)?) -> Void)? = nil)
      * @availability iOS 4.1+
      */
     queryPlayerGroupActivity(playerGroup: number, completionHandler?: $SDK58): void;
     /**
-     * func queryQueueActivity(_ queueName: String) async throws -> Int
+     * func queryQueueActivity(_ queueName: String, withCompletionHandler completionHandler: (@Sendable (Int, (any Error)?) -> Void)? = nil)
      * @availability iOS 17.2+
      */
     queryQueueActivity(queueName: string, completionHandler?: $SDK58): void;
@@ -3207,13 +3207,13 @@ export declare const GKMatchType: {
  */
 export declare class GKNotificationBanner extends SDKHandle {
     /**
-     * class func show(withTitle title: String?, message: String?) async
+     * class func show(withTitle title: String?, message: String?, completionHandler: (@Sendable () -> Void)? = nil)
      * @availability iOS 5.0+
      * @deprecated iOS 16.1
      */
     static showWithTitleMessageCompletionHandler(title?: (string) | null, message?: (string) | null, completionHandler?: ((() => void)) | null): void;
     /**
-     * class func show(withTitle title: String?, message: String?, duration: TimeInterval) async
+     * class func show(withTitle title: String?, message: String?, duration: TimeInterval, completionHandler: (@Sendable () -> Void)? = nil)
      * @availability iOS 5.0+
      * @deprecated iOS 16.1
      */
@@ -3279,7 +3279,7 @@ export declare class GKSavedGame extends SDKHandle {
     /** init() */
     static init(): GKSavedGame;
     /**
-     * func loadData() async throws -> Data
+     * func loadData(completionHandler handler: (@Sendable (Data?, (any Error)?) -> Void)? = nil)
      * @availability iOS 8.0+
      */
     loadData(handler?: $SDK67): void;
@@ -3331,19 +3331,19 @@ export interface GKSavedGameListener {
  */
 export declare class GKScore extends SDKHandle {
     /**
-     * class func report(_ scores: [GKLeaderboardScore], withEligibleChallenges challenges: [GKChallenge]) async throws
+     * class func report(_ scores: [GKLeaderboardScore], withEligibleChallenges challenges: [GKChallenge], withCompletionHandler completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 14.0+
      * @deprecated iOS 26.0
      */
     static reportWithEligibleChallengesWithCompletionHandler(scores: $SDK25, challenges: Array<GKChallenge>, completionHandler?: $SDK3): void;
     /**
-     * class func report(_ scores: [GKScore]) async throws
+     * class func report(_ scores: [GKScore], withCompletionHandler completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 6.0+
      * @deprecated iOS 14.0
      */
     static reportWithCompletionHandler(scores: Array<GKScore>, completionHandler?: $SDK3): void;
     /**
-     * class func report(_ scores: [GKScore], withEligibleChallenges challenges: [GKChallenge]) async throws
+     * class func report(_ scores: [GKScore], withEligibleChallenges challenges: [GKChallenge], withCompletionHandler completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 6.0+
      * @deprecated iOS 14.0
      */
@@ -3562,14 +3562,14 @@ export interface GKTurnBasedEventListener {
  */
 export declare class GKTurnBasedExchange extends SDKHandle {
     /**
-     * func cancel(withLocalizableMessageKey key: String, arguments: [String]) async throws
+     * func cancel(withLocalizableMessageKey key: String, arguments: [String], completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 7.0+
      */
     cancel(key: string, arguments_: Array<string>, completionHandler?: $SDK3): void;
     /** init() */
     static init(): GKTurnBasedExchange;
     /**
-     * func reply(withLocalizableMessageKey key: String, arguments: [String], data: Data) async throws
+     * func reply(withLocalizableMessageKey key: String, arguments: [String], data: Data, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 7.0+
      */
     reply(key: string, arguments_: Array<string>, data: ArrayBuffer, completionHandler?: $SDK3): void;
@@ -3696,95 +3696,95 @@ export declare const GKTurnBasedExchangeStatus: {
  */
 export declare class GKTurnBasedMatch extends SDKHandle {
     /**
-     * class func find(for request: GKMatchRequest) async throws -> GKTurnBasedMatch
+     * class func find(for request: GKMatchRequest, withCompletionHandler completionHandler: @escaping @Sendable (GKTurnBasedMatch?, (any Error)?) -> Void)
      * @availability iOS 5.0+
      */
     static find(request: GKMatchRequest, completionHandler: ((arg0: (GKTurnBasedMatch) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * class func load(withID matchID: String) async throws -> GKTurnBasedMatch
+     * class func load(withID matchID: String, withCompletionHandler completionHandler: (@Sendable (GKTurnBasedMatch?, (any Error)?) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     static load(matchID: string, completionHandler?: $SDK72): void;
     /**
-     * class func loadMatches() async throws -> [GKTurnBasedMatch]
+     * class func loadMatches(completionHandler: (@Sendable ([GKTurnBasedMatch]?, (any Error)?) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     static loadMatches(completionHandler?: (((arg0: (Array<GKTurnBasedMatch>) | null, arg1: (NativeError) | null) => void)) | null): void;
     /**
-     * func acceptInvite() async throws -> GKTurnBasedMatch
+     * func acceptInvite(completionHandler: (@Sendable (GKTurnBasedMatch?, (any Error)?) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     acceptInvite(completionHandler?: $SDK72): void;
     /**
-     * func declineInvite() async throws
+     * func declineInvite(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     declineInvite(completionHandler?: $SDK3): void;
     /**
-     * func endMatchInTurn(withMatch matchData: Data) async throws
+     * func endMatchInTurn(withMatch matchData: Data, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     endMatchInTurnWithMatchCompletionHandler(matchData: ArrayBuffer, completionHandler?: $SDK3): void;
     /**
-     * func endMatchInTurn(withMatch matchData: Data, leaderboardScores scores: [GKLeaderboardScore], achievements: [Any]) async throws
+     * func endMatchInTurn(withMatch matchData: Data, leaderboardScores scores: [GKLeaderboardScore], achievements: [Any], completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     endMatchInTurnWithMatchLeaderboardScoresAchievementsCompletionHandler(matchData: ArrayBuffer, scores: $SDK25, achievements: Array<unknown>, completionHandler: $SDK33): void;
     /**
-     * func endMatchInTurn(withMatch matchData: Data, scores: [GKScore]?, achievements: [GKAchievement]?) async throws
+     * func endMatchInTurn(withMatch matchData: Data, scores: [GKScore]?, achievements: [GKAchievement]?, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 6.0+
      * @deprecated iOS 14.0
      */
     endMatchInTurnWithMatchScoresAchievementsCompletionHandler(matchData: ArrayBuffer, scores?: (Array<GKScore>) | null, achievements?: (Array<GKAchievement>) | null, completionHandler?: $SDK3): void;
     /**
-     * func endTurn(withNextParticipants nextParticipants: [GKTurnBasedParticipant], turnTimeout timeout: TimeInterval, match matchData: Data) async throws
+     * func endTurn(withNextParticipants nextParticipants: [GKTurnBasedParticipant], turnTimeout timeout: TimeInterval, match matchData: Data, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 6.0+
      */
     endTurn(nextParticipants: $SDK69, timeout: number, matchData: ArrayBuffer, completionHandler?: $SDK3): void;
     /** init() */
     static init(): GKTurnBasedMatch;
     /**
-     * func loadMatchData() async throws -> Data?
+     * func loadMatchData(completionHandler: (@Sendable (Data?, (any Error)?) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     loadMatchData(completionHandler?: $SDK67): void;
     /**
-     * func participantQuitInTurn(with matchOutcome: GKTurnBasedMatch.Outcome, nextParticipants: [GKTurnBasedParticipant], turnTimeout timeout: TimeInterval, match matchData: Data) async throws
+     * func participantQuitInTurn(with matchOutcome: GKTurnBasedMatch.Outcome, nextParticipants: [GKTurnBasedParticipant], turnTimeout timeout: TimeInterval, match matchData: Data, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 6.0+
      */
     participantQuitInTurn(matchOutcome: GKTurnBasedMatch_Outcome, nextParticipants: $SDK69, timeout: number, matchData: ArrayBuffer, completionHandler?: $SDK3): void;
     /**
-     * func participantQuitOutOfTurn(with matchOutcome: GKTurnBasedMatch.Outcome) async throws
+     * func participantQuitOutOfTurn(with matchOutcome: GKTurnBasedMatch.Outcome, withCompletionHandler completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     participantQuitOutOfTurn(matchOutcome: GKTurnBasedMatch_Outcome, completionHandler?: $SDK3): void;
     /**
-     * func rematch() async throws -> GKTurnBasedMatch
+     * func rematch(completionHandler: (@Sendable (GKTurnBasedMatch?, (any Error)?) -> Void)? = nil)
      * @availability iOS 6.0+
      */
     rematch(completionHandler?: $SDK72): void;
     /**
-     * func remove() async throws
+     * func remove(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     remove(completionHandler?: $SDK3): void;
     /**
-     * func saveCurrentTurn(withMatch matchData: Data) async throws
+     * func saveCurrentTurn(withMatch matchData: Data, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 6.0+
      */
     saveCurrentTurn(matchData: ArrayBuffer, completionHandler?: $SDK3): void;
     /**
-     * func saveMergedMatch(_ matchData: Data, withResolvedExchanges exchanges: [GKTurnBasedExchange]) async throws
+     * func saveMergedMatch(_ matchData: Data, withResolvedExchanges exchanges: [GKTurnBasedExchange], completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 7.0+
      */
     saveMergedMatch(matchData: ArrayBuffer, exchanges: Array<GKTurnBasedExchange>, completionHandler?: $SDK3): void;
     /**
-     * func sendExchange(to participants: [GKTurnBasedParticipant], data: Data, localizableMessageKey key: String, arguments: [String], timeout: TimeInterval) async throws -> GKTurnBasedExchange
+     * func sendExchange(to participants: [GKTurnBasedParticipant], data: Data, localizableMessageKey key: String, arguments: [String], timeout: TimeInterval, completionHandler: (@Sendable (GKTurnBasedExchange?, (any Error)?) -> Void)? = nil)
      * @availability iOS 7.0+
      */
     sendExchange(participants: $SDK69, data: ArrayBuffer, key: string, arguments_: Array<string>, timeout: number, completionHandler?: (((arg0: (GKTurnBasedExchange) | null, arg1: (NativeError) | null) => void)) | null): void;
     /**
-     * func sendReminder(to participants: [GKTurnBasedParticipant], localizableMessageKey key: String, arguments: [String]) async throws
+     * func sendReminder(to participants: [GKTurnBasedParticipant], localizableMessageKey key: String, arguments: [String], completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 7.0+
      */
     sendReminder(participants: $SDK69, key: string, arguments_: Array<string>, completionHandler?: $SDK3): void;

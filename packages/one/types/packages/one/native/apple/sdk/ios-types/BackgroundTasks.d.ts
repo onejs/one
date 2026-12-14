@@ -317,7 +317,7 @@ export declare class BGTaskScheduler extends SDKHandle {
      */
     cancel(identifier: string): void;
     /**
-     * func pendingTaskRequests() async -> [BGTaskRequest]
+     * func getPendingTaskRequests(completionHandler: @escaping @Sendable ([BGTaskRequest]) -> Void)
      * @availability iOS 13.0+
      */
     getPendingTaskRequests(completionHandler: ((arg0: Array<BGTaskRequest>) => void)): void;
@@ -327,7 +327,7 @@ export declare class BGTaskScheduler extends SDKHandle {
      */
     register(identifier: string, queue: (_Dispatch_DispatchQueue) | null, launchHandler: ((arg0: BGTask) => void)): boolean;
     /**
-     * func submitTaskRequest(_ taskRequest: BGTaskRequest) async throws
+     * func submitTaskRequest(_ taskRequest: BGTaskRequest, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 27.0+
      */
     submitTaskRequest(taskRequest: BGTaskRequest, completionHandler: ((arg0: (NativeError) | null) => void)): void;

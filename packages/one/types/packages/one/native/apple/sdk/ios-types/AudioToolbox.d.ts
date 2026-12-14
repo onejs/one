@@ -78,7 +78,7 @@ export declare const AUAudioMixRenderingStyle: {
  */
 export declare class AUAudioUnit extends SDKHandle {
     /**
-     * class func instantiate(with componentDescription: AudioComponentDescription, options: AudioComponentInstantiationOptions = []) async throws -> AUAudioUnit
+     * class func instantiate(with componentDescription: AudioComponentDescription, options: AudioComponentInstantiationOptions = [], completionHandler: @escaping @Sendable (AUAudioUnit?, (any Error)?) -> Void)
      * @availability iOS 9.0+
      */
     static instantiate(componentDescription: AudioComponentDescription, options: AudioComponentInstantiationOptions, completionHandler: ((arg0: (AUAudioUnit) | null, arg1: (NativeError) | null) => void)): void;

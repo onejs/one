@@ -985,11 +985,6 @@ class CssDomElementFacts final : public DomElementFacts {
       present_ |= uint64_t{1} << index;
     }
   }
-  std::string_view tag() const override { return document_.atoms().text(element_.tag); }
-  std::optional<std::string_view> attribute(DomAttribute name) const override {
-    if (!(present_ & (uint64_t{1} << name.index))) return std::nullopt;
-    return document_.atoms().text(attributes_[name.index]);
-  }
   bool withinAncestor(std::initializer_list<std::string_view> tags) const override {
     for (const auto* at = document_.elementAt(element_.parent); at && at->html;
          at = document_.elementAt(at->parent)) {
@@ -1001,6 +996,9 @@ class CssDomElementFacts final : public DomElementFacts {
   }
 
  private:
+  std::string_view attributeValue(DomAttribute name) const override {
+    return document_.atoms().text(attributes_[name.index]);
+  }
   const StyleDocument& document_;
   const Element& element_;
   std::array<Atom, std::size(kDomAttributeNames)> attributes_;
@@ -1010,8 +1008,10 @@ void deriveDomElement(CssHost& host, CssStyle& style, int slot) {
   const auto* element = style.document.element(styleNode(host, slot));
   if (!element || !element->html) return;
   // synthetic style records keep their native host's explicit semantics
-  if (style.document.atoms().text(element->tag).starts_with('#')) return;
+  const auto tag = style.document.atoms().text(element->tag);
+  if (tag.starts_with('#')) return;
   CssDomElementFacts facts(style, *element);
+  facts.tag = tag;
   facts.capabilities = host.state.domCapabilities;
   facts.ownListen = host.domOwnListen(slot);
   if (const auto found = style.domFacts.find(slot); found != style.domFacts.end()) {

@@ -3156,6 +3156,20 @@ void wakeAfterText(JNIEnv* env) {
 }
 }
 
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachEditText_preventPaste(
+    JNIEnv* env, jclass, jlong node, jstring payload) {
+  if (!runtime.context || !runtime.core) return false;
+  peach::JscApiLock lock(runtime.context);
+  const JSValueRef args[] = {
+    text(runtime.context, std::to_string(static_cast<peach_node>(node))),
+    text(runtime.context, "paste"), jsString(env, runtime.context, payload),
+  };
+  auto result = runtime.invoke("peachTextInputEvent", 3, args);
+  bool prevented = result && JSValueToBoolean(runtime.context, result);
+  wakeAfterText(env);
+  return prevented;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachEditText_domWillEdit(
     JNIEnv* env, jclass, jlong node, jint start, jint end, jint kind, jstring data) {
   if (!runtime.context || !runtime.core) return true;

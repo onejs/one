@@ -1,0 +1,26 @@
+/* register once per document. lengths resolve to pixels and nested sheets start attached. */
+@property --sheet-inset-top {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --sheet-inset-right {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --sheet-inset-bottom {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --sheet-inset-left {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --sheet-inset-keyboard {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}

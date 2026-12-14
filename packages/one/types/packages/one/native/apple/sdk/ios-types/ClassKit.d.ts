@@ -204,7 +204,7 @@ export declare class CLSContext extends CLSObject {
      * @availability iOS 11.3+
      */
     createNewActivity(): CLSActivity;
-    /** func descendant(matchingIdentifierPath identifierPath: [String]) async throws -> CLSContext */
+    /** func descendant(matchingIdentifierPath identifierPath: [String], completion: @escaping @Sendable (CLSContext?, (any Error)?) -> Void) */
     descendant(identifierPath: Array<string>, completion: ((arg0: (CLSContext) | null, arg1: (NativeError) | null) => void)): void;
     /**
      * init(type: CLSContextType, identifier: String, title: String)
@@ -444,7 +444,7 @@ export declare class CLSDataStore extends SDKHandle {
      */
     static get shared(): CLSDataStore;
     /**
-     * func isAssignedDocument(_ documentURL: URL) async throws -> Bool
+     * func checkIsAssignedDocument(_ documentURL: URL, completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability iOS 26.4+
      */
     checkIsAssignedDocument(documentURL: string, completion: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
@@ -454,17 +454,17 @@ export declare class CLSDataStore extends SDKHandle {
      */
     completeAllAssignedActivities(contextPath: Array<string>): void;
     /**
-     * func contexts(matchingIdentifierPath identifierPath: [String]) async throws -> [CLSContext]
+     * func contexts(matchingIdentifierPath identifierPath: [String], completion: @escaping @Sendable ([CLSContext], (any Error)?) -> Void)
      * @availability iOS 11.3+
      */
     contextsMatchingIdentifierPathCompletion(identifierPath: Array<string>, completion: $SDK6): void;
     /**
-     * func contexts(matching predicate: NSPredicate) async throws -> [CLSContext]
+     * func contexts(matching predicate: NSPredicate, completion: @escaping @Sendable ([CLSContext], (any Error)?) -> Void)
      * @availability iOS 11.3+
      */
     contextsMatchingCompletion(predicate: _Foundation_NSPredicate, completion: $SDK6): void;
     /**
-     * func fetchActivity(for url: URL) async throws -> CLSActivity
+     * func fetchActivity(for url: URL, completion: @escaping @Sendable (CLSActivity?, (any Error)?) -> Void)
      * @availability iOS 14.5+
      */
     fetchActivity(url: string, completion: ((arg0: (CLSActivity) | null, arg1: (NativeError) | null) => void)): void;
@@ -474,7 +474,7 @@ export declare class CLSDataStore extends SDKHandle {
      */
     remove(context: CLSContext): void;
     /**
-     * func save() async throws
+     * func save(completion: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 11.3+
      */
     save(completion?: (((arg0: (NativeError) | null) => void)) | null): void;

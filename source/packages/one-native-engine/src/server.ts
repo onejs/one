@@ -363,6 +363,10 @@ module.exports = url.href;`,
             headers: { ...noStore, 'content-type': 'application/javascript' },
           })
     } catch (error) {
+      console.error(
+        `[one-native-engine] ${request.method} ${pathname} failed:`,
+        error instanceof Error ? (error.stack ?? error.message) : error,
+      )
       return new Response(error instanceof Error ? error.message : String(error), {
         status: 500,
         headers: searchParams.get('host') === 'peach' ? peachHeaders : undefined,

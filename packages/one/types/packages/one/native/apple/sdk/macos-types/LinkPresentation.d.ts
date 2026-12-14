@@ -243,12 +243,12 @@ export declare class LPMetadataProvider extends SDKHandle {
     /** init() */
     static init(): LPMetadataProvider;
     /**
-     * func startFetchingMetadata(for request: URLRequest) async throws -> LPLinkMetadata
+     * func startFetchingMetadata(for request: URLRequest, completionHandler: @escaping @Sendable (LPLinkMetadata?, (any Error)?) -> Void)
      * @availability macOS 12.0+
      */
     startFetchingMetadataForCompletionHandler(request: _Foundation_URLRequest, completionHandler: $SDK1): void;
     /**
-     * func startFetchingMetadata(for URL: URL) async throws -> LPLinkMetadata
+     * func startFetchingMetadata(for URL: URL, completionHandler: @escaping @Sendable (LPLinkMetadata?, (any Error)?) -> Void)
      * @availability macOS 10.15+
      */
     startFetchingMetadataForCompletionHandler54315(URL: string, completionHandler: $SDK1): void;

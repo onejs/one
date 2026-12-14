@@ -129,7 +129,6 @@ export async function assembleInstalledAndroidApp({
       'Set native.reactNative to true to use the One React Native Android runtime',
     )
   const kotlinRoutes = await androidKotlinSourceFiles(root, app.options)
-  const appModules = androidModuleInputs(root, app.options)
   const services = androidConfiguredServices(manifest)
   if (reactNative && Object.values(services).some(Boolean))
     throw new Error(
@@ -147,6 +146,7 @@ export async function assembleInstalledAndroidApp({
     platform: 'android',
     compiled: !devURL,
   })
+  const appModules = androidModuleInputs(root, app.options, graph.androidModulePackages)
   if (graph.nativeAssets?.size && !runtime.features.includes('bundledAssets'))
     throw new Error('Install a One Android runtime with bundled asset support')
   const features = graph.drawing ? ['drawing'] : []

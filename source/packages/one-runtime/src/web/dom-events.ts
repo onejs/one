@@ -1,4 +1,5 @@
 import { DomStep } from '../core/web/dom-route-record'
+import type { NativeClipboardData } from './native-paste'
 
 // the web's Event classes and one dispatch for the native DOM client. React DOM
 // listens at its root container, so in Chromium an element's capture listeners
@@ -466,6 +467,17 @@ export class InputEvent extends UIEvent {
   }
 }
 
+export class ClipboardEvent extends Event {
+  clipboardData: NativeClipboardData | null
+  constructor(
+    type: string,
+    init?: EventInit & { clipboardData?: NativeClipboardData | null },
+  ) {
+    super(type, init)
+    this.clipboardData = init?.clipboardData ?? null
+  }
+}
+
 export class FocusEvent extends UIEvent {
   relatedTarget: object | null
   constructor(type: string, init?: UIEventInit & { relatedTarget?: object | null }) {
@@ -549,6 +561,7 @@ export const EVENT_CLASSES = {
   Touch,
   TouchEvent,
   InputEvent,
+  ClipboardEvent,
   CompositionEvent,
   FocusEvent,
   KeyboardEvent,
@@ -580,7 +593,7 @@ for (const [types, target] of [
       'mouseout:MouseOut touchstart:TouchStart touchmove:TouchMove touchend:TouchEnd ' +
       'touchcancel:TouchCancel wheel:Wheel input:Input change:Change ' +
       'compositionstart:CompositionStart compositionupdate:CompositionUpdate compositionend:CompositionEnd ' +
-      'beforeinput:BeforeInput select:Select submit:Submit reset:Reset invalid:Invalid ' +
+      'beforeinput:BeforeInput paste:Paste select:Select submit:Submit reset:Reset invalid:Invalid ' +
       'keydown:KeyDown keyup:KeyUp keypress:KeyPress focusin:Focus focusout:Blur',
     false,
   ],

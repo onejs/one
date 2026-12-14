@@ -20,9 +20,9 @@ One is a cross-platform framework running React on its own engine. Apps compile 
 
 Bun is the whole toolchain. It bundles web and native from one source tree without Vite, Metro, or Babel. It is also the native JavaScript engine. In development, code runs on Bun's JavaScriptCore with fast refresh. For release, Bun compiles it ahead of time into machine code. On the web, One renders to the browser DOM. On native, a shared C++ core handles layout and input and displays platform controls. To migrate from React Native or One v2, set `native.reactNative: true` and convert screens one at a time. See [Upgrade from One v2](upgrade.md).
 
-## Three layers
+## Four layers
 
-Every app uses the same three layers. Start with HTML and CSS, then use controls and device services as needed.
+Every app uses the same layers. Start with HTML and CSS, then use controls, platform components and device services as needed.
 
 <Layers>
   <Layer title="HTML and CSS">
@@ -30,6 +30,9 @@ Every app uses the same three layers. Start with HTML and CSS, then use controls
   </Layer>
   <Layer title="Controls (one/ui)">
   Controls and graphics: virtualized lists, sheets, menus, dialogs, tabs, sliders, Canvas drawing, and WGSL shaders.
+  </Layer>
+  <Layer title="Platform components (one/ios, one/macos, one/android)">
+  SwiftUI, AppKit and Compose controls, native toolbars and split views for apps that should look like the platform. See [Native components](native-components.md).
   </Layer>
   <Layer title="Device services (One)">
   Device services such as haptics, notifications, passkeys, purchases, secure storage, speech, location, and updates.

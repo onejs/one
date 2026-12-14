@@ -21,7 +21,7 @@ export declare class SNAudioFileAnalyzer extends SDKHandle {
      */
     analyze(): void;
     /**
-     * func analyze() async -> Bool
+     * func analyze(completionHandler: @escaping @Sendable (Bool) -> Void)
      * @availability macOS 10.15+
      */
     analyzeCompletionHandler(completionHandler: ((arg0: boolean) => void)): void;

@@ -2823,7 +2823,7 @@ export declare const SRSensor: {
  */
 export declare class SRSensorReader extends SDKHandle {
     /**
-     * class func requestAuthorization(sensors: Set<SRSensor>) async throws
+     * class func requestAuthorization(sensors: Set<SRSensor>, completion: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 13.0+
      * @deprecated iOS 27.0
      */

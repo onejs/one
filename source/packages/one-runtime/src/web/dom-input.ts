@@ -327,6 +327,7 @@ export function commitDOMInput(
   dispatchFocusChange: (focused: boolean) => void,
   dispatchSelection: () => void,
   submit: () => void,
+  paste: (items: unknown[]) => boolean,
 ) {
   const core = instance.container.core
   const dom = instance.dom
@@ -544,6 +545,7 @@ export function commitDOMInput(
         dispatchFocusChange,
         dispatchSelection,
         submit,
+        paste,
       )
   }
   const handlers: DOMInputEvents = [
@@ -593,6 +595,7 @@ export function commitDOMInput(
       dispatchSelection()
     },
     submit,
+    (items) => inputs.get(instance) === state && !domDisabled(instance) && paste(items),
   ]
   if (multiline && 'focus' in spec && core.configureTextarea)
     core.configureTextarea(instance.node, spec, ...handlers)

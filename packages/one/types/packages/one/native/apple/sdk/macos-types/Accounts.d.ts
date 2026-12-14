@@ -128,25 +128,25 @@ export declare class ACAccountStore extends SDKHandle {
     /** init() */
     static init(): ACAccountStore;
     /**
-     * func removeAccount(_ account: ACAccount!) async throws -> Bool
+     * func removeAccount(_ account: ACAccount!, withCompletionHandler completionHandler: (@Sendable (Bool, (any Error)?) -> Void)!)
      * @availability macOS 10.8+
      * @deprecated macOS 12.0
      */
     removeAccount(account?: (ACAccount) | null, completionHandler?: $SDK3): void;
     /**
-     * func renewCredentials(for account: ACAccount!) async throws -> ACAccountCredentialRenewResult
+     * func renewCredentials(for account: ACAccount!, completion completionHandler: (@Sendable (ACAccountCredentialRenewResult, (any Error)?) -> Void)!)
      * @availability macOS 10.8+
      * @deprecated macOS 12.0
      */
     renewCredentials(account?: (ACAccount) | null, completionHandler?: (((arg0: ACAccountCredentialRenewResult, arg1: (NativeError) | null) => void)) | null): void;
     /**
-     * func requestAccessToAccounts(with accountType: ACAccountType!, options: [AnyHashable : Any]! = [:]) async throws -> Bool
+     * func requestAccessToAccounts(with accountType: ACAccountType!, options: [AnyHashable : Any]! = [:], completion: (@Sendable (Bool, (any Error)?) -> Void)!)
      * @availability macOS 10.8+
      * @deprecated macOS 12.0
      */
     requestAccessToAccounts(accountType?: (ACAccountType) | null, options?: (NativeMap<unknown, unknown>) | null, completion?: $SDK3): void;
     /**
-     * func saveAccount(_ account: ACAccount!) async throws -> Bool
+     * func saveAccount(_ account: ACAccount!, withCompletionHandler completionHandler: (@Sendable (Bool, (any Error)?) -> Void)!)
      * @availability macOS 10.8+
      * @deprecated macOS 12.0
      */

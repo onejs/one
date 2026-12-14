@@ -1170,47 +1170,47 @@ export declare const CPInstrumentClusterSetting: {
  */
 export declare class CPInterfaceController extends SDKHandle {
     /**
-     * func dismissTemplate(animated: Bool) async throws -> Bool
+     * func dismissTemplate(animated: Bool, completion: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 14.0+
      */
     dismissTemplate(animated: boolean, completion?: $SDK20): Promise<void>;
     /**
-     * func hideOverlayTemplate(animated: Bool) async throws -> Bool
+     * func hideOverlayTemplate(animated: Bool, completion: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 27.0+
      */
     hideOverlayTemplate(animated: boolean, completion?: $SDK20): Promise<void>;
     /**
-     * func popTemplate(animated: Bool) async throws -> Bool
+     * func popTemplate(animated: Bool, completion: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 14.0+
      */
     popTemplate(animated: boolean, completion?: $SDK20): Promise<void>;
     /**
-     * func popToRootTemplate(animated: Bool) async throws -> Bool
+     * func popToRootTemplate(animated: Bool, completion: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 14.0+
      */
     popToRootTemplate(animated: boolean, completion?: $SDK20): Promise<void>;
     /**
-     * func pop(to targetTemplate: CPTemplate, animated: Bool) async throws -> Bool
+     * func pop(to targetTemplate: CPTemplate, animated: Bool, completion: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 14.0+
      */
     pop(targetTemplate: CPTemplate, animated: boolean, completion?: $SDK20): Promise<void>;
     /**
-     * func presentTemplate(_ templateToPresent: CPTemplate, animated: Bool) async throws -> Bool
+     * func presentTemplate(_ templateToPresent: CPTemplate, animated: Bool, completion: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 14.0+
      */
     presentTemplate(templateToPresent: CPTemplate, animated: boolean, completion?: $SDK20): Promise<void>;
     /**
-     * func pushTemplate(_ templateToPush: CPTemplate, animated: Bool) async throws -> Bool
+     * func pushTemplate(_ templateToPush: CPTemplate, animated: Bool, completion: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 14.0+
      */
     pushTemplate(templateToPush: CPTemplate, animated: boolean, completion?: $SDK20): Promise<void>;
     /**
-     * func setRootTemplate(_ rootTemplate: CPTemplate, animated: Bool) async throws -> Bool
+     * func setRootTemplate(_ rootTemplate: CPTemplate, animated: Bool, completion: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 14.0+
      */
     setRootTemplate(rootTemplate: CPTemplate, animated: boolean, completion?: $SDK20): Promise<void>;
     /**
-     * func showOverlayTemplate(_ templateToShow: CPTemplate, animated: Bool) async throws -> Bool
+     * func showOverlayTemplate(_ templateToShow: CPTemplate, animated: Bool, completion: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 27.0+
      */
     showOverlayTemplate(templateToShow: CPTemplate, animated: boolean, completion?: $SDK20): Promise<void>;
@@ -2935,7 +2935,7 @@ declare const CPMapTemplate_base: Omit<typeof CPTemplate, "init" | "prototype"> 
  */
 export declare class CPMapTemplate extends CPMapTemplate_base {
     /**
-     * func dismissNavigationAlert(animated: Bool) async -> Bool
+     * func dismissNavigationAlert(animated: Bool, completion: @escaping (Bool) -> Void)
      * @availability iOS 12.0+
      */
     dismissNavigationAlert(animated: boolean, completion: ((arg0: boolean) => void)): Promise<void>;
@@ -2945,7 +2945,7 @@ export declare class CPMapTemplate extends CPMapTemplate_base {
      */
     dismissPanningInterface(animated: boolean): Promise<void>;
     /**
-     * func hidePanel() async throws -> Bool
+     * func hidePanel(completion: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 27.0+
      */
     hidePanel(completion?: $SDK20): Promise<void>;
@@ -2957,7 +2957,7 @@ export declare class CPMapTemplate extends CPMapTemplate_base {
     /** init() */
     static init(): Promise<CPMapTemplate>;
     /**
-     * func popPanel() async throws -> Bool
+     * func popPanel(completion: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 27.0+
      */
     popPanel(completion?: $SDK20): Promise<void>;
@@ -2967,12 +2967,12 @@ export declare class CPMapTemplate extends CPMapTemplate_base {
      */
     present(navigationAlert: CPNavigationAlert, animated: boolean): Promise<void>;
     /**
-     * func pushPanel(_ panel: CPMapPanel) async throws -> Bool
+     * func pushPanel(_ panel: CPMapPanel, completion: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 27.0+
      */
     pushPanel(panel: CPMapPanel, completion?: $SDK20): Promise<void>;
     /**
-     * func showPanel(_ panel: CPMapPanel) async throws -> Bool
+     * func showPanel(_ panel: CPMapPanel, completion: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 27.0+
      */
     showPanel(panel: CPMapPanel, completion?: $SDK20): Promise<void>;

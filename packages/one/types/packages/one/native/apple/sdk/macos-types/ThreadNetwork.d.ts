@@ -5,29 +5,29 @@ type $SDK2 = ((arg0: (Array<THCredentials>) | null, arg1: (NativeError) | null) 
 type $SDK3 = ((arg0: (THCredentials) | null, arg1: (NativeError) | null) => void);
 /** class THClient */
 export declare class THClient extends SDKHandle {
-    /** func isPreferred(forActiveOperationalDataset activeOperationalDataSet: Data) async -> Bool */
+    /** func checkPreferredNetwork(forActiveOperationalDataset activeOperationalDataSet: Data, completion: @escaping @Sendable (Bool) -> Void) */
     checkPreferredNetwork(activeOperationalDataSet: ArrayBuffer, completion: ((arg0: boolean) => void)): void;
-    /** func deleteCredentials(forBorderAgent borderAgentID: Data) async throws */
+    /** func deleteCredentials(forBorderAgent borderAgentID: Data, completion: @escaping @Sendable ((any Error)?) -> Void) */
     deleteCredentials(borderAgentID: ArrayBuffer, completion: $SDK1): void;
-    /** func enableCredentialSharingMode(forExtendedPANID extendedPANID: Data) async throws */
+    /** func enableCredentialSharingMode(forExtendedPANID extendedPANID: Data, completion: @escaping @Sendable ((any Error)?) -> Void) */
     enableCredentialSharingMode(extendedPANID: ArrayBuffer, completion: $SDK1): void;
     /** init() */
     static init(): THClient;
-    /** func isPreferredAvailable() async -> Bool */
+    /** func isPreferredNetworkAvailable(completion: @escaping @Sendable (Bool) -> Void) */
     isPreferredNetworkAvailable(completion: ((arg0: boolean) => void)): void;
-    /** var activeCredentialsForNearbyNetworks: Set<THCredentials> { get async throws } */
+    /** func retrieveActiveCredentialsForNearbyNetworks(completion: @escaping @Sendable (Set<THCredentials>?, (any Error)?) -> Void) */
     retrieveActiveCredentialsForNearbyNetworks(completion: $SDK2): void;
-    /** func allActiveCredentials() async throws -> Set<THCredentials> */
+    /** func retrieveAllActiveCredentials(_ completion: @escaping @Sendable (Set<THCredentials>?, (any Error)?) -> Void) */
     retrieveAllActiveCredentials(completion: $SDK2): void;
-    /** func allCredentials() async throws -> Set<THCredentials> */
+    /** func retrieveAllCredentials(_ completion: @escaping @Sendable (Set<THCredentials>?, (any Error)?) -> Void) */
     retrieveAllCredentials(completion: $SDK2): void;
-    /** func credentials(forBorderAgentID borderAgentID: Data) async throws -> THCredentials */
+    /** func retrieveCredentials(forBorderAgent borderAgentID: Data, completion: @escaping @Sendable (THCredentials?, (any Error)?) -> Void) */
     retrieveCredentialsForBorderAgentCompletion(borderAgentID: ArrayBuffer, completion: $SDK3): void;
-    /** func credentials(forExtendedPANID extendedPANID: Data) async throws -> THCredentials */
+    /** func retrieveCredentials(forExtendedPANID extendedPANID: Data, completion: @escaping @Sendable (THCredentials?, (any Error)?) -> Void) */
     retrieveCredentialsForExtendedPANIDCompletion(extendedPANID: ArrayBuffer, completion: $SDK3): void;
-    /** func preferredCredentials() async throws -> THCredentials */
+    /** func retrievePreferredCredentials(_ completion: @escaping @Sendable (THCredentials?, (any Error)?) -> Void) */
     retrievePreferredCredentials(completion: $SDK3): void;
-    /** func storeCredentials(forBorderAgent borderAgentID: Data, activeOperationalDataSet: Data) async throws */
+    /** func storeCredentials(forBorderAgent borderAgentID: Data, activeOperationalDataSet: Data, completion: @escaping @Sendable ((any Error)?) -> Void) */
     storeCredentials(borderAgentID: ArrayBuffer, activeOperationalDataSet: ArrayBuffer, completion: $SDK1): void;
     readonly $type: {
         "c:objc(cs)THClient": true;

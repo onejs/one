@@ -3,6 +3,8 @@
 
 // what the editing views report back to the component view
 @protocol OneMacosTextOwner <NSObject>
+- (BOOL)textEditorInspectsPaste;
+- (BOOL)textEditorPreventPaste;
 - (void)textEditorDidFocus;
 - (void)textEditorDidBlur;
 - (void)textEditorKeyDown:(NSEvent *)event;
@@ -13,6 +15,7 @@ static char kFieldEditorKey;
 
 // share committed insertion handling without intercepting marked text updates.
 @interface OneMacosCommittedTextView : NSTextView
+@property(nonatomic) BOOL performingPaste;
 @end
 
 @protocol OneMacosFileDropTarget <NSObject>
@@ -75,13 +78,41 @@ static BOOL pasteboardHasFileOrImage(NSPasteboard *pasteboard)
   return [super performDragOperation:sender];
 }
 
-- (void)paste:(id)sender
-{
-  NSView<NSDraggingDestination, OneMacosFileDropTarget> *target = fileDropAncestor(self);
-  if (target && [target peachHandlePastedFiles:NSPasteboard.generalPasteboard]) {
-    return;
+// Plain NSTextView can disable Paste when the board only offers an attachment.
+- (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
+  if (item.action == @selector(paste:) && self.isEditable &&
+      [self.delegate respondsToSelector:@selector(textEditorInspectsPaste)] &&
+      [(id<OneMacosTextOwner>)self.delegate textEditorInspectsPaste] &&
+      pasteboardHasFileOrImage(NSPasteboard.generalPasteboard)) return YES;
+  return [super validateUserInterfaceItem:item];
+}
+
+- (BOOL)preventPaste {
+  return self.isEditable && [self.delegate respondsToSelector:@selector(textEditorPreventPaste)] &&
+    [(id<OneMacosTextOwner>)self.delegate textEditorPreventPaste];
+}
+
+- (void)pasteAsPlainText:(id)sender {
+  if (_performingPaste) return [super pasteAsPlainText:sender];
+  _performingPaste = YES;
+  @try {
+    if (![self preventPaste]) [super pasteAsPlainText:sender];
+  } @finally {
+    _performingPaste = NO;
   }
-  [super paste:sender];
+}
+
+- (void)paste:(id)sender {
+  if (_performingPaste) return [super paste:sender];
+  _performingPaste = YES;
+  @try {
+    if ([self preventPaste]) return;
+    NSView<NSDraggingDestination, OneMacosFileDropTarget> *target = fileDropAncestor(self);
+    if (target && [target peachHandlePastedFiles:NSPasteboard.generalPasteboard]) return;
+    [super paste:sender];
+  } @finally {
+    _performingPaste = NO;
+  }
 }
 
 - (BOOL)shouldChangeTextInRange:(NSRange)range replacementString:(NSString *)string
@@ -211,6 +242,10 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
 {
   return [OneMacosTextFieldCell class];
 }
+
+// the shared field editor asks its delegate, this field, before a paste
+- (BOOL)textEditorInspectsPaste { return [_owner textEditorInspectsPaste]; }
+- (BOOL)textEditorPreventPaste { return [_owner textEditorPreventPaste]; }
 
 - (BOOL)becomeFirstResponder
 {
@@ -613,6 +648,35 @@ static NSRect OneMacosCenteredLine(NSRect rect, NSFont *font)
     _field.placeholderAttributedString = placeholder;
   }
 }
+- (BOOL)textEditorInspectsPaste {
+  return _props[@"pasteHandler"] != nil;
+}
+
+- (BOOL)textEditorPreventPaste {
+  BOOL (^handler)(NSArray*) = _props[@"pasteHandler"];
+  if (!handler) return NO;
+  NSMutableArray* items = [NSMutableArray array];
+  for (NSPasteboardItem* item in NSPasteboard.generalPasteboard.pasteboardItems) {
+    NSString* url = [item stringForType:NSPasteboardTypeFileURL];
+    NSString* path = url.length ? [NSURL URLWithString:url].path : nil;
+    if (path.length) {
+      [items addObject:@{@"kind":@"file", @"path":path}];
+      continue;
+    }
+    NSString* string = [item stringForType:NSPasteboardTypeString];
+    if (string) {
+      [items addObject:@{@"kind":@"text", @"text":string}];
+      continue;
+    }
+    NSPasteboardType format = [item availableTypeFromArray:@[NSPasteboardTypePNG, NSPasteboardTypeTIFF]];
+    NSData* data = format ? [item dataForType:format] : nil;
+    if (!data.length) continue;
+    NSString* mime = [format isEqual:NSPasteboardTypePNG] ? @"image/png" : @"image/tiff";
+    [items addObject:@{@"kind":@"file", @"type":mime, @"data":[data base64EncodedStringWithOptions:0]}];
+  }
+  return handler(items);
+}
+
 - (void)configure:(NSDictionary*)props attributes:(NSDictionary*)attributes {
   _props = props; _attributes = attributes;
   [self installEditorForMultiline:[props[@"multiline"] boolValue] secure:[props[@"secureTextEntry"] boolValue]];

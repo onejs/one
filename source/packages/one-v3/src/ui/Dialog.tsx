@@ -1,3 +1,4 @@
+import './primitives/sheetInset.web.css'
 import {
   createContext,
   useCallback,
@@ -21,7 +22,6 @@ import { pressedByTouch, trackInputModality } from './primitives/inputModality'
 import { lockPage } from './primitives/scrollLock'
 import {
   readSheetInsets,
-  SHEET_INSET_CSS,
   SHEET_INSET_SIDES,
   sheetInsetStyle,
   type SheetInset,
@@ -850,7 +850,6 @@ const SHEET_BLEED = '420px'
 // apart from the `transform` its enter and exit animate. WebKit reports the
 // keyboard once as it starts to rise, so the lift eases alongside it
 const DIALOG_CSS =
-  SHEET_INSET_CSS +
   TOOLBAR_EDGE_CSS +
   '[data-one-ui-dialog]::backdrop{background:transparent}' +
   `[${DISMISSED_BACKDROP}]{opacity:0!important;transition-property:none!important}` +
@@ -941,17 +940,12 @@ export function Viewport({
   >
 }) {
   const context = useDialogContext('Viewport')
-  // keep DIALOG_CSS (including @property rules) mounted once so opening and closing
-  // a sheet never invalidates the whole document's custom-property style cache in WebKit
-  const sheetStyles = (
-    <style href="one-ui-dialog" precedence="one-ui">
-      {DIALOG_CSS}
-    </style>
-  )
-  if (!context.mounted && !keepMounted) return sheetStyles
+  if (!context.mounted && !keepMounted) return null
   return (
     <>
-      {sheetStyles}
+      <style href="one-ui-dialog" precedence="one-ui">
+        {DIALOG_CSS}
+      </style>
       {renderPart(
         'dialog',
         state(context),

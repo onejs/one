@@ -130,12 +130,12 @@ export declare const SFContentBlockerErrorCode: {
  */
 export declare class SFContentBlockerManager extends SDKHandle {
     /**
-     * class func stateOfContentBlocker(withIdentifier identifier: String) async throws -> SFContentBlockerState
+     * class func getStateOfContentBlocker(withIdentifier identifier: String, completionHandler: @escaping @Sendable (SFContentBlockerState?, (any Error)?) -> Void)
      * @availability iOS 10.0+
      */
     static getStateOfContentBlocker(identifier: string, completionHandler: ((arg0: (SFContentBlockerState) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * class func reloadContentBlocker(withIdentifier identifier: String) async throws
+     * class func reloadContentBlocker(withIdentifier identifier: String, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 9.0+
      */
     static reloadContentBlocker(identifier: string, completionHandler?: $SDK4): void;
@@ -228,7 +228,7 @@ export declare const SFError_Code: {
  */
 export declare class SFSafariExtensionManager extends SDKHandle {
     /**
-     * class func stateOfExtension(withIdentifier identifier: String) async throws -> SFSafariExtensionState
+     * class func getStateOfExtension(withIdentifier identifier: String, completionHandler: @escaping @Sendable (SFSafariExtensionState?, (any Error)?) -> Void)
      * @availability iOS 26.2+
      */
     static getStateOfExtension(identifier: string, completionHandler: ((arg0: (SFSafariExtensionState) | null, arg1: (NativeError) | null) => void)): void;
@@ -263,12 +263,12 @@ export declare class SFSafariExtensionState extends SDKHandle {
  */
 export declare class SFSafariSettings extends SDKHandle {
     /**
-     * class func openExportBrowsingDataSettings() async throws
+     * class func openExportBrowsingDataSettings(completionHandler: (@MainActor @Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 26.0+
      */
     static openExportBrowsingDataSettings(completionHandler?: $SDK4): void;
     /**
-     * class func openExtensionsSettings(forIdentifiers extensionIdentifiers: [String]) async throws
+     * class func openExtensionsSettings(forIdentifiers extensionIdentifiers: [String], completionHandler: (@MainActor @Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 26.2+
      */
     static openExtensionsSettings(extensionIdentifiers: Array<string>, completionHandler?: $SDK4): void;
@@ -430,7 +430,7 @@ export declare class SFSafariViewController_DataStore extends SDKHandle {
      */
     static get default(): Promise<SFSafariViewController_DataStore>;
     /**
-     * func clearWebsiteData() async
+     * func clearWebsiteData(completionHandler completion: (@Sendable () -> Void)? = nil)
      * @availability iOS 16.0+
      */
     clearWebsiteData(completion?: ((() => void)) | null): Promise<void>;

@@ -217,7 +217,7 @@ export declare class MTKTextureLoader extends SDKHandle {
      */
     static init(device: SDKHandle): MTKTextureLoader;
     /**
-     * func newTexture(cgImage: CGImage, options: [MTKTextureLoader.Option : Any]? = nil) async throws -> any MTLTexture
+     * func newTexture(cgImage: CGImage, options: [MTKTextureLoader.Option : Any]? = nil, completionHandler: @escaping @Sendable ((any MTLTexture)?, (any Error)?) -> Void)
      * @availability macOS 10.11+
      */
     newTextureCgImageOptionsCompletionHandler(cgImage: _CoreGraphics_CGImage, options: $SDK1, completionHandler: $SDK2): void;
@@ -227,7 +227,7 @@ export declare class MTKTextureLoader extends SDKHandle {
      */
     newTextureCgImageOptions(cgImage: _CoreGraphics_CGImage, options?: $SDK1): SDKHandle;
     /**
-     * func newTexture(URL: URL, options: [MTKTextureLoader.Option : Any]? = nil) async throws -> any MTLTexture
+     * func newTexture(URL: URL, options: [MTKTextureLoader.Option : Any]? = nil, completionHandler: @escaping @Sendable ((any MTLTexture)?, (any Error)?) -> Void)
      * @availability macOS 10.11+
      */
     newTextureURLOptionsCompletionHandler(URL: string, options: $SDK1, completionHandler: $SDK2): void;
@@ -237,7 +237,7 @@ export declare class MTKTextureLoader extends SDKHandle {
      */
     newTextureURLOptions(URL: string, options?: $SDK1): SDKHandle;
     /**
-     * func newTexture(data: Data, options: [MTKTextureLoader.Option : Any]? = nil) async throws -> any MTLTexture
+     * func newTexture(data: Data, options: [MTKTextureLoader.Option : Any]? = nil, completionHandler: @escaping @Sendable ((any MTLTexture)?, (any Error)?) -> Void)
      * @availability macOS 10.11+
      */
     newTextureDataOptionsCompletionHandler(data: ArrayBuffer, options: $SDK1, completionHandler: $SDK2): void;
@@ -247,7 +247,7 @@ export declare class MTKTextureLoader extends SDKHandle {
      */
     newTextureDataOptions(data: ArrayBuffer, options?: $SDK1): SDKHandle;
     /**
-     * func newTexture(texture: MDLTexture, options: [MTKTextureLoader.Option : Any]? = nil) async throws -> any MTLTexture
+     * func newTexture(texture: MDLTexture, options: [MTKTextureLoader.Option : Any]? = nil, completionHandler: @escaping @Sendable ((any MTLTexture)?, (any Error)?) -> Void)
      * @availability macOS 10.12+
      */
     newTextureTextureOptionsCompletionHandler(texture: _ModelIO_MDLTexture, options: $SDK1, completionHandler: $SDK2): void;
@@ -257,7 +257,7 @@ export declare class MTKTextureLoader extends SDKHandle {
      */
     newTextureTextureOptions(texture: _ModelIO_MDLTexture, options?: $SDK1): SDKHandle;
     /**
-     * func newTexture(name: String, scaleFactor: CGFloat, bundle: Bundle?, options: [MTKTextureLoader.Option : Any]? = nil) async throws -> any MTLTexture
+     * func newTexture(name: String, scaleFactor: CGFloat, bundle: Bundle?, options: [MTKTextureLoader.Option : Any]? = nil, completionHandler: @escaping @Sendable ((any MTLTexture)?, (any Error)?) -> Void)
      * @availability macOS 10.12+
      */
     newTextureNameScaleFactorBundleOptionsCompletionHandler(name: string, scaleFactor: number, bundle: $SDK3, options: $SDK1, completionHandler: $SDK2): void;
@@ -267,7 +267,7 @@ export declare class MTKTextureLoader extends SDKHandle {
      */
     newTextureNameScaleFactorBundleOptions(name: string, scaleFactor: number, bundle?: $SDK3, options?: $SDK1): SDKHandle;
     /**
-     * func newTexture(name: String, scaleFactor: CGFloat, displayGamut: NSDisplayGamut, bundle: Bundle?, options: [MTKTextureLoader.Option : Any]? = nil) async throws -> any MTLTexture
+     * func newTexture(name: String, scaleFactor: CGFloat, displayGamut: NSDisplayGamut, bundle: Bundle?, options: [MTKTextureLoader.Option : Any]? = nil, completionHandler: @escaping @Sendable ((any MTLTexture)?, (any Error)?) -> Void)
      * @availability macOS 10.12+
      */
     newTextureNameScaleFactorDisplayGamutBundleOptionsCompletionHandler(name: string, scaleFactor: number, displayGamut: _AppKit_NSDisplayGamut, bundle: $SDK3, options: $SDK1, completionHandler: $SDK2): void;
@@ -277,7 +277,7 @@ export declare class MTKTextureLoader extends SDKHandle {
      */
     newTextureNameScaleFactorDisplayGamutBundleOptions(name: string, scaleFactor: number, displayGamut: _AppKit_NSDisplayGamut, bundle?: $SDK3, options?: $SDK1): SDKHandle;
     /**
-     * func newTextures(URLs: [URL], options: [MTKTextureLoader.Option : Any]? = nil) async throws -> [any MTLTexture]
+     * func newTextures(URLs: [URL], options: [MTKTextureLoader.Option : Any]? = nil, completionHandler: @escaping @Sendable ([any MTLTexture], (any Error)?) -> Void)
      * @availability macOS 10.12+
      */
     newTexturesURLsOptionsCompletionHandler(URLs: Array<string>, options: $SDK1, completionHandler: $SDK4): void;
@@ -292,12 +292,12 @@ export declare class MTKTextureLoader extends SDKHandle {
         };
     };
     /**
-     * func newTextures(names: [String], scaleFactor: CGFloat, bundle: Bundle?, options: [MTKTextureLoader.Option : Any]? = nil) async throws -> [any MTLTexture]
+     * func newTextures(names: [String], scaleFactor: CGFloat, bundle: Bundle?, options: [MTKTextureLoader.Option : Any]? = nil, completionHandler: @escaping @Sendable ([any MTLTexture], (any Error)?) -> Void)
      * @availability macOS 10.12+
      */
     newTexturesNamesScaleFactorBundleOptionsCompletionHandler(names: Array<string>, scaleFactor: number, bundle: $SDK3, options: $SDK1, completionHandler: $SDK4): void;
     /**
-     * func newTextures(names: [String], scaleFactor: CGFloat, displayGamut: NSDisplayGamut, bundle: Bundle?, options: [MTKTextureLoader.Option : Any]? = nil) async throws -> [any MTLTexture]
+     * func newTextures(names: [String], scaleFactor: CGFloat, displayGamut: NSDisplayGamut, bundle: Bundle?, options: [MTKTextureLoader.Option : Any]? = nil, completionHandler: @escaping @Sendable ([any MTLTexture], (any Error)?) -> Void)
      * @availability macOS 10.12+
      */
     newTexturesNamesScaleFactorDisplayGamutBundleOptionsCompletionHandler(names: Array<string>, scaleFactor: number, displayGamut: _AppKit_NSDisplayGamut, bundle: $SDK3, options: $SDK1, completionHandler: $SDK4): void;

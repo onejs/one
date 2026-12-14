@@ -126,7 +126,7 @@ export declare class AVAudioApplication extends SDKHandle {
      */
     static get muteStateKey(): string;
     /**
-     * class func requestRecordPermission() async -> Bool
+     * class func requestRecordPermission(completionHandler response: @escaping @Sendable (Bool) -> Void)
      * @availability macOS 14.0+
      */
     static requestRecordPermission(response: ((arg0: boolean) => void)): void;
@@ -1926,42 +1926,42 @@ export declare class AVAudioPlayerNode extends AVAudioPlayerNode_base {
      */
     prepare(frameCount: number): void;
     /**
-     * func scheduleBuffer(_ buffer: AVAudioPCMBuffer, at when: AVAudioTime?, options: AVAudioPlayerNodeBufferOptions = [], completionCallbackType callbackType: AVAudioPlayerNodeCompletionCallbackType) async -> AVAudioPlayerNodeCompletionCallbackType
+     * func scheduleBuffer(_ buffer: AVAudioPCMBuffer, at when: AVAudioTime?, options: AVAudioPlayerNodeBufferOptions = [], completionCallbackType callbackType: AVAudioPlayerNodeCompletionCallbackType, completionHandler: (@Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void)? = nil)
      * @availability macOS 10.13+
      */
     scheduleBufferAtOptionsCompletionCallbackTypeCompletionHandler(buffer: AVAudioPCMBuffer, when: (AVAudioTime) | null, options: AVAudioPlayerNodeBufferOptions, callbackType: AVAudioPlayerNodeCompletionCallbackType, completionHandler?: $SDK20): void;
     /**
-     * func scheduleBuffer(_ buffer: AVAudioPCMBuffer, at when: AVAudioTime?, options: AVAudioPlayerNodeBufferOptions = []) async
+     * func scheduleBuffer(_ buffer: AVAudioPCMBuffer, at when: AVAudioTime?, options: AVAudioPlayerNodeBufferOptions = [], completionHandler: (@Sendable () -> Void)? = nil)
      * @availability macOS 10.10+
      */
     scheduleBufferAtOptionsCompletionHandler(buffer: AVAudioPCMBuffer, when?: (AVAudioTime) | null, options?: AVAudioPlayerNodeBufferOptions, completionHandler?: ((() => void)) | null): void;
     /**
-     * func scheduleBuffer(_ buffer: AVAudioPCMBuffer, completionCallbackType callbackType: AVAudioPlayerNodeCompletionCallbackType) async -> AVAudioPlayerNodeCompletionCallbackType
+     * func scheduleBuffer(_ buffer: AVAudioPCMBuffer, completionCallbackType callbackType: AVAudioPlayerNodeCompletionCallbackType, completionHandler: (@Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void)? = nil)
      * @availability macOS 10.13+
      */
     scheduleBufferCompletionCallbackTypeCompletionHandler(buffer: AVAudioPCMBuffer, callbackType: AVAudioPlayerNodeCompletionCallbackType, completionHandler?: $SDK20): void;
     /**
-     * func scheduleBuffer(_ buffer: AVAudioPCMBuffer) async
+     * func scheduleBuffer(_ buffer: AVAudioPCMBuffer, completionHandler: (@Sendable () -> Void)? = nil)
      * @availability macOS 10.10+
      */
     scheduleBufferCompletionHandler(buffer: AVAudioPCMBuffer, completionHandler?: ((() => void)) | null): void;
     /**
-     * func scheduleFile(_ file: AVAudioFile, at when: AVAudioTime?, completionCallbackType callbackType: AVAudioPlayerNodeCompletionCallbackType) async -> AVAudioPlayerNodeCompletionCallbackType
+     * func scheduleFile(_ file: AVAudioFile, at when: AVAudioTime?, completionCallbackType callbackType: AVAudioPlayerNodeCompletionCallbackType, completionHandler: (@Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void)? = nil)
      * @availability macOS 10.13+
      */
     scheduleFileAtCompletionCallbackTypeCompletionHandler(file: AVAudioFile, when: (AVAudioTime) | null, callbackType: AVAudioPlayerNodeCompletionCallbackType, completionHandler?: $SDK20): void;
     /**
-     * func scheduleFile(_ file: AVAudioFile, at when: AVAudioTime?) async
+     * func scheduleFile(_ file: AVAudioFile, at when: AVAudioTime?, completionHandler: (@Sendable () -> Void)? = nil)
      * @availability macOS 10.10+
      */
     scheduleFileAtCompletionHandler(file: AVAudioFile, when?: (AVAudioTime) | null, completionHandler?: ((() => void)) | null): void;
     /**
-     * func scheduleSegment(_ file: AVAudioFile, startingFrame startFrame: AVAudioFramePosition, frameCount numberFrames: AVAudioFrameCount, at when: AVAudioTime?, completionCallbackType callbackType: AVAudioPlayerNodeCompletionCallbackType) async -> AVAudioPlayerNodeCompletionCallbackType
+     * func scheduleSegment(_ file: AVAudioFile, startingFrame startFrame: AVAudioFramePosition, frameCount numberFrames: AVAudioFrameCount, at when: AVAudioTime?, completionCallbackType callbackType: AVAudioPlayerNodeCompletionCallbackType, completionHandler: (@Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void)? = nil)
      * @availability macOS 10.13+
      */
     scheduleSegmentStartingFrameFrameCountAtCompletionCallbackTypeCompletionHandler(file: AVAudioFile, startFrame: number, numberFrames: number, when: (AVAudioTime) | null, callbackType: AVAudioPlayerNodeCompletionCallbackType, completionHandler?: $SDK20): void;
     /**
-     * func scheduleSegment(_ file: AVAudioFile, startingFrame startFrame: AVAudioFramePosition, frameCount numberFrames: AVAudioFrameCount, at when: AVAudioTime?) async
+     * func scheduleSegment(_ file: AVAudioFile, startingFrame startFrame: AVAudioFramePosition, frameCount numberFrames: AVAudioFrameCount, at when: AVAudioTime?, completionHandler: (@Sendable () -> Void)? = nil)
      * @availability macOS 10.10+
      */
     scheduleSegmentStartingFrameFrameCountAtCompletionHandler(file: AVAudioFile, startFrame: number, numberFrames: number, when?: (AVAudioTime) | null, completionHandler?: ((() => void)) | null): void;
@@ -2183,7 +2183,7 @@ export declare class AVAudioRoutingArbiter extends SDKHandle {
      */
     static get shared(): AVAudioRoutingArbiter;
     /**
-     * func begin(category: AVAudioRoutingArbiter.Category) async throws -> Bool
+     * func begin(category: AVAudioRoutingArbiter.Category, completionHandler handler: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     begin(category: AVAudioRoutingArbiter_Category, handler: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
@@ -2675,7 +2675,7 @@ declare const AVAudioUnit_base: Omit<typeof AVAudioNode, "init" | "prototype"> &
  */
 export declare class AVAudioUnit extends AVAudioUnit_base {
     /**
-     * class func instantiate(with audioComponentDescription: AudioComponentDescription, options: AudioComponentInstantiationOptions = []) async throws -> AVAudioUnit
+     * class func instantiate(with audioComponentDescription: AudioComponentDescription, options: AudioComponentInstantiationOptions = [], completionHandler: @escaping @Sendable (AVAudioUnit?, (any Error)?) -> Void)
      * @availability macOS 10.11+
      */
     static instantiate(audioComponentDescription: _AudioToolbox_AudioComponentDescription, options: _AudioToolbox_AudioComponentInstantiationOptions, completionHandler: ((arg0: (AVAudioUnit) | null, arg1: (NativeError) | null) => void)): void;
@@ -4033,7 +4033,7 @@ export declare class AVMIDIPlayer extends SDKHandle {
      */
     static initDataSoundBankURL(data: ArrayBuffer, bankURL?: (string) | null): AVMIDIPlayer;
     /**
-     * func play() async
+     * func play(_ completionHandler: (@Sendable () -> Void)? = nil)
      * @availability macOS 10.10+
      */
     play(completionHandler?: ((() => void)) | null): void;
@@ -4832,7 +4832,7 @@ export declare class AVSpeechSynthesizer extends SDKHandle {
      */
     static get availableVoicesDidChangeNotification(): _Foundation_NSNotification_Name;
     /**
-     * class func requestPersonalVoiceAuthorization() async -> AVSpeechSynthesizer.PersonalVoiceAuthorizationStatus
+     * class func requestPersonalVoiceAuthorization(completionHandler handler: @escaping @Sendable (AVSpeechSynthesizer.PersonalVoiceAuthorizationStatus) -> Void)
      * @availability macOS 14.0+
      */
     static requestPersonalVoiceAuthorization(handler: ((arg0: AVSpeechSynthesizer_PersonalVoiceAuthorizationStatus) => void)): void;

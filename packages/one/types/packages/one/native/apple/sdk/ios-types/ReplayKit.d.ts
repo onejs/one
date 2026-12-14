@@ -24,7 +24,7 @@ export declare class NSExtensionContext extends SDKHandle {
      */
     completeRequestWithBroadcastSetupInfo(broadcastURL: string, setupInfo?: $SDK0): void;
     /**
-     * func loadBroadcastingApplicationInfo() async -> (String, String, UIImage?)
+     * func loadBroadcastingApplicationInfo(completion handler: @escaping @Sendable (String, String, UIImage?) -> Void)
      * @availability iOS 10.0+
      * @deprecated iOS 27.0
      */
@@ -436,19 +436,19 @@ export declare class RPScreenRecorder extends SDKHandle {
      */
     discardRecording(handler: (() => void)): void;
     /**
-     * func exportClip(to url: URL, duration: TimeInterval) async throws
+     * func exportClip(to url: URL, duration: TimeInterval, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 15.0+
      * @deprecated iOS 27.0
      */
     exportClip(url: string, duration: number, completionHandler?: $SDK12): void;
     /**
-     * func startCapture(handler captureHandler: ((CMSampleBuffer, RPSampleBufferType, (any Error)?) -> Void)?) async throws
+     * func startCapture(handler captureHandler: ((CMSampleBuffer, RPSampleBufferType, (any Error)?) -> Void)?, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 11.0+
      * @deprecated iOS 27.0
      */
     startCapture(captureHandler?: (((arg0: _CoreMedia_CMSampleBuffer, arg1: RPSampleBufferType, arg2: (NativeError) | null) => void)) | null, completionHandler?: $SDK12): void;
     /**
-     * func startClipBuffering() async throws
+     * func startClipBuffering(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 15.0+
      * @deprecated iOS 27.0
      */
@@ -472,7 +472,7 @@ export declare class RPScreenRecorder extends SDKHandle {
      */
     stopCapture(handler?: $SDK12): void;
     /**
-     * func stopClipBuffering() async throws
+     * func stopClipBuffering(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 15.0+
      * @deprecated iOS 27.0
      */
@@ -484,7 +484,7 @@ export declare class RPScreenRecorder extends SDKHandle {
      */
     stopRecordingHandler(handler?: (((arg0: (RPPreviewViewController) | null, arg1: (NativeError) | null) => void)) | null): void;
     /**
-     * func stopRecording(withOutput url: URL) async throws
+     * func stopRecording(withOutput url: URL, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 14.0+
      * @deprecated iOS 27.0
      */

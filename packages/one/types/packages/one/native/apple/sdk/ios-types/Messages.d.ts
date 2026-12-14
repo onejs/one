@@ -31,42 +31,42 @@ export declare class MSConversation extends SDKHandle {
     /** init() */
     static init(): MSConversation;
     /**
-     * func insertAttachment(_ URL: URL, withAlternateFilename filename: String?) async throws
+     * func insertAttachment(_ URL: URL, withAlternateFilename filename: String?, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 10.0+
      */
     insertAttachment(URL: string, filename?: (string) | null, completionHandler?: $SDK0): void;
     /**
-     * func insert(_ message: MSMessage) async throws
+     * func insert(_ message: MSMessage, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 10.0+
      */
     insertCompletionHandler(message: MSMessage, completionHandler?: $SDK0): void;
     /**
-     * func insert(_ sticker: MSSticker) async throws
+     * func insert(_ sticker: MSSticker, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 10.0+
      */
     insertCompletionHandler47219(sticker: MSSticker, completionHandler?: $SDK0): void;
     /**
-     * func insertText(_ text: String) async throws
+     * func insertText(_ text: String, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 10.0+
      */
     insertText(text: string, completionHandler?: $SDK0): void;
     /**
-     * func sendAttachment(_ URL: URL, withAlternateFilename filename: String?) async throws
+     * func sendAttachment(_ URL: URL, withAlternateFilename filename: String?, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 11.0+
      */
     sendAttachment(URL: string, filename?: (string) | null, completionHandler?: $SDK0): void;
     /**
-     * func send(_ message: MSMessage) async throws
+     * func send(_ message: MSMessage, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 11.0+
      */
     sendCompletionHandler(message: MSMessage, completionHandler?: $SDK0): void;
     /**
-     * func send(_ sticker: MSSticker) async throws
+     * func send(_ sticker: MSSticker, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 11.0+
      */
     sendCompletionHandler39136(sticker: MSSticker, completionHandler?: $SDK0): void;
     /**
-     * func sendText(_ text: String) async throws
+     * func sendText(_ text: String, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 11.0+
      */
     sendText(text: string, completionHandler?: $SDK0): void;
@@ -790,7 +790,7 @@ export declare class MSUPIRequest extends SDKHandle {
      */
     static init(validationToken: string, recipients: Array<string>): MSUPIRequest;
     /**
-     * func send() async -> Bool
+     * func send(completionHandler: @escaping @Sendable (Bool) -> Void)
      * @availability iOS 27.0+
      */
     send(completionHandler: ((arg0: boolean) => void)): void;

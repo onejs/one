@@ -134,7 +134,7 @@ export declare class ASAccountAuthenticationModificationExtensionContext extends
      */
     completeUpgradeToSignInWithApple(userInfo?: $SDK1): void;
     /**
-     * func requestSignInWithAppleUpgradeAuthorization(state: String?, nonce: String?) async throws -> ASAuthorizationAppleIDCredential
+     * func getSignInWithAppleUpgradeAuthorization(state: String?, nonce: String?, completionHandler: @escaping @Sendable (ASAuthorizationAppleIDCredential?, (any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     getSignInWithAppleUpgradeAuthorization(state: (string) | null, nonce: (string) | null, completionHandler: ((arg0: (ASAuthorizationAppleIDCredential) | null, arg1: (NativeError) | null) => void)): void;
@@ -639,7 +639,7 @@ export declare class ASAuthorizationAppleIDProvider extends SDKHandle {
      */
     createRequest(): ASAuthorizationAppleIDRequest;
     /**
-     * func credentialState(forUserID userID: String) async throws -> ASAuthorizationAppleIDProvider.CredentialState
+     * func getCredentialState(forUserID userID: String, completion: @escaping @Sendable (ASAuthorizationAppleIDProvider.CredentialState, (any Error)?) -> Void)
      * @availability iOS 13.0+
      */
     getCredentialState(userID: string, completion: ((arg0: ASAuthorizationAppleIDProvider_CredentialState, arg1: (NativeError) | null) => void)): void;
@@ -1230,7 +1230,7 @@ export declare class ASAuthorizationProviderExtensionAuthorizationRequest extend
     /** init() */
     static init(): ASAuthorizationProviderExtensionAuthorizationRequest;
     /**
-     * func presentAuthorizationViewController() async throws
+     * func presentAuthorizationViewController(completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability iOS 13.0+
      */
     presentAuthorizationViewController(completion: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
@@ -2264,7 +2264,7 @@ export declare class ASAuthorizationWebBrowserPublicKeyCredentialManager extends
      */
     static init(): ASAuthorizationWebBrowserPublicKeyCredentialManager;
     /**
-     * func requestAuthorizationForPublicKeyCredentials() async -> ASAuthorizationWebBrowserPublicKeyCredentialManager.AuthorizationState
+     * func requestAuthorizationForPublicKeyCredentials(_ completionHandler: @escaping @Sendable (ASAuthorizationWebBrowserPublicKeyCredentialManager.AuthorizationState) -> Void)
      * @availability iOS 17.4+
      */
     requestAuthorizationForPublicKeyCredentials(completionHandler: ((arg0: ASAuthorizationWebBrowserPublicKeyCredentialManager_AuthorizationState) => void)): void;
@@ -2548,45 +2548,45 @@ export declare class ASCredentialIdentityStore extends SDKHandle {
      */
     static get shared(): ASCredentialIdentityStore;
     /**
-     * func state() async -> ASCredentialIdentityStoreState
+     * func getState(_ completion: @escaping @Sendable (ASCredentialIdentityStoreState) -> Void)
      * @availability iOS 12.0+
      */
     getState(completion: ((arg0: ASCredentialIdentityStoreState) => void)): void;
     /**
-     * func removeAllCredentialIdentities() async throws
+     * func removeAllCredentialIdentities(_ completion: (@Sendable (Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 12.0+
      */
     removeAllCredentialIdentities(completion?: $SDK35): void;
     /**
-     * func removeCredentialIdentities(_ credentialIdentities: [ASPasswordCredentialIdentity]) async throws
+     * func removeCredentialIdentities(_ credentialIdentities: [ASPasswordCredentialIdentity], completion: (@Sendable (Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 12.0+
      * @deprecated iOS 17.0
      */
     removeCredentialIdentitiesCompletion(credentialIdentities: $SDK36, completion?: $SDK35): void;
     /**
-     * func removeCredentialIdentities(_ credentialIdentities: [any ASCredentialIdentity]) async throws
+     * func removeCredentialIdentities(_ credentialIdentities: [any ASCredentialIdentity], completion: (@Sendable (Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 17.0+
      */
     removeCredentialIdentitiesCompletion70031(credentialIdentities: Array<SDKHandle>, completion?: $SDK35): void;
     /**
-     * func replaceCredentialIdentities(with newCredentialIdentities: [ASPasswordCredentialIdentity]) async throws
+     * func replaceCredentialIdentities(with newCredentialIdentities: [ASPasswordCredentialIdentity], completion: (@Sendable (Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 12.0+
      * @deprecated iOS 17.0
      */
     replaceCredentialIdentitiesWithCompletion(newCredentialIdentities: $SDK36, completion?: $SDK35): void;
     /**
-     * func replaceCredentialIdentities(_ newCredentialIdentities: [any ASCredentialIdentity]) async throws
+     * func replaceCredentialIdentities(_ newCredentialIdentities: [any ASCredentialIdentity], completion: (@Sendable (Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 17.0+
      */
     replaceCredentialIdentitiesCompletion(newCredentialIdentities: Array<SDKHandle>, completion?: $SDK35): void;
     /**
-     * func saveCredentialIdentities(_ credentialIdentities: [ASPasswordCredentialIdentity]) async throws
+     * func saveCredentialIdentities(_ credentialIdentities: [ASPasswordCredentialIdentity], completion: (@Sendable (Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 12.0+
      * @deprecated iOS 17.0
      */
     saveCredentialIdentitiesCompletion(credentialIdentities: $SDK36, completion?: $SDK35): void;
     /**
-     * func saveCredentialIdentities(_ credentialIdentities: [any ASCredentialIdentity]) async throws
+     * func saveCredentialIdentities(_ credentialIdentities: [any ASCredentialIdentity], completion: (@Sendable (Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 17.0+
      */
     saveCredentialIdentitiesCompletion16884(credentialIdentities: Array<SDKHandle>, completion?: $SDK35): void;
@@ -2724,7 +2724,7 @@ export declare class ASCredentialProviderExtensionContext extends SDKHandle {
      */
     cancelRequest(error: NativeError): void;
     /**
-     * func completeAssertionRequest(using credential: ASPasskeyAssertionCredential) async -> Bool
+     * func completeAssertionRequest(using credential: ASPasskeyAssertionCredential, completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 17.0+
      */
     completeAssertionRequest(credential: ASPasskeyAssertionCredential, completionHandler?: $SDK38): void;
@@ -2734,17 +2734,17 @@ export declare class ASCredentialProviderExtensionContext extends SDKHandle {
      */
     completeExtensionConfigurationRequest(): void;
     /**
-     * func completeGeneratePasswordRequest(results: [ASGeneratedPassword]) async -> Bool
+     * func completeGeneratePasswordRequest(results: [ASGeneratedPassword], completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 26.2+
      */
     completeGeneratePasswordRequest(results: Array<ASGeneratedPassword>, completionHandler?: $SDK38): void;
     /**
-     * func completeOneTimeCodeRequest(using credential: ASOneTimeCodeCredential) async -> Bool
+     * func completeOneTimeCodeRequest(using credential: ASOneTimeCodeCredential, completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 18.0+
      */
     completeOneTimeCodeRequest(credential: ASOneTimeCodeCredential, completionHandler?: $SDK38): void;
     /**
-     * func completeRegistrationRequest(using credential: ASPasskeyRegistrationCredential) async -> Bool
+     * func completeRegistrationRequest(using credential: ASPasskeyRegistrationCredential, completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 17.0+
      */
     completeRegistrationRequest(credential: ASPasskeyRegistrationCredential, completionHandler?: $SDK38): void;
@@ -2754,12 +2754,12 @@ export declare class ASCredentialProviderExtensionContext extends SDKHandle {
      */
     completeRequestWithSelectedCredentialCompletionHandler(credential: ASPasswordCredential, completionHandler?: $SDK38): void;
     /**
-     * func completeRequest(withTextToInsert text: String) async -> Bool
+     * func completeRequest(withTextToInsert text: String, completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 18.0+
      */
     completeRequestWithTextToInsertCompletionHandler(text: string, completionHandler?: $SDK38): void;
     /**
-     * func completeSavePasswordRequest() async -> Bool
+     * func completeSavePasswordRequest(completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 26.2+
      */
     completeSavePasswordRequest(completionHandler?: $SDK38): void;
@@ -5419,17 +5419,17 @@ export declare const ASSavePasswordRequest_Event: {
  */
 export declare class ASSettingsHelper extends SDKHandle {
     /**
-     * class func openCredentialProviderAppSettings() async throws
+     * class func openCredentialProviderAppSettings(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 17.0+
      */
     static openCredentialProviderAppSettings(completionHandler?: $SDK67): void;
     /**
-     * class func openVerificationCodeAppSettings() async throws
+     * class func openVerificationCodeAppSettings(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 17.0+
      */
     static openVerificationCodeAppSettings(completionHandler?: $SDK67): void;
     /**
-     * class func requestToTurnOnCredentialProviderExtension() async -> Bool
+     * class func requestToTurnOnCredentialProviderExtension(completionHandler: @escaping @Sendable (Bool) -> Void)
      * @availability iOS 18.0+
      */
     static requestToTurnOnCredentialProviderExtension(completionHandler: ((arg0: boolean) => void)): void;

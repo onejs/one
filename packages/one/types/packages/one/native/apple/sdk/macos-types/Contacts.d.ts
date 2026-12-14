@@ -942,7 +942,7 @@ export declare class CNContactStore extends SDKHandle {
     /** init() */
     static init(): CNContactStore;
     /**
-     * func requestAccess(for entityType: CNEntityType) async throws -> Bool
+     * func requestAccess(for entityType: CNEntityType, completionHandler: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 10.11+
      */
     requestAccess(entityType: CNEntityType, completionHandler: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;

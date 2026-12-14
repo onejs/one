@@ -40,7 +40,7 @@ import type { RouteParams } from '@one/route-manifest/match'
 type Column = 'sidebar' | 'content' | 'detail'
 export type ColumnVisibility = 'automatic' | 'all' | 'doubleColumn' | 'detailOnly'
 
-interface SplitProps extends LayoutNavigatorProps {
+export interface SplitProps extends LayoutNavigatorProps {
   sidebar?: readonly string[] | string
   content?: string
   sidebarWidth?: { min?: number; ideal: number; max?: number }
@@ -62,13 +62,8 @@ export type SplitHostProps = ScreenSet &
     dismissTo(key: string, completedNatively?: boolean): void
   }
 
-export const SplitHostContext = /* @__PURE__ */ createContext<
-  | {
-      Host: ComponentType<SplitHostProps>
-      collapsed: boolean
-    }
-  | undefined
->(undefined)
+export const SplitHostContext =
+  /* @__PURE__ */ createContext<ComponentType<SplitProps>>(LayoutSplit)
 
 type LatestSplitState = {
   layout: RouteModule
@@ -147,7 +142,17 @@ function createSplitBindingStore(): SplitBindingStore {
 
 const defaultSidebar = ['index']
 
-function LayoutSplit(props: SplitProps) {
+function SplitRoot(props: SplitProps) {
+  const Layout = use(SplitHostContext)
+  return <Layout {...props} />
+}
+
+export function LayoutSplit(
+  props: SplitProps & {
+    Host?: ComponentType<SplitHostProps>
+    collapsed?: boolean
+  },
+) {
   const {
     content: contentName,
     initialRouteName,
@@ -167,14 +172,16 @@ function LayoutSplit(props: SplitProps) {
     parentFocused,
     buildScreen,
   } = useStackLayout(props)
-  const host = use(SplitHostContext)
+  const { Host = WebSplitHost, collapsed: hostCollapsed } = props
   const hasMediaQueries = typeof globalThis.window?.matchMedia === 'function'
-  const webCollapsed = useCompactWebWindow(!host && hasMediaQueries)
-  const width = host || hasMediaQueries ? 0 : (use(SafeAreaFrameContext)?.width ?? 0)
+  const webCollapsed = useCompactWebWindow(hostCollapsed === undefined && hasMediaQueries)
+  const width =
+    hostCollapsed !== undefined || hasMediaQueries
+      ? 0
+      : (use(SafeAreaFrameContext)?.width ?? 0)
   const collapsed =
-    host?.collapsed ??
+    hostCollapsed ??
     (hasMediaQueries ? webCollapsed : width > 0 && width < compactWindowWidth)
-  const Host = host?.Host ?? WebSplitHost
   const [uncontrolled, setUncontrolled] = useState(
     () => props.defaultColumnVisibility ?? 'automatic',
   )
@@ -466,4 +473,4 @@ function LayoutSplit(props: SplitProps) {
   )
 }
 
-export const Split = /* @__PURE__ */ Object.assign(LayoutSplit, { Screen, Protected })
+export const Split = /* @__PURE__ */ Object.assign(SplitRoot, { Screen, Protected })

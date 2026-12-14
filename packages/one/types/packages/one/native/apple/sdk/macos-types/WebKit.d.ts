@@ -12422,22 +12422,22 @@ export declare class DOMXPathResult extends DOMObject {
 }
 export declare class NSAttributedString extends SDKHandle {
     /**
-     * class func fromHTML(_ data: Data, options: [NSAttributedString.DocumentReadingOptionKey : Any] = [:]) async throws -> (NSAttributedString, [NSAttributedString.DocumentAttributeKey : Any])
+     * class func loadFromHTML(data: Data, options: [NSAttributedString.DocumentReadingOptionKey : Any] = [:], completionHandler: @escaping @Sendable (NSAttributedString?, [NSAttributedString.DocumentAttributeKey : Any]?, (any Error)?) -> Void)
      * @availability macOS 10.15+
      */
     static loadFromHTMLDataOptionsCompletionHandler(data: ArrayBuffer, options: $SDK26, completionHandler: $SDK27): void;
     /**
-     * class func fromHTML(fileURL: URL, options: [NSAttributedString.DocumentReadingOptionKey : Any] = [:]) async throws -> (NSAttributedString, [NSAttributedString.DocumentAttributeKey : Any])
+     * class func loadFromHTML(fileURL: URL, options: [NSAttributedString.DocumentReadingOptionKey : Any] = [:], completionHandler: @escaping @Sendable (NSAttributedString?, [NSAttributedString.DocumentAttributeKey : Any]?, (any Error)?) -> Void)
      * @availability macOS 10.15+
      */
     static loadFromHTMLFileURLOptionsCompletionHandler(fileURL: string, options: $SDK26, completionHandler: $SDK27): void;
     /**
-     * class func fromHTML(request: URLRequest, options: [NSAttributedString.DocumentReadingOptionKey : Any] = [:]) async throws -> (NSAttributedString, [NSAttributedString.DocumentAttributeKey : Any])
+     * class func loadFromHTML(request: URLRequest, options: [NSAttributedString.DocumentReadingOptionKey : Any] = [:], completionHandler: @escaping @Sendable (NSAttributedString?, [NSAttributedString.DocumentAttributeKey : Any]?, (any Error)?) -> Void)
      * @availability macOS 10.15+
      */
     static loadFromHTMLRequestOptionsCompletionHandler(request: _Foundation_URLRequest, options: $SDK26, completionHandler: $SDK27): void;
     /**
-     * class func fromHTML(_ string: String, options: [NSAttributedString.DocumentReadingOptionKey : Any] = [:]) async throws -> (NSAttributedString, [NSAttributedString.DocumentAttributeKey : Any])
+     * class func loadFromHTML(string: String, options: [NSAttributedString.DocumentReadingOptionKey : Any] = [:], completionHandler: @escaping @Sendable (NSAttributedString?, [NSAttributedString.DocumentAttributeKey : Any]?, (any Error)?) -> Void)
      * @availability macOS 10.15+
      */
     static loadFromHTMLStringOptionsCompletionHandler(string: string, options: $SDK26, completionHandler: $SDK27): void;
@@ -15942,22 +15942,22 @@ export declare class WKContentRuleListStore extends SDKHandle {
      */
     static init(url?: (string) | null): Promise<WKContentRuleListStore>;
     /**
-     * func compileContentRuleList(forIdentifier identifier: String!, encodedContentRuleList: String!) async throws -> WKContentRuleList?
+     * func compileContentRuleList(forIdentifier identifier: String!, encodedContentRuleList: String!, completionHandler: ((WKContentRuleList?, (any Error)?) -> Void)!)
      * @availability macOS 10.13+
      */
     compileContentRuleList(identifier?: (string) | null, encodedContentRuleList?: (string) | null, completionHandler?: $SDK61): Promise<void>;
     /**
-     * func availableIdentifiers() async -> [String]?
+     * func getAvailableContentRuleListIdentifiers(_ completionHandler: (([String]?) -> Void)!)
      * @availability macOS 10.13+
      */
     getAvailableContentRuleListIdentifiers(completionHandler?: (((arg0: (Array<string>) | null) => void)) | null): Promise<void>;
     /**
-     * func contentRuleList(forIdentifier identifier: String!) async throws -> WKContentRuleList?
+     * func lookUpContentRuleList(forIdentifier identifier: String!, completionHandler: ((WKContentRuleList?, (any Error)?) -> Void)!)
      * @availability macOS 10.13+
      */
     lookUpContentRuleList(identifier?: (string) | null, completionHandler?: $SDK61): Promise<void>;
     /**
-     * func removeContentRuleList(forIdentifier identifier: String!) async throws
+     * func removeContentRuleList(forIdentifier identifier: String!, completionHandler: (((any Error)?) -> Void)!)
      * @availability macOS 10.13+
      */
     removeContentRuleList(identifier?: (string) | null, completionHandler?: $SDK63): Promise<void>;
@@ -16089,7 +16089,7 @@ export declare class WKDOMNodeSnapshot extends SDKHandle {
  */
 export declare class WKDownload extends SDKHandle {
     /**
-     * func cancel() async -> Data?
+     * func cancel(_ completionHandler: (@MainActor @Sendable (Data?) -> Void)? = nil)
      * @availability macOS 11.3+
      */
     cancel(completionHandler?: (((arg0: (ArrayBuffer) | null) => void)) | null): Promise<void>;
@@ -16431,22 +16431,22 @@ export declare class WKHTTPCookieStore extends SDKHandle {
      */
     add(observer: $SDK65): Promise<void>;
     /**
-     * func deleteCookie(_ cookie: HTTPCookie) async
+     * func delete(_ cookie: HTTPCookie, completionHandler: (@MainActor @Sendable () -> Void)? = nil)
      * @availability macOS 10.13+
      */
     delete(cookie: _Foundation_HTTPCookie, completionHandler?: ((() => void)) | null): Promise<void>;
     /**
-     * func allCookies() async -> [HTTPCookie]
+     * func getAllCookies(_ completionHandler: @escaping @MainActor @Sendable ([HTTPCookie]) -> Void)
      * @availability macOS 10.13+
      */
     getAllCookies(completionHandler: $SDK66): Promise<void>;
     /**
-     * var cookiePolicy: WKHTTPCookieStore.CookiePolicy { get async }
+     * func getCookiePolicy(_ completionHandler: @escaping @MainActor @Sendable (WKHTTPCookieStore.CookiePolicy) -> Void)
      * @availability macOS 14.0+
      */
     getCookiePolicy(completionHandler: ((arg0: WKHTTPCookieStore_CookiePolicy) => void)): Promise<void>;
     /**
-     * func cookies(for url: URL) async -> [HTTPCookie]
+     * func getCookies(for url: URL, completionHandler: @escaping @MainActor @Sendable ([HTTPCookie]) -> Void)
      * @availability macOS 27.0+
      */
     getCookies(url: string, completionHandler: $SDK66): Promise<void>;
@@ -16456,17 +16456,17 @@ export declare class WKHTTPCookieStore extends SDKHandle {
      */
     remove(observer: $SDK65): Promise<void>;
     /**
-     * func setCookie(_ cookie: HTTPCookie) async
+     * func setCookie(_ cookie: HTTPCookie, completionHandler: (@MainActor @Sendable () -> Void)? = nil)
      * @availability macOS 10.13+
      */
     setCookie(cookie: _Foundation_HTTPCookie, completionHandler?: ((() => void)) | null): Promise<void>;
     /**
-     * func setCookiePolicy(_ policy: WKHTTPCookieStore.CookiePolicy) async
+     * func setCookiePolicy(_ policy: WKHTTPCookieStore.CookiePolicy, completionHandler: (@MainActor @Sendable () -> Void)? = nil)
      * @availability macOS 14.0+
      */
     setCookiePolicy(policy: WKHTTPCookieStore_CookiePolicy, completionHandler?: ((() => void)) | null): Promise<void>;
     /**
-     * func setCookies(_ cookies: [HTTPCookie]) async
+     * func setCookies(_ cookies: [HTTPCookie], completionHandler: (@MainActor @Sendable () -> Void)? = nil)
      * @availability macOS 26.0+
      */
     setCookies(cookies: Array<_Foundation_HTTPCookie>, completionHandler?: ((() => void)) | null): Promise<void>;
@@ -16504,7 +16504,7 @@ export interface WKHTTPCookieStoreObserver {
  */
 export declare class WKJSHandle extends SDKHandle {
     /**
-     * var windowProxyFrame: WKFrameInfo? { get async }
+     * func getWindowProxyFrame(completionHandler: @escaping (WKFrameInfo?) -> Void)
      * @availability macOS 27.0+
      */
     getWindowProxyFrame(completionHandler: ((arg0: (WKFrameInfo) | null) => void)): Promise<void>;
@@ -18027,7 +18027,7 @@ export declare class WKWebExtension_MessagePort extends SDKHandle {
      */
     disconnectThrowing(error?: (NativeError) | null): Promise<void>;
     /**
-     * func sendMessage(_ message: Any?) async throws
+     * func sendMessage(_ message: Any?, completionHandler: (((any Error)?) -> Void)? = nil)
      * @availability macOS 15.4+
      */
     sendMessage(message?: (unknown) | null, completionHandler?: $SDK63): Promise<void>;
@@ -18547,7 +18547,7 @@ export declare class WKWebExtensionContext extends SDKHandle {
      */
     static init(extension: WKWebExtension): Promise<WKWebExtensionContext>;
     /**
-     * func loadBackgroundContent() async throws
+     * func loadBackgroundContent(completionHandler: @escaping ((any Error)?) -> Void)
      * @availability macOS 15.4+
      */
     loadBackgroundContent(completionHandler: $SDK94): Promise<void>;
@@ -18993,12 +18993,12 @@ export declare class WKWebExtensionController extends SDKHandle {
      */
     extensionContextFor45587(URL: string): Promise<$SDK81>;
     /**
-     * func dataRecord(ofTypes dataTypes: Set<WKWebExtension.DataType>, for extensionContext: WKWebExtensionContext) async -> WKWebExtension.DataRecord?
+     * func fetchDataRecord(ofTypes dataTypes: Set<WKWebExtension.DataType>, for extensionContext: WKWebExtensionContext, completionHandler: @escaping (WKWebExtension.DataRecord?) -> Void)
      * @availability macOS 15.4+
      */
     fetchDataRecord(dataTypes: $SDK82, extensionContext: WKWebExtensionContext, completionHandler: ((arg0: (WKWebExtension_DataRecord) | null) => void)): Promise<void>;
     /**
-     * func dataRecords(ofTypes dataTypes: Set<WKWebExtension.DataType>) async -> [WKWebExtension.DataRecord]
+     * func fetchDataRecords(ofTypes dataTypes: Set<WKWebExtension.DataType>, completionHandler: @escaping ([WKWebExtension.DataRecord]) -> Void)
      * @availability macOS 15.4+
      */
     fetchDataRecords(dataTypes: $SDK82, completionHandler: ((arg0: Array<WKWebExtension_DataRecord>) => void)): Promise<void>;
@@ -19018,7 +19018,7 @@ export declare class WKWebExtensionController extends SDKHandle {
      */
     load(extensionContext: WKWebExtensionContext): Promise<void>;
     /**
-     * func removeData(ofTypes dataTypes: Set<WKWebExtension.DataType>, from dataRecords: [WKWebExtension.DataRecord]) async
+     * func removeData(ofTypes dataTypes: Set<WKWebExtension.DataType>, from dataRecords: [WKWebExtension.DataRecord], completionHandler: @escaping () -> Void)
      * @availability macOS 15.4+
      */
     removeData(dataTypes: $SDK82, dataRecords: Array<WKWebExtension_DataRecord>, completionHandler: (() => void)): Promise<void>;
@@ -19417,7 +19417,7 @@ export declare class WKWebsiteDataStore extends SDKHandle {
      */
     static default(): Promise<WKWebsiteDataStore>;
     /**
-     * class var allDataStoreIdentifiers: [UUID] { get async }
+     * class func fetchAllDataStoreIdentifiers(_ completionHandler: @escaping @MainActor @Sendable ([UUID]) -> Void)
      * @availability macOS 14.0+
      */
     static fetchAllDataStoreIdentifiers(completionHandler: ((arg0: Array<string>) => void)): Promise<void>;
@@ -19427,32 +19427,32 @@ export declare class WKWebsiteDataStore extends SDKHandle {
      */
     static nonPersistent(): Promise<WKWebsiteDataStore>;
     /**
-     * class func remove(forIdentifier identifier: UUID) async throws
+     * class func remove(forIdentifier identifier: UUID, completionHandler: @escaping @MainActor @Sendable ((any Error)?) -> Void)
      * @availability macOS 14.0+
      */
     static remove(identifier: string, completionHandler: $SDK94): Promise<void>;
     /**
-     * func fetchData(of dataTypes: Set<String>) async throws -> Data
+     * func fetchData(of dataTypes: Set<String>, completionHandler: @escaping @MainActor @Sendable (Data?, (any Error)?) -> Void)
      * @availability macOS 26.0+
      */
     fetchData(dataTypes: Array<string>, completionHandler: $SDK106): Promise<void>;
     /**
-     * func dataRecords(ofTypes dataTypes: Set<String>) async -> [WKWebsiteDataRecord]
+     * func fetchDataRecords(ofTypes dataTypes: Set<String>, completionHandler: @escaping @MainActor @Sendable ([WKWebsiteDataRecord]) -> Void)
      * @availability macOS 10.11+
      */
     fetchDataRecords(dataTypes: Array<string>, completionHandler: ((arg0: Array<WKWebsiteDataRecord>) => void)): Promise<void>;
     /**
-     * func removeData(ofTypes dataTypes: Set<String>, for dataRecords: [WKWebsiteDataRecord]) async
+     * func removeData(ofTypes dataTypes: Set<String>, for dataRecords: [WKWebsiteDataRecord], completionHandler: @escaping @MainActor @Sendable () -> Void)
      * @availability macOS 10.11+
      */
     removeDataOfTypesForCompletionHandler(dataTypes: Array<string>, dataRecords: Array<WKWebsiteDataRecord>, completionHandler: (() => void)): Promise<void>;
     /**
-     * func removeData(ofTypes dataTypes: Set<String>, modifiedSince date: Date) async
+     * func removeData(ofTypes dataTypes: Set<String>, modifiedSince date: Date, completionHandler: @escaping @MainActor @Sendable () -> Void)
      * @availability macOS 10.11+
      */
     removeDataOfTypesModifiedSinceCompletionHandler(dataTypes: Array<string>, date: globalThis.Date, completionHandler: (() => void)): Promise<void>;
     /**
-     * func restoreData(_ data: Data) async throws
+     * func restoreData(_ data: Data, completionHandler: @escaping @MainActor @Sendable ((any Error)?) -> Void)
      * @availability macOS 26.0+
      */
     restoreData(data: ArrayBuffer, completionHandler: $SDK94): Promise<void>;
@@ -19504,17 +19504,17 @@ export declare class WKWebView extends SDKHandle {
      */
     closeAllMediaPresentations(): Promise<void>;
     /**
-     * func closeAllMediaPresentations() async
+     * func closeAllMediaPresentations(completionHandler: (@MainActor @Sendable () -> Void)? = nil)
      * @availability macOS 12.0+
      */
     closeAllMediaPresentationsCompletionHandler(completionHandler?: ((() => void)) | null): Promise<void>;
     /**
-     * func evaluateJavaScript(_ javaScriptString: String) async throws -> Any?
+     * func evaluateJavaScript(_ javaScriptString: String, completionHandler: (@MainActor @Sendable (Any?, (any Error)?) -> Void)? = nil)
      * @availability macOS 10.10+
      */
     evaluateJavaScriptCompletionHandler(javaScriptString: string, completionHandler?: $SDK86): Promise<void>;
     /**
-     * func fetchData(of dataTypes: WKWebViewDataType) async throws -> Data
+     * func fetchData(of dataTypes: WKWebViewDataType, completionHandler: @escaping @MainActor @Sendable (Data?, (any Error)?) -> Void)
      * @availability macOS 26.0+
      */
     fetchData(dataTypes: WKWebViewDataType, completionHandler: $SDK106): Promise<void>;
@@ -19600,7 +19600,7 @@ export declare class WKWebView extends SDKHandle {
      */
     load38340(url: string): Promise<(WKNavigation) | null>;
     /**
-     * func pauseAllMediaPlayback() async
+     * func pauseAllMediaPlayback(completionHandler: (@MainActor @Sendable () -> Void)? = nil)
      * @availability macOS 12.0+
      */
     pauseAllMediaPlayback(completionHandler?: ((() => void)) | null): Promise<void>;
@@ -19624,27 +19624,27 @@ export declare class WKWebView extends SDKHandle {
     /** @IBAction func reloadFromOrigin(_ sender: Any?) */
     reloadFromOrigin79616(sender?: (unknown) | null): Promise<void>;
     /**
-     * func requestMediaPlaybackState() async -> WKMediaPlaybackState
+     * func requestMediaPlaybackState(completionHandler: @escaping @MainActor @Sendable (WKMediaPlaybackState) -> Void)
      * @availability macOS 12.0+
      */
     requestMediaPlaybackState(completionHandler: ((arg0: WKMediaPlaybackState) => void)): Promise<void>;
     /**
-     * func restoreData(_ data: Data) async throws
+     * func restoreData(_ data: Data, completionHandler: @escaping @MainActor @Sendable ((any Error)?) -> Void)
      * @availability macOS 26.0+
      */
     restoreData(data: ArrayBuffer, completionHandler: $SDK94): Promise<void>;
     /**
-     * func resumeDownload(fromResumeData resumeData: Data) async -> WKDownload
+     * func resumeDownload(fromResumeData resumeData: Data, completionHandler: @escaping @MainActor @Sendable (WKDownload) -> Void)
      * @availability macOS 11.3+
      */
     resumeDownload(resumeData: ArrayBuffer, completionHandler: ((arg0: WKDownload) => void)): Promise<void>;
     /**
-     * func setAllMediaPlaybackSuspended(_ suspended: Bool) async
+     * func setAllMediaPlaybackSuspended(_ suspended: Bool, completionHandler: (@MainActor @Sendable () -> Void)? = nil)
      * @availability macOS 12.0+
      */
     setAllMediaPlaybackSuspended(suspended: boolean, completionHandler?: ((() => void)) | null): Promise<void>;
     /**
-     * func setCameraCaptureState(_ state: WKMediaCaptureState) async
+     * func setCameraCaptureState(_ state: WKMediaCaptureState, completionHandler: (@MainActor @Sendable () -> Void)? = nil)
      * @availability macOS 12.0+
      */
     setCameraCaptureState(state: WKMediaCaptureState, completionHandler?: ((() => void)) | null): Promise<void>;
@@ -19654,7 +19654,7 @@ export declare class WKWebView extends SDKHandle {
      */
     setMagnification(magnification: number, point: $SDK54): Promise<void>;
     /**
-     * func setMicrophoneCaptureState(_ state: WKMediaCaptureState) async
+     * func setMicrophoneCaptureState(_ state: WKMediaCaptureState, completionHandler: (@MainActor @Sendable () -> Void)? = nil)
      * @availability macOS 12.0+
      */
     setMicrophoneCaptureState(state: WKMediaCaptureState, completionHandler?: ((() => void)) | null): Promise<void>;
@@ -19664,7 +19664,7 @@ export declare class WKWebView extends SDKHandle {
      */
     setMinimumViewportInset(minimumViewportInset: _Foundation_NSEdgeInsets, maximumViewportInset: _Foundation_NSEdgeInsets): Promise<void>;
     /**
-     * func startDownload(using request: URLRequest) async -> WKDownload
+     * func startDownload(using request: URLRequest, completionHandler: @escaping @MainActor @Sendable (WKDownload) -> Void)
      * @availability macOS 11.3+
      */
     startDownload(request: _Foundation_URLRequest, completionHandler: ((arg0: WKDownload) => void)): Promise<void>;
@@ -19676,7 +19676,7 @@ export declare class WKWebView extends SDKHandle {
     /** @IBAction func stopLoading(_ sender: Any?) */
     stopLoading12027(sender?: (unknown) | null): Promise<void>;
     /**
-     * func takeSnapshot(configuration snapshotConfiguration: WKSnapshotConfiguration?) async throws -> NSImage
+     * func takeSnapshot(with snapshotConfiguration: WKSnapshotConfiguration?, completionHandler: @escaping @MainActor @Sendable (NSImage?, (any Error)?) -> Void)
      * @availability macOS 10.13+
      */
     takeSnapshot(snapshotConfiguration: (WKSnapshotConfiguration) | null, completionHandler: ((arg0: (_AppKit_NSImage) | null, arg1: (NativeError) | null) => void)): Promise<void>;

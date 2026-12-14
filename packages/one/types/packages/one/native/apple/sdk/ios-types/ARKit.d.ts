@@ -2610,7 +2610,7 @@ export declare class ARReferenceImage extends SDKHandle {
      */
     static initOrientationPhysicalWidth40754(pixelBuffer: _CoreVideo_CVBuffer, orientation: _ImageIO_CGImagePropertyOrientation, physicalWidth: number): ARReferenceImage;
     /**
-     * func validate() async throws
+     * func validate(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 13.0+
      */
     validate(completionHandler: ((arg0: (NativeError) | null) => void)): void;
@@ -2951,28 +2951,28 @@ export declare class ARSession extends SDKHandle {
      */
     add(anchor: ARAnchor): void;
     /**
-     * func captureHighResolutionFrame(using photoSettings: AVCapturePhotoSettings?) async throws -> ARFrame
+     * func captureHighResolutionFrame(using photoSettings: AVCapturePhotoSettings?, completion: @escaping @Sendable (ARFrame?, (any Error)?) -> Void)
      * @availability iOS 26.0+
      */
     captureHighResolutionFrameUsingCompletion(photoSettings: (_AVFoundation_AVCapturePhotoSettings) | null, completion: $SDK24): void;
     /**
-     * func captureHighResolutionFrame() async throws -> ARFrame
+     * func captureHighResolutionFrame(completion: @escaping @Sendable (ARFrame?, (any Error)?) -> Void)
      * @availability iOS 16.0+
      */
     captureHighResolutionFrameCompletion(completion: $SDK24): void;
     /**
-     * func createReferenceObject(transform: simd_float4x4, center: simd_float3, extent: simd_float3) async throws -> ARReferenceObject
+     * func createReferenceObject(transform: simd_float4x4, center: simd_float3, extent: simd_float3, completionHandler: @escaping @Sendable (ARReferenceObject?, (any Error)?) -> Void)
      * @availability iOS 12.0+
      * @deprecated iOS 27.0
      */
     createReferenceObject(transform: SDKHandle, center: SDKHandle, extent: SDKHandle, completionHandler: ((arg0: (ARReferenceObject) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func currentWorldMap() async throws -> ARWorldMap
+     * func getCurrentWorldMap(completionHandler: @escaping @Sendable (ARWorldMap?, (any Error)?) -> Void)
      * @availability iOS 12.0+
      */
     getCurrentWorldMap(completionHandler: ((arg0: (ARWorldMap) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func geoLocation(forPoint position: simd_float3) async throws -> (CLLocationCoordinate2D, CLLocationDistance)
+     * func getGeoLocation(forPoint position: simd_float3, completionHandler: @escaping @Sendable (CLLocationCoordinate2D, CLLocationDistance, (any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     getGeoLocation(position: SDKHandle, completionHandler: ((arg0: {

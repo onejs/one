@@ -743,13 +743,18 @@ class RuntimeRoot<I, C, H> {
       requestAnimationFrame(() => {
         this.options.scheduler.schedule(() => {
           this.#storeFramePending = false
-          for (const owner of changed) {
-            if (owner.mounted && !owner.hidden)
-              this.#schedule(owner, Store, 'useSyncExternalStore')
-            else changed.delete(owner)
-          }
+          this.#scheduleStores(Store)
         })
       })
+    }
+  }
+
+  #scheduleStores(lane: typeof Store | typeof Default) {
+    const changed = this.#changedStores
+    if (!changed) return
+    for (const owner of changed) {
+      if (owner.mounted && !owner.hidden) this.#schedule(owner, lane, 'useSyncExternalStore')
+      else changed.delete(owner)
     }
   }
 
@@ -1078,6 +1083,9 @@ class RuntimeRoot<I, C, H> {
         recordPass || listPreparation || prepareInitialHosts ? performance.now() : 0
       if (!pass || pass.lane !== lane || this.#invalidated) {
         if (pass) this.#discardDetachedTrees(pass)
+        // include pending store readers before new children read their snapshots,
+        // so consistency checks don't have to restart the whole default render.
+        if (lane === Default && this.#storeFramePending) this.#scheduleStores(Default)
         const current = this.#current
         const root = alternate(current)
         root.parent = null

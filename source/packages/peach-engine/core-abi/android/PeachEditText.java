@@ -1,5 +1,7 @@
 package dev.peach.core;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.content.res.Resources;
@@ -52,6 +54,7 @@ final class PeachEditText extends EditText {
   private static final int EDIT_INSERT = 0, EDIT_NEWLINE = 1, EDIT_BACKSPACE = 2,
       EDIT_DELETE = 3, EDIT_PASTE = 4, EDIT_COMPOSITION = 5, COMPOSITION_START = 6,
       COMPOSITION_UPDATE = 7, COMPOSITION_END = 8;
+  private boolean inspectPaste;
   private boolean multiline, pasting, composing, refused, textChanged;
   private boolean selectionChanged;
   private String marked;
@@ -207,9 +210,47 @@ final class PeachEditText extends EditText {
     return result;
   }
 
+  private static native boolean preventPaste(long node, String payload);
+
+  private boolean preventPaste() {
+    try {
+      ClipData clip = getContext().getSystemService(ClipboardManager.class).getPrimaryClip();
+      JSONArray items = new JSONArray();
+      for (int i = 0; clip != null && i < clip.getItemCount(); i++) {
+        ClipData.Item item = clip.getItemAt(i);
+        if (item.getUri() != null) {
+          // javascript reads files, not content uris, so the paste copies each one into the cache
+          android.content.ContentResolver resolver = getContext().getContentResolver();
+          String type = resolver.getType(item.getUri());
+          java.io.File dir = new java.io.File(getContext().getCacheDir(), "paste/" + java.util.UUID.randomUUID());
+          dir.mkdirs();
+          java.io.File file = new java.io.File(dir,
+              String.valueOf(item.getUri().getLastPathSegment()).replaceAll("[^\\w.-]", "_"));
+          try (java.io.InputStream in = resolver.openInputStream(item.getUri());
+               java.io.OutputStream out = new java.io.FileOutputStream(file)) {
+            if (in == null) continue;
+            byte[] buffer = new byte[65536];
+            for (int read; (read = in.read(buffer)) > 0;) out.write(buffer, 0, read);
+          } catch (java.io.IOException | SecurityException e) {
+            file.delete();
+            continue;
+          }
+          items.put(new JSONObject().put("kind", "file").put("path", file.getAbsolutePath())
+              .put("type", type == null ? "" : type));
+        } else if (item.getText() != null) {
+          items.put(new JSONObject().put("kind", "text").put("text", item.getText().toString()));
+        }
+      }
+      return preventPaste(node, new JSONObject().put("items", items).toString());
+    } catch (SecurityException | org.json.JSONException ignored) {
+      return false;
+    }
+  }
+
   @Override public boolean onTextContextMenuItem(int id) {
     pasting = id == android.R.id.paste || id == android.R.id.pasteAsPlainText;
     try {
+      if (pasting && inspectPaste && isEnabled() && preventPaste()) return true;
       return super.onTextContextMenuItem(id);
     } finally {
       pasting = false;
@@ -420,6 +461,7 @@ final class PeachEditText extends EditText {
     multiline = props.optBoolean("multiline");
     boolean editable = props.optBoolean("editable", true);
     boolean readOnly = props.optBoolean("readOnly");
+    inspectPaste = !readOnly && editable;
     submitBehavior = props.optString("submitBehavior", multiline ? "newline" : "blurAndSubmit");
     setShowSoftInputOnFocus(!readOnly && props.optBoolean("showSoftInputOnFocus", true));
     setCursorVisible(!readOnly && !props.optBoolean("caretHidden"));

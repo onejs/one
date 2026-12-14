@@ -97,7 +97,7 @@ export declare class SKNode extends SDKHandle {
     removeFromParent(): Promise<void>;
     /** func run(_ action: SKAction) */
     run(action: SKAction): Promise<void>;
-    /** func run(_ action: SKAction) async */
+    /** func run(_ action: SKAction, completion block: @escaping () -> Void) */
     runCompletion(action: SKAction, block: (() => void)): Promise<void>;
     /** func run(_ action: SKAction, withKey key: String) */
     runWithKey(action: SKAction, key: string): Promise<void>;
@@ -1819,7 +1819,7 @@ export declare class SKLightNode extends SKLightNode_base {
 }
 /** class SKTexture */
 export declare class SKTexture extends SDKHandle {
-    /** class func preload(_ textures: [SKTexture]) async */
+    /** class func preload(_ textures: [SKTexture], withCompletionHandler completionHandler: @escaping @Sendable () -> Void) */
     static preloadWithCompletionHandler(textures: Array<SKTexture>, completionHandler: (() => void)): void;
     /**
      * convenience init(noiseWithSmoothness smoothness: CGFloat, size: CGSize, grayscale: Bool)
@@ -1850,7 +1850,7 @@ export declare class SKTexture extends SDKHandle {
      * @availability iOS 9.0+
      */
     cgImage(): _CoreGraphics_CGImage;
-    /** func preload() async */
+    /** func preload(completionHandler: @escaping @Sendable () -> Void) */
     preloadCompletionHandler(completionHandler: (() => void)): void;
     /** func size() -> CGSize */
     size(): $SDK7;
@@ -1901,7 +1901,7 @@ export declare class SKMutableTexture extends SKTexture {
      */
     static initSizePixelFormat(size: $SDK7, format: number): SKMutableTexture;
     /**
-     * func modifyPixelData() async -> (UnsafeMutableRawPointer?, Int)
+     * func modifyPixelData(_ block: @escaping @Sendable (UnsafeMutableRawPointer?, Int) -> Void)
      * @availability iOS 8.0+
      */
     modifyPixelData(block: ((arg0: (SDKHandle) | null, arg1: number) => void)): void;
@@ -3204,14 +3204,14 @@ export declare class SKTextureAtlas extends SDKHandle {
      * @availability iOS 8.0+
      */
     static initDictionary(properties: Record<string, unknown>): SKTextureAtlas;
-    /** class func preloadTextureAtlases(_ textureAtlases: [SKTextureAtlas]) async */
+    /** class func preloadTextureAtlases(_ textureAtlases: [SKTextureAtlas], withCompletionHandler completionHandler: @escaping @Sendable () -> Void) */
     static preloadTextureAtlases(textureAtlases: Array<SKTextureAtlas>, completionHandler: (() => void)): void;
     /**
-     * class func preloadTextureAtlasesNamed(_ atlasNames: [String]) async throws -> [SKTextureAtlas]
+     * class func preloadTextureAtlasesNamed(_ atlasNames: [String], withCompletionHandler completionHandler: @escaping @Sendable ((any Error)?, [SKTextureAtlas]) -> Void)
      * @availability iOS 9.0+
      */
     static preloadTextureAtlasesNamed(atlasNames: Array<string>, completionHandler: ((arg0: (NativeError) | null, arg1: Array<SKTextureAtlas>) => void)): void;
-    /** func preload() async */
+    /** func preload(completionHandler: @escaping @Sendable () -> Void) */
     preload(completionHandler: (() => void)): void;
     /** func textureNamed(_ name: String) -> SKTexture */
     textureNamed(name: string): SKTexture;

@@ -5676,7 +5676,7 @@ export declare class NSTextContentManager extends SDKHandle {
      */
     removeTextLayoutManager(textLayoutManager: NSTextLayoutManager): void;
     /**
-     * func synchronizeTextLayoutManagers() async throws
+     * func synchronizeTextLayoutManagers(_ completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 15.0+
      */
     synchronizeTextLayoutManagers(completionHandler?: $SDK87): void;
@@ -13604,7 +13604,7 @@ export declare class UIApplication extends UIApplication_base {
      */
     openURL(url: string): Promise<boolean>;
     /**
-     * func open(_ url: URL, options: [UIApplication.OpenExternalURLOptionsKey : Any] = [:]) async -> Bool
+     * func open(_ url: URL, options: [UIApplication.OpenExternalURLOptionsKey : Any] = [:], completionHandler completion: (@MainActor @Sendable (Bool) -> Void)? = nil)
      * @availability iOS 10.0+
      */
     open(url: string, options?: NativeMap<UIApplication_OpenExternalURLOptionsKey, unknown>, completion?: $SDK148): Promise<void>;
@@ -13659,7 +13659,7 @@ export declare class UIApplication extends UIApplication_base {
      */
     sendEvent(event: UIEvent): Promise<void>;
     /**
-     * func setAlternateIconName(_ alternateIconName: String?) async throws
+     * func setAlternateIconName(_ alternateIconName: String?, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 10.3+
      */
     setAlternateIconName(alternateIconName?: (string) | null, completionHandler?: $SDK87): Promise<void>;
@@ -26132,7 +26132,7 @@ export declare class UIDocument extends SDKHandle {
      */
     static get stateChangedNotification(): _Foundation_NSNotification_Name;
     /**
-     * func autosave() async -> Bool
+     * func autosave(completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     autosave(completionHandler?: $SDK148): void;
@@ -26142,7 +26142,7 @@ export declare class UIDocument extends SDKHandle {
      */
     changeCountToken(saveOperation: UIDocument_SaveOperation): unknown;
     /**
-     * func close() async -> Bool
+     * func close(completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     close(completionHandler?: $SDK148): void;
@@ -26192,7 +26192,7 @@ export declare class UIDocument extends SDKHandle {
      */
     load(contents: unknown, typeName?: (string) | null): void;
     /**
-     * func open() async -> Bool
+     * func open(completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     open(completionHandler?: $SDK148): void;
@@ -26212,12 +26212,12 @@ export declare class UIDocument extends SDKHandle {
      */
     restoreUserActivityState(userActivity: _Foundation_NSUserActivity): void;
     /**
-     * func revert(toContentsOf url: URL) async -> Bool
+     * func revert(toContentsOf url: URL, completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     revert(url: string, completionHandler?: $SDK148): void;
     /**
-     * func save(to url: URL, for saveOperation: UIDocument.SaveOperation) async -> Bool
+     * func save(to url: URL, for saveOperation: UIDocument.SaveOperation, completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     save(url: string, saveOperation: UIDocument_SaveOperation, completionHandler?: $SDK148): void;
@@ -26605,7 +26605,7 @@ export declare class UIDocumentBrowserTransitionController extends SDKHandle {
  */
 export declare class UIDocumentBrowserViewController extends UIViewController {
     /**
-     * func importDocument(at documentURL: URL, nextToDocumentAt neighbourURL: URL, mode importMode: UIDocumentBrowserViewController.ImportMode) async throws -> URL
+     * func importDocument(at documentURL: URL, nextToDocumentAt neighbourURL: URL, mode importMode: UIDocumentBrowserViewController.ImportMode, completionHandler completion: @escaping (URL?, (any Error)?) -> Void)
      * @availability iOS 11.0+
      */
     importDocument(documentURL: string, neighbourURL: string, importMode: UIDocumentBrowserViewController_ImportMode, completion: $SDK325): Promise<void>;
@@ -26621,12 +26621,12 @@ export declare class UIDocumentBrowserViewController extends UIViewController {
      */
     static initForOpeningFilesWithContentTypes(allowedContentTypes?: (Array<string>) | null): Promise<UIDocumentBrowserViewController>;
     /**
-     * func renameDocument(at documentURL: URL, proposedName: String) async throws -> URL
+     * func renameDocument(at documentURL: URL, proposedName: String, completionHandler: @escaping (URL?, (any Error)?) -> Void)
      * @availability iOS 16.0+
      */
     renameDocument(documentURL: string, proposedName: string, completionHandler: $SDK325): Promise<void>;
     /**
-     * func revealDocument(at url: URL, importIfNeeded: Bool) async throws -> URL
+     * func revealDocument(at url: URL, importIfNeeded: Bool, completion: ((URL?, (any Error)?) -> Void)? = nil)
      * @availability iOS 11.0+
      */
     revealDocument(url: string, importIfNeeded: boolean, completion?: (((arg0: (string) | null, arg1: (NativeError) | null) => void)) | null): Promise<void>;
@@ -27671,7 +27671,7 @@ export declare class UIDocumentViewController extends UIDocumentViewController_b
      */
     navigationItemDidUpdate(): Promise<void>;
     /**
-     * func openDocument() async -> Bool
+     * func openDocument(completionHandler: @escaping (Bool) -> Void)
      * @availability iOS 17.0+
      */
     openDocument(completionHandler: ((arg0: boolean) => void)): Promise<void>;
@@ -32270,12 +32270,12 @@ export declare class UIImage extends SDKHandle {
      */
     static initDataScale(data: ArrayBuffer, scale: number): (UIImage) | null;
     /**
-     * func byPreparingForDisplay() async -> UIImage?
+     * func prepareForDisplay(completionHandler: @escaping @Sendable (UIImage?) -> Void)
      * @availability iOS 15.0+
      */
     prepareForDisplay(completionHandler: $SDK369): void;
     /**
-     * func byPreparingThumbnail(ofSize size: CGSize) async -> UIImage?
+     * func prepareThumbnail(of size: CGSize, completionHandler: @escaping @Sendable (UIImage?) -> Void)
      * @availability iOS 15.0+
      */
     prepareThumbnail(size: $SDK23, completionHandler: $SDK369): void;
@@ -34019,7 +34019,7 @@ export declare class UIInputViewController extends UIInputViewController_base {
     /** init() */
     static init(): Promise<UIInputViewController>;
     /**
-     * func requestSupplementaryLexicon() async -> UILexicon
+     * func requestSupplementaryLexicon(completion completionHandler: @escaping (UILexicon) -> Void)
      * @availability iOS 8.0+
      */
     requestSupplementaryLexicon(completionHandler: ((arg0: UILexicon) => void)): Promise<void>;
@@ -42167,7 +42167,7 @@ export declare class UIPrinter extends SDKHandle {
      */
     static init(url: string): Promise<UIPrinter>;
     /**
-     * func contactPrinter() async -> Bool
+     * func contactPrinter(_ completionHandler: ((Bool) -> Void)? = nil)
      * @availability iOS 8.0+
      */
     contactPrinter(completionHandler?: $SDK148): Promise<void>;
@@ -44289,7 +44289,7 @@ export declare class UIScene extends UIScene_base {
      */
     static init(session: UISceneSession, connectionOptions: UIScene_ConnectionOptions): Promise<UIScene>;
     /**
-     * func open(_ url: URL, options: UIScene.OpenExternalURLOptions?) async -> Bool
+     * func open(_ url: URL, options: UIScene.OpenExternalURLOptions?, completionHandler completion: ((Bool) -> Void)? = nil)
      * @availability iOS 13.0+
      */
     open(url: string, options?: (UIScene_OpenExternalURLOptions) | null, completion?: $SDK148): Promise<void>;
@@ -55244,7 +55244,7 @@ export declare class UITextChecker extends SDKHandle {
      */
     rangeOfMisspelledWord(stringToCheck: string, range: SDKHandle, startingOffset: number, wrapFlag: boolean, language: string): Promise<SDKHandle>;
     /**
-     * func requestGrammarChecking(of stringToCheck: String, range: NSRange, waitForAllResults: Bool) async -> [NSTextCheckingResult]
+     * func requestGrammarChecking(of stringToCheck: String, range: NSRange, waitForAllResults: Bool, completionHandler: (([NSTextCheckingResult]) -> Void)? = nil)
      * @availability iOS 27.0+
      */
     requestGrammarChecking(stringToCheck: string, range: SDKHandle, waitForAllResults: boolean, completionHandler?: (((arg0: Array<_Foundation_NSTextCheckingResult>) => void)) | null): Promise<void>;
@@ -55514,7 +55514,7 @@ export declare const UITextContentType: {
  */
 export declare class UITextCursorDropPositionAnimator extends SDKHandle {
     /**
-     * func animate(alongsideChanges animation: (() -> Void)?) async
+     * func animate(alongsideChanges animation: (() -> Void)?, completion: (() -> Void)? = nil)
      * @availability iOS 17.4+
      */
     animate(animation?: ((() => void)) | null, completion?: ((() => void)) | null): Promise<void>;
@@ -62438,7 +62438,7 @@ export declare class UIViewPropertyAnimator extends SDKHandle {
      */
     addAnimationsDelayFactor(animation: (() => void), delayFactor: number): Promise<void>;
     /**
-     * func addCompletion() async -> UIViewAnimatingPosition
+     * func addCompletion(_ completion: @escaping (UIViewAnimatingPosition) -> Void)
      * @availability iOS 10.0+
      */
     addCompletion(completion: ((arg0: UIViewAnimatingPosition) => void)): Promise<void>;

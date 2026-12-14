@@ -302,7 +302,7 @@ export declare class GCController extends SDKHandle {
      */
     static controllers(): Array<GCController>;
     /**
-     * class func startWirelessControllerDiscovery() async
+     * class func startWirelessControllerDiscovery(completionHandler: (@Sendable () -> Void)? = nil)
      * @availability iOS 7.0+
      */
     static startWirelessControllerDiscovery(completionHandler?: ((() => void)) | null): void;
@@ -4585,7 +4585,7 @@ export declare const GCUIEventTypes: {
  */
 export declare class GCVirtualController extends SDKHandle {
     /**
-     * func connect() async throws
+     * func connect(replyHandler reply: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 15.0+
      */
     connect(reply?: (((arg0: (NativeError) | null) => void)) | null): void;

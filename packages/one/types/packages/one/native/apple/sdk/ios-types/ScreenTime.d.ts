@@ -76,12 +76,12 @@ export declare class STWebHistory extends SDKHandle {
      */
     deleteHistoryFor(url: string): void;
     /**
-     * func fetchAllHistory() async throws -> Set<URL>
+     * func fetchAllHistory(completionHandler: @escaping @Sendable (Set<URL>?, (any Error)?) -> Void)
      * @availability iOS 18.4+
      */
     fetchAllHistory(completionHandler: $SDK1): void;
     /**
-     * func fetchHistory(during interval: DateInterval) async throws -> Set<URL>
+     * func fetchHistory(during interval: DateInterval, completionHandler: @escaping @Sendable (Set<URL>?, (any Error)?) -> Void)
      * @availability iOS 18.4+
      */
     fetchHistory(interval: _Foundation_DateInterval, completionHandler: $SDK1): void;

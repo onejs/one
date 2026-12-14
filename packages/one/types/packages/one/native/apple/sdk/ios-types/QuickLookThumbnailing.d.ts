@@ -118,7 +118,7 @@ export declare class QLThumbnailGenerator extends SDKHandle {
      */
     cancel(request: QLThumbnailGenerator_Request): void;
     /**
-     * func generateBestRepresentation(for request: QLThumbnailGenerator.Request) async throws -> QLThumbnailRepresentation
+     * func generateBestRepresentation(for request: QLThumbnailGenerator.Request, completion completionHandler: @escaping @Sendable (QLThumbnailRepresentation?, (any Error)?) -> Void)
      * @availability iOS 13.0+
      */
     generateBestRepresentation(request: QLThumbnailGenerator_Request, completionHandler: ((arg0: (QLThumbnailRepresentation) | null, arg1: (NativeError) | null) => void)): void;
@@ -130,12 +130,12 @@ export declare class QLThumbnailGenerator extends SDKHandle {
     /** init() */
     static init(): QLThumbnailGenerator;
     /**
-     * func saveBestRepresentation(for request: QLThumbnailGenerator.Request, to fileURL: URL, as contentType: UTType) async throws
+     * func saveBestRepresentation(for request: QLThumbnailGenerator.Request, to fileURL: URL, as contentType: UTType, completion completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 13.0+
      */
     saveBestRepresentationForToAsCompletion(request: QLThumbnailGenerator_Request, fileURL: string, contentType: _UniformTypeIdentifiers_UTType, completionHandler: $SDK3): void;
     /**
-     * func saveBestRepresentation(for request: QLThumbnailGenerator.Request, to fileURL: URL, contentType: String) async throws
+     * func saveBestRepresentation(for request: QLThumbnailGenerator.Request, to fileURL: URL, contentType: String, completion completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 14.0+
      * @deprecated iOS 18.0
      */

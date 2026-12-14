@@ -50,6 +50,10 @@ one upgrade --check    # only report whether one exists
 one upgrade --to <version>
 ```
 
+### Release versions
+
+A patch release (3.6.1) only fixes bugs. A minor release (3.7.0) adds features and keeps existing apps working. A major release changes or removes something apps rely on, and its notes say what to change. Each release's notes on [GitHub](https://github.com/onejs/one/releases) group its features, fixes, performance work and docs changes, and link the issues they address.
+
 ### Pinned versions
 
 To match a specific release locally or in automation:

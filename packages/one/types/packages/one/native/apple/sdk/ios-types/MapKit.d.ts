@@ -969,12 +969,12 @@ export declare class MKCoordinateSpan extends SDKHandle {
  */
 export declare class MKDirections extends SDKHandle {
     /**
-     * func calculate() async throws -> MKDirections.Response
+     * func calculate(completionHandler: @escaping @Sendable (MKDirections.Response?, (any Error)?) -> Void)
      * @availability iOS 7.0+
      */
     calculate(completionHandler: ((arg0: (MKDirections_Response) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func calculateETA() async throws -> MKDirections.ETAResponse
+     * func calculateETA(completionHandler: @escaping @Sendable (MKDirections.ETAResponse?, (any Error)?) -> Void)
      * @availability iOS 7.0+
      */
     calculateETA(completionHandler: ((arg0: (MKDirections_ETAResponse) | null, arg1: (NativeError) | null) => void)): void;
@@ -1401,7 +1401,7 @@ export declare class MKGeocodingRequest extends SDKHandle {
      */
     cancel(): void;
     /**
-     * var mapItems: [MKMapItem] { get async throws }
+     * func getMapItems(completionHandler: @escaping @MainActor @Sendable ([MKMapItem]?, (any Error)?) -> Void)
      * @availability iOS 26.0+
      */
     getMapItems(completionHandler: $SDK13): void;
@@ -1887,7 +1887,7 @@ export declare class MKLocalSearch extends SDKHandle {
      */
     static initRequest3144(request: MKLocalSearch_Request): MKLocalSearch;
     /**
-     * func start() async throws -> MKLocalSearch.Response
+     * func start(completionHandler: @escaping @MainActor @Sendable (MKLocalSearch.Response?, (any Error)?) -> Void)
      * @availability iOS 6.1+
      */
     start(completionHandler: ((arg0: (MKLocalSearch_Response) | null, arg1: (NativeError) | null) => void)): void;
@@ -2271,7 +2271,7 @@ export declare class MKLookAroundSceneRequest extends SDKHandle {
      */
     cancel(): void;
     /**
-     * var scene: MKLookAroundScene? { get async throws }
+     * func getSceneWithCompletionHandler(_ completionHandler: @escaping @MainActor @Sendable (MKLookAroundScene?, (any Error)?) -> Void)
      * @availability iOS 16.0+
      */
     getSceneWithCompletionHandler(completionHandler: ((arg0: (MKLookAroundScene) | null, arg1: (NativeError) | null) => void)): void;
@@ -2327,7 +2327,7 @@ export declare class MKLookAroundSnapshotter extends SDKHandle {
      */
     cancel(): void;
     /**
-     * var snapshot: MKLookAroundSnapshotter.Snapshot { get async throws }
+     * func getSnapshotWithCompletionHandler(_ completionHandler: @escaping @MainActor @Sendable (MKLookAroundSnapshotter.Snapshot?, (any Error)?) -> Void)
      * @availability iOS 16.0+
      */
     getSnapshotWithCompletionHandler(completionHandler: ((arg0: (MKLookAroundSnapshotter_Snapshot) | null, arg1: (NativeError) | null) => void)): void;
@@ -2671,7 +2671,7 @@ export declare class MKMapItem extends SDKHandle {
      */
     static openMapsWithLaunchOptions(mapItems: Array<MKMapItem>, launchOptions?: $SDK30): boolean;
     /**
-     * class func openMaps(with mapItems: [MKMapItem], launchOptions: [String : Any]? = nil, from scene: UIScene?) async -> Bool
+     * class func openMaps(with mapItems: [MKMapItem], launchOptions: [String : Any]? = nil, from scene: UIScene?, completionHandler completion: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 13.2+
      */
     static openMapsWithLaunchOptionsFromCompletionHandler(mapItems: Array<MKMapItem>, launchOptions?: $SDK30, scene?: (_UIKit_UIScene) | null, completion?: $SDK31): void;
@@ -2692,7 +2692,7 @@ export declare class MKMapItem extends SDKHandle {
      */
     openInMapsLaunchOptions(launchOptions?: $SDK30): boolean;
     /**
-     * func openInMaps(launchOptions: [String : Any]? = nil, from scene: UIScene?) async -> Bool
+     * func openInMaps(launchOptions: [String : Any]? = nil, from scene: UIScene?, completionHandler completion: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 13.2+
      */
     openInMapsLaunchOptionsFromCompletionHandler(launchOptions?: $SDK30, scene?: (_UIKit_UIScene) | null, completion?: $SDK31): void;
@@ -2892,7 +2892,7 @@ export declare class MKMapItemRequest extends SDKHandle {
      */
     cancel(): void;
     /**
-     * var mapItem: MKMapItem { get async throws }
+     * func getMapItem(completionHandler: @escaping @MainActor @Sendable (MKMapItem?, (any Error)?) -> Void)
      * @availability iOS 16.0+
      */
     getMapItem(completionHandler: ((arg0: (MKMapItem) | null, arg1: (NativeError) | null) => void)): void;
@@ -3115,12 +3115,12 @@ export declare class MKMapSnapshotter extends SDKHandle {
      */
     static init(options: MKMapSnapshotter_Options): MKMapSnapshotter;
     /**
-     * func start() async throws -> MKMapSnapshotter.Snapshot
+     * func start(completionHandler: @escaping @MainActor @Sendable (MKMapSnapshotter.Snapshot?, (any Error)?) -> Void)
      * @availability iOS 7.0+
      */
     startCompletionHandler(completionHandler: $SDK40): void;
     /**
-     * func start(with queue: dispatch_queue_t) async throws -> MKMapSnapshotter.Snapshot
+     * func start(with queue: dispatch_queue_t, completionHandler: @escaping @Sendable (MKMapSnapshotter.Snapshot?, (any Error)?) -> Void)
      * @availability iOS 7.0+
      */
     startWithCompletionHandler(queue: _Dispatch_DispatchQueue, completionHandler: $SDK40): void;
@@ -4920,7 +4920,7 @@ export declare class MKReverseGeocodingRequest extends SDKHandle {
      */
     cancel(): void;
     /**
-     * var mapItems: [MKMapItem] { get async throws }
+     * func getMapItems(completionHandler: @escaping @MainActor @Sendable ([MKMapItem]?, (any Error)?) -> Void)
      * @availability iOS 26.0+
      */
     getMapItems(completionHandler: $SDK13): void;
@@ -5266,7 +5266,7 @@ export declare class MKTileOverlay extends SDKHandle {
      * @availability iOS 7.0+
      */
     static init(URLTemplate?: (string) | null): MKTileOverlay;
-    /** func loadTile(at path: MKTileOverlayPath) async throws -> Data */
+    /** func loadTile(at path: MKTileOverlayPath, result: @escaping @Sendable (Data?, (any Error)?) -> Void) */
     loadTile(path: MKTileOverlayPath, result: ((arg0: (ArrayBuffer) | null, arg1: (NativeError) | null) => void)): void;
     /**
      * var urlTemplate: String? { get }

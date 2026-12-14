@@ -6,11 +6,12 @@ import {
 } from '@one/runtime/web/react-client'
 import { startTransition } from 'react'
 import { createAppleApp, type AppleRootProps } from './appleEntry.native'
-import { AppKitSplitProvider } from './macSplitHost'
+import { AppKitSplit } from './macSplitHost'
 import { AppKitStackHost } from './macStackHost'
 import { AppKitTabsHost } from './macTabsHost'
 import { Root } from './routeContext'
 import { SafeAreaRoot } from './safeAreaUI.desktop'
+import { SplitHostContext } from './Split'
 import { StackHostContext } from './Stack'
 import { TabsHostContext } from './tabsHostContext'
 
@@ -31,9 +32,9 @@ function DesktopRoot({
   const app = (
     <StackHostContext value={AppKitStackHost}>
       <TabsHostContext value={AppKitTabsHost}>
-        <AppKitSplitProvider>
+        <SplitHostContext value={AppKitSplit}>
           <Root {...props} scheduleNavigation={scheduleNavigation} />
-        </AppKitSplitProvider>
+        </SplitHostContext>
       </TabsHostContext>
     </StackHostContext>
   )

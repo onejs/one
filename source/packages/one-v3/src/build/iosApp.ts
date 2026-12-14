@@ -131,8 +131,12 @@ export function generateWindowsApp(
   })
 }
 
-export async function generateAndroidApp(projectRoot: string, output: string) {
-  return generateNativeApp(projectRoot, output, { platform: 'android' })
+export async function generateAndroidApp(
+  projectRoot: string,
+  output: string,
+  options: { defer?: boolean; development?: boolean } = {},
+) {
+  return generateNativeApp(projectRoot, output, { ...options, platform: 'android' })
 }
 
 async function generateNativeApp(
@@ -471,7 +475,7 @@ ${routes
   ${rootWrapper ? 'wrapper: RootWrapper,' : ''}
   ${warmStart ? 'restoreStorage: Storage,' : ''}
   linking: ${JSON.stringify(linking)},
-})${platform === 'linux' ? '.catch(globalThis.peachLinuxStartupFailed)' : platform === 'windows' ? '.catch(globalThis.peachWindowsStartupFailed)' : platform === 'android' ? ".catch((error) => console.error('One startup failed', error))" : ''}
+})${platform === 'linux' ? '.catch(globalThis.peachLinuxStartupFailed)' : platform === 'windows' ? '.catch(globalThis.peachWindowsStartupFailed)' : platform === 'android' && !defer ? ".catch((error) => console.error('One startup failed', error))" : ''}
 `
   const generated = androidUpdates
     ? [

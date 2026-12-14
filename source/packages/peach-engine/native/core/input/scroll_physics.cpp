@@ -115,9 +115,11 @@ bool hasInterval(const MomentumConfig& config) {
 std::optional<double> configuredSnapTarget(double offset, double velocity, double projected,
                                            const MomentumConfig& config, bool android) {
   const auto& offsets = config.snap_to_offsets;
-  if (config.view_aligned_snap && !offsets.empty()) {
-    const double aimed = clamp(offset + kViewAlignedProjectionFraction * (projected - offset), config.min, config.max);
-    double nearest = offsets[0];
+  const bool css = config.snap_to_alignment == SnapAlignment::css;
+  if ((css || config.view_aligned_snap) && !offsets.empty()) {
+    const double aimed = clamp(css ? projected : offset + kViewAlignedProjectionFraction * (projected - offset),
+                               config.min, config.max);
+    double nearest = css ? clamp(offsets[0], config.min, config.max) : offsets[0];
     for (double candidate : offsets) {
       if (!std::isfinite(candidate)) continue;
       const double snap = clamp(candidate, config.min, config.max);

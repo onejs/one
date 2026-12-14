@@ -90,12 +90,12 @@ export declare const SCSensitivityAnalysisPolicy: {
  */
 export declare class SCSensitivityAnalyzer extends SDKHandle {
     /**
-     * func analyzeImage(_ image: CGImage) async throws -> SCSensitivityAnalysis
+     * func analyzeImage(_ image: CGImage, completionHandler: @escaping @Sendable (SCSensitivityAnalysis?, (any Error)?) -> Void)
      * @availability iOS 17.0+
      */
     analyzeImageCompletionHandler(image: _CoreGraphics_CGImage, completionHandler: $SDK1): void;
     /**
-     * func analyzeImage(at fileURL: URL) async throws -> SCSensitivityAnalysis
+     * func analyzeImage(at fileURL: URL, completionHandler: @escaping @Sendable (SCSensitivityAnalysis?, (any Error)?) -> Void)
      * @availability iOS 17.0+
      */
     analyzeImageAtCompletionHandler(fileURL: string, completionHandler: $SDK1): void;

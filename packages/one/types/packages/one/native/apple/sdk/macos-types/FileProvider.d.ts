@@ -925,22 +925,22 @@ export interface NSFileProviderKnownFolderSupporting {
  */
 export declare class NSFileProviderManager extends SDKHandle {
     /**
-     * class func add(_ domain: NSFileProviderDomain) async throws
+     * class func add(_ domain: NSFileProviderDomain, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     static add(domain: NSFileProviderDomain, completionHandler: $SDK9): void;
     /**
-     * class func domains() async throws -> [NSFileProviderDomain]
+     * class func getDomainsWithCompletionHandler(_ completionHandler: @escaping @Sendable ([NSFileProviderDomain], (any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     static getDomainsWithCompletionHandler(completionHandler: ((arg0: Array<NSFileProviderDomain>, arg1: (NativeError) | null) => void)): void;
     /**
-     * class func identifierForUserVisibleFile(at url: URL) async throws -> (NSFileProviderItemIdentifier, NSFileProviderDomainIdentifier)
+     * class func getIdentifierForUserVisibleFile(at url: URL, completionHandler: @escaping @Sendable (NSFileProviderItemIdentifier?, NSFileProviderDomainIdentifier?, (any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     static getIdentifierForUserVisibleFile(url: string, completionHandler: ((arg0: (NSFileProviderItemIdentifier) | null, arg1: (NSFileProviderDomainIdentifier) | null, arg2: (NativeError) | null) => void)): void;
     /**
-     * class func `import`(_ domain: NSFileProviderDomain, fromDirectoryAt url: URL) async throws
+     * class func `import`(_ domain: NSFileProviderDomain, fromDirectoryAt url: URL, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     static import(domain: NSFileProviderDomain, url: string, completionHandler: $SDK9): void;
@@ -950,27 +950,27 @@ export declare class NSFileProviderManager extends SDKHandle {
      */
     static init(domain: NSFileProviderDomain): (NSFileProviderManager) | null;
     /**
-     * class func removeAllDomains() async throws
+     * class func removeAllDomains(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     static removeAllDomains(completionHandler: $SDK9): void;
     /**
-     * class func remove(_ domain: NSFileProviderDomain) async throws
+     * class func remove(_ domain: NSFileProviderDomain, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     static removeCompletionHandler(domain: NSFileProviderDomain, completionHandler: $SDK9): void;
     /**
-     * class func remove(_ domain: NSFileProviderDomain, mode: NSFileProviderManager.DomainRemovalMode) async throws -> URL?
+     * class func remove(_ domain: NSFileProviderDomain, mode: NSFileProviderManager.DomainRemovalMode, completionHandler: @escaping @Sendable (URL?, (any Error)?) -> Void)
      * @availability macOS 12.0+
      */
     static removeModeCompletionHandler(domain: NSFileProviderDomain, mode: NSFileProviderManager_DomainRemovalMode, completionHandler: $SDK12): void;
     /**
-     * func claimKnownFolders(_ knownFolders: NSFileProviderKnownFolderLocations, localizedReason: String) async throws
+     * func claimKnownFolders(_ knownFolders: NSFileProviderKnownFolderLocations, localizedReason: String, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 15.0+
      */
     claimKnownFolders(knownFolders: NSFileProviderKnownFolderLocations, localizedReason: string, completionHandler: $SDK9): void;
     /**
-     * func disconnect(reason localizedReason: String, options: NSFileProviderManager.DisconnectionOptions = []) async throws
+     * func disconnect(reason localizedReason: String, options: NSFileProviderManager.DisconnectionOptions = [], completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     disconnect(localizedReason: string, options: NSFileProviderManager_DisconnectionOptions, completionHandler: $SDK9): void;
@@ -985,17 +985,17 @@ export declare class NSFileProviderManager extends SDKHandle {
      */
     enumeratorForPendingItems(): SDKHandle;
     /**
-     * func evictItem(identifier itemIdentifier: NSFileProviderItemIdentifier) async throws
+     * func evictItem(identifier itemIdentifier: NSFileProviderItemIdentifier, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     evictItem(itemIdentifier: NSFileProviderItemIdentifier, completionHandler: $SDK9): void;
     /**
-     * func service(named serviceName: NSFileProviderServiceName, for itemIdentifier: NSFileProviderItemIdentifier) async throws -> NSFileProviderService?
+     * func getService(named serviceName: NSFileProviderServiceName, for itemIdentifier: NSFileProviderItemIdentifier, completionHandler: @escaping @Sendable (NSFileProviderService?, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     getService(serviceName: _Foundation_NSFileProviderServiceName, itemIdentifier: NSFileProviderItemIdentifier, completionHandler: ((arg0: (_Foundation_NSFileProviderService) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func getUserVisibleURL(for itemIdentifier: NSFileProviderItemIdentifier) async throws -> URL
+     * func getUserVisibleURL(for itemIdentifier: NSFileProviderItemIdentifier, completionHandler: @escaping @Sendable (URL?, (any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     getUserVisibleURL(itemIdentifier: NSFileProviderItemIdentifier, completionHandler: $SDK12): void;
@@ -1010,32 +1010,32 @@ export declare class NSFileProviderManager extends SDKHandle {
      */
     listAvailableTestingOperations(): Array<SDKHandle>;
     /**
-     * func reconnect() async throws
+     * func reconnect(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     reconnect(completionHandler: $SDK9): void;
     /**
-     * func register(_ task: URLSessionTask, forItemWithIdentifier identifier: NSFileProviderItemIdentifier) async throws
+     * func register(_ task: URLSessionTask, forItemWithIdentifier identifier: NSFileProviderItemIdentifier, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     register(task: _Foundation_URLSessionTask, identifier: NSFileProviderItemIdentifier, completion: $SDK9): void;
     /**
-     * func reimportItems(below itemIdentifier: NSFileProviderItemIdentifier) async throws
+     * func reimportItems(below itemIdentifier: NSFileProviderItemIdentifier, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     reimportItems(itemIdentifier: NSFileProviderItemIdentifier, completionHandler: $SDK9): void;
     /**
-     * func releaseKnownFolders(_ knownFolders: NSFileProviderKnownFolders, localizedReason: String) async throws
+     * func releaseKnownFolders(_ knownFolders: NSFileProviderKnownFolders, localizedReason: String, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 15.0+
      */
     releaseKnownFolders(knownFolders: NSFileProviderKnownFolders, localizedReason: string, completionHandler: $SDK9): void;
     /**
-     * func requestDiagnosticCollection(for itemIdentifier: NSFileProviderItemIdentifier, errorReason: any Error) async throws
+     * func requestDiagnosticCollection(for itemIdentifier: NSFileProviderItemIdentifier, errorReason: any Error, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 15.4+
      */
     requestDiagnosticCollection(itemIdentifier: NSFileProviderItemIdentifier, errorReason: NativeError, completionHandler: $SDK9): void;
     /**
-     * func requestModification(of fields: NSFileProviderItemFields, forItemWithIdentifier itemIdentifier: NSFileProviderItemIdentifier, options: NSFileProviderModifyItemOptions = []) async throws
+     * func requestModification(of fields: NSFileProviderItemFields, forItemWithIdentifier itemIdentifier: NSFileProviderItemIdentifier, options: NSFileProviderModifyItemOptions = [], completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     requestModification(fields: NSFileProviderItemFields, itemIdentifier: NSFileProviderItemIdentifier, options: NSFileProviderModifyItemOptions, completionHandler: $SDK9): void;
@@ -1045,12 +1045,12 @@ export declare class NSFileProviderManager extends SDKHandle {
      */
     run(operations: Array<SDKHandle>): NativeMap<unknown, NativeError>;
     /**
-     * func signalEnumerator(for containerItemIdentifier: NSFileProviderItemIdentifier) async throws
+     * func signalEnumerator(for containerItemIdentifier: NSFileProviderItemIdentifier, completionHandler completion: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     signalEnumerator(containerItemIdentifier: NSFileProviderItemIdentifier, completion: $SDK9): void;
     /**
-     * func signalErrorResolved(_ error: any Error) async throws
+     * func signalErrorResolved(_ error: any Error, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     signalErrorResolved(error: NativeError, completionHandler: $SDK9): void;
@@ -1065,12 +1065,12 @@ export declare class NSFileProviderManager extends SDKHandle {
      */
     temporaryDirectoryURL(): string;
     /**
-     * func waitForChanges(below itemIdentifier: NSFileProviderItemIdentifier) async throws
+     * func waitForChanges(below itemIdentifier: NSFileProviderItemIdentifier, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     waitForChanges(itemIdentifier: NSFileProviderItemIdentifier, completionHandler: $SDK9): void;
     /**
-     * func waitForStabilization() async throws
+     * func waitForStabilization(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 11.0+
      */
     waitForStabilization(completionHandler: $SDK9): void;

@@ -565,7 +565,7 @@ export declare class BADownloadManager extends SDKHandle {
      */
     fetchCurrentDownloads(): Array<BADownload>;
     /**
-     * var currentDownloads: [BADownload] { get async throws }
+     * func fetchCurrentDownloads(completionHandler: @escaping @Sendable ([BADownload], (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     fetchCurrentDownloadsCompletionHandler(completionHandler: ((arg0: Array<BADownload>, arg1: (NativeError) | null) => void)): void;

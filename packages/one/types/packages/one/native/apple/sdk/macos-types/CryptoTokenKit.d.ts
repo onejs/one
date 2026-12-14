@@ -239,7 +239,7 @@ export declare class TKSimpleTLVRecord extends TKTLVRecord {
  */
 export declare class TKSmartCard extends SDKHandle {
     /**
-     * func beginSession() async throws -> Bool
+     * func beginSession(reply: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 10.10+
      */
     beginSession(reply: $SDK1): void;
@@ -251,7 +251,7 @@ export declare class TKSmartCard extends SDKHandle {
     /** init() */
     static init(): TKSmartCard;
     /**
-     * func transmit(_ request: Data) async throws -> Data
+     * func transmit(_ request: Data, reply: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability macOS 10.10+
      */
     transmit(request: ArrayBuffer, reply: ((arg0: (ArrayBuffer) | null, arg1: (NativeError) | null) => void)): void;
@@ -654,7 +654,7 @@ export declare class TKSmartCardSlotManager extends SDKHandle {
      */
     static get default(): (TKSmartCardSlotManager) | null;
     /**
-     * func getSlot(withName name: String) async -> TKSmartCardSlot?
+     * func getSlot(withName name: String, reply: @escaping @Sendable (TKSmartCardSlot?) -> Void)
      * @availability macOS 10.10+
      */
     getSlot(name: string, reply: ((arg0: (TKSmartCardSlot) | null) => void)): void;
@@ -870,7 +870,7 @@ export declare class TKSmartCardUserInteraction extends SDKHandle {
     /** init() */
     static init(): TKSmartCardUserInteraction;
     /**
-     * func run() async throws -> Bool
+     * func run(reply: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 10.11+
      */
     run(reply: $SDK1): void;

@@ -25,7 +25,7 @@ type $SDK23 = (Record<string, unknown>) | null;
 type $SDK26 = (_AVRouting_AVCustomRoutingController) | null;
 export declare class AVAudioSession extends SDKHandle {
     /**
-     * func prepareRouteSelectionForPlayback() async -> (Bool, AVAudioSession.RouteSelection)
+     * func prepareRouteSelectionForPlayback(completionHandler: @escaping @Sendable (Bool, AVAudioSession.RouteSelection) -> Void)
      * @availability iOS 13.0+
      */
     prepareRouteSelectionForPlayback(completionHandler: ((arg0: boolean, arg1: AVAudioSession_RouteSelection) => void)): void;

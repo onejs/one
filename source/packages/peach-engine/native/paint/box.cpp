@@ -1687,24 +1687,24 @@ void drawContinuousFill(SkCanvas* canvas, SkPaint paint, double x, double y,
             : hasInnerX ? (cx1 - cx0) * (ey1 - ey0)
                         : 0.0;
         if (interiorArea > w * h * 0.25) {
-            const auto ltrb = [](double l, double t, double r, double b) {
-                return SkRect::MakeLTRB(float(l), float(t), float(r), float(b));
-            };
             if (hasInnerX && hasInnerY) {
-                // top band [oy0, cy0]
-                canvas->drawRect(ltrb(ox0, oy0, cx0, cy0), paint);
-                canvas->drawRect(ltrb(cx1, oy0, ox1, cy0), paint);
-                canvas->drawRect(ltrb(cx0, oy0, cx1, ey0), paint);
-                if (cy0 > ey0) canvas->drawRect(ltrb(cx0, ey0, cx1, cy0), interiorPaint);
-                // center band [cy0, cy1]
-                canvas->drawRect(ltrb(ox0, cy0, ex0, cy1), paint);
-                canvas->drawRect(ltrb(ex1, cy0, ox1, cy1), paint);
-                canvas->drawRect(ltrb(ex0, cy0, ex1, cy1), interiorPaint);
-                // bottom band [cy1, oy1]
-                canvas->drawRect(ltrb(ox0, cy1, cx0, oy1), paint);
-                canvas->drawRect(ltrb(cx1, cy1, ox1, oy1), paint);
-                canvas->drawRect(ltrb(cx0, ey1, cx1, oy1), paint);
-                if (ey1 > cy1) canvas->drawRect(ltrb(cx0, cy1, cx1, ey1), interiorPaint);
+                // uncut corners stay within this band of the circular arc. keep the
+                // exact shader on both sides of the edge, including its coverage ramp.
+                const double pad = edge + peach_box::kSquircleDeviation * radius;
+                const auto arc = [&](double inset) {
+                    return SkRRect::MakeRectXY(ltrb(x + inset, y + inset, x + w - inset,
+                                                   y + h - inset),
+                                               radius - inset, radius - inset);
+                };
+                const auto inner = arc(pad);
+                canvas->save();
+                canvas->clipRRect(inner, SkClipOp::kIntersect, false);
+                canvas->drawRect(ltrb(ex0, ey0, ex1, ey1), interiorPaint);
+                canvas->restore();
+                SkAutoCanvasRestore restore(canvas, true);
+                canvas->clipRRect(inner, SkClipOp::kDifference, false);
+                if (paint.isSrcOver()) canvas->clipRRect(arc(-pad), SkClipOp::kIntersect, false);
+                canvas->drawRect(ltrb(ox0, oy0, ox1, oy1), paint);
             } else if (hasInnerY) {
                 canvas->drawRect(ltrb(ox0, oy0, ox1, cy0), paint);
                 canvas->drawRect(ltrb(ox0, cy1, ox1, oy1), paint);

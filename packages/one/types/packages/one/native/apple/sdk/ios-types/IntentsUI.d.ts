@@ -26,7 +26,7 @@ export declare class INImage extends SDKHandle {
      */
     static initUiImage(image: _UIKit_UIImage): _Intents_INImage;
     /**
-     * func fetchUIImage() async -> UIImage?
+     * func fetchUIImage(completion: @escaping @Sendable (UIImage?) -> Void)
      * @availability iOS 11.0+
      */
     fetchUIImage(completion: ((arg0: (_UIKit_UIImage) | null) => void)): void;

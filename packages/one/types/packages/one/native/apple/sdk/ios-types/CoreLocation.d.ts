@@ -508,31 +508,31 @@ export declare class CLGeocoder extends SDKHandle {
      */
     geocodeAddressDictionary(addressDictionary: NativeMap<unknown, unknown>, completionHandler: $SDK5): void;
     /**
-     * func geocodeAddressString(_ addressString: String) async throws -> [CLPlacemark]
+     * func geocodeAddressString(_ addressString: String, completionHandler: @escaping @Sendable ([CLPlacemark]?, (any Error)?) -> Void)
      * @availability iOS 5.0+
      * @deprecated iOS 26.0
      */
     geocodeAddressStringCompletionHandler(addressString: string, completionHandler: $SDK5): void;
     /**
-     * func geocodeAddressString(_ addressString: String, in region: CLRegion?) async throws -> [CLPlacemark]
+     * func geocodeAddressString(_ addressString: String, in region: CLRegion?, completionHandler: @escaping @Sendable ([CLPlacemark]?, (any Error)?) -> Void)
      * @availability iOS 5.0+
      * @deprecated iOS 26.0
      */
     geocodeAddressStringInCompletionHandler(addressString: string, region: (CLRegion) | null, completionHandler: $SDK5): void;
     /**
-     * func geocodeAddressString(_ addressString: String, in region: CLRegion?, preferredLocale locale: Locale?) async throws -> [CLPlacemark]
+     * func geocodeAddressString(_ addressString: String, in region: CLRegion?, preferredLocale locale: Locale?, completionHandler: @escaping @Sendable ([CLPlacemark]?, (any Error)?) -> Void)
      * @availability iOS 11.0+
      * @deprecated iOS 26.0
      */
     geocodeAddressStringInPreferredLocaleCompletionHandler(addressString: string, region: (CLRegion) | null, locale: $SDK6, completionHandler: $SDK5): void;
     /**
-     * func geocodePostalAddress(_ postalAddress: CNPostalAddress) async throws -> [CLPlacemark]
+     * func geocodePostalAddress(_ postalAddress: CNPostalAddress, completionHandler: @escaping @Sendable ([CLPlacemark]?, (any Error)?) -> Void)
      * @availability iOS 11.0+
      * @deprecated iOS 26.0
      */
     geocodePostalAddressCompletionHandler(postalAddress: _Contacts_CNPostalAddress, completionHandler: $SDK5): void;
     /**
-     * func geocodePostalAddress(_ postalAddress: CNPostalAddress, preferredLocale locale: Locale?) async throws -> [CLPlacemark]
+     * func geocodePostalAddress(_ postalAddress: CNPostalAddress, preferredLocale locale: Locale?, completionHandler: @escaping @Sendable ([CLPlacemark]?, (any Error)?) -> Void)
      * @availability iOS 11.0+
      * @deprecated iOS 26.0
      */
@@ -540,13 +540,13 @@ export declare class CLGeocoder extends SDKHandle {
     /** init() */
     static init(): CLGeocoder;
     /**
-     * func reverseGeocodeLocation(_ location: CLLocation) async throws -> [CLPlacemark]
+     * func reverseGeocodeLocation(_ location: CLLocation, completionHandler: @escaping @Sendable ([CLPlacemark]?, (any Error)?) -> Void)
      * @availability iOS 5.0+
      * @deprecated iOS 26.0
      */
     reverseGeocodeLocationCompletionHandler(location: __LocationEssentials_CLLocation, completionHandler: $SDK5): void;
     /**
-     * func reverseGeocodeLocation(_ location: CLLocation, preferredLocale locale: Locale?) async throws -> [CLPlacemark]
+     * func reverseGeocodeLocation(_ location: CLLocation, preferredLocale locale: Locale?, completionHandler: @escaping @Sendable ([CLPlacemark]?, (any Error)?) -> Void)
      * @availability iOS 11.0+
      * @deprecated iOS 26.0
      */
@@ -706,7 +706,7 @@ export declare class CLLocationManager extends SDKHandle {
      */
     requestTemporaryFullAccuracyAuthorizationWithPurposeKey(purposeKey: string): void;
     /**
-     * func requestTemporaryFullAccuracyAuthorization(withPurposeKey purposeKey: String) async throws
+     * func requestTemporaryFullAccuracyAuthorization(withPurposeKey purposeKey: String, completion: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 14.0+
      */
     requestTemporaryFullAccuracyAuthorizationWithPurposeKeyCompletion(purposeKey: string, completion?: (((arg0: (NativeError) | null) => void)) | null): void;
@@ -722,7 +722,7 @@ export declare class CLLocationManager extends SDKHandle {
      */
     startMonitoring(region: CLRegion): void;
     /**
-     * func startMonitoringLocationPushes() async throws -> Data
+     * func startMonitoringLocationPushes(completion: (@Sendable (Data?, (any Error)?) -> Void)? = nil)
      * @availability iOS 15.0+
      */
     startMonitoringLocationPushes(completion?: (((arg0: (ArrayBuffer) | null, arg1: (NativeError) | null) => void)) | null): void;

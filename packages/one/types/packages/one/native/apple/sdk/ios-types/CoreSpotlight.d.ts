@@ -243,37 +243,37 @@ export declare class CSSearchableIndex extends SDKHandle {
      */
     beginBatch(): void;
     /**
-     * func deleteAllSearchableItems() async throws
+     * func deleteAllSearchableItems(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 9.0+
      */
     deleteAllSearchableItems(completionHandler?: $SDK1): void;
     /**
-     * func deleteSearchableItems(withDomainIdentifiers domainIdentifiers: [String]) async throws
+     * func deleteSearchableItems(withDomainIdentifiers domainIdentifiers: [String], completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 9.0+
      */
     deleteSearchableItemsWithDomainIdentifiersCompletionHandler(domainIdentifiers: Array<string>, completionHandler?: $SDK1): void;
     /**
-     * func deleteSearchableItems(withIdentifiers identifiers: [String]) async throws
+     * func deleteSearchableItems(withIdentifiers identifiers: [String], completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 9.0+
      */
     deleteSearchableItemsWithIdentifiersCompletionHandler(identifiers: Array<string>, completionHandler?: $SDK1): void;
     /**
-     * func endBatch(withClientState clientState: Data) async throws
+     * func endBatch(withClientState clientState: Data, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 9.0+
      */
     endBatch(clientState: ArrayBuffer, completionHandler?: $SDK1): void;
     /**
-     * func endIndexBatch(expectedClientState: Data?, newClientState: Data) async throws
+     * func endIndexBatch(expectedClientState: Data?, newClientState: Data, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 18.0+
      */
     endIndexBatch(expectedClientState: (ArrayBuffer) | null, newClientState: ArrayBuffer, completionHandler?: $SDK1): void;
     /**
-     * func fetchLastClientState() async throws -> Data
+     * func fetchLastClientState(completionHandler: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability iOS 9.0+
      */
     fetchLastClientState(completionHandler: ((arg0: (ArrayBuffer) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func indexSearchableItems(_ items: [CSSearchableItem]) async throws
+     * func indexSearchableItems(_ items: [CSSearchableItem], completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 9.0+
      */
     indexSearchableItems(items: Array<CSSearchableItem>, completionHandler?: $SDK1): void;

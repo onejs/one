@@ -1263,24 +1263,24 @@ export declare const SFSpeechError_Code: {
  */
 export declare class SFSpeechLanguageModel extends SDKHandle {
     /**
-     * class func prepareCustomLanguageModel(for asset: URL, clientIdentifier: String, configuration: SFSpeechLanguageModel.Configuration) async throws
+     * class func prepareCustomLanguageModel(for asset: URL, clientIdentifier: String, configuration: SFSpeechLanguageModel.Configuration, completion: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 14.0+
      * @deprecated macOS 26.0
      */
     static prepareCustomLanguageModelForClientIdentifierConfigurationCompletion(asset: string, clientIdentifier: string, configuration: SFSpeechLanguageModel_Configuration, completion: $SDK26): void;
     /**
-     * class func prepareCustomLanguageModel(for asset: URL, clientIdentifier: String, configuration: SFSpeechLanguageModel.Configuration, ignoresCache: Bool) async throws
+     * class func prepareCustomLanguageModel(for asset: URL, clientIdentifier: String, configuration: SFSpeechLanguageModel.Configuration, ignoresCache: Bool, completion: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 14.0+
      * @deprecated macOS 26.0
      */
     static prepareCustomLanguageModelForClientIdentifierConfigurationIgnoresCacheCompletion(asset: string, clientIdentifier: string, configuration: SFSpeechLanguageModel_Configuration, ignoresCache: boolean, completion: $SDK26): void;
     /**
-     * class func prepareCustomLanguageModel(for asset: URL, configuration: SFSpeechLanguageModel.Configuration) async throws
+     * class func prepareCustomLanguageModel(for asset: URL, configuration: SFSpeechLanguageModel.Configuration, completion: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 14.0+
      */
     static prepareCustomLanguageModelForConfigurationCompletion(asset: string, configuration: SFSpeechLanguageModel_Configuration, completion: $SDK26): void;
     /**
-     * class func prepareCustomLanguageModel(for asset: URL, configuration: SFSpeechLanguageModel.Configuration, ignoresCache: Bool) async throws
+     * class func prepareCustomLanguageModel(for asset: URL, configuration: SFSpeechLanguageModel.Configuration, ignoresCache: Bool, completion: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 14.0+
      */
     static prepareCustomLanguageModelForConfigurationIgnoresCacheCompletion(asset: string, configuration: SFSpeechLanguageModel_Configuration, ignoresCache: boolean, completion: $SDK26): void;

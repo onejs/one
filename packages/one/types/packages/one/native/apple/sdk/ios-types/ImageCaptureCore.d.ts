@@ -59,7 +59,7 @@ export declare class ICDevice extends SDKHandle {
      */
     requestCloseSession(): void;
     /**
-     * func requestCloseSession(options: [ICSessionOptions : Any]? = nil) async throws
+     * func requestCloseSession(options: [ICSessionOptions : Any]? = nil, completion: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 13.0+
      */
     requestCloseSessionOptionsCompletion(options: $SDK0, completion: $SDK1): void;
@@ -69,7 +69,7 @@ export declare class ICDevice extends SDKHandle {
      */
     requestEject(): void;
     /**
-     * func requestEject() async throws
+     * func requestEject(completion: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 13.0+
      */
     requestEjectCompletion(completion: $SDK1): void;
@@ -79,7 +79,7 @@ export declare class ICDevice extends SDKHandle {
      */
     requestOpenSession(): void;
     /**
-     * func requestOpenSession(options: [ICSessionOptions : Any]? = nil) async throws
+     * func requestOpenSession(options: [ICSessionOptions : Any]? = nil, completion: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 13.0+
      */
     requestOpenSessionOptionsCompletion(options: $SDK0, completion: $SDK1): void;
@@ -199,7 +199,7 @@ export declare class ICCameraDevice extends ICCameraDevice_base {
      */
     requestDeleteFilesDeleteFailedCompletion(files: Array<ICCameraItem>, deleteFailed: ((arg0: NativeMap<ICDeleteError, ICCameraItem>) => void), completion: ((arg0: NativeMap<ICDeleteResult, Array<ICCameraItem>>, arg1: (NativeError) | null) => void)): $SDK5;
     /**
-     * func requestSendPTPCommand(_ ptpCommand: Data, outData ptpData: Data?) async throws -> (Data, Data)
+     * func requestSendPTPCommand(_ ptpCommand: Data, outData ptpData: Data?, completion: @escaping @Sendable (Data, Data, (any Error)?) -> Void)
      * @availability iOS 13.0+
      */
     requestSendPTPCommand(ptpCommand: ArrayBuffer, ptpData: (ArrayBuffer) | null, completion: ((arg0: ArrayBuffer, arg1: ArrayBuffer, arg2: (NativeError) | null) => void)): void;
@@ -570,27 +570,27 @@ export declare class ICCameraFile extends ICCameraFile_base {
      */
     requestDownload(options: (NativeMap<ICDownloadOption, unknown>) | null, completion: $SDK17): $SDK5;
     /**
-     * func requestFingerprint() async throws -> String
+     * func requestFingerprint(completion: @escaping @Sendable (String?, (any Error)?) -> Void)
      * @availability iOS 18.0+
      */
     requestFingerprint(completion: $SDK17): void;
     /**
-     * func requestMetadataDictionary(options: [ICCameraItemMetadataOption : Any]? = nil) async throws -> [AnyHashable : Any]
+     * func requestMetadataDictionary(options: [ICCameraItemMetadataOption : Any]? = nil, completion: @escaping @Sendable ([AnyHashable : Any]?, (any Error)?) -> Void)
      * @availability iOS 13.0+
      */
     requestMetadataDictionary(options: (NativeMap<ICCameraItemMetadataOption, unknown>) | null, completion: ((arg0: (NativeMap<unknown, unknown>) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func requestReadData(atOffset offset: off_t, length: off_t) async throws -> Data
+     * func requestReadData(atOffset offset: off_t, length: off_t, completion: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability iOS 13.0+
      */
     requestReadData(offset: SDKHandle, length: SDKHandle, completion: $SDK20): void;
     /**
-     * func requestSecurityScopedURL() async throws -> URL
+     * func requestSecurityScopedURL(completion: @escaping @Sendable (URL?, (any Error)?) -> Void)
      * @availability iOS 17.0+
      */
     requestSecurityScopedURL(completion: $SDK17): void;
     /**
-     * func requestThumbnailData(options: [ICCameraItemThumbnailOption : Any]? = nil) async throws -> Data
+     * func requestThumbnailData(options: [ICCameraItemThumbnailOption : Any]? = nil, completion: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability iOS 13.0+
      */
     requestThumbnailData(options: (NativeMap<ICCameraItemThumbnailOption, unknown>) | null, completion: $SDK20): void;
@@ -907,22 +907,22 @@ export declare class ICDeviceBrowser extends SDKHandle {
      */
     static init(): ICDeviceBrowser;
     /**
-     * func requestContentsAuthorization() async -> ICAuthorizationStatus
+     * func requestContentsAuthorization(completion: @escaping @Sendable (ICAuthorizationStatus) -> Void)
      * @availability iOS 14.0+
      */
     requestContentsAuthorization(completion: $SDK22): void;
     /**
-     * func requestControlAuthorization() async -> ICAuthorizationStatus
+     * func requestControlAuthorization(completion: @escaping @Sendable (ICAuthorizationStatus) -> Void)
      * @availability iOS 14.0+
      */
     requestControlAuthorization(completion: $SDK22): void;
     /**
-     * func resetContentsAuthorization() async -> ICAuthorizationStatus
+     * func resetContentsAuthorization(completion: @escaping @Sendable (ICAuthorizationStatus) -> Void)
      * @availability iOS 15.0+
      */
     resetContentsAuthorization(completion: $SDK22): void;
     /**
-     * func resetControlAuthorization() async -> ICAuthorizationStatus
+     * func resetControlAuthorization(completion: @escaping @Sendable (ICAuthorizationStatus) -> Void)
      * @availability iOS 15.0+
      */
     resetControlAuthorization(completion: $SDK22): void;

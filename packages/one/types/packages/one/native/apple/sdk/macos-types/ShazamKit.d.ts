@@ -267,7 +267,7 @@ export declare class SHMatch extends SDKHandle {
  */
 export declare class SHMediaItem extends SDKHandle {
     /**
-     * class func fetch(shazamID: String) async throws -> SHMediaItem
+     * class func fetch(shazamID: String, completionHandler: @escaping @Sendable (SHMediaItem?, (any Error)?) -> Void)
      * @availability macOS 12.0+
      */
     static fetch(shazamID: string, completionHandler: ((arg0: (SHMediaItem) | null, arg1: (NativeError) | null) => void)): void;
@@ -567,7 +567,7 @@ export declare class SHMediaLibrary extends SDKHandle {
      */
     static get default(): SHMediaLibrary;
     /**
-     * func add(_ mediaItems: [SHMediaItem]) async throws
+     * func add(_ mediaItems: [SHMediaItem], completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 12.0+
      * @deprecated macOS 15.0
      */
@@ -785,7 +785,7 @@ export type SHSignature_Slices_Iterator_Element = SHSignature;
  */
 export declare class SHSignatureGenerator extends SDKHandle {
     /**
-     * class func signature(from asset: AVAsset) async throws -> SHSignature
+     * class func generateSignature(from asset: AVAsset, completionHandler: @escaping @Sendable (SHSignature?, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     static generateSignature(asset: _AVFoundation_AVAsset, completionHandler: ((arg0: (SHSignature) | null, arg1: (NativeError) | null) => void)): void;

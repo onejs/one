@@ -69,6 +69,7 @@ type Payload<Name> =
   : Name extends 'onScroll' | 'onScrollCapture' | 'onScrollEnd' | 'onScrollEndCapture' ? DOM.ScrollEvent
   : Name extends `onWheel${string}` ? DOM.WheelEvent
   : Name extends `on${'Focus' | 'Blur'}${string}` ? DOM.FocusEvent
+  : Name extends `onPaste${string}` ? DOM.ClipboardEvent
   : Name extends `onComposition${string}` ? { readonly data: string }
   : Name extends `on${'BeforeInput' | 'Input'}${string}` ? { readonly nativeEvent: InputEvent }
   : Name extends `onSubmit${string}` ? { readonly nativeEvent: SubmitEvent }

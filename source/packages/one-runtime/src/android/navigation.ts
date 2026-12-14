@@ -14,6 +14,24 @@ interface AlertOptions {
 }
 
 declare global {
+  var peachHeadless: boolean | undefined
+  var peachAttachScene: (() => void) | undefined
+}
+
+// a background job starts the program with no window, as iOS does for a background
+// launch: the native setup file runs, and the app waits for the first activity
+export function androidSceneReady() {
+  if (!globalThis.peachHeadless) return Promise.resolve()
+  return new Promise<void>((resolve) => {
+    globalThis.peachAttachScene = () => {
+      globalThis.peachHeadless = false
+      globalThis.peachAttachScene = undefined
+      resolve()
+    }
+  })
+}
+
+declare global {
   function __peachCall(op: 'initialURL'): string | null
   function __peachCall(op: 'canOpenURL', url: string): boolean
   function __peachCall(op: 'openURL', url: string): boolean

@@ -45,6 +45,7 @@ inline bool radiiCircular(const double* r, double width, double height) {
 
 // pure uncut uniform continuous corner max deviation from circular arc is 0.01713 * radius;
 // shared across live fill/clip/shadow and retained picture playback so transitions match
+inline constexpr double kSquircleDeviation = 0.01713;
 inline constexpr double kAnalyticSquircleMaxDevPx = 0.25;
 extern bool gForceAnalyticSquircle;
 extern bool gMotionClipActive;
@@ -81,7 +82,7 @@ struct ClipFrame {
 
 inline bool squircleFitsAnalyticScale(double radius, double scale) {
     return radius > 0 && std::isfinite(radius) && scale > 0 && std::isfinite(scale) &&
-           0.01713 * radius * scale < kAnalyticSquircleMaxDevPx;
+           kSquircleDeviation * radius * scale < kAnalyticSquircleMaxDevPx;
 }
 
 }  // namespace peach_box

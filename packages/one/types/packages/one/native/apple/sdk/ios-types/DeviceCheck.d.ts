@@ -12,17 +12,17 @@ export declare class DCAppAttestService extends SDKHandle {
      */
     static get shared(): DCAppAttestService;
     /**
-     * func attestKey(_ keyId: String, clientDataHash: Data) async throws -> Data
+     * func attestKey(_ keyId: String, clientDataHash: Data, completionHandler: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     attestKey(keyId: string, clientDataHash: ArrayBuffer, completionHandler: $SDK0): void;
     /**
-     * func generateAssertion(_ keyId: String, clientDataHash: Data) async throws -> Data
+     * func generateAssertion(_ keyId: String, clientDataHash: Data, completionHandler: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     generateAssertion(keyId: string, clientDataHash: ArrayBuffer, completionHandler: $SDK0): void;
     /**
-     * func generateKey() async throws -> String
+     * func generateKey(completionHandler: @escaping @Sendable (String?, (any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     generateKey(completionHandler: ((arg0: (string) | null, arg1: (NativeError) | null) => void)): void;
@@ -52,7 +52,7 @@ export declare class DCDevice extends SDKHandle {
      */
     static get current(): DCDevice;
     /**
-     * func generateToken() async throws -> Data
+     * func generateToken(completionHandler completion: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability iOS 11.0+
      */
     generateToken(completion: $SDK0): void;

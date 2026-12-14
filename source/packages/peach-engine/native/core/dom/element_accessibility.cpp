@@ -109,6 +109,10 @@ constexpr uint64_t kNonA11yAttributes =
     attrBit("contenteditable") | attrBit("data-one-id") | attrBit("data-one-ignore") |
     attrBit("tabindex");
 
+constexpr uint64_t kIdentityAndVisibility =
+    attrBit("data-testid") | attrBit("id") | attrBit("lang") |
+    attrBit("aria-hidden") | attrBit("hidden") | attrBit("inert");
+
 constexpr uint64_t kRangeAttributes =
     attrBit("aria-valuenow") | attrBit("value") | attrBit("defaultvalue") | attrBit("type");
 
@@ -121,14 +125,14 @@ std::string_view role(const DomElementFacts& facts, std::string_view tag) {
   }
   if (heading(tag)) return "heading";
   const auto labelled = [&] {
-    const auto label = facts.hasAttribute("aria-label") ? facts.attribute("aria-label") : Text{};
-    const auto by = facts.hasAttribute("aria-labelledby") ? facts.attribute("aria-labelledby") : Text{};
+    const auto label = facts.attribute("aria-label");
+    const auto by = facts.attribute("aria-labelledby");
     return (label && !label->empty()) || (by && !by->empty());
   };
   if (tag == "a") return facts.hasAttribute("href") ? "link" : "generic";
-  if (tag == "img") return facts.hasAttribute("alt") && facts.attribute("alt") == "" ? "none" : "image";
+  if (tag == "img") return facts.attribute("alt") == "" ? "none" : "image";
   if (tag == "input") {
-    const auto type = facts.attribute("type") ? lower(*facts.attribute("type")) : std::string();
+    const auto type = lower(facts.attribute("type").value_or(""));
     const auto list = facts.attribute("list");
     const bool listed = list && !list->empty();
     if (type == "hidden") return "none";
@@ -142,7 +146,7 @@ std::string_view role(const DomElementFacts& facts, std::string_view tag) {
     return listed ? "combobox" : "textbox";
   }
   if (tag == "select")
-    return facts.attribute("multiple") || number(facts.attribute("size")).value_or(0) > 1
+    return facts.hasAttribute("multiple") || number(facts.attribute("size")).value_or(0) > 1
         ? "listbox" : "combobox";
   if (tag == "header")
     return facts.withinAncestor({"article", "aside", "main", "nav", "section"}) ? "sectionheader"
@@ -330,25 +334,39 @@ std::vector<uint8_t> encode(const Record& r) {
 }  // namespace
 
 std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool listening) {
-  const auto tag = facts.tag();
+  const auto tag = facts.tag;
   const uint64_t a11yAttrs = facts.presentAttributes() & ~kNonA11yAttributes;
-  if (!a11yAttrs && !(facts.hostFocus & kHostLayerHidden) &&
-      (tag == "div" || tag == "span")) return {};
-  const auto attr = [&](DomAttribute name) -> Text {
-    return facts.hasAttribute(name) ? facts.attribute(name) : Text{};
-  };
+  const bool plain = tag == "div" || tag == "span";
+  if (plain && !a11yAttrs && !(facts.hostFocus & kHostLayerHidden)) return {};
+
+  Record r;
+  const auto testId = facts.attribute("data-testid");
+  const auto id = facts.attribute("id");
+  r.identifier = testId ? *testId : id.value_or("");
+  r.nativeID = id.value_or("");
+  r.hasNativeID = id.has_value();
+  r.language = facts.attribute("lang").value_or("");
+  r.hasLanguage = facts.hasAttribute("lang");
+  if (facts.hasAttribute("inert") || facts.hasAttribute("hidden") ||
+      (facts.hostFocus & kHostLayerHidden) || text(facts.attribute("aria-hidden")) == "true")
+    r.flags |= PEACH_ACCESSIBILITY_HIDDEN;
+
+  if (plain && !(a11yAttrs & ~kIdentityAndVisibility)) {
+    if (!r.flags && r.identifier.empty() && r.language.empty()) return {};
+    return encode(r);
+  }
+
   const bool nativeControl = facts.hostFocus & kHostNativeControl;
   const auto named = role(facts, tag);
   const uint32_t roleTrait = nativeControl ? 0 : trait(named);
   const uint32_t container = nativeControl ? 0 : containerType(named);
-  Record r;
   r.role = roleTrait;
   r.container = container;
   if (named != "generic") {
     r.semanticRole = named;
     r.hasSemanticRole = true;
   }
-  const auto type = attr("type");
+  const auto type = facts.attribute("type");
   const auto loweredType = type ? lower(*type) : std::string();
   if (oneOf(tag, {"label", "legend", "fieldset"}))
     r.htmlLabel = tokenIndex({"label", "legend", "fieldset", "control"}, tag);
@@ -357,15 +375,15 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
     r.htmlLabel = PEACH_ACCESSIBILITY_HTML_LABELABLE;
 
   // ariaStates
-  const auto pressed = text(attr("aria-pressed"));
-  const auto popup = text(attr("aria-haspopup"));
-  const auto invalidText = text(attr("aria-invalid"));
+  const auto pressed = text(facts.attribute("aria-pressed"));
+  const auto popup = text(facts.attribute("aria-haspopup"));
+  const auto invalidText = text(facts.attribute("aria-invalid"));
   uint32_t states = 0;
   if (named == "button" && !pressed.empty())
     states |= (pressed == "false" ? PEACH_ACCESSIBILITY_PRESSED_FALSE
                : pressed == "mixed" ? PEACH_ACCESSIBILITY_PRESSED_MIXED
                                     : PEACH_ACCESSIBILITY_PRESSED_TRUE);
-  if (const auto current = text(attr("aria-current")); !current.empty()) {
+  if (const auto current = text(facts.attribute("aria-current")); !current.empty()) {
     const auto code = tokenIndex({"true", "page", "step", "location", "date", "time", "false"}, current);
     states |= (code ? code : PEACH_ACCESSIBILITY_CURRENT_TRUE) << 2;
   }
@@ -376,38 +394,38 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
     states |= code << 5;
   }
   if (const auto oriented = orientedDefault(named)) {
-    const auto code = tokenIndex({"horizontal", "vertical"}, text(attr("aria-orientation")));
+    const auto code = tokenIndex({"horizontal", "vertical"}, text(facts.attribute("aria-orientation")));
     states |= (code ? code : *oriented) << 8;
   }
   const auto ariaRequired = facts.hasAttribute("aria-required") && in(named, kRequirable)
-      ? ariaBoolean(attr("aria-required")) : std::nullopt;
+      ? ariaBoolean(facts.attribute("aria-required")) : std::nullopt;
   std::optional<bool> invalid;
   if (!invalidText.empty())
-    invalid = on(attr("aria-invalid")) &&
+    invalid = on(facts.attribute("aria-invalid")) &&
         (named == "textbox" || named == "searchbox" || !oneOf(invalidText, {"grammar", "spelling"}));
   const auto ariaReadOnly = facts.hasAttribute("aria-readonly") && in(named, kReadOnly)
-      ? ariaBoolean(attr("aria-readonly")) : std::nullopt;
+      ? ariaBoolean(facts.attribute("aria-readonly")) : std::nullopt;
   const auto ariaMultiselectable =
       facts.hasAttribute("aria-multiselectable") && in(named, kMultiselect)
-          ? ariaBoolean(attr("aria-multiselectable")) : std::nullopt;
+          ? ariaBoolean(facts.attribute("aria-multiselectable")) : std::nullopt;
   if (facts.hasAnyAttributes(attrBit("aria-setsize") | attrBit("aria-posinset")) &&
       in(named, kPositioned)) {
-    const auto setSize = number(attr("aria-setsize"));
+    const auto setSize = number(facts.attribute("aria-setsize"));
     if (setSize && *setSize == -1) {
       r.setSize = -1;
       r.hasSetSize = true;
-    } else if (const auto size = positiveInt(attr("aria-setsize"))) {
+    } else if (const auto size = positiveInt(facts.attribute("aria-setsize"))) {
       r.setSize = int32_t(size);
       r.hasSetSize = true;
     }
-    if (const auto position = positiveInt(attr("aria-posinset"))) {
+    if (const auto position = positiveInt(facts.attribute("aria-posinset"))) {
       r.positionInSet = position;
       r.hasPosition = true;
     }
   }
   {
     std::optional<uint32_t> authored;
-    if (const auto level = attr("aria-level")) {
+    if (const auto level = facts.attribute("aria-level")) {
       const long parsed = std::strtol(std::string(trim(*level)).c_str(), nullptr, 10);
       authored = uint32_t(std::max(1l, parsed));
     }
@@ -419,56 +437,57 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
       r.hasLevel = true;
     }
   }
-  const bool required = attr("required") || ariaRequired.value_or(false);
-  if (ariaRequired || attr("required")) states |= required ? 1u << 10 : 0;
+  const auto requiredState = facts.hasAttribute("required") ? std::optional(true) : ariaRequired;
+  if (requiredState.value_or(false)) states |= 1u << 10;
   if (invalid && *invalid) states |= 1u << 11;
   r.states = states;
 
   // relations
-  r.related[0] = tokens(attr("aria-labelledby"));
-  r.related[1] = tokens(attr("aria-describedby"));
-  r.related[2] = tokens(attr("aria-controls"));
+  r.related[0] = tokens(facts.attribute("aria-labelledby"));
+  r.related[1] = tokens(facts.attribute("aria-describedby"));
+  r.related[2] = tokens(facts.attribute("aria-controls"));
   if (facts.hasAttribute("aria-activedescendant") && in(named, kActiveDescendant)) {
-    auto ids = attr("aria-activedescendant").value_or("");
+    auto ids = facts.attribute("aria-activedescendant").value_or("");
     if (auto id = nextToken(ids)) r.related[3].push_back(*id);
   }
-  r.related[4] = tokens(attr("aria-owns"));
-  if (invalid && *invalid) r.related[5] = tokens(attr("aria-errormessage"));
+  r.related[4] = tokens(facts.attribute("aria-owns"));
+  if (invalid && *invalid) r.related[5] = tokens(facts.attribute("aria-errormessage"));
 
-  const auto label = attr("aria-label") ? attr("aria-label") : tag == "img" ? attr("alt") : Text{};
+  auto label = facts.attribute("aria-label");
+  if (!label && tag == "img") label = facts.attribute("alt");
   r.label = label.value_or("");
-  r.hint = attr("aria-description").value_or("");
+  r.hint = facts.attribute("aria-description").value_or("");
   if (facts.hasAttribute("aria-valuetext") && in(named, kRanged))
-    r.value = attr("aria-valuetext").value_or("");
+    r.value = facts.attribute("aria-valuetext").value_or("");
 
   // checked: a checkable input's property, else aria-checked
   std::optional<std::string> checked;
   if (tag == "input" && (loweredType == "checkbox" || loweredType == "radio"))
-    checked = attr("checked") || attr("defaultchecked") ? "true" : "false";
+    checked = facts.hasAttribute("checked") || facts.hasAttribute("defaultchecked") ? "true" : "false";
   else if (facts.hasAttribute("aria-checked") && in(named, kCheckable))
-    checked = std::string(*attr("aria-checked"));
+    checked = std::string(*facts.attribute("aria-checked"));
   const auto expanded = facts.hasAttribute("aria-expanded") && in(named, kExpandable)
-      ? attr("aria-expanded") : Text{};
+      ? facts.attribute("aria-expanded") : Text{};
   std::optional<bool> selected;
   if ((facts.hasAttribute("aria-selected") || (tag == "option" && facts.hasAttribute("selected"))) &&
       in(named, kSelectable)) {
-    selected = ariaBoolean(attr("aria-selected"));
-    if (!selected && tag == "option" && attr("selected")) selected = true;
+    selected = ariaBoolean(facts.attribute("aria-selected"));
+    if (!selected && tag == "option" && facts.hasAttribute("selected")) selected = true;
   }
-  std::optional<bool> disabled = attr("disabled") ? std::optional(true) : ariaBoolean(attr("aria-disabled"));
-  std::optional<bool> readOnly = attr("readonly") ? std::optional(true) : ariaReadOnly;
-  std::optional<bool> requiredState = attr("required") ? std::optional(true) : ariaRequired;
+  const auto disabled = facts.hasAttribute("disabled")
+      ? std::optional(true) : ariaBoolean(facts.attribute("aria-disabled"));
+  std::optional<bool> readOnly = facts.hasAttribute("readonly") ? std::optional(true) : ariaReadOnly;
   std::optional<bool> multiselectable =
-      tag == "select" && attr("multiple") ? std::optional(true) : ariaMultiselectable;
-  const auto busy = ariaBoolean(attr("aria-busy"));
+      tag == "select" && facts.hasAttribute("multiple") ? std::optional(true) : ariaMultiselectable;
+  const auto busy = ariaBoolean(facts.attribute("aria-busy"));
   std::optional<std::string> live;
-  if (const auto authored = attr("aria-live")) live = std::string(*authored);
+  if (const auto authored = facts.attribute("aria-live")) live = std::string(*authored);
   else if (named == "alert") live = "assertive";
   else if (named == "status" || named == "log") live = "polite";
-  auto atomic = ariaBoolean(attr("aria-atomic"));
+  auto atomic = ariaBoolean(facts.attribute("aria-atomic"));
   if (!atomic && (named == "alert" || named == "status")) atomic = true;
   {
-    const auto relevance = attr("aria-relevant");
+    const auto relevance = facts.attribute("aria-relevant");
     uint32_t bits = 0;
     if (relevance) {
       const auto lowered = lower(trim(*relevance));
@@ -488,14 +507,14 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
     }
   }
   if (facts.hasAnyAttributes(kRangeAttributes) && in(named, kRanged)) {
-    const auto min = attr("aria-valuemin") ? number(attr("aria-valuemin"))
-        : attr("min") ? number(attr("min")) : std::optional(0.0);
-    const auto max = attr("aria-valuemax") ? number(attr("aria-valuemax"))
-        : attr("max") ? number(attr("max")) : std::optional(100.0);
+    const auto min = facts.hasAttribute("aria-valuemin") ? number(facts.attribute("aria-valuemin"))
+        : facts.hasAttribute("min") ? number(facts.attribute("min")) : std::optional(0.0);
+    const auto max = facts.hasAttribute("aria-valuemax") ? number(facts.attribute("aria-valuemax"))
+        : facts.hasAttribute("max") ? number(facts.attribute("max")) : std::optional(100.0);
     std::optional<double> now;
-    if (attr("aria-valuenow")) now = number(attr("aria-valuenow"));
+    if (facts.hasAttribute("aria-valuenow")) now = number(facts.attribute("aria-valuenow"));
     else if (oneOf(tag, {"input", "progress", "meter"})) {
-      const auto source = attr("value") ? attr("value") : attr("defaultvalue");
+      const auto source = facts.hasAttribute("value") ? facts.attribute("value") : facts.attribute("defaultvalue");
       if (source) now = number(source);
       else if (tag == "input" && type == "range" && min && max) now = (*min + *max) / 2;
       else now = NAN;
@@ -504,16 +523,13 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
       r.range = std::array{*min, *max, *now};
   }
 
-  uint32_t flags = 0;
+  uint32_t flags = r.flags;
   const bool labelled = !r.label.empty() || !r.related[0].empty();
   // webkit's ios wrapper keeps these roles containers whatever names them, so their content stays reachable
   const bool exposesChildren = oneOf(named, {"alert", "alertdialog", "application", "dialog"});
   if (!nativeControl && (roleTrait || (labelled && !container && !exposesChildren)))
     flags |= PEACH_ACCESSIBILITY_ELEMENT;
-  if (text(attr("aria-hidden")) == "true" || attr("inert") || attr("hidden") ||
-      (facts.hostFocus & kHostLayerHidden))
-    flags |= PEACH_ACCESSIBILITY_HIDDEN;
-  if (text(attr("aria-modal")) == "true") flags |= PEACH_ACCESSIBILITY_MODAL;
+  if (text(facts.attribute("aria-modal")) == "true") flags |= PEACH_ACCESSIBILITY_MODAL;
   if (disabled.value_or(false)) flags |= PEACH_ACCESSIBILITY_DISABLED;
   if (selected.value_or(false)) flags |= PEACH_ACCESSIBILITY_SELECTED;
   if (busy.value_or(false)) flags |= PEACH_ACCESSIBILITY_BUSY;
@@ -536,15 +552,8 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
     flags |= PEACH_ACCESSIBILITY_ACTIVATE;
   r.flags = flags;
 
-  const auto testId = attr("data-testid");
-  const auto id = attr("id");
-  r.identifier = testId ? *testId : id.value_or("");
-  r.nativeID = id.value_or("");
-  r.hasNativeID = id.has_value();
-  r.language = attr("lang").value_or("");
-  r.hasLanguage = attr("lang").has_value();
   if (tag == "label") {
-    if (const auto target = attr("for")) {
+    if (const auto target = facts.attribute("for")) {
       r.labelFor = *target;
       r.hasLabelFor = true;
     }

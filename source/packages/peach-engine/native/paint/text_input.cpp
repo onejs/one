@@ -244,7 +244,7 @@ namespace peach_text_input {
 bool isFocused(int slot) { return slot >= 0 && cursorNode == peach_scene_node_handle(slot); }
 bool holdsCaret(int slot) {
   if (!cursorNode && caretPaint.empty()) return false;
-  const int owner = isField(slot) ? slot : integer(slot, peach_scene::kParent);
+  const int owner = textFieldOwner(slot);
   return isFocused(owner) || caretPaint.contains(slot) ||
       (owner != slot && owner >= 0 && caretPaint.contains(owner));
 }
@@ -253,6 +253,7 @@ bool isField(int slot) {
 }
 int textFieldOwner(int paragraph) {
   if (isField(paragraph)) return paragraph;
+  if (peach_paint::nodeFacts(paragraph).kind != peach_paint::paintField("text")) return -1;
   const int parent = integer(paragraph, peach_scene::kParent);
   return isField(parent) ? parent : -1;
 }
@@ -640,7 +641,10 @@ bool layoutCaretRect(double* rect) {
   int slot = owner;
   auto caret = peach_text_caret_pack(owner);
   if (caret.empty()) {
-    slot = integer(owner, peach_scene::kFirstChild);
+    for (slot = integer(owner, peach_scene::kFirstChild); slot >= 0;
+         slot = integer(slot, peach_scene::kNextSibling)) {
+      if (peach_paint::nodeFacts(slot).kind == peach_paint::paintField("text")) break;
+    }
     if (slot < 0) return false;
     caret = peach_text_caret_pack(slot);
   }

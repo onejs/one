@@ -127,6 +127,8 @@ export function createWorldHost(
   const pause = method('peach_web_world_pause')
   const snapshot = method('peach_web_world_snapshot')
   const setDemand = method('peach_web_world_demand')
+  const setFrameLimit = method('peach_web_world_frame_limit')
+  const ackFrame = method('peach_web_world_ack_frame')
   const inputWake = method('peach_web_world_input_wake')
   const assetRequests = method('peach_web_world_asset_requests')
   const event = method('peach_web_world_event')
@@ -312,8 +314,8 @@ export function createWorldHost(
     producer?: {
       port: { postMessage(...args: unknown[]): void }
       frame: { type: string; channel: string; bitmap: null }
-      onDemand?: (value: boolean) => boolean
-      onBindDemand?: (apply: (value: boolean) => void) => void
+      maxInFlight?: number
+      onBindAck?: (ack: (count: number) => void) => void
     },
   ) {
     const encoded = encoder.encode(shader)
@@ -338,10 +340,9 @@ export function createWorldHost(
         ),
     )
     const attachment = attach(owner)
-    producer?.onBindDemand?.((value) => {
-      if (!attachment.active) return
-      setDemand(owner, Number(value))
-      attachment.wake()
+    if (producer?.maxInFlight) setFrameLimit(owner, uint(producer.maxInFlight))
+    producer?.onBindAck?.((count) => {
+      if (attachment.active && ackFrame(owner, uint(count))) attachment.wake()
     })
     let configured = false
     function call(op: 0, width: number, height: number, targets: Targets): void
@@ -435,10 +436,7 @@ export function createWorldHost(
         case 9:
           return presented(owner)
         case 10:
-          setDemand(
-            owner,
-            Number(producer?.onDemand ? producer.onDemand(args[1]) : args[1]),
-          )
+          setDemand(owner, Number(args[1]))
           attachment.wake()
           return
         case 11:

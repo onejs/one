@@ -5,7 +5,7 @@ import type { UIWindow as _UIKit_UIWindow } from "../dist/ios-types/UIKit.js";
 export type LAPresentationContext = _UIKit_UIWindow;
 export declare class LARight extends SDKHandle {
     /**
-     * func authorize(localizedReason: String, in presentationContext: LAPresentationContext) async throws
+     * func authorize(localizedReason: String, in presentationContext: LAPresentationContext, completion handler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 16.0+
      */
     authorize(localizedReason: string, presentationContext: _UIKit_UIWindow, handler: ((arg0: (NativeError) | null) => void)): void;

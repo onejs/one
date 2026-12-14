@@ -8,7 +8,7 @@ type $SDK4 = (globalThis.Date) | null;
  */
 export declare class BEAvailability extends SDKHandle {
     /**
-     * class func isEligible(for context: BEAvailability.Context) async throws -> Bool
+     * class func isEligible(for context: BEAvailability.Context, completionHandler: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability iOS 18.4+
      */
     static isEligible(context: BEAvailability_Context, completionHandler: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
@@ -37,7 +37,7 @@ export declare const BEAvailability_Context: {
  */
 export declare class BEBrowserContentFilter extends SDKHandle {
     /**
-     * func evaluateURL(_ url: URL) async -> Bool
+     * func evaluateURL(_ url: URL, completionHandler: @escaping @Sendable (Bool) -> Void)
      * @availability iOS 27.0+
      */
     evaluateURL(url: string, completionHandler: ((arg0: boolean) => void)): void;
@@ -190,7 +190,7 @@ export declare class BEBrowserDataExportManager extends SDKHandle {
      */
     static init(scene: _UIKit_UIWindowScene): Promise<BEBrowserDataExportManager>;
     /**
-     * func requestExport(for metadata: BEExportMetadata, token: UUID?) async throws -> BEExportOptions
+     * func requestExport(for metadata: BEExportMetadata, token: UUID?, completionHandler: @escaping @Sendable (BEExportOptions?, (any Error)?) -> Void)
      * @availability iOS 26.4+
      */
     requestExport(metadata: BEExportMetadata, token: (string) | null, completionHandler: ((arg0: (BEExportOptions) | null, arg1: (NativeError) | null) => void)): void;
@@ -366,7 +366,7 @@ export declare class BEBrowserDataImportManager extends SDKHandle {
      */
     static initScene(scene?: (_UIKit_UIWindowScene) | null): Promise<BEBrowserDataImportManager>;
     /**
-     * func requestImport(for metadata: BEImportMetadata) async throws -> BEImportOptions
+     * func requestImport(for metadata: BEImportMetadata, completionHandler: @escaping @Sendable (BEImportOptions?, (any Error)?) -> Void)
      * @availability iOS 26.4+
      */
     requestImport(metadata: BEImportMetadata, completionHandler: ((arg0: (BEImportOptions) | null, arg1: (NativeError) | null) => void)): void;

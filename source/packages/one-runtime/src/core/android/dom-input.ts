@@ -56,6 +56,7 @@ export const configureAndroidInput: NonNullable<PeachCore['configureInput']> = (
   focus,
   selection,
   submit,
+  paste,
 ) => {
   if (spec.kind === 'date') {
     if (fields.has(node)) clearAndroidInput(node)
@@ -90,6 +91,7 @@ export const configureAndroidInput: NonNullable<PeachCore['configureInput']> = (
   const command = (name: string, args: unknown[] = []) =>
     __peachCall('textInputCommand', node, name, JSON.stringify(args))
   setTextInputListener(node, (name, payload) => {
+    if (name === 'paste' && Array.isArray(payload.items)) return paste?.(payload.items)
     if (name === 'focus' || name === 'blur') {
       focus(name === 'focus', spec.focus.acknowledged + 1, spec.focus.revision)
     } else if (name === 'selectionChange') {

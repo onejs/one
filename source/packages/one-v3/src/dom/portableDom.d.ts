@@ -111,6 +111,23 @@ export namespace DOM {
     readonly isComposing: boolean
   }
 
+  interface ClipboardDataItem {
+    readonly kind: string
+    readonly type: string
+    getAsFile(): File | null
+    getAsString(callback: ((text: string) => void) | null): void
+  }
+
+  // the pasted text and files in clipboard order, through DataTransfer's members
+  interface ClipboardEvent {
+    readonly clipboardData: {
+      readonly types: readonly string[]
+      readonly files: ArrayLike<File> & Iterable<File>
+      readonly items: ArrayLike<ClipboardDataItem> & Iterable<ClipboardDataItem>
+      getData(format: string): string
+    }
+  }
+
   interface FocusEvent {
     readonly relatedTarget: globalThis.EventTarget | null
   }

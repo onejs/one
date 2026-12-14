@@ -11,7 +11,7 @@ export declare class CLKWatchFaceLibrary extends SDKHandle {
      */
     static get ErrorDomain(): string;
     /**
-     * func addWatchFace(at fileURL: URL) async throws
+     * func addWatchFace(at fileURL: URL, completionHandler handler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     addWatchFace(fileURL: string, handler: ((arg0: (NativeError) | null) => void)): void;

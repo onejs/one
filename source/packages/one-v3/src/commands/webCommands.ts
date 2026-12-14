@@ -91,7 +91,8 @@ export function installWebCommands(commands: CommandTable) {
     },
   )
   const keydown = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || event.repeat) return
+    // a held chord repeats its command, as appkit repeats a menu's key equivalent
+    if (event.defaultPrevented || event.isComposing) return
     // a text field keeps the keys it types and moves with, as native fields do; an escape
     // it leaves alone travels on to the window, like appkit's cancelOperation:
     const target = event.target

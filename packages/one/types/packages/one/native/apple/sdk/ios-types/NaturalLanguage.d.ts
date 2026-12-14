@@ -40,7 +40,7 @@ export declare class NLContextualEmbedding extends SDKHandle {
      */
     load(): void;
     /**
-     * func requestAssets() async throws -> NLContextualEmbedding.AssetsResult
+     * func requestAssets(completionHandler: @escaping @Sendable (NLContextualEmbedding.AssetsResult, (any Error)?) -> Void)
      * @availability iOS 17.0+
      */
     requestAssets(completionHandler: ((arg0: NLContextualEmbedding_AssetsResult, arg1: (NativeError) | null) => void)): void;
@@ -1108,7 +1108,7 @@ export declare class NLTagger extends SDKHandle {
      */
     static availableTagSchemes(unit: NLTokenUnit, language: NLLanguage): Array<NLTagScheme>;
     /**
-     * class func requestAssets(for language: NLLanguage, tagScheme: NLTagScheme) async throws -> NLTagger.AssetsResult
+     * class func requestAssets(for language: NLLanguage, tagScheme: NLTagScheme, completionHandler: @escaping @Sendable (NLTagger.AssetsResult, (any Error)?) -> Void)
      * @availability iOS 13.0+
      */
     static requestAssets(language: NLLanguage, tagScheme: NLTagScheme, completionHandler: ((arg0: NLTagger_AssetsResult, arg1: (NativeError) | null) => void)): void;

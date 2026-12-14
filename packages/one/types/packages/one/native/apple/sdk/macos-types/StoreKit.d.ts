@@ -2188,7 +2188,7 @@ export declare class SKCloudServiceController extends SDKHandle {
      */
     static authorizationStatus(): SKCloudServiceAuthorizationStatus;
     /**
-     * class func requestAuthorization() async -> SKCloudServiceAuthorizationStatus
+     * class func requestAuthorization(_ completionHandler: @escaping @Sendable (SKCloudServiceAuthorizationStatus) -> Void)
      * @availability macOS 11.0+
      * @deprecated macOS 15.0
      */
@@ -2196,19 +2196,19 @@ export declare class SKCloudServiceController extends SDKHandle {
     /** init() */
     static init(): SKCloudServiceController;
     /**
-     * func requestStorefrontCountryCode() async throws -> String
+     * func requestStorefrontCountryCode(completionHandler: @escaping @Sendable (String?, (any Error)?) -> Void)
      * @availability macOS 11.0+
      * @deprecated macOS 15.0
      */
     requestStorefrontCountryCode(completionHandler: $SDK29): void;
     /**
-     * func requestStorefrontIdentifier() async throws -> String
+     * func requestStorefrontIdentifier(completionHandler: @escaping @Sendable (String?, (any Error)?) -> Void)
      * @availability macOS 11.0+
      * @deprecated macOS 15.0
      */
     requestStorefrontIdentifier(completionHandler: $SDK29): void;
     /**
-     * func requestUserToken(forDeveloperToken developerToken: String) async throws -> String
+     * func requestUserToken(forDeveloperToken developerToken: String, completionHandler: @escaping @Sendable (String?, (any Error)?) -> Void)
      * @availability macOS 11.0+
      * @deprecated macOS 15.0
      */
@@ -3254,13 +3254,13 @@ export declare class SKProductStorePromotionController extends SDKHandle {
      */
     static default(): SKProductStorePromotionController;
     /**
-     * func promotionOrder() async throws -> [SKProduct]
+     * func fetchStorePromotionOrder(completionHandler: (@Sendable ([SKProduct], (any Error)?) -> Void)? = nil)
      * @availability macOS 11.0+
      * @deprecated macOS 15.0
      */
     fetchStorePromotionOrder(completionHandler?: (((arg0: Array<SKProduct>, arg1: (NativeError) | null) => void)) | null): void;
     /**
-     * func promotionVisibility(for product: SKProduct) async throws -> SKProductStorePromotionVisibility
+     * func fetchStorePromotionVisibility(for product: SKProduct, completionHandler: (@Sendable (SKProductStorePromotionVisibility, (any Error)?) -> Void)? = nil)
      * @availability macOS 11.0+
      * @deprecated macOS 15.0
      */
@@ -3268,13 +3268,13 @@ export declare class SKProductStorePromotionController extends SDKHandle {
     /** init() */
     static init(): SKProductStorePromotionController;
     /**
-     * func update(promotionOrder: [SKProduct]) async throws
+     * func update(storePromotionOrder promotionOrder: [SKProduct], completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability macOS 11.0+
      * @deprecated macOS 15.0
      */
     updateStorePromotionOrderCompletionHandler(promotionOrder: Array<SKProduct>, completionHandler?: $SDK43): void;
     /**
-     * func update(promotionVisibility: SKProductStorePromotionVisibility, for product: SKProduct) async throws
+     * func update(storePromotionVisibility promotionVisibility: SKProductStorePromotionVisibility, for product: SKProduct, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability macOS 11.0+
      * @deprecated macOS 15.0
      */
@@ -3412,7 +3412,7 @@ export declare class SKStoreProductViewController extends SDKHandle {
     /** init() */
     static init(): Promise<SKStoreProductViewController>;
     /**
-     * func loadProduct(withParameters parameters: [String : Any]) async throws -> Bool
+     * func loadProduct(withParameters parameters: [String : Any], completionBlock block: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability macOS 11.0+
      */
     loadProduct(parameters: Record<string, unknown>, block?: (((arg0: boolean, arg1: (NativeError) | null) => void)) | null): Promise<void>;

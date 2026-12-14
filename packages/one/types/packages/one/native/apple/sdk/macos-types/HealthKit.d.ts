@@ -1017,7 +1017,7 @@ export declare class HKAttachmentDataReader extends SDKHandle {
  */
 export declare class HKAttachmentStore extends SDKHandle {
     /**
-     * func attachments(for object: HKObject) async throws -> [HKAttachment]
+     * func getAttachments(for object: HKObject, completion: @escaping @Sendable ([HKAttachment]?, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     getAttachments(object: HKObject, completion: ((arg0: (Array<HKAttachment>) | null, arg1: (NativeError) | null) => void)): void;
@@ -1032,7 +1032,7 @@ export declare class HKAttachmentStore extends SDKHandle {
      */
     static init(healthStore: HKHealthStore): HKAttachmentStore;
     /**
-     * func removeAttachment(_ attachment: HKAttachment, from object: HKObject) async throws
+     * func removeAttachment(_ attachment: HKAttachment, from object: HKObject, completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     removeAttachment(attachment: HKAttachment, object: HKObject, completion: $SDK32): void;
@@ -3989,7 +3989,7 @@ export declare class HKHealthStore extends SDKHandle {
      */
     activityMoveMode(): HKActivityMoveModeObject;
     /**
-     * func addSamples(_ samples: [HKSample], to workout: HKWorkout) async throws
+     * func add(_ samples: [HKSample], to workout: HKWorkout, completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      * @deprecated macOS 14.0
      */
@@ -4020,27 +4020,27 @@ export declare class HKHealthStore extends SDKHandle {
      */
     dateOfBirth(): globalThis.Date;
     /**
-     * func delete(_ object: HKObject) async throws
+     * func delete(_ object: HKObject, withCompletion completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     deleteWithCompletion(object: HKObject, completion: $SDK32): void;
     /**
-     * func delete(_ objects: [HKObject]) async throws
+     * func delete(_ objects: [HKObject], withCompletion completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     deleteWithCompletion64175(objects: Array<HKObject>, completion: $SDK32): void;
     /**
-     * func deleteObjects(of objectType: HKObjectType, predicate: NSPredicate) async throws -> Int
+     * func deleteObjects(of objectType: HKObjectType, predicate: NSPredicate, withCompletion completion: @escaping @Sendable (Bool, Int, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     deleteObjects(objectType: HKObjectType, predicate: _Foundation_NSPredicate, completion: ((arg0: boolean, arg1: number, arg2: (NativeError) | null) => void)): void;
     /**
-     * func disableAllBackgroundDelivery() async throws
+     * func disableAllBackgroundDelivery(completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     disableAllBackgroundDelivery(completion: $SDK32): void;
     /**
-     * func disableBackgroundDelivery(for type: HKObjectType) async throws
+     * func disableBackgroundDelivery(for type: HKObjectType, withCompletion completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     disableBackgroundDelivery(type: HKObjectType, completion: $SDK32): void;
@@ -4050,7 +4050,7 @@ export declare class HKHealthStore extends SDKHandle {
      */
     earliestPermittedSampleDate(): globalThis.Date;
     /**
-     * func enableBackgroundDelivery(for type: HKObjectType, frequency: HKUpdateFrequency) async throws
+     * func enableBackgroundDelivery(for type: HKObjectType, frequency: HKUpdateFrequency, withCompletion completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     enableBackgroundDelivery(type: HKObjectType, frequency: HKUpdateFrequency, completion: $SDK32): void;
@@ -4070,12 +4070,12 @@ export declare class HKHealthStore extends SDKHandle {
      */
     getEarliestAuthorizedSampleDate(types: Array<HKObjectType>, completion: ((arg0: (NativeMap<HKObjectType, globalThis.Date>) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func statusForAuthorizationRequest(toShare typesToShare: Set<HKSampleType>, read typesToRead: Set<HKObjectType>) async throws -> HKAuthorizationRequestStatus
+     * func getRequestStatusForAuthorization(toShare typesToShare: Set<HKSampleType>, read typesToRead: Set<HKObjectType>, completion: @escaping @Sendable (HKAuthorizationRequestStatus, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     getRequestStatusForAuthorization(typesToShare: Array<HKSampleType>, typesToRead: Array<HKObjectType>, completion: ((arg0: HKAuthorizationRequestStatus, arg1: (NativeError) | null) => void)): void;
     /**
-     * func handleAuthorizationForExtension() async throws
+     * func handleAuthorizationForExtension(completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     handleAuthorizationForExtension(completion: $SDK32): void;
@@ -4084,17 +4084,17 @@ export declare class HKHealthStore extends SDKHandle {
     /** func pause(_ workoutSession: HKWorkoutSession) */
     pause(workoutSession: HKWorkoutSession): void;
     /**
-     * func preferredUnits(for quantityTypes: Set<HKQuantityType>) async throws -> [HKQuantityType : HKUnit]
+     * func preferredUnits(for quantityTypes: Set<HKQuantityType>, completion: @escaping @Sendable ([HKQuantityType : HKUnit], (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     preferredUnits(quantityTypes: Array<HKQuantityType>, completion: ((arg0: NativeMap<HKQuantityType, HKUnit>, arg1: (NativeError) | null) => void)): void;
     /**
-     * func recalibrateEstimates(sampleType: HKSampleType, date: Date) async throws
+     * func recalibrateEstimates(sampleType: HKSampleType, date: Date, completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     recalibrateEstimates(sampleType: HKSampleType, date: globalThis.Date, completion: $SDK32): void;
     /**
-     * func relateWorkoutEffortSample(_ sample: HKSample, with workout: HKWorkout, activity: HKWorkoutActivity?) async throws -> Bool
+     * func relateWorkoutEffortSample(_ sample: HKSample, with workout: HKWorkout, activity: HKWorkoutActivity?, completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 15.0+
      */
     relateWorkoutEffortSample(sample: HKSample, workout: HKWorkout, activity: $SDK3, completion: $SDK32): void;
@@ -4104,19 +4104,19 @@ export declare class HKHealthStore extends SDKHandle {
      */
     requestAuthorizationToShareReadCompletion(typesToShare: (Array<HKSampleType>) | null, typesToRead: (Array<HKObjectType>) | null, completion: $SDK32): void;
     /**
-     * func requestPerObjectReadAuthorization(for objectType: HKObjectType, predicate: NSPredicate?) async throws
+     * func requestPerObjectReadAuthorization(for objectType: HKObjectType, predicate: NSPredicate?, completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     requestPerObjectReadAuthorization(objectType: HKObjectType, predicate: $SDK4, completion: $SDK32): void;
     /** func resumeWorkoutSession(_ workoutSession: HKWorkoutSession) */
     resumeWorkoutSession(workoutSession: HKWorkoutSession): void;
     /**
-     * func save(_ object: HKObject) async throws
+     * func save(_ object: HKObject, withCompletion completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     saveWithCompletion(object: HKObject, completion: $SDK32): void;
     /**
-     * func save(_ objects: [HKObject]) async throws
+     * func save(_ objects: [HKObject], withCompletion completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     saveWithCompletion30981(objects: Array<HKObject>, completion: $SDK32): void;
@@ -4126,7 +4126,7 @@ export declare class HKHealthStore extends SDKHandle {
      */
     splitTotalEnergy(totalEnergy: HKQuantity, startDate: globalThis.Date, endDate: globalThis.Date, resultsHandler: ((arg0: (HKQuantity) | null, arg1: (HKQuantity) | null, arg2: (NativeError) | null) => void)): void;
     /**
-     * func startWatchApp(toHandle workoutConfiguration: HKWorkoutConfiguration) async throws
+     * func startWatchApp(with workoutConfiguration: HKWorkoutConfiguration, completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     startWatchApp(workoutConfiguration: HKWorkoutConfiguration, completion: $SDK32): void;
@@ -4141,7 +4141,7 @@ export declare class HKHealthStore extends SDKHandle {
      */
     supportsHealthRecords(): boolean;
     /**
-     * func unrelateWorkoutEffortSample(_ sample: HKSample, from workout: HKWorkout, activity: HKWorkoutActivity?) async throws -> Bool
+     * func unrelateWorkoutEffortSample(_ sample: HKSample, from workout: HKWorkout, activity: HKWorkoutActivity?, completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 15.0+
      */
     unrelateWorkoutEffortSample(sample: HKSample, workout: HKWorkout, activity: $SDK3, completion: $SDK32): void;
@@ -4217,17 +4217,17 @@ export declare class HKHeartbeatSeriesBuilder extends HKSeriesBuilder {
      */
     static get maximumCount(): number;
     /**
-     * func addHeartbeat(at timeIntervalSinceStart: TimeInterval, precededByGap: Bool) async throws
+     * func addHeartbeatWithTimeInterval(sinceSeriesStartDate timeIntervalSinceStart: TimeInterval, precededByGap: Bool, completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     addHeartbeatWithTimeInterval(timeIntervalSinceStart: number, precededByGap: boolean, completion: $SDK32): void;
     /**
-     * func addMetadata(_ metadata: [String : Any]) async throws
+     * func addMetadata(_ metadata: [String : Any], completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     addMetadata(metadata: Record<string, unknown>, completion: $SDK32): void;
     /**
-     * func finishSeries() async throws -> HKHeartbeatSeriesSample
+     * func finishSeries(completion: @escaping @Sendable (HKHeartbeatSeriesSample?, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     finishSeries(completion: ((arg0: (HKHeartbeatSeriesSample) | null, arg1: (NativeError) | null) => void)): void;
@@ -4448,26 +4448,26 @@ export declare const HKInsulinDeliveryReason: {
 };
 /** class HKWorkoutBuilder */
 export declare class HKWorkoutBuilder extends SDKHandle {
-    /** func addMetadata(_ metadata: [String : Any]) async throws */
+    /** func addMetadata(_ metadata: [String : Any], completion: @escaping @Sendable (Bool, (any Error)?) -> Void) */
     addMetadata(metadata: Record<string, unknown>, completion: $SDK32): void;
-    /** func addSamples(_ samples: [HKSample]) async throws */
+    /** func add(_ samples: [HKSample], completion: @escaping @Sendable (Bool, (any Error)?) -> Void) */
     add(samples: Array<HKSample>, completion: $SDK32): void;
     /**
-     * func addWorkoutActivity(_ workoutActivity: HKWorkoutActivity) async throws
+     * func addWorkoutActivity(_ workoutActivity: HKWorkoutActivity, completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     addWorkoutActivity(workoutActivity: HKWorkoutActivity, completion: $SDK32): void;
-    /** func addWorkoutEvents(_ workoutEvents: [HKWorkoutEvent]) async throws */
+    /** func addWorkoutEvents(_ workoutEvents: [HKWorkoutEvent], completion: @escaping @Sendable (Bool, (any Error)?) -> Void) */
     addWorkoutEvents(workoutEvents: Array<HKWorkoutEvent>, completion: $SDK32): void;
-    /** func beginCollection(at startDate: Date) async throws */
+    /** func beginCollection(withStart startDate: Date, completion: @escaping @Sendable (Bool, (any Error)?) -> Void) */
     beginCollection(startDate: globalThis.Date, completion: $SDK32): void;
     /** func discardWorkout() */
     discardWorkout(): void;
     /** func elapsedTime(at date: Date) -> TimeInterval */
     elapsedTime(date: globalThis.Date): number;
-    /** func endCollection(at endDate: Date) async throws */
+    /** func endCollection(withEnd endDate: Date, completion: @escaping @Sendable (Bool, (any Error)?) -> Void) */
     endCollection(endDate: globalThis.Date, completion: $SDK32): void;
-    /** func finishWorkout() async throws -> HKWorkout? */
+    /** func finishWorkout(completion: @escaping @Sendable (HKWorkout?, (any Error)?) -> Void) */
     finishWorkout(completion: ((arg0: (HKWorkout) | null, arg1: (NativeError) | null) => void)): void;
     /** init(healthStore: HKHealthStore, configuration: HKWorkoutConfiguration, device: HKDevice?) */
     static init(healthStore: HKHealthStore, configuration: HKWorkoutConfiguration, device?: (HKDevice) | null): HKWorkoutBuilder;
@@ -4476,12 +4476,12 @@ export declare class HKWorkoutBuilder extends SDKHandle {
     /** func statistics(for quantityType: HKQuantityType) -> HKStatistics? */
     statistics(quantityType: HKQuantityType): (HKStatistics) | null;
     /**
-     * func updateActivity(uuid UUID: UUID, adding metadata: [String : Any]) async throws
+     * func updateActivity(uuid UUID: UUID, adding metadata: [String : Any], completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     updateActivityUuidAddingCompletion(UUID: string, metadata: Record<string, unknown>, completion: $SDK32): void;
     /**
-     * func updateActivity(uuid UUID: UUID, end endDate: Date) async throws
+     * func updateActivity(uuid UUID: UUID, end endDate: Date, completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     updateActivityUuidEndCompletion(UUID: string, endDate: globalThis.Date, completion: $SDK32): void;
@@ -5029,12 +5029,12 @@ export declare class HKQuantitySeriesSampleBuilder extends SDKHandle {
      */
     discard(): void;
     /**
-     * func finishSeries(metadata: [String : Any]?) async throws -> [HKQuantitySample]
+     * func finishSeries(metadata: [String : Any]?, completion: @escaping @Sendable ([HKQuantitySample]?, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     finishSeriesMetadataCompletion(metadata: $SDK29, completion: $SDK77): void;
     /**
-     * func finishSeries(metadata: [String : Any]?, endDate: Date?) async throws -> [HKQuantitySample]
+     * func finishSeries(metadata: [String : Any]?, endDate: Date?, completion: @escaping @Sendable ([HKQuantitySample]?, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     finishSeriesMetadataEndDateCompletion(metadata: $SDK29, endDate: $SDK1, completion: $SDK77): void;
@@ -8154,12 +8154,12 @@ export declare class HKWorkoutRoute extends HKSeriesSample {
  */
 export declare class HKWorkoutRouteBuilder extends HKSeriesBuilder {
     /**
-     * func addMetadata(_ metadata: [String : Any]) async throws
+     * func addMetadata(_ metadata: [String : Any], completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     addMetadata(metadata: Record<string, unknown>, completion: $SDK32): void;
     /**
-     * func finishRoute(with workout: HKWorkout, metadata: [String : Any]?) async throws -> HKWorkoutRoute
+     * func finishRoute(with workout: HKWorkout, metadata: [String : Any]?, completion: @escaping @Sendable (HKWorkoutRoute?, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     finishRoute(workout: HKWorkout, metadata: $SDK29, completion: ((arg0: (HKWorkoutRoute) | null, arg1: (NativeError) | null) => void)): void;
@@ -8169,7 +8169,7 @@ export declare class HKWorkoutRouteBuilder extends HKSeriesBuilder {
      */
     static init(healthStore: HKHealthStore, device?: (HKDevice) | null): HKWorkoutRouteBuilder;
     /**
-     * func insertRouteData(_ routeData: [CLLocation]) async throws
+     * func insertRouteData(_ routeData: [CLLocation], completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     insertRouteData(routeData: Array<__LocationEssentials_CLLocation>, completion: $SDK32): void;

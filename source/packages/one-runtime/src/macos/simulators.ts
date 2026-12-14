@@ -105,6 +105,25 @@ export type SimulatorOptions = {
   profile: string
   /** a bundle or dev server to open instead of the app's own */
   url?: string
+  /** CLI runtime home where the child writes app-runtime.json */
+  runtimeHome?: string
+  /** disable HMR in the child when requested by the CLI */
+  noHmr?: boolean
+}
+
+export type WorkspaceOpenRequest = {
+  requestId: number
+  url?: string
+  app?: string
+  name?: string
+  profile?: string
+  device?: string
+  posture?: string
+  orientation?: string
+  new?: boolean
+  simId?: string
+  runtimeHome?: string
+  noHmr?: boolean
 }
 
 function isSimulatorAppEntry(value: unknown): value is SimulatorAppEntry {
@@ -145,8 +164,54 @@ export function listSimulatorApps(): readonly SimulatorAppEntry[] {
   }
 }
 
-export function startSimulator({ app, profile, url }: SimulatorOptions): number {
-  return callSDK<number>('PeachSimulators', 0, undefined, [app, profile, url ?? ''])
+export function startSimulator({
+  app,
+  profile,
+  url,
+  runtimeHome,
+  noHmr,
+}: SimulatorOptions): number {
+  return callSDK<number>('PeachSimulators', 0, undefined, [
+    app,
+    profile,
+    url ?? '',
+    runtimeHome ?? '',
+    Boolean(noHmr),
+  ])
+}
+
+export function simulatorPid(id: number): number {
+  return callSDK<number>('PeachSimulators', 12, undefined, [id])
+}
+
+export function observeWorkspaceOpenRequests(
+  listener: (request: WorkspaceOpenRequest) => void,
+  failed: (error: Error) => void,
+) {
+  return observeSDK<WorkspaceOpenRequest>('PeachSimulators', 1, [], listener, failed)
+}
+
+export function replyWorkspaceOpenRequest(
+  requestId: number,
+  payload: Record<string, string | number | boolean>,
+) {
+  callSDK('PeachSimulators', 9, undefined, [requestId, payload])
+}
+
+export function getWorkspaceSingleWindowSetting(): boolean {
+  try {
+    return Boolean(callSDK<boolean>('PeachSimulators', 10, undefined, []))
+  } catch {
+    return false
+  }
+}
+
+export function setWorkspaceSingleWindowSetting(enabled: boolean): boolean {
+  try {
+    return Boolean(callSDK<boolean>('PeachSimulators', 11, undefined, [enabled]))
+  } catch {
+    return false
+  }
 }
 
 /** a device action by the menu's name: home, rotate-left, set-appearance... */

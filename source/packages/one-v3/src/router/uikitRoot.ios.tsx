@@ -56,7 +56,12 @@ import {
   useRouteScope,
   type RootProps,
 } from './routeContext'
-import { SplitHostContext, type SplitHostProps } from './Split'
+import {
+  LayoutSplit,
+  SplitHostContext,
+  type SplitHostProps,
+  type SplitProps,
+} from './Split'
 import {
   NavigatorScreens,
   StackHostContext,
@@ -968,13 +973,11 @@ function UIKitSplitHost({
   )
 }
 
-function UIKitSplitProvider({ children }: { children: React.ReactNode }) {
+function UIKitSplit(props: SplitProps) {
   const { horizontal } = useSizeClass()
-  const value = useMemo(
-    () => ({ Host: UIKitSplitHost, collapsed: horizontal !== 'regular' }),
-    [horizontal],
+  return (
+    <LayoutSplit {...props} Host={UIKitSplitHost} collapsed={horizontal !== 'regular'} />
   )
-  return <SplitHostContext value={value}>{children}</SplitHostContext>
 }
 
 function scheduleNavigation(update: () => void, immediate = false) {
@@ -996,9 +999,9 @@ export function UIKitRoot({
         <StackHostContext value={UIKitStackHost}>
           <TabsHostContext value={UIKitTabsHost}>
             <UIKitStackToolbarHost>
-              <UIKitSplitProvider>
+              <SplitHostContext value={UIKitSplit}>
                 <RouterRoot {...props} scheduleNavigation={scheduleNavigation} />
-              </UIKitSplitProvider>
+              </SplitHostContext>
             </UIKitStackToolbarHost>
           </TabsHostContext>
         </StackHostContext>

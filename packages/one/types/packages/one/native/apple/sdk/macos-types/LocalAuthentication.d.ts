@@ -121,12 +121,12 @@ export declare class LAContext extends SDKHandle {
         };
     };
     /**
-     * func evaluateAccessControl(_ accessControl: SecAccessControl, operation: LAAccessControlOperation, localizedReason: String) async throws -> Bool
+     * func evaluateAccessControl(_ accessControl: SecAccessControl, operation: LAAccessControlOperation, localizedReason: String, reply: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 10.11+
      */
     evaluateAccessControl(accessControl: _Security_SecAccessControl, operation: LAAccessControlOperation, localizedReason: string, reply: $SDK1): void;
     /**
-     * func evaluatePolicy(_ policy: LAPolicy, localizedReason: String) async throws -> Bool
+     * func evaluatePolicy(_ policy: LAPolicy, localizedReason: String, reply: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 10.10+
      */
     evaluatePolicy(policy: LAPolicy, localizedReason: string, reply: $SDK1): void;
@@ -672,17 +672,17 @@ export declare const LAError_Code: {
  */
 export declare class LARight extends SDKHandle {
     /**
-     * func authorize(localizedReason: String) async throws
+     * func authorize(localizedReason: String, completion handler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     authorize(localizedReason: string, handler: $SDK8): void;
     /**
-     * func checkCanAuthorize() async throws
+     * func checkCanAuthorize(completion handler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     checkCanAuthorize(handler: $SDK8): void;
     /**
-     * func deauthorize() async
+     * func deauthorize(completion handler: @escaping @Sendable () -> Void)
      * @availability macOS 13.0+
      */
     deauthorize(handler: (() => void)): void;
@@ -788,17 +788,17 @@ export declare class LAPrivateKey extends SDKHandle {
      */
     canSign(algorithm: _Security_SecKeyAlgorithm): boolean;
     /**
-     * func decrypt(_ data: Data, algorithm: SecKeyAlgorithm) async throws -> Data
+     * func decrypt(_ data: Data, algorithm: SecKeyAlgorithm, completion handler: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     decrypt(data: ArrayBuffer, algorithm: _Security_SecKeyAlgorithm, handler: $SDK9): void;
     /**
-     * func exchangeKeys(publicKey: Data, algorithm: SecKeyAlgorithm, parameters: [AnyHashable : Any]) async throws -> Data
+     * func exchangeKeys(publicKey: Data, algorithm: SecKeyAlgorithm, parameters: [AnyHashable : Any], completion handler: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     exchangeKeys(publicKey: ArrayBuffer, algorithm: _Security_SecKeyAlgorithm, parameters: NativeMap<unknown, unknown>, handler: $SDK9): void;
     /**
-     * func sign(_ data: Data, algorithm: SecKeyAlgorithm) async throws -> Data
+     * func sign(_ data: Data, algorithm: SecKeyAlgorithm, completion handler: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     sign(data: ArrayBuffer, algorithm: _Security_SecKeyAlgorithm, handler: $SDK9): void;
@@ -831,17 +831,17 @@ export declare class LAPublicKey extends SDKHandle {
      */
     canVerify(algorithm: _Security_SecKeyAlgorithm): boolean;
     /**
-     * func encrypt(_ data: Data, algorithm: SecKeyAlgorithm) async throws -> Data
+     * func encrypt(_ data: Data, algorithm: SecKeyAlgorithm, completion handler: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     encrypt(data: ArrayBuffer, algorithm: _Security_SecKeyAlgorithm, handler: $SDK9): void;
     /**
-     * var bytes: Data { get async throws }
+     * func exportBytes(completion handler: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     exportBytes(handler: $SDK9): void;
     /**
-     * func verify(_ signedData: Data, signature: Data, algorithm: SecKeyAlgorithm) async throws
+     * func verify(_ signedData: Data, signature: Data, algorithm: SecKeyAlgorithm, completion handler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     verify(signedData: ArrayBuffer, signature: ArrayBuffer, algorithm: _Security_SecKeyAlgorithm, handler: $SDK8): void;
@@ -873,32 +873,32 @@ export declare class LARightStore extends SDKHandle {
      */
     static get shared(): LARightStore;
     /**
-     * func removeAllRights() async throws
+     * func removeAllRights(completion handler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     removeAllRights(handler: $SDK8): void;
     /**
-     * func removeRight(_ right: LAPersistedRight) async throws
+     * func removeRight(_ right: LAPersistedRight, completion handler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     removeRightCompletion(right: LAPersistedRight, handler: $SDK8): void;
     /**
-     * func removeRight(forIdentifier identifier: String) async throws
+     * func removeRight(forIdentifier identifier: String, completion handler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     removeRightForIdentifierCompletion(identifier: string, handler: $SDK8): void;
     /**
-     * func right(forIdentifier identifier: String) async throws -> LAPersistedRight
+     * func right(forIdentifier identifier: String, completion handler: @escaping @Sendable (LAPersistedRight?, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     right(identifier: string, handler: $SDK11): void;
     /**
-     * func saveRight(_ right: LARight, identifier: String) async throws -> LAPersistedRight
+     * func saveRight(_ right: LARight, identifier: String, completion handler: @escaping @Sendable (LAPersistedRight?, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     saveRightIdentifierCompletion(right: LARight, identifier: string, handler: $SDK11): void;
     /**
-     * func saveRight(_ right: LARight, identifier: String, secret: Data) async throws -> LAPersistedRight
+     * func saveRight(_ right: LARight, identifier: String, secret: Data, completion handler: @escaping @Sendable (LAPersistedRight?, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     saveRightIdentifierSecretCompletion(right: LARight, identifier: string, secret: ArrayBuffer, handler: $SDK11): void;
@@ -913,7 +913,7 @@ export declare class LARightStore extends SDKHandle {
  */
 export declare class LASecret extends SDKHandle {
     /**
-     * var rawData: Data { get async throws }
+     * func loadData(completion handler: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability macOS 13.0+
      */
     loadData(handler: $SDK9): void;

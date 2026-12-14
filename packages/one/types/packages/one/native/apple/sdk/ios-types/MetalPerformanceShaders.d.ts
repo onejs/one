@@ -149,7 +149,7 @@ export declare class MPSAccelerationStructure extends MPSAccelerationStructure_b
      */
     rebuild(): void;
     /**
-     * func rebuild() async -> MPSAccelerationStructure?
+     * func rebuild(completionHandler: @escaping @Sendable (MPSAccelerationStructure?) -> Void)
      * @availability iOS 12.0+
      * @deprecated iOS 17.0
      */

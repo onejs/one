@@ -1,7 +1,14 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstatSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { basename, isAbsolute, join } from 'node:path'
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
 
 export { trackedInputs }
@@ -246,14 +253,40 @@ export function iosNativeSourceKey(
   return createHash('sha256').update(frameworkFiles).update(appFiles).digest('hex')
 }
 
+// the Wasm compiles core-abi's native sources and runs only the TypeScript its build
+// scripts import or bundle; the rest of core-abi's TypeScript is runtime JavaScript
 export function coreWasmSourceKey(framework: string) {
   const core = 'packages/peach-engine/core-abi'
   const platform = /^(android|apple|ios|linux|macos|windows)\//
-  return trackedInputs(
-    framework,
-    [core],
-    (path) => !path.endsWith('.md') && !platform.test(path.slice(core.length + 1)),
-  )
+  const script = /\.(?:ts|tsx|mts|mjs)$/
+  const transpiler = new Bun.Transpiler({ loader: 'tsx' })
+  const build = new Set<string>()
+  const visit = (file: string) => {
+    if (build.has(file)) return
+    build.add(file)
+    for (const { path } of transpiler.scanImports(readFileSync(file, 'utf8'))) {
+      if (!path.startsWith('.')) continue
+      const base = resolve(dirname(file), path)
+      const found = [base, base + '.ts', base + '.tsx', join(base, 'index.ts')].find(
+        (candidate) =>
+          script.test(candidate) && existsSync(candidate) && statSync(candidate).isFile(),
+      )
+      if (found) visit(found)
+    }
+  }
+  for (const entry of [
+    'closure/build.ts',
+    'closure/prepare-native.ts',
+    'markdown/build.ts',
+    'ios/entry.ts',
+    'ios/globals.ts',
+  ])
+    visit(resolve(framework, core, entry))
+  return trackedInputs(framework, [core], (path) => {
+    const local = path.slice(core.length + 1)
+    if (path.endsWith('.md') || platform.test(local)) return false
+    return !script.test(path) || build.has(resolve(framework, path))
+  })
 }
 
 const linkReceipt = z.object({

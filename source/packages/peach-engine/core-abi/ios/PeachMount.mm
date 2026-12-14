@@ -3490,14 +3490,15 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       if (scroll.contentInsetAdjustmentBehavior != UIScrollViewContentInsetAdjustmentNever)
         PeachTableListDisableSafeAreaIsolationForView(scroll);
     } else {
-      // uikit rehosts the source layer during zoom using a centered anchor.
-      const BOOL zoomSource = view && [placer isKindOfClass:PeachZoomContainer.class] &&
-        static_cast<PeachZoomContainer*>(placer).isSource;
-      CGPoint anchor = zoomSource ? CGPointMake(0.5, 0.5) : CGPointZero;
+      // uikit rehosts the source layer during zoom using a centered anchor, and scales a
+      // controller's view (the zoom's receding presenter) about its default centered anchor.
+      const BOOL uikitAnchored = safeAreaScope || (view && _zoomInteractions[@(node->node)]) ||
+        (view && [placer isKindOfClass:PeachZoomContainer.class] && static_cast<PeachZoomContainer*>(placer).isSource);
+      CGPoint anchor = uikitAnchored ? CGPointMake(0.5, 0.5) : CGPointZero;
       // a layer animation scales and rotates about the anchor, so a transform motion anchors at
       // the transform-origin; the model transform below is compensated for any anchor.
       double pivot[2];
-      if (!zoomSource && frame.size.width > 0 && frame.size.height > 0 && [self transformMotion:node->node] &&
+      if (!uikitAnchored && frame.size.width > 0 && frame.size.height > 0 && [self transformMotion:node->node] &&
           peach_closure_transform_origin(_core, node->node, pivot) == PEACH_OK)
         anchor = CGPointMake(pivot[0] / frame.size.width, pivot[1] / frame.size.height);
       if (!CGPointEqualToPoint(backing.anchorPoint, anchor)) backing.anchorPoint = anchor;

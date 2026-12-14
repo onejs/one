@@ -54,7 +54,7 @@ Because JavaScript stays on the main thread, the engine aggressively moves heavy
 | **OS interactive parallel job pool** (`QOS_CLASS_USER_INTERACTIVE` GCD on Apple; native worker pool on Android/Linux) | Parallel Flexbox / Grid / Block / Inline subtree layout; parallel CoreText / HarfBuzz text shaping and glyph rasterization; parallel image decoding and striped resampling; parallel layer-style and scroll-child preparation. |
 | **Off-main-thread drawn list rows** (iOS `UITableView` host) | Static row view hierarchies stay mounted off-screen on a shelf and rasterize off the main thread into one backing layer ahead of cell attachment, preserving full hit-testing, gesture proxies, and accessibility — and promote transparently back to live views whenever UIKit needs them (such as context menu previews). |
 | **Display-link / compositor tick** | Native evaluation of `one/values` bytecode kernels, CSS animations/transitions, springs, decay physics, scroll-linked transforms, and keyboard frame tracking — zero JS callbacks per frame. |
-| **`'use background'` JS worker pool** | Compiler-extracted top-level `export async function` workers run JSON/Markdown parsing, sorting, filtering, diffing, and crypto on isolated Web Workers (web) or a persistent pool of up to 2 native JS workers (iOS/macOS/Android/Linux). |
+| **`'use background'` JS worker pool** | Compiler-extracted top-level `export async function` workers run JSON/Markdown parsing, sorting, filtering, diffing, and crypto on isolated Web Workers (web) or a persistent pool of up to 2 native JS workers (iOS/macOS/Android; on Linux they run on the main thread). |
 
 ## `one/values`: compiled bytecode kernels and fine-grained signals
 

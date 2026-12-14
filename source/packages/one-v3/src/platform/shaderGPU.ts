@@ -1,3 +1,4 @@
+/// <reference types="@webgpu/types" />
 import { gpuDevice } from './gpuDevice'
 import type { ShaderRenderer } from './ShaderSurface'
 

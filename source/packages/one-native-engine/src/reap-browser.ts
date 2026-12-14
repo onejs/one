@@ -64,6 +64,23 @@ export const LINUX_CHROME_SCOPE_ENV = {
   DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent/chrome-session-bus',
 }
 
+// headless and CI launches use synthetic media devices so disposable checks
+// never touch the host Mac's physical camera or microphone (which triggers
+// macOS TCC prompts/denials under hardened-runtime runners).
+export const UNATTENDED_MEDIA_CHROME_ARGS = [
+  '--use-fake-device-for-media-stream',
+  '--use-fake-ui-for-media-stream',
+] as const
+
+export function unattendedMediaChromeArgs(
+  opts: Record<string, unknown> = {},
+  runtime: BrowserLaunchRuntime = currentRuntime(),
+): string[] {
+  const headless = opts.headless !== false
+  const ci = Boolean(runtime.env.CI || runtime.env.GITHUB_ACTIONS)
+  return headless || ci ? [...UNATTENDED_MEDIA_CHROME_ARGS] : []
+}
+
 export type BrowserLaunchPolicy = {
   runtime?: BrowserLaunchRuntime
   processCommand?: (pid: number) => string
@@ -763,6 +780,10 @@ export function gpuChromeLaunchOptions(
     const value = String(arg)
     return !managedGpuArgs.has(value) && !value.startsWith('--use-angle=')
   })
+  const callerArgSet = new Set(unmanagedCallerArgs.map(String))
+  const mediaArgs = unattendedMediaChromeArgs(opts, runtime).filter(
+    (flag) => !callerArgSet.has(flag),
+  )
   const callerIgnored = Array.isArray(opts.ignoreDefaultArgs)
     ? opts.ignoreDefaultArgs
     : []
@@ -791,6 +812,7 @@ export function gpuChromeLaunchOptions(
     channel: 'chromium',
     args: mergeFeatureSwitches([
       ...unmanagedCallerArgs,
+      ...mediaArgs,
       ...gpuChromeArgs(runtime.platform),
     ]),
     ignoreDefaultArgs: ignoredDefaults,
@@ -952,6 +974,10 @@ export function softwareChromeLaunchOptions(
     opts = { ...opts, env }
   }
   const callerArgs = Array.isArray(opts.args) ? opts.args.map(String) : []
+  const callerArgSet = new Set(callerArgs)
+  const mediaArgs = unattendedMediaChromeArgs(opts, runtime).filter(
+    (flag) => !callerArgSet.has(flag),
+  )
   if (
     runtime.platform === 'linux' &&
     (runtime.env.PEACH_NATIVE_COMPOSITOR === '1' ||
@@ -966,6 +992,7 @@ export function softwareChromeLaunchOptions(
       // chromium keeps only the last --js-flags, so the caller's v8 flags join this one
       args: [
         ...callerArgs.filter((arg) => !arg.startsWith('--js-flags=')),
+        ...mediaArgs,
         '--disable-gpu',
         `--js-flags=${[
           ...callerArgs
@@ -1000,6 +1027,7 @@ export function softwareChromeLaunchOptions(
     args: mergeFeatureSwitches(
       [
         ...unmanagedCallerArgs,
+        ...mediaArgs,
         '--use-angle=swiftshader',
         '--enable-unsafe-swiftshader',
         '--enable-unsafe-webgpu',

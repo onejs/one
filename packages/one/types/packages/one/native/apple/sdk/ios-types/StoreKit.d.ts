@@ -2468,7 +2468,7 @@ export declare class SKAdImpression extends SDKHandle {
  */
 export declare class SKAdNetwork extends SDKHandle {
     /**
-     * class func endImpression(_ impression: SKAdImpression) async throws
+     * class func endImpression(_ impression: SKAdImpression, completionHandler completion: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 14.5+
      */
     static endImpression(impression: SKAdImpression, completion?: $SDK28): void;
@@ -2479,7 +2479,7 @@ export declare class SKAdNetwork extends SDKHandle {
      */
     static registerAppForAdNetworkAttribution(): void;
     /**
-     * class func startImpression(_ impression: SKAdImpression) async throws
+     * class func startImpression(_ impression: SKAdImpression, completionHandler completion: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 14.5+
      */
     static startImpression(impression: SKAdImpression, completion?: $SDK28): void;
@@ -2490,17 +2490,17 @@ export declare class SKAdNetwork extends SDKHandle {
      */
     static updateConversionValue(conversionValue: number): void;
     /**
-     * class func updatePostbackConversionValue(_ fineValue: Int, coarseValue: SKAdNetwork.CoarseConversionValue) async throws
+     * class func updatePostbackConversionValue(_ fineValue: Int, coarseValue: SKAdNetwork.CoarseConversionValue, completionHandler completion: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 16.1+
      */
     static updatePostbackConversionValueCoarseValueCompletionHandler(fineValue: number, coarseValue: SKAdNetwork_CoarseConversionValue, completion?: $SDK28): void;
     /**
-     * class func updatePostbackConversionValue(_ fineValue: Int, coarseValue: SKAdNetwork.CoarseConversionValue, lockWindow: Bool) async throws
+     * class func updatePostbackConversionValue(_ fineValue: Int, coarseValue: SKAdNetwork.CoarseConversionValue, lockWindow: Bool, completionHandler completion: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 16.1+
      */
     static updatePostbackConversionValueCoarseValueLockWindowCompletionHandler(fineValue: number, coarseValue: SKAdNetwork_CoarseConversionValue, lockWindow: boolean, completion?: $SDK28): void;
     /**
-     * class func updatePostbackConversionValue(_ conversionValue: Int) async throws
+     * class func updatePostbackConversionValue(_ conversionValue: Int, completionHandler completion: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 15.4+
      */
     static updatePostbackConversionValueCompletionHandler(conversionValue: number, completion?: $SDK28): void;
@@ -2710,7 +2710,7 @@ export declare class SKCloudServiceController extends SDKHandle {
      */
     static authorizationStatus(): SKCloudServiceAuthorizationStatus;
     /**
-     * class func requestAuthorization() async -> SKCloudServiceAuthorizationStatus
+     * class func requestAuthorization(_ completionHandler: @escaping @Sendable (SKCloudServiceAuthorizationStatus) -> Void)
      * @availability iOS 9.3+
      * @deprecated iOS 18.0
      */
@@ -2724,19 +2724,19 @@ export declare class SKCloudServiceController extends SDKHandle {
      */
     requestPersonalizationToken(clientToken: string, completionHandler: $SDK31): void;
     /**
-     * func requestStorefrontCountryCode() async throws -> String
+     * func requestStorefrontCountryCode(completionHandler: @escaping @Sendable (String?, (any Error)?) -> Void)
      * @availability iOS 11.0+
      * @deprecated iOS 18.0
      */
     requestStorefrontCountryCode(completionHandler: $SDK31): void;
     /**
-     * func requestStorefrontIdentifier() async throws -> String
+     * func requestStorefrontIdentifier(completionHandler: @escaping @Sendable (String?, (any Error)?) -> Void)
      * @availability iOS 9.3+
      * @deprecated iOS 18.0
      */
     requestStorefrontIdentifier(completionHandler: $SDK31): void;
     /**
-     * func requestUserToken(forDeveloperToken developerToken: String) async throws -> String
+     * func requestUserToken(forDeveloperToken developerToken: String, completionHandler: @escaping @Sendable (String?, (any Error)?) -> Void)
      * @availability iOS 11.0+
      * @deprecated iOS 18.0
      */
@@ -2833,7 +2833,7 @@ export declare class SKCloudServiceSetupViewController extends SDKHandle {
     /** init() */
     static init(): Promise<SKCloudServiceSetupViewController>;
     /**
-     * func load(options: [SKCloudServiceSetupOptionsKey : Any] = [:]) async throws -> Bool
+     * func load(options: [SKCloudServiceSetupOptionsKey : Any] = [:], completionHandler: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 10.1+
      * @deprecated iOS 18.0
      */
@@ -4161,13 +4161,13 @@ export declare class SKProductStorePromotionController extends SDKHandle {
      */
     static default(): SKProductStorePromotionController;
     /**
-     * func promotionOrder() async throws -> [SKProduct]
+     * func fetchStorePromotionOrder(completionHandler: (@Sendable ([SKProduct], (any Error)?) -> Void)? = nil)
      * @availability iOS 11.0+
      * @deprecated iOS 18.0
      */
     fetchStorePromotionOrder(completionHandler?: (((arg0: Array<SKProduct>, arg1: (NativeError) | null) => void)) | null): void;
     /**
-     * func promotionVisibility(for product: SKProduct) async throws -> SKProductStorePromotionVisibility
+     * func fetchStorePromotionVisibility(for product: SKProduct, completionHandler: (@Sendable (SKProductStorePromotionVisibility, (any Error)?) -> Void)? = nil)
      * @availability iOS 11.0+
      * @deprecated iOS 18.0
      */
@@ -4175,13 +4175,13 @@ export declare class SKProductStorePromotionController extends SDKHandle {
     /** init() */
     static init(): SKProductStorePromotionController;
     /**
-     * func update(promotionOrder: [SKProduct]) async throws
+     * func update(storePromotionOrder promotionOrder: [SKProduct], completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 11.0+
      * @deprecated iOS 18.0
      */
     updateStorePromotionOrderCompletionHandler(promotionOrder: Array<SKProduct>, completionHandler?: $SDK28): void;
     /**
-     * func update(promotionVisibility: SKProductStorePromotionVisibility, for product: SKProduct) async throws
+     * func update(storePromotionVisibility promotionVisibility: SKProductStorePromotionVisibility, for product: SKProduct, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 11.0+
      * @deprecated iOS 18.0
      */
@@ -4319,12 +4319,12 @@ export declare class SKStoreProductViewController extends SDKHandle {
     /** init() */
     static init(): Promise<SKStoreProductViewController>;
     /**
-     * func loadProduct(withParameters parameters: [String : Any]) async throws -> Bool
+     * func loadProduct(withParameters parameters: [String : Any], completionBlock block: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 6.0+
      */
     loadProductWithParametersCompletionBlock(parameters: Record<string, unknown>, block?: $SDK33): Promise<void>;
     /**
-     * func loadProduct(withParameters parameters: [String : Any], impression: SKAdImpression) async throws -> Bool
+     * func loadProduct(withParameters parameters: [String : Any], impression: SKAdImpression, completionBlock block: ((Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 16.0+
      */
     loadProductWithParametersImpressionCompletionBlock(parameters: Record<string, unknown>, impression: SKAdImpression, block?: $SDK33): Promise<void>;

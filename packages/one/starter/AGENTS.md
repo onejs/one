@@ -23,6 +23,15 @@ One's documentation is in `.one/docs/`. Start with `.one/docs/README.md`. `one m
 - Drive continuous motion with `useValue` from `one/values` and the `motion` prop, and drags with `useGesture` from `one/gestures`. Neither re-renders React.
 - Move heavy work off the UI thread by starting a top-level `export async function` with `'use background'`.
 
+## Make native apps look native
+
+When the app should look like a Mac, iPhone or Android app, use the platform's own components for its chrome and controls, and keep HTML and CSS for the content. `.one/docs/native-components.md` lists them.
+
+- macOS: windows and the menu bar in `routes/_desktop.ts` and `routes/_commands.ts`, the router's `Split` for a sidebar and `Stack.Toolbar` with `placement="left"` or `"right"` for the window toolbar, and `macOS.Button`, `macOS.Toggle`, `macOS.SegmentedControl`, `macOS.PopUpButton` and `macOS.Image` from `one/macos` in `*.macos.tsx` files.
+- iOS: SwiftUI controls from `one/ios` (`iOS.List`, `iOS.Toggle`, `iOS.Picker`, `iOS.NavigationStack`) in `*.ios.tsx` files.
+- Android: Compose controls from `one/android` in `*.android.tsx` files.
+- `Menu`, `Dialog`, `Sheet` and `Popover` from `one/ui` already present natively on every platform.
+
 ## Check every change
 
 1. `one check` reports JSX, CSS, import and type errors for every platform. Fix all of them before you run or build.

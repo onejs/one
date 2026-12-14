@@ -38,7 +38,40 @@ Use `one/ios` in `.ios.tsx` files or behind `process.env.ONE_PLATFORM === 'ios'`
 
 ## macOS: AppKit
 
-On macOS, HTML and `one/ui` controls sit beside `one/macos` AppKit controls. `one/desktop` declares windows (`routes/_desktop.ts`), the application menu and docked windows, and `routes/_commands.ts` declares commands with their keyboard shortcuts. See [Native macOS and Linux](guides-desktop-native.md).
+A Mac app looks native when its chrome and controls are AppKit's own. Use `one/macos` in `.macos.tsx` files or behind `process.env.ONE_PLATFORM === 'macos'`, and keep HTML and CSS for the content between them.
+
+| Part of the app | Use |
+| --- | --- |
+| Windows, menu bar and shortcuts | `routes/_desktop.ts` (`defineDesktop` from `one/desktop`) and `routes/_commands.ts` (`defineCommands`). See [Desktop apps](guides-desktop-native.md). |
+| Sidebar and columns | The router's [`Split`](native/split-view.md), a native split view |
+| Window toolbar | The router's [`Stack.Toolbar`](native/toolbar.md) with `placement="left"` or `"right"`, whose items become window toolbar items |
+| Buttons | `macOS.Button` (`NSButton`): `title`, `systemImage`, `prominent`, `bezelStyle="glass"` |
+| Switches, segments and pop-ups | `macOS.Toggle` (a system switch), `macOS.SegmentedControl` (`NSSegmentedControl`) and `macOS.PopUpButton` (`NSPopUpButton`) |
+| SF Symbols | `macOS.Image` with `systemName` |
+| Menus, dialogs, sheets and popovers | `Menu`, `ContextMenu`, `Dialog`, `AlertDialog`, `Sheet` and `Popover` from `one/ui`, which present with `NSMenu` and AppKit windows |
+| Glass | `UI.Glass` (`NSGlassEffectView`) |
+| Any other AppKit view | Create it with the generated SDK in `one/macos/<Framework>` and show it with `macOS.AppKitView` ([Native capabilities](native.md)) |
+
+```tsx fileName=components/ViewOptions.macos.tsx
+import { useState } from 'react'
+import { macOS } from 'one/macos'
+
+export function ViewOptions() {
+  const [mode, setMode] = useState(0)
+  const [compact, setCompact] = useState(false)
+  return (
+    <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+      <macOS.SegmentedControl
+        labels={['List', 'Grid']}
+        selectedIndex={mode}
+        onChange={(event) => setMode(event.selectedIndex)}
+      />
+      <macOS.Toggle label="Compact" isOn={compact} onIsOnChange={(event) => setCompact(event.isOn)} />
+      <macOS.Button title="New Note" systemImage="square.and.pencil" prominent />
+    </div>
+  )
+}
+```
 
 ## Android: Compose
 

@@ -82,6 +82,10 @@ struct Player {
   bool dirty = true;
   bool onDemand = false;
   bool wakeOnStats = false;
+  uint32_t maxInFlight = 0;
+  uint32_t sentFrames = 0;
+  uint32_t ackedFrames = 0;
+  bool waitingCapacity = false;
   double lastFrame = 0;
   Handle context{nullptr, peach_webgpu_release};
   Handle canvas{nullptr, peach_webgpu_release};
@@ -119,11 +123,27 @@ struct Player {
     setIndex(list, 0, __builtin_wasm_ref_null_extern());
   }
 
+  bool isRunning() const {
+    return (!onDemand && settings->speed > 0) || interaction.active();
+  }
+
+  bool hasPendingFrame() const {
+    return active && settings && (dirty || isRunning());
+  }
+
+  bool overCapacity() const {
+    return maxInFlight && uint32_t(sentFrames - ackedFrames) >= maxInFlight;
+  }
+
   bool frame(double time) {
-    if (!active || !settings) return false;
-    const bool running = (!onDemand && settings->speed > 0) || interaction.active();
-    if (!dirty && !running) return false;
+    if (!hasPendingFrame()) return false;
+    if (overCapacity()) {
+      waitingCapacity = true;
+      return false;
+    }
+    waitingCapacity = false;
     dirty = false;
+    const bool running = isRunning();
     const auto ticks = readTicks(world.get());
     if (!ticks.current) return running;
     const auto started = std::chrono::steady_clock::now();
@@ -134,7 +154,10 @@ struct Player {
     interaction.presented(result->primaryPose);
     auto requested = renderer->takeAssetRequests();
     if (!requested.empty()) assetRequests = std::move(requested);
-    if (port) publish();
+    if (port) {
+      if (maxInFlight) ++sentFrames;
+      publish();
+    }
     const double interval = lastFrame ? time - lastFrame : 0;
     lastFrame = time;
     const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
@@ -150,6 +173,10 @@ struct Player {
       stats.push_back(sample);
     }
     wakeInput();
+    if (running && overCapacity()) {
+      waitingCapacity = true;
+      return false;
+    }
     return running;
   }
 };
@@ -274,6 +301,17 @@ EMSCRIPTEN_KEEPALIVE void peach_web_world_pause(Player* player) { player->active
 EMSCRIPTEN_KEEPALIVE void peach_web_world_demand(Player* player, bool onDemand) {
   player->onDemand = onDemand;
   player->dirty = true;
+}
+
+EMSCRIPTEN_KEEPALIVE void peach_web_world_frame_limit(Player* player, uint32_t maxInFlight) {
+  player->maxInFlight = maxInFlight;
+}
+
+EMSCRIPTEN_KEEPALIVE bool peach_web_world_ack_frame(Player* player, uint32_t count) {
+  if (int32_t(count - player->ackedFrames) > 0) player->ackedFrames = count;
+  if (!player->waitingCapacity || player->overCapacity()) return false;
+  player->waitingCapacity = false;
+  return player->hasPendingFrame();
 }
 
 EMSCRIPTEN_KEEPALIVE bool peach_web_world_input_wake(Player* player, Ref callback, bool report) {

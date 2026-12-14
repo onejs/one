@@ -183,7 +183,7 @@ export declare class PHASEAssetRegistry extends SDKHandle {
      */
     registerSoundEventAsset(rootNode: PHASESoundEventNodeDefinition, identifier?: (string) | null): PHASESoundEventNodeAsset;
     /**
-     * func unregisterAsset(identifier: String) async -> Bool
+     * func unregisterAsset(identifier: String, completion handler: (@Sendable (Bool) -> Void)? = nil)
      * @availability macOS 12.0+
      */
     unregisterAsset(identifier: string, handler?: (((arg0: boolean) => void)) | null): void;
@@ -1788,12 +1788,12 @@ export declare class PHASEPushStreamNode extends PHASEPushStreamNode_base {
      */
     scheduleBufferBufferTimeOptions(buffer: _AVFAudio_AVAudioPCMBuffer, when?: $SDK11, options?: PHASEPushStreamBufferOptions): void;
     /**
-     * func scheduleBuffer(buffer: AVAudioPCMBuffer, time when: AVAudioTime?, options: PHASEPushStreamBufferOptions = [], completionCallbackType: PHASEPushStreamCompletionCallbackCondition) async -> PHASEPushStreamCompletionCallbackCondition
+     * func scheduleBuffer(buffer: AVAudioPCMBuffer, time when: AVAudioTime?, options: PHASEPushStreamBufferOptions = [], completionCallbackType: PHASEPushStreamCompletionCallbackCondition, completionHandler: @escaping @Sendable (PHASEPushStreamCompletionCallbackCondition) -> Void)
      * @availability macOS 12.0+
      */
     scheduleBufferBufferTimeOptionsCompletionCallbackTypeCompletionHandler(buffer: _AVFAudio_AVAudioPCMBuffer, when: $SDK11, options: PHASEPushStreamBufferOptions, completionCallbackType: PHASEPushStreamCompletionCallbackCondition, completionHandler: $SDK17): void;
     /**
-     * func scheduleBuffer(buffer: AVAudioPCMBuffer, completionCallbackType: PHASEPushStreamCompletionCallbackCondition) async -> PHASEPushStreamCompletionCallbackCondition
+     * func scheduleBuffer(buffer: AVAudioPCMBuffer, completionCallbackType: PHASEPushStreamCompletionCallbackCondition, completionHandler: @escaping @Sendable (PHASEPushStreamCompletionCallbackCondition) -> Void)
      * @availability macOS 12.0+
      */
     scheduleBufferBufferCompletionCallbackTypeCompletionHandler(buffer: _AVFAudio_AVAudioPCMBuffer, completionCallbackType: PHASEPushStreamCompletionCallbackCondition, completionHandler: $SDK17): void;
@@ -2074,7 +2074,7 @@ export declare class PHASESoundEvent extends SDKHandle {
      */
     pause(): void;
     /**
-     * func prepare() async -> PHASESoundEvent.PrepareHandlerReason
+     * func prepare(completion handler: (@Sendable (PHASESoundEvent.PrepareHandlerReason) -> Void)? = nil)
      * @availability macOS 12.0+
      */
     prepare(handler?: (((arg0: PHASESoundEvent_PrepareHandlerReason) => void)) | null): void;
@@ -2089,22 +2089,22 @@ export declare class PHASESoundEvent extends SDKHandle {
      */
     resumeAt(time?: $SDK11): void;
     /**
-     * func seek(to time: Double) async -> PHASESoundEvent.SeekHandlerReason
+     * func seek(to time: Double, completion handler: (@Sendable (PHASESoundEvent.SeekHandlerReason) -> Void)? = nil)
      * @availability macOS 12.0+
      */
     seekToCompletion(time: number, handler?: $SDK20): void;
     /**
-     * func seek(to time: Double, resumeAt engineTime: AVAudioTime) async -> PHASESoundEvent.SeekHandlerReason
+     * func seek(to time: Double, resumeAt engineTime: AVAudioTime, completion handler: (@Sendable (PHASESoundEvent.SeekHandlerReason) -> Void)? = nil)
      * @availability macOS 26.0+
      */
     seekToResumeAtCompletion(time: number, engineTime: _AVFAudio_AVAudioTime, handler?: $SDK20): void;
     /**
-     * func start(at when: AVAudioTime?) async -> PHASESoundEvent.StartHandlerReason
+     * func start(at when: AVAudioTime?, completion handler: (@Sendable (PHASESoundEvent.StartHandlerReason) -> Void)? = nil)
      * @availability macOS 26.0+
      */
     startAtCompletion(when?: $SDK11, handler?: $SDK21): void;
     /**
-     * func start() async -> PHASESoundEvent.StartHandlerReason
+     * func start(completion handler: (@Sendable (PHASESoundEvent.StartHandlerReason) -> Void)? = nil)
      * @availability macOS 12.0+
      */
     startCompletion(handler?: $SDK21): void;

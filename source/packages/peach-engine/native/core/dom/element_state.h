@@ -51,10 +51,11 @@ struct DomAttribute {
 
 class DomElementFacts {
  public:
-  virtual std::string_view tag() const = 0;
-  // an attribute's value when the element has it
-  virtual std::optional<std::string_view> attribute(DomAttribute name) const = 0;
-  bool hasAttributes() const { return present_ != 0; }
+  std::string_view tag;
+  std::optional<std::string_view> attribute(DomAttribute name) const {
+    if (!hasAttribute(name)) return std::nullopt;
+    return attributeValue(name);
+  }
   bool hasAttribute(DomAttribute name) const { return (present_ & (uint64_t{1} << name.index)) != 0; }
   bool hasAnyAttributes(uint64_t mask) const { return (present_ & mask) != 0; }
   uint64_t presentAttributes() const { return present_; }
@@ -68,6 +69,7 @@ class DomElementFacts {
   uint32_t capabilities = 0;
 
  protected:
+  virtual std::string_view attributeValue(DomAttribute name) const = 0;
   ~DomElementFacts() = default;
   uint64_t present_ = 0;
 };

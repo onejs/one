@@ -172,17 +172,17 @@ export declare class CXCallController extends SDKHandle {
      */
     static initQueue(queue: _Dispatch_DispatchQueue): CXCallController;
     /**
-     * func request(_ transaction: CXTransaction) async throws
+     * func request(_ transaction: CXTransaction, completion: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 10.0+
      */
     request(transaction: CXTransaction, completion: $SDK0): void;
     /**
-     * func requestTransaction(with action: CXAction) async throws
+     * func requestTransaction(with action: CXAction, completion: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 11.0+
      */
     requestTransactionWithCompletion(action: CXAction, completion: $SDK0): void;
     /**
-     * func requestTransaction(with actions: [CXAction]) async throws
+     * func requestTransaction(with actions: [CXAction], completion: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 11.0+
      */
     requestTransactionWithCompletion79419(actions: Array<CXAction>, completion: $SDK0): void;
@@ -215,7 +215,7 @@ export declare class CXCallDirectoryExtensionContext extends SDKHandle {
      */
     addIdentificationEntry(phoneNumber: number, label: string): void;
     /**
-     * func completeRequest() async -> Bool
+     * func completeRequest(completionHandler completion: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 10.0+
      */
     completeRequest(completion?: (((arg0: boolean) => void)) | null): void;
@@ -284,19 +284,19 @@ export declare class CXCallDirectoryManager extends SDKHandle {
      */
     static get sharedInstance(): CXCallDirectoryManager;
     /**
-     * func enabledStatusForExtension(withIdentifier identifier: String) async throws -> CXCallDirectoryManager.EnabledStatus
+     * func getEnabledStatusForExtension(withIdentifier identifier: String, completionHandler completion: @escaping @Sendable (CXCallDirectoryManager.EnabledStatus, (any Error)?) -> Void)
      * @availability iOS 10.0+
      */
     getEnabledStatusForExtension(identifier: string, completion: ((arg0: CXCallDirectoryManager_EnabledStatus, arg1: (NativeError) | null) => void)): void;
     /** init() */
     static init(): CXCallDirectoryManager;
     /**
-     * func openSettings() async throws
+     * func openSettings(completionHandler completion: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 13.4+
      */
     openSettings(completion?: $SDK4): void;
     /**
-     * func reloadExtension(withIdentifier identifier: String) async throws
+     * func reloadExtension(withIdentifier identifier: String, completionHandler completion: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 10.0+
      */
     reloadExtension(identifier: string, completion?: $SDK4): void;
@@ -868,7 +868,7 @@ export declare const CXPlayDTMFCallAction_ActionType: {
  */
 export declare class CXProvider extends SDKHandle {
     /**
-     * class func reportNewIncomingVoIPPushPayload(_ dictionaryPayload: [AnyHashable : Any]) async throws
+     * class func reportNewIncomingVoIPPushPayload(_ dictionaryPayload: [AnyHashable : Any], completion: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 14.5+
      */
     static reportNewIncomingVoIPPushPayload(dictionaryPayload: NativeMap<unknown, unknown>, completion?: $SDK4): void;
@@ -898,7 +898,7 @@ export declare class CXProvider extends SDKHandle {
      */
     reportCallWithUpdated(UUID: string, update: CXCallUpdate): void;
     /**
-     * func reportNewIncomingCall(with UUID: UUID, update: CXCallUpdate) async throws
+     * func reportNewIncomingCall(with UUID: UUID, update: CXCallUpdate, completion: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 10.0+
      */
     reportNewIncomingCall(UUID: string, update: CXCallUpdate, completion: $SDK0): void;

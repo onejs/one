@@ -21,7 +21,9 @@ constexpr uint32_t kScrollKeyboardDismissMask = kDismissKeyboardOnDrag | kDismis
 
 enum ScrollConfigWord : size_t {
   kScrollRecordOptions = 3,
+  kScrollBounce = 6,
   kScrollJsHostFlags = 21,
+  kScrollSnapAlignment = 46,
   kScrollSnapCount = 54,
   kScrollRefreshBaseTopInset = 55,
   kScrollRefreshProgressViewOffset = 56,

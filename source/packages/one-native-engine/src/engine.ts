@@ -1142,7 +1142,7 @@ async function createNativeEngine(
             virtual ? id.slice(virtualPrefix.length) : id,
             virtual,
           )
-          if (virtual || (options.platform !== 'ios' && options.platform !== 'android'))
+          if (virtual || !['ios', 'android', 'macos'].includes(options.platform))
             return module
           const split = await extractNativeBackground(module, id, root, {
             bundleForDev: dev ? bundleBackgroundWorkers : undefined,

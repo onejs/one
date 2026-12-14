@@ -61,7 +61,7 @@ struct MomentumStep {
   double absorbed_velocity = 0;
 };
 
-enum class SnapAlignment { start, center, end };
+enum class SnapAlignment { start, center, end, css };
 
 struct CollapseBand {
   double start = 0, end = 0;

@@ -63,7 +63,7 @@ export declare class NEAppProxyFlow extends SDKHandle {
     /** init() */
     static init(): NEAppProxyFlow;
     /**
-     * func open(withLocalEndpoint localEndpoint: NWHostEndpoint?) async throws
+     * func open(withLocalEndpoint localEndpoint: NWHostEndpoint?, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 9.0+
      * @deprecated iOS 18.0
      */
@@ -201,7 +201,7 @@ export declare class NEProvider extends SDKHandle {
     /** init() */
     static init(): NEProvider;
     /**
-     * func sleep() async
+     * func sleep(completionHandler: @escaping @Sendable () -> Void)
      * @availability iOS 9.0+
      */
     sleep(completionHandler: (() => void)): void;
@@ -231,14 +231,14 @@ declare const NETunnelProvider_base: Omit<typeof NEProvider, "init" | "prototype
  */
 export declare class NETunnelProvider extends NETunnelProvider_base {
     /**
-     * func handleAppMessage(_ messageData: Data) async -> Data?
+     * func handleAppMessage(_ messageData: Data, completionHandler: (@Sendable (Data?) -> Void)? = nil)
      * @availability iOS 9.0+
      */
     handleAppMessage(messageData: ArrayBuffer, completionHandler?: $SDK4): void;
     /** init() */
     static init(): NETunnelProvider;
     /**
-     * func setTunnelNetworkSettings(_ tunnelNetworkSettings: NETunnelNetworkSettings?) async throws
+     * func setTunnelNetworkSettings(_ tunnelNetworkSettings: NETunnelNetworkSettings?, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 9.0+
      */
     setTunnelNetworkSettings(tunnelNetworkSettings?: (NETunnelNetworkSettings) | null, completionHandler?: $SDK6): void;
@@ -295,12 +295,12 @@ export declare class NEAppProxyProvider extends NEAppProxyProvider_base {
     /** init() */
     static init(): NEAppProxyProvider;
     /**
-     * func startProxy(options: [String : Any]? = nil) async throws
+     * func startProxy(options: [String : Any]? = nil, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 9.0+
      */
     startProxy(options: $SDK8, completionHandler: $SDK0): void;
     /**
-     * func stopProxy(with reason: NEProviderStopReason) async
+     * func stopProxy(with reason: NEProviderStopReason, completionHandler: @escaping @Sendable () -> Void)
      * @availability iOS 9.0+
      */
     stopProxy(reason: NEProviderStopReason, completionHandler: (() => void)): void;
@@ -331,17 +331,17 @@ export declare class NEVPNManager extends SDKHandle {
     /** init() */
     static init(): NEVPNManager;
     /**
-     * func loadFromPreferences() async throws
+     * func loadFromPreferences(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 8.0+
      */
     loadFromPreferences(completionHandler: $SDK0): void;
     /**
-     * func removeFromPreferences() async throws
+     * func removeFromPreferences(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 8.0+
      */
     removeFromPreferences(completionHandler?: $SDK6): void;
     /**
-     * func saveToPreferences() async throws
+     * func saveToPreferences(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 8.0+
      */
     saveToPreferences(completionHandler?: $SDK6): void;
@@ -408,7 +408,7 @@ declare const NETunnelProviderManager_base: Omit<typeof NEVPNManager, "init" | "
  */
 export declare class NETunnelProviderManager extends NETunnelProviderManager_base {
     /**
-     * class func loadAllFromPreferences() async throws -> [NETunnelProviderManager]
+     * class func loadAllFromPreferences(completionHandler: @escaping @Sendable ([NETunnelProviderManager]?, (any Error)?) -> Void)
      * @availability iOS 9.0+
      */
     static loadAllFromPreferences(completionHandler: ((arg0: (Array<NETunnelProviderManager>) | null, arg1: (NativeError) | null) => void)): void;
@@ -447,7 +447,7 @@ declare const NEAppProxyProviderManager_base: Omit<typeof NETunnelProviderManage
  */
 export declare class NEAppProxyProviderManager extends NEAppProxyProviderManager_base {
     /**
-     * class func loadAllFromPreferences() async throws -> [NEAppProxyProviderManager]
+     * class func loadAllFromPreferences(completionHandler: @escaping @Sendable ([NEAppProxyProviderManager]?, (any Error)?) -> Void)
      * @availability iOS 9.0+
      */
     static loadAllFromPreferences(completionHandler: ((arg0: (Array<NEAppProxyProviderManager>) | null, arg1: (NativeError) | null) => void)): void;
@@ -484,7 +484,7 @@ export declare class NEAppProxyTCPFlow extends NEAppProxyTCPFlow_base {
      */
     readData(completionHandler: $SDK12): void;
     /**
-     * func write(_ data: Data) async throws
+     * func write(_ data: Data, withCompletionHandler completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 9.0+
      */
     write(data: ArrayBuffer, completionHandler: $SDK0): void;
@@ -572,24 +572,24 @@ export interface NEAppPushDelegate {
  */
 export declare class NEAppPushManager extends SDKHandle {
     /**
-     * class func loadAllFromPreferences() async throws -> [NEAppPushManager]
+     * class func loadAllFromPreferences(completionHandler: @escaping @Sendable ([NEAppPushManager]?, (any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     static loadAllFromPreferences(completionHandler: ((arg0: (Array<NEAppPushManager>) | null, arg1: (NativeError) | null) => void)): void;
     /** init() */
     static init(): NEAppPushManager;
     /**
-     * func loadFromPreferences() async throws
+     * func loadFromPreferences(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     loadFromPreferences(completionHandler: $SDK0): void;
     /**
-     * func removeFromPreferences() async throws
+     * func removeFromPreferences(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     removeFromPreferences(completionHandler: $SDK0): void;
     /**
-     * func saveToPreferences() async throws
+     * func saveToPreferences(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     saveToPreferences(completionHandler: $SDK0): void;
@@ -750,7 +750,7 @@ export declare class NEAppPushProvider extends NEAppPushProvider_base {
      */
     startCompletionHandler(completionHandler: $SDK0): void;
     /**
-     * func stop(with reason: NEProviderStopReason) async
+     * func stop(with reason: NEProviderStopReason, completionHandler: @escaping @Sendable () -> Void)
      * @availability iOS 14.0+
      */
     stop(reason: NEProviderStopReason, completionHandler: (() => void)): void;
@@ -974,17 +974,17 @@ export declare class NEDNSProxyManager extends SDKHandle {
     /** init() */
     static init(): NEDNSProxyManager;
     /**
-     * func loadFromPreferences() async throws
+     * func loadFromPreferences(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 11.0+
      */
     loadFromPreferences(completionHandler: $SDK0): void;
     /**
-     * func removeFromPreferences() async throws
+     * func removeFromPreferences(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 11.0+
      */
     removeFromPreferences(completionHandler: $SDK0): void;
     /**
-     * func saveToPreferences() async throws
+     * func saveToPreferences(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 11.0+
      */
     saveToPreferences(completionHandler: $SDK0): void;
@@ -1047,12 +1047,12 @@ export declare class NEDNSProxyProvider extends NEDNSProxyProvider_base {
     /** init() */
     static init(): NEDNSProxyProvider;
     /**
-     * func startProxy(options: [String : Any]? = nil) async throws
+     * func startProxy(options: [String : Any]? = nil, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 11.0+
      */
     startProxy(options: $SDK8, completionHandler: $SDK0): void;
     /**
-     * func stopProxy(with reason: NEProviderStopReason) async
+     * func stopProxy(with reason: NEProviderStopReason, completionHandler: @escaping @Sendable () -> Void)
      * @availability iOS 11.0+
      */
     stopProxy(reason: NEProviderStopReason, completionHandler: (() => void)): void;
@@ -1248,17 +1248,17 @@ export declare class NEDNSSettingsManager extends SDKHandle {
     /** init() */
     static init(): NEDNSSettingsManager;
     /**
-     * func loadFromPreferences() async throws
+     * func loadFromPreferences(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     loadFromPreferences(completionHandler: $SDK0): void;
     /**
-     * func removeFromPreferences() async throws
+     * func removeFromPreferences(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     removeFromPreferences(completionHandler: $SDK0): void;
     /**
-     * func saveToPreferences() async throws
+     * func saveToPreferences(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 14.0+
      */
     saveToPreferences(completionHandler: $SDK0): void;
@@ -1479,12 +1479,12 @@ export declare class NEFilterProvider extends NEFilterProvider_base {
     /** init() */
     static init(): NEFilterProvider;
     /**
-     * func startFilter() async throws
+     * func startFilter(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 9.0+
      */
     startFilter(completionHandler: $SDK0): void;
     /**
-     * func stopFilter(with reason: NEProviderStopReason) async
+     * func stopFilter(with reason: NEProviderStopReason, completionHandler: @escaping @Sendable () -> Void)
      * @availability iOS 9.0+
      */
     stopFilter(reason: NEProviderStopReason, completionHandler: (() => void)): void;
@@ -1510,12 +1510,12 @@ declare const NEFilterControlProvider_base: Omit<typeof NEFilterProvider, "init"
  */
 export declare class NEFilterControlProvider extends NEFilterControlProvider_base {
     /**
-     * func handleNewFlow(_ flow: NEFilterFlow) async -> NEFilterControlVerdict
+     * func handleNewFlow(_ flow: NEFilterFlow, completionHandler: @escaping @Sendable (NEFilterControlVerdict) -> Void)
      * @availability iOS 9.0+
      */
     handleNewFlow(flow: NEFilterFlow, completionHandler: $SDK22): void;
     /**
-     * func handleRemediation(for flow: NEFilterFlow) async -> NEFilterControlVerdict
+     * func handleRemediation(for flow: NEFilterFlow, completionHandler: @escaping @Sendable (NEFilterControlVerdict) -> Void)
      * @availability iOS 9.0+
      */
     handleRemediation(flow: NEFilterFlow, completionHandler: $SDK22): void;
@@ -1759,17 +1759,17 @@ export declare class NEFilterManager extends SDKHandle {
     /** init() */
     static init(): NEFilterManager;
     /**
-     * func loadFromPreferences() async throws
+     * func loadFromPreferences(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 8.0+
      */
     loadFromPreferences(completionHandler: $SDK0): void;
     /**
-     * func removeFromPreferences() async throws
+     * func removeFromPreferences(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 8.0+
      */
     removeFromPreferences(completionHandler: $SDK0): void;
     /**
-     * func saveToPreferences() async throws
+     * func saveToPreferences(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 8.0+
      */
     saveToPreferences(completionHandler: $SDK0): void;
@@ -2197,24 +2197,24 @@ export declare class NEHotspotConfigurationManager extends SDKHandle {
      */
     static get shared(): NEHotspotConfigurationManager;
     /**
-     * func apply(_ configuration: NEHotspotConfiguration) async throws
+     * func apply(_ configuration: NEHotspotConfiguration, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 11.0+
      */
     apply(configuration: NEHotspotConfiguration, completionHandler?: $SDK6): void;
     /**
-     * func configuredSSIDs() async -> [String]
+     * func getConfiguredSSIDs(completionHandler: @escaping @Sendable ([String]) -> Void)
      * @availability iOS 11.0+
      */
     getConfiguredSSIDs(completionHandler: ((arg0: Array<string>) => void)): void;
     /** init() */
     static init(): NEHotspotConfigurationManager;
     /**
-     * func joinAccessoryHotspot(_ accessory: ASAccessory, passphrase: String) async throws
+     * func joinAccessoryHotspot(_ accessory: ASAccessory, passphrase: String, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 18.0+
      */
     joinAccessoryHotspot(accessory: _AccessorySetupKit_ASAccessory, passphrase: string, completionHandler?: $SDK6): void;
     /**
-     * func joinAccessoryHotspotWithoutSecurity(_ accessory: ASAccessory) async throws
+     * func joinAccessoryHotspotWithoutSecurity(_ accessory: ASAccessory, completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 18.0+
      */
     joinAccessoryHotspotWithoutSecurity(accessory: _AccessorySetupKit_ASAccessory, completionHandler?: $SDK6): void;
@@ -2646,7 +2646,7 @@ export type NEHotspotManager_Error = "internalError" | "configurationNotLoaded" 
  */
 export declare class NEHotspotNetwork extends SDKHandle {
     /**
-     * class func fetchCurrent() async -> NEHotspotNetwork?
+     * class func fetchCurrent(completionHandler: @escaping @Sendable (NEHotspotNetwork?) -> Void)
      * @availability iOS 14.0+
      */
     static fetchCurrent(completionHandler: ((arg0: (NEHotspotNetwork) | null) => void)): void;
@@ -3114,12 +3114,12 @@ export declare class NEPacketTunnelFlow extends SDKHandle {
     /** init() */
     static init(): NEPacketTunnelFlow;
     /**
-     * func readPacketObjects() async -> [NEPacket]
+     * func readPacketObjects(completionHandler: @escaping @Sendable ([NEPacket]) -> Void)
      * @availability iOS 10.0+
      */
     readPacketObjects(completionHandler: ((arg0: Array<NEPacket>) => void)): void;
     /**
-     * func readPackets() async -> ([Data], [NSNumber])
+     * func readPackets(completionHandler: @escaping @Sendable ([Data], [NSNumber]) -> Void)
      * @availability iOS 9.0+
      */
     readPackets(completionHandler: ((arg0: Array<ArrayBuffer>, arg1: Array<_Foundation_NSNumber>) => void)): void;
@@ -3236,12 +3236,12 @@ export declare class NEPacketTunnelProvider extends NEPacketTunnelProvider_base 
     /** init() */
     static init(): NEPacketTunnelProvider;
     /**
-     * func startTunnel(options: [String : NSObject]? = nil) async throws
+     * func startTunnel(options: [String : NSObject]? = nil, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 9.0+
      */
     startTunnel(options: $SDK28, completionHandler: $SDK0): void;
     /**
-     * func stopTunnel(with reason: NEProviderStopReason) async
+     * func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping @Sendable () -> Void)
      * @availability iOS 9.0+
      */
     stopTunnel(reason: NEProviderStopReason, completionHandler: (() => void)): void;
@@ -3534,7 +3534,7 @@ export declare class NERelay extends SDKHandle {
  */
 export declare class NERelayManager extends SDKHandle {
     /**
-     * class func loadAllManagersFromPreferences() async throws -> [NERelayManager]
+     * class func loadAllManagersFromPreferences(completionHandler: @escaping @Sendable ([NERelayManager], (any Error)?) -> Void)
      * @availability iOS 17.0+
      */
     static loadAllManagersFromPreferences(completionHandler: ((arg0: Array<NERelayManager>, arg1: (NativeError) | null) => void)): void;
@@ -3544,24 +3544,24 @@ export declare class NERelayManager extends SDKHandle {
      */
     static shared(): NERelayManager;
     /**
-     * func lastClientErrors(_ seconds: TimeInterval) async -> [any Error]?
+     * func getLastClientErrors(_ seconds: TimeInterval, completionHandler: @escaping @Sendable ([any Error]?) -> Void)
      * @availability iOS 18.0+
      */
     getLastClientErrors(seconds: number, completionHandler: ((arg0: (Array<NativeError>) | null) => void)): void;
     /** init() */
     static init(): NERelayManager;
     /**
-     * func loadFromPreferences() async throws
+     * func loadFromPreferences(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 17.0+
      */
     loadFromPreferences(completionHandler: $SDK0): void;
     /**
-     * func removeFromPreferences() async throws
+     * func removeFromPreferences(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 17.0+
      */
     removeFromPreferences(completionHandler: $SDK0): void;
     /**
-     * func saveToPreferences() async throws
+     * func saveToPreferences(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 17.0+
      */
     saveToPreferences(completionHandler: $SDK0): void;
@@ -3782,7 +3782,7 @@ export declare const NETunnelProviderRoutingMethod: {
  */
 export declare class NEVPNConnection extends SDKHandle {
     /**
-     * func fetchLastDisconnectError() async throws
+     * func fetchLastDisconnectError(completionHandler handler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 16.0+
      */
     fetchLastDisconnectError(handler: $SDK0): void;

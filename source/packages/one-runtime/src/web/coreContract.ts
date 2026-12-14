@@ -737,6 +737,7 @@ export type DOMInputEvents = [
   focusChange: (focused: boolean, eventCount: number, revision: number) => void,
   selectionChange: (start: number, end: number, revision: number) => void,
   submit: () => void,
+  paste?: (items: unknown[]) => boolean,
 ]
 
 export interface StorageHost {

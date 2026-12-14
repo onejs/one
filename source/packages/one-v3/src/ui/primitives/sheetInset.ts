@@ -16,13 +16,6 @@ type SheetInsets = Record<SheetInsetSide | 'keyboard', number>
 export const SHEET_INSET_SIDES = ['top', 'right', 'bottom', 'left'] as const
 const INSETS = [...SHEET_INSET_SIDES, 'keyboard'] as const
 
-// registered, so a theme's `max(8px, env(safe-area-inset-bottom))` reads back in
-// pixels, and not inherited, so a sheet opened from inside another starts attached
-export const SHEET_INSET_CSS = INSETS.map(
-  (side) =>
-    `@property --sheet-inset-${side}{syntax:'<length>';inherits:false;initial-value:0px}`,
-).join('')
-
 function length(value: SheetInsetValue) {
   return typeof value === 'number' ? `${value}px` : value
 }

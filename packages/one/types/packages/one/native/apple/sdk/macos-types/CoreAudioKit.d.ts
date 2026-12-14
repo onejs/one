@@ -7,7 +7,7 @@ type $SDK2 = (_AudioToolbox_AUAudioUnit) | null;
 type $SDK4 = (_AppKit_NSViewController) | null;
 export declare class AUAudioUnit extends SDKHandle {
     /**
-     * func requestViewController() async -> NSViewController?
+     * func requestViewController(completionHandler: @escaping @Sendable (NSViewController?) -> Void)
      * @availability macOS 10.12+
      */
     requestViewController(completionHandler: ((arg0: (_AppKit_NSViewController) | null) => void)): void;

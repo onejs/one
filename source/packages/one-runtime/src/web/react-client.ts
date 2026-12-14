@@ -208,6 +208,7 @@ import {
   removeEventListenerFrom,
   Event as WebEvent,
   InputEvent as WebInputEvent,
+  ClipboardEvent as WebClipboardEvent,
   CompositionEvent as WebCompositionEvent,
   PointerEvent as WebPointerEvent,
   WheelEvent as WebWheelEvent,
@@ -250,6 +251,7 @@ import {
   documentRoot,
   type DOMDocument,
 } from './dom-window'
+import { nativeClipboardData } from './native-paste'
 import { resolveRnStyle, type RnStyleDeclarations } from './rn-inline-style'
 import { compositionEvents, textEditTypes } from './text-contract'
 import type {
@@ -558,6 +560,8 @@ type DOMProps = VideoProps &
     popover?: string
     popoverTarget?: string
     popoverTargetAction?: 'show' | 'hide' | 'toggle'
+    onPaste?: (event: DOMEvent<'paste'> & WebClipboardEvent) => void
+    onPasteCapture?: (event: DOMEvent<'paste'> & WebClipboardEvent) => void
     onInput?: (event: DOMValueEvent) => void
     onBeforeInput?: (event: DOMEvent<'beforeinput'> & WebInputEvent) => void
     onChange?: (event: DOMValueEvent) => void
@@ -1900,6 +1904,28 @@ function configureDOMInput(instance: PeachInstance) {
         priority = previous
         flushSyncWork()
       }
+    },
+    (items) => {
+      const event = asDOMEvent(
+        new WebClipboardEvent('paste', {
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+          clipboardData: nativeClipboardData(items),
+        }),
+        'paste',
+        instance,
+      )
+      event.isTrusted = true
+      const previous = priority
+      priority = DiscreteEventPriority
+      try {
+        dispatchDOMEvent(event)
+      } finally {
+        priority = previous
+        flushSyncWork()
+      }
+      return event.defaultPrevented
     },
   )
 }

@@ -150,7 +150,18 @@ export function removeCommandHandler(id: string, token: object) {
   commandsChanged()
 }
 
+// like a responder that does not validate the action, a disabled handler passes the
+// command on to the next one that can perform it; it still answers when none can
 function resolveHandler(id: string, window: string, target?: FocusTarget | null) {
+  return pickHandler(id, window, target, true) ?? pickHandler(id, window, target, false)
+}
+
+function pickHandler(
+  id: string,
+  window: string,
+  target: FocusTarget | null | undefined,
+  enabledOnly: boolean,
+) {
   const group = handlers.get(id)
   if (!group) return undefined
   let app: Handler | undefined
@@ -160,6 +171,7 @@ function resolveHandler(id: string, window: string, target?: FocusTarget | null)
   const focus = target === undefined ? windows.get(window)?.() : target
   for (const registration of group.values()) {
     const { handler } = registration
+    if (enabledOnly && handler.enabled === false) continue
     const scope = handler.scope ?? 'window'
     if (scope === 'app') app = handler
     else if (registration.window === window) {

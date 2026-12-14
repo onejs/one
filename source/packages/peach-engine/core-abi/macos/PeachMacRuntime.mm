@@ -1382,7 +1382,20 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   if ([op isEqualToString:@"textInput"]) {
     const peach_node target = node(1);
     __weak PeachMacRuntime* weak = self;
-    [_mount textInput:target props:record(2) emit:^(NSString* name, NSDictionary* payload) {
+    NSMutableDictionary* config = [record(2) mutableCopy];
+    // paste needs a synchronous result, before AppKit edits the selection
+    config[@"pasteHandler"] = ^BOOL(NSArray* items) {
+      PeachMacRuntime* owner = weak;
+      if (!owner || owner.context != context) return NO;
+      peach::JscApiLock lock(context);
+      NSData* data = [NSJSONSerialization dataWithJSONObject:@{@"items":items} options:0 error:nil];
+      if (!data) return NO;
+      NSString* json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+      const JSValueRef values[] = {text(context, [NSString stringWithFormat:@"%llu", target]),
+        text(context, @"paste"), text(context, json)};
+      return [owner invoke:"peachTextInputEvent" count:3 args:values];
+    };
+    [_mount textInput:target props:config emit:^(NSString* name, NSDictionary* payload) {
       dispatch_async(dispatch_get_main_queue(), ^{
         PeachMacRuntime* owner = weak;
         if (!owner || owner.context != context) return;

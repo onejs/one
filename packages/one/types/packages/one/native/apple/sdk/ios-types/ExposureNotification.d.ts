@@ -835,7 +835,7 @@ export declare class ENManager extends SDKHandle {
      */
     static get authorizationStatus(): ENAuthorizationStatus;
     /**
-     * func activate() async throws
+     * func activate(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 12.5+
      * @deprecated iOS 27.0
      */
@@ -853,7 +853,7 @@ export declare class ENManager extends SDKHandle {
      */
     detectExposuresConfigurationDiagnosisKeyURLsCompletionHandler(configuration: ENExposureConfiguration, diagnosisKeyURLs: Array<string>, completionHandler: $SDK14): _Foundation_Progress;
     /**
-     * func diagnosisKeys() async throws -> [ENTemporaryExposureKey]
+     * func getDiagnosisKeys(completionHandler: @escaping @Sendable ([ENTemporaryExposureKey]?, (any Error)?) -> Void)
      * @availability iOS 12.5+
      * @deprecated iOS 27.0
      */
@@ -871,13 +871,13 @@ export declare class ENManager extends SDKHandle {
      */
     getExposureWindows(summary: ENExposureDetectionSummary, completionHandler: ((arg0: (Array<ENExposureWindow>) | null, arg1: (NativeError) | null) => void)): _Foundation_Progress;
     /**
-     * func testDiagnosisKeys() async throws -> [ENTemporaryExposureKey]
+     * func getTestDiagnosisKeys(completionHandler: @escaping @Sendable ([ENTemporaryExposureKey]?, (any Error)?) -> Void)
      * @availability iOS 12.5+
      * @deprecated iOS 27.0
      */
     getTestDiagnosisKeys(completionHandler: $SDK15): void;
     /**
-     * func userTraveled() async throws -> Bool
+     * func getUserTraveled(completionHandler: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability iOS 12.5+
      * @deprecated iOS 27.0
      */
@@ -891,19 +891,19 @@ export declare class ENManager extends SDKHandle {
      */
     invalidate(): void;
     /**
-     * func preAuthorizeDiagnosisKeys() async throws
+     * func preAuthorizeDiagnosisKeys(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 14.4+
      * @deprecated iOS 27.0
      */
     preAuthorizeDiagnosisKeys(completionHandler: $SDK13): void;
     /**
-     * func requestPreAuthorizedDiagnosisKeys() async throws
+     * func requestPreAuthorizedDiagnosisKeys(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 14.4+
      * @deprecated iOS 27.0
      */
     requestPreAuthorizedDiagnosisKeys(completionHandler: $SDK13): void;
     /**
-     * func setExposureNotificationEnabled(_ enabled: Bool) async throws
+     * func setExposureNotificationEnabled(_ enabled: Bool, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 12.5+
      * @deprecated iOS 27.0
      */

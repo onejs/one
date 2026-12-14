@@ -61,6 +61,8 @@ const { values } = parseArgs({
     'bundle-id': { type: 'string', default: 'dev.one.core.mac' },
     'url-scheme': { type: 'string', multiple: true },
     'app-name': { type: 'string', default: 'One' },
+    'display-name': { type: 'string' },
+    'executable-name': { type: 'string' },
     'signing-identity': { type: 'string', default: '-' },
     entitlements: { type: 'string' },
     'provisioning-profile': { type: 'string' },
@@ -114,11 +116,20 @@ const category = values.category
 if (category !== undefined && !/^public\.app-category\.[a-z-]+$/.test(category))
   throw new Error('--category requires a public.app-category identifier')
 if (store && !category) throw new Error('a Mac App Store build requires --category')
+const desktopHelper = Boolean(
+  values['package-only'] &&
+  values['bundle-id'] === 'dev.contrast.peach-desktop.workspace',
+)
+const desktopChannel = desktopHelper
+  ? (process.env.PEACH_DESKTOP_CHANNEL ?? '')
+  : undefined
 const release = macReleaseOptions(
   values.version,
   values['build-number'],
   values['update-feed'],
   store,
+  desktopChannel,
+  desktopHelper,
 )
 if (values['package-only'] && !release)
   throw new Error('--package-only requires a release build')
@@ -227,6 +238,7 @@ const sdkFrameworks =
           'PDFKit',
           'Speech',
           'UniformTypeIdentifiers',
+          'WebKit',
           ...(process.env.PEACH_HOST_RUNTIME_SDK_FRAMEWORKS ?? '')
             .split(',')
             .filter(Boolean),
@@ -639,6 +651,8 @@ if (artifact.runtime !== undefined) {
     deploymentTarget,
     output,
     appName,
+    displayName: values['display-name'],
+    executableName: values['executable-name'],
     bundleId: values['bundle-id'],
     notifications: app?.options.native
       ? app.options.native.app?.notifications
@@ -687,6 +701,6 @@ if (artifact.runtime !== undefined) {
       signing.profile,
       values['package-only'],
     )
-  else if (release)
+  else if (release && !desktopHelper)
     distributeMacApp(bundle, appName, signingIdentity, release, values['package-only'])
 }

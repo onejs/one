@@ -6,7 +6,7 @@ import { SDKHandle } from "../../../../src/platform/sdk/index.js";
  */
 export declare class ATTrackingManager extends SDKHandle {
     /**
-     * class func requestTrackingAuthorization() async -> ATTrackingManager.AuthorizationStatus
+     * class func requestTrackingAuthorization(completionHandler completion: @escaping @Sendable (ATTrackingManager.AuthorizationStatus) -> Void)
      * @availability macOS 11.0+
      */
     static requestTrackingAuthorization(completion: ((arg0: ATTrackingManager_AuthorizationStatus) => void)): void;

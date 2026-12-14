@@ -186,7 +186,7 @@ export type SWCollaborationMetadata_Representation = SDKHandle;
  */
 export declare class SWCollaborationView extends SDKHandle {
     /**
-     * func dismissPopover() async
+     * func dismissPopover(_ completion: (() -> Void)? = nil)
      * @availability iOS 16.0+
      */
     dismissPopover(completion?: ((() => void)) | null): Promise<void>;
@@ -319,17 +319,17 @@ export declare class SWHighlightCenter extends SDKHandle {
      */
     collaborationHighlightForIdentifier(collaborationIdentifier: _SharedWithYouCore_SWCollaborationIdentifier): SWCollaborationHighlight;
     /**
-     * func collaborationHighlight(for URL: URL) async throws -> SWCollaborationHighlight
+     * func getCollaborationHighlight(for URL: URL, completionHandler: @escaping @Sendable (SWCollaborationHighlight?, (any Error)?) -> Void)
      * @availability iOS 16.0+
      */
     getCollaborationHighlight(URL: string, completionHandler: ((arg0: (SWCollaborationHighlight) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func highlight(for URL: URL) async throws -> SWHighlight
+     * func getHighlightFor(_ URL: URL, completionHandler: @escaping @Sendable (SWHighlight?, (any Error)?) -> Void)
      * @availability iOS 16.0+
      */
     getHighlightFor(URL: string, completionHandler: ((arg0: (SWHighlight) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func signedIdentityProof(for collaborationHighlight: SWCollaborationHighlight, using data: Data) async throws -> SWPerson.SignedIdentityProof
+     * func getSignedIdentityProof(for collaborationHighlight: SWCollaborationHighlight, using data: Data, completionHandler: @escaping @Sendable (SWPerson.SignedIdentityProof?, (any Error)?) -> Void)
      * @availability iOS 16.0+
      */
     getSignedIdentityProof(collaborationHighlight: SWCollaborationHighlight, data: ArrayBuffer, completionHandler: ((arg0: (_SharedWithYouCore_SWPerson_SignedIdentityProof) | null, arg1: (NativeError) | null) => void)): void;

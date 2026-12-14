@@ -1597,24 +1597,24 @@ export declare class BEWebContentFilter extends SDKHandle {
      */
     static get shouldEvaluateURLs(): boolean;
     /**
-     * func allow(_ url: URL) async throws -> Bool
+     * func allow(_ url: URL, completionHandler: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability iOS 26.2+
      */
     allow(url: string, completionHandler: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
     /**
-     * func evaluateURL(_ url: URL) async -> (Bool, Data?)
+     * func evaluateURL(_ url: URL, completionHandler: @escaping @Sendable (Bool, Data?) -> Void)
      * @availability iOS 26.2+
      */
     evaluateURLCompletionHandler(url: string, completionHandler: $SDK21): void;
     /**
-     * func evaluateURL(_ url: URL, mainFrameURL: URL, isMainFrame: Bool) async -> (Bool, Data?)
+     * func evaluateURL(_ url: URL, mainFrameURL: URL, isMainFrame: Bool, completionHandler: @escaping @Sendable (Bool, Data?) -> Void)
      * @availability iOS 27.0+
      */
     evaluateURLMainFrameURLIsMainFrameCompletionHandler(url: string, mainFrameURL: string, isMainFrame: boolean, completionHandler: $SDK21): void;
     /** init() */
     static init(): BEWebContentFilter;
     /**
-     * func requestPermission(for url: URL, referrerURL: URL?, presenting presentingView: UIView?) async throws -> BEWebContentFilter.PermissionDecision
+     * func requestPermission(for url: URL, referrerURL: URL?, presenting presentingView: UIView?, completionHandler: @escaping @Sendable (BEWebContentFilter.PermissionDecision, (any Error)?) -> Void)
      * @availability iOS 27.0+
      */
     requestPermission(url: string, referrerURL: (string) | null, presentingView: (_UIKit_UIView) | null, completionHandler: ((arg0: BEWebContentFilter_PermissionDecision, arg1: (NativeError) | null) => void)): void;

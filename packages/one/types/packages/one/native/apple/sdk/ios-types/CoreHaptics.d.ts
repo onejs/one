@@ -231,12 +231,12 @@ export declare class CHHapticEngine extends SDKHandle {
      */
     start(): void;
     /**
-     * func start() async throws
+     * func start(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 13.0+
      */
     startCompletionHandler(completionHandler?: $SDK4): void;
     /**
-     * func stop() async throws
+     * func stop(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 13.0+
      */
     stop(completionHandler?: $SDK4): void;

@@ -49,7 +49,7 @@
 #include <utility>
 #include <cmath>
 #include <cstring>
-#include <deque>
+#include <forward_list>
 #include <new>
 #include <unordered_set>
 
@@ -697,7 +697,7 @@ struct PainterStyleBatches {
     std::vector<peach_style_entry> entries;
     peach_style_store::StylePatch patch;
   };
-  std::deque<Batch> batches;
+  std::forward_list<Batch> batches;
   bool ready = false;
 };
 
@@ -742,7 +742,9 @@ struct PreparedStyle {
 class peach_core_impl::PainterStyleQueue {
  public:
   PainterStyleQueue(std::vector<peach_style_entry>& entries, PainterStyleBatches* prepared)
-      : entries_(entries), prepared_(prepared) {}
+      : entries_(entries), prepared_(prepared) {
+    if (prepared_) cursor_ = prepared_->batches.before_begin();
+  }
 
   void append(const peach_style_entry& entry, size_t count) {
     if (!prepared_ || !prepared_->ready) entries_.insert(entries_.end(), &entry, &entry + count);
@@ -750,8 +752,9 @@ class peach_core_impl::PainterStyleQueue {
 
   void flush(int slot) {
     if (prepared_) {
-      if (!prepared_->ready) prepared_->batches.emplace_back().entries.assign(entries_.begin(), entries_.end());
-      auto& batch = prepared_->batches[next_++];
+      if (prepared_->ready) ++cursor_;
+      else cursor_ = prepared_->batches.emplace_after(cursor_, entries_);
+      auto& batch = *cursor_;
       if (!batch.entries.empty()) batch.patch.apply(slot, batch.entries.data(), batch.entries.size());
     } else if (!entries_.empty()) {
       peach_style_store::applyStyleEntries(slot, entries_.data(), entries_.size());
@@ -767,7 +770,7 @@ class peach_core_impl::PainterStyleQueue {
  private:
   std::vector<peach_style_entry>& entries_;
   PainterStyleBatches* prepared_;
-  size_t next_ = 0;
+  std::forward_list<PainterStyleBatches::Batch>::iterator cursor_;
 };
 
 void peach_core_impl::queuePainterStyle(PainterStyleQueue& queue, const peach_style_entry& entry, size_t count) {

@@ -222,37 +222,37 @@ export declare class AVAsset extends SDKHandle {
      */
     chapterMetadataGroupsWithTitleLocaleContainingItemsWithCommonKeys(locale: _Foundation_Locale, commonKeys?: $SDK1): $SDK0;
     /**
-     * func findUnusedTrackID() async throws -> CMPersistentTrackID
+     * func findUnusedTrackID(completionHandler: @escaping @Sendable (CMPersistentTrackID, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     findUnusedTrackID(completionHandler: $SDK2): void;
     /**
-     * func loadChapterMetadataGroups(bestMatchingPreferredLanguages preferredLanguages: [String]) async throws -> [AVTimedMetadataGroup]
+     * func loadChapterMetadataGroups(bestMatchingPreferredLanguages preferredLanguages: [String], completionHandler: @escaping @Sendable ([AVTimedMetadataGroup]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadChapterMetadataGroupsBestMatchingPreferredLanguagesCompletionHandler(preferredLanguages: Array<string>, completionHandler: ((arg0: (Array<AVTimedMetadataGroup>) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func loadMediaSelectionGroup(for mediaCharacteristic: AVMediaCharacteristic) async throws -> AVMediaSelectionGroup?
+     * func loadMediaSelectionGroup(for mediaCharacteristic: AVMediaCharacteristic, completionHandler: @escaping @Sendable (AVMediaSelectionGroup?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadMediaSelectionGroup(mediaCharacteristic: AVMediaCharacteristic, completionHandler: ((arg0: (AVMediaSelectionGroup) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func loadMetadata(for format: AVMetadataFormat) async throws -> [AVMetadataItem]
+     * func loadMetadata(for format: AVMetadataFormat, completionHandler: @escaping @Sendable ([AVMetadataItem]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadMetadata(format: AVMetadataFormat, completionHandler: $SDK5): void;
     /**
-     * func loadTrack(withTrackID trackID: CMPersistentTrackID) async throws -> AVAssetTrack?
+     * func loadTrack(withTrackID trackID: CMPersistentTrackID, completionHandler: @escaping @Sendable (AVAssetTrack?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTrack(trackID: number, completionHandler: $SDK6): void;
     /**
-     * func loadTracks(withMediaCharacteristic mediaCharacteristic: AVMediaCharacteristic) async throws -> [AVAssetTrack]
+     * func loadTracks(withMediaCharacteristic mediaCharacteristic: AVMediaCharacteristic, completionHandler: @escaping @Sendable ([AVAssetTrack]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTracksWithMediaCharacteristicCompletionHandler(mediaCharacteristic: AVMediaCharacteristic, completionHandler: $SDK7): void;
     /**
-     * func loadTracks(withMediaType mediaType: AVMediaType) async throws -> [AVAssetTrack]
+     * func loadTracks(withMediaType mediaType: AVMediaType, completionHandler: @escaping @Sendable ([AVAssetTrack]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTracksWithMediaTypeCompletionHandler(mediaType: AVMediaType, completionHandler: $SDK7): void;
@@ -845,7 +845,7 @@ export declare class AVAssetExportSession extends SDKHandle {
      */
     static allExportPresets(): Array<string>;
     /**
-     * class func compatibility(ofExportPreset presetName: String, with asset: AVAsset, outputFileType: AVFileType?) async -> Bool
+     * class func determineCompatibility(ofExportPreset presetName: String, with asset: AVAsset, outputFileType: AVFileType?, completionHandler handler: @escaping @Sendable (Bool) -> Void)
      * @availability iOS 6.0+
      */
     static determineCompatibility(presetName: string, asset: AVAsset, outputFileType: (AVFileType) | null, handler: $SDK24): void;
@@ -862,22 +862,22 @@ export declare class AVAssetExportSession extends SDKHandle {
      */
     cancelExport(): void;
     /**
-     * var compatibleFileTypes: [AVFileType] { get async }
+     * func determineCompatibleFileTypes(completionHandler handler: @escaping @Sendable ([AVFileType]) -> Void)
      * @availability iOS 6.0+
      */
     determineCompatibleFileTypes(handler: ((arg0: Array<AVFileType>) => void)): void;
     /**
-     * var estimatedMaximumDuration: CMTime { get async throws }
+     * func estimateMaximumDuration(completionHandler handler: @escaping @Sendable (CMTime, (any Error)?) -> Void)
      * @availability iOS 13.0+
      */
     estimateMaximumDuration(handler: $SDK26): void;
     /**
-     * var estimatedOutputFileLengthInBytes: Int64 { get async throws }
+     * func estimateOutputFileLength(completionHandler handler: @escaping @Sendable (Int64, (any Error)?) -> Void)
      * @availability iOS 13.0+
      */
     estimateOutputFileLength(handler: $SDK2): void;
     /**
-     * func export() async
+     * func exportAsynchronously(completionHandler handler: @escaping @Sendable () -> Void)
      * @availability iOS 4.0+
      * @deprecated iOS 18.0
      */
@@ -1353,7 +1353,7 @@ export declare class AVAssetPlaybackAssistant extends SDKHandle {
      */
     static init(asset: AVAsset): AVAssetPlaybackAssistant;
     /**
-     * var playbackConfigurationOptions: [AVAssetPlaybackConfigurationOption] { get async }
+     * func loadPlaybackConfigurationOptions(completionHandler: @escaping @Sendable ([AVAssetPlaybackConfigurationOption]) -> Void)
      * @availability iOS 16.0+
      */
     loadPlaybackConfigurationOptions(completionHandler: ((arg0: Array<AVAssetPlaybackConfigurationOption>) => void)): void;
@@ -2268,22 +2268,22 @@ export declare class AVAssetTrack extends SDKHandle {
      */
     hasMediaCharacteristic(mediaCharacteristic: AVMediaCharacteristic): boolean;
     /**
-     * func loadAssociatedTracks(ofType trackAssociationType: AVAssetTrack.AssociationType) async throws -> [AVAssetTrack]
+     * func loadAssociatedTracks(ofType trackAssociationType: AVAssetTrack.AssociationType, completionHandler: @escaping @Sendable ([AVAssetTrack]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadAssociatedTracks(trackAssociationType: AVAssetTrack_AssociationType, completionHandler: $SDK7): void;
     /**
-     * func loadMetadata(for format: AVMetadataFormat) async throws -> [AVMetadataItem]
+     * func loadMetadata(for format: AVMetadataFormat, completionHandler: @escaping @Sendable ([AVMetadataItem]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadMetadata(format: AVMetadataFormat, completionHandler: $SDK5): void;
     /**
-     * func loadSamplePresentationTime(forTrackTime trackTime: CMTime) async throws -> CMTime
+     * func loadSamplePresentationTime(forTrackTime trackTime: CMTime, completionHandler: @escaping @Sendable (CMTime, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadSamplePresentationTime(trackTime: _CoreMedia_CMTime, completionHandler: $SDK26): void;
     /**
-     * func loadSegment(forTrackTime trackTime: CMTime) async throws -> AVAssetTrackSegment?
+     * func loadSegment(forTrackTime trackTime: CMTime, completionHandler: @escaping @Sendable (AVAssetTrackSegment?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadSegment(trackTime: _CoreMedia_CMTime, completionHandler: ((arg0: (AVAssetTrackSegment) | null, arg1: (NativeError) | null) => void)): void;
@@ -2956,7 +2956,7 @@ export declare class AVAssetWriter extends SDKHandle {
      */
     endSession(endTime: _CoreMedia_CMTime): void;
     /**
-     * func finishWriting() async
+     * func finishWriting(completionHandler handler: @escaping @Sendable () -> Void)
      * @availability iOS 6.0+
      */
     finishWriting(handler: (() => void)): void;
@@ -6425,7 +6425,7 @@ export declare class AVCaptureDevice extends SDKHandle {
      */
     static extrinsicMatrix(fromDevice: AVCaptureDevice, toDevice: AVCaptureDevice): (ArrayBuffer) | null;
     /**
-     * class func requestAccess(for mediaType: AVMediaType) async -> Bool
+     * class func requestAccess(for mediaType: AVMediaType, completionHandler handler: @escaping @Sendable (Bool) -> Void)
      * @availability iOS 7.0+
      */
     static requestAccess(mediaType: AVMediaType, handler: $SDK24): void;
@@ -6599,27 +6599,27 @@ export declare class AVCaptureDevice extends SDKHandle {
      */
     setCinematicVideoTrackingFocusDetectedObjectIDFocusMode(detectedObjectID: number, focusMode: AVCaptureDevice_CinematicVideoFocusMode): void;
     /**
-     * func setDynamicAspectRatio(_ dynamicAspectRatio: AVCaptureDevice.AspectRatio) async throws -> CMTime
+     * func setDynamicAspectRatio(_ dynamicAspectRatio: AVCaptureDevice.AspectRatio, completionHandler handler: (@Sendable (CMTime, (any Error)?) -> Void)? = nil)
      * @availability iOS 26.0+
      */
     setDynamicAspectRatio(dynamicAspectRatio: AVCaptureDevice_AspectRatio, handler?: (((arg0: _CoreMedia_CMTime, arg1: (NativeError) | null) => void)) | null): void;
     /**
-     * func setExposureModeCustom(duration: CMTime, iso ISO: Float) async -> CMTime
+     * func setExposureModeCustom(duration: CMTime, iso ISO: Float, completionHandler handler: (@Sendable (CMTime) -> Void)? = nil)
      * @availability iOS 8.0+
      */
     setExposureModeCustomDurationIsoCompletionHandler(duration: _CoreMedia_CMTime, ISO: number, handler?: $SDK173): void;
     /**
-     * func setExposureModeCustom(lensAperture: Float, duration: CMTime, iso ISO: Float) async -> CMTime
+     * func setExposureModeCustom(lensAperture: Float, duration: CMTime, iso ISO: Float, completionHandler handler: (@Sendable (CMTime) -> Void)? = nil)
      * @availability iOS 27.0+
      */
     setExposureModeCustomLensApertureDurationIsoCompletionHandler(lensAperture: number, duration: _CoreMedia_CMTime, ISO: number, handler?: $SDK173): void;
     /**
-     * func setExposureTargetBias(_ bias: Float) async -> CMTime
+     * func setExposureTargetBias(_ bias: Float, completionHandler handler: (@Sendable (CMTime) -> Void)? = nil)
      * @availability iOS 8.0+
      */
     setExposureTargetBias(bias: number, handler?: $SDK173): void;
     /**
-     * func setFocusModeLocked(lensPosition: Float) async -> CMTime
+     * func setFocusModeLocked(lensPosition: Float, completionHandler handler: (@Sendable (CMTime) -> Void)? = nil)
      * @availability iOS 8.0+
      */
     setFocusModeLocked(lensPosition: number, handler?: $SDK173): void;
@@ -6639,7 +6639,7 @@ export declare class AVCaptureDevice extends SDKHandle {
      */
     setTorchModeOn(torchLevel: number): void;
     /**
-     * func setWhiteBalanceModeLocked(with whiteBalanceGains: AVCaptureDevice.WhiteBalanceGains) async -> CMTime
+     * func setWhiteBalanceModeLocked(with whiteBalanceGains: AVCaptureDevice.WhiteBalanceGains, completionHandler handler: (@Sendable (CMTime) -> Void)? = nil)
      * @availability iOS 8.0+
      */
     setWhiteBalanceModeLockedWithCompletionHandler(whiteBalanceGains: AVCaptureDevice_WhiteBalanceGains, handler?: $SDK173): void;
@@ -10187,7 +10187,7 @@ export declare class AVCapturePhotoOutput extends AVCaptureOutput {
      */
     static init(): AVCapturePhotoOutput;
     /**
-     * func setPreparedPhotoSettingsArray(_ preparedPhotoSettingsArray: [AVCapturePhotoSettings]) async throws
+     * func setPreparedPhotoSettingsArray(_ preparedPhotoSettingsArray: [AVCapturePhotoSettings], completionHandler: (@Sendable (Bool, (any Error)?) -> Void)? = nil)
      * @availability iOS 10.0+
      */
     setPreparedPhotoSettingsArray(preparedPhotoSettingsArray: Array<AVCapturePhotoSettings>, completionHandler?: (((arg0: boolean, arg1: (NativeError) | null) => void)) | null): void;
@@ -12068,17 +12068,17 @@ export declare class AVComposition extends AVComposition_base {
     /** init() */
     static init(): AVComposition;
     /**
-     * func loadTrack(withTrackID trackID: CMPersistentTrackID) async throws -> AVCompositionTrack?
+     * func loadTrack(withTrackID trackID: CMPersistentTrackID, completionHandler: @escaping @Sendable (AVCompositionTrack?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTrack(trackID: number, completionHandler: ((arg0: (AVCompositionTrack) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func loadTracks(withMediaCharacteristic mediaCharacteristic: AVMediaCharacteristic) async throws -> [AVCompositionTrack]
+     * func loadTracks(withMediaCharacteristic mediaCharacteristic: AVMediaCharacteristic, completionHandler: @escaping @Sendable ([AVCompositionTrack]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTracksWithMediaCharacteristicCompletionHandler(mediaCharacteristic: AVMediaCharacteristic, completionHandler: $SDK222): void;
     /**
-     * func loadTracks(withMediaType mediaType: AVMediaType) async throws -> [AVCompositionTrack]
+     * func loadTracks(withMediaType mediaType: AVMediaType, completionHandler: @escaping @Sendable ([AVCompositionTrack]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTracksWithMediaTypeCompletionHandler(mediaType: AVMediaType, completionHandler: $SDK222): void;
@@ -12510,12 +12510,12 @@ export declare class AVContentKeyRequest extends SDKHandle {
     /** init() */
     static init(): AVContentKeyRequest;
     /**
-     * func makeOptionalStreamingContentKeyRequestData(forApp appIdentifier: Data, contentIdentifier: Data?, options: [String : Any]? = nil) async throws -> Data
+     * func makeOptionalStreamingContentKeyRequestData(forApp appIdentifier: Data, contentIdentifier: Data?, options: [String : Any]? = nil, completionHandler: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability iOS 27.0+
      */
     makeOptionalStreamingContentKeyRequestData(appIdentifier: ArrayBuffer, contentIdentifier: (ArrayBuffer) | null, options: $SDK19, completionHandler: $SDK228): void;
     /**
-     * func makeStreamingContentKeyRequestData(forApp appIdentifier: Data, contentIdentifier: Data?, options: [String : Any]? = nil) async throws -> Data
+     * func makeStreamingContentKeyRequestData(forApp appIdentifier: Data, contentIdentifier: Data?, options: [String : Any]? = nil, completionHandler handler: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability iOS 10.3+
      */
     makeStreamingContentKeyRequestData(appIdentifier: ArrayBuffer, contentIdentifier: (ArrayBuffer) | null, options: $SDK19, handler: $SDK228): void;
@@ -12701,17 +12701,17 @@ export declare class AVContentKeySession extends SDKHandle {
      */
     expire(): void;
     /**
-     * func invalidateAllPersistableContentKeys(forApp appIdentifier: Data, options: [AVContentKeySessionServerPlaybackContextOption : Any]? = nil) async throws -> Data
+     * func invalidateAllPersistableContentKeys(forApp appIdentifier: Data, options: [AVContentKeySessionServerPlaybackContextOption : Any]? = nil, completionHandler handler: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability iOS 12.2+
      */
     invalidateAllPersistableContentKeys(appIdentifier: ArrayBuffer, options: $SDK229, handler: $SDK228): void;
     /**
-     * func invalidatePersistableContentKey(_ persistableContentKeyData: Data, options: [AVContentKeySessionServerPlaybackContextOption : Any]? = nil) async throws -> Data
+     * func invalidatePersistableContentKey(_ persistableContentKeyData: Data, options: [AVContentKeySessionServerPlaybackContextOption : Any]? = nil, completionHandler handler: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability iOS 12.2+
      */
     invalidatePersistableContentKey(persistableContentKeyData: ArrayBuffer, options: $SDK229, handler: $SDK228): void;
     /**
-     * func makeSecureTokenForExpirationDate(ofPersistableContentKey persistableContentKeyData: Data) async throws -> Data
+     * func makeSecureTokenForExpirationDate(ofPersistableContentKey persistableContentKeyData: Data, completionHandler handler: @escaping @Sendable (Data?, (any Error)?) -> Void)
      * @availability iOS 11.0+
      */
     makeSecureTokenForExpirationDate(persistableContentKeyData: ArrayBuffer, handler: $SDK228): void;
@@ -13913,7 +13913,7 @@ export declare const AVExternalContentProtectionStatus: {
  */
 export declare class AVExternalStorageDevice extends SDKHandle {
     /**
-     * class func requestAccess() async -> Bool
+     * class func requestAccess(completionHandler handler: @escaping @Sendable (Bool) -> Void)
      * @availability iOS 17.0+
      */
     static requestAccess(handler: $SDK24): void;
@@ -14335,7 +14335,7 @@ export declare class AVURLAsset extends AVAsset {
      */
     compatibleTrack(compositionTrack: AVCompositionTrack): (AVAssetTrack) | null;
     /**
-     * func findCompatibleTrack(for compositionTrack: AVCompositionTrack) async throws -> AVAssetTrack?
+     * func findCompatibleTrack(for compositionTrack: AVCompositionTrack, completionHandler: @escaping @Sendable (AVAssetTrack?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     findCompatibleTrack(compositionTrack: AVCompositionTrack, completionHandler: $SDK6): void;
@@ -14429,17 +14429,17 @@ declare const AVFragmentedAsset_base: Omit<typeof AVURLAsset, "prototype"> & (ne
  */
 export declare class AVFragmentedAsset extends AVFragmentedAsset_base {
     /**
-     * func loadTrack(withTrackID trackID: CMPersistentTrackID) async throws -> AVFragmentedAssetTrack?
+     * func loadTrack(withTrackID trackID: CMPersistentTrackID, completionHandler: @escaping @Sendable (AVFragmentedAssetTrack?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTrack(trackID: number, completionHandler: ((arg0: (AVFragmentedAssetTrack) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func loadTracks(withMediaCharacteristic mediaCharacteristic: AVMediaCharacteristic) async throws -> [AVFragmentedAssetTrack]
+     * func loadTracks(withMediaCharacteristic mediaCharacteristic: AVMediaCharacteristic, completionHandler: @escaping @Sendable ([AVFragmentedAssetTrack]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTracksWithMediaCharacteristicCompletionHandler(mediaCharacteristic: AVMediaCharacteristic, completionHandler: $SDK249): void;
     /**
-     * func loadTracks(withMediaType mediaType: AVMediaType) async throws -> [AVFragmentedAssetTrack]
+     * func loadTracks(withMediaType mediaType: AVMediaType, completionHandler: @escaping @Sendable ([AVFragmentedAssetTrack]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTracksWithMediaTypeCompletionHandler(mediaType: AVMediaType, completionHandler: $SDK249): void;
@@ -14616,17 +14616,17 @@ export declare class AVMovie extends AVMovie_base {
      */
     is(fileType: AVFileType): boolean;
     /**
-     * func loadTrack(withTrackID trackID: CMPersistentTrackID) async throws -> AVMovieTrack?
+     * func loadTrack(withTrackID trackID: CMPersistentTrackID, completionHandler: @escaping @Sendable (AVMovieTrack?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTrack(trackID: number, completionHandler: ((arg0: (AVMovieTrack) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func loadTracks(withMediaCharacteristic mediaCharacteristic: AVMediaCharacteristic) async throws -> [AVMovieTrack]
+     * func loadTracks(withMediaCharacteristic mediaCharacteristic: AVMediaCharacteristic, completionHandler: @escaping @Sendable ([AVMovieTrack]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTracksWithMediaCharacteristicCompletionHandler(mediaCharacteristic: AVMediaCharacteristic, completionHandler: $SDK254): void;
     /**
-     * func loadTracks(withMediaType mediaType: AVMediaType) async throws -> [AVMovieTrack]
+     * func loadTracks(withMediaType mediaType: AVMediaType, completionHandler: @escaping @Sendable ([AVMovieTrack]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTracksWithMediaTypeCompletionHandler(mediaType: AVMediaType, completionHandler: $SDK254): void;
@@ -14743,17 +14743,17 @@ export declare class AVFragmentedMovie extends AVFragmentedMovie_base {
     /** init() */
     static init(): AVFragmentedMovie;
     /**
-     * func loadTrack(withTrackID trackID: CMPersistentTrackID) async throws -> AVFragmentedMovieTrack?
+     * func loadTrack(withTrackID trackID: CMPersistentTrackID, completionHandler: @escaping @Sendable (AVFragmentedMovieTrack?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTrack(trackID: number, completionHandler: ((arg0: (AVFragmentedMovieTrack) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func loadTracks(withMediaCharacteristic mediaCharacteristic: AVMediaCharacteristic) async throws -> [AVFragmentedMovieTrack]
+     * func loadTracks(withMediaCharacteristic mediaCharacteristic: AVMediaCharacteristic, completionHandler: @escaping @Sendable ([AVFragmentedMovieTrack]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTracksWithMediaCharacteristicCompletionHandler(mediaCharacteristic: AVMediaCharacteristic, completionHandler: $SDK257): void;
     /**
-     * func loadTracks(withMediaType mediaType: AVMediaType) async throws -> [AVFragmentedMovieTrack]
+     * func loadTracks(withMediaType mediaType: AVMediaType, completionHandler: @escaping @Sendable ([AVFragmentedMovieTrack]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTracksWithMediaTypeCompletionHandler(mediaType: AVMediaType, completionHandler: $SDK257): void;
@@ -20313,17 +20313,17 @@ export declare class AVMutableComposition extends AVMutableComposition_base {
      */
     insertTimeRangeOfAt(timeRange: _CoreMedia_CMTimeRange, asset: AVAsset, startTime: _CoreMedia_CMTime): void;
     /**
-     * func loadTrack(withTrackID trackID: CMPersistentTrackID) async throws -> AVMutableCompositionTrack?
+     * func loadTrack(withTrackID trackID: CMPersistentTrackID, completionHandler: @escaping @Sendable (AVMutableCompositionTrack?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTrack(trackID: number, completionHandler: ((arg0: (AVMutableCompositionTrack) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func loadTracks(withMediaCharacteristic mediaCharacteristic: AVMediaCharacteristic) async throws -> [AVMutableCompositionTrack]
+     * func loadTracks(withMediaCharacteristic mediaCharacteristic: AVMediaCharacteristic, completionHandler: @escaping @Sendable ([AVMutableCompositionTrack]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTracksWithMediaCharacteristicCompletionHandler(mediaCharacteristic: AVMediaCharacteristic, completionHandler: $SDK284): void;
     /**
-     * func loadTracks(withMediaType mediaType: AVMediaType) async throws -> [AVMutableCompositionTrack]
+     * func loadTracks(withMediaType mediaType: AVMediaType, completionHandler: @escaping @Sendable ([AVMutableCompositionTrack]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTracksWithMediaTypeCompletionHandler(mediaType: AVMediaType, completionHandler: $SDK284): void;
@@ -20741,17 +20741,17 @@ export declare class AVMutableMovie extends AVMutableMovie_base {
      */
     insertTimeRange(timeRange: _CoreMedia_CMTimeRange, asset: AVAsset, startTime: _CoreMedia_CMTime, copySampleData: boolean): void;
     /**
-     * func loadTrack(withTrackID trackID: CMPersistentTrackID) async throws -> AVMutableMovieTrack?
+     * func loadTrack(withTrackID trackID: CMPersistentTrackID, completionHandler: @escaping @Sendable (AVMutableMovieTrack?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTrack(trackID: number, completionHandler: ((arg0: (AVMutableMovieTrack) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func loadTracks(withMediaCharacteristic mediaCharacteristic: AVMediaCharacteristic) async throws -> [AVMutableMovieTrack]
+     * func loadTracks(withMediaCharacteristic mediaCharacteristic: AVMediaCharacteristic, completionHandler: @escaping @Sendable ([AVMutableMovieTrack]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTracksWithMediaCharacteristicCompletionHandler(mediaCharacteristic: AVMediaCharacteristic, completionHandler: $SDK290): void;
     /**
-     * func loadTracks(withMediaType mediaType: AVMediaType) async throws -> [AVMutableMovieTrack]
+     * func loadTracks(withMediaType mediaType: AVMediaType, completionHandler: @escaping @Sendable ([AVMutableMovieTrack]?, (any Error)?) -> Void)
      * @availability iOS 15.0+
      */
     loadTracksWithMediaTypeCompletionHandler(mediaType: AVMediaType, completionHandler: $SDK290): void;
@@ -21452,7 +21452,7 @@ export declare class AVVideoComposition extends SDKHandle {
      */
     static initAssetApplyingCIFiltersWithHandler(asset: AVAsset, applier: $SDK292): AVVideoComposition;
     /**
-     * class func videoComposition(with asset: AVAsset, applyingCIFiltersWithHandler applier: @escaping @Sendable (AVAsynchronousCIImageFilteringRequest) -> Void) async throws -> AVVideoComposition
+     * class func videoComposition(with asset: AVAsset, applyingCIFiltersWithHandler applier: @escaping @Sendable (AVAsynchronousCIImageFilteringRequest) -> Void, completionHandler: @escaping @Sendable (AVVideoComposition?, (any Error)?) -> Void)
      * @availability iOS 16.0+
      * @deprecated iOS 27.0
      */
@@ -21464,12 +21464,12 @@ export declare class AVVideoComposition extends SDKHandle {
      */
     static initPropertiesOf(asset: AVAsset): AVVideoComposition;
     /**
-     * class func videoComposition(withPropertiesOf asset: AVAsset) async throws -> AVVideoComposition
+     * class func videoComposition(withPropertiesOf asset: AVAsset, completionHandler: @escaping @Sendable (AVVideoComposition?, (any Error)?) -> Void)
      * @availability iOS 16.0+
      */
     static videoCompositionWithPropertiesOfCompletionHandler(asset: AVAsset, completionHandler: $SDK293): void;
     /**
-     * func isValid(for asset: AVAsset?, timeRange: CMTimeRange, validationDelegate: (any AVVideoCompositionValidationHandling)?) async throws -> Bool
+     * func determineValidity(for asset: AVAsset?, timeRange: CMTimeRange, validationDelegate: (any AVVideoCompositionValidationHandling)?, completionHandler: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability iOS 16.0+
      * @deprecated iOS 18.0
      */
@@ -21598,7 +21598,7 @@ export declare class AVMutableVideoComposition extends AVMutableVideoComposition
      */
     static initAssetApplyingCIFiltersWithHandler(asset: AVAsset, applier: $SDK292): AVMutableVideoComposition;
     /**
-     * class func videoComposition(with asset: AVAsset, applyingCIFiltersWithHandler applier: @escaping @Sendable (AVAsynchronousCIImageFilteringRequest) -> Void) async throws -> AVMutableVideoComposition
+     * class func videoComposition(with asset: AVAsset, applyingCIFiltersWithHandler applier: @escaping @Sendable (AVAsynchronousCIImageFilteringRequest) -> Void, completionHandler: @escaping @Sendable (AVMutableVideoComposition?, (any Error)?) -> Void)
      * @availability iOS 16.0+
      */
     static videoCompositionWithApplyingCIFiltersWithHandlerCompletionHandler(asset: AVAsset, applier: $SDK292, completionHandler: $SDK299): void;
@@ -21609,7 +21609,7 @@ export declare class AVMutableVideoComposition extends AVMutableVideoComposition
      */
     static initPropertiesOf(asset: AVAsset): AVMutableVideoComposition;
     /**
-     * class func videoComposition(withPropertiesOf asset: AVAsset) async throws -> AVMutableVideoComposition
+     * class func videoComposition(withPropertiesOf asset: AVAsset, completionHandler: @escaping @Sendable (AVMutableVideoComposition?, (any Error)?) -> Void)
      * @availability iOS 16.0+
      * @deprecated iOS 26.0
      */
@@ -21621,7 +21621,7 @@ export declare class AVMutableVideoComposition extends AVMutableVideoComposition
      */
     static initPropertiesOfPrototypeInstruction(asset: AVAsset, prototypeInstruction: AVVideoCompositionInstruction): AVMutableVideoComposition;
     /**
-     * class func videoComposition(withPropertiesOf asset: AVAsset, prototypeInstruction: AVVideoCompositionInstruction) async throws -> AVMutableVideoComposition
+     * class func videoComposition(withPropertiesOf asset: AVAsset, prototypeInstruction: AVVideoCompositionInstruction, completionHandler: @escaping @Sendable (AVMutableVideoComposition?, (any Error)?) -> Void)
      * @availability iOS 16.0+
      * @deprecated iOS 26.0
      */
@@ -22393,7 +22393,7 @@ export declare class AVPlayer extends SDKHandle {
      */
     playImmediately(rate: number): Promise<void>;
     /**
-     * nonisolated func preroll(atRate rate: Float) async -> Bool
+     * nonisolated func preroll(atRate rate: Float, completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 6.0+
      */
     preroll(rate: number, completionHandler?: $SDK310): Promise<void>;
@@ -22404,21 +22404,21 @@ export declare class AVPlayer extends SDKHandle {
     /** nonisolated func seek(to date: Date) */
     seekTo(date: globalThis.Date): Promise<void>;
     /**
-     * nonisolated func seek(to date: Date) async -> Bool
+     * nonisolated func seek(to date: Date, completionHandler: @escaping @Sendable (Bool) -> Void)
      * @availability iOS 5.0+
      */
     seekToCompletionHandler(date: globalThis.Date, completionHandler: $SDK24): Promise<void>;
     /** nonisolated func seek(to time: CMTime) */
     seekTo47742(time: _CoreMedia_CMTime): Promise<void>;
     /**
-     * nonisolated func seek(to time: CMTime) async -> Bool
+     * nonisolated func seek(to time: CMTime, completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     seekToCompletionHandler28014(time: _CoreMedia_CMTime, completionHandler: $SDK24): Promise<void>;
     /** nonisolated func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) */
     seekToToleranceBeforeToleranceAfter(time: _CoreMedia_CMTime, toleranceBefore: _CoreMedia_CMTime, toleranceAfter: _CoreMedia_CMTime): Promise<void>;
     /**
-     * nonisolated func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) async -> Bool
+     * nonisolated func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime, completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     seekToToleranceBeforeToleranceAfterCompletionHandler(time: _CoreMedia_CMTime, toleranceBefore: _CoreMedia_CMTime, toleranceAfter: _CoreMedia_CMTime, completionHandler: $SDK24): Promise<void>;
@@ -23391,12 +23391,12 @@ export declare class AVPlayerItem extends SDKHandle {
      */
     errorLog(): Promise<(AVPlayerItemErrorLog) | null>;
     /**
-     * nonisolated var accessLog: AVPlayerItemAccessLog? { get async }
+     * nonisolated func fetchAccessLog(completionHandler: @escaping @Sendable (sending AVPlayerItemAccessLog?) -> Void)
      * @availability iOS 27.0+
      */
     fetchAccessLog(completionHandler: ((arg0: (AVPlayerItemAccessLog) | null) => void)): Promise<void>;
     /**
-     * nonisolated var errorLog: AVPlayerItemErrorLog? { get async }
+     * nonisolated func fetchErrorLog(completionHandler: @escaping @Sendable (sending AVPlayerItemErrorLog?) -> Void)
      * @availability iOS 27.0+
      */
     fetchErrorLog(completionHandler: ((arg0: (AVPlayerItemErrorLog) | null) => void)): Promise<void>;
@@ -23443,7 +23443,7 @@ export declare class AVPlayerItem extends SDKHandle {
      */
     seekTo7067(time: _CoreMedia_CMTime): Promise<void>;
     /**
-     * nonisolated func seek(to time: CMTime) async -> Bool
+     * nonisolated func seek(to time: CMTime, completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     seekToCompletionHandler63979(time: _CoreMedia_CMTime, completionHandler?: $SDK310): Promise<void>;
@@ -23454,7 +23454,7 @@ export declare class AVPlayerItem extends SDKHandle {
      */
     seekToToleranceBeforeToleranceAfter(time: _CoreMedia_CMTime, toleranceBefore: _CoreMedia_CMTime, toleranceAfter: _CoreMedia_CMTime): Promise<void>;
     /**
-     * nonisolated func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) async -> Bool
+     * nonisolated func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime, completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 5.0+
      */
     seekToToleranceBeforeToleranceAfterCompletionHandler(time: _CoreMedia_CMTime, toleranceBefore: _CoreMedia_CMTime, toleranceAfter: _CoreMedia_CMTime, completionHandler?: $SDK310): Promise<void>;
@@ -24142,12 +24142,12 @@ export declare class AVPlayerItemIntegratedTimeline extends SDKHandle {
      */
     static get snapshotsOutOfSyncReasonKey(): string;
     /**
-     * func seek(to date: Date) async -> Bool
+     * func seek(to date: Date, completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 18.0+
      */
     seekToCompletionHandler(date: globalThis.Date, completionHandler?: $SDK310): void;
     /**
-     * func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) async -> Bool
+     * func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime, completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 18.0+
      */
     seekToToleranceBeforeToleranceAfterCompletionHandler(time: _CoreMedia_CMTime, toleranceBefore: _CoreMedia_CMTime, toleranceAfter: _CoreMedia_CMTime, completionHandler?: $SDK310): void;
@@ -25278,7 +25278,7 @@ export declare class AVProVideoStorage extends SDKHandle {
      */
     openSettings(): void;
     /**
-     * func replenishCapacity() async throws -> Int
+     * func replenishCapacity(completionHandler: (@Sendable (Int, (any Error)?) -> Void)? = nil)
      * @availability iOS 27.0+
      */
     replenishCapacity(completionHandler?: (((arg0: number, arg1: (NativeError) | null) => void)) | null): void;
@@ -25538,7 +25538,7 @@ export declare class AVSampleBufferAudioRenderer extends SDKHandle {
      */
     flush(): void;
     /**
-     * func flush(fromSourceTime time: CMTime) async -> Bool
+     * func flush(fromSourceTime time: CMTime, completionHandler: @escaping @Sendable (Bool) -> Void)
      * @availability iOS 11.0+
      * @deprecated iOS 27.0
      */
@@ -25814,7 +25814,7 @@ export declare class AVSampleBufferDisplayLayer extends SDKHandle {
  */
 export declare class AVSampleBufferGenerator extends SDKHandle {
     /**
-     * class func notifyOfDataReady(for sbuf: CMSampleBuffer) async throws
+     * class func notifyOfDataReady(for sbuf: CMSampleBuffer, completionHandler: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability iOS 16.0+
      */
     static notifyOfDataReady(sbuf: _CoreMedia_CMSampleBuffer, completionHandler: $SDK215): void;
@@ -25854,7 +25854,7 @@ export declare class AVSampleBufferGeneratorBatch extends SDKHandle {
      */
     cancel(): void;
     /**
-     * func makeDataReady() async throws
+     * func makeDataReady(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 16.0+
      */
     makeDataReady(completionHandler: $SDK282): void;
@@ -25891,7 +25891,7 @@ export declare class AVSampleBufferRenderSynchronizer extends SDKHandle {
     /** init() */
     static init(): AVSampleBufferRenderSynchronizer;
     /**
-     * func removeRenderer(_ renderer: any AVQueuedSampleBufferRendering, at time: CMTime) async -> Bool
+     * func removeRenderer(_ renderer: any AVQueuedSampleBufferRendering, at time: CMTime, completionHandler: (@Sendable (Bool) -> Void)? = nil)
      * @availability iOS 11.0+
      * @deprecated iOS 27.0
      */
@@ -26080,7 +26080,7 @@ export declare class AVSampleBufferVideoRenderer extends SDKHandle {
      */
     flush(): void;
     /**
-     * func flush(removingDisplayedImage removeDisplayedImage: Bool) async
+     * func flush(removingDisplayedImage removeDisplayedImage: Bool, completionHandler handler: (@Sendable () -> Void)? = nil)
      * @availability iOS 17.0+
      * @deprecated iOS 27.0
      */
@@ -26088,7 +26088,7 @@ export declare class AVSampleBufferVideoRenderer extends SDKHandle {
     /** init() */
     static init(): AVSampleBufferVideoRenderer;
     /**
-     * var videoPerformanceMetrics: AVVideoPerformanceMetrics? { get async }
+     * func loadVideoPerformanceMetrics(completionHandler: @escaping @Sendable (AVVideoPerformanceMetrics?) -> Void)
      * @availability iOS 17.4+
      */
     loadVideoPerformanceMetrics(completionHandler: ((arg0: (AVVideoPerformanceMetrics) | null) => void)): void;

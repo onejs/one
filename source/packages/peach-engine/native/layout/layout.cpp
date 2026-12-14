@@ -1540,13 +1540,11 @@ struct RootPlacement {
   float width = NAN;
   float height = NAN;
   bool unboundedHeight = false;
-  double keyboardInset = 0;
-  bool hasContaining = false;
-  float cbWidth = NAN;
-  float cbHeight = NAN;
-  float cbOriginX = 0;
-  float cbOriginY = 0;
+  enum FrameKind : uint8_t { Unset, ContainingBlock, FlexRun } frameKind = Unset;
   uint32_t generation = 0;
+  double keyboardInset = 0;
+  float left = 0, top = 0;
+  std::array<float, 4> frame{};
 };
 std::vector<RootPlacement> gPlaced;
 // the block root a yoga measure is laying out: a measure lays its atomic boxes out at
@@ -1666,6 +1664,13 @@ std::optional<ColdCardBatch> gColdCardBatch;
 struct ColdCardColumn { double width; bool rtl; YGAlign alignment; };
 std::unordered_map<int32_t, ColdCardColumn> gCardColdColumns;
 #endif
+
+PlacedInline& inlinePlacement(int32_t slot) {
+#if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS)
+  if (gCardPlacementWrites) return gCardPlacementWrites->fragments[slot];
+#endif
+  return gInlineFragments[slot];
+}
 
 [[gnu::noinline]] void dropPreciseLayoutOrigin(int32_t slot) {
   const uint32_t index = gBindings[slot].preciseOrigin;
@@ -2750,12 +2755,7 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
   void fragments(int32_t slot, std::vector<peach_block::InlineRect> rects, uint64_t inkRevision) override {
     if constexpr (peach_block::kInlineLayout)
       if (placing_) {
-#if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS)
-        auto& fragments = gCardPlacementWrites ? gCardPlacementWrites->fragments : gInlineFragments;
-#else
-        auto& fragments = gInlineFragments;
-#endif
-        auto& placed = fragments[slot];
+        auto& placed = inlinePlacement(slot);
         if (inkRevision && placed.inkRevision == inkRevision && placed.rects == rects) return;
         placed = {std::move(rects), inkRevision};
         gFlags[slot] |= kForced;
@@ -3209,12 +3209,10 @@ void placeBlock(int32_t slot, float width, float height) {
   peach_block::layoutContents(tree, slot, contentWidth, autoBody ? NAN : contentHeight, inset,
                               contentHeight, nullptr, containing);
   auto& placed = gPlaced[slot];
-  placed.hasContaining = containing && containing->used;
-  if (placed.hasContaining) {
-    placed.cbWidth = YGNodeLayoutGetWidth(cb);
-    placed.cbHeight = YGNodeLayoutGetHeight(cb);
-    placed.cbOriginX = static_cast<float>(ox);
-    placed.cbOriginY = static_cast<float>(oy);
+  placed.frameKind = containing && containing->used ? RootPlacement::ContainingBlock : RootPlacement::Unset;
+  if (placed.frameKind == RootPlacement::ContainingBlock) {
+    placed.frame = {static_cast<float>(ox), static_cast<float>(oy),
+                    YGNodeLayoutGetWidth(cb), YGNodeLayoutGetHeight(cb)};
   }
 }
 
@@ -3367,7 +3365,8 @@ bool tryParallelFlexBasis(const facebook::yoga::Node& parent,
   };
   for (auto* child : children) {
     if (child->getOwner() != &parent || !(gFlags[slotOf(child)] & kFresh)) return false;
-    if (!collect(collect, child)) return false;
+    // a direct text run shares its containing column and can span siblings.
+    if (gInlineEngine->text(slotOf(child)) || !collect(collect, child)) return false;
   }
   bool hostReady = true;
   const auto prepareHost = [&] {
@@ -3528,14 +3527,12 @@ void invalidateBlockRoot(facebook::yoga::Node* node) {
 bool blockPlacementCurrent(YGNodeRef node, const RootPlacement& placed) {
   if (YGNodeLayoutGetWidth(node) != placed.width || YGNodeLayoutGetHeight(node) != placed.height)
     return false;
-  if (!placed.hasContaining) return true;
+  if (placed.frameKind != RootPlacement::ContainingBlock) return true;
   double ox = 0, oy = 0;
   YGNodeRef cb = nullptr;
   if (!ancestorContainingBlock(node, ox, oy, cb)) return false;
-  return YGNodeLayoutGetWidth(cb) == placed.cbWidth &&
-      YGNodeLayoutGetHeight(cb) == placed.cbHeight &&
-      static_cast<float>(ox) == placed.cbOriginX &&
-      static_cast<float>(oy) == placed.cbOriginY;
+  return placed.frame == std::array<float, 4>{static_cast<float>(ox), static_cast<float>(oy),
+                                               YGNodeLayoutGetWidth(cb), YGNodeLayoutGetHeight(cb)};
 }
 
 void queueBlockRoot(facebook::yoga::Node* node) {
@@ -3584,7 +3581,7 @@ void collectFlexTextRunWalk(YGNodeRef parent, int32_t rep, std::vector<peach_blo
         found = true;
         items.push_back({peach_block::InlineItem::kRun, false, 0, childSlot});
       }
-    } else if (gInlineEngine->text(childSlot)) {
+    } else if (activeInlineEngine()->text(childSlot)) {
       items.push_back({peach_block::InlineItem::kRun, false, 0, childSlot});
     } else {
       done = true;
@@ -3592,7 +3589,7 @@ void collectFlexTextRunWalk(YGNodeRef parent, int32_t rep, std::vector<peach_blo
   }
 }
 
-std::vector<peach_block::InlineItem> gFlexTextItems;
+thread_local std::vector<peach_block::InlineItem> gFlexTextItems;
 
 bool collectFlexTextRun(int32_t rep, int32_t& container) {
   gFlexTextItems.clear();
@@ -3607,19 +3604,11 @@ bool collectFlexTextRun(int32_t rep, int32_t& container) {
 
 void queueFlexText(facebook::yoga::Node* node) {
   const int32_t slot = slotOf(node);
-  if (gBlockQueued[slot]) return;
-  auto& placed = gPlaced[slot];
-  const uint32_t generation = node->getLayout().generationCount;
-  const float left = YGNodeLayoutGetLeft(node);
-  const float top = YGNodeLayoutGetTop(node);
-  if (!std::isnan(placed.width) && placed.generation == generation) {
-    if (placed.cbOriginX == left && placed.cbOriginY == top) return;
-  } else {
-    placed.generation = generation;
-    placed.width = YGNodeLayoutGetWidth(node);
-  }
-  placed.cbOriginX = left;
-  placed.cbOriginY = top;
+  const auto& placed = gPlaced[slot];
+  if (gBlockQueued[slot] ||
+      (placed.generation == node->getLayout().generationCount &&
+       placed.width == YGNodeLayoutGetWidth(node) &&
+       placed.left == YGNodeLayoutGetLeft(node) && placed.top == YGNodeLayoutGetTop(node))) return;
   gBlockQueued[slot] = true;
   int32_t depth = 0;
   for (auto* at = node->getOwner(); at; at = at->getOwner()) ++depth;
@@ -3670,11 +3659,21 @@ const facebook::yoga::Node::ExternalLayout* flexTextExternalLayout() {
   return &kFlexText;
 }
 
+std::array<float, 4> computedFrame(int32_t slot, YGNodeRef node) {
+  if (gPlaced[slot].frameKind == RootPlacement::FlexRun) return gPlaced[slot].frame;
+  return absoluteFrame(node);
+}
+
 void placeFlexText(int32_t slot) {
   gBlockQueued[slot] = false;
   int32_t container = -1;
   if (!collectFlexTextRun(slot, container)) return;
-  const auto& placed = gPlaced[slot];
+  auto* node = facebook::yoga::resolveRef(gNodes[slot]);
+  auto& placed = gPlaced[slot];
+  placed.width = YGNodeLayoutGetWidth(node);
+  placed.left = YGNodeLayoutGetLeft(node);
+  placed.top = YGNodeLayoutGetTop(node);
+  placed.generation = node->getLayout().generationCount;
   peach_block::InlineLines lines;
   activeInlineEngine()->layout(container, gFlexTextItems, placed.width, true,
       peach_block::InlineLayout::Place, lines, {});
@@ -3683,14 +3682,22 @@ void placeFlexText(int32_t slot) {
     if (!peach_layout::holdsNode(member)) continue;
     const auto& rect = lines.rects[i];
     const bool visible = !std::isnan(rect.width);
-    writeFrame(gNodes[member], placed.cbOriginX + rect.x, placed.cbOriginY + rect.y,
-        visible ? rect.width : 0, rect.height);
+    const double x = placed.left + rect.x, y = placed.top + rect.y;
+    const double width = visible ? rect.width : 0;
+    // yoga reuses the first node's box for the whole flex item on cached passes.
+    if (member == slot) {
+      placed.frameKind = RootPlacement::FlexRun;
+      placed.frame = {static_cast<float>(x), static_cast<float>(y),
+                      static_cast<float>(width), static_cast<float>(rect.height)};
+    } else {
+      writeFrame(gNodes[member], x, y, width, rect.height);
+    }
     for (auto& piece : lines.fragments[i]) {
       piece.x -= rect.x;
       piece.y -= rect.y;
     }
     if constexpr (peach_block::kInlineLayout) {
-      auto& frag = gInlineFragments[member];
+      auto& frag = inlinePlacement(member);
       if (!lines.inkRevision || frag.inkRevision != lines.inkRevision || frag.rects != lines.fragments[i])
         frag = {std::move(lines.fragments[i]), lines.inkRevision};
     }
@@ -3949,6 +3956,11 @@ void placeBlockRoot(int32_t slot) {
   clearDirtySubtree(sourceChildren(slot));
 }
 
+void placeCssRoot(const RootTask& task) {
+  if (task.kind == kRootFlexText) placeFlexText(task.slot);
+  else placeBlockRoot(task.slot);
+}
+
 #if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS)
 bool placeColdCardRoots() {
   if (!gColdCardBatch || gColdCardNeedsOwner || gRootTasks.size() < 128) return false;
@@ -3994,7 +4006,7 @@ bool placeColdCardRoots() {
           const auto task = item.tasks.back();
           item.tasks.pop_back();
           const auto before = item.tasks.size();
-          placeBlockRoot(task.slot);
+          placeCssRoot(task);
           if (item.tasks.size() != before)
             std::make_heap(item.tasks.begin(), item.tasks.end(), deeperRootFirst);
         }
@@ -4046,25 +4058,20 @@ void placeRoots() {
     if (placeColdCardRoots()) continue;
 #endif
     std::pop_heap(gRootTasks.begin(), gRootTasks.end(), deeperRootFirst);
-    const auto [slot, depth, kind] = gRootTasks.back();
+    const auto task = gRootTasks.back();
     gRootTasks.pop_back();
-    YGNodeRef node = gNodes[slot];
-    if (kind == kRootBlock) {
-      placeBlockRoot(slot);
-      continue;
-    }
-    if (kind == kRootFlexText) {
-      placeFlexText(slot);
+    if (task.kind != kRootSwift) {
+      placeCssRoot(task);
       continue;
     }
 #ifndef PEACH_NO_SWIFT_LAYOUT
+    const int32_t slot = task.slot;
+    YGNodeRef node = gNodes[slot];
     const auto& children = sourceChildren(slot);
     const float width = YGNodeLayoutGetWidth(node);
     const float height = YGNodeLayoutGetHeight(node);
     bool unboundedHeight = false;
-    double keyboardInset = 0;
-#ifndef PEACH_NO_SWIFT_LAYOUT
-    if (kind == kRootSwift) keyboardInset = swiftKeyboardInset(slot, height);
+    const double keyboardInset = swiftKeyboardInset(slot, height);
     if (YGNodeStyleGetPositionType(node) != YGPositionTypeAbsolute &&
         facebook::yoga::resolveRef(node)->getLayout().cachedLayout.heightSizingMode ==
             facebook::yoga::SizingMode::MaxContent) {
@@ -4077,10 +4084,8 @@ void placeRoots() {
         if (YGNodeStyleGetPositionType(owner) == YGPositionTypeAbsolute) break;
       }
     }
-#endif
     RootPlacement& placed = gPlaced[slot];
     bool dirty = std::isnan(placed.width);
-#ifndef PEACH_NO_SWIFT_LAYOUT
     const bool windowRoot = gSwift[slot].kind == peach_swift::kWindowRoot;
     const auto [reservedTop, reservedBottom] =
         peach::one_safe_area::reservedNavigationBodyInsets(peach_core_scene::sceneSlots().handle(slot));
@@ -4093,11 +4098,11 @@ void placeRoots() {
     } else {
       dirty |= gSwiftRootInsets.erase(slot) > 0;
     }
-#endif
     for (facebook::yoga::Node* child : children) dirty = dirty || child->isDirty();
     if (!dirty && placed.width == width && placed.height == height &&
         placed.unboundedHeight == unboundedHeight && placed.keyboardInset == keyboardInset) continue;
-    placed = {width, height, unboundedHeight, keyboardInset};
+    placed = {.width = width, .height = height, .unboundedHeight = unboundedHeight,
+              .keyboardInset = keyboardInset};
     {
       if (peach_swift::hostLaysOutChildren(gSwift[slot].kind)) {
         shapes.push_back(slot);
@@ -6586,10 +6591,8 @@ EMSCRIPTEN_KEEPALIVE void peach_layout_run(uint64_t rootHandle, float width, flo
 float* peach_layout_computed(int32_t slot) {
   YGNodeRef node = nodeAt(slot, "computed");
   if (!node) return nullptr;
-  gScratch[0] = YGNodeLayoutGetLeft(node);
-  gScratch[1] = YGNodeLayoutGetTop(node);
-  gScratch[2] = YGNodeLayoutGetWidth(node);
-  gScratch[3] = YGNodeLayoutGetHeight(node);
+  const auto frame = computedFrame(slot, node);
+  std::copy(frame.begin(), frame.end(), gScratch);
   return gScratch;
 }
 
@@ -6691,15 +6694,13 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
         gReadback.push_back({slot * 4 + kOpPortal, 0, 0, 0, 0});
       } else if ((gFlags[slot] & (kFresh | kForced)) || node->getHasNewLayout()) {
         Binding& binding = gBindings[slot];
-        double x = frame.hidden ? 0 : YGNodeLayoutGetLeft(node);
-        double y = frame.hidden ? 0 : YGNodeLayoutGetTop(node);
+        const auto box = frame.hidden ? std::array<float, 4>{} : computedFrame(slot, node);
+        double x = box[0], y = box[1], width = box[2], height = box[3];
         if (!frame.hidden && binding.preciseOrigin) {
           const auto& origin = gPreciseLayoutOrigins[binding.preciseOrigin - 1];
           x = origin.x;
           y = origin.y;
         }
-        double width = frame.hidden ? 0 : YGNodeLayoutGetWidth(node);
-        double height = frame.hidden ? 0 : YGNodeLayoutGetHeight(node);
         bool mountedFrame = false;
 #ifndef PEACH_CORE_ABI
         const auto& device = peach_core_scene::sceneDevice();

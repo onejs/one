@@ -9,6 +9,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { nativeAppInput } from '@one/native-engine/app-input'
 import { writeNativeAssets } from '../../../one-native-engine/src/nativeAssets'
 import {
   compileIOSAppImageTool,
@@ -51,6 +52,13 @@ function macOSBunProgramOptions({
   const entry = development ? (developmentEntry ?? join(output, 'entry.js')) : aot?.entry
   if (!entry) throw new Error('macOS app needs an AoT graph')
   if (development && !developmentEntry) writeFileSync(entry, "eval('void 0');\n")
+  // a development worker takes its body from the dev server, as on iOS
+  const developmentWorker = join(output, 'one-background-dev-worker.ts')
+  if (development)
+    cpSync(
+      nativeAppInput(join(import.meta.dirname, '../ios/one-background-dev-worker.ts')),
+      developmentWorker,
+    )
   return {
     engineObject,
     compiler: bunCompiler,
@@ -59,7 +67,7 @@ function macOSBunProgramOptions({
     aot: true,
     keepNames,
     entry,
-    workerEntries: aot?.workerEntries,
+    workerEntries: development ? [developmentWorker] : aot?.workerEntries,
     work: join(output, 'bun'),
     define: aot?.graph.define ?? {},
     tsconfig: development ? undefined : join(output, 'aot/tsconfig.json'),
@@ -110,6 +118,8 @@ export function assembleMacOSApp({
   output,
   deploymentTarget = minimumMacOS,
   appName,
+  displayName = appName,
+  executableName = 'One',
   bundleId,
   notifications,
   calendar,
@@ -140,6 +150,8 @@ export function assembleMacOSApp({
   output: string
   deploymentTarget?: string
   appName: string
+  displayName?: string
+  executableName?: string
   bundleId: string
   notifications?: NativeAppManifest['notifications']
   calendar?: NativeAppManifest['calendar']
@@ -169,6 +181,10 @@ export function assembleMacOSApp({
 }) {
   if (!appName.trim() || /[/:\u0000-\u001f]/.test(appName))
     throw new Error('invalid app name')
+  if (!displayName.trim() || /[/:\u0000-\u001f]/.test(displayName))
+    throw new Error('invalid display name')
+  if (!executableName.trim() || /[/:\u0000-\u001f]/.test(executableName))
+    throw new Error('invalid executable name')
   if (!/^[A-Za-z0-9.-]+$/.test(bundleId)) throw new Error('invalid bundle identifier')
   for (const scheme of urlSchemes ?? [])
     if (!/^[A-Za-z][A-Za-z0-9+.-]*$/.test(scheme))
@@ -178,7 +194,7 @@ export function assembleMacOSApp({
   const bundle = join(output, appName + '.app')
   rmSync(bundle, { recursive: true, force: true })
   const resources = join(bundle, 'Contents/Resources')
-  const binary = join(bundle, 'Contents/MacOS/One')
+  const binary = join(bundle, 'Contents/MacOS', executableName)
   const signingFlags = ['-f', '-s', signingIdentity]
   if (signingIdentity !== '-') signingFlags.push('--options', 'runtime', '--timestamp')
   const profile = join(bundle, 'Contents/embedded.provisionprofile')
@@ -200,10 +216,10 @@ export function assembleMacOSApp({
   else rmSync(bundledHost, { force: true })
   rmSync(join(resources, 'app.js'), { force: true })
   writePlist(join(bundle, 'Contents/Info.plist'), {
-    CFBundleExecutable: 'One',
+    CFBundleExecutable: executableName,
     CFBundleIdentifier: bundleId,
-    CFBundleName: appName,
-    CFBundleDisplayName: appName,
+    CFBundleName: displayName,
+    CFBundleDisplayName: displayName,
     CFBundlePackageType: 'APPL',
     NSHighResolutionCapable: true,
     LSMinimumSystemVersion: deploymentTarget,

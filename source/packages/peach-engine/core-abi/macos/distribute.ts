@@ -28,6 +28,7 @@ export function macReleaseOptions(
   updateFeed: string | undefined,
   store: boolean,
   desktopChannel?: string,
+  helper = false,
 ): MacRelease | undefined {
   if (!version && !buildNumber && !updateFeed && !store) return
   if (
@@ -45,8 +46,13 @@ export function macReleaseOptions(
         ? '--build-number requires a run number and attempt'
         : '--build-number requires a positive integer',
     )
-  if (store) {
-    if (updateFeed) throw new Error('a Mac App Store build has no update feed')
+  if (store || helper) {
+    if (updateFeed)
+      throw new Error(
+        store
+          ? 'a Mac App Store build has no update feed'
+          : 'a helper bundle has no update feed',
+      )
     return { version, buildNumber }
   }
   const feed = new URL(updateFeed ?? '')

@@ -9,7 +9,11 @@ import {
   installPinnedPlaywrightCore,
   PINNED_PLAYWRIGHT_CORE,
 } from './playwright-core-pin'
-import { launchReapedScoped, LINUX_CHROME_SCOPE_ENV } from './reap-browser'
+import {
+  launchReapedScoped,
+  LINUX_CHROME_SCOPE_ENV,
+  UNATTENDED_MEDIA_CHROME_ARGS,
+} from './reap-browser'
 import { withRuntimeInstallLock } from './verifiedDownload'
 
 function findWebBrowser() {
@@ -125,6 +129,8 @@ export async function launchWebBrowser(executable: string) {
           '--disable-background-networking',
           '--password-store=basic',
           '--use-mock-keychain',
+          '--mute-audio',
+          ...UNATTENDED_MEDIA_CHROME_ARGS,
           '--remote-debugging-address=127.0.0.1',
           '--remote-debugging-port=0',
           '--user-data-dir=' + profile,

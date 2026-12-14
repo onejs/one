@@ -20,21 +20,26 @@ interface DeclaredModules {
 const strings = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((entry) => typeof entry === 'string')
 
-// a dependency declares its own modules under "one": { "androidModules" } in package.json
-function packageModules(root: string): DeclaredModules[] {
+// a dependency declares its own modules under "one": { "androidModules" } in package.json;
+// a build that has bundled the app links only the packages it imports
+function packageModules(root: string, imported?: readonly string[]): DeclaredModules[] {
   const app = join(root, 'package.json')
   if (!existsSync(app)) return []
   const { dependencies } = JSON.parse(readFileSync(app, 'utf8'))
+  const manifests =
+    imported?.map((packageRoot) => join(packageRoot, 'package.json')) ??
+    Object.keys(dependencies ?? {}).flatMap((dependency) => {
+      let directory = root
+      while (!existsSync(join(directory, 'node_modules', dependency, 'package.json'))) {
+        if (dirname(directory) === directory) return []
+        directory = dirname(directory)
+      }
+      return [join(directory, 'node_modules', dependency, 'package.json')]
+    })
   const declared: DeclaredModules[] = []
-  for (const name of Object.keys(dependencies ?? {})) {
-    let directory = root
-    while (!existsSync(join(directory, 'node_modules', name, 'package.json'))) {
-      if (dirname(directory) === directory) break
-      directory = dirname(directory)
-    }
-    const manifest = join(directory, 'node_modules', name, 'package.json')
-    if (!existsSync(manifest)) continue
-    const modules = JSON.parse(readFileSync(manifest, 'utf8')).one?.androidModules
+  for (const manifest of manifests) {
+    const { name, one } = JSON.parse(readFileSync(manifest, 'utf8'))
+    const modules = one?.androidModules
     if (modules === undefined) continue
     if (
       !strings(modules?.sources) ||
@@ -52,10 +57,11 @@ function packageModules(root: string): DeclaredModules[] {
 export function androidModuleInputs(
   root: string,
   options: LoadedOneProjectOptions,
+  imported?: readonly string[],
 ): AndroidModuleInputs | undefined {
   const native = options.native
   if (!native) return
-  const declared = packageModules(root)
+  const declared = packageModules(root, imported)
   if (native.androidModules)
     declared.unshift({
       owner: 'native.androidModules',

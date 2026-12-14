@@ -22,10 +22,16 @@ static void releaseLaunchScreen(BOOL fade) {
 }
 
 void PeachHoldLaunchScreen(UIWindow* window) {
+  if (launchView) return;
   NSString* name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"UILaunchStoryboardName"];
-  if (!name || launchView) return;
-  UIStoryboard* storyboard = [UIStoryboard storyboardWithName:name bundle:NSBundle.mainBundle];
-  launchView = storyboard.instantiateInitialViewController.view;
+  if (name) {
+    UIStoryboard* storyboard = [UIStoryboard storyboardWithName:name bundle:NSBundle.mainBundle];
+    launchView = storyboard.instantiateInitialViewController.view;
+  } else {
+    // the app shell emits an empty UILaunchScreen for the system background.
+    launchView = [UIView new];
+    launchView.backgroundColor = UIColor.systemBackgroundColor;
+  }
   launchView.frame = window.bounds;
   launchView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
   launchView.accessibilityViewIsModal = YES;

@@ -1215,27 +1215,27 @@ export declare class UNUserNotificationCenter extends SDKHandle {
      */
     static current(): UNUserNotificationCenter;
     /**
-     * func add(_ request: UNNotificationRequest) async throws
+     * func add(_ request: UNNotificationRequest, withCompletionHandler completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 10.0+
      */
     add(request: UNNotificationRequest, completionHandler?: $SDK11): void;
     /**
-     * func deliveredNotifications() async -> [UNNotification]
+     * func getDeliveredNotifications(completionHandler: @escaping @Sendable ([UNNotification]) -> Void)
      * @availability iOS 10.0+
      */
     getDeliveredNotifications(completionHandler: ((arg0: Array<UNNotification>) => void)): void;
     /**
-     * func notificationCategories() async -> Set<UNNotificationCategory>
+     * func getNotificationCategories(completionHandler: @escaping @Sendable (Set<UNNotificationCategory>) -> Void)
      * @availability iOS 10.0+
      */
     getNotificationCategories(completionHandler: ((arg0: Array<UNNotificationCategory>) => void)): void;
     /**
-     * func notificationSettings() async -> UNNotificationSettings
+     * func getNotificationSettings(completionHandler: @escaping @Sendable (UNNotificationSettings) -> Void)
      * @availability iOS 10.0+
      */
     getNotificationSettings(completionHandler: ((arg0: UNNotificationSettings) => void)): void;
     /**
-     * func pendingNotificationRequests() async -> [UNNotificationRequest]
+     * func getPendingNotificationRequests(completionHandler: @escaping @Sendable ([UNNotificationRequest]) -> Void)
      * @availability iOS 10.0+
      */
     getPendingNotificationRequests(completionHandler: ((arg0: Array<UNNotificationRequest>) => void)): void;
@@ -1260,12 +1260,12 @@ export declare class UNUserNotificationCenter extends SDKHandle {
      */
     removePendingNotificationRequests(identifiers: Array<string>): void;
     /**
-     * func requestAuthorization(options: UNAuthorizationOptions = []) async throws -> Bool
+     * func requestAuthorization(options: UNAuthorizationOptions = [], completionHandler: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability iOS 10.0+
      */
     requestAuthorization(options: UNAuthorizationOptions, completionHandler: ((arg0: boolean, arg1: (NativeError) | null) => void)): void;
     /**
-     * func setBadgeCount(_ newBadgeCount: Int) async throws
+     * func setBadgeCount(_ newBadgeCount: Int, withCompletionHandler completionHandler: (@Sendable ((any Error)?) -> Void)? = nil)
      * @availability iOS 16.0+
      */
     setBadgeCount(newBadgeCount: number, completionHandler?: $SDK11): void;

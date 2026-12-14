@@ -1,3 +1,4 @@
+
 import { type ReactNode } from 'react';
 import { type PartProps } from "./parts.js";
 import { type ChangeDetails } from "./primitives/changeDetails.js";
@@ -34,7 +35,7 @@ export declare function Trigger(props: PartProps<DialogState>): import("react").
 export declare function Viewport({ keepMounted, nativeSheet: _nativeSheet, ...props }: PartProps<DialogState> & {
     keepMounted?: boolean;
     nativeSheet?: Pick<SheetProps, 'presentationDragIndicator' | 'presentationContentInteraction'>;
-}): import("react").JSX.Element;
+}): import("react").JSX.Element | null;
 export declare function Backdrop({ forceRender, onClick, onPointerDown, ...props }: PartProps<DialogState> & {
     forceRender?: boolean;
 }): import("react").ReactElement<unknown, string | import("react").JSXElementConstructor<any>>;

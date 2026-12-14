@@ -4,6 +4,8 @@ import type { DevFeedbackElement, DevRenderSummary } from './types'
 
 declare global {
   var __oneProfilerActive: boolean | 'telemetry' | undefined
+  function __peachCall(op: 'renderHighlightsEnabled', enabled: 0 | 1): void
+  function __peachCall(op: 'renderHighlights', highlights: string): void
 }
 
 const MAX_ELEMENTS = 12

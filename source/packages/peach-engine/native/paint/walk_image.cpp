@@ -279,7 +279,8 @@ void refreshReplayedLiveImage(int slot, ImageRecord& rec, double frameMs) {
     const auto key = saved.key();
     if (!key.starts_with("live:")) return;
     const int tag = ints(slot)[kTag];
-    const int cacheId = tag >= 0 ? peach_image::cache_node_id(slot, tag) : 0;
+    const int cacheId =
+        (tag >= 0 || peach_core_scene::sceneImported(slot)) ? peach_image::cache_node_id(slot, tag) : 0;
     if (auto* live = static_cast<SkImage*>(peach_image::bind_imported_live_frame(cacheId, key))) {
         if (rec.image.get() != live) {
             rec.image = sk_ref_sp(live);

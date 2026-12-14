@@ -775,23 +775,23 @@ export declare class EKEventStore extends SDKHandle {
      */
     removeCommit(reminder: EKReminder, commit: boolean): void;
     /**
-     * func requestAccess(to entityType: EKEntityType) async throws -> Bool
+     * func requestAccess(to entityType: EKEntityType, completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 10.0+
      * @deprecated macOS 14.0
      */
     requestAccess(entityType: EKEntityType, completion: $SDK10): void;
     /**
-     * func requestFullAccessToEvents() async throws -> Bool
+     * func requestFullAccessToEvents(completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 14.0+
      */
     requestFullAccessToEvents(completion: $SDK10): void;
     /**
-     * func requestFullAccessToReminders() async throws -> Bool
+     * func requestFullAccessToReminders(completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 14.0+
      */
     requestFullAccessToReminders(completion: $SDK10): void;
     /**
-     * func requestWriteOnlyAccessToEvents() async throws -> Bool
+     * func requestWriteOnlyAccessToEvents(completion: @escaping @Sendable (Bool, (any Error)?) -> Void)
      * @availability macOS 14.0+
      */
     requestWriteOnlyAccessToEvents(completion: $SDK10): void;
@@ -1374,12 +1374,12 @@ export declare class EKVirtualConferenceDescriptor extends SDKHandle {
  */
 export declare class EKVirtualConferenceProvider extends SDKHandle {
     /**
-     * func fetchAvailableRoomTypes() async throws -> [EKVirtualConferenceRoomTypeDescriptor]
+     * func fetchAvailableRoomTypes(completionHandler: @escaping @Sendable ([EKVirtualConferenceRoomTypeDescriptor]?, (any Error)?) -> Void)
      * @availability macOS 12.0+
      */
     fetchAvailableRoomTypes(completionHandler: ((arg0: (Array<EKVirtualConferenceRoomTypeDescriptor>) | null, arg1: (NativeError) | null) => void)): void;
     /**
-     * func fetchVirtualConference(identifier: EKVirtualConferenceRoomTypeIdentifier) async throws -> EKVirtualConferenceDescriptor
+     * func fetchVirtualConference(identifier: EKVirtualConferenceRoomTypeIdentifier, completionHandler: @escaping @Sendable (EKVirtualConferenceDescriptor?, (any Error)?) -> Void)
      * @availability macOS 12.0+
      */
     fetchVirtualConference(identifier: string, completionHandler: ((arg0: (EKVirtualConferenceDescriptor) | null, arg1: (NativeError) | null) => void)): void;

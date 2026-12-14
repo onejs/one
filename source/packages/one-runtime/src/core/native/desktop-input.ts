@@ -11,6 +11,7 @@ export const configureDesktopInput: NonNullable<PeachCore['configureInput']> = (
   focusChange,
   selectionChange,
   submit,
+  paste,
 ) => {
   if (spec.kind !== 'text' && spec.kind !== 'password' && spec.kind !== 'textarea') return
   const selection = spec.kind === 'textarea' ? spec.selection : undefined
@@ -21,6 +22,7 @@ export const configureDesktopInput: NonNullable<PeachCore['configureInput']> = (
   })
   let focusCount = spec.focus.acknowledged
   setTextInputListener(node, (name, payload) => {
+    if (name === 'paste' && Array.isArray(payload.items)) return paste?.(payload.items)
     if (
       name === 'change' &&
       typeof payload.text === 'string' &&

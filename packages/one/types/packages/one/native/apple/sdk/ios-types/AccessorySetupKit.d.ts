@@ -145,17 +145,17 @@ export declare class ASAccessorySession extends SDKHandle {
      */
     activate(queue: _Dispatch_DispatchQueue, eventHandler: ((arg0: ASAccessoryEvent) => void)): void;
     /**
-     * func failAuthorization(for accessory: ASAccessory) async throws
+     * func failAuthorization(for accessory: ASAccessory, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 18.0+
      */
     failAuthorization(accessory: ASAccessory, completionHandler: $SDK1): void;
     /**
-     * func finishAuthorization(for accessory: ASAccessory, settings: ASAccessorySettings) async throws
+     * func finishAuthorization(for accessory: ASAccessory, settings: ASAccessorySettings, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 18.0+
      */
     finishAuthorization(accessory: ASAccessory, settings: ASAccessorySettings, completionHandler: $SDK1): void;
     /**
-     * func finishPickerDiscovery() async throws
+     * func finishPickerDiscovery(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 26.1+
      */
     finishPickerDiscovery(completionHandler: $SDK1): void;
@@ -167,32 +167,32 @@ export declare class ASAccessorySession extends SDKHandle {
      */
     invalidate(): void;
     /**
-     * func removeAccessory(_ accessory: ASAccessory) async throws
+     * func removeAccessory(_ accessory: ASAccessory, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 18.0+
      */
     removeAccessory(accessory: ASAccessory, completionHandler: $SDK1): void;
     /**
-     * func renameAccessory(_ accessory: ASAccessory, options renameOptions: ASAccessory.RenameOptions = []) async throws
+     * func renameAccessory(_ accessory: ASAccessory, options renameOptions: ASAccessory.RenameOptions = [], completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 18.0+
      */
     renameAccessory(accessory: ASAccessory, renameOptions: ASAccessory_RenameOptions, completionHandler: $SDK1): void;
     /**
-     * func showPicker(for displayItems: [ASPickerDisplayItem]) async throws
+     * func showPicker(for displayItems: [ASPickerDisplayItem], completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 18.0+
      */
     showPickerForCompletionHandler(displayItems: Array<ASPickerDisplayItem>, completionHandler: $SDK1): void;
     /**
-     * func showPicker() async throws
+     * func showPicker(completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 18.0+
      */
     showPickerCompletionHandler(completionHandler: $SDK1): void;
     /**
-     * func updateAuthorization(for accessory: ASAccessory, descriptor: ASDiscoveryDescriptor) async throws
+     * func updateAuthorization(for accessory: ASAccessory, descriptor: ASDiscoveryDescriptor, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 26.0+
      */
     updateAuthorization(accessory: ASAccessory, descriptor: ASDiscoveryDescriptor, completionHandler: $SDK1): void;
     /**
-     * func updatePicker(showing displayItems: [ASDiscoveredDisplayItem]) async throws
+     * func updatePicker(showing displayItems: [ASDiscoveredDisplayItem], completionHandler: @escaping @Sendable ((any Error)?) -> Void)
      * @availability iOS 26.1+
      */
     updatePicker(displayItems: Array<ASDiscoveredDisplayItem>, completionHandler: $SDK1): void;

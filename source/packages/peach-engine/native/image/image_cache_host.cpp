@@ -1534,7 +1534,26 @@ EMSCRIPTEN_KEEPALIVE double peach_image_live_frame(int op, const uint8_t* channe
           adopted.take(), reinterpret_cast<SkImage*>(image), static_cast<int>(value), false);
       slot->drawn = false;
       ++slot->revision;
-      return 0;
+      bool damaged = false;
+      for (const int id : cache().holders(uri)) {
+        if (cache().node_key(id) != uri) continue;
+        const int holderSlot = cache_node_slot(id);
+        if (holderSlot < 0) continue;
+        cache().set_held_image(id, slot->held);
+        if (!peach_scene_image_is_live(holderSlot)) {
+          peach_scene_drop_leaf(holderSlot);
+        }
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+        peach_image_invalidate_retained(holderSlot);
+        if (peach_compositor_mark_surface_dirty) {
+          peach_compositor_mark_surface_dirty(0, holderSlot);
+          damaged = true;
+        }
+#else
+        peach_scene_dirty(holderSlot, 1, 0);
+#endif
+      }
+      return damaged ? 1 : 0;
     }
     const auto found = device_frames.find(uri);
     if (found == device_frames.end()) return 0;
@@ -1542,6 +1561,22 @@ EMSCRIPTEN_KEEPALIVE double peach_image_live_frame(int op, const uint8_t* channe
     found->second->held.reset();
     ++found->second->revision;
     device_frames.erase(found);
+    for (const int id : cache().holders(uri)) {
+      const int holderSlot = cache_node_slot(id);
+      if (cache().node_key(id) == uri) {
+        if (holderSlot >= 0) clear_held_image(id, holderSlot);
+        else cache().set_held_image(id, nullptr);
+      }
+      if (holderSlot >= 0) {
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+        peach_image_invalidate_retained(holderSlot);
+        if (peach_compositor_mark_surface_dirty)
+          peach_compositor_mark_surface_dirty(0, holderSlot);
+#else
+        peach_scene_dirty(holderSlot, 1, 0);
+#endif
+      }
+    }
     return drawn ? 1 : 0;
   }
   if (op == 12) {
@@ -1888,12 +1923,17 @@ bool publishNativeLiveImage(std::string_view channel, SkImage* image,
   const std::string key(channel);
   const std::string uri = std::string("live:") + key;
   if (!image) {
+    peach_image::live_frames().apply(peach_image::LiveFrames::kClear, key, 0);
+    // a retiring scene keeps its last drawable until its view leaves the tree.
+    if (channel.substr(channel.rfind('\0') + 1).starts_with("one-world-")) {
+      device_frames.erase(uri);
+      return true;
+    }
     if (const auto found = device_frames.find(uri); found != device_frames.end()) {
       found->second->held.reset();
       ++found->second->revision;
       device_frames.erase(found);
     }
-    peach_image::live_frames().apply(peach_image::LiveFrames::kClear, key, 0);
     for (const int id : cache().holders(uri)) {
       const int slot = cache_node_slot(id);
       if (cache().node_key(id) == uri) {
