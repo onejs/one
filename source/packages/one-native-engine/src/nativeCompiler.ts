@@ -8,6 +8,7 @@ import {
 } from '@one/bundler/environment-aliases'
 import { environmentGuard } from '@one/bundler/environment-guard'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { importMetaEnvironment } from '@one/bundler/import-meta-environment'
 import { loaderClient } from '@one/bundler/loader-client'
 import { createModuleResolver } from '@one/bundler/module-resolver'
 import { nativeSource } from '@one/bundler/native-source'
@@ -231,13 +232,6 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
     }),
     ...appEnvironment(oneOptions?.app),
     EXPO_OS: platform,
-  }
-  const importMetaEnv = {
-    ...environment,
-    MODE: mode,
-    DEV: mode === 'development',
-    PROD: mode === 'production',
-    SSR: false,
   }
   const frameworkManifest = resolve(oneSource, '../package.json')
   const resolveFramework = createModuleResolver()({
@@ -604,13 +598,6 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
     bunPlugins: oneOptions?.bun?.plugins,
     conditions: plain ? ['one-native'] : undefined,
     define: {
-      'import.meta.env': JSON.stringify(importMetaEnv),
-      ...Object.fromEntries(
-        Object.entries(importMetaEnv).map(([key, value]) => [
-          `import.meta.env.${key}`,
-          JSON.stringify(value),
-        ]),
-      ),
       ...Object.fromEntries(
         Object.entries(environment).map(([key, value]) => [
           `process.env.${key}`,
@@ -651,6 +638,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
     plugins: [
       flowStrip,
       ...(oneOptions?.nativeCompiler?.plugins ?? []),
+      importMetaEnvironment(environment),
       environmentGuard(oneOptions?.environmentGuards),
       ...(desktop ? [desktop] : []),
       rawResource(root),

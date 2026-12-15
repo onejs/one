@@ -1,15 +1,15 @@
 {
-  "version": "3.9.1",
+  "version": "3.9.2",
   "distTag": "latest",
   "origin": "https://r2.sootsim.com",
   "pin": {
     "format": 1,
-    "sourceCommit": "674d1dc6693ba88ca5a626c54430725f2fc1323f",
+    "sourceCommit": "8a07af149bc82dedde0ecbbfb911a9188b68103f",
     "artifacts": [
       {
         "name": "one-native-compiler-0.0.0.tgz",
-        "size": 5836278,
-        "sha256": "2d9bdfef2439210f3ca76eef4861e823b627963b2767a4dc70e4936a51b57c7f"
+        "size": 5836372,
+        "sha256": "6f002c623504ebc4202299eaf782d96625c4eafd20a13c6e6fd5085b2446bf71"
       },
       {
         "name": "one-runtime-iphoneos-arm64-0.0.0.tgz",
@@ -58,13 +58,13 @@
       },
       {
         "name": "one-headless-runtime-10a429b151550a84.tgz",
-        "size": 3858061,
-        "sha256": "467e51f1e5263dfa68f2f355932f1bc7606a4adc6094fd654eb7e11c8d1e7787"
+        "size": 3858062,
+        "sha256": "16f89ce2656a212f0734c555670b0d927a87d11e194cd2fa41073ffeac7ecf13"
       },
       {
         "name": "one-stage-runtime-8db0fac50ede4c65.tgz",
-        "size": 4141679,
-        "sha256": "3daa3a1015329d2a4467a1bdaab011e4a4e9083361d99f37b9fff762280ed0ee"
+        "size": 4141677,
+        "sha256": "c504efcbf8affc44e2fe96b6719757d3ae4d5c260d851f252490764f87ce8d26"
       }
     ],
     "runtimes": [
@@ -122,17 +122,17 @@
     {
       "name": "one-darwin-arm64",
       "size": 157473954,
-      "sha256": "433b9db30ba98a75122716825fd1b53629de7a74f12de22f8fc8a7b0e83fcc01"
+      "sha256": "d91e5e287fb2774a219db13332c4349e7e6b4b3030c740e1e31df0d2d3007e95"
     },
     {
       "name": "one-linux-x64",
       "size": 181185272,
-      "sha256": "d943f8d0573dff89f9fbc4340633d8d4e0cc9a355caa1842d114c6269b90dcc3"
+      "sha256": "903e42f5c7bb82181a2fb30cb358391b55a21a77c780fa03d214d8d0d3bb14f2"
     },
     {
       "name": "one-linux-arm64",
       "size": 181718656,
-      "sha256": "1c04088f76c40b1d374a3b322ca5536a5ac17b38f1e6662fe4a3fc066a37f34c"
+      "sha256": "a0db3bfcb943e0a5412b926b0a65cad87d9561e960f305b1cfed4ab493e7d28c"
     }
   ]
 }
