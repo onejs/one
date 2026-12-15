@@ -61,6 +61,9 @@ bool uikitEnded(double stiffness, double damping, double displacement, double ve
 // react native's rest test, or the spring's uikit or animationkit epsilon
 bool atRest(const Resolved& spring, double to, double position, double velocity);
 
+// react native Libraries/Animated/animations/SpringAnimation.js, onUpdate MAX_STEPS
+inline constexpr double kMaxStepMs = 64.0;
+
 // a sampler's clock: accumulated spring time in seconds, the last sample's
 // time (NaN before the first) and velocity
 struct Clock {

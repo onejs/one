@@ -48,13 +48,13 @@ class FontRegistry {
   Families* createWidgetFamilies();
   void dropWidgetFamilies(Families* families);
   void selectWidgetFamilies(Families* families);
-  void registerFamily(const std::string& family, bool lazy, bool app = false);
+  void registerFamily(const std::string& family, bool lazy, bool app = false, bool quiet = false);
   void registerAppFace(const std::vector<std::string>& aliases, RegisteredFontFace face);
   void unregisterAppFace(const std::string& alias, const std::string& name, bool keepFamily);
   void registerMetrics(const std::string& family, FontMetrics metrics);
   void noteSymbol();
   void setCssFamilies(std::vector<std::string> families);
-  void markCompanion(const std::string& family);
+  void markCompanion(const std::string& family, bool quiet = false);
   void markNamed(const std::string& postScript);
   void noteLanguage(const std::string& family);
   void setCascade(std::vector<std::string> families, bool lazy);

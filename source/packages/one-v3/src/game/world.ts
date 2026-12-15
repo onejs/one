@@ -362,6 +362,10 @@ export function event<T>(_fields?: Fields): Message<T> {
   return makeMessage('event')
 }
 
+// native batches discover render components. gameplay components can reference
+// assets before any drawable needs them.
+export const referencedAsset = event<number>()
+
 // schedules, sets, systems, plugins
 
 export const Schedule = Object.freeze({
@@ -599,6 +603,8 @@ function cursorPrototype(info: Extract<ComponentInfo, { kind: 'data' }>) {
               this.s.changedTick[this.r.index] = this.w.changeEpoch
               this.s.shared?.[key].mark(this.r.index)
               if (this.s.info.render) this.w.requestRender()
+              else if (field.type === 'asset' && encoded)
+                this.w.emit(referencedAsset, encoded)
               if (info.id === Parent.id && key === 'entity') {
                 this.w.syncParentLink(this.r.id, prev, encoded)
               }
@@ -1271,6 +1277,8 @@ export class World {
         else if (Array.isArray(value))
           for (let i = 0; i < width; i++) column[index * width + i] = value[i] ?? 0
         if (store.info.render) store.shared?.[key].mark(index)
+        else if (field.type === 'asset' && column[index])
+          this.emit(referencedAsset, column[index])
         if (store.previous) {
           const previous = store.previous[key]
           for (let i = 0; i < width; i++)

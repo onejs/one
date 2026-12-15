@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
+  mkdtempDisposableSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -71,6 +72,7 @@ export async function storedModule<Field extends string>(
     directory: string,
     previous: string | undefined,
     previousSiblings: string[],
+    restored: boolean,
   ) => Promise<Record<Field, string[]>>,
 ) {
   mkdirSync(store, { recursive: true })
@@ -136,11 +138,17 @@ export async function storedModule<Field extends string>(
   const ordered = complete
     .sort((first, second) => second.mtime - first.mtime)
     .map(({ sibling }) => sibling)
-  const fleet = name.startsWith('one-services-iphone')
-    ? iosFleetObjects(directory, name, key)
-    : undefined
+  const fleet =
+    name.startsWith('one-services-iphone') || name.startsWith('core-ios-')
+      ? iosFleetObjects(directory, name, key)
+      : undefined
   const restored = await fleet?.restore()
-  const value = await build(directory, ordered[0], ordered)
+  using seed =
+    fleet && !restored && !ordered.length
+      ? mkdtempDisposableSync(join(directory, '.fleet-'))
+      : undefined
+  if (seed && (await fleet?.restoreSibling(seed.path))) ordered.push(seed.path)
+  const value = await build(directory, ordered[0], ordered, Boolean(restored))
   if (!holds(value, fields)) throw new Error(name + ' built an invalid module receipt')
   if (!restored) await fleet?.publish()
   writeFileSync(record + '.tmp', JSON.stringify(value))

@@ -1,0 +1,246 @@
+import { dirname, join, relative, resolve } from 'node:path'
+import { platformSuffixes } from '@one/route-manifest'
+import { checkStylesheet } from './css'
+import {
+  checkImport,
+  checkJavaScript,
+  includesTarget,
+  platformOf,
+  sourceFile,
+  type ModuleInfo,
+} from './javascript'
+import type { Diagnostic, Fix, Report, Target, SourceParsers } from './types'
+
+export const ignored = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  'out',
+  'coverage',
+  'vendor',
+])
+const platformFiles =
+  /\.(?:web|native|desktop|ios|android|macos|linux|windows)(?=\.[cm]?[jt]sx?$|$)/
+// a nested app or package (such as a vendored file: dependency) is not this app's source
+export const nestedProjectFiles = ['one.config.ts', 'vite.config.ts', 'package.json']
+
+export function insideNestedProject(file: string, exists: (path: string) => boolean) {
+  for (
+    let directory = dirname(file);
+    directory !== '.' && directory !== '/';
+    directory = dirname(directory)
+  )
+    if (nestedProjectFiles.some((config) => exists(join(directory, config)))) return true
+  return false
+}
+
+function reportFor(file: string, source: string, diagnostics: Diagnostic[]): Report {
+  const lineStarts = [0]
+  for (
+    let length = source.indexOf('\n');
+    length !== -1;
+    length = source.indexOf('\n', length + 1)
+  )
+    lineStarts.push(length + 1)
+  return (
+    code,
+    offset,
+    message,
+    hint,
+    fix,
+    severity = code.startsWith('perf-') ? 'warning' : 'error',
+  ) => {
+    let low = 0
+    let high = lineStarts.length
+    while (low + 1 < high) {
+      const mid = (low + high) >>> 1
+      if (lineStarts[mid]! > offset) high = mid
+      else low = mid
+    }
+    diagnostics.push({
+      code,
+      severity,
+      file,
+      line: low + 1,
+      column: offset - lineStarts[low]! + 1,
+      message,
+      hint,
+      fix,
+    })
+  }
+}
+
+function applyFixes(source: string, fixes: Fix[]) {
+  let end = source.length
+  for (const fix of fixes.sort((a, b) => b.start - a.start)) {
+    if (fix.end > end) continue
+    source = source.slice(0, fix.start) + fix.text + source.slice(fix.end)
+    end = fix.start
+  }
+  return source
+}
+
+function findModule(
+  lookup: (path: string) => ModuleInfo | undefined,
+  from: string,
+  specifier: string,
+  target: Target | 'all',
+) {
+  if (!specifier.startsWith('.')) return
+  const path = relative('.', resolve(dirname(from), specifier))
+  for (const candidate of [path, path.replace(/\.[cm]?jsx?$/, ''), join(path, 'index')]) {
+    const direct = lookup(candidate)
+    if (direct) return direct
+    const platform =
+      platformOf(from) ?? (target !== 'all' && target !== 'shared' ? target : undefined)
+    for (const suffix of [
+      ...(platform ? platformSuffixes(platform).map((value) => '.' + value) : []),
+      '',
+    ])
+      for (const extension of ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx']) {
+        const resolved = lookup(candidate + suffix + extension)
+        if (resolved) return resolved
+      }
+  }
+}
+
+export function isCheckFile(file: string) {
+  return (
+    (sourceFile.test(file) || file.endsWith('.css')) &&
+    !/\.(?:d|test|spec)\.[cm]?[jt]sx?$/.test(file)
+  )
+}
+
+export function checkSourceDiff(
+  files: Record<string, string>,
+  changed: readonly string[],
+  parsers: SourceParsers,
+) {
+  const exists = (path: string) => Object.hasOwn(files, path)
+  const paths = changed.filter(
+    (path) =>
+      exists(path) &&
+      isCheckFile(path) &&
+      !path
+        .split('/')
+        .some((part) => !part || part.startsWith('.') || ignored.has(part)) &&
+      !insideNestedProject(path, exists),
+  )
+  return checkSources({
+    files: Object.keys(files),
+    paths,
+    read: (path) => files[path]!,
+    parsers,
+  })
+}
+
+export async function checkSources(options: {
+  files: string[]
+  paths?: readonly string[]
+  read: (file: string) => string
+  parsers: SourceParsers
+  target?: Target | 'all'
+  document?: string
+  write?: (file: string, source: string) => void
+  compile?: (file: string, source: string, report: Report) => Promise<void>
+}) {
+  const { files, read, parsers, target = 'all', document } = options
+  const diagnostics: Diagnostic[] = []
+  const modules = new Map<string, ModuleInfo>()
+  const reports = new Map<string, Report>()
+  let fixed = 0
+  const variantStems = new Set(
+    files.filter((file) => platformOf(file)).map((file) => file.replace(sourceFile, '')),
+  )
+  const nativeFallbacks = new Set(
+    files
+      .filter((file) => /\.native\.[cm]?[jt]sx?$/.test(file))
+      .map((file) => file.replace(platformFiles, '').replace(sourceFile, '')),
+  )
+  function fileTarget(file: string) {
+    const stem = file.replace(sourceFile, '')
+    return file === document ||
+      /(?:^|\/)\+html\.[cm]?[jt]sx?$/.test(file) ||
+      (!platformOf(file) && nativeFallbacks.has(stem))
+      ? 'web'
+      : platformOf(file.endsWith('.css') ? file.slice(0, -4) : file)
+  }
+  for (const file of options.paths ?? files) {
+    const stem = file.replace(sourceFile, '')
+    const filePlatform = platformOf(file)
+    if (target !== 'all' && target !== 'shared') {
+      const suffixes = platformSuffixes(target)
+      const rank = filePlatform ? suffixes.indexOf(filePlatform) : suffixes.length
+      if (
+        rank >= 0 &&
+        suffixes
+          .slice(0, rank)
+          .some((suffix) =>
+            variantStems.has(stem.replace(platformFiles, '') + '.' + suffix),
+          )
+      )
+        continue
+    }
+    const platform = fileTarget(file)
+    if (!includesTarget(target, platform)) continue
+    let source = read(file)
+    const start = diagnostics.length
+    let report = reportFor(file, source, diagnostics)
+    if (file.endsWith('.css')) {
+      if (target !== 'web' && platform !== 'web')
+        checkStylesheet(source, 0, report, platform === undefined, parsers.scanStylesheet)
+      continue
+    }
+    let module = checkJavaScript(file, source, target, report, platform, parsers)
+    if (options.write) {
+      const fixes = diagnostics.slice(start).flatMap(({ fix }) => (fix ? [fix] : []))
+      if (fixes.length) {
+        const updated = applyFixes(source, fixes)
+        if (read(file) !== source)
+          throw new Error(`File changed while applying fixes: ${file}`)
+        options.write(file, updated)
+        fixed += fixes.length
+        diagnostics.length = start
+        report = reportFor(file, updated, diagnostics)
+        module = checkJavaScript(file, updated, target, report, platform, parsers)
+        source = updated
+      }
+    }
+    if (module) {
+      modules.set(file, module)
+      reports.set(file, report)
+      if (options.compile && module.boundary !== 'server')
+        await options.compile(file, source, report)
+    }
+  }
+  // a changed importer can cross an unchanged module's client/server boundary
+  const available = options.paths && new Set(files)
+  function lookup(path: string) {
+    if (!modules.has(path) && available?.delete(path) && sourceFile.test(path)) {
+      const info = checkJavaScript(
+        path,
+        read(path),
+        target,
+        undefined,
+        fileTarget(path),
+        parsers,
+      )
+      if (info) modules.set(path, info)
+    }
+    return modules.get(path)
+  }
+  for (const [file, report] of reports) {
+    const origin = modules.get(file)!
+    for (const edge of origin.imports)
+      checkImport(
+        file,
+        origin,
+        edge,
+        findModule(lookup, file, edge.name, target),
+        target,
+        report,
+      )
+  }
+
+  return { fixed, diagnostics }
+}

@@ -149,7 +149,7 @@ export function androidHostJavaSources({
     'PeachEdgeFade.java',
     'PeachComposeView.java',
     'PeachKotlinSourceView.java',
-    'PeachVideoPlayer.java',
+    ...(linked.video ? ['PeachVideoPlayer.java'] : []),
     'PeachTabs.java',
     'PeachPager.java',
     'PeachSwipeRow.java',

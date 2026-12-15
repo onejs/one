@@ -22,7 +22,7 @@ export const towers: Record<TowerKind, TowerSpec> = {
     damage: 4,
     cooldown: 0.25,
     slow: 0.45,
-    blurb: 'A warm beam that slows everything it touches.',
+    blurb: 'A pool of warm light that reveals and slows what walks in it.',
   },
   harpoon: {
     name: 'Harpoon',
@@ -31,7 +31,7 @@ export const towers: Record<TowerKind, TowerSpec> = {
     damage: 48,
     cooldown: 1.45,
     blast: 2.85,
-    blurb: 'Fires a rocket that damages the group on impact.',
+    blurb: 'Fires a rocket at whatever the light reveals.',
   },
   coral: {
     name: 'Coral Wall',
@@ -49,7 +49,7 @@ export const towers: Record<TowerKind, TowerSpec> = {
     damage: 27,
     cooldown: 1.95,
     splash: 2.8,
-    blurb: 'Rings a shockwave through every foe nearby.',
+    blurb: 'Rings a shockwave that finds foes even in the dark.',
   },
 }
 
@@ -87,6 +87,9 @@ export const enemies: Record<EnemyKind, EnemySpec> = {
 
 export const upgradeCost = (kind: TowerKind, level: number) =>
   Math.round(towers[kind].cost * (0.7 + level * 0.5))
+
+/** coins the island earns when dawn ends a wave */
+export const clearReward = (wave: number) => 20 + wave * 6
 
 export const levelScale = (level: number) => 1 + (level - 1) * 0.55
 

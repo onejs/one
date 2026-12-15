@@ -50,8 +50,7 @@ bool imageCurrent(const Walk& walk, int slot) {
     if (!record || !record->live) return false;
 #ifndef PEACH_CORE_ABI
     if (kClientPaintWalk && peach_core_scene::sceneReplayed(slot) &&
-        (slot >= static_cast<int>(importedImages.size()) ||
-         importedImages[slot] != peach_image_record::read(slot).revision)) return false;
+        record->leafRevision != peach_image_record::read(slot).revision) return false;
 #endif
     return leafSizeCurrent(slot, *record);
 }
@@ -971,13 +970,10 @@ namespace peach_walk {
 // an image a scene packet carried, drawn from the decoded image the cache
 // holds under its record's key; false until that image is cached
 bool importedImageLeaf(const Walk& walk, int slot) {
-    const uint64_t revision = peach_image_record::read(slot).revision;
     SkSurface* surface = walk.canvas->getSurface();
     if (!surface) surface = walk.surface;
     if (!peach_image_paint::storeImported(slot, walk.dpr, surface)) return false;
     if (slot < static_cast<int>(demandedImages.size())) demandedImages[slot] = 0;
-    if (slot >= static_cast<int>(importedImages.size())) importedImages.resize(slot + 1);
-    importedImages[slot] = revision;
     return true;
 }
 }  // namespace peach_walk

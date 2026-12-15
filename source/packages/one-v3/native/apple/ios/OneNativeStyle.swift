@@ -546,9 +546,18 @@ public struct OneNativeStyle: Equatable {
   public var animator: OneNativeAnimatorStyle?
 
   var hasBaseStyle: Bool {
-    var base = self
-    base.sdkModifiers = []
-    return base != OneNativeStyle()
+    fontSizeSource != nil || fontWeight != nil || fontDesign != nil || textStyle != nil
+      || foregroundStyle != nil || tint != nil || background != nil
+      || paddingSource != nil || paddingTopSource != nil || paddingLeadingSource != nil
+      || paddingBottomSource != nil || paddingTrailingSource != nil
+      || widthSource != nil || heightSource != nil
+      || minWidthSource != nil || idealWidthSource != nil || maxWidthSource != nil
+      || minHeightSource != nil || idealHeightSource != nil || maxHeightSource != nil
+      || cornerRadiusSource != nil || opacitySource != nil
+      || borderColor != nil || borderWidthSource != nil
+      || glassEffect != nil || glassEffectInteractive != nil
+      || glassEffectTint != nil || glassEffectShape != nil
+      || material != nil || animator != nil
   }
 
   var hasReactiveFontOrFrame: Bool {
@@ -569,85 +578,107 @@ public struct OneNativeStyle: Equatable {
   public init() {}
 
   public init(dictionary: [String: Any]) {
-    if let v = dictionary["fontSize"] as? Double { self.fontSizeSource = .literal(v) }
-    if let v = dictionary["fontWeight"] as? String, !v.isEmpty { self.fontWeight = v }
-    if let v = dictionary["fontDesign"] as? String, !v.isEmpty { self.fontDesign = v }
-    if let v = dictionary["textStyle"] as? String, !v.isEmpty { self.textStyle = v }
-    if let v = dictionary["foregroundStyle"] as? UIColor { self.foregroundStyle = v }
-    if let v = dictionary["tint"] as? UIColor { self.tint = v }
-    if let v = dictionary["background"] as? UIColor { self.background = v }
-    if let v = dictionary["padding"] as? Double { self.paddingSource = .literal(v) }
-    if let v = dictionary["paddingTop"] as? Double { self.paddingTopSource = .literal(v) }
-    if let v = dictionary["paddingLeading"] as? Double { self.paddingLeadingSource = .literal(v) }
-    if let v = dictionary["paddingBottom"] as? Double { self.paddingBottomSource = .literal(v) }
-    if let v = dictionary["paddingTrailing"] as? Double { self.paddingTrailingSource = .literal(v) }
-    if let v = dictionary["width"] as? Double { self.widthSource = .literal(v) }
-    if let v = dictionary["height"] as? Double { self.heightSource = .literal(v) }
-    if let v = dictionary["minWidth"] as? Double { self.minWidthSource = .literal(v) }
-    if let v = dictionary["idealWidth"] as? Double { self.idealWidthSource = .literal(v) }
-    if let v = dictionary["maxWidth"] as? Double { self.maxWidthSource = .literal(v) }
-    if let v = dictionary["minHeight"] as? Double { self.minHeightSource = .literal(v) }
-    if let v = dictionary["idealHeight"] as? Double { self.idealHeightSource = .literal(v) }
-    if let v = dictionary["maxHeight"] as? Double { self.maxHeightSource = .literal(v) }
-    if let v = dictionary["cornerRadius"] as? Double { self.cornerRadiusSource = .literal(v) }
-    if let v = dictionary["opacity"] as? Double { self.opacitySource = .literal(v) }
-    if let v = dictionary["borderColor"] as? UIColor { self.borderColor = v }
-    if let v = dictionary["borderWidth"] as? Double { self.borderWidthSource = .literal(v) }
-    if let v = dictionary["glassEffect"] as? String, !v.isEmpty { self.glassEffect = v }
-    if let v = dictionary["glassEffectInteractive"] as? Bool { self.glassEffectInteractive = v }
-    if let v = dictionary["glassEffectTint"] as? UIColor { self.glassEffectTint = v }
-    if let v = dictionary["glassEffectShape"] as? String, !v.isEmpty { self.glassEffectShape = v }
-    if let v = dictionary["material"] as? String, !v.isEmpty { self.material = v }
-    if let json = dictionary["sdkModifiers"] as? NSString {
+    guard !dictionary.isEmpty else { return }
+    var sdkModifiersJson: NSString?
+    for (key, raw) in dictionary {
+      switch key {
+      case "fontSize": if let v = raw as? Double { self.fontSizeSource = .literal(v) }
+      case "fontWeight": if let v = raw as? String, !v.isEmpty { self.fontWeight = v }
+      case "fontDesign": if let v = raw as? String, !v.isEmpty { self.fontDesign = v }
+      case "textStyle": if let v = raw as? String, !v.isEmpty { self.textStyle = v }
+      case "foregroundStyle": if let v = raw as? UIColor { self.foregroundStyle = v }
+      case "tint": if let v = raw as? UIColor { self.tint = v }
+      case "background": if let v = raw as? UIColor { self.background = v }
+      case "padding": if let v = raw as? Double { self.paddingSource = .literal(v) }
+      case "paddingTop": if let v = raw as? Double { self.paddingTopSource = .literal(v) }
+      case "paddingLeading": if let v = raw as? Double { self.paddingLeadingSource = .literal(v) }
+      case "paddingBottom": if let v = raw as? Double { self.paddingBottomSource = .literal(v) }
+      case "paddingTrailing": if let v = raw as? Double { self.paddingTrailingSource = .literal(v) }
+      case "width": if let v = raw as? Double { self.widthSource = .literal(v) }
+      case "height": if let v = raw as? Double { self.heightSource = .literal(v) }
+      case "minWidth": if let v = raw as? Double { self.minWidthSource = .literal(v) }
+      case "idealWidth": if let v = raw as? Double { self.idealWidthSource = .literal(v) }
+      case "maxWidth": if let v = raw as? Double { self.maxWidthSource = .literal(v) }
+      case "minHeight": if let v = raw as? Double { self.minHeightSource = .literal(v) }
+      case "idealHeight": if let v = raw as? Double { self.idealHeightSource = .literal(v) }
+      case "maxHeight": if let v = raw as? Double { self.maxHeightSource = .literal(v) }
+      case "cornerRadius": if let v = raw as? Double { self.cornerRadiusSource = .literal(v) }
+      case "opacity": if let v = raw as? Double { self.opacitySource = .literal(v) }
+      case "borderColor": if let v = raw as? UIColor { self.borderColor = v }
+      case "borderWidth": if let v = raw as? Double { self.borderWidthSource = .literal(v) }
+      case "glassEffect": if let v = raw as? String, !v.isEmpty { self.glassEffect = v }
+      case "glassEffectInteractive": if let v = raw as? Bool { self.glassEffectInteractive = v }
+      case "glassEffectTint": if let v = raw as? UIColor { self.glassEffectTint = v }
+      case "glassEffectShape": if let v = raw as? String, !v.isEmpty { self.glassEffectShape = v }
+      case "material": if let v = raw as? String, !v.isEmpty { self.material = v }
+      case "sdkModifiers": sdkModifiersJson = raw as? NSString
+      default: break
+      }
+    }
+    if let json = sdkModifiersJson {
       // keep the lossless utf-8 conversion in foundation to avoid swift's cold collection conformance lookup.
       guard let data = json.data(using: String.Encoding.utf8.rawValue),
-        let pairs = try? JSONDecoder().decode([[String]].self, from: data),
+        let pairs = (try? JSONSerialization.jsonObject(with: data)) as? [[String]],
         pairs.allSatisfy({ $0.count == 2 }) else {
         preconditionFailure("invalid sdk modifiers")
       }
-      // number fields fed by native state ride one private pair of field to entry id.
-      if let states = pairs.first(where: { $0[0] == "oneNativeState" }) {
-        guard let data = states[1].data(using: .utf8),
-          let ids = try? JSONDecoder().decode([String: Int32].self, from: data) else {
-          preconditionFailure("invalid native state style fields")
-        }
-        for (field, id) in ids {
-          switch field {
-          case "fontSize": fontSizeSource = .state(id)
-          case "padding": paddingSource = .state(id)
-          case "paddingTop": paddingTopSource = .state(id)
-          case "paddingLeading": paddingLeadingSource = .state(id)
-          case "paddingBottom": paddingBottomSource = .state(id)
-          case "paddingTrailing": paddingTrailingSource = .state(id)
-          case "width": widthSource = .state(id)
-          case "height": heightSource = .state(id)
-          case "minWidth": minWidthSource = .state(id)
-          case "idealWidth": idealWidthSource = .state(id)
-          case "maxWidth": maxWidthSource = .state(id)
-          case "minHeight": minHeightSource = .state(id)
-          case "idealHeight": idealHeightSource = .state(id)
-          case "maxHeight": maxHeightSource = .state(id)
-          case "cornerRadius": cornerRadiusSource = .state(id)
-          case "opacity": opacitySource = .state(id)
-          case "borderWidth": borderWidthSource = .state(id)
-          default: preconditionFailure("invalid native state style field: \(field)")
+      var hasPrivatePair = false
+      var animatorIndex: Int?
+      for index in pairs.indices {
+        let name = pairs[index][0]
+        if name == "oneNativeState" {
+          hasPrivatePair = true
+          // number fields fed by native state ride one private pair of field to entry id.
+          guard let data = (pairs[index][1] as NSString).data(using: String.Encoding.utf8.rawValue),
+            let rawIds = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            preconditionFailure("invalid native state style fields")
           }
+          for (field, rawId) in rawIds {
+            guard let num = rawId as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID(),
+              let id = Int32(exactly: num.doubleValue) else {
+              preconditionFailure("invalid native state style fields")
+            }
+            switch field {
+            case "fontSize": fontSizeSource = .state(id)
+            case "padding": paddingSource = .state(id)
+            case "paddingTop": paddingTopSource = .state(id)
+            case "paddingLeading": paddingLeadingSource = .state(id)
+            case "paddingBottom": paddingBottomSource = .state(id)
+            case "paddingTrailing": paddingTrailingSource = .state(id)
+            case "width": widthSource = .state(id)
+            case "height": heightSource = .state(id)
+            case "minWidth": minWidthSource = .state(id)
+            case "idealWidth": idealWidthSource = .state(id)
+            case "maxWidth": maxWidthSource = .state(id)
+            case "minHeight": minHeightSource = .state(id)
+            case "idealHeight": idealHeightSource = .state(id)
+            case "maxHeight": maxHeightSource = .state(id)
+            case "cornerRadius": cornerRadiusSource = .state(id)
+            case "opacity": opacitySource = .state(id)
+            case "borderWidth": borderWidthSource = .state(id)
+            default: preconditionFailure("invalid native state style field: \(field)")
+            }
+          }
+        } else if name == "oneNativeAnimator" && animatorIndex == nil {
+          hasPrivatePair = true
+          animatorIndex = index
         }
       }
       // a PhaseAnimator or KeyframeAnimator child's styles ride one private pair.
-      if let index = pairs.firstIndex(where: { $0[0] == "oneNativeAnimator" }) {
+      if let index = animatorIndex {
         var rest = pairs
         let payload = rest.remove(at: index)[1]
         var base = dictionary
         if rest.isEmpty {
           base.removeValue(forKey: "sdkModifiers")
         } else {
-          base["sdkModifiers"] = String(decoding: try! JSONEncoder().encode(rest), as: UTF8.self)
+          let encoded = try! JSONSerialization.data(withJSONObject: rest)
+          base["sdkModifiers"] = String(decoding: encoded, as: UTF8.self)
         }
         animator = OneNativeAnimatorStyle(json: payload, base: base)
         sdkModifiers = rest.filter { $0[0] != "oneNativeState" }
       } else {
-        sdkModifiers = pairs.filter { $0[0] != "oneNativeState" }
+        sdkModifiers = hasPrivatePair ? pairs.filter { $0[0] != "oneNativeState" } : pairs
       }
     }
   }
@@ -671,6 +702,11 @@ struct OneNativeStyleModifier: ViewModifier, Equatable {
   func body(content: Content) -> some View {
     if let animator = style.animator {
       return AnyView(OneNativeAnimatedStyle(content: AnyView(content), animator: animator, emit: emit))
+    }
+    if !style.hasBaseStyle {
+      return style.sdkModifiers.isEmpty
+        ? AnyView(content)
+        : AnyView(content).oneNativeSDKStyle(style.sdkModifiers, emit: emit)
     }
     return style.applyingBaseStyle(to: content)
       .oneNativeSDKStyle(style.sdkModifiers, emit: emit)

@@ -53,6 +53,8 @@ struct Overlay {
   std::array<double, 20> inputs;
   peach_node node = PEACH_NODE_NONE;
   bool pending_flash = false;
+  bool tracking = false;
+  bool released = false;
   bool paints_at_rest = false;
   Overlay() { inputs.fill(NAN); }
 };
@@ -151,7 +153,19 @@ std::array<double, 3> extent_for(int slot, bool horizontal, bool rtl, double mar
       input[6] = right;
     }
     const bool adjust = !false_prop(props.get("automaticallyAdjustsScrollIndicatorInsets"));
-    if (!horizontal && adjust) {
+    int card = -1, parent = -1, viewport = -1;
+    for (int at = policyParent(slot); at >= 0; at = policyParent(at)) {
+      if (!horizontal && viewport < 0) {
+        const auto* marker = styleFacts(at).key(paintField("__scrollIndicatorBoundingRadii"));
+        if (marker && policyTrue(marker->value)) viewport = at;
+      }
+      if (!horizontal && card < 0 && nodeProps(at).get("__scrollIndicatorBoundingRadii").truthy()) card = at;
+      if (parent == -1 && adjust && (safeArea[0] > 0 || safeArea[1] > 0)) {
+        if (policyKind(at, "portal-view")) parent = -2;
+        else if (policyKind(at, "scrollview")) parent = at;
+      }
+    }
+    if (!horizontal && adjust && viewport < 0) {
       if (const auto* scroll = table.record(table.handle(slot));
           scroll && scroll->scrollConfig.size() > 37) {
         if (std::isfinite(scroll->scrollConfig[34]) && scroll->scrollConfig[34] > 0)
@@ -165,20 +179,15 @@ std::array<double, 3> extent_for(int slot, bool horizontal, bool rtl, double mar
       input[4] += std::max(0.0, sceneDev.safe_left - std::max(0.0, screenX));
       input[6] += std::max(0.0, sceneDev.safe_right - std::max(0.0, toRight));
     }
-    int card = -1, parent = -1;
-    for (int at = policyParent(slot); at >= 0; at = policyParent(at)) {
-      if (!horizontal && card < 0 && nodeProps(at).get("__scrollIndicatorBoundingRadii").truthy()) card = at;
-      if (parent == -1 && adjust && (safeArea[0] > 0 || safeArea[1] > 0)) {
-        if (policyKind(at, "portal-view")) parent = -2;
-        else if (policyKind(at, "scrollview")) parent = at;
-      }
-    }
     const auto bounds = [&](int host) -> std::array<double, 4> {
       if (host < 0) return {};
       const auto* origin = peach_scene_absolute_position(host, 1, 0);
       const auto* lanes = table.doubles(host);
       return {origin[0], origin[1], lanes[peach_scene::kWidth], lanes[peach_scene::kHeight]};
     };
+    // an inset sheet has its own viewport, independent of the device rails.
+    const auto box = viewport < 0 ? std::array{0., 0., device.width, device.height} : bounds(viewport);
+    const auto* corners = viewport < 0 ? device.corners.data() : table.doubles(viewport) + peach_scene::kRadii;
     const auto sheet = bounds(card);
     const auto boundary = bounds(parent);
     const auto* lanes = table.doubles(slot);
@@ -186,9 +195,9 @@ std::array<double, 3> extent_for(int slot, bool horizontal, bool rtl, double mar
     const double extra[]{double(adjust), double(props.get("__scrollViewSafeArea").truthy()),
         top, left, bottom, right, safeArea[0], safeArea[1], double(top || left || bottom || right),
         keyboard ? 3.0 : number(props.get("__scrollIndicatorSafeAreaEdges")),
-        frame[0], frame[1], x, y, layout[0], layout[1],
-        device.width, device.height, frame[2], frame[3], device.corners[0], device.corners[1],
-        device.corners[3], device.corners[2], double(card >= 0), sheet[0], sheet[1], sheet[2], sheet[3],
+        frame[0] - box[0], frame[1] - box[1], x, y, layout[0], layout[1],
+        box[2], box[3], frame[2], frame[3], corners[0], corners[1],
+        corners[3], corners[2], double(card >= 0), sheet[0], sheet[1], sheet[2], sheet[3],
         number(radius.get("topLeft")), number(radius.get("topRight")),
         lanes[peach_scene::kWidth], lanes[peach_scene::kHeight],
         number(radius.get("bottomLeft")), number(radius.get("bottomRight")), double(parent >= 0),
@@ -222,10 +231,18 @@ extern "C" int peach_scroll_chrome_follows(int slot, int platform) {
                  policyTrue(props.get("persistentScrollbar"))) || track_for(slot, platform).shown;
 }
 extern "C" EMSCRIPTEN_KEEPALIVE int peach_scroll_chrome_flash(int slot) {
-  if (slot < 0 || device.platform != PEACH_PERSONALITY_IOS || !track_for(slot, device.platform).shown) return 0;
+  if (slot < 0 || device.platform != PEACH_PERSONALITY_IOS) return 0;
   overlay(slot).pending_flash = true;
   peach_scroll_indicator_scrolled(slot);
   return 1;
+}
+void peach::scroll::setIndicatorTracking(int slot, bool tracking) {
+  if (slot < 0 || device.platform != PEACH_PERSONALITY_IOS) return;
+  auto& state = overlay(slot);
+  if (state.tracking == tracking) return;
+  state.tracking = tracking;
+  state.released = !tracking;
+  peach_scroll_indicator_scrolled(slot);
 }
 extern "C" EMSCRIPTEN_KEEPALIVE int peach_scroll_chrome_clear_root(int root, double now) {
   bool changed = false;
@@ -334,8 +351,12 @@ peach::scroll::ChromePaint peach::scroll::prepare_chrome(int slot, double now) {
   state.paints_at_rest = at_rest(device.platform, fading, persistent);
   const bool flash = state.pending_flash;
   state.pending_flash = false;
+  const bool released = state.released;
+  state.released = false;
   if (track.shown) {
     if (flash) peach_scroll_indicator_event(slot, 1, now);
+    if (state.tracking) peach_scroll_indicator_event(slot, 2, now);
+    if (released) peach_scroll_indicator_event(slot, 4, now);
     if (device.platform == PEACH_PERSONALITY_IOS) {
       if (const auto* controller = controllerStateAt(slot)) {
         const auto* lanes = controller->lanes;

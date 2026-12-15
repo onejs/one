@@ -31,6 +31,8 @@ struct FramePlan {
 
 const FramePlan& framePlan(int slot);
 const FramePlan& prepareFramePlan(int slot, double tree, double layout, double result);
+// a portal view the system draws over the whole app, placed in window coordinates
+bool overAppPortal(int slot);
 bool frameNeedsClient(int slot);
 const std::vector<int32_t>* currentHostedPortals(int slot);
 bool hasHostedPaint(int slot);

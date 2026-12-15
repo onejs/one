@@ -59,8 +59,9 @@ type AssetRecord = {
     retainCpu: boolean;
     error?: string;
     version: number;
-    dependencies?: () => readonly number[];
+    forEachDependency?: (visit: (id: number) => void) => void;
 };
+export declare function scheduleNotify(): void;
 export declare function attachWorldAssets(world: World): () => undefined;
 export declare function watchAssets(listener: () => void): () => undefined;
 export declare function onAssetEvict(listener: (record: AssetRecord) => void): () => undefined;
@@ -73,7 +74,7 @@ export declare class AssetStore<T> {
     constructor(kind: AssetKind, measure: (data: T) => number, retainCpuDefault?: boolean);
     register(dataOrLoader: T | (() => Promise<T>), options?: AssetOptions & {
         retainCpu?: boolean;
-        dependencies?: () => readonly number[];
+        forEachDependency?: AssetRecord['forEachDependency'];
         onDrop?: (value: T) => void;
     }): number;
     resolve(id: number): {

@@ -3,7 +3,7 @@ import { oceanShoal, oceanSurface, seabedCaustics } from './water'
 
 const { prism, box, sphere, torus, plane, merge, place } = Scene.geometry
 const beamLength = 19
-const beamRadius = 2.1
+const beamRadius = 3.1
 
 export const palette = {
   stone: '#8d8a86',
@@ -472,6 +472,43 @@ const scatterBeam = GPU.fn(
   return vec4f(color.rgb * 2.8, min(0.90, illumination * color.a * phase));
 }`
 
+/** dust and spray hanging in the beam: soft dots drifting through the cone, in the beam's own space */
+export const Mote = GPU.struct({
+  position: GPU.vec3f,
+  velocity: GPU.vec3f,
+  size: GPU.f32,
+  color: GPU.vec4f,
+})
+
+const moteHash = GPU.fn([GPU.u32], GPU.f32)`(seed: u32) -> f32 {
+  var h = seed * 747796405u + 2891336453u;
+  h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+  return f32((h >> 22u) ^ h) / 4294967295.0;
+}`
+
+export const spawnMote = GPU.fn(
+  [GPU.u32, GPU.u32],
+  Mote,
+)`(index: u32, seed: u32) -> Mote {
+  let along = 1.2 + 13.0 * pow(moteHash(seed), 0.8);
+  let spread = along * ${beamRadius / beamLength} * sqrt(moteHash(seed + 1u)) * 0.95;
+  let angle = moteHash(seed + 2u) * 6.2831853;
+  let drift = vec3f(moteHash(seed + 3u) - 0.5, moteHash(seed + 4u) * 0.3 - 0.1, moteHash(seed + 5u) - 0.5) * 0.22;
+  let size = 0.035 + 0.05 * moteHash(seed + 6u);
+  return Mote(vec3f(cos(angle) * spread, sin(angle) * spread, along), drift, size, vec4f(1.0, 0.9, 0.7, 0.0));
+}`.$uses({ moteHash, Mote })
+
+export const stepMote = GPU.fn(
+  [Mote, GPU.f32, GPU.f32],
+  Mote,
+)`(mote: Mote, dt: f32, age: f32) -> Mote {
+  var next = mote;
+  next.position = mote.position + mote.velocity * dt;
+  // brightest mid-life and nearer the lamp
+  next.color = vec4f(mote.color.rgb, sin(age * 3.14159) * (1.0 - mote.position.z / 16.0) * 0.9);
+  return next;
+}`.$uses({ Mote })
+
 export const materials = {
   solid: Scene.standard,
   terrain: Scene.material({ surface: terrain }),
@@ -482,6 +519,18 @@ export const materials = {
   floor: Scene.material({ shading: 'unlit', surface: seabedCaustics }),
   beam: Scene.materials.volume({ alpha: 'add', volume: scatterBeam }),
   glow: Scene.material({ shading: 'unlit' }),
+  mote: Scene.material({
+    shading: 'unlit',
+    alpha: 'add',
+    surface: GPU.fn(
+      [Scene.SurfaceInput],
+      Scene.Surface,
+    )`(input: SurfaceInput) -> Surface {
+        let d = length(input.uv - vec2f(0.5)) * 2.0;
+        let soft = 1.0 - smoothstep(0.0, 1.0, d);
+        return Surface(vec4f(input.color.rgb * 2.2, input.color.a * soft * soft), input.normal, input.roughness, input.metalness, input.emissive, input.occlusion);
+      }`,
+  }),
   health: Scene.material({ shading: 'unlit' }),
   ring: Scene.material({ shading: 'unlit', alpha: 'add' }),
   flash: Scene.material({

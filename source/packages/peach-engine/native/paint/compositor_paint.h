@@ -64,7 +64,6 @@ extern "C" EMSCRIPTEN_KEEPALIVE double peach_paint_layer_policy(int slot, int op
             return std::ceil(3 * std::max(0.01, rounded)) +
                 2 * (rounded >= 3 ? 8 : 1) + 2 + std::abs(inset);
         }
-        case 7: return 0.488;
         case 8:
             peach_paint_glass_inputs_publish(slot);
             return glassNeedsJsPaint(slot);

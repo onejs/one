@@ -122,6 +122,7 @@ enum Sampling {
 // a slot's retained draw, as the walk replays it at its box
 struct Record {
     bool live = false;
+    uint64_t leafRevision = 0;
     double boxWidth = 0, boxHeight = 0;
     sk_sp<SkImage> image;
     sk_sp<SkImage> patches[9];
@@ -194,7 +195,7 @@ void retireRemotePictureImages();
 std::string_view pictureImageReference(const void* bytes, size_t length);
 
 // realizes a scene image record from its inline raster or decoded cache entry
-bool storeImported(int slot, double dpr, SkSurface* surface);
+bool storeImported(int slot, double dpr, SkSurface* surface, sk_sp<SkImage> image = {});
 
 // retained pixels named by guestBitmapKey in an image record; id zero is a
 // controller snapshot backed by the local compositor

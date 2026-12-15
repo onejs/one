@@ -15,7 +15,6 @@ import {
   nativeSkiaLayoutKey,
   type NativeSkiaInputs,
 } from '../closure/nativeSkia'
-import { iosFleetObjects } from './ios-fleet-objects'
 import { dependencyPaths, storedModule } from './store'
 
 const trees = [
@@ -108,12 +107,9 @@ export async function coreModule(input: {
     name,
     key,
     ['objects'],
-    async (directory, _previous, previousSiblings) => {
+    async (directory, _previous, previousSiblings, restored) => {
       const objects = input.requests.map(({ label }) => join(directory, label + '.o'))
-      const fleet = input.target.startsWith('ios-')
-        ? iosFleetObjects(directory, name, key)
-        : undefined
-      if (await fleet?.restore()) {
+      if (restored) {
         const missing = objects.find((object) => !existsSync(object))
         if (missing) throw new Error(`The iOS core archive is missing ${missing}`)
         return { objects }
@@ -242,7 +238,6 @@ export async function coreModule(input: {
           saveReceipt(label)
         }),
       )
-      await fleet?.publish()
       return { objects }
     },
   )

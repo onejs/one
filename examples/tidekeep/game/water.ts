@@ -80,7 +80,9 @@ export const oceanSurface = GPU.fn(
   let laceWidth = (0.051 + crest * 0.105 + wash * 0.057) * (0.69 + 0.62 * smoothstep(0.01, 0.22, grain));
   let bubbles = 1.0 - smoothstep(laceWidth - pixel * 0.38, laceWidth + 0.13 + pixel, lace);
   let liquidFilm = wash * (bubbles * 0.63 + crest * 0.32 + (1.0 - smoothstep(0.03, 0.17, grain)) * 0.10);
-  let froth = vec3f(0.35, 0.45, 0.43) + vec3f(0.35, 0.36, 0.33) * crest;
+  // foam is the lit water made bright, so it glows by day and falls dark with the night
+  let light = min(1.0, dot(color.rgb, vec3f(0.3, 0.6, 0.1)) * 6.0);
+  let froth = (vec3f(0.35, 0.45, 0.43) + vec3f(0.35, 0.36, 0.33) * crest) * (0.08 + 0.92 * light);
   return vec4f(mix(color.rgb, froth, min(0.89, liquidFilm)), color.a);
 }`.$uses({ coastDistance, shorePhase, foamLace })
 

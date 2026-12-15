@@ -50,18 +50,21 @@ export function createBunPlugin(
     )
   }
 
-  const plugin: BunPlugin = {
+  type Input = { path: string; importer: string; kind?: string }
+  type Source = Bun.OnLoadResultSourceCode
+  const plugin = {
     name: 'one-compiler',
-    setup(builder) {
-      const resolve = ({
-        path,
-        importer,
-        kind,
-      }: {
-        path: string
-        importer: string
-        kind?: string
-      }) => {
+    setup(builder: {
+      onLoad(
+        filter: Bun.PluginConstraints,
+        load: (args: { path: string }) => Source | Promise<Source>,
+      ): void
+      onResolve(
+        filter: Bun.PluginConstraints,
+        resolve: (args: Input) => Bun.OnResolveResult | undefined,
+      ): void
+    }) {
+      const resolve = ({ path, importer, kind }: Input) => {
         const importKind: ImportKind =
           kind === 'import-statement'
             ? 'import'
@@ -112,7 +115,7 @@ export function createBunPlugin(
         }
       }
     },
-  }
+  } satisfies BunPlugin
   function mapOutput(value: unknown, path: string) {
     const map = parseFlatSourceMap(value)
     const directory = dirname(resolve(path))
@@ -141,5 +144,10 @@ export function createBunPlugin(
     return output
   }
 
-  return { plugin, mapOutput, watchFiles, watchDirectories }
+  function forget(path: string) {
+    modules.delete(path)
+    watchFiles.delete(path)
+    watchDirectories.delete(path)
+  }
+  return { plugin, mapOutput, watchFiles, watchDirectories, forget }
 }

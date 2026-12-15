@@ -44,6 +44,7 @@
 #include "../paint/boundary_policy.h"
 #include "../paint/paint_facts.h"
 #include "../paint/paint_values.h"
+#include "texture_mips.h"
 #include "../scene_table.h"
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkData.h"
@@ -66,7 +67,7 @@ extern "C" __attribute__((weak)) void peach_compositor_mark_surface_dirty(
     uint32_t surface, int slot);
 extern "C" void peach_image_invalidate_retained(int slot);
 extern "C" __attribute__((weak)) SkImage* peach_gpu_bridge_pixel_image(
-    const uint8_t* pixels, uint32_t width, uint32_t height, int opaque);
+    const uint8_t* pixels, uint32_t width, uint32_t height, int opaque, bool mipmapped);
 extern "C" __attribute__((weak)) SkImage* peach_gpu_bridge_texture_image(
     void* texture, uint32_t width, uint32_t height);
 namespace peach_image {
@@ -629,6 +630,20 @@ void forget_webview_watch(int slot) {
 }  // namespace
 
 namespace {
+sk_sp<SkImage> decodedPixelImage(const uint8_t* bytes, uint32_t length, uint32_t width,
+                                uint32_t height, bool opaque, bool mipmapped) {
+  if (uint64_t(width) * height * 4 != length) return nullptr;
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+  if (peach_gpu_bridge_pixel_image) {
+    if (auto* image = peach_gpu_bridge_pixel_image(bytes, width, height, opaque, mipmapped))
+      return sk_sp<SkImage>(image);
+  }
+#endif
+  const auto info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
+      opaque ? kOpaque_SkAlphaType : kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
+  return SkImages::RasterFromData(info, SkData::MakeWithCopy(bytes, length), info.minRowBytes());
+}
+
 sk_sp<SkImage> decodeStaticImage(const uint8_t* bytes, size_t length) {
     if (!bytes || !length || length > peach_uikit::kMaxBytes) return nullptr;
     const auto fits = [](double width, double height) {
@@ -723,7 +738,9 @@ void cacheRemoteSceneImage(const std::string& key, SkImage& image) {
     }
   }
   const double pixels = alias ? 0.0 : double(image.width()) * image.height();
-  cache().cache_insert(key, pixels * 4, pixels, false, 1, false, 0, &image,
+  const auto bytes = alias ? 0 : peach::image::rgbaTextureBytes(
+      image.width(), image.height(), image.hasMipmaps());
+  cache().cache_insert(key, bytes, pixels, false, 1, false, 0, &image,
       image_kit_version, false, image.width());
   flush_detached_images();
   if (!uri.empty()) {
@@ -779,7 +796,7 @@ bool upgradeSharedRaster(const std::string& key, const uint8_t* pixels, uint32_t
   const auto uri = sharedRasterUri(key);
   if (uri.empty() || uint64_t(width) * height * 4 != length || !peach_gpu_bridge_pixel_image)
     return false;
-  const sk_sp<SkImage> image(peach_gpu_bridge_pixel_image(pixels, width, height, opaque));
+  const sk_sp<SkImage> image(peach_gpu_bridge_pixel_image(pixels, width, height, opaque, true));
   if (!image) return false;
   std::vector<std::string> targets;
   if (const auto held = sharedRasterKeys.find(std::string(uri)); held != sharedRasterKeys.end()) {
@@ -891,15 +908,7 @@ int peach_image::installRemoteSceneImage(const std::string& key, const uint8_t* 
     image = heldSharedRaster(key);
     if (!image) image = decodeSharedRaster(bytes, length);
   } else if (width && height) {
-    const uint64_t size = uint64_t(width) * height * 4;
-    if (size != length) return false;
-    if (peach_gpu_bridge_pixel_image)
-      image.reset(peach_gpu_bridge_pixel_image(bytes, width, height, opaque));
-    if (!image) {
-      const auto info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
-          opaque ? kOpaque_SkAlphaType : kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
-      image = SkImages::RasterFromData(info, SkData::MakeWithCopy(bytes, length), info.minRowBytes());
-    }
+    image = decodedPixelImage(bytes, length, width, height, opaque, true);
   } else {
     image = decodeStaticImage(bytes, length);
   }
@@ -1431,8 +1440,8 @@ EMSCRIPTEN_KEEPALIVE int peach_image_drop_pending(const uint8_t* key) { return c
 EMSCRIPTEN_KEEPALIVE void peach_image_cache_insert(const uint8_t* bytes) {
   const auto input = peach::value::decode(bytes);
   auto* image = reinterpret_cast<SkImage*>(static_cast<uintptr_t>(input["image"].number));
-  const double pixels = static_cast<double>(image->width()) * image->height(), base = pixels * 4;
-  const double size = input["mipmapped"].truthy() ? std::round(base * 1.33) : base;
+  const double pixels = static_cast<double>(image->width()) * image->height();
+  const auto size = peach::image::rgbaTextureBytes(image->width(), image->height(), input["mipmapped"].truthy());
   cache().cache_insert(input["key"].text, size, pixels, input["hasScale"].truthy(), input["scale"].number,
       input["retained"].truthy(), input["retainedBytes"].number, image, input["version"].number,
       input["scalePresent"].truthy(), input["intrinsicWidth"].number);
@@ -1876,16 +1885,7 @@ bool installNativeLiveFrame(std::string_view channel, const uint8_t* bytes, uint
                             void (*damage)(void*, int slot), void* context) {
   sk_sp<SkImage> image;
   if (length && width && height) {
-    if (uint64_t(width) * height * 4 != length) return false;
-#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
-    if (peach_gpu_bridge_pixel_image)
-      image.reset(peach_gpu_bridge_pixel_image(bytes, width, height, opaque));
-#endif
-    if (!image) {
-      const auto info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
-          opaque ? kOpaque_SkAlphaType : kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
-      image = SkImages::RasterFromData(info, SkData::MakeWithCopy(bytes, length), info.minRowBytes());
-    }
+    image = decodedPixelImage(bytes, length, width, height, opaque, false);
   } else if (length) {
     image = decodeStaticImage(bytes, length);
   }

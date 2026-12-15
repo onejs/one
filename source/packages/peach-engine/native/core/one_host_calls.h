@@ -1,6 +1,7 @@
 #pragma once
 
 #include "peach_core.h"
+#include "services/service_value.h"
 #include <array>
 #include <optional>
 #include <string>
@@ -40,6 +41,8 @@ enum Op : uint32_t {
   kGestureScrollOffset = 25,
   kGestureScrollHold = 26,
   kGestureScrollRelease = 27,
+  kConfigureAndroidStack = 28,
+  kPresentationBack = 29,
 };
 
 enum class NotificationKind : uint8_t {
@@ -49,9 +52,13 @@ enum class NotificationKind : uint8_t {
   kVirtualView = 3,
   kMeasure = 4,
   kAppleAlertResult = 5,
-  kReservedRegions = 6,
+  // a container node's event, delivered to the guest as peachContainerEvent
+  kContainerEvent = 6,
 };
 
+// a container event the guest receives as peachContainerEvent
+void containerEvent(peach_surface surface, peach_node node, std::string event,
+                    peach::services::Value payload);
 void completeAppleAlert(peach_surface surface, uint64_t requestId, uint32_t buttonIndex,
                         std::string key, std::vector<std::string> fields);
 void finishLayoutPass();

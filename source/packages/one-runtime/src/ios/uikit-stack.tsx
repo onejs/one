@@ -62,9 +62,11 @@ type TextStyle =
 type ViewStyle = OneViewStyle<ColorValue> | { backgroundColor?: ColorValue }
 type Options = UIKitStackOptions<ColorValue, TextStyle, ViewStyle>
 type StackHeaderItem = HeaderItem<ColorValue, TextStyle>
+type SafeAreaInsets = { top: number; right: number; bottom: number; left: number }
 
 // the route's own native node, for a native handle rendered beside its content
 export const UIKitRouteHost = createContext<RefObject<PeachInstance | null> | null>(null)
+const NoInsets = createContext<SafeAreaInsets | null>(null)
 
 interface Descriptor {
   route: { key: string; name: string }
@@ -102,6 +104,9 @@ type HeaderMetrics = {
 export interface StackChrome {
   height: Context<number | undefined>
   shown: Context<boolean>
+  // the router's safe-area insets, which a route below an opaque header reports
+  // without the top it already pads, as a view below an opaque bar does in uikit
+  insets?: Context<SafeAreaInsets | null>
   nativeDefaults?: boolean
   animation?: ComponentType<{ height: number; children: ReactNode }>
   initialHeight(metrics: HeaderMetrics): number
@@ -566,6 +571,12 @@ function Route({
     flushBindings(core)
     return remove
   }, [topInset])
+  const Insets = chrome.insets ?? NoInsets
+  const parentInsets = useContext(Insets)
+  const insets = useMemo(
+    () => (topInset && parentInsets ? { ...parentInsets, top: 0 } : parentInsets),
+    [topInset, parentInsets],
+  )
   const { colors } = appearance
   const contentStyle = flattenStyleObject<NonNullable<ViewStyle>>(
     descriptor.options.contentStyle,
@@ -579,9 +590,11 @@ function Route({
       active={effectsActive}
       fill={descriptor.options.sheetAllowedDetents !== 'fitToContents'}
     >
-      <HeaderHeight value={resolvedHeight}>
-        <NativeZoomContext value={zoomContext}>{descriptor.render()}</NativeZoomContext>
-      </HeaderHeight>
+      <Insets value={insets}>
+        <HeaderHeight value={resolvedHeight}>
+          <NativeZoomContext value={zoomContext}>{descriptor.render()}</NativeZoomContext>
+        </HeaderHeight>
+      </Insets>
     </UIKitRouteActivity>
   )
   return (

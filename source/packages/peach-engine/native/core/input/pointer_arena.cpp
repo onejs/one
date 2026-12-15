@@ -1,4 +1,5 @@
 #include "pointer_arena.h"
+#include "../../paint/portal_frame.h"
 
 #include "scroll_geometry.h"
 
@@ -36,7 +37,10 @@ bool point_in_parent(int slot, double& x, double& y) {
   const int projected = peach_paint::cssPaintParent(slot);
   const int parent = projected >= 0 ? projected : ints(slot)[kParent];
   if (parent < 0) return true;
-  if (!point_in_slot(parent, x, y)) return false;
+  // a portal over the app sits in window coordinates, as the hit test places it
+  if (!(peach_portals::overAppPortal(parent) ? unprojectBoxPoint(parent, x, y)
+                                             : point_in_slot(parent, x, y)))
+    return false;
   const auto* d = doubles(parent);
   x += d[kScrollX];
   y += d[kScrollY];
@@ -509,6 +513,8 @@ gesture::Frame scene_frame(int slot) {
     const bool shown = ints(parent)[kFlags] & kPresentedBox;
     frame.left += p[shown ? kPresentedX : kX] + p[kTranslateX] - p[kScrollX];
     frame.top += p[shown ? kPresentedY : kY] + p[kTranslateY] - p[kScrollY];
+    // a portal over the app sits in window coordinates, as the hit test places it
+    if (peach_portals::overAppPortal(parent)) break;
     at = parent;
   }
   return frame;

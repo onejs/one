@@ -6,3 +6,10 @@ export const bunExecutable = process.execPath
 export function bunEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   return { ...env, BUN_BE_BUN: '1' }
 }
+
+// the linker needs the same embedded framework filesystem as the dev server.
+if (process.send && process.argv[2] === 'one:dev-ssr') {
+  const { linkDevSsr } = await import('./devSsrLink')
+  await linkDevSsr()
+  process.exit(0)
+}

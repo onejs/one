@@ -866,6 +866,8 @@ inline MaterialOffsets buildMaterialOffsets(const SkRuntimeEffect* material) {
     o.raster.halfSize = o.halfSize;
     o.raster.radius = off("radius");
     o.raster.px = off("px");
+    o.raster.arrowBase = off("arrowBase");
+    o.raster.arrowProfile = off("arrowProfile");
     o.raster.cornerRadii = off("cornerRadii");
     o.raster.groupCount = o.groupCount;
     o.raster.groupSpacing = o.groupSpacing;
@@ -1828,17 +1830,10 @@ public:
         moving_ = divisor > 1;
         if (!backdrop) return true;
 
-#if !defined(SK_GRAPHITE)
-        // RasterResults runs zlib::compress2 on the backdrop and destination; skip it when
-        // the compiled c++ raster evaluator handles the draw directly (faster than zlib).
-#if PEACH_CPU_GLASS_RASTER
-        const bool usesCppRaster = in[kInShapeArrow] == 0;
-#else
-        constexpr bool usesCppRaster = false;
-#endif
+#if !defined(SK_GRAPHITE) && !PEACH_CPU_GLASS_RASTER
         RasterResults::Pending pending;
         auto match = RasterResults::Match::fresh;
-        if (!moving_ && !usesCppRaster) {
+        if (!moving_) {
             SkRect area = rectAt(in + kInMaterialRect);
             area.join(rectAt(in + kInLayerRect));
             const size_t used = kInValues + total + outerCount + glowSize;
@@ -2036,7 +2031,7 @@ public:
                 }
             }
 #if PEACH_CPU_GLASS_RASTER
-            if (usesCppRaster) {
+            {
                 const bool hasGlow = glowCount != 0;
                 const double* glow = in + kInValues + total + outerCount;
                 const raster_eval::GlassDrawArgs drawArgs{
@@ -2125,7 +2120,7 @@ public:
             return true;
         };
         const bool result = raster();
-#if !defined(SK_GRAPHITE)
+#if !defined(SK_GRAPHITE) && !PEACH_CPU_GLASS_RASTER
         if (result && match == RasterResults::Match::miss)
             raster_.store(canvas, std::move(pending));
 #endif

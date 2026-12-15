@@ -1,6 +1,8 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { bunExecutable, bunEnvironment } from '@one/bundler/bun-process'
+import { scanStylesheet } from '@one/bundler/css-syntax'
+import { parseSync, visitorKeys } from '@one/bundler/oxc'
 import { sourceLoader } from '@one/bundler/pipeline'
 import {
   loadOneOptions,
@@ -10,21 +12,15 @@ import {
 } from '@one/bundler/project-options'
 import { reactCompiler } from '@one/bundler/react-compiler'
 import { writeTypedRoutes } from '@one/bundler/typed-routes'
-import { platformSuffixes } from '@one/route-manifest'
-import { checkStylesheet } from './css'
 import {
-  checkImport,
-  checkJavaScript,
-  includesTarget,
-  platformOf,
-  sourceFile,
-  type ModuleInfo,
-} from './javascript'
-import type { Diagnostic, Fix, Report, Target } from './types'
+  checkSources,
+  ignored,
+  insideNestedProject,
+  isCheckFile,
+  nestedProjectFiles,
+} from './sources'
+import type { Diagnostic, Report, Target } from './types'
 
-const ignored = new Set(['node_modules', 'dist', 'build', 'out', 'coverage', 'vendor'])
-const platformFiles =
-  /\.(?:web|native|desktop|ios|android|macos|linux|windows)(?=\.[cm]?[jt]sx?$|$)/
 type Options = {
   root: string
   target?: string
@@ -43,63 +39,14 @@ function filesAt(root: string) {
       if (
         entry.isDirectory() &&
         !ignored.has(entry.name) &&
-        !['one.config.ts', 'vite.config.ts'].some((config) =>
-          existsSync(join(root, path, config)),
-        )
+        !nestedProjectFiles.some((config) => existsSync(join(root, path, config)))
       )
         visit(path)
-      if (!entry.isFile() || /\.(?:d|test|spec)\.[cm]?[jt]sx?$/.test(entry.name)) continue
-      if (sourceFile.test(path) || path.endsWith('.css')) files.push(path)
+      if (entry.isFile() && isCheckFile(path)) files.push(path)
     }
   }
   visit('')
   return files.sort()
-}
-
-function reportFor(file: string, source: string, diagnostics: Diagnostic[]): Report {
-  const lineStarts = [0]
-  for (
-    let length = source.indexOf('\n');
-    length !== -1;
-    length = source.indexOf('\n', length + 1)
-  )
-    lineStarts.push(length + 1)
-  return (
-    code,
-    offset,
-    message,
-    hint,
-    fix,
-    severity = code.startsWith('perf-') ? 'warning' : 'error',
-  ) => {
-    let low = 0
-    let high = lineStarts.length
-    while (low + 1 < high) {
-      const mid = (low + high) >>> 1
-      if (lineStarts[mid]! > offset) high = mid
-      else low = mid
-    }
-    diagnostics.push({
-      code,
-      severity,
-      file,
-      line: low + 1,
-      column: offset - lineStarts[low]! + 1,
-      message,
-      hint,
-      fix,
-    })
-  }
-}
-
-function applyFixes(source: string, fixes: Fix[]) {
-  let end = source.length
-  for (const fix of fixes.sort((a, b) => b.start - a.start)) {
-    if (fix.end > end) continue
-    source = source.slice(0, fix.start) + fix.text + source.slice(fix.end)
-    end = fix.start
-  }
-  return source
 }
 
 function targetOf(target = 'all'): Target | 'all' {
@@ -118,30 +65,6 @@ function targetOf(target = 'all'): Target | 'all' {
       throw new Error(
         '--target must be all, shared, web, native, ios, android, macos, linux or windows',
       )
-  }
-}
-
-function findModule(
-  files: ReadonlyMap<string, ModuleInfo>,
-  from: string,
-  specifier: string,
-  target: Target | 'all',
-) {
-  if (!specifier.startsWith('.')) return
-  const path = relative('.', resolve(dirname(from), specifier))
-  for (const candidate of [path, path.replace(/\.[cm]?jsx?$/, ''), join(path, 'index')]) {
-    const direct = files.get(candidate)
-    if (direct) return direct
-    const platform =
-      platformOf(from) ?? (target !== 'all' && target !== 'shared' ? target : undefined)
-    for (const suffix of [
-      ...(platform ? platformSuffixes(platform).map((value) => '.' + value) : []),
-      '',
-    ])
-      for (const extension of ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx']) {
-        const resolved = files.get(candidate + suffix + extension)
-        if (resolved) return resolved
-      }
   }
 }
 
@@ -206,7 +129,12 @@ async function readTypeDiagnostics(root: string, target: Target | 'all') {
       const [, file, line, column, code, message] = match
       const rel = file ? relative(root, resolve(root, file)) : relative(root, config)
       // skip framework/dependency source diagnostics outside the checked app root
-      if (rel.startsWith('..') || rel.startsWith('node_modules/')) continue
+      if (
+        rel.startsWith('..') ||
+        rel.startsWith('node_modules/') ||
+        insideNestedProject(rel, (path) => existsSync(join(root, path)))
+      )
+        continue
       last = {
         code: code!,
         severity: 'error',
@@ -236,7 +164,7 @@ export type CheckResult = {
   diagnostics: Diagnostic[]
 }
 
-async function checkSources(
+async function checkProjectSources(
   options: Omit<Options, 'format'>,
   target: Target | 'all',
   document: string | undefined,
@@ -244,8 +172,6 @@ async function checkSources(
   compilerTarget: Exclude<Target, 'shared' | 'native'> | undefined,
 ) {
   const { root } = options
-  const diagnostics: Diagnostic[] = []
-  const modules = new Map<string, ModuleInfo>()
   const reports = new Map<string, Report>()
   const compiler =
     options.reactCompiler && compilerTarget
@@ -265,103 +191,37 @@ async function checkSources(
           },
         ).transform
       : undefined
-  let fixed = 0
-  const files = filesAt(root)
-  const variantStems = new Set(
-    files.filter((file) => platformOf(file)).map((file) => file.replace(sourceFile, '')),
-  )
-  const nativeFallbacks = new Set(
-    files
-      .filter((file) => /\.native\.[cm]?[jt]sx?$/.test(file))
-      .map((file) => file.replace(platformFiles, '').replace(sourceFile, '')),
-  )
-  for (const file of files) {
-    const stem = file.replace(sourceFile, '')
-    const filePlatform = platformOf(file)
-    if (target !== 'all' && target !== 'shared') {
-      const suffixes = platformSuffixes(target)
-      const rank = filePlatform ? suffixes.indexOf(filePlatform) : suffixes.length
-      if (
-        rank >= 0 &&
-        suffixes
-          .slice(0, rank)
-          .some((suffix) =>
-            variantStems.has(stem.replace(platformFiles, '') + '.' + suffix),
-          )
-      )
-        continue
-    }
-    const browserFallback =
-      file === document ||
-      /(?:^|\/)\+html\.[cm]?[jt]sx?$/.test(file) ||
-      (!filePlatform && nativeFallbacks.has(stem))
-    const platform = browserFallback
-      ? 'web'
-      : platformOf(file.endsWith('.css') ? file.slice(0, -4) : file)
-    if (!includesTarget(target, platform)) continue
-    const path = join(root, file)
-    let source = readFileSync(path, 'utf8')
-    const start = diagnostics.length
-    let report = reportFor(file, source, diagnostics)
-    if (file.endsWith('.css')) {
-      if (target !== 'web' && platform !== 'web')
-        checkStylesheet(source, 0, report, platform === undefined)
-      continue
-    }
-    let module = checkJavaScript(file, source, target, report, platform)
-    if (options.fix) {
-      const fixes = diagnostics.slice(start).flatMap(({ fix }) => (fix ? [fix] : []))
-      if (fixes.length) {
-        const updated = applyFixes(source, fixes)
-        if (readFileSync(path, 'utf8') !== source)
-          throw new Error(`File changed while applying fixes: ${file}`)
-        writeFileSync(path, updated)
-        fixed += fixes.length
-        diagnostics.length = start
-        report = reportFor(file, updated, diagnostics)
-        module = checkJavaScript(file, updated, target, report, platform)
-        source = updated
-      }
-    }
-    if (module) {
-      modules.set(file, module)
-      reports.set(path, report)
-      if (
-        compiler &&
-        compilerTarget &&
-        module.boundary !== 'server' &&
-        compiler.filter.test(path)
-      ) {
-        const loader = sourceLoader(path)
-        if (loader)
-          await compiler.run(
-            { contents: source, loader },
-            path,
-            {
-              name: compilerTarget,
-              platform: compilerTarget,
-              mode: 'production',
-              consumer: 'client',
-            },
-            'file',
-          )
-      }
-    }
-  }
-  for (const [file, origin] of modules) {
-    const report = reports.get(join(root, file))!
-    for (const edge of origin.imports)
-      checkImport(
-        file,
-        origin,
-        edge,
-        findModule(modules, file, edge.name, target),
-        target,
-        report,
-      )
-  }
-
-  return { fixed, diagnostics }
+  return checkSources({
+    files: filesAt(root),
+    target,
+    document,
+    parsers: { parseSync, visitorKeys, scanStylesheet },
+    read: (file) => readFileSync(join(root, file), 'utf8'),
+    write: options.fix
+      ? (file, source) => writeFileSync(join(root, file), source)
+      : undefined,
+    compile:
+      compiler && compilerTarget
+        ? async (file, source, report) => {
+            const path = join(root, file)
+            if (!compiler.filter.test(path)) return
+            reports.set(path, report)
+            const loader = sourceLoader(path)
+            if (loader)
+              await compiler.run(
+                { contents: source, loader },
+                path,
+                {
+                  name: compilerTarget,
+                  platform: compilerTarget,
+                  mode: 'production',
+                  consumer: 'client',
+                },
+                'file',
+              )
+          }
+        : undefined,
+  })
 }
 
 export async function checkProject(
@@ -384,7 +244,8 @@ export async function checkProject(
   const document = manifest.document
     ? relative(root, resolve(projectRoutes.directory, manifest.document))
     : undefined
-  const check = () => checkSources(options, target, document, oneOptions, compilerTarget)
+  const check = () =>
+    checkProjectSources(options, target, document, oneOptions, compilerTarget)
   const declareRoutes = () =>
     writeTypedRoutes({
       root,

@@ -1,4 +1,5 @@
 #include "permission_types.h"
+#include "android_permissions.h"
 
 namespace peach::services {
 namespace {
@@ -31,31 +32,6 @@ const Catalog catalog[] = {
   {"siri", "Siri", 10, false, 0, "binary"},
   {"speech-recognition", "Speech Recognition", 10, false, 0, "binary"},
 };
-struct Android {
-  const char* kind;
-  const char* preferred;
-  std::vector<std::string> aliases, canonical;
-};
-const Android android[] = {
-  {"bluetooth", "android.permission.BLUETOOTH_CONNECT", {"android.permission.BLUETOOTH_ADVERTISE", "android.permission.BLUETOOTH_SCAN"}, {}},
-  {"calendars", "android.permission.READ_CALENDAR", {"android.permission.WRITE_CALENDAR"}, {"reminders"}},
-  {"camera", "android.permission.CAMERA", {}, {}},
-  {"contacts", "android.permission.READ_CONTACTS", {"android.permission.WRITE_CONTACTS", "android.permission.GET_ACCOUNTS"}, {}},
-  {"local-network", "android.permission.NEARBY_WIFI_DEVICES", {}, {}},
-  {"location-always", "android.permission.ACCESS_BACKGROUND_LOCATION", {}, {}},
-  {"location-when-in-use", "android.permission.ACCESS_FINE_LOCATION", {"android.permission.ACCESS_COARSE_LOCATION"}, {}},
-  {"media-library", "android.permission.READ_MEDIA_AUDIO", {}, {}},
-  {"microphone", "android.permission.RECORD_AUDIO", {}, {"speech-recognition"}},
-  {"motion", "android.permission.ACTIVITY_RECOGNITION", {"android.permission.BODY_SENSORS", "android.permission.BODY_SENSORS_BACKGROUND"}, {}},
-  {"notifications", "android.permission.POST_NOTIFICATIONS", {}, {}},
-  {"photo-library", "android.permission.READ_MEDIA_IMAGES", {"android.permission.READ_MEDIA_VIDEO", "android.permission.READ_MEDIA_VISUAL_USER_SELECTED", "android.permission.READ_EXTERNAL_STORAGE"}, {}},
-  {"photo-library-add-only", "android.permission.WRITE_EXTERNAL_STORAGE", {}, {}},
-};
-const Android* androidEntry(const std::string& kind) {
-  for (const auto& row : android)
-    if (kind == row.kind || std::find(row.canonical.begin(), row.canonical.end(), kind) != row.canonical.end()) return &row;
-  return nullptr;
-}
 }
 const Value& permissionCatalog() {
   static const auto value = [] {
@@ -128,9 +104,9 @@ double maximumPermissionRevision(const Value& rows) {
   return result;
 }
 Value permissionRowsForApp(const Value& rows, const std::string& app) { auto result = Value::array(); for (const auto& row : rows.items) if (row.get("appId").text == app) result.items.push_back(row); return result; }
-Value androidKinds() { auto result = Value::array(); for (const auto& row : android) result.items.push_back(row.kind); return result; }
+Value androidKinds() { auto result = Value::array(); for (const auto& row : androidPermissions) result.items.push_back(row.kind); return result; }
 Value androidPermissionKind(const std::string& name) {
-  for (const auto& row : android) if (name == row.preferred || std::find(row.aliases.begin(), row.aliases.end(), name) != row.aliases.end()) return Value(row.kind);
+  for (const auto& row : androidPermissions) if (name == row.preferred || std::find(row.aliases.begin(), row.aliases.end(), name) != row.aliases.end()) return Value(row.kind);
   return Value::null();
 }
 Value androidRuntimeKind(const std::string& kind) { const auto entry = androidEntry(kind); return entry ? Value(entry->kind) : Value::null(); }

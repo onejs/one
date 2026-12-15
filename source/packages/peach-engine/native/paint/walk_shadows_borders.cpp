@@ -1898,14 +1898,8 @@ extern "C" int peach_scene_build_blend(
         return bits | kPaintBlendLayer | (kPaintBlendRuntime << kPaintBlendShift);
     }
     if (backdrop.plus) {
-        const int appearance = flags & 16 ? 4 : 0;
-        const auto& colors = backdrop.vibrancyColors;
-        const float uniforms[7] = {
-            static_cast<float>(colors[appearance]), static_cast<float>(colors[appearance + 1]),
-            static_cast<float>(colors[appearance + 2]), static_cast<float>(colors[8 + appearance]),
-            static_cast<float>(colors[9 + appearance]), static_cast<float>(colors[10 + appearance]),
-            !(backdrop.plusColors & 2) ? -1.0f : !(backdrop.plusColors & 1) ? 2.0f : 0.488f};
-        setBlender(blendEffect(3), SkData::MakeWithCopy(uniforms, sizeof(uniforms)));
+        const auto uniforms = backdrop.plusUniforms((flags & 16) != 0);
+        setBlender(blendEffect(3), SkData::MakeWithCopy(uniforms.data(), uniforms.size() * sizeof(float)));
         return bits | kPaintBlendLayer | (kPaintBlendRuntime << kPaintBlendShift);
     }
     if (backdrop.matrix) {

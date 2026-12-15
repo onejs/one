@@ -109,11 +109,14 @@ void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
 #endif
     if (!numeric) {
         if (record.backing) {
-            canvas->drawImageRect(record.backing->image,
-                    SkRect::MakeXYWH(static_cast<float>(x), static_cast<float>(y),
-                                     static_cast<float>(record.backing->image->width() / record.dpr),
-                                     static_cast<float>(record.backing->image->height() / record.dpr)),
-                    SkSamplingOptions(SkFilterMode::kLinear), nullptr);
+            // sample in backing coordinates so a fractional translation keeps the same phase across the line.
+            const auto& image = record.backing->image;
+            const auto rect = SkRect::MakeXYWH(x, y, image->width() / record.dpr, image->height() / record.dpr);
+            const auto local = SkMatrix::RectToRectOrIdentity(SkRect::Make(image->dimensions()), rect);
+            SkPaint paint;
+            paint.setShader(image->makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
+                                             SkSamplingOptions(SkFilterMode::kLinear), &local));
+            canvas->drawRect(rect, paint);
         } else {
             const bool local = std::isfinite(record.localBaselineY);
             SkAutoCanvasRestore restore(canvas, local);

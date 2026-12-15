@@ -19,6 +19,7 @@ import type { NavigationTransition, TransitionBlocker } from './blockerTypes'
 import type { NavigationTarget, SearchUpdate } from './navigationLocation'
 import type { RouteModuleCache } from './routeModules'
 import type { RouteModule } from '@one/route-manifest'
+import type { InitialRouteData } from '@one/route-manifest/loaders'
 
 export type { NavigationTarget, SearchUpdate } from './navigationLocation'
 export type ScrollPolicy = boolean | 'restore'
@@ -278,8 +279,8 @@ export class Navigation {
       location: Location,
     ) => string | undefined | Promise<string | undefined>,
     private readonly modules?: RouteModuleCache,
-    initialPage?: string,
-    session = new NavigationSession(manifest, href, initialHistory, initialPage),
+    initial?: InitialRouteData,
+    session = new NavigationSession(manifest, href, initialHistory, initial),
   ) {
     this.#session = session
     for (const route of manifest.pages) {

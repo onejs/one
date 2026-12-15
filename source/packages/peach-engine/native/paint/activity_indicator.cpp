@@ -62,10 +62,10 @@ struct Petal {
 
 // ios 27 draws the same teeth in every frame, stopped or spinning: 2 by 4pt on
 // the 14pt wheel (SwiftUI small and mini), 8/3 by 20/3pt on the 20pt medium, and
-// 5 by 12pt on the 35pt wheel the 37pt large image draws at its origin
+// 15 by 38 pixels at 3x on the 35pt wheel in the 37pt large image
 Petal petal(double dim) {
   const double wheelDim = dim > 20 ? dim * (35.0 / 37.0) : dim;
-  const double length = dim > 20 ? dim * (12.0 / 37.0) : dim < 20 ? dim * (2.0 / 7.0) : dim / 3;
+  const double length = dim > 20 ? dim * (38.0 / 111.0) : dim < 20 ? dim * (2.0 / 7.0) : dim / 3;
   const double width = dim > 20 ? dim * (5.0 / 37.0) : dim < 20 ? dim / 7 : dim * (2.0 / 15.0);
   return {length, width, width / 2, wheelDim / 2 - length, wheelDim};
 }
@@ -167,7 +167,7 @@ void setPaint(int slot, const peach_paint::PaintValue& style) {
   if (paint.animating && !animating)
     paint.heldFrame = paint.presentedFrame >= 0 ? paint.presentedFrame : paint.heldFrame;
   if (animatingChanged) {
-    paint.start = NAN;
+    paint.start = animating && !android ? style.get("start").numericValue() : NAN;
     if (android) paint.heldFrame = 0;
   }
   paint.animating = animating;
@@ -254,7 +254,7 @@ void advancePaint(double now, const std::function<void(int)>& repaint) {
 void drawPaint(int slot, SkCanvas* canvas, double x, double y, double width, double height,
                double now, bool dark) {
   auto& paint = paints.at(slot);
-  if (paint.animating && !std::isfinite(paint.start)) paint.start = now;
+  if (paint.android && !std::isfinite(paint.start)) paint.start = now;
   // a React Native host's UIActivityIndicatorView centers its wheel on whole points
   if (paint.centers) {
     x += std::floor((width - paint.dim) / 2);

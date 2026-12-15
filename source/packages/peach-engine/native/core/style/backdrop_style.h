@@ -19,6 +19,13 @@ struct BackdropRecord {
   int legacy = 0, plusColors = 0, warp = 0;
   bool warpReadsBackdrop() const { return warp == 2; }
   std::array<double, 16> vibrancyColors = {};
+  std::array<float, 7> plusUniforms(bool dark) const {
+    const int i = dark ? 4 : 0;
+    const auto& c = vibrancyColors;
+    return {static_cast<float>(c[i]), static_cast<float>(c[i + 1]), static_cast<float>(c[i + 2]),
+            static_cast<float>(c[i + 8]), static_cast<float>(c[i + 9]), static_cast<float>(c[i + 10]),
+            !(plusColors & 2) ? -1.0f : !(plusColors & 1) ? 2.0f : 0.488f};
+  }
   // a CAColorMatrix's r, g and b rows (four weights and a bias each); the
   // blender keeps the backdrop's alpha, so a style's alpha row is not read
   std::array<double, 15> colorMatrix = {};

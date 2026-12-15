@@ -64,7 +64,6 @@ export function View({
   const [presented, setPresented] = useState(false)
   const rendererRef = useRef<Renderer | null>(null)
   const nativeSceneRef = useRef<NativeScene | null>(null)
-  const latest = useRef({ onFrame, onReady, onError, present })
   const cameraKey = Array.isArray(cameras) ? cameras.join(',') : String(cameras)
   const nativeCameraList = useMemo(() => {
     const ids = new Uint32Array(64)
@@ -120,6 +119,12 @@ export function View({
     ],
   )
   const qualityRef = useRef(resolvedQuality)
+  // browser draws share frameDue with the simulation. an independent native
+  // display link should draw capped scenes when each tick publishes settings.
+  const drawOnDemand =
+    present === 'on-demand' ||
+    (frameRate !== 'display' && !!globalThis.__peachStartWorldRenderer)
+  const latest = useRef({ onFrame, onReady, onError, present, drawOnDemand })
   const backingRef = useRef({
     width: 0,
     height: 0,
@@ -130,15 +135,15 @@ export function View({
   })
 
   useLayoutEffect(() => {
-    latest.current = { onFrame, onReady, onError, present }
+    latest.current = { onFrame, onReady, onError, present, drawOnDemand }
   })
 
   useLayoutEffect(() => {
     nativeCameraListRef.current = nativeCameraList
     qualityRef.current = resolvedQuality
-    nativeSceneRef.current?.(10, present === 'on-demand')
+    nativeSceneRef.current?.(10, drawOnDemand)
     world.requestRender()
-  }, [world, nativeCameraList, resolvedQuality, present])
+  }, [world, nativeCameraList, resolvedQuality, present, drawOnDemand])
 
   useLayoutEffect(() => {
     const element = canvas.current
@@ -231,12 +236,12 @@ export function View({
       if (due) nextFrame = (time - nextFrame > interval / 4 ? time : nextFrame) + interval
       return due
     }
-    void prepareScene(element, world, frameDue)
-      .then(async (mount) => {
+    void Promise.all([prepareScene(element, world, frameDue), Renderer.requestDevice()])
+      .then(async ([mount, device]) => {
         if (!live) return
         world.advance(0)
         world.consumeRenderDirty()
-        const scene = await Renderer.create(world, qualityRef.current)
+        const scene = await Renderer.create(world, device, qualityRef.current)
         if (!live) return scene.dispose()
         let player: NativeScene
         try {
@@ -250,7 +255,7 @@ export function View({
         nativeScene = nativeSceneRef.current = player
         unbindCameraReader = bindSceneCameraReader(world, player)
         const readInput = sceneHooks.native?.(world, inputListeners.signal)
-        player(10, latest.current.present === 'on-demand')
+        player(10, latest.current.drawOnDemand)
         const settingsBuf = new Float32Array(6)
         let labels = new Map<number, string>()
         const pushSettings = (acknowledged: boolean) => {
@@ -356,6 +361,8 @@ export function View({
             live &&
             (latest.current.present === 'on-demand' || world.paused) &&
             !world.needsFrame &&
+            // synchronous asset requests leave no load completion to wake the readiness check.
+            (readiness !== 'waiting' || !requested?.length) &&
             armWake()
           ) {
             frame = undefined

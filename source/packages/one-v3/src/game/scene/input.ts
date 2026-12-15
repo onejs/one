@@ -158,6 +158,8 @@ export type OrbitControlsOptions = {
   radiusRange?: [number, number]
   rotateSpeed?: number
   zoomSpeed?: number
+  /** radians per second the camera circles its target while nobody is dragging */
+  autoRotate?: number
 }
 
 export function orbitControls(
@@ -172,6 +174,7 @@ export function orbitControls(
     const radiusRange: [number, number] = options.radiusRange ?? [2, 120]
     const rotateSpeed = options.rotateSpeed ?? 1
     const zoomSpeed = options.zoomSpeed ?? 1
+    const autoRotate = options.autoRotate ?? 0
 
     // initialize spherical state from options or current camera transform
     let azimuth = options.azimuth ?? 0.6
@@ -319,6 +322,11 @@ export function orbitControls(
           polar = nextPolar
           if (Math.abs(spinAzimuth) < 0.02) spinAzimuth = 0
           if (Math.abs(spinPolar) < 0.02) spinPolar = 0
+          moved = true
+        }
+
+        if (autoRotate && pointers.size === 0) {
+          azimuth += autoRotate * dt
           moved = true
         }
 

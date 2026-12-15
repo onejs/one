@@ -275,7 +275,7 @@ class ShellScrollInput {
   void handler_done(Handler& handler);
   HandlerRef pointer_handler(int surface, double pointer) const;
   const ShellEntry* pick_candidate(Interaction& interaction, double x, double y, double timestamp);
-  std::vector<ShellEntry> candidates_at(int surface, double x, double y, double root,
+  std::vector<ShellEntry> candidates_at(int surface, double x, double y, double root, bool touch,
                                         std::vector<ShellEntry>* raw, std::vector<double>* eligible);
   std::vector<ShellEntry> scrollables_at(int surface, double x, double y);
   std::vector<ShellEntry> nested_chain(const ShellEntry& entry);

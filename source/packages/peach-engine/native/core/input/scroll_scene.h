@@ -12,6 +12,7 @@
 
 namespace peach::scroll {
 constexpr uint32_t kScrollOffsetDispositionMask = 3;
+constexpr uint32_t kScrollFlashRevisionMask = 0xffff0000u;
 constexpr uint32_t kScrollIndicatorMask =
     PEACH_SCROLL_NO_HORIZONTAL_INDICATOR | PEACH_SCROLL_NO_VERTICAL_INDICATOR;
 enum KeyboardDismissMode : uint32_t {
@@ -22,6 +23,7 @@ constexpr uint32_t kScrollKeyboardDismissMask = kDismissKeyboardOnDrag | kDismis
 enum ScrollConfigWord : size_t {
   kScrollRecordOptions = 3,
   kScrollBounce = 6,
+  kScrollRefreshDecoration = 18,
   kScrollJsHostFlags = 21,
   kScrollSnapAlignment = 46,
   kScrollSnapCount = 54,
@@ -44,6 +46,8 @@ struct ControllerState {
 struct SceneController {
   virtual ~SceneController() = default;
   virtual void retire() = 0;
+  virtual std::span<const double> publishedConfig(std::span<const double> config,
+                                                  std::vector<double>& scratch) const = 0;
 };
 struct SceneDragCandidate {
   DragCandidate drag;

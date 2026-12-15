@@ -188,7 +188,6 @@ double textBackingLedger[4] = {};
 double textVisitLedger[6] = {};
 std::vector<std::unique_ptr<TextRecord>> texts;
 std::vector<std::unique_ptr<ImageRecord>> images;
-std::vector<uint64_t> importedImages;
 std::vector<PictureRecord> pictures;
 #if PEACH_LOCAL_PICTURE_CONTENTS
 std::vector<LocalPictureContent> localPictureContents;
@@ -261,6 +260,7 @@ sk_sp<SkImageFilter> buildFilterChain(const FilterRecord& record, int slot, floa
             std::copy_n(op.data(), color, resolved);
             std::copy_n(op.data() + kStride, 4, resolved + color);
             resolved[kDropShadowInset] = op[kDropShadowInset];
+            resolved[kDropShadowKnockout] = op[kDropShadowKnockout];
             in = resolved;
         }
         chain = filter(in, std::move(chain), sx, sy, sigma, backdrop);
@@ -907,8 +907,12 @@ void paintFill(Walk& walk, float r, float g, float b, float a, double x, double 
     bool coversSurface = false;
     if (trackLevelScrim) {
         auto* device = SkCanvasPriv::TopDevice(walk.canvas);
+        // portal damage limits replay. an authored clip has its own canvas save.
+        const bool damageOnly = walk.scissored &&
+            walk.portalScissorDepth == walk.canvas->getSaveCount() &&
+            device->isClipRect() && device->devClipBounds() == walk.scissor;
         coversSurface = peach_backdrop::persistentDevice(walk.canvas, device) &&
-            device->isClipWideOpen() && walk.canvas->getTotalMatrix()
+            (device->isClipWideOpen() || damageOnly) && walk.canvas->getTotalMatrix()
                 .mapRect(SkRect::MakeXYWH(x, y, w, h))
                 .contains(SkRect::MakeWH(walk.surface->width(), walk.surface->height()));
     }
@@ -1859,7 +1863,8 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     const int backdropSaveCount = capturingBackdrop ? canvas->getSaveCount() : 0;
 #endif
     // the native layer applies the panel's opacity and masks to the composed result.
-    const double opacity = capturingBackdrop ? 1 : d[kOpacity];
+    // compare the alpha SkPaint receives. an opaque saveLayer hides its contents from glass.
+    const float opacity = capturingBackdrop ? 1.f : static_cast<float>(d[kOpacity]);
     // a hidden subtree must not publish empty ink that would cull it after
     // its transform or opacity changes.
     if ((opacity <= 0 || (peach_paint::nodeFacts(slot).flags & peach_paint::kNodeSingularTransform)) &&
@@ -1921,8 +1926,8 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
                 static_cast<float>(bounds[0]), static_cast<float>(bounds[1]),
                 static_cast<float>(bounds[2]), static_cast<float>(bounds[3]));
         SkPaint paint;
-        if (seeded) peach_backdrop::opacityPaint(paint, static_cast<float>(opacity));
-        else paint.setAlphaf(static_cast<float>(opacity));
+        if (seeded) peach_backdrop::opacityPaint(paint, opacity);
+        else paint.setAlphaf(opacity);
         canvas->saveLayer(SkCanvas::SaveLayerRec(
                 bounded ? &rect : nullptr, &paint, nullptr, SkTileMode::kClamp, nullptr,
                 seeded ? SkCanvas::kInitWithPrevious_SaveLayerFlag |
@@ -2066,7 +2071,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         }
     }
 
-    if (distributed) walk.swiftUIOpacity *= static_cast<float>(opacity);
+    if (distributed) walk.swiftUIOpacity *= opacity;
     const bool isolatedOpacity = walk.swiftUIOpacity < 1 &&
                                 (bits & kPaintBlendLayer) &&
                                 !(bits & kPaintMixBlend);
@@ -2085,9 +2090,8 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
 
     // the blend or isolation layer opens before the node's transform, as
     // drawNodeImpl's does, bounded to what the subtree paints mapped through
-    // that transform. pure `isolation: isolate` creates a stacking context
-    // without needing an offscreen layer unless a descendant blends, which
-    // keeps liquid glass backdrops on the surface visible inside it.
+    // that transform. an isolated presentation keeps its scrim out of the
+    // glass backdrop even when none of its descendants blend.
     const auto subtreeUsesBlend = [](int root) {
         for (int at = ints(root)[kFirstChild]; at >= 0;) {
             const auto* ci = ints(at);
@@ -2107,7 +2111,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     const bool pureIsolation = (bits & kPaintBlendLayer) != 0 && !(bits & kPaintMixBlend) &&
                                peach_style_store::visualIsolation(slot);
     const bool explicitBlendLayer = (bits & kPaintBlendLayer) != 0 &&
-                                    (!pureIsolation || subtreeUsesBlend(slot));
+                                    (!pureIsolation || (flags & kPortalView) || subtreeUsesBlend(slot));
     bool blendLayer = explicitBlendLayer || cssBlendIsolation;
     const int blendMode = (bits >> kPaintBlendShift) & kPaintBlendMask;
     const bool wireframe = drawsWireframe();
@@ -2927,6 +2931,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
 
     // overflow clips at the border box on ios, the padding edge on android
     Clip overflowClip;
+    bool glowOverClip = false;
     if (clips) {
         const bool borderBox = (bits & kPaintClipBorderBox) != 0;
         const auto clipInsets = overflowClipInsets(slot, widths, borderBox);
@@ -2938,6 +2943,12 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         const double clipW = jsMax(0, w - leftBW - rightBW);
         const double clipH = jsMax(0, h - topBW - bottomBW);
         if (!borderClipsContent && !deferContinuousClip) {
+            // the interactive highlight is a sibling of the masked contents.
+            if (kind == kKindBox && peach_core_scene::hasAnyControllerGlow()) {
+                const auto* appearance = peach_core_scene::controllerAppearanceAt(slot);
+                glowOverClip = appearance && appearance->glow();
+                if (glowOverClip) canvas->save();
+            }
             clipOverflowBox(canvas, slot, x, y, w, h, radii, shape, clipWidths, clipAxis);
         }
         const Clip box = {clipAxis == ClipY ? -INFINITY : clipX + childTxOffX,
@@ -3280,6 +3291,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     if (drawsIndicatorInWalk(slot))
         drawIndicator(canvas, slot, x, y, w, h);
     if (glassMorph > 1) drawGlassContainerContent(walk, slot, x, y);
+    if (glowOverClip) canvas->restore();
     if (!wireframe && !(walk.flags & kWalkPrewarm) && w > 0 && h > 0) {
         const auto* appearance = peach_core_scene::controllerAppearanceAt(slot);
         const auto* glow = appearance && appearance->glow() ? &*appearance->glow() : nullptr;
@@ -3304,14 +3316,16 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
             }
             if (std::isfinite(shape[4])) radius = shape[4];
             const double glowX = x + shape[0], glowY = y + shape[1];
-            SkAutoCanvasRestore restore(canvas, true);
-            peach_box_clip(canvas, glowX, glowY, shape[2], shape[3], radius, radius, radius, radius, doubles(slot)[kShape]);
             SkPaint paint;
-            paint.setAntiAlias(true);
+            paint.setAntiAlias(!glowOverClip);
+            const auto drawGlow = [&] {
+                peach_box_draw(canvas, &paint, glowX, glowY, shape[2], shape[3],
+                               radius, radius, radius, radius, doubles(slot)[kShape]);
+            };
             if (glow->opacity > 0) {
                 paint.setBlender(bigBlend);
                 paint.setAlphaf(std::min(1.0, glow->opacity));
-                canvas->drawRect(SkRect::MakeXYWH(glowX, glowY, shape[2], shape[3]), paint);
+                drawGlow();
             }
             if (glow->littleOpacity > 0 && glow->scale > 0) {
                 const double littleRadius = glow->scale * std::min(1.5 * std::min(shape[2], shape[3]), 160.0) / 2;
@@ -3325,7 +3339,11 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
                 paint.setShader(SkShaders::RadialGradient(
                     {float(lightX), float(lightY)}, float(kLittleGlowReach * littleRadius),
                     littleGlowProfile()));
-                canvas->drawCircle(lightX, lightY, kLittleGlowReach * littleRadius, paint);
+                const double reach = kLittleGlowReach * littleRadius;
+                SkAutoCanvasRestore restore(canvas, true);
+                canvas->clipRect(SkRect::MakeLTRB(lightX - reach, lightY - reach,
+                                                  lightX + reach, lightY + reach));
+                drawGlow();
             }
         }
     }
@@ -6387,6 +6405,7 @@ int peach_paint_walk(
     if (hasDamage && (!(flags & kWalkNoViewportCull) ||
                       (damageId && (flags & kWalkPortal) && !(flags & kWalkRecording)))) {
         walk.scissored = true;
+        if (flags & kWalkPortal) walk.portalScissorDepth = canvas->getSaveCount();
         walk.scissor = peach_damage::deviceScissor(damageLeft, damageTop, damageRight,
                                                    damageBottom, dpr);
     }

@@ -5,11 +5,12 @@
   "scripts": {
     "dev": "one dev",
     "build": "one build",
+    "export": "one export",
     "check": "one check",
-    "export": "one export"
+    "typecheck": "one check"
   },
   "dependencies": {
-    "one": "3.9.2",
+    "one": "3.10.0",
     "typegpu": "0.12.7"
   },
   "devDependencies": {

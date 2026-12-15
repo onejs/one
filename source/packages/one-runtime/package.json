@@ -17,6 +17,7 @@
     "./android/presentation-records": "./src/android/presentation-records.ts",
     "./android/root": "./src/android/root.ts",
     "./android/scroll-refresh": "./src/android/scroll-refresh.tsx",
+    "./core/android/dom-presentation": "./src/core/android/dom-presentation.ts",
     "./core/ios/dom-controls": "./src/core/ios/dom-controls.ts",
     "./core/ios/frame-event-registration": "./src/core/ios/frame-event-registration.ts",
     "./core/ios/native-core": "./src/core/ios/native-core.ts",

@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstdint>
+#include <span>
+
 // how a laid out paragraph breaks past skparagraph's own breaks: push-out
 // takes a line's last word down to a lone word below it, and a hyphenation
 // locale cuts a word a line cannot hold at a pattern point. peach_scene_text
@@ -27,5 +30,7 @@ enum Flag {
 enum Status { kWant = 1, kAccepted = 2, kNeedPatterns = 4, kUnmeasuredLocale = 8 };
 
 double operation(int operation, double* data);
+// replaces utf16 input with one break flag per utf16 offset.
+void markHyphenationPoints(std::span<uint8_t> word);
 
 }  // namespace peach_line_break

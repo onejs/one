@@ -918,7 +918,11 @@ private:
             walk.unrecorded++;
             armCulledHost(walk, fSlot, x, y, tx, ty, nullptr);
         } else {
+            // SkDrawable::draw saves the canvas once without changing its clip.
+            const int depth = walk.portalScissorDepth;
+            if (depth) ++walk.portalScissorDepth;
             visit(walk, fSlot, x, y, tx, ty, nullptr, fPathGen, true);
+            walk.portalScissorDepth = depth;
         }
         walk.flags = flags;
         walk.pathAlpha = alpha;

@@ -341,7 +341,11 @@ function webRender(
 ) {
   return (element: ReactNode) => {
     if (!root && hydrate) {
-      root = hydrate.render(element)
+      // a transition hydrates in slices that yield to the browser; a discrete
+      // event on the unhydrated page still hydrates synchronously first
+      startTransition(() => {
+        root = hydrate.render(element)
+      })
       // from here react hears clicks on its container (earlyLinkTaps.ts holds earlier ones)
       Reflect.set(globalThis, '__oneRootReady', hydrate.container)
       return

@@ -11,6 +11,8 @@
 #include <vector>
 
 class SkCanvas;
+class SkPicture;
+template <typename T> class sk_sp;
 
 namespace skia::textlayout {
 class Paragraph;
@@ -29,6 +31,8 @@ struct TextField;
 
 namespace peach::one {
 
+// a leaf's content drawn by its native owner at the leaf's box origin; null clears it
+void publishPicture(int slot, const sk_sp<SkPicture>& picture, bool iosInlineText = false);
 bool isOneCore(const peach_core* target);
 peach_core* coreHandle();
 bool isOneTxn(const peach_txn* txn);

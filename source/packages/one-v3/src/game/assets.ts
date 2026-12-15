@@ -82,7 +82,7 @@ type AssetRecord = {
   retainCpu: boolean
   error?: string
   version: number
-  dependencies?: () => readonly number[]
+  forEachDependency?: (visit: (id: number) => void) => void
 }
 
 type PoolRecord = {
@@ -113,7 +113,7 @@ function isDev() {
   )
 }
 
-function scheduleNotify() {
+export function scheduleNotify() {
   if (!changeListeners.size || notifyPending) return
   notifyPending = true
   queueMicrotask(() => {
@@ -178,7 +178,7 @@ export class AssetStore<T> {
     dataOrLoader: T | (() => Promise<T>),
     options: AssetOptions & {
       retainCpu?: boolean
-      dependencies?: () => readonly number[]
+      forEachDependency?: AssetRecord['forEachDependency']
       onDrop?: (value: T) => void
     } = {},
   ): number {
@@ -232,7 +232,7 @@ export class AssetStore<T> {
       },
       retainCpu: options.retainCpu ?? this.retainCpuDefault,
       version: 1,
-      dependencies: options.dependencies,
+      forEachDependency: options.forEachDependency,
     }
     if (loader) {
       record.loader = async () => {
@@ -242,7 +242,6 @@ export class AssetStore<T> {
       }
     }
     records[slot] = record
-    if (!loader) scheduleNotify()
     return id
   }
 
@@ -426,7 +425,7 @@ export function worldAssetStatus(world: World): { loading: boolean; failed?: str
     if (!rec) return
     if (rec.state === 'failed') failed ??= `${rec.label}: ${rec.error}`
     else if (rec.state === 'loading' || rec.state === 'evicted') loading = true
-    for (const dep of rec.dependencies?.() ?? []) visit(dep)
+    rec.forEachDependency?.(visit)
   }
   world.forEachReferencedAsset(visit)
   return { loading, failed }
@@ -447,9 +446,7 @@ export function syncAssetLifetimes(): AssetMemoryStats {
     rec.lastUsedFrame = frameCounter
     if (rec.state === 'evicted' && rec.loader) triggerLoad(rec)
     if (rec.fallback && rec.state !== 'ready') markUse(rec.fallback)
-    if (rec.dependencies) {
-      for (const dep of rec.dependencies()) markUse(dep)
-    }
+    rec.forEachDependency?.(markUse)
   }
 
   for (const world of attachedWorlds) world.forEachReferencedAsset(markUse)

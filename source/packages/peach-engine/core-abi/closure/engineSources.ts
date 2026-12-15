@@ -30,6 +30,19 @@ function walkSources(
 
 const peachOnlyDirs = new Set(['controllers', 'peach', 'shell'])
 
+// the simulator sources that call into rive-runtime and compile with its flags
+export const riveClientSources = new Set([
+  'peach/animation/rive_abi_side.cpp',
+  'peach/animation/rive_host.cpp',
+  'peach/animation/rive_skia.cpp',
+])
+
+// the simulator sources that call into LightUSD and compile with its flags
+export const usdClientSources = new Set([
+  'peach/usd/usd_abi_side.cpp',
+  'peach/usd/usd_reader.cpp',
+])
+
 export function engineSources(native: string): string[] {
   return walkSources(
     native,

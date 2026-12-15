@@ -171,7 +171,22 @@ template <class E, size_t N> struct EnumMap {
   std::pair<const char*, E> entries[N];
   E operator()(JSContextRef c, JSValueRef v, E d) const {
     if (undef(c, v)) return d;
-    std::string key = str(c, v);
+    JSStringRef s = JSValueToStringCopy(c, v, nullptr);
+    char buf[64];
+    const size_t maxBytes = JSStringGetMaximumUTF8CStringSize(s);
+    if (maxBytes <= sizeof(buf)) {
+      const size_t written = JSStringGetUTF8CString(s, buf, sizeof(buf));
+      JSStringRelease(s);
+      const size_t len = written > 0 ? written - 1 : 0;
+      for (const auto& [k, e] : entries) {
+        if (std::strncmp(buf, k, len) == 0 && k[len] == '\0') return e;
+      }
+      logGPU("webgpu: unknown enum %s", buf);
+      return d;
+    }
+    std::string key(maxBytes, '\0');
+    key.resize(JSStringGetUTF8CString(s, key.data(), maxBytes) - 1);
+    JSStringRelease(s);
     for (const auto& [k, e] : entries) if (key == k) return e;
     logGPU("webgpu: unknown enum %s", key.c_str());
     return d;
@@ -590,10 +605,13 @@ FN(deviceCreateTexture) {
   desc.dimension = kTexDim(c, get(c, d, "dimension"), wgpu::TextureDimension::e2D);
   desc.mipLevelCount = (uint32_t)num(c, get(c, d, "mipLevelCount"), 1);
   desc.sampleCount = (uint32_t)num(c, get(c, d, "sampleCount"), 1);
-  std::vector<TF> viewFormats;
+  TF stackVF[4];
+  std::vector<TF> heapVF;
   JSValueRef vf = get(c, d, "viewFormats");
-  for (unsigned i = 0; i < len(c, vf); i++) viewFormats.push_back(kFormat(c, at(c, vf, i), TF::RGBA8Unorm));
-  desc.viewFormatCount = viewFormats.size(); desc.viewFormats = viewFormats.data();
+  const unsigned vfCount = undef(c, vf) ? 0 : len(c, vf);
+  TF* viewFormats = vfCount <= 4 ? stackVF : (heapVF.resize(vfCount), heapVF.data());
+  for (unsigned i = 0; i < vfCount; i++) viewFormats[i] = kFormat(c, at(c, vf, i), TF::RGBA8Unorm);
+  desc.viewFormatCount = vfCount; desc.viewFormats = vfCount ? viewFormats : nullptr;
   Obj* o = make(K::Texture);
   o->texture = SELF->device.CreateTexture(&desc);
   o->width = desc.size.width; o->height = desc.size.height; o->depth = desc.size.depthOrArrayLayers;
@@ -661,8 +679,11 @@ FN(deviceCreatePipelineLayout) {
 }
 FN(deviceCreateBindGroup) {
   JSValueRef d = ARG(0), es = get(c, d, "entries");
-  std::vector<wgpu::BindGroupEntry> entries(len(c, es));
-  for (unsigned i = 0; i < entries.size(); i++) {
+  const unsigned entryCount = len(c, es);
+  wgpu::BindGroupEntry stackEntries[8];
+  std::vector<wgpu::BindGroupEntry> heapEntries;
+  wgpu::BindGroupEntry* entries = entryCount <= 8 ? stackEntries : (heapEntries.resize(entryCount), heapEntries.data());
+  for (unsigned i = 0; i < entryCount; i++) {
     JSValueRef e = at(c, es, i), r = get(c, e, "resource");
     auto& x = entries[i];
     x.binding = (uint32_t)num(c, get(c, e, "binding"));
@@ -679,7 +700,7 @@ FN(deviceCreateBindGroup) {
   }
   wgpu::BindGroupDescriptor desc{};
   desc.layout = P(c, get(c, d, "layout"))->bgl;
-  desc.entryCount = entries.size(); desc.entries = entries.data();
+  desc.entryCount = entryCount; desc.entries = entries;
   Obj* o = make(K::BindGroup);
   o->bindGroup = SELF->device.CreateBindGroup(&desc);
   return wrap(c, o);
@@ -1365,8 +1386,11 @@ TEXGET(texDimension, jstr(c, kTexDim.name(t->dim)))
 // ---------- command encoder ----------
 FN(encoderBeginRenderPass) {
   JSValueRef d = ARG(0), cas = get(c, d, "colorAttachments");
-  std::vector<wgpu::RenderPassColorAttachment> colors(len(c, cas));
-  for (unsigned i = 0; i < colors.size(); i++) {
+  const unsigned colorCount = len(c, cas);
+  wgpu::RenderPassColorAttachment stackColors[4];
+  std::vector<wgpu::RenderPassColorAttachment> heapColors;
+  wgpu::RenderPassColorAttachment* colors = colorCount <= 4 ? stackColors : (heapColors.resize(colorCount), heapColors.data());
+  for (unsigned i = 0; i < colorCount; i++) {
     JSValueRef a = at(c, cas, i);
     auto& x = colors[i];
     if (undef(c, a)) continue;
@@ -1377,10 +1401,10 @@ FN(encoderBeginRenderPass) {
     x.depthSlice = undef(c, slice) ? wgpu::kDepthSliceUndefined : (uint32_t)num(c, slice);
     x.loadOp = kLoad(c, get(c, a, "loadOp"), wgpu::LoadOp::Load);
     x.storeOp = kStore(c, get(c, a, "storeOp"), wgpu::StoreOp::Store);
-    x.clearValue = color(c, get(c, a, "clearValue"));
+    if (x.loadOp == wgpu::LoadOp::Clear) x.clearValue = color(c, get(c, a, "clearValue"));
   }
   wgpu::RenderPassDescriptor desc{};
-  desc.colorAttachmentCount = colors.size(); desc.colorAttachments = colors.data();
+  desc.colorAttachmentCount = colorCount; desc.colorAttachments = colors;
   wgpu::RenderPassDepthStencilAttachment dsa{};
   JSValueRef ds = get(c, d, "depthStencilAttachment");
   if (!undef(c, ds)) {
@@ -1851,26 +1875,35 @@ JSObjectRef PeachWebGPUWrapHostDevice(JSGlobalContextRef ctx, WGPUDevice raw, Pe
   return wrapDevice(ctx, dev, device);
 }
 
-#define PEACH_GPU_HANDLE(kind, member) \
-bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPU##kind* out) { \
-  const auto klass = gClasses[int(K::kind)]; \
+#define PEACH_GPU_HANDLE_NAMED(wgpuKind, enumKind, member) \
+bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPU##wgpuKind* out) { \
+  const auto klass = gClasses[int(K::enumKind)]; \
   if (!klass || !value || !JSValueIsObjectOfClass(context, value, klass)) return false; \
   auto* object = static_cast<Obj*>(JSObjectGetPrivate((JSObjectRef)value)); \
   if (!object) return false; \
   *out = object->member.Get(); \
   return *out; \
 }
+#define PEACH_GPU_HANDLE(kind, member) PEACH_GPU_HANDLE_NAMED(kind, kind, member)
 PEACH_GPU_HANDLE(Device, device)
+PEACH_GPU_HANDLE(Queue, queue)
 PEACH_GPU_HANDLE(Buffer, buffer)
 PEACH_GPU_HANDLE(BindGroup, bindGroup)
 PEACH_GPU_HANDLE(BindGroupLayout, bgl)
 PEACH_GPU_HANDLE(RenderPipeline, renderPipeline)
 PEACH_GPU_HANDLE(RenderPassEncoder, renderPass)
 PEACH_GPU_HANDLE(ComputePipeline, computePipeline)
+PEACH_GPU_HANDLE_NAMED(ComputePassEncoder, ComputePass, computePass)
+PEACH_GPU_HANDLE(CommandEncoder, encoder)
+PEACH_GPU_HANDLE(CommandBuffer, commandBuffer)
+PEACH_GPU_HANDLE(RenderBundleEncoder, renderBundleEncoder)
+PEACH_GPU_HANDLE(RenderBundle, renderBundle)
+PEACH_GPU_HANDLE(QuerySet, querySet)
 PEACH_GPU_HANDLE(Sampler, sampler)
 PEACH_GPU_HANDLE(Texture, texture)
 PEACH_GPU_HANDLE(TextureView, view)
 #undef PEACH_GPU_HANDLE
+#undef PEACH_GPU_HANDLE_NAMED
 
 JSObjectRef PeachWebGPUMakeHTMLCanvasContext(JSGlobalContextRef ctx,
     std::function<bool(uint32_t*, uint32_t*)> dimensions, PeachWebGPUTask requestFrame,

@@ -4,8 +4,9 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { projectRouteKey } from '@one/route-manifest'
 import { matchRoute } from '@one/route-manifest/match'
-import { build } from 'bun'
+import { plugin } from 'bun'
 import { createBunPlugin } from './bun'
+import { createDevSsrBuild } from './devSsrBuild'
 import { environmentAliases } from './environmentAliases'
 import { environmentGuard } from './environmentGuard'
 import { imageData } from './imageData'
@@ -64,6 +65,18 @@ function hotRoutePattern(route: PageRoute) {
   })
   return '^' + parts.join('') + '/?$'
 }
+
+// the server bundle keeps ssr externals as runtime imports; a .wasm one of those
+// reaches is a compiled module there, as the deployed worker receives it
+plugin({
+  name: 'one:server-wasm',
+  setup(builder) {
+    builder.onLoad({ filter: /\.wasm$/ }, ({ path }) => ({
+      contents: `import{readFileSync}from'node:fs';export default new WebAssembly.Module(readFileSync(${JSON.stringify(path)}))`,
+      loader: 'js',
+    }))
+  },
+})
 
 export async function createDevSsr(options: {
   root: string
@@ -202,7 +215,15 @@ export async function createDevSsr(options: {
   const setupPath = serverSetup ? resolve(root, serverSetup) : undefined
   if (setupPath) graph.record(serverEntry, setupPath)
   globalThis.requestAnimationFrame ??= setTimeout
-  const activeBuilds = new Set<Promise<ServerGraph>>()
+  // generations share output paths and the compiler’s input maps.
+  let building = Promise.resolve()
+
+  function releaseModules(keep?: Set<string>) {
+    // bun also registers dynamic imports in require.cache. reuse unchanged chunks.
+    for (const path of Object.keys(require.cache)) {
+      if (path.startsWith(outdir + sep) && !keep?.has(path)) delete require.cache[path]
+    }
+  }
 
   function discover() {
     const { renderPaths, info } = discoverRoutes()
@@ -231,16 +252,16 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
         },
       },
     }
+    const host = createBunPlugin([generatedEntry, ...plugins], {
+      name: 'ssr',
+      consumer: 'server',
+      mode: 'development',
+      platform: 'web',
+    })
+    const compiler = createDevSsrBuild(host)
     async function bundle(): Promise<ServerGraph> {
-      // bun serializes in-process builds, so give queued browser edits priority
       await options.beforeBuild?.()
-      const host = createBunPlugin([generatedEntry, ...plugins], {
-        name: 'ssr',
-        consumer: 'server',
-        mode: 'development',
-        platform: 'web',
-      })
-      const result = await build({
+      const outputs = await compiler.build({
         entrypoints: ['virtual:one-server-entry'],
         outdir,
         naming: { entry: 'entry-[hash].mjs', chunk: 'chunk-[hash].mjs' },
@@ -252,28 +273,28 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
         conditions: options.oneOptions.bun?.conditions,
         define: { __DEV__: 'true', ...environment.define },
         external: [...(options.oneOptions.ssr?.external ?? [])],
-        plugins: [host.plugin],
       })
-      const entry = result.outputs.find((output) => output.kind === 'entry-point')
+      const entry = outputs.find((output) => output.kind === 'entry-point')
       if (!entry) throw new Error('One development server bundle did not emit an entry')
       await Promise.all(
-        result.outputs
+        outputs
           .filter((output) => output.kind === 'sourcemap')
           .map(async (output) => {
-            const map = host.mapOutput(await output.json(), output.path)
+            const map = host.mapOutput(await Bun.file(output.path).json(), output.path)
             await writeFile(output.path, JSON.stringify(map))
           }),
       )
+      releaseModules(new Set(outputs.map((output) => output.path)))
       return import(pathToFileURL(entry.path).href)
     }
     let loaded: Promise<ServerGraph> | undefined
     function serverGraph() {
       if (!loaded) {
-        const pending = bundle()
-        loaded = pending
-        activeBuilds.add(pending)
-        const release = () => activeBuilds.delete(pending)
-        void pending.then(release, release)
+        loaded = building.then(bundle)
+        building = loaded.then(
+          () => {},
+          () => {},
+        )
       }
       return loaded
     }
@@ -326,7 +347,8 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
     )
     return {
       handler,
-      invalidate() {
+      invalidate(affected: ReadonlySet<string>) {
+        compiler.invalidate(affected)
         loaded = undefined
         handler.invalidate()
       },
@@ -361,7 +383,7 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
     }
     if (!relevant) return
     if (routeFilesChanged) current = discover()
-    else current.invalidate()
+    else current.invalidate(affected)
     const refetch: string[] = []
     const reload: string[] = []
     const rendererChanged = affected.has(serverEntry)
@@ -487,7 +509,8 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
       await routeChanges
       for (const watcher of watchers.values()) watcher.close()
       watchers.clear()
-      await Promise.allSettled(activeBuilds)
+      await building
+      releaseModules()
       await rm(outdir, { recursive: true, force: true })
     },
   }

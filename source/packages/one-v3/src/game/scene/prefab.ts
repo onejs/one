@@ -96,11 +96,17 @@ export function prefab(
       : prepare(source)
   const id = prefabs.register(data, {
     ...options,
-    dependencies: () =>
-      (prefabs.get(id) ?? []).flatMap(({ parts, rig }) => [
-        ...parts.flatMap((part) => [part.mesh, part.material]),
-        ...(rig ? [rig.skeleton] : []),
-      ]),
+    forEachDependency(visit) {
+      const nodes = prefabs.get(id)
+      if (!nodes) return
+      for (const { parts, rig } of nodes) {
+        for (const part of parts) {
+          visit(part.mesh)
+          visit(part.material)
+        }
+        if (rig) visit(rig.skeleton)
+      }
+    },
     onDrop: (nodes) => {
       const rigs = new Set(nodes.flatMap((node) => (node.rig ? [node.rig.skeleton] : [])))
       for (const skeleton of rigs) release(skeleton)

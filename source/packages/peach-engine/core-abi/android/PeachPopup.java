@@ -75,7 +75,10 @@ final class PeachPopup extends PeachDOMPresentation {
     y = (int) Math.round(top * density);
     int nextWidth = (int) Math.round((left + frame.width) * density) - x;
     int nextHeight = (int) Math.round((top + frame.height) * density) - y;
-    if (nextWidth <= 0 || nextHeight <= 0) return true;
+    if (nextWidth <= 0 || nextHeight <= 0) {
+      close();
+      return true;
+    }
     getRootView().getLocationOnScreen(rootLocation);
     getLocationOnScreen(anchorLocation);
     int nextOffsetX = x + rootLocation[0] - anchorLocation[0];

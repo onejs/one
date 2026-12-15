@@ -25,14 +25,14 @@ int nextClipAncestor(int slot);
 sk_sp<SkImage> snapshotSource(SkSurface* surface, double dpr, const SourceQuad& rect);
 class SourceBacking {
  public:
-  using Refresh = void (*)(bool force);
+  using Refresh = void (*)(bool card);
   explicit SourceBacking(int host) : host_(host) { requests_.push_back(this); }
   ~SourceBacking() { std::erase(requests_, this); }
   SourceBacking(const SourceBacking&) = delete;
   SourceBacking& operator=(const SourceBacking&) = delete;
 
   int root() const { return root_; }
-  sk_sp<SkImage> snapshot(const SourceQuad& rect, double minDpr = 0, bool allowRefresh = true) const;
+  sk_sp<SkImage> snapshot(const SourceQuad& rect, bool card = false, bool allowRefresh = true) const;
 
   static bool hasRequests() { return !requests_.empty(); }
   static bool hasPreRemoval() {

@@ -652,6 +652,8 @@ void damagePhase(int slot, bool keepsOwnCapture, double treeVersion, double layo
 
 }  // namespace
 
+bool overAppPortal(int slot) { return isPortalView(slot) && presentsOverApp(slot); }
+
 // boundary edits need the current destination, before the frame publishes it
 int plannedHost(int slot) {
     auto& table = peach_core_scene::sceneSlots();

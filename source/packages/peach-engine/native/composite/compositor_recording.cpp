@@ -1576,6 +1576,24 @@ EMSCRIPTEN_KEEPALIVE void peach_rec_profile_reset(double demandEpoch, double scr
 
 EMSCRIPTEN_KEEPALIVE const uint8_t* peach_rec_profile_summary(double frameSequenceAfter) {
   const auto& p = profileState();
+  // incremental cadence drains only read new frameSeries entries (and displayTicks);
+  // skip full-window percentile sorts and scheduler history so live polling stays sub-millisecond.
+  if (!std::isnan(frameSequenceAfter)) {
+    auto pc = Value::object();
+    pc.set("displayTicks", static_cast<double>(p.displayTicks));
+    auto series = Value::array();
+    for (const auto& s : p.samples) {
+      if (static_cast<double>(s.sequence) > frameSequenceAfter) {
+        series.items.push_back(sampleToValue(s));
+      }
+    }
+    auto cadence = Value::object();
+    cadence.set("productionClock", std::move(pc));
+    cadence.set("frameSeries", std::move(series));
+    auto out = Value::object();
+    out.set("cadence", std::move(cadence));
+    return peach::value::result(out);
+  }
   const TimingSummary intervalSummary = computeTimingSummary(p.intervals);
 
   auto phaseIntervals = [&](auto keep) {
@@ -1682,11 +1700,9 @@ EMSCRIPTEN_KEEPALIVE const uint8_t* peach_rec_profile_summary(double frameSequen
   cadence.set("productionClock", std::move(pc));
 
   auto series = Value::array();
-  const bool filterAfter = !std::isnan(frameSequenceAfter);
+  series.items.reserve(p.samples.size());
   for (const auto& s : p.samples) {
-    if (!filterAfter || static_cast<double>(s.sequence) > frameSequenceAfter) {
-      series.items.push_back(sampleToValue(s));
-    }
+    series.items.push_back(sampleToValue(s));
   }
   cadence.set("frameSeries", std::move(series));
 

@@ -59,6 +59,7 @@ export type OrbitControlsOptions = {
     radiusRange?: [number, number];
     rotateSpeed?: number;
     zoomSpeed?: number;
+    autoRotate?: number;
 };
 export declare function orbitControls(camera: number, options?: OrbitControlsOptions): Plugin;
 export declare const sceneHooks: {

@@ -28,7 +28,7 @@ const Controls = Input.actions({
 const { steer, jump } = world.get(Controls) // steer: -1..1, jump: { pressed, justPressed, justReleased }
 
 // Opt-in camera controller plugins
-world.use(Scene.orbitControls(camera, { target, polarRange, radiusRange, rotateSpeed, zoomSpeed }))
+world.use(Scene.orbitControls(camera, { target, polarRange, radiusRange, rotateSpeed, zoomSpeed, autoRotate }))
 world.use(Scene.followCamera(camera, targetEntity, { offset, stiffness, bank }))
 world.use(Scene.flyControls(camera, { speed, lookSpeed }))
 ```

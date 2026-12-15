@@ -1,7 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdtempDisposableSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import {
+  listR2Objects,
   loadBuilderR2Credentials,
   R2PreconditionFailed,
   readR2Object,
@@ -21,44 +28,51 @@ export function iosFleetObjects(directory: string, module: string, inputs: strin
     !process.env.R2_SECRET_KEY
   )
     return undefined
-  const key = `builder-cache/one-ios/${module}/${inputs}.tar.gz`
-  return {
-    async restore() {
-      const bytes = await readR2Object(key, 60_000, bucket)
-      if (!bytes) return false
-      const stage = mkdtempSync(join(directory, '.fleet-'))
-      try {
-        const archive = join(stage, 'objects.tar.gz')
-        writeFileSync(archive, bytes)
-        execFileSync('tar', ['-xzf', archive, '-C', directory])
-        const origin = join(directory, originFile)
-        const source = readFileSync(origin, 'utf8')
-        if (source !== directory) {
-          for (const name of readdirSync(directory).filter((file) =>
-            file.endsWith('.o.d'),
-          )) {
-            const depfile = join(directory, name)
-            writeFileSync(
-              depfile,
-              readFileSync(depfile, 'utf8').replaceAll(source + '/', directory + '/'),
-            )
-          }
-        }
-        rmSync(origin)
-      } finally {
-        rmSync(stage, { recursive: true, force: true })
+  const prefix = `builder-cache/one-ios/${module}/`
+  const key = (input: string) => `${prefix}${input}.tar.gz`
+  async function restore(directory: string, inputs: string) {
+    const bytes = await readR2Object(key(inputs), 60_000, bucket)
+    if (!bytes) return false
+    using stage = mkdtempDisposableSync(join(directory, '.fleet-'))
+    const archive = join(stage.path, 'objects.tar.gz')
+    writeFileSync(archive, bytes)
+    execFileSync('tar', ['-xzf', archive, '-C', directory])
+    const origin = join(directory, originFile)
+    const source = readFileSync(origin, 'utf8')
+    if (source !== directory) {
+      for (const name of readdirSync(directory).filter((file) => file.endsWith('.o.d'))) {
+        const depfile = join(directory, name)
+        writeFileSync(
+          depfile,
+          readFileSync(depfile, 'utf8').replaceAll(source + '/', directory + '/'),
+        )
       }
-      console.log(`Fetched ${module} ${inputs} from the fleet cache`)
-      return true
+    }
+    rmSync(origin)
+    console.log(`Fetched ${module} ${inputs} from the fleet cache`)
+    return true
+  }
+  return {
+    // a different build can only supply candidates for dependency checks.
+    async restoreSibling(target: string) {
+      const [latest] = (await listR2Objects(prefix, bucket))
+        .filter(({ key }) => /^[a-f0-9]{16}\.tar\.gz$/.test(key.slice(prefix.length)))
+        .sort((a, b) => b.lastModified.localeCompare(a.lastModified))
+      if (!latest) return false
+      const prior = latest.key.slice(prefix.length, -'.tar.gz'.length)
+      return restore(target, prior)
     },
-    async publish() {
-      const stage = mkdtempSync(join(directory, '.fleet-'))
+    restore: () => restore(directory, inputs),
+    async publish(objects?: string[]) {
+      using stage = mkdtempDisposableSync(join(directory, '.fleet-'))
       try {
-        const files = readdirSync(directory, { withFileTypes: true })
-          .filter((file) => file.isFile() && artifacts.test(file.name))
-          .map((file) => file.name)
-        const archive = join(stage, 'objects.tar.gz')
-        writeFileSync(join(stage, originFile), directory)
+        const files =
+          objects?.flatMap((object) => [object, object + '.d', object + '.inputs']) ??
+          readdirSync(directory, { withFileTypes: true })
+            .filter((file) => file.isFile() && artifacts.test(file.name))
+            .map((file) => file.name)
+        const archive = join(stage.path, 'objects.tar.gz')
+        writeFileSync(join(stage.path, originFile), directory)
         execFileSync('tar', [
           '-czf',
           archive,
@@ -66,11 +80,11 @@ export function iosFleetObjects(directory: string, module: string, inputs: strin
           directory,
           ...files,
           '-C',
-          stage,
+          stage.path,
           originFile,
         ])
         await uploadToR2(
-          key,
+          key(inputs),
           readFileSync(archive),
           'application/gzip',
           undefined,
@@ -80,8 +94,6 @@ export function iosFleetObjects(directory: string, module: string, inputs: strin
       } catch (error) {
         if (!(error instanceof R2PreconditionFailed))
           console.error(`Could not save ${module} to the fleet cache. ${String(error)}`)
-      } finally {
-        rmSync(stage, { recursive: true, force: true })
       }
     },
   }

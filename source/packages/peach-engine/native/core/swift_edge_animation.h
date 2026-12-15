@@ -360,9 +360,8 @@ peach_status presence(peach_txn* txn, uint32_t scope, peach_node node, const Pre
 
 // a field 2 record for `node`: a selected scalar that changed starts or
 // retargets its channel, an unanimated change translates a running one, and
-// `out` receives the record with every live channel's presented value
-peach_status style(uint32_t scope, peach_node node, std::span<const uint8_t> record,
-                   std::vector<uint8_t>& out);
+// each live channel writes its presented value into the packet's scratch entries
+peach_status style(uint32_t scope, peach_node node, std::span<peach_style_entry> entries);
 
 // the packet's staging ended: a selection no style record consumed is a
 // schema error. channel changes publish only when `committed`

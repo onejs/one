@@ -47,14 +47,18 @@ extension View {
     }
   }
 
-  fileprivate func oneNativeAccessibilityFields(
+  @ViewBuilder fileprivate func oneNativeAccessibilityFields(
     _ accessibility: OneNativeAccessibility
   ) -> some View {
-    self
-      .oneNativeAccessibilityIdentifier(accessibility.identifier)
-      .oneNativeAccessibilityLabel(accessibility.label)
-      .oneNativeAccessibilityHint(accessibility.hint)
-      .oneNativeAccessibilityValue(accessibility.value)
+    if accessibility == OneNativeAccessibility() {
+      self
+    } else {
+      self
+        .oneNativeAccessibilityIdentifier(accessibility.identifier)
+        .oneNativeAccessibilityLabel(accessibility.label)
+        .oneNativeAccessibilityHint(accessibility.hint)
+        .oneNativeAccessibilityValue(accessibility.value)
+    }
   }
 
   // an empty string means the prop was not set. applying it anyway would erase the control's

@@ -35,6 +35,8 @@ double imported_scroll_rows(std::string_view surface, std::vector<double>& rows)
     const int slot = table.resolve(node);
     if (slot < 0) continue;
     const double* b = rec->scrollConfig.data();
+    // the tenant owns pull progress and fires onRefresh during the drag, even with mirrored offsets.
+    if (b[kScrollRefreshDecoration]) continue;
     const double* pos = peach_scene_absolute_position(slot, 1, 0);
     const double* frame = table.doubles(slot);
     const auto extent = table.scrollContentExtent(node);

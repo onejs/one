@@ -222,7 +222,6 @@ function keyboard(world: World, signal: AbortSignal) {
 
 // returns a per-frame gamepad poll that reports whether pads are live
 const browser: NonNullable<typeof sceneHooks.browser> = (world, wake, signal) => {
-  keyboard(world, signal)
   window.addEventListener('gamepadconnected', wake, { signal })
   return () => {
     let live = false
@@ -244,6 +243,7 @@ const browser: NonNullable<typeof sceneHooks.browser> = (world, wake, signal) =>
   }
 }
 
+// every mounted view calls this, web included, so it alone listens for keys;
 // native gamepads arrive as records of [index, lx, ly, rx, ry, lt, rt, buttons]
 const native: NonNullable<typeof sceneHooks.native> = (world, signal) => {
   keyboard(world, signal)

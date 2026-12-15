@@ -114,7 +114,10 @@ float2 signal(half4 c) {
   float l = dot(float3(c.rgb), float3(0.299, 0.587, 0.114));
   return float2(tinted > 0.5 ? float(c.a) : l, float(c.a));
 }
-float2 dog(float2 p) {
+)"
+#ifdef SK_GRAPHITE
+// the wider gradient makes WebKit's first Graphite pipeline compile slower.
+R"(float2 dog(float2 p) {
   return signal(fine.eval(p)) - signal(coarse.eval(p));
 }
 half4 main(float2 p) {
@@ -125,7 +128,23 @@ half4 main(float2 p) {
   float2 fx = (signal(fine.eval(p + float2(1,0))) - signal(fine.eval(p - float2(1,0)))) * 0.5;
   float2 fy = (signal(fine.eval(p + float2(0,1))) - signal(fine.eval(p - float2(0,1)))) * 0.5;
   float2 strength = sqrt(fx*fx + fy*fy) * sigma;
-  float2 edge = (1.0 - smoothstep(float2(lineWidth*0.5 - 0.5), float2(lineWidth*0.5 + 0.5), distance))
+)"
+#else
+// share the fine samples between gradients in the raster interpreter.
+R"(float4 signals(float2 p) {
+  float2 f = signal(fine.eval(p));
+  return float4(f - signal(coarse.eval(p)), f);
+}
+half4 main(float2 p) {
+  float2 center = signals(p).xy;
+  float4 dx = (signals(p + float2(1,0)) - signals(p - float2(1,0))) * 0.5;
+  float4 dy = (signals(p + float2(0,1)) - signals(p - float2(0,1))) * 0.5;
+  float4 slope = sqrt(dx*dx + dy*dy);
+  float2 distance = abs(center) / max(slope.xy, float2(0.000001));
+  float2 strength = slope.zw * sigma;
+)"
+#endif
+R"(  float2 edge = (1.0 - smoothstep(float2(lineWidth*0.5 - 0.5), float2(lineWidth*0.5 + 0.5), distance))
     * smoothstep(float2(0.02, 0.012), float2(0.055, 0.028), strength);
   // the silhouette stroke straddles the source edge; only the paper uses source coverage.
   half strokeAlpha = ink.a * half(max(edge.x, edge.y));

@@ -1680,7 +1680,7 @@ void drawContinuousFill(SkCanvas* canvas, SkPaint paint, double x, double y,
         std::isfinite(px) && px > 0) {
         const double edge = 2.0 * px;
         const double rs = radius * kZone + edge;
-        const double ox0 = x - px, oy0 = y - px, ox1 = x + w + px, oy1 = y + h + px;
+        const double ox0 = x, oy0 = y, ox1 = x + w, oy1 = y + h;
         const double ex0 = x + edge, ey0 = y + edge, ex1 = x + w - edge, ey1 = y + h - edge;
         const double cx0 = x + rs, cy0 = y + rs, cx1 = x + w - rs, cy1 = y + h - rs;
         const bool hasInnerX = cx1 > cx0 && ey1 > ey0;
@@ -1727,7 +1727,7 @@ void drawContinuousFill(SkCanvas* canvas, SkPaint paint, double x, double y,
         }
     }
 #endif
-    canvas->drawRect(xywh(x - px, y - px, w + 2 * px, h + 2 * px), paint);
+    canvas->drawRect(xywh(x, y, w, h), paint);
 }
 
 // a node's background fill. `blendMode` < 0 keeps SrcOver; `shader` is the

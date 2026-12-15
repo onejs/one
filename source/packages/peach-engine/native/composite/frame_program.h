@@ -983,6 +983,7 @@ class FrameProgram {
   void quad(Op& op, const Layer& layer, WGPUTextureView texture, const Target& target, bool screen,
             double shiftX = 0, double shiftY = 0) {
     const double* f = layer.fields;
+    if (f[kOpacity] <= 0 && f[kShadowSigma] <= 0 && f[kShadowColor + 3] <= 0) return;
     QuadUniforms u = {};
     double clip[16];
     layerToClip(layer, target.width, target.height, clip, target.x, target.y);

@@ -217,10 +217,17 @@ struct OneNativeComposedChild: Identifiable {
   var deferredRow: OneNativeDeferredRow? = nil
 }
 
+@MainActor
 private final class OneNativeRowIdentity: NSObject {
-  let token = UUID()
+  private static var nextToken: UInt64 = 0
+  let token: UInt64
   var revision = 0
-  var id: String { "\(token.uuidString):\(revision)" }
+  override init() {
+    Self.nextToken &+= 1
+    self.token = Self.nextToken
+    super.init()
+  }
+  var id: String { "r\(token):\(revision)" }
 }
 
 // a container publishes its children into its own SwiftUI tree, so the tree observes
@@ -387,8 +394,15 @@ final class OneNativeContainerStyle: ObservableObject {
   // changed, so the parent has to republish the row under a new identity.
   @discardableResult
   func update(_ dictionary: [String: Any], isRowModifier: (String) -> Bool) -> Bool {
+    if dictionary.isEmpty && !swiftStyle.hasBaseStyle && swiftStyle.sdkModifiers.isEmpty {
+      return false
+    }
     let next = OneNativeStyle(dictionary: dictionary)
     guard swiftStyle != next else { return false }
+    if swiftStyle.sdkModifiers.isEmpty && next.sdkModifiers.isEmpty {
+      swiftStyle = next
+      return false
+    }
     let previousID = rowID
     let changed = swiftStyle.sdkModifiers.filter { $0.first.map(isRowModifier) == true }
       != next.sdkModifiers.filter { $0.first.map(isRowModifier) == true }
@@ -431,42 +445,80 @@ extension View {
 
 extension OneNativeStyle {
   @MainActor func applyingBaseStyle<V: View>(to content: V) -> AnyView {
-    var view = AnyView(content)
-    if let font = resolveFont() { view = AnyView(view.font(font)) }
-    if let foregroundStyle { view = AnyView(view.foregroundStyle(Color(uiColor: foregroundStyle))) }
-    if let tint { view = AnyView(view.tint(Color(uiColor: tint))) }
+    var view: AnyView? = nil
+    if let font = resolveFont() { view = AnyView(content.font(font)) }
+    if let foregroundStyle {
+      let color = Color(uiColor: foregroundStyle)
+      view = view.map { AnyView($0.foregroundStyle(color)) } ?? AnyView(content.foregroundStyle(color))
+    }
+    if let tint {
+      let color = Color(uiColor: tint)
+      view = view.map { AnyView($0.tint(color)) } ?? AnyView(content.tint(color))
+    }
 
     if let padding {
       if padding < 0 { preconditionFailure("invalid padding: \(padding)") }
-      view = AnyView(view.padding(padding))
-    } else if paddingTop != nil || paddingLeading != nil || paddingBottom != nil || paddingTrailing != nil {
-      let insets = EdgeInsets(top: paddingTop ?? 0, leading: paddingLeading ?? 0,
-                             bottom: paddingBottom ?? 0, trailing: paddingTrailing ?? 0)
-      if insets.top < 0 || insets.leading < 0 || insets.bottom < 0 || insets.trailing < 0 {
-        preconditionFailure("invalid padding insets: (\(insets.top), \(insets.leading), \(insets.bottom), \(insets.trailing))")
+      view = view.map { AnyView($0.padding(padding)) } ?? AnyView(content.padding(padding))
+    } else {
+      let top = paddingTop
+      let leading = paddingLeading
+      let bottom = paddingBottom
+      let trailing = paddingTrailing
+      if top != nil || leading != nil || bottom != nil || trailing != nil {
+        let insets = EdgeInsets(top: top ?? 0, leading: leading ?? 0,
+                               bottom: bottom ?? 0, trailing: trailing ?? 0)
+        if insets.top < 0 || insets.leading < 0 || insets.bottom < 0 || insets.trailing < 0 {
+          preconditionFailure("invalid padding insets: (\(insets.top), \(insets.leading), \(insets.bottom), \(insets.trailing))")
+        }
+        view = view.map { AnyView($0.padding(insets)) } ?? AnyView(content.padding(insets))
       }
-      view = AnyView(view.padding(insets))
     }
-    if minWidth != nil || idealWidth != nil || maxWidth != nil ||
-        minHeight != nil || idealHeight != nil || maxHeight != nil {
-      view = AnyView(view.frame(minWidth: minWidth, idealWidth: idealWidth, maxWidth: maxWidth,
-                                minHeight: minHeight, idealHeight: idealHeight, maxHeight: maxHeight))
+    let minW = minWidth
+    let idealW = idealWidth
+    let maxW = maxWidth
+    let minH = minHeight
+    let idealH = idealHeight
+    let maxH = maxHeight
+    if minW != nil || idealW != nil || maxW != nil ||
+        minH != nil || idealH != nil || maxH != nil {
+      view = view.map {
+        AnyView($0.frame(minWidth: minW, idealWidth: idealW, maxWidth: maxW,
+                         minHeight: minH, idealHeight: idealH, maxHeight: maxH))
+      } ?? AnyView(content.frame(minWidth: minW, idealWidth: idealW, maxWidth: maxW,
+                                 minHeight: minH, idealHeight: idealH, maxHeight: maxH))
     }
-    if width != nil || height != nil { view = AnyView(view.frame(width: width, height: height)) }
-    if let background { view = AnyView(view.background(Color(uiColor: background))) }
-    if glassEffect != nil || material != nil { view = AnyView(view.modifier(OneNativeGlassEffect(style: self))) }
+    let w = width
+    let h = height
+    if w != nil || h != nil {
+      view = view.map { AnyView($0.frame(width: w, height: h)) } ?? AnyView(content.frame(width: w, height: h))
+    }
+    if let background {
+      let color = Color(uiColor: background)
+      view = view.map { AnyView($0.background(color)) } ?? AnyView(content.background(color))
+    }
+    if glassEffect != nil || material != nil {
+      let mod = OneNativeGlassEffect(style: self)
+      view = view.map { AnyView($0.modifier(mod)) } ?? AnyView(content.modifier(mod))
+    }
     if let cornerRadius {
       if cornerRadius < 0 { preconditionFailure("invalid cornerRadius: \(cornerRadius)") }
-      view = AnyView(view.clipShape(RoundedRectangle(cornerRadius: cornerRadius)))
+      let shape = RoundedRectangle(cornerRadius: cornerRadius)
+      view = view.map { AnyView($0.clipShape(shape)) } ?? AnyView(content.clipShape(shape))
     }
     if let opacity {
       if opacity < 0 || opacity > 1 { preconditionFailure("invalid opacity: \(opacity)") }
-      view = AnyView(view.opacity(Double(opacity)))
+      let value = Double(opacity)
+      view = view.map { AnyView($0.opacity(value)) } ?? AnyView(content.opacity(value))
     }
-    let stroke = borderWidth ?? 1
-    if stroke < 0 { preconditionFailure("invalid borderWidth: \(stroke)") }
-    if let borderColor { view = AnyView(view.border(Color(uiColor: borderColor), width: stroke)) }
-    return view
+    if let borderWidth, borderWidth < 0 {
+      preconditionFailure("invalid borderWidth: \(borderWidth)")
+    }
+    if let borderColor {
+      let stroke = borderWidth ?? 1
+      let color = Color(uiColor: borderColor)
+      view = view.map { AnyView($0.border(color, width: stroke)) } ?? AnyView(content.border(color, width: stroke))
+    }
+    return view ?? AnyView(content)
   }
 
   // list row modifiers are read when SwiftUI creates the row.

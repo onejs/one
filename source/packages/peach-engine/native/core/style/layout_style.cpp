@@ -172,6 +172,8 @@ constexpr SwiftParam kSwiftParams[] = {
     {field("defaultListSectionMarginEdges"), peach_swift::kDefaultListSectionMarginEdges},
     {field("defaultListRowInsetEdges"), peach_swift::kDefaultListRowInsetEdges},
     {field("listSectionSafeAreaEdges"), peach_swift::kListSectionSafeAreaEdges},
+    {field("safeAreaBarCount"), peach_swift::kSafeAreaBarCount},
+    {field("safeAreaPadding"), peach_swift::kSafeAreaPadding},
     {field("positionX"), peach_swift::kPositionX},
     {field("positionY"), peach_swift::kPositionY},
     {field("zStackAlignX"), peach_swift::kZStackAlignX},
@@ -188,7 +190,7 @@ constexpr SwiftParam kSwiftParams[] = {
 constexpr std::string_view kSwiftKinds[] = {
     "host", "hstack", "vstack", "zstack", "spacer", "leaf", "background", "grid",
     "gridRow", "shape", "circle", "lazyVGrid", "lazyHGrid", "viewThatFits", "fitCandidate", "custom",
-    "geometryReader", "scroll", "windowRoot", "listRow", "uikitHosting",
+    "geometryReader", "scroll", "windowRoot", "listRow", "uikitHosting", "multiDatePicker",
 };
 constexpr uint8_t kStackAlignment = 2, kSpaceKind = 1, kFixedSize = 18, kAxis = 20,
                   kBoundsProposal = 29, kHostMatchContents = 30, kGridUnsizedAxes = 35;

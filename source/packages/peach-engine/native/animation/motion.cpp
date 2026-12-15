@@ -112,11 +112,6 @@ int roundedLowByte(double x) {
   return static_cast<int>(low);
 }
 
-
-
-// SpringAnimation.js MAX_STEPS: a spring advances at most this per frame
-constexpr double kSpringMaxStepMs = 64.0;
-
 // RCTFrameAnimation: the sample under the elapsed time lerped toward the next,
 // or past the table its last sample, which finishes it
 bool frameSample(const double* frames, int count, double elapsed, double* output) {
@@ -619,8 +614,7 @@ bool stepNode(Drive& drive, int index, double now, DriveScalar* const* external)
         node.started = true;
         node.start = now;
       } else {
-        double clamped = now;
-        if (clamped > node.start + kSpringMaxStepMs) clamped = node.start + kSpringMaxStepMs;
+        const double clamped = std::min(now, node.start + peach_spring::kMaxStepMs);
         node.frameTime += (clamped - node.start) / 1000.0;
         double velocity;
         position = rnSpringAt(node.from, k, p[3], p[4], p[5], to, node.frameTime, &velocity);

@@ -1,7 +1,8 @@
-import { parseSync, visitorKeys, type Node } from '@one/bundler/oxc'
 import manifest from '../capabilities/manifest.generated.json'
+import { containerChildren } from './containers'
 import { checkDeclaration, checkStylesheet } from './css'
-import type { FileTarget, Report, Target } from './types'
+import type { FileTarget, Report, Target, SourceParsers } from './types'
+import type { Node } from '@one/bundler/oxc'
 
 const tags = new Set([...manifest.htmlTags, ...manifest.svgTags])
 const svg = new Set(manifest.svgTags)
@@ -351,17 +352,6 @@ function propertyValue(node: Node) {
     return node.quasis[0]?.value.cooked ?? undefined
 }
 
-function checkStyle(node: Node, report: Report, shared: boolean) {
-  if (node.type !== 'ObjectExpression') return
-  for (const field of node.properties) {
-    if (field.type !== 'Property' || (field.computed && field.key.type !== 'Literal'))
-      continue
-    const name = nameOf(field.key)
-    if (name)
-      checkDeclaration(name, propertyValue(field.value), field.key.start, report, shared)
-  }
-}
-
 type ImportEdge = {
   name: string
   start: number
@@ -379,8 +369,9 @@ export function checkJavaScript(
   file: string,
   source: string,
   target: Target | 'all',
-  report: Report,
+  emit: Report | undefined,
   platform: FileTarget | undefined,
+  { parseSync, visitorKeys, scanStylesheet }: SourceParsers,
 ): ModuleInfo | undefined {
   const parsed = parseSync(
     file,
@@ -389,7 +380,7 @@ export function checkJavaScript(
   )
   if (parsed.errors.length) {
     for (const error of parsed.errors)
-      report('parse', error.labels[0]?.start ?? 0, error.message)
+      emit?.('parse', error.labels[0]?.start ?? 0, error.message)
     return
   }
   const { program, module, comments } = parsed
@@ -401,10 +392,6 @@ export function checkJavaScript(
     ),
   )
   const browser = platform === 'web' || directives.has('use dom') || target === 'web'
-  const shared = platform === undefined
-  const reactJSX = comments.some(({ value }) =>
-    /@jsxImportSource\s+react(?:\s|$)/.test(value),
-  )
   const api = apiFile.test(file)
   const imports = module.staticImports.filter(
     ({ entries }) => !entries.length || entries.some((entry) => !entry.isType),
@@ -422,6 +409,30 @@ export function checkJavaScript(
           imports.some(({ moduleRequest }) => moduleRequest.value === 'client-only')
         ? 'client'
         : 'shared'
+  if (!emit) return { platform, browser, boundary, imports: [] }
+  const report = emit
+  const shared = platform === undefined
+  const checkStyle = (node: Node) => {
+    if (node.type !== 'ObjectExpression') return
+    for (const field of node.properties) {
+      if (field.type !== 'Property' || (field.computed && field.key.type !== 'Literal'))
+        continue
+      const name = nameOf(field.key)
+      if (name)
+        checkDeclaration(
+          name,
+          propertyValue(field.value),
+          field.key.start,
+          report,
+          shared,
+          scanStylesheet,
+        )
+    }
+  }
+
+  const reactJSX = comments.some(({ value }) =>
+    /@jsxImportSource\s+react(?:\s|$)/.test(value),
+  )
   const exported = new Set(
     module.staticExports.flatMap(({ entries }) =>
       entries.flatMap(({ exportName, isType }) => {
@@ -535,8 +546,13 @@ export function checkJavaScript(
     portableGlobals.has(name) ||
     ((platform === 'ios' || target === 'ios') && iosGlobals.has(name)) ||
     ((platform === 'android' || target === 'android') && androidGlobals.has(name))
+  const containerChild =
+    !browser && includesTarget(target, 'ios')
+      ? containerChildren(program, report)
+      : undefined
   function walk(node: Node, scope: Scope, usage: ImportEdge['scope']) {
     const parent = parents.at(-1)
+    containerChild?.(node)
     if (loader && loaderBodies.has(node)) usage = 'server'
     switch (node.type) {
       case 'FunctionDeclaration':
@@ -624,7 +640,7 @@ export function checkJavaScript(
           const name = nameOf(attribute.name)
           if (!name) continue
           if (name === 'style' && attribute.value?.type === 'JSXExpressionContainer')
-            checkStyle(attribute.value.expression, report, shared)
+            checkStyle(attribute.value.expression)
           if (
             name === 'ref' ||
             name === 'key' ||
@@ -726,7 +742,7 @@ export function checkJavaScript(
         }
         if (!arg) break
         if (node.callee.type === 'Identifier' && styleNames.has(node.callee.name))
-          checkStyle(arg, report, shared)
+          checkStyle(arg)
         if (
           node.callee.type === 'MemberExpression' &&
           memberName(node.callee) === 'create' &&
@@ -735,7 +751,7 @@ export function checkJavaScript(
           styleNames.has(node.callee.object.name)
         ) {
           for (const field of arg.properties)
-            if (field.type === 'Property') checkStyle(field.value, report, shared)
+            if (field.type === 'Property') checkStyle(field.value)
         }
         if (
           node.callee.type === 'MemberExpression' &&
@@ -743,7 +759,7 @@ export function checkJavaScript(
           node.callee.object.type === 'Identifier' &&
           styleNamespaces.has(node.callee.object.name)
         )
-          checkStyle(arg, report, shared)
+          checkStyle(arg)
         break
       }
       case 'Identifier': {
@@ -871,7 +887,13 @@ export function checkJavaScript(
           continue
         const content = value.quasi.quasis[0]?.value.raw
         if (content && value.quasi.quasis[0])
-          checkStylesheet(content, value.quasi.quasis[0].start, report, shared)
+          checkStylesheet(
+            content,
+            value.quasi.quasis[0].start,
+            report,
+            shared,
+            scanStylesheet,
+          )
       }
     }
   }

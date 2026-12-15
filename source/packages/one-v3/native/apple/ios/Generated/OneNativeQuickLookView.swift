@@ -893,7 +893,12 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
         try Task.checkCancellation()
         return try writeBytes(cached.data, response: cached.response, source: source, url: url, index: index, folder: folder)
       }
-      if !download { return url }
+      // one serves bundle resources by content hash in a hosted preview. materialize
+      // the selected image before uikit asks for its zoom alignment, as for a file url.
+      if !download {
+        guard url.pathComponents.dropLast().suffix(2).elementsEqual(["__peach", "one-core"]),
+              UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true else { return url }
+      }
       let (data, response) = try await URLSession.shared.data(for: URLRequest(url: url))
       guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
         throw NSError(domain: "One.QuickLook", code: 1, userInfo: [NSLocalizedDescriptionKey: "The preview could not be downloaded."])

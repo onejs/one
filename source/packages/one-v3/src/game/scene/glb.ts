@@ -16,16 +16,27 @@ const magic = 0x46546c67
 const jsonChunk = 0x4e4f534a
 const binChunk = 0x004e4942
 
+// glTF aligns every accessor to its component size, so its data reads through
+// typed views of the little-endian BIN chunk
 const components: Record<
   number,
-  { size: number; read(view: DataView, at: number): number; max?: number }
+  {
+    array:
+      | Int8ArrayConstructor
+      | Uint8ArrayConstructor
+      | Int16ArrayConstructor
+      | Uint16ArrayConstructor
+      | Uint32ArrayConstructor
+      | Float32ArrayConstructor
+    max?: number
+  }
 > = {
-  5120: { size: 1, read: (v, at) => v.getInt8(at), max: 127 },
-  5121: { size: 1, read: (v, at) => v.getUint8(at), max: 255 },
-  5122: { size: 2, read: (v, at) => v.getInt16(at, true), max: 32767 },
-  5123: { size: 2, read: (v, at) => v.getUint16(at, true), max: 65535 },
-  5125: { size: 4, read: (v, at) => v.getUint32(at, true) },
-  5126: { size: 4, read: (v, at) => v.getFloat32(at, true) },
+  5120: { array: Int8Array, max: 127 },
+  5121: { array: Uint8Array, max: 255 },
+  5122: { array: Int16Array, max: 32767 },
+  5123: { array: Uint16Array, max: 65535 },
+  5125: { array: Uint32Array },
+  5126: { array: Float32Array },
 }
 const widths: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 }
 
@@ -377,35 +388,55 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
     if (!component || !width) throw new Error('unsupported glTF accessor')
     const out = new Float32Array(accessor.count * width)
     const scale = accessor.normalized && component.max ? 1 / component.max : 1
-    const readAt = (source: DataView, start: number, row: number) => {
+    const elements = (
+      type: (typeof components)[number],
+      byteOffset: number,
+      length: number,
+    ) => {
+      if (!bin) throw new Error('glTF binary has no BIN chunk')
+      return new type.array(bin.buffer, bin.byteOffset + byteOffset, length)
+    }
+    const readAt = (source: ArrayLike<number>, first: number, row: number) => {
       for (let c = 0; c < width; c++) {
-        const raw = component.read(source, start + c * component.size)
+        const raw = source[first + c]
         out[row * width + c] = scale === 1 ? raw : Math.max(-1, raw * scale)
       }
     }
-    if (accessor.bufferView !== undefined) {
-      if (!bin) throw new Error('glTF binary has no BIN chunk')
+    if (accessor.bufferView !== undefined && accessor.count > 0) {
       const bufferView = bufferViews[accessor.bufferView]
-      const start = (bufferView.byteOffset ?? 0) + (accessor.byteOffset ?? 0)
-      const stride = bufferView.byteStride ?? component.size * width
-      for (let i = 0; i < accessor.count; i++) readAt(bin, start + i * stride, i)
+      const size = component.array.BYTES_PER_ELEMENT
+      const stride = (bufferView.byteStride ?? size * width) / size
+      const source = elements(
+        component,
+        (bufferView.byteOffset ?? 0) + (accessor.byteOffset ?? 0),
+        (accessor.count - 1) * stride + width,
+      )
+      if (scale === 1 && stride === width) out.set(source)
+      else {
+        for (let i = 0; i < accessor.count; i++) readAt(source, i * stride, i)
+      }
     }
     if (accessor.sparse) {
-      if (!bin) throw new Error('glTF binary has no BIN chunk')
       const { count, indices, values } = accessor.sparse
       const indexType = components[indices.componentType]
       if (![5121, 5123, 5125].includes(indices.componentType) || count > accessor.count)
         throw new Error('invalid glTF sparse accessor')
-      const firstIndex =
-        (bufferViews[indices.bufferView].byteOffset ?? 0) + (indices.byteOffset ?? 0)
-      const firstValue =
-        (bufferViews[values.bufferView].byteOffset ?? 0) + (values.byteOffset ?? 0)
+      const rows = elements(
+        indexType,
+        (bufferViews[indices.bufferView].byteOffset ?? 0) + (indices.byteOffset ?? 0),
+        count,
+      )
+      const source = elements(
+        component,
+        (bufferViews[values.bufferView].byteOffset ?? 0) + (values.byteOffset ?? 0),
+        count * width,
+      )
       let previous = -1
       for (let i = 0; i < count; i++) {
-        const row = indexType.read(bin, firstIndex + i * indexType.size)
+        const row = rows[i]
         if (row <= previous || row >= accessor.count)
           throw new Error('invalid glTF sparse index')
-        readAt(bin, firstValue + i * component.size * width, row)
+        readAt(source, i * width, row)
         previous = row
       }
     }
@@ -447,16 +478,19 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
       if (attrIdx === undefined)
         throw new Error(`glTF primitive missing requested attribute ${options.attribute}`)
       const raw = read(attrIdx)
-      custom = new Float32Array(count * 4)
-      for (let i = 0; i < count; i++) {
-        for (let k = 0; k < Math.min(4, raw.width); k++)
-          custom[i * 4 + k] = raw.values[i * raw.width + k]
+      if (raw.width === 4 && raw.values.length === count * 4) custom = raw.values
+      else {
+        custom = new Float32Array(count * 4)
+        for (let i = 0; i < count; i++) {
+          for (let k = 0; k < Math.min(4, raw.width); k++)
+            custom[i * 4 + k] = raw.values[i * raw.width + k]
+        }
       }
     }
     const indices =
       primitive.indices === undefined
         ? Uint32Array.from({ length: count }, (_, i) => i)
-        : Uint32Array.from(read(primitive.indices).values)
+        : new Uint32Array(read(primitive.indices).values)
     const source =
       primitive.material === undefined ? undefined : gltf.materials?.[primitive.material]
     const material = materialOf(primitive.material, source)
@@ -484,7 +518,9 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
     const world = new Float32Array(count * 3)
     const center = [0, 0, 0]
     for (let i = 0; i < count; i++) {
-      const [x, y, z] = [positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]]
+      const x = positions[i * 3]
+      const y = positions[i * 3 + 1]
+      const z = positions[i * 3 + 2]
       for (let axis = 0; axis < 3; axis++) {
         world[i * 3 + axis] =
           m[axis] * x + m[4 + axis] * y + m[8 + axis] * z + m[12 + axis]
@@ -494,16 +530,24 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
     const faceNormals = normals ? undefined : new Float32Array(count * 3)
     if (faceNormals)
       for (let i = 0; i < indices.length; i += 3) {
-        const [a, b, c] = [indices[i] * 3, indices[i + 1] * 3, indices[i + 2] * 3]
-        const u = [0, 1, 2].map((k) => world[b + k] - world[a + k])
-        const v = [0, 1, 2].map((k) => world[c + k] - world[a + k])
-        const face = [
-          u[1] * v[2] - u[2] * v[1],
-          u[2] * v[0] - u[0] * v[2],
-          u[0] * v[1] - u[1] * v[0],
-        ]
-        for (const corner of [a, b, c])
-          for (let k = 0; k < 3; k++) faceNormals[corner + k] += face[k]
+        const a = indices[i] * 3
+        const b = indices[i + 1] * 3
+        const c = indices[i + 2] * 3
+        const u0 = world[b] - world[a]
+        const u1 = world[b + 1] - world[a + 1]
+        const u2 = world[b + 2] - world[a + 2]
+        const v0 = world[c] - world[a]
+        const v1 = world[c + 1] - world[a + 1]
+        const v2 = world[c + 2] - world[a + 2]
+        const fx = u1 * v2 - u2 * v1
+        const fy = u2 * v0 - u0 * v2
+        const fz = u0 * v1 - u1 * v0
+        for (let k = 0; k < 3; k++) {
+          const corner = indices[i + k] * 3
+          faceNormals[corner] += fx
+          faceNormals[corner + 1] += fy
+          faceNormals[corner + 2] += fz
+        }
       }
 
     const vertices = new Float32Array(count * 9)
@@ -513,19 +557,25 @@ export function open(data: ArrayBuffer, options?: { attribute?: string; pool?: n
       for (let axis = 0; axis < 3; axis++)
         vertices[o + axis] = world[i * 3 + axis] - center[axis]
       radius = Math.max(radius, Math.hypot(vertices[o], vertices[o + 1], vertices[o + 2]))
-      const normal = normals
-        ? [0, 1, 2].map(
-            (row) =>
-              n[row * 3] * normals[i * 3] +
-              n[row * 3 + 1] * normals[i * 3 + 1] +
-              n[row * 3 + 2] * normals[i * 3 + 2],
-          )
-        : [faceNormals![i * 3], faceNormals![i * 3 + 1], faceNormals![i * 3 + 2]]
-      const length = Math.hypot(normal[0], normal[1], normal[2]) || 1
-      for (let k = 0; k < 3; k++) {
-        vertices[o + 3 + k] = normal[k] / length
-        vertices[o + 6 + k] = colors ? colors.values[i * colors.width + k] : 1
+      let nx: number, ny: number, nz: number
+      if (normals) {
+        const sx = normals[i * 3]
+        const sy = normals[i * 3 + 1]
+        const sz = normals[i * 3 + 2]
+        nx = n[0] * sx + n[1] * sy + n[2] * sz
+        ny = n[3] * sx + n[4] * sy + n[5] * sz
+        nz = n[6] * sx + n[7] * sy + n[8] * sz
+      } else {
+        nx = faceNormals![i * 3]
+        ny = faceNormals![i * 3 + 1]
+        nz = faceNormals![i * 3 + 2]
       }
+      const length = Math.hypot(nx, ny, nz) || 1
+      vertices[o + 3] = nx / length
+      vertices[o + 4] = ny / length
+      vertices[o + 5] = nz / length
+      for (let k = 0; k < 3; k++)
+        vertices[o + 6 + k] = colors ? colors.values[i * colors.width + k] : 1
       if (alpha && colors) alpha[i] = colors.values[i * 4 + 3]
     }
     const determinant = m[0] * n[0] + m[4] * n[3] + m[8] * n[6]

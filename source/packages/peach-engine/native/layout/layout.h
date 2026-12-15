@@ -78,6 +78,7 @@ bool hasAuthoredMeasureText(int32_t slot);
 bool hasMeasureContent(int32_t slot, bool ios);
 bool hasInlineAttachments(int32_t slot);
 void invalidateFontWaiters(std::span<const uint64_t> nodes);
+void invalidateTextFonts();
 bool passBinding(int slot, bool portal, double& width, double& height);
 #ifndef PEACH_GUEST
 void retireDriverSlot(int slot);
@@ -208,6 +209,8 @@ inline void snapMountedAxis(double& origin, double& size, double scale) {
   if (extent > 0 || size <= 0) size = extent / scale;
 }
 
+// SwiftUI geometry readers see layout coordinates before mounting on the display grid.
+void restoreSwiftLayoutOrigin(int32_t slot, double* origin);
 double roundToGrid(double value, double scale);
 double snapHalfPixel(double value, double scale);
 constexpr int kClientPublishFittedText = 9;

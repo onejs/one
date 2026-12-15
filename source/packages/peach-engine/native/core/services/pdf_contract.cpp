@@ -15,7 +15,6 @@ bool pdfPageRequest(const Value& value) {
       std::floor(width.number) != width.number) return false;
   const auto& type = value.get("type");
   if (type.kind != PEACH_SERVICE_TEXT) return false;
-  if (type.text == "coreGraphics") return page.number > 0 || width.number == 0;
   if (type.text != "pdfKit" || page.number == 0 || width.number == 0) return false;
   const auto& rotation = value.get("rotation");
   if (rotation.kind != PEACH_SERVICE_NUMBER ||

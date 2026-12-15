@@ -192,6 +192,7 @@ inline double boxArea(const Rect& r) { return (r.right - r.left) * (r.bottom - r
 // while the boxes are full, the one its join grows least
 inline void addBox(std::vector<Rect>& boxes, Rect rect) {
     if (!rect.has || isEmpty(rect) || !isFinite(rect)) return;
+    if (!boxes.empty() && contains(boxes.back(), rect)) return;
     for (;;) {
         const Rect reach = box(rect.left - kDamageBoxReach, rect.top - kDamageBoxReach,
                                rect.right + kDamageBoxReach, rect.bottom + kDamageBoxReach);

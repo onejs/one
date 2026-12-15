@@ -60,6 +60,12 @@ inline double roundWidth(double raw, double pixel, double epsilon, WidthPolicy p
   return std::ceil((raw + epsilon) / pixel) * pixel;
 }
 
+// swiftui fits glyphs to the fractional proposal, then reports the box in whole pixels.
+inline double swiftTextWidth(double measured, double proposal, double scale) {
+  if (measured <= proposal) return measured;
+  return std::min(measured, roundWidth(proposal, 1 / scale, 0, WidthPolicy::kCeil));
+}
+
 // fabric rounds the raw textkit box after adding its native 0.001pt epsilon.
 // yoga then rounds text node positions and containing views to the pixel grid.
 inline double roundHeight(double raw, double pixel, double epsilon, HeightPolicy policy) {

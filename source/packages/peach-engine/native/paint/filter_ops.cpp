@@ -212,6 +212,15 @@ sk_sp<SkImageFilter> filter(const double* op, sk_sp<SkImageFilter> input, float 
                 auto shadow = SkImageFilters::ColorFilter(std::move(tint), std::move(blur));
                 return SkImageFilters::Blend(SkBlendMode::kSrcATop, std::move(input), std::move(shadow));
             }
+            if (op[kDropShadowKnockout] != 0) {
+                // a shape style casts from the ink's alpha but excludes the filled silhouette.
+                auto shadow = SkImageFilters::DropShadowOnly(x, y, sigma, sigma, color.toSkColor(), input);
+                float mask[20];
+                scaled(mask, 0, 0, 0, 255);
+                auto shape = SkImageFilters::ColorFilter(SkColorFilters::Matrix(mask), input);
+                auto outside = SkImageFilters::Blend(SkBlendMode::kSrcOut, std::move(shape), std::move(shadow));
+                return SkImageFilters::Blend(SkBlendMode::kSrcOver, std::move(outside), std::move(input));
+            }
             return SkImageFilters::DropShadow(x, y, sigma, sigma, color.toSkColor(), std::move(input));
         }
         case kLuma:

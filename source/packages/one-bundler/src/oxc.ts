@@ -11,6 +11,7 @@ import {
   addVisitorToCompiled,
   createCompiledVisitor,
   finalizeCompiledVisitor,
+  initCompiledVisitor,
 } from '../vendor/oxc/visit/visitor.js'
 import { frameworkFile } from './frameworkFiles'
 import type {
@@ -49,13 +50,23 @@ export type * from '../vendor/oxc/types'
 export type { VisitorObject }
 export { default as visitorKeys } from '../vendor/oxc/generated/visit/keys.js'
 
+const compiled: Parameters<typeof walkProgram>[1] = createCompiledVisitor()
+
 export class Visitor {
   #compiled: Parameters<typeof walkProgram>[1] | undefined
 
   constructor(visitor: VisitorObject) {
-    const compiled = createCompiledVisitor()
-    addVisitorToCompiled(visitor)
-    if (finalizeCompiledVisitor()) this.#compiled = compiled
+    try {
+      addVisitorToCompiled(visitor)
+      if (finalizeCompiledVisitor()) {
+        // oxc pools the enter/exit pairs. nested walks need their own callbacks.
+        this.#compiled = compiled.map((pair) =>
+          pair && typeof pair === 'object' ? { ...pair } : pair,
+        )
+      }
+    } finally {
+      initCompiledVisitor()
+    }
   }
 
   visit(program: Program) {

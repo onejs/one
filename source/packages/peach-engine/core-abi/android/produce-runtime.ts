@@ -249,7 +249,8 @@ const serviceClasses = (state: 'linked' | 'unlinked') =>
     classes: service.classes,
   }))
 const classes = join(work, 'host.jar')
-hostClasses(unlinked, runtimeArchives, [
+// the shared host jar includes the player for apps that link video at packaging.
+hostClasses({ ...unlinked, video: true }, runtimeArchives, [
   ...serviceClasses('unlinked'),
   { file: classes, classes: /^/ },
 ])

@@ -48,6 +48,8 @@ export function createWorldHost(
   webGpuClasses?: Parameters<typeof prepareDirectWebGpu>[1],
 ) {
   const gpu = prepareDirectWebGpu(enums, webGpuClasses, false)
+  // the world reader passes string literals at fixed addresses in this module.
+  const propertyNames = new Map<number, string>()
   let memory: WebAssembly.Memory
   const instance = new WebAssembly.Instance(module, {
     env: {
@@ -58,12 +60,15 @@ export function createWorldHost(
         ]),
       ),
       world_property(value: unknown, pointer: number, size: number) {
-        return value !== null && typeof value === 'object'
-          ? Reflect.get(
-              value,
-              decoder.decode(new Uint8Array(memory.buffer, pointer >>> 0, size).slice()),
-            )
-          : undefined
+        if (value === null || typeof value !== 'object') return
+        let name = propertyNames.get(pointer)
+        if (name === undefined) {
+          name = decoder.decode(
+            new Uint8Array(memory.buffer, pointer >>> 0, size).slice(),
+          )
+          propertyNames.set(pointer, name)
+        }
+        return Reflect.get(value, name)
       },
       world_index(value: unknown, index: number) {
         return Array.isArray(value) ? value[index] : undefined

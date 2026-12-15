@@ -491,20 +491,10 @@ function parseFacadeModule(
           for (const prop of metaArg.properties) {
             if (prop.type !== 'Property') continue
             const propName = propKeyName(prop.key, prop.computed)
-            if (propName === 'properties' && prop.value.type === 'ObjectExpression') {
-              for (const entry of prop.value.properties) {
-                if (entry.type !== 'Property') continue
-                const memberName = propKeyName(entry.key, entry.computed)
-                if (!memberName) continue
-                const { ids, protocols } = collectIdsAndProtocols(entry.value)
-                addClassMember(className, {
-                  name: memberName,
-                  isStatic: false,
-                  ids,
-                  protocols,
-                })
-              }
-            } else if (propName === 'methods' && prop.value.type === 'ObjectExpression') {
+            if (
+              (propName === 'properties' || propName === 'methods') &&
+              prop.value.type === 'ObjectExpression'
+            ) {
               for (const entry of prop.value.properties) {
                 if (entry.type !== 'Property') continue
                 const memberName = propKeyName(entry.key, entry.computed)
@@ -722,10 +712,12 @@ export function discoverOneSdkSelectionWithDiagnostics(
   const facadeById = new Map<string, FacadeModuleIndex>()
   const facadesByFramework = new Map<string, FacadeModuleIndex[]>()
   const frameworkDeclarations = new Map<string, string>()
+  let hasMacFacade = false
   for (const m of modules) {
     const framework = oneSdkFramework(m.id)
     if (!framework) continue
     const platform = m.id.startsWith('one-virtual:') ? 'macos' : 'ios'
+    hasMacFacade ||= platform === 'macos'
     frameworkDeclarations.set(
       framework,
       resolve(sdkTypesDir, `${platform}-types`, `${framework}.d.ts`),
@@ -806,6 +798,7 @@ export function discoverOneSdkSelectionWithDiagnostics(
   }
 
   let bailedOut = false
+  let retainFacade = false
   let bailoutReason: string | undefined
   const bail = (reason: string) => {
     if (!bailedOut) {
@@ -1545,7 +1538,11 @@ export function discoverOneSdkSelectionWithDiagnostics(
         evalExpr(expr.argument, scope)
         return new Set()
       }
-      if (paramTaints === 'allHandle' || paramTaints.some((taint) => taint.size))
+      // an opaque native handle callback can reach any bundled member. keep
+      // scanning for direct dispatcher escapes, which require the full sdk.
+      if (facadeById.size && !hasMacFacade && context.startsWith('onNativeHandle '))
+        retainFacade = true
+      else if (paramTaints === 'allHandle' || paramTaints.some((taint) => taint.size))
         bail(`unresolved callback for ${context} in ${mod.module.id}`)
       return new Set()
     }
@@ -2785,7 +2782,7 @@ export function discoverOneSdkSelectionWithDiagnostics(
     analyzeModuleFlow(mod)
   }
   const unresolved = unresolvedMethods.values().next().value
-  if (unresolved) bail(unresolved)
+  if (unresolved && !retainFacade) bail(unresolved)
 
   const diagnostics: SdkSelectionDiagnostics = {
     bailedOut,
@@ -2852,7 +2849,7 @@ export function discoverOneSdkSelectionWithDiagnostics(
       for (const proto of facade.fallbackProtocols) protocols.add(proto)
 
       for (const [name, { ids, protocols: ps }] of facade.topExports) {
-        if (!fwExports.has(name)) continue
+        if (!retainFacade && !fwExports.has(name)) continue
         for (const id of ids) selected.add(id)
         for (const p of ps) protocols.add(p)
       }
@@ -2860,7 +2857,11 @@ export function discoverOneSdkSelectionWithDiagnostics(
       for (const [name, members] of facade.valueObjects) {
         const ownerStatics = expandedStatics.get(name)
         for (const m of members) {
-          if (ownerStatics?.has(m.name) || usedInstanceMembers.has(m.name)) {
+          if (
+            retainFacade ||
+            ownerStatics?.has(m.name) ||
+            usedInstanceMembers.has(m.name)
+          ) {
             for (const id of m.ids) selected.add(id)
             for (const p of m.protocols) protocols.add(p)
           }
@@ -2873,7 +2874,7 @@ export function discoverOneSdkSelectionWithDiagnostics(
           const keep = m.isStatic
             ? Boolean(ownerStatics?.has(m.name))
             : usedInstanceMembers.has(m.name)
-          if (keep) {
+          if (retainFacade || keep) {
             for (const id of m.ids) selected.add(id)
             for (const p of m.protocols) protocols.add(p)
           }

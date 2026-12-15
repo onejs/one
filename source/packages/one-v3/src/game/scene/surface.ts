@@ -84,9 +84,15 @@ export function packVertexAttributes(geometry: {
   const out = new Float32Array((count * attributeStride) / 4)
   for (let i = 0; i < count; i++) {
     const offset = (i * attributeStride) / 4
-    if (uv) out.set(uv.subarray(i * 2, i * 2 + 2), offset)
-    if (custom) out.set(custom.subarray(i * 4, i * 4 + 4), offset + 2)
-    if (uv1) out.set(uv1.subarray(i * 2, i * 2 + 2), offset + 6)
+    if (uv) {
+      out[offset] = uv[i * 2]
+      out[offset + 1] = uv[i * 2 + 1]
+    }
+    if (custom) for (let k = 0; k < 4; k++) out[offset + 2 + k] = custom[i * 4 + k]
+    if (uv1) {
+      out[offset + 6] = uv1[i * 2]
+      out[offset + 7] = uv1[i * 2 + 1]
+    }
     if (alpha) out[offset + 8] = 1 - alpha[i]
   }
   return out

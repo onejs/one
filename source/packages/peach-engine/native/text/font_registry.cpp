@@ -139,7 +139,7 @@ void FontRegistry::selectWidgetFamilies(Families* families) {
   families_ = families ? families : &baseFamilies_;
   publishGenerations();
 }
-void FontRegistry::registerFamily(const std::string& family, bool lazy, bool app) {
+void FontRegistry::registerFamily(const std::string& family, bool lazy, bool app, bool quiet) {
   if (family.empty() && !lazy) return;
   const auto folded = fold(family);
   const auto insert = [&](Families& faces) {
@@ -169,6 +169,10 @@ void FontRegistry::registerFamily(const std::string& family, bool lazy, bool app
     if (firstVariant) {
       refresh(baseFamilies_);
       publishGenerations();
+      return;
+    }
+    if (quiet && lazy) {
+      clearLookupCache();
       return;
     }
   }
@@ -233,8 +237,12 @@ void FontRegistry::registerMetrics(const std::string& family, FontMetrics metric
   advanceGeneration(2, families_->localGenerations);
 }
 void FontRegistry::noteSymbol() { advanceGeneration(0, sharedGenerations_); }
-void FontRegistry::markCompanion(const std::string& family) {
+void FontRegistry::markCompanion(const std::string& family, bool quiet) {
   companions_.insert(family);
+  if (quiet) {
+    clearLookupCache();
+    return;
+  }
   advanceGeneration(2, sharedGenerations_);
 }
 void FontRegistry::markNamed(const std::string& postScript) {

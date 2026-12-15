@@ -16,6 +16,16 @@
 
 #include "frame_record.h"
 
+namespace peach::animation {
+struct AppKeyboard {
+  uint32_t editorTag : 31;
+  uint32_t shown : 1;
+  float height;
+};
+AppKeyboard appKeyboard(uint32_t surface);
+void publishAppKeyboard(uint32_t surface, AppKeyboard keyboard);
+}
+
 extern "C" {
 // Legacy policy/clock symbols retained for link compatibility while callers
 // migrate directly to peach_frame_number() / peach_frame_time_ms().
@@ -66,7 +76,6 @@ double peach_frame_next_due_ms(void);
 double peach_frame_status_backdrop();
 void peach_frame_publish_status_backdrop(double luminance);
 bool peach_frame_keyboard_shown(uint32_t surface);
-void peach_frame_publish_keyboard_shown(uint32_t surface, bool shown);
 // Coherent seqlock read of (N, T) from the shared FrameRecord.
 // Returns 1 when a frame (N > 0) has been published, 0 before frame 1.
 int32_t peach_frame_snapshot(uint64_t* out_frame_number, double* out_display_time_ms);

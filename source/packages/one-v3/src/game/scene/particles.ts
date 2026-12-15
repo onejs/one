@@ -238,7 +238,7 @@ export const Particles = /* @__PURE__ */ Object.assign(
       )
       variant = materialStore.register(
         { ...resolved.value, instances: undefined, particles },
-        { dependencies: () => [source] },
+        { forEachDependency: (visit) => visit(source) },
       )
       byOptions.set(key, variant)
     }

@@ -5,6 +5,7 @@ import type { NavigationTransition, TransitionBlocker } from "./blockerTypes.js"
 import type { NavigationTarget, SearchUpdate } from "./navigationLocation.js";
 import type { RouteModuleCache } from "./routeModules.js";
 import type { RouteModule } from "../../../one-route-manifest/src/manifest.js";
+import type { InitialRouteData } from "../../../one-route-manifest/src/loaders.js";
 export type { NavigationTarget, SearchUpdate } from "./navigationLocation.js";
 export type ScrollPolicy = boolean | 'restore';
 export type NavigationOptions = {
@@ -110,7 +111,7 @@ export declare class Navigation {
     } | undefined;
     subscribeStagedCard: (listener: () => void) => () => void;
     stageCard(href: string, phase: 'prepare' | 'ready' | 'cancel'): void;
-    constructor(manifest: RouteManifest, href: string, initialHistory?: HistoryEntry, prepare?: ((location: Location) => string | undefined | Promise<string | undefined>) | undefined, modules?: RouteModuleCache | undefined, initialPage?: string, session?: NavigationSession);
+    constructor(manifest: RouteManifest, href: string, initialHistory?: HistoryEntry, prepare?: ((location: Location) => string | undefined | Promise<string | undefined>) | undefined, modules?: RouteModuleCache | undefined, initial?: InitialRouteData, session?: NavigationSession);
     getSnapshot: () => NavigationState;
     consumeImmediatePublish(): boolean;
     subscribe: (listener: () => void) => () => void;

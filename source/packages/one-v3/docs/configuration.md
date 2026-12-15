@@ -145,7 +145,7 @@ export default {
 | Mode | Behavior |
 | --- | --- |
 | `'load'` | Starts loading the client from the document head. |
-| `'paint'` | Default. Starts loading the client after the first contentful paint or sooner if the visitor interacts. |
+| `'paint'` | Default. Starts loading the client once the document is parsed and its largest content has painted, or sooner if the visitor interacts. |
 | `'intent'` | Waits for the first sign of input, such as pointer movement, a tap or a key press. |
 
 ## style

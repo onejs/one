@@ -1,6 +1,7 @@
 import type { Entry, HistoryEntry, Navigation, NavigationHost, NavigationState } from "./navigation.js";
 import type { ValidationState } from "./validateParams.js";
 import type { RouteManifest } from "../../../one-route-manifest/src/manifest.js";
+import type { InitialRouteData } from "../../../one-route-manifest/src/loaders.js";
 export declare const sessionKey: unique symbol;
 export declare function subscribe<T>(listeners: Set<T>, listener: T): () => void;
 export declare class NavigationSession {
@@ -24,7 +25,7 @@ export declare class NavigationSession {
         };
         match: import("../../../one-route-manifest/src/match.js").RouteMatch<import("../../../one-route-manifest/src/manifest.js").PageRoute> | undefined;
     } | undefined;
-    constructor(manifest: RouteManifest, href: string, history?: HistoryEntry | undefined, initialPage?: string);
+    constructor(manifest: RouteManifest, href: string, history?: HistoryEntry | undefined, initial?: Pick<InitialRouteData, 'mode' | 'matches'>);
     getSnapshot: () => NavigationState;
     entry(): Entry;
     subscribe: (listener: () => void) => () => void;

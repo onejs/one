@@ -119,6 +119,7 @@ struct LayoutTextState {
   std::optional<std::u16string> content;
   std::shared_ptr<const peach_text::TextLayoutLines> measuredLines, pendingLines;
   std::array<double, 3> guides{NAN, NAN, NAN};
+  std::array<double, 3> spacing{NAN, NAN, NAN};
   double generation = -1;
 };
 

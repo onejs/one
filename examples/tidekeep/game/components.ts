@@ -10,6 +10,7 @@ export const Tower = World.component(
     kind: GPU.u32,
     level: GPU.u32,
     tile: GPU.u32,
+    reach: GPU.f32,
     cooldown: GPU.f32,
     spent: GPU.f32,
     head: GPU.u32,
@@ -48,6 +49,8 @@ export const Enemy = World.component(
     stride: GPU.f32,
     /** damage from bolts still in flight, so towers do not waste shots on the doomed */
     pending: GPU.f32,
+    /** how much light it stands in, 0 in the dark to 1 in the beam; towers only see the lit */
+    lit: GPU.f32,
   },
   { pace: 1, stride: 1 },
   'Enemy',
@@ -96,16 +99,20 @@ export const Portal = World.tag('Portal')
 export const Water = World.tag('Water')
 export const RangeRing = World.tag('RangeRing')
 
-export const Level = World.resource(GPU.u32, 1)
+export const TurnedBack = World.resource(GPU.u32, 0)
 export const Coins = World.resource(GPU.u32, 180)
 export const Lives = World.resource(GPU.u32, 100)
 export const Wave = World.resource(GPU.i32, -1)
 export const Tide = World.resource(GPU.u32, 0)
 export const Running = World.resource(GPU.u32, 0)
+/** the tower kind a tap on an empty tile builds, or -1 to only inspect */
 export const BuildSelection = World.resource(GPU.i32, 1)
+/** creatures still to come or still on the island this night */
+export const Remaining = World.resource(GPU.u32, 0)
+export const WaveSize = World.resource(GPU.u32, 0)
 /** 0 while playing, 1 won, 2 lost */
 export const Over = World.resource(GPU.u32, 0)
-/** 0 by day to 1 at night, eased as the waves go on */
+/** 0 by day to 1 at night: each wave is a night, and dawn comes when it is cleared */
 export const Night = World.resource(GPU.f32, 0)
 /** the tower the player is looking at */
 export const Focus = World.resource<{
@@ -116,9 +123,6 @@ export const Focus = World.resource<{
 /** each tile's cost to reach the lighthouse, or -1 */
 export const Routes = World.resource<number[]>('js', [])
 
-/** a tap on a tile: focus its tower, or build `build` there when it is a tower kind */
-export const Tap = World.command({ tile: GPU.u32, build: GPU.i32 })
-export const Unfocus = World.command({})
 export const Upgrade = World.command({ tower: GPU.u32 })
 export const Sell = World.command({ tower: GPU.u32 })
 export const SendWave = World.command({})
@@ -129,7 +133,11 @@ export const Rejected = World.event({})
 export const Focused = World.event({})
 export const Upgraded = World.event({ level: GPU.u32 })
 export const Pulsed = World.event({})
-export const Killed = World.event({ kind: GPU.u32 })
+export const Fired = World.event({ kind: GPU.u32 })
+export const Exploded = World.event({})
+/** the leviathan has surfaced at a gate */
+export const Risen = World.event({})
+export const Killed = World.event({ kind: GPU.u32, burned: GPU.u32 })
 export const Leaked = World.event({ damage: GPU.u32 })
 export const Flooded = World.event({ drowned: GPU.u32 })
 export const WaveStarted = World.event({ wave: GPU.i32 })

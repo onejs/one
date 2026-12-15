@@ -100,7 +100,7 @@ struct PeachGifAbi {
 
     uintptr_t (*uiimage_decode)(const uint8_t*, size_t, double*);
     uintptr_t (*uiimage_create)(const uint8_t*, size_t, int, int);
-    uintptr_t (*uiimage_pixels)(uintptr_t);
+    uintptr_t (*uiimage_pixels)(uintptr_t, int);
     uintptr_t (*uiimage_encode)(uintptr_t, int, double, int, double, int, int, uint32_t*);
     void (*uiimage_release)(uintptr_t);
     uintptr_t (*photolibrary_encode)(uintptr_t, int, uint32_t*);

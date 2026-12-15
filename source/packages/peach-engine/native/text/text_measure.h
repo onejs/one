@@ -56,6 +56,9 @@ enum TextMeasureOut {
     kOutInkBottom,
     kOutIntrinsicWidth,
     kOutSingleLine,
+    kOutSpaceTop,
+    kOutSpaceBottom,
+    kOutSpaceLeading,
     // json receipt lanes used only by the detached shape export
     kOutLines,
     kOutLinesLength,

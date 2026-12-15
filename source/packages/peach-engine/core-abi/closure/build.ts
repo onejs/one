@@ -34,6 +34,11 @@ import {
 } from '../../../one-native-engine/src/serviceGraph'
 import { packIOSICUData, split } from '../../scripts/canvaskit-text-data'
 import {
+  upstreamClientFlags,
+  upstreamManifests,
+  upstreamUnits,
+} from '../../scripts/canvaskit-upstream'
+import {
   checkDeferredFrameworkBindings,
   linkDeferredAppleFramework,
 } from '../apple/deferred-framework'
@@ -54,6 +59,7 @@ import {
   sanitizerLinkFlags,
 } from '../build/cpp-checks'
 import { deferredNitroSources } from '../build/deferred-nitro'
+import { iosFleetObjects } from '../build/ios-fleet-objects'
 import {
   iosHostLinkVariants,
   iosHostSources,
@@ -85,7 +91,12 @@ import {
   TIER3_WASM_BROTLI,
   TIER3_GPU_GLUE_BROTLI,
 } from '../web/tier-budgets'
-import { engineSources, peachSimulatorSources } from './engineSources'
+import {
+  engineSources,
+  peachSimulatorSources,
+  riveClientSources,
+  usdClientSources,
+} from './engineSources'
 import { engineExports, exportTableSource } from './exportTable'
 import {
   iosDevHostReceipt,
@@ -104,6 +115,7 @@ import {
   prepareNativeSkiaSource,
 } from './nativeSkia'
 import { createObjectCompiler } from './objectCompiler'
+import { bundlePdfHost, pdfHostFlags, pdfHostSources } from './pdfium'
 import { skiaDrawingModules } from './skiaDrawingModules'
 import { assertStandaloneSkiaInputs, wasmSkiaTree } from './wasmSkia'
 
@@ -1042,7 +1054,7 @@ const slots = Math.max(
 let held = 0
 const queued: (() => void)[] = []
 const children = new Set<ChildProcess>()
-const compileQueue: Array<() => Promise<void>> = []
+const compileQueue: Parameters<ReturnType<typeof createObjectCompiler>>[] = []
 async function runSlot(command: string, args: string[]) {
   if (held < slots) held++
   else await new Promise<void>((start) => queued.push(start))
@@ -1074,28 +1086,52 @@ let core: { source: string; label: string; args: string[] }[] | null =
 const objectPortablePrefixes: Array<[string, string]> = []
 if (skia) objectPortablePrefixes.push([skia, '<skia>'])
 if (sdkPath) objectPortablePrefixes.push([sdkPath, '<sdk>'])
-const compileObject = createObjectCompiler({
-  output,
-  repo,
-  mode,
-  compiler,
-  version: version.stdout.split('\n')[0] ?? version.stdout,
-  skia: react && nativeTree ? { source: skia, libraries } : undefined,
-  portablePrefixes: objectPortablePrefixes,
-  run: runSlot,
-})
-
 async function drainCompileQueue() {
+  const compileObject = createObjectCompiler({
+    output,
+    repo,
+    mode,
+    compiler,
+    version: version.stdout.split('\n')[0] ?? version.stdout,
+    skia: react && nativeTree ? { source: skia, libraries } : undefined,
+    portablePrefixes: objectPortablePrefixes,
+    run: runSlot,
+  })
+  const host =
+    compiled && plainIOS && !sanitize && nativeTree
+      ? compileQueue.filter(([source]) => source.startsWith(dirname(here) + sep))
+      : []
+  let fleet
+  if (nativeTree && host.length && host.every(([, object]) => !existsSync(object))) {
+    const sources = host.map(([source, object]) => [
+      basename(object),
+      createHash('sha256').update(readFileSync(source)).digest('hex'),
+    ])
+    const key = createHash('sha256')
+      .update(nativeTree.key)
+      .update(readFileSync(sdkSettings))
+      .update(JSON.stringify(linkSet))
+      .update(JSON.stringify(sources))
+      .digest('hex')
+      .slice(0, 16)
+    fleet = iosFleetObjects(output, 'host-' + mode, key)
+  }
+  // a fleet hit still goes through the compiler's local flags and header checks.
+  const restored = await fleet?.restore()
   let next = 0
+  let built = 0
   const worker = async () => {
     while (next < compileQueue.length) {
       const index = next++
-      await compileQueue[index]!()
+      if (await compileObject(...compileQueue[index]!)) built++
     }
   }
   await Promise.all(
     Array.from({ length: Math.min(slots, compileQueue.length) }, () => worker()),
   )
+  if (host.length)
+    console.log(`Compiled ${built} of ${compileQueue.length} native host objects`)
+  if (!restored) await fleet?.publish(host.map(([, object]) => basename(object)))
 }
 
 const rasterHotSources = new Set([
@@ -1182,9 +1218,7 @@ function compile(
   }
   const object = join(output, label + '.o')
   destination.push(object)
-  compileQueue.push(async () => {
-    await compileObject(source, object, sourceFlags, sourceExtra)
-  })
+  compileQueue.push([source, object, sourceFlags, sourceExtra])
 }
 if (!simulatorEngine) {
   for (const source of sources) {
@@ -1386,12 +1420,42 @@ for (const name of light ? [] : readdirSync(join(skia, 'modules/skparagraph/src'
     compile(join(skia, 'modules/skparagraph/src', name), 'paragraph-' + name)
 }
 const engineLabels = new Set<string>()
+const riveLabels = new Set<string>()
+const pdfObjects: string[] = []
 const linksEngineSources =
   !wasm && !react && !standaloneAndroid && !typedHostLibrary && !windows && app !== 'abi'
 if (linksEngineSources) {
   const allEngineSources = simulatorEngine
     ? [...engineSources(native), ...peachSimulatorSources(native)]
     : engineSources(native)
+  // the simulator's rive host builds against the pinned rive-runtime; its own
+  // include roots go first so its harfbuzz and yoga forks win over skia's and ours
+  const rive = simulatorEngine ? upstreamUnits('rive') : []
+  const riveClient = rive.length ? upstreamClientFlags('rive', 'rive') : []
+  for (const unit of rive) {
+    const label = `rive-${unit.library}-${unit.label}`
+    riveLabels.add(label)
+    compile(unit.source, label, ['-w'], [...unit.flags, ...flags])
+  }
+  const usd = simulatorEngine ? upstreamUnits('usd') : []
+  const usdClient = usd.length ? upstreamClientFlags('usd', 'lightusd-cxx') : []
+  for (const unit of usd)
+    compile(
+      unit.source,
+      `usd-${unit.library}-${unit.label}`,
+      ['-w'],
+      [...unit.flags, ...flags],
+    )
+  // the Mac Swift guest host reads documents through native PDFium (./pdfium.ts)
+  if (simulatorEngine && process.platform === 'darwin')
+    for (const source of pdfHostSources)
+      compile(
+        join(native, source),
+        'engine-' + source.replaceAll('/', '-'),
+        [],
+        pdfHostFlags(native),
+        pdfObjects,
+      )
   for (const source of allEngineSources) {
     const path = join(native, source)
     if (
@@ -1401,7 +1465,12 @@ if (linksEngineSources) {
     )
       continue
     const label = 'engine-' + source.replaceAll('/', '-')
-    compile(path, label)
+    if (riveClientSources.has(source)) {
+      riveLabels.add(label)
+      compile(path, label, [], [...riveClient, ...flags])
+    } else if (usdClientSources.has(source))
+      compile(path, label, [], [...usdClient, ...flags])
+    else compile(path, label)
     engineLabels.add(label)
   }
   const markdownController = 'engine-core-markdown-one_markdown.cpp'
@@ -2158,9 +2227,16 @@ if (library) {
   const archive = join(output, windows ? 'peach-core.lib' : 'libpeach-core.a')
   const archiveReceiptFile = archive + '.inputs'
   const archiveHash = createHash('sha256').update(
-    JSON.stringify([directHostDispatch, libraryUsesExports, windows, nativeArchiver]),
+    JSON.stringify([
+      directHostDispatch,
+      libraryUsesExports,
+      windows,
+      nativeArchiver,
+      riveLabels.size > 0 ? 'rive-bundle-v2' : '',
+      pdfObjects.length ? readFileSync(upstreamManifests.pdfium, 'utf8') : '',
+    ]),
   )
-  for (const object of objects) {
+  for (const object of [...objects, ...pdfObjects]) {
     const receiptPath = object + '.inputs'
     archiveHash
       .update(basename(object))
@@ -2231,6 +2307,62 @@ if (library) {
     compileQueue.length = 0
     compile(join(output, 'exports.cpp'), 'exports')
     await drainCompileQueue()
+  }
+  if (riveLabels.size > 0 && !windows) {
+    // isolate rive-runtime and its yoga/harfbuzz/sheenbidi forks into one relocatable
+    // object exporting only peach_rive_abi so their symbols never collide with host yoga/harfbuzz
+    const riveObjs: string[] = []
+    const otherObjs: string[] = []
+    for (const file of objects) {
+      if (riveLabels.has(basename(file, '.o'))) riveObjs.push(file)
+      else otherObjs.push(file)
+    }
+    if (riveObjs.length > 0) {
+      const riveBundle = join(output, 'rive-bundle.o')
+      rmSync(riveBundle, { force: true })
+      if (process.platform === 'darwin') {
+        const rsp = join(output, 'rive-bundle.filelist')
+        writeFileSync(rsp, riveObjs.join('\n') + '\n')
+        run('ld', [
+          '-r',
+          '-exported_symbol',
+          '_peach_rive_abi',
+          '-o',
+          riveBundle,
+          '-filelist',
+          rsp,
+        ])
+      } else {
+        const rsp = join(output, 'rive-bundle.rsp')
+        writeFileSync(rsp, riveObjs.map((f) => JSON.stringify(f)).join('\n') + '\n')
+        const ldBin = existsSync(join(dirname(compiler), 'ld.lld'))
+          ? join(dirname(compiler), 'ld.lld')
+          : 'ld'
+        const objcopyBin = existsSync(join(dirname(compiler), 'llvm-objcopy'))
+          ? join(dirname(compiler), 'llvm-objcopy')
+          : 'objcopy'
+        run(ldBin, ['-r', '-o', riveBundle, '@' + rsp])
+        // localize only rive's forked yoga/harfbuzz/sheenbidi symbols so C++ std COMDAT
+        // groups still deduplicate normally during final link
+        run(objcopyBin, [
+          '--wildcard',
+          '--localize-symbol=YG*',
+          '--localize-symbol=_ZN8facebook4yoga*',
+          '--localize-symbol=_ZN4yoga*',
+          '--localize-symbol=hb_*',
+          '--localize-symbol=_Z*hb_*',
+          '--localize-symbol=SB*',
+          riveBundle,
+        ])
+      }
+      objects.length = 0
+      objects.push(...otherObjs, riveBundle)
+    }
+  }
+  if (pdfObjects.length) {
+    const bundle = join(output, 'pdf-bundle.o')
+    await bundlePdfHost(pdfObjects, bundle, slots)
+    objects.push(bundle)
   }
   if (windows) {
     const response = join(output, 'archive.rsp')

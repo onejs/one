@@ -163,6 +163,7 @@ export declare function command<S extends Fields>(fields: S): Message<Values<S>>
 export declare function command<T>(): Message<T>;
 export declare function event<S extends Fields>(fields: S): Message<Values<S>>;
 export declare function event<T>(): Message<T>;
+export declare const referencedAsset: Message<number>;
 export declare const Schedule: Readonly<{
     readonly Startup: 'startup';
     readonly First: 'first';

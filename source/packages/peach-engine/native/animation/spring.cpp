@@ -11,9 +11,6 @@ namespace peach_spring {
 
 namespace {
 
-// SpringAnimation.js MAX_STEPS: a lost run of frames advances at most 64 ms
-constexpr double kMaxStepMs = 64.0;
-
 double stiffnessFromOrigamiValue(double value) { return (value - 30.0) * 3.62 + 194.0; }
 
 double dampingFromOrigamiValue(double value) { return (value - 8.0) * 3.0 + 25.0; }

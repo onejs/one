@@ -56,6 +56,7 @@ import {
   useRouteScope,
   type RootProps,
 } from './routeContext'
+import { SafeAreaInsetsContext } from './safeArea'
 import {
   LayoutSplit,
   SplitHostContext,
@@ -87,6 +88,7 @@ const ColorSchemeContext = createContext<'light' | 'dark'>('light')
 const chrome: StackChrome = {
   height: HeaderHeightContext,
   shown: HeaderShownContext,
+  insets: SafeAreaInsetsContext,
   nativeDefaults: true,
   initialHeight({ landscape, modalPresentation, topInset, scale }) {
     const { interfaceIdiom, osVersion } = __peachCall('platformConstants')

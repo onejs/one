@@ -73,6 +73,8 @@ double displayTime();
 double transactionTime(double frameTime);
 bool stepping();
 void requestFrame();
+bool tintDimmed(peach_node node);
+void invalidateDimming();
 void setFrameRequestCallback(void (*fn)(void*), void* user);
 void markLayoutPending();
 bool framePending();

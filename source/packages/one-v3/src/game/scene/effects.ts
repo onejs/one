@@ -39,7 +39,9 @@ export function effect<S extends d.AnyWgslStruct>(
     { stage, reads, uniforms, textures, fragment },
     {
       ...asset,
-      dependencies: () => textures?.map(({ texture }) => texture) ?? [],
+      forEachDependency(visit) {
+        if (textures) for (const binding of textures) visit(binding.texture)
+      },
     },
   )
 }

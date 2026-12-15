@@ -1,64 +1,33 @@
+import '../components/tidekeep.css'
 import { useRouter } from 'one'
+import { Scene } from 'one/game'
 import { useState } from 'react'
-import keyArt from '../assets/key-art.webp'
 import { VoyageControls } from '../components/VoyageControls'
 import { levels } from '../game/levels'
+import { createTidekeep } from '../game/tidekeep'
 
 export default function Title() {
   const router = useRouter()
   const [level, setLevel] = useState<(typeof levels)[number]>(levels[0])
+  const [{ world, camera }] = useState(() =>
+    createTidekeep({ level: 1, seed: 7, showcase: true }),
+  )
+  const [ready, setReady] = useState(false)
   return (
-    <main
-      style={{
-        position: 'absolute',
-        inset: 0,
-        backgroundColor: '#1c2350',
-        fontFamily: 'system-ui',
-      }}
-    >
-      <img
-        src={keyArt}
-        alt=""
-        style={{
-          position: 'absolute',
-          inset: 0,
-          width: '100%',
-          height: '100%',
-          objectFit: 'cover',
-        }}
+    <main className="screen">
+      <Scene.View
+        world={world}
+        cameras={camera}
+        quality={Scene.quality.high}
+        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
+        onReady={() => setReady(true)}
       />
-      <header
-        style={{
-          position: 'absolute',
-          top: 96,
-          left: 0,
-          right: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          color: '#fff8e8',
-          textShadow: '0 2px 12px rgba(20, 20, 60, 0.6)',
-        }}
-      >
-        <h1 style={{ margin: 0, fontSize: 56, fontWeight: '800', letterSpacing: -1 }}>
-          Tidekeep
-        </h1>
-        <p style={{ margin: 0, fontSize: 17, fontWeight: '600', opacity: 0.9 }}>
-          Keep the light. Outlast the tide.
-        </p>
+      <div className={ready ? 'cover cover-gone' : 'cover'} />
+      <header className="title">
+        <h1 className="wordmark">Tidekeep</h1>
+        <p className="tagline">Keep the light through twelve nights</p>
       </header>
-      <footer
-        style={{
-          position: 'absolute',
-          bottom: 64,
-          left: 0,
-          right: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: 14,
-        }}
-      >
+      <footer className="voyage">
         <VoyageControls
           levels={levels}
           level={level}

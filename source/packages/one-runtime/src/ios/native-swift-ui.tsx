@@ -218,11 +218,13 @@ const NativeSwiftPresentedContent = forwardRef<PeachInstance, ViewProps>(
         onLayout={(event) => {
           const { width, height } = event.nativeEvent.layout
           const node = String(instance.current!.node)
-          report((old) =>
-            old?.width === width && old.height === height && old.node === node
-              ? old
-              : { width, height, node },
-          )
+          // adopting presented content into a portal slot empties its placeholder box to 0x0
+          if (width > 0 || height > 0)
+            report((old) =>
+              old?.width === width && old.height === height && old.node === node
+                ? old
+                : { width, height, node },
+            )
           props.onLayout?.(event)
         }}
       >

@@ -1,6 +1,7 @@
 #include "animation_clock.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -713,23 +714,33 @@ void peach_frame_publish_status_backdrop(double luminance) {
   peach_frame_request(peach::animation::kDemandShellChrome);
 }
 
-// then one word per app surface (app:one, app:two), set while its keyboard is shown
+}  // extern "C"
+
+// the editor and tray travel in one atomic word with the app surface.
 constexpr size_t kKeyboardShownOffset = kStatusBackdropOffset + 8;
 
-bool peach_frame_keyboard_shown(uint32_t surface) {
-  if (surface < 1 || surface > 2) return false;
+peach::animation::AppKeyboard peach::animation::appKeyboard(uint32_t surface) {
+  if (surface < 1 || surface > 2) return {};
   auto& state = peach::animation::clockState();
-  return state.frLoadU64(kKeyboardShownOffset + (surface - 1) * 8,
-                         state.local_keyboard_shown[surface - 1]) != 0;
+  return std::bit_cast<AppKeyboard>(state.frLoadU64(kKeyboardShownOffset + (surface - 1) * 8,
+                         state.local_keyboard_shown[surface - 1]));
 }
 
-void peach_frame_publish_keyboard_shown(uint32_t surface, bool shown) {
-  if (surface < 1 || surface > 2 || peach_frame_keyboard_shown(surface) == shown) return;
+bool peach_frame_keyboard_shown(uint32_t surface) {
+  return peach::animation::appKeyboard(surface).shown;
+}
+
+void peach::animation::publishAppKeyboard(uint32_t surface, AppKeyboard keyboard) {
+  if (surface < 1 || surface > 2) return;
+  const auto previous = appKeyboard(surface);
+  if (std::bit_cast<uint64_t>(previous) == std::bit_cast<uint64_t>(keyboard)) return;
   auto& state = peach::animation::clockState();
   state.frStoreU64(kKeyboardShownOffset + (surface - 1) * 8, state.local_keyboard_shown[surface - 1],
-                   shown ? 1 : 0);
-  peach_frame_request(peach::animation::kDemandShellChrome);
+                   std::bit_cast<uint64_t>(keyboard));
+  if (previous.shown != keyboard.shown) peach_frame_request(kDemandShellChrome);
 }
+
+extern "C" {
 
 void peach_frame_app_stage(uint32_t stage) {
   using peach::animation::FrameRecord;

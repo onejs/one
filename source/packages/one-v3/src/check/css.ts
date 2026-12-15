@@ -1,6 +1,5 @@
-import { scanStylesheet } from '@one/bundler/css-syntax'
 import manifest from '../capabilities/manifest.generated.json'
-import type { Report } from './types'
+import type { Report, SourceParsers } from './types'
 
 const css = new Map<string, readonly string[]>(Object.entries(manifest.css))
 const pseudoClasses = new Set(manifest.pseudoClasses)
@@ -19,6 +18,7 @@ export function checkDeclaration(
   at: number,
   report: Report,
   shared: boolean,
+  scanStylesheet: SourceParsers['scanStylesheet'],
   grammar?: number,
 ) {
   if (name.startsWith('--')) return
@@ -85,6 +85,7 @@ export function checkStylesheet(
   offset: number,
   report: Report,
   shared: boolean,
+  scanStylesheet: SourceParsers['scanStylesheet'],
 ) {
   const [declarations, , , syntax, errors] = scanStylesheet(source)
   const bytes = Buffer.from(source)
@@ -141,6 +142,6 @@ export function checkStylesheet(
     const value = bytes
       .toString('utf8', valueStart, valueEnd)
       .replace(cssValueMargins, '')
-    checkDeclaration(name, value, start, reportByte, shared, grammar)
+    checkDeclaration(name, value, start, reportByte, shared, scanStylesheet, grammar)
   }
 }

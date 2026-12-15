@@ -103,7 +103,7 @@ struct BitmapContents {
   uint32_t bitmap;
   ContentsMode mode;
   double scale;
-  double slice[4]; // unit x, y, width, height for a contents center or source rect
+  double slice[4]; // tile insets in points (left, top, right, bottom), otherwise a unit rect
   double tint[4];
   double multiplier[4];
 };
@@ -127,7 +127,7 @@ struct PanSample {
 enum class Input : uint32_t {
   touch, pan, beginDrag, scroll, endDrag, rest, zoom, editor, momentumBegin, scrollToTop, action,
   scrollPhaseChange, accessibilityEnabled, devicePose, keyboardPresentation = 14,
-  flushTouchMoves = 17, geometryChanges,
+  flushTouchMoves = 17, geometryChanges, scrollTarget,
 };
 static_assert(static_cast<uint32_t>(Input::action) == 10);
 static_assert(static_cast<uint32_t>(Input::accessibilityEnabled) == 12);

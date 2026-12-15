@@ -54,19 +54,26 @@ export function nativeSkiaLayoutKey(inputs: NativeSkiaInputs) {
   const hash = createHash('sha256')
   // a new include can change resolution without appearing in the old depfile.
   for (const root of libraries ? [source, libraries] : [source]) {
-    const entries = readdirSync(root, { recursive: true, withFileTypes: true }).map(
-      (entry) => {
-        const path = join(entry.parentPath, entry.name)
-        return (
-          relative(root, path) +
-          (entry.isDirectory()
-            ? '/'
-            : entry.isSymbolicLink()
-              ? ` -> ${normalize(readlinkSync(path))}`
-              : '')
-        )
-      },
-    )
+    const entries: string[] = []
+    function visit(directory: string) {
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        if (entry.name === '__pycache__') continue
+        const path = join(directory, entry.name)
+        const name = relative(root, path)
+        // preflight pins the external trees by DEPS. following their links
+        // also hashes unrelated checkouts, git state and local tool caches.
+        if (root === source && name === 'third_party/externals') {
+          hash.update(readFileSync(join(source, 'DEPS')))
+          continue
+        }
+        if (entry.isDirectory()) visit(path)
+        else
+          entries.push(
+            entry.isSymbolicLink() ? name + ' -> ' + normalize(readlinkSync(path)) : name,
+          )
+      }
+    }
+    visit(root)
     hash.update(entries.sort().join('\0')).update('\0\0')
   }
   const layout = hash.digest('hex')

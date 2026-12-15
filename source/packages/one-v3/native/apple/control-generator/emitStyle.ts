@@ -2517,20 +2517,27 @@ export function dispatchSDKEvent(style: OneNativeStyle | undefined, name: string
     })
     .join('\n')
 
-  const dictionaryParsers = styleFields
+  const dictionaryCases = styleFields
     .map((field) => {
       switch (field.kind) {
         case 'number':
-          return `    if let v = dictionary["${field.name}"] as? Double { self.${field.name}Source = .literal(v) }`
+          return `      case "${field.name}": if let v = raw as? Double { self.${field.name}Source = .literal(v) }`
         case 'string':
-          return `    if let v = dictionary["${field.name}"] as? String, !v.isEmpty { self.${field.name} = v }`
+          return `      case "${field.name}": if let v = raw as? String, !v.isEmpty { self.${field.name} = v }`
         case 'boolean':
-          return `    if let v = dictionary["${field.name}"] as? Bool { self.${field.name} = v }`
+          return `      case "${field.name}": if let v = raw as? Bool { self.${field.name} = v }`
         case 'color':
-          return `    if let v = dictionary["${field.name}"] as? UIColor { self.${field.name} = v }`
+          return `      case "${field.name}": if let v = raw as? UIColor { self.${field.name} = v }`
       }
     })
     .join('\n')
+
+  const baseStyleChecks = styleFields
+    .map(
+      (field) => `${field.kind === 'number' ? `${field.name}Source` : field.name} != nil`,
+    )
+    .concat(['animator != nil'])
+    .join(' || ')
 
   outputs.set(
     'ios/OneNativeStyle.swift',
@@ -2914,49 +2921,76 @@ ${properties}
   public var sdkModifiers: [[String]] = []
   public var animator: OneNativeAnimatorStyle?
 
+  var hasBaseStyle: Bool {
+    ${baseStyleChecks}
+  }
+
   public init() {}
 
   public init(dictionary: [String: Any]) {
-${dictionaryParsers}
-    if let json = dictionary["sdkModifiers"] as? String {
-      guard let data = json.data(using: .utf8),
-        let pairs = try? JSONDecoder().decode([[String]].self, from: data),
+    guard !dictionary.isEmpty else { return }
+    var sdkModifiersJson: NSString?
+    for (key, raw) in dictionary {
+      switch key {
+${dictionaryCases}
+      case "sdkModifiers": sdkModifiersJson = raw as? NSString
+      default: break
+      }
+    }
+    if let json = sdkModifiersJson {
+      // keep the lossless utf-8 conversion in foundation to avoid swift's cold collection conformance lookup.
+      guard let data = json.data(using: String.Encoding.utf8.rawValue),
+        let pairs = (try? JSONSerialization.jsonObject(with: data)) as? [[String]],
         pairs.allSatisfy({ $0.count == 2 }) else {
         preconditionFailure("invalid sdk modifiers")
       }
-      // number fields fed by native state ride one private pair of field to entry id.
-      if let states = pairs.first(where: { $0[0] == "oneNativeState" }) {
-        guard let data = states[1].data(using: .utf8),
-          let ids = try? JSONDecoder().decode([String: Int32].self, from: data) else {
-          preconditionFailure("invalid native state style fields")
-        }
-        for (field, id) in ids {
-          switch field {
+      var hasPrivatePair = false
+      var animatorIndex: Int?
+      for index in pairs.indices {
+        let name = pairs[index][0]
+        if name == "oneNativeState" {
+          hasPrivatePair = true
+          // number fields fed by native state ride one private pair of field to entry id.
+          guard let data = (pairs[index][1] as NSString).data(using: String.Encoding.utf8.rawValue),
+            let rawIds = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            preconditionFailure("invalid native state style fields")
+          }
+          for (field, rawId) in rawIds {
+            guard let num = rawId as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID(),
+              let id = Int32(exactly: num.doubleValue) else {
+              preconditionFailure("invalid native state style fields")
+            }
+            switch field {
 ${styleFields
   .filter((field) => field.kind === 'number')
   .map(
     (field) =>
-      `          case ${JSON.stringify(field.name)}: ${field.name}Source = .state(id)`,
+      `            case ${JSON.stringify(field.name)}: ${field.name}Source = .state(id)`,
   )
   .join('\n')}
-          default: preconditionFailure("invalid native state style field: \\(field)")
+            default: preconditionFailure("invalid native state style field: \\(field)")
+            }
           }
+        } else if name == "oneNativeAnimator" && animatorIndex == nil {
+          hasPrivatePair = true
+          animatorIndex = index
         }
       }
       // a PhaseAnimator or KeyframeAnimator child's styles ride one private pair.
-      if let index = pairs.firstIndex(where: { $0[0] == "oneNativeAnimator" }) {
+      if let index = animatorIndex {
         var rest = pairs
         let payload = rest.remove(at: index)[1]
         var base = dictionary
         if rest.isEmpty {
           base.removeValue(forKey: "sdkModifiers")
         } else {
-          base["sdkModifiers"] = String(decoding: try! JSONEncoder().encode(rest), as: UTF8.self)
+          let encoded = try! JSONSerialization.data(withJSONObject: rest)
+          base["sdkModifiers"] = String(decoding: encoded, as: UTF8.self)
         }
         animator = OneNativeAnimatorStyle(json: payload, base: base)
         sdkModifiers = rest.filter { $0[0] != "oneNativeState" }
       } else {
-        sdkModifiers = pairs.filter { $0[0] != "oneNativeState" }
+        sdkModifiers = hasPrivatePair ? pairs.filter { $0[0] != "oneNativeState" } : pairs
       }
     }
   }
@@ -2980,6 +3014,11 @@ struct OneNativeStyleModifier: ViewModifier, Equatable {
   func body(content: Content) -> some View {
     if let animator = style.animator {
       return AnyView(OneNativeAnimatedStyle(content: AnyView(content), animator: animator, emit: emit))
+    }
+    if !style.hasBaseStyle {
+      return style.sdkModifiers.isEmpty
+        ? AnyView(content)
+        : AnyView(content).oneNativeSDKStyle(style.sdkModifiers, emit: emit)
     }
     return style.applyingBaseStyle(to: content)
       .oneNativeSDKStyle(style.sdkModifiers, emit: emit)

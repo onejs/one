@@ -361,6 +361,7 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
   std::vector<uint32_t> sentConfigs;
   std::vector<peach_node> sceneChildrenScratch, exitsScratch;
   std::vector<uint8_t> nativeGuestScratch;
+  std::vector<double> scrollScratch;
   const bool hasOverflowClipStyle = peach_scene::hasAnyOverflowClipStyle();
   const bool hasBackgroundImages = peach_style_store::hasAnyBackgroundImages();
   const bool hasCssPaintParents =
@@ -759,8 +760,10 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
         records.add(PEACH_SCENE_STACKING, handle, &none, sizeof none);
       }
     }
-    if (const auto& scroll = node->scrollConfig;
+    if (std::span<const double> scroll = node->scrollConfig;
         !scroll.empty() || (!create && entry.hasCold && coldEntries_[slot].scroll)) {
+      if (node->scrollController)
+        scroll = node->scrollController->publishedConfig(scroll, scrollScratch);
       if (sendOptional(coldAt(slot).scroll,
                        scroll.empty() ? 0 : hashPresent(scroll.data(), scroll.size() * sizeof(double)),
                        !scroll.empty()) &&

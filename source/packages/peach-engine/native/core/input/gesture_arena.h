@@ -118,8 +118,6 @@ struct PointerEvent {
 
 enum class Phase : uint8_t { kDown, kMove, kUp, kCancel };
 
-inline constexpr double kWheelEndMs = 140.0;
-
 enum class WheelPhase : uint8_t {
   kDelta = 0,
   kEnd = 1,

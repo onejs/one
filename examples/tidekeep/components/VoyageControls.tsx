@@ -1,19 +1,4 @@
-import { One } from 'one'
 import type { VoyageControlsProps } from './voyageControlsContract'
-import type { CSSProperties } from 'one/jsx'
-
-const glass: CSSProperties = {
-  width: 240,
-  borderRadius: 24,
-  backgroundColor: 'rgba(25, 30, 56, 0.54)',
-  border: '1px solid rgba(255, 255, 255, 0.4)',
-  backdropFilter: 'blur(18px) saturate(1.6)',
-  color: '#fffaf0',
-  colorScheme: 'dark',
-  fontFamily: 'system-ui',
-  fontSize: 17,
-  fontWeight: '600',
-}
 
 export function VoyageControls({
   levels,
@@ -23,39 +8,22 @@ export function VoyageControls({
 }: VoyageControlsProps) {
   return (
     <>
-      <select
-        aria-label="Tide"
-        value={level.id}
-        onChange={(event) => {
-          const target: unknown = event.currentTarget
-          if (
-            target &&
-            typeof target === 'object' &&
-            'value' in target &&
-            typeof target.value === 'string'
-          ) {
-            onSelect(target.value)
-          }
-        }}
-        style={{ ...glass, height: 48, paddingInline: 20 }}
-      >
+      <div className="glass tides" role="radiogroup" aria-label="Tide">
         {levels.map((item) => (
-          <option key={item.id} value={item.id}>
+          <button
+            key={item.id}
+            type="button"
+            role="radio"
+            aria-checked={item.id === level.id}
+            className={item.id === level.id ? 'tide tide-selected' : 'tide'}
+            onClick={() => onSelect(item.id)}
+          >
             {item.title}
-          </option>
+          </button>
         ))}
-      </select>
-      <button
-        type="button"
-        onClick={onStart}
-        style={{
-          ...glass,
-          height: 56,
-          backgroundColor: 'rgba(255, 209, 133, 0.86)',
-          color: '#241c32',
-          ...(One.platform === 'web' && { cursor: 'pointer' }),
-        }}
-      >
+      </div>
+      <p className="tide-subtitle">{level.subtitle}</p>
+      <button type="button" className="cta" onClick={onStart}>
         Light the lamp
       </button>
     </>

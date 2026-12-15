@@ -159,8 +159,7 @@ export function createManifestRuntime(
     ])
     return redirect
   }
-  const initialPage = serverContext?.matches?.at(-1)?.routeId
-  const session = new NavigationSession(manifest, path, history, initialPage)
+  const session = new NavigationSession(manifest, path, history, serverContext)
   const retainHistory = () => loaders.retainHistory(session.getSnapshot().entries)
   session.subscribe(retainHistory)
   retainHistory()
@@ -192,7 +191,7 @@ export function createManifestRuntime(
           )
         },
         modules,
-        initialPage,
+        serverContext,
         session,
       )
       navigation.onLoadState((state) => {

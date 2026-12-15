@@ -744,14 +744,14 @@ export function registerMaterial(
   }
   return materialStore.register(mat, {
     ...asset,
-    dependencies: () => [
-      mat.colorTexture ?? 0,
-      mat.ormTexture ?? 0,
-      mat.normalTexture ?? 0,
-      mat.emissiveTexture ?? 0,
-      mat.gltf?.occlusion ?? 0,
-      ...(mat.textures?.map((binding) => binding.texture) ?? []),
-    ],
+    forEachDependency(visit) {
+      if (mat.colorTexture) visit(mat.colorTexture)
+      if (mat.ormTexture) visit(mat.ormTexture)
+      if (mat.normalTexture) visit(mat.normalTexture)
+      if (mat.emissiveTexture) visit(mat.emissiveTexture)
+      if (mat.gltf?.occlusion) visit(mat.gltf.occlusion)
+      if (mat.textures) for (const binding of mat.textures) visit(binding.texture)
+    },
   })
 }
 

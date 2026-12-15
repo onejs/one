@@ -8,6 +8,7 @@ import type {
 } from './navigation'
 import type { ValidationState } from './validateParams'
 import type { RouteManifest } from '@one/route-manifest'
+import type { InitialRouteData } from '@one/route-manifest/loaders'
 
 export const sessionKey = Symbol()
 
@@ -47,17 +48,24 @@ export class NavigationSession {
     manifest: RouteManifest,
     href: string,
     readonly history?: HistoryEntry,
-    initialPage?: string,
+    initial?: Pick<InitialRouteData, 'mode' | 'matches'>,
   ) {
     const routes = manifest.pages.filter((route) => !route.slot)
     const key = history?.key ?? 0
     const initialHref = history?.href ?? href
     let location = getLocation(routes, initialHref)
-    if (initialPage && initialPage !== location.match?.route.file) {
+    const page = initial?.matches?.at(-1)?.routeId
+    // the server answered not found when it names another page, or sends a shell for an
+    // SSG url, since every generated SSG page is served prerendered
+    const ungenerated =
+      (initial?.mode === 'spa' || initial?.mode === 'spa-shell') &&
+      location.match?.route.mode === 'ssg'
+    if (ungenerated || (page && page !== location.match?.route.file)) {
       const fallback = getLocation(
         routes.filter(
           (route) =>
-            route.file === initialPage && route.segments.at(-1)?.kind === 'notFound',
+            (ungenerated || route.file === page) &&
+            route.segments.at(-1)?.kind === 'notFound',
         ),
         initialHref,
       )

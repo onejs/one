@@ -610,6 +610,7 @@ struct Walk {
     // the damage clip in device pixels, when the walk draws to the surface it
     // clips: a subtree whose ink record misses it changes no pixel
     bool scissored = false;
+    int portalScissorDepth = 0;
     SkIRect scissor = SkIRect::MakeEmpty();
     // bumped by every node the walk leaves to javascript, culls, or draws with
     // state an ink record does not follow, so no ancestor records its ink
@@ -1004,7 +1005,6 @@ extern std::vector<std::unique_ptr<ImageRecord>> images;
 inline const ImageRecord* imageRecord(int slot) {
     return static_cast<size_t>(slot) < images.size() ? images[slot].get() : nullptr;
 }
-extern std::vector<uint64_t> importedImages;
 extern std::vector<PictureRecord> pictures;
 #if !defined(__EMSCRIPTEN__) && !defined(PEACH_STANDALONE_CORE) && !defined(PEACH_GUEST)
 #define PEACH_LOCAL_PICTURE_CONTENTS 1

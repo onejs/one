@@ -362,6 +362,9 @@ SurfaceRendered renderSurface(const SurfaceRender& frame) {
   const auto walk = [&](int slot, int self, double childX, double childY, int walkFlags,
                         int hasClip) {
     const bool portal = client && (walkFlags & kWalkPortal);
+    // a portal starts its own walk, whose root bypasses descendant exclusions.
+    if (portal && frame.excluded &&
+        std::ranges::find(*frame.excluded, slot) != frame.excluded->end()) return;
     const int previousPortal = portal ? peach_paint_scope(0, -1, 0) : -1;
     if (portal) peach_paint_scope(0, slot, 1);
     if (client) {

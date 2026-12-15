@@ -23,6 +23,7 @@ void paintGlassEdge(SkCanvas* canvas, double dpr, double deviceScale, double x, 
     // physical pixel of the surface it composites onto
     const double pixelsPerPoint = std::max({dpr, 0.001, std::min(scaleX, scaleY)});
     const double device = deviceScale > 0 ? deviceScale : dpr;
+    const float devicePixelsPerPoint = static_cast<float>(pixelsPerPoint * (device / dpr));
     const float uniforms[] = {static_cast<float>(w),
                               static_cast<float>(h),
                               static_cast<float>(radius),
@@ -31,7 +32,7 @@ void paintGlassEdge(SkCanvas* canvas, double dpr, double deviceScale, double x, 
                               static_cast<float>(intensity),
                               static_cast<float>(opacity),
                               static_cast<float>(pixelsPerPoint),
-                              static_cast<float>(pixelsPerPoint * (device / dpr))};
+                              devicePixelsPerPoint};
     sk_sp<SkShader> shader =
             effect->makeShader(SkData::MakeWithCopy(uniforms, sizeof(uniforms)), nullptr, 0);
     if (!shader) return;
@@ -40,7 +41,20 @@ void paintGlassEdge(SkCanvas* canvas, double dpr, double deviceScale, double x, 
     paint.setShader(std::move(shader));
     canvas->save();
     canvas->translate(static_cast<float>(x), static_cast<float>(y));
-    canvas->drawRect(SkRect::MakeWH(static_cast<float>(w), static_cast<float>(h)), paint);
+    const SkRect bounds = SkRect::MakeWH(static_cast<float>(w), static_cast<float>(h));
+#if PEACH_CPU_GLASS_RASTER
+    // liquidGlassBorderMask is zero past 3.35 device pixels. leave a raster
+    // pixel for clip rounding and skip interpreting the shader over the center.
+    if (m.isScaleTranslate()) {
+        const float inset = 3.35f / std::max(devicePixelsPerPoint, 0.001f) + 1 / std::min(scaleX, scaleY);
+        const SkRect inside = bounds.makeInset(inset, inset);
+        if (!inside.isEmpty()) {
+            const float r = std::max(0.0, radius - inset);
+            canvas->clipRRect(SkRRect::MakeRectXY(inside, r, r), SkClipOp::kDifference, false);
+        }
+    }
+#endif
+    canvas->drawRect(bounds, paint);
     canvas->restore();
 }
 
@@ -403,18 +417,37 @@ bool glassPublicationInRoot(int slot, int root) {
 }
 }
 
-bool peach_paint::setGlassAppearance(double tint, bool reduceTransparency, bool increaseContrast) {
+int peach_paint::setGlassAppearance(double tint, bool reduceTransparency, bool increaseContrast) {
     auto& policy = policyContext;
-    if (policy.glassTintAmount == tint && policy.reduceTransparency == reduceTransparency &&
-        policy.increaseContrast == increaseContrast) return false;
+    const bool tintChanged = policy.glassTintAmount != tint;
+    const bool transparencyChanged = policy.reduceTransparency != reduceTransparency;
+    const bool contrastChanged = policy.increaseContrast != increaseContrast;
+    if (!tintChanged && !transparencyChanged && !contrastChanged) return 0;
+    const bool crossedNeutral = (policy.glassTintAmount == 0.5) != (tint == 0.5);
     policy.glassTintAmount = tint;
     policy.reduceTransparency = reduceTransparency;
     policy.increaseContrast = increaseContrast;
+    int bits = 0;
+    if (tintChanged) bits |= kGlassAppearanceTint;
+    if (crossedNeutral || transparencyChanged) bits |= kGlassAppearanceMaterial;
+    if (contrastChanged) bits |= kGlassAppearanceContrast;
     // glass programs bake the material and its shader uniforms at authoring time.
-    for (const auto& [slot, publication] : glassPublications)
+    for (const auto& [slot, publication] : glassPublications) {
         if (!publication.replayed || policyStyle(slot, "_liquidGlass").kind == kObject)
             glassPrograms.drop(slot);
-    return true;
+    }
+    return bits;
+}
+
+void peach_paint::glassSlotsInRoot(int rootSlot, std::vector<int>& out) {
+    out.clear();
+    if (rootSlot < 0) return;
+    for (const auto& [glass, publication] : glassPublications)
+        if (glassPublicationInRoot(glass, rootSlot)) out.push_back(glass);
+}
+
+void peach_paint::glassDamageOutsets(int slot, double w, double h, double out[4]) {
+    effectOutsets(slot, w, h, (ints(slot)[kPaintBits] & kPaintClip) != 0, true, out);
 }
 
 extern "C" void peach_glass_publish(int slot, double flattening, bool tenant,

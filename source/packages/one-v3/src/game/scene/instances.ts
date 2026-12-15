@@ -33,9 +33,7 @@ export const Instances = /* @__PURE__ */ Object.assign(
     if (!variant || !materialStore.get(variant)) {
       variant = materialStore.register(
         { ...entry.value, instances: { source, place } },
-        {
-          dependencies: () => [source],
-        },
+        { forEachDependency: (visit) => visit(source) },
       )
       byMaterial.set(source, variant)
     }

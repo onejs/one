@@ -7,6 +7,7 @@
 #include "../core/scene_slots.h"
 #include <algorithm>
 #include <cmath>
+#include <vector>
 #include "../scene_table.h"
 #include "../core/style/backdrop_style.h"
 #include "../core/style/effect_style.h"
@@ -38,7 +39,12 @@ struct PaintPolicyContext {
     bool usesLegacyShadows() const { return !android; }
 };
 inline PaintPolicyContext policyContext;
-bool setGlassAppearance(double tint, bool reduceTransparency, bool increaseContrast);
+constexpr int kGlassAppearanceTint = 1 << 0;
+constexpr int kGlassAppearanceMaterial = 1 << 1;
+constexpr int kGlassAppearanceContrast = 1 << 2;
+int setGlassAppearance(double tint, bool reduceTransparency, bool increaseContrast);
+void glassSlotsInRoot(int rootSlot, std::vector<int>& out);
+void glassDamageOutsets(int slot, double w, double h, double out[4]);
 int walkPinnedColorScheme();
 bool effectiveDark();
 void syncPaintContext();

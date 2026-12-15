@@ -10,6 +10,7 @@
 // kVibrant directly in compiled c++ against raster SkPixmaps, avoiding skia's
 // SkRasterPipeline bytecode interpreter on headless/cpu surfaces.
 
+#include "continuous_shape.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkData.h"
@@ -304,10 +305,11 @@ struct ContinuousShape {
 };
 
 struct ShapeEvaluator {
-    enum class Kind { single, corners, group };
+    enum class Kind { single, corners, group, popover };
     Kind kind = Kind::single;
     float centerX = 0, centerY = 0;
     ContinuousShape single;
+    SkV4 arrowBase, arrowProfile;
     ContinuousShape corners[4];  // TL, TR, BR, BL matching cornerRadii.xy / .wz
     int groupCount = 0;
     float groupSpacing = 0;
@@ -426,6 +428,11 @@ struct ShapeEvaluator {
     // evaluates shapeSdf(q) where q = p - center
     inline Vec3 evalLocal(float qx, float qy) const {
         if (kind == Kind::single) return single.eval(qx, qy);
+        if (kind == Kind::popover) {
+            const auto s = PopoverShape{}.popoverShapeSdf({qx, qy}, {single.hx, single.hy},
+                                                          single.radius, arrowBase, arrowProfile);
+            return {s.x, s.y, s.z};
+        }
         if (kind == Kind::corners) {
             const int idx = (qy < 0.0f ? 0 : 2) + (qx < 0.0f ? 0 : 1);
             return corners[idx].eval(qx, qy);
@@ -1224,7 +1231,7 @@ inline bool drawVariableBlurRaster(SkCanvas* canvas, SkSurface* parent,
 
 struct MaterialLayout {
     int uvA = -1, uvB = -1, center = -1, halfSize = -1, radius = -1, px = -1;
-    int cornerRadii = -1;
+    int cornerRadii = -1, arrowBase = -1, arrowProfile = -1;
     int groupCount = -1, groupSpacing = -1, groupOwner = -1, groupRect = -1, groupInfo = -1;
     int refr = -1, refrT = -1, refrOpacity = -1;
     int blurAlpha = -1, blurDist = -1, blurRadius = -1;
@@ -1348,6 +1355,12 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
         shape.initCorners(centerX, centerY, halfX, halfY, cr);
     } else {
         shape.initSingle(centerX, centerY, halfX, halfY, radius);
+        if (lo.arrowBase >= 0) {
+            const auto vec = [&](int i) { return SkV4{flt(i), flt(i, 1), flt(i, 2), flt(i, 3)}; };
+            shape.kind = ShapeEvaluator::Kind::popover;
+            shape.arrowBase = vec(lo.arrowBase);
+            shape.arrowProfile = vec(lo.arrowProfile);
+        }
     }
 
     const float refr0 = flt(lo.refr, 0), refr1 = flt(lo.refr, 1), refr2 = flt(lo.refr, 2),

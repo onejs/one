@@ -5,7 +5,7 @@ export type HydrateMode = 'load' | 'paint' | 'intent'
 
 // hold a Link tap until the router connects, and release it if boot fails. with
 // deferred hydration, also hold the latest other click until hydration settles
-// (webMount sends it then) and load the client on the first contentful paint or
+// (webMount sends it then) and load the client once the page has painted or on
 // the first sign of input.
 export function earlyLinkTaps(
   reloadOnMissingAssets: boolean,
@@ -64,10 +64,28 @@ function deferredBoot({
     `var s=d.createElement('script');s.type='module';s.src=${jsonExpression(entry, true)};d.head.append(s)}` +
     "['pointerdown','touchstart','keydown','focusin','wheel','pointermove'].forEach(function(t){addEventListener(t,boot,{once:true,passive:true,capture:true})});"
   if (mode === 'intent') return boot
-  // a page that never paints content still hydrates shortly after load
+  // start once the document is parsed and its largest content has painted, so
+  // the client's chunks neither compete with that paint nor wait on iframes or
+  // offscreen subresources that delay the load event. an in-view image that
+  // outweighs the last largest-contentful-paint entry is still loading or has
+  // yet to paint: wait for it to load, then at most a second for its entry.
   return (
     boot +
-    "try{new PerformanceObserver(function(l){if(l.getEntriesByName('first-contentful-paint').length)boot()}).observe({type:'paint',buffered:true})}catch(e){}" +
-    "addEventListener('load',function(){setTimeout(boot,3000)})"
+    "var lcp='largest-contentful-paint',o,last,ready,fallback,seen=new WeakSet();" +
+    'function pending(){var w=innerWidth,h=innerHeight,s=last?last.size:0,m=document.images,wait=0;' +
+    'for(var i=0;i<m.length;i++){var g=m[i],n=g.naturalWidth,r;if((g.complete&&!n)||(last&&g===last.element))continue;' +
+    'r=g.getBoundingClientRect();' +
+    'var area=Math.max(0,Math.min(r.right,w)-Math.max(r.left,0))*Math.max(0,Math.min(r.bottom,h)-Math.max(r.top,0));' +
+    'if(!g.complete){var unsized=(!r.width||!r.height)&&g.getClientRects().length&&r.right>=0&&r.left<w&&r.bottom>=0&&r.top<h;' +
+    "if(unsized||area>s){if(!seen.has(g)){seen.add(g);g.addEventListener('load',settle,{once:true});g.addEventListener('error',settle,{once:true})}return 2}continue}" +
+    'if(area*Math.min(1,n*g.naturalHeight/(r.width*r.height||1))>s)wait=1}return wait}' +
+    'function settle(){if(booted)return;if(o){var e=o.takeRecords();if(e.length)last=e[e.length-1]}if(!ready)return;' +
+    'var p=pending();if(p===2)return;if(!o||(last&&!p))return boot();if(!fallback)fallback=setTimeout(boot,1000)}' +
+    'try{if(PerformanceObserver.supportedEntryTypes.indexOf(lcp)>=0){' +
+    'o=new PerformanceObserver(function(l){var e=l.getEntries();last=e[e.length-1];settle()});' +
+    'o.observe({type:lcp,buffered:true})}}catch(e){}' +
+    'function onReady(){ready=1;settle()}' +
+    "if(document.readyState==='loading')addEventListener('DOMContentLoaded',onReady,{once:true});else onReady();" +
+    "addEventListener('load',function(){ready=1;settle();if(!fallback)fallback=setTimeout(boot,1000)})"
   )
 }

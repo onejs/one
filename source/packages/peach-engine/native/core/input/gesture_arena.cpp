@@ -24,6 +24,7 @@ enum Timer : int {
 };
 
 constexpr double kWheelPinchZoomRate = 0.01;
+constexpr double kWheelEndMs = 140.0;
 
 // avoids pulling musl libm exp (~3 KB brotli) into standalone gestures.wasm; accurate to <1e-9
 double wheel_exp(double x) {

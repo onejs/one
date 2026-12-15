@@ -1,1 +1,1 @@
-var n=process.execPath;function o(e=process.env){return{...e,BUN_BE_BUN:"1"}}export{o as bunEnvironment,n as bunExecutable};
+var s=process.execPath;function o(e=process.env){return{...e,BUN_BE_BUN:"1"}}if(process.send&&process.argv[2]==="one:dev-ssr"){let{linkDevSsr:e}=await import("./devSsrLink.js");await e(),process.exit(0)}export{o as bunEnvironment,s as bunExecutable};

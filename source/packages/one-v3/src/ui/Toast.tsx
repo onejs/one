@@ -429,7 +429,7 @@ function displacement(direction: ToastSwipeDirection, x: number, y: number) {
 }
 
 function currentTransform(element: HTMLElement): Transform {
-  const matrix = new DOMMatrix(getComputedStyle(element).transform)
+  const matrix = new DOMMatrixReadOnly(getComputedStyle(element).transform)
   return { x: matrix.e, y: matrix.f, scale: Math.hypot(matrix.a, matrix.b) }
 }
 
