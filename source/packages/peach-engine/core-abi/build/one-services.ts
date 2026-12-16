@@ -705,8 +705,10 @@ export async function oneServicesModule(
         recent,
         directory,
       )
-      // the API app Swift packages compile against, its own module as on macOS
-      const packageBridge = join(directory, swiftPackagesBridge)
+      // the API app Swift packages compile against, its own module as on macOS;
+      // nest under the module name so clang loads it on demand and never collides with swift-controls-state
+      const packageSearchRoot = join(directory, swiftPackagesBridge)
+      const packageBridge = join(packageSearchRoot, 'OneSwiftPackagesBridge')
       mkdirSync(packageBridge, { recursive: true })
       copyFileSync(
         join(one, 'OneNativeSourceEventsBridge.h'),
@@ -716,7 +718,7 @@ export async function oneServicesModule(
         join(packageBridge, 'module.modulemap'),
         'module OneSwiftPackagesBridge {\n  header "OneNativeSourceEventsBridge.h"\n  export *\n}\n',
       )
-      const packageSearch = ['-I', packageBridge]
+      const packageSearch = ['-I', packageSearchRoot]
       const packagesModule = await swiftModule(
         toolchain,
         directory,

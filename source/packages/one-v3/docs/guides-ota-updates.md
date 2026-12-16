@@ -64,7 +64,7 @@ ONE_UPDATES_PUBLIC_KEY="<base64-ed25519-public-key>" one build --target ios --ou
 
 The binary stores the update URL, version, verification key and module contract hash in its Info.plist. Keep `dist/ios/one-module-update-contract.json` alongside the release artifacts. The publisher uses that exact file to identify the modules compiled into this build.
 
-For Android, set `native.reactNative: false` and pass the same key to the Android build:
+For Android, pass the same key to the Android build:
 
 ```bash
 ONE_UPDATES_PUBLIC_KEY="<base64-ed25519-public-key>" one build --target android --signing-key ./upload.jks

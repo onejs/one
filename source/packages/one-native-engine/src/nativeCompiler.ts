@@ -282,7 +282,8 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
           kind: 'file',
           path: join(onePlatform, 'syncInstaller.plain.ts'),
         }
-      if (plainAndroid) {
+      // both Android hosts serve One's services from the activity, as @one/* calls
+      if (platform === 'android') {
         if (specifier.startsWith('.') && importer.startsWith(onePlatform + '/')) {
           const path =
             resolve(dirname(importer), specifier).replace(/\.native$/, '') +
@@ -298,6 +299,8 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
             path: join(runtime, 'android/native-source-driver.ts'),
           }
         }
+      }
+      if (plainAndroid) {
         if (
           specifier === 'react-native' &&
           dirname(importer) === join(onePlatform, 'specs') &&

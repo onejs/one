@@ -1,6 +1,8 @@
 import ActivityKit
 import Foundation
-#if canImport(PeachOneControls)
+#if canImport(OneSwiftPackages)
+import OneSwiftPackages
+#elseif canImport(PeachOneControls)
 import PeachOneControls
 #endif
 import UIKit

@@ -319,7 +319,6 @@ async function generateNativeApp(
   // compiled app or the selected update's source
   const androidUpdates =
     platform === 'android' &&
-    plain &&
     !defer &&
     manifest?.updates?.url !== undefined &&
     manifest.updates.runtimeVersion

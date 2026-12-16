@@ -62,7 +62,10 @@ export async function publishUpdate({
   try {
     root = resolve(root)
     const write = async (
-      manifest: OneUpdatesManifest & { format: string },
+      manifest: OneUpdatesManifest & { format: string } & (
+          | { applicationId: string }
+          | { bundleIdentifier: string }
+        ),
       code: string,
       modules: { code: string; asset: OneUpdatesManifest['launchAsset'] } | undefined,
       resources: { data: Buffer; asset: OneUpdatesManifest['launchAsset'] }[],
@@ -100,7 +103,7 @@ export async function publishUpdate({
       const applicationId = app?.android?.applicationId
       if (!runtimeVersion || !applicationId || !androidUpdates)
         throw new Error(
-          'set native.reactNative to false, native.app.updates.url, native.app.updates.runtimeVersion and native.app.android.applicationId',
+          'set native.app.updates.url, native.app.updates.runtimeVersion and native.app.android.applicationId',
         )
       const release = await buildCoreAppRelease({
         root,
@@ -223,7 +226,7 @@ export async function publishUpdate({
           : {}),
         assets: resources.map(({ asset }) => asset),
         metadata,
-      } satisfies OneUpdatesManifest & { bundleIdentifier: string; format: string },
+      },
       code,
       modules && moduleAsset && { code: modules.code, asset: moduleAsset },
       resources,
