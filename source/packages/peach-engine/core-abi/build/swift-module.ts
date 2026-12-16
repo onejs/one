@@ -19,6 +19,7 @@ const SWIFT_MODULE_SUFFIXES = [
   '.o',
   '.o.inputs',
   '.swiftmodule',
+  '.swiftinterface',
   '-Swift.h',
   '.swiftdoc',
   '.swiftsourceinfo',

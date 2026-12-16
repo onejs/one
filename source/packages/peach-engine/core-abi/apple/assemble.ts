@@ -156,13 +156,6 @@ export async function assembleInstalledAppleApp({
     graph.nitroPackages,
   )
   const sqlite = reactNative && graph.nativeSQLite
-  if (
-    nitroModules.size ||
-    graph.swiftPackages.length ||
-    graph.reactNativeLibraries.length ||
-    sqlite
-  )
-    runtime.requireCompileKitToolchain()
   const {
     groups,
     services,
@@ -251,7 +244,7 @@ export async function assembleInstalledAppleApp({
   const appNative = await compileInstalledAppNative({
     root,
     output,
-    kit: runtime.compileKit,
+    compileKit: runtime.consumerCompileKit,
     toolchain,
     nitroModules,
     swiftPackages: graph.swiftPackages,

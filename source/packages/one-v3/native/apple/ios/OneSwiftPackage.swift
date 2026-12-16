@@ -36,7 +36,7 @@ public enum JSON {
     return nil
   }
 
-  init(parsing text: String) {
+  public init(parsing text: String) {
     guard let data = text.data(using: .utf8),
       let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
     else {
@@ -132,15 +132,16 @@ enum OneSwiftPackages {
   nonisolated(unsafe) static var entries: [String: OneSwiftPackageEntry] = [:]
   @MainActor static var pending: ((JSON) -> AnyView)?
   @MainActor static var views: [String: (JSON) -> AnyView] = [:]
+}
 
-  @MainActor static func view(_ name: String) -> ((JSON) -> AnyView)? {
-    if let view = views[name] { return view }
-    guard let entry = entries[name] else { return nil }
-    pending = nil
-    _ = entry(0, nil)
-    views[name] = pending
-    return pending
-  }
+// the view a linked package registered under its name, for the host's SwiftUI view
+@MainActor public func oneSwiftPackageView(_ name: String) -> ((JSON) -> AnyView)? {
+  if let view = OneSwiftPackages.views[name] { return view }
+  guard let entry = OneSwiftPackages.entries[name] else { return nil }
+  OneSwiftPackages.pending = nil
+  _ = entry(0, nil)
+  OneSwiftPackages.views[name] = OneSwiftPackages.pending
+  return OneSwiftPackages.pending
 }
 
 // called from each package's generated +load, before main

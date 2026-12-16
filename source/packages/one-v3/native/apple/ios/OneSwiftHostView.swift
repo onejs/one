@@ -68,7 +68,7 @@ private struct SwiftHostContent: View {
     Group {
       if !model.view.isEmpty {
         typedView(model)
-      } else if let view = OneSwiftPackages.view(model.packageName) {
+      } else if let view = oneSwiftPackageView(model.packageName) {
         view(JSON(parsing: model.propsText))
       } else {
         Text("swift package \(model.packageName) is not linked into this app")

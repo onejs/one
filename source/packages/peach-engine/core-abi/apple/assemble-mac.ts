@@ -80,8 +80,6 @@ export async function assembleInstalledMacApp({
     app.options.nativeCompiler,
     graph.nitroPackages,
   )
-  if (nitroModules.size || graph.swiftPackages.length)
-    runtime.requireCompileKitToolchain()
   requireRuntimeCapabilities(graph)
   const kit = runtime.compileKit
   if (!runtime.swiftPackageLibrary || !kit)

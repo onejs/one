@@ -1,6 +1,15 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+// the API app Swift packages compile against, under one/ios, built as module OneSwiftPackages
+export const swiftPackageSources = [
+  'OneSwiftPackage.swift',
+  'OneNativeSourceDispatch.swift',
+  'NativeSource/OneNativeSourceEvents.swift',
+]
+// the directory of the clang module those sources import, inside the services directory
+export const swiftPackagesBridge = 'one-swift-packages'
+
 export function oneSwiftHostDependencies(
   ios: string,
   roots: string[],
@@ -9,7 +18,13 @@ export function oneSwiftHostDependencies(
   const declarations = new Map(Object.entries(hostDeclarations))
   const extensions = new Map<string, string[]>()
   for (const file of readdirSync(ios, { recursive: true, encoding: 'utf8' })) {
-    if (!file.endsWith('.swift') || file.includes('Tests/')) continue
+    // the package API is its own module, which every caller imports
+    if (
+      !file.endsWith('.swift') ||
+      file.includes('Tests/') ||
+      swiftPackageSources.includes(file)
+    )
+      continue
     const path = join(ios, file)
     const source = readFileSync(path, 'utf8')
     for (const match of source.matchAll(

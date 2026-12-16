@@ -16,6 +16,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import { withKernelLock } from '../../../../scripts/lib/kernel-lock'
+import { swiftPackagesBridge } from '../native/one-service-inputs'
 import {
   incrementalSwiftObjects,
   linkSwiftObjects,
@@ -117,18 +118,24 @@ export async function swiftControls(
   // the Swift driver records absolute source and dependency paths across content-addressed builds
   const state = join(dirname(directory), 'swift-controls-state', variant)
   // state holds absolute paths, so its location is part of what it was built for
-  const interop = createHash('sha256')
-    .update(state)
-    .update('\0')
-    .update(readFileSync(join(directory, 'NitroModules.o.inputs')))
+  // the controls import these modules, compiled beside them before
+  const importedModules = ['NitroModules', 'OneSwiftPackages']
+  const interop = createHash('sha256').update(state)
+  for (const name of importedModules)
+    interop.update('\0').update(readFileSync(join(directory, name + '.o.inputs')))
   const inputs = [
     'PeachSwiftIncludes.h',
     'OneServiceIncludes.h',
-    ...['node_modules', 'host', 'nitro-include', 'nitro-services/generated'].flatMap(
-      (folder) =>
-        readdirSync(join(directory, folder), { recursive: true, encoding: 'utf8' }).map(
-          (file) => join(folder, file),
-        ),
+    ...[
+      'node_modules',
+      'host',
+      'nitro-include',
+      'nitro-services/generated',
+      swiftPackagesBridge,
+    ].flatMap((folder) =>
+      readdirSync(join(directory, folder), { recursive: true, encoding: 'utf8' }).map(
+        (file) => join(folder, file),
+      ),
     ),
   ]
     .sort()
@@ -181,10 +188,9 @@ export async function swiftControls(
           else writeFileSync(target, bytes)
         }
       }
-      for (const suffix of swiftModuleSuffixes) {
-        const name = 'NitroModules' + suffix
-        copyFileSync(join(directory, name), join(state, name))
-      }
+      for (const name of importedModules)
+        for (const suffix of swiftModuleSuffixes)
+          copyFileSync(join(directory, name + suffix), join(state, name + suffix))
       writeFileSync(interopReceipt, interopKey)
     }
 

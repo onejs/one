@@ -100,7 +100,7 @@ export function appSwiftCompileFlags(
     ...services.swiftFlags,
     ...appPackages.swiftFlags,
     ...(swiftPackages
-      ? ['-Xfrontend', '-import-module', '-Xfrontend', 'PeachOneControls']
+      ? ['-Xfrontend', '-import-module', '-Xfrontend', 'OneSwiftPackages']
       : []),
     '-Xcc',
     '-I' + join(services.directory, 'node_modules/one/ios'),

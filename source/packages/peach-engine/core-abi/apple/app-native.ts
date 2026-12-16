@@ -27,7 +27,7 @@ import type { AppleCompileKit } from './runtime'
 export async function compileInstalledAppNative({
   root,
   output,
-  kit,
+  compileKit,
   toolchain,
   nitroModules,
   swiftPackages,
@@ -38,7 +38,7 @@ export async function compileInstalledAppNative({
 }: {
   root: string
   output: string
-  kit: AppleCompileKit | undefined
+  compileKit: () => AppleCompileKit | undefined
   toolchain: SwiftToolchain & { deploymentTarget: string }
   nitroModules: ReturnType<typeof appleNitroModules>
   swiftPackages: readonly string[]
@@ -58,6 +58,7 @@ export async function compileInstalledAppNative({
     !sqlite
   )
     return { objects, linkFlags, deferred }
+  const kit = compileKit()
   if (!kit) throw new Error('Install a One iOS runtime that compiles app native modules')
   const work = join(output, 'app-native')
   mkdirSync(work, { recursive: true })

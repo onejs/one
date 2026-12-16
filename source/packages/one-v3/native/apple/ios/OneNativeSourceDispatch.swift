@@ -14,8 +14,7 @@ import Foundation
 
 @MainActor private var packageLoads: [String: Task<Bool, Never>] = [:]
 
-@MainActor @usableFromInline
-func oneNativeSourceClass(_ className: String, package: String) async -> AnyClass? {
+@MainActor public func oneNativeSourceClass(_ className: String, package: String) async -> AnyClass? {
   if let linked: AnyClass = NSClassFromString(className) { return linked }
   if let load = packageLoads[package] {
     guard await load.value else { return nil }

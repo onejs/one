@@ -21,6 +21,7 @@ import {
   type OneSwiftImplementation,
 } from '../../../one-native-engine/src/nitroInputs'
 import { oneNativeSources, oneService } from '../../../one-native-engine/src/serviceGraph'
+import { swiftPackageSources } from './one-service-inputs'
 import type { LoadedOneProjectOptions } from '@one/bundler/project-options'
 
 export const nitroPromiseReceiverPatch = fileURLToPath(
@@ -346,6 +347,16 @@ export function nitroSwiftInputs(
       platformImplementations,
     },
   )
+  // iOS compiles the package API once, as module OneSwiftPackages that services import
+  if (sdk !== 'macosx') {
+    const packageFiles = swiftPackageSources.map((source) =>
+      join(sourcesRoot.apple, 'ios', source),
+    )
+    const service = (file: string) => !packageFiles.includes(file)
+    implementations.swiftSources = implementations.swiftSources.filter(service)
+    for (const sources of implementations.serviceSources.values())
+      sources.swift = sources.swift.filter(service)
+  }
   const serviceHeader = join(output, 'OneServiceIncludes.h')
   const appleIosRoot = join(sourcesRoot.apple, 'ios')
   const frameworkImports = [...implementations.frameworks]

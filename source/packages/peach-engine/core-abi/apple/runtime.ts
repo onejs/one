@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -32,7 +33,7 @@ import {
 } from '@one/native-engine/json'
 import { oneRuntimePackageName } from '@one/native-engine/native-release'
 import { generation } from '../../../one-v3/native/apple/sdk-generation.json'
-import type { AppleSDK } from './link'
+import { appleTarget, type AppleSDK } from './link'
 
 export function appleRuntimePackageName(sdk: AppleSDK, reactNative = false) {
   return oneRuntimePackageName(sdk + '-arm64' + (reactNative ? '-react-native' : ''))
@@ -134,7 +135,13 @@ function isSDKSelectionPart<T>(isInput: (value: unknown) => value is T) {
 }
 // app-owned Swift and Nitro sources compile against these interfaces, never One's sources
 const kitToken = '{kit}'
-const kitExtensions = new Set(['.h', '.hpp', '.modulemap', '.swiftmodule'])
+const kitExtensions = new Set([
+  '.h',
+  '.hpp',
+  '.modulemap',
+  '.swiftmodule',
+  '.swiftinterface',
+])
 function isCompileKit(value: unknown): value is CompileKit {
   return (
     jsonObject(value) &&
@@ -341,7 +348,15 @@ function writeCompileKit(kit: AppleCompileKit, output: string) {
     encoding: 'utf8',
   }).sort()) {
     const source = join(kit.directory, path)
-    if (!kitExtensions.has(extname(path)) || !statSync(source).isFile()) continue
+    // a swift module ships only with its textual interface, which every newer compiler reads
+    if (
+      !kitExtensions.has(extname(path)) ||
+      path.endsWith('.private.swiftinterface') ||
+      (path.endsWith('.swiftmodule') &&
+        !existsSync(source.replace(/\.swiftmodule$/, '.swiftinterface'))) ||
+      !statSync(source).isFile()
+    )
+      continue
     const target = join(output, path)
     mkdirSync(dirname(target), { recursive: true })
     // nitro-include links into the producer's staged packages; the kit holds their bytes
@@ -407,22 +422,92 @@ export function readAppleRuntime(directory: string, sdk: AppleSDK, abi: string) 
     )
   const consumerToolchain = appleToolchain(sdk)
   const producer = manifest.appleToolchain
-  // the kit's binary swiftmodules and clang modules load only in the compilers that wrote them
-  function requireCompileKitToolchain() {
-    if (
-      producer.swift !== consumerToolchain.swift ||
-      producer.clang !== consumerToolchain.clang
+  const compileKit =
+    manifest.compileKit && readCompileKit(join(root, 'kit'), manifest.compileKit)
+  // the kit's binary swiftmodules load only in the producer's compiler, and a compiler
+  // rebuilding a textual interface drops the clang flags its importer needs. another
+  // compiler gets the modules rebuilt once from interfaces that carry those flags
+  function consumerCompileKit() {
+    if (!compileKit || producer.swift === consumerToolchain.swift) return compileKit
+    const flags = compileKit.swiftFlags
+    const modules = join(
+      root,
+      'kit-modules',
+      createHash('sha256').update(consumerToolchain.swift).digest('hex').slice(0, 16),
     )
-      throw new Error(
-        `Compiling native modules with this One runtime requires the compilers of its Xcode ${producer.xcode} toolchain (${producer.swift}, ${producer.clang})`,
+    if (!existsSync(modules)) {
+      const interfaceFlags = [
+        ...flags.filter((flag) => flag.startsWith('-cxx-interoperability-mode=')),
+        ...flags.flatMap((flag, index) =>
+          flags[index - 1] === '-Xcc' ? ['-Xcc', flag] : [],
+        ),
+      ].join(' ')
+      const pending = new Map(
+        readdirSync(compileKit.directory)
+          .filter((name) => name.endsWith('.swiftinterface'))
+          .map((name) => [
+            basename(name, '.swiftinterface'),
+            readFileSync(join(compileKit.directory, name), 'utf8'),
+          ]),
       )
+      mkdirSync(dirname(modules), { recursive: true })
+      const staging = mkdtempSync(modules + '.')
+      try {
+        while (pending.size) {
+          // a mixed module re-exports its own clang module
+          const ready = [...pending].find(([module, source]) =>
+            [...source.matchAll(/^(?:@_exported )?import (\w+)$/gm)].every(
+              ([, name]) => name === module || !pending.has(name!),
+            ),
+          )
+          if (!ready) throw new Error('One runtime compile kit modules import each other')
+          const [name, source] = ready
+          const swiftInterface = join(staging, name + '.swiftinterface')
+          writeFileSync(
+            swiftInterface,
+            source.replace(
+              /^\/\/ swift-module-flags: .*$/m,
+              (line) => line + ' ' + interfaceFlags,
+            ),
+          )
+          execFileSync('xcrun', [
+            '--sdk',
+            sdk,
+            'swiftc',
+            '-frontend',
+            '-compile-module-from-interface',
+            '-module-name',
+            name,
+            swiftInterface,
+            '-o',
+            join(staging, name + '.swiftmodule'),
+            '-sdk',
+            appleSDKPath(sdk),
+            '-target',
+            appleTarget(sdk, manifest.deploymentTarget),
+            '-module-cache-path',
+            join(staging, 'module-cache'),
+            '-I',
+            staging,
+            ...flags,
+          ])
+          pending.delete(name)
+        }
+        renameSync(staging, modules)
+      } catch (error) {
+        rmSync(staging, { recursive: true, force: true })
+        // only publication can race another app building the same kit.
+        if (pending.size || !existsSync(modules)) throw error
+      }
+    }
+    return { ...compileKit, swiftFlags: ['-I', modules, ...flags] }
   }
   if (
     consumerToolchain.xcode.localeCompare(producer.xcode, 'en', {
       numeric: true,
     }) < 0
   ) {
-    throw new Error(`Linking this One runtime requires Xcode ${producer.xcode} or newer`)
+    throw new Error(`This One runtime requires Xcode ${producer.xcode} or newer`)
   }
   const files = manifest.files.map(({ name, sha256: expected }) => {
     const path = join(root, name)
@@ -440,7 +525,7 @@ export function readAppleRuntime(directory: string, sdk: AppleSDK, abi: string) 
   return {
     ...manifest,
     consumerToolchain,
-    requireCompileKitToolchain,
+    consumerCompileKit,
     sdkPath: appleSDKPath(sdk),
     compiler: process.execPath,
     engineObject: path(manifest.engineObject),
@@ -468,8 +553,7 @@ export function readAppleRuntime(directory: string, sdk: AppleSDK, abi: string) 
       otherwise: otherwise.map(input),
     })),
     inputs: manifest.inputs.map(input),
-    compileKit:
-      manifest.compileKit && readCompileKit(join(root, 'kit'), manifest.compileKit),
+    compileKit,
     swiftPackageLibrary: manifest.swiftPackageLibrary
       ? path(manifest.swiftPackageLibrary)
       : undefined,

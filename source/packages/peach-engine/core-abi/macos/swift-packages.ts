@@ -1,13 +1,21 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import {
   swiftPackageCompileFlags,
   writeSwiftPackageArtifacts,
 } from '../../../one-bundler/src/nativeSourceContract'
 import { oneNativeSources } from '../../../one-native-engine/src/serviceGraph'
 import { cppChecks } from '../build/cpp-checks'
+import { swiftPackageSources } from '../native/one-service-inputs'
 import { minimumMacOS } from './assemble'
 import type { NativeBundleOptions } from '../native/bundle-options'
 
@@ -15,9 +23,7 @@ const here = import.meta.dirname
 
 // the package host every app Swift package dylib links against
 export const macSwiftPackageHostSources = [
-  join(oneNativeSources.apple, 'ios/OneSwiftPackage.swift'),
-  join(oneNativeSources.apple, 'ios/OneNativeSourceDispatch.swift'),
-  join(oneNativeSources.apple, 'ios/NativeSource/OneNativeSourceEvents.swift'),
+  ...swiftPackageSources.map((source) => join(oneNativeSources.apple, 'ios', source)),
   join(here, 'PeachMacSwiftHost.swift'),
 ]
 
@@ -99,12 +105,23 @@ export function buildMacSwiftPackageDylib({
     ...(controlHeader ? [controlHeader] : []),
     ...(hasAppPackages ? [eventsHeader] : []),
   ]
-  const bridge = join(output, name + 'Bridge.h')
+  // the headers reach Swift as a clang module beside the swiftmodule, since a textual
+  // interface cannot carry a bridging header
+  const bridgeModule = name + 'Bridge'
+  const bridge = join(emitModule ?? join(output, 'swift-bridge'), bridgeModule)
   const object = join(output, name + '.o')
   const dylib = join(output, name + '.dylib')
   const module = emitModule && join(emitModule, name + '.swiftmodule')
-  if (headers.length)
-    writeFileSync(bridge, headers.map((file) => '#import "' + file + '"\n').join(''))
+  if (headers.length) {
+    mkdirSync(bridge, { recursive: true })
+    for (const header of headers) copyFileSync(header, join(bridge, basename(header)))
+    writeFileSync(
+      join(bridge, 'module.modulemap'),
+      `module ${bridgeModule} {\n` +
+        headers.map((header) => `  header "${basename(header)}"\n`).join('') +
+        '  export *\n}\n',
+    )
+  }
   const target = 'arm64-apple-macos' + deploymentTarget
   const hash = createHash('sha256')
     .update(sdk)
@@ -112,7 +129,6 @@ export function buildMacSwiftPackageDylib({
     .update(readFileSync(import.meta.path))
   hash.update(JSON.stringify({ swiftFlags, linkFlags, debug, module }))
   const files = [
-    ...(headers.length ? [bridge] : []),
     ...sources,
     ...headers,
     ...(hasAppPackages ? [eventsSource] : []),
@@ -150,7 +166,19 @@ export function buildMacSwiftPackageDylib({
     '-parse-as-library',
     '-module-name',
     name,
-    ...(module ? ['-emit-module', '-emit-module-path', module] : []),
+    // a newer compiler rebuilds the module from its textual interface
+    ...(module
+      ? [
+          '-emit-module',
+          '-emit-module-path',
+          module,
+          '-enable-library-evolution',
+          '-emit-module-interface-path',
+          module.replace(/\.swiftmodule$/, '.swiftinterface'),
+          '-language-mode',
+          '5',
+        ]
+      : []),
     ...(support
       ? [
           '-I',
@@ -161,10 +189,16 @@ export function buildMacSwiftPackageDylib({
           'OneSwiftPackages',
         ]
       : []),
-    ...(headers.length ? ['-import-objc-header', bridge] : []),
-    '-Xcc',
-    '-I' + here,
-    ...(controlHeader ? ['-Xcc', '-I' + dirname(controlHeader)] : []),
+    ...(headers.length
+      ? [
+          '-I',
+          dirname(bridge),
+          '-Xfrontend',
+          '-import-module',
+          '-Xfrontend',
+          bridgeModule,
+        ]
+      : []),
     ...swiftFlags,
     '-emit-object',
     ...sources,

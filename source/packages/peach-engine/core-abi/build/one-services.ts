@@ -29,7 +29,11 @@ import {
   nitroPromiseReceiverPatch,
   nitroSwiftInputs,
 } from '../native/nitro-build'
-import { oneSwiftHostDependencies } from '../native/one-service-inputs'
+import {
+  oneSwiftHostDependencies,
+  swiftPackageSources,
+  swiftPackagesBridge,
+} from '../native/one-service-inputs'
 import {
   deferAppleSignInButton,
   deferAppleSignInStyle,
@@ -143,7 +147,6 @@ const controls = [
   'OneNativeSyncState',
   'OneNavigationTransitions',
   'OneZoomSources',
-  'OneSwiftPackage',
   'OneSwiftHostView',
   'OneNativeRemoteImage',
   'SDKViews/OneNativeViewsTable',
@@ -659,7 +662,6 @@ export async function oneServicesModule(
         ...controls.map((source) => join(one, source + '.swift')),
         ...[...swiftPartitions.values()].flat(),
         ...(services.includes('OneCrypto') ? [join(one, 'OneCryptoKit.swift')] : []),
-        join(one, 'NativeSource/OneNativeSourceEvents.swift'),
         ...(hasWeb
           ? ['OneDOMHostView.swift', 'OneDOMResourceHandler.swift'].map((source) =>
               join(one, 'DOM', source),
@@ -675,25 +677,79 @@ export async function oneServicesModule(
         inputs.bridgeHeader,
         ...hostHeaders.map((header) => join(host, header)),
       ]
+      // a shared runtime's kit carries the modules app Swift compiles against. their
+      // textual interfaces let another compiler than the producer's rebuild them, and
+      // library evolution keeps them whole: neither is split across deferred frameworks
+      const kitInterface = (name: string) =>
+        partitionServices
+          ? [
+              '-enable-library-evolution',
+              '-emit-module-interface-path',
+              join(directory, name + '.swiftinterface'),
+              // the consumer's rebuild adds the kit's clang flags, which this verifier lacks
+              '-no-verify-emitted-module-interface',
+            ]
+          : []
       const nitroModule = await swiftModule(
         toolchain,
         directory,
         'NitroModules',
         inputs.nitroSwiftSources,
-        [...inputs.swiftFlags, '-import-underlying-module'],
+        [
+          ...inputs.swiftFlags,
+          '-import-underlying-module',
+          ...kitInterface('NitroModules'),
+        ],
         headers,
         '-O',
         recent,
         directory,
       )
-      const serviceSwiftFlags = inputs.swiftFlags.filter(
-        (flag, index) =>
-          !deferPhotoServices ||
-          (flag !== 'ONE_GROUP_PHOTOS' &&
-            inputs.swiftFlags[index + 1] !== 'ONE_GROUP_PHOTOS'),
+      // the API app Swift packages compile against, its own module as on macOS
+      const packageBridge = join(directory, swiftPackagesBridge)
+      mkdirSync(packageBridge, { recursive: true })
+      copyFileSync(
+        join(one, 'OneNativeSourceEventsBridge.h'),
+        join(packageBridge, 'OneNativeSourceEventsBridge.h'),
       )
+      writeFileSync(
+        join(packageBridge, 'module.modulemap'),
+        'module OneSwiftPackagesBridge {\n  header "OneNativeSourceEventsBridge.h"\n  export *\n}\n',
+      )
+      const packageSearch = ['-I', packageBridge]
+      const packagesModule = await swiftModule(
+        toolchain,
+        directory,
+        'OneSwiftPackages',
+        swiftPackageSources.map((source) => join(one, source)),
+        [
+          ...packageSearch,
+          '-Xfrontend',
+          '-import-module',
+          '-Xfrontend',
+          'OneSwiftPackagesBridge',
+          ...kitInterface('OneSwiftPackages'),
+        ],
+        [join(packageBridge, 'OneNativeSourceEventsBridge.h')],
+        '-O',
+        recent,
+        directory,
+      )
+      const serviceSwiftFlags = [
+        ...inputs.swiftFlags.filter(
+          (flag, index) =>
+            !deferPhotoServices ||
+            (flag !== 'ONE_GROUP_PHOTOS' &&
+              inputs.swiftFlags[index + 1] !== 'ONE_GROUP_PHOTOS'),
+        ),
+        ...packageSearch,
+      ]
       const controlFlags = [
         ...serviceSwiftFlags,
+        '-Xfrontend',
+        '-import-module',
+        '-Xfrontend',
+        'OneSwiftPackages',
         ...groups.flatMap((group) => ['-D', group]),
         '-Xcc',
         '-I' + one,
@@ -728,7 +784,7 @@ export async function oneServicesModule(
           : undefined,
         deferSwiftUI,
       )
-      const swift = [nitroModule, controlsModule.object]
+      const swift = [nitroModule, packagesModule, controlsModule.object]
       if (controlsModule.serviceArchive) swift.push(controlsModule.serviceArchive)
       writeFileSync(
         join(directory, 'One-Swift.h'),
