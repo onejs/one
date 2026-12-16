@@ -1,0 +1,1 @@
+import{ee,te}from"/demos/tidekeep/c/client-ebcaxvxw.js";var o=te(function(r,e){e.exports="/demos/tidekeep/c/94b4109ec38a84ef-world-environment.wasm"});var m=ee(o(),1);function t(){return WebAssembly.compileStreaming(fetch(m.default))}export{t as load};

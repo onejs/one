@@ -1,0 +1,1 @@
+import{ee,te}from"/demos/tidekeep/c/client-ebcaxvxw.js";var o=te(function(t,e){e.exports="/demos/tidekeep/c/27d9857d4031f1d8-world-animation.wasm"});var m=ee(o(),1);function r(){return WebAssembly.compileStreaming(fetch(m.default))}export{r as load};
