@@ -356,8 +356,6 @@ async function buildTidekeep() {
 
   rmSync(tidekeepOut, { recursive: true, force: true })
   cpSync(staticRoot, tidekeepOut, { recursive: true })
-  mkdirSync(join(siteRoot, 'public/hero'), { recursive: true })
-  cpSync(join(srcRoot, 'assets/key-art.webp'), join(siteRoot, 'public/hero/tidekeep.webp'))
   console.log(`Built Tidekeep demo -> ${tidekeepOut}`)
 }
 
