@@ -150,11 +150,11 @@ type HeaderTitleRenderer<Color> = {
     }): ReactNode;
 }['render'];
 export interface UIKitStackOptions<Color = ColorValue, Text extends {
-    fontFamily?: string;
-    fontSize?: number;
-    color?: Color;
+    fontFamily?: string | undefined;
+    fontSize?: number | undefined;
+    color?: Color | undefined;
 } = TextStyle<Color>, View extends {
-    backgroundColor?: Color;
+    backgroundColor?: Color | undefined;
 } = ViewStyle<Color>> {
     title?: string;
     headerTitle?: string | HeaderTitleRenderer<Color>;

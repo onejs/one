@@ -1,12 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { frameworkFile } from '@one/bundler/framework-files'
 import { nativeAppInput } from '@one/native-engine/app-input'
@@ -34,7 +27,8 @@ type PrepareMacOSLinkOptions = {
   bunCompiler: string
   engineObject: string
   sdkPath: string
-  development?: boolean
+  // a development app's program is its host globals, so the built-ins they and the dev
+  // server's code replace stay writable, as on iOS
   developmentEntry?: string
   keepNames?: boolean
 }
@@ -45,13 +39,12 @@ function macOSBunProgramOptions({
   bunCompiler,
   engineObject,
   sdkPath,
-  development = false,
   developmentEntry,
   keepNames = false,
 }: PrepareMacOSLinkOptions): PrepareBunProgramOptions {
-  const entry = development ? (developmentEntry ?? join(output, 'entry.js')) : aot?.entry
+  const development = developmentEntry !== undefined
+  const entry = developmentEntry ?? aot?.entry
   if (!entry) throw new Error('macOS app needs an AoT graph')
-  if (development && !developmentEntry) writeFileSync(entry, "eval('void 0');\n")
   // a development worker takes its body from the dev server, as on iOS
   const developmentWorker = join(output, 'one-background-dev-worker.ts')
   if (development)

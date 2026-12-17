@@ -201,7 +201,7 @@ const artifact = runtimeOut
         bunCompiler,
         engineObject,
         sdkPath: sdk,
-        development: devURL !== null,
+        developmentEntry: devURL ? hostScript : undefined,
         keepNames: !release,
       }),
     }

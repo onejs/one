@@ -48,10 +48,10 @@ function nativeInput(input: number | Value<number>) {
 
 declare module 'react' {
   interface HTMLAttributes<T> {
-    motion?: MotionStyle
+    motion?: MotionStyle | undefined
   }
   interface SVGAttributes<T> {
-    motion?: MotionStyle
+    motion?: MotionStyle | undefined
   }
 }
 

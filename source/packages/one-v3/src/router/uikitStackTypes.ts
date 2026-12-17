@@ -183,9 +183,12 @@ type HeaderTitleRenderer<Color> = {
 
 export interface UIKitStackOptions<
   Color = ColorValue,
-  Text extends { fontFamily?: string; fontSize?: number; color?: Color } =
-    TextStyle<Color>,
-  View extends { backgroundColor?: Color } = ViewStyle<Color>,
+  Text extends {
+    fontFamily?: string | undefined
+    fontSize?: number | undefined
+    color?: Color | undefined
+  } = TextStyle<Color>,
+  View extends { backgroundColor?: Color | undefined } = ViewStyle<Color>,
 > {
   title?: string
   headerTitle?: string | HeaderTitleRenderer<Color>

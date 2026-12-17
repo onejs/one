@@ -6,10 +6,10 @@ import type { DecayConfig, InterpolationOptions, MotionSource, MotionStyle, Spri
 export type { DecayConfig, InterpolationExtrapolation, InterpolationOptions, Keyframe, MotionSource, MotionStyle, RGBA, SpringConfig, TimelineSource, TimingConfig, Value, } from "./valueContract.js";
 declare module 'react' {
     interface HTMLAttributes<T> {
-        motion?: MotionStyle;
+        motion?: MotionStyle | undefined;
     }
     interface SVGAttributes<T> {
-        motion?: MotionStyle;
+        motion?: MotionStyle | undefined;
     }
 }
 type NumberInput = number | Value<number>;

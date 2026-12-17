@@ -90,7 +90,7 @@ export async function assembleInstalledMacApp({
     bunCompiler: runtime.compiler,
     engineObject: runtime.engineObject,
     sdkPath: runtime.sdkPath,
-    development: devURL !== null,
+    developmentEntry: devURL ? runtime.hostScript : undefined,
     keepNames: !release,
   })
   const nitroInputs = await compileMacNitroPackages(
