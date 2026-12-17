@@ -1,0 +1,1 @@
+export { UIPasteboard, UIPasteboard_ChangedMessage, UIPasteboard_DetectedValues, UIPasteboard_DetectionPattern, UIPasteboard_Name, UIPasteboard_OptionsKey, UIPasteboard_RemovedMessage } from "../../../ios-types/UIKit";

@@ -16,6 +16,7 @@ import { stageRuntimeFiles } from '@one/bundler/web-stage'
 import {
   downloadVerifiedFile,
   hasVerifiedFile,
+  nativeReleaseOrigin,
   withRuntimeInstallLock,
 } from './verifiedDownload'
 import type { NativeDevTarget } from './devTarget'
@@ -23,8 +24,6 @@ import type { NativeDevTarget } from './devTarget'
 // the native compiler and runtimes carry the engine, so they never ship on npm: the
 // release uploads them beside the CLI downloads as archives/<sha256>.tgz under a
 // pins/<source commit>.json, and an installed framework fetches the ones its commit pins
-export const nativeReleasePrefix = 'one-native'
-const defaultOrigin = `https://r2.rnxsim.com/${nativeReleasePrefix}`
 export const nativeCompilerPackage = '@one/native-compiler'
 export const headlessRuntimeArchivePrefix = 'one-headless-runtime-'
 export const stageRuntimeArchivePrefix = 'one-stage-runtime-'
@@ -119,8 +118,7 @@ function releaseLocation(releaseRoot: URL) {
   )
     throw new Error('This One release has no downloadable build support')
   const cache = join(process.env.ONE_HOME || join(homedir(), '.one'), 'native')
-  const origin = (process.env.ONE_NATIVE_ORIGIN || defaultOrigin).replace(/\/$/, '')
-  return { commit: release.sourceCommit, cache, origin }
+  return { commit: release.sourceCommit, cache, origin: nativeReleaseOrigin() }
 }
 
 export async function releaseArchives(commit: string, origin: string) {

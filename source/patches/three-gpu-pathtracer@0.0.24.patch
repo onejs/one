@@ -1,0 +1,140 @@
+diff --git a/build/index.module.js b/build/index.module.js
+index 53b341631ccc1777be44e32479330011b3fd0d5f..0dd9f69f01349fb20fe81d62cd97e6415f84d3aa 100644
+--- a/build/index.module.js
++++ b/build/index.module.js
+@@ -279,10 +279,15 @@ function mergeGeometries( geometries, options = {}, targetGeometry = new BufferG
+ 
+ 				if ( key === 'color' && targetAttribute.itemSize !== attr.itemSize ) {
+ 
+-					// make sure the color attribute is aligned with itemSize 3 to 4
+-					for ( let index = offset, l = attr.count; index < l; index ++ ) {
++					// copy source rgb into the merged segment; missing alpha is opaque.
++					for ( let index = 0, l = attr.count; index < l; index ++ ) {
+ 
+-						attr.setXYZW( index, targetAttribute.getX( index ), targetAttribute.getY( index ), targetAttribute.getZ( index ), 1.0 );
++						targetAttribute.setXYZ( offset + index, attr.getX( index ), attr.getY( index ), attr.getZ( index ) );
++						if ( targetAttribute.itemSize === 4 ) {
++
++							targetAttribute.setW( offset + index, attr.itemSize === 4 ? attr.getW( index ) : 1.0 );
++
++						}
+ 
+ 					}
+ 
+@@ -4787,8 +4792,9 @@ const light_sampling_functions = /* glsl */`
+ 		lightRec.dist = dist;
+ 		lightRec.direction = direction;
+ 
+-		// TODO: the denominator is potentially zero
+-		lightRec.pdf = lightDistSq / ( light.area * dot( direction, lightNormal ) );
++		// grazing and back-facing samples have no projected emitting area.
++		float projectedArea = light.area * dot( direction, lightNormal );
++		lightRec.pdf = projectedArea > 0.0 ? lightDistSq / projectedArea : 0.0;
+ 
+ 		return lightRec;
+ 
+@@ -5031,7 +5037,7 @@ const fresnel_functions = /* glsl */`
+ 	// https://raytracing.github.io/books/RayTracingInOneWeekend.html#dielectrics/schlickapproximation
+ 	float iorRatioToF0( float eta ) {
+ 
+-		return pow( ( 1.0 - eta ) / ( 1.0 + eta ), 2.0 );
++		float r = ( 1.0 - eta ) / ( 1.0 + eta ); return r * r;
+ 
+ 	}
+ 
+diff --git a/build/index.umd.cjs b/build/index.umd.cjs
+index 820b20465257564ddca61a195afc444be3c6dfee..c1775a968838e5d110d149d4dba1cb48164426ef 100644
+--- a/build/index.umd.cjs
++++ b/build/index.umd.cjs
+@@ -281,10 +281,15 @@
+ 
+ 					if ( key === 'color' && targetAttribute.itemSize !== attr.itemSize ) {
+ 
+-						// make sure the color attribute is aligned with itemSize 3 to 4
+-						for ( let index = offset, l = attr.count; index < l; index ++ ) {
++						// copy source rgb into the merged segment; missing alpha is opaque.
++						for ( let index = 0, l = attr.count; index < l; index ++ ) {
+ 
+-							attr.setXYZW( index, targetAttribute.getX( index ), targetAttribute.getY( index ), targetAttribute.getZ( index ), 1.0 );
++							targetAttribute.setXYZ( offset + index, attr.getX( index ), attr.getY( index ), attr.getZ( index ) );
++							if ( targetAttribute.itemSize === 4 ) {
++
++								targetAttribute.setW( offset + index, attr.itemSize === 4 ? attr.getW( index ) : 1.0 );
++
++							}
+ 
+ 						}
+ 
+@@ -4789,8 +4794,9 @@
+ 		lightRec.dist = dist;
+ 		lightRec.direction = direction;
+ 
+-		// TODO: the denominator is potentially zero
+-		lightRec.pdf = lightDistSq / ( light.area * dot( direction, lightNormal ) );
++		// grazing and back-facing samples have no projected emitting area.
++		float projectedArea = light.area * dot( direction, lightNormal );
++		lightRec.pdf = projectedArea > 0.0 ? lightDistSq / projectedArea : 0.0;
+ 
+ 		return lightRec;
+ 
+@@ -5033,7 +5039,7 @@
+ 	// https://raytracing.github.io/books/RayTracingInOneWeekend.html#dielectrics/schlickapproximation
+ 	float iorRatioToF0( float eta ) {
+ 
+-		return pow( ( 1.0 - eta ) / ( 1.0 + eta ), 2.0 );
++		float r = ( 1.0 - eta ) / ( 1.0 + eta ); return r * r;
+ 
+ 	}
+ 
+diff --git a/src/core/utils/mergeGeometries.js b/src/core/utils/mergeGeometries.js
+index ffeed27e14e4553984117d5dbf01b2fc2542c841..a921d3dc38a62ab06fca931f590c5a32840ec004 100644
+--- a/src/core/utils/mergeGeometries.js
++++ b/src/core/utils/mergeGeometries.js
+@@ -207,10 +207,15 @@ export function mergeGeometries( geometries, options = {}, targetGeometry = new
+ 
+ 				if ( key === 'color' && targetAttribute.itemSize !== attr.itemSize ) {
+ 
+-					// make sure the color attribute is aligned with itemSize 3 to 4
+-					for ( let index = offset, l = attr.count; index < l; index ++ ) {
++					// copy source rgb into the merged segment; missing alpha is opaque.
++					for ( let index = 0, l = attr.count; index < l; index ++ ) {
+ 
+-						attr.setXYZW( index, targetAttribute.getX( index ), targetAttribute.getY( index ), targetAttribute.getZ( index ), 1.0 );
++						targetAttribute.setXYZ( offset + index, attr.getX( index ), attr.getY( index ), attr.getZ( index ) );
++						if ( targetAttribute.itemSize === 4 ) {
++
++							targetAttribute.setW( offset + index, attr.itemSize === 4 ? attr.getW( index ) : 1.0 );
++
++						}
+ 
+ 					}
+ 
+diff --git a/src/shader/common/fresnel_functions.glsl.js b/src/shader/common/fresnel_functions.glsl.js
+index a44da72a4abd285da4cd0799248f0db1fcc6a360..f13104a0811dfb3dd0e31eedc7c7dcef610c1d32 100644
+--- a/src/shader/common/fresnel_functions.glsl.js
++++ b/src/shader/common/fresnel_functions.glsl.js
+@@ -53,7 +53,7 @@ export const fresnel_functions = /* glsl */`
+ 	// https://raytracing.github.io/books/RayTracingInOneWeekend.html#dielectrics/schlickapproximation
+ 	float iorRatioToF0( float eta ) {
+ 
+-		return pow( ( 1.0 - eta ) / ( 1.0 + eta ), 2.0 );
++		float r = ( 1.0 - eta ) / ( 1.0 + eta ); return r * r;
+ 
+ 	}
+ 
+diff --git a/src/shader/sampling/light_sampling_functions.glsl.js b/src/shader/sampling/light_sampling_functions.glsl.js
+index f8a92bc69847358aea008dac7e9e9a493e2e3da9..3547d2fa47265f63b637bd075827f0c3c68be5ee 100644
+--- a/src/shader/sampling/light_sampling_functions.glsl.js
++++ b/src/shader/sampling/light_sampling_functions.glsl.js
+@@ -113,8 +113,9 @@ export const light_sampling_functions = /* glsl */`
+ 		lightRec.dist = dist;
+ 		lightRec.direction = direction;
+ 
+-		// TODO: the denominator is potentially zero
+-		lightRec.pdf = lightDistSq / ( light.area * dot( direction, lightNormal ) );
++		// grazing and back-facing samples have no projected emitting area.
++		float projectedArea = light.area * dot( direction, lightNormal );
++		lightRec.pdf = projectedArea > 0.0 ? lightDistSq / projectedArea : 0.0;
+ 
+ 		return lightRec;
+ 

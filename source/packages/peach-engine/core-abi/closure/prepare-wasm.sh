@@ -32,15 +32,14 @@ if [[ "${MODE}" == --headers-only ]]; then
   exit 0
 fi
 
-# the canvaskit build compiles native/ through this link
-node "${ENGINE_ROOT}/scripts/native-artifacts.ts" --write-site-seed
+# the closure links Skia's libraries directly, so the CanvasKit module is not built.
+# Skia includes a few engine headers through this link
 (
   rm -f "${SKIA}/modules/canvaskit/peach"
   ln -sfn "${ENGINE_ROOT}/native" "${SKIA}/modules/canvaskit/peach"
   trap 'rm -f "${SKIA}/modules/canvaskit/peach"' EXIT
   cd "${SKIA}"
   cores=${TM_EXEC_CPU_CORES:-${CONTRAST_HEAVY_CPU_CORES:-8}}
-  export BINARYEN_CORES=$(( cores > 16 ? 16 : cores ))
-  JOBS="${cores}" BUILD_DIR="${ROOT}/out" bash modules/canvaskit/compile.sh cpu no_canvas no_embedded_font no_alias_font closure_sksl_size
+  JOBS="${cores}" BUILD_DIR="${ROOT}/out" bash modules/canvaskit/compile.sh cpu no_canvas no_embedded_font no_alias_font closure_sksl_size libs_only
 )
 touch "${READY}"

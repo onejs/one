@@ -1,0 +1,78 @@
+import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { availableParallelism, homedir } from 'node:os'
+import { join } from 'node:path'
+
+export type WindowAdmission =
+  | { kind: 'heavy' | 'quiet'; cores: number | null; scopes: string[] }
+  | { kind: 'external'; name: string; cores: null }
+// a host without tm (a stranger's machine, a disposable guest, or an isolated
+// HOME without ~/.team-machine) has no window registry, so its heavy work runs
+// unadmitted.
+export function teamMachineInstalled(): boolean {
+  // a parent that holds the admission (the runtime release's scratch home has no team machine
+  // state for tm to read) leaves nothing for tm to place.
+  if (process.env.CONTRAST_HEAVY_ADMITTED === '1') return false
+  if (!existsSync(join(homedir(), '.team-machine'))) return false
+  const result = spawnSync('tm', ['--version'], { stdio: 'ignore' })
+  return !result.error && result.status === 0
+}
+
+// do not cache authority: release returns capacity while this process stays live.
+export function windowAdmission(): WindowAdmission | null {
+  if (process.env.CONTRAST_HEAVY_ADMITTED === '1') {
+    const cores = Number(process.env.CONTRAST_HEAVY_CPU_CORES)
+    return {
+      kind: process.env.CONTRAST_HEAVY_ADMISSION_MODE === 'exclusive' ? 'quiet' : 'heavy',
+      cores: Number.isFinite(cores) && cores > 0 ? Math.max(1, Math.floor(cores)) : null,
+      scopes: [],
+    }
+  }
+  return nativeWindowAdmission()
+}
+
+export function nativeWindowAdmission(): WindowAdmission | null {
+  if (!existsSync(join(homedir(), '.team-machine'))) return null
+  const result = spawnSync('tm', ['machine', 'grant', 'show', '--json'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  // a host without tm (a disposable guest) has no window registry to admit it
+  if (result.error && 'code' in result.error && result.error.code === 'ENOENT')
+    return null
+  if (result.error) throw result.error
+  if (result.status === 1) return null
+  if (result.status !== 0)
+    throw new Error(`tm machine grant show exited ${result.status}`)
+  const entry = JSON.parse(result.stdout) as {
+    kind: string
+    name?: string
+    cores?: number
+    scopes?: string[]
+  }
+  if (entry.kind === 'external')
+    return { kind: 'external', name: entry.name ?? '', cores: null }
+  if (entry.kind !== 'heavy' && entry.kind !== 'quiet')
+    throw new Error(`tm machine grant show returned kind ${entry.kind}`)
+  return {
+    kind: entry.kind,
+    cores: entry.cores && entry.cores > 0 ? entry.cores : null,
+    scopes: entry.scopes ?? [],
+  }
+}
+
+// a held destination slot and verified native grant authorize local compilation.
+export function admittedMacBuilderSlot(
+  env: { readonly [key: string]: string | undefined } = process.env,
+): boolean {
+  if (process.platform !== 'darwin' || env.REMOTE_MAC_SLOT_HELD !== '1') return false
+  return windowAdmission() !== null
+}
+
+// core count granted by the active window or agent-shell budget, capped by host parallelism.
+export function admittedCores(fallbackCap = 16): number {
+  const granted = windowAdmission()?.cores ?? Number(process.env.TM_EXEC_CPU_CORES)
+  const host = Math.max(1, availableParallelism())
+  if (Number.isInteger(granted) && granted > 0) return Math.min(granted, host)
+  return Math.min(fallbackCap, host)
+}

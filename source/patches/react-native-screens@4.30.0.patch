@@ -1,0 +1,680 @@
+diff --git a/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderConfigViewManager.kt b/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderConfigViewManager.kt
+--- a/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderConfigViewManager.kt
++++ b/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderConfigViewManager.kt
+@@ -296,6 +296,11 @@ class ScreenStackHeaderConfigViewManager :
+         value: String?,
+     ) = Unit
+ 
++    override fun setNavigationItemStyle(
++        view: ScreenStackHeaderConfig?,
++        value: String?,
++    ) = Unit
++
+     override fun setBlurEffect(
+         view: ScreenStackHeaderConfig?,
+         value: String?,
+diff --git a/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderSubviewManager.kt b/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderSubviewManager.kt
+--- a/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderSubviewManager.kt
++++ b/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderSubviewManager.kt
+@@ -43,9 +43,7 @@ class ScreenStackHeaderSubviewManager :
+     override fun setHidesSharedBackground(
+         view: ScreenStackHeaderSubview,
+         hidesSharedBackground: Boolean,
+-    ) {
+-        Log.w("[RNScreens]", "hidesSharedBackground prop is not available on Android")
+-    }
++    ) = Unit
+ 
+     override fun setVisibilityPriority(
+         view: ScreenStackHeaderSubview,
+diff --git a/android/src/main/java/com/swmansion/rnscreens/ScreenViewManager.kt b/android/src/main/java/com/swmansion/rnscreens/ScreenViewManager.kt
+--- a/android/src/main/java/com/swmansion/rnscreens/ScreenViewManager.kt
++++ b/android/src/main/java/com/swmansion/rnscreens/ScreenViewManager.kt
+@@ -349,6 +349,21 @@ open class ScreenViewManager :
+         view.sheetDetents = SheetDetents(parsedDetents)
+     }
+ 
++    override fun setSheetPlacement(
++        view: Screen?,
++        value: String?,
++    ) = Unit
++
++    override fun setSheetPreferredContentSizeWidth(
++        view: Screen?,
++        value: Float,
++    ) = Unit
++
++    override fun setSheetPrefersEdgeAttachedInCompactHeight(
++        view: Screen?,
++        value: Boolean,
++    ) = Unit
++
+     override fun setSheetLargestUndimmedDetent(
+         view: Screen,
+         value: Int,
+diff --git a/ios/RNSConvert.h b/ios/RNSConvert.h
+--- a/ios/RNSConvert.h
++++ b/ios/RNSConvert.h
+@@ -21,6 +21,11 @@ namespace react = facebook::react;
+ + (UINavigationItemBackButtonDisplayMode)UINavigationItemBackButtonDisplayModeFromCppEquivalent:
+     (react::RNSScreenStackHeaderConfigBackButtonDisplayMode)backButtonDisplayMode;
+ 
++#if !TARGET_OS_TV
+++ (UINavigationItemStyle)UINavigationItemStyleFromCppEquivalent:
++    (react::RNSScreenStackHeaderConfigNavigationItemStyle)navigationItemStyle API_AVAILABLE(ios(16.0));
++#endif
++
+ + (RNSOptionalBoolean)RNSOptionalBooleanFromRNSFullScreenSwipeEnabledCppEquivalent:
+     (react::RNSScreenFullScreenSwipeEnabled)fullScreenSwipeEnabled;
+ 
+@@ -42,6 +47,8 @@ namespace react = facebook::react;
+ 
+ + (RNSScreenSwipeDirection)RNSScreenSwipeDirectionFromCppEquivalent:(react::RNSScreenSwipeDirection)swipeDirection;
+ 
+++ (RNSSheetPlacement)RNSSheetPlacementFromCppEquivalent:(react::RNSScreenSheetPlacement)sheetPlacement;
++
+ + (NSArray<NSNumber *> *)detentFractionsArrayFromVector:(const std::vector<react::Float> &)detents;
+ 
+ + (NSDictionary *)gestureResponseDistanceDictFromCppStruct:
+diff --git a/ios/RNSConvert.mm b/ios/RNSConvert.mm
+--- a/ios/RNSConvert.mm
++++ b/ios/RNSConvert.mm
+@@ -69,6 +69,22 @@ + (RNSScreenStackPresentation)RNSScreenStackPresentationFromCppEquivalent:
+   }
+ }
+ 
++#if !TARGET_OS_TV
+++ (UINavigationItemStyle)UINavigationItemStyleFromCppEquivalent:
++    (react::RNSScreenStackHeaderConfigNavigationItemStyle)navigationItemStyle
++{
++  switch (navigationItemStyle) {
++    using enum react::RNSScreenStackHeaderConfigNavigationItemStyle;
++    case Navigator:
++      return UINavigationItemStyleNavigator;
++    case Editor:
++      return UINavigationItemStyleEditor;
++    case Browser:
++      return UINavigationItemStyleBrowser;
++  }
++}
++#endif
++
+ + (RNSScreenStackAnimation)RNSScreenStackAnimationFromCppEquivalent:(react::RNSScreenStackAnimation)stackAnimation
+ {
+   switch (stackAnimation) {
+@@ -158,6 +174,21 @@ + (RNSScreenSwipeDirection)RNSScreenSwipeDirectionFromCppEquivalent:(react::RNSS
+   }
+ }
+ 
+++ (RNSSheetPlacement)RNSSheetPlacementFromCppEquivalent:(react::RNSScreenSheetPlacement)sheetPlacement
++{
++  switch (sheetPlacement) {
++    using enum react::RNSScreenSheetPlacement;
++    case Automatic:
++      return RNSSheetPlacementAutomatic;
++    case Leading:
++      return RNSSheetPlacementLeading;
++    case Center:
++      return RNSSheetPlacementCenter;
++    case Trailing:
++      return RNSSheetPlacementTrailing;
++  }
++}
++
+ #define SWITCH_EDGE_EFFECT(X)                              \
+   switch (edgeEffect) {                                    \
+     using enum react::X;                                   \
+diff --git a/ios/RNSEnums.h b/ios/RNSEnums.h
+--- a/ios/RNSEnums.h
++++ b/ios/RNSEnums.h
+@@ -76,6 +76,13 @@ typedef NS_ENUM(NSInteger, RNSScreenDetentType) {
+   RNSScreenDetentTypeAll,
+ };
+ 
++typedef NS_ENUM(NSInteger, RNSSheetPlacement) {
++  RNSSheetPlacementAutomatic,
++  RNSSheetPlacementLeading,
++  RNSSheetPlacementCenter,
++  RNSSheetPlacementTrailing,
++};
++
+ typedef NS_ENUM(NSInteger, RNSSearchBarPlacement) {
+   RNSSearchBarPlacementAutomatic,
+   RNSSearchBarPlacementInline,
+diff --git a/ios/RNSScreen.h b/ios/RNSScreen.h
+--- a/ios/RNSScreen.h
++++ b/ios/RNSScreen.h
+@@ -115,6 +115,9 @@ NS_ASSUME_NONNULL_BEGIN
+ 
+ // Props controlling UISheetPresentationController
+ @property (nonatomic) NSArray<NSNumber *> *sheetAllowedDetents;
++@property (nonatomic) RNSSheetPlacement sheetPlacement;
++@property (nonatomic) CGFloat sheetPreferredContentSizeWidth;
++@property (nonatomic) BOOL sheetPrefersEdgeAttachedInCompactHeight;
+ @property (nonatomic) NSNumber *sheetLargestUndimmedDetent;
+ @property (nonatomic) BOOL sheetGrabberVisible;
+ @property (nonatomic) CGFloat sheetCornerRadius;
+diff --git a/ios/RNSScreen.mm b/ios/RNSScreen.mm
+--- a/ios/RNSScreen.mm
++++ b/ios/RNSScreen.mm
+@@ -11,6 +11,7 @@
+ #import <React/RCTRootComponentView.h>
+ #import <React/RCTScrollViewComponentView.h>
+ #import <React/RCTSurfaceTouchHandler.h>
++#import <React/RCTUtils.h>
+ #import <react/renderer/components/rnscreens/EventEmitters.h>
+ #import <react/renderer/components/rnscreens/Props.h>
+ #import <react/renderer/components/rnscreens/RCTComponentViewHelpers.h>
+@@ -100,6 +101,8 @@ - (void)initCommonProps
+   _shouldUpdateScrollEdgeEffects = NO;
+ #if !TARGET_OS_TV
+   _sheetExpandsWhenScrolledToEdge = YES;
++  _sheetPlacement = RNSSheetPlacementAutomatic;
++  _sheetPreferredContentSizeWidth = -1.0;
+ #endif // !TARGET_OS_TV
+   _sheetsScrollView = nil;
+   _sheetsScrollViewTag = 0;
+@@ -517,9 +520,12 @@ - (void)contentWrapper:(RNSScreenContentWrapper *)contentWrapper receivedReactFr
+ 
+     if (_sheetAllowedDetents.count > 0 && _sheetAllowedDetents[0].intValue == SHEET_FIT_TO_CONTENTS) {
+       _sheetContentHeight = reactFrame.size.height;
+-      auto detents = [self detentsFromMaxHeights:@[ [NSNumber numberWithFloat:reactFrame.size.height +
+-                                                              _contentWrapperBox.contentHeightErrata] ]];
++      CGFloat contentHeight = reactFrame.size.height + _contentWrapperBox.contentHeightErrata;
++      auto detents = [self detentsFromMaxHeights:@[ [NSNumber numberWithFloat:contentHeight] ]];
+       [self setAllowedDetentsForSheet:sheetController to:detents animate:YES];
++      if (_sheetPreferredContentSizeWidth > 0) {
++        _controller.preferredContentSize = CGSizeMake(_sheetPreferredContentSizeWidth, contentHeight);
++      }
+     }
+   }
+ #endif // Check for iOS >= 16 && !TARGET_OS_TV && !TARGET_OS_VISION
+@@ -959,6 +965,47 @@ - (void)updateFormSheetPresentationStyle
+   if (sheet == nil) {
+     return;
+   }
++  BOOL hasPreferredWidth = _sheetPreferredContentSizeWidth > 0;
++  // uikit reads no width from a preferred content size whose height is 0, and
++  // the detents set the sheet's height, so a width-only sheet asks for the
++  // screen's height until fitToContents reports its content height
++  CGFloat preferredHeight = _controller.preferredContentSize.height;
++  if (hasPreferredWidth && preferredHeight <= 0) {
++    preferredHeight = RCTScreenSize().height;
++  }
++  _controller.preferredContentSize =
++      CGSizeMake(hasPreferredWidth ? _sheetPreferredContentSizeWidth : 0, preferredHeight);
++  sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = hasPreferredWidth;
++  sheet.prefersEdgeAttachedInCompactHeight = _sheetPrefersEdgeAttachedInCompactHeight;
++#if RNS_IPHONE_OS_VERSION_AVAILABLE(17_0)
++  if (@available(iOS 17.0, *)) {
++    if (hasPreferredWidth) {
++      sheet.prefersPageSizing = NO;
++    } else if (@available(iOS 18.0, *)) {
++      sheet.prefersPageSizing = NO;
++    } else {
++      sheet.prefersPageSizing = YES;
++    }
++  }
++#endif
++#if RNS_IPHONE_OS_VERSION_AVAILABLE(27_0)
++  if (@available(iOS 27.0, *)) {
++    switch (_sheetPlacement) {
++      case RNSSheetPlacementLeading:
++        sheet.preferredPlacement = UISheetPresentationControllerPlacementLeading;
++        break;
++      case RNSSheetPlacementCenter:
++        sheet.preferredPlacement = UISheetPresentationControllerPlacementCenter;
++        break;
++      case RNSSheetPlacementTrailing:
++        sheet.preferredPlacement = UISheetPresentationControllerPlacementTrailing;
++        break;
++      case RNSSheetPlacementAutomatic:
++        sheet.preferredPlacement = UISheetPresentationControllerPlacementAutomatic;
++        break;
++    }
++  }
++#endif
+   sheet.delegate = self;
+ #if RNS_IPHONE_OS_VERSION_AVAILABLE(16_0)
+   if (@available(iOS 16.0, *)) {
+@@ -1334,6 +1381,9 @@ - (void)updateProps:(react::Props::Shared const &)props oldProps:(react::Props::
+   [self setSheetGrabberVisible:newScreenProps.sheetGrabberVisible];
+   [self setSheetCornerRadius:newScreenProps.sheetCornerRadius];
+   [self setSheetExpandsWhenScrolledToEdge:newScreenProps.sheetExpandsWhenScrolledToEdge];
++  [self setSheetPlacement:[RNSConvert RNSSheetPlacementFromCppEquivalent:newScreenProps.sheetPlacement]];
++  [self setSheetPreferredContentSizeWidth:newScreenProps.sheetPreferredContentSizeWidth];
++  [self setSheetPrefersEdgeAttachedInCompactHeight:newScreenProps.sheetPrefersEdgeAttachedInCompactHeight];
+ 
+   if (newScreenProps.sheetAllowedDetents != oldScreenProps.sheetAllowedDetents) {
+     [self setSheetAllowedDetents:[RNSConvert detentFractionsArrayFromVector:newScreenProps.sheetAllowedDetents]];
+diff --git a/ios/RNSScreenStackHeaderConfig.h b/ios/RNSScreenStackHeaderConfig.h
+--- a/ios/RNSScreenStackHeaderConfig.h
++++ b/ios/RNSScreenStackHeaderConfig.h
+@@ -23,6 +23,9 @@
+ 
+ NS_ASSUME_NONNULL_BEGIN
+ 
++#if !TARGET_OS_TV
++@property (nonatomic) UINavigationItemStyle navigationItemStyle API_AVAILABLE(ios(16.0));
++#endif
+ @property (nonatomic, retain) NSString *title;
+ @property (nonatomic, retain) NSString *titleFontFamily;
+ @property (nonatomic, retain) NSNumber *titleFontSize;
+diff --git a/ios/RNSScreenStackHeaderConfig.mm b/ios/RNSScreenStackHeaderConfig.mm
+--- a/ios/RNSScreenStackHeaderConfig.mm
++++ b/ios/RNSScreenStackHeaderConfig.mm
+@@ -554,6 +554,9 @@ + (void)updateViewController:(UIViewController *)vc
+   navctr.navigationBar.overrideUserInterfaceStyle = config.userInterfaceStyle;
+ 
+ #if !TARGET_OS_TV
++  if (@available(iOS 16.0, *)) {
++    navitem.style = config.navigationItemStyle;
++  }
+   [config configureBackItem:prevItem withPrevVC:prevVC];
+ 
+   if (config.largeTitle) {
+@@ -1104,6 +1107,15 @@ - (void)updateProps:(react::Props::Shared const &)props oldProps:(react::Props::
+   _backButtonDisplayMode =
+       [RNSConvert UINavigationItemBackButtonDisplayModeFromCppEquivalent:newScreenProps.backButtonDisplayMode];
+ 
++#if !TARGET_OS_TV
++  if (@available(iOS 16.0, *)) {
++    _navigationItemStyle = [RNSConvert UINavigationItemStyleFromCppEquivalent:newScreenProps.navigationItemStyle];
++    if (newScreenProps.navigationItemStyle != oldScreenProps.navigationItemStyle) {
++      needsNavigationControllerLayout = YES;
++    }
++  }
++#endif
++
+   if (newScreenProps.userInterfaceStyle != oldScreenProps.userInterfaceStyle) {
+     _userInterfaceStyle = [RNSConvert UIUserInterfaceStyleFromCppEquivalent:newScreenProps.userInterfaceStyle];
+   }
+diff --git a/ios/RNSSearchBar.mm b/ios/RNSSearchBar.mm
+--- a/ios/RNSSearchBar.mm
++++ b/ios/RNSSearchBar.mm
+@@ -260,7 +260,10 @@ - (void)searchBarTextDidBeginEditing:(UISearchBar *)searchBar
+ 
+   [self showCancelButton];
+   [self becomeFirstResponder];
+-  [self emitOnFocusEvent];
++  // collapsed search announces editing before its text field starts editing.
++  if (searchBar.isFirstResponder) {
++    [self emitOnFocusEvent];
++  }
+ }
+ 
+ - (void)searchBarTextDidEndEditing:(UISearchBar *)searchBar
+diff --git a/ios/gamma/split/RNSSplitHostComponentView.mm b/ios/gamma/split/RNSSplitHostComponentView.mm
+--- a/ios/gamma/split/RNSSplitHostComponentView.mm
++++ b/ios/gamma/split/RNSSplitHostComponentView.mm
+@@ -27,6 +27,7 @@ @implementation RNSSplitHostComponentView {
+   NSMutableArray<RNSSplitScreenComponentView *> *_Nonnull _reactSubviews;
+ 
+   bool _hasModifiedReactSubviewsInCurrentTransaction;
++  bool _isInMountingTransaction;
+   bool _needsSplitAppearanceUpdate;
+   bool _needsSplitSecondaryScreenNavBarUpdate;
+   bool _needsSplitDisplayModeUpdate;
+@@ -122,6 +123,7 @@ - (void)setupController
+ 
+ - (void)didMoveToWindow
+ {
++  bool createsController = _controller == nil;
+   [self setupController];
+   RCTAssert(_controller != nil, @"[RNScreens] Controller must not be nil while attaching to window");
+   [self requestSplitHostControllerForAppearanceUpdate];
+@@ -130,6 +132,13 @@ - (void)didMoveToWindow
+                        toViewControllerManaging:self.reactSuperview
+                               withContainerView:self];
+   }
++  // One fork: a host that reaches the window after its mounting transaction
++  // finished (inside a screen the stack attaches later) creates its controller
++  // too late for that transaction to hand it the columns, so hand them now.
++  if (createsController && !_isInMountingTransaction && _reactSubviews.count > 0) {
++    [_controller setNeedsUpdateOfChildViewControllers];
++    [_controller reactMountingTransactionDidMount];
++  }
+ }
+ 
+ RNS_IGNORE_SUPER_CALL_BEGIN
+@@ -363,12 +372,14 @@ - (void)mountingTransactionWillMount:(const facebook::react::MountingTransaction
+                 withSurfaceTelemetry:(const facebook::react::SurfaceTelemetry &)surfaceTelemetry
+ {
+   _hasModifiedReactSubviewsInCurrentTransaction = false;
++  _isInMountingTransaction = true;
+   [_controller reactMountingTransactionWillMount];
+ }
+ 
+ - (void)mountingTransactionDidMount:(const facebook::react::MountingTransaction &)transaction
+                withSurfaceTelemetry:(const facebook::react::SurfaceTelemetry &)surfaceTelemetry
+ {
++  _isInMountingTransaction = false;
+   if (_hasModifiedReactSubviewsInCurrentTransaction) {
+     [_controller setNeedsUpdateOfChildViewControllers];
+   }
+diff --git a/ios/helpers/container/RNSContainerHelpers.mm b/ios/helpers/container/RNSContainerHelpers.mm
+--- a/ios/helpers/container/RNSContainerHelpers.mm
++++ b/ios/helpers/container/RNSContainerHelpers.mm
+@@ -55,8 +55,15 @@ + (BOOL)addChildController:(nullable UIViewController *)childViewController
+   }
+ 
+   [parentViewController addChildViewController:childViewController];
++  BOOL isInWindow = containerView.window != nil;
++  if (isInWindow) {
++    [childViewController beginAppearanceTransition:YES animated:NO];
++  }
+   [containerView addSubview:childViewController.view];
+   [childViewController didMoveToParentViewController:parentViewController];
++  if (isInWindow) {
++    [childViewController endAppearanceTransition];
++  }
+ 
+   return YES;
+ }
+diff --git a/lib/commonjs/components/Screen.js b/lib/commonjs/components/Screen.js
+--- a/lib/commonjs/components/Screen.js
++++ b/lib/commonjs/components/Screen.js
+@@ -51,6 +51,9 @@ const InnerScreen = exports.InnerScreen = /*#__PURE__*/_react.default.forwardRef
+   const {
+     // formSheet presentation related props
+     sheetAllowedDetents = [1.0],
++    sheetPlacement = 'automatic',
++    sheetPreferredContentSizeWidth = -1.0,
++    sheetPrefersEdgeAttachedInCompactHeight = false,
+     sheetLargestUndimmedDetentIndex = _sheet.SHEET_DIMMED_ALWAYS,
+     sheetGrabberVisible = false,
+     sheetCornerRadius = -1.0,
+@@ -154,6 +157,9 @@ const InnerScreen = exports.InnerScreen = /*#__PURE__*/_react.default.forwardRef
+       activityState: activityState,
+       screenId: screenId,
+       sheetAllowedDetents: resolvedSheetAllowedDetents,
++      sheetPlacement: sheetPlacement,
++      sheetPreferredContentSizeWidth: sheetPreferredContentSizeWidth,
++      sheetPrefersEdgeAttachedInCompactHeight: sheetPrefersEdgeAttachedInCompactHeight,
+       sheetLargestUndimmedDetent: resolvedSheetLargestUndimmedDetent,
+       sheetElevation: sheetElevation,
+       sheetShouldOverflowTopInset: sheetShouldOverflowTopInset,
+diff --git a/lib/module/components/Screen.js b/lib/module/components/Screen.js
+--- a/lib/module/components/Screen.js
++++ b/lib/module/components/Screen.js
+@@ -47,6 +47,9 @@ export const InnerScreen = /*#__PURE__*/React.forwardRef(function InnerScreen(pr
+   const {
+     // formSheet presentation related props
+     sheetAllowedDetents = [1.0],
++    sheetPlacement = 'automatic',
++    sheetPreferredContentSizeWidth = -1.0,
++    sheetPrefersEdgeAttachedInCompactHeight = false,
+     sheetLargestUndimmedDetentIndex = SHEET_DIMMED_ALWAYS,
+     sheetGrabberVisible = false,
+     sheetCornerRadius = -1.0,
+@@ -150,6 +153,9 @@ export const InnerScreen = /*#__PURE__*/React.forwardRef(function InnerScreen(pr
+       activityState: activityState,
+       screenId: screenId,
+       sheetAllowedDetents: resolvedSheetAllowedDetents,
++      sheetPlacement: sheetPlacement,
++      sheetPreferredContentSizeWidth: sheetPreferredContentSizeWidth,
++      sheetPrefersEdgeAttachedInCompactHeight: sheetPrefersEdgeAttachedInCompactHeight,
+       sheetLargestUndimmedDetent: resolvedSheetLargestUndimmedDetent,
+       sheetElevation: sheetElevation,
+       sheetShouldOverflowTopInset: sheetShouldOverflowTopInset,
+diff --git a/lib/typescript/fabric/ModalScreenNativeComponent.d.ts b/lib/typescript/fabric/ModalScreenNativeComponent.d.ts
+--- a/lib/typescript/fabric/ModalScreenNativeComponent.d.ts
++++ b/lib/typescript/fabric/ModalScreenNativeComponent.d.ts
+@@ -27,6 +27,7 @@ type SwipeDirection = 'vertical' | 'horizontal';
+ type ReplaceAnimation = 'pop' | 'push';
+ type ScrollEdgeEffect = 'automatic' | 'hard' | 'soft' | 'hidden';
+ type OptionalBoolean = 'undefined' | 'false' | 'true';
++type SheetPlacement = 'automatic' | 'leading' | 'center' | 'trailing';
+ export interface NativeProps extends ViewProps {
+     onAppear?: CT.DirectEventHandler<ScreenEvent> | undefined;
+     onDisappear?: CT.DirectEventHandler<ScreenEvent> | undefined;
+@@ -41,6 +42,9 @@ export interface NativeProps extends ViewProps {
+     onSheetDetentChanged?: CT.DirectEventHandler<SheetDetentChangedEvent> | undefined;
+     screenId?: CT.WithDefault<string, ''>;
+     sheetAllowedDetents?: number[] | undefined;
++    sheetPlacement?: CT.WithDefault<SheetPlacement, 'automatic'>;
++    sheetPreferredContentSizeWidth?: CT.WithDefault<CT.Float, -1.0>;
++    sheetPrefersEdgeAttachedInCompactHeight?: CT.WithDefault<boolean, false>;
+     sheetLargestUndimmedDetent?: CT.WithDefault<CT.Int32, -1>;
+     sheetGrabberVisible?: CT.WithDefault<boolean, false>;
+     sheetCornerRadius?: CT.WithDefault<CT.Float, -1.0>;
+diff --git a/lib/typescript/fabric/ScreenNativeComponent.d.ts b/lib/typescript/fabric/ScreenNativeComponent.d.ts
+--- a/lib/typescript/fabric/ScreenNativeComponent.d.ts
++++ b/lib/typescript/fabric/ScreenNativeComponent.d.ts
+@@ -27,6 +27,7 @@ type SwipeDirection = 'vertical' | 'horizontal';
+ type ReplaceAnimation = 'pop' | 'push';
+ type ScrollEdgeEffect = 'automatic' | 'hard' | 'soft' | 'hidden';
+ type OptionalBoolean = 'undefined' | 'false' | 'true';
++type SheetPlacement = 'automatic' | 'leading' | 'center' | 'trailing';
+ export interface NativeProps extends ViewProps {
+     onAppear?: CT.DirectEventHandler<ScreenEvent> | undefined;
+     onDisappear?: CT.DirectEventHandler<ScreenEvent> | undefined;
+@@ -41,6 +42,9 @@ export interface NativeProps extends ViewProps {
+     onSheetDetentChanged?: CT.DirectEventHandler<SheetDetentChangedEvent> | undefined;
+     screenId?: CT.WithDefault<string, ''>;
+     sheetAllowedDetents?: number[] | undefined;
++    sheetPlacement?: CT.WithDefault<SheetPlacement, 'automatic'>;
++    sheetPreferredContentSizeWidth?: CT.WithDefault<CT.Float, -1.0>;
++    sheetPrefersEdgeAttachedInCompactHeight?: CT.WithDefault<boolean, false>;
+     sheetLargestUndimmedDetent?: CT.WithDefault<CT.Int32, -1>;
+     sheetGrabberVisible?: CT.WithDefault<boolean, false>;
+     sheetCornerRadius?: CT.WithDefault<CT.Float, -1.0>;
+diff --git a/lib/typescript/fabric/ScreenStackHeaderConfigNativeComponent.d.ts b/lib/typescript/fabric/ScreenStackHeaderConfigNativeComponent.d.ts
+--- a/lib/typescript/fabric/ScreenStackHeaderConfigNativeComponent.d.ts
++++ b/lib/typescript/fabric/ScreenStackHeaderConfigNativeComponent.d.ts
+@@ -9,6 +9,7 @@ type OnPressHeaderBarButtonMenuItemEvent = Readonly<{
+     menuId: string;
+ }>;
+ type BackButtonDisplayMode = 'minimal' | 'default' | 'generic';
++export type NavigationItemStyle = 'navigator' | 'editor' | 'browser';
+ type BlurEffect = 'none' | 'extraLight' | 'light' | 'dark' | 'regular' | 'prominent' | 'systemUltraThinMaterial' | 'systemThinMaterial' | 'systemMaterial' | 'systemThickMaterial' | 'systemChromeMaterial' | 'systemUltraThinMaterialLight' | 'systemThinMaterialLight' | 'systemMaterialLight' | 'systemThickMaterialLight' | 'systemChromeMaterialLight' | 'systemUltraThinMaterialDark' | 'systemThinMaterialDark' | 'systemMaterialDark' | 'systemThickMaterialDark' | 'systemChromeMaterialDark';
+ type UserInterfaceStyle = 'unspecified' | 'light' | 'dark';
+ export interface NativeProps extends ViewProps {
+@@ -31,6 +32,7 @@ export interface NativeProps extends ViewProps {
+     largeTitleHideShadow?: boolean | undefined;
+     largeTitleColor?: ColorValue | undefined;
+     translucent?: boolean | undefined;
++    navigationItemStyle?: CT.WithDefault<NavigationItemStyle, 'navigator'>;
+     title?: string | undefined;
+     titleFontFamily?: string | undefined;
+     titleFontSize?: CT.Int32 | undefined;
+diff --git a/lib/typescript/types.d.ts b/lib/typescript/types.d.ts
+--- a/lib/typescript/types.d.ts
++++ b/lib/typescript/types.d.ts
+@@ -1,3 +1,4 @@
++import type { NavigationItemStyle } from './fabric/ScreenStackHeaderConfigNativeComponent';
+ import React from 'react';
+ import { Animated, NativeSyntheticEvent, ViewProps, View, TargetedEvent, ColorValue, ImageSourcePropType } from 'react-native';
+ import type { BlurEffect, Direction, ScrollEdgeEffect, UserInterfaceStyle } from './components/shared/types';
+@@ -353,6 +354,33 @@ export interface ScreenProps extends ViewProps {
+      * Defaults to `[1.0]`.
+      */
+     sheetAllowedDetents?: number[] | 'fitToContents' | 'medium' | 'large' | 'all' | undefined;
++    /**
++     * Placement of a form sheet within its presenting view.
++     *
++     * Defaults to `automatic`.
++     *
++     * @platform ios 27+
++     */
++    sheetPlacement?: 'automatic' | 'leading' | 'center' | 'trailing' | undefined;
++    /**
++     * Preferred width in points for a form sheet.
++     *
++     * When set, the native sheet follows its presented view controller's
++     * preferred content width, including when edge-attached.
++     *
++     * @platform ios
++     */
++    sheetPreferredContentSizeWidth?: number | undefined;
++    /**
++     * Whether a form sheet stays attached to the bottom edge in compact height
++     * (an iPhone in landscape) instead of covering the whole window, at its
++     * detents and its preferred width.
++     *
++     * Defaults to `false`.
++     *
++     * @platform ios
++     */
++    sheetPrefersEdgeAttachedInCompactHeight?: boolean | undefined;
+     /**
+      * Integer value describing elevation of the sheet, impacting shadow on the top edge of the sheet.
+      *
+@@ -584,6 +612,11 @@ export interface ScreenStackProps extends ViewProps, GestureProps {
+     nativeContainerStyle?: ScreenStackNativeContainerStyleProps | undefined;
+ }
+ export interface ScreenStackHeaderConfigProps extends ViewProps {
++    /**
++     * selects the UIKit navigation item layout. defaults to navigator.
++     * @platform ios 16+
++     */
++    navigationItemStyle?: NavigationItemStyle | undefined;
+     /**
+      * Whether to show the back button with custom left side of the header.
+      */
+diff --git a/src/components/Screen.tsx b/src/components/Screen.tsx
+--- a/src/components/Screen.tsx
++++ b/src/components/Screen.tsx
+@@ -97,6 +97,9 @@ export const InnerScreen = React.forwardRef<ScreenInstance, ScreenProps>(
+     const {
+       // formSheet presentation related props
+       sheetAllowedDetents = [1.0],
++      sheetPlacement = 'automatic',
++      sheetPreferredContentSizeWidth = -1.0,
++      sheetPrefersEdgeAttachedInCompactHeight = false,
+       sheetLargestUndimmedDetentIndex = SHEET_DIMMED_ALWAYS,
+       sheetGrabberVisible = false,
+       sheetCornerRadius = -1.0,
+@@ -234,6 +237,9 @@ export const InnerScreen = React.forwardRef<ScreenInstance, ScreenProps>(
+             activityState={activityState}
+             screenId={screenId}
+             sheetAllowedDetents={resolvedSheetAllowedDetents}
++            sheetPlacement={sheetPlacement}
++            sheetPreferredContentSizeWidth={sheetPreferredContentSizeWidth}
++            sheetPrefersEdgeAttachedInCompactHeight={sheetPrefersEdgeAttachedInCompactHeight}
+             sheetLargestUndimmedDetent={resolvedSheetLargestUndimmedDetent}
+             sheetElevation={sheetElevation}
+             sheetShouldOverflowTopInset={sheetShouldOverflowTopInset}
+diff --git a/src/fabric/ModalScreenNativeComponent.ts b/src/fabric/ModalScreenNativeComponent.ts
+--- a/src/fabric/ModalScreenNativeComponent.ts
++++ b/src/fabric/ModalScreenNativeComponent.ts
+@@ -68,6 +68,8 @@ type ScrollEdgeEffect = 'automatic' | 'hard' | 'soft' | 'hidden';
+ 
+ type OptionalBoolean = 'undefined' | 'false' | 'true';
+ 
++type SheetPlacement = 'automatic' | 'leading' | 'center' | 'trailing';
++
+ export interface NativeProps extends ViewProps {
+   onAppear?: CT.DirectEventHandler<ScreenEvent> | undefined;
+   onDisappear?: CT.DirectEventHandler<ScreenEvent> | undefined;
+@@ -90,6 +92,9 @@ export interface NativeProps extends ViewProps {
+     | undefined;
+   screenId?: CT.WithDefault<string, ''>;
+   sheetAllowedDetents?: number[] | undefined;
++  sheetPlacement?: CT.WithDefault<SheetPlacement, 'automatic'>;
++  sheetPreferredContentSizeWidth?: CT.WithDefault<CT.Float, -1.0>;
++  sheetPrefersEdgeAttachedInCompactHeight?: CT.WithDefault<boolean, false>;
+   sheetLargestUndimmedDetent?: CT.WithDefault<CT.Int32, -1>;
+   sheetGrabberVisible?: CT.WithDefault<boolean, false>;
+   sheetCornerRadius?: CT.WithDefault<CT.Float, -1.0>;
+diff --git a/src/fabric/ScreenNativeComponent.ts b/src/fabric/ScreenNativeComponent.ts
+--- a/src/fabric/ScreenNativeComponent.ts
++++ b/src/fabric/ScreenNativeComponent.ts
+@@ -68,6 +68,8 @@ type ScrollEdgeEffect = 'automatic' | 'hard' | 'soft' | 'hidden';
+ 
+ type OptionalBoolean = 'undefined' | 'false' | 'true';
+ 
++type SheetPlacement = 'automatic' | 'leading' | 'center' | 'trailing';
++
+ export interface NativeProps extends ViewProps {
+   onAppear?: CT.DirectEventHandler<ScreenEvent> | undefined;
+   onDisappear?: CT.DirectEventHandler<ScreenEvent> | undefined;
+@@ -90,6 +92,9 @@ export interface NativeProps extends ViewProps {
+     | undefined;
+   screenId?: CT.WithDefault<string, ''>;
+   sheetAllowedDetents?: number[] | undefined;
++  sheetPlacement?: CT.WithDefault<SheetPlacement, 'automatic'>;
++  sheetPreferredContentSizeWidth?: CT.WithDefault<CT.Float, -1.0>;
++  sheetPrefersEdgeAttachedInCompactHeight?: CT.WithDefault<boolean, false>;
+   sheetLargestUndimmedDetent?: CT.WithDefault<CT.Int32, -1>;
+   sheetGrabberVisible?: CT.WithDefault<boolean, false>;
+   sheetCornerRadius?: CT.WithDefault<CT.Float, -1.0>;
+diff --git a/src/fabric/ScreenStackHeaderConfigNativeComponent.ts b/src/fabric/ScreenStackHeaderConfigNativeComponent.ts
+--- a/src/fabric/ScreenStackHeaderConfigNativeComponent.ts
++++ b/src/fabric/ScreenStackHeaderConfigNativeComponent.ts
+@@ -20,6 +20,8 @@ type OnPressHeaderBarButtonMenuItemEvent = Readonly<{ menuId: string }>;
+ 
+ type BackButtonDisplayMode = 'minimal' | 'default' | 'generic';
+ 
++export type NavigationItemStyle = 'navigator' | 'editor' | 'browser';
++
+ type BlurEffect =
+   | 'none'
+   | 'extraLight'
+@@ -65,6 +67,7 @@ export interface NativeProps extends ViewProps {
+   largeTitleHideShadow?: boolean | undefined;
+   largeTitleColor?: ColorValue | undefined;
+   translucent?: boolean | undefined;
++  navigationItemStyle?: CT.WithDefault<NavigationItemStyle, 'navigator'>;
+   title?: string | undefined;
+   titleFontFamily?: string | undefined;
+   titleFontSize?: CT.Int32 | undefined;
+diff --git a/src/types.tsx b/src/types.tsx
+--- a/src/types.tsx
++++ b/src/types.tsx
+@@ -1,3 +1,4 @@
++import type { NavigationItemStyle } from './fabric/ScreenStackHeaderConfigNativeComponent';
+ import React from 'react';
+ import {
+   Animated,
+@@ -444,6 +445,38 @@ export interface ScreenProps extends ViewProps {
+     | 'large'
+     | 'all'
+     | undefined;
++  /**
++   * Placement of a form sheet within its presenting view.
++   *
++   * Defaults to `automatic`.
++   *
++   * @platform ios 27+
++   */
++  sheetPlacement?:
++    | 'automatic'
++    | 'leading'
++    | 'center'
++    | 'trailing'
++    | undefined;
++  /**
++   * Preferred width in points for a form sheet.
++   *
++   * When set, the native sheet follows its presented view controller's
++   * preferred content width, including when edge-attached.
++   *
++   * @platform ios
++   */
++  sheetPreferredContentSizeWidth?: number | undefined;
++  /**
++   * Whether a form sheet stays attached to the bottom edge in compact height
++   * (an iPhone in landscape) instead of covering the whole window, at its
++   * detents and its preferred width.
++   *
++   * Defaults to `false`.
++   *
++   * @platform ios
++   */
++  sheetPrefersEdgeAttachedInCompactHeight?: boolean | undefined;
+   /**
+    * Integer value describing elevation of the sheet, impacting shadow on the top edge of the sheet.
+    *
+@@ -690,6 +723,11 @@ export interface ScreenStackProps extends ViewProps, GestureProps {
+ }
+ 
+ export interface ScreenStackHeaderConfigProps extends ViewProps {
++  /**
++   * selects the UIKit navigation item layout. defaults to navigator.
++   * @platform ios 16+
++   */
++  navigationItemStyle?: NavigationItemStyle | undefined;
+   /**
+    * Whether to show the back button with custom left side of the header.
+    */

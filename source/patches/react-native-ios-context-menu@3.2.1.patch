@@ -1,0 +1,34 @@
+diff --git a/ios/RNIContextMenuButton/RNIContextMenuButtonViewManager.mm b/ios/RNIContextMenuButton/RNIContextMenuButtonViewManager.mm
+index 13db268ec83b59786076721f5d1c25b154e16124..2fba5fc801946dc54234f3d0a785620d67238edc 100644
+--- a/ios/RNIContextMenuButton/RNIContextMenuButtonViewManager.mm
++++ b/ios/RNIContextMenuButton/RNIContextMenuButtonViewManager.mm
+@@ -12,7 +12,7 @@
+ 
+ #import RNI_UTILITIES_HEADER(RNIBaseViewUtils.h)
+ 
+-#import "RCTBridge.h"
++#import <React/RCTBridge.h>
+ #import <React/RCTViewManager.h>
+ #import <React/RCTUIManager.h>
+ 
+diff --git a/ios/RNIContextMenuView/RNIContextMenuViewManager.mm b/ios/RNIContextMenuView/RNIContextMenuViewManager.mm
+index 3a0ac508aafa6fd2dd3043d9f340c6eeb6e8d9bb..6bd0211db5e2914ed0e8d24a1df6af6441ba7343 100644
+--- a/ios/RNIContextMenuView/RNIContextMenuViewManager.mm
++++ b/ios/RNIContextMenuView/RNIContextMenuViewManager.mm
+@@ -12,6 +12,6 @@
+ 
+ #import RNI_UTILITIES_HEADER(RNIBaseViewUtils.h)
+ 
+-#import "RCTBridge.h"
++#import <React/RCTBridge.h>
+ #import <React/RCTViewManager.h>
+ #import <React/RCTUIManager.h>
+diff --git a/ios/RNIContextMenu/RNIMenuActionItem.swift b/ios/RNIContextMenu/RNIMenuActionItem.swift
+index edcfd46..329488e 100644
+--- a/ios/RNIContextMenu/RNIMenuActionItem.swift
++++ b/ios/RNIContextMenu/RNIMenuActionItem.swift
+@@ -184,3 +184,3 @@ public struct RNIMenuActionItem {
+     #if swift(>=5.5)
+-    if #available(iOS 15.0, *) {
++    if #available(iOS 16.0, *) {
+       action.subtitle =

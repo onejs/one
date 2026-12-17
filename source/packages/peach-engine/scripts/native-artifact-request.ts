@@ -1,0 +1,323 @@
+import { randomUUID } from 'node:crypto'
+import os from 'node:os'
+import { setTimeout as sleep } from 'node:timers/promises'
+import {
+  ITERATION_QUEUE_BUDGET_MS,
+  reportIterationTiming,
+} from '../../../scripts/lib/iteration-timing.ts'
+import {
+  loadBuilderR2Credentials,
+  readR2ObjectWithMetadata,
+  R2PreconditionFailed,
+  uploadToR2,
+} from './s3.ts'
+
+interface R2Lease {
+  schema: 'r2-single-flight-v1'
+  id: string
+  host: string
+  pid: number
+  label: string
+  startedAtMs: number
+  heartbeatAtMs: number
+  ttlMs: number
+  priority?: number
+}
+
+// kept dependency-free because self-contained remote build scripts import builder-archive without node_modules
+function parseR2Lease(body: unknown): R2Lease {
+  if (typeof body !== 'object' || body === null)
+    throw new Error('invalid R2 lease: expected object')
+  const nonEmpty = (key: string): string => {
+    const value: unknown = Reflect.get(body, key)
+    if (typeof value !== 'string' || value.length === 0)
+      throw new Error(`invalid R2 lease: expected non-empty string for ${key}`)
+    return value
+  }
+  const positiveInt = (key: string): number => {
+    const value: unknown = Reflect.get(body, key)
+    if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0)
+      throw new Error(`invalid R2 lease: expected positive integer for ${key}`)
+    return value
+  }
+  const schema: unknown = Reflect.get(body, 'schema')
+  if (schema !== 'r2-single-flight-v1')
+    throw new Error(`invalid R2 lease schema: ${String(schema)}`)
+  const rawPriority: unknown = Reflect.get(body, 'priority')
+  if (
+    rawPriority !== undefined &&
+    (typeof rawPriority !== 'number' || !Number.isInteger(rawPriority))
+  )
+    throw new Error('invalid R2 lease: expected integer for priority')
+  return {
+    schema: 'r2-single-flight-v1',
+    id: nonEmpty('id'),
+    host: nonEmpty('host'),
+    pid: positiveInt('pid'),
+    label: nonEmpty('label'),
+    startedAtMs: positiveInt('startedAtMs'),
+    heartbeatAtMs: positiveInt('heartbeatAtMs'),
+    ttlMs: positiveInt('ttlMs'),
+    ...(rawPriority !== undefined ? { priority: rawPriority } : {}),
+  }
+}
+
+function isLocalOwnerDead(owner: R2Lease): boolean {
+  if (owner.host !== os.hostname()) return false
+  try {
+    process.kill(owner.pid, 0)
+    return false
+  } catch (error) {
+    return error instanceof Error && 'code' in error && error.code === 'ESRCH'
+  }
+}
+
+export async function withR2SingleFlight<T>({
+  bucket = 'soot-cf-demo-files',
+  leaseKey,
+  label,
+  ttlMs = 5 * 60_000,
+  heartbeatMs = 30_000,
+  pollMs = 5_000,
+  timeoutMs = 45 * 60_000,
+  waitOnly = false,
+  priority,
+  onBusy,
+  onRemoteWait,
+  checkReady,
+  build,
+  signal,
+}: {
+  bucket?: string
+  leaseKey: string
+  label: string
+  ttlMs?: number
+  heartbeatMs?: number
+  pollMs?: number
+  timeoutMs?: number
+  waitOnly?: boolean
+  priority?: number
+  onBusy?: () => T
+  onRemoteWait?: () => void
+  checkReady: () => Promise<T | undefined>
+  build: (signal: AbortSignal) => Promise<T>
+  signal?: AbortSignal
+}): Promise<T> {
+  signal?.throwIfAborted()
+  loadBuilderR2Credentials()
+
+  const readLease = async () => {
+    const object = await readR2ObjectWithMetadata(leaseKey, 10_000, bucket)
+    if (!object) return { etag: null, owner: undefined }
+    if (!object.etag) throw new Error(`R2 lease lacks an ETag: ${leaseKey}`)
+    const body: unknown = JSON.parse(object.bytes.toString('utf8'))
+    return {
+      etag: object.etag,
+      owner: body === null ? undefined : parseR2Lease(body),
+    }
+  }
+
+  const replaceLease = async (lease: R2Lease | null, etag: string | null) => {
+    try {
+      // a lease write is tiny: a stalled attempt must fail and retry well inside
+      // the ttl, or one hung heartbeat holds the next ones until the lease expires
+      await uploadToR2(
+        leaseKey,
+        Buffer.from(JSON.stringify(lease)),
+        'application/json',
+        'no-store',
+        etag === null ? true : { etag },
+        bucket,
+        undefined,
+        10_000,
+      )
+      return true
+    } catch (error) {
+      if (!(error instanceof R2PreconditionFailed)) throw error
+      return false
+    }
+  }
+
+  const deadline = Date.now() + timeoutMs
+  let lastLoggedAt = 0
+  let lastOwner = 'unknown'
+  let queuedAt: number | undefined
+  let warned = false
+  const step = `${label} shared artifact`
+  const effectivePriority = waitOnly ? priority : (priority ?? 0)
+  const leaveQueue = (exit: number) => {
+    if (queuedAt === undefined) return
+    const queueMs = performance.now() - queuedAt
+    reportIterationTiming(step, queueMs, { queueMs, exit, summary: true })
+    queuedAt = undefined
+  }
+  using queue = {
+    [Symbol.dispose]() {
+      leaveQueue(1)
+    },
+  }
+
+  while (Date.now() < deadline) {
+    signal?.throwIfAborted()
+    const hit = await checkReady()
+    if (hit !== undefined) {
+      leaveQueue(0)
+      return hit
+    }
+    const { etag, owner } = await readLease()
+    const now = Date.now()
+    const ownerPriority = owner?.priority ?? 0
+    const canPreempt =
+      Boolean(owner) &&
+      effectivePriority !== undefined &&
+      effectivePriority > ownerPriority
+    if (
+      !owner ||
+      now - owner.heartbeatAtMs > owner.ttlMs ||
+      isLocalOwnerDead(owner) ||
+      canPreempt
+    ) {
+      if (waitOnly) {
+        leaveQueue(0)
+        return await build(signal ?? new AbortController().signal)
+      }
+      const lease: R2Lease = {
+        schema: 'r2-single-flight-v1',
+        id: randomUUID(),
+        host: os.hostname(),
+        pid: process.pid,
+        label,
+        startedAtMs: now,
+        heartbeatAtMs: now,
+        ttlMs,
+        ...(effectivePriority ? { priority: effectivePriority } : {}),
+      }
+      if (!(await replaceLease(lease, etag))) continue
+      leaveQueue(0)
+      if (canPreempt && owner) {
+        const age = Math.max(0, Math.round((now - owner.startedAtMs) / 1000))
+        console.error(
+          `[shared-cache] preempting ${label} producer ${owner.host}:${owner.pid} (priority ${ownerPriority} -> ${effectivePriority}, running ${age}s)`,
+        )
+      }
+
+      let preemptedBy: R2Lease | undefined
+      const updateOwnedLease = async (next: R2Lease | null) => {
+        const current = await readLease()
+        if (current.owner?.id !== lease.id) {
+          if (current.owner) preemptedBy = current.owner
+          return false
+        }
+        if (await replaceLease(next, current.etag)) return true
+        const latest = await readLease()
+        if (latest.owner && latest.owner.id !== lease.id) preemptedBy = latest.owner
+        return false
+      }
+      const controller = new AbortController()
+      const buildSignal = signal
+        ? AbortSignal.any([signal, controller.signal])
+        : controller.signal
+      const lostLease = () =>
+        controller.abort(
+          new Error(
+            preemptedBy
+              ? `yielded the R2 lease for ${label} to ${preemptedBy.host}:${preemptedBy.pid}`
+              : `lost the R2 lease for ${label} during its build`,
+          ),
+        )
+      // stop the compiler before another requester can take an expired claim.
+      const expiry = (heartbeatAtMs: number) =>
+        setTimeout(
+          lostLease,
+          Math.max(0, heartbeatAtMs + ttlMs - heartbeatMs - Date.now()),
+        )
+      let expires = expiry(now)
+      let heartbeatPending: Promise<void> | undefined
+      const timer = setInterval(() => {
+        if (controller.signal.aborted || heartbeatPending) return
+        const heartbeat: R2Lease = { ...lease, heartbeatAtMs: Date.now() }
+        heartbeatPending = updateOwnedLease(heartbeat)
+          .then((updated) => {
+            if (updated) {
+              clearTimeout(expires)
+              expires = expiry(heartbeat.heartbeatAtMs)
+            } else lostLease()
+          })
+          .catch((error: unknown) => {
+            const message = error instanceof Error ? error.message : String(error)
+            console.error(`[shared-cache] lease heartbeat warning (${label}): ${message}`)
+          })
+          .finally(() => {
+            heartbeatPending = undefined
+          })
+      }, heartbeatMs)
+      try {
+        const hitBeforeBuild = await checkReady()
+        if (hitBeforeBuild !== undefined) return hitBeforeBuild
+        buildSignal.throwIfAborted()
+        console.error(`[shared-cache] producing ${label}`)
+        let result: T
+        try {
+          result = await build(buildSignal)
+        } catch (error: unknown) {
+          // report delivery can fail after a producer has published the artifact.
+          const published = await checkReady()
+          if (published !== undefined) return published
+          if (preemptedBy && !signal?.aborted) {
+            console.error(
+              `[shared-cache] ${label} yielded to ${preemptedBy.host}:${preemptedBy.pid}; waiting for its upload`,
+            )
+            continue
+          }
+          throw error
+        }
+        if (controller.signal.aborted) {
+          const published = await checkReady()
+          if (published !== undefined) return published
+          if (preemptedBy && !signal?.aborted) {
+            console.error(
+              `[shared-cache] ${label} yielded to ${preemptedBy.host}:${preemptedBy.pid}; waiting for its upload`,
+            )
+            continue
+          }
+          controller.signal.throwIfAborted()
+        }
+        return result
+      } finally {
+        clearInterval(timer)
+        await heartbeatPending
+        clearTimeout(expires)
+        if (!preemptedBy) {
+          await updateOwnedLease(null).catch((error: unknown) => {
+            const message = error instanceof Error ? error.message : String(error)
+            console.error(`[shared-cache] lease release warning (${label}): ${message}`)
+          })
+        }
+      }
+    }
+
+    if (onBusy) return onBusy()
+    if (queuedAt === undefined && owner.host !== os.hostname()) onRemoteWait?.()
+    queuedAt ??= performance.now()
+    const queueMs = performance.now() - queuedAt
+    if (!warned && queueMs > ITERATION_QUEUE_BUDGET_MS) {
+      reportIterationTiming(step, queueMs, { queueMs })
+      warned = true
+    }
+    lastOwner = `${owner.host}:${owner.pid}`
+    if (Date.now() - lastLoggedAt >= 60_000) {
+      const age = Math.max(0, Math.round((Date.now() - owner.startedAtMs) / 1000))
+      console.error(
+        `[shared-cache] ${label} awaits its producer (${Math.round(queueMs / 1000)}s queued, building on ${owner.host}, pid ${owner.pid}, running ${age}s)`,
+      )
+      lastLoggedAt = Date.now()
+    }
+    await sleep(Math.min(pollMs, Math.max(100, deadline - Date.now())), undefined, {
+      signal,
+    })
+  }
+
+  throw new Error(
+    `timed out waiting ${(timeoutMs / 60_000).toFixed(0)}m for ${label} (lease ${leaseKey}, last owner ${lastOwner})`,
+  )
+}

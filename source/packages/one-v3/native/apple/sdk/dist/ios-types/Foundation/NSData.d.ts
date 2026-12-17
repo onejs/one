@@ -1,0 +1,1 @@
+export { NSData, NSData_Base64DecodingOptions, NSData_Base64EncodingOptions, NSData_CompressionAlgorithm, NSData_ReadingOptions, NSData_SearchOptions, NSData_WritingOptions } from "../../../ios-types/Foundation";

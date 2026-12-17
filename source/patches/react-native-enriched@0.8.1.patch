@@ -1,0 +1,84 @@
+diff --git a/ios/utils/ZeroWidthSpaceUtils.mm b/ios/utils/ZeroWidthSpaceUtils.mm
+index 4bc2e25..efa5342 100644
+--- a/ios/utils/ZeroWidthSpaceUtils.mm
++++ b/ios/utils/ZeroWidthSpaceUtils.mm
+@@ -2,7 +2,7 @@
+ #import "EnrichedTextInputView.h"
+ #import "StyleHeaders.h"
+ #import "TextInsertionUtils.h"
+-#import "UIView+React.h"
++#import <React/UIView+React.h>
+ 
+ @implementation ZeroWidthSpaceUtils
+ + (void)handleZeroWidthSpacesInHost:(id<EnrichedViewHost>)host {
+diff --git a/ios/utils/TextInsertionUtils.mm b/ios/utils/TextInsertionUtils.mm
+index a6911cd..5419261 100644
+--- a/ios/utils/TextInsertionUtils.mm
++++ b/ios/utils/TextInsertionUtils.mm
+@@ -1,5 +1,5 @@
+ #import "TextInsertionUtils.h"
+-#import "UIView+React.h"
++#import <React/UIView+React.h>
+ 
+ @implementation TextInsertionUtils
+ + (void)insertText:(NSString *)text
+diff --git a/ios/styles/LinkStyle.mm b/ios/styles/LinkStyle.mm
+index ef600c6..6ad9ddc 100644
+--- a/ios/styles/LinkStyle.mm
++++ b/ios/styles/LinkStyle.mm
+@@ -4,7 +4,7 @@
+ #import "OccurenceUtils.h"
+ #import "StyleHeaders.h"
+ #import "TextInsertionUtils.h"
+-#import "UIView+React.h"
++#import <React/UIView+React.h>
+ #import "WordsUtils.h"
+ 
+ static NSString *const ManualLinkAttributeName = @"EnrichedManualLink";
+diff --git a/ios/styles/MentionStyle.mm b/ios/styles/MentionStyle.mm
+index feec78c..6f38554 100644
+--- a/ios/styles/MentionStyle.mm
++++ b/ios/styles/MentionStyle.mm
+@@ -3,7 +3,7 @@
+ #import "EnrichedTextInputView.h"
+ #import "StyleHeaders.h"
+ #import "TextInsertionUtils.h"
+-#import "UIView+React.h"
++#import <React/UIView+React.h>
+ #import "WordsUtils.h"
+ 
+ // custom NSAttributedStringKey to differentiate from links
+diff --git a/ios/EnrichedTextView.mm b/ios/EnrichedTextView.mm
+index eb15e4a..5f782f7 100644
+--- a/ios/EnrichedTextView.mm
++++ b/ios/EnrichedTextView.mm
+@@ -7,7 +7,7 @@
+ #import "LinkData.h"
+ #import "MentionParams.h"
+ #import "MentionStyleProps.h"
+-#import "RCTFabricComponentsPlugins.h"
++#import <React/RCTFabricComponentsPlugins.h>
+ #import "StringExtension.h"
+ #import "StyleUtils.h"
+ #import "TextDecorationLineEnum.h"
+diff --git a/ios/EnrichedTextInputView.mm b/ios/EnrichedTextInputView.mm
+index 19e819f..010718a 100644
+--- a/ios/EnrichedTextInputView.mm
++++ b/ios/EnrichedTextInputView.mm
+@@ -8,14 +8,14 @@
+ #import "KeyboardUtils.h"
+ #import "LayoutManagerExtension.h"
+ #import "ParagraphAttributesUtils.h"
+-#import "RCTFabricComponentsPlugins.h"
++#import <React/RCTFabricComponentsPlugins.h>
+ #import "ShortcutsUtils.h"
+ #import "StringExtension.h"
+ #import "StyleHeaders.h"
+ #import "StyleUtils.h"
+ #import "TextBlockTapGestureRecognizer.h"
+ #import "TextInsertionUtils.h"
+-#import "UIView+React.h"
++#import <React/UIView+React.h>
+ #import "WordsUtils.h"
+ #import "ZeroWidthSpaceUtils.h"
+ #import <React/RCTConversions.h>

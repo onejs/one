@@ -31,7 +31,7 @@ const output = join(
 )
 const ready = (directory: string) => existsSync(join(directory, 'Image'))
 
-function sharedArchive() {
+export function linuxVMKernelArchive() {
   const archive = builderArchive('linux-vm', inputKey, 'linux')
   if (!archive)
     throw new Error('The Linux VM kernel archive requires builder R2 credentials')
@@ -81,7 +81,7 @@ export function linuxVMLauncher() {
 
 export async function restoreLinuxVMKernel() {
   return withKernelLock(output + '.lock', async () => {
-    if (!ready(output) && !(await sharedArchive().restore(output, ready)))
+    if (!ready(output) && !(await linuxVMKernelArchive().restore(output, ready)))
       throw new Error(
         `Linux VM kernel ${inputKey} is unpublished. See docs/infra/remote-builds/android.md.`,
       )
@@ -160,7 +160,7 @@ if (import.meta.main) {
     const image = join(stage, 'archive')
     mkdirSync(image)
     execFileSync('cp', [join(build, 'arch/arm64/boot/Image'), join(image, 'Image')])
-    await sharedArchive().publish(image, ['Image'])
+    await linuxVMKernelArchive().publish(image, ['Image'])
     console.log(inputKey)
   } finally {
     rmSync(stage, { recursive: true, force: true })

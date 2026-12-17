@@ -1,0 +1,20 @@
+diff --git a/keyboard.d.ts b/keyboard.d.ts
+index 6c6b89b..87a97f1 100644
+--- a/keyboard.d.ts
++++ b/keyboard.d.ts
+@@ -1,5 +1,5 @@
+ import * as React from 'react';
+-import { ScrollViewComponent, ScrollResponderMixin, Insets as Insets$1, ScrollViewProps, View, LayoutChangeEvent } from 'react-native';
++import { ScrollViewComponent, ScrollResponderMixin, Insets as Insets$1, ScrollViewProps, ViewInstance, LayoutChangeEvent } from 'react-native';
+ import { KeyboardChatScrollViewProps } from 'react-native-keyboard-controller';
+ import { SharedValue } from 'react-native-reanimated';
+ import { AnimatedLegendListProps } from '@legendapp/list/reanimated';
+@@ -279,7 +279,7 @@ type KeyboardChatComposerInsetListRef = {
+     current: Pick<LegendListRef, "reportContentInset"> | null;
+ };
+ type KeyboardChatComposerRef = {
+-    current: Pick<View, "measure"> | null;
++    current: Pick<ViewInstance, "measure"> | null;
+ };
+ declare function useKeyboardChatComposerInset(listRef: KeyboardChatComposerInsetListRef, composerRef: KeyboardChatComposerRef, initialHeight?: number): {
+     contentInsetEndAdjustment: SharedValue<number>;

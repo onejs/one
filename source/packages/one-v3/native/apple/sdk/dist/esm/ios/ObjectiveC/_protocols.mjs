@@ -1,0 +1,2 @@
+import{SDKHandle,callSDK,registerSDKClass,registerSDKProtocol}from"one/ios-runtime";
+registerSDKProtocol("c:objc(pl)NSObject",{"isEqual":"isEqual(_:)","self":"self()","perform":"perform(_:)","performWith":"perform(_:with:)","performWithWith":"perform(_:with:with:)","isProxy":"isProxy()","isKindOf":"isKind(of:)","isMemberOf":"isMember(of:)","conformsTo":"conforms(to:)","respondsTo":"responds(to:)"});

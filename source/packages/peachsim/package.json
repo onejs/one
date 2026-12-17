@@ -1,0 +1,22 @@
+{
+  "name": "peachsim",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./plist": {
+      "types": "./src/plist.ts",
+      "source": "./src/plist.ts",
+      "bun": "./src/plist.ts",
+      "import": "./dist-lib/plist.mjs",
+      "default": "./dist-lib/plist.cjs"
+    },
+    "./native-app-identity": {
+      "types": "./src/native-app-identity.ts",
+      "source": "./src/native-app-identity.ts",
+      "bun": "./src/native-app-identity.ts",
+      "import": "./dist-lib/native-app-identity.mjs",
+      "default": "./dist-lib/native-app-identity.cjs"
+    }
+  },
+  "imports": {}
+}

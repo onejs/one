@@ -2,6 +2,8 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 export const stageRuntimeDirectory = '.one/stage'
+// the packed one package's copy of its server-side runtime for one export
+export const exportRuntimeDirectory = 'export-runtime'
 export const stageRuntimeFiles = [
   'runtime.cjs',
   'runtime.dev.cjs',

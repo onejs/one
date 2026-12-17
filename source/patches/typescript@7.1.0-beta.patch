@@ -1,0 +1,45 @@
+--- a/dist/api/async/client.js
++++ b/dist/api/async/client.js
+@@ -71,6 +71,7 @@
+             const reader = new StreamMessageReader(this.process.stdout);
+             const writer = new StreamMessageWriter(this.process.stdin);
+             this.connection = createMessageConnection(reader, writer);
++            this.connection.onClose(() => this.connection?.dispose());
+             this.registerFSCallbacks(this.connection, options.fs, fsConfiguration);
+             this.connection.listen();
+         });
+@@ -82,6 +83,7 @@
+                 const reader = new SocketMessageReader(this.socket);
+                 const writer = new SocketMessageWriter(this.socket);
+                 this.connection = createMessageConnection(reader, writer);
++                this.connection.onClose(() => this.connection?.dispose());
+                 this.connection.listen();
+                 this.connected = true;
+                 resolve();
+@@ -357,9 +359,6 @@
+                 const local = this.timing.getInfo();
+                 let server;
+                 let serverTimingError;
+-                const connection = this.connection;
+-                // Closing alone does not reject pending JSON-RPC requests.
+-                const onClose = connection?.onClose(() => connection.dispose());
+                 try {
+                     if (this.connected)
+                         server = await this.fetchServerTiming();
+@@ -367,9 +366,6 @@
+                 catch (error) {
+                     serverTimingError = String(error);
+                 }
+-                finally {
+-                    onClose?.dispose();
+-                }
+                 this.timingDump.write(local, server, serverTimingError);
+             }
+         }
+@@ -395,4 +391,4 @@
+         }
+     }
+ }
+-//# sourceMappingURL=client.js.map
+\ No newline at end of file
++//# sourceMappingURL=client.js.map

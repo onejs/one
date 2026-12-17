@@ -133,13 +133,6 @@ for (let index = 0; index < rawArgs.length; ++index) {
 }
 const sanitize = parseSanitize(sanitizeArg)
 const mode = positional[0]
-if (mode === 'guest') {
-  if (sanitize || positional.length !== 1)
-    throw new Error('expected guest with no additional arguments')
-  const { buildGuest } = await import('../../../../scripts/build/peach-guest-engine')
-  await buildGuest()
-  process.exit(0)
-}
 const windows = mode === 'native' && process.platform === 'win32'
 const android = mode === 'android' || mode === 'android-x86_64'
 if (
@@ -151,7 +144,7 @@ if (
   !android
 )
   throw new Error(
-    'expected native, guest, wasm, webgpu, ios-simulator, ios, android or android-x86_64',
+    'expected native, wasm, webgpu, ios-simulator, ios, android or android-x86_64',
   )
 if (sanitize && (mode === 'wasm' || mode === 'webgpu' || android || windows))
   throw new Error(

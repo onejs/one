@@ -1,0 +1,6 @@
+import{SDKHandle,callSDK,callSDKAsync,registerSDKClass,registerSDKProtocol}from"one/ios-runtime";
+import "./_protocols.mjs";
+import { $callSDK0 } from "./_calls.mjs";
+class NWPath extends SDKHandle{get isExpensive(){return $callSDK0(0x7c67d068aedb0,this,[])}get linkQuality(){return $callSDK0(0x9cacb0e8251b5,this,[])}get supportsDNS(){return $callSDK0(0xe0f1e58b0edd5,this,[])}get supportsIPv4(){return $callSDK0(0x87f78d8aba71d,this,[])}get supportsIPv6(){return $callSDK0(0xc81d702c66f1c,this,[])}get isConstrained(){return $callSDK0(0x971885be495f,this,[])}get localEndpoint(){return $callSDK0(0x800eeb3b546fa,this,[])}get remoteEndpoint(){return $callSDK0(0xd5b69a0b5f210,this,[])}get debugDescription(){return $callSDK0(0xc236a6ce3a74b,this,[])}get unsatisfiedReason(){return $callSDK0(0x9ffbb4bbc7e1f,this,[])}usesInterfaceType(type){return $callSDK0(988300611635494,this,[type])}get isUltraConstrained(){return $callSDK0(641239396130072,this,[])}get availableInterfaces(){return $callSDK0(0xa07a19a4de515,this,[])}get status(){return $callSDK0(0xa4e73204bd7fa,this,[])}get gateways(){return $callSDK0(0xdcbec2b859a75,this,[])}}
+registerSDKClass("Network.NWPath",NWPath,{module:"Network_b0e1456fef7e4b05",properties:{},methods:{"usesInterfaceType":{"id":988300611635494}}});
+export { NWPath };

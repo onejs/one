@@ -1,0 +1,20 @@
+{
+  "bun-darwin-arm64": {
+    "directory": "darwin-release",
+    "fork": "193f9c832a949f70ae918f1e9cf53309ea7f4671",
+    "archive": "30f2c355a34a1b93c806260c120df32b65e24c103f7fdee703e290d8d24e5bcf",
+    "binary": "7c1ddf0220476e5551dc76183930cbb9d008c0f6ff9b114100e88d606f462718"
+  },
+  "bun-linux-x64": {
+    "directory": "linux-release",
+    "fork": "111dfb8c68fbf7a07556c89f9f367dcf81238851",
+    "archive": "34e3f6aceaa81a459f0d99fe2a5510a30747248feefabcfe5c2e84df479d1817",
+    "binary": "e2604731916b73bddd3bb1ddf526641e8cecdc64aeeacdf869d1cfbc3026c7fe"
+  },
+  "bun-linux-arm64": {
+    "directory": "linux-arm64-release",
+    "fork": "111dfb8c68fbf7a07556c89f9f367dcf81238851",
+    "archive": "5f4d400371c427c277724ee6ef282d40b1f1e8468a708b39c23b46a866b3e3a0",
+    "binary": "1a9ef4157231891ff4b5c333804c3e5a03df65768839be171119fa1e75e631ff"
+  }
+}

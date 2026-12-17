@@ -1,0 +1,9 @@
+import{SDKHandle,callSDK,callSDKAsync,registerSDKClass,registerSDKProtocol}from"one/ios-runtime";
+import "./_protocols.mjs";
+import { $callSDKAsync0 } from "./_calls.mjs";
+class UIPrintInfo extends SDKHandle{static printInfo(){return $callSDKAsync0(0x616c6c234cb12,void 0,[])}static initDictionary(dictionary){return $callSDKAsync0(0x9df79bd261fcb,void 0,[dictionary])}static initCoder(coder){return $callSDKAsync0(0x7916986c5f23e,void 0,[coder])}get dictionaryRepresentation(){return $callSDKAsync0(565089769629696,this,[])}get duplex(){return $callSDKAsync0(0x94105cc3fa685,this,[])}setDuplex(value){return $callSDKAsync0(0x8ddd977700091,this,[value])}get jobName(){return $callSDKAsync0(677450840903766,this,[])}setJobName(value){return $callSDKAsync0(0x5bb2e1208f63,this,[value])}get orientation(){return $callSDKAsync0(0xe632b1f965fcc,this,[])}setOrientation(value){return $callSDKAsync0(320752374051565,this,[value])}get outputType(){return $callSDKAsync0(0x59660e930b049,this,[])}setOutputType(value){return $callSDKAsync0(0x8181c586a4590,this,[value])}get printerID(){return $callSDKAsync0(0x846abf0c134f4,this,[])}setPrinterID(value){return $callSDKAsync0(0xa11948cf5210b,this,[value])}}
+const UIPrintInfo_Duplex={init(rawValue){return $callSDKAsync0(0x7f4a1d667dc74,void 0,[rawValue])}};
+const UIPrintInfo_Orientation={init(rawValue){return $callSDKAsync0(0xe5cb1a0b33121,void 0,[rawValue])}};
+const UIPrintInfo_OutputType={init(rawValue){return $callSDKAsync0(910470798692163,void 0,[rawValue])}};
+registerSDKClass("UIPrintInfo",UIPrintInfo,{module:"UIKit_b0e1456fef7e4b05",properties:{"dictionaryRepresentation":565089769629696,"duplex":0x94105cc3fa685,"jobName":677450840903766,"orientation":0xe632b1f965fcc,"outputType":0x59660e930b049,"printerID":0x846abf0c134f4}});
+export { UIPrintInfo, UIPrintInfo_Duplex, UIPrintInfo_Orientation, UIPrintInfo_OutputType };

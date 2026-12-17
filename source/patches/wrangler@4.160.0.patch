@@ -1,0 +1,52 @@
+diff --git a/wrangler-dist/cli.js b/wrangler-dist/cli.js
+index 6a5b3a9..1359dde 100644
+--- a/wrangler-dist/cli.js
++++ b/wrangler-dist/cli.js
+@@ -147141,7 +147141,8 @@
+ function resolveImageName(accountId, image, complianceConfig) {
+   let url4;
+   try {
+-    url4 = new URL(`http://${image}`);
++    // without a repository path, a numeric image tag is not a registry port.
++    if (image.includes("/")) url4 = new URL(`http://${image}`);
+   } catch {
+   }
+   if (url4 === void 0 || !url4.host.match(/[:.]/) && url4.hostname !== "localhost") {
+@@ -148303,20 +148304,24 @@ async function deployContainers(config2, containerDeployments, {
+   }
+ }
+ async function fetchUploadedVersion(config2, accountId, scriptName, versionId) {
+-  for (let attempt = 0; attempt < 5; attempt++) {
++  // https://github.com/cloudflare/workers-sdk/issues/16717
++  const deadline = Date.now() + 15 * 60_000;
++  let delayMs = 500;
++  for (;;) {
+     try {
+       return await fetchResult3(
+         config2,
+         `/accounts/${accountId}/workers/scripts/${scriptName}/versions/${versionId}`
+       );
+     } catch (error64) {
+-      if (!isUploadedVersionNotReadyError(error64) || attempt === 4) {
++      const remainingMs = deadline - Date.now();
++      if (!isUploadedVersionNotReadyError(error64) || remainingMs <= 0) {
+         throw error64;
+       }
+-      await timersPromises.setTimeout(500);
++      await timersPromises.setTimeout(Math.min(delayMs, remainingMs));
++      delayMs = Math.min(delayMs * 2, 30_000);
+     }
+   }
+-  throw new Error("Unable to fetch uploaded Worker version");
+ }
+ function isUploadedVersionNotReadyError(error64) {
+   return error64 instanceof Error && "code" in error64 && error64.code === 100146;
+@@ -186936,7 +186941,7 @@
+     // The one switch for local observability: this env var tells Miniflare core
+     // to attach the trace collector to each user worker.
+     unsafeObservability: getLocalObservabilityEnabledFromEnv(),
+-    unsafeInspectDurableObjects: true,
++    unsafeInspectDurableObjects: getLocalExplorerEnabledFromEnv(),
+     telemetry: getMetricsConfig({ sendMetrics: config2.sendMetrics }),
+     // The way we run Miniflare instances with wrangler dev is that there are two:
+     //  - one holding the proxy worker,

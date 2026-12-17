@@ -1,0 +1,8 @@
+import{SDKHandle,callSDK,callSDKAsync,registerSDKClass,registerSDKProtocol}from"one/ios-runtime";
+import "./_protocols.mjs";
+import { Formatter } from "./Formatter.mjs";
+import { $callSDK0 } from "./_calls.mjs";
+class MeasurementFormatter extends Formatter{static init(){return $callSDK0(0xa4956a8d6282,void 0,[])}stringFrom(measurement){return $callSDK0(0xb77eedfe23207,this,[measurement])}stringFrom7202(unit){return $callSDK0(0x83bbadb46db26,this,[unit])}get locale(){return $callSDK0(980628434357084,this,[])}set locale(value){$callSDK0(0xce572e645299d,this,[value])}get numberFormatter(){return $callSDK0(0xcbdfcc9386d1d,this,[])}set numberFormatter(value){$callSDK0(660165795324296,this,[value])}get unitOptions(){return $callSDK0(0x7ed67e78d5f83,this,[])}set unitOptions(value){$callSDK0(0x6c16f516c2e8f,this,[value])}get unitStyle(){return $callSDK0(0x41110e7b43da5,this,[])}set unitStyle(value){$callSDK0(0xfb640a2dc2bda,this,[value])}stringFrom53753(measurement){return $callSDK0(0x7bfe3e61b27b3,this,[measurement])}}
+const MeasurementFormatter_UnitOptions={get naturalScale(){return $callSDK0(293565754530853,void 0,[])},get providedUnit(){return $callSDK0(0xb2e1317951c24,void 0,[])},get temperatureWithoutUnit(){return $callSDK0(0x62c0955eee9d6,void 0,[])},init(rawValue){return $callSDK0(748807499773811,void 0,[rawValue])}};
+registerSDKClass("NSMeasurementFormatter",MeasurementFormatter,{module:"Foundation_b0e1456fef7e4b05",properties:{"locale":980628434357084,"numberFormatter":0xcbdfcc9386d1d,"unitOptions":0x7ed67e78d5f83,"unitStyle":0x41110e7b43da5},methods:{"stringFrom":{"id":0xb77eedfe23207},"stringFrom7202":{"id":0x83bbadb46db26},"stringFrom53753":{"id":0x7bfe3e61b27b3}}});
+export { MeasurementFormatter, MeasurementFormatter_UnitOptions };

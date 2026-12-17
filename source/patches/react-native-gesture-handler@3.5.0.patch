@@ -1,0 +1,42 @@
+diff --git a/lib/module/getShadowNodeFromRef.js b/lib/module/getShadowNodeFromRef.js
+index 1111111..2222222 100644
+--- a/lib/module/getShadowNodeFromRef.js
++++ b/lib/module/getShadowNodeFromRef.js
+@@ -45,8 +45,13 @@ export function getShadowNodeFromRef(ref) {
+     }
+   }
+   const hostInstance = isAlreadyHostInstance ? ref : findHostInstance_DEPRECATED(ref);
+-
+-  // @ts-ignore Fabric
+-  return getInternalInstanceHandleFromPublicInstance(hostInstance).stateNode.node;
++  if (hostInstance === null || hostInstance === undefined) {
++    return null;
++  }
++  const internalHandle = getInternalInstanceHandleFromPublicInstance(hostInstance);
++  if (internalHandle === null || internalHandle === undefined) {
++    return null;
++  }
++  return internalHandle.stateNode?.node ?? null;
+ }
+ //# sourceMappingURL=getShadowNodeFromRef.js.map
+diff --git a/src/getShadowNodeFromRef.ts b/src/getShadowNodeFromRef.ts
+index 1111111..2222222 100644
+--- a/src/getShadowNodeFromRef.ts
++++ b/src/getShadowNodeFromRef.ts
+@@ -50,8 +50,12 @@ export function getShadowNodeFromRef(ref: any) {
+   const hostInstance = isAlreadyHostInstance
+     ? ref
+     : findHostInstance_DEPRECATED(ref);
+-
+-  // @ts-ignore Fabric
+-  return getInternalInstanceHandleFromPublicInstance(hostInstance).stateNode
+-    .node;
++  if (hostInstance === null || hostInstance === undefined) {
++    return null;
++  }
++  const internalHandle = getInternalInstanceHandleFromPublicInstance(hostInstance);
++  if (internalHandle === null || internalHandle === undefined) {
++    return null;
++  }
++  return internalHandle.stateNode?.node ?? null;
+ }

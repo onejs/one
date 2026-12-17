@@ -1,0 +1,671 @@
+// minimal S3v4-signed upload for R2 — no external deps
+import { createHash, createHmac } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { brotliDecompressSync, gunzipSync } from 'node:zlib'
+
+function hmacSha256(key: Buffer | string, data: string): Buffer {
+  return createHmac('sha256', key).update(data).digest()
+}
+
+function sha256(data: Buffer | string): string {
+  return createHash('sha256').update(data).digest('hex')
+}
+
+function encodeKeyPath(key: string): string {
+  return key
+    .split('/')
+    .map((part) => encodeURIComponent(part))
+    .join('/')
+}
+
+function decodeXmlText(value: string): string {
+  return value
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+}
+
+function getConfig() {
+  return {
+    endpoint: process.env.R2_ENDPOINT || '',
+    bucket: process.env.R2_BUCKET || 'sootbean-files',
+    accessKey: process.env.R2_ACCESS_KEY || '',
+    secretKey: process.env.R2_SECRET_KEY || '',
+    region: 'auto',
+  }
+}
+
+const BUILDER_R2_KEYS = ['R2_ENDPOINT', 'R2_ACCESS_KEY', 'R2_SECRET_KEY'] as const
+// Team Machine windows and remote jobs do not pass the parent environment, so every fleet
+// builder keeps the three credentials here, beast included.
+const BUILDER_R2_ENV = join(homedir(), '.team-machine/native-capture-drainer/r2.env')
+
+export function loadBuilderR2Credentials() {
+  if (BUILDER_R2_KEYS.every((key) => process.env[key])) return true
+  let text: string
+  try {
+    text = readFileSync(BUILDER_R2_ENV, 'utf8')
+  } catch {
+    return false
+  }
+  for (const line of text.split('\n')) {
+    const match = line.match(/^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*?)\s*$/)
+    if (!match) continue
+    const key = match[1]
+    if (!key || !BUILDER_R2_KEYS.some((name) => name === key) || process.env[key])
+      continue
+    const value = (match[2] ?? '').replace(/^(['"])(.*)\1$/, '$2')
+    if (value) process.env[key] = value
+  }
+  return BUILDER_R2_KEYS.every((key) => process.env[key])
+}
+
+export function requireR2Config() {
+  loadBuilderR2Credentials()
+  const config = getConfig()
+  if (!config.endpoint || !config.accessKey || !config.secretKey) {
+    throw new Error('missing R2 credentials (R2_ENDPOINT, R2_ACCESS_KEY, R2_SECRET_KEY)')
+  }
+  return config
+}
+
+function signR2Request(
+  method: string,
+  path: string,
+  query: string,
+  body: Buffer | string,
+  extraHeaders: Record<string, string> = {},
+): Record<string, string> {
+  const config = requireR2Config()
+  const now = new Date()
+  const date = now
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d+Z/, 'Z')
+  const dateShort = date.slice(0, 8)
+  const scope = `${dateShort}/${config.region}/s3/aws4_request`
+  const payloadHash = sha256(body)
+  const headers: Record<string, string> = {
+    ...extraHeaders,
+    host: new URL(config.endpoint).host,
+    'x-amz-content-sha256': payloadHash,
+    'x-amz-date': date,
+  }
+
+  const headerKeys = Object.keys(headers).sort()
+  const canonicalHeaders = headerKeys
+    .map((key) => `${key.toLowerCase()}:${headers[key]}\n`)
+    .join('')
+  const signedHeaderStr = headerKeys.map((key) => key.toLowerCase()).join(';')
+  const sortedQuery = query ? query.split('&').sort().join('&') : ''
+  const canonicalRequest = [
+    method,
+    path,
+    sortedQuery,
+    canonicalHeaders,
+    signedHeaderStr,
+    payloadHash,
+  ].join('\n')
+  const stringToSign = ['AWS4-HMAC-SHA256', date, scope, sha256(canonicalRequest)].join(
+    '\n',
+  )
+
+  const kDate = hmacSha256(`AWS4${config.secretKey}`, dateShort)
+  const kRegion = hmacSha256(kDate, config.region)
+  const kService = hmacSha256(kRegion, 's3')
+  const kSigning = hmacSha256(kService, 'aws4_request')
+  const signature = hmacSha256(kSigning, stringToSign).toString('hex')
+
+  return {
+    ...headers,
+    Authorization: `AWS4-HMAC-SHA256 Credential=${config.accessKey}/${scope}, SignedHeaders=${signedHeaderStr}, Signature=${signature}`,
+  }
+}
+
+export class R2PreconditionFailed extends Error {}
+/** an immutable key already holds other bytes. */
+export class R2ImmutableConflict extends Error {}
+
+// an r2 internal error can last longer than a few seconds, and one failed put or
+// get fails a whole release or gate, so retries back off for about a minute in total.
+const r2Attempts = 6
+const r2BackoffMs = (attempt: number) => 2000 * 2 ** attempt
+
+// keep workflow binary handoffs inside R2 instead of downloading and
+// uploading the same bytes through a runner. the destination retains metadata.
+export async function copyR2Object(source: string, destination: string, bucket?: string) {
+  const config = requireR2Config()
+  const targetBucket = bucket ?? config.bucket
+  const path = `/${targetBucket}/${encodeKeyPath(destination)}`
+  for (let attempt = 0; ; attempt++) {
+    const last = attempt === r2Attempts - 1
+    const headers = signR2Request('PUT', path, '', '', {
+      'x-amz-copy-source': `/${targetBucket}/${encodeKeyPath(source)}`,
+      'x-amz-metadata-directive': 'COPY',
+    })
+    let response: Response
+    try {
+      response = await fetch(`${config.endpoint}${path}`, {
+        method: 'PUT',
+        headers,
+        signal: AbortSignal.timeout(180_000),
+      })
+    } catch (error) {
+      if (last) throw error
+      await new Promise((resolve) => setTimeout(resolve, r2BackoffMs(attempt)))
+      continue
+    }
+    // s3 can return an error inside an http 200 copy response.
+    const result = await response.text()
+    if (response.ok && /<CopyObjectResult[\s>]/.test(result)) return
+    const retryable = response.status === 429 || response.status >= 500 || response.ok
+    if (retryable && !last) {
+      await new Promise((resolve) => setTimeout(resolve, r2BackoffMs(attempt)))
+      continue
+    }
+    throw new Error(`R2 copy failed (${response.status}): ${result}`)
+  }
+}
+
+/**
+ * copies an unchanged immutable object inside R2 when the source holds the
+ * expected encoding and the destination does not conflict. returns false when
+ * the caller should fall back to downloading and uploading via uploadToR2Immutable.
+ */
+export async function copyR2ObjectImmutable(
+  source: string,
+  destination: string,
+  expectedContentEncoding?: string,
+  bucket?: string,
+): Promise<boolean> {
+  const sourceMeta = await headR2Object(source, 5000, bucket)
+  if (sourceMeta === null) return false
+  if (
+    expectedContentEncoding !== undefined &&
+    (sourceMeta.contentEncoding ?? undefined) !== expectedContentEncoding
+  )
+    return false
+  const destMeta = await headR2Object(destination, 5000, bucket)
+  if (destMeta !== null) {
+    return Boolean(
+      sourceMeta.etag &&
+      destMeta.etag === sourceMeta.etag &&
+      destMeta.contentEncoding === sourceMeta.contentEncoding,
+    )
+  }
+  await copyR2Object(source, destination, bucket)
+  return true
+}
+
+export async function uploadToR2(
+  key: string,
+  body: Buffer,
+  contentType: string,
+  cacheControl?: string,
+  condition: boolean | { etag: string } = false,
+  bucket?: string,
+  contentEncoding?: string,
+  timeoutMs = 300_000,
+): Promise<string> {
+  const config = requireR2Config()
+
+  const method = 'PUT'
+  const path = `/${bucket ?? config.bucket}/${encodeKeyPath(key)}`
+  const now = new Date()
+  const date = now
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d+Z/, 'Z')
+  const dateShort = date.slice(0, 8)
+  const scope = `${dateShort}/${config.region}/s3/aws4_request`
+  const payloadHash = sha256(body)
+  const host = new URL(config.endpoint).host
+
+  const headers: Record<string, string> = {
+    // signed, so it must be sent verbatim on the request below too
+    ...(cacheControl ? { 'cache-control': cacheControl } : {}),
+    ...(contentEncoding ? { 'content-encoding': contentEncoding } : {}),
+    ...(condition === true ? { 'if-none-match': '*' } : {}),
+    ...(typeof condition === 'object' ? { 'if-match': condition.etag } : {}),
+    'content-type': contentType,
+    host,
+    'x-amz-content-sha256': payloadHash,
+    'x-amz-date': date,
+  }
+
+  const headerKeys = Object.keys(headers).sort()
+  const canonicalHeaders = headerKeys.map((k) => `${k}:${headers[k]}\n`).join('')
+  const signedHeaderStr = headerKeys.join(';')
+
+  const canonicalRequest = [
+    method,
+    path,
+    '',
+    canonicalHeaders,
+    signedHeaderStr,
+    payloadHash,
+  ].join('\n')
+  const stringToSign = ['AWS4-HMAC-SHA256', date, scope, sha256(canonicalRequest)].join(
+    '\n',
+  )
+
+  const kDate = hmacSha256(`AWS4${config.secretKey}`, dateShort)
+  const kRegion = hmacSha256(kDate, config.region)
+  const kService = hmacSha256(kRegion, 's3')
+  const kSigning = hmacSha256(kService, 'aws4_request')
+  const signature = hmacSha256(kSigning, stringToSign).toString('hex')
+
+  const authHeader = `AWS4-HMAC-SHA256 Credential=${config.accessKey}/${scope}, SignedHeaders=${signedHeaderStr}, Signature=${signature}`
+
+  // a batch upload is dozens of multi-megabyte PUTs over one connection pool and
+  // R2 drops one every so often ("socket connection was closed unexpectedly").
+  // callers upload in a concurrent map and abandon the whole batch on the first
+  // rejection, so one dropped socket costs every upload that had succeeded. the
+  // request is idempotent (content-addressed key, same bytes), so retry it.
+  let uncertain = false
+  for (let attempt = 0; ; attempt++) {
+    let response: Response
+    try {
+      response = await fetch(`${config.endpoint}${path}`, {
+        method,
+        headers: {
+          ...headers,
+          Authorization: authHeader,
+        },
+        body: new Uint8Array(body.buffer, body.byteOffset, body.byteLength) as BodyInit,
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+    } catch (error) {
+      if (attempt === r2Attempts - 1) throw error
+      uncertain = true
+      await new Promise((resolve) => setTimeout(resolve, r2BackoffMs(attempt)))
+      continue
+    }
+    if (response.ok) return r2PublicUrl(key)
+    // a conditional upload may have reached R2 before a 5xx or connection
+    // failure. only accept a later precondition failure if the stored bytes
+    // prove that this exact immutable write completed.
+    if (condition && uncertain && response.status === 412) {
+      const text = await response.text()
+      const existing = await readR2Object(key, 5000, bucket)
+      const expected = contentEncoding === 'br' ? brotliDecompressSync(body) : body
+      if (existing?.equals(expected)) return r2PublicUrl(key)
+      throw new R2PreconditionFailed(`R2 upload failed (${response.status}): ${text}`)
+    }
+    if (attempt < r2Attempts - 1 && (response.status === 429 || response.status >= 500)) {
+      await response.arrayBuffer()
+      uncertain = true
+      await new Promise((resolve) => setTimeout(resolve, r2BackoffMs(attempt)))
+      continue
+    }
+    const text = await response.text()
+    if (condition && response.status === 412)
+      throw new R2PreconditionFailed(`R2 upload failed (${response.status}): ${text}`)
+    throw new Error(`R2 upload failed (${response.status}): ${text}`)
+  }
+}
+
+// a published key never changes: an existing key must already hold these exact bytes
+export async function uploadToR2Immutable(
+  key: string,
+  body: Buffer,
+  contentType: string,
+  contentEncoding?: string,
+  {
+    bucket,
+    cacheControl = 'public, max-age=31536000',
+  }: {
+    bucket?: string
+    cacheControl?: string
+  } = {},
+): Promise<string> {
+  // try a conditional put directly for small payloads (1 RTT on the common new-key
+  // path); check HEAD first for larger payloads to avoid sending megabytes on a hit.
+  let tryConditionalPut = body.length <= 256 * 1024
+  if (!tryConditionalPut) {
+    const head = await headR2Object(key, undefined, bucket)
+    if (head === null) {
+      tryConditionalPut = true
+    } else if (
+      (head.contentEncoding ?? undefined) === contentEncoding &&
+      head.etag === `"${createHash('md5').update(body).digest('hex')}"`
+    ) {
+      return r2PublicUrl(key)
+    }
+  }
+  if (tryConditionalPut) {
+    try {
+      return await uploadToR2(
+        key,
+        body,
+        contentType,
+        cacheControl,
+        true,
+        bucket,
+        contentEncoding,
+      )
+    } catch (error) {
+      if (!(error instanceof R2PreconditionFailed)) throw error
+    }
+  }
+  const existing = await readR2ObjectWithMetadata(key, undefined, bucket)
+  if (existing === null)
+    return uploadToR2(key, body, contentType, cacheControl, true, bucket, contentEncoding)
+  const expected = contentEncoding === 'br' ? brotliDecompressSync(body) : body
+  const existingDecoded =
+    contentEncoding === 'br' &&
+    existing.contentEncoding !== 'br' &&
+    existing.bytes[0] === 0x1f &&
+    existing.bytes[1] === 0x8b
+      ? gunzipSync(existing.bytes)
+      : existing.bytes
+  if (!existingDecoded.equals(expected))
+    throw new R2ImmutableConflict(
+      `${key} already holds different bytes: refusing to overwrite`,
+    )
+  if ((existing.contentEncoding ?? undefined) !== contentEncoding)
+    return uploadToR2(
+      key,
+      body,
+      contentType,
+      cacheControl,
+      false,
+      bucket,
+      contentEncoding,
+    )
+  return r2PublicUrl(key)
+}
+
+export function r2PublicUrl(key: string): string {
+  // R2 public URL for sootbean-files bucket. defaults to r2.rnxsim.com which
+  // is the cloudflare custom domain that adds CORP + CORS via the r2-headers
+  // worker (scripts/cloudflare-workers/r2-headers/worker.js). assets served by
+  // the bare pub-*.r2.dev URL lack those headers and fail under COEP=require-corp
+  // on peachsim.com.
+  const publicBase = process.env.R2_PUBLIC_URL || 'https://r2.rnxsim.com'
+  return `${publicBase}/${key}`
+}
+
+export async function readR2Object(
+  key: string,
+  timeoutMs = 5000,
+  bucket?: string,
+): Promise<Buffer | null> {
+  return (await readR2ObjectWithMetadata(key, timeoutMs, bucket))?.bytes ?? null
+}
+
+export function headR2Object(key: string, timeoutMs = 5000, bucket?: string) {
+  return requestR2Object('HEAD', key, timeoutMs, bucket)
+}
+
+export async function r2ObjectExists(
+  key: string,
+  timeoutMs = 5000,
+  bucket?: string,
+): Promise<boolean> {
+  return (await headR2Object(key, timeoutMs, bucket)) !== null
+}
+
+export function readR2ObjectWithMetadata(key: string, timeoutMs = 5000, bucket?: string) {
+  return requestR2Object('GET', key, timeoutMs, bucket)
+}
+
+async function requestR2Object(
+  method: 'GET' | 'HEAD',
+  key: string,
+  timeoutMs: number,
+  bucket?: string,
+): Promise<{
+  bytes: Buffer
+  lastModified: string | null
+  contentEncoding: string | null
+  etag: string | null
+} | null> {
+  const config = requireR2Config()
+  const path = `/${bucket ?? config.bucket}/${encodeKeyPath(key)}`
+  const url = `${config.endpoint}${path}`
+
+  for (let attempt = 0; ; attempt++) {
+    const last = attempt === r2Attempts - 1
+    const headers = signR2Request(method, path, '', '')
+    const controller = new AbortController()
+    // cap header and per-chunk stall wait so callers passing a large budget
+    // (e.g. 180s in binary-archive.ts) retry a half-open R2 socket in 25s instead of hanging 3m.
+    const stallMs = Math.min(timeoutMs, 25_000)
+    let received = 0
+    const stalled = () =>
+      controller.abort(
+        new DOMException(
+          `R2 download for ${key} made no progress for ${stallMs}ms (${received} bytes received)`,
+          'TimeoutError',
+        ),
+      )
+    let timer = setTimeout(stalled, stallMs)
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+    let retryable = true
+    try {
+      const response = await fetch(url, { method, headers, signal: controller.signal })
+      retryable = response.ok || response.status === 429 || response.status >= 500
+      if (response.status === 404) {
+        await response.body?.cancel()
+        return null
+      }
+      if (!response.ok) {
+        if (retryable && !last) await response.body?.cancel()
+        else {
+          const text = await response.text()
+          throw new Error(`R2 download failed for ${key} (${response.status}): ${text}`)
+        }
+      } else {
+        const chunks: Buffer[] = []
+        reader = response.body?.getReader()
+        while (reader) {
+          clearTimeout(timer)
+          timer = setTimeout(stalled, stallMs)
+          const chunk = await reader.read()
+          if (chunk.done) break
+          received += chunk.value.byteLength
+          chunks.push(Buffer.from(chunk.value))
+        }
+        return {
+          bytes: Buffer.concat(chunks, received),
+          lastModified: response.headers.get('last-modified'),
+          contentEncoding: response.headers.get('content-encoding'),
+          etag: response.headers.get('etag')?.replace(/^W\//, '') ?? null,
+        }
+      }
+    } catch (error) {
+      controller.abort(error)
+      if (last || !retryable) throw controller.signal.reason
+    } finally {
+      clearTimeout(timer)
+      reader?.releaseLock()
+    }
+    await new Promise((resolve) => setTimeout(resolve, r2BackoffMs(attempt)))
+  }
+}
+
+export async function downloadFromR2Required(
+  key: string,
+  timeoutMs?: number,
+  bucket?: string,
+): Promise<Buffer> {
+  const bytes = await readR2Object(key, timeoutMs, bucket)
+  if (bytes === null) throw new Error(`R2 download failed for ${key} (404)`)
+  return bytes
+}
+
+export async function downloadFromR2(key: string): Promise<Buffer | null> {
+  const config = getConfig()
+  if (!config.endpoint || !config.accessKey || !config.secretKey) return null
+  try {
+    return await downloadFromR2Required(key)
+  } catch {
+    return null
+  }
+}
+
+export type R2Object = {
+  key: string
+  size: number
+  lastModified: string
+}
+
+export async function listR2Objects(
+  prefix: string,
+  bucket?: string,
+): Promise<R2Object[]> {
+  const config = requireR2Config()
+  const objects: R2Object[] = []
+  let continuationToken = ''
+
+  while (true) {
+    const params = new URLSearchParams({
+      'list-type': '2',
+      prefix,
+      'max-keys': '1000',
+    })
+    if (continuationToken) {
+      params.set('continuation-token', continuationToken)
+    }
+    const query = params.toString()
+    const path = `/${bucket ?? config.bucket}`
+    const headers = signR2Request('GET', path, query, '')
+    const response = await fetch(`${config.endpoint}${path}?${query}`, { headers })
+    if (!response.ok) {
+      const text = await response.text()
+      throw new Error(`R2 list failed (${response.status}): ${text}`)
+    }
+
+    const xml = await response.text()
+    for (const match of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+      const block = match[1]
+      const key = block.match(/<Key>([^<]+)<\/Key>/)?.[1]
+      const size = Number(block.match(/<Size>(\d+)<\/Size>/)?.[1])
+      const lastModified = block.match(/<LastModified>([^<]+)<\/LastModified>/)?.[1]
+      if (key && Number.isFinite(size) && lastModified) {
+        objects.push({
+          key: decodeXmlText(key),
+          size,
+          lastModified: decodeXmlText(lastModified),
+        })
+      }
+    }
+
+    const nextToken = xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/)
+    if (!nextToken) break
+    continuationToken = decodeXmlText(nextToken[1])
+  }
+
+  return objects
+}
+
+export async function listR2(prefix: string): Promise<string[]> {
+  return (await listR2Objects(prefix)).map((object) => object.key)
+}
+
+export async function listR2Prefixes(prefix: string, bucket?: string): Promise<string[]> {
+  const config = requireR2Config()
+  const prefixes: string[] = []
+  let continuationToken = ''
+
+  while (true) {
+    const params = new URLSearchParams({
+      'list-type': '2',
+      prefix,
+      delimiter: '/',
+      'max-keys': '1000',
+    })
+    if (continuationToken) {
+      params.set('continuation-token', continuationToken)
+    }
+    const query = params.toString()
+    const path = `/${bucket ?? config.bucket}`
+    const headers = signR2Request('GET', path, query, '')
+    const response = await fetch(`${config.endpoint}${path}?${query}`, { headers })
+    if (!response.ok) {
+      const text = await response.text()
+      throw new Error(`R2 list prefixes failed (${response.status}): ${text}`)
+    }
+
+    const xml = await response.text()
+    for (const match of xml.matchAll(/<CommonPrefixes>([\s\S]*?)<\/CommonPrefixes>/g)) {
+      const found = match[1]?.match(/<Prefix>([^<]+)<\/Prefix>/)?.[1]
+      if (found) prefixes.push(decodeXmlText(found))
+    }
+
+    const nextToken = xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/)
+    if (!nextToken) break
+    continuationToken = decodeXmlText(nextToken[1])
+  }
+
+  return prefixes
+}
+
+export async function deleteFromR2(key: string): Promise<void> {
+  const config = requireR2Config()
+  const path = `/${config.bucket}/${encodeKeyPath(key)}`
+  const headers = signR2Request('DELETE', path, '', '')
+  const response = await fetch(`${config.endpoint}${path}`, {
+    method: 'DELETE',
+    headers,
+  })
+  if (!response.ok && response.status !== 404) {
+    const text = await response.text()
+    throw new Error(`R2 delete failed for ${key} (${response.status}): ${text}`)
+  }
+}
+
+function encodeXmlText(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+}
+
+/** deletes up to 1,000 keys per S3 DeleteObjects request. */
+export async function deleteR2ObjectsBatch(
+  keys: readonly string[],
+  bucket?: string,
+): Promise<number> {
+  if (keys.length === 0) return 0
+  const config = requireR2Config()
+  const path = `/${bucket ?? config.bucket}`
+  const query = 'delete='
+  let deleted = 0
+  for (let start = 0; start < keys.length; start += 1000) {
+    const chunk = keys.slice(start, start + 1000)
+    const xml =
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Delete><Quiet>true</Quiet>' +
+      chunk.map((key) => `<Object><Key>${encodeXmlText(key)}</Key></Object>`).join('') +
+      '</Delete>'
+    const body = Buffer.from(xml, 'utf8')
+    const md5 = createHash('md5').update(body).digest('base64')
+    const headers = signR2Request('POST', path, query, body, {
+      'content-md5': md5,
+      'content-type': 'application/xml',
+    })
+    const response = await fetch(`${config.endpoint}${path}?${query}`, {
+      method: 'POST',
+      headers,
+      body: xml,
+    })
+    if (!response.ok) {
+      const text = await response.text()
+      throw new Error(`R2 batch delete failed (${response.status}): ${text}`)
+    }
+    const resultXml = await response.text()
+    if (/<Error>/.test(resultXml)) {
+      throw new Error(`R2 batch delete returned errors: ${resultXml.slice(0, 500)}`)
+    }
+    deleted += chunk.length
+  }
+  return deleted
+}

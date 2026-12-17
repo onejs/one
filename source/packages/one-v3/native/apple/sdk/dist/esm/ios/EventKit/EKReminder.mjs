@@ -1,0 +1,6 @@
+import{SDKHandle,callSDK,callSDKAsync,registerSDKClass}from"one/ios-runtime";
+import { EKCalendarItem } from "./EKCalendarItem.mjs";
+import { $callSDK0 } from "./_calls.mjs";
+class EKReminder extends EKCalendarItem{static init(eventStore){return $callSDK0(324905332625412,void 0,[eventStore])}get isCompleted(){return $callSDK0(0x3bafba5d1c1da,this,[])}set isCompleted(value){$callSDK0(0x975cd2385ef02,this,[value])}get completionDate(){return $callSDK0(0xc30d6c5cd9951,this,[])}set completionDate(value){$callSDK0(0xf8005521baca7,this,[value])}get dueDateComponents(){return $callSDK0(0x46bd91bd3f9dd,this,[])}set dueDateComponents(value){$callSDK0(0x3df68aa2e47e3,this,[value])}get priority(){return $callSDK0(650934862690271,this,[])}set priority(value){$callSDK0(0xbf43834a3b43,this,[value])}get startDateComponents(){return $callSDK0(0xb50bc6a301934,this,[])}set startDateComponents(value){$callSDK0(0xbc6f50919f091,this,[value])}}
+registerSDKClass("EKReminder",EKReminder,{module:"EventKit_b0e1456fef7e4b05",properties:{"isCompleted":0x3bafba5d1c1da,"completionDate":0xc30d6c5cd9951,"dueDateComponents":0x46bd91bd3f9dd,"priority":650934862690271,"startDateComponents":0xb50bc6a301934}});
+export { EKReminder };

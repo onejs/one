@@ -1,0 +1,45 @@
+diff --git a/src/ts-declarations/global.ts b/src/ts-declarations/global.ts
+--- a/src/ts-declarations/global.ts
++++ b/src/ts-declarations/global.ts
+@@ -1,8 +1,8 @@
+-import { EventEmitter } from './EventEmitter';
+-import { NativeModule } from './NativeModule';
+-import { SharedObject } from './SharedObject';
+-import { SharedRef } from './SharedRef';
++import type { EventEmitter } from './EventEmitter';
++import type { NativeModule } from './NativeModule';
++import type { SharedObject } from './SharedObject';
++import type { SharedRef } from './SharedRef';
+ 
+ type ViewConfig = {
+   validAttributes: Record<string, any>;
+   directEventTypes: Record<string, { registrationName: string }>;
+@@ -11,4 +11,4 @@ type ViewConfig = {
+ export interface ExpoProcessEnv {
+-  NODE_ENV: 'development' | 'production' | 'test';
++  NODE_ENV?: 'development' | 'production' | 'test';
+   /** Used in `@expo/metro-runtime`. */
+   EXPO_DEV_SERVER_ORIGIN?: string;
+diff --git a/build/ts-declarations/global.d.ts b/build/ts-declarations/global.d.ts
+--- a/build/ts-declarations/global.d.ts
++++ b/build/ts-declarations/global.d.ts
+@@ -9,7 +9,7 @@ type ViewConfig = {
+     }>;
+ };
+ export interface ExpoProcessEnv {
+-    NODE_ENV: 'development' | 'production' | 'test';
++    NODE_ENV?: 'development' | 'production' | 'test';
+     /** Used in `@expo/metro-runtime`. */
+     EXPO_DEV_SERVER_ORIGIN?: string;
+     EXPO_ROUTER_IMPORT_MODE?: string;
+diff --git a/build/ts-declarations/global.js b/build/ts-declarations/global.js
+--- a/build/ts-declarations/global.js
++++ b/build/ts-declarations/global.js
+@@ -1,6 +1,3 @@
+-import { EventEmitter } from './EventEmitter';
+-import { NativeModule } from './NativeModule';
+-import { SharedObject } from './SharedObject';
+-import { SharedRef } from './SharedRef';
++export {};
+ 
+ //# sourceMappingURL=global.js.map

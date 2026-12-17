@@ -1,0 +1,1 @@
+import{SDKHandle,registerSDKClass}from"one/ios-runtime";class VideoPlayer extends SDKHandle{}registerSDKClass("_AVKit_SwiftUI.VideoPlayer",VideoPlayer,{module:"_AVKit_SwiftUI_b0e1456fef7e4b05",properties:{}});export{VideoPlayer};

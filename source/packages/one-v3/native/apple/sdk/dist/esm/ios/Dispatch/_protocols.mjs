@@ -1,0 +1,14 @@
+import{SDKHandle,callSDK,registerSDKClass,registerSDKProtocol}from"one/ios-runtime";
+registerSDKProtocol("c:objc(pl)OS_dispatch_source_vnode",{});
+registerSDKProtocol("c:objc(pl)OS_dispatch_source_mach_recv",{});
+registerSDKProtocol("c:objc(pl)OS_dispatch_source_mach_send",{});
+registerSDKProtocol("c:objc(pl)OS_dispatch_source_memorypressure",{});
+registerSDKProtocol("c:objc(pl)OS_dispatch_source_proc",{});
+registerSDKProtocol("c:objc(pl)OS_dispatch_source",{});
+registerSDKProtocol("c:objc(pl)OS_dispatch_source_read",{});
+registerSDKProtocol("c:objc(pl)OS_dispatch_source_signal",{});
+registerSDKProtocol("c:objc(pl)OS_dispatch_source_timer",{});
+registerSDKProtocol("c:objc(pl)OS_dispatch_source_data_add",{});
+registerSDKProtocol("c:objc(pl)OS_dispatch_source_data_or",{});
+registerSDKProtocol("c:objc(pl)OS_dispatch_source_data_replace",{});
+registerSDKProtocol("c:objc(pl)OS_dispatch_source_write",{});

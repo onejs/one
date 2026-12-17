@@ -1,0 +1,70 @@
+{
+  "compilerOptions": {
+    "allowArbitraryExtensions": true,
+    "rootDir": ".",
+    "target": "ES2022",
+    "allowJs": true,
+    "module": "Preserve",
+    "moduleDetection": "force",
+    "moduleResolution": "Bundler",
+    "customConditions": ["source"],
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "skipDefaultLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "preserveConstEnums": true,
+    "paths": {
+      "~/*": ["./src/*"],
+      "~native/*": ["./native/contrast/*"],
+      "@peach/compat": ["./packages/peach-compat/src/index.ts"],
+      "@peach/compat/native-package-names": [
+        "./packages/peach-compat/src/generated/native-package-names.ts"
+      ],
+      "@peach/compat/light-native-package-names": [
+        "./packages/peach-compat/src/generated/light-native-package-names.ts"
+      ],
+      "@peach/compat/*": ["./packages/peach-compat/src/*"],
+      "#peach-cli-contract/*": ["./packages/peach-engine/src/*"]
+    },
+    "types": ["node", "react", "vite/client", "bun", "one/env"],
+    "lib": ["dom", "esnext"]
+  },
+  "include": [
+    "src",
+    "app",
+    "app-sootsim",
+    "native/contrast",
+    "scripts",
+    "workers",
+    "vite.config.ts",
+    "one.config.ts"
+  ],
+  "exclude": [
+    "project",
+    "packages",
+    "templates",
+    "app-sootsim/routes.d.ts",
+    "**/node_modules",
+    "**/dist",
+    "**/dist-*",
+    "**/*.generated.js",
+    "scripts/debug",
+    "scripts/tmp",
+    "scripts/ops/**/dist",
+    "scripts/ops/fixtures",
+    "scripts/ops/peach-nano-demo-worker.ts",
+    "src/database/migrations",
+    "packages/**/test",
+    "packages/**/tests",
+    "test",
+    "tests",
+    "**/*.web.ts",
+    "**/*.web.tsx"
+  ]
+}

@@ -1,0 +1,1 @@
+export { URL, URL_AsyncBytes, URL_AsyncBytes_AsyncIterator, URL_FormatStyle, URL_FormatStyle_Component, URL_FormatStyle_ComponentDisplayOption, URL_FormatStyle_HostDisplayOption, URL_ParseStrategy, URL_ParseStrategy_ComponentParseStrategy, URL_Template, URL_Template_Value, URL_Template_VariableName } from "../../../ios-types/Foundation";

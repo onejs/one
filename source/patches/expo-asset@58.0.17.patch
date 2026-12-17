@@ -1,0 +1,21 @@
+diff --git a/src/resolveAssetSource.native.ts b/src/resolveAssetSource.native.ts
+--- a/src/resolveAssetSource.native.ts
++++ b/src/resolveAssetSource.native.ts
+@@ -1,3 +1,5 @@
+ import { Image } from 'react-native';
+ 
+-export default Image.resolveAssetSource;
++const resolveAssetSource = Image.resolveAssetSource;
++export const { setCustomSourceTransformer } = resolveAssetSource;
++export default resolveAssetSource;
+diff --git a/build/resolveAssetSource.native.js b/build/resolveAssetSource.native.js
+--- a/build/resolveAssetSource.native.js
++++ b/build/resolveAssetSource.native.js
+@@ -1,4 +1,6 @@
+ import { Image } from 'react-native';
+-export default Image.resolveAssetSource;
++const resolveAssetSource = Image.resolveAssetSource;
++export const { setCustomSourceTransformer } = resolveAssetSource;
++export default resolveAssetSource;
+ 
+ //# sourceMappingURL=resolveAssetSource.native.js.map

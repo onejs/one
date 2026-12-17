@@ -1,0 +1,87 @@
+diff --git a/android/build.gradle b/android/build.gradle
+index b6af1c38d92c6460476170b3137caabec92ab1b5..e146e8c15b8303a39bcd2426edc42df6e8e67c9b 100644
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -70,6 +70,7 @@ task deleteCmakeCache() {
+ }
+ 
+ android {
++  ndkVersion rootProject.ext.ndkVersion
+   compileSdkVersion getExtOrIntegerDefault("compileSdkVersion")
+ 
+   defaultConfig {
+diff --git a/ios/Worklets.mm b/ios/Worklets.mm
+index 403d88bf7d89f57ac18fdffe4b7aa839a62234b0..3d821236c317e6997f0ec0db2c593c62f9b3bd22 100644
+--- a/ios/Worklets.mm
++++ b/ios/Worklets.mm
+@@ -1,24 +1,21 @@
+ #import "Worklets.h"
+ 
+-#import <React/RCTBridge+Private.h>
+-#import <React/RCTBridge.h>
+-#import <React/RCTUtils.h>
+ #import <ReactCommon/RCTTurboModule.h>
++#import <ReactCommon/RCTTurboModuleWithJSIBindings.h>
+ 
+-@implementation Worklets
++@interface Worklets () <RCTTurboModuleWithJSIBindings>
++@end
+ 
+-@synthesize bridge = _bridge;
++@implementation Worklets {
++  bool _didInstall;
++}
+ 
+ RCT_EXPORT_MODULE()
+ 
+ - (void)invalidate {
+   RNWorklet::JsiWorkletContext::invalidateDefaultInstance();
+   RNWorklet::JsiWorkletApi::invalidateInstance();
+-  _bridge = nil;
+-}
+-
+-- (void)setBridge:(RCTBridge *)bridge {
+-  _bridge = bridge;
++  _didInstall = false;
+ }
+ 
+ + (BOOL)requiresMainQueueSetup {
+@@ -37,31 +34,19 @@ void installApi(std::shared_ptr<facebook::react::CallInvoker> callInvoker,
+   RNWorklet::JsiWorkletApi::installApi(*runtime);
+ }
+ 
+-RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(install) {
+-  RCTCxxBridge *cxxBridge = (RCTCxxBridge *)_bridge;
+-  if (cxxBridge.runtime != nullptr) {
+-    auto callInvoker = cxxBridge.jsCallInvoker;
+-    facebook::jsi::Runtime *jsRuntime =
+-        (facebook::jsi::Runtime *)cxxBridge.runtime;
++- (void)installJSIBindingsWithRuntime:(facebook::jsi::Runtime &)runtime
++                          callInvoker:(const std::shared_ptr<facebook::react::CallInvoker> &)callInvoker {
++  installApi(callInvoker, &runtime);
++  _didInstall = true;
++}
+ 
+-    installApi(callInvoker, jsRuntime);
+-    return @true;
+-  }
+-  return @false;
++RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(install) {
++  return @(_didInstall);
+ }
+ 
+-// Don't compile this code when we build for the old architecture.
+ #ifdef RCT_NEW_ARCH_ENABLED
+ - (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:
+     (const facebook::react::ObjCTurboModule::InitParams &)params {
+-  // Call installApi with c++ brigde or something similar.
+-  RCTCxxBridge *cxxBridge = (RCTCxxBridge *)_bridge;
+-  auto callInvoker = cxxBridge.jsCallInvoker;
+-  facebook::jsi::Runtime *jsRuntime =
+-      (facebook::jsi::Runtime *)cxxBridge.runtime;
+-
+-  installApi(callInvoker, jsRuntime);
+-
+   return std::make_shared<facebook::react::NativeWorkletsSpecJSI>(params);
+ }
+ #endif

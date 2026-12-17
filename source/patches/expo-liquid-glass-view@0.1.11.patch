@@ -1,0 +1,13 @@
+diff --git a/ios/ExpoLiquidGlass.podspec b/ios/ExpoLiquidGlass.podspec
+index 7590d9cb6c93df5ac60849688b91664d6d27efac..565ff5fa1325dd60faade0cd1f89711c489a647d 100644
+--- a/ios/ExpoLiquidGlass.podspec
++++ b/ios/ExpoLiquidGlass.podspec
+@@ -38,7 +38,7 @@ Pod::Spec.new do |s|
+       :script => <<-SCRIPT.gsub(/^ {8}/, '')
+         set -e
+ 
+-        METALLIB="${TARGET_BUILD_DIR}/default.metallib"
++        METALLIB="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/default.metallib"
+         BUNDLE="${TARGET_BUILD_DIR}/ExpoLiquidGlassShaders.bundle"
+ 
+         if [ ! -f "$METALLIB" ]; then

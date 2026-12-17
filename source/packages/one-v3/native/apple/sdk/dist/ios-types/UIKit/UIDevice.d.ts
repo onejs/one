@@ -1,0 +1,1 @@
+export { UIDevice, UIDevice_BatteryLevelDidChangeMessage, UIDevice_BatteryState, UIDevice_BatteryStateDidChangeMessage, UIDevice_OrientationDidChangeMessage, UIDevice_ProximityStateDidChangeMessage } from "../../../ios-types/UIKit";

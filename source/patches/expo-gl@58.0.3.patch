@@ -1,0 +1,72 @@
+diff --git a/ios/GLView.swift b/ios/GLView.swift
+index 396165c94e8a4d68544a39382c47761f129c8f1c..80f47924a5803f7f8d253c67a37133eb1354095e 100644
+--- a/ios/GLView.swift
++++ b/ios/GLView.swift
+@@ -30,6 +30,7 @@ internal final class GLView: ExpoView, EXGLContextDelegate {
+ 
+   var displayLink: CADisplayLink?
+   var isAfterLayout: Bool = false
++  var isViewBuffersReady: Bool = false
+   var isRenderbufferPresented: Bool = true
+   var viewBuffersSize: CGSize = .zero
+ 
+@@ -117,6 +118,10 @@ internal final class GLView: ExpoView, EXGLContextDelegate {
+       return
+     }
+ 
++    if width <= 0 || height <= 0 {
++      return
++    }
++
+     // update viewBuffersSize on UI thread (before actual resize takes place)
+     // to get rid of redundant resizes if layoutSubviews is called multiple times with the same frame size
+     viewBuffersSize = newViewBuffersSize
+@@ -218,20 +223,32 @@ internal final class GLView: ExpoView, EXGLContextDelegate {
+         glBindFramebuffer(GLenum(GL_FRAMEBUFFER), prevFramebuffer)
+       }
+       glBindRenderbuffer(GLenum(GL_RENDERBUFFER), prevRenderbuffer)
++
++      if viewFramebuffer != 0 && msaaFramebuffer != 0 && layerWidth > 0 && layerHeight > 0 {
++        isViewBuffersReady = true
++        maybeCallSurfaceCreated()
++      }
+     }
+   }
+ 
+   func maybeCallSurfaceCreated() {
+     // Because initialization things happen asynchronously,
+     // we need to be sure that they all are done before we pass GL object to JS.
+-
+-    if onSurfaceCreate != nil && glContext.isInitialized() && isAfterLayout {
+-      onSurfaceCreate?([
+-        "exglCtxId": glContext.contextId
+-      ])
+-
+-      // unset onSurfaceCreate - it will not be needed anymore
+-      onSurfaceCreate = nil
++    let call = { [weak self] in
++      guard let self = self else { return }
++      if self.onSurfaceCreate != nil && self.glContext.isInitialized() && self.isViewBuffersReady {
++        self.onSurfaceCreate?([
++          "exglCtxId": self.glContext.contextId
++        ])
++
++        // unset onSurfaceCreate - it will not be needed anymore
++        self.onSurfaceCreate = nil
++      }
++    }
++    if Thread.isMainThread {
++      call()
++    } else {
++      DispatchQueue.main.async(execute: call)
+     }
+   }
+ 
+@@ -305,6 +322,7 @@ internal final class GLView: ExpoView, EXGLContextDelegate {
+   }
+ 
+   func deleteViewBuffers() {
++    isViewBuffersReady = false
+     if viewDepthStencilbuffer != 0 {
+       glDeleteRenderbuffers(1, &viewDepthStencilbuffer)
+       viewDepthStencilbuffer = 0

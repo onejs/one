@@ -47,6 +47,10 @@ const ready = (target: AndroidRuntimeTarget) => (directory: string) =>
   (target !== 'android' || existsSync(join(directory, arm64Emulator))) &&
   existsSync(join(directory, 'compiler/sysroot/system/bin/linker64'))
 
+export function androidBunEngineArchive(target: AndroidRuntimeTarget) {
+  return sharedArchive(engineKey(target))
+}
+
 function sharedArchive(key: string) {
   const archive = builderArchive('bun-engine', key, 'android')
   if (!archive)

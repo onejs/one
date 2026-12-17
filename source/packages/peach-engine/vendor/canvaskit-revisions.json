@@ -1,0 +1,12 @@
+{
+  "graphite": {
+    "dawnRevision": "430122149cc82c01011565cc8af1e573018e3cef",
+    "webgpuHeadersRevision": "706853a9da45b8e89b7ea005aa267294d115f8ce",
+    "emsdkRevision": "c69d433d8509c5c64564c2f0d054bf102a5cf67e",
+    "skiaUpstreamRevision": "79307ca158afabe759aac049760b7538ab4bebfb"
+  },
+  "headless": {
+    "skiaUpstreamRevision": "79307ca158afabe759aac049760b7538ab4bebfb",
+    "emsdkRevision": "c69d433d8509c5c64564c2f0d054bf102a5cf67e"
+  }
+}

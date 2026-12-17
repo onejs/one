@@ -1,0 +1,14 @@
+diff --git a/dist/node/chunks/node.js b/dist/node/chunks/node.js
+index cd5be24333678d8b71b408b0d66f6d91297b8570..d63f4f23aa0a0f144bfac4a2d0ab51484a068cc5 100644
+--- a/dist/node/chunks/node.js
++++ b/dist/node/chunks/node.js
+@@ -25968,6 +25968,9 @@ var WorkerOutputCache = class {
+ 	*/
+ 	bundleReferences = /* @__PURE__ */ new Map();
+ 	saveWorkerBundle(file, watchedFiles, outputEntryFilename, outputEntryCode, outputAssets, moduleIds, logger) {
++		// keep concurrent references on the same emitted worker graph.
++		const existing = this.bundles.get(file);
++		if (existing) return existing;
+ 		for (const asset of outputAssets) this.saveAsset(asset, logger);
+ 		const bundle = {
+ 			entryFilename: outputEntryFilename,

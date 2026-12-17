@@ -11,6 +11,15 @@ import type { Writable } from 'node:stream'
 // sha256-verified downloads and the per-tree install lock shared by the native
 // toolchain installer and the runtime delivery of thin CLIs
 
+export const nativeReleasePrefix = 'one-native'
+
+// One's public downloads by sha256: release pins, runtimes and the prebuilt build inputs
+export function nativeReleaseOrigin() {
+  return (
+    process.env.ONE_NATIVE_ORIGIN || `https://r2.rnxsim.com/${nativeReleasePrefix}`
+  ).replace(/\/$/, '')
+}
+
 export async function withRuntimeInstallLock<T>(
   destDir: string,
   install: () => Promise<T>,

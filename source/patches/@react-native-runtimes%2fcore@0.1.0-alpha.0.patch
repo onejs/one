@@ -1,0 +1,216 @@
+diff --git a/NativeComposeThreadedRuntime.podspec b/NativeComposeThreadedRuntime.podspec
+--- a/NativeComposeThreadedRuntime.podspec
++++ b/NativeComposeThreadedRuntime.podspec
+@@ -26,6 +26,14 @@
+ 
+   load 'nitrogen/generated/ios/NativeComposeThreadedRuntime+autolinking.rb'
+   add_nitrogen_files(s)
++  # the C++ hybrid spec is implemented in C++; Swift uses only the bridge namespace.
++  s.public_header_files = [
++    "ios/**/*.h",
++    "nitrogen/generated/ios/NativeComposeThreadedRuntime-Swift-Cxx-Bridge.hpp",
++  ]
++  s.private_header_files = Array(s.attributes_hash['private_header_files']) + [
++    "nitrogen/generated/shared/**/*.{h,hpp}",
++  ]
+ 
+   # NitroModules ships `HybridObject.hpp` publicly but `HybridObjectPrototype.hpp`
+   # privately, even though the former #includes the latter. Add NitroModules's
+diff --git a/android/build.gradle b/android/build.gradle
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -32,11 +32,15 @@
+ apply from: "./fix-prefab.gradle"
+ 
+ android {
++  ndkVersion rootProject.ext.ndkVersion
+   namespace "com.nativecompose.threadedruntime"
+ 
+   compileSdkVersion getExtOrDefault("compileSdkVersion")
+ 
+   defaultConfig {
++    ndk {
++      abiFilters(*rootProject.property("reactNativeArchitectures").split(","))
++    }
+     minSdkVersion getExtOrDefault("minSdkVersion")
+     targetSdkVersion getExtOrDefault("targetSdkVersion")
+ 
+diff --git a/android/src/main/java/com/nativecompose/threadedruntime/ThreadedRuntime.kt b/android/src/main/java/com/nativecompose/threadedruntime/ThreadedRuntime.kt
+--- a/android/src/main/java/com/nativecompose/threadedruntime/ThreadedRuntime.kt
++++ b/android/src/main/java/com/nativecompose/threadedruntime/ThreadedRuntime.kt
+@@ -6,7 +6,6 @@
+ import com.facebook.react.ReactHost
+ import com.facebook.react.ReactPackage
+ import com.facebook.react.bridge.JSBundleLoader
+-import com.facebook.react.bridge.JSBundleLoaderDelegate
+ import com.facebook.react.bridge.Arguments
+ import com.facebook.react.bridge.NativeArray
+ import com.facebook.react.bridge.Promise
+@@ -23,7 +22,6 @@
+ import com.facebook.react.runtime.hermes.HermesInstance
+ import com.facebook.react.shell.MainReactPackage
+ import com.facebook.react.uimanager.ThemedReactContext
+-import java.io.File
+ import java.lang.reflect.Method
+ import java.util.concurrent.Executors
+ import java.util.concurrent.TimeUnit
+@@ -255,7 +253,9 @@
+     val delegate =
+         DefaultReactHostDelegate(
+             jsMainModulePath = "index",
+-            jsBundleLoader = ThreadedRuntimeBundleLoader(context, runtimeName, options),
++            jsBundleLoader = JSBundleLoader.createAssetLoader(context, "assets://index.android.bundle", true),
++            bindingsInstaller = ThreadedRuntimeBindingsInstaller.create(
++                runtimeName, options.kind, options.useMainNativeModules),
+             reactPackages = buildReactPackages(options),
+             jsRuntimeFactory = HermesInstance(),
+             turboModuleManagerDelegateBuilder = DefaultTurboModuleManagerDelegate.Builder(),
+@@ -487,44 +487,3 @@
+       value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+ }
+ 
+-private class ThreadedRuntimeBundleLoader(
+-    private val context: Context,
+-    private val runtimeName: String,
+-    private val options: ThreadedRuntime.RuntimeOptions,
+-) : JSBundleLoader() {
+-  override fun loadScript(delegate: JSBundleLoaderDelegate): String {
+-    val prelude = File(context.cacheDir, "threaded-runtime-env-${safeFileName(runtimeName)}.js")
+-    prelude.writeText(
+-        """
+-        var __threadedRuntimeGlobal =
+-          typeof globalThis !== 'undefined' ? globalThis : Function('return this')();
+-        __threadedRuntimeGlobal.global = __threadedRuntimeGlobal;
+-        __threadedRuntimeGlobal.globalThis = __threadedRuntimeGlobal;
+-        __threadedRuntimeGlobal._is_it_a_list_env = true;
+-        __threadedRuntimeGlobal.__THREADED_RUNTIME_ENV__ = {
+-          kind: ${jsString(options.kind)},
+-          runtimeName: ${jsString(runtimeName)},
+-          isBackgroundRuntime: ${options.kind != ThreadedRuntime.DEFAULT_RUNTIME_KIND},
+-          useMainNativeModules: ${options.useMainNativeModules},
+-          version: 1
+-        };
+-        __threadedRuntimeGlobal.__COMPOSE_CHAT_LIST_ENV__ = {
+-          kind: 'background-list',
+-          runtimeName: ${jsString(runtimeName)},
+-          version: 1
+-        };
+-        """.trimIndent(),
+-    )
+-
+-    val sourceUrl = prelude.absolutePath
+-    delegate.loadScriptFromFile(prelude.absolutePath, sourceUrl, false)
+-    delegate.loadScriptFromAssets(context.assets, "assets://index.android.bundle", true)
+-    return "assets://index.android.bundle"
+-  }
+-
+-  private fun jsString(value: String): String =
+-      "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+-
+-  private fun safeFileName(value: String): String =
+-      value.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+-}
+diff --git a/android/src/main/java/com/nativecompose/threadedruntime/ThreadedRuntimeBindingsInstaller.kt b/android/src/main/java/com/nativecompose/threadedruntime/ThreadedRuntimeBindingsInstaller.kt
+new file mode 100644
+--- /dev/null
++++ b/android/src/main/java/com/nativecompose/threadedruntime/ThreadedRuntimeBindingsInstaller.kt
+@@ -0,0 +1,22 @@
++package com.nativecompose.threadedruntime
++
++import com.facebook.jni.HybridData
++import com.facebook.proguard.annotations.DoNotStripAny
++import com.facebook.react.runtime.BindingsInstaller
++import com.margelo.nitro.threadedruntime.NativeComposeThreadedRuntimeOnLoad
++
++@DoNotStripAny
++class ThreadedRuntimeBindingsInstaller private constructor(hybridData: HybridData) :
++    BindingsInstaller(hybridData) {
++  companion object {
++    fun create(runtimeName: String, kind: String, useMainNativeModules: Boolean):
++        ThreadedRuntimeBindingsInstaller {
++      NativeComposeThreadedRuntimeOnLoad.initializeNative()
++      return ThreadedRuntimeBindingsInstaller(initHybrid(runtimeName, kind, useMainNativeModules))
++    }
++
++    @JvmStatic
++    private external fun initHybrid(runtimeName: String, kind: String,
++                                    useMainNativeModules: Boolean): HybridData
++  }
++}
+diff --git a/android/src/main/jni/OnLoad.cpp b/android/src/main/jni/OnLoad.cpp
+--- a/android/src/main/jni/OnLoad.cpp
++++ b/android/src/main/jni/OnLoad.cpp
+@@ -1,8 +1,73 @@
+ #include <NativeComposeThreadedRuntimeOnLoad.hpp>
+ #include <fbjni/fbjni.h>
++#include <jsi/jsi.h>
++#include <functional>
++
++// RN 0.87 does not export these headers in its Android prefab. these declarations
++// match ReactAndroid's JBindingsInstaller and ReactCommon's BindingsInstaller ABI.
++namespace facebook::react {
++class BindingsInstaller {
++ public:
++  virtual std::function<void(jsi::Runtime&)> getBindingsInstallFunc() { return nullptr; }
++};
++class JBindingsInstaller : public jni::HybridClass<JBindingsInstaller>, public BindingsInstaller {
++ public:
++  static constexpr auto kJavaDescriptor = "Lcom/facebook/react/runtime/BindingsInstaller;";
++ private:
++  friend HybridBase;
++};
++}
++
++namespace nativecompose::threadedruntime {
++namespace jni = facebook::jni;
++namespace jsi = facebook::jsi;
++class ThreadedRuntimeBindingsInstaller : public jni::HybridClass<
++    ThreadedRuntimeBindingsInstaller, facebook::react::JBindingsInstaller> {
++ public:
++  static constexpr auto kJavaDescriptor =
++      "Lcom/nativecompose/threadedruntime/ThreadedRuntimeBindingsInstaller;";
++  static jni::local_ref<jhybriddata> initHybrid(
++      jni::alias_ref<jclass>, jni::alias_ref<jstring> runtimeName,
++      jni::alias_ref<jstring> kind, jboolean useMainNativeModules) {
++    return makeCxxInstance(runtimeName->toStdString(), kind->toStdString(),
++                           static_cast<bool>(useMainNativeModules));
++  }
++  static void registerNatives() {
++    registerHybrid({makeNativeMethod("initHybrid", initHybrid)});
++  }
++  std::function<void(jsi::Runtime&)> getBindingsInstallFunc() override {
++    return [name = runtimeName_, kind = kind_, share = useMainNativeModules_](jsi::Runtime& runtime) {
++      auto global = runtime.global();
++      global.setProperty(runtime, "global", global);
++      global.setProperty(runtime, "globalThis", global);
++      global.setProperty(runtime, "_is_it_a_list_env", true);
++      auto env = jsi::Object(runtime);
++      env.setProperty(runtime, "kind", jsi::String::createFromUtf8(runtime, kind));
++      env.setProperty(runtime, "runtimeName", jsi::String::createFromUtf8(runtime, name));
++      env.setProperty(runtime, "isBackgroundRuntime", kind != "threaded-runtime");
++      env.setProperty(runtime, "useMainNativeModules", share);
++      env.setProperty(runtime, "version", 1);
++      global.setProperty(runtime, "__THREADED_RUNTIME_ENV__", std::move(env));
++      auto listEnv = jsi::Object(runtime);
++      listEnv.setProperty(runtime, "kind", jsi::String::createFromUtf8(runtime, "background-list"));
++      listEnv.setProperty(runtime, "runtimeName", jsi::String::createFromUtf8(runtime, name));
++      listEnv.setProperty(runtime, "version", 1);
++      global.setProperty(runtime, "__COMPOSE_CHAT_LIST_ENV__", std::move(listEnv));
++    };
++  }
++ private:
++  friend HybridBase;
++  ThreadedRuntimeBindingsInstaller(std::string runtimeName, std::string kind, bool share)
++      : runtimeName_(std::move(runtimeName)), kind_(std::move(kind)), useMainNativeModules_(share) {}
++  std::string runtimeName_;
++  std::string kind_;
++  bool useMainNativeModules_;
++};
++}
+ 
+ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
+   return facebook::jni::initialize(vm, [] {
+     margelo::nitro::threadedruntime::registerAllNatives();
++    nativecompose::threadedruntime::ThreadedRuntimeBindingsInstaller::registerNatives();
+   });
+ }

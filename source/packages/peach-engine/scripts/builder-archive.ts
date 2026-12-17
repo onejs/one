@@ -1,0 +1,228 @@
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { availableParallelism, homedir } from 'node:os'
+import { delimiter, dirname, join } from 'node:path'
+import { promisify } from 'node:util'
+import {
+  downloadVerifiedFile,
+  nativeReleaseOrigin,
+} from '../../one-native-engine/src/verifiedDownload.ts'
+import { withR2SingleFlight } from './native-artifact-request.ts'
+import pins from './public-prebuilts.json'
+import {
+  listR2Objects,
+  loadBuilderR2Credentials,
+  readR2Object,
+  R2PreconditionFailed,
+  r2ObjectExists,
+  uploadToR2,
+} from './s3.ts'
+
+const publicPrebuilts: Record<string, string | undefined> = pins
+
+const run = promisify(execFile)
+const BUILDER_ARCHIVE_BUCKET = 'soot-cf-demo-files'
+const archiveSuffix = '.tar.gz'
+type BuilderPlatform = 'macos' | 'android' | 'linux'
+
+function gzipCompressProgram(): string {
+  const pathEnv = process.env.PATH ?? ''
+  const candidates = [
+    ...(pathEnv ? pathEnv.split(delimiter).map((dir: string) => join(dir, 'pigz')) : []),
+    '/opt/homebrew/bin/pigz',
+    '/usr/local/bin/pigz',
+    '/usr/bin/pigz',
+  ]
+  const pigz = candidates.find((candidate: string) => candidate && existsSync(candidate))
+  if (!pigz) return 'gzip -1'
+  const admitted = Number(process.env.TM_EXEC_CPU_CORES)
+  const threads = Math.min(
+    8,
+    Math.max(
+      1,
+      Number.isInteger(admitted) && admitted > 0 ? admitted : availableParallelism(),
+    ),
+  )
+  return `${pigz} -1 -p ${threads}`
+}
+
+function archivePrefix(component: string, platform: BuilderPlatform) {
+  return `builder-cache/${platform}/v1/${component}/`
+}
+
+export async function listBuilderArchiveKeys(
+  component: string,
+  platform: BuilderPlatform = 'macos',
+) {
+  loadBuilderR2Credentials()
+  const prefix = archivePrefix(component, platform)
+  return (await listR2Objects(prefix, BUILDER_ARCHIVE_BUCKET))
+    .filter(({ key }) => key.endsWith(archiveSuffix))
+    .map(({ key }) => key.slice(prefix.length, -archiveSuffix.length))
+}
+
+export function builderArchive(
+  component: string,
+  key: string,
+  platform: BuilderPlatform = 'macos',
+  inputs?: string,
+) {
+  const object = `${archivePrefix(component, platform)}${key}${archiveSuffix}`
+  const filename = `${component}-${key}${archiveSuffix}`
+  const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest()
+  const fleet = loadBuilderR2Credentials()
+  // without fleet credentials, the archives One's public build needs come from One's
+  // public origin by the sha256 pinned here
+  const pinned = publicPrebuilts[object]
+  if (!fleet && !pinned) return undefined
+  const read = async () => {
+    const staged = inputs && join(inputs, filename)
+    const bytes =
+      staged && existsSync(staged)
+        ? readFileSync(staged)
+        : await readR2Object(object, 90_000, BUILDER_ARCHIVE_BUCKET)
+    if (!bytes) return
+    const archive = bytes.subarray(32)
+    if (!digest(archive).equals(bytes.subarray(0, 32)))
+      throw new Error(`invalid fleet archive digest: ${object}`)
+    return bytes
+  }
+  const download = async () => {
+    if (fleet) return (await read())?.subarray(32)
+    const file = join(homedir(), '.cache/one/prebuilts', pinned + '.tgz')
+    mkdirSync(dirname(file), { recursive: true })
+    await downloadVerifiedFile({
+      url: `${nativeReleaseOrigin()}/archives/${pinned}.tgz`,
+      destPath: file,
+      sha256: pinned!,
+      label: `${component} ${key.slice(0, 16)}`,
+    })
+    return readFileSync(file)
+  }
+  return {
+    key: object,
+    async stage(directory: string) {
+      const bytes = await read()
+      if (!bytes) return
+      const file = join(directory, filename)
+      writeFileSync(file, bytes, { mode: 0o600 })
+      return file
+    },
+    download,
+    produce<T>(
+      checkReady: () => Promise<T | undefined>,
+      build: (signal: AbortSignal) => Promise<T>,
+      signal?: AbortSignal,
+      onRemoteWait?: () => void,
+      onBusy?: () => T,
+      priority: number = process.platform === 'linux' ? 0 : -1,
+    ) {
+      return withR2SingleFlight({
+        bucket: BUILDER_ARCHIVE_BUCKET,
+        leaseKey: `builder-cache/leases/${component}/${key}.json`,
+        label: `${component} ${key}`,
+        timeoutMs: 90 * 60_000,
+        priority,
+        checkReady,
+        build,
+        signal,
+        onRemoteWait,
+        onBusy,
+      })
+    },
+    waitIfLeased<T>(
+      checkReady: () => Promise<T | undefined>,
+      signal?: AbortSignal,
+      priority?: number,
+      onRemoteWait?: () => void,
+    ): Promise<T | undefined> {
+      return withR2SingleFlight<T | undefined>({
+        bucket: BUILDER_ARCHIVE_BUCKET,
+        leaseKey: `builder-cache/leases/${component}/${key}.json`,
+        label: `${component} ${key}`,
+        timeoutMs: 90 * 60_000,
+        waitOnly: true,
+        priority,
+        onRemoteWait,
+        checkReady,
+        build: async () => undefined,
+        signal,
+      })
+    },
+    exists: () => r2ObjectExists(object, undefined, BUILDER_ARCHIVE_BUCKET),
+    async restore(output: string, validate: (directory: string) => boolean) {
+      const archive = await download()
+      if (!archive) return false
+      mkdirSync(dirname(output), { recursive: true })
+      const stage = mkdtempSync(join(dirname(output), '.fleet-restore-'))
+      try {
+        const file = join(stage, 'archive.tar.gz')
+        const contents = join(stage, 'contents')
+        writeFileSync(file, archive)
+        mkdirSync(contents)
+        await run('tar', [
+          '-xzf',
+          file,
+          '--no-same-owner',
+          '--no-same-permissions',
+          '-C',
+          contents,
+        ])
+        if (!validate(contents)) throw new Error(`incomplete fleet archive: ${object}`)
+        if (existsSync(output) && !validate(output))
+          rmSync(output, { recursive: true, force: true })
+        if (!existsSync(output)) renameSync(contents, output)
+      } finally {
+        rmSync(stage, { recursive: true, force: true })
+      }
+      console.error(`[build-cache] restored ${component} ${key.slice(0, 16)}`)
+      return true
+    },
+    async publish(directory: string, files: readonly string[]) {
+      const stage = mkdtempSync(join(dirname(directory), '.fleet-publish-'))
+      try {
+        const file = join(stage, 'archive.tar.gz')
+        await run(
+          'tar',
+          [
+            `--use-compress-program=${gzipCompressProgram()}`,
+            '-cf',
+            file,
+            '-C',
+            directory,
+            '--',
+            ...files,
+          ],
+          {
+            env: { ...process.env, COPYFILE_DISABLE: '1' },
+          },
+        )
+        const bytes = readFileSync(file)
+        await uploadToR2(
+          object,
+          Buffer.concat([digest(bytes), bytes]),
+          'application/octet-stream',
+          'private, no-store',
+          true,
+          BUILDER_ARCHIVE_BUCKET,
+        )
+        console.error(`[build-cache] published ${component} ${key.slice(0, 16)}`)
+        return true
+      } catch (error) {
+        if (!(error instanceof R2PreconditionFailed)) throw error
+        return false
+      } finally {
+        rmSync(stage, { recursive: true, force: true })
+      }
+    },
+  }
+}

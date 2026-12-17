@@ -1,0 +1,17 @@
+import{SDKHandle,callSDK,callSDKAsync,registerSDKClass,registerSDKProtocol}from"one/ios-runtime";
+import "./_protocols.mjs";
+import { $callSDK0 } from "./_calls.mjs";
+import { $callSDKAsync0 } from "./_calls.mjs";
+class NotificationCenter extends SDKHandle{static get default(){return $callSDK0(0x8aed7a985da8,void 0,[])}addObserver(name,obj,queue,block){return $callSDK0(0xdecc793f6d20,this,[name,obj,queue,block],[null,null,null,{"callback":{"out":[]}}])}static init(){return $callSDK0(0x3c1398e8a97d7,void 0,[])}post(notification){return $callSDK0(41562707781745,this,[notification])}postNameObject(aName,anObject){return $callSDK0(0x48de7b2283b80,this,[aName,anObject])}postNameObjectUserInfo(aName,anObject,aUserInfo){return $callSDK0(0xe68754b3cd06d,this,[aName,anObject,aUserInfo])}removeObserver(observer){return $callSDK0(0x90b52324a9117,this,[observer])}removeObserverNameObject(observer,aName,anObject){return $callSDK0(0xfac9d00384807,this,[observer,aName,anObject])}notifications(name,object){return $callSDK0(0x547a7cd4d029c,this,[name,object])}removeObserver22175(token){return $callSDK0(744309596973167,this,[token])}publisher(name,object){return $callSDK0(0xdacba48b39266,this,[name,object])}}
+class NotificationCenter_BaseMessageIdentifier extends SDKHandle{}
+class NotificationCenter_Notifications extends SDKHandle{makeAsyncIterator(){return $callSDK0(0xdb0a03917a86e,this,[])}}
+class NotificationCenter_Notifications_Iterator extends SDKHandle{next(){return $callSDKAsync0(308276560200396,this,[])}}
+class NotificationCenter_ObservationToken extends SDKHandle{}
+class NotificationCenter_Publisher extends SDKHandle{get name(){return $callSDK0(0xd18458ca0cfc8,this,[])}static init(center,name,object){return $callSDK0(0xfe5e31fbcb4f2,void 0,[center,name,object])}get center(){return $callSDK0(0xca61253c93ac9,this,[])}get object(){return $callSDK0(553981886774204,this,[])}}
+registerSDKClass("NSNotificationCenter",NotificationCenter,{module:"Foundation_b0e1456fef7e4b05",properties:{},methods:{"addObserver":{"id":0xdecc793f6d20,"hints":[null,null,null,{"callback":{"out":[]}}]},"post":{"id":41562707781745},"postNameObject":{"id":0x48de7b2283b80},"postNameObjectUserInfo":{"id":0xe68754b3cd06d},"removeObserver":{"id":0x90b52324a9117},"removeObserverNameObject":{"id":0xfac9d00384807},"notifications":{"id":0x547a7cd4d029c},"removeObserver22175":{"id":744309596973167},"publisher":{"id":0xdacba48b39266}}});
+registerSDKClass("Foundation.NotificationCenter.BaseMessageIdentifier",NotificationCenter_BaseMessageIdentifier,{module:"Foundation_b0e1456fef7e4b05",properties:{}});
+registerSDKClass("Foundation.NotificationCenter.Notifications",NotificationCenter_Notifications,{module:"Foundation_b0e1456fef7e4b05",properties:{},methods:{"makeAsyncIterator":{"id":0xdb0a03917a86e}}});
+registerSDKClass("Foundation.NotificationCenter.Notifications.Iterator",NotificationCenter_Notifications_Iterator,{module:"Foundation_b0e1456fef7e4b05",properties:{},methods:{"next":{"id":308276560200396}}});
+registerSDKClass("Foundation.NotificationCenter.ObservationToken",NotificationCenter_ObservationToken,{module:"Foundation_b0e1456fef7e4b05",properties:{}});
+registerSDKClass("Foundation.NotificationCenter.Publisher",NotificationCenter_Publisher,{module:"Foundation_b0e1456fef7e4b05",properties:{}});
+export { NotificationCenter, NotificationCenter_BaseMessageIdentifier, NotificationCenter_Notifications, NotificationCenter_Notifications_Iterator, NotificationCenter_ObservationToken, NotificationCenter_Publisher };

@@ -1,0 +1,12 @@
+diff --git a/ios/SandboxReactNativeDelegate.mm b/ios/SandboxReactNativeDelegate.mm
+index 513fefe3cab54a12eca135d559b8c0928e67fdbc..7e6437dc8622abefa981fcb6f1c795f6cbb4ad53 100644
+--- a/ios/SandboxReactNativeDelegate.mm
++++ b/ios/SandboxReactNativeDelegate.mm
+@@ -765,7 +765,6 @@
+       .jsInvoker = jsInvoker,
+       .nativeMethodCallInvoker = nativeInvoker,
+       .isSyncModule = methodQueue == RCTJSThread,
+-      .shouldVoidMethodsExecuteSync = false,
+   };
+   return [(id<RCTTurboModule>)instance getTurboModule:params];
+ }

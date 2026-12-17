@@ -1,0 +1,70 @@
+// the XML an Android module and the platform's resources are written in:
+// elements, single- or double-quoted attributes and text, with comments and
+// declarations skipped. markup outside that (CDATA, a doctype, a malformed
+// tag or an unknown entity) is rejected with its file, never skipped.
+
+export interface XmlElement {
+  name: string
+  attributes: Record<string, string>
+  children: XmlElement[]
+  text: string
+}
+
+const ENTITIES: Record<string, string> = {
+  quot: '"',
+  apos: "'",
+  amp: '&',
+  lt: '<',
+  gt: '>',
+}
+
+const TAG = /<(\/?)([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/y
+const ATTRIBUTE = /([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
+
+export function decodeXmlText(value: string, file: string): string {
+  return value.replace(/&(#x[0-9a-fA-F]+|#\d+|\w+);/g, (_match, entity: string) => {
+    if (entity.startsWith('#x'))
+      return String.fromCodePoint(Number.parseInt(entity.slice(2), 16))
+    if (entity.startsWith('#'))
+      return String.fromCodePoint(Number.parseInt(entity.slice(1), 10))
+    const character = ENTITIES[entity]
+    if (character === undefined) throw new Error(`${file}: unknown entity &${entity};`)
+    return character
+  })
+}
+
+export function parseXml(text: string, file: string): XmlElement {
+  const root: XmlElement = { name: '#document', attributes: {}, children: [], text: '' }
+  const stack = [root]
+  const body = text.replace(/<!--[\s\S]*?-->/g, '').replace(/<\?[\s\S]*?\?>/g, '')
+  let index = 0
+  while (index < body.length) {
+    const open = body.indexOf('<', index)
+    const content = body.slice(index, open === -1 ? body.length : open)
+    const parent = stack.at(-1)
+    if (parent && content.trim()) parent.text += decodeXmlText(content, file)
+    if (open === -1) break
+    TAG.lastIndex = open
+    const match = TAG.exec(body)
+    if (!match)
+      throw new Error(`${file}: unreadable markup at ${body.slice(open, open + 40)}`)
+    index = TAG.lastIndex
+    const [, closing, name, rawAttributes, selfClosing] = match
+    if (!name) continue
+    if (closing) {
+      const element = stack.pop()
+      if (element?.name !== name)
+        throw new Error(`${file}: </${name}> closes <${element?.name}>`)
+      continue
+    }
+    const attributes: Record<string, string> = {}
+    for (const [, key, double, single] of (rawAttributes ?? '').matchAll(ATTRIBUTE))
+      if (key) attributes[key] = decodeXmlText(double ?? single ?? '', file)
+    const element: XmlElement = { name, attributes, children: [], text: '' }
+    stack.at(-1)?.children.push(element)
+    if (!selfClosing) stack.push(element)
+  }
+  if (stack.length !== 1)
+    throw new Error(`${file}: <${stack.at(-1)?.name}> is never closed`)
+  return root
+}

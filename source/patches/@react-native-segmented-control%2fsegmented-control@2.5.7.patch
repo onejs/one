@@ -1,0 +1,28 @@
+diff --git a/index.d.ts b/index.d.ts
+index aa8d5f5..c2e37a4 100644
+--- a/index.d.ts
++++ b/index.d.ts
+@@ -5,13 +5,10 @@ import * as React from 'react';
+ import {
+   ViewProps,
+   NativeSyntheticEvent,
+-  NativeMethods,
+   TargetedEvent,
+   ViewStyle,
+ } from 'react-native';
+ 
+-type Constructor<T> = new (...args: any[]) => T;
+-
+ export interface NativeSegmentedControlIOSChangeEvent extends TargetedEvent {
+   value: string;
+   selectedSegmentIndex: number;
+@@ -139,7 +136,5 @@ export interface SegmentedControlProps extends ViewProps {
+  * ````
+  */
+ 
+-declare class SegmentedControlComponent extends React.Component<SegmentedControlProps> {}
+-declare const SegmentedControlBase: Constructor<NativeMethods> &
+-  typeof SegmentedControlComponent;
+-export default class SegmentedControl extends SegmentedControlBase {}
++declare const SegmentedControl: React.ComponentType<SegmentedControlProps>;
++export default SegmentedControl;

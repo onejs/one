@@ -1,0 +1,6 @@
+# keep the patches/ dir tracked even with zero patchedDependencies.
+# git doesn't track empty dirs, so without this, dropping the last patch deletes
+# patches/ — which breaks BOTH consumers that assume it exists:
+#   - scripts/uncloud/helpers/deploy.ts (cp into the prod-deps tempdir)
+#   - Dockerfile `COPY patches ./patches` in the prod-deps stage
+# bun ignores an empty patches/ when package.json has no patchedDependencies.

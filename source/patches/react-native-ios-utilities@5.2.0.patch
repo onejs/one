@@ -1,0 +1,239 @@
+diff --git a/ios/Sources/Deprecated/RNIImage/RNIImageRemoteURLMaker.swift b/ios/Sources/Deprecated/RNIImage/RNIImageRemoteURLMaker.swift
+index a3e77ce55203e0f192ccda452c08ee777fac8060..e3a25ee19f3ecebe71db7699d29c7c2245b3b06e 100644
+--- a/ios/Sources/Deprecated/RNIImage/RNIImageRemoteURLMaker.swift
++++ b/ios/Sources/Deprecated/RNIImage/RNIImageRemoteURLMaker.swift
+@@ -104,14 +104,14 @@ public class RNIImageRemoteURLMaker {
+   // MARK: - Properties
+   // ------------------
+ 
+-  public lazy var imageLoader: RCTImageLoaderWithAttributionProtocol? = {
++  public lazy var imageLoader: RCTImageLoaderProtocol? = {
+     guard let bridge = RCTBridge.current(),
+           let imageLoaderModuleRaw = bridge.module(forName: "ImageLoader")
+     else {
+       return nil
+     };
+ 
+-    return imageLoaderModuleRaw as? RCTImageLoaderWithAttributionProtocol;
++    return imageLoaderModuleRaw as? RCTImageLoaderProtocol;
+   }();
+ 
+   public var state: State = .INITIAL;
+diff --git a/ios/Sources/Extensions+Helpers/RCTView+Helpers.swift b/ios/Sources/Extensions+Helpers/RCTView+Helpers.swift
+index 09be306d5aa39337c5114c2ad6ba7513218e0751..a138bdfcf419dd24120a03f79bf7bc919a706e88 100644
+--- a/ios/Sources/Extensions+Helpers/RCTView+Helpers.swift
++++ b/ios/Sources/Extensions+Helpers/RCTView+Helpers.swift
+@@ -25,17 +25,6 @@ public extension RCTView {
+     return rootView.recursivelyFindSubview(whereType: targetType);
+   };
+ 
+-  var closestParentReactContentView: RCTRootContentView? {
+-    let targetType = RCTRootContentView.self;
+-
+-    if let match = self.recursivelyFindParentView(whereType: targetType) {
+-      return match;
+-    };
+-
+-    guard let rootView = self.rootViewForCurrentWindow else { return nil };
+-    return rootView.recursivelyFindSubview(whereType: targetType);
+-  };
+-
+   var reactTouchHandlers: [RCTTouchHandler]? {
+     self.gestureRecognizers?.compactMap {
+       $0 as? RCTTouchHandler
+@@ -58,6 +47,8 @@ public extension RCTView {
+       currentView = superview;
+     };
+ 
+-    return closestParentReactContentView?.reactTouchHandlers?.first;
++    // RN 0.87 no longer links the legacy RCTRootContentView class. Fabric
++    // installs its touch handler in the ancestor chain handled above.
++    return nil;
+   };
+ };
+diff --git a/ios/Sources/ObjcHelpers/UIApplication+RNIHelpers.mm b/ios/Sources/ObjcHelpers/UIApplication+RNIHelpers.mm
+index a3cb9522f3727cc7f9f148675bf4c35cc7a19e27..e80f2003374ee1be475fea4dec335ae64916f066 100644
+--- a/ios/Sources/ObjcHelpers/UIApplication+RNIHelpers.mm
++++ b/ios/Sources/ObjcHelpers/UIApplication+RNIHelpers.mm
+@@ -98,4 +98,5 @@ - (RCTAppDelegate *)reactAppDelegate
+   #ifdef USE_RCT_APP_DELEGATE
+-  if(![appDelegate isKindOfClass:[RCTAppDelegate class]]){
++  Class delegateClass = NSClassFromString(@"RCTAppDelegate");
++  if(delegateClass == Nil || ![appDelegate isKindOfClass:delegateClass]){
+     return nil;
+   };
+@@ -113,6 +114,9 @@ - (RCTAppDelegate *)reactAppDelegate
+ 
+ - (RCTSurfacePresenterBridgeAdapter *)reactBridgeAdapter
+ {
++  #ifdef RCT_REMOVE_LEGACY_ARCH
++  return nil;
++  #else
+   #ifdef USE_RCT_APP_DELEGATE
+   RCTAppDelegate *reactAppDelegate = [self reactAppDelegate];
+ 
+@@ -125,6 +129,7 @@ - (RCTSurfacePresenterBridgeAdapter *)reactBridgeAdapter
+ 
+   return [[UIApplication sharedApplication] reactBridgeAdapter];
+   #endif
++  #endif
+ }
+ 
+ - (RCTRootViewFactory *)reactRootViewFactory
+@@ -134,6 +139,9 @@ - (RCTRootViewFactory *)reactRootViewFactory
+ 
+ - (RCTSurfacePresenter *) reactSurfacePresenter
+ {
++  #ifdef RCT_REMOVE_LEGACY_ARCH
++  return nil;
++  #else
+   RCTSurfacePresenterBridgeAdapter *reactBridgeAdapter = [self reactBridgeAdapter];
+ 
+   if(reactBridgeAdapter == nil){
+@@ -141,6 +149,7 @@ - (RCTSurfacePresenter *) reactSurfacePresenter
+   };
+ 
+   return [reactBridgeAdapter surfacePresenter];
++  #endif
+ }
+ 
+ - (RCTMountingManager *)reactMountingManager
+@@ -193,4 +202,3 @@ - (RCTScheduler *)reactScheduler
+ }
+ #endif
+ @end
+-
+diff --git a/ios/Sources/ObjcHelpers/UIView+RNIPaperHelpers.mm b/ios/Sources/ObjcHelpers/UIView+RNIPaperHelpers.mm
+index 4083b045e1a2ccf7edf23a382c48d1ca98e7e944..ea13e5f3ba90f8bab6d06109038346657b073411 100644
+--- a/ios/Sources/ObjcHelpers/UIView+RNIPaperHelpers.mm
++++ b/ios/Sources/ObjcHelpers/UIView+RNIPaperHelpers.mm
+@@ -17,7 +17,7 @@
+ #import <React/RCTUIManagerUtils.h>
+ #import <React/RCTShadowView.h>
+ 
+-#if RCT_NEW_ARCH_ENABLED
++#if RCT_NEW_ARCH_ENABLED && !RCT_REMOVE_LEGACY_ARCH
+ #import <React/RCTSurfacePresenterBridgeAdapter.h>
+ #endif
+ 
+@@ -26,14 +26,14 @@ @implementation UIView (RNIPaperHelpers)
+ 
+ - (RCTBridge *)reactGetPaperBridge
+ {
+-  #if RCT_NEW_ARCH_ENABLED
++  #if RCT_NEW_ARCH_ENABLED && !RCT_REMOVE_LEGACY_ARCH
+   RCTSurfacePresenterBridgeAdapter *reactBridgeAdapter =
+     [[UIApplication sharedApplication] reactBridgeAdapter];
+ 
+   if(reactBridgeAdapter != nil){
+     return reactBridgeAdapter.bridge;
+   };
+-  #else
++  #elif !RCT_NEW_ARCH_ENABLED
+   RCTRootView *reactPaperRootView = [self reactGetPaperRootView];
+   if(reactPaperRootView != nil){
+     return reactPaperRootView.bridge;
+diff --git a/ios/Sources/RNIDetachedView/RNIDetachedViewManager.mm b/ios/Sources/RNIDetachedView/RNIDetachedViewManager.mm
+index 333b40537e41190a433ac261ca521bf7f693c313..b5e57263d5b2863d115a4630756e8493e5f4cbf5 100644
+--- a/ios/Sources/RNIDetachedView/RNIDetachedViewManager.mm
++++ b/ios/Sources/RNIDetachedView/RNIDetachedViewManager.mm
+@@ -10,7 +10,7 @@
+ 
+ #import "RNIBaseViewUtils.h"
+ 
+-#import "RCTBridge.h"
++#import <React/RCTBridge.h>
+ #import <React/RCTViewManager.h>
+ #import <React/RCTUIManager.h>
+ 
+diff --git a/ios/Sources/RNIDummyTestView/RNIDummyTestViewManager.mm b/ios/Sources/RNIDummyTestView/RNIDummyTestViewManager.mm
+index cc137e21f376661224eb6d4d0ca0b2448d00845f..0db520b274748dfc1b05481a071d87ba4a21b5e2 100644
+--- a/ios/Sources/RNIDummyTestView/RNIDummyTestViewManager.mm
++++ b/ios/Sources/RNIDummyTestView/RNIDummyTestViewManager.mm
+@@ -13,7 +13,7 @@
+ 
+ #import <React/RCTViewManager.h>
+ #import <React/RCTUIManager.h>
+-#import "RCTBridge.h"
++#import <React/RCTBridge.h>
+ 
+ 
+ @interface RNIDummyTestViewManager : RCTViewManager
+@@ -47,4 +47,3 @@ - (UIView *)view
+ 
+ 
+ @end
+-
+diff --git a/ios/Sources/RNIUtilitiesModule/RNIUtilitiesModule.mm b/ios/Sources/RNIUtilitiesModule/RNIUtilitiesModule.mm
+index 0e53f8489c5d1fbeba5325071da985b16490507b..a33f58972e0b28b2dd62110fdb60c6d123ace246 100644
+--- a/ios/Sources/RNIUtilitiesModule/RNIUtilitiesModule.mm
++++ b/ios/Sources/RNIUtilitiesModule/RNIUtilitiesModule.mm
+@@ -71,6 +71,9 @@ - (instancetype)init
+ 
+ - (void)installHostObjectIfNeeded
+ {
++  #if RCT_NEW_ARCH_ENABLED
++  return;
++  #else
+   if(self->_didInstallHostObject){
+     return;
+   };
+@@ -248,6 +251,7 @@ - (void)installHostObjectIfNeeded
+   );
+ 
+   self->_didInstallHostObject = YES;
++  #endif
+ }
+ 
+ // MARK: Module Commands
+diff --git a/ios/Sources/RNIWrapperView/RNIWrapperViewManager.mm b/ios/Sources/RNIWrapperView/RNIWrapperViewManager.mm
+index 94ca7d29cc8b6282e516503d8ded253be23ff46e..e07e9914782047877f69f2007de18cdd80aa715e 100644
+--- a/ios/Sources/RNIWrapperView/RNIWrapperViewManager.mm
++++ b/ios/Sources/RNIWrapperView/RNIWrapperViewManager.mm
+@@ -10,6 +10,6 @@
+ 
+ #import "RNIBaseViewUtils.h"
+ 
+-#import "RCTBridge.h"
++#import <React/RCTBridge.h>
+ #import <React/RCTViewManager.h>
+ #import <React/RCTUIManager.h>
+diff --git a/ios/Sources/RNIDetachedView/RNIDetachedViewShadowNode.h b/ios/Sources/RNIDetachedView/RNIDetachedViewShadowNode.h
+index f7090f3..9945f08 100644
+--- a/ios/Sources/RNIDetachedView/RNIDetachedViewShadowNode.h
++++ b/ios/Sources/RNIDetachedView/RNIDetachedViewShadowNode.h
+@@ -19,7 +19,7 @@
+ 
+ namespace facebook::react {
+ 
+-JSI_EXPORT extern const char RNIDetachedViewComponentName[] = "RNIDetachedView";
++JSI_EXPORT inline const char RNIDetachedViewComponentName[] = "RNIDetachedView";
+ 
+ class JSI_EXPORT RNIDetachedViewShadowNode final :
+   public RNIBaseViewShadowNode<RNIDetachedViewComponentName> {
+diff --git a/ios/Sources/RNIDummyTestView/RNIDummyTestViewShadowNode.h b/ios/Sources/RNIDummyTestView/RNIDummyTestViewShadowNode.h
+index c2c5402..1b42f19 100644
+--- a/ios/Sources/RNIDummyTestView/RNIDummyTestViewShadowNode.h
++++ b/ios/Sources/RNIDummyTestView/RNIDummyTestViewShadowNode.h
+@@ -20,7 +20,7 @@
+ 
+ namespace facebook::react {
+ 
+-JSI_EXPORT extern const char RNIDummyTestViewComponentName[] = "RNIDummyTestView";
++JSI_EXPORT inline const char RNIDummyTestViewComponentName[] = "RNIDummyTestView";
+ 
+ class JSI_EXPORT RNIDummyTestViewShadowNode final :
+   public RNIBaseViewShadowNode<RNIDummyTestViewComponentName> {
+diff --git a/ios/Sources/RNIWrapperView/RNIWrapperViewShadowNode.h b/ios/Sources/RNIWrapperView/RNIWrapperViewShadowNode.h
+index d60685a..0e240ce 100644
+--- a/ios/Sources/RNIWrapperView/RNIWrapperViewShadowNode.h
++++ b/ios/Sources/RNIWrapperView/RNIWrapperViewShadowNode.h
+@@ -19,7 +19,7 @@
+ 
+ namespace facebook::react {
+ 
+-JSI_EXPORT extern const char RNIWrapperViewComponentName[] = "RNIWrapperView";
++JSI_EXPORT inline const char RNIWrapperViewComponentName[] = "RNIWrapperView";
+ 
+ class JSI_EXPORT RNIWrapperViewShadowNode final :
+   public RNIBaseViewShadowNode<RNIWrapperViewComponentName> {

@@ -1,0 +1,18 @@
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -32,11 +32,15 @@
+ apply from: "./fix-prefab.gradle"
+ 
+ android {
++  ndkVersion rootProject.ext.ndkVersion
+   namespace "com.nativecompose.threadedzustand"
+ 
+   compileSdkVersion getExtOrDefault("compileSdkVersion")
+ 
+   defaultConfig {
++    ndk {
++      abiFilters(*rootProject.property("reactNativeArchitectures").split(","))
++    }
+     minSdkVersion getExtOrDefault("minSdkVersion")
+     targetSdkVersion getExtOrDefault("targetSdkVersion")
+ 

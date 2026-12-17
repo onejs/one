@@ -1,0 +1,7 @@
+{
+  "name": "@peach/compat",
+  "private": true,
+  "type": "module",
+  "exports": {},
+  "imports": {}
+}

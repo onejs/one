@@ -1,0 +1,179 @@
+diff --git a/lib/module/views/NativeStackView.native.js b/lib/module/views/NativeStackView.native.js
+--- a/lib/module/views/NativeStackView.native.js
++++ b/lib/module/views/NativeStackView.native.js
+@@ -139,6 +139,9 @@ const SceneView = /*#__PURE__*/React.memo(function SceneView({
+     navigationBarHidden,
+     orientation,
+     sheetAllowedDetents = [1.0],
++    sheetPlacement = 'automatic',
++    sheetPreferredContentSizeWidth = -1.0,
++    sheetPrefersEdgeAttachedInCompactHeight = false,
+     sheetLargestUndimmedDetentIndex = -1,
+     sheetGrabberVisible = false,
+     sheetCornerRadius = -1.0,
+@@ -361,6 +364,9 @@ const SceneView = /*#__PURE__*/React.memo(function SceneView({
+       stackAnimation: animation,
+       screenOrientation: orientation,
+       sheetAllowedDetents: sheetAllowedDetents,
++      sheetPlacement: sheetPlacement,
++      sheetPreferredContentSizeWidth: sheetPreferredContentSizeWidth,
++      sheetPrefersEdgeAttachedInCompactHeight: sheetPrefersEdgeAttachedInCompactHeight,
+       sheetLargestUndimmedDetentIndex: sheetLargestUndimmedDetentIndex,
+       sheetGrabberVisible: sheetGrabberVisible,
+       sheetInitialDetentIndex: sheetInitialDetentIndex,
+diff --git a/lib/module/views/useHeaderConfigProps.js b/lib/module/views/useHeaderConfigProps.js
+--- a/lib/module/views/useHeaderConfigProps.js
++++ b/lib/module/views/useHeaderConfigProps.js
+@@ -156,6 +156,7 @@ export function useHeaderConfigProps({
+   headerBlurEffect,
+   headerTintColor,
+   headerTitle,
++  headerNavigationItemStyle,
+   headerTitleAlign,
+   headerTitleStyle,
+   headerTransparent,
+@@ -392,6 +393,7 @@ export function useHeaderConfigProps({
+     largeTitleFontSize,
+     largeTitleFontWeight,
+     largeTitleHideShadow: headerLargeTitleShadowVisible === false,
++    navigationItemStyle: headerNavigationItemStyle,
+     title: titleText,
+     titleColor,
+     titleFontFamily,
+diff --git a/lib/typescript/src/types.d.ts b/lib/typescript/src/types.d.ts
+--- a/lib/typescript/src/types.d.ts
++++ b/lib/typescript/src/types.d.ts
+@@ -329,6 +329,11 @@ export type NativeStackNavigationOptions = {
+      * Not supported on iOS. It's always `center` on iOS and cannot be changed.
+      */
+     headerTitleAlign?: 'left' | 'center' | undefined;
++    /**
++     * selects the UIKit navigation item layout. defaults to navigator.
++     * @platform ios 16+
++     */
++    headerNavigationItemStyle?: ScreenStackHeaderConfigProps['navigationItemStyle'] | undefined;
+     /**
+      * Style object for header title. Supported properties:
+      * - fontFamily
+@@ -592,6 +597,29 @@ export type NativeStackNavigationOptions = {
+      * Defaults to `[1.0]`.
+      */
+     sheetAllowedDetents?: number[] | 'fitToContents' | undefined;
++    /**
++     * Placement of a form sheet within its presenting view.
++     *
++     * Defaults to `automatic`.
++     *
++     * @platform ios 27+
++     */
++    sheetPlacement?: 'automatic' | 'leading' | 'center' | 'trailing' | undefined;
++    /**
++     * Preferred width in points for a form sheet.
++     *
++     * @platform ios
++     */
++    sheetPreferredContentSizeWidth?: number | undefined;
++    /**
++     * Whether a form sheet stays attached to the bottom edge in compact height
++     * (an iPhone in landscape) instead of covering the whole window.
++     *
++     * Defaults to `false`.
++     *
++     * @platform ios
++     */
++    sheetPrefersEdgeAttachedInCompactHeight?: boolean | undefined;
+     /**
+      * Integer value describing elevation of the sheet, impacting shadow on the top edge of the sheet.
+      *
+diff --git a/src/types.tsx b/src/types.tsx
+--- a/src/types.tsx
++++ b/src/types.tsx
+@@ -383,6 +383,11 @@ export type NativeStackNavigationOptions = {
+    * Not supported on iOS. It's always `center` on iOS and cannot be changed.
+    */
+   headerTitleAlign?: 'left' | 'center' | undefined;
++  /**
++   * selects the UIKit navigation item layout. defaults to navigator.
++   * @platform ios 16+
++   */
++  headerNavigationItemStyle?: ScreenStackHeaderConfigProps['navigationItemStyle'] | undefined;
+   /**
+    * Style object for header title. Supported properties:
+    * - fontFamily
+@@ -659,6 +664,34 @@ export type NativeStackNavigationOptions = {
+    * Defaults to `[1.0]`.
+    */
+   sheetAllowedDetents?: number[] | 'fitToContents' | undefined;
++  /**
++   * Placement of a form sheet within its presenting view.
++   *
++   * Defaults to `automatic`.
++   *
++   * @platform ios 27+
++   */
++  sheetPlacement?:
++    | 'automatic'
++    | 'leading'
++    | 'center'
++    | 'trailing'
++    | undefined;
++  /**
++   * Preferred width in points for a form sheet.
++   *
++   * @platform ios
++   */
++  sheetPreferredContentSizeWidth?: number | undefined;
++  /**
++   * Whether a form sheet stays attached to the bottom edge in compact height
++   * (an iPhone in landscape) instead of covering the whole window.
++   *
++   * Defaults to `false`.
++   *
++   * @platform ios
++   */
++  sheetPrefersEdgeAttachedInCompactHeight?: boolean | undefined;
+   /**
+    * Integer value describing elevation of the sheet, impacting shadow on the top edge of the sheet.
+    *
+diff --git a/src/views/NativeStackView.native.tsx b/src/views/NativeStackView.native.tsx
+--- a/src/views/NativeStackView.native.tsx
++++ b/src/views/NativeStackView.native.tsx
+@@ -194,6 +194,9 @@ const SceneView = React.memo(function SceneView({
+     navigationBarHidden,
+     orientation,
+     sheetAllowedDetents = [1.0],
++    sheetPlacement = 'automatic',
++    sheetPreferredContentSizeWidth = -1.0,
++    sheetPrefersEdgeAttachedInCompactHeight = false,
+     sheetLargestUndimmedDetentIndex = -1,
+     sheetGrabberVisible = false,
+     sheetCornerRadius = -1.0,
+@@ -497,6 +500,9 @@ const SceneView = React.memo(function SceneView({
+         stackAnimation={animation}
+         screenOrientation={orientation}
+         sheetAllowedDetents={sheetAllowedDetents}
++        sheetPlacement={sheetPlacement}
++        sheetPreferredContentSizeWidth={sheetPreferredContentSizeWidth}
++        sheetPrefersEdgeAttachedInCompactHeight={sheetPrefersEdgeAttachedInCompactHeight}
+         sheetLargestUndimmedDetentIndex={sheetLargestUndimmedDetentIndex}
+         sheetGrabberVisible={sheetGrabberVisible}
+         sheetInitialDetentIndex={sheetInitialDetentIndex}
+diff --git a/src/views/useHeaderConfigProps.tsx b/src/views/useHeaderConfigProps.tsx
+--- a/src/views/useHeaderConfigProps.tsx
++++ b/src/views/useHeaderConfigProps.tsx
+@@ -228,6 +228,7 @@ export function useHeaderConfigProps({
+   headerBlurEffect,
+   headerTintColor,
+   headerTitle,
++  headerNavigationItemStyle,
+   headerTitleAlign,
+   headerTitleStyle,
+   headerTransparent,
+@@ -568,6 +569,7 @@ export function useHeaderConfigProps({
+     largeTitleFontSize,
+     largeTitleFontWeight,
+     largeTitleHideShadow: headerLargeTitleShadowVisible === false,
++    navigationItemStyle: headerNavigationItemStyle,
+     title: titleText,
+     titleColor,
+     titleFontFamily,

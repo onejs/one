@@ -1,0 +1,52 @@
+diff --git a/android/build.gradle b/android/build.gradle
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -62,7 +62,7 @@
+   }
+ }
+ 
+-tasks.register('copyMaterialFonts', Copy) {
++tasks.register('copyMaterialFonts') {
+   def packageJsonFile = file(rootDir.path + "/../package.json")
+   def materialSymbolsConfig = null
+   def fontsConfig = null
+@@ -179,21 +179,26 @@
+ 
+   def assetFiles = fontFiles ? fontFiles + "MaterialSymbols.codepoints" + "MaterialSymbols.mirrored" : []
+ 
+-  if (assetFiles) {
+-    from(assetsFontsDir) { include assetFiles }
+-  }
+-
+-  into layout.buildDirectory.dir("intermediates/react-navigation/fonts")
+-
+-  doFirst {
+-    if (destinationDir.exists()) {
+-      def extraFiles = destinationDir.listFiles()?.findAll { file -> !assetFiles.contains(file.name) }
+-
+-      extraFiles?.each { file -> file.delete() }
+-    }
+-  }
++  def destinationDir = layout.buildDirectory.dir("intermediates/react-navigation/fonts").get().asFile
++
++  inputs.files(assetFiles.collect { new File(assetsFontsDir, it) })
++  inputs.property("assetFiles", assetFiles)
++  outputs.dir(destinationDir)
+ 
+   doLast {
++    destinationDir.mkdirs()
++
++    def extraFiles = destinationDir.listFiles()?.findAll { file -> !assetFiles.contains(file.name) }
++
++    extraFiles?.each { file -> file.delete() }
++
++    if (assetFiles) {
++      project.copy {
++        from(assetsFontsDir) { include assetFiles }
++        into(destinationDir)
++      }
++    }
++
+     def digest = java.security.MessageDigest.getInstance("MD5")
+ 
+     assetFiles.sort().each { name ->

@@ -1,0 +1,9 @@
+{
+  "name": "contrast-bundler",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./one-framework": "./src/oneFramework.ts"
+  },
+  "imports": {}
+}

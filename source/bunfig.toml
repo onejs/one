@@ -1,0 +1,37 @@
+[install]
+linker = "hoisted"
+# installed packages must be private files of this tree: hardlinks to the bun
+# cache or a sibling tree make a later install or prune change the inodes the
+# inode certificate vouches for. copyfile keeps every file's inode its own on
+# every platform. an explicit `--backend` on the command line overrides this
+# and is unsupported here.
+backend = "copyfile"
+# a bun process that imports a package missing from node_modules will otherwise
+# fetch it from the registry on the spot. that fallback is silent and depends on
+# the machine's own ~/.bun cache, so a CI job that never ran `bun install` can
+# pass for months and then go red the first time it lands on a runner whose
+# cache cannot serve one package (cf-cost-watch, 2026-08-23: green on the Macs,
+# `Unexpected while resolving package 's3mini'` on the Linux runner). disabling
+# it makes a missing dependency fail the same way everywhere, immediately.
+auto = "disable"
+# contrast intentionally tracks bleeding-edge one/vxrn canaries (often hours
+# old), so the global ~/.bunfig.toml minimumReleaseAge (3d) blocks the exact
+# versions this repo pins. exact-version pins + committed bun.lock bound the
+# supply-chain risk, so disable the age gate for this repo.
+minimumReleaseAge = 0
+minimumReleaseAgeExcludes = ["@pierre/diffs", "@pierre/theme", "@pierre/trees"]
+
+[test]
+# orez's query compiler is a wasm module, and under bun a `.wasm` import only
+# yields a WebAssembly.Module once orez's bun plugin is registered — which has
+# to happen before the importing module loads. anything reaching db/zero server
+# code pulls it in transitively, so register it once here instead of making
+# every test rediscover the failure.
+# the second entry stops a run that cannot read child process output. resolving a
+# `bun test` name filter makes bun walk the repository and leak a descriptor per
+# path, which breaks every child process on macOS; docs/infra/testing.md has the
+# measurements. without the guard those runs stay green while proving nothing.
+# the third keeps git's hook environment from aiming a test's fixture
+# repositories at the repository being committed (test/bun-test-git-env.ts).
+# bun-url-query resolves vite `?url` asset imports (one-v3 gestures.wasm).
+preload = ["limesync/cloudflare/bun-wasm-loader", "./test/bun-test-child-process-guard.ts", "./test/bun-test-git-env.ts", "./test/bun-react-native-seam.ts", "./packages/peach-compat/test/entropy-host.ts", "./test/bun-native-style.ts", "./test/bun-url-query.ts"]

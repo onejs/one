@@ -1,0 +1,80 @@
+declare const module: { exports: Record<string, unknown> }
+declare function require(id: './native-registry'): typeof import('./native-registry')
+declare function require(id: string): Record<string, unknown>
+require('@react-native/js-polyfills/error-guard')
+require('./native-encoding')
+require('./native-scheduler')
+require('react-native/Libraries/Core/setUpGlobals')
+if (typeof globalThis.fetch !== 'function')
+  require('react-native/Libraries/Network/fetch')
+const { TurboModuleRegistry } = require('./native-registry')
+if (typeof globalThis.AbortController !== 'function') {
+  const c = require('react-native/src/private/webapis/dom/abort-api/AbortController')
+  const s = require('react-native/src/private/webapis/dom/abort-api/AbortSignal')
+  Object.assign(globalThis, {
+    AbortController: c.AbortController,
+    AbortSignal: s.AbortSignal_public,
+  })
+}
+const def = (m: Record<string, unknown>) => (Object.hasOwn(m, 'default') ? m.default : m)
+const lazy = (name: string, load: () => unknown) =>
+  Object.defineProperty(module.exports, name, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      const value = load()
+      return (
+        Object.defineProperty(module.exports, name, { enumerable: true, value }), value
+      )
+    },
+  })
+const lazyFrom = (names: string, load: () => Record<string, unknown>) =>
+  names.split(' ').forEach((name) => lazy(name, () => load()[name]))
+module.exports.TurboModuleRegistry = TurboModuleRegistry
+lazyFrom(
+  'Easing NativeEventEmitter findNodeHandle UIManager BackHandler I18nManager AppState Appearance Linking Alert processColor PlatformColor DynamicColorIOS',
+  () => require('./native-modules'),
+)
+lazyFrom(
+  'Button ActivityIndicator useWindowDimensions useColorScheme KeyboardAvoidingView Share ActionSheetIOS AccessibilityInfo FlatList unstable_VirtualView VirtualViewMode SectionList LogBox DrawerLayoutAndroid DevSettings',
+  () => require('./native-surface'),
+)
+lazyFrom(
+  'PanResponder TouchableHighlight TouchableWithoutFeedback TouchableNativeFeedback Touchable usePressability Switch',
+  () => require('@one/runtime/react-native/gesture-adapters'),
+)
+lazyFrom('requireNativeComponent codegenNativeComponent codegenNativeCommands', () =>
+  require('./native-component-registry'),
+)
+const direct: Record<string, () => unknown> = {
+  View: () => require('@one/runtime/react-native/View').View,
+  Text: () => require('@one/runtime/react-native/Text').Text,
+  NativeView: () => require('@one/runtime/react-native/native-view').NativeView,
+  NativeText: () => require('@one/runtime/react-native/native-text').NativeText,
+  DeviceEventEmitter: () => require('./native-events').DeviceEventEmitter,
+  NativeModules: () => require('./native-registry').NativeModules,
+  Platform: () => def(require('react-native/Libraries/Utilities/Platform')),
+  RefreshControl: () =>
+    def(require('react-native/Libraries/Components/RefreshControl/RefreshControl')),
+  Dimensions: () => def(require('react-native/Libraries/Utilities/Dimensions')),
+  PixelRatio: () => def(require('react-native/Libraries/Utilities/PixelRatio')),
+  StyleSheet: () => def(require('react-native/Libraries/StyleSheet/StyleSheetExports')),
+  StatusBar: () => def(require('react-native/Libraries/Components/StatusBar/StatusBar')),
+  AppRegistry: () =>
+    require('react-native/Libraries/ReactNative/AppRegistry').AppRegistry,
+  SafeAreaView: () => require('@one/runtime/ios/native-safe-area').NativeSafeAreaViewHost,
+  Pressable: () => def(require('react-native/Libraries/Components/Pressable/Pressable')),
+  TouchableOpacity: () =>
+    def(require('react-native/Libraries/Components/Touchable/TouchableOpacity')),
+  NativeComponentRegistry: () => require('./native-component-registry'),
+  ScrollView: () => require('@one/runtime/react-native/scroll-view').ScrollView,
+  Animated: () => require('./animated'),
+  useAnimatedValue: () => require('./animated').useAnimatedValue,
+  Keyboard: () => def(require('react-native/Libraries/Components/Keyboard/Keyboard')),
+  Settings: () => def(require('react-native/Libraries/Settings/Settings')),
+  Image: () => def(require('react-native/Libraries/Image/Image')),
+  TextInput: () => def(require('react-native/Libraries/Components/TextInput/TextInput')),
+  InputAccessoryView: () =>
+    def(require('react-native/Libraries/Components/TextInput/InputAccessoryView')),
+}
+for (const [name, load] of Object.entries(direct)) lazy(name, load)

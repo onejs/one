@@ -1,0 +1,13 @@
+diff --git a/android/src/main/java/com/callstack/materialpalette/MaterialPaletteModule.kt b/android/src/main/java/com/callstack/materialpalette/MaterialPaletteModule.kt
+index 69755104dbea62b49e1fac70649b09f391eb0c6a..df187082b5950201f48dbf25f0400f37f9d38efb 100644
+--- a/android/src/main/java/com/callstack/materialpalette/MaterialPaletteModule.kt
++++ b/android/src/main/java/com/callstack/materialpalette/MaterialPaletteModule.kt
+@@ -158,7 +158,7 @@ class MaterialPaletteModule(reactContext: ReactApplicationContext) :
+         val closeableImage = result.get()
+ 
+         if (closeableImage is CloseableBitmap) {
+-          return closeableImage.underlyingBitmap.copy(Bitmap.Config.ARGB_8888, false)
++          return closeableImage.underlyingBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+         }
+ 
+         return null

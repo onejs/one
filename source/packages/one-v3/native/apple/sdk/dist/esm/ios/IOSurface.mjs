@@ -1,0 +1,1 @@
+import{SDKHandle,registerSDKClass}from"one/ios-runtime";class IOSurface extends SDKHandle{}class IOSurfaceRef extends SDKHandle{}registerSDKClass("IOSurface",IOSurface,{module:"IOSurface_b0e1456fef7e4b05",properties:{}});registerSDKClass("IOSurface.IOSurfaceRef",IOSurfaceRef,{module:"IOSurface_b0e1456fef7e4b05",properties:{}});export{IOSurface,IOSurfaceRef};
