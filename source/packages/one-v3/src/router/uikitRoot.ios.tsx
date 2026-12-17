@@ -824,7 +824,14 @@ function UIKitTabsHost({
           onTabPress?.(selectedScreenKey)
         } else if (selectedScreenKey !== focused.key) {
           onTabPress?.(selectedScreenKey)
-          select(selectedScreenKey, true)
+          // uikit already shows a tab whose content is mounted, so its route catches up
+          // in a transition; a lazy tab's first content renders before the frame
+          const options = tabScreens.find(({ key }) => key === selectedScreenKey)?.options
+          const mounted =
+            options?.lazy !== true ||
+            visited.has(selectedScreenKey) ||
+            options.tabBarRole === 'search'
+          select(selectedScreenKey, !mounted)
         }
       }}
       onTabSelectionPrevented={({ nativeEvent }) => {

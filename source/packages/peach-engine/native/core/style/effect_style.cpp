@@ -360,7 +360,7 @@ bool effectStyleValid(const peach_style_entry* entry, size_t count) {
       const double* numbers = styleNumbers(*entry);
       for (size_t at = 0; at < length; at += kStyleStride) {
         const double code = numbers[at];
-        if (!(code >= static_cast<int>(kBlur) && code <= static_cast<int>(kMetal) &&
+        if (!(code >= static_cast<int>(kBlur) && code < static_cast<int>(kCodeCount) &&
               std::floor(code) == code))
           return false;
       }

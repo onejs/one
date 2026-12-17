@@ -531,32 +531,21 @@ static void fast_swizzle_rgba_to_bgra_unpremul(
 
 // 16-bits per component kRGB and kRGBA
 
-static void swizzle_rgb16_to_rgba(
-        void* dst, const uint8_t* src, int width, int bpp, int deltaSrc, int offset,
-        const SkPMColor ctable[]) {
-    auto strip16to8 = [](const uint8_t* ptr) {
-        return 0xFF000000 | (ptr[4] << 16) | (ptr[2] << 8) | ptr[0];
-    };
-
-    src += offset;
-    uint32_t* dst32 = (uint32_t*) dst;
-    for (int x = 0; x < width; x++) {
-        dst32[x] = strip16to8(src);
-        src += deltaSrc;
-    }
+// round the full big-endian sample before packing or premultiplication.
+static unsigned scale16to8(const uint8_t* src) {
+    return ((src[0] << 8) + src[1] + 128u) / 257u;
 }
 
-static void swizzle_rgb16_to_bgra(
+template <SkColorType Format, bool Alpha, bool Premultiply = false>
+static void swizzle_16_to_8888(
         void* dst, const uint8_t* src, int width, int bpp, int deltaSrc, int offset,
         const SkPMColor ctable[]) {
-    auto strip16to8 = [](const uint8_t* ptr) {
-        return 0xFF000000 | (ptr[0] << 16) | (ptr[2] << 8) | ptr[4];
-    };
-
+    const auto pack = SkCodecPriv::ChoosePackColorProc(Premultiply, Format);
     src += offset;
     uint32_t* dst32 = (uint32_t*) dst;
     for (int x = 0; x < width; x++) {
-        dst32[x] = strip16to8(src);
+        dst32[x] = pack(Alpha ? scale16to8(src + 6) : 255, scale16to8(src),
+                        scale16to8(src + 2), scale16to8(src + 4));
         src += deltaSrc;
     }
 }
@@ -572,66 +561,6 @@ static void swizzle_rgb16_to_565(
     uint16_t* dst16 = (uint16_t*) dst;
     for (int x = 0; x < width; x++) {
         dst16[x] = strip16to565(src);
-        src += deltaSrc;
-    }
-}
-
-static void swizzle_rgba16_to_rgba_unpremul(
-        void* dst, const uint8_t* src, int width, int bpp, int deltaSrc, int offset,
-        const SkPMColor ctable[]) {
-    auto strip16to8 = [](const uint8_t* ptr) {
-        return (ptr[6] << 24) | (ptr[4] << 16) | (ptr[2] << 8) | ptr[0];
-    };
-
-    src += offset;
-    uint32_t* dst32 = (uint32_t*) dst;
-    for (int x = 0; x < width; x++) {
-        dst32[x] = strip16to8(src);
-        src += deltaSrc;
-    }
-}
-
-static void swizzle_rgba16_to_rgba_premul(
-        void* dst, const uint8_t* src, int width, int bpp, int deltaSrc, int offset,
-        const SkPMColor ctable[]) {
-    auto stripAndPremul16to8 = [](const uint8_t* ptr) {
-        return SkCodecPriv::PremultiplyARGBasRGBA(ptr[6], ptr[0], ptr[2], ptr[4]);
-    };
-
-    src += offset;
-    uint32_t* dst32 = (uint32_t*) dst;
-    for (int x = 0; x < width; x++) {
-        dst32[x] = stripAndPremul16to8(src);
-        src += deltaSrc;
-    }
-}
-
-static void swizzle_rgba16_to_bgra_unpremul(
-        void* dst, const uint8_t* src, int width, int bpp, int deltaSrc, int offset,
-        const SkPMColor ctable[]) {
-    auto strip16to8 = [](const uint8_t* ptr) {
-        return (ptr[6] << 24) | (ptr[0] << 16) | (ptr[2] << 8) | ptr[4];
-    };
-
-    src += offset;
-    uint32_t* dst32 = (uint32_t*) dst;
-    for (int x = 0; x < width; x++) {
-        dst32[x] = strip16to8(src);
-        src += deltaSrc;
-    }
-}
-
-static void swizzle_rgba16_to_bgra_premul(
-        void* dst, const uint8_t* src, int width, int bpp, int deltaSrc, int offset,
-        const SkPMColor ctable[]) {
-    auto stripAndPremul16to8 = [](const uint8_t* ptr) {
-        return SkCodecPriv::PremultiplyARGBasBGRA(ptr[6], ptr[0], ptr[2], ptr[4]);
-    };
-
-    src += offset;
-    uint32_t* dst32 = (uint32_t*) dst;
-    for (int x = 0; x < width; x++) {
-        dst32[x] = stripAndPremul16to8(src);
         src += deltaSrc;
     }
 }
@@ -968,7 +897,7 @@ std::unique_ptr<SkSwizzler> SkSwizzler::Make(const SkEncodedInfo& encodedInfo,
             switch (dstInfo.colorType()) {
                 case kRGBA_8888_SkColorType:
                     if (16 == encodedInfo.bitsPerComponent()) {
-                        proc = &swizzle_rgb16_to_rgba;
+                        proc = &swizzle_16_to_8888<kRGBA_8888_SkColorType, false>;
                         break;
                     }
 
@@ -978,7 +907,7 @@ std::unique_ptr<SkSwizzler> SkSwizzler::Make(const SkEncodedInfo& encodedInfo,
                     break;
                 case kBGRA_8888_SkColorType:
                     if (16 == encodedInfo.bitsPerComponent()) {
-                        proc = &swizzle_rgb16_to_bgra;
+                        proc = &swizzle_16_to_8888<kBGRA_8888_SkColorType, false>;
                         break;
                     }
 
@@ -1002,8 +931,9 @@ std::unique_ptr<SkSwizzler> SkSwizzler::Make(const SkEncodedInfo& encodedInfo,
             switch (dstInfo.colorType()) {
                 case kRGBA_8888_SkColorType:
                     if (16 == encodedInfo.bitsPerComponent()) {
-                        proc = premultiply ? &swizzle_rgba16_to_rgba_premul :
-                                             &swizzle_rgba16_to_rgba_unpremul;
+                        proc = premultiply
+                                ? &swizzle_16_to_8888<kRGBA_8888_SkColorType, true, true>
+                                : &swizzle_16_to_8888<kRGBA_8888_SkColorType, true>;
                         break;
                     }
 
@@ -1029,8 +959,9 @@ std::unique_ptr<SkSwizzler> SkSwizzler::Make(const SkEncodedInfo& encodedInfo,
                     break;
                 case kBGRA_8888_SkColorType:
                     if (16 == encodedInfo.bitsPerComponent()) {
-                        proc = premultiply ? &swizzle_rgba16_to_bgra_premul :
-                                             &swizzle_rgba16_to_bgra_unpremul;
+                        proc = premultiply
+                                ? &swizzle_16_to_8888<kBGRA_8888_SkColorType, true, true>
+                                : &swizzle_16_to_8888<kBGRA_8888_SkColorType, true>;
                         break;
                     }
 

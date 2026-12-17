@@ -67,6 +67,20 @@ bool mountScrollViewport(peach_core* core, int slot, bool projectPeers = false) 
   return css && css->userAxes;
 }
 
+// a drawn viewport holds its whole content in one texture, so a css scroller with nothing
+// to scroll, or with more content than android's default 8192px webgpu texture holds, draws
+// in its ancestor's surface
+bool drawsOwnSurface(peach_core* core, int slot) {
+  const auto* css = cssScrollFor(core, slot);
+  if (!css) return true;
+  constexpr double kMaxTexture = 8192;
+  const auto* d = core->table->doubles(slot);
+  const double scale = core->active->device.scale;
+  return (((css->userAxes & 1) && css->content[0] > d[peach_scene::kWidth]) ||
+          ((css->userAxes & 2) && css->content[1] > d[peach_scene::kHeight])) &&
+      css->content[0] * scale <= kMaxTexture && css->content[1] * scale <= kMaxTexture;
+}
+
 constexpr int kUnplaced = std::numeric_limits<int>::min();
 constexpr uint8_t kChangeClean = 0, kChangeInlineTint = 1, kChangeTransform = 2, kChangeFull = 4,
                   kChangeCullWindow = 8, kChangePaint = 16;
@@ -796,7 +810,7 @@ struct peach_core_impl::LayerStream {
     const bool previous = peer.viewport || peer.reasons;
     const bool mounted = live(core, slot);
     peer.reasons = mounted ? nativeViewReasons(core, slot) : 0;
-    peer.viewport = mounted && mountScrollViewport(core, slot, true);
+    peer.viewport = mounted && mountScrollViewport(core, slot, true) && drawsOwnSurface(core, slot);
     if (previous != bool(peer.viewport || peer.reasons)) markPeerCount(slot);
   }
   void updatePeer(peach_core* core, int slot) {

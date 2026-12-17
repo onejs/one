@@ -306,3 +306,76 @@ export function catalogArchiveFor(
   const scale = scales.find((packed) => packed >= deviceScale) ?? scales.at(-1)
   return scale === undefined ? undefined : archives[scale]
 }
+
+// actool parses asset catalog Contents.json leniently, accepting trailing commas
+// before } or ], leading BOMs, and C-style comments outside strings.
+export function parseAssetCatalogJson(raw: string): unknown {
+  const text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw
+  let out = ''
+  let i = 0
+  const skipWhitespaceAndComments = (from: number): number => {
+    let j = from
+    while (j < text.length) {
+      const ch = text[j]!
+      if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+        j++
+        continue
+      }
+      if (ch === '/' && text[j + 1] === '/') {
+        j += 2
+        while (j < text.length && text[j] !== '\n') j++
+        continue
+      }
+      if (ch === '/' && text[j + 1] === '*') {
+        const close = text.indexOf('*/', j + 2)
+        if (close === -1) return j
+        j = close + 2
+        continue
+      }
+      break
+    }
+    return j
+  }
+  while (i < text.length) {
+    const ch = text[i]!
+    if (ch === '"') {
+      const start = i
+      i++
+      while (i < text.length) {
+        const c = text[i]!
+        if (c === '\\') {
+          i += 2
+          continue
+        }
+        i++
+        if (c === '"') break
+      }
+      out += text.slice(start, i)
+      continue
+    }
+    if (ch === '/' && text[i + 1] === '/') {
+      i += 2
+      while (i < text.length && text[i] !== '\n') i++
+      continue
+    }
+    if (ch === '/' && text[i + 1] === '*') {
+      const close = text.indexOf('*/', i + 2)
+      if (close === -1) {
+        out += text.slice(i)
+        break
+      }
+      i = close + 2
+      continue
+    }
+    if (ch === ',') {
+      const next = skipWhitespaceAndComments(i + 1)
+      if (text[next] === '}' || text[next] === ']') {
+        i++
+        continue
+      }
+    }
+    out += ch
+    i++
+  }
+  return JSON.parse(out)
+}

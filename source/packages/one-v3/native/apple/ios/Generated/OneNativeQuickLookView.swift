@@ -476,8 +476,13 @@ private struct QuickLookSurface: UIViewControllerRepresentable {
       overrideUserInterfaceStyle = .dark
       if #available(iOS 18.0, *) {
         let options = UIViewController.Transition.ZoomOptions()
-        options.interactiveDismissShouldBegin = { [weak self] _ in
+        options.interactiveDismissShouldBegin = { [weak self] context in
           guard let self else { return false }
+          let velocity = context.velocity
+          if abs(velocity.dx) > abs(velocity.dy) {
+            let neighbor = current.slot.sourceIndex + (velocity.dx > 0 ? -1 : 1)
+            if slots.indices.contains(neighbor) { return false }
+          }
           return !paging && !current.isZoomed && presentedViewController == nil
         }
         options.alignmentRectProvider = { [weak self] context in

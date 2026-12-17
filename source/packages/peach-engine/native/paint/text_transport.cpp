@@ -235,12 +235,14 @@ sk_sp<SkTypeface> typeface(SkStream& stream, void* context) {
     return face;
 }
 }
-sk_sp<SkPicture> picture(const uint8_t* bytes, size_t length, const std::string* remoteScope) {
+sk_sp<SkPicture> picture(const uint8_t* bytes, size_t length, const std::string* remoteScope,
+                         int waitingSlot) {
     return peach_decoded_resource::get<SkPicture>(bytes, length, "peach scene picture", [&] {
         struct Images {
             const std::string* scope;
+            int waitingSlot;
             bool missing = false;
-        } images{remoteScope};
+        } images{remoteScope, waitingSlot};
         SkDeserialProcs procs;
         procs.fImageCtx = &images;
         procs.fImageProc = [](const void* bytes, size_t length, std::optional<SkAlphaType>,
@@ -256,7 +258,15 @@ sk_sp<SkPicture> picture(const uint8_t* bytes, size_t length, const std::string*
                 return nullptr;
             }
             if (auto image = peach_image_paint::rasterImage(bytes, length)) return image;
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+            bool pending = false;
+            auto image = peach_image_paint::compositorPictureImage(bytes, length,
+                                                                   images.waitingSlot, pending);
+            images.missing |= pending;
+            return image;
+#else
             return peach_image_paint::encodedPictureImage(bytes, length);
+#endif
         };
         procs.fTypefaceCtx = &images.missing;
         procs.fTypefaceStreamProc = typeface;

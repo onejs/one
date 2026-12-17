@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import zlib from 'node:zlib'
-import { terminateProcessGroup } from './process-group'
+import { terminateProcessGroup } from './process-group.ts'
 import type { Writable } from 'node:stream'
 
 // sha256-verified downloads and the per-tree install lock shared by the native
@@ -16,7 +16,7 @@ export const nativeReleasePrefix = 'one-native'
 // One's public downloads by sha256: release pins, runtimes and the prebuilt build inputs
 export function nativeReleaseOrigin() {
   return (
-    process.env.ONE_NATIVE_ORIGIN || `https://r2.rnxsim.com/${nativeReleasePrefix}`
+    process.env.ONE_NATIVE_ORIGIN || `https://r2.peachsim.com/${nativeReleasePrefix}`
   ).replace(/\/$/, '')
 }
 
@@ -36,8 +36,16 @@ export async function withRuntimeInstallLock<T>(
       break
     } catch (err) {
       if (!isErrnoCode(err, 'EEXIST')) throw err
-      if (lockOwnerGone(lock)) fs.rmSync(lock, { force: true })
-      else await new Promise((resolve) => setTimeout(resolve, 250))
+      if (lockOwnerGone(lock)) {
+        // serialize reapers so a late one cannot unlink the next installer's lock.
+        await withRuntimeInstallLock(
+          lock,
+          async () => {
+            if (lockOwnerGone(lock)) fs.rmSync(lock, { force: true })
+          },
+          signal,
+        )
+      } else await new Promise((resolve) => setTimeout(resolve, 250))
     }
   }
   try {
@@ -146,8 +154,22 @@ export async function downloadToFile(
       try {
         fs.unlinkSync(tmp)
       } catch {}
-      const nonRetryable = err instanceof DownloadHttpError && !err.retryable
-      if (signal?.aborted || nonRetryable || attempt === 4) throw err
+      const message = err instanceof Error ? err.message : String(err)
+      const proxyRefused =
+        /\bproxy\b.*403|proxy refused to open a tunnel|host is not on the allow\s*list/i.test(
+          message,
+        )
+      const nonRetryable =
+        proxyRefused || (err instanceof DownloadHttpError && !err.retryable)
+      if (signal?.aborted || nonRetryable || attempt === 4) {
+        if (!signal?.aborted && !(err instanceof DownloadHttpError)) {
+          const host = URL.canParse(url) ? new URL(url).host : ''
+          if (host && !message.includes(host)) {
+            throw new Error(`download from ${host} failed: ${message}`, { cause: err })
+          }
+        }
+        throw err
+      }
       await waitRetryDelay(250 * attempt, signal)
     }
   }
@@ -170,7 +192,7 @@ export async function downloadVerifiedFile({
   signal?: AbortSignal
 }): Promise<void> {
   if (await hasVerifiedFile(destPath, sha256, signal)) return
-  const download = `${destPath}.${process.pid}.download`
+  const download = `${destPath}.${crypto.randomUUID()}.download`
   try {
     await downloadToFile(url, download, signal)
     const actual = await digestFile(download, 'sha256', 'hex', signal)

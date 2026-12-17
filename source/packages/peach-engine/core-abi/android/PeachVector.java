@@ -15,6 +15,8 @@ final class PeachVector extends View {
   }
 
   private static native long raster(long core, long node, long previous, Bitmap bitmap, float density);
+  static native int[] imageSize(long core, int image);
+  static native boolean rasterImage(long core, int image, Bitmap bitmap);
 
   void update(long core, long node, int width, int height, float scale) {
     if (width <= 0 || height <= 0 || (long) width * height > 16 * 1024 * 1024) {

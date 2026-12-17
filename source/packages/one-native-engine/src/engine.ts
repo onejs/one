@@ -793,6 +793,7 @@ async function createNativeEngine(
           ? [
               './*',
               '../*',
+              // `/*` reaches posix roots only, so windows absolute imports are named whole below
               '/*',
               'react-refresh/runtime',
               // bun can add createElement and jsx-runtime imports after scanning.
@@ -804,8 +805,7 @@ async function createNativeEngine(
                   (scanned?.imports ?? []).flatMap(({ path }) =>
                     nodeBuiltins.has(path) ||
                     path.startsWith('node:') ||
-                    path.startsWith('.') ||
-                    isAbsolute(path)
+                    path.startsWith('.')
                       ? []
                       : [path],
                   ),

@@ -1289,19 +1289,19 @@ static std::string shaderPipelineKey(NSString* source, size_t size, bool backdro
   [view removeFromSuperview];
 }
 
-- (JSValueRef)captureLayer:(CALayer*)target
-                 localRect:(CGRect)localRect
-                    window:(UIWindow*)window
-              maxDimension:(double)maxDimension
-                   context:(JSContextRef)context {
-  if (!target || !window || CGRectIsEmpty(localRect)) return JSValueMakeNull(context);
+- (BOOL)captureLayer:(CALayer*)target
+           localRect:(CGRect)localRect
+              window:(UIWindow*)window
+        maxDimension:(double)maxDimension
+                done:(void (^)(IOSurfaceRef surface, id<MTLSharedEvent> event, uint64_t value, CGRect bounds))done {
+  if (!target || !window || CGRectIsEmpty(localRect)) return NO;
   CALayer* presented = target.presentationLayer ?: target;
   CALayer* winPresented = presented == target ? window.layer : (window.layer.presentationLayer ?: window.layer);
   const CGRect boundsInWindow = [winPresented convertRect:localRect fromLayer:presented];
   if (CGRectIsEmpty(boundsInWindow) ||
       !std::isfinite(boundsInWindow.origin.x) || !std::isfinite(boundsInWindow.origin.y) ||
       !std::isfinite(boundsInWindow.size.width) || !std::isfinite(boundsInWindow.size.height))
-    return JSValueMakeNull(context);
+    return NO;
   CGFloat scale = window.screen.scale ?: UIScreen.mainScreen.scale;
   if (scale <= 0) scale = 1;
   const CGFloat longest = std::max(boundsInWindow.size.width, boundsInWindow.size.height);
@@ -1313,44 +1313,12 @@ static std::string shaderPipelineKey(NSString* source, size_t size, bool backdro
   const uint32_t pixelH = std::max<uint32_t>(1, uint32_t(std::lround(boundsInWindow.size.height * scale)));
   if (!_liveBackdropCopy) _liveBackdropCopy = std::make_shared<peach::apple::LayerCopy>();
   CALayer* copied = _liveBackdropCopy->copy(target, localRect, {}, target);
-  if (!copied) return JSValueMakeNull(context);
-  IOSurfaceRef surface = IOSurfaceCreate((__bridge CFDictionaryRef)@{
-    (__bridge NSString*)kIOSurfaceWidth: @(pixelW),
-    (__bridge NSString*)kIOSurfaceHeight: @(pixelH),
-    (__bridge NSString*)kIOSurfaceBytesPerElement: @4,
-    (__bridge NSString*)kIOSurfacePixelFormat: @(static_cast<uint32_t>('BGRA')),
-  });
-  if (!surface) return JSValueMakeNull(context);
-  MTLTextureDescriptor* desc = [MTLTextureDescriptor
-      texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:pixelW height:pixelH mipmapped:NO];
-  desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-  id<MTLTexture> destination = [_liveBackdropCopy->device() newTextureWithDescriptor:desc iosurface:surface plane:0];
-  if (!destination) {
-    CFRelease(surface);
-    return JSValueMakeNull(context);
-  }
-  id<MTLSharedEvent> event = nil;
-  const uint64_t signaled = _liveBackdropCopy->drawNow(copied, localRect.size, scale, destination, &event);
-  JSObjectRef image = PeachWebGPUMakeSurfaceBitmap(context, surface, (__bridge void*)event, signaled, true);
-  CFRelease(surface);
-  JSObjectRef bounds = JSObjectMake(context, nullptr, nullptr);
-  auto setNum = [&](JSObjectRef obj, const char* name, double v) {
-    JSStringRef k = JSStringCreateWithUTF8CString(name);
-    JSObjectSetProperty(context, obj, k, JSValueMakeNumber(context, v), kJSPropertyAttributeNone, nullptr);
-    JSStringRelease(k);
-  };
-  setNum(bounds, "x", boundsInWindow.origin.x);
-  setNum(bounds, "y", boundsInWindow.origin.y);
-  setNum(bounds, "width", boundsInWindow.size.width);
-  setNum(bounds, "height", boundsInWindow.size.height);
-  JSObjectRef out = JSObjectMake(context, nullptr, nullptr);
-  JSStringRef imageKey = JSStringCreateWithUTF8CString("image");
-  JSObjectSetProperty(context, out, imageKey, image, kJSPropertyAttributeNone, nullptr);
-  JSStringRelease(imageKey);
-  JSStringRef boundsKey = JSStringCreateWithUTF8CString("bounds");
-  JSObjectSetProperty(context, out, boundsKey, bounds, kJSPropertyAttributeNone, nullptr);
-  JSStringRelease(boundsKey);
-  return out;
+  if (!copied) return NO;
+  _liveBackdropCopy->drawToSurface(copied, localRect.size, scale, pixelW, pixelH,
+      ^(IOSurfaceRef surface, id<MTLSharedEvent> event, uint64_t value) {
+        done(surface, event, value, boundsInWindow);
+      });
+  return YES;
 }
 
 - (void)skinRipple:(UIView*)root source:(NSString*)source duration:(double)duration {

@@ -1,8 +1,10 @@
+import { flattenStyleObject } from '@one/runtime/globals/flatten-style'
 import { useMemo, type ReactNode } from 'react'
 import { useControlled } from './controlled'
 import { assertSwiftUIValue } from './generated/swiftui'
 import { MenuHost, MenuSlot, menuSystemVersion } from './menuHost'
 import { flattenMenuItems } from './menuItems'
+import type { ViewStyle } from '../style/nativeStyleTypes'
 import type { ContextMenuProps, MenuProps } from './types'
 
 export function Menu(props: MenuProps) {
@@ -37,6 +39,10 @@ function MenuPresentation({
   preview,
   ...props
 }: MenuProps & { presentation: string; preview?: ReactNode }) {
+  // growing an intrinsic trigger stretches an auto-height host to Yoga's entire proposal
+  const { height, flex, flexGrow } = flattenStyleObject<ViewStyle>(props.style) ?? {}
+  const fills =
+    (height != null && height !== 'auto') || Number(flex) > 0 || Number(flexGrow) > 0
   const iosVersion = menuSystemVersion()
   const component = presentation === 'contextMenu' ? 'iOS.ContextMenu' : 'iOS.Menu'
   assertSwiftUIValue(`${component}.menuOrder`, 'MenuOrder', menuOrder, iosVersion)
@@ -92,7 +98,10 @@ function MenuPresentation({
         pickerControlled.onNativeChange(nativeEvent)
       }
     >
-      <MenuSlot collapsable={false} style={{ flexGrow: 1, flexShrink: 1 }}>
+      <MenuSlot
+        collapsable={false}
+        style={fills ? { flexGrow: 1, flexShrink: 1 } : undefined}
+      >
         {children}
       </MenuSlot>
       {preview != null && (

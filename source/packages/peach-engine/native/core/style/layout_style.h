@@ -8,6 +8,7 @@
 
 #include <cmath>
 
+#include <memory>
 #include <span>
 #include <string>
 #include <utility>
@@ -64,17 +65,26 @@ bool layoutStyleFlag(int slot, uint32_t field);
 int layoutFrameClass(int slot);
 int layoutFrameRules(int slot);
 
+struct SwiftMatch {
+  std::string key;
+  double x = 0.5, y = 0.5, progress = 1;
+  bool source = true, position = true, size = true;
+  bool operator==(const SwiftMatch&) const = default;
+};
+
 // a node's swiftui layout: its kind (0 leaves it to yoga), the parameter row
 // entries it sets (native/layout/swift_layout.h Param), whether it is a host
 // row, and its lazy grid tracks, seven values each, unless one has an alignment
 // the grid does not lay out, which badAlignment names
 struct SwiftStyle {
+  std::shared_ptr<SwiftMatch> match;
   bool present = false;
   int kind = 0;
   std::vector<std::pair<uint8_t, float>> params;
   double frameWidth = NAN;
   double frameHeight = NAN;
   peach_swift::Padding padding;
+  peach_swift::TextSpacing textSpacing;
   bool hostRow = false;
   bool tracks = false;
   bool badTrack = false;
@@ -86,6 +96,7 @@ SwiftStyle detachedSwiftStyle(std::span<const peach_style_entry> entries);
 
 void retireLayoutSlot(int slot);
 bool hasAnyLayoutSlot();
+bool hasAnyAuthoredDirection();
 
 }  // namespace peach_style_store
 

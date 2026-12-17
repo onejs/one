@@ -52,6 +52,7 @@ type DeviceSigning = {
   identity: string
   debuggable: boolean
   extendedAddressing: boolean
+  appGroups: string[]
 }
 
 function installedProfiles() {
@@ -106,6 +107,7 @@ export function loadDeviceSigning(
           exact,
           debuggable,
           extendedAddressing: entitlements[extendedAddressing] === true,
+          appGroups: [entitlements['com.apple.security.application-groups'] ?? []].flat(),
         },
       ]
     } catch {
@@ -126,7 +128,7 @@ export function loadDeviceSigning(
   const { profile, team, name, expires, extract, debuggable } = chosen
   if (!path)
     console.log(
-      `Using ${name} (expires ${new Date(expires).toISOString().slice(0, 10)})` +
+      `Using ${name} for ${bundleId} (expires ${new Date(expires).toISOString().slice(0, 10)})` +
         (matches.length > 1 ? '. Override with --provisioning-profile <file>.' : ''),
     )
   const localIdentities = localSigningIdentities()
@@ -142,7 +144,84 @@ export function loadDeviceSigning(
     identity,
     debuggable,
     extendedAddressing: chosen.extendedAddressing,
+    appGroups: chosen.appGroups.map(String),
   }
+}
+
+// signs an app or extension bundle in place with its profile, keeping the entitlements
+// it was built with under the profile's team
+function signBundle(bundle: string, signing: DeviceSigning, entitlements: string) {
+  const { bundleId, team, identity, profile, debuggable } = signing
+  const current = execFileSync(
+    'codesign',
+    ['-d', '--entitlements', '-', '--xml', bundle],
+    {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    },
+  )
+  writeFileSync(
+    entitlements,
+    current.length ? current : '<plist version="1.0"><dict/></plist>',
+  )
+  const groups = spawnSync(
+    'plutil',
+    [
+      '-extract',
+      'com\\.apple\\.security\\.application-groups',
+      'json',
+      '-o',
+      '-',
+      entitlements,
+    ],
+    { encoding: 'utf8' },
+  )
+  const missing = groups.status
+    ? []
+    : [JSON.parse(groups.stdout)]
+        .flat()
+        .map(String)
+        .filter((group) => !signing.appGroups.includes(group))
+  if (missing.length)
+    throw new Error(
+      `The provisioning profile for ${bundleId} does not include the App Group ${missing.join(', ')}`,
+    )
+  execFileSync('plutil', [
+    '-replace',
+    'application-identifier',
+    '-string',
+    `${team}.${bundleId}`,
+    entitlements,
+  ])
+  execFileSync('plutil', [
+    '-replace',
+    'com\\.apple\\.developer\\.team-identifier',
+    '-string',
+    team,
+    entitlements,
+  ])
+  execFileSync('plutil', [
+    '-replace',
+    'get-task-allow',
+    '-bool',
+    String(debuggable),
+    entitlements,
+  ])
+  const addressingKey = extendedAddressing.replaceAll('.', '\\.')
+  if (
+    !signing.extendedAddressing &&
+    spawnSync('plutil', ['-extract', addressingKey, 'raw', entitlements]).status === 0
+  )
+    execFileSync('plutil', ['-remove', addressingKey, entitlements])
+  copyFileSync(profile, join(bundle, 'embedded.mobileprovision'))
+  execFileSync('codesign', [
+    '--force',
+    '--sign',
+    identity,
+    '--entitlements',
+    entitlements,
+    '--generate-entitlement-der',
+    bundle,
+  ])
 }
 
 export function signIOSDeviceApp(
@@ -151,7 +230,7 @@ export function signIOSDeviceApp(
   build: string,
   signing: DeviceSigning,
 ) {
-  const { bundleId, team, identity, profile, debuggable } = signing
+  const { bundleId, identity } = signing
   const info = join(source, 'Info.plist')
   const readInfo = (key: string) =>
     execFileSync('plutil', ['-extract', key, 'raw', '-o', '-', info], {
@@ -162,12 +241,6 @@ export function signIOSDeviceApp(
     readInfo('CFBundleSupportedPlatforms.0') !== 'iPhoneOS'
   )
     throw new Error(`expected the manifest-built iPhoneOS app for ${bundleId}`)
-  const plugins = join(source, 'PlugIns')
-  if (
-    existsSync(plugins) &&
-    readdirSync(plugins).some((plugin) => plugin.endsWith('.appex'))
-  )
-    throw new Error('direct installation requires provisioning for each app extension')
 
   mkdirSync(output, { recursive: true })
   const staging = mkdtempSync(join(output, 'device-'))
@@ -175,50 +248,30 @@ export function signIOSDeviceApp(
   const destination = join(output, `${bundleId}.app`)
   try {
     const entitlements = join(staging, 'App.entitlements')
-    const currentEntitlements = execFileSync(
-      'codesign',
-      ['-d', '--entitlements', '-', '--xml', source],
-      {
-        stdio: ['ignore', 'pipe', 'ignore'],
-      },
-    )
-    writeFileSync(
-      entitlements,
-      currentEntitlements.length
-        ? currentEntitlements
-        : '<plist version="1.0"><dict/></plist>',
-    )
-    execFileSync('plutil', [
-      '-replace',
-      'application-identifier',
-      '-string',
-      `${team}.${bundleId}`,
-      entitlements,
-    ])
-    execFileSync('plutil', [
-      '-replace',
-      'com\\.apple\\.developer\\.team-identifier',
-      '-string',
-      team,
-      entitlements,
-    ])
-    execFileSync('plutil', [
-      '-replace',
-      'get-task-allow',
-      '-bool',
-      String(debuggable),
-      entitlements,
-    ])
-    const addressingKey = extendedAddressing.replaceAll('.', '\\.')
-    if (
-      !signing.extendedAddressing &&
-      spawnSync('plutil', ['-extract', addressingKey, 'raw', entitlements]).status === 0
-    ) {
-      execFileSync('plutil', ['-remove', addressingKey, entitlements])
-    }
-
     execFileSync('/bin/cp', ['-cRpH', source, app])
-    copyFileSync(profile, join(app, 'embedded.mobileprovision'))
+    // each extension signs with the profile for its own bundle ID, before the app that contains it
+    const plugins = join(app, 'PlugIns')
+    for (const plugin of existsSync(plugins) ? readdirSync(plugins) : []) {
+      if (!plugin.endsWith('.appex')) continue
+      const extension = join(plugins, plugin)
+      const extensionId = execFileSync(
+        'plutil',
+        [
+          '-extract',
+          'CFBundleIdentifier',
+          'raw',
+          '-o',
+          '-',
+          join(extension, 'Info.plist'),
+        ],
+        { encoding: 'utf8' },
+      ).trim()
+      signBundle(
+        extension,
+        loadDeviceSigning(signing.device, extensionId, signing.team),
+        entitlements,
+      )
+    }
     execFileSync('plutil', [
       '-replace',
       'CFBundleVersion',
@@ -258,15 +311,7 @@ export function signIOSDeviceApp(
         }
       }
     }
-    execFileSync('codesign', [
-      '--force',
-      '--sign',
-      identity,
-      '--entitlements',
-      entitlements,
-      '--generate-entitlement-der',
-      app,
-    ])
+    signBundle(app, signing, entitlements)
     execFileSync('codesign', ['--verify', '--deep', '--strict', app])
     rmSync(destination, { recursive: true, force: true })
     renameSync(app, destination)

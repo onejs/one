@@ -20,7 +20,7 @@ bool materialDraws(int slot);
 int materialCode(uint32_t field);
 const peach_core_scene::InteractiveGlassGlow* carriedGlow(int slot, double (&shape)[5],
                                                           double (&origin)[2]);
-void displacement(int slot, double (&out)[13]);
+bool displacement(int slot, double width, double height, double (&out)[13]);
 void retireContainer(int slot);
 void retire(int slot);
 

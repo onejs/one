@@ -12,7 +12,7 @@ const EXTENDED = 0x80000000
 const SEMANTIC = 0x40000000
 const PROPS_FLAGS = 0x3fffff
 const EXTENSION_BYTES = 80
-const SEMANTIC_BYTES = 120
+const SEMANTIC_BYTES = 136
 const BOOLEAN_STATES = [
   'disabled',
   'selected',

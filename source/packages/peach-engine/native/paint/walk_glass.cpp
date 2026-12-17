@@ -916,8 +916,6 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_glass_cache_dispose(double surface) {
 
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_glass_blur_dispose(double parent) {
     if (!parent) {
-        peach_glass::sdfContentSurfaces.clear();
-        peach_glass::sdfFieldSurfaces.clear();
         peach_uikit_glass::SdfDisplacementDraw::clearCache();
         return;
     }
@@ -926,8 +924,6 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_glass_blur_dispose(double parent) {
     peach_glass_container::disposeSurface(surface);
     glassMaterial.dispose(reinterpret_cast<uintptr_t>(surface));
     variableBlur.dispose(surface);
-    peach_glass::sdfContentSurfaces.dispose(surface);
-    peach_glass::sdfFieldSurfaces.dispose(surface);
     peach_uikit_glass::SdfDisplacementDraw::disposeCache(surface);
 }
 

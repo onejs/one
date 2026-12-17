@@ -36,7 +36,7 @@ const bootTimeout = 180_000
 // the connected device or emulator, or the first emulator the SDK lists, booted
 async function androidDevice(adb: string, emulator: string, device?: string) {
   const attached = (await command(adb, ['devices']))
-    .split('\n')
+    .split(/\r?\n/)
     .slice(1)
     .map((line) => line.split('\t'))
     .filter(([, state]) => state === 'device')
@@ -48,13 +48,13 @@ async function androidDevice(adb: string, emulator: string, device?: string) {
   if (attached.length > 1)
     throw new Error(`Choose a device with --device: ${attached.join(', ')}`)
   if (attached.length) return attached[0]
-  const [avd] = (await command(emulator, ['-list-avds'])).split('\n').filter(Boolean)
+  const [avd] = (await command(emulator, ['-list-avds'])).split(/\r?\n/).filter(Boolean)
   if (!avd)
     throw new Error('Create an Android Virtual Device in Android Studio and try again')
   console.log(`Starting Android emulator ${avd}`)
   Bun.spawn([emulator, '-avd', avd], { stdio: ['ignore', 'ignore', 'ignore'] }).unref()
   await command(adb, ['wait-for-device'], undefined, undefined, bootTimeout)
-  const [serial] = (await command(adb, ['get-serialno'])).split('\n')
+  const [serial] = (await command(adb, ['get-serialno'])).split(/\r?\n/)
   const deadline = Date.now() + bootTimeout
   while (
     (await command(adb, ['-s', serial, 'shell', 'getprop', 'sys.boot_completed'])) !== '1'
@@ -120,7 +120,7 @@ export async function openAndroidDevHost({
   const component = (
     await shell('cmd', 'package', 'resolve-activity', '--brief', applicationId)
   )
-    .split('\n')
+    .split(/\r?\n/)
     .at(-1)
   if (!component?.startsWith(applicationId + '/'))
     throw new Error(`Android cannot launch ${applicationId}`)

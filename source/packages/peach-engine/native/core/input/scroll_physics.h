@@ -214,9 +214,10 @@ class ScrollPersonality {
   // the release, without the scroll view's weighting
   ReleaseVelocity release_velocity(const std::vector<VelocitySample>& samples, double release_timestamp,
                                    bool overscrolled, std::optional<double> sheet_pan_scale = std::nullopt) const;
-  // time due for advance_momentum_frames. ios budgets whole display periods and keeps
+  // time due for advance_momentum_frames. ios coasts in whole periods and keeps
   // the rest of the host's elapsed time in `lag_ms` for the next update; android takes it all
-  double momentum_frame_duration(double elapsed_ms, double& lag_ms) const;
+  double display_elapsed(double elapsed_ms) const;
+  double momentum_frame_duration(double elapsed_ms, double& lag_ms, bool edge = false) const;
   double momentum_release_step(std::optional<double> previous_update_ms, double release_ms) const;
   double applied_offset(double value, double scale) const;
 

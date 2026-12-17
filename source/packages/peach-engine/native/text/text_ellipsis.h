@@ -15,11 +15,17 @@ void dropWidgetFontWidths(uintptr_t owner);
 double measureTextWidth(const std::u16string& text, const ShapeStyle& style);
 std::optional<TextTightening> tightenText(const std::u16string& text, double maxWidth,
                                         const ShapeStyle& style, double limit);
+struct TruncatingLine {
+    size_t start, length;
+    bool softWrap;
+};
+std::optional<TruncatingLine> truncatingLine(const std::u16string& text, double maxWidth,
+                                             const ShapeStyle& style, int maxLines);
 TailTruncation truncateTail(const std::u16string& text, double maxWidth, const ShapeStyle& style,
                             std::optional<double> untruncatedWidth = {});
 std::u16string ellipsizeText(const std::u16string& text, double maxWidth, Ellipsis mode,
                             const ShapeStyle& style, int maxLines, bool evenMiddle,
-                            std::optional<double> untruncatedWidth = {});
+                            std::optional<double> untruncatedWidth = {}, bool label = false);
 TextRuns tailTruncationRuns(const TailTruncation& truncation, const RunTypography& typography,
                             const RunPersonality& personality);
 void addTailTruncationRuns(peach_paragraph_program::Writer& writer, const TailTruncation& truncation,

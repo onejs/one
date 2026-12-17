@@ -159,6 +159,8 @@ bool sampleCssFilterTransition(int32_t slot, bool backdrop, double fraction, boo
 void appendCssFilterKeyframe(int32_t slot, bool backdrop, int count, bool first, bool last, bool url);
 bool sampleCssFilterKeyframes(int32_t slot, bool backdrop, double position, double eased);
 bool cssFilterSolidFill(int32_t slot, const float* fill, float* result, double* shadow);
+// the standard deviation of a css filter's first blur, 0 without one
+double cssFilterBlur(int32_t slot);
 
 inline bool cssPaintsAboveInFlow(int32_t slot, double opacity) {
     if (!peach_layout::hasAnyNode() || !peach_layout::holdsNode(slot))

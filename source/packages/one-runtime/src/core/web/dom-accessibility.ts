@@ -18,6 +18,10 @@ export type AriaStateProps = {
   'aria-multiselectable'?: AriaValue
   'aria-posinset'?: AriaValue
   'aria-setsize'?: AriaValue
+  'aria-rowcount'?: AriaValue
+  'aria-colcount'?: AriaValue
+  'aria-rowindex'?: AriaValue
+  'aria-colindex'?: AriaValue
 }
 
 const TRAITS: Record<string, number> = {

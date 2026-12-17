@@ -25,7 +25,7 @@ export function previewExportPinKey(version: string) {
   return `contrast-exports/${version}/framework.json`
 }
 
-const releasePin = z.object({
+export const releasePin = z.object({
   format: z.literal(1),
   sourceCommit: z.string().regex(/^[0-9a-f]{40}$/),
   artifacts: z.array(

@@ -8,7 +8,7 @@
 
 namespace peach_uikit_glass {
 
-// a synchronous union-field draw over pooled siblings of the caller's surface.
+// a synchronous union-field draw over the children's immutable snapshot.
 class SdfDisplacementDraw {
 public:
     static void clearCache() { fieldCache().clear(); }
@@ -24,9 +24,8 @@ public:
             : parent_(parent) {
         using peach_js::max;
         using peach_js::min;
-        content_ = peach_glass::sdfContentSurfaces.acquire(parent, std::ceil(width * dpr),
-                                                         std::ceil(height * dpr));
-        heldContent_ = sk_ref_sp(content_);
+        content_ = SdfField::target(parent, SkScalarCeilToInt(width * dpr),
+                                    SkScalarCeilToInt(height * dpr), parent->imageInfo().colorType());
         if (!content_) return;
         const double margin = 3 * max(0, gaussian) * dpr + 2;
         const double left = std::floor(min(ax, bx) * dpr - margin);
@@ -39,35 +38,21 @@ public:
         fieldH_ = static_cast<int>(max(1, bottom - top));
     }
 
-    ~SdfDisplacementDraw() {
-        restore();
-        peach_glass::sdfContentSurfaces.release(content_);
-        if (field_) peach_glass::sdfFieldSurfaces.release(field_);
-    }
-
-    SkCanvas* canvas() { return content_->getCanvas(); }
-
-    int prepare(double x, double y, double dpr) {
-        if (!content_) return 1;
+    SkCanvas* prepare(double x, double y, double dpr) {
+        if (!content_) return nullptr;
         x_ = x;
         y_ = y;
         dpr_ = dpr;
         auto canvas = content_->getCanvas();
         canvas->clear(SK_ColorTRANSPARENT);
         canvas->save();
-        saved_ = true;
         canvas->scale(dpr, dpr);
         canvas->translate(-x, -y);
-        return 0;
-    }
-
-    void restore() {
-        if (!saved_) return;
-        content_->getCanvas()->restore();
-        saved_ = false;
+        return canvas;
     }
 
     bool draw(SkCanvas* canvas, const float* values) {
+        content_->getCanvas()->restore();
         float first[8], second[8];
         shape(values, first);
         shape(values + 5, second);
@@ -81,34 +66,28 @@ public:
         const float sigma = std::max(0.0f, values[12]) * dpr_;
         const CachedField::Key key = {left_, top_, fieldW_, fieldH_, sigma, generated};
         auto& cache = fieldCache();
-        sk_sp<SkImage> map;
-        float scale = 1;
+        sk_sp<SkShader> map;
         auto found = std::find_if(cache.begin(), cache.end(), [&](const CachedField& entry) {
             return entry.parent == parent_ && entry.key == key;
         });
         if (found != cache.end()) {
             map = found->map;
-            scale = found->scale;
         } else {
-            field_ = peach_glass::sdfFieldSurfaces.acquire(parent_, fieldW_, fieldH_,
-                                                           kRGBA_F16_SkColorType);
-            heldField_ = sk_ref_sp(field_);
-            if (!field_) return false;
-            auto sourceField = SdfField::generate(field_, generated.data(), left_, top_);
-            if (!sourceField) return false;
-            map = SdfField::filter(field_, sourceField, sigma, scale);
+            map = SdfField::shader(parent_, fieldW_, fieldH_, generated.data(), left_, top_,
+                                   sigma, 1, SkTileMode::kClamp);
             if (!map) return false;
             if (cache.size() >= 8) cache.erase(cache.begin());
-            cache.push_back({parent_, key, map, scale});
+            cache.push_back({parent_, key, map});
         }
         SkPaint paint;
-        auto source = peach_surface_snapshot::snapshot(content_);
+        const auto bounds = SkRect::MakeIWH(content_->width(), content_->height());
+        auto source = peach_surface_snapshot::take(std::move(content_));
         if (!source || !map) return false;
         const auto sampling = SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone);
-        const auto fieldTransform = SkMatrix::MakeAll(scale, 0, left_, 0, scale, top_, 0, 0, 1);
         sk_sp<SkShader> children[] = {
-            source->makeShader(SkTileMode::kDecal, SkTileMode::kDecal, sampling),
-            map->makeShader(SkTileMode::kClamp, SkTileMode::kClamp, sampling, &fieldTransform),
+            SkImageShader::MakeSubset(source, bounds, SkTileMode::kDecal, SkTileMode::kDecal,
+                                      sampling, nullptr),
+            map,
         };
         if (!children[0] || !children[1]) return false;
         // the compositor's shape uniforms: centre, half size, radius and px
@@ -128,7 +107,7 @@ public:
         canvas->save();
         canvas->translate(x_, y_);
         canvas->scale(1 / dpr_, 1 / dpr_);
-        canvas->drawRect(SkRect::MakeWH(content_->width(), content_->height()), paint);
+        canvas->drawRect(bounds, paint);
         canvas->restore();
         return true;
     }
@@ -144,8 +123,7 @@ private:
         };
         SkSurface* parent;
         Key key;
-        sk_sp<SkImage> map;
-        float scale;
+        sk_sp<SkShader> map;
     };
     static std::vector<CachedField>& fieldCache() {
         static std::vector<CachedField> cache;
@@ -158,13 +136,10 @@ private:
         std::copy(values, values + 8, output);
     }
     SkSurface* parent_ = nullptr;
-    SkSurface* content_ = nullptr;
-    SkSurface* field_ = nullptr;
-    sk_sp<SkSurface> heldContent_, heldField_;
+    sk_sp<SkSurface> content_;
     int fieldW_ = 1, fieldH_ = 1;
     float left_ = 0, top_ = 0;
     float x_ = 0, y_ = 0, dpr_ = 1;
-    bool saved_ = false;
 };
 }
 #endif

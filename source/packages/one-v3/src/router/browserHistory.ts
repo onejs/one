@@ -26,6 +26,16 @@ export function historyEntry(value: unknown): HistoryEntry | undefined {
     typeof state.visibleHref !== 'string'
   )
     return
+  // replaceState can keep the router's state while changing the address.
+  // a mask is valid only while the browser still shows its visible url.
+  const href = currentHref()
+  if (
+    state.visibleHref !== href &&
+    URL.parse(withBasePath(state.visibleHref), window.location.href)?.href !==
+      window.location.href
+  ) {
+    return { key: state.key, index: state.index, href, visibleHref: href }
+  }
   return {
     key: state.key,
     index: state.index,

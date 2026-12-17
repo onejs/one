@@ -1212,6 +1212,7 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
     const auto& document = style.document;
     const bool firstLetter = element.generated == GeneratedPseudo::FirstLetter;
     hints.svg = !element.html && !firstLetter;
+    if (hints.svg) hints.svgPresentation = element.svgPresentation;
     hints.generated = element.generated != GeneratedPseudo::None && !firstLetter;
     hints.marker = element.generated == GeneratedPseudo::Marker;
     hints.placeholder = element.generated == GeneratedPseudo::Placeholder;

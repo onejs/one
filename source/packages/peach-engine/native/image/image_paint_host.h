@@ -1,6 +1,9 @@
 #ifndef PEACH_IMAGE_IMAGE_PAINT_HOST_H_
 #define PEACH_IMAGE_IMAGE_PAINT_HOST_H_
 
+#include "include/core/SkRefCnt.h"
+#include "include/core/SkSize.h"
+
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -32,6 +35,8 @@ struct PendingDecodeRequest {
   // its bytes with the source's headers
   uint64_t publisher = 0;
   std::vector<std::pair<std::string, std::string>> headers;
+  // encoded picture image bytes waiting in the native encoded store under requestKey
+  bool encoded = false;
 };
 
 struct LeafPaintArgs {
@@ -99,6 +104,11 @@ bool enqueueDecodeRequest(const PendingDecodeRequest& req);
 std::vector<PendingDecodeRequest> takePendingDecodeRequests();
 int pendingDecodeRequestCount();
 int visiblePendingDecodeCount();
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+bool canDecodeEncodedOffThread();
+sk_sp<SkImage> offThreadDecodedImage(const uint8_t* bytes, size_t length, SkISize size,
+                                     int waitingSlot, bool& pending);
+#endif
 uint64_t completedImageDecodeCount();
 void cancelNodeDecode(int nodeId);
 bool hasPendingDecodeForKey(std::string_view key);

@@ -251,6 +251,9 @@ struct Surface {
   std::vector<uint8_t> cssProjectionFacts;
   std::vector<int32_t> cssProjectionTouched;
   std::vector<int32_t> cssProjectionPath;
+  // subtrees whose positioned boxes re-project at the next refresh, short of a full walk
+  std::vector<int32_t> cssProjectionRoots, cssProjectionRootsTaken;
+  std::vector<uint8_t> cssProjectionScope;
   struct CssProjectionAncestors {
     int containing = -1;
     std::array<int, 2> host{-1, -1}, absoluteHost{-1, -1};

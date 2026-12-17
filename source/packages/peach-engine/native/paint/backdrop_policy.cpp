@@ -574,18 +574,19 @@ Result synthesize(int slot, bool pixels) {
       if (bg.kind!=kNull && bg.kind!=kUndefined && !policyText(bg,"transparent")) {
         float color[4] = {};
         if (bg.kind == kString) {
-          if (pixels) peach_style_store::parseCssColor(bg.text, color);
-          else if (!peach_backdrop::normalizedColor(bg.text, color)) return finish({});
+          if (!peach_style_store::parseCssColor(bg.text, color) &&
+              !peach_backdrop::normalizedColor(bg.text, color))
+            return finish({});
         } else if (bg.kind == kNumber) {
           const uint32_t value = peach_style_policy::unsignedColor(bg.number);
           color[0] = float((value >> 16) & 255) / 255;
           color[1] = float((value >> 8) & 255) / 255;
           color[2] = float(value & 255) / 255;
           color[3] = float(value >> 24) / 255;
-        } else if (pixels) {
+        } else {
           const auto box = peach_style_store::borderBox(at, policyContext.dark);
           std::copy_n(box.fill, 4, color);
-        } else return finish({});
+        }
         if (color[3]>0.001) {
           if (color[3]<0.999 || !contains || radius) return finish({});
           std::copy_n(color,4,out.begin()+5);

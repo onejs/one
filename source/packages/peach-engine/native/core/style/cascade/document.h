@@ -53,6 +53,7 @@ struct Element {
   Slot first = noSlot, last = noSlot;
   uint32_t state = 0, stateSet = 0, stateClear = 0;
   uint32_t index = 0, childCount = 0, depth = 0;
+  uint32_t svgPresentation = 0;
   std::optional<bool> textValueEmpty;
   bool html = true, hasText = false, dirty = false, rematch = true;
   bool generatedDirty = false;
@@ -190,6 +191,8 @@ private:
   struct Invalidation {
     Feature subject;
     std::vector<Relation> route;
+    // a sibling or positional change re-matches only elements with this compound and parent
+    Feature self{}, parent{};
 
     bool operator==(const Invalidation&) const = default;
   };
@@ -350,6 +353,7 @@ private:
   void invalidateChunk(const SheetChunk& chunk);
   void invalidateBucket(Feature key);
   bool reached(Slot candidate, Slot changed, std::span<const Relation> route) const;
+  bool holds(Slot slot, Feature feature) const;
   void mark(Slot slot, bool rematch = true);
   void collectMatches(Node, std::vector<MatchedBlock>&, ConditionTest, void*, const AncestorFilter*, bool,
                       GeneratedPseudo = GeneratedPseudo::None,
@@ -392,6 +396,16 @@ private:
   const Atom typeAttribute_ = atoms_.intern("type");
   const Atom editableAttribute_ = atoms_.intern("contenteditable");
   std::vector<Element> elements_;
+  struct AttributesHash {
+    size_t operator()(const std::vector<Attribute>& attributes) const {
+      size_t hash = attributes.size();
+      for (const auto& attribute : attributes)
+        hash = (hash * 31 + attribute.name) * 31 + attribute.value;
+      return hash;
+    }
+  };
+  // ids for distinct svg presentation attribute sets, so style caches key on their values
+  std::unordered_map<std::vector<Attribute>, uint32_t, AttributesHash> svgPresentations_;
   std::vector<Slot> dirty_;
   std::vector<Node> generatedDirty_;
   std::unordered_map<Slot, std::array<Node, size_t(GeneratedPseudo::Count) - 1>> generatedChildren_;

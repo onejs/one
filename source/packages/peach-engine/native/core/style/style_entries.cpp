@@ -176,7 +176,9 @@ bool styleRecordValid(const peach_style_entry* entries, size_t count, bool guest
     const peach_style_entry& entry = entries[index];
     const size_t length = styleSpan(&entry, count - index);
     if (!length) return false;
-    if (guestLayer && (entry.field == field("opacity") || entry.field == field("zIndex") ||
+    if (guestLayer && guestBooleanField(entry.field)) {
+      if (entry.unit != PEACH_STYLE_UNSET && !guestBooleanValue(entry)) return false;
+    } else if (guestLayer && (entry.field == field("opacity") || entry.field == field("zIndex") ||
                        entry.field == field("overflow"))) {
       if (entry.unit != PEACH_STYLE_UNSET &&
           (entry.unit != PEACH_STYLE_NUMBER || !std::isfinite(entry.value[0]))) return false;

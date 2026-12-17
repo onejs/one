@@ -546,6 +546,7 @@ inline const PaintNodeFacts& nodeFacts(int slot) {
     static const PaintNodeFacts empty;
     return slot >= 0 && static_cast<size_t>(slot) < paintNodeFacts.size() ? paintNodeFacts[slot] : empty;
 }
+int effectFlags(int slot);
 void retirePaintAdmission(int slot);
 void retirePaintAdmissionBatch(bool begin);
 bool hasAnyPaintAdmission();

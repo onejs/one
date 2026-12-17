@@ -91,10 +91,7 @@ enum Param : uint8_t {
   kGuideXAt,
   kGuideY,     // the same for a vertical guide
   kGuideYAt,
-  kSpaceTop,      // a text leaf's distance from a plain view above it
-  kSpaceBottom,   // and below it
-  kSpaceLeading,  // its top leading, the distance from a text above it
-  kRowSpacing,    // a grid's spacing between rows; NaN spaces each pair as its views ask
+  kRowSpacing = 28,    // a grid's spacing between rows; NaN spaces each pair as its views ask
   kBoundsProposal,  // 1 for a ZStack, which proposes each child its bounds when placing it
   kHostMatchContents,  // expo host content-sized axes (1 horizontal, 2 vertical); NaN for One
   kExplicitFirstBaseline,

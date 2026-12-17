@@ -261,6 +261,7 @@ sk_sp<SkImageFilter> buildFilterChain(const FilterRecord& record, int slot, floa
             std::copy_n(op.data() + kStride, 4, resolved + color);
             resolved[kDropShadowInset] = op[kDropShadowInset];
             resolved[kDropShadowKnockout] = op[kDropShadowKnockout];
+            resolved[kDropShadowOptions] = op[kDropShadowOptions];
             in = resolved;
         }
         chain = filter(in, std::move(chain), sx, sy, sigma, backdrop);
@@ -347,6 +348,14 @@ void effectOutsets(int slot, double w, double h, bool clips, bool elevation, dou
     const int tag = ints(slot)[kTag];
     const auto& moved = peach_animated_reach::table();
     DamageOutsets reach;
+    if (backdropRecord(slot).warp == 1) {
+        const auto& warp = paintStyleValue(slot, "_coreAnimationWarp");
+        if (warp.get("kind").text == "pageCurl") {
+            const auto p = warp.get("progress").number;
+            const auto pad = peach_core_animation_warp::Curl(p, w, h).outsets(w, h);
+            reach.expand(pad[0], pad[1], pad[2], pad[3]);
+        }
+    }
     if (ints(slot)[kPaintBits] & kPaintBorder) {
         const auto image = peach_paint::cssBorderImagePosition(slot);
         if (image != peach_paint::cssBorderImages.end() && image->slot == slot) {
@@ -572,8 +581,10 @@ constexpr SkBlendMode viewBlendModes[] = {
     SkBlendMode::kColorBurn, SkBlendMode::kHardLight, SkBlendMode::kSoftLight,
     SkBlendMode::kDifference, SkBlendMode::kExclusion, SkBlendMode::kHue,
     SkBlendMode::kSaturation, SkBlendMode::kColor, SkBlendMode::kLuminosity,
-    SkBlendMode::kDstOut, SkBlendMode::kSrcATop};
-static_assert(std::size(viewBlendModes) == peach_style_store::kUIKitBlendSourceAtop + 1);
+    SkBlendMode::kDstOut, SkBlendMode::kSrcATop, SkBlendMode::kClear,
+    SkBlendMode::kSrc, SkBlendMode::kSrcIn, SkBlendMode::kSrcOut, SkBlendMode::kDstOver,
+    SkBlendMode::kDstIn, SkBlendMode::kDstATop, SkBlendMode::kXor};
+static_assert(std::size(viewBlendModes) == peach_style_store::kUIKitBlendCount);
 
 int viewBlendEffect(unsigned mode) {
     return mode == 2 ? 2 : mode == 11 && !paintsAndroid ? 1 : -1;
@@ -1931,7 +1942,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         canvas->saveLayer(SkCanvas::SaveLayerRec(
                 bounded ? &rect : nullptr, &paint, nullptr, SkTileMode::kClamp, nullptr,
                 seeded ? SkCanvas::kInitWithPrevious_SaveLayerFlag |
-                                        SkCanvas::kF16ColorType
+                                        peach_uikit_glass::backdropF16Flag(canvas)
                               : 0));
     };
     double x, y, w, h;
@@ -2108,8 +2119,9 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         }
         return false;
     };
-    const bool pureIsolation = (bits & kPaintBlendLayer) != 0 && !(bits & kPaintMixBlend) &&
-                               peach_style_store::visualIsolation(slot);
+    const auto isolation = bits & kPaintBlendLayer ? peach_style_store::visualIsolation(slot)
+                                                    : peach_style_store::kNoIsolation;
+    const bool pureIsolation = isolation == peach_style_store::kIsolate && !(bits & kPaintMixBlend);
     const bool explicitBlendLayer = (bits & kPaintBlendLayer) != 0 &&
                                     (!pureIsolation || (flags & kPortalView) || subtreeUsesBlend(slot));
     bool blendLayer = explicitBlendLayer || cssBlendIsolation;
@@ -2232,8 +2244,12 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         if (directMatrix) blendLayer = false;
         else if (!blendInked) {
             auto* parentDevice = explicitBlendLayer ? nullptr : SkCanvasPriv::TopDevice(canvas);
+            const auto space = isolation >= peach_style_store::kIsolateLinear
+                ? SkColorSpace::MakeSRGBLinear() : nullptr;
+            const auto flags = isolation == peach_style_store::kIsolateExtendedLinear
+                ? SkCanvas::kF16ColorType : 0;
             canvas->saveLayer(SkCanvas::SaveLayerRec((bounded & 1) ? &rect : nullptr, &paint,
-                                                     nullptr, SkTileMode::kClamp, nullptr, 0));
+                                                     nullptr, space.get(), flags));
             // a stacking context isolates blending without starting a backdrop root.
             if (parentDevice) {
                 auto* layer = SkCanvasPriv::TopDevice(canvas);
@@ -2257,9 +2273,10 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     double shadowAlpha = fold ? opacity : 1;
     if (screenRim) {
         walk.unrecorded++;
-        const SkMatrix parentMatrix = canvas->getTotalMatrix();
-        const double zoom = std::max(0.01, std::hypot(parentMatrix.getScaleX(), parentMatrix.getSkewY()) *
-                                           recordingScale(walk) / dpr);
+        // a moving artboard can be recorded at unit scale before its camera is applied.
+        const double zoom = std::max(0.01, overviewRasterizing
+                ? static_cast<double>(canvas->getTotalMatrix().getScaleX()) / dpr
+                : walkCameraScale(walk, slot));
         const double cx = x + w / 2, cy = y + h / 2;
         canvas->translate(cx, cy);
         canvas->scale(1 + 2 / (zoom * w), 1 + 2 / (zoom * h));
@@ -2298,7 +2315,9 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         if (seed) paint.setBlendMode(SkBlendMode::kSrc);
         canvas->saveLayer(SkCanvas::SaveLayerRec(
                 &rect, &paint, nullptr, SkTileMode::kClamp, nullptr,
-                seed ? SkCanvas::kInitWithPrevious_SaveLayerFlag | SkCanvas::kF16ColorType : 0));
+                seed ? SkCanvas::kInitWithPrevious_SaveLayerFlag |
+                               peach_uikit_glass::backdropF16Flag(canvas)
+                     : 0));
     }
 
     // a non-css filter layer opens under the node's own transform and outside its
@@ -3315,12 +3334,16 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
                 radius = std::min(radius, glow->cornerRadius);
             }
             if (std::isfinite(shape[4])) radius = shape[4];
+            const double uniform[]{radius, radius, radius, radius};
+            const auto* corners = glowOverClip && radius == 0 ? radii : uniform;
             const double glowX = x + shape[0], glowY = y + shape[1];
             SkPaint paint;
-            paint.setAntiAlias(!glowOverClip);
             const auto drawGlow = [&] {
-                peach_box_draw(canvas, &paint, glowX, glowY, shape[2], shape[3],
-                               radius, radius, radius, radius, doubles(slot)[kShape]);
+                const auto color = paint.getColor4f();
+                peach_box_fill(canvas, color.fR, color.fG, color.fB, color.fA,
+                               glowX, glowY, shape[2], shape[3],
+                               corners[0], corners[1], corners[2], corners[3], doubles(slot)[kShape],
+                               !glowOverClip, -1, paint.getShader(), paint.getBlender(), 1, recordingScale(walk));
             };
             if (glow->opacity > 0) {
                 paint.setBlender(bigBlend);
@@ -4778,7 +4801,9 @@ void walkMasked(Walk& walk, int slot, double x, double y, double w, double h, do
         SkPaint contentPaint;
         canvas->saveLayer(SkCanvas::SaveLayerRec(
                 bounded ? &rect : nullptr, &contentPaint, nullptr, SkTileMode::kClamp, nullptr,
-                (paintBits & kPaintMaskSamplesBackdrop) ? SkCanvas::kF16ColorType : 0));
+                (paintBits & kPaintMaskSamplesBackdrop)
+                        ? peach_uikit_glass::backdropF16Flag(canvas)
+                        : 0));
         const int flags = walk.flags;
         walk.flags |= (paintBits & kPaintViewMask) ? kWalkMaskedContent : 0;
         peach_wireframe::Scope masked(1, kClientPaintWalk);
@@ -4846,7 +4871,9 @@ void walkMasked(Walk& walk, int slot, double x, double y, double w, double h, do
     canvas->saveLayer(SkCanvas::SaveLayerRec(
             bounded ? &rect : nullptr, &contentPaint, nullptr, SkTileMode::kClamp, nullptr,
             (seeded ? SkCanvas::kInitWithPrevious_SaveLayerFlag : 0) |
-                    ((paintBits & kPaintMaskSamplesBackdrop) ? SkCanvas::kF16ColorType : 0)));
+                    ((paintBits & kPaintMaskSamplesBackdrop)
+                             ? peach_uikit_glass::backdropF16Flag(canvas)
+                             : 0)));
     const int flags = walk.flags;
     walk.flags |= ((paintBits & kPaintViewMask) ? kWalkMaskedContent : 0) |
                   (seeded ? kWalkBackdropSeeded : 0);
@@ -5322,6 +5349,27 @@ void peach_paint::commitStyleFacts(int slot, PaintStyleFacts next) {
 }
 
 namespace peach_paint {
+int effectFlags(int slot) {
+    using namespace peach_scene;
+    const auto& style = styleFacts(slot);
+    const auto truthy = [&](const char* name) {
+        const auto* key = style.key(paintField(name));
+        return key && (key->flags & kKeyTruthy);
+    };
+    const double outline = peach_style_store::visualOutlineWidth(slot);
+    const bool elevation = peach_style_store::shadowReach(slot).elevation > 0;
+    const bool effects = (style.policyBits & kPolicyCoreAnimationWarp) ||
+                         peach_style_store::shadowAuthored(slot) || truthy("filter") ||
+                         truthy("backdropFilter") || truthy("_liquidGlass") ||
+                         truthy("_backdropGroupCapture") || truthy("_numericText") ||
+                         peach_style_store::textShadowSet(slot);
+    return
+        (effects || truthy("_tenantBlur") || truthy("_fieldLine") || outline > 4 ? kPaintEscapes
+                                                                                : 0) |
+        (effects || elevation || outline > 0 ? kDamageOutsets : 0) |
+        (elevation ? kElevationShadow : 0);
+}
+
 // scene-table.ts writeStyle's record: the style flags, z object and positioned
 // z from the slot's style keys and its shadow, text and visual records, over
 // the z, opacity and shadow opacity javascript resolved into it. the
@@ -5337,21 +5385,12 @@ void composeStyleRecord(int slot, double* record) {
         const auto* key = style.key(paintField(name));
         return key && key->value.kind == kString && key->value.text == value;
     };
-    const double outline = peach_style_store::visualOutlineWidth(slot);
-    const bool elevation = peach_style_store::shadowReach(slot).elevation > 0;
-    const bool effects = peach_style_store::shadowAuthored(slot) || truthy("filter") ||
-                         truthy("backdropFilter") || truthy("_liquidGlass") ||
-                         truthy("_backdropGroupCapture") || truthy("_numericText") ||
-                         peach_style_store::textShadowSet(slot);
     const auto* layer = style.key(paintField("_presentationLayerTransform"));
     const auto* z = style.key(paintField("zIndex"));
     const bool positioned = !spells("position", "static");
     const bool zObject = z && (z->flags & kKeyObject);
     record[0] =
-        (effects || truthy("_tenantBlur") || truthy("_fieldLine") || outline > 4 ? kPaintEscapes
-                                                                                : 0) |
-        (effects || elevation || outline > 0 ? kDamageOutsets : 0) |
-        (elevation ? kElevationShadow : 0) |
+        effectFlags(slot) |
         (style.flags & (kAnimatedStyle | kLiveStyle) ? kLiveExtentStyle : 0) |
         (spells("overflow", "hidden") || spells("overflow", "scroll") ? kExtentClip | kOverflowClip
                                                                       : 0) |

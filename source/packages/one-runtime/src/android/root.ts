@@ -55,16 +55,24 @@ globalThis.requestIdleCallback = (callback, options) => {
 globalThis.cancelIdleCallback = (id) => {
   if (id != null) finishIdle(id)
 }
-console.error = (...values: unknown[]) => {
-  const message = values
+const consoleText = (values: unknown[]) =>
+  values
     .map((value) => {
       const title = String(value)
       if (!(value instanceof Error) || !value.stack) return title
       return value.stack.startsWith(title) ? value.stack : title + '\n' + value.stack
     })
     .join(' ')
-  __peachCall('error', message)
-}
+// logcat's debug, info and warn priorities
+for (const [method, priority] of [
+  ['debug', 3],
+  ['log', 4],
+  ['info', 4],
+  ['warn', 5],
+] as const)
+  console[method] = (...values: unknown[]) =>
+    __peachCall('log', consoleText(values), priority)
+console.error = (...values: unknown[]) => __peachCall('error', consoleText(values))
 
 export function startAndroidRoot(app: ReactNode, plain = false) {
   const core = Object.assign(createNativeCore('android', plain), {

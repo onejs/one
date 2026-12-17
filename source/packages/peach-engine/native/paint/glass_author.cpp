@@ -422,6 +422,7 @@ struct MorphMember {
     Material material;
     Record native;  // the engine's glass record, which the style names only in part
     int tag = 0;
+    bool materialize = false;
 };
 struct GlowSource {
     int slot = -1, tag = 0;
@@ -476,7 +477,8 @@ std::optional<std::vector<Pose>> morphPoses(int container, double containerId,
     for (const auto& member : after)
         rows.insert(rows.end(), {static_cast<double>(intern(member.key)),
                                  static_cast<double>(signature(member.material)), member.x,
-                                 member.y, member.width, member.height, member.radius});
+                                 member.y, member.width, member.height, member.radius,
+                                 member.materialize ? 1.0 : 0.0});
     double* input = peach_glass_morph(0, 16 + rows.size());
     const auto& animation = transaction.get("animation");
     const auto& kind = animation.get("kind");
@@ -596,6 +598,7 @@ struct Member {
 struct Collected {
     double frame = -1, spacing = 0;
     std::vector<Member> members;
+    std::unordered_map<int, Rect> unions;
 };
 double containerFrame = 0, containerTime = 0;
 std::unordered_map<int, Collected> collected;
@@ -620,7 +623,7 @@ const std::vector<Member>& containerMembers(int container) {
         const int slot = row[0];
         const Values member = values(slot, 3);
         const auto& effect = peach_paint::policyStyle(slot, "_glassEffectId");
-        const bool hasEffect = effect.kind == kObject;
+        const bool hasEffect = present(effect.get("id"));
         const auto effectText = [](const PaintValue& value) {
             return value.kind == kNumber ? idText(value.number) : value.text;
         };
@@ -631,6 +634,7 @@ const std::vector<Member>& containerMembers(int container) {
         PaintValue material;
         const auto& glass = presentedMaterial(member.style(0), material);
         if (entry.id) {
+            entry.morph.materialize = effect.get("materialize").truthy();
             entry.morph.material = std::make_shared<const PaintValue>(glass);
             const auto native = peach_core_scene::controllerGlass(slot);
             entry.morph.native.assign(native.begin(), native.end());
@@ -701,16 +705,57 @@ const std::vector<Member>& containerMembers(int container) {
             contentPoses.push_back({m.key, glass, 0, 1, glass, false, false, NAN, 1, 0, 1});
         }
     }
+    // a union draws the first member's shape in the bounds of the group.
+    // each view keeps its own content geometry and morph identity.
+    struct Union {
+        size_t index;
+        double originX, originY, radius;
+        bool circle;
+    };
+    cache.unions.clear();
+    std::unordered_map<std::string, Union> groups;
     std::vector<Member> members;
     for (const auto& member : found) {
         const Pose* pose = member.id ? poseOf(member.morph.slot) : nullptr;
         if (member.id && poses && !pose) continue;
         const auto& m = member.morph;
         const double x = pose ? pose->x : m.x, y = pose ? pose->y : m.y;
+        const auto& effect = peach_paint::policyStyle(m.slot, "_glassEffectId");
+        const auto& key = effect.get("union");
+        if (key.kind == kString) {
+            const auto [it, first] = groups.try_emplace(key.text, Union{
+                members.size(), m.x + m.translateX, m.y + m.translateY,
+                number(effect.get("radius")), effect.get("circle").truthy()});
+            if (!first) {
+                auto& box = members[it->second.index].box;
+                const double left = x + m.translateX, top = y + m.translateY;
+                const double right = std::max(box.x + box.width, left + (pose ? pose->width : m.width));
+                const double bottom = std::max(box.y + box.height, top + (pose ? pose->height : m.height));
+                box.x = std::min(box.x, left);
+                box.y = std::min(box.y, top);
+                box.width = right - box.x;
+                box.height = bottom - box.y;
+                cache.unions.emplace(m.slot, Rect{});
+                continue;
+            }
+        }
         members.push_back({m.slot, member.id ? m.key : "static:" + idText(member.nodeId),
                            {x + m.translateX, y + m.translateY, pose ? pose->width : m.width,
                             pose ? pose->height : m.height, pose ? pose->radius : m.radius},
                            member.nodeId, member.revision, member.width, member.height});
+    }
+    for (const auto& [key, group] : groups) {
+        auto& member = members[group.index];
+        auto& box = member.box;
+        const double side = std::min(box.width, box.height);
+        if (group.circle) {
+            box.x += (box.width - side) / 2;
+            box.y += (box.height - side) / 2;
+            box.width = box.height = side;
+        }
+        box.radius = std::min(group.radius, side / 2);
+        cache.unions.emplace(member.slot, Rect{box.x - group.originX, box.y - group.originY,
+                                               box.width, box.height, box.radius});
     }
     std::vector<const Pose*> ghosts;
     std::vector<Member> ghostBoxes;
@@ -1047,10 +1092,19 @@ void authorAt(int slot, double x, double y) {
     }
     // the container merge also poses this frame's glassEffectID morph
     std::optional<Merge> containerMerge;
+    std::optional<Rect> unionRect;
     int containerTag;
     const int containerSlot = glassContainerOwner(slot, &containerTag);
     if (containerSlot >= 0) {
         const auto& members = containerMembers(containerSlot);
+        const auto& unions = collected.at(containerSlot).unions;
+        if (auto it = unions.find(slot); it != unions.end()) {
+            if (it->second.width <= 0 || it->second.height <= 0) {
+                publishEmptyProgram(slot, v.id(), traits, x, y);
+                return;
+            }
+            unionRect = it->second;
+        }
         std::vector<Rect> rects;
         int index = -1;
         for (size_t i = 0; i < members.size(); ++i) {
@@ -1074,6 +1128,7 @@ void authorAt(int slot, double x, double y) {
     std::optional<Rect> glassRect;
     const PaintValue* rectMerge = nullptr;
     if (first) glassRect = first;
+    else if (unionRect) glassRect = unionRect;
     else if (morph) glassRect = morph->rect;
     else if (authoredRect.kind == kObject) {
         glassRect = shapeOf(authoredRect);
@@ -1115,10 +1170,10 @@ void authorAt(int slot, double x, double y) {
                           : peach_style_store::borderSquircleShape(border, 0, radii, gw, gh, traits.dark);
     };
     if (glassRect) {
-        at(config, Field::Materialization) = morph ? morph->opacity : NAN;
+        if (!first) at(config, Field::Materialization) = morph ? morph->opacity : NAN;
         const double authoredRadius = get(config, Field::CornerRadius);
         at(config, Field::CornerRadius) =
-            first ? first->radius
+            first ? first->radius : unionRect ? unionRect->radius
                   : morph ? morph->radius
                           : (std::isnan(authoredRadius) ? 16 : authoredRadius) * rectScale;
     }
@@ -1132,7 +1187,7 @@ void authorAt(int slot, double x, double y) {
             writeProbe(config, probe);
         }
     }
-    const bool animatedParameters = !morph && takesAnimatedParameters(glass, authoredRect, present(sdf));
+    const bool animatedParameters = !morph && !unionRect && takesAnimatedParameters(glass, authoredRect, present(sdf));
     const double authoredPadding = get(config, Field::CapturePadding);
     beginProgram(slot, v.id(), w, h, x, y, glassRect.has_value(),
                  glassRect && animatedParameters ? &*glassRect : nullptr, rectMerge,
@@ -1256,9 +1311,18 @@ int materialCode(uint32_t hash) {
 
 void author(int slot) { authorAt(slot, 0, 0); }
 
-void displacement(int slot, double (&out)[13]) {
+bool displacement(int slot, double width, double height, double (&out)[13]) {
     const auto sampled = values(slot, 1 << kDisplacementStyle);
     const auto& style = sampled.style(kDisplacementStyle);
+    const auto& rest = style.get("capsuleRestHeight");
+    if (present(rest)) {
+        const double lift = height - number(rest);
+        if (lift <= 0) return false;
+        const double side = std::min(width, height);
+        const double capsule[] = {0, 0, width, height, side / 2, 0, 0, 0, 0, 0, side / 5, -lift, 0};
+        std::copy_n(capsule, 13, out);
+        return true;
+    }
     int i = 0;
     for (const auto* name : {"first", "second"}) {
         const auto& shape = style.get(name);
@@ -1267,6 +1331,7 @@ void displacement(int slot, double (&out)[13]) {
     }
     for (const auto* key : {"height", "amount", "gaussianRadius"})
         out[i++] = number(style.get(key));
+    return true;
 }
 
 bool materialDraws(int slot) {

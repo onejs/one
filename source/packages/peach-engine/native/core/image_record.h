@@ -24,7 +24,7 @@ constexpr size_t kLanes = 77;
 constexpr size_t kLaneBytes = kLanes * sizeof(double);
 constexpr std::string_view kGuestBitmapPrefix = "peach-guest-bitmap:";
 constexpr std::string_view kSharedRasterPrefix = "peach-raster:";
-constexpr std::string_view kKeyboardPanel = "peach-keyboard-panel:";
+constexpr std::string_view kPresentedPanel = "peach-presented-panel:";
 
 struct View : peach_leaf_record::View {
   const double* lanes() const { return reinterpret_cast<const double*>(bytes); }

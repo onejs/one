@@ -63,6 +63,45 @@ constexpr uint32_t kSwift = field("_swift");
 constexpr uint32_t kLayoutWrite = field("__layoutWrite");
 constexpr uint32_t kLayoutDynamic = field("__layoutDynamic");
 
+size_t g_authoredDirectionCount = 0;
+
+bool isExplicitDirection(int direction) {
+  return direction == peach_layout_style::kEnum_direction_rtl ||
+      direction == peach_layout_style::kEnum_direction_ltr;
+}
+
+struct DirectionField {
+  int value = -1;
+  DirectionField() = default;
+  DirectionField(const DirectionField& other) : value(other.value) {
+    if (isExplicitDirection(value)) ++g_authoredDirectionCount;
+  }
+  DirectionField(DirectionField&& other) noexcept : value(other.value) {
+    other.value = -1;
+  }
+  DirectionField& operator=(const DirectionField& other) {
+    set(other.value);
+    return *this;
+  }
+  DirectionField& operator=(DirectionField&& other) noexcept {
+    if (this != &other) {
+      set(other.value);
+      other.set(-1);
+    }
+    return *this;
+  }
+  ~DirectionField() {
+    if (isExplicitDirection(value)) --g_authoredDirectionCount;
+  }
+  void set(int next) {
+    const bool had = isExplicitDirection(value);
+    const bool has = isExplicitDirection(next);
+    if (had != has) g_authoredDirectionCount += has ? 1 : -1;
+    value = next;
+  }
+  operator int() const { return value; }
+};
+
 }  // namespace
 
 struct LayoutRecord {
@@ -72,7 +111,7 @@ struct LayoutRecord {
   uint8_t lengthKinds[kLengthCount]{};
   int flexDirection = -1;
   int position = -1;
-  int direction = -1;
+  DirectionField direction;
   int alignSelf = -1;
   int alignItems = -1;
   uint32_t flags = 0;
@@ -163,7 +202,6 @@ constexpr SwiftParam kSwiftParams[] = {
     {field("idealHeight"), 14},     {field("maxHeight"), 15},
     {field("spacerMinLength"), 19}, {field("guideX"), 21},
     {field("guideXAt"), 22},        {field("guideY"), 23},       {field("guideYAt"), 24},
-    {field("spaceTop"), 25},        {field("spaceBottom"), 26},  {field("spaceLeading"), 27},
     {field("rowSpacing"), 28},      {field("gridCellColumns"), 34}, {field("gridAnchorX"), 36},
     {field("gridAnchorY"), 37},     {field("gridColumnAlignment"), 38}, {field("fitAxes"), 39},
     {field("ignoresSafeAreaEdges"), 40}, {field("ignoresSafeAreaRegions"), 41},
@@ -235,10 +273,27 @@ void setTrack(SwiftStyle& s, const peach_style_entry& entry) {
 void setSwiftKey(SwiftStyle& s, const peach_style_entry* item, size_t span) {
   const peach_style_entry& entry = *item;
   const uint32_t f = entry.field;
+  if (f == field("matchSource") || f == field("matchFollower") || f == field("matchX") ||
+      f == field("matchY") || f == field("matchPosition") || f == field("matchSize") || f == field("matchProgress")) {
+    if (!s.match) s.match = std::make_shared<SwiftMatch>();
+    if (f == field("matchX")) s.match->x = swiftNumber(entry);
+    else if (f == field("matchY")) s.match->y = swiftNumber(entry);
+    else if (f == field("matchProgress")) s.match->progress = swiftNumber(entry);
+    else if (f == field("matchSize")) s.match->size = swiftNumber(entry) == 1;
+    else if (f == field("matchPosition")) s.match->position = swiftNumber(entry) == 1;
+    else {
+      s.match->source = f == field("matchSource");
+      s.match->key = swiftText(entry);
+    }
+    return;
+  }
   if (f == field("width") || f == field("height")) {
     (f == field("width") ? s.frameWidth : s.frameHeight) = swiftNumber(entry);
     return;
   }
+  if (f == field("spaceTop")) { s.textSpacing.top = swiftNumber(entry); return; }
+  if (f == field("spaceBottom")) { s.textSpacing.bottom = swiftNumber(entry); return; }
+  if (f == field("spaceLeading")) { s.textSpacing.leading = swiftNumber(entry); return; }
   if (f == field("padTop")) { s.padding.top = swiftNumber(entry); return; }
   if (f == field("padLeading")) { s.padding.leading = swiftNumber(entry); return; }
   if (f == field("padBottom")) { s.padding.bottom = swiftNumber(entry); return; }
@@ -422,7 +477,7 @@ void layoutStyleSet(int slot, DerivedStyleRecords* styles, const peach_style_ent
   const int ordinal = unset ? -1 : static_cast<int>(entry.value[0]);
   if (entry.field == field("flexDirection")) r.flexDirection = ordinal;
   else if (entry.field == field("position")) r.position = ordinal;
-  else if (entry.field == field("direction")) r.direction = ordinal;
+  else if (entry.field == field("direction")) r.direction.set(ordinal);
   else if (entry.field == field("alignSelf")) r.alignSelf = ordinal;
   else if (entry.field == field("alignItems")) r.alignItems = ordinal;
 }
@@ -882,6 +937,8 @@ bool hasAnyLayoutSlot() {
 void retireLayoutSlot(int) {}
 bool hasAnyLayoutSlot() { return false; }
 #endif
+
+bool hasAnyAuthoredDirection() { return g_authoredDirectionCount != 0; }
 
 }  // namespace peach_style_store
 

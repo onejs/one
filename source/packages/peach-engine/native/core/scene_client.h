@@ -2,6 +2,7 @@
 #include "node_record_columns.h"
 #include "peach_core.h"
 #include "host_handle.h"
+#include "services/service_value.h"
 #include <functional>
 #include <string>
 #include <string_view>
@@ -129,7 +130,8 @@ int endReactNodeCommit();
 #ifndef PEACH_GUEST
 double markAnimatedStyleWire(peach_node target, bool paintChange, int lease);
 #endif
-// whether `client` hosts `provider`'s semantics
-bool hostsSemantics(peach_node node, peach_handle client, peach_handle provider);
-void writeHostedSemantics(peach_node node, peach_handle client, peach_handle provider);
+#ifndef PEACH_GUEST
+// the accessibility rows of the semantics the leaf at `slot` hosts, in the root's space
+peach::services::Value hostedRows(int slot, bool ignorePresentationTransforms);
+#endif
 }

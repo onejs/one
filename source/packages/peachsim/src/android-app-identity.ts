@@ -1,18 +1,9 @@
-// read only an app's completed manifest merger output. raw source manifests
-// cannot name the selected variant, linked AARs, or the effects of merge rules.
 import { compileAndroidStringValue } from './android-string-value'
-import { parseXml } from './android-xml'
+import { parseXml, type XmlElement } from './android-xml'
+import type { AndroidPackageManifest } from './androidGradleContract'
 import type { AndroidManifestPermission, NativeAppIdentity } from './native-app-identity'
 
-export function nativeAppIdentityFromAndroidManifest(
-  source: string,
-  file: string,
-  files: Readonly<Record<string, string>> = {},
-): NativeAppIdentity | null {
-  const document = parseXml(source, file)
-  if (document.children.length !== 1) return null
-  const manifest = document.children[0]!
-  if (manifest.name !== 'manifest') return null
+function manifestAttributes(manifest: XmlElement) {
   const androidPrefix = Object.entries(manifest.attributes)
     .find(
       ([name, value]) =>
@@ -20,22 +11,9 @@ export function nativeAppIdentityFromAndroidManifest(
         value === 'http://schemas.android.com/apk/res/android',
     )?.[0]
     .slice('xmlns:'.length)
-  if (!androidPrefix) return null
-  const attribute = `${androidPrefix}:`
-  const bundleIdentifier = manifest.attributes.package
-  const appVersion = manifest.attributes[`${attribute}versionName`]
-  const buildVersion = manifest.attributes[`${attribute}versionCode`]
+  const attribute = `${androidPrefix ?? 'android'}:`
   const application = manifest.children.find((child) => child.name === 'application')
-  if (
-    !application ||
-    !bundleIdentifier ||
-    !appVersion ||
-    !buildVersion ||
-    !/^[1-9][0-9]*$/.test(buildVersion) ||
-    [bundleIdentifier, appVersion].some((value) => /\$\{|^[@?]/.test(value))
-  )
-    return null
-
+  let complete = !!androidPrefix
   // an unconsumed merger marker or placeholder is not a completed app output.
   const toolsPrefixes = Object.entries(manifest.attributes)
     .filter(
@@ -51,30 +29,71 @@ export function nativeAppIdentityFromAndroidManifest(
       )
     )
       continue
-    if (
-      Object.keys(element.attributes).some((key) =>
-        toolsPrefixes.some((prefix) => key.startsWith(prefix)),
-      )
-    )
-      return null
     const name = element.attributes[`${attribute}name`]
     const max = element.attributes[`${attribute}maxSdkVersion`]
     // feature-dependent declarations need the installed device's feature set.
     // resource references and unresolved placeholders cannot certify a permission.
     if (
       !name ||
+      Object.keys(element.attributes).some((key) =>
+        toolsPrefixes.some((prefix) => key.startsWith(prefix)),
+      ) ||
       /\$\{|^[@?]/.test(name) ||
       element.attributes[`${attribute}requiredFeature`] !== undefined ||
       element.attributes[`${attribute}requiredNotFeature`] !== undefined ||
       (max !== undefined && !/^\d+$/.test(max))
-    )
-      return null
+    ) {
+      complete = false
+      continue
+    }
     androidManifestPermissions.push({
       name,
       minSdkVersion: element.name === 'uses-permission' ? 1 : 23,
       ...(max === undefined ? {} : { maxSdkVersion: Number(max) }),
     })
   }
+  return { attribute, application, androidManifestPermissions, complete }
+}
+
+export function androidPackageManifest(
+  manifest: XmlElement | undefined,
+): AndroidPackageManifest {
+  if (!manifest) return { supportsRtl: false, requestedPermissions: [] }
+  const { attribute, application, androidManifestPermissions } =
+    manifestAttributes(manifest)
+  const rtl = application?.attributes[`${attribute}supportsRtl`]
+  return {
+    supportsRtl: /^(?:true|True|TRUE)$/.test(rtl?.trim() ?? ''),
+    requestedPermissions: androidManifestPermissions,
+  }
+}
+
+// only a completed manifest merger output can certify a native app identity.
+export function nativeAppIdentityFromAndroidManifest(
+  source: string,
+  file: string,
+  files: Readonly<Record<string, string>> = {},
+): NativeAppIdentity | null {
+  const document = parseXml(source, file)
+  if (document.children.length !== 1) return null
+  const manifest = document.children[0]!
+  if (manifest.name !== 'manifest') return null
+  const { attribute, application, androidManifestPermissions, complete } =
+    manifestAttributes(manifest)
+  const bundleIdentifier = manifest.attributes.package
+  const appVersion = manifest.attributes[`${attribute}versionName`]
+  const buildVersion = manifest.attributes[`${attribute}versionCode`]
+  if (
+    !complete ||
+    !application ||
+    !bundleIdentifier ||
+    !appVersion ||
+    !buildVersion ||
+    !/^[1-9][0-9]*$/.test(buildVersion) ||
+    [bundleIdentifier, appVersion].some((value) => /\$\{|^[@?]/.test(value))
+  )
+    return null
+
   // one prebuild writes native.app.photoLibrary.addOnly as application meta-data
   // once the merger has combined the app and linked libraries. resource
   // references, placeholders and false stay uncertified like the Kotlin

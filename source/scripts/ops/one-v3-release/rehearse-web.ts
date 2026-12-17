@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { mkdir, rename, symlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { chromium, type Page } from '@playwright/test'
@@ -179,6 +179,38 @@ export async function createStarter(
     throw new Error(`the starter declares ${directDependencies.join(', ')}`)
   bun(app, ['run', 'check'], cliPrefix)
   return { app, one, cliPrefix }
+}
+
+// One's declarations under the strictest settings an app can choose, with the optional
+// props it forwards, which exactOptionalPropertyTypes refuses where they are declared `?: T`
+export async function checkStrictDeclarations(root: string, app: string) {
+  const strict = join(root, 'strict-types')
+  await mkdir(strict)
+  await symlink(join(app, 'node_modules'), join(strict, 'node_modules'))
+  await writeFile(
+    join(strict, 'tsconfig.json'),
+    JSON.stringify({
+      extends: 'one/tsconfig/app',
+      compilerOptions: { exactOptionalPropertyTypes: true, skipLibCheck: false },
+      include: ['index.tsx'],
+    }),
+  )
+  await writeFile(
+    join(strict, 'index.tsx'),
+    `import type { OneProjectOptions } from 'one'
+
+export type Options = OneProjectOptions
+
+export function Card(props: { onClick?: () => void; id?: string }) {
+  return (
+    <div onClick={props.onClick} id={props.id}>
+      card
+    </div>
+  )
+}
+`,
+  )
+  bun(strict, ['check', '--no-script', '--no-pretty', '--all', '-p', 'tsconfig.json'])
 }
 
 export async function verifyStarterWeb(app: string, cliPrefix: string) {

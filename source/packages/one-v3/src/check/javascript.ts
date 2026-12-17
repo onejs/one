@@ -65,7 +65,6 @@ const browserDocument = new Set([
   'createRange',
   'createTextNode',
   'createTreeWalker',
-  'defaultView',
   'domain',
   'execCommand',
   'exitFullscreen',

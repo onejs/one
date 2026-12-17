@@ -7,6 +7,9 @@
 
 namespace peach_box {
 
+bool strokeContains(double x, double y, double w, double h, const double* radii, double squircle,
+                    double width, double outset, bool ellipse);
+
 inline double doubleStripeWidth(double width) {
     return width < 3 ? width : std::round(width / 3);
 }

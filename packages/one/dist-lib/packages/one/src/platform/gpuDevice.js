@@ -1,1 +1,1 @@
-var n;function t(i){return n??=i.requestAdapter().then(async e=>{if(!e){n=void 0;return}let d=await e.requestDevice();return d.lost.then(()=>{n=void 0}),d}).catch(e=>{throw n=void 0,e})}export{t as gpuDevice};
+var n;function d(u){return n??=u.requestAdapter().then(async e=>{if(!e){n=void 0;return}let r=e.features.has("rg11b10ufloat-renderable")?["rg11b10ufloat-renderable"]:[],t=await e.requestDevice(r.length?{requiredFeatures:r}:void 0);return t.lost.then(()=>{n=void 0}),t}).catch(e=>{throw n=void 0,e})}export{d as gpuDevice};

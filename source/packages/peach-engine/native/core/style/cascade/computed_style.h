@@ -50,6 +50,7 @@ struct StyleHints {
   bool placeholder = false;
   bool placeholderMultiline = false;
   uint64_t svgPresentationMask = 0;
+  uint32_t svgPresentation = 0;
 
   bool operator==(const StyleHints&) const = default;
 };

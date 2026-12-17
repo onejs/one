@@ -16,6 +16,7 @@ void* peach_webgpu_import(Ref);
 Ref peach_webgpu_ref(const void*);
 void peach_webgpu_release(void*);
 WGPUTexture peach_webgpu_canvas_texture(const void*);
+bool __attribute__((import_name("peach_gpu_sameValue"))) sameValue(Ref, Ref);
 Ref __attribute__((import_name("peach_gpu_apply"))) apply(Ref, Ref, Ref);
 bool __attribute__((import_name("peach_gpu_setValue"))) setValue(Ref, Ref, Ref);
 bool __attribute__((import_name("peach_gpu_setIndex"))) setIndex(Ref, uint32_t, Ref);
@@ -30,10 +31,13 @@ void world_invoke(Ref);
 
 namespace {
 
-using Handle = std::unique_ptr<void, decltype(&peach_webgpu_release)>;
+struct Release {
+  void operator()(void* handle) const { peach_webgpu_release(handle); }
+};
+using Handle = std::unique_ptr<void, Release>;
 
 Handle retain(Ref value) {
-  return {peach_webgpu_import(value), peach_webgpu_release};
+  return Handle(peach_webgpu_import(value));
 }
 
 struct Object {
@@ -52,12 +56,31 @@ struct Object {
   bool absent() const { return world_absent(ref()); }
 
   template <typename T>
-  bool gpu(T& out, bool optional = false) const {
+  bool gpu(T& out, bool optional = false) && {
     if (absent()) return optional;
-    out = T::Acquire(static_cast<decltype(out.Get())>(peach_webgpu_import(ref())));
+    out = T::Acquire(static_cast<decltype(out.Get())>(handle.release()));
     return out != nullptr;
   }
 };
+
+// importing the same browser object twice gives it two native handles.
+// resolve shared bindings once at asset load so draw passes can compare handles.
+void shareBindings(RenderAssets& assets) {
+  const auto share = [](auto& binding, const auto& previous) {
+    if (binding && previous && sameValue(peach_webgpu_ref(binding.Get()), peach_webgpu_ref(previous.Get())))
+      binding = previous;
+  };
+  for (size_t i = 1; i < assets.meshes.size(); ++i)
+    share(assets.meshes[i].attrs, assets.meshes[i - 1].attrs);
+  for (size_t i = 1; i < assets.materials.size(); ++i) {
+    auto& material = assets.materials[i];
+    const auto& previous = assets.materials[i - 1];
+    share(material.scene, previous.scene);
+    share(material.reflection, previous.reflection);
+    for (size_t j = 0; j < material.shadowVariants.size(); ++j)
+      share(material.shadowVariants[j], previous.shadowVariants[j]);
+  }
+}
 
 using Rows = std::array<double, 9>;
 
@@ -87,17 +110,8 @@ struct Player {
   uint32_t ackedFrames = 0;
   bool waitingCapacity = false;
   double lastFrame = 0;
-  Handle context{nullptr, peach_webgpu_release};
-  Handle canvas{nullptr, peach_webgpu_release};
-  Handle port{nullptr, peach_webgpu_release};
-  Handle transfer{nullptr, peach_webgpu_release};
-  Handle post{nullptr, peach_webgpu_release};
-  Handle message{nullptr, peach_webgpu_release};
-  Handle transferList{nullptr, peach_webgpu_release};
-  Handle messageArgs{nullptr, peach_webgpu_release};
-  Handle bitmapKey{nullptr, peach_webgpu_release};
-  Handle emptyArgs{nullptr, peach_webgpu_release};
-  Handle inputWake{nullptr, peach_webgpu_release};
+  Handle context, canvas, port, transfer, post, message, transferList, messageArgs;
+  Handle bitmapKey, emptyArgs, inputWake;
 
   bool hasPendingWork() {
     return !assetRequests.empty() || (wakeOnStats && !stats.empty()) || interaction.hasPendingInput();
@@ -124,7 +138,7 @@ struct Player {
   }
 
   bool isRunning() const {
-    return (!onDemand && settings->speed > 0) || interaction.active();
+    return (!onDemand && settings->speed > 0) || interaction.hasCameraMotion();
   }
 
   bool hasPendingFrame() const {
@@ -211,6 +225,8 @@ EMSCRIPTEN_KEEPALIVE Player* peach_web_world_renderer(peach_world* world, const 
   if (!world || schemaWords != RenderSchema::words || !validSchema(schema, schemaWords) ||
       !shaderLength || !resources(Object(input), render))
     return nullptr;
+  render.directDraws = Object(input).get("directDraws").boolean();
+  shareBindings(render);
   const std::span<const uint32_t, RenderSchema::words> renderIds(schema, RenderSchema::words);
   const auto renderSchema = RenderSchema::fromIds(renderIds);
   const uint32_t interactionBase[]{renderSchema.transform, 0, renderSchema.hidden};
@@ -266,6 +282,7 @@ EMSCRIPTEN_KEEPALIVE size_t peach_web_world_snapshot(Player* player, uint32_t en
 EMSCRIPTEN_KEEPALIVE int peach_web_world_assets(Player* player, Ref input) {
   RenderAssets render;
   if (!player->renderer || !assets(Object(input), render)) return PEACH_E_INVALID;
+  shareBindings(render);
   player->renderer->updateResources(std::move(render));
   player->dirty = true;
   return PEACH_OK;
@@ -338,7 +355,6 @@ EMSCRIPTEN_KEEPALIVE void peach_web_world_browser_pointer(Player* player, peach_
     uint32_t id, double x, double y, double width, double height, double time, uint32_t type,
     int32_t button, uint32_t buttons) {
   player->interaction.pointer(phase, id, x, y, width, height, time, type, button, buttons);
-  player->dirty = true;
   player->wakeInput();
 }
 
@@ -348,7 +364,6 @@ EMSCRIPTEN_KEEPALIVE double peach_web_world_event(uint32_t owner, WebWorldOp op,
   switch (op) {
     case WebWorldOp::pointer:
       player->interaction.pointer(peach_pointer_phase(a), uint32_t(b), c, d, e, f, g);
-      player->dirty = true;
       player->wakeInput();
       break;
     case WebWorldOp::frame:

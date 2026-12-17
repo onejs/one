@@ -25,7 +25,7 @@ peach_status measureDetachedText(const TextMeasureEnvironment&, std::span<uint8_
 peach_status measureDetachedText(const TextMeasureEnvironment&, std::span<const uint8_t> style,
     std::string_view text, double width, double height, int lines, double leading, double ascent,
     bool reportLines, TextMeasureResultPtr& result, bool includeInk = false,
-    const double* scratchOptions = nullptr);
+    const double* scratchOptions = nullptr, bool allowFontScaling = true);
 double measureDetachedTextWidth(const TextMeasureEnvironment&, std::span<const peach_style_entry>,
                                 std::string_view text);
 peach_status measureSceneParagraph(peach_node, TextMeasureEnvironment, double width, int lines,

@@ -197,7 +197,10 @@ void hookChildren(void* user, int parent, const int32_t* children, size_t count)
     }
     if (!text) {
       core->cold[child].textAttachmentClipped = false;
-      if (peach_layout_owner(child) != parent) core->active->transformReparented.push_back(child);
+      if (peach_layout_owner(child) != parent) {
+        core->active->transformReparented.push_back(child);
+        cssProjectionSubtreeChanged(core, child);
+      }
     }
   }
   if (text) {
@@ -208,8 +211,10 @@ void hookChildren(void* user, int parent, const int32_t* children, size_t count)
   else peach_layout_children_input(0);
   const auto removed = peach_layout_sync_children(parent);
   const int32_t* detached = peach_layout_removed_children();
-  for (uint32_t index = 0; index < removed; ++index)
+  for (uint32_t index = 0; index < removed; ++index) {
     core->active->transformReparented.push_back(detached[index]);
+    cssProjectionSubtreeChanged(core, detached[index]);
+  }
   peach_scene_child_order_changed(parent);
   paintStyleChildren(core, parent, count);
 }
@@ -560,7 +565,7 @@ void applyStyle(peach_core* core, int slot, const StyleWrite& write,
       layersChanged(core, slot);
       if (peach_layout::usesCssLayout(slot)) {
         peach_scene_child_order_changed(slot);
-        core->active->cssPositionProjectionDirty = true;
+        cssProjectionSubtreeChanged(core, slot);
       }
       paintStyleDisplay(core, slot);
     }
@@ -2119,6 +2124,7 @@ extern "C" peach_status peach_surface_set_device(peach_core* core, peach_surface
       std::equal(std::begin(previous.corner_radii), std::end(previous.corner_radii), device->corner_radii);
   if (!sizeOnly)
     for (const int slot : core->active->textNodes) markTextDirty(core, slot);
+  const bool shrank = device->height < previous.height;
   core->active->device = *device;
   core->active->intersectionsDirty = true;
   valuesDevice(core);
@@ -2127,6 +2133,11 @@ extern "C" peach_status peach_surface_set_device(peach_core* core, peach_surface
   if (cssStyleRestyle(core)) applyLayout(core);
 #endif
   relayout(core);
+  // a keyboard that shortens the window leaves a focused native field inside the core's
+  // scrollers, which its host cannot scroll; chromium reveals the focused field on that resize
+  const int focused = core->active->focus.slot;
+  if (shrank && focused >= 0 && (core->cold[focused].focusFlags & PEACH_FOCUS_NATIVE))
+    revealNode(core, focused);
   return PEACH_OK;
 }
 extern "C" peach_status peach_surface_set_root(peach_core* core, peach_surface surface, peach_node root) {
@@ -3243,7 +3254,7 @@ struct CoreListHost final : peach::list::Host {
   }
   void rowBindChanged(int row, bool bound, bool pinChanged) override {
     if (std::exchange(core->cold[row].listRow, bound) != bound)
-      core->active->cssPositionProjectionDirty = true;
+      cssProjectionSubtreeChanged(core, row);
     if (pinChanged) {
       core->active->intersectionsDirty = true;
       layersChanged(core, row);

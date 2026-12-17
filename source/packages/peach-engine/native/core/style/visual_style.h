@@ -5,6 +5,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <iterator>
 #include <string_view>
 
 struct peach_style_entry;
@@ -16,6 +17,10 @@ struct DerivedStyleRecords;
 
 inline constexpr int kObjectFitNone = 4;
 inline constexpr int kUIKitBlendSourceAtop = PEACH_ENUM_mixBlendMode_COUNT;
+inline constexpr std::string_view kUIKitBlendNames[] = {
+    "source-atop", "clear", "copy", "source-in", "source-out",
+    "destination-over", "destination-in", "destination-atop", "xor"};
+inline constexpr int kUIKitBlendCount = kUIKitBlendSourceAtop + std::size(kUIKitBlendNames);
 
 inline int resizeModeForObjectFit(int objectFit, int noneMode) {
   constexpr int modes[] = {1, 0, 2, 1};

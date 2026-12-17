@@ -134,6 +134,12 @@ function loadedModuleNames(file: string, code: string): string[] {
     throw new Error(
       `${relative(REPO, file)} does not parse: ${parsed.errors[0]?.message}`,
     )
+  if (
+    parsed.comments.some(({ value }) =>
+      /^[#@]\s*sourceMappingURL\s*=/.test(value.trimStart()),
+    )
+  )
+    throw new Error(relative(REPO, file) + ' contains a source map directive')
   const names: string[] = []
   const literal = (node: unknown) => {
     if (isRecord(node) && node.type === 'Literal' && typeof node.value === 'string')
@@ -154,7 +160,7 @@ function loadedModuleNames(file: string, code: string): string[] {
 
 const MODULE_LOAD_CACHE_PATH = join(
   homedir(),
-  '.cache/contrast-tasks/private-package-leak-v1.json',
+  '.cache/contrast-tasks/private-package-leak-v2.json',
 )
 const MAX_MODULE_LOAD_CACHE_ENTRIES = 4096
 
@@ -214,15 +220,24 @@ function writeModuleLoadCache(additions: Map<string, string[]>): void {
 
 /** scan a package's built output (dist-cli/, dist-lib/) for
  *  imports/requires of private workspace packages. */
-export function findPrivatePackageLeaks(packageDir: string): Leak[] {
+export function findPrivatePackageLeaks(
+  packageDir: string,
+  packedFiles?: Iterable<string>,
+): Leak[] {
   packageDir = resolve(packageDir)
-  const self: unknown = JSON.parse(
-    readFileSync(join(packageDir, 'package.json'), 'utf8'),
-  ).name
+  const manifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'))
+  const self: unknown = manifest.name
+  const declared = new Set([
+    self,
+    ...Object.keys(manifest.dependencies ?? {}),
+    ...Object.keys(manifest.peerDependencies ?? {}),
+  ])
   // a package importing itself resolves to the published package
-  const privateNames = privateWorkspacePackages()
-    .map((pkg) => pkg.name)
-    .filter((name) => name !== self)
+  const privateNames = new Set(
+    privateWorkspacePackages()
+      .map((pkg) => pkg.name)
+      .filter((name) => name !== self),
+  )
   const requireOrigins = self === 'peachsim'
   const certified = new Map<string, Set<string>>()
   for (const directory of ['dist-cli', 'dist-lib']) {
@@ -261,51 +276,82 @@ export function findPrivatePackageLeaks(packageDir: string): Leak[] {
   const leaks: Leak[] = []
   let scannedFiles = 0
 
-  const walk = (dir: string) => {
-    const entries = readdirSync(dir, { withFileTypes: true })
-    for (const entry of entries) {
-      const full = join(dir, entry.name)
-      if (entry.isDirectory()) {
-        walk(full)
-        continue
-      }
-      if (!/\.(js|cjs|mjs)$/.test(entry.name)) continue
-      let code: string
-      try {
-        code = readFileSync(full, 'utf8')
-      } catch (error) {
-        // a concurrent build can remove a listed file before it is read; a removed file ships nothing.
-        if (isRecord(error) && error.code === 'ENOENT') continue
-        throw error
-      }
-      scannedFiles++
-      const digest = createHash('sha256').update(code).digest('hex')
-      if (requireOrigins && !certified.get(full)?.has(digest)) {
-        leaks.push({
-          file: relative(REPO, full),
-          packageName: 'uncertified bundle origin',
-        })
-      }
-      const cacheKey = `${extname(full)}:${digest}`
-      let names = moduleLoadCache.get(cacheKey)
-      if (!names) {
-        names = [...new Set(loadedModuleNames(full, code))]
-        moduleLoadCache.set(cacheKey, names)
-        newCacheEntries.set(cacheKey, names)
-      }
-      const referenced = new Set<string>()
-      for (const name of names) {
-        const pkg = privateNames.find((p) => name === p || name.startsWith(p + '/'))
-        if (pkg) referenced.add(pkg)
-      }
-      for (const name of referenced)
-        leaks.push({ file: relative(REPO, full), packageName: name })
+  const packed =
+    requireOrigins &&
+    (packedFiles !== undefined || packageDir !== join(REPO, 'packages/peachsim'))
+  const directories = packed ? ['.'] : ['dist-cli', 'dist-lib', 'dist-types']
+  const files =
+    packedFiles ??
+    directories.flatMap((dir) => {
+      const base = join(packageDir, dir)
+      if (!statSync(base, { throwIfNoEntry: false })?.isDirectory()) return []
+      return readdirSync(base, { recursive: true, withFileTypes: true })
+        .filter((entry) => !entry.isDirectory())
+        .map((entry) => relative(packageDir, join(entry.parentPath, entry.name)))
+    })
+  for (const file of files) {
+    const full = join(packageDir, file)
+    if (
+      requireOrigins &&
+      /\.(?:[cm]?tsx?|map)$/i.test(file) &&
+      !/\.d\.[cm]?ts$/i.test(file)
+    ) {
+      leaks.push({
+        file: relative(REPO, full),
+        packageName: file.endsWith('.map') ? 'source map' : 'implementation TypeScript',
+      })
+      continue
     }
-  }
-
-  for (const outDir of ['dist-cli', 'dist-lib']) {
-    const full = join(packageDir, outDir)
-    if (statSync(full, { throwIfNoEntry: false })?.isDirectory()) walk(full)
+    if (
+      packed &&
+      !/^(?:install\.(?:mjs|sh)|(?:package|runtime-companion)\.json|LICENSE|README\.md|dist-types\/.+\.d\.ts|skills\/.+\.md)$/.test(
+        file,
+      )
+    ) {
+      leaks.push({
+        file: relative(REPO, full),
+        packageName: 'private CLI or compiler artifact',
+      })
+      continue
+    }
+    if (!/\.[cm]?js$/.test(file)) continue
+    let code: string
+    try {
+      code = readFileSync(full, 'utf8')
+    } catch (error) {
+      // a concurrent build can remove a listed file before it is read; a removed file ships nothing.
+      if (isRecord(error) && error.code === 'ENOENT') continue
+      throw error
+    }
+    if (packed || file !== 'install.mjs') scannedFiles++
+    const digest = createHash('sha256').update(code).digest('hex')
+    if (requireOrigins && file !== 'install.mjs' && !certified.get(full)?.has(digest)) {
+      leaks.push({
+        file: relative(REPO, full),
+        packageName: 'uncertified bundle origin',
+      })
+    }
+    const cacheKey = `${extname(full)}:${digest}`
+    let names = moduleLoadCache.get(cacheKey)
+    if (!names) {
+      names = [...new Set(loadedModuleNames(full, code))]
+      moduleLoadCache.set(cacheKey, names)
+      newCacheEntries.set(cacheKey, names)
+    }
+    const referenced = new Set<string>()
+    for (const name of names) {
+      if (!name || /^[.#/]/.test(name) || name.startsWith('node:')) continue
+      const pkg = name.split('/', name.startsWith('@') ? 2 : 1).join('/')
+      if (privateNames.has(pkg)) referenced.add(pkg)
+      // a workspace link can hide a missing dependency even when that package is public.
+      else if (packed && !declared.has(pkg)) {
+        const link = join(REPO, 'node_modules', pkg)
+        if (existsSync(link) && !realpathSync(link).includes('/node_modules/'))
+          referenced.add(pkg)
+      }
+    }
+    for (const name of referenced)
+      leaks.push({ file: relative(REPO, full), packageName: name })
   }
   if (scannedFiles === 0) {
     throw new Error(`${relative(REPO, packageDir)} has no built JavaScript to scan`)
@@ -394,7 +440,7 @@ if (import.meta.main) {
         console.error(
           leak.packageName === 'uncertified bundle origin'
             ? `[private-package-leak] ${leak.file} has no matching bundle origin receipt`
-            : `[private-package-leak] ${leak.file} references private workspace package ${leak.packageName}`,
+            : `[private-package-leak] ${leak.file} failed the public package check (${leak.packageName})`,
         )
     }
     for (const [name, count] of counts) {

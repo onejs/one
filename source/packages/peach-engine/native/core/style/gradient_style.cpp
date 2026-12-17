@@ -185,6 +185,9 @@ struct GradientLayer {
   int meshRows = 0;
   int meshColumns = 0;
   bool meshSmoothsColors = true;
+  bool meshPerceptual = false;
+  std::array<float, 4> bounds{};
+  bool symbolBounds = false;
   bool meshHasBg = false;
   float meshBgLight[4]{0, 0, 0, 0};
   float meshBgDark[4]{0, 0, 0, 0};
@@ -1860,6 +1863,13 @@ bool appendLayer(GradientSlotRecord& rec, const StyleValue& item, bool caGradien
   const StyleValue& type = item.get(field("type"));
   const StyleValue& colorStops = item.get(field("colorStops"));
 
+  const auto setBounds = [&](GradientLayer& layer) {
+    const auto& bounds = item.get(field("bounds"));
+    layer.symbolBounds = bounds.is("symbol");
+    if (bounds.kind != StyleValue::kArray || bounds.items.size() != 4) return;
+    for (const auto& v : bounds.items) if (!v.finite()) return;
+    for (int i = 0; i < 4; ++i) layer.bounds[i] = bounds.items[i].number;
+  };
   if (type.is("mesh")) {
     const StyleValue& rowsValue = item.get(field("rows"));
     const StyleValue& columnsValue = item.get(field("columns"));
@@ -1877,7 +1887,17 @@ bool appendLayer(GradientSlotRecord& rec, const StyleValue& item, bool caGradien
     std::vector<double> mesh;
     const StyleValue& meshPoints = item.get(field("points"));
     if (meshPoints.kind == StyleValue::kArray) {
+      const auto& first = meshPoints.at(0);
+      const bool bezier = first.kind == StyleValue::kArray && first.items.size() == 10;
       for (const StyleValue& point : meshPoints.items) {
+        if (bezier) {
+          if (point.kind != StyleValue::kArray || point.items.size() != 10) return false;
+          for (const StyleValue& coordinate : point.items) {
+            if (!coordinate.isNumber() || !std::isfinite(coordinate.number)) return false;
+            mesh.push_back(coordinate.number);
+          }
+          continue;
+        }
         const StyleValue& x = point.record() ? point.get(field("x")) : point.at(0);
         const StyleValue& y = point.record() ? point.get(field("y")) : point.at(1);
         if (x.isNumber() && y.isNumber()) {
@@ -1888,6 +1908,8 @@ bool appendLayer(GradientSlotRecord& rec, const StyleValue& item, bool caGradien
     }
     for (const StyleValue& color : meshColors.items) colors.push_back(&color);
     rec.layers.push_back(layerFrom(in, colors, positions, mesh));
+    setBounds(rec.layers.back());
+    rec.layers.back().meshPerceptual = item.get(field("interpolation")).is("oklab");
     return true;
   }
 
@@ -2052,6 +2074,7 @@ bool appendLayer(GradientSlotRecord& rec, const StyleValue& item, bool caGradien
     }
   }
   rec.layers.push_back(layerFrom(in, colors, positions, {}));
+  setBounds(rec.layers.back());
   return true;
 }
 
@@ -2616,6 +2639,9 @@ static GradientPaint resolveGradientPaint(const GradientLayer& l, bool dark, dou
   paint.meshRows = l.meshRows;
   paint.meshColumns = l.meshColumns;
   paint.meshSmoothsColors = l.meshSmoothsColors;
+  paint.meshPerceptual = l.meshPerceptual;
+  paint.bounds = l.bounds;
+  paint.symbolBounds = l.symbolBounds;
   paint.meshHasBackground = l.meshHasBg;
   const float* background = dark ? l.meshBgDark : l.meshBgLight;
   for (int c = 0; c < 4; ++c) {

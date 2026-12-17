@@ -1,4 +1,7 @@
 #include "filter_ops.h"
+#include "paint_facts.h"
+#include "include/core/SkBlender.h"
+#include "include/core/SkPaint.h"
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +11,7 @@
 #include "include/core/SkColor.h"
 #include "include/core/SkColorFilter.h"
 #include "include/core/SkColorSpace.h"
+#include "include/core/SkData.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkSamplingOptions.h"
 #include "include/core/SkShader.h"
@@ -158,6 +162,50 @@ bool colorMatrix(const double* op, float out[20]) {
     return false;
 }
 
+sk_sp<SkColorFilter> canvasColorFilter(const double* op) {
+  switch (static_cast<int>(op[0])) {
+    case kGamma:
+      return op[1] == 1 ? SkColorFilters::SRGBToLinearGamma() : SkColorFilters::LinearToSRGBGamma();
+    case kAlphaMultiply:
+    case kAlphaThreshold: {
+      const SkColor4f color{float(op[1]), float(op[2]), float(op[3]), float(op[4])};
+      if (static_cast<int>(op[0]) == kAlphaMultiply)
+        return SkColorFilters::Blend(color, nullptr, SkBlendMode::kSrcIn);
+      const auto rgba = color.premul();
+      const float low = op[5], high = op[6];
+      static const auto effect = SkRuntimeEffect::MakeForColorFilter(SkString(R"(
+        uniform float2 limits;
+        uniform float4 tint;
+        half4 main(half4 c) {
+          return c.a >= limits.x && c.a <= limits.y ? half4(tint) : half4(0);
+        }
+      )")).effect;
+      const float values[] = {low, high, rgba.fR, rgba.fG, rgba.fB, rgba.fA};
+      return effect ? effect->makeColorFilter(SkData::MakeWithCopy(values, sizeof(values))) : nullptr;
+    }
+    case kPremultipliedMatrix: {
+      float matrix[20];
+      std::copy_n(op + 1, 20, matrix);
+      static const auto effect = SkRuntimeEffect::MakeForColorFilter(SkString(R"(
+        uniform float4 red, green, blue, alpha, bias;
+        half4 main(half4 c) {
+          float4 p = float4(c);
+          float4 result = float4(dot(red,p), dot(green,p), dot(blue,p), dot(alpha,p)) + bias;
+          float a = clamp(result.a, 0.0, 1.0);
+          return half4(clamp(result.rgb, 0.0, a), a);
+        }
+      )")).effect;
+      float values[20];
+      for (int row = 0; row < 4; ++row) {
+        std::copy_n(matrix + row * 5, 4, values + row * 4);
+        values[16 + row] = matrix[row * 5 + 4];
+      }
+      return effect ? effect->makeColorFilter(SkData::MakeWithCopy(values, sizeof(values))) : nullptr;
+    }
+    default: return nullptr;
+  }
+}
+
 SkRuntimeEffect* backdropBlurNormalizationEffect() {
     static const auto effect = SkRuntimeEffect::MakeForColorFilter(SkString(
             "half4 main(half4 c) { return c.a > 0.0 ? half4(c.rgb / c.a, 1.0) : half4(0.0); }"))
@@ -205,12 +253,38 @@ sk_sp<SkImageFilter> filter(const double* op, sk_sp<SkImageFilter> input, float 
             const SkColor4f color{static_cast<float>(op[4]), static_cast<float>(op[5]),
                                   static_cast<float>(op[6]), static_cast<float>(op[7])};
             const float x = static_cast<float>(op[1]), y = static_cast<float>(op[2]);
-            if (op[kDropShadowInset] != 0) {
-                const float innerSigma = static_cast<float>(std::max(0.0, op[3]));
-                auto blur = SkImageFilters::DropShadowOnly(x, y, innerSigma, innerSigma, SK_ColorWHITE, input);
-                auto tint = SkColorFilters::Blend(color, nullptr, SkBlendMode::kSrcOut);
-                auto shadow = SkImageFilters::ColorFilter(std::move(tint), std::move(blur));
-                return SkImageFilters::Blend(SkBlendMode::kSrcATop, std::move(input), std::move(shadow));
+            const auto options = static_cast<unsigned>(op[kDropShadowOptions]);
+            const auto flags = options & 0xffff;
+            const bool inner = op[kDropShadowInset] != 0;
+            if (inner || flags) {
+                const bool inverted = inner || (flags & 4);
+                const float alpha = 1 - float((options >> 16) & 255) / 255;
+                auto mask = input;
+                if (inverted && alpha > 0 && alpha < 1) {
+                    float matrix[20];
+                    scaled(matrix, 0, 0, 0, 1 / alpha);
+                    mask = SkImageFilters::ColorFilter(SkColorFilters::Matrix(matrix), input);
+                }
+                const float blur = inner ? 2 * sigma : sigma;
+                auto shadow = SkImageFilters::DropShadowOnly(x, y, blur, blur,
+                    inverted ? SkColors::kWhite : color, nullptr, mask);
+                if (inverted) {
+                    auto ink = color;
+                    ink.fA *= alpha;
+                    auto out = SkColorFilters::Blend(ink, nullptr, SkBlendMode::kSrcOut);
+                    shadow = SkImageFilters::ColorFilter(std::move(out), std::move(shadow));
+                }
+                if (inner) {
+                    if (alpha == 1)
+                        return SkImageFilters::Blend(SkBlendMode::kSrcATop, std::move(input), std::move(shadow));
+                    shadow = SkImageFilters::Blend(SkBlendMode::kSrcIn, std::move(mask), std::move(shadow));
+                } else if (flags & 2) return shadow;
+                else if (!(flags & 1)) std::swap(shadow, input);
+                if (!(flags >> 8) || !(flags & 1))
+                    return SkImageFilters::Blend(SkBlendMode::kSrcOver, std::move(input), std::move(shadow));
+                SkPaint paint;
+                if (!peach_paint::setViewBlend(paint, flags >> 8)) return nullptr;
+                return SkImageFilters::Blend(paint.refBlender(), std::move(input), std::move(shadow));
             }
             if (op[kDropShadowKnockout] != 0) {
                 // a shape style casts from the ink's alpha but excludes the filled silhouette.
@@ -223,6 +297,11 @@ sk_sp<SkImageFilter> filter(const double* op, sk_sp<SkImageFilter> input, float 
             }
             return SkImageFilters::DropShadow(x, y, sigma, sigma, color.toSkColor(), std::move(input));
         }
+        case kGamma:
+        case kAlphaMultiply:
+        case kAlphaThreshold:
+        case kPremultipliedMatrix:
+            return SkImageFilters::ColorFilter(canvasColorFilter(op), std::move(input));
         case kLuma:
             return SkImageFilters::ColorFilter(SkLumaColorFilter::Make(), std::move(input));
         case kMetal: {

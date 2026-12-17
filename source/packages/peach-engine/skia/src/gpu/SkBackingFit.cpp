@@ -23,6 +23,13 @@ SkISize GetApproxSize(SkISize size) {
 
         value = std::max(kMinApproxSize, value);
 
+#ifdef __EMSCRIPTEN__
+        // bound padding on large webgpu scratch textures while sharing nearby layer sizes.
+        if (value > 512) {
+            return (value + 255) & ~255;
+        }
+#endif
+
         if (SkIsPow2(value)) {
             return value;
         }

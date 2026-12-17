@@ -20,10 +20,12 @@ struct IndicatorPaint {
 bool indicatorPaint(int slot, IndicatorPaint& out);
 bool indicatorPromoted(int slot);
 void setIndicatorPromoted(int slot, bool promoted);
-void setIndicatorTracking(int slot, bool tracking);
+void setIndicatorPhase(int slot, bool tracking, bool animating);
 ChromePaint prepare_chrome(int slot, double now);
 using ChromeDamage = std::function<void(int, const peach_damage::Damage&)>;
 using ChromeIndicator = std::function<bool(int)>;
+void advanceIndicators(double now, const ChromeDamage& damage,
+                       const ChromeIndicator& indicator = nullptr);
 void advanceChrome(double now, double frameMs, const ChromeDamage& damage,
                    const ChromeIndicator& indicator = nullptr);
 bool prepare_chrome_at_rest(int slot, double now);

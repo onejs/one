@@ -38,7 +38,7 @@ const nativeAotPrelude = [
 
 const typeEdge = '\0type:'
 const esmKeywordValues = new Set(['null', 'true', 'false', 'undefined', 'void'])
-const emittedModulesVersion = 1
+const emittedModulesVersion = 2
 
 type EmittedModule = {
   key: string
@@ -713,6 +713,11 @@ export async function writeNativeAotGraph(
       } else {
         code.prepend(`/** @jsxImportSource ./${jsx} */\n`)
       }
+    }
+    if (file.endsWith('.d.ts')) {
+      await writeSource(file, code.toString())
+      emitted[file] = { key, map: '', files: written, jsx: jsxTargets }
+      continue
     }
     const sourceMap = code.generateMap({
       source: module.sourcePath ?? module.id,

@@ -2,6 +2,8 @@
 #include "../peach_core_closure.h"
 #import <UIKit/UIKit.h>
 #import <JavaScriptCore/JSObjectRef.h>
+#import <IOSurface/IOSurfaceRef.h>
+@protocol MTLSharedEvent;
 #import "PeachContainer.h"
 #include "../peach_core_mount.h"
 #include "../peach_core_css.h"
@@ -14,6 +16,13 @@
 @class PeachTableList;
 
 void PeachDiscardDetachedRasters(UIView* view);
+
+typedef NS_ENUM(NSInteger, PeachCapture) {
+  // the element was given a layer of its own; capture it on the next frame.
+  PeachCaptureNextFrame,
+  PeachCaptureNone,
+  PeachCaptureStarted,
+};
 
 typedef NS_ENUM(NSInteger, PeachScrollCommand) {
   PeachScrollCommandTo,
@@ -32,20 +41,19 @@ typedef NS_ENUM(NSInteger, PeachScrollCommand) {
 @property(nonatomic, readonly) BOOL hasNativeMotion;
 @property(nonatomic) uint32_t diagnosticReactMountBatch;
 - (void)skinRipple:(NSString*)source duration:(double)duration;
-- (JSValueRef)captureElement:(peach_node)node
-                     hasRect:(BOOL)hasRect
-                        rect:(CGRect)rect
-                maxDimension:(double)maxDimension
-                     context:(JSContextRef)context;
+// once started, `done` runs on main with the pixels, or a null surface when nothing was drawn.
+- (PeachCapture)captureElement:(peach_node)node
+                       hasRect:(BOOL)hasRect
+                          rect:(CGRect)rect
+                  maxDimension:(double)maxDimension
+                          done:(void (^)(IOSurfaceRef surface, id<MTLSharedEvent> event, uint64_t value, CGRect bounds))done;
 @property(nonatomic, readonly, getter=isUpdating) BOOL updating;
 @property(nonatomic, readonly) BOOL hasUnappliedPush;
 @property(nonatomic, readonly) NSUInteger registeredContainerCount;
 @property(nonatomic, readonly) BOOL hasPendingWork;
 - (BOOL)needsUpdateForCore:(peach_core*)core surface:(peach_surface)surface;
-// changes whenever a node can have gained, lost or moved its view
-@property(nonatomic, readonly) uint64_t gestureViewRevision;
+// visits each gesture node that gained, lost or moved its view since the last call
 - (void)consumeDirtyGestureNodes:(void (^)(peach_node node))visitor;
-- (void)clearDirtyGestureNodes;
 // changes whenever any safe-area consumer is added, removed or reconfigured
 @property(nonatomic, readonly) uint64_t safeAreaConsumerRevision;
 @property(nonatomic, weak) PeachText* text;

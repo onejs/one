@@ -25,7 +25,7 @@ typedef struct peach_mount_node {
   peach_rect frame;
   double opacity;
   double background[4];
-  const double* corner_radii;
+  double corner_radii[4];
   double color[4];
   double font_size;
   double font_weight;

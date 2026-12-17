@@ -75,29 +75,6 @@ WireResult frame(const Value& value) {
   } else result.set("input", session);
   return {std::move(result)};
 }
-WireResult semantics(const Value& value) {
-  if (value.kind != PEACH_SERVICE_ARRAY) return {{}, "Kotlin scene returned invalid semantics"};
-  auto result = Value::array();
-  for (const auto& node : value.items) {
-    const auto& parent = node.get("parent");
-    const auto& checked = node.get("checked");
-    if (node.kind != PEACH_SERVICE_OBJECT || node.get("id").kind != PEACH_SERVICE_NUMBER ||
-        (parent.kind != PEACH_SERVICE_NULL && parent.kind != PEACH_SERVICE_NUMBER) ||
-        node.get("className").kind != PEACH_SERVICE_TEXT ||
-        !fields(node, PEACH_SERVICE_BOOLEAN, {"clickable", "focusable", "focused", "enabled", "selected", "visible"}) ||
-        (checked.kind != PEACH_SERVICE_NULL && checked.kind != PEACH_SERVICE_BOOLEAN))
-      return {{}, "Kotlin scene returned an invalid semantics node"};
-    auto bounds = rect(node.get("bounds"));
-    if (bounds.error) return bounds;
-    if (bounds.value.kind == PEACH_SERVICE_NULL) return {{}, "Kotlin semantics node has no bounds"};
-    auto parsed = copy(node, {"id", "parent", "className", "clickable", "focusable", "focused", "enabled", "checked", "selected", "visible"});
-    for (auto key : {"role", "text", "contentDescription", "testTag"})
-      parsed.set(key, node.get(key).kind == PEACH_SERVICE_TEXT ? node.get(key) : Value::null());
-    parsed.set("bounds", std::move(bounds.value));
-    result.items.push_back(std::move(parsed));
-  }
-  return {std::move(result)};
-}
 }
 WireResult readWireContract(WireContract contract, const Value& value) {
   switch (contract) {
@@ -148,7 +125,7 @@ WireResult readWireContract(WireContract contract, const Value& value) {
     }
     case WireContract::KotlinInput: return input(value);
     case WireContract::KotlinFrame: return frame(value);
-    case WireContract::KotlinSemantics: return semantics(value);
+    case WireContract::KotlinSemantics: return readKotlinSemantics(value);
   }
   return {{}, "unknown wire contract"};
 }

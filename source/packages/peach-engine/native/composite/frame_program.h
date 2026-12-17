@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -956,7 +957,10 @@ class FrameProgram {
       const uint32_t whole = static_cast<uint32_t>(std::max(1.0, size));
       return std::min(limit, (whole + kPoolBucket - 1) / kPoolBucket * kPoolBucket);
     };
-    const uint32_t w = bucket(r - l, width), h = bucket(b - t, height);
+    uint32_t w = bucket(r - l, width), h = bucket(b - t, height);
+    // a sliding screen exposes a different strip each frame. grow only its moving axis geometrically.
+    if (h == height) w = std::min(width, std::bit_ceil(w));
+    else if (w == width) h = std::min(height, std::bit_ceil(h));
     return take(w, h, std::min(static_cast<uint32_t>(l), width - w), std::min(static_cast<uint32_t>(t), height - h));
   }
 

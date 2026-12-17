@@ -40,12 +40,18 @@ export function startBrowserScene(
   resources: Resources,
   frameDue: (time: number) => boolean,
 ) {
+  // webkit can drop entire batches of indexed indirect draws. compact them in wasm.
+  const { userAgent } = navigator
+  const directDraws =
+    /\bAppleWebKit\//.test(userAgent) &&
+    !/\b(?:Chrome|HeadlessChrome|Chromium)\//.test(userAgent)
+  const browserResources = directDraws ? { ...resources, directDraws } : resources
   return host.renderer(
     { canvas, context },
     world.attachNativeWorld(host.create),
     shader,
     schema,
-    resources,
+    browserResources,
     (owner) => {
       const listeners = new AbortController()
       const releaseBounds = observeBounds(canvas)

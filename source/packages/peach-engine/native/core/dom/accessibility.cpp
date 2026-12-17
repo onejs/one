@@ -189,6 +189,17 @@ peach_status accessibilityRead(const AccessibilityHost& host, int slot, peach_ac
   }
   const auto& bytes = host.accessibility(slot);
   wire::decodeRecord(bytes.data(), bytes.size(), out);
+  // a cell takes its row's aria-rowindex, up to the grid
+  if (out->column_index && !out->row_index)
+    for (int ancestor = host.parent(slot); ancestor >= 0; ancestor = host.parent(ancestor)) {
+      peach_accessibility_record row{};
+      const auto& rowBytes = host.accessibility(ancestor);
+      wire::decodeRecord(rowBytes.data(), rowBytes.size(), &row);
+      if (row.row_index || row.row_count || row.column_count) {
+        out->row_index = row.row_index;
+        break;
+      }
+    }
   return PEACH_OK;
 }
 

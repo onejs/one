@@ -130,7 +130,8 @@ static bool PeachNeedsAccessibilityView(const peach_accessibility_record& record
   return (record.flags & ~passiveFlags) ||
     record.role || record.identifier.len || record.label.len || record.hint.len ||
     record.value.len || record.language.len || record.large_content_title.len || record.native_id.len ||
-    record.has_range || record.action_count || record.container || record.order_count;
+    record.has_range || record.action_count || record.container || record.order_count ||
+    record.row_index || record.column_index;
 }
 
 static bool PeachMayHavePassiveLeafBacking(peach_node_kind kind) {
@@ -705,7 +706,7 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   bool _restoredWrapperHost;
   std::unordered_set<peach_node> _dirtyAttachments;
   std::vector<peach_node> _dirtyContextMenus;
-  NSSet<NSNumber*>* _gestureNodes;
+  uint64_t _gestureNodesRevision;
   std::unordered_set<peach_node> _gestureNodeSet;
   std::unordered_set<peach_node> _dirtyGestureNodes;
   std::unordered_set<peach_node> _attachments;
@@ -713,7 +714,6 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   NSMutableDictionary<NSNumber*, PeachContextMenu*>* _contextMenuInteractions;
   // zoom sources with no view of their own, keyed by the child node whose view they mark
   NSMutableDictionary<NSNumber*, PeachZoomMarker*>* _zoomInteractions;
-  uint64_t _gestureViewRevision;
   NSMutableDictionary<NSNumber*, OneNativeSwitchView*>* _controls;
   NSMutableDictionary<NSNumber*, UIActivityIndicatorView*>* _indicators;
 #if ONE_GROUP_WEB
@@ -871,25 +871,18 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   const uint32_t layer = peach_layers_id(node);
   return layer / 2 < _layerChanges.size() && _layerChanges[layer / 2] != PeachLayerUpdate::Unchanged;
 }
-- (uint64_t)gestureViewRevision { return _gestureViewRevision; }
 - (void)consumeDirtyGestureNodes:(void (^)(peach_node node))visitor {
   if (_dirtyGestureNodes.empty()) return;
   std::unordered_set<peach_node> dirty;
   dirty.swap(_dirtyGestureNodes);
   for (const peach_node node : dirty) visitor(node);
 }
-- (void)clearDirtyGestureNodes {
-  _dirtyGestureNodes.clear();
-}
 
 - (void)setMountedView:(UIView*)view forEntry:(MountedNode&)entry {
   if (entry.view == view) return;
   entry.view = view;
   _viewsMutated = YES;
-  if (_gestureNodeSet.contains(entry.handle)) {
-    ++_gestureViewRevision;
-    _dirtyGestureNodes.insert(entry.handle);
-  }
+  if (_gestureNodeSet.contains(entry.handle)) _dirtyGestureNodes.insert(entry.handle);
 }
 
 - (NSString*)imageZoomSource:(peach_node)node {
@@ -1414,17 +1407,18 @@ static bool PeachScrollCanPrepareListRow(PeachScrollView* scroll, CGRect extent,
   _requestFrame();
 }
 
-- (JSValueRef)captureElement:(peach_node)node
-                     hasRect:(BOOL)hasRect
-                        rect:(CGRect)rect
-                maxDimension:(double)maxDimension
-                     context:(JSContextRef)context {
+- (PeachCapture)captureElement:(peach_node)node
+                       hasRect:(BOOL)hasRect
+                          rect:(CGRect)rect
+                  maxDimension:(double)maxDimension
+                          done:(void (^)(IOSurfaceRef surface, id<MTLSharedEvent> event, uint64_t value, CGRect bounds))done {
 #if PEACH_NATIVE_WEBGPU
-  if (!_gpu || !_core) return JSValueMakeNull(context);
+  if (!_gpu || !_core) return PeachCaptureNone;
   peach_mount_node record;
   const auto& entry = _mounted[node];
   const auto id = peach_layers_id(node);
-  if (peach_layers_node(_core, id, &record) != PEACH_OK || record.node != node) return JSValueMakeNull(context);
+  if (peach_layers_node(_core, id, &record) != PEACH_OK || record.node != node)
+    return PeachCaptureNone;
   // an elided, flattened, or non-stacking element can paint into an ancestor or hoist positioned
   // descendants out of its layer; promote it to an attached capture host and retry next frame.
   const int slot = int((id - 2) / 2);
@@ -1437,14 +1431,14 @@ static bool PeachScrollCanPrepareListRow(PeachScrollView* scroll, CGRect extent,
     peach_core_impl::layersSetPlatformFact(_core, node, peach_core_impl::LayerPlatformFact::capture, true);
     _dirtyAttachments.insert(node);
     if (!_updating) {
-      if ([self update:_core surface:_surface reason:"capture"] != PEACH_OK) return JSValueMakeNull(context);
+      if ([self update:_core surface:_surface reason:"capture"] != PEACH_OK) return PeachCaptureNone;
     } else {
       if (_requestFrame) _requestFrame();
-      return JSValueMakeUndefined(context);
+      return PeachCaptureNextFrame;
     }
   }
   CALayer* layer = _mounted[node].backing;
-  if (!layer) return JSValueMakeNull(context);
+  if (!layer) return PeachCaptureNone;
   UIWindow* window = nil;
   for (CALayer* cur = layer; cur; cur = cur.superlayer) {
     if ([cur.delegate isKindOfClass:UIWindow.class]) {
@@ -1452,12 +1446,12 @@ static bool PeachScrollCanPrepareListRow(PeachScrollView* scroll, CGRect extent,
       break;
     }
   }
-  if (!window) return JSValueMakeNull(context);
+  if (!window) return PeachCaptureNone;
   return [_gpu captureLayer:layer localRect:hasRect ? rect : layer.bounds window:window
-               maxDimension:maxDimension context:context];
+               maxDimension:maxDimension done:done] ? PeachCaptureStarted : PeachCaptureNone;
 #else
-  (void)node; (void)hasRect; (void)rect; (void)maxDimension;
-  return JSValueMakeNull(context);
+  (void)node; (void)hasRect; (void)rect; (void)maxDimension; (void)done;
+  return PeachCaptureNone;
 #endif
 }
 
@@ -1727,7 +1721,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
 #ifndef PEACH_NO_CSS_CASCADE
   if (_cssControlsConfigured || peach_css_generation(core) != _cssGeneration) return YES;
 #endif
-  return [self.gestures nodes] != _gestureNodes;
+  return [self.gestures changedSinceGestureNodes:_gestureNodesRevision];
 }
 
 - (void)shaderUniforms:(peach_node)node bytes:(const void*)bytes size:(size_t)size {
@@ -4454,20 +4448,11 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   peach_core_impl::layersSetAccessibilityClient(core, surface, _accessibilityClientAttached);
   [self updateVirtualViews];
   [self.gestures attachInput:_root];
-  NSSet<NSNumber*>* gestureNodes = [self.gestures nodes];
-  if (_gestureNodes != gestureNodes) {
-    std::unordered_set<peach_node> nextGestures;
-    nextGestures.reserve(gestureNodes.count);
-    for (NSNumber* node in gestureNodes) {
-      const peach_node handle = node.unsignedLongLongValue;
-      nextGestures.insert(handle);
-      if (!_gestureNodeSet.contains(handle)) _dirtyAttachments.insert(handle);
-    }
-    for (const peach_node handle : _gestureNodeSet)
-      if (!nextGestures.contains(handle)) _dirtyAttachments.insert(handle);
-    _gestureNodes = gestureNodes;
-    _gestureNodeSet = std::move(nextGestures);
-  }
+  _gestureNodesRevision = [self.gestures gestureNodesSince:_gestureNodesRevision
+                                                      visit:^(peach_node node, BOOL member) {
+    if (member ? self->_gestureNodeSet.insert(node).second : self->_gestureNodeSet.erase(node) > 0)
+      self->_dirtyAttachments.insert(node);
+  }];
   struct Changes {
     PeachMount* owner;
     std::vector<PeachLayerUpdate>& kinds;

@@ -7,8 +7,12 @@
 #include "../core/core.h"
 #include "../mount/stream.h"
 #include "../style/outline_style.h"
+#include "../style/shadow_style.h"
 #include "../../native/composite/layer_types.h"
+#include "../../native/core/resources.h"
 #include "../../native/core/vector/picture.h"
+#include "../../native/paint/svg_image.h"
+#include "../../native/paint/walk_order.h"
 #include "../../native/scene_table.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
@@ -171,10 +175,27 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_dev_peach_core_PeachBackground_re
     words.push_back((core->table->integers(slot)[peach_scene::kPaintBits] >> peach_scene::kPaintBorderStyleShift) &
         peach_scene::kPaintBorderStyleMask);
   }
+  const auto& boxes = peach_core_impl::shadowStyleBoxes(core->shadowStyles, core, slot);
+  for (auto box = boxes.rbegin(); box != boxes.rend(); ++box) {
+    if (box->inset) continue;
+    const auto* color = core->active->device.dark ? box->dark : box->light;
+    words.insert(words.end(), {double(peach_composite::kPaintBoxShadowItem), 9, box->offsetX, box->offsetY,
+        box->blur / 2, box->spread, color[0], color[1], color[2], color[3], 0});
+  }
   if (words.empty()) return nullptr;
   const auto result = env->NewDoubleArray(words.size());
   if (result) env->SetDoubleArrayRegion(result, 0, words.size(), words.data());
   return result;
+}
+
+// the standard deviation of the filter's first blur, 0 without one
+extern "C" JNIEXPORT jdouble JNICALL Java_dev_peach_core_PeachBackground_blur(
+    JNIEnv*, jclass, jlong handle, jlong node) {
+  auto* core = reinterpret_cast<peach_core*>(handle);
+  const peach_core_impl::SurfaceScope scope(core, static_cast<peach_node>(node));
+  const int slot = peach_core_impl::slotOf(core, node);
+  if (slot < 0 || !scope) return 0;
+  return peach_paint::cssFilterBlur(slot);
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachVector_raster(
@@ -209,13 +230,44 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachVector_raster(
   return rendered ? static_cast<jlong>(revision) : previous;
 }
 
+extern "C" JNIEXPORT jintArray JNICALL Java_dev_peach_core_PeachVector_imageSize(
+    JNIEnv* env, jclass, jlong handle, jint image) {
+  const auto* resource = peach_core_impl::resourceOf(reinterpret_cast<peach_core*>(handle),
+      static_cast<peach_resource>(image));
+  if (!resource || !resource->svg) return nullptr;
+  const jint size[2]{static_cast<jint>(resource->width), static_cast<jint>(resource->height)};
+  const auto result = env->NewIntArray(2);
+  if (result) env->SetIntArrayRegion(result, 0, 2, size);
+  return result;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachVector_rasterImage(
+    JNIEnv* env, jclass, jlong handle, jint image, jobject bitmap) {
+  const auto* resource = peach_core_impl::resourceOf(reinterpret_cast<peach_core*>(handle),
+      static_cast<peach_resource>(image));
+  AndroidBitmapInfo bitmapInfo{};
+  void* pixels = nullptr;
+  if (!resource || !resource->svg || !(resource->width > 0) ||
+      AndroidBitmap_getInfo(env, bitmap, &bitmapInfo) != ANDROID_BITMAP_RESULT_SUCCESS ||
+      bitmapInfo.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return JNI_FALSE;
+  const auto raster = resource->svg->raster(SkSize::Make(resource->width, resource->height),
+      bitmapInfo.width / resource->width);
+  if (!raster || AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS)
+    return JNI_FALSE;
+  const auto info = SkImageInfo::Make(bitmapInfo.width, bitmapInfo.height, kRGBA_8888_SkColorType,
+      kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
+  const bool read = raster->readPixels(nullptr, info, pixels, bitmapInfo.stride, 0, 0);
+  AndroidBitmap_unlockPixels(env, bitmap);
+  return read;
+}
+
 extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachAccessibility_read(
     JNIEnv* env, jclass, jlong handle, jlong node) {
   auto* core = reinterpret_cast<peach_core*>(handle);
   peach_accessibility_record record{};
   if (peach_accessibility_read(core, node, &record) != PEACH_OK) return nullptr;
   const auto type = env->FindClass("dev/peach/core/PeachAccessibility$Description");
-  const auto init = env->GetMethodID(type, "<init>", "(II[[B[F[J)V");
+  const auto init = env->GetMethodID(type, "<init>", "(II[[B[F[J[I)V");
   const auto byteArray = env->FindClass("[B");
   const auto fields = env->NewObjectArray(5 + 2 * record.action_count, byteArray, nullptr);
   env->DeleteLocalRef(byteArray);
@@ -272,8 +324,16 @@ extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachAccessibility_read
     const std::vector<jlong> labelsAsLongs(handles.begin(), handles.end());
     env->SetLongArrayRegion(labels, 0, labelsAsLongs.size(), labelsAsLongs.data());
   }
-  const auto result = env->ExceptionCheck() ? nullptr :
-      env->NewObject(type, init, static_cast<jint>(record.flags), static_cast<jint>(record.role), fields, range, labels);
+  const auto grid = env->NewIntArray(4);
+  if (grid) {
+    const jint values[] = {record.row_count, record.column_count, static_cast<jint>(record.row_index),
+        static_cast<jint>(record.column_index)};
+    env->SetIntArrayRegion(grid, 0, 4, values);
+  }
+  const auto result = env->ExceptionCheck() || !grid ? nullptr :
+      env->NewObject(type, init, static_cast<jint>(record.flags), static_cast<jint>(record.role), fields, range,
+          labels, grid);
+  if (grid) env->DeleteLocalRef(grid);
   if (range) env->DeleteLocalRef(range);
   if (labels) env->DeleteLocalRef(labels);
   env->DeleteLocalRef(fields);

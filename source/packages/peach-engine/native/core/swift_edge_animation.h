@@ -19,6 +19,37 @@ using peach_uikit::Animation;
 using peach_uikit::AnimationCurve;
 using peach_uikit::RepeatAnimation;
 
+inline bool validCurve(const Animation& animation) {
+  if (!std::isfinite(animation.delaySeconds) || animation.delaySeconds < 0) return false;
+  for (const double value : animation.parameters)
+    if (!std::isfinite(value)) return false;
+  switch (animation.curve) {
+    case AnimationCurve::cubicBezier:
+      return std::isfinite(animation.durationSeconds) && animation.durationSeconds >= 0 &&
+          animation.parameters[0] >= 0 && animation.parameters[0] <= 1 &&
+          animation.parameters[2] >= 0 && animation.parameters[2] <= 1;
+    case AnimationCurve::circularIn:
+    case AnimationCurve::circularOut:
+    case AnimationCurve::circularInOut:
+      return std::isfinite(animation.durationSeconds) && animation.durationSeconds >= 0 &&
+          animation.parameters[0] == 0 && animation.parameters[1] == 0 &&
+          animation.parameters[2] == 0 && animation.parameters[3] == 0;
+    case AnimationCurve::spring:
+    case AnimationCurve::fluidSpring:
+      return animation.parameters[0] > 0 && animation.parameters[1] > 0 &&
+          animation.parameters[2] >= 0 &&
+          (animation.curve == AnimationCurve::spring || animation.parameters[3] == 0);
+  }
+  return false;
+}
+
+inline double sampleCircular(AnimationCurve curve, double x) {
+  const auto arc = [](double t) { return std::sqrt(std::max(0.0, 1 - t * t)); };
+  if (curve == AnimationCurve::circularIn) return 1 - arc(x);
+  if (curve == AnimationCurve::circularOut) return arc(1 - x);
+  return x < 0.5 ? (1 - arc(2 * x)) / 2 : (1 + arc(2 - 2 * x)) / 2;
+}
+
 // one leg's drive: a timing curve over its duration, or a react native
 // spring stepped frame by frame (the Kit driver's Animated.spring)
 class Motion {
@@ -31,7 +62,7 @@ class Motion {
         duration_(repeat.base.durationSeconds * 1000), repeatCount_(repeat.repeatCount),
         autoreverses_(repeat.autoreverses != 0) {
     for (int at = 0; at < 4; ++at) points_[at] = repeat.base.parameters[at];
-    if (curve_ == AnimationCurve::cubicBezier) return;
+    if (isTiming()) return;
     spring_.mass = repeat.base.parameters[0];
     spring_.stiffness = repeat.base.parameters[1];
     spring_.damping = repeat.base.parameters[2];
@@ -73,8 +104,8 @@ class Motion {
       if (now < *start_) return;
     }
     if (now < *start_) return;
-    if (curve_ == AnimationCurve::cubicBezier) {
-      stepBezier(now);
+    if (isTiming()) {
+      stepTiming(now);
       return;
     }
     if (curve_ == AnimationCurve::fluidSpring) {
@@ -108,7 +139,17 @@ class Motion {
   }
 
  private:
-  void stepBezier(double now) {
+  bool isTiming() const {
+    return curve_ != AnimationCurve::spring && curve_ != AnimationCurve::fluidSpring;
+  }
+
+  double sampleTiming(double x) const {
+    if (curve_ == AnimationCurve::cubicBezier)
+      return peach_motion::sampleCubicBezierEasing(x, points_[0], points_[1], points_[2], points_[3]);
+    return sampleCircular(curve_, x);
+  }
+
+  void stepTiming(double now) {
     const double elapsed = now - *start_;
     const bool repeating = infinite() || repeatCount_ > 1 || autoreverses_;
     if (duration_ <= 0) {
@@ -123,8 +164,7 @@ class Motion {
         done_ = true;
         return;
       }
-      value_ = originFrom_ + (originTo_ - originFrom_) *
-          peach_motion::sampleCubicBezierEasing(x, points_[0], points_[1], points_[2], points_[3]);
+      value_ = originFrom_ + (originTo_ - originFrom_) * sampleTiming(x);
       return;
     }
     constexpr double kEps = 1e-6;
@@ -151,8 +191,7 @@ class Motion {
         return;
       }
       const double x = std::min(1.0, inStride / duration_);
-      value_ = originFrom_ + (originTo_ - originFrom_) *
-          peach_motion::sampleCubicBezierEasing(x, points_[0], points_[1], points_[2], points_[3]);
+      value_ = originFrom_ + (originTo_ - originFrom_) * sampleTiming(x);
       return;
     }
     const double cycle = 2 * duration_ + delay_;
@@ -168,12 +207,10 @@ class Motion {
     const double inCycle = std::fmod(elapsed, cycle);
     if (inCycle <= duration_ + kEps) {
       const double x = std::min(1.0, inCycle / duration_);
-      value_ = originFrom_ + (originTo_ - originFrom_) *
-          peach_motion::sampleCubicBezierEasing(x, points_[0], points_[1], points_[2], points_[3]);
+      value_ = originFrom_ + (originTo_ - originFrom_) * sampleTiming(x);
     } else if (inCycle <= 2 * duration_ + kEps) {
       const double x = std::min(1.0, (inCycle - duration_) / duration_);
-      value_ = originTo_ + (originFrom_ - originTo_) *
-          peach_motion::sampleCubicBezierEasing(x, points_[0], points_[1], points_[2], points_[3]);
+      value_ = originTo_ + (originFrom_ - originTo_) * sampleTiming(x);
     } else {
       value_ = originFrom_;
     }
@@ -341,9 +378,12 @@ peach_status select(peach_node node, const RepeatAnimation& animation);
 // presence rests, for the guest to release it
 struct PresenceTransform {
   double x = 0, y = 0, scale = 1, anchorX = .5, anchorY = .5;
-  uint32_t relative = 0, reserved = 0;
+  static constexpr uint32_t kRelative = 1, kScalesTranslation = 2;
+  uint32_t flags = 0;
+  float blur = 0;
 
-  bool active() const { return x != 0 || y != 0 || scale != 1; }
+  bool transformed() const { return x != 0 || y != 0 || scale != 1; }
+  bool active() const { return transformed() || blur != 0; }
   bool operator==(const PresenceTransform&) const = default;
 };
 

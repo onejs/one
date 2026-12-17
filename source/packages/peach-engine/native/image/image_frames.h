@@ -20,7 +20,7 @@ std::string requestIdentity(std::string_view uri, std::string_view sourceKey);
 const std::vector<uint8_t>* readEncodedBytes(const std::string& key);
 const std::vector<uint8_t>* peekEncodedBytes(const std::string& key);
 void replaceEncodedBytes(const std::string& key, const uint8_t* data, size_t size);
-void dropEncodedBytes(const std::string* key);
+void eraseEncoded(const std::string& key);
 
 void recordEncodedBytes(const std::string& key, const uint8_t* data, size_t size);
 const std::vector<uint8_t>* recordedEncodedBytes(const std::string& key);

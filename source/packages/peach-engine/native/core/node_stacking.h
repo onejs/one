@@ -5,6 +5,7 @@
 #include <vector>
 namespace peach_node_stacking {
 std::vector<peach_node> mounted(peach_node node);
+bool formsView(peach_node node);
 int hostSlot(int slot);
 void unlink(peach_node node);
 void publish(peach_node node);

@@ -1,5 +1,5 @@
-// host-wide admission for playwright chromium launches. every launcher on a
-// machine (agents' probes, simulator hosts, captures, tests) shares one queue,
+// host-wide admission for our own playwright chromium launches. every reaped
+// launcher on a machine (agents' probes, captures, tests) shares one queue,
 // so a burst of sessions waits its turn instead of piling GPU chromes onto the
 // box until it swap-thrashes. queue waits belong to the caller's run budget,
 // before capture startup deadlines, and must be cancelled with that caller.
@@ -10,15 +10,8 @@
 // tickets ordered by creation time. a ticket is released when the browser
 // closes or the process exits; a ticket whose process died (SIGKILL) is pruned
 // by the next waiter. the ranking is a fair FIFO without a lock: tickets only
-// ever leave from ahead of a waiter, never cut in front of it. the simulator bridge
-// reads the same queue to free an idle sim's slot only while a launch waits.
-//
-// long-lived service holders (demo boards, which keep a browser per tile for
-// hours) take `-svc-` tickets by running with PEACH_CHROMIUM_CLASS=service. at
-// most two thirds of the limit can be held by services, and a service waiting
-// beyond that cap is invisible to builds, so a board can never take more than
-// its share and short builds always keep the remaining third plus anything
-// the boards leave idle.
+// ever leave from ahead of a waiter, never cut in front of it. peach simulator
+// hosts take no ticket: how many simulators to run is the user's call.
 //
 // self-contained on purpose: packages/peach-engine/src/playwright-sim-host.ts
 // inlines both functions into its CJS source with toString(), so they take node
@@ -42,10 +35,8 @@ export type ChromiumAdmissionDeps = ChromiumQueueDeps & {
 export type ChromiumQueue = {
   dir: string
   limit: number
-  // admissible tickets in creation order: the first `limit` hold slots, the
-  // rest wait. services beyond their cap are in `capped`, not here
+  // tickets in creation order: the first `limit` hold slots, the rest wait
   tickets: string[]
-  capped: string[]
 }
 
 // a replay that reserves builder cores reserves this many per Linux browser
@@ -151,16 +142,7 @@ export function readChromiumQueue(
         ? -1
         : 1,
   )
-  // services past the cap queue among themselves and take no part in ranking
-  const serviceLimit = Math.floor((limit * 2) / 3)
-  const capped: string[] = []
-  let services = 0
-  const admissible = tickets.filter(({ entry }) => {
-    if (!/^\d+-\d+-svc-/.test(entry) || ++services <= serviceLimit) return true
-    capped.push(entry)
-    return false
-  })
-  return { dir, limit, tickets: admissible.map((t) => t.entry), capped }
+  return { dir, limit, tickets: tickets.map((t) => t.entry) }
 }
 
 export async function acquireChromiumAdmission(
@@ -171,8 +153,7 @@ export async function acquireChromiumAdmission(
   const queuedAt = Date.now()
   const verified = new Map<string, boolean>()
   const startedAt = Math.round(Date.now() / 1000 - process.uptime())
-  const service = process.env.PEACH_CHROMIUM_CLASS === 'service'
-  const name = `${process.pid}-${startedAt}-${service ? 'svc-' : ''}${Math.random().toString(36).slice(2, 10)}`
+  const name = `${process.pid}-${startedAt}-${Math.random().toString(36).slice(2, 10)}`
   const ticket = path.join(readQueue(deps, verified, name).dir, name)
   fs.closeSync(fs.openSync(ticket, 'wx'))
   let released = false
@@ -191,9 +172,9 @@ export async function acquireChromiumAdmission(
   try {
     while (true) {
       signal?.throwIfAborted()
-      const { limit, tickets, capped } = readQueue(deps, verified, name)
+      const { limit, tickets } = readQueue(deps, verified, name)
       const rank = tickets.indexOf(name)
-      if (rank < 0 && !capped.includes(name)) {
+      if (rank < 0) {
         throw new Error(`[chromium-admission] ${label}: reservation disappeared`)
       }
       if (rank >= 0 && rank < limit) {

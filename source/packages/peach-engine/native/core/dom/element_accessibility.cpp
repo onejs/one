@@ -179,6 +179,8 @@ constexpr std::string_view kMultiselect = "grid listbox tablist tree treegrid";
 constexpr std::string_view kPositioned =
     "article associationlistitem comment listitem menuitem menuitemcheckbox menuitemradio option "
     "radio row tab treeitem";
+constexpr std::string_view kGrid = "grid table treegrid";
+constexpr std::string_view kGridCell = "cell columnheader gridcell rowheader";
 constexpr std::string_view kCheckable =
     "checkbox menuitemcheckbox menuitemradio option radio switch treeitem";
 constexpr std::string_view kSelectable = "columnheader gridcell option row rowheader tab treeitem";
@@ -258,6 +260,8 @@ struct Record {
        hasNativeID = false;
   uint32_t htmlLabel = 0, states = 0, level = 0, relevant = 0, positionInSet = 0;
   int32_t setSize = 0;
+  // aria-rowcount, aria-colcount, aria-rowindex, aria-colindex
+  std::array<int32_t, 4> grid{};
   bool hasSetSize = false, hasPosition = false, hasRelevant = false, hasLevel = false;
   // disabled, selected, required, invalid, readOnly, multiselectable, atomic, busy
   std::array<std::optional<bool>, 8> booleans;
@@ -269,6 +273,7 @@ struct Record {
 std::vector<uint8_t> encode(const Record& r) {
   namespace wire = peach::accessibility::wire;
   const bool semantic = r.hasSemanticRole || r.htmlLabel || r.hasSetSize || r.hasPosition ||
+      std::ranges::any_of(r.grid, [](int32_t value) { return value != 0; }) ||
       r.hasRelevant || r.liveOff || !r.related[3].empty() || !r.related[4].empty() ||
       !r.related[5].empty() ||
       std::ranges::any_of(r.booleans, [](const auto& value) { return value.has_value(); });
@@ -316,6 +321,7 @@ std::vector<uint8_t> encode(const Record& r) {
         put(base + 84 + index * 4, uint32_t(r.related[index].size()));
       put(base + 108, r.relevant);
       putString(base + 112, r.labelFor);
+      std::memcpy(bytes.data() + base + 120, r.grid.data(), sizeof(r.grid));
     }
     size_t offset = orderOffset;
     for (const auto& list : r.related)
@@ -423,6 +429,13 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
       r.hasPosition = true;
     }
   }
+  if (in(named, kGrid)) {
+    const auto count = [](Text value) { return number(value) == -1 ? -1 : int32_t(positiveInt(value)); };
+    r.grid[0] = count(facts.attribute("aria-rowcount"));
+    r.grid[1] = count(facts.attribute("aria-colcount"));
+  }
+  if (in(named, kGridCell) || named == "row") r.grid[2] = int32_t(positiveInt(facts.attribute("aria-rowindex")));
+  if (in(named, kGridCell)) r.grid[3] = int32_t(positiveInt(facts.attribute("aria-colindex")));
   {
     std::optional<uint32_t> authored;
     if (const auto level = facts.attribute("aria-level")) {

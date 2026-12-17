@@ -1,5 +1,6 @@
 #include "paint_style.h"
 #include "peach_core_closure_fields.h"
+#include "../input/host_scroll.h"
 #include "../mount/stream.h"
 #include "../../native/scene_table.h"
 #include "../../native/layout/layout.h"
@@ -126,7 +127,7 @@ void peach_core_impl::paintStylePosition(peach_core* core, int slot) {
   auto* d = lanes(core, slot);
   if (!changed && d[kZIndex] == z) return;
   if ((d[kZIndex] < 0) != (z < 0) && peach_layout::usesCssLayout(slot))
-    core->active->cssPositionProjectionDirty = true;
+    cssProjectionSubtreeChanged(core, slot);
   d[kZIndex] = z;
   const int host = peach_paint::cssPaintParent(slot);
   paintStyleOrderChanged(core, host >= 0 ? host : parent);

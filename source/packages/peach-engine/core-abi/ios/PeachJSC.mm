@@ -31,6 +31,7 @@
 #include "../text/text_record.h"
 #include "../../native/core/containers/container_record.h"
 #include "../value/jsc.h"
+#include "../value/values.h"
 #include "../world/jsc.h"
 void PeachInstallWorldPhysics(JSContextRef);
 #import "PeachWorldAudio.h"
@@ -129,6 +130,12 @@ JSValueRef text(JSContextRef context, const char* value) {
 JSValueRef nativeValue(JSContextRef context, id value) {
   if (!value || value == NSNull.null) return JSValueMakeNull(context);
   if ([value isKindOfClass:NSString.class]) return text(context, [value UTF8String]);
+  if ([value isKindOfClass:NSData.class]) {
+    // javascript owns a writable copy independent of the session's frame.
+    NSMutableData* bytes = [value mutableCopy];
+    return JSObjectMakeArrayBufferWithBytesNoCopy(context, bytes.mutableBytes, bytes.length,
+      [](void*, void* owner) { CFRelease(owner); }, (__bridge_retained void*)bytes, nullptr);
+  }
   if ([value isKindOfClass:NSNumber.class])
     return CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()
       ? JSValueMakeBoolean(context, [value boolValue]) : JSValueMakeNumber(context, [value doubleValue]);
@@ -280,6 +287,7 @@ struct DiagnosticReactPass {
   };
   std::array<std::unordered_map<peach_node, TableReportBinding>, 2> _tableReports;
   uint64_t _tableWindowGeneration;
+  std::unordered_map<peach_node, UIEdgeInsets> _pendingScrollInsets;
   NSDictionary* _commands;
   PeachPasskeys* _passkeys;
   JSGlobalContextRef _context;
@@ -400,15 +408,14 @@ struct DiagnosticReactPass {
       JSValueMakeNumber(context, pixels.width), JSValueMakeNumber(context, pixels.height)};
     [owner invoke:"peachNativeImageDecoded" count:4 args:args];
   };
+  // uikit sets insets during the mount visit; javascript hears them on the next main turn.
   self.mount.onScrollInsetsChanged = ^(peach_node node, UIEdgeInsets inset) {
     PeachJSC* owner = weakSelf;
     if (!owner || !owner->_context) return;
-    JSContextRef context = owner->_context;
-    JSValueRef args[] = {text(context, std::to_string(node).c_str()),
-      nativeValue(context, @{@"top": @(inset.top), @"left": @(inset.left),
-        @"bottom": @(inset.bottom), @"right": @(inset.right)}),
-      JSValueMakeBoolean(context, true)};
-    [owner invoke:"peachScrollInsetsChanged" count:3 args:args];
+    const bool scheduled = !owner->_pendingScrollInsets.empty();
+    owner->_pendingScrollInsets[node] = inset;
+    if (!scheduled)
+      dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf deliverScrollInsets]; });
   };
   self.mount.onScrollReportRemoved = ^(peach_node node) {
     PeachJSC* owner = weakSelf;
@@ -1514,7 +1521,15 @@ struct DiagnosticReactPass {
     return JSValueMakeNumber(context, id);
   }
   else if (op == "socketSend") {
-    [_sockets[@(number(1))] send:[NSString stringWithUTF8String:string(context, args[2]).c_str()]];
+    NSURLSessionWebSocketMessage* message;
+    if (JSValueGetTypedArrayType(context, args[2], exception) == kJSTypedArrayTypeUint8Array) {
+      NSData* data = recordBytes(context, args[2], exception);
+      message = [[NSURLSessionWebSocketMessage alloc] initWithData:data ?: NSData.data];
+    } else {
+      NSString* value = [NSString stringWithUTF8String:string(context, args[2]).c_str()];
+      message = [[NSURLSessionWebSocketMessage alloc] initWithString:value];
+    }
+    [_sockets[@(number(1))] send:message];
   }
   else if (op == "socketClose") {
     [_sockets[@(number(1))] close:number(2) reason:[NSString stringWithUTF8String:string(context, args[3]).c_str()]];
@@ -1712,11 +1727,52 @@ struct DiagnosticReactPass {
     [self.mount skinRipple:@(source.c_str()) duration:number(3)];
   }
   else if (op == "captureElement" && count == 8) {
-    return [self.mount captureElement:node(1)
-                              hasRect:JSValueToBoolean(context, args[2])
-                                 rect:CGRectMake(number(3), number(4), number(5), number(6))
-                         maxDimension:number(7)
-                              context:context];
+#if PEACH_NATIVE_WEBGPU
+    JSObjectRef resolve = nullptr;
+    JSObjectRef promise = JSObjectMakeDeferredPromise(context, &resolve, nullptr, exception);
+    if (!promise) return JSValueMakeUndefined(context);
+    JSGlobalContextRef retained = JSGlobalContextRetain(_context);
+    __weak PeachJSC* weakSelf = self;
+    const PeachCapture capture = [self.mount captureElement:node(1)
+        hasRect:JSValueToBoolean(context, args[2])
+        rect:CGRectMake(number(3), number(4), number(5), number(6))
+        maxDimension:number(7)
+        done:^(IOSurfaceRef surface, id<MTLSharedEvent> event, uint64_t value, CGRect bounds) {
+          {
+            peach::JscApiLock lock(retained);
+            PeachJSC* owner = weakSelf;
+            if (owner && owner->_context == retained) {
+              JSValueRef shot = JSValueMakeNull(retained);
+              if (surface) {
+                JSObjectRef out = JSObjectMake(retained, nullptr, nullptr);
+                JSStringRef imageKey = JSStringCreateWithUTF8CString("image");
+                JSObjectSetProperty(retained, out, imageKey,
+                    PeachWebGPUMakeSurfaceBitmap(retained, surface, (__bridge void*)event, value, true),
+                    kJSPropertyAttributeNone, nullptr);
+                JSStringRelease(imageKey);
+                JSStringRef boundsKey = JSStringCreateWithUTF8CString("bounds");
+                JSObjectSetProperty(retained, out, boundsKey, nativeValue(retained, @{
+                  @"x": @(bounds.origin.x), @"y": @(bounds.origin.y),
+                  @"width": @(bounds.size.width), @"height": @(bounds.size.height)}),
+                    kJSPropertyAttributeNone, nullptr);
+                JSStringRelease(boundsKey);
+                shot = out;
+              }
+              [owner callNativeCallback:resolve count:1 args:&shot];
+            }
+            JSValueUnprotect(retained, resolve);
+          }
+          JSGlobalContextRelease(retained);
+        }];
+    if (capture == PeachCaptureStarted) {
+      JSValueProtect(context, resolve);
+      return promise;
+    }
+    JSGlobalContextRelease(retained);
+    return capture == PeachCaptureNextFrame ? JSValueMakeUndefined(context) : JSValueMakeNull(context);
+#else
+    return JSValueMakeNull(context);
+#endif
   }
   else if (op == "layerShader" && (count == 5 || count == 6)) {
     if (count == 6 && JSValueIsNull(context, args[2])) {
@@ -2146,6 +2202,20 @@ struct DiagnosticReactPass {
   return YES;
 }
 
+- (void)deliverScrollInsets {
+  const auto pending = std::exchange(_pendingScrollInsets, {});
+  if (!_context) return;
+  JSContextRef context = _context;
+  peach::JscApiLock lock(context);
+  for (const auto& [node, inset] : pending) {
+    JSValueRef args[] = {text(context, std::to_string(node).c_str()),
+      nativeValue(context, @{@"top": @(inset.top), @"left": @(inset.left),
+        @"bottom": @(inset.bottom), @"right": @(inset.right)}),
+      JSValueMakeBoolean(context, true)};
+    [self invoke:"peachScrollInsetsChanged" count:3 args:args];
+  }
+}
+
 - (void)runEmbeddedTasks {
   if (!_embedded || _jsDepth) return;
   const JavaScriptScope scope(_jsDepth);
@@ -2525,8 +2595,18 @@ struct DiagnosticReactPass {
   if (!_context) return;
   const auto revision = _commitRevision;
   peach_mount_input_pointers(_core, _surface, phase, points, count, time, hits, delaysContentTouches);
+  // a pan driving a bound value can move a view without posting any javascript event.
+  bool mountValues = false;
+  if (phase == PEACH_POINTER_MOVE) {
+    const peach_core_impl::SurfaceScope scope(_core, _surface);
+    mountValues = scope && peach_core_impl::valuesPending(_core);
+    if (mountValues) {
+      if (const auto status = peach_value_flush(_core); status != PEACH_OK)
+        [self report:@"the core could not commit gesture values" status:status];
+    }
+  }
   if (phase != PEACH_POINTER_MOVE || peach_core_pending_events(_core)) [self tick:time];
-  if (!_jsDepth && revision != _commitRevision && self.onInputMount) self.onInputMount();
+  if (!_jsDepth && (mountValues || revision != _commitRevision) && self.onInputMount) self.onInputMount();
 }
 
 - (void)viewTouches:(peach_touch_phase)phase points:(const peach_pointer_point*)points count:(size_t)count time:(double)time {

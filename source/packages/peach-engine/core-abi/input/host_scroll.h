@@ -21,6 +21,9 @@ void refreshCssTransformOverflow(peach_core* core);
 bool cssStackingContext(peach_core* core, int slot);
 void painterCssBlendContexts(peach_core* core);
 void refreshCssPositionProjection(peach_core* core, bool containerMoved = true);
+// a box's projection reads only its own and its ancestors' facts, so a change at `slot`
+// re-projects the positioned boxes in its subtree
+void cssProjectionSubtreeChanged(peach_core* core, int slot);
 // where a box's scrollable overflow ends, from its border box origin and
 // before its end border, scroll container or not
 std::pair<double, double> scrollableOverflowEnd(peach_core* core, int slot);

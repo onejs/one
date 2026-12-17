@@ -22,11 +22,17 @@ enum Code {
   kDropShadow = 12,
   kOpaqueBlur = 13,
   kMetal = 14,
+  kAlphaMultiply = 15,
+  kAlphaThreshold = 16,
+  kPremultipliedMatrix = 17,
+  kGamma = 18,
+  kCodeCount,
 };
 
 constexpr int kStride = 21;
 constexpr int kDropShadowInset = 8;
 constexpr int kDropShadowKnockout = 9;
+constexpr int kDropShadowOptions = 10;
 constexpr int kMaxOps = 32;
 // paint parameters use light rgba. color operations carry dark rgba after them.
 constexpr int kStyleStride = kStride + 4;

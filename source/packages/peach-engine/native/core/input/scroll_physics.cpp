@@ -39,7 +39,7 @@ constexpr double kIosPagingRestSpeed = 0.01;
 constexpr double kIosPagingCrossingSpeed = 0.1;
 constexpr double kIosPagingNudgeSpeed = 0.5;
 constexpr double kAndroidEdgeStiffness = 124, kAndroidEdgeDamping = 22.5;
-constexpr double kIosEdgeBounceDecayPerMs = 0.01005;
+constexpr double kIosEdgeBounceDecayPerMs = 0.01;
 constexpr double kCollapseBandExpandOmega = 12.7, kCollapseBandCollapseOmega = 15.5;
 constexpr double kSpringPositionEpsilon = 0.5, kSpringVelocityEpsilon = 10;
 constexpr double kViewAlignedProjectionFraction = 0.255;
@@ -603,8 +603,8 @@ MomentumStep advance_momentum_frames(const MomentumState& state, double dt_ms, c
 
   // the stop test belongs to each simulated update during catch-up
   auto next = advance_momentum(state, period, config);
-  for (int left = static_cast<int>(jround(dt_ms / period)) - 1; left > 0 && !next.done; --left)
-    next = advance_momentum(next.state, period, config);
+  for (int frame = 1; frame * period < dt_ms && !next.done; ++frame)
+    next = advance_momentum(next.state, jmin(period, dt_ms - frame * period), config);
   return next;
 }
 
@@ -854,7 +854,9 @@ double PanTranslation::step(const ScrollPersonality& scroll, double pointer_delt
   // a pan that crosses its slop while the window gate is still possible is blocked behind
   // it: content holds, and when the gate fails the translation rebases to the last held
   // sample, so the release sample moves by its own finger delta.
-  if (gated_ && !scroll.android() && (held_ || (began && slop != 0)) && system_gestures_possible) {
+  // a uikit recognizer can supply the origin itself, consuming the slop
+  // before translation. the window gate still applies to that pan.
+  if (gated_ && !scroll.android() && (held_ || began) && system_gestures_possible) {
     held_ = true;
     return 0;
   }
@@ -939,22 +941,30 @@ ReleaseVelocity ScrollPersonality::release_velocity(const std::vector<VelocitySa
 
 constexpr double kMaxMomentumStepMs = 64;
 
-// _smoothScrollSyncWithUpdateTime integrates the change in update-cycle model
-// time, so every ios deceleration step spans whole display periods, the first
-// after a release included, wherever the release fell within its frame. a
-// stall past the 64ms cap drops its backlog.
-double ScrollPersonality::momentum_frame_duration(double elapsed_ms, double& lag_ms) const {
+// free coasting advances on display boundaries. rubber-band return starts at
+// lift, so a partial interval already moves the content on the first refresh.
+double ScrollPersonality::display_elapsed(double elapsed_ms) const {
+  if (android()) return elapsed_ms;
+  const double period = ios_momentum_period();
+  return jround(elapsed_ms / period) * period;
+}
+
+double ScrollPersonality::momentum_frame_duration(double elapsed_ms, double& lag_ms, bool edge) const {
   if (elapsed_ms <= 0) return 0;
   if (android()) return jmin(elapsed_ms, kMaxMomentumStepMs);
-  const double period = ios_momentum_period();
   const double owed = elapsed_ms + lag_ms;
-  const double periods = jround(owed / period);
-  if (periods * period > kMaxMomentumStepMs) {
+  if (edge) {
+    lag_ms = owed < 1 ? owed : 0;
+    return owed < 1 ? 0 : jmin(owed, kMaxMomentumStepMs);
+  }
+  const double elapsed = display_elapsed(owed);
+  if (elapsed > kMaxMomentumStepMs) {
+    const double period = ios_momentum_period();
     lag_ms = 0;
     return std::floor(kMaxMomentumStepMs / period) * period;
   }
-  lag_ms = owed - periods * period;
-  return periods * period;
+  lag_ms = owed - elapsed;
+  return elapsed;
 }
 
 // _endPanNormal: advances once synchronously only while the previous pan

@@ -1283,7 +1283,9 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
 
   const BOOL keysChanged = _keysDirty;
   BOOL flushedRowHeights = NO;
-  const BOOL diffKeys = _hasMountedTable && _motion.flags && keysChanged;
+  // a list off screen behind a push diffs its rows too, so the cells it keeps are
+  // not all rebuilt as it returns at the start of the pop.
+  const BOOL diffKeys = _hasMountedTable && keysChanged && (_motion.flags || !_table.window);
   NSMutableArray<NSIndexPath*>* inserted = diffKeys ? [NSMutableArray array] : nil;
   BOOL removedVisible = NO;
   if (!_hasMountedTable || keysChanged) {
@@ -1326,6 +1328,15 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
                  toIndexPath:[NSIndexPath indexPathForRow:removal.associatedIndex inSection:0]];
         } completion:nil];
       }];
+      // off screen nothing re-attaches the kept cells before the list returns.
+      if (!_table.window) {
+        for (NSIndexPath* path in _table.indexPathsForVisibleRows) {
+          PeachTableCell* cell = static_cast<PeachTableCell*>([_table cellForRowAtIndexPath:path]);
+          if (![cell isKindOfClass:PeachTableCell.class] || path.row >= (NSInteger)_keys.count) continue;
+          cell.rowIndex = path.row;
+          [self attachRow:path.row toCell:cell fitToHost:YES];
+        }
+      }
     }
     [UIView performWithoutAnimation:^{
       if (!diffKeys) [self->_table reloadData];

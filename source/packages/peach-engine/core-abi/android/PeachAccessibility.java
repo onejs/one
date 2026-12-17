@@ -32,13 +32,16 @@ final class PeachAccessibility extends View.AccessibilityDelegate {
     final byte[][] fields;
     final float[] range;
     final long[] labels;
+    // aria-rowcount and aria-colcount (-1 unknown), aria-rowindex and aria-colindex (0 none)
+    final int[] grid;
 
-    Description(int flags, int role, byte[][] fields, float[] range, long[] labels) {
+    Description(int flags, int role, byte[][] fields, float[] range, long[] labels, int[] grid) {
       this.flags = flags;
       this.role = role;
       this.fields = fields;
       this.range = range;
       this.labels = labels;
+      this.grid = grid;
     }
 
     String field(int index) {
@@ -103,6 +106,12 @@ final class PeachAccessibility extends View.AccessibilityDelegate {
       info.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(
           AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT, range[0], range[1], range[2]));
     }
+    int[] grid = description.grid;
+    if (grid[0] != 0 || grid[1] != 0)
+      info.setCollectionInfo(AccessibilityNodeInfo.CollectionInfo.obtain(grid[0], grid[1], false));
+    if (grid[2] != 0 || grid[3] != 0)
+      info.setCollectionItemInfo(AccessibilityNodeInfo.CollectionItemInfo.obtain(
+          Math.max(grid[2] - 1, 0), 1, Math.max(grid[3] - 1, 0), 1, false));
     if (Build.VERSION.SDK_INT >= 36 && (flags & (EXPANDED | COLLAPSED)) != 0)
       info.setExpandedState((flags & EXPANDED) != 0 ? AccessibilityNodeInfo.EXPANDED_STATE_FULL
           : AccessibilityNodeInfo.EXPANDED_STATE_COLLAPSED);

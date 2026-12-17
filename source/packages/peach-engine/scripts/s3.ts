@@ -5,6 +5,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 
+export const BUILDER_ARCHIVE_BUCKET = 'soot-cf-demo-files'
+
 function hmacSha256(key: Buffer | string, data: string): Buffer {
   return createHmac('sha256', key).update(data).digest()
 }
@@ -381,12 +383,9 @@ export async function uploadToR2Immutable(
 }
 
 export function r2PublicUrl(key: string): string {
-  // R2 public URL for sootbean-files bucket. defaults to r2.rnxsim.com which
-  // is the cloudflare custom domain that adds CORP + CORS via the r2-headers
-  // worker (scripts/cloudflare-workers/r2-headers/worker.js). assets served by
-  // the bare pub-*.r2.dev URL lack those headers and fail under COEP=require-corp
-  // on peachsim.com.
-  const publicBase = process.env.R2_PUBLIC_URL || 'https://r2.rnxsim.com'
+  // the cloudflare custom domain adds CORP + CORS; the bare pub-*.r2.dev URL
+  // lacks those headers and fails under COEP=require-corp on peachsim.com.
+  const publicBase = process.env.R2_PUBLIC_URL || 'https://r2.peachsim.com'
   return `${publicBase}/${key}`
 }
 

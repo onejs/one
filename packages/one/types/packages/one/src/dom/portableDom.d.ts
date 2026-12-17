@@ -275,6 +275,8 @@ export namespace DOM {
 
   interface Document extends DOMNode {
     readonly activeElement: Element | null
+    // the window the document renders in; a secondary desktop window has its own
+    readonly defaultView: Window | null
     readonly body: Element | null
     readonly documentElement: Element | null
     readonly scrollingElement: Element | null

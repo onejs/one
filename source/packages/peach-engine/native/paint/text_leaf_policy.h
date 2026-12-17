@@ -22,6 +22,13 @@ inline LeafPlacement leafPlacement(const LeafMetrics& m) {
       double((m.clips ? 1 : 0) | (backing ? 2 : 0) |
           (m.swift || (m.core && !m.backing) ? 4 : 0) | (m.input ? 8 : 0)),
       m.width + (left + right), fitted + top + (fitted < m.height ? 0 : bottom)};
+  // align the backing on the layout grid before compositing its glyphs.
+  if (m.swift && backing) {
+    p.padLeft += m.shiftX;
+    p.padTop += m.shiftY;
+    p.offsetX -= m.shiftX;
+    p.offsetY -= m.shiftY;
+  }
   if (m.uikit) {
     const double pixelHeight = std::ceil(p.height * m.dpr - 1.0 / 1024);
     const double extra = pixelHeight - p.height * m.dpr;

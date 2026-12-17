@@ -1,5 +1,6 @@
 import { hdrFormat } from './post'
 import { viewPointWGSL } from './screenDepth'
+import { unrollLoops } from './unrollLoops'
 import { billboardBit, entityIndexMask } from './visibility'
 import type { EffectGpu } from './effectGpu'
 
@@ -143,7 +144,9 @@ export async function motionGpu(device: GPUDevice, effects: EffectGpu) {
       doubleSided: boolean,
       samples: number,
     ): GPURenderPipelineDescriptor {
-      const module = device.createShaderModule({ code: code + motionVertexWGSL })
+      const module = device.createShaderModule({
+        code: unrollLoops(code + motionVertexWGSL),
+      })
       return {
         layout: device.createPipelineLayout({
           bindGroupLayouts: [scene, batch, empty, vertices],

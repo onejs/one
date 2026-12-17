@@ -674,11 +674,8 @@ function useStackHost(
         typeof override?.presentation === 'string'
           ? override.presentation
           : resolved.presentation
-      // a full-screen push must cover the whole tab controller, including its accessory.
-      return (
-        presentationType(presentation) !== undefined ||
-        (override?.hidesBottomBarWhenPushed ?? resolved.hidesBottomBarWhenPushed) === true
-      )
+      // a push, bar-hiding ones included, joins the active tab's stack as in uikit.
+      return presentationType(presentation) !== undefined
     },
     [config, props.screenOptions, scope?.paramDefaults, navigation, layout?.file],
   )

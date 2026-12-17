@@ -89,7 +89,8 @@ peach_status ready(Store& store, Host& host, peach_resource id, const uint8_t* b
 peach_status sized(Store& store, Host& host, peach_resource id, uint32_t width, uint32_t height,
                    double scale);
 
-void show(Store& store, Host& host, int slot, peach_resource image);
+void show(Store& store, Host& host, int slot, peach_resource image, bool startNow = true);
+bool ensureLoaded(Store& store, Host& host, int slot);
 void retireNode(Store& store, Host& host, int slot);
 peach_resource shown(const Store& store, int slot);
 void watchAppearance(Store& store, Host& host, int slot, bool resize, ImageAppearance appearance);

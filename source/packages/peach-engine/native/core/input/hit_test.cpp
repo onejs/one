@@ -15,6 +15,7 @@
 #include "../style/visual_style.h"
 #include "../scene_slots.h"
 #include "../node_record.h"
+#include "../node_stacking.h"
 
 namespace peach::hit {
 namespace {
@@ -163,7 +164,27 @@ bool drawsTextAt(int slot, double px, double py, bool samplesTouch) {
   return false;
 }
 
-// swiftUIGapTakesNoTouch: swiftui hit-tests what a view draws
+// fabric may place individual descendants of an adopted react branch in
+// a parallel uikit container. its empty space belongs to the authored branch.
+bool onlyPlacesSiblingContent(int slot) {
+  const int parent = ints(slot)[kParent];
+  int host = ints(slot)[kFirstChild];
+  if (parent < 0 || host < 0) return false;
+  for (; host >= 0; host = ints(host)[kNextSibling]) {
+    if (!(ints(host)[kFlags] & kHoistHost) || ints(host)[kFirstChild] >= 0 ||
+        size_t(host) >= peach_paint::cssStackingMembers.size()) return false;
+    const auto& members = peach_paint::cssStackingMembers[host];
+    if (members.empty()) return false;
+    for (const int child : members) {
+      if (peach_paint::nativePlacementParent(child) != host) return false;
+      int at = ints(child)[kParent];
+      while (at >= 0 && at != slot && at != parent) at = ints(at)[kParent];
+      if (at != parent) return false;
+    }
+  }
+  return true;
+}
+
 bool gapTakesNoTouch(int slot, double px, double py) {
   const Record& record = get(slot);
   const uint32_t flags = record.flags;
@@ -172,6 +193,8 @@ bool gapTakesNoTouch(int slot, double px, double py) {
     return false;
   if (!(flags & kHitDrawnOnly)) {
     if ((flags & kResponder) || record.localTouchPhases || hasContextPress(slot) || hasMenuTap(slot)) return false;
+    if (!record.press && !record.gesture && !(flags & (kScrollView | kTextInputHost)) &&
+        !ints(slot)[kPaintBits] && onlyPlacesSiblingContent(slot)) return true;
     bool inside = false;
     for (int ancestor = ints(slot)[kParent]; ancestor >= 0 && !inside;
          ancestor = ints(ancestor)[kParent])
@@ -191,6 +214,12 @@ struct Walk {
   int portalRoot;
   int hostedRoot;
 };
+
+// fabric can mount the children of a layout-only view without mounting its box.
+bool hasPointerBox(int slot, uint32_t flags) {
+  return !(flags & kView) || peach_paint::nativePlacementParent(slot) >= 0 ||
+         peach_node_stacking::formsView(peach_core_scene::sceneSlots().handle(slot));
+}
 
 uint32_t pointerEvents(int slot, int styled) {
   if (hiddenLayer(slot)) return kPointerNone;
@@ -297,7 +326,7 @@ bool visit(Walk& walk, int slot, double px, double py, double parentX, double pa
   if (shape == kShapeNone) {
     inBounds = rectContains(local, x, y, w, h, record);
   } else {
-    inBounds = shape == kShapePath
+    inBounds = shape >= kShapePath
                    ? walk.host.shapeContains(slot, local.x, local.y, x, y)
                    : shapeContains(shape, local, x, y, w, h);
     // the view's content is hit-tested inside its shape only
@@ -358,7 +387,7 @@ bool visit(Walk& walk, int slot, double px, double py, double parentX, double pa
   }
   // a portal view is peach chrome with no native view of its own
   return (!contents || contentsPressable) && ownGeometry && !root && !portalView &&
-         !gapTakesNoTouch(slot, local.x - x, local.y - y) && self();
+         hasPointerBox(slot, flags) && !gapTakesNoTouch(slot, local.x - x, local.y - y) && self();
 }
 
 }  // namespace
@@ -427,7 +456,7 @@ PointerEligibility pointer_eligibility(int slot) {
       owner = true;
     }
   }
-  return {receiver, owner};
+  return {receiver && hasPointerBox(slot, get(slot).flags), owner};
 }
 
 int menu_scroll_exclusion(int slot) {

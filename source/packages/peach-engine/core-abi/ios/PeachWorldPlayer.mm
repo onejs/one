@@ -102,7 +102,6 @@ constexpr size_t kStats = 256;
   _interaction->setOnInput([weakSelf]() {
     PeachWorldPlayer* strong = weakSelf;
     if (!strong) return;
-    strong->_dirty.store(true, std::memory_order_relaxed);
     dispatch_async(dispatch_get_main_queue(), ^{
       if (strong->_displaying && strong->_requestFrame) strong->_requestFrame();
       [strong wakeSimulation];
@@ -161,8 +160,8 @@ constexpr size_t kStats = 256;
   if (_onDemand || _paused.load(std::memory_order_relaxed)) {
     const auto ticks = readTicks(_world);
     const bool newTick = ticks.current && ticks.current->number != _lastRenderedTick;
-    const bool inputActive = _interaction && _interaction->active();
-    if (!newTick && !inputActive && !_dirty.load(std::memory_order_relaxed)) return NO;
+    const bool cameraMoving = _interaction && _interaction->hasCameraMotion();
+    if (!newTick && !cameraMoving && !_dirty.load(std::memory_order_relaxed)) return NO;
   }
   if (_pendingFrameTime.exchange(time, std::memory_order_relaxed) == 0)
     [self performSelector:@selector(renderPendingFrame) onThread:compositor() withObject:nil waitUntilDone:NO];

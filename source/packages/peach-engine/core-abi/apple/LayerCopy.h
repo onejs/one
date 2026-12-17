@@ -56,7 +56,7 @@ class LayerCopy {
   uint64_t draw(CALayer* copy, CGSize size, CGFloat scale, id<MTLTexture> destination) {
     ensureDrawing();
     const auto drawing = drawing_;
-    const auto value = ++value_;
+    const auto value = ++drawing->value;
     const double time = CACurrentMediaTime();
     // flushing core animation can display live UIKit layers as well as the detached copy.
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -67,15 +67,55 @@ class LayerCopy {
     return value;
   }
 
-  // renders a copy synchronously on the main thread (without waiting on the gpu) and reports the
-  // shared event + signaled value for a dawn reader.
-  uint64_t drawNow(CALayer* copy, CGSize size, CGFloat scale, id<MTLTexture> destination,
-                   id<MTLSharedEvent> __autoreleasing* outEvent = nullptr) {
-    ensureDrawing();
-    const auto value = ++value_;
-    drawing_->draw(copy, size, scale, destination, CACurrentMediaTime(), value);
-    if (outEvent) *outEvent = drawing_->event;
-    return value;
+  // renders a copy over `size` points into a new `width` x `height` IOSurface, upright. only the
+  // commit of the copy into an idle renderer runs here on main; the surface allocation and core
+  // animation's render run on a serial queue, as AVFoundation renders its layer trees. `done`
+  // runs on main with the surface (null when it could not be made); a dawn reader waits for the
+  // shared event to reach the value.
+  void drawToSurface(CALayer* copy, CGSize size, CGFloat scale, uint32_t width, uint32_t height,
+                     void (^done)(IOSurfaceRef surface, id<MTLSharedEvent> event, uint64_t value)) {
+    std::shared_ptr<Drawing> drawing;
+    if (!idle_->empty()) {
+      drawing = std::move(idle_->back());
+      idle_->pop_back();
+    } else {
+      drawing = takePrewarmed() ?: std::make_shared<Drawing>(device());
+    }
+    // the renderer and its frame layer must exist before the copy commits, so no worker commit
+    // ever carries layers this thread created.
+    if (!drawing->renderer) {
+      MTLTextureDescriptor* placeholder = [MTLTextureDescriptor
+          texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:1 height:1 mipmapped:NO];
+      placeholder.usage = MTLTextureUsageRenderTarget;
+      drawing->makeRenderer([device_ newTextureWithDescriptor:placeholder]);
+    }
+    drawing->attach(copy, size, scale, height);
+    [CATransaction flush];
+    const auto value = ++drawing->value;
+    const double time = CACurrentMediaTime();
+    id<MTLDevice> device = device_;
+    const auto idle = idle_;
+    dispatch_async(renderQueue(), ^{
+      @autoreleasepool {
+        IOSurfaceRef surface = IOSurfaceCreate((__bridge CFDictionaryRef)@{
+          (__bridge NSString*)kIOSurfaceWidth: @(width),
+          (__bridge NSString*)kIOSurfaceHeight: @(height),
+          (__bridge NSString*)kIOSurfaceBytesPerElement: @4,
+          (__bridge NSString*)kIOSurfacePixelFormat: @(static_cast<uint32_t>('BGRA')),
+        });
+        MTLTextureDescriptor* desc = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:width height:height mipmapped:NO];
+        desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        id<MTLTexture> destination = surface ? [device newTextureWithDescriptor:desc iosurface:surface plane:0] : nil;
+        if (destination) drawing->render(destination, time, value);
+        dispatch_async(dispatch_get_main_queue(), ^{
+          drawing->detach();
+          idle->push_back(drawing);
+          done(destination ? surface : nullptr, drawing->event, value);
+          if (surface) CFRelease(surface);
+        });
+      }
+    });
   }
 
   // warm the snapshot renderer after launch on a utility queue.
@@ -135,47 +175,63 @@ class LayerCopy {
     id<MTLSharedEvent> event;
     CARenderer* renderer = nil;
     CALayer* frame = nil;
+    uint64_t value = 0;
 
-    void draw(CALayer* copy, CGSize size, CGFloat scale, id<MTLTexture> destination,
-              double time, uint64_t value) {
-      if (!renderer) {
-        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        renderer = [CARenderer rendererWithMTLTexture:destination options:@{
-            kCARendererMetalCommandQueue: queue, kCARendererColorSpace: (__bridge id)space}];
-        CGColorSpaceRelease(space);
-      }
+    void makeRenderer(id<MTLTexture> texture) {
+      CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+      renderer = [CARenderer rendererWithMTLTexture:texture options:@{
+          kCARendererMetalCommandQueue: queue, kCARendererColorSpace: (__bridge id)space}];
+      CGColorSpaceRelease(space);
       [CATransaction begin];
       [CATransaction setDisableActions:YES];
-      if (!frame) {
-        frame = [CALayer layer];
-        frame.anchorPoint = CGPointZero;
-        frame.position = CGPointZero;
-        frame.geometryFlipped = YES;
-        renderer.layer = frame;
-      }
+      frame = [CALayer layer];
+      frame.anchorPoint = CGPointZero;
+      frame.position = CGPointZero;
+      frame.geometryFlipped = YES;
+      renderer.layer = frame;
+      [CATransaction commit];
+    }
+
+    void attach(CALayer* copy, CGSize size, CGFloat scale, uint32_t height) {
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
       // mirror the flipped render tree so copied contents are upright in the texture.
       frame.bounds = CGRectMake(0, 0, size.width, size.height);
       frame.transform = CATransform3DConcat(CATransform3DMakeScale(scale, -scale, 1),
-          CATransform3DMakeTranslation(0, destination.height, 0));
+          CATransform3DMakeTranslation(0, height, 0));
       frame.sublayers = copy ? @[copy] : nil;
       [CATransaction commit];
-      // the private warm-up transaction must never flush pending UIKit work on its worker.
-      const bool warming = value == 0;
-      if (!warming) [CATransaction flush];
+    }
+
+    // draws what the renderer's context last committed; value zero is the private warm-up.
+    void render(id<MTLTexture> destination, double time, uint64_t signal) {
       [renderer setDestination:destination];
       renderer.bounds = CGRectMake(0, 0, destination.width, destination.height);
       [renderer beginFrameAtTime:time timeStamp:nullptr];
       [renderer addUpdateRect:renderer.bounds];
       [renderer render];
       [renderer endFrame];
+      if (!signal) return;
+      id<MTLCommandBuffer> buffer = [queue commandBuffer];
+      [buffer encodeSignalEvent:event value:signal];
+      [buffer commit];
+    }
+
+    void detach() {
       [CATransaction begin];
       [CATransaction setDisableActions:YES];
       frame.sublayers = nil;
       [CATransaction commit];
-      if (warming) return;
-      id<MTLCommandBuffer> signal = [queue commandBuffer];
-      [signal encodeSignalEvent:event value:value];
-      [signal commit];
+    }
+
+    void draw(CALayer* copy, CGSize size, CGFloat scale, id<MTLTexture> destination,
+              double time, uint64_t signal) {
+      if (!renderer) makeRenderer(destination);
+      attach(copy, size, scale, uint32_t(destination.height));
+      // the private warm-up transaction must never flush pending UIKit work on its worker.
+      if (signal) [CATransaction flush];
+      render(destination, time, signal);
+      detach();
     }
   };
 
@@ -190,19 +246,23 @@ class LayerCopy {
     return *slot;
   }
 
+  std::shared_ptr<Drawing> takePrewarmed() {
+    auto& slot = prewarmedSlot();
+    std::lock_guard lock(slot.mu);
+    if (!slot.drawing || (device_ && slot.device != device_)) return nullptr;
+    if (!device_) device_ = slot.device;
+    slot.device = nil;
+    return std::move(slot.drawing);
+  }
+
   void ensureDrawing() {
-    if (drawing_) return;
-    {
-      auto& slot = prewarmedSlot();
-      std::lock_guard lock(slot.mu);
-      if (slot.drawing && (!device_ || slot.device == device_)) {
-        if (!device_) device_ = slot.device;
-        drawing_ = std::move(slot.drawing);
-        slot.device = nil;
-        return;
-      }
-    }
-    drawing_ = std::make_shared<Drawing>(device());
+    if (!drawing_) drawing_ = takePrewarmed() ?: std::make_shared<Drawing>(device());
+  }
+
+  static dispatch_queue_t renderQueue() {
+    static dispatch_queue_t queue = dispatch_queue_create("dev.peach.layer-copy",
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+    return queue;
   }
 
   struct Property {
@@ -220,7 +280,9 @@ class LayerCopy {
   id<MTLDevice> device_;
   std::shared_ptr<Drawing> drawing_;
   CALayer* revealed_;
-  uint64_t value_ = 0;
+  // renderers for drawToSurface between draws, touched only on main
+  std::shared_ptr<std::vector<std::shared_ptr<Drawing>>> idle_ =
+      std::make_shared<std::vector<std::shared_ptr<Drawing>>>();
   wgpu::Device fenceDevice_;
   wgpu::SharedFence fence_;
   std::unordered_map<void*, std::shared_ptr<const Plan>> plans_;

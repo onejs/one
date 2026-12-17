@@ -9,7 +9,7 @@ std::vector<uint8_t> picture(const sk_sp<SkPicture>& picture, bool packRaster = 
                              bool* hasEncodedImages = nullptr);
 // a remote picture names its shared images in the receiving scene's asset scope
 sk_sp<SkPicture> picture(const uint8_t* bytes, size_t length,
-                         const std::string* remoteScope = nullptr);
+                         const std::string* remoteScope = nullptr, int waitingSlot = -1);
 // a picture leaf record as a remote viewer receives it, its encoded images offered
 // as shared scene rasters at the size it shows them at `pixelsPerPoint`; the
 // leaf itself when it shares none. `provisional` says a draw names a coarser

@@ -171,7 +171,9 @@ bool assets(const Object& input, RenderAssets& out) {
     if (!lut.id || !item.get("group").gpu(lut.group)) return false;
   }
   const auto overlay = [&](const Object& item, DepthOverlay& pass) {
-    return item.absent() || (item.get("pipeline").gpu(pass.pipeline) && item.get("uniform").gpu(pass.uniform));
+    if (item.absent()) return true;
+    pass.resolved = item.get("resolved").boolean();
+    return item.get("pipeline").gpu(pass.pipeline) && item.get("uniform").gpu(pass.uniform);
   };
   if (!overlay(input.get("ao"), out.ao) || !overlay(input.get("volumetricFog"), out.volumetricFog) ||
       !input.get("displayLayer").gpu(out.displayLayer, true) ||
@@ -208,6 +210,10 @@ bool resources(const Object& input, RenderResources& out) {
   out.lightsPerCluster = std::max<uint32_t>(1, input.get("lightsPerCluster").number());
   out.maxCascades = std::clamp(input.get("maxCascades").number(), 1u, 4u);
   out.atlasSize = std::clamp(input.get("atlasSize").number(), 512u, 8192u);
+  out.sunShadow16 = input.get("sunShadow16").boolean();
+  out.hdrFormat = input.get("hdr11").boolean()
+      ? wgpu::TextureFormat::RG11B10Ufloat
+      : wgpu::TextureFormat::RGBA16Float;
   if (!out.batchStride || out.batchStride % 256 || !out.maxBatches ||
       out.frameStride % 256 || uint64_t(out.frameStride) * kFrameSlots > out.frame.GetSize() ||
       uint64_t(out.batchStride) * out.maxBatches > out.batch.GetSize()) return false;
@@ -230,6 +236,7 @@ bool targets(const Object& input, RenderTargets& out) {
   if (!input.get("color").gpu(out.color) || !input.get("depth").gpu(out.depth) ||
       !input.get("scene").gpu(out.scene, true) || !input.get("hdr").gpu(out.hdr))
     return false;
+  out.transientColor = input.get("transientColor").boolean();
   const auto bloom = input.get("bloom");
   if (!bloom.absent()) for (size_t i = 0; i < out.bloom.size(); ++i)
     if (!fullscreenPass(bloom.at(i), out.bloom[i], i + 1 == out.bloom.size())) return false;

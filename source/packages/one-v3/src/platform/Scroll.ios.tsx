@@ -217,6 +217,7 @@ export function Scroll({
       cssStyle={{
         display: 'flex',
         flexDirection: horizontal ? 'row' : 'column',
+        flexShrink: 0,
         ...contentStyle,
       }}
       onFrame={({ frame: { width, height }, size }) => {

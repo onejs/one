@@ -1,4 +1,4 @@
-import T from"typegpu";import*as v from"typegpu/data";import{gpuDevice as ne}from"../../platform/gpuDevice.js";import{markUploaded as _,onAssetEvict as oe,recordOf as S,scheduleNotify as le,touchAsset as ce}from"../assets.js";import{referencedAsset as ue}from"../world.js";import{AmbientOcclusion as de,AreaLight as fe,ColorGrade as X,DepthOfField as pe,meshStore as he,MotionBlur as me,PlanarReflection as ve,renderMaterial as L,standard as x,VolumetricFog as ye}from"./components.js";import{Atmosphere as ge,ReflectionProbe as Pe,Skybox as z}from"./environment.js";import{fogWGSL as we}from"./fog.js";import{sceneHooks as xe}from"./input.js";import{CLUSTER_COUNT as H,CLUSTER_X as O,CLUSTER_Y as D,CLUSTER_Z as be,clusterShader as Ge}from"./lighting.js";import{createOceanSurface as Se,spectralSurface as Le}from"./oceanSurface.js";import{hdrFormat as V,PostStack as Ue}from"./post.js";import{resolveQuality as ke}from"./quality.js";import{attributeStride as j,LightInput as Be,packVertexAttributes as Re,Surface as W,SurfaceInput as re,VertexInput as Ce,VertexOutput as Me}from"./surface.js";import{billboardBit as ze,entityIndexMask as Te}from"./visibility.js";var Ae="rgba8unorm",K=256,Y=1024,qe=64,Z=268435456,Ee=536870912,Ie=4,Oe=196,Fe=(n,e,t,i,r=!1)=>`
+import A from"typegpu";import*as y from"typegpu/data";import{gpuDevice as oe}from"../../platform/gpuDevice.js";import{markUploaded as X,onAssetEvict as le,recordOf as G,scheduleNotify as ce,touchAsset as ue}from"../assets.js";import{referencedAsset as de}from"../world.js";import{AmbientOcclusion as fe,AreaLight as pe,Camera as D,ColorGrade as H,DepthOfField as he,meshStore as me,MotionBlur as ve,OrthographicCamera as ye,PerspectiveCamera as ge,PlanarReflection as Pe,renderMaterial as k,standard as x,VolumetricFog as we}from"./components.js";import{Atmosphere as xe,ReflectionProbe as be,Skybox as q}from"./environment.js";import{fogWGSL as Se}from"./fog.js";import{sceneHooks as Ge}from"./input.js";import{CLUSTER_COUNT as K,CLUSTER_X as F,CLUSTER_Y as $,CLUSTER_Z as Le,clusterShader as Ue}from"./lighting.js";import{createOceanSurface as ke,spectralSurface as Be}from"./oceanSurface.js";import{PostStack as Re,resolveHdrFormat as Ce}from"./post.js";import{resolveQuality as Me}from"./quality.js";import{attributeStride as _,LightInput as ze,packVertexAttributes as Te,Surface as j,SurfaceInput as ae,VertexInput as qe,VertexOutput as Ae}from"./surface.js";import{unrollLoops as Ee}from"./unrollLoops.js";import{billboardBit as Ie,entityIndexMask as Fe}from"./visibility.js";var Y="rgba8unorm",Z=256,Q=1024,Oe=64,J=268435456,De=536870912,$e=4,Ve=196,We=(s,e,i,t,r,a=!1)=>`
 struct DirLight {
   dirIlluminance: vec4f,
   colorAngular: vec4f,
@@ -34,7 +34,7 @@ struct Frame {
   sunShadowMeta: vec4f,
   cascadeSplits: vec4f,
   cascadeMats: array<mat4x4f, 4>,
-  dirLights: array<DirLight, ${Ie}>,
+  dirLights: array<DirLight, ${$e}>,
   atlasParams: vec4f,
   displayParams: vec4f,
   clearColor: vec4f,
@@ -46,7 +46,7 @@ struct Frame {
 struct MaterialUniform {
   color: vec4f,
   emissive: vec4f,     // rgb, alphaCutoff
-  pbr: vec4f,          // roughness, metalness, alphaMask, multiply
+  pbr: vec4f,          // roughness, metalness, surface index, multiply
   mapParams: vec4f,    // normal scale, glTF occlusion strength, clearcoat roughness
   layers: vec4f,       // transmission, ior, thickness, clearcoat
   attenuation: vec4f,  // rgb, distance (0 when unattenuated)
@@ -73,7 +73,7 @@ struct Batch { offset: u32, tileIndex: u32 }
 @group(2) @binding(3) var<storage, read> atlasTiles: array<GpuAtlasTile>;
 
 ${t??""}
-${i??""}
+${r??""}
 
 struct VertexIn {
   @location(0) position: vec3f,
@@ -83,8 +83,8 @@ struct VertexIn {
   @location(4) custom: vec4f,
   @location(5) uv1: vec2f,
   @location(6) oneMinusAlpha: f32,
-  ${e?.skinInputs??""}
-  ${n?"@location(9) particlePose: vec4f, @location(10) particleColor: vec4f,":""}
+  ${i?.skinInputs??""}
+  ${e?"@location(9) particlePose: vec4f, @location(10) particleColor: vec4f,":""}
 }
 
 struct VertexOut {
@@ -133,14 +133,14 @@ fn instanceEntry(instance: u32) -> u32 {
 
 fn place(position: vec3f, normal: vec3f, instance: u32) -> Placed {
   let entry = instanceEntry(instance);
-  let e = entry & ${Te}u;
+  let e = entry & ${Fe}u;
   let capacity = u32(frame.renderParams.y);
   let p = vec3At(0u, e);
   let s = vec3At(capacity * 7u, e);
   var out: Placed;
   out.entity = e;
   out.flags = entry;
-  if ((entry & ${ze}u) != 0u) {
+  if ((entry & ${Ie}u) != 0u) {
     let right = normalize(vec3f(frame.view[0].x, frame.view[1].x, frame.view[2].x));
     let up = normalize(vec3f(frame.view[0].y, frame.view[1].y, frame.view[2].y));
     let facing = mat3x3f(right, up, cross(right, up));
@@ -169,9 +169,9 @@ fn place(position: vec3f, normal: vec3f, instance: u32) -> Placed {
   return out;
 }
 
-${e?.skinShader??""}
+${i?.skinShader??""}
 
-${r?"fn geometryVertex(in: VertexIn, instance: u32)":"@vertex fn vertexMain(in: VertexIn, @builtin(instance_index) instance: u32)"} -> VertexOut {
+${a?"fn geometryVertex(in: VertexIn, instance: u32)":"@vertex fn vertexMain(in: VertexIn, @builtin(instance_index) instance: u32)"} -> VertexOut {
   let placed = placeVertex(in, instance);
   let custom = instanceCustom(placed.entity);
   let vertex = materialVertex(in, placed, custom);
@@ -182,11 +182,11 @@ ${r?"fn geometryVertex(in: VertexIn, instance: u32)":"@vertex fn vertexMain(in: 
   var projected = world;
   if (reflectionPass) { projected.y = 2.0 * frame.skyGround.w - world.y; }
   out.clip = frame.viewProj * vec4f(projected, 1.0);
-  ${n?"if (in.particlePose.w <= 0.0) { out.clip = vec4f(2.0, 2.0, 2.0, 1.0); }":""}
+  ${e?"if (in.particlePose.w <= 0.0) { out.clip = vec4f(2.0, 2.0, 2.0, 1.0); }":""}
   out.world = world;
   out.normal = vertex.normal;
   let entTint = select(vec4f(tint[e * 4u], tint[e * 4u + 1u], tint[e * 4u + 2u], tint[e * 4u + 3u]), vec4f(1.0), generatedBatch);
-  out.color = vec4f(in.color, 1.0 - in.oneMinusAlpha) * entTint * matUniform.color ${n?"* in.particleColor":""};
+  out.color = vec4f(in.color, 1.0 - in.oneMinusAlpha) * entTint * matUniform.color ${e?"* in.particleColor":""};
   out.emissive = select(tint[capacity * 4u + e], 0.0, generatedBatch);
   out.local = in.position;
   out.localEye = placed.localEye;
@@ -216,14 +216,14 @@ struct ShadowVertex {
 }
 
 fn shadowVertex(in: VertexIn, entity: u32, clip: vec4f) -> ShadowVertex {
-  return ShadowVertex(${n?"select(clip, vec4f(2.0, 2.0, 2.0, 1.0), in.particlePose.w <= 0.0)":"clip"},
-    in.uv, in.uv1, (1.0 - in.oneMinusAlpha) * select(tint[entity * 4u + 3u], 1.0, generatedBatch) * matUniform.color.a ${n?"* in.particleColor.a":""});
+  return ShadowVertex(${e?"select(clip, vec4f(2.0, 2.0, 2.0, 1.0), in.particlePose.w <= 0.0)":"clip"},
+    in.uv, in.uv1, (1.0 - in.oneMinusAlpha) * select(tint[entity * 4u + 3u], 1.0, generatedBatch) * matUniform.color.a ${e?"* in.particleColor.a":""});
 }
 
 @vertex fn shadowMain(in: VertexIn, @builtin(instance_index) instance: u32) -> ShadowVertex {
   let placed = placeVertex(in, instance);
   let clip = frame.cascadeMats[shadowLayer] * vec4f(shadowPosition(in, placed), 1.0);
-  return shadowVertex(in, placed.entity, select(clip, vec4f(2.0, 2.0, 2.0, 1.0), (placed.flags & ${Z}u) != 0u));
+  return shadowVertex(in, placed.entity, select(clip, vec4f(2.0, 2.0, 2.0, 1.0), (placed.flags & ${J}u) != 0u));
 }
 
 @vertex fn atlasShadowMain(in: VertexIn, @builtin(instance_index) instance: u32) -> ShadowVertex {
@@ -231,7 +231,7 @@ fn shadowVertex(in: VertexIn, entity: u32, clip: vec4f) -> ShadowVertex {
   let layerOffset = u32(frame.renderParams.y) * 10u + placed.entity * 2u;
   let layers = u32(current[layerOffset]) | (u32(current[layerOffset + 1u]) << 16u);
   let clip = atlasTiles[u32(frame.atlasParams.w)].viewProj * vec4f(shadowPosition(in, placed), 1.0);
-  let skip = (placed.flags & ${Z}u) != 0u || (layers & frame.casterMask) == 0u;
+  let skip = (placed.flags & ${J}u) != 0u || (layers & frame.casterMask) == 0u;
   return shadowVertex(in, placed.entity, select(clip, vec4f(2.0, 2.0, 2.0, 1.0), skip));
 }
 
@@ -266,29 +266,40 @@ fn fresnelSchlick(cosTheta: f32, f0: vec3f) -> vec3f {
   return f0 + (1.0 - f0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
 }
 
-fn envSky(d: vec3f) -> vec3f {
-  return select(mix(frame.skyHorizon.rgb, frame.skyGround.rgb, sqrt(min(-d.y, 1.0))), mix(frame.skyHorizon.rgb, frame.skyZenith.rgb, smoothstep(0.0, 0.68, d.y)), d.y >= 0.0);
+fn skyWeights(y: vec3f) -> vec2f {
+  let ground = sqrt(clamp(-y, vec3f(0.0), vec3f(1.0)));
+  let sky = smoothstep(vec3f(0.0), vec3f(0.68), y);
+  return vec2f(dot(ground, vec3f(1.0)), dot(sky, vec3f(1.0)));
+}
+
+fn skyColor(w: vec2f) -> vec3f {
+  let horizon = frame.skyHorizon.rgb;
+  return horizon + w.x * (frame.skyGround.rgb - horizon) + w.y * (frame.skyZenith.rgb - horizon);
+}
+
+fn skyRing(y: f32, offsets: vec3f, angle: f32) -> vec2f {
+  let center = vec3f(y * cos(angle));
+  let delta = offsets * sin(angle);
+  return skyWeights(center + delta) + skyWeights(center - delta);
 }
 
 fn filteredSky(d: vec3f, spread: f32) -> vec3f {
+  let center = skyWeights(vec3f(d.y, 0.0, 0.0));
   ${t?`
   if (environment.skybox.w > 0.0 || environment.rayleigh.w > 0.0) {
-    return environmentSky(d, envSky(d), spread);
+    return environmentSky(d, skyColor(center), spread);
   }
   `:""}
   let t = normalize(cross(d, select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(d.y) > 0.9)));
   let b = cross(d, t);
-  var sum = envSky(d);
-  var weight = 1.0;
-  for (var ring = 1.0; ring < 3.0; ring += 1.0) {
-    let a = spread * ring * 0.5;
-    for (var k = 0.0; k < 6.0; k += 1.0) {
-      let phi = k * 1.0472 + ring * 0.5236;
-      sum += envSky(d * cos(a) + (t * cos(phi) + b * sin(phi)) * sin(a)) * cos(a);
-      weight += cos(a);
-    }
-  }
-  return sum / weight;
+  // the gradient only varies with height. pair opposite taps of each hexagon.
+  let s = 0.8660254;
+  let inner = vec3f(s * t.y + 0.5 * b.y, b.y, 0.5 * b.y - s * t.y);
+  let outer = vec3f(0.5 * t.y + s * b.y, s * b.y - 0.5 * t.y, t.y);
+  let a = cos(spread * 0.5);
+  let c = cos(spread);
+  let weights = center + skyRing(d.y, inner, spread * 0.5) * a + skyRing(d.y, outer, spread) * c;
+  return skyColor(weights / (1.0 + 6.0 * (a + c)));
 }
 
 fn envLight(d: vec3f, spread: f32, world: vec3f) -> vec3f {
@@ -339,25 +350,32 @@ fn sampleDirectionalShadow(world: vec3f, normal: vec3f) -> f32 {
   let normalOffset = frame.sunShadowParams.z * texel * 20.0;
   let softness = frame.sunShadowParams.w * texel * 1.5;
   let filterKind = u32(frame.sunShadowMeta.y);
-  for (var layer = 0u; layer < count; layer++) {
-    let p = frame.cascadeMats[layer] * vec4f(world + normal * normalOffset, 1.0);
+  // the loop only picks the cascade: filter taps inside a loop webkit keeps rolled ran at half rate.
+  var layer = count;
+  var uv = vec2f(0.0);
+  var z = 0.0;
+  for (var index = 0u; index < count; index++) {
+    let p = frame.cascadeMats[index] * vec4f(world + normal * normalOffset, 1.0);
     let ndc = p.xyz / p.w;
-    let uv = vec2f(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
-    let margin = select(texel * 2.0, 0.0, layer + 1u == count);
-    if (any(uv < vec2f(margin)) || any(uv > vec2f(1.0 - margin)) || ndc.z < 0.0 || ndc.z > 1.0) { continue; }
-    let z = ndc.z - bias;
-    if (filterKind == 0u || softness <= 0.0) {
-      return textureSampleCompareLevel(shadowMap, shadowSampler, uv, i32(layer), z);
-    }
-    var sum = 0.0;
-    for (var x = -1; x <= 1; x++) {
-      for (var y = -1; y <= 1; y++) {
-        sum += textureSampleCompareLevel(shadowMap, shadowSampler, uv + vec2f(f32(x), f32(y)) * softness, i32(layer), z);
-      }
-    }
-    return sum / 9.0;
+    let at = vec2f(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
+    let margin = select(texel * 2.0, 0.0, index + 1u == count);
+    if (any(at < vec2f(margin)) || any(at > vec2f(1.0 - margin)) || ndc.z < 0.0 || ndc.z > 1.0) { continue; }
+    layer = index;
+    uv = at;
+    z = ndc.z - bias;
+    break;
   }
-  return 1.0;
+  if (layer == count) { return 1.0; }
+  if (filterKind == 0u || softness <= 0.0) {
+    return textureSampleCompareLevel(shadowMap, shadowSampler, uv, i32(layer), z);
+  }
+  var sum = 0.0;
+  for (var x = -1; x <= 1; x++) {
+    for (var y = -1; y <= 1; y++) {
+      sum += textureSampleCompareLevel(shadowMap, shadowSampler, uv + vec2f(f32(x), f32(y)) * softness, i32(layer), z);
+    }
+  }
+  return sum / 9.0;
 }
 
 fn sampleAtlasShadow(tileIdx: u32, world: vec3f, normal: vec3f) -> f32 {
@@ -396,14 +414,14 @@ fn clusterIndexFor(clipPos: vec4f, world: vec3f) -> u32 {
   let near = max(frame.clusterParams.x, 0.001);
   let far = max(frame.clusterParams.y, near + 1.0);
   let zNorm = clamp(log(depth / near) / log(far / near), 0.0, 0.9999);
-  let cz = u32(zNorm * f32(${be}));
+  let cz = u32(zNorm * f32(${Le}));
   let xy = max(clipPos.xy - frame.viewportOrigin.xy, vec2f(0));
-  let cx = min(u32((xy.x / max(frame.clusterParams.w, 1.0)) * f32(${O})), ${O-1}u);
-  let cy = min(u32((xy.y / max(frame.viewportParams.x, 1.0)) * f32(${D})), ${D-1}u);
-  return cx + cy * ${O}u + cz * ${O*D}u;
+  let cx = min(u32((xy.x / max(frame.clusterParams.w, 1.0)) * f32(${F})), ${F-1}u);
+  let cy = min(u32((xy.y / max(frame.viewportParams.x, 1.0)) * f32(${$})), ${$-1}u);
+  return cx + cy * ${F}u + cz * ${F*$}u;
 }
 
-${we}
+${Se}
 fn mist(world: vec3f) -> f32 {
   let eye = eyePosition();
   return fogAmount(world - eye, eye, frame.fogColorNear.w, frame.fogParams, frame.camera.w);
@@ -424,7 +442,7 @@ fn finish(rgb: vec3f, world: vec3f) -> vec3f {
   let du = dpdx(sn);
   let dv = dpdy(sn);
   let normalKernel = min(0.3 * (dot(du, du) + dot(dv, dv)), 0.2);
-  if (matUniform.pbr.z > 0.5 && surf.color.a < matUniform.emissive.w) { discard; }
+  if (alphaMask && surf.color.a < matUniform.emissive.w) { discard; }
   if (reflectionPass && in.world.y < frame.skyGround.w) { discard; }
   if (matUniform.pbr.w > 0.5) { return vec4f(surf.color.rgb * surf.color.a, surf.color.a); }
 
@@ -432,11 +450,11 @@ fn finish(rgb: vec3f, world: vec3f) -> vec3f {
   transmissionRoughness = surf.roughness;
   let albedo = surf.color.rgb * (1.0 - matUniform.layers.x);
   let roughness = filteredRoughness(clamp(surf.roughness, 0.04, 1.0), normalKernel);
-  let coat = matUniform.layers.w;
+  let coat = ${s.clearcoat?"matUniform.layers.w":"0.0"};
   let coatRoughness = filteredRoughness(clamp(matUniform.mapParams.z, 0.04, 1.0), normalKernel);
   var coated = vec3f(0.0);
   let metalness = clamp(surf.metalness, 0.0, 1.0);
-  let receivesShadow = (in.entityFlags & ${Ee}u) == 0u;
+  let receivesShadow = (in.entityFlags & ${De}u) == 0u;
 
   let hemiColor = select(
     frame.ambient.rgb,
@@ -461,7 +479,11 @@ fn finish(rgb: vec3f, world: vec3f) -> vec3f {
   for (var i = 0u; i < dirCount; i++) {
     let dl = frame.dirLights[i];
     let l = dl.dirIlluminance.xyz;
-    let shadow = select(1.0, sampleDirectionalShadow(in.world, sn), i == 0u && receivesShadow);
+    ${s.light?"if (dl.dirIlluminance.w <= 0.0) { continue; }":"if (dl.dirIlluminance.w <= 0.0 || (dot(sn, l) <= 0.0 && (coat <= 0.0 || dot(n, l) <= 0.0))) { continue; }"}
+    var shadow = 1.0;
+    if (i == 0u && receivesShadow) {
+      shadow = sampleDirectionalShadow(in.world, sn);
+    }
     let color = dl.colorAngular.rgb * dl.dirIlluminance.w;
     let lux = color * shadow;
     radiance += shadeLight(albedo, sn, view, l, color, shadow, roughness, metalness, in.world);
@@ -476,7 +498,7 @@ fn finish(rgb: vec3f, world: vec3f) -> vec3f {
     for (var k = 0u; k < count; k++) {
       let li = clusterIndices[base + k];
       let light = lights[li];
-      ${i?`if (light.outerKindShadowLayers.y >= 2u) {
+      ${r?`if (light.outerKindShadowLayers.y >= 2u) {
         radiance += rectangleLight(light, in.world, albedo, sn, view, roughness, metalness);
         continue;
       }`:""}
@@ -496,6 +518,7 @@ fn finish(rgb: vec3f, world: vec3f) -> vec3f {
         spot = smoothstep(outerCos, light.dirInner.w, cosAngle);
         if (spot <= 0.0) { continue; }
       }
+      ${s.light?"if (light.colorIntensity.w <= 0.0) { continue; }":"if (light.colorIntensity.w <= 0.0 || (dot(sn, l) <= 0.0 && (coat <= 0.0 || dot(n, l) <= 0.0))) { continue; }"}
       var shadow = 1.0;
       let shadowSlot = light.outerKindShadowLayers.z;
       if (shadowSlot > 0u && receivesShadow) {
@@ -529,7 +552,7 @@ fn finish(rgb: vec3f, world: vec3f) -> vec3f {
   let view = normalize(eyePosition() - in.world);
   let screen = (in.clip.xy - frame.viewportOrigin.xy) / max(vec2f(frame.clusterParams.w, frame.viewportParams.x), vec2f(1.0));
   let surf = evalSurface(in, n, view, screen);
-  if (matUniform.pbr.z > 0.5 && surf.color.a < matUniform.emissive.w) { discard; }
+  if (alphaMask && surf.color.a < matUniform.emissive.w) { discard; }
   if (reflectionPass && in.world.y < frame.skyGround.w) { discard; }
   if (matUniform.pbr.w > 0.5) { return vec4f(surf.color.rgb * surf.color.a, surf.color.a); }
   let scale = frame.displayParams.x;
@@ -616,7 +639,7 @@ fn skyRadiance(ray: vec3f, drawDiscs: bool) -> vec3f {
   let opacity = select(1.0, 0.0, reflectionPass);
   return vec4f(rgb, opacity);
 }
-`,De=`
+`,Ne=`
 @group(3) @binding(0) var reflectedColor: texture_2d<f32>;
 @group(3) @binding(1) var reflectionSampler: sampler;
 
@@ -641,20 +664,20 @@ fn applyReflection(rgb: vec3f, world: vec3f, normal: vec3f, view: vec3f) -> vec3
   let fresnel = 0.16 + 0.74 * grazing * grazing * grazing;
   return mix(rgb, reflected.color * vec3f(0.76, 0.90, 0.99), fresnel * reflected.edge);
 }
-`,Ve=`
+`,je=`
 fn shade(rgb: vec3f, alpha: f32, in: VertexOut, normal: vec3f, view: vec3f) -> vec4f {
   return vec4f(finish(rgb, in.world), alpha);
 }
-`,$e=n=>`
+`,_e=s=>`
 @group(3) @binding(2) var opaqueColor: texture_2d<f32>;
-@group(3) @binding(3) var opaqueDepth: texture_depth_${n?"multisampled_":""}2d;
+@group(3) @binding(3) var opaqueDepth: texture_depth_${s?"multisampled_":""}2d;
 
 fn viewDepth(z: f32) -> f32 {
   let near = frame.clusterParams.x;
   let far = frame.clusterParams.y;
   return (near * far) / max(far - z * (far - near), 0.0001);
 }
-`,Ne=`
+`,Xe=`
 fn shade(rgb: vec3f, alpha: f32, in: VertexOut, normal: vec3f, view: vec3f) -> vec4f {
   let layers = matUniform.layers;
   let size = vec2f(textureDimensions(opaqueColor));
@@ -683,14 +706,14 @@ fn shade(rgb: vec3f, alpha: f32, in: VertexOut, normal: vec3f, view: vec3f) -> v
   let through = under * transmissionBase * tint * layers.x * (vec3f(1.0) - fresnel);
   return vec4f(finish(rgb + through, in.world), 1.0);
 }
-`,We=`
+`,He=`
 fn seaFresnel(cosine: f32) -> f32 {
   let grazing = 1.0 - clamp(cosine, 0.0, 1.0);
   let square = grazing * grazing;
   return 0.0204 + 0.9796 * (square * square * grazing);
 }
 
-fn sunGlints(world: vec3f, n: vec3f, v: vec3f, variance: f32) -> vec3f {
+fn sunGlints(n: vec3f, v: vec3f, variance: f32, shadow: f32) -> vec3f {
   if (u32(frame.renderParams.z) == 0u) { return vec3f(0.0); }
   let sun = frame.dirLights[0];
   let l = sun.dirIlluminance.xyz;
@@ -707,7 +730,7 @@ fn sunGlints(world: vec3f, n: vec3f, v: vec3f, variance: f32) -> vec3f {
   let sunPath = mix(0.065, 1.0, smoothstep(0.855, 0.991, azimuth));
   let energy = min(3.15, 2.45 * d * g * seaFresnel(dot(v, h)) / (4.0 * nv)) * sunPath;
   if (energy < 0.012) { return vec3f(0.0); }
-  return sun.colorAngular.rgb * (sun.dirIlluminance.w / PI) * energy * sampleDirectionalShadow(world, n);
+  return sun.colorAngular.rgb * (sun.dirIlluminance.w / PI) * energy * shadow;
 }
 
 fn skyInAir(ray: vec3f) -> vec3f {
@@ -740,78 +763,95 @@ fn shade(rgb: vec3f, alpha: f32, in: VertexOut, normal: vec3f, view: vec3f) -> v
 
   let reflectedRay = reflect(-view, sea.normal);
   let sky = skyRadiance(normalize(vec3f(reflectedRay.x, max(0.01, reflectedRay.y), reflectedRay.z)), false);
-  let mirror = mirroredAt(in.world, sea.normal, 0.105);
-  let environment = mix(sky, mirror.color, mirror.coverage);
-  let grazing = seaFresnel(dot(view, sea.normal));
-  var backlit = 0.0;
-  if (u32(frame.renderParams.z) > 0u) {
-    backlit = pow(max(0.0, dot(-view, frame.dirLights[0].dirIlluminance.xyz)), 4.0)
-      * smoothstep(0.12, 0.65, in.world.y - in.seaLevel) * (1.0 - grazing);
+  var environment = sky;
+  if (frame.reflectionEnabled > 0.0) {
+    let mirror = mirroredAt(in.world, sea.normal, 0.105);
+    environment = mix(sky, mirror.color, mirror.coverage);
   }
-  let radiance = mix(transmitted, environment, grazing) + sunGlints(in.world, sea.normal, view, sea.variance)
-    + backlit * vec3f(0.017, 0.105, 0.081) * scale;
+  let grazing = seaFresnel(dot(view, sea.normal));
+  let hasSun = u32(frame.renderParams.z) > 0u;
+  var backlit = 0.0;
+  var sunNdl = 0.0;
+  if (hasSun) {
+    let sunDir = frame.dirLights[0].dirIlluminance.xyz;
+    backlit = pow(max(0.0, dot(-view, sunDir)), 4.0)
+      * smoothstep(0.12, 0.65, in.world.y - in.seaLevel) * (1.0 - grazing);
+    sunNdl = max(0.0, dot(sea.normal, sunDir));
+  }
+  let baseRadiance = mix(transmitted, environment, grazing) + backlit * vec3f(0.017, 0.105, 0.081) * scale;
+  let glint = sunGlints(sea.normal, view, sea.variance, 1.0);
+  let foamWeight = clamp(sea.foam, 0.0, 1.0) * 0.67 * (1.0 - smoothstep(49.0, 135.0, sight));
+  var sunShadow = 1.0;
+  if (hasSun && frame.dirLights[0].dirIlluminance.w > 0.0 && (any(glint > vec3f(0.0)) || (foamWeight > 0.0 && sunNdl > 0.0))) {
+    sunShadow = sampleDirectionalShadow(in.world, sea.normal);
+  }
+  let radiance = baseRadiance + glint * sunShadow;
   let air = mist(in.world) * smoothstep(25.0, 112.0, sight);
   var lit = mix(radiance, frame.fogColorNear.rgb * scale, air);
   if (sight > 82.0) {
     lit = mix(lit, skyInAir(-view), smoothstep(82.0, 165.0, sight));
   }
   // foam is a rough white surface, lit by the sky and the sun like any other, so it dims at night
-  var foamLight = select(
-    frame.ambient.rgb,
-    mix(frame.skyGround.rgb, frame.skyZenith.rgb, sea.normal.y * 0.5 + 0.5) * frame.ambient.rgb,
-    frame.viewportParams.w > 0.5,
-  ) * frame.ambient.w;
-  if (u32(frame.renderParams.z) > 0u) {
-    let sun = frame.dirLights[0];
-    foamLight += sun.colorAngular.rgb * sun.dirIlluminance.w
-      * max(0.0, dot(sea.normal, sun.dirIlluminance.xyz)) * sampleDirectionalShadow(in.world, sea.normal);
+  var whitecaps = lit;
+  if (foamWeight > 0.0) {
+    var foamLight = select(
+      frame.ambient.rgb,
+      mix(frame.skyGround.rgb, frame.skyZenith.rgb, sea.normal.y * 0.5 + 0.5) * frame.ambient.rgb,
+      frame.viewportParams.w > 0.5,
+    ) * frame.ambient.w;
+    if (hasSun && sunNdl > 0.0) {
+      let sun = frame.dirLights[0];
+      foamLight += sun.colorAngular.rgb * sun.dirIlluminance.w * sunNdl * sunShadow;
+    }
+    let caps = vec3f(0.36, 0.4, 0.39) * foamLight / PI;
+    whitecaps = mix(lit, caps, foamWeight);
   }
-  let caps = vec3f(0.36, 0.4, 0.39) * foamLight / PI;
-  let whitecaps = mix(lit, caps, clamp(sea.foam, 0.0, 1.0) * 0.67 * (1.0 - smoothstep(49.0, 135.0, sight)));
   let surface = liquidSurface(vec4f(whitecaps / scale, 1.0), in.world, sea.normal, view, frame.camera.w, depth);
   return vec4f(surface.rgb * scale, surface.a);
 }
-`,$={volume:T.fn([v.vec4f,v.vec3f,v.vec3f,v.f32],v.vec4f)`(c, p, r, t) { return c; }`,liquid:T.fn([v.vec4f,v.vec3f,v.vec3f,v.vec3f,v.f32,v.f32],v.vec4f)`(c, w, n, v, t, d) { return c; }`,ocean:T.fn([v.vec3f,v.f32],v.vec3f)`(w, t) { return vec3f(0.0); }`},je=T.fn([re],W)`(input) {
+`,V={volume:A.fn([y.vec4f,y.vec3f,y.vec3f,y.f32],y.vec4f)`(c, p, r, t) { return c; }`,liquid:A.fn([y.vec4f,y.vec3f,y.vec3f,y.vec3f,y.f32,y.f32],y.vec4f)`(c, w, n, v, t, d) { return c; }`,ocean:A.fn([y.vec3f,y.f32],y.vec3f)`(w, t) { return vec3f(0.0); }`},Ke=A.fn([ae],j)`(input) {
   return Surface(input.color, input.normal, input.roughness, input.metalness, input.emissive, input.occlusion);
-}`.$uses({Surface:W}),Q=new Map,_e=1,J=new WeakMap;function U(n){let e=J.get(n);return e===void 0&&(e=_e++,J.set(n,e)),e}var ee=new WeakMap;function ae(){let n=GPUShaderStage.FRAGMENT;return[{binding:0,visibility:n,texture:{sampleType:"depth",viewDimension:"2d-array"}},{binding:1,visibility:n,sampler:{type:"comparison"}},{binding:2,visibility:n,texture:{sampleType:"depth"}},{binding:3,visibility:n|GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}}]}function Xe(n){let e=ee.get(n);if(e)return e;let t=GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,i=n.createBindGroupLayout({entries:[{binding:0,visibility:t,buffer:{type:"uniform",hasDynamicOffset:!0,minBindingSize:Oe*4}},{binding:1,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}},{binding:3,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}},{binding:4,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}},{binding:5,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"read-only-storage"}},{binding:6,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"read-only-storage"}},{binding:7,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"read-only-storage"}}]}),r=n.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform",hasDynamicOffset:!0}},{binding:1,visibility:t,buffer:{type:"uniform"}}]}),s=n.createBindGroupLayout({entries:ae()}),a=n.createBindGroupLayout({entries:[{binding:3,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}}]}),u=n.createPipelineLayout({bindGroupLayouts:[i,r,s]}),d=n.createPipelineLayout({bindGroupLayouts:[i,r]}),l=n.createPipelineLayout({bindGroupLayouts:[i,r,a]}),c=n.createPipelineLayout({bindGroupLayouts:[i]}),o=n.createSampler({minFilter:"linear",magFilter:"linear"}),f=n.createSampler({compare:"less",magFilter:"linear",minFilter:"linear"}),p=n.createBuffer({size:j*65536,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST}),y={renderers:new Set,shaderModules:new Map,sharedLayout:i,batchLayout:r,shadowLayout:s,atlasTileReadLayout:a,materialLayout:u,dirShadowLayout:d,atlasShadowLayout:l,clearLayout:c,reflectionSampler:o,shadowSampler:f,defaultAttrsBuffer:p,liquidBindings:new Map,texturedLayouts:new Map,pipelineLayouts:new Map,pipelines:new Map,pendingPipelines:new Map,particlePipelines:new Map,pendingParticles:new Map,coreMsaa:new Map,displayLayers:new Map};return n.lost.then(m=>{if(m.reason!=="destroyed")for(let h of y.renderers)h.onError(new Error(`WebGPU device lost: ${m.message}`))}),ee.set(n,y),y}function k(n,e=!1,t=!1,i=!0,r,s,a="",u,d,l=!1,c=!1){let o=!!n.ocean,f=!!n.liquid||(n.transmission??0)>0,p=n.particles?.placement,y=`
-const reflectionPass: bool = ${t};
-const generatedBatch: bool = ${!!(n.instances||n.particles)};
-const vertexHook: bool = ${!!n.vertex};
-const volumeOutput: bool = ${!!n.volume};
-${Fe(!!p,s,u,d,l)}
+}`.$uses({Surface:j}),ee=new Map,Ye=1,te=new WeakMap;function B(s){let e=te.get(s);return e===void 0&&(e=Ye++,te.set(s,e)),e}var ie=new WeakMap;function se(){let s=GPUShaderStage.FRAGMENT;return[{binding:0,visibility:s,texture:{sampleType:"depth",viewDimension:"2d-array"}},{binding:1,visibility:s,sampler:{type:"comparison"}},{binding:2,visibility:s,texture:{sampleType:"depth"}},{binding:3,visibility:s|GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}}]}function Ze(s){let e=ie.get(s);if(e)return e;let i=GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,t=s.createBindGroupLayout({entries:[{binding:0,visibility:i,buffer:{type:"uniform",hasDynamicOffset:!0,minBindingSize:Ve*4}},{binding:1,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}},{binding:3,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}},{binding:4,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}},{binding:5,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"read-only-storage"}},{binding:6,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"read-only-storage"}},{binding:7,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"read-only-storage"}}]}),r=s.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform",hasDynamicOffset:!0}},{binding:1,visibility:i,buffer:{type:"uniform"}}]}),a=s.createBindGroupLayout({entries:se()}),n=s.createBindGroupLayout({entries:[{binding:3,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}}]}),u=s.createPipelineLayout({bindGroupLayouts:[t,r,a]}),c=s.createPipelineLayout({bindGroupLayouts:[t,r]}),l=s.createPipelineLayout({bindGroupLayouts:[t,r,n]}),d=s.createPipelineLayout({bindGroupLayouts:[t]}),o=s.createSampler({minFilter:"linear",magFilter:"linear"}),f=s.createSampler({compare:"less",magFilter:"linear",minFilter:"linear"}),p=s.createBuffer({size:_*65536,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST}),m={renderers:new Set,surfaces:new Map,shaderModules:new Map,sharedLayout:t,batchLayout:r,shadowLayout:a,atlasTileReadLayout:n,materialLayout:u,dirShadowLayout:c,atlasShadowLayout:l,clearLayout:d,reflectionSampler:o,shadowSampler:f,defaultAttrsBuffer:p,liquidBindings:new Map,texturedLayouts:new Map,pipelineLayouts:new Map,pipelines:new Map,pendingPipelines:new Map,particlePipelines:new Map,pendingParticles:new Map,coreMsaa:new Map,reflectionSky:new Map,displayLayers:new Map};return s.lost.then(v=>{if(v.reason!=="destroyed")for(let h of m.renderers)h.onError(new Error(`WebGPU device lost: ${v.message}`))}),ie.set(s,m),m}function U(s,e=!1,i=!1,t=!0,r,a,n="",u,c,l=!1,d=!1,o){let f=!!s.ocean,p=!!s.liquid||(s.transmission??0)>0,m=s.particles?.placement,v=o?.first??s.surface,h=`
+// a uniform discard condition would disable early depth rejection even on opaque surfaces.
+const alphaMask: bool = ${s.alpha==="mask"};
+const reflectionPass: bool = ${i};
+const generatedBatch: bool = ${!!(s.instances||s.particles)};
+const vertexHook: bool = ${!!s.vertex};
+const volumeOutput: bool = ${!!s.volume};
+${We(s,!!m,a,u,c,l)}
 fn placeVertex(in: VertexIn, instance: u32) -> Placed {
-  ${s?"let local = skinVertex(in, instance);":""}
-  ${(s&&p?p.replaceAll("in.position","local.position").replaceAll("in.normal","local.normal"):p)??(n.instances?`
+  ${a?"let local = skinVertex(in, instance);":""}
+  ${(a&&m?m.replaceAll("in.position","local.position").replaceAll("in.normal","local.normal"):m)??(s.instances?`
   let m = instancePlacement(instance);
   let a = m[0].xyz;
   let b = m[1].xyz;
   let c = m[2].xyz;
   let cofactors = mat3x3f(cross(b, c), cross(c, a), cross(a, b));
-  let normal = normalize(cofactors * ${s?"local.normal":"in.normal"} * sign(dot(a, cofactors[0])));
-  var placed = place((m * vec4f(${s?"local.position":"in.position"}, 1.0)).xyz, normal, instance);
+  let normal = normalize(cofactors * ${a?"local.normal":"in.normal"} * sign(dot(a, cofactors[0])));
+  var placed = place((m * vec4f(${a?"local.position":"in.position"}, 1.0)).xyz, normal, instance);
   if (vertexHook) {
-    placed.local = ${s?"local.position":"in.position"};
+    placed.local = ${a?"local.position":"in.position"};
     placed.transform = placed.transform * m;
   }
   return placed;
-`:`return place(${s?"local.position, local.normal":"in.position, in.normal"}, instance);`)}
+`:`return place(${a?"local.position, local.normal":"in.position, in.normal"}, instance);`)}
 }
 ${r?.declarations??""}
 ${r?.normalFunction??""}
 fn shadeLight(albedo: vec3f, n: vec3f, v: vec3f, l: vec3f, color: vec3f, shadow: f32, roughness: f32, metalness: f32, world: vec3f) -> vec3f {
-  return ${n.light?"userLight(LightInput(albedo, n, v, l, color, shadow, roughness, metalness, world))":"evalBrdf(albedo, n, v, l, roughness, metalness, color * shadow)"};
+  return ${s.light?"userLight(LightInput(albedo, n, v, l, color, shadow, roughness, metalness, world))":"evalBrdf(albedo, n, v, l, roughness, metalness, color * shadow)"};
 }
 fn materialVertex(in: VertexIn, placed: Placed, custom: vec4f) -> VertexOutput {
-  return ${n.vertex?"userVertex(VertexInput(placed.world, placed.normal, placed.local, placed.transform, in.uv, in.custom, custom, frame.camera.w))":"VertexOutput(placed.world, placed.normal, in.custom)"};
+  return ${s.vertex?"userVertex(VertexInput(placed.world, placed.normal, placed.local, placed.transform, in.uv, in.custom, custom, frame.camera.w))":"VertexOutput(placed.world, placed.normal, in.custom)"};
 }
 fn shadowPosition(in: VertexIn, placed: Placed) -> vec3f {
-  return ${n.vertex?"materialVertex(in, placed, instanceCustom(placed.entity)).world":"placed.world"};
+  return ${s.vertex?"materialVertex(in, placed, instanceCustom(placed.entity)).world":"placed.world"};
 }
 fn blendColor(color: vec4f) -> vec4f {
-  ${c?`// display colour: exposed, clamped and sRGB-encoded for the display layer, skipping tone mapping and grading
+  ${d?`// display colour: exposed, clamped and sRGB-encoded for the display layer, skipping tone mapping and grading
   let exposed = clamp(color.rgb / frame.displayParams.x, vec3f(0.0), vec3f(1.0));
-  let rgb = select(1.055 * pow(exposed, vec3f(1.0 / 2.4)) - 0.055, exposed * 12.92, exposed <= vec3f(0.0031308));`:"let rgb = color.rgb;"}
-  return ${n.alpha==="premultiplied"?"vec4f(rgb * color.a, color.a)":"vec4f(rgb, color.a)"};
+  let rgb = select(1.055 * pow(exposed, vec3f(1.0 / 2.4)) - 0.055, exposed * 12.92, exposed <= vec3f(0.0031308));`:"let rgb = clamp(color.rgb, vec3f(0.0), vec3f(64512.0));"}
+  return ${s.alpha==="premultiplied"?"vec4f(rgb * color.a, color.a)":"vec4f(rgb, color.a)"};
 }
 @fragment fn shadowMask(in: ShadowVertex) {
   if (${r?.alpha??"in.alpha"} < matUniform.emissive.w) { discard; }
@@ -823,17 +863,18 @@ fn evalSurface(in: VertexOut, n: vec3f, view: vec3f, screen: vec2f) -> Surface {
     frame.camera.w, matUniform.pbr.x * orm.g, matUniform.pbr.y * orm.b,
     screen, in.instanceCustom, ${r?.emission??"matUniform.emissive.rgb"}, ${r?.occlusion??"1.0"}
   );
+  ${o?.second?"if (matUniform.pbr.z == 1.0) { return secondSurface(input); }":""}
   return userSurface(input);
 }
-${e?De:""}
-${e&&f?$e(i):""}
-${o&&e&&Le||"fn spectralDisplace(world: vec3f) -> vec3f { return world; }"}
-${e&&f?o?We:n.liquid?a:Ne:Ve}
-`,m=[n.vertex,n.instances?.place,n.volume,n.liquid,n.ocean,n.surface,n.light,...r?.maps.flatMap(({slot:P})=>[P?.texture,P?.sampler])??[]],h=Q.get(y)??[],b=h.find(({keys:P})=>P.every((A,q)=>A===m[q]));if(b)return b.code;let G=T.resolve({config:r?.config,externals:{Surface:W,SurfaceInput:re,LightInput:Be,VertexInput:Ce,VertexOutput:Me,...n.vertex&&{userVertex:n.vertex},...n.instances&&{instancePlacement:n.instances.place},volumeScatter:n.volume??$.volume,liquidSurface:n.liquid??$.liquid,oceanShoal:n.ocean??$.ocean,userSurface:n.surface??je,...n.light&&{userLight:n.light}},template:y});return h.push({keys:m,code:G}),Q.set(y,h),G}function He(n){switch(n){case"opaque":case"mask":return;case"blend":return{color:{srcFactor:"src-alpha",dstFactor:"one-minus-src-alpha"},alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha"}};case"premultiplied":return{color:{srcFactor:"one",dstFactor:"one-minus-src-alpha"},alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha"}};case"add":return{color:{srcFactor:"src-alpha",dstFactor:"one"},alpha:{srcFactor:"zero",dstFactor:"one"}};case"multiply":return{color:{srcFactor:"dst",dstFactor:"one-minus-src-alpha"},alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha"}}}}var F=[{arrayStride:36,attributes:[{shaderLocation:0,offset:0,format:"float32x3"},{shaderLocation:1,offset:12,format:"float32x3"},{shaderLocation:2,offset:24,format:"float32x3"}]},{arrayStride:j,attributes:[{shaderLocation:3,offset:0,format:"float32x2"},{shaderLocation:4,offset:8,format:"float32x4"},{shaderLocation:5,offset:24,format:"float32x2"},{shaderLocation:6,offset:32,format:"float32"}]}];function N(n,e,t,i=!1,r=F){return{layout:e,vertex:{module:n,entryPoint:t===4?"atlasShadowMain":"shadowMain",buffers:r,constants:t===4?void 0:{shadowLayer:t}},fragment:i?{module:n,entryPoint:"shadowMask",targets:[]}:void 0,primitive:{topology:"triangle-list",cullMode:"none"},depthStencil:{format:"depth32float",depthWriteEnabled:!0,depthCompare:"less",depthBias:2,depthBiasSlopeScale:2}}}function te(n){return n.colorTexture||n.ormTexture||n.normalTexture||n.emissiveTexture||n.gltf?.occlusion||n.textures?.length}var Ke=n=>n instanceof Error?n:new Error(String(n)),ie=class n{constructor(e,t,i,r){this.device=e;this.outputFormat=i;this.world=r;this.quality=t,this.msaaCount=t.msaa;let s=Xe(e);this.deviceCache=s,this.sharedLayout=s.sharedLayout,this.batchLayout=s.batchLayout,this.shadowLayout=s.shadowLayout,this.atlasTileReadLayout=s.atlasTileReadLayout,this.materialLayout=s.materialLayout,this.reflectionSampler=s.reflectionSampler,this.shadowSampler=s.shadowSampler,this.defaultAttrsBuffer=s.defaultAttrsBuffer,this.texturedLayouts=s.texturedLayouts,this.pipelines=s.pipelines,this.pendingPipelines=s.pendingPipelines,this.particlePipelines=s.particlePipelines,this.pendingParticles=s.pendingParticles,this.liquidBindings=this.createLiquidBindings(!1),this.frameBuffer=e.createBuffer({size:Y*qe,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),this.batchBuffer=e.createBuffer({size:this.maxBatches*K,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),this.clusterParamsBuffer=e.createBuffer({size:112,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),this.clusterCountsBuffer=e.createBuffer({size:H*4,usage:GPUBufferUsage.STORAGE}),this.clusterIndicesBuffer=e.createBuffer({size:H*t.lightsPerCluster*4,usage:GPUBufferUsage.STORAGE}),this.unsubAsset=this.world.listen(ue,a=>{this.requestAsset(a)&&le()}),this.unsubEvict=oe(a=>{if(a.kind==="renderTarget")this.outputs?.evict(a.id);else if(a.kind==="effect")this.effects?.evict(a.id),this.effectIds.delete(a.id);else if(a.kind==="mesh"){let u=this.meshBuffers.get(a.id);u&&(u.vertices.destroy(),u.attrs!==this.defaultAttrsBuffer&&u.attrs.destroy(),u.indices.destroy(),u.skin?.destroy(),this.meshBuffers.delete(a.id))}else if(a.kind==="material"){let u=this.materialGpus.get(a.id);u&&(u.uniform.destroy(),this.materialGpus.delete(a.id))}})}deviceCache;sharedLayout;batchLayout;shadowLayout;atlasTileReadLayout;materialLayout;liquidBindings;reflectionSampler;shadowSampler;frameBuffer;defaultAttrsBuffer;clusterPipeline;clusterParamsBuffer;clusterCountsBuffer;clusterIndicesBuffer;batchBuffer;maxBatches=256;texturedLayouts;pipelines;pendingPipelines;particlePipelines;pendingParticles;pendingMaterials=new Map;textures;loadingTextures;skinGpu;loadingSkinGpu;disposed=!1;displayLayer;loadingDisplayLayer;reflectionsEnabled=!1;loadingReflectionSky;loads=0;onError=e=>console.error("one/game renderer failed",e);get loading(){return this.loads>0}load(e,t){this.loads++,Promise.resolve(e).then(()=>{this.disposed||ce(t)},i=>{this.disposed||this.onError(Ke(i))}).finally(()=>this.loads--)}shadowPipelines=[];atlasShadowPipeline;atlasClearPipeline;clearPipelines;skyPipeline;reflectionSky;post;loadingPost;ocean;oceanSurface;backing;outputs;loadingOutputs;needsOutputs=!1;depthOverlays={};loadingDepthOverlays={};liquidShade;loadingLiquidShade;loadingParticles;particlesReady=!1;effects;loadingEffects;loadingLens={};environment;loadingEnvironment;areaLight;loadingAreaLights;effectIds=new Set;size=[0,0];msaaCount;nativeAssetIds=new Set([x]);lutIds=new Set;meshBuffers=new Map;materialGpus=new Map;unsubEvict;unsubAsset;quality;static async requestDevice(){if(!navigator.gpu)throw new Error("WebGPU is not available in this browser");let e=await ne(navigator.gpu);if(!e)throw new Error("No WebGPU adapter is available");return e}static async create(e,t,i){let r=navigator.gpu.getPreferredCanvasFormat(),s=ke(i),a=new n(t,s,r,e);a.deviceCache.renderers.add(a);try{e.forEachReferencedAsset(c=>a.requestAsset(c)),a.reflectionsEnabled=e.count(ve)>0;for(let c of e.query(X)){let{lut:o}=c.get(X);o&&a.lutIds.add(o)}let u=Array.from(a.nativeAssetIds).some(c=>S(c)?.kind==="material"&&L(c)?.value.tonemapped===!1),d=Promise.all([(e.count(z)||e.count(ge)||e.count(Pe))&&a.loadEnvironment(),e.count(fe)&&a.loadAreaLights()]);a.loadingPost=Ue.create(t,r).then(c=>{if(a.disposed)return c.dispose();a.post=c});let l=e.count(me)&&a.loadLens("motionBlur");return await Promise.all([a.loadingPost,a.needsOutputs&&a.loadOutputs(),a.effectIds.size&&a.loadEffects(),e.count(pe)&&a.loadLens("depthOfField"),d.then(()=>a.prepareCorePipelines()),Promise.all([d,l]).then(()=>a.prepareMaterials()),u&&a.loadDisplayLayer(),a.lutIds.size&&a.loadTextures(),e.count(de)&&a.loadDepthOverlay("ao"),e.count(ye)&&a.loadDepthOverlay("volumetricFog")]),a}catch(u){throw a.dispose(),u}}shadowEntries(){return ae()}pipelineLayout(e){let t=e.map(U).join(":"),i=this.deviceCache.pipelineLayouts.get(t);return i||(i=this.device.createPipelineLayout({bindGroupLayouts:e}),this.deviceCache.pipelineLayouts.set(t,i)),i}createLiquidBindings(e){let t=`${e?1:0}:${this.msaaCount>1?1:0}`,i=this.deviceCache.liquidBindings.get(t);if(i)return i;let r=GPUShaderStage.FRAGMENT,s=GPUShaderStage.VERTEX|r,a=[{binding:0,visibility:r,texture:{sampleType:"float"}},{binding:1,visibility:r,sampler:{type:"filtering"}},{binding:2,visibility:r,texture:{sampleType:"float"}},{binding:3,visibility:r,texture:{sampleType:"depth",multisampled:this.msaaCount>1}}];return e&&a.push({binding:4,visibility:s,texture:{sampleType:"float",viewDimension:"2d-array"}},{binding:5,visibility:r,texture:{sampleType:"float",viewDimension:"2d-array"}},{binding:6,visibility:s,sampler:{type:"filtering"}}),i=this.device.createBindGroupLayout({entries:a}),this.deviceCache.liquidBindings.set(t,i),i}createBatchLayout(e,t){let i=[{binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform",hasDynamicOffset:!0}},{binding:1,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}}];for(let[r,s]of e.entries()){let a=GPUShaderStage.FRAGMENT|(s.slot?GPUShaderStage.VERTEX:0);i.push({binding:2+r*2,visibility:a,texture:{viewDimension:s.kind}},{binding:3+r*2,visibility:a,sampler:{type:"filtering"}})}return t&&i.push({binding:t.skinBinding,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}}),this.device.createBindGroupLayout({entries:i})}loadTextures(){return this.loadingTextures??=Promise.all([import("./textureGpu.js"),import("./materialTextures.js")]).then(([{TextureUploads:e},{materialTextures:t}])=>{this.disposed||(this.textures={uploads:new e(this.device),materialTextures:t})})}loadLiquidShade(){return this.loadingLiquidShade??=import("./liquidShade.js").then(({liquidShadeWGSL:e})=>{this.liquidShade=e})}loadParticles(){return this.loadingParticles??=Promise.resolve(this.world.nativeWorld?.(6,2)).then(()=>{this.particlesReady=!0})}shaderModule(e){let t=this.deviceCache.shaderModules,i=t.get(e);return i||(i=this.device.createShaderModule({code:e}),t.set(e,i)),i}compilePipelineAsync(e,t){let i=this.pipelines.get(e);if(i)return Promise.resolve(i);let r=this.pendingPipelines.get(e);return r||(r=this.device.createRenderPipelineAsync(t()).then(s=>(this.pipelines.set(e,s),this.pendingPipelines.delete(e),s)).catch(s=>{throw this.pendingPipelines.delete(e),s}),this.pendingPipelines.set(e,r)),r}compileParticleAsync(e){let t=this.particlePipelines.get(e);if(t)return Promise.resolve(t);let i=this.pendingParticles.get(e);return i||(i=this.device.createComputePipelineAsync({layout:"auto",compute:{module:this.shaderModule(e),entryPoint:"simulate"}}).then(r=>(this.particlePipelines.set(e,r),this.pendingParticles.delete(e),r)).catch(r=>{throw this.pendingParticles.delete(e),r}),this.pendingParticles.set(e,i)),i}createSkyPipeline(e,t,i){let r=i??this.shaderModule(k({},!1,e,!1,void 0,void 0,"",t?.shader));return this.device.createRenderPipelineAsync({layout:t?this.pipelineLayout([this.sharedLayout,t.emptyLayout,t.layout]):this.deviceCache.clearLayout,vertex:{module:r,entryPoint:"skyVertex"},fragment:{module:r,entryPoint:"skyFragment",targets:[{format:V}]},depthStencil:{format:"depth32float",depthWriteEnabled:!1,depthCompare:"always"},multisample:{count:e?1:this.msaaCount}})}loadReflectionSky(){return this.loadingReflectionSky??=(this.environment?this.createSkyPipeline(!0,this.environment.gpu).then(e=>{!this.disposed&&this.environment&&(this.environment.reflectionSky=e)}):(this.deviceCache.reflectionSky??=this.createSkyPipeline(!0).catch(e=>{throw this.deviceCache.reflectionSky=void 0,e})).then(e=>{this.disposed||(this.reflectionSky=e)})).catch(e=>{throw this.loadingReflectionSky=void 0,e})}loadEnvironment(){return this.loadingEnvironment??=Promise.all([import("./environmentGpu.js"),this.world.nativeWorld?.(6,3)]).then(async([{EnvironmentGpu:e}])=>{if(this.disposed)return;let t=await e.create(this.device,this.shadowEntries());if(this.disposed){t.neutral.destroy();return}for(let s of this.world.query(z))t.textureIds.add(s.get(z).texture);let[i,r]=await Promise.all([this.createSkyPipeline(!1,t),this.reflectionsEnabled?this.createSkyPipeline(!0,t):void 0,t.textureIds.size&&this.loadTextures()]);this.disposed?t.neutral.destroy():this.environment={gpu:t,sky:i,reflectionSky:r}})}loadAreaLights(){return this.loadingAreaLights??=Promise.all([import("./areaLightGpu.js"),this.world.nativeWorld?.(6,4)]).then(([{areaLightWGSL:e}])=>{this.areaLight=e})}get materialFeatures(){return+!!this.environment|+!!this.areaLight<<1|+!!this.effects?.postPipelines.motion<<2|Number(this.reflectionsEnabled)<<3}async prepareCorePipelines(){let e=this.deviceCache,t=()=>this.shaderModule(k({}));if(!e.coreBase){let d=t(),l=c=>this.device.createRenderPipelineAsync(N(d,e.dirShadowLayout,c));e.coreBase=Promise.all([Promise.all([0,1,2,3].map(l)),this.device.createRenderPipelineAsync(N(d,e.atlasShadowLayout,4)),this.device.createRenderPipelineAsync({layout:"auto",vertex:{module:d,entryPoint:"depthClearVertex"},primitive:{topology:"triangle-list"},depthStencil:{format:"depth32float",depthWriteEnabled:!0,depthCompare:"always"}}),this.device.createComputePipelineAsync({label:"clustered forward light assignment",layout:"auto",compute:{module:this.shaderModule(Ge),entryPoint:"assign"}})]).then(([c,o,f,p])=>({shadows:c,atlasShadow:o,atlasClear:f,cluster:p})).catch(c=>{throw e.coreBase=void 0,c})}let i=e.coreMsaa.get(this.msaaCount);if(!i){let d=t(),l=o=>this.device.createRenderPipelineAsync({layout:e.clearLayout,vertex:{module:d,entryPoint:"depthClearVertex"},fragment:{module:d,entryPoint:"cameraClear",targets:[{format:V,writeMask:o?GPUColorWrite.ALL:0}]},depthStencil:{format:"depth32float",depthWriteEnabled:!0,depthCompare:"always"},multisample:{count:this.msaaCount}}),c=this.msaaCount;i=Promise.all([this.createSkyPipeline(!1,void 0,d),l(!1),l(!0)]).then(([o,f,p])=>({sky:o,clear:[f,p]})).catch(o=>{throw e.coreMsaa.delete(c),o}),e.coreMsaa.set(c,i)}let r=this.reflectionsEnabled?this.environment?.reflectionSky??(e.reflectionSky??=this.createSkyPipeline(!0).catch(d=>{throw e.reflectionSky=void 0,d})):void 0,[s,a,u]=await Promise.all([e.coreBase,i,r]);this.shadowPipelines=s.shadows,this.atlasShadowPipeline=s.atlasShadow,this.atlasClearPipeline=s.atlasClear,this.skyPipeline=this.environment?.sky??a.sky,this.reflectionSky=u,this.clearPipelines=a.clear,this.clusterPipeline=s.cluster}ensureMaterialGpu(e,t){let i=L(e);if(!i)return;let r=this.materialGpus.get(i.id),s=r?.features===this.materialFeatures?r:void 0,a=i.value;if(s?.version===i.version&&(!t||s.skin))return s;if(a.particles&&!this.particlesReady){this.load(this.loadParticles(),e);return}if(a.liquid&&!a.ocean&&!this.liquidShade)return this.load(this.loadLiquidShade(),e),t&&!s?.skin?void 0:s;if(te(a)&&!this.textures)return this.load(this.loadTextures(),e),t&&!s?.skin?void 0:s;let u=this.materialFeatures,d=`${i.id}:${i.version}:${u}:${!!t}`;if(this.pendingMaterials.has(d))return t&&!s?.skin?void 0:s;let l=this.textures?.materialTextures(a),c=this.materialBatchLayout(l?.maps),o=t?this.materialBatchLayout(l?.maps,t):void 0,f=!0,p=w=>{let g=this.pipelines.get(w);return g||(f=!1),g},y=this.materialPipelines(a,l,c,p),m=t?this.materialPipelines(a,l,o,p,t):void 0,h=a.particles?r?.particles??this.particlePipelines.get(a.particles.compute):void 0;a.particles&&!h&&(f=!1);let b=w=>{let[g,B,R,C,...M]=w;if(!g)return;let E=[];for(let I of M){if(!I)return;E.push(I)}return[g,B,R,C,...E]},G=f?b(y):void 0,P=f&&m?b(m):void 0;if(f&&G&&(!t||P)){let w=this.installMaterialGpu(i,G,c,l?.maps,r?.uniform,h);if(t&&P&&o){let[g,B,R,C,...M]=P;w.skin={scene:g,reflection:B,motion:R,display:C,shadows:M,layout:o}}return w}let A=(w,g)=>this.compilePipelineAsync(w,g),q=Promise.all([Promise.all(this.materialPipelines(a,l,c,A)),t&&o?Promise.all(this.materialPipelines(a,l,o,A,t)):void 0,a.particles?this.compileParticleAsync(a.particles.compute):void 0]).then(([w,g,B])=>{if(this.disposed||L(i.id)?.version!==i.version||this.materialFeatures!==u)return;let R=this.installMaterialGpu(i,w,c,l?.maps,this.materialGpus.get(i.id)?.uniform,B);if(g&&o){let[C,M,E,I,...se]=g;R.skin={scene:C,reflection:M,motion:E,display:I,shadows:se,layout:o}}}).finally(()=>{this.pendingMaterials.delete(d)});return this.pendingMaterials.set(d,q),this.load(q,e),t&&!s?.skin?void 0:s}async prepareMaterials(){await Promise.all(Array.from(this.nativeAssetIds,async e=>{if(S(e)?.kind!=="material")return;let t=L(e);if(!t||t.id!==e)return;t.value.particles&&await this.loadParticles(),te(t.value)&&await this.loadTextures(),t.value.liquid&&!t.value.ocean&&await this.loadLiquidShade();let i=this.textures?.materialTextures(t.value),r=this.materialBatchLayout(i?.maps),[s,a]=await Promise.all([Promise.all(this.materialPipelines(t.value,i,r,(u,d)=>this.compilePipelineAsync(u,d))),t.value.particles?this.compileParticleAsync(t.value.particles.compute):void 0]);!this.disposed&&L(e)?.version===t.version&&this.installMaterialGpu(t,s,r,i?.maps,void 0,a)}))}materialBatchLayout(e=[],t){if(!e.length&&!t)return;let i=[t?"skin":"",...e.map(({kind:s,slot:a})=>a?`${s}+`:s)].join("/"),r=this.texturedLayouts.get(i);return r||this.texturedLayouts.set(i,r=this.createBatchLayout(e,t)),r}materialPipelines(e,t,i,r,s){let a=e.particles?[...F,s?.skinVertexLayout??null,e.particles.layout]:s?[...F,s.skinVertexLayout]:F,u=this.environment?.gpu,d=(f,p=!1)=>{let y=!f&&(!!e.liquid||e.transmission>0),m=k(e,y,f,this.msaaCount>1,t,s,this.liquidShade,u?.shader,this.areaLight,!1,p);y&&e.ocean&&!this.oceanSurface&&(this.oceanSurface=Se(this.device,this.createLiquidBindings(!0)));let h=y&&(e.ocean?this.oceanSurface?.gpu.layout:this.liquidBindings),b=[e.alpha,e.shading,f,p,e.liquid,e.depthWrite,e.doubleSided,f?1:this.msaaCount,U(i??this.batchLayout),U(u?.layout??this.shadowLayout),h?U(h):0,m].join("/");return r(b,()=>{let G=i||h||u?this.pipelineLayout([this.sharedLayout,i??this.batchLayout,u?.layout??this.shadowLayout,...h?[h]:[]]):this.materialLayout,P=this.shaderModule(m);return{layout:G,vertex:{module:P,entryPoint:"vertexMain",buffers:a},fragment:{module:P,entryPoint:e.shading==="lit"?"litMain":"unlitMain",targets:[{format:p?Ae:V,blend:He(e.alpha)}]},primitive:{topology:"triangle-list",cullMode:e.doubleSided?"none":"back",frontFace:f?"cw":"ccw"},depthStencil:{format:"depth32float",depthWriteEnabled:e.depthWrite,depthCompare:"less"},multisample:{count:f?1:this.msaaCount}}})},l=(e.alpha==="opaque"||e.alpha==="mask")&&e.transmission===0,c=this.effects?.postPipelines.motion,o;if(c&&l&&e.depthWrite){let f=k(e,!1,!1,!1,t,s,"",void 0,void 0,!0);o=r(`motion/${e.doubleSided}/${this.msaaCount}/${U(i??this.batchLayout)}/${f}`,()=>c.material(f,this.sharedLayout,i??this.batchLayout,a,e.doubleSided,this.msaaCount))}return[d(!1),this.reflectionsEnabled&&l&&!e.liquid?d(!0):void 0,o,e.tonemapped?void 0:d(!1,!0),...e.alpha==="mask"||e.alpha==="opaque"&&(e.vertex||e.instances||e.particles||s)?this.materialShadows(e,t,i,r,a,s):[]]}materialShadows(e,t,i,r,s,a){let u=k(e,!1,!1,!1,t,a),d,l=i??this.batchLayout,c=i?this.pipelineLayout([this.sharedLayout,l]):this.deviceCache.dirShadowLayout,o=i?this.pipelineLayout([this.sharedLayout,l,this.atlasTileReadLayout]):this.deviceCache.atlasShadowLayout,f=U(l);return[0,1,2,3,4].map(p=>r(`shadow/${e.alpha}/${p}/${f}/${u}`,()=>N(d??=this.shaderModule(u),p===4?o:c,p,e.alpha==="mask",s)))}installMaterialGpu(e,[t,i,r,s,...a],u,d,l=this.device.createBuffer({size:112,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),c){let o=e.value;this.writeMaterialUniform(l,o);let f={version:e.version,features:this.materialFeatures,uniform:l,scenePipeline:t,reflectionPipeline:i,motion:r,displayPipeline:s,shadowVariants:a,layout:u,maps:d,particles:o.particles?c??this.materialGpus.get(e.id)?.particles:void 0,alpha:o.alpha,liquid:!!o.liquid||o.transmission>0,ocean:!!o.ocean,sort:o.sort};return this.materialGpus.set(e.id,f),f}writeMaterialUniform(e,t){let i=new Float32Array(28);i[0]=t.color[0],i[1]=t.color[1],i[2]=t.color[2],i[3]=t.color[3],i[4]=t.emissive[0],i[5]=t.emissive[1],i[6]=t.emissive[2],i[7]=t.alphaCutoff,i[8]=t.roughness,i[9]=t.metalness,i[10]=t.alpha==="mask"?1:0,i[11]=t.alpha==="multiply"?1:0,i[12]=t.normalScale??1,i[13]=t.gltf?.strength??1,i[14]=t.clearcoatRoughness,i[16]=t.transmission,i[17]=t.ior,i[18]=t.thickness,i[19]=t.clearcoat,i[20]=t.attenuationColor[0],i[21]=t.attenuationColor[1],i[22]=t.attenuationColor[2],i[23]=Number.isFinite(t.attenuationDistance)?t.attenuationDistance:0,i[24]=((t.ior-1)/(t.ior+1))**2*t.specular,i[25]=t.environmentIntensity,i[26]=t.specular,this.device.queue.writeBuffer(e,0,i)}ensureMeshGpu(e){if(!S(e))return;let i=he.resolve(e);if(!i)return;let r=i.value,s=this.meshBuffers.get(i.id),a=s?.version===i.record.version?s:void 0,u=r.skin&&xe.animated?.has(this.world);if(a&&(!u||a.skin))return a;u&&!this.skinGpu&&(this.loadingSkinGpu??=import("./skinGpu.js").then(h=>{this.disposed||(this.skinGpu=h)}),this.load(this.loadingSkinGpu,x));let d=u&&r.skin?this.skinGpu?.skinBuffer(this.device,r.skin,r.vertices.length/9):void 0;if(a)return a.skin=d,_(i.id,i.record.gpu+(d?.size??0)),a;let l=this.device.createBuffer({size:Math.max(36,r.vertices.byteLength),usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});this.device.queue.writeBuffer(l,0,r.vertices);let c=this.device.createBuffer({size:Math.max(4,r.indices.byteLength),usage:GPUBufferUsage.INDEX|GPUBufferUsage.COPY_DST});this.device.queue.writeBuffer(c,0,r.indices);let o=Re(r),f=this.defaultAttrsBuffer,p=0;o&&(f=this.device.createBuffer({size:Math.max(j,o.byteLength),usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST}),this.device.queue.writeBuffer(f,0,o),p=o.byteLength);let y=r.vertices.byteLength+r.indices.byteLength+p+(d?.size??0),m={vertices:l,attrs:f,indices:c,count:r.indices.length,radius:r.radius,skin:d,version:i.record.version};return this.meshBuffers.set(i.id,m),_(i.id,y),m}requestAsset(e){let t=S(e)?.kind;return t==="effect"?this.effectIds.has(e)?!1:(this.effectIds.add(e),this.post&&!this.loadingEffects?this.load(this.loadEffects(),e):!this.textures&&this.effects?.needsTextures([e])&&this.load(this.loadTextures(),e),!0):t!=="mesh"&&t!=="material"&&t!=="renderTarget"||this.nativeAssetIds.has(e)?!1:(this.nativeAssetIds.add(e),t==="renderTarget"&&(this.needsOutputs=!0,this.post&&!this.loadingOutputs&&this.load(this.loadOutputs(),e)),!0)}loadOutputs(){return this.loadingOutputs??=Promise.all([import("./renderTargetGpu.js"),this.world.nativeWorld?.(6,1),this.loadingPost]).then(([{RenderTargetGpu:e}])=>{this.disposed||(this.outputs=new e(this.device,this.post,this.msaaCount))})}loadDepthOverlay(e){return this.loadingDepthOverlays[e]??=Promise.all([this.world.nativeWorld?.(6,4),e==="ao"?import("./ambientOcclusionGpu.js").then(({ambientOcclusionGpu:t})=>t(this.device,this.msaaCount)):import("./volumetricFogGpu.js").then(({volumetricFogGpu:t})=>t(this.device,this.msaaCount,k({}),this.sharedLayout,this.shadowLayout))]).then(([,t])=>{this.disposed?t.uniform.destroy():this.depthOverlays[e]=t})}loadEffects(){return this.loadingEffects??=Promise.all([import("./effectGpu.js"),this.world.nativeWorld?.(6,1),this.loadingPost]).then(async([{EffectGpu:e}])=>{if(this.disposed)return;let t=await e.create(this.device,this.post,this.outputFormat,this.msaaCount>1);this.disposed||(this.effects=t,await Promise.all([t.prepare(this.effectIds),t.needsTextures(this.effectIds)&&this.loadTextures()]))})}loadLens(e){return this.loadingLens[e]??=this.loadEffects().then(async()=>{let t=this.effects;!t||this.disposed||(e==="depthOfField"?await t.loadDepthOfField():t.postPipelines.motion=await import("./motionGpu.js").then(({motionGpu:i})=>i(this.device,t)))})}requestNativeAssets(e){let t=!1;for(let i of e)if(i===0&&this.oceanSurface){let r=this.oceanSurface.gpu;this.load(new Promise(s=>queueMicrotask(s)).then(()=>Promise.all([import("./ocean.js"),this.world.nativeWorld?.(6,1)])).then(([{OceanWaves:s}])=>s.create(this.device,r)).then(s=>{this.disposed?s.dispose():this.ocean=s}),x)}else if(i===1||i===4){let r=i===1?"ao":"volumetricFog";this.load(this.loadDepthOverlay(r),x)}else if(i===2)this.load(this.loadEnvironment(),x);else if(i===3)this.load(this.loadAreaLights(),x);else if(i===5||i===6){let r=i===5?"depthOfField":"motionBlur";this.load(this.loadLens(r),x)}else if(i===7)this.reflectionsEnabled=!0,this.load(this.loadReflectionSky(),x);else if(S(i)?.kind==="texture"){let r=this.environment?.gpu;if(r){for(let s of this.world.query(z))if(s.get(z).texture===i){r.textureIds.has(i)||(r.textureIds.add(i),this.textures||this.load(this.loadTextures(),i),t=!0);break}if(r.textureIds.has(i))continue}if(this.lutIds.has(i))continue;this.lutIds.add(i),this.textures||this.load(this.loadTextures(),i),t=!0}else this.requestAsset(i)&&(t=!0);return t}nativeAssets(){let e=[];for(let l of this.nativeAssetIds){let c=S(l);if(c||this.nativeAssetIds.delete(l),c?.kind!=="mesh")continue;let o=this.ensureMeshGpu(l);o&&e.push({id:l,vertices:o.vertices,attrs:o.attrs,indices:o.indices,count:o.count,radius:o.radius,skin:o.skin})}let t=[],i=this.textures?.uploads,r=e.some(l=>l.skin)?this.skinGpu:void 0;for(let l of this.nativeAssetIds){if(S(l)?.kind!=="material")continue;let c=L(l);if(!c)continue;let o=this.ensureMaterialGpu(c.id,r),f=c.value;if(!o)continue;let p=(o.alpha==="opaque"||o.alpha==="mask")&&!o.liquid,y={id:l,opaque:p,liquid:o.liquid,ocean:o.ocean,depthWrite:f.depthWrite,shadows:p,displaced:!!f.vertex,defaultMaterial:l===x,sort:o.sort,scene:o.scenePipeline,reflection:o.reflectionPipeline,motion:o.motion,display:o.displayPipeline,shadowVariants:o.shadowVariants,skin:r&&o.skin,uniform:o.uniform,layout:o.layout,particles:o.particles,maps:i&&o.maps?.map(m=>{let h=S(m.id)?.kind==="renderTarget"?m.id:0;h&&this.requestAsset(h);let{view:b,sampler:G}=i.get(m,h!==0);return{view:b,sampler:G,target:h}})};t.push(y)}e.sort((l,c)=>l.id-c.id);let s=l=>l.opaque?0:l.liquid?1:2;t.sort((l,c)=>s(l)-s(c)||l.sort-c.sort||l.id-c.id);let a=this.oceanSurface&&{...this.oceanSurface.gpu,...this.ocean?.nativeResources()},u=[];if(i)for(let l of this.lutIds){let{view:c,sampler:o}=i.get({id:l,kind:"3d",srgb:!1});S(l)?.state==="ready"&&u.push({id:l,group:this.post.lutGroup(c,o)})}let d=this.effects?.assets(this.effectIds,i,l=>this.requestAsset(l),(l,c)=>this.load(l,c));return t.some(l=>l.display)&&!this.displayLayer&&!this.loadingDisplayLayer&&this.load(this.loadDisplayLayer(),x),{meshes:e,materials:t,skinned:!!r,outputs:this.backing&&this.outputs?.assets(this.nativeAssetIds,this.size),ocean:a,luts:u,...this.depthOverlays,effects:d,effectPost:this.effects?.postPipelines,displayLayer:this.displayLayer,reflectionSky:this.reflectionSky,areaLights:!!this.areaLight,environment:this.environment&&{...this.environment.gpu.assets(i),sky:this.environment.sky,reflectionSky:this.environment.reflectionSky,samples:this.msaaCount}}}loadDisplayLayer(){return this.loadingDisplayLayer??=(()=>{let e=this.deviceCache,t=this.outputFormat,i=e.displayLayers.get(t);if(!i){let r=this.shaderModule(`
+${e?Ne:""}
+${e&&p?_e(t):""}
+${f&&e&&Be||"fn spectralDisplace(world: vec3f) -> vec3f { return world; }"}
+${e&&p?f?He:s.liquid?n:Xe:je}
+`,b=[s.vertex,s.instances?.place,s.volume,s.liquid,s.ocean,v,o?.second,s.light,...r?.maps.flatMap(({slot:L})=>[L?.texture,L?.sampler])??[]],w=ee.get(h)??[],S=w.find(({keys:L})=>L.every((P,g)=>P===b[g]));if(S)return S.code;let R=A.resolve({config:r?.config,externals:{Surface:j,SurfaceInput:ae,LightInput:ze,VertexInput:qe,VertexOutput:Ae,...s.vertex&&{userVertex:s.vertex},...s.instances&&{instancePlacement:s.instances.place},volumeScatter:s.volume??V.volume,liquidSurface:s.liquid??V.liquid,oceanShoal:s.ocean??V.ocean,userSurface:v??Ke,...o?.second&&{secondSurface:o.second},...s.light&&{userLight:s.light}},template:h});return w.push({keys:b,code:R}),ee.set(h,w),R}function Qe(s){switch(s){case"opaque":case"mask":return;case"blend":return{color:{srcFactor:"src-alpha",dstFactor:"one-minus-src-alpha"},alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha"}};case"premultiplied":return{color:{srcFactor:"one",dstFactor:"one-minus-src-alpha"},alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha"}};case"add":return{color:{srcFactor:"src-alpha",dstFactor:"one"},alpha:{srcFactor:"zero",dstFactor:"one"}};case"multiply":return{color:{srcFactor:"dst",dstFactor:"one-minus-src-alpha"},alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha"}}}}var O=[{arrayStride:36,attributes:[{shaderLocation:0,offset:0,format:"float32x3"},{shaderLocation:1,offset:12,format:"float32x3"},{shaderLocation:2,offset:24,format:"float32x3"}]},{arrayStride:_,attributes:[{shaderLocation:3,offset:0,format:"float32x2"},{shaderLocation:4,offset:8,format:"float32x4"},{shaderLocation:5,offset:24,format:"float32x2"},{shaderLocation:6,offset:32,format:"float32"}]}];function W(s,e,i,t=!1,r=O){return{layout:e,vertex:{module:s,entryPoint:i===4?"atlasShadowMain":"shadowMain",buffers:r,constants:i===4?void 0:{shadowLayer:i}},fragment:t?{module:s,entryPoint:"shadowMask",targets:[]}:void 0,primitive:{topology:"triangle-list",cullMode:"none"},depthStencil:{format:i===4?"depth32float":"depth16unorm",depthWriteEnabled:!0,depthCompare:"less",depthBias:2,depthBiasSlopeScale:2}}}function N(s){return s.colorTexture||s.ormTexture||s.normalTexture||s.emissiveTexture||s.gltf?.occlusion||s.textures?.length}var Je=s=>s instanceof Error?s:new Error(String(s)),re=class s{constructor(e,i,t,r,a){this.device=e;this.outputFormat=t;this.sceneFormat=r;this.world=a;this.quality=i,this.msaaCount=i.msaa;let n=Ze(e);this.deviceCache=n,this.sharedLayout=n.sharedLayout,this.batchLayout=n.batchLayout,this.shadowLayout=n.shadowLayout,this.atlasTileReadLayout=n.atlasTileReadLayout,this.materialLayout=n.materialLayout,this.reflectionSampler=n.reflectionSampler,this.shadowSampler=n.shadowSampler,this.defaultAttrsBuffer=n.defaultAttrsBuffer,this.texturedLayouts=n.texturedLayouts,this.pipelines=n.pipelines,this.pendingPipelines=n.pendingPipelines,this.particlePipelines=n.particlePipelines,this.pendingParticles=n.pendingParticles,this.liquidBindings=this.createLiquidBindings(!1),this.frameBuffer=e.createBuffer({size:Q*Oe,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),this.batchBuffer=e.createBuffer({size:this.maxBatches*Z,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),this.clusterParamsBuffer=e.createBuffer({size:112,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),this.clusterCountsBuffer=e.createBuffer({size:K*4,usage:GPUBufferUsage.STORAGE}),this.clusterIndicesBuffer=e.createBuffer({size:K*i.lightsPerCluster*4,usage:GPUBufferUsage.STORAGE}),this.unsubAsset=this.world.listen(de,u=>{this.requestAsset(u)&&ce()}),this.unsubEvict=le(u=>{if(u.kind==="renderTarget")this.outputs?.evict(u.id);else if(u.kind==="effect")this.effects?.evict(u.id),this.effectIds.delete(u.id);else if(u.kind==="mesh"){let c=this.meshBuffers.get(u.id);c&&(c.vertices.destroy(),c.attrs!==this.defaultAttrsBuffer&&c.attrs.destroy(),c.indices.destroy(),c.skin?.destroy(),this.meshBuffers.delete(u.id))}else if(u.kind==="material"){let c=this.materialGpus.get(u.id);c&&(c.uniform.destroy(),this.materialGpus.delete(u.id))}})}deviceCache;sharedLayout;batchLayout;shadowLayout;atlasTileReadLayout;materialLayout;liquidBindings;reflectionSampler;shadowSampler;frameBuffer;defaultAttrsBuffer;clusterPipeline;clusterParamsBuffer;clusterCountsBuffer;clusterIndicesBuffer;batchBuffer;maxBatches=256;texturedLayouts;pipelines;pendingPipelines;particlePipelines;pendingParticles;pendingMaterials=new Map;textures;loadingTextures;skinGpu;loadingSkinGpu;disposed=!1;displayLayer;loadingDisplayLayer;reflectionsEnabled=!1;loadingReflectionSky;loads=0;onError=e=>console.error("one/game renderer failed",e);get loading(){return this.loads>0}load(e,i){this.loads++,Promise.resolve(e).then(()=>{this.disposed||ue(i)},t=>{this.disposed||this.onError(Je(t))}).finally(()=>this.loads--)}shadowPipelines=[];atlasShadowPipeline;atlasClearPipeline;clearPipelines;skyPipeline;reflectionSky;post;loadingPost;ocean;oceanSurface;backing;outputs;loadingOutputs;needsOutputs=!1;depthOverlays={};loadingDepthOverlays={};liquidShade;loadingLiquidShade;loadingParticles;particlesReady=!1;effects;loadingEffects;loadingLens={};environment;loadingEnvironment;areaLight;loadingAreaLights;effectIds=new Set;size=[0,0];msaaCount;nativeAssetIds=new Set([x]);lutIds=new Set;meshBuffers=new Map;materialGpus=new Map;surfaceSlots=new WeakMap;unsubEvict;unsubAsset;quality;static async requestDevice(){if(!navigator.gpu)throw new Error("WebGPU is not available in this browser");let e=await oe(navigator.gpu);if(!e)throw new Error("No WebGPU adapter is available");return e}static async create(e,i,t){let r=navigator.gpu.getPreferredCanvasFormat(),a=Me(t),n=e.count(D)>0||e.count(ge)>0||e.count(ye)>0;if(n)for(let l of e.query(D)){let d=l.get(D);if(d.clear==="color"&&d.clearColor.w<1){n=!1;break}}let u=Ce(i,n),c=new s(i,a,r,u,e);c.deviceCache.renderers.add(c);try{e.forEachReferencedAsset(f=>c.requestAsset(f)),c.reflectionsEnabled=e.count(Pe)>0;for(let f of e.query(H)){let{lut:p}=f.get(H);p&&c.lutIds.add(p)}let l=Array.from(c.nativeAssetIds).some(f=>G(f)?.kind==="material"&&k(f)?.value.tonemapped===!1),d=Promise.all([(e.count(q)||e.count(xe)||e.count(be))&&c.loadEnvironment(),e.count(pe)&&c.loadAreaLights()]);c.loadingPost=Re.create(i,r,u).then(f=>{if(c.disposed)return f.dispose();c.post=f});let o=e.count(ve)&&c.loadLens("motionBlur");return await Promise.all([c.loadingPost,c.needsOutputs&&c.loadOutputs(),c.effectIds.size&&c.loadEffects(),e.count(he)&&c.loadLens("depthOfField"),d.then(()=>c.prepareCorePipelines()),Promise.all([d,o]).then(()=>c.prepareMaterials()),l&&c.loadDisplayLayer(),c.lutIds.size&&c.loadTextures(),e.count(fe)&&c.loadDepthOverlay("ao"),e.count(we)&&c.loadDepthOverlay("volumetricFog")]),c}catch(l){throw c.dispose(),l}}shadowEntries(){return se()}pipelineLayout(e){let i=e.map(B).join(":"),t=this.deviceCache.pipelineLayouts.get(i);return t||(t=this.device.createPipelineLayout({bindGroupLayouts:e}),this.deviceCache.pipelineLayouts.set(i,t)),t}createLiquidBindings(e){let i=`${e?1:0}:${this.msaaCount>1?1:0}`,t=this.deviceCache.liquidBindings.get(i);if(t)return t;let r=GPUShaderStage.FRAGMENT,a=GPUShaderStage.VERTEX|r,n=[{binding:0,visibility:r,texture:{sampleType:"float"}},{binding:1,visibility:r,sampler:{type:"filtering"}},{binding:2,visibility:r,texture:{sampleType:"float"}},{binding:3,visibility:r,texture:{sampleType:"depth",multisampled:this.msaaCount>1}}];return e&&n.push({binding:4,visibility:a,texture:{sampleType:"float",viewDimension:"2d-array"}},{binding:5,visibility:r,texture:{sampleType:"float",viewDimension:"2d-array"}},{binding:6,visibility:a,sampler:{type:"filtering"}}),t=this.device.createBindGroupLayout({entries:n}),this.deviceCache.liquidBindings.set(i,t),t}createBatchLayout(e,i){let t=[{binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform",hasDynamicOffset:!0}},{binding:1,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}}];for(let[r,a]of e.entries()){let n=GPUShaderStage.FRAGMENT|(a.slot?GPUShaderStage.VERTEX:0);t.push({binding:2+r*2,visibility:n,texture:{viewDimension:a.kind}},{binding:3+r*2,visibility:n,sampler:{type:"filtering"}})}return i&&t.push({binding:i.skinBinding,visibility:GPUShaderStage.VERTEX,buffer:{type:"read-only-storage"}}),this.device.createBindGroupLayout({entries:t})}loadTextures(){return this.loadingTextures??=Promise.all([import("./textureGpu.js"),import("./materialTextures.js")]).then(([{TextureUploads:e},{materialTextures:i}])=>{this.disposed||(this.textures={uploads:new e(this.device),materialTextures:i})})}loadLiquidShade(){return this.loadingLiquidShade??=import("./liquidShade.js").then(({liquidShadeWGSL:e})=>{this.liquidShade=e})}loadParticles(){return this.loadingParticles??=Promise.resolve(this.world.nativeWorld?.(6,2)).then(()=>{this.particlesReady=!0})}shaderModule(e){let i=this.deviceCache.shaderModules,t=i.get(e);return t||(t=this.device.createShaderModule({code:Ee(e)}),i.set(e,t)),t}compilePipelineAsync(e,i){let t=this.pipelines.get(e);if(t)return Promise.resolve(t);let r=this.pendingPipelines.get(e);return r||(r=this.device.createRenderPipelineAsync(i()).then(a=>(this.pipelines.set(e,a),this.pendingPipelines.delete(e),a)).catch(a=>{throw this.pendingPipelines.delete(e),a}),this.pendingPipelines.set(e,r)),r}compileParticleAsync(e){let i=this.particlePipelines.get(e);if(i)return Promise.resolve(i);let t=this.pendingParticles.get(e);return t||(t=this.device.createComputePipelineAsync({layout:"auto",compute:{module:this.shaderModule(e),entryPoint:"simulate"}}).then(r=>(this.particlePipelines.set(e,r),this.pendingParticles.delete(e),r)).catch(r=>{throw this.pendingParticles.delete(e),r}),this.pendingParticles.set(e,t)),t}createSkyPipeline(e,i,t){let r=t??this.shaderModule(U({},!1,e,!1,void 0,void 0,"",i?.shader));return this.device.createRenderPipelineAsync({layout:i?this.pipelineLayout([this.sharedLayout,i.emptyLayout,i.layout]):this.deviceCache.clearLayout,vertex:{module:r,entryPoint:"skyVertex"},fragment:{module:r,entryPoint:"skyFragment",targets:[{format:this.sceneFormat}]},depthStencil:{format:"depth32float",depthWriteEnabled:!1,depthCompare:"always"},multisample:{count:e?1:this.msaaCount}})}loadReflectionSky(){let e=()=>{let i=this.deviceCache.reflectionSky.get(this.sceneFormat);return i||(i=this.createSkyPipeline(!0).catch(t=>{throw this.deviceCache.reflectionSky.delete(this.sceneFormat),t}),this.deviceCache.reflectionSky.set(this.sceneFormat,i)),i};return this.loadingReflectionSky??=(this.environment?this.createSkyPipeline(!0,this.environment.gpu).then(i=>{!this.disposed&&this.environment&&(this.environment.reflectionSky=i)}):e().then(i=>{this.disposed||(this.reflectionSky=i)})).catch(i=>{throw this.loadingReflectionSky=void 0,i})}loadEnvironment(){return this.loadingEnvironment??=Promise.all([import("./environmentGpu.js"),this.world.nativeWorld?.(6,3)]).then(async([{EnvironmentGpu:e}])=>{if(this.disposed)return;let i=await e.create(this.device,this.shadowEntries(),this.sceneFormat);if(this.disposed){i.neutral.destroy();return}for(let a of this.world.query(q))i.textureIds.add(a.get(q).texture);let[t,r]=await Promise.all([this.createSkyPipeline(!1,i),this.reflectionsEnabled?this.createSkyPipeline(!0,i):void 0,i.textureIds.size&&this.loadTextures()]);this.disposed?i.neutral.destroy():this.environment={gpu:i,sky:t,reflectionSky:r}})}loadAreaLights(){return this.loadingAreaLights??=Promise.all([import("./areaLightGpu.js"),this.world.nativeWorld?.(6,4)]).then(([{areaLightWGSL:e}])=>{this.areaLight=e})}get materialFeatures(){return+!!this.environment|+!!this.areaLight<<1|+!!this.effects?.postPipelines.motion<<2|Number(this.reflectionsEnabled)<<3}async prepareCorePipelines(){let e=this.deviceCache,i=()=>this.shaderModule(U({}));if(!e.coreBase){let l=i(),d=o=>this.device.createRenderPipelineAsync(W(l,e.dirShadowLayout,o));e.coreBase=Promise.all([Promise.all([0,1,2,3].map(d)),this.device.createRenderPipelineAsync(W(l,e.atlasShadowLayout,4)),this.device.createRenderPipelineAsync({layout:"auto",vertex:{module:l,entryPoint:"depthClearVertex"},primitive:{topology:"triangle-list"},depthStencil:{format:"depth32float",depthWriteEnabled:!0,depthCompare:"always"}}),this.device.createComputePipelineAsync({label:"clustered forward light assignment",layout:"auto",compute:{module:this.shaderModule(Ue),entryPoint:"assign"}})]).then(([o,f,p,m])=>({shadows:o,atlasShadow:f,atlasClear:p,cluster:m})).catch(o=>{throw e.coreBase=void 0,o})}let t=`${this.msaaCount}:${this.sceneFormat}`,r=e.coreMsaa.get(t);if(!r){let l=i(),d=o=>this.device.createRenderPipelineAsync({layout:e.clearLayout,vertex:{module:l,entryPoint:"depthClearVertex"},fragment:{module:l,entryPoint:"cameraClear",targets:[{format:this.sceneFormat,writeMask:o?GPUColorWrite.ALL:0}]},depthStencil:{format:"depth32float",depthWriteEnabled:!0,depthCompare:"always"},multisample:{count:this.msaaCount}});r=Promise.all([this.createSkyPipeline(!1,void 0,l),d(!1),d(!0)]).then(([o,f,p])=>({sky:o,clear:[f,p]})).catch(o=>{throw e.coreMsaa.delete(t),o}),e.coreMsaa.set(t,r)}let a;this.reflectionsEnabled&&(this.environment?.reflectionSky?a=Promise.resolve(this.environment.reflectionSky):(a=e.reflectionSky.get(this.sceneFormat),a||(a=this.createSkyPipeline(!0).catch(l=>{throw e.reflectionSky.delete(this.sceneFormat),l}),e.reflectionSky.set(this.sceneFormat,a))));let[n,u,c]=await Promise.all([e.coreBase,r,a]);this.shadowPipelines=n.shadows,this.atlasShadowPipeline=n.atlasShadow,this.atlasClearPipeline=n.atlasClear,this.skyPipeline=this.environment?.sky??u.sky,this.reflectionSky=c,this.clearPipelines=u.clear,this.clusterPipeline=n.cluster}ensureMaterialGpu(e,i){let t=k(e);if(!t)return;let r=this.materialGpus.get(t.id),a=r?.features===this.materialFeatures?r:void 0,n=t.value;if(a?.version===t.version&&(!i||a.skin))return a;if(n.particles&&!this.particlesReady){this.load(this.loadParticles(),e);return}if(n.liquid&&!n.ocean&&!this.liquidShade)return this.load(this.loadLiquidShade(),e),i&&!a?.skin?void 0:a;if(N(n)&&!this.textures)return this.load(this.loadTextures(),e),i&&!a?.skin?void 0:a;let u=this.materialFeatures,c=`${t.id}:${t.version}:${u}:${!!i}`;if(this.pendingMaterials.has(c))return i&&!a?.skin?void 0:a;let l=this.textures?.materialTextures(n),d=this.materialBatchLayout(l?.maps),o=i?this.materialBatchLayout(l?.maps,i):void 0,f=!0,p=P=>{let g=this.pipelines.get(P);return g||(f=!1),g},m=this.materialPipelines(n,l,d,p),v=i?this.materialPipelines(n,l,o,p,i):void 0,h=n.particles?r?.particles??this.particlePipelines.get(n.particles.compute):void 0;n.particles&&!h&&(f=!1);let b=P=>{let[g,C,M,z,...T]=P;if(!g)return;let E=[];for(let I of T){if(!I)return;E.push(I)}return[g,C,M,z,...E]},w=f?b(m):void 0,S=f&&v?b(v):void 0;if(f&&w&&(!i||S)){let P=this.installMaterialGpu(t,w,d,l?.maps,r?.uniform,h);if(i&&S&&o){let[g,C,M,z,...T]=S;P.skin={scene:g,reflection:C,motion:M,display:z,shadows:T,layout:o}}return P}let R=(P,g)=>this.compilePipelineAsync(P,g),L=Promise.all([Promise.all(this.materialPipelines(n,l,d,R)),i&&o?Promise.all(this.materialPipelines(n,l,o,R,i)):void 0,n.particles?this.compileParticleAsync(n.particles.compute):void 0]).then(([P,g,C])=>{if(this.disposed||k(t.id)?.version!==t.version||this.materialFeatures!==u)return;let M=this.installMaterialGpu(t,P,d,l?.maps,this.materialGpus.get(t.id)?.uniform,C);if(g&&o){let[z,T,E,I,...ne]=g;M.skin={scene:z,reflection:T,motion:E,display:I,shadows:ne,layout:o}}}).finally(()=>{this.pendingMaterials.delete(c)});return this.pendingMaterials.set(c,L),this.load(L,e),i&&!a?.skin?void 0:a}async prepareMaterials(){let e=[],i=new Map;for(let t of this.nativeAssetIds){if(G(t)?.kind!=="material")continue;let r=k(t);if(!r||r.id!==t)continue;e.push(r);let a=r.value;if(!a.surface||a.shading!=="lit"||a.alpha!=="opaque"||a.doubleSided||!a.depthWrite||!a.tonemapped||a.clearcoat||a.volume||a.liquid||a.ocean||a.vertex||a.instances||a.particles||N(a))continue;let n=U(a),u=this.deviceCache.surfaces.get(n);if(!u){let c=i.get(a.light);c?(c.second=a.surface,i.delete(a.light),u={pair:c,index:1}):(u={pair:{first:a.surface},index:0},i.set(a.light,u.pair)),this.deviceCache.surfaces.set(n,u)}this.surfaceSlots.set(a,u)}await Promise.all(e.map(async t=>{t.value.particles&&await this.loadParticles(),N(t.value)&&await this.loadTextures(),t.value.liquid&&!t.value.ocean&&await this.loadLiquidShade();let r=this.textures?.materialTextures(t.value),a=this.materialBatchLayout(r?.maps),[n,u]=await Promise.all([Promise.all(this.materialPipelines(t.value,r,a,(c,l)=>this.compilePipelineAsync(c,l))),t.value.particles?this.compileParticleAsync(t.value.particles.compute):void 0]);!this.disposed&&k(t.id)?.version===t.version&&this.installMaterialGpu(t,n,a,r?.maps,void 0,u)}))}materialBatchLayout(e=[],i){if(!e.length&&!i)return;let t=[i?"skin":"",...e.map(({kind:a,slot:n})=>n?`${a}+`:a)].join("/"),r=this.texturedLayouts.get(t);return r||this.texturedLayouts.set(t,r=this.createBatchLayout(e,i)),r}materialPipelines(e,i,t,r,a){let n=e.particles?[...O,a?.skinVertexLayout??null,e.particles.layout]:a?[...O,a.skinVertexLayout]:O,u=this.environment?.gpu,c=(f,p=!1)=>{let m=!f&&(!!e.liquid||e.transmission>0),v=U(e,m,f,this.msaaCount>1,i,a,this.liquidShade,u?.shader,this.areaLight,!1,p,i?void 0:this.surfaceSlots.get(e)?.pair);m&&e.ocean&&!this.oceanSurface&&(this.oceanSurface=ke(this.device,this.createLiquidBindings(!0)));let h=m&&(e.ocean?this.oceanSurface?.gpu.layout:this.liquidBindings),b=[e.alpha,e.shading,f,p,p?Y:this.sceneFormat,e.liquid,e.depthWrite,e.doubleSided,f?1:this.msaaCount,B(t??this.batchLayout),B(u?.layout??this.shadowLayout),h?B(h):0,v].join("/");return r(b,()=>{let w=t||h||u?this.pipelineLayout([this.sharedLayout,t??this.batchLayout,u?.layout??this.shadowLayout,...h?[h]:[]]):this.materialLayout,S=this.shaderModule(v);return{layout:w,vertex:{module:S,entryPoint:"vertexMain",buffers:n},fragment:{module:S,entryPoint:e.shading==="lit"?"litMain":"unlitMain",targets:[{format:p?Y:this.sceneFormat,blend:Qe(e.alpha)}]},primitive:{topology:"triangle-list",cullMode:e.doubleSided?"none":"back",frontFace:f?"cw":"ccw"},depthStencil:{format:"depth32float",depthWriteEnabled:e.depthWrite,depthCompare:"less"},multisample:{count:f?1:this.msaaCount}}})},l=(e.alpha==="opaque"||e.alpha==="mask")&&e.transmission===0,d=this.effects?.postPipelines.motion,o;if(d&&l&&e.depthWrite){let f=U(e,!1,!1,!1,i,a,"",void 0,void 0,!0);o=r(`motion/${e.doubleSided}/${this.msaaCount}/${B(t??this.batchLayout)}/${f}`,()=>d.material(f,this.sharedLayout,t??this.batchLayout,n,e.doubleSided,this.msaaCount))}return[c(!1),this.reflectionsEnabled&&l&&!e.liquid?c(!0):void 0,o,e.tonemapped?void 0:c(!1,!0),...e.alpha==="mask"||e.alpha==="opaque"&&(e.vertex||e.instances||e.particles||a)?this.materialShadows(e,i,t,r,n,a):[]]}materialShadows(e,i,t,r,a,n){let u=U(e,!1,!1,!1,i,n),c,l=t??this.batchLayout,d=t?this.pipelineLayout([this.sharedLayout,l]):this.deviceCache.dirShadowLayout,o=t?this.pipelineLayout([this.sharedLayout,l,this.atlasTileReadLayout]):this.deviceCache.atlasShadowLayout,f=B(l);return[0,1,2,3,4].map(p=>r(`shadow/${e.alpha}/${p}/${f}/${u}`,()=>W(c??=this.shaderModule(u),p===4?o:d,p,e.alpha==="mask",a)))}installMaterialGpu(e,[i,t,r,a,...n],u,c,l=this.device.createBuffer({size:112,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),d){let o=e.value;this.writeMaterialUniform(l,o);let f={version:e.version,features:this.materialFeatures,uniform:l,scenePipeline:i,reflectionPipeline:t,motion:r,displayPipeline:a,shadowVariants:n,layout:u,maps:c,particles:o.particles?d??this.materialGpus.get(e.id)?.particles:void 0,alpha:o.alpha,liquid:!!o.liquid||o.transmission>0,ocean:!!o.ocean,sort:o.sort};return this.materialGpus.set(e.id,f),f}writeMaterialUniform(e,i){let t=new Float32Array(28);t[0]=i.color[0],t[1]=i.color[1],t[2]=i.color[2],t[3]=i.color[3],t[4]=i.emissive[0],t[5]=i.emissive[1],t[6]=i.emissive[2],t[7]=i.alphaCutoff,t[8]=i.roughness,t[9]=i.metalness,t[10]=this.surfaceSlots.get(i)?.index??0,t[11]=i.alpha==="multiply"?1:0,t[12]=i.normalScale??1,t[13]=i.gltf?.strength??1,t[14]=i.clearcoatRoughness,t[16]=i.transmission,t[17]=i.ior,t[18]=i.thickness,t[19]=i.clearcoat,t[20]=i.attenuationColor[0],t[21]=i.attenuationColor[1],t[22]=i.attenuationColor[2],t[23]=Number.isFinite(i.attenuationDistance)?i.attenuationDistance:0,t[24]=((i.ior-1)/(i.ior+1))**2*i.specular,t[25]=i.environmentIntensity,t[26]=i.specular,this.device.queue.writeBuffer(e,0,t)}ensureMeshGpu(e){if(!G(e))return;let t=me.resolve(e);if(!t)return;let r=t.value,a=this.meshBuffers.get(t.id),n=a?.version===t.record.version?a:void 0,u=r.skin&&Ge.animated?.has(this.world);if(n&&(!u||n.skin))return n;u&&!this.skinGpu&&(this.loadingSkinGpu??=import("./skinGpu.js").then(h=>{this.disposed||(this.skinGpu=h)}),this.load(this.loadingSkinGpu,x));let c=u&&r.skin?this.skinGpu?.skinBuffer(this.device,r.skin,r.vertices.length/9):void 0;if(n)return n.skin=c,X(t.id,t.record.gpu+(c?.size??0)),n;let l=this.device.createBuffer({size:Math.max(36,r.vertices.byteLength),usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});this.device.queue.writeBuffer(l,0,r.vertices);let d=this.device.createBuffer({size:Math.max(4,r.indices.byteLength),usage:GPUBufferUsage.INDEX|GPUBufferUsage.COPY_DST});this.device.queue.writeBuffer(d,0,r.indices);let o=Te(r),f=this.defaultAttrsBuffer,p=0;o&&(f=this.device.createBuffer({size:Math.max(_,o.byteLength),usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST}),this.device.queue.writeBuffer(f,0,o),p=o.byteLength);let m=r.vertices.byteLength+r.indices.byteLength+p+(c?.size??0),v={vertices:l,attrs:f,indices:d,count:r.indices.length,radius:r.radius,skin:c,version:t.record.version};return this.meshBuffers.set(t.id,v),X(t.id,m),v}requestAsset(e){let i=G(e)?.kind;return i==="effect"?this.effectIds.has(e)?!1:(this.effectIds.add(e),this.post&&!this.loadingEffects?this.load(this.loadEffects(),e):!this.textures&&this.effects?.needsTextures([e])&&this.load(this.loadTextures(),e),!0):i!=="mesh"&&i!=="material"&&i!=="renderTarget"||this.nativeAssetIds.has(e)?!1:(this.nativeAssetIds.add(e),i==="renderTarget"&&(this.needsOutputs=!0,this.post&&!this.loadingOutputs&&this.load(this.loadOutputs(),e)),!0)}loadOutputs(){return this.loadingOutputs??=Promise.all([import("./renderTargetGpu.js"),this.world.nativeWorld?.(6,1),this.loadingPost]).then(([{RenderTargetGpu:e}])=>{this.disposed||(this.outputs=new e(this.device,this.post,this.msaaCount))})}loadDepthOverlay(e){return this.loadingDepthOverlays[e]??=Promise.all([this.world.nativeWorld?.(6,4),e==="ao"?import("./ambientOcclusionGpu.js").then(({ambientOcclusionGpu:i})=>i(this.device,this.msaaCount,this.sceneFormat)):import("./volumetricFogGpu.js").then(({volumetricFogGpu:i})=>i(this.device,this.msaaCount,U({}),this.sharedLayout,this.shadowLayout,this.sceneFormat))]).then(([,i])=>{this.disposed?i.uniform.destroy():this.depthOverlays[e]=i})}loadEffects(){return this.loadingEffects??=Promise.all([import("./effectGpu.js"),this.world.nativeWorld?.(6,1),this.loadingPost]).then(async([{EffectGpu:e}])=>{if(this.disposed)return;let i=await e.create(this.device,this.post,this.outputFormat,this.msaaCount>1);this.disposed||(this.effects=i,await Promise.all([i.prepare(this.effectIds),i.needsTextures(this.effectIds)&&this.loadTextures()]))})}loadLens(e){return this.loadingLens[e]??=this.loadEffects().then(async()=>{let i=this.effects;!i||this.disposed||(e==="depthOfField"?await i.loadDepthOfField():i.postPipelines.motion=await import("./motionGpu.js").then(({motionGpu:t})=>t(this.device,i)))})}requestNativeAssets(e){let i=!1;for(let t of e)if(t===0&&this.oceanSurface){let r=this.oceanSurface.gpu;this.load(new Promise(a=>queueMicrotask(a)).then(()=>Promise.all([import("./ocean.js"),this.world.nativeWorld?.(6,1)])).then(([{OceanWaves:a}])=>a.create(this.device,r)).then(a=>{this.disposed?a.dispose():this.ocean=a}),x)}else if(t===1||t===4){let r=t===1?"ao":"volumetricFog";this.load(this.loadDepthOverlay(r),x)}else if(t===2)this.load(this.loadEnvironment(),x);else if(t===3)this.load(this.loadAreaLights(),x);else if(t===5||t===6){let r=t===5?"depthOfField":"motionBlur";this.load(this.loadLens(r),x)}else if(t===7)this.reflectionsEnabled=!0,this.load(this.loadReflectionSky(),x);else if(G(t)?.kind==="texture"){let r=this.environment?.gpu;if(r){for(let a of this.world.query(q))if(a.get(q).texture===t){r.textureIds.has(t)||(r.textureIds.add(t),this.textures||this.load(this.loadTextures(),t),i=!0);break}if(r.textureIds.has(t))continue}if(this.lutIds.has(t))continue;this.lutIds.add(t),this.textures||this.load(this.loadTextures(),t),i=!0}else this.requestAsset(t)&&(i=!0);return i}nativeAssets(){let e=[];for(let l of this.nativeAssetIds){let d=G(l);if(d||this.nativeAssetIds.delete(l),d?.kind!=="mesh")continue;let o=this.ensureMeshGpu(l);o&&e.push({id:l,vertices:o.vertices,attrs:o.attrs,indices:o.indices,count:o.count,radius:o.radius,skin:o.skin})}let i=[],t=this.textures?.uploads,r=e.some(l=>l.skin)?this.skinGpu:void 0;for(let l of this.nativeAssetIds){if(G(l)?.kind!=="material")continue;let d=k(l);if(!d)continue;let o=this.ensureMaterialGpu(d.id,r),f=d.value;if(!o)continue;let p=(o.alpha==="opaque"||o.alpha==="mask")&&!o.liquid,m={id:l,opaque:p,liquid:o.liquid,ocean:o.ocean,depthWrite:f.depthWrite,shadows:p,displaced:!!f.vertex,defaultMaterial:l===x,sort:o.sort,scene:o.scenePipeline,reflection:o.reflectionPipeline,motion:o.motion,display:o.displayPipeline,shadowVariants:o.shadowVariants,skin:r&&o.skin,uniform:o.uniform,layout:o.layout,particles:o.particles,maps:t&&o.maps?.map(v=>{let h=G(v.id)?.kind==="renderTarget"?v.id:0;h&&this.requestAsset(h);let{view:b,sampler:w}=t.get(v,h!==0);return{view:b,sampler:w,target:h}})};i.push(m)}e.sort((l,d)=>l.id-d.id);let a=l=>l.opaque?0:l.liquid?1:2;i.sort((l,d)=>a(l)-a(d)||l.sort-d.sort||l.id-d.id);let n=this.oceanSurface&&{...this.oceanSurface.gpu,...this.ocean?.nativeResources()},u=[];if(t)for(let l of this.lutIds){let{view:d,sampler:o}=t.get({id:l,kind:"3d",srgb:!1});G(l)?.state==="ready"&&u.push({id:l,group:this.post.lutGroup(d,o)})}let c=this.effects?.assets(this.effectIds,t,l=>this.requestAsset(l),(l,d)=>this.load(l,d));return i.some(l=>l.display)&&!this.displayLayer&&!this.loadingDisplayLayer&&this.load(this.loadDisplayLayer(),x),{meshes:e,materials:i,skinned:!!r,outputs:this.backing&&this.outputs?.assets(this.nativeAssetIds,this.size),ocean:n,luts:u,...this.depthOverlays,effects:c,effectPost:this.effects?.postPipelines,displayLayer:this.displayLayer,reflectionSky:this.reflectionSky,areaLights:!!this.areaLight,environment:this.environment&&{...this.environment.gpu.assets(t),sky:this.environment.sky,reflectionSky:this.environment.reflectionSky,samples:this.msaaCount}}}loadDisplayLayer(){return this.loadingDisplayLayer??=(()=>{let e=this.deviceCache,i=this.outputFormat,t=e.displayLayers.get(i);if(!t){let r=this.shaderModule(`
 @group(0) @binding(0) var layer: texture_2d<f32>;
 @vertex fn cover(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
 }
 @fragment fn over(@builtin(position) at: vec4f) -> @location(0) vec4f {
   return textureLoad(layer, vec2i(at.xy), 0);
-}`),s={srcFactor:"one",dstFactor:"one-minus-src-alpha"};i=this.device.createRenderPipelineAsync({layout:"auto",vertex:{module:r,entryPoint:"cover"},fragment:{module:r,entryPoint:"over",targets:[{format:t,blend:{color:s,alpha:s}}]}}).catch(a=>{throw e.displayLayers.delete(t),a}),e.displayLayers.set(t,i)}return i.then(r=>{this.disposed||(this.displayLayer=r)}).catch(r=>{throw this.loadingDisplayLayer=void 0,r})})()}nativeResources(){return{device:this.device,frame:this.frameBuffer,batch:this.batchBuffer,sceneLayout:this.sharedLayout,batchLayout:this.batchLayout,shadowLayout:this.shadowLayout,atlasReadLayout:this.atlasTileReadLayout,shadowSampler:this.shadowSampler,liquidLayout:this.liquidBindings,reflectionSampler:this.reflectionSampler,atlasShadow:this.atlasShadowPipeline,atlasClear:this.atlasClearPipeline,sky:this.skyPipeline,clear:this.clearPipelines,shadows:this.shadowPipelines,clusterPipeline:this.clusterPipeline,clusterParams:this.clusterParamsBuffer,clusterCounts:this.clusterCountsBuffer,clusterIndices:this.clusterIndicesBuffer,postUniform:this.post.uniform,neutralLut:this.post.neutralLut,batchStride:K,maxBatches:this.maxBatches,frameStride:Y,lightsPerCluster:this.quality.lightsPerCluster,maxCascades:this.quality.maxCascades,atlasSize:this.quality.shadowAtlas,...this.nativeAssets()}}nativeTargets(e,t){return(!this.backing||this.size[0]!==e||this.size[1]!==t)&&(this.size=[e,t],this.backing=this.post.createTargets(e,t,this.msaaCount)),{...this.backing.native,outputs:this.outputs?.assets(this.nativeAssetIds,this.size)}}dispose(){this.disposed=!0,this.deviceCache.renderers.delete(this),this.unsubEvict(),this.unsubAsset(),this.textures?.uploads.dispose();for(let e of[this.frameBuffer,this.batchBuffer,this.clusterParamsBuffer,this.clusterCountsBuffer,this.clusterIndicesBuffer])e?.destroy();for(let e of this.meshBuffers.values())e.vertices.destroy(),e.attrs!==this.defaultAttrsBuffer&&e.attrs.destroy(),e.indices.destroy(),e.skin?.destroy();for(let e of this.materialGpus.values())e.uniform.destroy();this.post?.dispose();for(let e of Object.values(this.depthOverlays))e.uniform.destroy();this.ocean?.dispose(),this.oceanSurface?.dispose(),this.environment?.gpu.neutral.destroy(),this.backing?.dispose(),this.outputs?.dispose()}};export{ie as Renderer,Ke as asError};
+}`),a={srcFactor:"one",dstFactor:"one-minus-src-alpha"};t=this.device.createRenderPipelineAsync({layout:"auto",vertex:{module:r,entryPoint:"cover"},fragment:{module:r,entryPoint:"over",targets:[{format:i,blend:{color:a,alpha:a}}]}}).catch(n=>{throw e.displayLayers.delete(i),n}),e.displayLayers.set(i,t)}return t.then(r=>{this.disposed||(this.displayLayer=r)}).catch(r=>{throw this.loadingDisplayLayer=void 0,r})})()}nativeResources(){return{device:this.device,frame:this.frameBuffer,batch:this.batchBuffer,sceneLayout:this.sharedLayout,batchLayout:this.batchLayout,shadowLayout:this.shadowLayout,atlasReadLayout:this.atlasTileReadLayout,shadowSampler:this.shadowSampler,liquidLayout:this.liquidBindings,reflectionSampler:this.reflectionSampler,atlasShadow:this.atlasShadowPipeline,atlasClear:this.atlasClearPipeline,sky:this.skyPipeline,clear:this.clearPipelines,shadows:this.shadowPipelines,clusterPipeline:this.clusterPipeline,clusterParams:this.clusterParamsBuffer,clusterCounts:this.clusterCountsBuffer,clusterIndices:this.clusterIndicesBuffer,postUniform:this.post.uniform,neutralLut:this.post.neutralLut,batchStride:Z,maxBatches:this.maxBatches,frameStride:Q,lightsPerCluster:this.quality.lightsPerCluster,maxCascades:this.quality.maxCascades,atlasSize:this.quality.shadowAtlas,sunShadow16:!0,hdr11:this.sceneFormat==="rg11b10ufloat",...this.nativeAssets()}}nativeTargets(e,i){return(!this.backing||this.size[0]!==e||this.size[1]!==i)&&(this.backing?.dispose(),this.size=[e,i],this.backing=this.post.createTargets(e,i,this.msaaCount)),{...this.backing.native,outputs:this.outputs?.assets(this.nativeAssetIds,this.size)}}dispose(){this.disposed=!0,this.deviceCache.renderers.delete(this),this.unsubEvict(),this.unsubAsset(),this.textures?.uploads.dispose();for(let e of[this.frameBuffer,this.batchBuffer,this.clusterParamsBuffer,this.clusterCountsBuffer,this.clusterIndicesBuffer])e?.destroy();for(let e of this.meshBuffers.values())e.vertices.destroy(),e.attrs!==this.defaultAttrsBuffer&&e.attrs.destroy(),e.indices.destroy(),e.skin?.destroy();for(let e of this.materialGpus.values())e.uniform.destroy();this.post?.dispose();for(let e of Object.values(this.depthOverlays))e.uniform.destroy();this.ocean?.dispose(),this.oceanSurface?.dispose(),this.environment?.gpu.neutral.destroy(),this.backing?.dispose(),this.outputs?.dispose()}};export{re as Renderer,Je as asError};

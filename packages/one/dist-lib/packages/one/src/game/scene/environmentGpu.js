@@ -1,4 +1,4 @@
-import{recordOf as o}from"../assets.js";var l=`
+import{recordOf as l}from"../assets.js";var s=`
 struct ProbeRegion {
   centerGain: vec4f,
   extentBlend: vec4f,
@@ -116,7 +116,7 @@ fn probeLight(world: vec3f, ray: vec3f, spread: f32) -> vec4f {
   }
   return vec4f(sampled / max(1e-5, total), min(1.0, total));
 }
-`,s=`
+`,u=`
 struct Vertex { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var linearSampler: sampler;
@@ -127,4 +127,4 @@ struct Vertex { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 @fragment fn fragment(in: Vertex) -> @location(0) vec4f {
   return textureSampleLevel(source, linearSampler, in.uv, 0.0);
 }
-`,a=class i{shader=l;layout;emptyLayout;sampler;emptySky;emptyProbe;mip;textureIds=new Set;neutral;static async create(e,r){let t=e.createShaderModule({code:s}),n=await e.createRenderPipelineAsync({layout:"auto",vertex:{module:t,entryPoint:"vertex"},fragment:{module:t,entryPoint:"fragment",targets:[{format:"rgba16float"}]}});return new i(e,r,n)}constructor(e,r,t){let n=GPUShaderStage.FRAGMENT;this.layout=e.createBindGroupLayout({entries:[...r,{binding:4,visibility:n,buffer:{type:"uniform",minBindingSize:272}},{binding:5,visibility:n,texture:{viewDimension:"cube"}},{binding:6,visibility:n,texture:{viewDimension:"2d-array"}},{binding:7,visibility:n,sampler:{type:"filtering"}}]}),this.emptyLayout=e.createBindGroupLayout({entries:[]}),this.sampler=e.createSampler({minFilter:"linear",magFilter:"linear",mipmapFilter:"linear"}),this.neutral=e.createTexture({size:[1,1,6],format:"rgba8unorm",usage:GPUTextureUsage.TEXTURE_BINDING}),this.emptySky=this.neutral.createView({dimension:"cube"}),this.emptyProbe=this.neutral.createView({dimension:"2d-array"}),this.mip=t}assets(e){let r=[];if(e)for(let t of this.textureIds)o(t)?.state==="ready"&&r.push({id:t,view:e.get({id:t,kind:"cube",srgb:!0}).view});return{layout:this.layout,sampler:this.sampler,emptySky:this.emptySky,emptyProbe:this.emptyProbe,mip:this.mip,cubes:r}}};export{a as EnvironmentGpu,l as environmentWGSL};
+`,a=class i{shader=s;layout;emptyLayout;sampler;emptySky;emptyProbe;mip;textureIds=new Set;neutral;static async create(e,n,t="rgba16float"){let r=e.createShaderModule({code:u}),o=await e.createRenderPipelineAsync({layout:"auto",vertex:{module:r,entryPoint:"vertex"},fragment:{module:r,entryPoint:"fragment",targets:[{format:t}]}});return new i(e,n,o)}constructor(e,n,t){let r=GPUShaderStage.FRAGMENT;this.layout=e.createBindGroupLayout({entries:[...n,{binding:4,visibility:r,buffer:{type:"uniform",minBindingSize:272}},{binding:5,visibility:r,texture:{viewDimension:"cube"}},{binding:6,visibility:r,texture:{viewDimension:"2d-array"}},{binding:7,visibility:r,sampler:{type:"filtering"}}]}),this.emptyLayout=e.createBindGroupLayout({entries:[]}),this.sampler=e.createSampler({minFilter:"linear",magFilter:"linear",mipmapFilter:"linear"}),this.neutral=e.createTexture({size:[1,1,6],format:"rgba8unorm",usage:GPUTextureUsage.TEXTURE_BINDING}),this.emptySky=this.neutral.createView({dimension:"cube"}),this.emptyProbe=this.neutral.createView({dimension:"2d-array"}),this.mip=t}assets(e){let n=[];if(e)for(let t of this.textureIds)l(t)?.state==="ready"&&n.push({id:t,view:e.get({id:t,kind:"cube",srgb:!0}).view});return{layout:this.layout,sampler:this.sampler,emptySky:this.emptySky,emptyProbe:this.emptyProbe,mip:this.mip,cubes:n}}};export{a as EnvironmentGpu,s as environmentWGSL};

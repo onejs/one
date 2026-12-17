@@ -26,11 +26,8 @@
       PeachDevSocket* owner = weakSelf;
       if (!owner || owner->_closed || owner->_failurePending) return;
       if (error) { [owner failed:error]; return; }
-      if (message.type != NSURLSessionWebSocketMessageTypeString) {
-        [owner close:1003 reason:@"the native development connection accepts text messages"];
-        return;
-      }
-      owner->_event(@{@"type": @"message", @"data": message.string});
+      id data = message.type == NSURLSessionWebSocketMessageTypeData ? (id)message.data : message.string;
+      owner->_event(@{@"type": @"message", @"data": data});
       [owner receive];
     });
   }];
@@ -48,13 +45,12 @@
     });
   });
 }
-- (void)send:(NSString*)message {
+- (void)send:(NSURLSessionWebSocketMessage*)message {
   if (_closed || _failurePending) return;
   __weak PeachDevSocket* weakSelf = self;
-  [_task sendMessage:[[NSURLSessionWebSocketMessage alloc] initWithString:message]
-    completionHandler:^(NSError* error) {
-      if (error) dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf failed:error]; });
-    }];
+  [_task sendMessage:message completionHandler:^(NSError* error) {
+    if (error) dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf failed:error]; });
+  }];
 }
 - (void)close:(NSInteger)code reason:(NSString*)reason {
   if (_closed) return;

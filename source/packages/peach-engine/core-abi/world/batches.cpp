@@ -7,7 +7,6 @@
 namespace peach::world {
 namespace {
 constexpr uint32_t kNoShadowReceive = 0x20000000;
-constexpr uint32_t kFresh = 0x40000000;
 constexpr uint32_t kBillboard = 0x80000000;
 
 constexpr uint32_t passBit(RenderPass pass) {
@@ -40,16 +39,53 @@ bool present(const Column* mask, uint32_t component, uint32_t index) {
   return word(mask, index, component >> 5) & (1u << (component & 31));
 }
 
-bool SceneBatches::rebuild(const Ticks& ticks, const RenderSchema& schema,
-    std::span<const MeshBounds> meshes, std::span<const MaterialFlags> materials) {
+SceneBatches::AssetIndex::Slot& SceneBatches::AssetIndex::lookup(uint32_t id) {
+  const size_t mask = slots.size() - 1;
+  size_t i = (id * 2654435769u) & mask;
+  while (slots[i].index != UINT32_MAX && slots[i].id != id) i = (i + 1) & mask;
+  return slots[i];
+}
+
+bool SceneBatches::update(const Ticks& ticks, std::optional<uint64_t> lastTick,
+    const RenderSchema& schema, std::span<const MeshBounds> meshes, std::span<const MaterialFlags> materials) {
+  const auto& now = *ticks.current;
+  const auto& before = *ticks.previous;
+  if (!lastTick) {
+    // one spare material entry aliases the default at id zero. leave at least
+    // half the slots empty so a missing asset always terminates its probe.
+    meshIndex_.slots.assign(std::bit_ceil(meshes.size() * 2), {});
+    materialIndex_.slots.assign(std::bit_ceil((materials.size() + 1) * 2), {});
+    for (uint32_t i = 0; i < meshes.size(); ++i) {
+      meshIndex_.lookup(meshes[i].id) = {meshes[i].id, i};
+    }
+    for (uint32_t i = 0; i < materials.size(); ++i) {
+      materialIndex_.lookup(materials[i].id) = {materials[i].id, i};
+      if (materials[i].defaultMaterial && materialIndex_.lookup(0).index == UINT32_MAX)
+        materialIndex_.lookup(0) = {0, i};
+    }
+  } else if (*lastTick == before.number && now.capacity == before.capacity &&
+      now.extent == before.extent && !fresh_ && missingAssets.empty()) {
+    // a new instance suppresses interpolation for just one tick. poses and
+    // tints stream independently of batch membership.
+    const auto same = [&](const Column& col, const Column& previous) {
+      if (col.dirty.first >= col.dirty.end) return true;
+      const auto component = col.layout.component;
+      const auto field = col.layout.field;
+      const bool affectsBatch = component == PEACH_WORLD_ENTITIES || component == schema.layers ||
+          (component == schema.model && field < 2) ||
+          ((component == schema.instances || component == schema.particles) && field < 3);
+      return !affectsBatch || col.bytes == previous.bytes;
+    };
+    if (std::ranges::equal(now.columns, before.columns, same)) return false;
+  }
+  fresh_ = false;
+  models_.clear();
   groups.clear();
   direct_.clear();
   candidates.clear();
   missingAssets.clear();
   cameraBatches_.clear();
   for (auto& records : draws) records.clear();
-  const auto& now = *ticks.current;
-  const auto& before = *ticks.previous;
   const auto mask = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_MASK);
   const auto ids = column(now, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_ID);
   const auto lastMask = column(before, PEACH_WORLD_ENTITIES, PEACH_WORLD_ENTITY_MASK);
@@ -67,28 +103,12 @@ bool SceneBatches::rebuild(const Ticks& ticks, const RenderSchema& schema,
   };
   if (!mask || !ids || (!meshIds && !instanceColumns[0] && !particleColumns[0])) return true;
 
-  meshIndex_.clear();
-  meshIndex_.reserve(meshes.size());
-  for (uint32_t i = 0; i < meshes.size(); ++i) meshIndex_[meshes[i].id] = i;
-
-  materialIndex_.clear();
-  materialIndex_.reserve(materials.size() + 1);
-  for (uint32_t i = 0; i < materials.size(); ++i) {
-    materialIndex_[materials[i].id] = i;
-    if (materials[i].defaultMaterial) materialIndex_.emplace(0u, i);
-  }
-
   pairs_.assign(meshes.size() * materials.size(), {});
-  const auto assetIndex = [&](auto& index, uint32_t id) {
-    auto [found, missing] = index.try_emplace(id, UINT32_MAX);
-    if (missing && id) missingAssets.push_back(id);
-    return found->second;
-  };
-  const auto pairFor = [&](uint32_t index) -> Pair* {
-    const uint32_t mesh = assetIndex(meshIndex_, word(meshIds, index));
-    const uint32_t material = assetIndex(materialIndex_, word(materialIds, index));
-    if (mesh == UINT32_MAX || material == UINT32_MAX) return nullptr;
-    return &pairs_[material * meshes.size() + mesh];
+  const auto assetIndex = [&](AssetIndex& index, uint32_t id) {
+    const auto found = index.lookup(id).index;
+    if (found == UINT32_MAX && id && std::ranges::find(missingAssets, id) == missingAssets.end())
+      missingAssets.push_back(id);
+    return found;
   };
   const auto drawable = [&](uint32_t index) {
     return present(mask, schema.transform, index) &&
@@ -100,7 +120,10 @@ bool SceneBatches::rebuild(const Ticks& ticks, const RenderSchema& schema,
     if (present(mask, schema.billboard, index)) entry |= kBillboard;
     if (present(mask, schema.noShadowReceive, index)) entry |= kNoShadowReceive;
     if (word(ids, index) != word(lastIds, index) || !present(lastMask, schema.transform, index) ||
-        !present(lastMask, render, index)) entry |= kFresh;
+        !present(lastMask, render, index)) {
+      entry |= kFresh;
+      fresh_ = true;
+    }
     return entry;
   };
   for (uint32_t index = 0; index < now.extent; ++index) {
@@ -121,10 +144,14 @@ bool SceneBatches::rebuild(const Ticks& ticks, const RenderSchema& schema,
           shadows ? layers : 0u, true});
       candidates.push_back({entry, 0, 0, UINT32_MAX, 0, 0.f, layers});
     } else if (present(mask, schema.model, index)) {
-      if (auto* pair = pairFor(index)) pair->count++;
+      const uint32_t mesh = assetIndex(meshIndex_, word(meshIds, index));
+      const uint32_t material = assetIndex(materialIndex_, word(materialIds, index));
+      if (mesh == UINT32_MAX || material == UINT32_MAX) continue;
+      auto& pair = pairs_[material * meshes.size() + mesh];
+      ++pair.count;
+      models_.emplace_back(index, &pair);
     }
   }
-
 
   uint32_t offset = 0;
   for (uint32_t material = 0; material < materials.size(); ++material) {
@@ -145,11 +172,7 @@ bool SceneBatches::rebuild(const Ticks& ticks, const RenderSchema& schema,
   }
 
   candidates.reserve(offset + direct_.size());
-  for (uint32_t index = 0; index < now.extent; ++index) {
-    if (!present(mask, schema.model, index) || present(mask, schema.instances, index) ||
-        present(mask, schema.particles, index) || !drawable(index)) continue;
-    auto* pair = pairFor(index);
-    if (!pair) continue;
+  for (const auto& [index, pair] : models_) {
     auto& batch = groups[pair->batch];
     const auto& flags = materials[batch.material];
     const uint32_t layers = layersOf(index);

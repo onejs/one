@@ -739,7 +739,8 @@ half4 main(float2 p) {
     return half4(0);
   }
   if (kt > 0 || kh > 0) {
-    o = clamp(o, 0, 1);
+    // preserve the rgba8 material layer before the fused vibrant passes.
+    o = floor(clamp(o, 0, 1) * 255 + 0.5) / 255;
     float4 bg = o.a < 1 ? float4(backdrop.eval(uv * lv[0].zw * bgMap.z + bgMap.xy)) : float4(0);
     float4 dst = o.a < 1 ? clamp(o + (1 - o.a) * bg, 0, 1) : o;
     if (kt > 0) {
@@ -1711,7 +1712,7 @@ public:
     // not be made. without a backdrop the damage clip excludes the glass, which
     // keeps its motion sample and draws nothing. with `level`, the backdrop is
     // that level's base and the glass samples the level's shared pyramid.
-    bool draw(SkCanvas* canvas, SkSurface* parent, SkImage* backdrop,
+    bool draw(SkCanvas* canvas, SkSurface* parent, SkImage* backdrop, SkISize crop,
               LevelBackdrops::Level* level = nullptr,
               std::shared_ptr<const peach_glass::GlassBackdropCache::UIKitPyramid>* retained = nullptr,
               bool backdropIsDst = false) {
@@ -1787,19 +1788,8 @@ public:
             if (foundField != fields_.end()) {
                 bodyField = foundField->shader;
             } else {
-                const auto info = SkImageInfo::Make(fieldW, fieldH, kRGBA_F16_SkColorType,
-                        kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
-                auto surface = parent->makeSurface(info);
-                if (!surface) return false;
-                auto image = SdfField::generate(std::move(surface), generated.data(), left, top);
-                if (!image) return false;
-                float scale = 1;
-                image = SdfField::filter(parent, image, sigma, scale);
-                if (!image) return false;
-                const auto transform = SkMatrix::MakeAll(scale / dpr, 0, left / dpr,
-                        0, scale / dpr, top / dpr, 0, 0, 1);
-                bodyField = image->makeShader(SkTileMode::kDecal, SkTileMode::kDecal,
-                        SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone), &transform);
+                bodyField = SdfField::shader(parent, fieldW, fieldH, generated.data(), left, top,
+                                             sigma, dpr, SkTileMode::kDecal);
                 if (!bodyField) return false;
                 if (fields_.size() >= 8) fields_.erase(fields_.begin());
                 fields_.push_back({parent, fieldKey, bodyField});
@@ -1846,8 +1836,12 @@ public:
         }
 #endif
         const auto raster = [&]() -> bool {
-            sk_sp<SkShader> source = backdrop->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
-                    SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone));
+            const auto sample = [&](SkFilterMode filter) {
+                return SkImageShader::MakeSubset(sk_ref_sp(backdrop),
+                        SkRect::Make(level ? backdrop->dimensions() : crop),
+                        SkTileMode::kClamp, SkTileMode::kClamp, SkSamplingOptions(filter), nullptr);
+            };
+            sk_sp<SkShader> source = sample(SkFilterMode::kLinear);
             if (outerCount != 0) {
                 SkRuntimeEffect::ChildPtr child[] = {source};
                 source = fx.outerWarp->makeShader(floats(values + total, outerCount), child);
@@ -2079,9 +2073,7 @@ public:
             if (sampledField) shapeChildren[0] = bodyField;
             const SkSpan<SkRuntimeEffect::ChildPtr> shapeSpan(shapeChildren, shapeChildCount);
             if (fuse) {
-                materialChildren[materialChildCount++] = withScrim(backdrop->makeShader(
-                        SkTileMode::kClamp, SkTileMode::kClamp,
-                        SkSamplingOptions(SkFilterMode::kNearest, SkMipmapMode::kNone)));
+                materialChildren[materialChildCount++] = withScrim(sample(SkFilterMode::kNearest));
                 sk_sp<SkShader> shader = fx.fusedMaterial->makeShader(
                         floats(materialBuf_.data(), static_cast<int>(materialBuf_.size())),
                         SkSpan<SkRuntimeEffect::ChildPtr>(materialChildren, materialChildCount));

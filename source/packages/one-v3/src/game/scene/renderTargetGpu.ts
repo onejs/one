@@ -1,6 +1,6 @@
 import { markUploaded } from '../assets'
-import { hdrFormat, type PostPass, type PostStack } from './post'
 import { renderTargetStore } from './renderTarget'
+import type { PostPass, PostStack } from './post'
 
 const shader = /* wgsl */ `
 @fragment fn linearOutput(in: Screen) -> @location(0) vec4f {
@@ -39,6 +39,7 @@ export class RenderTargetGpu {
       )
       let entry = this.targets.get(id)
       if (entry?.width !== width || entry.height !== height) {
+        entry?.dispose()
         entry = this.create(width, height, descriptor)
         this.targets.set(id, entry)
         markUploaded(id, entry.bytes)
@@ -49,6 +50,7 @@ export class RenderTargetGpu {
   }
 
   evict(id: number) {
+    this.targets.get(id)?.dispose()
     this.targets.delete(id)
   }
 
@@ -57,10 +59,10 @@ export class RenderTargetGpu {
   }
 
   private create(width: number, height: number, { hdr, depth, mipmaps }: Descriptor) {
-    const format = hdr ? hdrFormat : 'rgba8unorm'
-    const sampleFormat = hdr ? hdrFormat : 'rgba8unorm-srgb'
+    const format = hdr ? this.post.sceneFormat : 'rgba8unorm'
+    const sampleFormat = hdr ? this.post.sceneFormat : 'rgba8unorm-srgb'
     const levels = mipmaps ? 1 + Math.floor(Math.log2(Math.max(width, height))) : 1
-    const texelBytes = hdr ? 8 : 4
+    const texelBytes = hdr ? (format === 'rg11b10ufloat' ? 4 : 8) : 4
     let composite = this.pipelines.get(format)
     if (!composite) {
       composite = this.post.createPipeline(

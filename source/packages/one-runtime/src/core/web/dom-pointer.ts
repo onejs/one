@@ -105,6 +105,7 @@ export type PointerHost<Node extends DOMPathNode> = {
 
 type Stream<Node> = {
   pointer: number
+  observer: PeachNode
   pointerId: number
   primary: boolean
   target: Node
@@ -238,6 +239,7 @@ export class DOMPointers<Node extends DOMPathNode> {
       if (!target) return
       const stream: Stream<Node> = {
         pointer,
+        observer: event.node,
         pointerId: mouse ? 1 : this.nextPointerId++,
         primary: this.streams.size === 0,
         target,
@@ -408,8 +410,15 @@ export class DOMPointers<Node extends DOMPathNode> {
     return capture === element
   }
 
-  removed(element: Node) {
+  removed(element: Node & { node: PeachNode }) {
     for (const stream of this.streams.values()) {
+      // the core sends no further events once the observing node is gone.
+      // removing only a hit child still leaves its observer in charge.
+      if (stream.observer === element.node) {
+        this.streams.delete(stream.pointer)
+        this.afterRelease.length = 0
+        continue
+      }
       if (stream.capture && this.host.contains(element, stream.capture)) {
         stream.capture = undefined
         stream.pendingCapture = undefined

@@ -86,6 +86,8 @@ peach_status validate(const uint8_t* bytes, size_t len) {
     if (semantic && ((booleans >> kHtmlLabelShift) > PEACH_ACCESSIBILITY_HTML_LABELABLE ||
                      (booleans & (booleans >> 1) & 0x5555u) ||
                      static_cast<int32_t>(word(bytes, base / 4 + 22)) < -1 ||
+                     static_cast<int32_t>(word(bytes, base / 4 + 30)) < -1 ||
+                     static_cast<int32_t>(word(bytes, base / 4 + 31)) < -1 ||
                      word(bytes, base / 4 + 27) > 7))
       return PEACH_E_INVALID;
   }
@@ -159,6 +161,10 @@ void decodeRecord(const uint8_t* bytes, size_t len, peach_accessibility_record* 
       if (setSize) out->set_size = setSize;
       if (position) out->position_in_set = position;
       out->relevant = word(bytes, at + 27);
+      out->row_count = static_cast<int32_t>(word(bytes, at + 30));
+      out->column_count = static_cast<int32_t>(word(bytes, at + 31));
+      out->row_index = word(bytes, at + 32);
+      out->column_index = word(bytes, at + 33);
     }
   }
 }

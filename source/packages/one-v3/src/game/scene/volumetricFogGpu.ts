@@ -7,6 +7,7 @@ export async function volumetricFogGpu(
   sharedCode: string,
   scene: GPUBindGroupLayout,
   shadows: GPUBindGroupLayout,
+  format: GPUTextureFormat = hdrFormat,
 ) {
   const module = device.createShaderModule({
     label: 'scene volumetric fog',
@@ -125,14 +126,14 @@ fn scatter(pixel: vec4f, point: vec3f, ray: vec3f, g: f32) -> vec3f {
         input,
       ],
     }),
-    multisample: { count },
+    multisample: { count: 1 },
     vertex: { module, entryPoint: 'depthClearVertex' },
     fragment: {
       module,
       entryPoint: 'integrateFog',
       targets: [
         {
-          format: hdrFormat,
+          format,
           blend: {
             color: { srcFactor: 'one', dstFactor: 'src-alpha' },
             alpha: { srcFactor: 'zero', dstFactor: 'one' },
@@ -147,5 +148,6 @@ fn scatter(pixel: vec4f, point: vec3f, ray: vec3f, g: f32) -> vec3f {
       size: 48,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     }),
+    resolved: true,
   }
 }

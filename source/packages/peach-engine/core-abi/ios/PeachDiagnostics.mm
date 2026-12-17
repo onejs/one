@@ -574,6 +574,7 @@ void resetTurnPhases() {
   for (double& value : turnPhaseSeconds) value = 0;
   phaseDepth = 0;
   activePhaseStart = 0;
+  PeachStallPhaseAttributed.store(false, std::memory_order_relaxed);
 }
 
 void flushActivePhase(double now) {
@@ -588,6 +589,7 @@ void observeCACommit(CFRunLoopObserverRef, CFRunLoopActivity, void*) {
   PeachProfilerMainBusy(false);
   if (!hasPendingProfilerTurn) return;
   hasPendingProfilerTurn = false;
+  PeachStallPhaseAttributed.store(false, std::memory_order_relaxed);
   const double now = CACurrentMediaTime();
   const double caSec = caCommitStart ? std::max(0.0, now - caCommitStart) : 0.0;
   caCommitStart = 0;
@@ -665,6 +667,7 @@ void observeMain(CFRunLoopObserverRef, CFRunLoopActivity activity, void*) {
           route);
       }
       resetTurnPhases();
+      if (hasPendingProfilerTurn) PeachStallPhaseAttributed.store(true, std::memory_order_relaxed);
     }
   } else if (mainBusySince.load(relaxed) == 0) {
     const double now = CACurrentMediaTime();
@@ -1224,6 +1227,7 @@ std::atomic_bool PeachDiagnosticsEnabled{false};
 bool PeachWorkTrackingEnabled = false;
 bool PeachDevStallEnabled = false;
 bool PeachProfilerActive = false;
+std::atomic_bool PeachStallPhaseAttributed{false};
 
 @implementation PeachProfilerDisplayLink {
   CADisplayLink* _link;
@@ -1884,6 +1888,7 @@ void PeachDevStallPushPhase(PeachStallPhase phase) {
     phaseStartStack[phaseDepth] = now;
     ++phaseDepth;
     activePhaseStart = now;
+    PeachStallPhaseAttributed.store(true, std::memory_order_relaxed);
   }
 }
 
@@ -1906,6 +1911,7 @@ void PeachDevStallPopPhase(PeachStallPhase phase) {
     }
   }
   activePhaseStart = phaseDepth ? now : 0;
+  if (!phaseDepth) PeachStallPhaseAttributed.store(false, std::memory_order_relaxed);
 }
 
 bool PeachDevStallGetStats(PeachDevStallStats* out) {

@@ -1,10 +1,15 @@
 import { fogWGSL } from './fog'
 import { hdrFormat } from './post'
+import { unrollLoops } from './unrollLoops'
 
-export async function ambientOcclusionGpu(device: GPUDevice, count: number) {
+export async function ambientOcclusionGpu(
+  device: GPUDevice,
+  count: number,
+  format: GPUTextureFormat = hdrFormat,
+) {
   const module = device.createShaderModule({
     label: 'scene ambient occlusion',
-    code: /* wgsl */ `
+    code: unrollLoops(/* wgsl */ `
 struct Camera {
   viewport: vec4f,
   xy: vec4f,
@@ -66,18 +71,18 @@ fn point(pixel: vec2f) -> vec3f {
   let mist = fogAmount(ray, camera.eye.xyz, camera.fogColor.w, camera.fog, camera.eye.w);
   return vec4f(camera.fogColor.rgb * mist * occlusion, 1.0 - occlusion);
 }
-`,
+`),
   })
   const pipeline = await device.createRenderPipelineAsync({
     layout: 'auto',
-    multisample: { count },
+    multisample: { count: 1 },
     vertex: { module, entryPoint: 'fullscreen' },
     fragment: {
       module,
       entryPoint: 'shade',
       targets: [
         {
-          format: hdrFormat,
+          format,
           blend: {
             color: { srcFactor: 'one', dstFactor: 'src-alpha' },
             alpha: { srcFactor: 'zero', dstFactor: 'one' },
@@ -90,5 +95,5 @@ fn point(pixel: vec2f) -> vec3f {
     size: 144,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   })
-  return { pipeline, uniform }
+  return { pipeline, uniform, resolved: true }
 }

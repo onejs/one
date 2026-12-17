@@ -146,17 +146,25 @@ void paintBackdropBlur(SkCanvas* canvas, int damageId, double dpr, bool seeded,
                 damages.at(damageId).addBackdropSample(peach_damage::box(
                         left / density, top / density, right / density, bottom / density));
             }
-            sk_sp<SkImage> snapshot = peach_surface_snapshot::snapshot(
-                    surface, SkIRect::MakeXYWH(static_cast<int>(left), static_cast<int>(top),
-                                               static_cast<int>(right - left),
-                                               static_cast<int>(bottom - top)));
+            const int cropW = static_cast<int>(right - left);
+            const int cropH = static_cast<int>(bottom - top);
+            const SkIRect crop = SkIRect::MakeXYWH(static_cast<int>(left), static_cast<int>(top),
+                                                   cropW, cropH);
+            sk_sp<SkImage> snapshot;
+#if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
+            if (peach_graphite_reuses_glass_fields(surface->recorder()) &&
+                peach_backdrop::persistentDevice(canvas, SkCanvasPriv::TopDevice(canvas)))
+                snapshot = peach_backdrop::snapshot(canvas, crop);
+#endif
+            if (!snapshot) snapshot = peach_surface_snapshot::snapshot(surface, crop);
             if (snapshot) {
                 const SkMatrix local = SkMatrix::MakeAll(
                         static_cast<float>(1 / sx), 0, static_cast<float>(x + insetX), 0,
                         static_cast<float>(1 / sy), static_cast<float>(y), 0, 0, 1);
                 SkPaint paint;
-                paint.setShader(snapshot->makeShader(
-                        SkTileMode::kClamp, SkTileMode::kClamp,
+                paint.setShader(SkImageShader::MakeSubset(
+                        snapshot, SkRect::MakeIWH(cropW, cropH), SkTileMode::kClamp,
+                        SkTileMode::kClamp,
                         SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone), &local));
                 paint.setImageFilter(std::move(blur));
                 canvas->save();
@@ -175,7 +183,7 @@ void paintBackdropBlur(SkCanvas* canvas, int damageId, double dpr, bool seeded,
                    w + 2 * outset, h + 2 * outset);
     SkCanvas::SaveLayerFlags flags = seeded ? 0 : SkCanvas::kInitWithPrevious_SaveLayerFlag;
 #if defined(SK_GRAPHITE)
-    flags |= SkCanvas::kF16ColorType;
+    flags |= peach_uikit_glass::backdropF16Flag(canvas);
 #endif
     canvas->saveLayer(SkCanvas::SaveLayerRec(&reach, &layer, blur.get(), flags));
     canvas->restore();
@@ -959,8 +967,16 @@ uint32_t paintUIMaterial(SkCanvas* canvas, SkSurface* surface, int damageId, dou
     const auto snapshot = [&]() {
         const auto pixels = SkIRect::MakeXYWH(static_cast<int>(left), static_cast<int>(top),
                                               cropWidth, cropHeight);
+#if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
+        if (rootDevice && peach_graphite_reuses_glass_fields(surface->recorder()))
+            return peach_backdrop::snapshot(canvas, pixels);
+#endif
         return rootDevice ? peach_surface_snapshot::snapshot(surface, pixels)
                           : peach_backdrop::snapshot(canvas, pixels);
+    };
+    const auto sampleShader = [&](const sk_sp<SkImage>& img, const SkMatrix* m) {
+        return SkImageShader::MakeSubset(img, SkRect::MakeIWH(cropWidth, cropHeight), tile, tile,
+                                         sampling, m);
     };
     if (stats) {
         stats[kBackdropStats + peach_glass::kMaterialDraws]++;
@@ -1055,8 +1071,7 @@ uint32_t paintUIMaterial(SkCanvas* canvas, SkSurface* surface, int damageId, dou
                 const float s = std::max(0.01f, 0.5f * (bx + by));
                 const SkMatrix toBlur =
                         SkMatrix::Scale(static_cast<float>(effX), static_cast<float>(effY));
-                SkRuntimeEffect::ChildPtr child[] = {
-                        sampled->makeShader(tile, tile, sampling, &toBlur)};
+                SkRuntimeEffect::ChildPtr child[] = {sampleShader(sampled, &toBlur)};
                 sk_sp<SkShader> shader = peach_glass::smallGaussian()->makeShader(
                         SkData::MakeWithCopy(&s, sizeof(s)), child);
                 sampled = shader ? peach_uikit_glass::drawInto(surface, blurW, blurH,
@@ -1064,11 +1079,12 @@ uint32_t paintUIMaterial(SkCanvas* canvas, SkSurface* surface, int damageId, dou
                                  : nullptr;
                 if (!sampled) return 0;
             } else {
-                if (blurW != cropWidth || blurH != cropHeight) {
+                if (blurW != cropWidth || blurH != cropHeight ||
+                    sampled->width() != cropWidth || sampled->height() != cropHeight) {
                     const SkMatrix toBlur =
                             SkMatrix::Scale(static_cast<float>(effX), static_cast<float>(effY));
                     sampled = peach_uikit_glass::drawInto(
-                            surface, blurW, blurH, sampled->makeShader(tile, tile, sampling, &toBlur));
+                            surface, blurW, blurH, sampleShader(sampled, &toBlur));
                     if (!sampled) return 0;
                 }
                 sampled = blurMaterialImage(surface, std::move(sampled), bx, by, SkTileMode::kClamp);
@@ -1157,8 +1173,7 @@ uint32_t paintUIMaterial(SkCanvas* canvas, SkSurface* surface, int damageId, dou
                         static_cast<float>(effX), 0, static_cast<float>((left - drawLeft) * effX),
                         0, static_cast<float>(effY), static_cast<float>((top - drawTop) * effY), 0,
                         0, 1);
-                SkRuntimeEffect::ChildPtr child[] = {
-                        sampled->makeShader(tile, tile, sampling, &toSmall)};
+                SkRuntimeEffect::ChildPtr child[] = {sampleShader(sampled, &toSmall)};
                 sk_sp<SkShader> shader = peach_glass::smallGaussian()->makeShader(
                         SkData::MakeWithCopy(&s, sizeof(s)), child);
                 blurred = shader ? peach_uikit_glass::drawInto(surface, scaledW, scaledH,
@@ -1168,14 +1183,15 @@ uint32_t paintUIMaterial(SkCanvas* canvas, SkSurface* surface, int damageId, dou
             } else {
                 sk_sp<SkImage> preblur;
                 if (identity && left == drawLeft && top == drawTop && cropWidth == scaledW &&
-                    cropHeight == scaledH) {
+                    cropHeight == scaledH && sampled->width() == cropWidth &&
+                    sampled->height() == cropHeight) {
                     preblur = std::move(sampled);
                 } else {
                     const SkMatrix toSmall = SkMatrix::MakeAll(
                             static_cast<float>(effX), 0, static_cast<float>((left - drawLeft) * effX),
                             0, static_cast<float>(effY), static_cast<float>((top - drawTop) * effY), 0,
                             0, 1);
-                    sk_sp<SkShader> backdropShader = sampled->makeShader(tile, tile, sampling, &toSmall);
+                    sk_sp<SkShader> backdropShader = sampleShader(sampled, &toSmall);
                     sk_sp<SkShader> shader;
                     if (identity) {
                         shader = std::move(backdropShader);
@@ -1471,6 +1487,14 @@ bool peach_paint::cssPaintEffects(int32_t slot) {
         peach_style_store::visualIsolation(slot) ||
         peach_style_store::visualBlendMode(slot) != 0 ||
         (ints(slot)[kPaintBits] & (kPaintMixBlend | kPaintBlendLayer));
+}
+
+double peach_paint::cssFilterBlur(int32_t slot) {
+    const auto* record = filterRecord(slot);
+    if (!record || !record->css) return 0;
+    for (const auto& op : record->ops)
+        if (op.code == peach_filter_ops::kBlur) return filterSigma(op, slot);
+    return 0;
 }
 
 bool peach_paint::cssFilterSolidFill(int32_t slot, const float* fill, float* result, double* shadow) {

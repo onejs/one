@@ -1,4 +1,12 @@
+import { unrollLoops } from './unrollLoops'
+
 export const hdrFormat: GPUTextureFormat = 'rgba16float'
+
+export function resolveHdrFormat(device: GPUDevice, opaque: boolean): GPUTextureFormat {
+  return opaque && device.features.has('rg11b10ufloat-renderable')
+    ? 'rg11b10ufloat'
+    : hdrFormat
+}
 
 const shader = /* wgsl */ `
 struct PostUniform {
@@ -151,16 +159,16 @@ fn gradeColor(rgb: vec3f) -> vec3f {
   return mix(graded, textureSampleLevel(colorLut, lutSampler, uvw, 0.0).rgb, post.lift.w);
 }
 
-// additive light over uncovered pixels carries no alpha; finish it at its own
-// strength and let the premultiplied canvas add it to the page
+// use resolved alpha even when the covered samples are brighter than white.
+// only purely additive light over a transparent clear has no coverage to unpremultiply.
 fn coverage(rgb: vec3f, alpha: f32) -> f32 {
-  return max(alpha, clamp(max(rgb.r, max(rgb.g, rgb.b)), 0.0, 1.0));
+  return select(clamp(max(rgb.r, max(rgb.g, rgb.b)), 0.0, 1.0), alpha, alpha > 0.0);
 }
 
 // the scene holds premultiplied color, so a camera cleared to transparent
 // shows the page behind the canvas
-fn displayColor(uv: vec2f, alpha: f32) -> vec3f {
-  let source = textureSampleLevel(scene, linearSampler, uv, 0.0).rgb / max(alpha, 1e-4);
+fn displayColor(rgb: vec3f, uv: vec2f, alpha: f32) -> vec3f {
+  let source = rgb / max(alpha, 1e-4);
   let mapped = tonemap(source * post.exposure + bloomAt(uv), post.tonemapCurve);
   return pow(max(gradeColor(mapped), vec3f(0.0)), vec3f(1.0 / 2.2));
 }
@@ -181,7 +189,8 @@ fn finishDisplay(rgb: vec3f, uv: vec2f, pixel: vec2f) -> vec3f {
   let sample = textureSampleLevel(scene, linearSampler, in.uv, 0.0);
   let alpha = clamp(sample.a, 0.0, 1.0);
   let strength = coverage(sample.rgb, alpha);
-  return vec4f(finishDisplay(displayColor(in.uv, strength), in.uv, in.position.xy) * strength, alpha);
+  if (strength <= 0.0) { return vec4f(0.0); }
+  return vec4f(finishDisplay(displayColor(sample.rgb, in.uv, strength), in.uv, in.position.xy) * strength, alpha);
 }
 `
 
@@ -201,6 +210,7 @@ type PostDeviceCache = {
   sampler: GPUSampler
   emptyLut: GPUTexture
   neutralLut: GPUBindGroup
+  bloomFormat: GPUTextureFormat
   extract: Promise<GPURenderPipeline>
   spread: Promise<GPURenderPipeline>
   composites: Map<GPUTextureFormat, Promise<GPURenderPipeline>>
@@ -213,7 +223,10 @@ const postDeviceCaches = new WeakMap<GPUDevice, PostDeviceCache>()
 function getPostDeviceCache(device: GPUDevice): PostDeviceCache {
   const existing = postDeviceCaches.get(device)
   if (existing) return existing
-  const module = device.createShaderModule({ label: 'scene post', code: shader })
+  const module = device.createShaderModule({
+    label: 'scene post',
+    code: unrollLoops(shader),
+  })
   const filterLayout = device.createBindGroupLayout({
     entries: [
       {
@@ -288,12 +301,13 @@ function getPostDeviceCache(device: GPUDevice): PostDeviceCache {
       { binding: 1, resource: sampler },
     ],
   })
+  const bloomFormat = resolveHdrFormat(device, true)
   const makeBase = (entryPoint: string) =>
     device.createRenderPipelineAsync({
       label: `post:${entryPoint}`,
       layout: filterPipelineLayout,
       vertex: { module, entryPoint: 'fullscreen' },
-      fragment: { module, entryPoint, targets: [{ format: hdrFormat }] },
+      fragment: { module, entryPoint, targets: [{ format: bloomFormat }] },
     })
   const cache: PostDeviceCache = {
     module,
@@ -305,6 +319,7 @@ function getPostDeviceCache(device: GPUDevice): PostDeviceCache {
     sampler,
     emptyLut,
     neutralLut,
+    bloomFormat,
     extract: makeBase('extract'),
     spread: makeBase('spread'),
     composites: new Map(),
@@ -323,8 +338,14 @@ export class PostStack {
   private readonly lutLayout: GPUBindGroupLayout
   private readonly sampler: GPUSampler
   readonly neutralLut: GPUBindGroup
+  readonly sceneFormat: GPUTextureFormat
+  readonly bloomFormat: GPUTextureFormat
 
-  static async create(device: GPUDevice, output: GPUTextureFormat) {
+  static async create(
+    device: GPUDevice,
+    output: GPUTextureFormat,
+    sceneFormat: GPUTextureFormat = hdrFormat,
+  ) {
     const cache = getPostDeviceCache(device)
     let compositePromise = cache.composites.get(output)
     if (!compositePromise) {
@@ -350,7 +371,7 @@ export class PostStack {
       cache.spread,
       compositePromise,
     ])
-    return new PostStack(device, cache, extract, spread, composite)
+    return new PostStack(device, cache, extract, spread, composite, sceneFormat)
   }
 
   private constructor(
@@ -359,6 +380,7 @@ export class PostStack {
     private readonly extract: GPURenderPipeline,
     private readonly spread: GPURenderPipeline,
     private readonly composite: GPURenderPipeline,
+    sceneFormat: GPUTextureFormat,
   ) {
     this.cache = cache
     this.filterLayout = cache.filterLayout
@@ -366,6 +388,8 @@ export class PostStack {
     this.lutLayout = cache.lutLayout
     this.sampler = cache.sampler
     this.neutralLut = cache.neutralLut
+    this.sceneFormat = sceneFormat
+    this.bloomFormat = cache.bloomFormat
     this.uniformBuffer = device.createBuffer({
       size: 144,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -394,7 +418,7 @@ export class PostStack {
   ): GPURenderPipelineDescriptor {
     let module = this.cache.customModules.get(code)
     if (!module) {
-      module = this.device.createShaderModule({ code: shader + code })
+      module = this.device.createShaderModule({ code: unrollLoops(shader + code) })
       this.cache.customModules.set(code, module)
     }
     return {
@@ -456,30 +480,35 @@ export class PostStack {
     sampleCount: number,
     composite = this.composite,
   ) {
-    const make = (scale: number, label: string, usage = 0) =>
+    const make = (scale: number, label: string, format: GPUTextureFormat, usage = 0) =>
       this.device.createTexture({
         label,
         size: [
           Math.max(1, Math.ceil(width * scale)),
           Math.max(1, Math.ceil(height * scale)),
         ],
-        format: hdrFormat,
+        format,
         usage:
           GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | usage,
       })
-    const scene = make(1, 'scene hdr', GPUTextureUsage.COPY_SRC)
-    const near = make(0.25, 'bloom near')
-    const far = make(0.125, 'bloom far')
+    const scene = make(1, 'scene hdr', this.sceneFormat, GPUTextureUsage.COPY_SRC)
+    const near = make(0.25, 'bloom near', this.bloomFormat)
+    const far = make(0.125, 'bloom far', this.bloomFormat)
     const sceneView = scene.createView()
     const nearView = near.createView()
     const farView = far.createView()
+    const transientRaw: unknown =
+      typeof GPUTextureUsage !== 'undefined'
+        ? Reflect.get(GPUTextureUsage, 'TRANSIENT_ATTACHMENT')
+        : 0
+    const transientUsage = typeof transientRaw === 'number' ? transientRaw : 0
     const color =
       sampleCount > 1
         ? this.device.createTexture({
             size: [width, height],
             sampleCount,
-            format: hdrFormat,
-            usage: GPUTextureUsage.RENDER_ATTACHMENT,
+            format: this.sceneFormat,
+            usage: GPUTextureUsage.RENDER_ATTACHMENT | transientUsage,
           })
         : undefined
     const depth = this.device.createTexture({
@@ -489,11 +518,13 @@ export class PostStack {
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     })
 
+    const sceneBpp = this.sceneFormat === 'rg11b10ufloat' ? 4 : 8
+    const bloomBpp = this.bloomFormat === 'rg11b10ufloat' ? 4 : 8
     const bytes =
-      8 *
-        (scene.width * scene.height + near.width * near.height + far.width * far.height) +
+      sceneBpp * scene.width * scene.height +
+      bloomBpp * (near.width * near.height + far.width * far.height) +
       4 * width * height * sampleCount +
-      (color ? 8 * width * height * sampleCount : 0)
+      (color && !transientUsage ? sceneBpp * width * height * sampleCount : 0)
     const bloom: PostPass[] = [
       { pipeline: this.extract, bindings: this.filterGroup(sceneView), target: nearView },
       { pipeline: this.spread, bindings: this.filterGroup(nearView), target: farView },
@@ -517,6 +548,7 @@ export class PostStack {
         depth: depth.createView(),
         scene: color ? sceneView : undefined,
         hdr: scene,
+        transientColor: Boolean(color && transientUsage),
         bloom,
       },
       bytes,

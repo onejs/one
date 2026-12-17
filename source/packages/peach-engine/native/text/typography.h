@@ -115,6 +115,7 @@ void textContentInsets(int32_t slot, double* out);
 // slot's padding plus border: yoga's settled values when it holds a layout node,
 // else its style's, as a mirror without that node knows them
 void settledContentInsets(int32_t slot, double* out);
+double scaleCssFont(double size, uint32_t category);
 void setTypographyConfiguration(double multiplier, bool bold, bool rtl = false);
 void textLayoutConfiguration(double& multiplier, bool& bold, bool& rtl);
 uint64_t textLayoutEnvironmentGeneration();

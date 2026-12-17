@@ -107,6 +107,8 @@ extern std::atomic_bool PeachDiagnosticsEnabled;
 extern bool PeachWorkTrackingEnabled;
 extern bool PeachDevStallEnabled;
 extern bool PeachProfilerActive;
+// true while the main thread is inside a named stall phase or the core animation commit.
+extern std::atomic_bool PeachStallPhaseAttributed;
 void PeachStartDiagnostics();
 
 enum class PeachWorkKind : uint8_t { Commit, Mount, Layout, Tick, Shader, Count };

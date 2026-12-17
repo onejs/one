@@ -1721,8 +1721,7 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
                     continue;
                 }
                 if (kt > 0.0f || kh > 0.0f) {
-                    o = {clampf(o.x, 0.0f, 1.0f), clampf(o.y, 0.0f, 1.0f), clampf(o.z, 0.0f, 1.0f),
-                         clampf(o.w, 0.0f, 1.0f)};
+                    o = unpackRGBA(packRGBA(o.x, o.y, o.z, o.w));
                     Vec4 dst = o;
                     if (o.w < 1.0f) {
                         const Vec4 bg = sampler.withScrim(bgView.sampleNearestClamp(

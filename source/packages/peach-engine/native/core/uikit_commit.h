@@ -63,7 +63,7 @@ struct Transform { double rows[4][4]; };
 struct Mask { uint64_t node; };
 struct Recognizer { uint64_t identity; }; // followed by recognizerRecord bytes
 struct Control { uint32_t kind, fieldCount; }; // doubles, then utf-8 text
-enum class AnimationCurve : uint32_t { cubicBezier, spring, fluidSpring };
+enum class AnimationCurve : uint32_t { cubicBezier, spring, fluidSpring, circularIn, circularOut, circularInOut };
 struct Animation {
   uint32_t styleField;
   AnimationCurve curve;
@@ -95,7 +95,9 @@ struct Bitmap { uint32_t id, format, slot, revision; };
 struct BitmapRelease { uint32_t id, reserved; };
 enum class ContentsMode : uint32_t {
   stretch, nineSlice, tile, sourceRect, sourceRectNearest,
-  stretchNearestMagnification, nineSliceNearestMagnification,
+  stretchNearestMagnification, nineSliceNearestMagnification, tiledSourceRect,
+  stretchNearestMinification, nineSliceNearestMinification, stretchNearest, nineSliceNearest,
+  stretchTrilinear, nineSliceTrilinear, stretchTrilinearNearest, nineSliceTrilinearNearest,
 };
 // an image node's layer contents drawn into its frame; bitmap 0 with a
 // nonempty UTF-8 live image URI appended selects a shared frame instead.
@@ -180,6 +182,15 @@ int displayFrameDemand();
 int stepDisplayFrames();
 int stepDisplayFramesForContainerFlush();
 bool inFrame();
+class FrameScope {
+ public:
+  FrameScope();
+  ~FrameScope();
+  FrameScope(const FrameScope&) = delete;
+  FrameScope& operator=(const FrameScope&) = delete;
+ private:
+  bool previous_;
+};
 bool inScrollFrame();
 bool takeSceneScrollRepaint();
 int stepScrollFrame(double input, double animation, double epoch, uint32_t layoutRevision);
@@ -199,6 +210,8 @@ int32_t input(peach_node node, Input operation, uint32_t phase, std::span<std::b
               bool permitBatch = false);
 void touch(peach_node node, uint32_t phase, double timestamp, std::span<const TouchSample> samples,
            peach_node* hitControl = nullptr);
+bool deferTouchMoves(bool defer);
+void flushDeferredTouchMoves();
 bool flushTouchMovesBeforeHit();
 constexpr uint32_t kProfileBitmapCopies = 1 << 8;
 #ifdef PEACH_GUEST

@@ -23,6 +23,7 @@ inline void setShaderImageContext(double scale, bool dark) {
   shaderImageDark = dark;
 }
 
+std::span<const double> materialTone(uint32_t variant, bool dark);
 struct BlurMaterial {
   peach_paint::PaintValue value;
   double sigma;

@@ -31,7 +31,7 @@ class Interaction final : public peach::hit::WorldTarget {
       OrbitMotion::Clock::time_point now);
   std::optional<Camera> presented() const;
   void presented(Camera camera);
-  bool active() const;
+  bool hasCameraMotion() const;
   bool hasPendingInput() const;
   void setOnInput(std::function<void()> callback);
 

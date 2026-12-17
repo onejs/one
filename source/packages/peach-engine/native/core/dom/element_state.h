@@ -30,12 +30,13 @@ using DomHostFocus = uint32_t;
 
 // the lowercase HTML attributes the derivations read, indexed by DomAttribute
 inline constexpr std::string_view kDomAttributeNames[] = {
-    "alt", "aria-activedescendant", "aria-atomic", "aria-busy", "aria-checked", "aria-controls",
-    "aria-current", "aria-describedby", "aria-description", "aria-disabled", "aria-errormessage", "aria-expanded",
-    "aria-haspopup", "aria-hidden", "aria-invalid", "aria-label", "aria-labelledby", "aria-level",
-    "aria-live", "aria-modal", "aria-multiselectable", "aria-orientation", "aria-owns", "aria-posinset",
-    "aria-pressed", "aria-readonly", "aria-relevant", "aria-required", "aria-selected", "aria-setsize",
-    "aria-valuemax", "aria-valuemin", "aria-valuenow", "aria-valuetext", "checked", "contenteditable",
+    "alt", "aria-activedescendant", "aria-atomic", "aria-busy", "aria-checked", "aria-colcount",
+    "aria-colindex", "aria-controls", "aria-current", "aria-describedby", "aria-description", "aria-disabled",
+    "aria-errormessage", "aria-expanded", "aria-haspopup", "aria-hidden", "aria-invalid", "aria-label",
+    "aria-labelledby", "aria-level", "aria-live", "aria-modal", "aria-multiselectable", "aria-orientation",
+    "aria-owns", "aria-posinset", "aria-pressed", "aria-readonly", "aria-relevant", "aria-required",
+    "aria-rowcount", "aria-rowindex", "aria-selected", "aria-setsize", "aria-valuemax", "aria-valuemin",
+    "aria-valuenow", "aria-valuetext", "checked", "contenteditable",
     "data-one-id", "data-one-ignore", "data-testid", "defaultchecked", "defaultvalue", "disabled",
     "for", "hidden", "href", "id", "inert", "lang",
     "list", "max", "min", "multiple", "readonly", "required",

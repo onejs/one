@@ -9,6 +9,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
@@ -188,6 +189,33 @@ public final class PeachMount {
                           (float) picture.getIntrinsicHeight() / bitmap.getHeight());
       tilePaint.getShader().setLocalMatrix(tileMatrix);
       canvas.drawRect(0, 0, getWidth(), getHeight(), tilePaint);
+    }
+  }
+
+  PeachImageLoader.Picture svgPicture(int resource) {
+    int[] size = PeachVector.imageSize(core, resource);
+    if (size == null) return null;
+    Bitmap bitmap = Bitmap.createBitmap(Math.max(1, Math.round(size[0] * metrics.density)),
+        Math.max(1, Math.round(size[1] * metrics.density)), Bitmap.Config.ARGB_8888);
+    return PeachVector.rasterImage(core, resource, bitmap)
+        ? new PeachImageLoader.Picture(new BitmapDrawable(root.getResources(), bitmap), null, 0) : null;
+  }
+
+  // a box whose border insets its padding box clips its children there, inside the outline
+  private static final class Box extends FrameLayout {
+    PeachBackground clipsTo;
+
+    Box(Context context) { super(context); }
+
+    @Override protected void dispatchDraw(Canvas canvas) {
+      if (clipsTo == null || clipsTo.contentClip == null) {
+        super.dispatchDraw(canvas);
+        return;
+      }
+      int saved = canvas.save();
+      canvas.clipPath(clipsTo.contentClip);
+      super.dispatchDraw(canvas);
+      canvas.restoreToCount(saved);
     }
   }
 
@@ -1224,7 +1252,7 @@ public final class PeachMount {
           gesture.apply(area);
           return new Node(area, area);
         }
-        FrameLayout group = new FrameLayout(context);
+        Box group = new Box(context);
         return new Node(group, group);
     }
   }
@@ -2159,6 +2187,10 @@ public final class PeachMount {
         || (backgroundRevision != 0 && (width != node.backgroundWidth || height != node.backgroundHeight))) {
       node.background = styledBackground
           ? PeachBackground.create(core, handle, backgroundRevision != 0, metrics.density, images) : null;
+      // hwui turns a blur effect's radius into the sigma 0.57735 * radius + 0.5
+      float sigma = backgroundRevision != 0 ? (float) PeachBackground.blur(core, handle) * metrics.density : 0;
+      view.setRenderEffect(sigma > 0.5f ? RenderEffect.createBlurEffect((sigma - 0.5f) / 0.57735f,
+          (sigma - 0.5f) / 0.57735f, Shader.TileMode.DECAL) : null);
       node.backgroundRevision = backgroundRevision;
       node.backgroundWidth = width;
       node.backgroundHeight = height;
@@ -2193,9 +2225,19 @@ public final class PeachMount {
     }
     PeachAccessibility.setImportance(view, accessibility);
     if (kind == SCROLL) view.setClipToOutline(clips);
+    // css rounds replaced content with its box, whatever its overflow
+    else if (view instanceof PictureView) view.setClipToOutline(radii != null);
     if (node.children != null) {
-      node.children.setClipChildren(clips);
+      // android clips each child to its own bounds; css clips to the box, which its outline does
+      node.children.setClipChildren(false);
       if (kind != SCROLL) node.children.setClipToOutline(clips);
+      if (node.children instanceof Box) {
+        PeachBackground clipsTo = clips ? node.background : null;
+        if (((Box) node.children).clipsTo != clipsTo) {
+          ((Box) node.children).clipsTo = clipsTo;
+          node.children.invalidate();
+        }
+      }
     }
 
     if (kind == TEXT && view instanceof PeachText.InlineLabel) {
@@ -2229,13 +2271,13 @@ public final class PeachMount {
         label.setTextColor(foreground);
         float fontPixels = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, fontSize, metrics);
         label.setTextSize(TypedValue.COMPLEX_UNIT_PX, (float) Math.ceil(fontPixels));
-        label.setTypeface(Typeface.create(Typeface.DEFAULT, fontWeight, false));
+        label.setTypeface(fieldTypeface(paragraph, fontWeight));
         if (node.paragraph != null) field.applyParagraph(node.paragraph, metrics.density);
         field.applyDOMPadding(core, metrics.density);
       } else if (label instanceof PeachDOMPicker) {
         label.setTextColor(foreground);
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSize);
-        label.setTypeface(Typeface.create(Typeface.DEFAULT, fontWeight, false));
+        label.setTypeface(fieldTypeface(paragraph, fontWeight));
         ((PeachDOMPicker) label).applyDOMPadding(core, handle, metrics.density);
       } else if (paragraph != null) paragraph.apply(label, metrics.density, true);
     } else if (view instanceof PeachVector) {
@@ -2282,6 +2324,12 @@ public final class PeachMount {
       ((PeachText.ParagraphLabel) node.view).applyFades(fades);
     else if (node.view instanceof PeachText.Label)
       ((PeachText.Label) node.view).applyFades(fades);
+  }
+
+  // a field's text takes its font-family through its paragraph's resolved paint
+  private static Typeface fieldTypeface(PeachText.Paragraph paragraph, int fontWeight) {
+    return paragraph != null && paragraph.singlePaint != null
+        ? paragraph.singlePaint.getTypeface() : Typeface.create(Typeface.DEFAULT, fontWeight, false);
   }
 
   private void updateDrawnSurface(Node node, int width, int height, double contentWidth, double contentHeight) {

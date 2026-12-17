@@ -427,7 +427,7 @@ void StyleDocument::identity(Node node, std::optional<std::string_view> id,
 void StyleDocument::attributes(Node node, std::span<const AttributeChange> changes) {
   auto* record = element(node);
   if (!record) return;
-  bool changed = false, stateChanged = false, inheritedStateChanged = false;
+  bool changed = false, stateChanged = false, inheritedStateChanged = false, presentationChanged = false;
   for (const auto& change : changes) {
     const Atom raw = atoms_.intern(change.name);
     const Atom key = atoms_.lower(raw);
@@ -451,7 +451,7 @@ void StyleDocument::attributes(Node node, std::span<const AttributeChange> chang
       }
     }
     changed = true;
-    if (!record->html && isSvgPresentationAttribute(change.name)) mark(node.slot);
+    presentationChanged |= !record->html && isSvgPresentationAttribute(change.name);
     const auto attribute = atoms_.text(key);
     inheritedStateChanged |= attribute == "disabled" || attribute == "contenteditable";
     stateChanged |= attribute == "type" || attribute == "checked" || attribute == "selected" ||
@@ -459,6 +459,14 @@ void StyleDocument::attributes(Node node, std::span<const AttributeChange> chang
       attribute == "value" || attribute == "defaultvalue" || attribute == "placeholder";
     if (attribute == "placeholder" && (record->state & PlaceholderShown)) mark(node.slot);
     changeFeature(node.slot, feature);
+  }
+  if (presentationChanged) {
+    std::vector<Attribute> presented;
+    for (const auto& attribute : record->attributes)
+      if (isSvgPresentationAttribute(atoms_.text(attribute.name))) presented.push_back(attribute);
+    record->svgPresentation = presented.empty() ? 0 :
+        svgPresentations_.try_emplace(std::move(presented), uint32_t(svgPresentations_.size() + 1)).first->second;
+    mark(node.slot);
   }
   if (inheritedStateChanged) {
     hasInheritedState_ = true;

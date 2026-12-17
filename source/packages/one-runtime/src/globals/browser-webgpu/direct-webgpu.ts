@@ -162,6 +162,19 @@ export function prepareDirectWebGpu(
   const canvasCtx =
     useCanvasPrototype && webGpu?.GPUCanvasContext ? proto(webGpu.GPUCanvasContext) : null
   const dev = proto(webGpu?.GPUDevice)
+  const rawCreateTexture = dev('createTexture')
+  const transientAttachmentBit = 0x20
+  const hostSupportsTransientAttachment =
+    typeof GPUTextureUsage !== 'undefined' &&
+    Reflect.get(GPUTextureUsage, 'TRANSIENT_ATTACHMENT') === transientAttachmentBit
+  const createTexture = hostSupportsTransientAttachment
+    ? rawCreateTexture
+    : (device: GPUDevice, descriptor: GPUTextureDescriptor) => {
+        if (descriptor && (descriptor.usage & transientAttachmentBit) !== 0) {
+          descriptor.usage &= ~transientAttachmentBit
+        }
+        return rawCreateTexture(device, descriptor)
+      }
   const tex = proto(webGpu?.GPUTexture)
   const queue = proto(webGpu?.GPUQueue)
   const buf = proto(webGpu?.GPUBuffer)
@@ -212,7 +225,7 @@ export function prepareDirectWebGpu(
     createBuffer: dev('createBuffer'),
     createSampler: dev('createSampler'),
     createQuerySet: dev('createQuerySet'),
-    createTexture: dev('createTexture'),
+    createTexture,
     createTextureView: tex('createView'),
     canvasTexture: canvasCtx
       ? canvasCtx('getCurrentTexture')

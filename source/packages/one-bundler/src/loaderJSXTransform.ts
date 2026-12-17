@@ -186,7 +186,7 @@ export async function collectLoaderJSXRegistrationImports(
       const child = parseSync(file, sourceCode)
       if (child.errors.length) continue
       if (hasUseClientDirective(child.program)) {
-        clientImports.push(`import '${CLIENT_PREFIX}${file}'`)
+        clientImports.push(`import ${JSON.stringify(CLIENT_PREFIX + file)}`)
       } else {
         await visit(child.program, file)
       }

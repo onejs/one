@@ -517,6 +517,7 @@ uint64_t hintsHash(const StyleHints& hints) {
   hash = mix(hash, std::bit_cast<uint64_t>(hints.intrinsicWidth.value_or(0)));
   hash = mix(hash, std::bit_cast<uint64_t>(hints.intrinsicHeight.value_or(0)));
   hash = mix(hash, hints.svgPresentationMask);
+  hash = mix(hash, hints.svgPresentation);
   return mix(hash, hints.link | (hints.hidden << 1) | (hints.collapseWhitespace << 2) |
                    (hints.numericWidth << 3) | (hints.numericHeight << 4) | (hints.svg << 5) |
                    (hints.generated << 6) | (hints.marker << 7) | (hints.placeholder << 8) |
@@ -1479,9 +1480,6 @@ bool Compute::attributeTokens(std::string_view name, ValueTokens& tokens) {
 }
 
 void Compute::svgStyle(const std::vector<ResolvedDeclaration>& declarations) {
-  // a cache entry retains this svg's parent style by identity.
-  if (hints_.svgPresentationMask || (parent_ && (parent_->dependencies.bits & AttributeValue)))
-    result.dependencies.bits |= AttributeValue;
   static const SvgPaint defaults{};
   const auto& inherited = parent_ && parent_->svgPaint ? *parent_->svgPaint : defaults;
   auto storage = std::make_shared<SvgPaint>(inherited);

@@ -559,7 +559,12 @@ static bool cssDepthPlane(peach_core* core, int slot) {
   return transformStylePreservesDepth(core, parent);
 }
 
+void cssProjectionSubtreeChanged(peach_core* core, int slot) {
+  if (!core->active->cssPositionProjectionDirty) core->active->cssProjectionRoots.push_back(slot);
+}
+
 void cssPositionStyleChanged(peach_core* core, int slot) {
+  cssProjectionSubtreeChanged(core, slot);
   const bool tracked = slotSetContains(core->active->cssPositionNodeIndex, slot);
   if (peach_layout::usesCssLayout(slot) &&
       (cssPosition(core, slot) != PEACH_ENUM_position_static || cssStackingContext(core, slot))) {
@@ -572,8 +577,11 @@ void cssPositionStyleChanged(peach_core* core, int slot) {
 
 void refreshCssPositionProjection(peach_core* core, bool containerMoved) {
   const bool dirty = std::exchange(core->active->cssPositionProjectionDirty, false);
+  auto& roots = core->active->cssProjectionRootsTaken;
+  roots.clear();
+  roots.swap(core->active->cssProjectionRoots);
   painterCssBlendContexts(core);
-  if (!dirty) {
+  if (!dirty && (roots.empty() || core->active->cssPositionNodes.empty())) {
     if (containerMoved)
       for (const int slot : core->active->cssProjectedNodes)
         layersProjectedPlacementChanged(core, slot);
@@ -601,6 +609,26 @@ void refreshCssPositionProjection(peach_core* core, bool containerMoved) {
   if (facts.size() < cap) facts.resize(cap, 0);
   auto& touched = core->active->cssProjectionTouched;
   touched.clear();
+  // 1 inside a changed subtree, 2 outside; each slot resolves once per refresh
+  auto& scope = core->active->cssProjectionScope;
+  if (scope.size() < cap) scope.resize(cap, 0);
+  auto& scopePath = core->active->cssProjectionPath;
+  scopePath.clear();
+  if (!dirty)
+    for (const int slot : roots)
+      if (static_cast<size_t>(slot) < cap && !scope[slot]) {
+        scope[slot] = 1;
+        touched.push_back(slot);
+      }
+  const auto inScope = [&](int slot) {
+    int at = slot;
+    for (; at >= 0 && !scope[at]; at = core->table->integers(at)[kParent]) scopePath.push_back(at);
+    const uint8_t result = at >= 0 ? scope[at] : 2;
+    for (const int visited : scopePath) scope[visited] = result;
+    touched.insert(touched.end(), scopePath.begin(), scopePath.end());
+    scopePath.clear();
+    return result == 1;
+  };
   const auto walkFacts = [&](int at) {
     uint8_t& known = facts[at];
     if (!(known & kWalkFacts)) {
@@ -676,6 +704,11 @@ void refreshCssPositionProjection(peach_core* core, bool containerMoved) {
   };
   for (int slot : core->active->cssPositionNodes) {
     if (slot == root) continue;
+    if (!dirty && !inScope(slot)) {
+      if (containerMoved && peach_paint::cssPaintProjection(slot).host >= 0)
+        layersProjectedPlacementChanged(core, slot);
+      continue;
+    }
     const int position = cssPosition(core, slot);
     const bool negative = core->table->doubles(slot)[kZIndex] < 0;
     const int parent = core->table->integers(slot)[kParent];
@@ -736,8 +769,9 @@ void refreshCssPositionProjection(peach_core* core, bool containerMoved) {
                                     peach_paint::CssPaintParent{host, containing});
     if (host >= 0 && containerMoved) layersProjectedPlacementChanged(core, slot);
   }
-  for (const int slot : touched) facts[slot] = 0;
+  for (const int slot : touched) facts[slot] = scope[slot] = 0;
   touched.clear();
+  roots.clear();
 }
 
 void cssScrollAndPositionLayoutChanged(peach_core* core, bool containerMoved,

@@ -55,7 +55,9 @@ export type {
 
 type NativeCall = (op: string, ...args: unknown[]) => unknown
 
+// only the ios host runs the profiler; elsewhere each call answers as with no profiler
 function nativeCall(): NativeCall | null {
+  if (process.env.ONE_PLATFORM !== 'ios') return null
   const fn: unknown = Reflect.get(globalThis, '__peachCall')
   if (typeof fn !== 'function') return null
   return (...args) => Reflect.apply(fn, globalThis, args)
@@ -260,7 +262,17 @@ function parseStall(value: unknown): OneProfilerStall | null {
 
 function parseStallFields(value: Record<string, unknown>): OneProfilerStallFields {
   return {
+    turnsOver4ms: num(value.turnsOver4ms),
+    turnsOver8ms: num(value.turnsOver8ms),
     turnsOver16ms: num(value.turnsOver16ms),
+    otherCauses: Array.isArray(value.otherCauses)
+      ? value.otherCauses.filter(isRecord).map((row) => ({
+          cause: str(row.cause),
+          ms: num(row.ms),
+          turns: num(row.turns),
+          nativeStack: parseFrames(row.nativeStack),
+        }))
+      : [],
     worstStall: parseStall(value.worstStall),
     slowBridgeCalls: Array.isArray(value.slowBridgeCalls)
       ? value.slowBridgeCalls.filter(isRecord).map((row) => ({

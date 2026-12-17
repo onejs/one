@@ -338,15 +338,17 @@ bool FontRegistry::defaultSystem(const std::string& family, bool android) const 
 int FontRegistry::namedFace(const std::string& family, std::optional<double> weight, std::optional<bool> italic, bool android) const {
   if (family.empty()) return -1;
   const auto& faces = android ? androidFaces_ : iosFaces_;
-  const auto named = std::find_if(faces.begin(), faces.end(), [&](const auto& face) { return face.postScript == family; });
-  const auto wanted = named != faces.end() ? named->family : android && (family == "sans-serif-monospace" || family == "monaco") ? "monospace" : family;
+  const auto folded = fold(family);
+  const auto named = std::find_if(faces.begin(), faces.end(), [&](const auto& face) { return fold(face.postScript) == folded; });
+  const auto wanted = named != faces.end() ? named->family : android && (folded == "sans-serif-monospace" || folded == "monaco") ? "monospace" : family;
+  const auto wantedFolded = fold(wanted);
   const double matchWeight = weight ? requestedWeight(*weight, android) : named != faces.end() ? named->weight : requestedWeight(400, android);
   const bool matchItalic = italic.value_or(named != faces.end() && named->italic);
-  const bool slanted = std::any_of(faces.begin(), faces.end(), [&](const auto& face) { return face.family == wanted && face.italic == matchItalic; });
+  const bool slanted = std::any_of(faces.begin(), faces.end(), [&](const auto& face) { return fold(face.family) == wantedFolded && face.italic == matchItalic; });
   int best = -1;
   for (size_t i = 0; i < faces.size(); ++i) {
     const auto& face = faces[i];
-    if (face.family != wanted || ((!android || slanted) && face.italic != matchItalic)) continue;
+    if (fold(face.family) != wantedFolded || ((!android || slanted) && face.italic != matchItalic)) continue;
     if (best < 0 || std::abs(face.weight - matchWeight) < std::abs(faces[best].weight - matchWeight)) best = i;
   }
   return best;

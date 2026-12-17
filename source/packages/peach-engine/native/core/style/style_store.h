@@ -93,7 +93,8 @@ void visualDamageOutsets(int slot, DamageOutsets& outsets);
 double visualOutlineWidth(int slot);
 int visualBlendMode(int slot);
 bool visualHasBlendMode(int slot);
-bool visualIsolation(int slot);
+enum VisualIsolation { kNoIsolation, kIsolate, kIsolateLinear, kIsolateExtendedLinear };
+VisualIsolation visualIsolation(int slot);
 
 // the css outline drawOutline strokes: its width (0 without one), offset,
 // stroke style code and color in the scheme, the view's color without its own
@@ -222,8 +223,10 @@ struct GradientPaint {
   int rxUnit = 1, ryUnit = 1;
   int sizeKeyword = 0;
   bool unitAngles = false;
+  std::array<float, 4> bounds{};
+  bool symbolBounds = false;
   int meshRows = 0, meshColumns = 0;
-  bool meshSmoothsColors = true, meshHasBackground = false;
+  bool meshSmoothsColors = true, meshHasBackground = false, meshPerceptual = false;
   float meshBackground[4] = {};
   std::vector<double> meshPoints;
   std::vector<float> rgba;

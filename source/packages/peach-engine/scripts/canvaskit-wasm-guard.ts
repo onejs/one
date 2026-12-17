@@ -279,6 +279,7 @@ export function assertWasmCustomSections(
   label: string,
   wasm: Buffer,
   expected: readonly string[] = [],
+  optionalLast?: string,
 ): void {
   if (wasm.length < 8 || wasm.subarray(0, 4).toString('binary') !== '\0asm') {
     throw new Error(`CanvasKit ${label} wasm is not a wasm module`)
@@ -295,9 +296,13 @@ export function assertWasmCustomSections(
     }
     pos = body + size
   }
+  const allowed =
+    optionalLast && custom.at(-1) === optionalLast
+      ? [...expected, optionalLast]
+      : expected
   if (
-    custom.length !== expected.length ||
-    custom.some((name, index) => name !== expected[index])
+    custom.length !== allowed.length ||
+    custom.some((name, index) => name !== allowed[index])
   ) {
     throw new Error(
       `CanvasKit ${label} wasm carries custom sections (${custom.join(', ')}), ` +

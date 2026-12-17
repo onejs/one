@@ -11,6 +11,7 @@
 #include <emscripten/emscripten.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <span>
 #include <vector>
@@ -43,7 +44,7 @@ struct VisualRecord {
   int pointerEvents = -1;        // -1=unset, 0=auto, 1=none, 2=box-none, 3=box-only
   bool hasMixBlendMode = false;
   int mixBlendMode = 0;
-  int isolation = 0;             // 0=auto, 1=isolate
+  VisualIsolation isolation = kNoIsolation;
   int backfaceVisibility = 0;    // 0=visible, 1=hidden
   int userInterfaceStyle = 0;    // 0=unset, 1=light, 2=dark
   double outlineWidth = 0.0;
@@ -72,7 +73,13 @@ std::span<const std::string_view> enumMembers(uint32_t f) {
     "grid", "inline-grid", "inline-flex", "table", "inline-table", "table-row-group",
     "table-header-group", "table-footer-group", "table-row", "table-column-group",
     "table-column", "table-cell", "table-caption", "list-item"};
-  static constexpr std::string_view blend[] = PEACH_ENUM_mixBlendMode_NAMES;
+  static constexpr auto blend = [] {
+    constexpr std::string_view base[] = PEACH_ENUM_mixBlendMode_NAMES;
+    std::array<std::string_view, kUIKitBlendCount> modes{};
+    std::copy_n(base, std::size(base), modes.begin());
+    std::copy_n(kUIKitBlendNames, std::size(kUIKitBlendNames), modes.begin() + std::size(base));
+    return modes;
+  }();
   static constexpr std::string_view visibility[] = PEACH_ENUM_visibility_NAMES;
   static constexpr std::string_view isolation[] = {"auto", "isolate"};
   static constexpr std::string_view backface[] = {"visible", "hidden"};
@@ -216,14 +223,17 @@ void visualStyleSet(DerivedStyleRecords* styles, const peach_style_entry& entry)
       r.visibility = ordinal < 0 ? PEACH_ENUM_visibility_visible : ordinal;
       return;
     case field("display"): r.display = ordinal < 0 ? 0 : ordinal; return;
-    case field("mixBlendMode"): {
-      const int blend = entry.unit == PEACH_STYLE_TEXT && ordinal < 0 &&
-          styleText(entry) == "source-atop" ? kUIKitBlendSourceAtop : ordinal;
-      r.hasMixBlendMode = blend >= 0;
-      r.mixBlendMode = blend < 0 ? 0 : blend;
+    case field("mixBlendMode"):
+      r.hasMixBlendMode = ordinal >= 0;
+      r.mixBlendMode = ordinal < 0 ? 0 : ordinal;
       return;
-    }
-    case field("isolation"): r.isolation = ordinal == 1 ? 1 : 0; return;
+    case field("isolation"):
+      r.isolation = ordinal == 1 ? kIsolate : kNoIsolation;
+      if (ordinal == 1 && entry.unit == PEACH_STYLE_NUMBER) {
+        if (entry.value[1] == 1) r.isolation = kIsolateLinear;
+        if (entry.value[1] == 2) r.isolation = kIsolateExtendedLinear;
+      }
+      return;
     case field("backfaceVisibility"): r.backfaceVisibility = ordinal == 1 ? 1 : 0; return;
     case field("userInterfaceStyle"): r.userInterfaceStyle = ordinal + 1; return;
     case field("outlineWidth"):
@@ -251,7 +261,7 @@ void visualStyleSet(DerivedStyleRecords* styles, const peach_style_entry& entry)
 double visualOutlineWidth(int slot) { return recordForRead(slot).outlineWidth; }
 int visualBlendMode(int slot) { return recordForRead(slot).mixBlendMode; }
 bool visualHasBlendMode(int slot) { return recordForRead(slot).hasMixBlendMode; }
-bool visualIsolation(int slot) { return recordForRead(slot).isolation == 1; }
+VisualIsolation visualIsolation(int slot) { return recordForRead(slot).isolation; }
 
 OutlineStroke visualOutline(int slot, bool dark) {
   const VisualRecord& r = recordForRead(slot);

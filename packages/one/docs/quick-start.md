@@ -43,7 +43,7 @@ one dev --target macos
 
 The first run downloads One's native build support, builds the app, and opens it. Subsequent saved edits appear in the running app, as on the web.
 
-For a paired iPhone, see [one dev](one-dev.md#native-development). For Android and Linux, see [Native capabilities](native.md#build-targets).
+For an Android device or emulator, install the Android SDK and run `one dev --target android`. For a paired iPhone, see [one dev](one-dev.md#native-development). For Linux, see [Native capabilities](native.md#build-targets).
 
 ## Check your work
 

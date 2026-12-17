@@ -4,6 +4,7 @@
 #include "peach_core.h"
 #include "peach_core_scene.h"
 #include "node_record_columns.h"
+#include "node_kinds.h"
 #include "../scene_table.h"
 #include "node_stacking_record.h"
 #include "node_props_record.h"
@@ -496,6 +497,10 @@ struct NodeRecord {
     flags &= ~kYogaFrameRecord;
     if (!previousLayout) previousLayout = std::make_unique<std::array<double, 4>>();
     std::copy_n(frame, 4, previousLayout->begin());
+  }
+  bool isScrollView() const {
+    // imported nodes carry scroll configuration in the scene packet
+    return origin ? !scrollConfig.empty() : kNodeKindNames[int(values[kNodeKind])] == "scrollview";
   }
   bool hidden() const { return values[kHidden] || values[kClippedSubview] || (flags & kFabricDrawnByParent); }
 };

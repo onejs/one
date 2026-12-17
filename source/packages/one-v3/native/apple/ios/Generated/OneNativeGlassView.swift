@@ -288,8 +288,9 @@ public final class OneNativeGlassView: OneNativeContainerView {
   override func updateHost() {
     #if ONE_IOS_26_SDK
     if #available(iOS 26.0, *), canUseDirectGlass {
+      // uikit moves a covered tab or screen out of the window and back, so the effect
+      // view stays built while it is away, as a UIVisualEffectView does.
       guard window != nil else {
-        removeDirectGlass()
         propagateActive(false)
         return
       }

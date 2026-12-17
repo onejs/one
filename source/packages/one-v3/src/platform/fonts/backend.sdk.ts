@@ -112,28 +112,8 @@ function writeCachedFont(
   }
 }
 
-async function cachedFile(
-  url: NSURL,
-  name: string,
-  digestString: CryptoApi['digestString'],
-): Promise<NSURL> {
-  const failed = (detail: string) => fontsError('DOWNLOAD', `"${name}" ${detail}`)
-  const slot = await resolveCacheSlot(
-    url.absoluteString ?? '',
-    fontExtension(url.pathExtension),
-    name,
-    digestString,
-  )
-  if (slot.exists) return slot.fileURL
-  // async network i/o, as the swift's utility-queue dispatch did: a remote
-  // transfer must never block the js thread. unsuccessful http rejects like
-  // Data(contentsOf:)'s read error did; an error body is never cached.
-  let result: readonly [ArrayBuffer, unknown]
-  try {
-    result = await URLSession.shared.dataFrom(url.absoluteString ?? '')
-  } catch {
-    throw failed('could not be downloaded')
-  }
+async function downloadFont(uri: string) {
+  const result = await URLSession.shared.dataFrom(uri)
   const response = result[1]
   const status =
     response instanceof HTTPURLResponse
@@ -141,11 +121,7 @@ async function cachedFile(
       : response instanceof SDKHandle
         ? new HTTPURLResponse(response.$handle).statusCode
         : 0
-  if (status < 200 || status > 299) throw failed('could not be downloaded')
-  const bytes = result[0]
-  if (bytes.byteLength === 0) throw failed('downloaded zero bytes')
-  writeCachedFont(slot.directory, slot.file, bytes, name)
-  return slot.fileURL
+  return status >= 200 && status < 300 ? result[0] : null
 }
 
 async function cachedDataFile(
@@ -225,24 +201,10 @@ async function registerFile(name: string, fileURL: NSURL): Promise<NSURL> {
   return fileURL
 }
 
-async function register(
-  name: string,
-  url: NSURL,
-  isRemote: boolean,
-  digestString: CryptoApi['digestString'],
-): Promise<NSURL> {
-  let fileURL = url
-  if (isRemote) {
-    fileURL = await cachedFile(url, name, digestString)
-  } else if (!FileManager.default.fileExistsAtPath(fileURL.path ?? '')) {
-    throw fontsError('URI', `"${name}" points at a missing file`)
-  }
-  return registerFile(name, fileURL)
-}
-
 export function fontsNative(
   digestString: CryptoApi['digestString'],
   onRegistered?: (name: string, uri: string | null) => void | Promise<void>,
+  download = downloadFont,
 ) {
   return {
     isLoaded,
@@ -265,7 +227,27 @@ export function fontsNative(
           `"${name}" uses an unsupported uri scheme "${(url.scheme ?? '').toLowerCase()}"`,
         )
       }
-      const fileURL = await register(name, url, scheme === 'remote', digestString)
+      let fileURL = url
+      if (scheme === 'remote') {
+        const key = url.absoluteString ?? ''
+        const slot = await resolveCacheSlot(
+          key,
+          fontExtension(url.pathExtension),
+          name,
+          digestString,
+        )
+        if (!slot.exists) {
+          const bytes = await download(key).catch(() => null)
+          if (!bytes) throw fontsError('DOWNLOAD', `"${name}" could not be downloaded`)
+          if (!bytes.byteLength)
+            throw fontsError('DOWNLOAD', `"${name}" downloaded zero bytes`)
+          writeCachedFont(slot.directory, slot.file, bytes, name)
+        }
+        fileURL = slot.fileURL
+      } else if (!FileManager.default.fileExistsAtPath(url.path ?? '')) {
+        throw fontsError('URI', `"${name}" points at a missing file`)
+      }
+      await registerFile(name, fileURL)
       await onRegistered?.(name, fileURL.absoluteString)
     },
   } satisfies Pick<OneFonts, 'load' | 'isLoaded'>

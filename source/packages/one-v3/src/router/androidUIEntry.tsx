@@ -72,7 +72,8 @@ export async function createApp({
     })
     const unsubscribeLinks = Linking.subscribe((url) => {
       const href = nativeRouteHref(url, linking)
-      if (href !== undefined) void navigation.push(href).catch(console.error)
+      if (href !== undefined && href !== navigation.entry().location.href)
+        void navigation.push(href).catch(console.error)
     })
     const updateBack = () => setAndroidBackHandler(systemBack(navigation) ? onBack : null)
     function onBack(phase: number) {

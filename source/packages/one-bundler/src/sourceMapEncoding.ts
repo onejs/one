@@ -57,6 +57,13 @@ export class SourceMapWriter {
     }
   }
 
+  advanceColumns(count: number) {
+    // each segment advances the generated and original columns by one
+    this.mappings += ',CAAC'.repeat(count)
+    this.column += count
+    this.originalColumn += count
+  }
+
   finish(lastLine = this.line) {
     return this.mappings + ';'.repeat(Math.max(0, lastLine - this.line))
   }

@@ -4,7 +4,7 @@
 #include "frame_core.h"
 #include "world.h"
 
-#include <unordered_map>
+#include <optional>
 #include <vector>
 
 namespace peach::world {
@@ -88,6 +88,7 @@ struct Batch {
   uint32_t layers = 0, shadowLayers = 0;
   bool direct = false;
   uint32_t particleState = UINT32_MAX;
+  uint32_t uniformOffset = 0;
 };
 
 struct SceneBatches {
@@ -104,8 +105,8 @@ struct SceneBatches {
   std::array<std::vector<IndirectDraw>, size_t(RenderPass::Count)> draws;
   size_t modelCount() const { return candidates.size() - direct_.size(); }
 
-  bool rebuild(const Ticks& ticks, const RenderSchema& schema, std::span<const MeshBounds> meshes,
-      std::span<const MaterialFlags> materials);
+  bool update(const Ticks& ticks, std::optional<uint64_t> lastTick, const RenderSchema& schema,
+      std::span<const MeshBounds> meshes, std::span<const MaterialFlags> materials);
   const CameraBatches& forLayers(uint32_t layers);
 
  private:
@@ -116,8 +117,16 @@ struct SceneBatches {
   };
   std::vector<Pair> pairs_;
   std::vector<Batch> direct_;
-  std::unordered_map<uint32_t, uint32_t> meshIndex_;
-  std::unordered_map<uint32_t, uint32_t> materialIndex_;
+  struct AssetIndex {
+    struct Slot {
+      uint32_t id = 0, index = UINT32_MAX;
+    };
+    std::vector<Slot> slots;
+    Slot& lookup(uint32_t id);
+  };
+  AssetIndex meshIndex_, materialIndex_;
+  std::vector<std::pair<uint32_t, Pair*>> models_;
+  bool fresh_ = false;
   std::vector<CameraBatches> cameraBatches_;
 };
 

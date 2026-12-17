@@ -731,57 +731,18 @@ public:
                         target->drawRect(rect, paint);
                     }
                 }
-                // pre-warm shared 9-patch shadow masks and Graphite difference-clip/A8-mask
-                // pipeline while idle so the first zoom crossing past rimShadowZoom never stalls
-                if (!overviewRasterizing && !(liveFlags & kWalkAppMotion) &&
+                // compile the mask pipeline during overview paint, before the first zoom.
+                static const void* warmedRecorder = nullptr;
+                if (warmedRecorder != target->recorder() && !cameraMotion &&
                     fSlot < static_cast<int>(shadows.size()) && !shadows[fSlot].empty()) {
-                    const void* recorder = target->recorder();
-                    const int wKey = static_cast<int>(std::lround(nodeW));
-                    const int hKey = static_cast<int>(std::lround(nodeH));
-                    const int rKey = static_cast<int>(std::lround(radii[0]));
-                    struct WarmedRimShadow {
-                        const void* recorder = nullptr;
-                        int w = 0, h = 0, r = 0;
-                    };
-                    static std::array<WarmedRimShadow, 4> warmedRimShadows{};
-                    static size_t warmedRimShadowCount = 0;
-                    if (warmedRimShadowCount > 0 && warmedRimShadows[0].recorder != recorder)
-                        warmedRimShadowCount = 0;
-                    bool alreadyWarmed = false;
-                    for (size_t wi = 0; wi < warmedRimShadowCount; ++wi) {
-                        if (warmedRimShadows[wi].w == wKey && warmedRimShadows[wi].h == hKey &&
-                            warmedRimShadows[wi].r == rKey) {
-                            alreadyWarmed = true;
-                            break;
-                        }
-                    }
-                    if (!alreadyWarmed && warmedRimShadowCount < warmedRimShadows.size()) {
-                        warmedRimShadows[warmedRimShadowCount++] = {recorder, wKey, hKey, rKey};
-                        const double shadowOp = doubles(fSlot)[kShadowOpacity];
-                        if (shadowOp > 0) {
-                            float minAlpha = 1.0f;
-                            bool hasOuter = false;
-                            for (const ShadowOp& op : shadows[fSlot]) {
-                                if (op.kind == kShadowOuter && op.color[3] > 0) {
-                                    hasOuter = true;
-                                    minAlpha = std::min(minAlpha, op.color[3]);
-                                }
-                            }
-                            if (hasOuter) {
-                                const double warmOpacity = std::min(
-                                        0.01, 0.00025 / (static_cast<double>(minAlpha) * shadowOp));
-                                const float clipPad = static_cast<float>(2.0 / zoom);
-                                SkAutoCanvasRestore warmRestore(target, true);
-                                target->clipRect(SkRect::MakeXYWH(
-                                        static_cast<float>(nodeX + nodeW) - clipPad,
-                                        static_cast<float>(nodeY + nodeH) - clipPad,
-                                        3.0f * clipPad, 3.0f * clipPad));
-                                paintShadows(target, walk.damageId, fSlot, kShadowOuter,
-                                             nodeX, nodeY, nodeW, nodeH, radii, warmOpacity,
-                                             1.0, 0, false);
-                            }
-                        }
-                    }
+                    warmedRecorder = target->recorder();
+                    SkAutoCanvasRestore warmRestore(target, true);
+                    const float pad = static_cast<float>(2.0 / zoom);
+                    target->clipRect(SkRect::MakeXYWH(static_cast<float>(nodeX + nodeW) - pad,
+                                                      static_cast<float>(nodeY + nodeH) - pad,
+                                                      3.0f * pad, 3.0f * pad));
+                    paintShadows(target, walk.damageId, fSlot, kShadowOuter, nodeX, nodeY,
+                                 nodeW, nodeH, radii, 0.00025, 1.0, 0, false);
                 }
                 walk.unrecorded++;
                 walk.drawn++;
@@ -1614,8 +1575,6 @@ struct OverviewCache {
     const void* owner = nullptr;
     const SkSurface* surface = nullptr;
     SkColorInfo colorInfo;
-    SkMatrix lastMatrix;
-    bool hasLastMatrix = false;
     std::vector<OverviewItem> items;
     std::vector<Run> runs;
     std::vector<int32_t> staticImgScratch;
@@ -1722,8 +1681,8 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
     constexpr int kOverviewCellPx = 1024;
     constexpr int kOverviewApronPx = 1;
     constexpr double kOverviewIdleMinZoom = 0.08;
-    constexpr double kOverviewCreateMaxZoom = 0.12;
-    constexpr double kOverviewReleaseZoom = 0.35;
+    // hand back to the camera before the rim starts fading in at 1/8 zoom.
+    constexpr double kOverviewMaxZoom = 0.12;
     constexpr double kOverviewBudgetBytes = 64.0 * 1024.0 * 1024.0;
 
     if (record.directChildren.size() < kOverviewMinChildren || overviewRasterizing ||
@@ -1748,7 +1707,7 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
     const double totalScale = std::max(static_cast<double>(total.getScaleX()),
                                        static_cast<double>(total.getScaleY()));
     const double zoom = totalScale / dpr;
-    if (zoom > kOverviewReleaseZoom) {
+    if (zoom > kOverviewMaxZoom) {
         if (record.overview) record.overview->drawing = false;
         return false;
     }
@@ -1780,15 +1739,11 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
     auto onScreen = [&](const OverviewCache::Cell& c) {
         return continuous && c.lastFrameMs >= cache.drawMs;
     };
-    const bool moved = cache.hasLastMatrix && cache.lastMatrix != total;
-    const bool translating = moved &&
-            cache.lastMatrix.getScaleX() == total.getScaleX() &&
-            cache.lastMatrix.getScaleY() == total.getScaleY();
-    cache.lastMatrix = total;
-    cache.hasLastMatrix = true;
-    // kWalkAppMotion stays true whenever agent cursors animate on the board;
-    // overview cell caching and the live motion snapshot must gate on actual
-    // camera motion so idle Fit warms both immediately and flights blit in 1 draw.
+    // a new layout inherits cached cells, but its first transform can be the
+    // only frame. only a moving copy of the same layout may defer painting.
+    const bool moved = record.hasMatrix && record.lastMatrix != total;
+    record.lastMatrix = total;
+    record.hasMatrix = true;
     const bool inMotion = cameraMotion || moved;
 
     const SkColorInfo colorInfo = target->imageInfo().colorInfo();
@@ -1802,28 +1757,13 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
     }
     cache.surface = deviceSurface;
 
-    // a rim is one screen pixel. magnifying the old overview during a pan
-    // would expand it around the live image, which draws at display scale.
-    // cells are keyed by scaleKey, so switch rasterScale without wiping cached
-    // fit cells or the idle-warmed live motion snapshot needed on Return-to-Fit.
-    if (translating && zoom > kOverviewCreateMaxZoom && cache.rasterScale != totalScale) {
-        cache.clearFallback();
-        cache.rasterScale = totalScale;
-    }
-    const bool hasCells = !cache.cells.empty();
-    const double maxUsableScale = inMotion && hasCells
-            ? kOverviewReleaseZoom * dpr
-            : cache.rasterScale * (inMotion ? 1.85 : 1.02);
+    const double maxUsableScale = cache.rasterScale * (inMotion ? 1.85 : 1.02);
     const double minUsableScale = cache.rasterScale * (inMotion ? 0.20 : 0.45);
     const bool scaleUsable = cache.rasterScale > 0 &&
             totalScale <= maxUsableScale && totalScale >= minUsableScale;
     if (!scaleUsable) {
-        if (zoom > kOverviewCreateMaxZoom) {
-            cache.clearFallback();
-            return false;
-        }
         const double prevScale = cache.rasterScale;
-        if (inMotion && hasCells) {
+        if (inMotion && !cache.cells.empty()) {
             cache.clearFallback();
             cache.fallbackSubOverlayHash = cache.boardSubOverlayHash;
             cache.fallbackCells.reserve(cache.cells.size());
@@ -1846,12 +1786,12 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
         const double cappedIdleMinScale = std::min(idleMinScale, budgetMaxScale);
         const double desiredScale = inMotion
                 ? ((prevScale > 0 && totalScale > prevScale)
-                           ? std::min(kOverviewCreateMaxZoom * dpr, budgetMaxScale)
+                           ? std::min(kOverviewMaxZoom * dpr, budgetMaxScale)
                            : std::max(totalScale * 1.35, cappedIdleMinScale))
                 : std::max(totalScale * 1.35, cappedIdleMinScale);
         const double targetScale = std::clamp(
                 desiredScale, totalScale,
-                std::min(kOverviewCreateMaxZoom * dpr, budgetMaxScale));
+                std::min(kOverviewMaxZoom * dpr, budgetMaxScale));
         cache.rasterScale = targetScale;
     } else if (!inMotion && !cache.fallbackCells.empty()) {
         cache.clearFallback();
@@ -2009,22 +1949,6 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
     }
     cache.boardSubOverlayHash = currentBoardSubOverlayHash;
     if (!hasAnyBigRun) return false;
-    if (inMotion && totalScale != rasterScale && zoom > kOverviewCreateMaxZoom * 1.85) {
-        constexpr uint32_t kOverviewMotionHandoffItems = 14;
-        uint32_t visibleRunItems = 0;
-        for (const auto& run : cache.runs) {
-            if (!SkRect::Intersects(run.bounds, localDpr)) continue;
-            for (uint32_t idx = run.start; idx < run.end; ++idx) {
-                const OverviewItem& item = cache.items[idx];
-                if (!item.empty && SkRect::Intersects(item.bounds, localDpr)) {
-                    if (++visibleRunItems > kOverviewMotionHandoffItems) break;
-                }
-            }
-            if (visibleRunItems > kOverviewMotionHandoffItems) break;
-        }
-        if (visibleRunItems <= kOverviewMotionHandoffItems) return false;
-    }
-
     const double cellWorld = static_cast<double>(kOverviewCellPx) / rasterScale;
     const float apronWorld = static_cast<float>(kOverviewApronPx / rasterScale);
     const bool upscaledInMotion = inMotion && totalScale > rasterScale * 1.02;
@@ -2355,7 +2279,6 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
             // Warm the full-board live sub-overlay snapshot while idle at Fit/overview
             // (only for the full board when runs == 1, never overwriting with a partial run).
             if (!inMotion && cache.runs.size() == 1 && visibleSubCount >= 48 &&
-                zoom <= kOverviewCreateMaxZoom &&
                 !run.bounds.isEmpty() && run.bounds.isFinite() &&
                 (!snapMatchesBoard || walk.frameMs - snap.capturedMs >= 2500.0)) {
                 const int maxSnapSide = std::min(2048, static_cast<int>(hosts.params.maxSidePx));
@@ -2434,7 +2357,7 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
             }
             bool drewLiveSnapshot = false;
             SkRect snapCoverage = SkRect::MakeEmpty();
-            if (inMotion && visibleSubCount >= 48 && zoom <= kOverviewCreateMaxZoom * 1.85 &&
+            if (inMotion && visibleSubCount >= 48 &&
                 !visibleSubBounds.isEmpty() && visibleSubBounds.isFinite()) {
                 const bool snapValid = snapMatchesBoard && snap.runIdx == runIdx &&
                         totalScale <= snap.rasterScale * 12.0 &&

@@ -519,7 +519,8 @@ static sk_sp<SkVertices> rimShadowVertices(const SkRect& bounds, const SkIRect& 
 
 static bool drawRimShadowImage(SkCanvas* canvas, int slot,
                                const std::optional<peach_paint::CssRoundedBox>& cssBox, double x,
-                               double y, double w, double h, const double* radii) {
+                               double y, double w, double h, const double* radii,
+                               double opacity) {
     struct Layer {
         SkRect rect;
         double radii[4];
@@ -641,7 +642,7 @@ static bool drawRimShadowImage(SkCanvas* canvas, int slot,
                                   layers[0].shape);
     }
     SkPaint paint;
-    paint.setColor4f({rgb[0], rgb[1], rgb[2], 1}, nullptr);
+    paint.setColor4f({rgb[0], rgb[1], rgb[2], static_cast<float>(opacity)}, nullptr);
     paint.setShader(cached->mask);
     canvas->translate(static_cast<float>(x), static_cast<float>(y));
     canvas->drawVertices(cached->vertices, SkBlendMode::kSrcOver, paint);
@@ -661,8 +662,8 @@ void paintShadows(SkCanvas* canvas, int damageId, int slot, int kind, double x, 
     }
     const bool cachedRimShadow =
             kind == kShadowOuter && peach_paint::canvasProps(slot).rimShadowZoom > 0;
-    if (cachedRimShadow && !glass && opacity == 1 &&
-        drawRimShadowImage(canvas, slot, cssBox, x, y, w, h, radii))
+    if (cachedRimShadow && !glass &&
+        drawRimShadowImage(canvas, slot, cssBox, x, y, w, h, radii, opacity))
         return;
     struct HoleClipGuard {
         SkCanvas* canvas;
@@ -1089,6 +1090,23 @@ void clipBorderArea(SkCanvas* canvas, int slot, double x, double y, double w, do
     else canvas->clipRect(SkRect::MakeEmpty());
 }
 
+static std::array<float, 4> symbolGradientBounds(int slot, double width, double height) {
+    const int host = ints(slot)[kParent];
+    if (host < 0) return {};
+    const int mask = ints(host)[kFirstChild];
+    if (mask < 0 || !(ints(mask)[kFlags] & kMaskSlot)) return {};
+    const int glyph = ints(mask)[kFirstChild];
+    if (glyph < 0) return {};
+    const auto& bounds = paintStyleValue(glyph, "sfSymbolPaletteBounds").elements;
+    if (bounds.size() == 4)
+        return {float(bounds[0].number * width), float(bounds[1].number * height),
+                float(bounds[2].number * width), float(bounds[3].number * height)};
+    return {float(paintStyleValue(glyph, "sfSymbolGlyphX").number),
+            float(paintStyleValue(glyph, "sfSymbolGlyphY").number),
+            float(paintStyleValue(glyph, "sfSymbolGlyphWidth").number),
+            float(paintStyleValue(glyph, "sfSymbolGlyphHeight").number)};
+}
+
 bool paintGradient(Walk& walk, int slot, double x, double y, double w, double h,
                    const double* radii, double shape, bool antiAlias, bool shareInsetClip) {
     const auto& gradient = peach_style_store::gradientPainter(slot);
@@ -1098,6 +1116,14 @@ bool paintGradient(Walk& walk, int slot, double x, double y, double w, double h,
     const auto* border = d + kBorderWidths;
     double content[4]{};
     if (gradient->hasBoxes) peach_layout::contentInsets(slot, content, nullptr);
+    if (!gradient->layers.empty() && gradient->layers.front().style.symbolBounds) {
+        auto& layer = gradient->layers.front();
+        const auto bounds = symbolGradientBounds(slot, w, h);
+        if (layer.style.bounds != bounds) {
+            layer.style.bounds = bounds;
+            layer.built = false;
+        }
+    }
     const float* bg = floats(slot) + kFill;
     const auto cssBox = peach_paint::cssRoundedBox(slot, x, y, w, h);
     std::array<sk_sp<SkShader>, 2> masks;

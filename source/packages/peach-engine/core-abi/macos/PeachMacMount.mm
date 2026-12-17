@@ -2794,7 +2794,7 @@ static NSString* axComputed(peach_core* core, peach_node node, size_t (*read)(pe
   }
   if (kind == PEACH_NODE_TEXT && ![_inputs holds:node]) return NSAccessibilityStaticTextRole;
   static NSDictionary<NSString*, NSAccessibilityRole>* const roles = @{
-    @"button": NSAccessibilityButtonRole, @"link": NSAccessibilityLinkRole,
+    @"button": NSAccessibilityButtonRole, @"link": NSAccessibilityLinkRole, @"image": NSAccessibilityImageRole,
     @"checkbox": NSAccessibilityCheckBoxRole, @"switch": NSAccessibilityCheckBoxRole,
     @"radio": NSAccessibilityRadioButtonRole, @"radiogroup": NSAccessibilityRadioGroupRole,
     @"combobox": NSAccessibilityComboBoxRole, @"listbox": NSAccessibilityListRole,
@@ -2807,6 +2807,7 @@ static NSString* axComputed(peach_core* core, peach_node node, size_t (*read)(pe
   };
   NSAccessibilityRole fallback = NSAccessibilityUnknownRole;
   if (a.role == PEACH_ACCESSIBILITY_ROLE_BUTTON) fallback = NSAccessibilityButtonRole;
+  if (a.role == PEACH_ACCESSIBILITY_ROLE_IMAGE) fallback = NSAccessibilityImageRole;
   if (a.role == PEACH_ACCESSIBILITY_ROLE_ADJUSTABLE) fallback = NSAccessibilitySliderRole;
   return (semantic ? roles[semantic] : nil) ?: fallback;
 }

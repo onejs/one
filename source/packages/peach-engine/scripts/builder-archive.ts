@@ -17,8 +17,9 @@ import {
   nativeReleaseOrigin,
 } from '../../one-native-engine/src/verifiedDownload.ts'
 import { withR2SingleFlight } from './native-artifact-request.ts'
-import pins from './public-prebuilts.json'
+import pins from './public-prebuilts.json' with { type: 'json' }
 import {
+  BUILDER_ARCHIVE_BUCKET,
   listR2Objects,
   loadBuilderR2Credentials,
   readR2Object,
@@ -30,7 +31,6 @@ import {
 const publicPrebuilts: Record<string, string | undefined> = pins
 
 const run = promisify(execFile)
-const BUILDER_ARCHIVE_BUCKET = 'soot-cf-demo-files'
 const archiveSuffix = '.tar.gz'
 type BuilderPlatform = 'macos' | 'android' | 'linux'
 

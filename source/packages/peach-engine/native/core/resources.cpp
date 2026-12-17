@@ -255,7 +255,7 @@ peach_status sized(Store& store, Host& host, peach_resource id, uint32_t width, 
   return PEACH_OK;
 }
 
-void show(Store& store, Host& host, int slot, peach_resource image) {
+void show(Store& store, Host& host, int slot, peach_resource image, bool startNow) {
   auto& shownNode = nodeOf(store, slot);
   if (shownNode.image == image) return;
   store.appearances.erase(slot);
@@ -272,9 +272,20 @@ void show(Store& store, Host& host, int slot, peach_resource image) {
                                 next && next->state == Resource::loaded ? next->height : 0);
   if (!next) return;
   next->users++;
-  if (!startLoad(host, *next) && next->state != Resource::loading) {
+  if (next->state == Resource::idle) {
+    if (startNow) startLoad(host, *next);
+  } else if (next->state != Resource::loading) {
     report(host, host.slotSurface(slot), slot, *next);
   }
+}
+
+bool ensureLoaded(Store& store, Host& host, int slot) {
+  const auto id = shown(store, slot);
+  if (!id) return false;
+  auto* res = find(store, id);
+  if (!res) return false;
+  if (res->state == Resource::idle) return startLoad(host, *res);
+  return true;
 }
 
 void retireNode(Store& store, Host& host, int slot) {

@@ -73,4 +73,7 @@ typedef struct peach_accessibility_record {
   uint32_t read_only_state, multiselectable_state, atomic_state, busy_state;
   uint32_t live_off, relevant;
   uint32_t html_label;
+  // aria-rowcount and aria-colcount (-1 unknown), aria-rowindex and aria-colindex (1-based, 0 none)
+  int32_t row_count, column_count;
+  uint32_t row_index, column_index;
 } peach_accessibility_record;

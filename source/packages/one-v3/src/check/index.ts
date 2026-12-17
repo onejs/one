@@ -128,11 +128,12 @@ async function readTypeDiagnostics(root: string, target: Target | 'all') {
       last = undefined
       const [, file, line, column, code, message] = match
       const rel = file ? relative(root, resolve(root, file)) : relative(root, config)
-      // skip framework/dependency source diagnostics outside the checked app root
+      // skip dependency source and nested projects; dependency declarations only
+      // report with skipLibCheck off, so they show
       if (
-        rel.startsWith('..') ||
-        rel.startsWith('node_modules/') ||
-        insideNestedProject(rel, (path) => existsSync(join(root, path)))
+        rel.startsWith('..') || rel.startsWith('node_modules/')
+          ? !rel.endsWith('.d.ts')
+          : insideNestedProject(rel, (path) => existsSync(join(root, path)))
       )
         continue
       last = {

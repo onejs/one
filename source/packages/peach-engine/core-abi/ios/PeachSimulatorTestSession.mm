@@ -232,7 +232,8 @@ void PeachSimulatorTestMenu(UIView* view, NSArray<UIMenuElement*>* items) {
   objc_setAssociatedObject(window, &testSessionKey, self, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   __weak PeachSimulatorTestSession* weakSelf = self;
   _socket = [[PeachDevSocket alloc] initWithURL:url protocols:@[] event:^(NSDictionary* event) {
-    if ([event[@"type"] isEqualToString:@"message"]) [weakSelf receive:event[@"data"]];
+    if ([event[@"type"] isEqualToString:@"message"] && [event[@"data"] isKindOfClass:NSString.class])
+      [weakSelf receive:event[@"data"]];
     if ([event[@"type"] isEqualToString:@"close"]) [weakSelf close];
   }];
   for (NSString* name in @[UIKeyboardWillChangeFrameNotification, UIKeyboardDidChangeFrameNotification]) {
@@ -288,7 +289,8 @@ void PeachSimulatorTestMenu(UIView* view, NSArray<UIMenuElement*>* items) {
   NSDictionary* reply = error ? @{@"id": identifier, @"error": error} :
     @{@"id": identifier, @"result": result};
   NSData* data = [NSJSONSerialization dataWithJSONObject:reply options:0 error:nil];
-  if (data) [_socket send:[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]];
+  if (data) [_socket send:[[NSURLSessionWebSocketMessage alloc] initWithString:
+    [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]]];
 }
 
 - (void)receive:(NSString*)message {

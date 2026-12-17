@@ -63,7 +63,7 @@ class AuthoredClock final : private InteractionClock::Host {
     kWall = 21, kFreezeToken, kUnfreezeToken, kSchedule, kClear, kRetire,
     kWaitStep, kDispose, kCreateEvaluation, kUseEvaluation,
     kDeliverStart = 31, kAdvanceStart = 32, kAdvanceNext = 33, kInvokeFinish = 34,
-    kDeliverNext = 35, kOutPtr = 36,
+    kDeliverNext = 35, kOutPtr = 36, kDisplayLink = 37,
   };
 
   AuthoredClock(InteractionClock::Host& host, double now, double wall)

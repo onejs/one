@@ -8,6 +8,7 @@
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <unordered_map>
 
 namespace peach::linux_host {
@@ -198,12 +199,16 @@ void Accessibility::layout(peach_core* core, peach_surface surface, const Contro
           GTK_ACCESSIBLE_PROPERTY_VALUE_MAX, record.range[1], GTK_ACCESSIBLE_PROPERTY_VALUE_NOW, record.range[2], -1);
     else for (const auto property : {GTK_ACCESSIBLE_PROPERTY_VALUE_MIN, GTK_ACCESSIBLE_PROPERTY_VALUE_MAX,
         GTK_ACCESSIBLE_PROPERTY_VALUE_NOW}) gtk_accessible_reset_property(accessible, property);
-    if (record.position_in_set)
-      gtk_accessible_update_relation(accessible, GTK_ACCESSIBLE_RELATION_POS_IN_SET, int(record.position_in_set), -1);
-    else gtk_accessible_reset_relation(accessible, GTK_ACCESSIBLE_RELATION_POS_IN_SET);
-    if (record.set_size)
-      gtk_accessible_update_relation(accessible, GTK_ACCESSIBLE_RELATION_SET_SIZE, record.set_size, -1);
-    else gtk_accessible_reset_relation(accessible, GTK_ACCESSIBLE_RELATION_SET_SIZE);
+    const std::pair<GtkAccessibleRelation, int> positions[] = {
+        {GTK_ACCESSIBLE_RELATION_POS_IN_SET, int(record.position_in_set)},
+        {GTK_ACCESSIBLE_RELATION_SET_SIZE, record.set_size},
+        {GTK_ACCESSIBLE_RELATION_ROW_COUNT, record.row_count},
+        {GTK_ACCESSIBLE_RELATION_COL_COUNT, record.column_count},
+        {GTK_ACCESSIBLE_RELATION_ROW_INDEX, int(record.row_index)},
+        {GTK_ACCESSIBLE_RELATION_COL_INDEX, int(record.column_index)}};
+    for (const auto [relation, value] : positions)
+      if (value) gtk_accessible_update_relation(accessible, relation, value, -1);
+      else gtk_accessible_reset_relation(accessible, relation);
     gtk_widget_set_sensitive(node.widget, !(flags & PEACH_ACCESSIBILITY_DISABLED));
     gtk_widget_set_size_request(node.widget, std::lround(bounds.width), std::lround(bounds.height));
     gtk_fixed_move(parent.group, node.widget, x - parent.groupX, y - parent.groupY);

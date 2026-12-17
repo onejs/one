@@ -132,6 +132,7 @@ PEACH_MARKED_TEXT_METHODS
 }
 @end
 @interface PeachTextareaField : UITextField
+@property(nonatomic) UIEdgeInsets textContainerInset;
 @property(nonatomic, copy) PeachComposition composition;
 @property(nonatomic, copy) void (^attached)(void);
 @property(nonatomic) peach_core* core;
@@ -139,6 +140,11 @@ PEACH_MARKED_TEXT_METHODS
 @end
 @implementation PeachTextareaField
 PEACH_MARKED_TEXT_METHODS
+- (CGRect)textRectForBounds:(CGRect)bounds {
+  return UIEdgeInsetsInsetRect([super textRectForBounds:bounds], _textContainerInset);
+}
+- (CGRect)editingRectForBounds:(CGRect)bounds { return [self textRectForBounds:bounds]; }
+- (CGRect)placeholderRectForBounds:(CGRect)bounds { return [self textRectForBounds:bounds]; }
 - (void)didMoveToWindow { [super didMoveToWindow]; if (self.window && _attached) _attached(); }
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent*)event {
   return [super pointInside:point withEvent:event] || peachEditorContains(self, _core, _node, point);
@@ -265,7 +271,7 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
   peach_surface _surface;
   peach_node _node;
   UIView<UITextInput>* _editor;
-  UITextField* _field;
+  PeachTextareaField* _field;
   PeachTextareaView* _view;
   UILabel* _placeholder;
   UIColor* _caret;
@@ -675,12 +681,17 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
   // the view fills the border box, and the border and padding inset its text
   // and scroll with it, as a textarea's do
   peach_element_geometry geometry;
-  if (_view && peach_node_read_geometry(_core, _node, &geometry) == PEACH_OK) {
+  if (peach_node_read_geometry(_core, _node, &geometry) == PEACH_OK) {
     const peach_rect box = geometry.content_box;
     const UIEdgeInsets inset = UIEdgeInsetsMake(box.y, box.x,
       MAX(0, CGRectGetHeight(bounds) - box.y - box.height),
       MAX(0, CGRectGetWidth(bounds) - box.x - box.width));
-    if (!UIEdgeInsetsEqualToEdgeInsets(_view.textContainerInset, inset)) _view.textContainerInset = inset;
+    if (_view) {
+      if (!UIEdgeInsetsEqualToEdgeInsets(_view.textContainerInset, inset)) _view.textContainerInset = inset;
+    } else if (!UIEdgeInsetsEqualToEdgeInsets(_field.textContainerInset, inset)) {
+      _field.textContainerInset = inset;
+      [_field setNeedsLayout];
+    }
   }
   [self updatePlaceholder];
   // content-sized fields can grow after text kit has already laid out the edit

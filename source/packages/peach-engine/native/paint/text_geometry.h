@@ -1,4 +1,5 @@
 #pragma once
+#include "../core/style/style_store.h"
 #include "../scene_table.h"
 #include "../layout/layout.h"
 #include "../text/attributed_paragraph.h"
@@ -54,6 +55,10 @@ inline void resolveTextGeometry(int slot, uintptr_t pointer, bool attributed, do
     if ((flags & kCoreGlyphs) && (flags & (kCoreText | kSwiftUI))) {
         if (!(flags & kCoreText) || !(flags & kBacking)) {
             for (int at = slot; at >= 0; at = integers[at * peach_scene::kI32Stride + peach_scene::kParent]) {
+                // align swiftui glyphs on the backing grid before an ancestor transforms it.
+                if ((flags & kSwiftUI) && at != slot &&
+                        (integers[at * peach_scene::kI32Stride + peach_scene::kFlags] & peach_scene::kTransform) &&
+                        peach_style_store::transformSamplesTextBacking(at, true)) break;
                 x += doubles[at * peach_scene::kF64Stride + peach_scene::kX];
                 y += doubles[at * peach_scene::kF64Stride + peach_scene::kY];
             }
@@ -76,6 +81,9 @@ inline void resolveTextGeometry(int slot, uintptr_t pointer, bool attributed, do
     else if (flags & kTextView) clips = false;
     else clips = ((flags & kSwiftUI) && longest > width + 0.5) ||
             (flags & (kOverflowLines | kFit | kCompressed)) || contentHeight < height;
+    // an ios field moves a rasterized line. keep overflow live while the editor scrolls.
+    if ((flags & (kCoreGlyphs | kInput | kMultiline)) == (kCoreGlyphs | kInput) && longest <= width)
+        data[kFlags] = flags | kBacking;
     data[kClips] = clips;
     data[kFittedHeight] = contentHeight;
     if ((flags & kHostClip) && height > contentHeight) {

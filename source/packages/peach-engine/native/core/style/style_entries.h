@@ -93,6 +93,24 @@ void appendPaintStyleColor(std::vector<peach_style_entry>& entries, uint32_t id,
 void appendDynamicPaintStyleColor(std::vector<peach_style_entry>& entries, uint32_t id,
                                   const peach_paint::PaintValue& variants);
 
+inline bool guestBooleanField(uint32_t id) {
+  switch (id) {
+    case field("_swiftUIText"): case field("_uikitLabel"): case field("_uikitLabelCenteredShrink"):
+    case field("_allowFontScaling"): case field("_textViewBlock"):
+    case field("_preserveLiquidGlassForeground"):
+    case field("_portalSourceHidden"): case field("_uikitAccessibilityAutomationChild"):
+    case field("_accessibilityReadsChildren"): case field("_accessibilityReadsFirst"):
+    case field("_swiftUIMenuPrimaryAction"):
+    case field("_accessibilityLayered"): case field("_swiftUIAccessibilityButtonFrame"):
+      return true;
+    default: return false;
+  }
+}
+
+inline bool guestBooleanValue(const peach_style_entry& entry) {
+  return entry.unit == PEACH_STYLE_NUMBER && (entry.value[0] == 0 || entry.value[0] == 1);
+}
+
 // whether each field's family reads it and takes its units and values
 bool styleRecordValid(const peach_style_entry* entries, size_t count, bool guestLayer = false);
 // writes a valid record into the slot's records; slot -1 is the scratch record

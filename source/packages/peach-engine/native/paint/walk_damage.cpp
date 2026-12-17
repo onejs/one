@@ -306,6 +306,18 @@ peach_damage::Rect peach_damage::lastPaintClip(int id) {
     return id > 0 ? damages.at(id).lastClip : Rect{};
 }
 
+sk_sp<SkImage> peach_damage::presentedBase(int id, SkSurface* surface) {
+    if (id <= 0) return {};
+    auto& a = damages.at(id);
+    if (a.baseFrom != reinterpret_cast<uintptr_t>(surface) || a.bases.empty()) return {};
+    auto& base = a.bases.front();
+#ifdef SK_GRAPHITE
+    // the departing card keeps this image while later frames patch a new target.
+    base.target.reset();
+#endif
+    return base.image;
+}
+
 extern "C" int peach_damage_create() { return damages.create(); }
 
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_dispose(int id) { damages.dispose(id); }
@@ -474,7 +486,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_base(int id, SkCanvas* canvas)
         !whole && level == 1 && a.split && a.level0Clips.size() > 1;
     if (!owned || (!whole && !a.based)) {
         base = nullptr;
-    } else if (whole) {
+    } else if (whole || (!disjointLevel0 &&
+                        painted.contains(SkIRect::MakeWH(surface->width(), surface->height())))) {
 #ifdef SK_GRAPHITE
         retained.target.reset();
 #endif
@@ -576,10 +589,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_damage_base(int id, SkCanvas* canvas)
         return publish();
     }
     const peach_damage::Rect& clip = a.levelClips[level];
-    if (!fresh) {
+    const SkIRect restore = damageDeviceRect(clip, a.frameDpr);
+    // the canvas already holds the base inside the lower level's paint, except between disjoint clips.
+    if (!whole && (disjointLevel0 || !painted.contains(restore))) {
         canvas->save();
         canvas->resetMatrix();
-        canvas->clipIRect(damageDeviceRect(clip, a.frameDpr));
+        canvas->clipIRect(restore);
         canvas->drawImage(base, 0, 0, SkSamplingOptions(), &copy);
         canvas->restore();
     }

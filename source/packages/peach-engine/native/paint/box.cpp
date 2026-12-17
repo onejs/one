@@ -153,6 +153,14 @@ struct Radii {
     double tl, tr, br, bl;
 };
 
+void clipLayerBounds(SkCanvas* canvas, double x, double y, double w, double h) {
+    // core animation includes the near edge and excludes the far edge at pixel centers.
+    const auto edge = [](double point) {
+        return std::nextafter(static_cast<float>(point), -std::numeric_limits<float>::infinity());
+    };
+    canvas->clipRect(SkRect::MakeLTRB(edge(x), edge(y), edge(x + w), edge(y + h)));
+}
+
 bool isRectCorners(const Radii& r) {
     return r.tl <= 0.001 && r.tr <= 0.001 && r.br <= 0.001 && r.bl <= 0.001;
 }
@@ -1257,6 +1265,26 @@ void drawBorderImage(SkCanvas* canvas, const SkPaint& paint, double scale, doubl
 
 }  // namespace
 
+bool peach_box::strokeContains(double x, double y, double w, double h, const double* radii,
+                               double squircle, double width, double outset, bool ellipse) {
+    if (width <= 0 || x < -outset || y < -outset || x > w + outset || y > h + outset) return false;
+    const auto outer = clampRadii(w, h, {radii[0], radii[1], radii[2], radii[3]});
+    w += 2 * outset;
+    h += 2 * outset;
+    x += outset;
+    y += outset;
+    if (ellipse) {
+        const auto inside = [&](double inset) {
+            const auto rx = w / 2 - inset, ry = h / 2 - inset;
+            return rx > 0 && ry > 0 && std::hypot((x - w / 2) / rx, (y - h / 2) / ry) <= 1;
+        };
+        return inside(0) && !inside(width);
+    }
+    const auto grow = [outset](double r) { return r > 0 ? r + outset : 0; };
+    const Radii corners{grow(outer.tl), grow(outer.tr), grow(outer.br), grow(outer.bl)};
+    return roundedRing(0, 0, w, h, corners, squircle, width, width).contains(x, y);
+}
+
 void peach_paint::drawCssRoundedBorder(SkCanvas* canvas, const CssRoundedBox& box, double dpr,
                                       const double* widths, const float* colors, int style, bool uniform) {
     const Side sides[4] = {{colors[0], colors[1], colors[2], colors[3]},
@@ -1664,6 +1692,9 @@ void drawContinuousFill(SkCanvas* canvas, SkPaint paint, double x, double y,
     const float scale = std::hypot(matrix.getScaleX(), matrix.getSkewY()) * pendingDeviceScale;
     const float px = 1 / scale;
     builder.uniform("px") = px;
+    // the shader supplies antialiasing, so the hard raster bounds must include the outer half pixel.
+    const float outset = paint.isSrcOver() && std::isfinite(px) ? px * 0.5f : 0;
+    const auto bounds = xywh(x, y, w, h).makeOutset(outset, outset);
     SkPaint interiorPaint = paint;
     interiorPaint.setAntiAlias(false);
     builder.child("source") = paint.getShader() ? sk_ref_sp(paint.getShader())
@@ -1680,7 +1711,7 @@ void drawContinuousFill(SkCanvas* canvas, SkPaint paint, double x, double y,
         std::isfinite(px) && px > 0) {
         const double edge = 2.0 * px;
         const double rs = radius * kZone + edge;
-        const double ox0 = x, oy0 = y, ox1 = x + w, oy1 = y + h;
+        const double ox0 = bounds.left(), oy0 = bounds.top(), ox1 = bounds.right(), oy1 = bounds.bottom();
         const double ex0 = x + edge, ey0 = y + edge, ex1 = x + w - edge, ey1 = y + h - edge;
         const double cx0 = x + rs, cy0 = y + rs, cx1 = x + w - rs, cy1 = y + h - rs;
         const bool hasInnerX = cx1 > cx0 && ey1 > ey0;
@@ -1727,7 +1758,7 @@ void drawContinuousFill(SkCanvas* canvas, SkPaint paint, double x, double y,
         }
     }
 #endif
-    canvas->drawRect(xywh(x, y, w, h), paint);
+    canvas->drawRect(bounds, paint);
 }
 
 // a node's background fill. `blendMode` < 0 keeps SrcOver; `shader` is the
@@ -1751,6 +1782,10 @@ EMSCRIPTEN_KEEPALIVE int peach_box_fill(SkCanvas* canvas, float r, float g, floa
     if (blender) paint.setBlender(sk_ref_sp(blender));
     paint.setRRectL1Coverage(caRounded != 0);
     const Radii radii = clampRadii(w, h, {tl, tr, br, bl});
+    const bool clip = caRounded && squircle < 0 && !isRectCorners(radii) &&
+                      canvas->getTotalMatrix().rectStaysRect();
+    SkAutoCanvasRestore bounds(canvas, clip);
+    if (clip) clipLayerBounds(canvas, x, y, w, h);
     if (squircle == 1 && radii.tl > 0 && radii.tl == radii.tr &&
         radii.tl == radii.br && radii.tl == radii.bl &&
         !squircleFitsAnalyticRRect(canvas, w, h, radii, squircle, pendingDeviceScale)) {
@@ -1943,11 +1978,7 @@ EMSCRIPTEN_KEEPALIVE int peach_box_border(
         paint.setAntiAlias(true);
         paint.setRRectL1Coverage(true);
         SkAutoCanvasRestore restore(canvas, true);
-        // core animation includes the near edge and excludes the far edge at pixel centers.
-        const auto edge = [](double point) {
-            return std::nextafter(static_cast<float>(point), -std::numeric_limits<float>::infinity());
-        };
-        canvas->clipRect(SkRect::MakeLTRB(edge(x), edge(y), edge(x + w), edge(y + h)));
+        clipLayerBounds(canvas, x, y, w, h);
         canvas->drawRRect(rrect(x + inset, y + inset, w - topW, h - topW,
                                 {centerline, centerline, centerline, centerline}),
                           paint);

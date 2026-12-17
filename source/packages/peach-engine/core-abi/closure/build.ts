@@ -668,6 +668,18 @@ function buildHostScript() {
   ])
 }
 
+function buildIOSArtwork(toolchainKey: string) {
+  return iosShell!.buildIOSArtwork({
+    app: manifest,
+    root: hostProjectRoot,
+    bundle,
+    output,
+    sdk,
+    deploymentTarget: iosDeploymentTarget,
+    toolchainKey,
+  })
+}
+
 async function assembleCompiledIOS({
   inputs,
   resources,
@@ -708,6 +720,9 @@ async function assembleCompiledIOS({
   checkDeferredFrameworkBindings(target, deferredFrameworks ?? [])
   reportIOSPhase('link app executable')
   await finishIOSApp({
+    artwork: await buildIOSArtwork(
+      readFileSync(join(sdkPath, 'SDKSettings.json'), 'utf8'),
+    ),
     bundle,
     binary,
     target,
@@ -1439,8 +1454,8 @@ if (linksEngineSources) {
       ['-w'],
       [...unit.flags, ...flags],
     )
-  // the Mac Swift guest host reads documents through native PDFium (./pdfium.ts)
-  if (simulatorEngine && process.platform === 'darwin')
+  // the Duo Swift guest host reads documents through native PDFium (./pdfium.ts)
+  if (simulatorEngine)
     for (const source of pdfHostSources)
       compile(
         join(native, source),
@@ -2226,7 +2241,10 @@ if (library) {
       windows,
       nativeArchiver,
       riveLabels.size > 0 ? 'rive-bundle-v2' : '',
-      pdfObjects.length ? readFileSync(upstreamManifests.pdfium, 'utf8') : '',
+      pdfObjects.length
+        ? readFileSync(upstreamManifests.pdfium, 'utf8') +
+          readFileSync(join(here, 'pdfium.ts'), 'utf8')
+        : '',
     ]),
   )
   for (const object of [...objects, ...pdfObjects]) {
@@ -3130,6 +3148,7 @@ if (iosShell) {
   await (
     await import('../ios/assemble')
   ).finishIOSApp({
+    artwork: await buildIOSArtwork(toolchainKey),
     bundle,
     binary,
     target,

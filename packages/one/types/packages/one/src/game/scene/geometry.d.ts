@@ -1,4 +1,5 @@
-import type { Geometry } from "./components.js";
+import { type Geometry } from "./components.js";
+export declare function read(mesh: number): Geometry | undefined;
 type Rgb = readonly [number, number, number];
 type Paint = string | Rgb;
 export declare function prism({ sides, radius, top, height, paint, cap, angle, smooth, }: {

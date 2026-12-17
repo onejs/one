@@ -31,6 +31,11 @@ struct Packed {
 };
 Packed pack(const Drawing& drawing, double pointSize, double scale);
 
+// swiftui converts the canvas and each inset to points before adding them.
+inline double packedExtentInPoints(double extent, double start, double end, double scale) {
+  return (extent - start - end) / scale + start / scale + end / scale;
+}
+
 // a UIImage in points: size, alignment rect insets and the baseline above the
 // bottom
 struct Image {

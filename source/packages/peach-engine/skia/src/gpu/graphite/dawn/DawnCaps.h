@@ -25,6 +25,9 @@ public:
     DawnCaps(const DawnBackendContext&, const ContextOptions&);
     ~DawnCaps() override;
 
+    bool isTransient(wgpu::TextureUsage usage) const {
+        return usage & fSupportedTransientAttachmentUsage;
+    }
     bool supportsHalfPrecision() const { return fSupportsHalfPrecision; }
     bool useAsyncPipelineCreation() const { return fUseAsyncPipelineCreation; }
     bool allowScopedErrorChecks() const { return fAllowScopedErrorChecks; }
@@ -88,8 +91,6 @@ private:
     void initShaderCaps(const wgpu::Device&);
     void initFormatTable(const wgpu::Device&);
 
-    // When supported, this value will hold the TransientAttachment usage symbol that is only
-    // defined in Dawn native builds and not EMSCRIPTEN but this avoids having to #define guard it.
     wgpu::TextureUsage fSupportedTransientAttachmentUsage = wgpu::TextureUsage::None;
     // When supported this holds the ExpandResolveTexture load op, otherwise holds no value.
     std::optional<wgpu::LoadOp> fSupportedResolveTextureLoadOp;

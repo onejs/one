@@ -586,7 +586,10 @@ void applyRecord(void* user, int slot, const Payload& payload, const uint8_t* by
       lanes[peach_scene::kWidth] = frame.width;
       lanes[peach_scene::kHeight] = frame.height;
       ++lanes[peach_scene::kBoundsGen];
-      if (!context.frameEpoch) context.frameEpoch = ++context.table.clocks[0];
+      if (!context.frameEpoch) {
+        ++context.table.clocks[0];
+        context.frameEpoch = context.table.clocks[7];
+      }
       if (context.freshTree) nodeRecord->values[kSubtreeFrameEpoch] = context.frameEpoch;
       else context.table.markFrameSlot(slot, context.frameEpoch);
       break;
@@ -1688,7 +1691,12 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
           (fastApplyFlags & kFastSkipFreshAuthoredChildren) != 0);
       if (res != PEACH_OK) return res;
       constexpr uint32_t kFreshNodeFlags = kNodeFull | kNodeCreated;
-      double frameEpoch = freshFrameCount ? ++table_.clocks[0] : 0;
+      double frameEpoch = 0;
+      if (freshFrameCount) {
+        ++table_.clocks[0];
+        frameEpoch = table_.clocks[7];
+        context.frameEpoch = frameEpoch;
+      }
       freshNodeHandles_.resize(packetNodes_.size());
       peach_node* const handlesData = freshNodeHandles_.data();
       if ((fastApplyFlags & kFastSkipCreatedNode) && !freshNodes_.empty()) {
@@ -1783,7 +1791,11 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
               lanes[peach_scene::kWidth] = frame.width;
               lanes[peach_scene::kHeight] = frame.height;
               ++lanes[peach_scene::kBoundsGen];
-              if (__builtin_expect(!frameEpoch, 0)) frameEpoch = ++table_.clocks[0];
+              if (__builtin_expect(!frameEpoch, 0)) {
+                ++table_.clocks[0];
+                frameEpoch = table_.clocks[7];
+                context.frameEpoch = frameEpoch;
+              }
               table_.slot(slot).record->values[kSubtreeFrameEpoch] = frameEpoch;
               break;
             }

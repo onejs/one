@@ -148,12 +148,13 @@ export class EnvironmentGpu {
   static async create(
     device: GPUDevice,
     shadowEntries: readonly GPUBindGroupLayoutEntry[],
+    format: GPUTextureFormat = 'rgba16float',
   ) {
     const module = device.createShaderModule({ code: mipShader })
     const mip = await device.createRenderPipelineAsync({
       layout: 'auto',
       vertex: { module, entryPoint: 'vertex' },
-      fragment: { module, entryPoint: 'fragment', targets: [{ format: 'rgba16float' }] },
+      fragment: { module, entryPoint: 'fragment', targets: [{ format }] },
     })
     return new EnvironmentGpu(device, shadowEntries, mip)
   }

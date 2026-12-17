@@ -1,4 +1,8 @@
-import { isSwiftImageVariants, type SwiftImageVariants } from './assetCatalogContract'
+import {
+  isSwiftImageVariants,
+  parseAssetCatalogJson,
+  type SwiftImageVariants,
+} from './assetCatalogContract'
 import { isRecord } from './is-record'
 
 export interface NativeAppIconArtwork {
@@ -102,7 +106,7 @@ export function resolveNativeAppIconArtwork(
     for (const catalog of catalogs) {
       const catalogCandidates: { file: string; scale: number; size: number }[] = []
       const text = readText(catalog)
-      const contents: unknown = text === null ? null : JSON.parse(text)
+      const contents: unknown = text === null ? null : parseAssetCatalogJson(text)
       if (isRecord(contents) && Array.isArray(contents.images)) {
         for (const image of contents.images) {
           if (

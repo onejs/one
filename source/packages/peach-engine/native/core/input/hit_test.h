@@ -64,6 +64,8 @@ constexpr uint32_t kShapeRect = 2;
 constexpr uint32_t kShapeEllipse = 3;
 constexpr uint32_t kShapeCapsule = 4;
 constexpr uint32_t kShapePath = 5;
+constexpr uint32_t kShapeStroke = 6;
+constexpr uint32_t kShapeEllipseStroke = 7;
 // a transform reading an animated value, which the lanes hold at its model
 constexpr uint32_t kAnimatedTransform = 1u << 27;
 constexpr uint32_t kMenuScrollPassthrough = 1u << 28;

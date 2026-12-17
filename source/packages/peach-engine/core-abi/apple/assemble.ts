@@ -17,6 +17,7 @@ import { bundleCoreApp } from '@one/native-engine/bundle-app'
 import { resolveReactNativeManifest } from '../../../one-native-engine/src/hostPackages'
 import { iosAppLinkSet, oneLinkSet } from '../../../one-native-engine/src/serviceGraph'
 import {
+  buildIOSArtwork,
   hasIOSAppLink,
   iosAppGroups,
   iosPushEnvironment,
@@ -136,20 +137,41 @@ export async function assembleInstalledAppleApp({
       'This One runtime has no widget, App Intent or background task inputs',
     )
 
-  const graph = await bundleCoreApp({
-    root,
-    entry: app.entry,
-    routerRoot: app.routerRoot,
-    oneOptions: app.options,
-    moduleUpdates: app.moduleUpdates,
-    dependencyRoot: toolDirectory,
-    output,
-    bun: runtime.compiler,
-    platform: 'ios',
-    compiled: !devURL,
-    bundleNativeAssets: runtime.features.includes('bundledAssets'),
-    installedServices: runtime.services,
-  })
+  const bundle = join(output, manifest.displayName + '.app')
+  const binary = join(bundle, manifest.name)
+  const target = join(output, 'linked', manifest.name)
+  mkdirSync(bundle, { recursive: true })
+  const requestedDeployment = manifest.ios.deploymentTarget
+  const deploymentTarget =
+    requestedDeployment && Number(requestedDeployment) >= Number(runtime.deploymentTarget)
+      ? requestedDeployment
+      : runtime.deploymentTarget
+  const [artwork, graph] = await Promise.all([
+    buildIOSArtwork({
+      app: manifest,
+      root,
+      bundle,
+      output,
+      sdk,
+      deploymentTarget,
+      toolchainKey: readFileSync(join(runtime.sdkPath, 'SDKSettings.json'), 'utf8'),
+      imageTool: runtime.imageTool,
+    }),
+    bundleCoreApp({
+      root,
+      entry: app.entry,
+      routerRoot: app.routerRoot,
+      oneOptions: app.options,
+      moduleUpdates: app.moduleUpdates,
+      dependencyRoot: toolDirectory,
+      output,
+      bun: runtime.compiler,
+      platform: 'ios',
+      compiled: !devURL,
+      bundleNativeAssets: runtime.features.includes('bundledAssets'),
+      installedServices: runtime.services,
+    }),
+  ])
   const nitroModules = appleNitroModules(
     root,
     app.options.nativeCompiler,
@@ -183,10 +205,6 @@ export async function assembleInstalledAppleApp({
     nativeLinkSet.delete('photos')
     nativeLinkSet.add('deferredPhotos')
   }
-  const bundle = join(output, manifest.displayName + '.app')
-  const binary = join(bundle, manifest.name)
-  const target = join(output, 'linked', manifest.name)
-  mkdirSync(bundle, { recursive: true })
   copyFileSync(runtime.hostScript, join(bundle, 'host.js'))
   const programOptions = {
     engineObject: runtime.engineObject,
@@ -208,11 +226,6 @@ export async function assembleInstalledAppleApp({
         },
       })
   if (!bunProgram) throw new Error('The iOS build produced no AoT graph')
-  const requestedDeployment = manifest.ios.deploymentTarget
-  const deploymentTarget =
-    requestedDeployment && Number(requestedDeployment) >= Number(runtime.deploymentTarget)
-      ? requestedDeployment
-      : runtime.deploymentTarget
   const optionalInputs: string[] = []
   const deferredInputs = new Map<string, string[]>()
   for (const part of runtime.groupInputs) {
@@ -360,7 +373,7 @@ export async function assembleInstalledAppleApp({
     compiled: !devURL,
     bunProgram,
     hostProjectRoot: root,
-    imageTool: runtime.imageTool,
+    artwork,
     resources: appPackages.resources,
     replaceResources: [],
     domAssets: graph.domAssets,

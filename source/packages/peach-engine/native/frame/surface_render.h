@@ -124,7 +124,9 @@ struct RecordedChildren {
   std::vector<uint8_t> bytes;
 };
 
-peach_status rasterizeChildren(int root, double scale, bool opaque, double fontProvider, Raster& out);
+enum class RasterColorMode { nonLinear, linear, extendedLinear };
+peach_status rasterizeChildren(int root, double scale, bool opaque, double fontProvider, Raster& out,
+                               RasterColorMode mode = RasterColorMode::nonLinear);
 peach_status rasterizePicture(const SkPicture&, const peach_rect& rect, double scale, Raster& out);
 peach_status recordChildren(int root, double scale, double fontProvider, RecordedChildren& out);
 

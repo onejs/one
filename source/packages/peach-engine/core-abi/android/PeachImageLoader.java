@@ -21,6 +21,7 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -72,7 +73,7 @@ final class PeachImageLoader {
 
     LoadedPicture(Picture picture, byte[] encoded) {
       this.picture = picture;
-      this.encoded = picture.bitmap == null ? null : encoded;
+      this.encoded = picture != null && picture.bitmap == null ? null : encoded;
     }
   }
 
@@ -105,7 +106,7 @@ final class PeachImageLoader {
     executor.execute(() -> {
       LoadedPicture image;
       try {
-        image = decode(source, new JSONObject(), PeachImageLoader::picture);
+        image = decode(source, new JSONObject(), PeachImageLoader::pictureOrBytes);
       } catch (IOException | IllegalArgumentException | SecurityException error) {
         image = null;
       }
@@ -240,19 +241,37 @@ final class PeachImageLoader {
   }
 
   private static LoadedPicture picture(InputStream input) throws IOException {
-    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-    byte[] buffer = new byte[16384];
-    int count;
-    while ((count = input.read(buffer)) != -1) bytes.write(buffer, 0, count);
-    byte[] encoded = bytes.toByteArray();
+    return picture(readAll(input));
+  }
+
+  private static LoadedPicture picture(byte[] encoded) throws IOException {
     ImageDecoder.Source source = ImageDecoder.createSource(ByteBuffer.wrap(encoded));
     return new LoadedPicture(new Picture(ImageDecoder.decodeDrawable(source), source, encoded.length), encoded);
   }
 
+  // what android cannot decode, such as an svg, goes to the core as its bytes
+  private static LoadedPicture pictureOrBytes(InputStream input) throws IOException {
+    byte[] encoded = readAll(input);
+    try {
+      return picture(encoded);
+    } catch (ImageDecoder.DecodeException undecodable) {
+      return new LoadedPicture(null, encoded);
+    }
+  }
+
+  private static byte[] readAll(InputStream input) throws IOException {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    byte[] buffer = new byte[16384];
+    int count;
+    while ((count = input.read(buffer)) != -1) bytes.write(buffer, 0, count);
+    return bytes.toByteArray();
+  }
+
   private static byte[] dataBytes(String source) {
     int comma = source.indexOf(',');
-    if (comma < 0 || !source.substring(0, comma).endsWith(";base64"))
-      throw new IllegalArgumentException("Invalid Android image data URL");
-    return Base64.decode(source.substring(comma + 1), Base64.DEFAULT);
+    if (comma < 0) throw new IllegalArgumentException("Invalid Android image data URL");
+    String data = source.substring(comma + 1);
+    return source.substring(0, comma).endsWith(";base64") ? Base64.decode(data, Base64.DEFAULT)
+        : Uri.decode(data).getBytes(StandardCharsets.UTF_8);
   }
 }

@@ -106,9 +106,12 @@ inline uint64_t threadCpuUs(thread_t thread) {
 class StallWatch {
 public:
   // called on the main thread, which it watches
-  void start(double thresholdSec) {
+  // attributed, when given, is true while the main thread is inside a named phase; the watch
+  // keeps a second backtrace drawn only from the turn's unattributed time.
+  void start(double thresholdSec, const std::atomic<bool>* attributed = nullptr) {
     std::lock_guard<std::mutex> guard(lifecycle_);
     if (running_.load()) return;
+    attributed_ = attributed;
     busy_.store(false);
     pthread_t main = pthread_self();
     target_ = pthread_mach_thread_np(main);
@@ -153,6 +156,13 @@ public:
     return depth_;
   }
 
+  // called on the main thread after a turn ends: a backtrace from the turn's unattributed time, if any.
+  uint32_t takeUnattributed(uintptr_t* pcs) {
+    if (otherCaptured_.load(std::memory_order_acquire) != turn_.load(std::memory_order_relaxed)) return 0;
+    std::memcpy(pcs, otherPcs_, otherDepth_ * sizeof(uintptr_t));
+    return otherDepth_;
+  }
+
   // called on the main thread after a turn ends: the share of the turn past the threshold the
   // main thread spent on a cpu, or -1 when the turn ended before the threshold. a stall the
   // thread spent blocked, preempted or suspended scores near 0 whatever its backtrace shows.
@@ -186,6 +196,7 @@ private:
       handled = turn;
       // reservoir sampling keeps one time-weighted stack across the whole stall.
       uint64_t deadline = startTicks_.load(std::memory_order_relaxed);
+      uint32_t unattributedTicks = 0;
       for (uint32_t n = 1;; ++n) {
         deadline += thresholdTicks_;
         mach_wait_until(deadline);
@@ -196,14 +207,27 @@ private:
           cpuUs_ = threadCpuUs(target_);
           cpuTurn_.store(turn, std::memory_order_release);
         }
+        const bool unattributed = attributed_ && !attributed_->load(std::memory_order_relaxed);
         // drawn before suspending: arc4random takes a process lock the suspended main thread may hold.
-        if (arc4random_uniform(n) != 0) continue;
+        const bool pickAny = arc4random_uniform(n) == 0;
+        const bool pickOther = unattributed && arc4random_uniform(++unattributedTicks) == 0;
+        if (!pickAny && !pickOther) continue;
         if (thread_suspend(target_) != KERN_SUCCESS) break;
         // the main thread cannot end its turn while suspended, so the check and the copy agree.
         const bool stalled = turn_.load(std::memory_order_relaxed) == turn && busy_.load(std::memory_order_relaxed);
         if (stalled) {
-          depth_ = walkSuspended(target_, stackTop_, pcs_);
-          captured_.store(turn, std::memory_order_release);
+          uintptr_t pcs[kMaxFrames];
+          const uint32_t depth = walkSuspended(target_, stackTop_, pcs);
+          if (pickAny) {
+            std::memcpy(pcs_, pcs, depth * sizeof(uintptr_t));
+            depth_ = depth;
+            captured_.store(turn, std::memory_order_release);
+          }
+          if (pickOther && !attributed_->load(std::memory_order_relaxed)) {
+            std::memcpy(otherPcs_, pcs, depth * sizeof(uintptr_t));
+            otherDepth_ = depth;
+            otherCaptured_.store(turn, std::memory_order_release);
+          }
         }
         thread_resume(target_);
         if (!stalled) break;
@@ -219,6 +243,7 @@ private:
   std::atomic<uint64_t> turn_{0};
   std::atomic<uint64_t> startTicks_{0};
   std::atomic<uint64_t> captured_{0};
+  std::atomic<uint64_t> otherCaptured_{0};
   std::atomic<uint64_t> captures_{0};
   std::atomic<uint64_t> cpuTurn_{0};
   uint64_t cpuTicks_ = 0;
@@ -231,6 +256,9 @@ private:
   uintptr_t stackTop_ = 0;
   uint32_t depth_ = 0;
   uintptr_t pcs_[kMaxFrames]{};
+  const std::atomic<bool>* attributed_ = nullptr;
+  uint32_t otherDepth_ = 0;
+  uintptr_t otherPcs_[kMaxFrames]{};
 };
 
 class Sampler {

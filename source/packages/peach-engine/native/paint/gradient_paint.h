@@ -36,6 +36,33 @@ namespace peach_gradient {
       plan.countY > 1 ? SkTileMode::kRepeat : SkTileMode::kDecal, filter, &origin, nullptr);
 }
 
+inline sk_sp<SkVertices> meshVertices(const peach_style_store::GradientPaint& s, double x, double y,
+                                      double w, double h) {
+  const auto mesh = peach_style_store::gradientMesh(s, x, y, w, h);
+  const int count = static_cast<int>(mesh.positions.size() / 2);
+  if (!count) return nullptr;
+  std::vector<SkPoint> points(count);
+  std::vector<SkColor> vertexColors(count);
+  for (int i = 0; i < count; ++i) {
+    points[i] = {mesh.positions[i * 2], mesh.positions[i * 2 + 1]};
+    const float* c = mesh.colors.data() + i * 4;
+    const auto channel = [](float value) {
+      return static_cast<uint8_t>(std::floor(std::clamp(double(value) * 255, 0.0, 255.0) + 0.5));
+    };
+    vertexColors[i] = SkColorSetARGB(channel(c[3]), channel(c[0]), channel(c[1]), channel(c[2]));
+  }
+  return SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode, count, points.data(),
+                                 nullptr, vertexColors.data(), mesh.indices.size(),
+                                 mesh.indices.data());
+}
+
+inline void drawMesh(SkCanvas* canvas, const sk_sp<SkVertices>& vertices) {
+  SkPaint paint;
+  paint.setAntiAlias(true);
+  paint.setColor(SK_ColorBLACK);
+  canvas->drawVertices(vertices, SkBlendMode::kDst, paint);
+}
+
 struct Layer {
   bool tileStops;
   peach_style_store::GradientPaint style;
@@ -81,23 +108,14 @@ struct Layer {
       loadStops();
     }
     const auto& s = style;
+    if (s.bounds[2] > 0 && s.bounds[3] > 0) {
+      x += s.bounds[0];
+      y += s.bounds[1];
+      w = s.bounds[2];
+      h = s.bounds[3];
+    }
     if (s.type == peach_style_store::kGradMesh) {
-      const auto mesh = peach_style_store::gradientMesh(s, x, y, w, h);
-      const int count = static_cast<int>(mesh.positions.size() / 2);
-      if (!count) return;
-      std::vector<SkPoint> points(count);
-      std::vector<SkColor> vertexColors(count);
-      for (int i = 0; i < count; ++i) {
-        points[i] = {mesh.positions[i * 2], mesh.positions[i * 2 + 1]};
-        const float* c = mesh.colors.data() + i * 4;
-        const auto channel = [](float value) {
-          return static_cast<uint8_t>(std::floor(std::clamp(double(value) * 255, 0.0, 255.0) + 0.5));
-        };
-        vertexColors[i] = SkColorSetARGB(channel(c[3]), channel(c[0]), channel(c[1]), channel(c[2]));
-      }
-      vertices = SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode, count, points.data(),
-                                     nullptr, vertexColors.data(), mesh.indices.size(),
-                                     mesh.indices.data());
+      vertices = meshVertices(s, x, y, w, h);
       return;
     }
     if (colors.size() < 2) return;
@@ -288,10 +306,7 @@ struct Background {
       }
       if (!first.vertices) return;
       canvas->save(); clip(nullptr);
-      SkPaint paint;
-      paint.setAntiAlias(true);
-      paint.setColor(SK_ColorBLACK);
-      canvas->drawVertices(first.vertices, SkBlendMode::kDst, paint);
+      drawMesh(canvas, first.vertices);
       canvas->restore();
       return;
     }

@@ -33,9 +33,9 @@ const CORE_ABI_MARKERS = [
   `/${packedEngineInputDirectory}/shared/`,
 ] as const
 
-const fontCacheDigest = frameworkFile('packages/one-v3/src/platform/fonts/cacheDigest')
-const fontCacheDigestPeach = frameworkFile(
-  'packages/one-v3/src/platform/fonts/cacheDigest.peach.ts',
+const fontLoader = frameworkFile('packages/one-v3/src/platform/fonts/loader')
+const fontLoaderPeach = frameworkFile(
+  'packages/one-v3/src/platform/fonts/loader.peach.ts',
 )
 const devClientPath = frameworkFile('packages/one-native-engine/src/client.ts')
 
@@ -145,10 +145,6 @@ async function prepareHostedCompile(
       ? generateAndroidApp(root, output, { defer: true, development })
       : generateIOSApp(root, output, { defer: true, development, wasm: true })
   const app = await generateApp()
-  const identity =
-    platform === 'ios'
-      ? await readIosNativeIdentity(app.options.native, output)
-      : undefined
   const files = new Map<string, Blob>()
   const origin = options.origin ?? ''
 
@@ -162,6 +158,10 @@ async function prepareHostedCompile(
     return origin + path
   }
 
+  const identity =
+    platform === 'ios'
+      ? await readIosNativeIdentity(app.options.native, output, root, moduleAsset)
+      : undefined
   const entry = join(output, 'one-peach-hosted-entry.ts')
   async function writeEntry(generated: Awaited<ReturnType<typeof generateApp>>) {
     const source = `import { registerHostedPeachTenant } from ${JSON.stringify(ONE_TENANT_HOST_MODULE)}
@@ -197,8 +197,8 @@ registerHostedPeachTenant({
           : specifier.startsWith('.')
             ? resolve(dirname(importer), specifier)
             : undefined
-      if (coreModule && coreModule.replace(/\.[cm]?[jt]sx?$/, '') === fontCacheDigest)
-        return { kind: 'file', path: fontCacheDigestPeach }
+      if (coreModule && coreModule.replace(/\.[cm]?[jt]sx?$/, '') === fontLoader)
+        return { kind: 'file', path: fontLoaderPeach }
       if (
         (specifier === 'react-native' || specifier.startsWith('react-native/')) &&
         /\/OneNative\w+NativeComponent\.native\.[jt]sx?$/.test(

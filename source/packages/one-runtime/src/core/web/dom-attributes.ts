@@ -297,6 +297,10 @@ export abstract class ElementAttributes extends ElementGeometry {
     return this.dom ? this.hasAttribute('inert') : undefined
   }
 
+  set inert(value: boolean | undefined) {
+    this.toggleAttribute('inert', Boolean(value))
+  }
+
   // HTMLAnchorElement and HTMLAreaElement reflection
   get href() {
     return this.anchor ? reflectURL(this.getAttribute('href')) : undefined

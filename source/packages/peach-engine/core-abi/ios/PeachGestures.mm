@@ -604,6 +604,17 @@ static BOOL allTouchesFinished(UIGestureRecognizer* recognizer, UIEvent* event) 
 }
 @end
 
+struct PeachGestureRecord {
+  peach_recognizer_info info;
+  uint64_t seen;
+};
+
+static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_recognizer_info& b) {
+  return a.node == b.node && a.kind == b.kind && a.flags == b.flags &&
+      a.cancels_touches_in_view == b.cancels_touches_in_view &&
+      a.delays_touches_began == b.delays_touches_began && a.delays_touches_ended == b.delays_touches_ended;
+}
+
 @implementation PeachGestures {
  @public
   std::unordered_map<peach_recognizer, PeachGesturePeer*> _peers;
@@ -617,17 +628,16 @@ static BOOL allTouchesFinished(UIGestureRecognizer* recognizer, UIEvent* event) 
   NSMutableSet<UITouch*>* _activeTouches;
   NSPointerArray* _touches;
   uint64_t _eventSequence;
-  uint64_t _switchRevision;
-  peach_core* _syncedCore;
-  peach_surface _syncedSurface;
-  uint64_t _syncedRecognizers, _syncedViews;
   peach_core* _recognizerCore;
   peach_surface _recognizerSurface;
-  uint64_t _recognizerRevision;
-  std::vector<peach_recognizer_info> _recognizers;
-  std::unordered_map<peach_node, std::vector<size_t>> _recognizersByNode;
-  NSSet<NSNumber*>* _nodes;
-  uint64_t _nodesSwitches;
+  uint64_t _recognizerRevision, _recognizerStamp;
+  std::vector<peach_recognizer_info> _recognizerRead;
+  std::unordered_map<peach_recognizer, PeachGestureRecord> _records;
+  std::unordered_map<peach_node, std::vector<peach_recognizer>> _nodeRecords;
+  // records added or changed since peers last synced
+  std::vector<peach_recognizer> _unsyncedRecords;
+  std::vector<peach_node> _nodeChanges;
+  uint64_t _nodesRevision, _nodeChangesBase;
   __weak UIEvent* _externalEvent;
   NSTimeInterval _externalEventTime;
   NSMapTable<UIView*, PeachTextRangePress*>* _rangePresses;
@@ -658,6 +668,7 @@ static BOOL allTouchesFinished(UIGestureRecognizer* recognizer, UIEvent* event) 
     _scrollTouches = [NSMapTable strongToWeakObjectsMapTable];
     _scrollHolds = [NSMutableDictionary dictionary];
     _eventSequence = UINT64_MAX;
+    _nodesRevision = 1;
     NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(cancelAllTouches) name:UIApplicationWillResignActiveNotification object:nil];
     [center addObserver:self selector:@selector(cancelAllTouches) name:UIApplicationDidEnterBackgroundNotification object:nil];
@@ -744,54 +755,92 @@ static BOOL allTouchesFinished(UIGestureRecognizer* recognizer, UIEvent* event) 
   [root addGestureRecognizer:indirectPinch];
   [_indirectPinches setObject:indirectPinch forKey:root];
 }
-- (void)refreshRecognizers:(peach_core*)core surface:(peach_surface)surface revision:(uint64_t)revision {
-  if (core == _recognizerCore && surface == _recognizerSurface && revision == _recognizerRevision) return;
+- (void)gestureNode:(peach_node)node {
+  _nodeChanges.push_back(node);
+  ++_nodesRevision;
+}
+- (void)linkRecord:(peach_recognizer)handle node:(peach_node)node {
+  auto& owned = _nodeRecords[node];
+  owned.push_back(handle);
+  if (owned.size() == 1) [self gestureNode:node];
+}
+- (void)unlinkRecord:(peach_recognizer)handle node:(peach_node)node {
+  const auto found = _nodeRecords.find(node);
+  if (found == _nodeRecords.end()) return;
+  std::erase(found->second, handle);
+  if (!found->second.empty()) return;
+  _nodeRecords.erase(found);
+  [self gestureNode:node];
+}
+- (void)dropPeer:(peach_recognizer)handle {
+  const auto found = _peers.find(handle);
+  if (found == _peers.end()) return;
+  PeachGesturePeer* peer = found->second;
+  peer.owner = nil;
+  [peer.view removeGestureRecognizer:peer];
+  _peers.erase(found);
+}
+- (void)refreshRecognizers {
+  PeachJSC* runtime = self.runtime;
+  peach_core* core = runtime.core;
+  const peach_surface surface = runtime.surface;
+  const uint64_t revision = peach_core_recognizer_revision(core);
+  const bool rebased = core != _recognizerCore || surface != _recognizerSurface;
+  if (!rebased && revision == _recognizerRevision) return;
   _recognizerCore = core;
   _recognizerSurface = surface;
   _recognizerRevision = revision;
   const peach_core_impl::SurfaceScope scope(core, surface);
-  _recognizers.resize(scope ? peach_core_recognizers(core, nullptr, 0) : 0);
-  if (!_recognizers.empty())
-    peach_core_recognizers(core, _recognizers.data(), _recognizers.size());
-  _recognizersByNode.clear();
-  _recognizersByNode.reserve(_recognizers.size());
-  for (size_t i = 0; i < _recognizers.size(); ++i)
-    if (_recognizers[i].kind != PEACH_RECOGNIZER_HOVER)
-      _recognizersByNode[_recognizers[i].node].push_back(i);
-  _nodes = nil;
-  if (_peers.empty()) return;
-  std::unordered_set<uint64_t> live;
-  live.reserve(_recognizers.size());
-  for (const auto& record : _recognizers)
-    if (record.kind != PEACH_RECOGNIZER_HOVER) live.insert(record.recognizer);
-  for (auto it = _peers.begin(); it != _peers.end(); ) {
-    if (!live.contains(it->first)) {
-      PeachGesturePeer* peer = it->second;
-      peer.owner = nil;
-      [peer.view removeGestureRecognizer:peer];
-      it = _peers.erase(it);
-    } else {
-      ++it;
+  _recognizerRead.resize(scope ? peach_core_recognizers(core, nullptr, 0) : 0);
+  if (!_recognizerRead.empty())
+    peach_core_recognizers(core, _recognizerRead.data(), _recognizerRead.size());
+  const uint64_t stamp = ++_recognizerStamp;
+  for (const auto& info : _recognizerRead) {
+    const auto [found, added] = _records.try_emplace(info.recognizer);
+    auto& record = found->second;
+    record.seen = stamp;
+    if (!added && !rebased && PeachSameRecognizer(record.info, info)) continue;
+    if (added || record.info.node != info.node) {
+      if (!added) [self unlinkRecord:info.recognizer node:record.info.node];
+      [self linkRecord:info.recognizer node:info.node];
     }
+    record.info = info;
+    _unsyncedRecords.push_back(info.recognizer);
+  }
+  for (auto it = _records.begin(); it != _records.end();) {
+    if (it->second.seen == stamp) {
+      ++it;
+      continue;
+    }
+    [self dropPeer:it->first];
+    [self unlinkRecord:it->first node:it->second.info.node];
+    it = _records.erase(it);
   }
 }
-- (NSSet<NSNumber*>*)nodes {
-  PeachJSC* runtime = self.runtime;
-  peach_core* core = runtime.core;
-  [self refreshRecognizers:core surface:runtime.surface
-                    revision:peach_core_recognizer_revision(core)];
-  if (_nodes && _switchRevision == _nodesSwitches) return _nodes;
-  NSMutableSet* result = [NSMutableSet setWithCapacity:_recognizers.size() + _switches.count];
-  for (const auto& record : _recognizers) [result addObject:@(record.node)];
-  for (NSNumber* node in _switches) [result addObject:node];
-  _nodes = [result copy];
-  _nodesSwitches = _switchRevision;
-  return _nodes;
+- (BOOL)changedSinceGestureNodes:(uint64_t)revision {
+  [self refreshRecognizers];
+  return revision != _nodesRevision || !_unsyncedRecords.empty();
+}
+- (uint64_t)gestureNodesSince:(uint64_t)revision visit:(void (^)(peach_node node, BOOL member))visit {
+  [self refreshRecognizers];
+  if (revision == _nodesRevision) return revision;
+  const auto member = [&](peach_node node) {
+    return _nodeRecords.contains(node) || _switches[@(node)] != nil;
+  };
+  if (revision == _nodeChangesBase) {
+    for (const peach_node node : _nodeChanges) visit(node, member(node));
+  } else {
+    for (const auto& [node, _] : _nodeRecords) visit(node, YES);
+    for (NSNumber* node in _switches) visit(node.unsignedLongLongValue, YES);
+  }
+  _nodeChanges.clear();
+  _nodeChangesBase = _nodesRevision;
+  return _nodesRevision;
 }
 - (void)syncRecord:(const peach_recognizer_info&)record inMount:(PeachMount*)mount {
   // hover follows a pointer with nothing pressed, so it takes no touches. a touch peer for it would
   // stay possible through every touch and hold the touches it delays from the views beneath it
-  if (record.kind == PEACH_RECOGNIZER_HOVER) return;
+  if (record.kind == PEACH_RECOGNIZER_HOVER) return [self dropPeer:record.recognizer];
   UIView* view = PeachDrawnRowGestureView([mount viewForNode:record.node]);
   if (!view) return;
   PeachGesturePeer* peer = nil;
@@ -824,32 +873,21 @@ static BOOL allTouchesFinished(UIGestureRecognizer* recognizer, UIEvent* event) 
   }
 }
 - (BOOL)synchronizePeersInMount:(PeachMount*)mount {
-  PeachJSC* runtime = self.runtime;
-  peach_core* core = runtime.core;
-  const peach_surface surface = runtime.surface;
-  const uint64_t recognizers = peach_core_recognizer_revision(core);
-  const bool sameRecognizers = _syncedCore && core == _syncedCore && surface == _syncedSurface &&
-      recognizers == _syncedRecognizers;
-  if (sameRecognizers) {
-    if (mount.gestureViewRevision == _syncedViews) return NO;
-    _syncedViews = mount.gestureViewRevision;
-    [mount consumeDirtyGestureNodes:^(peach_node node) {
-      const auto found = self->_recognizersByNode.find(node);
-      if (found == self->_recognizersByNode.end()) return;
-      for (const size_t idx : found->second)
-        [self syncRecord:self->_recognizers[idx] inMount:mount];
-    }];
-    return YES;
-  }
-  _syncedCore = core;
-  _syncedSurface = surface;
-  _syncedRecognizers = recognizers;
-  _syncedViews = mount.gestureViewRevision;
-  [mount clearDirtyGestureNodes];
-  [self refreshRecognizers:core surface:surface revision:recognizers];
-  for (const auto& record : _recognizers)
-    [self syncRecord:record inMount:mount];
-  return YES;
+  [self refreshRecognizers];
+  __block BOOL changed = !_unsyncedRecords.empty();
+  std::vector<peach_recognizer> unsynced;
+  unsynced.swap(_unsyncedRecords);
+  for (const peach_recognizer handle : unsynced)
+    if (const auto found = _records.find(handle); found != _records.end())
+      [self syncRecord:found->second.info inMount:mount];
+  [mount consumeDirtyGestureNodes:^(peach_node node) {
+    changed = YES;
+    const auto owned = self->_nodeRecords.find(node);
+    if (owned == self->_nodeRecords.end()) return;
+    for (const peach_recognizer handle : owned->second)
+      [self syncRecord:self->_records.at(handle).info inMount:mount];
+  }];
+  return changed;
 }
 - (void)synchronizeAfterLayout:(BOOL)layoutChanged {
   PeachMount* mount = self.runtime.mount;
@@ -1415,18 +1453,21 @@ static BOOL allTouchesFinished(UIGestureRecognizer* recognizer, UIEvent* event) 
   for (PeachGestureInput* input in _inputs.objectEnumerator) [input.view removeGestureRecognizer:input];
   for (UIPanGestureRecognizer* scroll in _indirectScrolls.objectEnumerator) [scroll.view removeGestureRecognizer:scroll];
   for (UIPinchGestureRecognizer* pinch in _indirectPinches.objectEnumerator) [pinch.view removeGestureRecognizer:pinch];
-  for (UIView* view in _switches.allValues) [view removeFromSuperview];
+  for (NSNumber* node in _switches) {
+    [_switches[node] removeFromSuperview];
+    [self gestureNode:node.unsignedLongLongValue];
+  }
   _peers.clear(); [_switches removeAllObjects]; [_inputs removeAllObjects]; [_trackingInputs removeAllObjects];
   [_indirectScrolls removeAllObjects]; [_indirectPinches removeAllObjects];
   for (PeachScrollHold* hold in _scrollHolds.allValues) [hold releaseHold];
   [_scrollHolds removeAllObjects];
   [_scrollHandles removeAllObjects];
   [_scrollTouches removeAllObjects];
-  _syncedCore = nullptr;
   _recognizerCore = nullptr;
-  _recognizers.clear();
-  _recognizersByNode.clear();
-  _nodes = nil;
+  _records.clear();
+  _unsyncedRecords.clear();
+  for (const auto& [node, _] : _nodeRecords) [self gestureNode:node];
+  _nodeRecords.clear();
 }
 @end
 
@@ -1559,7 +1600,7 @@ BOOL PeachGestureCall(PeachJSC* runtime, JSContextRef context, size_t count,
   } else if (op == "gestureRemoveSwitch") {
     const uint64_t node = JSValueToUInt64(context, args[1], exception);
     [owner->_switches[@(node)] removeFromSuperview]; [owner->_switches removeObjectForKey:@(node)];
-    ++owner->_switchRevision;
+    [owner gestureNode:node];
   } else if (op == "gestureSwitch") {
     const uint64_t node = JSValueToUInt64(context, args[1], exception);
     JSStringRef source = JSValueToStringCopy(context, args[2], exception);
@@ -1568,7 +1609,10 @@ BOOL PeachGestureCall(PeachJSC* runtime, JSContextRef context, size_t count,
     NSDictionary* config = [NSJSONSerialization JSONObjectWithData:[[NSString stringWithUTF8String:text.data()]
       dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
     PeachGestureSwitch* control = owner->_switches[@(node)];
-    if (!control) { control = [PeachGestureSwitch new]; control.owner = owner; control.node = node; owner->_switches[@(node)] = control; }
+    if (!control) {
+      control = [PeachGestureSwitch new]; control.owner = owner; control.node = node; owner->_switches[@(node)] = control;
+      [owner gestureNode:node];
+    }
     control.on = [config[@"value"] boolValue]; control.enabled = ![config[@"disabled"] boolValue];
     control.accessibilityLabel = config[@"label"];
     control.accessibilityHint = config[@"hint"];
@@ -1580,7 +1624,6 @@ BOOL PeachGestureCall(PeachJSC* runtime, JSContextRef context, size_t count,
     };
     control.onTintColor = color(config[@"onTint"]); control.thumbTintColor = color(config[@"thumbTint"]);
     control.backgroundColor = color(config[@"offTint"]); control.layer.cornerRadius = control.bounds.size.height / 2;
-    ++owner->_switchRevision;
     [owner synchronizeAfterLayout:YES];
   } else if (op == "gestureScrollFind") {
     if (count < 3) { *result = JSValueMakeNumber(context, 0); return YES; }

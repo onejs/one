@@ -207,7 +207,7 @@ void sample(const double* input, int count, double* output) {
     }
 }
 namespace {
-struct Member { double key, signature; Pose layout, from; };
+struct Member { double key, signature; Pose layout, from; bool materialize; };
 bool equal(const Pose& a, const Pose& b) {
     return std::fabs(a.x - b.x) < 0.5 && std::fabs(a.y - b.y) < 0.5 &&
            std::fabs(a.width - b.width) < 0.5 && std::fabs(a.height - b.height) < 0.5 &&
@@ -232,26 +232,19 @@ double gap(const Pose& a, const Pose& b) {
 struct Selection { Role role; int before, after, material; };
 }
 
-void prepare(const double* input, std::vector<double>& output) {
-    const int bn = input[0], an = input[1];
-    std::vector<Member> before, after;
+void prepare(const double* input, const std::vector<Member>& before,
+             const std::vector<Member>& after, std::vector<double>& output) {
+    const int bn = before.size(), an = after.size();
     std::unordered_map<double, int> byKey;
     std::unordered_set<double> afterKeys;
-    for (int i = 0; i < bn; i++) {
-        const auto* row = input + 10 + i * 12;
-        before.push_back({row[0], row[1], readPose(row + 2), readPose(row + 7)});
-        byKey[row[0]] = i;
-    }
-    for (int i = 0; i < an; i++) {
-        const auto* row = input + 10 + bn * 12 + i * 7;
-        after.push_back({row[0], row[1], readPose(row + 2), readPose(row + 2)});
-        afterKeys.insert(row[0]);
-    }
+    for (int i = 0; i < bn; i++) byKey[before[i].key] = i;
+    for (const auto& member : after) afterKeys.insert(member.key);
     bool differs = bn != an;
     for (const auto& member : after) {
         const auto old = byKey.find(member.key);
         if (old == byKey.end() || !equal(before[old->second].layout, member.layout) ||
-            before[old->second].signature != member.signature) differs = true;
+            before[old->second].signature != member.signature ||
+            before[old->second].materialize != member.materialize) differs = true;
     }
     output.assign(10, 0);
     output[0] = differs;
@@ -283,7 +276,7 @@ void prepare(const double* input, std::vector<double>& output) {
             if (std::fabs(from.width - after[i].layout.width) > 0.5 ||
                 std::fabs(from.height - after[i].layout.height) > 0.5) resized.push_back(i);
         } else if (std::none_of(removed.begin(), removed.end(), [&](int gone) {
-            return distance(before[gone].from, after[i].layout) < 0.5;
+            return !after[i].materialize && !before[gone].materialize && distance(before[gone].from, after[i].layout) < 0.5;
         })) adds = true;
     }
     const auto nearest = [](const Pose& pose, const std::vector<Pose>& candidates) {
@@ -305,9 +298,9 @@ void prepare(const double* input, std::vector<double>& output) {
         const auto& to = member.layout;
         const auto found = byKey.find(member.key);
         int old = found == byKey.end() ? -1 : found->second;
-        if (old < 0) {
+        if (old < 0 && !member.materialize) {
             const auto taken = std::find_if(removed.begin(), removed.end(), [&](int gone) {
-                return distance(before[gone].from, to) < 0.5;
+                return !before[gone].materialize && distance(before[gone].from, to) < 0.5;
             });
             if (taken != removed.end()) { old = *taken; removed.erase(taken); }
         }
@@ -318,6 +311,10 @@ void prepare(const double* input, std::vector<double>& output) {
                 resizes ? 0.0 : adds ? 1.0 : before[old].key == member.key && equal(from, to) ? -1.0 : 0.0,
                 resizes && to.width >= from.width ? 1 : 0}, old, i,
                 before[old].signature == member.signature ? -1 : old});
+            continue;
+        }
+        if (member.materialize) {
+            selections.push_back({{Materialized, to, to, 0, 1100 * scale, 0, 0}, -1, i, -1});
             continue;
         }
         const Pose source = nearest(to, bn > 0 ? beforePoses : afterPoses);
@@ -332,6 +329,10 @@ void prepare(const double* input, std::vector<double>& output) {
     }
     for (int old : removed) {
         const auto& from = before[old].from;
+        if (before[old].materialize) {
+            selections.push_back({{Dematerialized, from, from, 0, 1100 * scale, 0, 0}, old, -1, -1});
+            continue;
+        }
         bool inReach = false;
         for (int i = 0; i < bn; i++) if (i != old && gap(before[i].from, from) <= input[2]) inReach = true;
         for (const auto& member : after) if (gap(member.layout, from) <= input[2]) inReach = true;
@@ -370,7 +371,8 @@ namespace {
 struct ContainerState {
     double tag = 0, transaction = 0, end = 0;
     bool initialized = false, nullTransaction = true, active = false;
-    std::vector<double> members, sample, mappings, keys;
+    std::vector<Member> members;
+    std::vector<double> sample, mappings, keys;
     std::unordered_map<double, Pose> rendered;
 };
 std::unordered_map<int, ContainerState> containers;
@@ -382,19 +384,22 @@ bool hasAny() { return !containers.empty(); }
 void update(const double* input, std::vector<double>& output) {
     const int slot = input[0], count = input[5];
     auto& state = containers[slot];
-    std::vector<double> absolute(input + 16, input + 16 + count * 7);
+    std::vector<Member> after;
+    after.reserve(count);
     for (int i = 0; i < count; ++i) {
-        absolute[i * 7 + 2] += input[13];
-        absolute[i * 7 + 3] += input[14];
+        const double* row = input + 16 + i * 8;
+        auto box = readPose(row + 2);
+        box.x += input[13];
+        box.y += input[14];
+        after.push_back({row[0], row[1], box, box, row[7] != 0});
     }
-    const double* after = absolute.data();
     if (!state.initialized || state.tag != input[1]) {
         state = ContainerState{};
         state.initialized = true;
         state.tag = input[1];
         state.nullTransaction = input[3];
         state.transaction = input[4];
-        state.members.assign(after, after + count * 7);
+        state.members = std::move(after);
         output = {1, 0, 0};
         return;
     }
@@ -408,22 +413,15 @@ void update(const double* input, std::vector<double>& output) {
     const bool animated = input[2] && !sameTransaction;
     state.nullTransaction = input[3];
     state.transaction = input[4];
-    const int beforeCount = state.members.size() / 7;
-    std::vector<double> commit{
-        double(beforeCount), double(count), input[6], animated ? input[15] : now, double(animated),
+    const double commit[] = {
+        double(state.members.size()), double(count), input[6], animated ? input[15] : now, double(animated),
         input[8], input[9], input[10], input[11], input[12]};
-    for (int i = 0; i < beforeCount; ++i) {
-        const double* member = state.members.data() + i * 7;
-        commit.insert(commit.end(), member, member + 7);
-        const auto previous = state.rendered.find(member[0]);
-        const Pose from = previous == state.rendered.end() ? readPose(member + 2) : previous->second;
-        const size_t at = commit.size();
-        commit.resize(at + 5);
-        writePose(commit.data() + at, from);
+    for (auto& member : state.members) {
+        const auto previous = state.rendered.find(member.key);
+        member.from = previous == state.rendered.end() ? member.layout : previous->second;
     }
-    commit.insert(commit.end(), after, after + count * 7);
     std::vector<double> prepared;
-    prepare(commit.data(), prepared);
+    prepare(commit, state.members, after, prepared);
     const bool changed = prepared[0] != 0;
     if (changed) {
         state.active = false;
@@ -440,11 +438,11 @@ void update(const double* input, std::vector<double>& output) {
                 const double* role = prepared.data() + 10 + i * 18;
                 state.sample.insert(state.sample.end(), role, role + 15);
                 state.mappings.insert(state.mappings.end(), role + 15, role + 18);
-                state.keys.push_back(role[16] >= 0 ? after[int(role[16]) * 7]
-                    : state.members[int(role[15]) * 7]);
+                state.keys.push_back(role[16] >= 0 ? after[int(role[16])].key
+                    : state.members[int(role[15])].key);
             }
         } else state.rendered.clear();
-        state.members.assign(after, after + count * 7);
+        state.members = std::move(after);
     }
     const int roles = state.active ? state.keys.size() : 0;
     output = {double(changed), double(state.active), double(roles)};
@@ -474,7 +472,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_glass_morph(int operation, int cou
     if (count < 0) return nullptr;
     if (operation == 0) { input.resize(count); return input.data(); }
     if (operation != 1 || input.size() < 16 || input[5] < 0 ||
-        input.size() != 16 + input[5] * 7) return nullptr;
+        input.size() != 16 + input[5] * 8) return nullptr;
     peach_glass_morph_frame::update(input.data(), output);
     return output.data();
 }

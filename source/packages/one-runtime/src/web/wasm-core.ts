@@ -151,6 +151,38 @@ export async function linkWasmCore<P extends Painter>(
   let nestedHandler: NestedScrollHandler | null = null
   let frameListener: (() => void) | null = null
   let pendingImages = 0
+  const MAX_CONCURRENT_RESOURCE_LOADS = 6
+  let activeResourceLoads = 0
+  const queuedResourceLoads: Array<{ resource: number; url: string }> = []
+  let coreDestroyed = false
+  const drainResourceLoads = () => {
+    while (
+      !coreDestroyed &&
+      activeResourceLoads < MAX_CONCURRENT_RESOURCE_LOADS &&
+      queuedResourceLoads.length
+    ) {
+      const next = queuedResourceLoads.shift()!
+      activeResourceLoads++
+      const failed = () => {
+        if (!coreDestroyed) call('peach_web_resource', core, next.resource, 0, 0, 0, 0)
+      }
+      const loaded =
+        extension.loadImage?.(next.resource, next.url) ??
+        fetchImageBlob(next.url).then(async (blob) => {
+          if (coreDestroyed) return
+          if (extension.imageBytes && blob.type.split(';', 1)[0] === 'image/svg+xml') {
+            extension.imageBytes(next.resource, new Uint8Array(await blob.arrayBuffer()))
+          } else {
+            await extension.image(next.resource, await createImageBitmap(blob), next.url)
+          }
+        })
+      void loaded.catch(failed).finally(() => {
+        activeResourceLoads--
+        pendingImages = Math.max(0, pendingImages - 1)
+        drainResourceLoads()
+      })
+    }
+  }
   let responder: ((node: number, action: number, phase: number) => number) | null = null
   const bytes = () => new Uint8Array(buffer())
   const view = () => new DataView(buffer())
@@ -202,21 +234,11 @@ export async function linkWasmCore<P extends Painter>(
       nestedReply(view(), result, reply)
     },
     peach_web_load_resource(resource: number, pointer: number, length: number) {
+      if (coreDestroyed) return
       const url = decodeNativeText(bytes().subarray(pointer, pointer + length))
-      const failed = () => call('peach_web_resource', core, resource, 0, 0, 0, 0)
-      const loaded =
-        extension.loadImage?.(resource, url) ??
-        fetchImageBlob(url).then(async (blob) => {
-          if (extension.imageBytes && blob.type.split(';', 1)[0] === 'image/svg+xml') {
-            extension.imageBytes(resource, new Uint8Array(await blob.arrayBuffer()))
-          } else {
-            await extension.image(resource, await createImageBitmap(blob), url)
-          }
-        })
       pendingImages++
-      void loaded.catch(failed).finally(() => {
-        pendingImages--
-      })
+      queuedResourceLoads.push({ resource, url })
+      drainResourceLoads()
     },
   })
   buffer = linked.buffer
@@ -654,6 +676,8 @@ export async function linkWasmCore<P extends Painter>(
       ok('peach_core_frame', core, surface, timeMs)
     },
     destroy() {
+      coreDestroyed = true
+      pendingImages = Math.max(0, pendingImages - queuedResourceLoads.splice(0).length)
       call('peach_core_destroy', core)
       for (const slot of transfer) call('free', slot.pointer)
       call('free', eventBuffer)

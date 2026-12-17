@@ -221,9 +221,9 @@ void Interaction::activate(uint32_t entity, double width, double height, double 
   if (notify) notify();
 }
 
-bool Interaction::active() const {
+bool Interaction::hasCameraMotion() const {
   const std::lock_guard guard(lock_);
-  return !pointers_.empty() || !queue_.empty() || motion_.active();
+  return motion_.active();
 }
 
 bool Interaction::hasPendingInput() const {

@@ -20,7 +20,6 @@ type Media = Required<Pick<PeachCore, 'mediaMatch'>>
 type Handler = (event: Event) => void
 type Listener = Parameters<EventTarget['addEventListener']>[1]
 
-let core: Media | undefined
 const watched = new Set<MediaQueryList>()
 
 const simpleLengthMedia =
@@ -96,13 +95,15 @@ export class MediaQueryListEvent extends Event {
 
 export class MediaQueryList extends EventTarget {
   readonly media: string
+  #core: Media
   #query: Uint8Array
   #reported: boolean
   #handler: Handler | null = null
   #invoke = (event: Event) => this.#handler?.call(this, event)
 
-  constructor(query: string) {
+  constructor(query: string, core: Media) {
     super()
+    this.#core = core
     const parsed =
       parseSimpleMediaQuery(query) ??
       getRegisteredNativeCssCompiler()?.parseMediaQueryWithCssTree?.(query) ??
@@ -121,8 +122,7 @@ export class MediaQueryList extends EventTarget {
   }
 
   #evaluate() {
-    if (!core) throw new Error('matchMedia needs the native core')
-    return core.mediaMatch(this.#query)
+    return this.#core.mediaMatch(this.#query)
   }
 
   get onchange() {
@@ -166,8 +166,9 @@ export class MediaQueryList extends EventTarget {
     if (listener) this.removeEventListener('change', listener)
   }
 
-  // the environment changed: a list whose result flipped fires change
-  takeChange() {
+  // the window's environment changed: a list whose result flipped fires change
+  takeChange(core: Media) {
+    if (core !== this.#core) return
     const matches = this.#evaluate()
     if (matches === this.#reported) return
     this.#reported = matches
@@ -177,14 +178,10 @@ export class MediaQueryList extends EventTarget {
   }
 }
 
-export function installMatchMedia(media: Media) {
-  core = media
-}
-
-export function collectMediaChanges() {
+export function collectMediaChanges(core: Media) {
   const pending: [MediaQueryList, MediaQueryListEvent][] = []
   for (const list of watched) {
-    const event = list.takeChange()
+    const event = list.takeChange(core)
     if (event) pending.push([list, event])
   }
   return () => {
@@ -192,6 +189,7 @@ export function collectMediaChanges() {
   }
 }
 
-export function matchMedia(query: string) {
-  return new MediaQueryList(String(query))
+// a window's matchMedia evaluates against that window's core
+export function mediaMatcher(core: Media) {
+  return (query: string) => new MediaQueryList(String(query), core)
 }

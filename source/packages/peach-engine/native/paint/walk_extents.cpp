@@ -497,7 +497,7 @@ int nativePaintExtentParameters(int slot, double w, double h, bool subtree, doub
         if (w > 0 && h > 0) {
             const bool plainKind = ((node.kind == paintField("view") || node.kind == paintField("portal-view")) &&
                                      !clips && !(node.flags & kNodeTextContent)) || svg;
-            const bool boxEmpty = plainKind && !glass && !glow && !(pbits & kPolicyBackdropFilter) &&
+            const bool boxEmpty = plainKind && !glass && !glow && !(pbits & (kPolicyBackdropFilter | kPolicyCoreAnimationWarp)) &&
                 !(paintMode & 1) && !node.canvasOutline &&
                 (!(pbits & kPolicySkipFillEffect) || !paintStyleValue(slot,"_androidRipple").truthy()) &&
                 peach_style_store::boxPaintsAtMostFill(slot,slot,slot,slot,slot,
@@ -535,7 +535,7 @@ int nativePaintExtentParameters(int slot, double w, double h, bool subtree, doub
     }
     if (subtree && !contents && peach_style_store::transformActive(slot))
         flags |= kPaintExtentTransform;
-    if (contents || (w > 0 && h > 0 && !svg &&
+    if (contents || (w > 0 && h > 0 && !svg && !(pbits & kPolicyCoreAnimationWarp) &&
                     (!sfPtr || !paintStyleValue(slot,"_coreAnimationShadowPath").truthy()) && !glass)) flags |= kPaintExtentSizeFree;
     output[0] = own.left; output[1] = own.top; output[2] = own.right; output[3] = own.bottom;
     if (mirror >= 0) {

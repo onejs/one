@@ -1,4 +1,4 @@
-import{hdrFormat as s}from"./post.js";import{viewPointWGSL as l}from"./screenDepth.js";async function u(e,t,r,a,n){let i=e.createShaderModule({label:"scene volumetric fog",code:r+`
+import{hdrFormat as l}from"./post.js";import{viewPointWGSL as f}from"./screenDepth.js";async function g(e,t,r,a,n,o=l){let i=e.createShaderModule({label:"scene volumetric fog",code:r+`
 struct FogFrame {
   xy: vec4f,
   z: vec4f,
@@ -7,7 +7,7 @@ struct FogFrame {
 @group(3) @binding(0) var fogDepth: texture_depth_${t>1?"multisampled_":""}2d;
 @group(3) @binding(1) var<uniform> fog: FogFrame;
 
-${l}
+${f}
 
 fn phase(cosine: f32, g: f32) -> f32 {
   return (1.0 - g * g) / (4.0 * PI * pow(max(0.0001, 1.0 + g * g - 2.0 * g * cosine), 1.5));
@@ -90,4 +90,4 @@ fn scatter(pixel: vec4f, point: vec3f, ray: vec3f, g: f32) -> vec3f {
   }
   return vec4f(scattering, exp(-density * distance));
 }
-`}),o=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",multisampled:t>1}},{binding:1,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}}]});return{pipeline:await e.createRenderPipelineAsync({layout:e.createPipelineLayout({bindGroupLayouts:[a,e.createBindGroupLayout({entries:[]}),n,o]}),multisample:{count:t},vertex:{module:i,entryPoint:"depthClearVertex"},fragment:{module:i,entryPoint:"integrateFog",targets:[{format:s,blend:{color:{srcFactor:"one",dstFactor:"src-alpha"},alpha:{srcFactor:"zero",dstFactor:"one"}}}]}}),uniform:e.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST})}}export{u as volumetricFogGpu};
+`}),s=e.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",multisampled:t>1}},{binding:1,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}}]});return{pipeline:await e.createRenderPipelineAsync({layout:e.createPipelineLayout({bindGroupLayouts:[a,e.createBindGroupLayout({entries:[]}),n,s]}),multisample:{count:1},vertex:{module:i,entryPoint:"depthClearVertex"},fragment:{module:i,entryPoint:"integrateFog",targets:[{format:o,blend:{color:{srcFactor:"one",dstFactor:"src-alpha"},alpha:{srcFactor:"zero",dstFactor:"one"}}}]}}),uniform:e.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),resolved:!0}}export{g as volumetricFogGpu};

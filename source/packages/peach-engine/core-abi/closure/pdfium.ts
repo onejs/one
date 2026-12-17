@@ -42,13 +42,18 @@ export const pdfHostFlags = (native: string) => [
 
 // PDFium's upstream units as one static archive
 async function pdfiumArchive(slots: number): Promise<string> {
-  // runner-toolchain-platform: darwin
-  const sdk = execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], {
-    encoding: 'utf8',
-  }).trim()
-  const key = createHash('sha256')
+  const darwin = process.platform === 'darwin'
+  const hash = createHash('sha256')
+    .update(process.platform)
     .update(execFileSync('clang++', ['--version'], { encoding: 'utf8' }).split('\n')[0]!)
-    .update(readFileSync(join(sdk, 'SDKSettings.json')))
+  if (darwin) {
+    // runner-toolchain-platform: darwin
+    const sdk = execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], {
+      encoding: 'utf8',
+    }).trim()
+    hash.update(readFileSync(join(sdk, 'SDKSettings.json')))
+  }
+  const key = hash
     .update(readFileSync(upstreamManifests.pdfium))
     .update(readFileSync(fileURLToPath(import.meta.url)))
     .digest('hex')
@@ -60,7 +65,7 @@ async function pdfiumArchive(slots: number): Promise<string> {
     const objects = join(directory, 'objects')
     rmSync(objects, { recursive: true, force: true })
     mkdirSync(objects)
-    const units = upstreamUnits('pdfium', 'darwin').map((unit) => {
+    const units = upstreamUnits('pdfium', darwin ? 'darwin' : 'portable').map((unit) => {
       const object = join(objects, `${unit.library}-${unit.label}.o`)
       return {
         object,
@@ -88,14 +93,16 @@ async function pdfiumArchive(slots: number): Promise<string> {
     )
     const list = join(directory, 'objects.filelist')
     writeFileSync(list, units.map(({ object }) => object).join('\n') + '\n')
-    execFileSync('libtool', [
-      '-static',
-      '-no_warning_for_no_symbols',
-      '-o',
-      archive,
-      '-filelist',
-      list,
-    ])
+    if (darwin)
+      execFileSync('libtool', [
+        '-static',
+        '-no_warning_for_no_symbols',
+        '-o',
+        archive,
+        '-filelist',
+        list,
+      ])
+    else execFileSync('ar', ['rcs', archive, '@' + list])
     rmSync(objects, { recursive: true, force: true })
     rmSync(list)
     await fleet?.publish()
@@ -108,13 +115,26 @@ async function pdfiumArchive(slots: number): Promise<string> {
 export async function bundlePdfHost(objects: string[], bundle: string, slots: number) {
   const archive = await pdfiumArchive(slots)
   rmSync(bundle, { force: true })
+  if (process.platform === 'darwin') {
+    execFileSync('ld', [
+      '-r',
+      '-exported_symbol',
+      '_peach_pdf_*',
+      '-o',
+      bundle,
+      ...objects,
+      archive,
+    ])
+    return
+  }
+  // dissolve comdat groups so the bundle keeps its own copies once only peach_pdf_* stays global
   execFileSync('ld', [
     '-r',
-    '-exported_symbol',
-    '_peach_pdf_*',
+    '--force-group-allocation',
     '-o',
     bundle,
     ...objects,
     archive,
   ])
+  execFileSync('objcopy', ['--wildcard', '--keep-global-symbol=peach_pdf_*', bundle])
 }

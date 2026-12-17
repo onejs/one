@@ -671,11 +671,14 @@ export function libraryLookupDirectories(
   const directories = packageResolutionDirectories(
     join(packageRoot, 'scripts/build-cli.ts'),
     [...entries, 'esbuild'].sort(),
+    repositoryRoot,
   )
   if (compilerOverride === null) {
-    for (const directory of packageResolutionDirectories(compilerEntry, [
-      `@esbuild/${process.platform}-${process.arch}`,
-    ]))
+    for (const directory of packageResolutionDirectories(
+      compilerEntry,
+      [`@esbuild/${process.platform}-${process.arch}`],
+      repositoryRoot,
+    ))
       directories.add(directory)
   }
   return directories
@@ -708,7 +711,7 @@ export function captureResolutionInputs(
 ) {
   directory = resolve(directory)
   if (directory in snapshot.directories || shared?.directories.has(directory)) return
-  const checkout = identityRoot && resolve(identityRoot)
+  const checkout = identityRoot ? resolve(identityRoot) : repositoryRoot
   const candidate = statSync(directory, { throwIfNoEntry: false })
   if (candidate?.isFile()) {
     if (!(directory in snapshot.inputs) && !shared?.files.has(directory)) {
@@ -719,7 +722,7 @@ export function captureResolutionInputs(
     directory = dirname(directory)
   } else {
     const digest = candidate?.isDirectory()
-      ? directoryHash(directory, packageRoot, checkout)
+      ? directoryHash(directory, packageRoot, identityRoot)
       : null
     snapshot.directories[directory] = digest
     shared?.directories.add(directory)

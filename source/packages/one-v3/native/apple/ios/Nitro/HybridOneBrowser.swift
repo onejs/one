@@ -11,8 +11,7 @@ final class HybridOneBrowser: HybridOneBrowserSpec {
   private let delegate = HybridOneBrowserDelegate()
   private var safari: SFSafariViewController?
   private var browserPromise: Promise<BrowserResult>?
-  private var authSession: ASWebAuthenticationSession?
-  private var authPromise: Promise<BrowserAuthResult>?
+  private var auth: (session: ASWebAuthenticationSession?, promise: Promise<BrowserAuthResult>)?
 
   override init() {
     super.init()
@@ -146,20 +145,19 @@ final class HybridOneBrowser: HybridOneBrowserSpec {
     guard let url = Self.url(urlString) else { return Self.rejected("Browser.openAuthSession") }
     let promise = Promise<BrowserAuthResult>()
     DispatchQueue.main.async {
-      if self.authSession != nil {
+      if self.auth != nil {
         promise.resolve(withResult: Self.authResult(.locked))
         return
       }
       let completion: (URL?, Error?) -> Void = { [weak self] callbackURL, _ in
-        guard let self else { return }
-        let authPromise = self.authPromise
-        self.authSession = nil
-        self.authPromise = nil
-        guard let authPromise else { return }
-        if let callbackURL {
-          authPromise.resolve(withResult: Self.authResult(.success, url: callbackURL.absoluteString))
-        } else {
-          authPromise.resolve(withResult: Self.authResult(.cancel))
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.auth?.promise === promise else { return }
+          self.auth = nil
+          if let callbackURL {
+            promise.resolve(withResult: Self.authResult(.success, url: callbackURL.absoluteString))
+          } else {
+            promise.resolve(withResult: Self.authResult(.cancel))
+          }
         }
       }
 
@@ -188,14 +186,18 @@ final class HybridOneBrowser: HybridOneBrowserSpec {
         session.prefersEphemeralWebBrowserSession = true
       }
       session.presentationContextProvider = self.delegate
-      self.authSession = session
-      self.authPromise = promise
-      if !session.start() {
-        self.authSession = nil
-        self.authPromise = nil
-        promise.reject(
-          withError: oneNativeError(
-            "E_BROWSER_START", "Browser.openAuthSession: the auth session could not start."))
+      // cancellation during start can leave the system browser presenting after dismissal.
+      self.auth = (nil, promise)
+      DispatchQueue.main.async {
+        guard self.auth?.promise === promise else { return }
+        if session.start() {
+          self.auth = (session, promise)
+        } else {
+          self.auth = nil
+          promise.reject(
+            withError: oneNativeError(
+              "E_BROWSER_START", "Browser.openAuthSession: the auth session could not start."))
+        }
       }
     }
     return promise
@@ -203,15 +205,10 @@ final class HybridOneBrowser: HybridOneBrowserSpec {
 
   func dismissAuthSession() throws {
     DispatchQueue.main.async {
-      self.authSession?.cancel()
-      self.authSession = nil
-      if let authPromise = self.authPromise {
-        // canceling while the consent alert is up does not reliably run the
-        // completion handler, so the pending auth promise settles here.
-        // dismiss, not cancel: the close was programmatic.
-        self.authPromise = nil
-        authPromise.resolve(withResult: Self.authResult(.dismiss))
-      }
+      guard let auth = self.auth else { return }
+      self.auth = nil
+      auth.session?.cancel()
+      auth.promise.resolve(withResult: Self.authResult(.dismiss))
     }
   }
 

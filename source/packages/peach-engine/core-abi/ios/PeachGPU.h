@@ -1,5 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <JavaScriptCore/JSObjectRef.h>
+#import <IOSurface/IOSurfaceRef.h>
+@protocol MTLSharedEvent;
 #include "../../native/core/peach_core.h"
 #include <unordered_map>
 #include <unordered_set>
@@ -57,12 +59,13 @@ struct PeachBackdropOrder {
 - (BOOL)shaderBind:(peach_node)node offset:(uint32_t)offset value:(uint64_t)value components:(uint32_t)components;
 - (void)shaderAnimation:(peach_node)node active:(BOOL)active;
 - (void)skinRipple:(UIView*)root source:(NSString*)source duration:(double)duration;
-// copies `target`'s own subtree, never what is behind it.
-- (JSValueRef)captureLayer:(CALayer*)target
-                 localRect:(CGRect)localRect
-                    window:(UIWindow*)window
-              maxDimension:(double)maxDimension
-                   context:(JSContextRef)context;
+// copies `target`'s own subtree, never what is behind it, and draws it off main. once started,
+// `done` runs on main with the pixels and their window bounds, or a null surface.
+- (BOOL)captureLayer:(CALayer*)target
+           localRect:(CGRect)localRect
+              window:(UIWindow*)window
+        maxDimension:(double)maxDimension
+                done:(void (^)(IOSurfaceRef surface, id<MTLSharedEvent> event, uint64_t value, CGRect bounds))done;
 - (JSObjectRef)gpuAPI:(JSGlobalContextRef)context post:(void (^)(void (^task)(void)))post;
 - (JSValueRef)worldRenderer:(JSContextRef)context core:(peach_core*)core node:(peach_node)node
     scale:(double)scale world:(peach_world*)world

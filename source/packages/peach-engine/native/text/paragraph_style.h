@@ -21,6 +21,7 @@ struct TextPlatform {
 };
 
 TextPlatform textPlatform();
+peach_paragraph_program::ParagraphStyle rasterStyle();
 #ifdef PEACH_GUEST
 double setDetachedTextScale(double scale);
 #endif

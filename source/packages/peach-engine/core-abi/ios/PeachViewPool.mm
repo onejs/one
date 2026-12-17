@@ -2,6 +2,7 @@
 #import "PeachAccessibility.h"
 #import "PeachLayerStyle.h"
 #import <objc/runtime.h>
+#include <algorithm>
 #include <unordered_map>
 
 BOOL PeachIsHitView(UIView* view) {
@@ -45,6 +46,35 @@ BOOL PeachIsHitView(UIView* view) {
   }
   if (self.isAccessibilityElement) return @[];
   return super.accessibilityElements ?: PeachAccessibilityChildren(self);
+}
+// a grid's aria-rowcount and aria-colcount, and a cell's aria-rowindex and aria-colindex
+- (peach_accessibility_record)peachGridRecord {
+  peach_accessibility_record record{};
+  if (self.hitLifetime) peach_accessibility_read(self.hitCore, self.peachNode, &record);
+  return record;
+}
+- (NSUInteger)accessibilityRowCount { return std::max(self.peachGridRecord.row_count, 0); }
+- (NSUInteger)accessibilityColumnCount { return std::max(self.peachGridRecord.column_count, 0); }
+- (NSRange)accessibilityRowRange {
+  const uint32_t row = self.peachGridRecord.row_index;
+  return row ? NSMakeRange(row - 1, 1) : NSMakeRange(NSNotFound, 0);
+}
+- (NSRange)accessibilityColumnRange {
+  const uint32_t column = self.peachGridRecord.column_index;
+  return column ? NSMakeRange(column - 1, 1) : NSMakeRange(NSNotFound, 0);
+}
+- (id<UIAccessibilityContainerDataTableCell>)accessibilityDataTableCellElementForRow:(NSUInteger)row
+                                                                              column:(NSUInteger)column {
+  for (UIView* child in self.subviews) {
+    if (![child isKindOfClass:PeachBoxView.class]) continue;
+    PeachBoxView* box = static_cast<PeachBoxView*>(child);
+    const auto record = box.peachGridRecord;
+    if (record.row_index == row + 1 && record.column_index == column + 1) return box;
+    // a nested grid answers for its own cells
+    if (record.row_count || record.column_count) continue;
+    if (id cell = [box accessibilityDataTableCellElementForRow:row column:column]) return cell;
+  }
+  return nil;
 }
 - (BOOL)accessibilityActivate {
   return (self.performAccessibilityAction && self.performAccessibilityAction(PEACH_ACCESSIBILITY_ACTION_ACTIVATE)) ||

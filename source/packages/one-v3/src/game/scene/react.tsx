@@ -151,14 +151,18 @@ export function View({
     const resize = () => {
       const cssW = element.clientWidth || globalThis.innerWidth || 1
       const cssH = element.clientHeight || globalThis.innerHeight || 1
-      const sized = computeBackingSize(
-        cssW,
-        cssH,
-        globalThis.devicePixelRatio || 1,
-        qualityRef.current,
-      )
+      const hostDpr = globalThis.devicePixelRatio || 1
+      const renderDpr: unknown = Reflect.get(globalThis, '__peachRenderDpr')
+      const displayDpr =
+        typeof renderDpr === 'number' && renderDpr > 0
+          ? Math.min(hostDpr, renderDpr)
+          : hostDpr
+      const sized = computeBackingSize(cssW, cssH, displayDpr, qualityRef.current)
       if (element.width !== sized.width) element.width = sized.width
       if (element.height !== sized.height) element.height = sized.height
+      const resized =
+        backingRef.current.width !== sized.width ||
+        backingRef.current.height !== sized.height
       backingRef.current = {
         width: sized.width,
         height: sized.height,
@@ -167,7 +171,7 @@ export function View({
         dpr: sized.dpr,
         renderScale: sized.renderScale,
       }
-      if (nativeSceneRef.current && rendererRef.current) {
+      if (resized && nativeSceneRef.current && rendererRef.current) {
         nativeSceneRef.current(
           0,
           sized.width,

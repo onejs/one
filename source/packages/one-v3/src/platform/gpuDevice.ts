@@ -10,7 +10,14 @@ export function gpuDevice(gpu: GPU) {
         shared = undefined
         return undefined
       }
-      const device = await adapter.requestDevice()
+      const requiredFeatures: GPUFeatureName[] = adapter.features.has(
+        'rg11b10ufloat-renderable',
+      )
+        ? ['rg11b10ufloat-renderable']
+        : []
+      const device = await adapter.requestDevice(
+        requiredFeatures.length ? { requiredFeatures } : undefined,
+      )
       void device.lost.then(() => {
         shared = undefined
       })

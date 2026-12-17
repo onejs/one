@@ -914,7 +914,7 @@ bool tableSelfLive(const TableRaster& table, int slot) {
              (slot < static_cast<int>(shadows.size()) &&
               std::any_of(shadows[slot].begin(), shadows[slot].end(),
                           [](const ShadowOp& op) { return op.kind >= kShadowContentLayer; })));
-    return peach_paint::nodeFacts(slot).noteScale == peach_paint::CanvasNoteScale::anchor ||
+    return peach_paint::nodeFacts(slot).noteScale != peach_paint::CanvasNoteScale::none ||
            mirrorChildren(slot) || peach_paint::surfaceFrameDraws(slot) || doubles(slot)[kScrollX] != 0 ||
            (i[kFlags] & (kStickyHeader | kPresentedBox | kZDynamic)) ||
            (bits & (kPaintMaterial | kPaintBlendLayer | kPaintMixBlend |
@@ -1363,21 +1363,20 @@ bool walkStretched(Walk& walk, int slot, double x, double y, double w, double h,
 bool walkDisplaced(Walk& walk, int slot, double x, double y, double w, double h, double childX,
                    double childY, double txOffX, double txOffY, const Clip* clip, double pathGen) {
     if (!peach_paint::nodeFacts(slot).displaced) return false;
+    double v[13];
+    if (!peach_glass_author::displacement(slot, w, h, v)) return false;
     walk.unrecorded++;
     if (scrollAbort(kStripAbortVolatile) || w <= 0 || h <= 0) return true;
-    double v[13];
-    peach_glass_author::displacement(slot, v);
     SkSurface* parent = walk.canvas->getSurface();
     // as the stretch, a surface the device cannot give draws the children plainly
     peach_uikit_glass::SdfDisplacementDraw scope(
         parent ? parent : walk.surface, w, h, walk.dpr,
         v[0], v[1], v[2], v[3], v[5], v[6], v[7], v[8], v[12]);
-    if (scope.prepare(x, y, walk.dpr) != 0) return false;
-    SkCanvas* offscreen = scope.canvas();
+    SkCanvas* offscreen = scope.prepare(x, y, walk.dpr);
+    if (!offscreen) return false;
     glassPrograms.pushCaptureSpace(walk.canvas, offscreen, false);
     walkOffscreen(walk, slot, offscreen, childX, childY, txOffX, txOffY, clip, pathGen);
     glassPrograms.popCaptureSpace();
-    scope.restore();
     float uniforms[13];
     for (int i = 0; i < 13; ++i) uniforms[i] = static_cast<float>(v[i]);
     scope.draw(walk.canvas, uniforms);
@@ -1919,8 +1918,8 @@ void peach::scroll::setIndicatorPromoted(int slot, bool promoted) {
     if (s.drawnAlpha > 0) peach_paint::retainedChanged(slot);
 }
 
-void peach::scroll::advanceChrome(double now, double frameMs, const ChromeDamage& damage,
-                                  const ChromeIndicator& indicator) {
+void peach::scroll::advanceIndicators(double now, const ChromeDamage& damage,
+                                      const ChromeIndicator& indicator) {
     static std::vector<int32_t> snapshot;
     snapshot = liveIndicators;
     for (const int32_t slot : snapshot) {
@@ -1947,6 +1946,11 @@ void peach::scroll::advanceChrome(double now, double frameMs, const ChromeDamage
         const auto& state = scrollIndicators[slot];
         return !state.track || (state.opacity <= 0 && !indicatorAnimating(state, now));
     }), liveIndicators.end());
+}
+
+void peach::scroll::advanceChrome(double now, double frameMs, const ChromeDamage& damage,
+                                  const ChromeIndicator& indicator) {
+    advanceIndicators(now, damage, indicator);
     peach_paint::advanceRefreshPaint(now, damage);
     peach_activity_indicator::advancePaint(frameMs, [&](int slot) { damage(slot, peach_damage::kFullDamage); });
 }

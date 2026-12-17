@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace peach::image {
 
@@ -31,7 +32,24 @@ inline void textureMips(const uint8_t* pixels, int width, int height, uint8_t* o
     for (int y = 0; y < h; ++y) {
       const uint8_t* a = pixels + 2 * y * stride;
       const uint8_t* b = height == 1 ? a : a + stride;
-      for (int x = 0; x < w; ++x) {
+      int x = 0;
+      // widen before summing so all four samples round only once.
+      using Row = uint8_t __attribute__((vector_size(16)));
+      using Pair = uint8_t __attribute__((vector_size(8)));
+      using Sum = uint16_t __attribute__((vector_size(16)));
+      const auto pairs = [](const uint8_t* row) {
+        Row p;
+        std::memcpy(&p, row, sizeof(p));
+        return __builtin_convertvector(__builtin_shufflevector(p, p, 0, 1, 2, 3, 8, 9, 10, 11), Sum) +
+               __builtin_convertvector(__builtin_shufflevector(p, p, 4, 5, 6, 7, 12, 13, 14, 15), Sum);
+      };
+      for (; x + 2 <= w; x += 2) {
+        const Sum sum = pairs(a + x * 8) + pairs(b + x * 8);
+        const Pair rgba = __builtin_convertvector((sum + 2) >> 2, Pair);
+        std::memcpy(out, &rgba, sizeof(rgba));
+        out += sizeof(rgba);
+      }
+      for (; x < w; ++x) {
         const size_t left = size_t(x) * 8;
         for (int c = 0; c < 4; ++c) {
           const size_t i = left + c;

@@ -3,15 +3,21 @@
 
 #include "../fatal.h"
 #include "paint_values.h"
+#include "include/core/SkBlurTypes.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkData.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
+#include "include/core/SkMaskFilter.h"
+#include "include/core/SkPath.h"
 #include "include/core/SkVertices.h"
 #include "include/effects/SkRuntimeEffect.h"
 #include "src/core/SkBase64.h"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <limits>
 
 namespace peach_core_animation_warp {
@@ -71,6 +77,109 @@ half4 main(float2 p) {
     return builder.makeShader();
 }
 
+// ios 27 curls the bottom right corner around a moving diagonal cylinder.
+// its radius and travel fit projected texture coordinates from 80x62 through
+// 360x736 point sheets. each strip runs along a generator of the cylinder.
+struct Curl {
+    static constexpr double radius = 160, rear = 141;
+    static constexpr double fold = 1.5707963267948966 * radius, arc = fold + 1.5707963267948966 * rear;
+    double nx, ny, span, lift;
+
+    Curl(double p, double w, double h) {
+        const double angle = 0.7853981633974483 * std::exp(-1.23 * p);
+        nx = std::sin(angle);
+        ny = std::cos(angle);
+        span = w * nx + h * ny;
+        const double remaining = 1 - p;
+        lift = p * radius - remaining * span + 32 * remaining * remaining * remaining + 6 * p * remaining;
+    }
+
+    static double bend(double d) {
+        if (d > arc) return 2 * d - arc - radius + rear;
+        if (d > fold) return d - radius + rear * (1 - std::cos((d - fold) / rear));
+        return d <= 0 ? 0 : d - radius * std::sin(d / radius);
+    }
+
+    // the bend is convex, so the farthest left and top lie at corners.
+    std::array<double, 4> outsets(double w, double h) const {
+        const double pad = 0.175 * radius * (1 - std::cos(std::min(fold, lift + span) / radius));
+        const double corner = bend(lift + span);
+        return {pad + std::max(nx * bend(lift + ny * h), nx * corner - w),
+                pad + std::max(ny * bend(lift + nx * w), ny * corner - h),
+                pad, pad};
+    }
+};
+
+inline void curl(SkCanvas* canvas, const sk_sp<SkImage>& image, double p,
+                 double x, double y, double w, double h, double density, double left, double top) {
+    if (!(w > 0 && h > 0)) return;
+    const auto [nx, ny, span, lift] = Curl(p, w, h);
+    constexpr double fold = Curl::fold, arc = Curl::arc;
+    const double alpha = std::min(1.0, (1 - p) / 0.15);
+    const auto texture = image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp, kLinear);
+    SkPath front;
+    for (bool back : {false, true}) {
+        const double start = back ? std::max(lift, fold) : lift;
+        const double end = back ? lift + span : std::min(lift + span, fold);
+        if (end <= start) continue;
+        constexpr int steps = 32;
+        std::array<double, steps + 5> cuts{start, end};
+        int count = 2;
+        const auto cut = [&](double d) {
+            if (d > start && d < end) cuts[count++] = d;
+        };
+        cut(lift + nx * w);
+        cut(lift + ny * h);
+        for (int i = 0; i <= steps; ++i) cut((back ? fold : 0) + i * (back ? arc - fold : fold) / steps);
+        std::sort(cuts.begin(), cuts.begin() + count);
+
+        SkVertices::Builder strip(SkVertices::kTriangleStrip_VertexMode, count * 2, 0,
+                SkVertices::kHasTexCoords_BuilderFlag | SkVertices::kHasColors_BuilderFlag);
+        std::array<SkPoint, 2 * (steps + 5)> shadow, penumbra, outline;
+        const double height = Curl::radius * (1 - std::cos(std::max(0.0, end) / Curl::radius));
+        for (int i = 0; i < count; ++i) {
+            const double d = cuts[i], along = d - lift;
+            const double t = back ? 1.5707963267948966 + (std::min(d, arc) - fold) / Curl::rear
+                                  : std::max(0.0, d) / Curl::radius;
+            const double bend = Curl::bend(d);
+            const double cosT = std::cos(t);
+            const int white = std::lround(255 * std::min(1.0, 0.27 + 0.89 * std::abs(cosT)));
+            for (int side = 0; side < 2; ++side) {
+                const int k = i * 2 + side;
+                const double u = side ? std::min(w, along / nx) : std::max(0.0, (along - h * ny) / nx);
+                const double v = (along - nx * u) / ny;
+                strip.positions()[k].set(x + u - nx * bend, y + v - ny * bend);
+                strip.texCoords()[k].set((x + u) * density - left, (y + v) * density - top);
+                const int edge = side ? 2 * count - 1 - i : i;
+                const double z = back ? 0 : Curl::radius * (1 - cosT);
+                const auto pos = strip.positions()[k];
+                outline[edge] = pos;
+                shadow[edge].set(pos.x() + nx * z * 0.06, pos.y() + ny * z * 0.09);
+                penumbra[edge].set(x + u + (u / w - 0.5) * z * 0.35,
+                                  y + v + (v / h - 0.5) * z * 0.35);
+                strip.colors()[k] = back ? SkColorSetARGB(223, white, white, white) : SK_ColorWHITE;
+            }
+        }
+        const auto points = static_cast<size_t>(2 * count);
+        if (!back) front = SkPath::Polygon({outline.data(), points}, true);
+        if (back || height > 0) {
+            SkPaint shade;
+            shade.setAlphaf((back ? 0.8 : 0.60) * alpha);
+            shade.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, back ? 20 : height * 0.14));
+            canvas->save();
+            // the underside casts onto the face, which casts onto the underlying page.
+            canvas->clipPath(back ? front : SkPath::Polygon({penumbra.data(), points}, true));
+            canvas->drawPath(SkPath::Polygon({shadow.data(), points}, true), shade);
+            canvas->restore();
+        }
+
+        SkPaint paint;
+        paint.setAlphaf(alpha);
+        paint.setShader(texture);
+        canvas->drawVertices(strip.detach(), back ? SkBlendMode::kDstOver : SkBlendMode::kSrc, paint);
+    }
+}
+
 inline void draw(SkCanvas* canvas, const sk_sp<SkImage>& image, const peach_paint::PaintValue& warp,
                  double x, double y, double w, double h, double density, double left, double top) {
     const auto& kind = warp.get("kind").text;
@@ -79,6 +188,8 @@ inline void draw(SkCanvas* canvas, const sk_sp<SkImage>& image, const peach_pain
                                                       w * density, h * density),
                               SkRect::MakeXYWH(x, y, w, h), kLinear, nullptr,
                               SkCanvas::kFast_SrcRectConstraint);
+    } else if (kind == "pageCurl") {
+        curl(canvas, image, warp.get("progress").number, x, y, w, h, density, left, top);
     } else if (kind == "mesh") {
         const auto& vertices = warp.get("vertices").elements;
         const auto& faces = warp.get("indices").elements;

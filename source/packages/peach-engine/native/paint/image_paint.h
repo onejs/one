@@ -23,6 +23,7 @@
 // immediate draw and a slot's record both draw them here.
 namespace peach_image_paint {
 void observeRetirement();
+sk_sp<SkShader> tiledImageShader(SkImage* image, SkSize size, const SkRect& tile, SkPoint origin);
 int drawEmbedded(int slot, SkCanvas* canvas, SkSurface* surface, double x, double y,
                  double w, double h, int mode, double horizontal, double vertical, bool recording, double dpr);
 
@@ -39,7 +40,7 @@ enum Lane {
     kAlpha = 29,          // the load fade
     kTint = 30,           // SrcIn tint rgba, alpha below 0 for none
     kMultiplier = 34,     // a native color multiplier's rgb
-    kSampling = 37,       // 0 automatic, 1 linear, 2 nearest, 3 nearest magnification
+    kSampling = 37,       // 0 automatic, 1 linear, 2 nearest, 3 nearest magnification, 4 nearest minification, 5/6 trilinear
     kPending = 38,        // device scale a recording's replay applies, else 1
     kDpr = 39,
     kWireInk = 40,
@@ -112,6 +113,9 @@ enum Flag {
 };
 
 inline constexpr int kNearestMagnification = 3;
+inline constexpr int kNearestMinification = 4;
+inline constexpr int kTrilinear = 5;
+inline constexpr int kTrilinearNearest = 6;
 
 // what the draw sampled with; kSampleNone drew nothing
 enum Sampling {
@@ -158,6 +162,10 @@ sk_sp<SkImage> encodedPictureImage(const void* bytes, size_t length);
 // and never larger than the device pixels it draws into
 sk_sp<SkImage> encodedCanvasImage(const void* bytes, size_t length, SkISize drawn);
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+// a picture's encoded image as a compositor frame draws it: GPU pixels decoded
+// off this thread, or null with `pending` set while that decode runs.
+sk_sp<SkImage> compositorPictureImage(const void* bytes, size_t length, int waitingSlot,
+                                      bool& pending);
 struct SharedPictureImage;
 struct PictureVariant;
 // a picture's large encoded images as a remote viewer receives them: each is a

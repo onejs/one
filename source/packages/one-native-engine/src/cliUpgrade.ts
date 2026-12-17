@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:
 import { basename, dirname, join, resolve } from 'node:path'
 import { bunExecutable } from '@one/bundler/bun-process'
 
-const DEFAULT_CLI_ORIGIN = 'https://r2.rnxsim.com/one-cli'
+const DEFAULT_CLI_ORIGIN = 'https://r2.peachsim.com/one-cli'
 const VERSION_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/
 const SHA256_PATTERN = /^[a-f0-9]{64}$/
 const CHANNELS = new Set(['preview', 'latest'])

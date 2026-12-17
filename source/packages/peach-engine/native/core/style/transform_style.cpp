@@ -1414,6 +1414,7 @@ bool transformMayLeavePlane(int slot) {
 }
 
 bool transformSamplesTextBacking(int slot, bool swift) {
+  if (swift && !flexTransforms.empty() && flexTransforms.contains(slot)) return true;
   const auto& ops = recordForRead(slot).ops;
   for (const auto& op : ops) {
     if (swift && isScaleKey(op.keyKind) &&
@@ -1507,6 +1508,7 @@ extern "C" void peach_transform_read_origin(
 }
 
 bool peach_style_store::transformGeometrySizes(int slot) {
+  if (!flexTransforms.empty() && flexTransforms.contains(slot)) return true;
   for (const auto& op : recordForRead(slot).ops) {
     if (op.keyKind < 3 || op.keyKind > kTKeyMatrix) continue;
     if (op.keyKind == kTKeyMatrix) return true;

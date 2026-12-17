@@ -289,6 +289,10 @@ const manifest = {
   globals: sorted([
     ...builtins.names,
     ...installed(runtime + 'web/dom-window.ts', 'window', ['assign', 'defineProperties']),
+    ...installed(runtime + 'web/dom-window.ts', 'ownWindow', [
+      'assign',
+      'defineProperties',
+    ]),
     ...installed(web + 'dom-storage.ts', 'globalThis', ['defineProperties']),
     ...Object.keys(EVENT_CLASSES),
   ]),

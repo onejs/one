@@ -961,9 +961,12 @@ static int peach_synchronous_child(int root, int after) {
 // the cleared raster surface a synchronous element draws into, as one
 // reference the caller adopts; null when it cannot be allocated
 static SkSurface* peach_synchronous_surface(
-    int width, int height, double scale, int opaque) {
-  const auto info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
-      kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
+    int width, int height, double scale, int opaque,
+    peach_render::RasterColorMode mode = peach_render::RasterColorMode::nonLinear) {
+  const bool extended = mode == peach_render::RasterColorMode::extendedLinear;
+  const auto info = SkImageInfo::Make(width, height, extended ? kRGBA_F16_SkColorType : kRGBA_8888_SkColorType,
+      kPremul_SkAlphaType, mode == peach_render::RasterColorMode::nonLinear
+          ? SkColorSpace::MakeSRGB() : SkColorSpace::MakeSRGBLinear());
   auto surface = SkSurfaces::Raster(info);
   if (!surface) return nullptr;
   auto* canvas = surface->getCanvas();
@@ -1122,8 +1125,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE double peach_surface_render_pass(int pass, doubl
 }
 
 namespace {
-peach_status readRaster(SkSurface& surface, peach_render::Raster& out) {
-  const auto info = surface.imageInfo();
+peach_status readRaster(SkSurface& surface, peach_render::Raster& out,
+                        peach_render::RasterColorMode mode = peach_render::RasterColorMode::nonLinear) {
+  // ImageRenderer's eight-bit linear output stores sRGB bytes tagged as linear.
+  const auto info = mode == peach_render::RasterColorMode::linear
+      ? surface.imageInfo().makeColorSpace(SkColorSpace::MakeSRGB()) : surface.imageInfo();
   out.pixels.resize(info.computeMinByteSize());
   if (!surface.readPixels(info, out.pixels.data(), info.minRowBytes(), 0, 0)) {
     out = {};
@@ -1171,15 +1177,16 @@ void paintChildren(SkSurface& surface, SkCanvas& canvas, int root, double scale,
 }
 
 peach_status peach_render::rasterizeChildren(int root, double scale, bool opaque,
-                                            double fontProvider, Raster& out) {
+                                            double fontProvider, Raster& out, RasterColorMode mode) {
   out = {};
   const auto size = synchronousLayout(root, scale);
   if (!size[3]) return PEACH_OK;
   if (size[3] != 1) return PEACH_E_SCHEMA;
-  sk_sp<SkSurface> surface(peach_synchronous_surface(size[0], size[1], scale, opaque));
+  if (mode == RasterColorMode::extendedLinear && size[0] * size[1] > 0xfffffff) return PEACH_E_SCHEMA;
+  sk_sp<SkSurface> surface(peach_synchronous_surface(size[0], size[1], scale, opaque, mode));
   if (!surface) return PEACH_E_STATE;
   paintChildren(*surface, *surface->getCanvas(), root, scale, fontProvider, 0);
-  return readRaster(*surface, out);
+  return readRaster(*surface, out, mode);
 }
 
 peach_status peach_render::recordChildren(int root, double scale, double fontProvider,

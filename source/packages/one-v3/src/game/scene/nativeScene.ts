@@ -258,12 +258,17 @@ export function updateSceneLabels(
   native: WorldInput,
   previous: Map<number, string>,
 ): Map<number, string> {
+  let count = 0
+  let changed = false
+  for (const row of world.query(Accessible, Pickable)) {
+    count++
+    if (previous.get(row.id) !== row.get(Accessible).label) {
+      changed = true
+      break
+    }
+  }
+  if (!changed && count === previous.size) return previous
   const next = collectAccessibleLabels(world)
-  if (
-    next.size === previous.size &&
-    !Array.from(next).some(([id, label]) => previous.get(id) !== label)
-  )
-    return previous
   native(5, Array.from(next))
   return next
 }

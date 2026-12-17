@@ -637,6 +637,7 @@ struct GraphiteDeviceContext {
     sk_sp<GraphiteImageProvider> imageProvider;
     GraphiteStatsCounters counters;
     GraphiteProfileMaxima profileMaxima;
+    bool reuseGlassFields = false;
     bool profileMeasurementActive = false;
     bool destroyed = false;
     bool recordingInFlight = false;
@@ -652,6 +653,13 @@ struct GraphiteDeviceContext {
     wgpu::Texture warmSampledTexture;
     wgpu::TextureView warmSampledView;
     wgpu::Sampler warmSampler;
+    struct WarmAttachment {
+        wgpu::TextureFormat format = wgpu::TextureFormat::Undefined;
+        uint32_t sampleCount = 0;
+        wgpu::Texture texture;
+        wgpu::TextureView view;
+    };
+    std::vector<WarmAttachment> warmAttachments;
     struct FrameBacking {
         wgpu::Texture texture;
         uint32_t width = 0;
@@ -712,6 +720,10 @@ struct GraphiteDeviceContext {
         warmSampledView = nullptr;
         warmSampledTexture = nullptr;
         warmSampler = nullptr;
+        for (auto& entry : warmAttachments) {
+            if (entry.texture) entry.texture.Destroy();
+        }
+        warmAttachments.clear();
         for (auto& backing : frameBackings) {
             backing.reset();
         }
@@ -1015,6 +1027,26 @@ struct GraphiteDeviceContext {
         }
 
         wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
+        auto warmAttachmentView = [&](wgpu::TextureFormat format,
+                                      uint32_t sampleCount) -> wgpu::TextureView {
+            for (const auto& entry : warmAttachments) {
+                if (entry.format == format && entry.sampleCount == sampleCount) {
+                    return entry.view;
+                }
+            }
+            wgpu::TextureDescriptor desc;
+            desc.size = {1, 1, 1};
+            desc.format = format;
+            desc.sampleCount = sampleCount;
+            desc.usage = wgpu::TextureUsage::RenderAttachment;
+            wgpu::Texture texture = device.CreateTexture(&desc);
+            wgpu::TextureView view = texture ? texture.CreateView() : nullptr;
+            if (!view) {
+                return nullptr;
+            }
+            warmAttachments.push_back({format, sampleCount, std::move(texture), view});
+            return view;
+        };
         std::vector<bool> warmed(records.size(), false);
         for (size_t index = 0; index < records.size(); ++index) {
             if (warmed[index]) {
@@ -1030,40 +1062,27 @@ struct GraphiteDeviceContext {
             if (colorFormat == wgpu::TextureFormat::Undefined || !samples) {
                 return -1;
             }
-            wgpu::TextureDescriptor colorDesc;
-            colorDesc.size = {1, 1, 1};
-            colorDesc.format = colorFormat;
-            colorDesc.sampleCount = samples;
-            colorDesc.usage = wgpu::TextureUsage::RenderAttachment;
-            wgpu::Texture color = device.CreateTexture(&colorDesc);
-            wgpu::TextureView colorView = color.CreateView();
-            wgpu::Texture resolve;
+            wgpu::TextureView colorView = warmAttachmentView(colorFormat, samples);
             wgpu::TextureView resolveView;
-            if (desc.fColorResolveAttachment.fFormat !=
-                skgpu::graphite::TextureFormat::kUnsupported) {
-                colorDesc.sampleCount = 1;
-                colorDesc.format = skgpu::graphite::TextureFormatToDawnFormat(
-                        desc.fColorResolveAttachment.fFormat);
-                resolve = device.CreateTexture(&colorDesc);
-                resolveView = resolve.CreateView();
+            const bool hasResolve = desc.fColorResolveAttachment.fFormat !=
+                                    skgpu::graphite::TextureFormat::kUnsupported;
+            if (hasResolve) {
+                resolveView = warmAttachmentView(
+                        skgpu::graphite::TextureFormatToDawnFormat(
+                                desc.fColorResolveAttachment.fFormat),
+                        1);
             }
             wgpu::RenderPassColorAttachment colorAttachment;
             colorAttachment.view = colorView;
             colorAttachment.resolveTarget = resolveView;
             colorAttachment.loadOp = wgpu::LoadOp::Clear;
             colorAttachment.storeOp = wgpu::StoreOp::Discard;
-            wgpu::Texture depth;
             wgpu::TextureView depthView;
             wgpu::RenderPassDepthStencilAttachment depthAttachment;
-            if (desc.fDepthStencilAttachment.fFormat !=
-                skgpu::graphite::TextureFormat::kUnsupported) {
-                wgpu::TextureDescriptor depthDesc;
-                depthDesc.size = {1, 1, 1};
-                depthDesc.format = depthFormat;
-                depthDesc.sampleCount = samples;
-                depthDesc.usage = wgpu::TextureUsage::RenderAttachment;
-                depth = device.CreateTexture(&depthDesc);
-                depthView = depth.CreateView();
+            const bool hasDepth = desc.fDepthStencilAttachment.fFormat !=
+                                  skgpu::graphite::TextureFormat::kUnsupported;
+            if (hasDepth) {
+                depthView = warmAttachmentView(depthFormat, samples);
                 depthAttachment.view = depthView;
                 if (skgpu::graphite::TextureFormatHasDepth(
                             desc.fDepthStencilAttachment.fFormat)) {
@@ -1078,7 +1097,7 @@ struct GraphiteDeviceContext {
                     depthAttachment.stencilClearValue = 0;
                 }
             }
-            if (!colorView || (resolve && !resolveView) || (depth && !depthView)) {
+            if (!colorView || (hasResolve && !resolveView) || (hasDepth && !depthView)) {
                 return -1;
             }
             wgpu::RenderPassDescriptor renderPassDesc;
@@ -2221,8 +2240,14 @@ EMSCRIPTEN_KEEPALIVE void peach_ck_graphite_set_whole_mask_resampling(GraphiteDe
     context->setWholeMaskResampling(enabled);
 }
 
-EMSCRIPTEN_KEEPALIVE void peach_ck_graphite_set_cache_budget(GraphiteDeviceContext* context, size_t bytes) {
+EMSCRIPTEN_KEEPALIVE void peach_ck_graphite_set_cache_budget(GraphiteDeviceContext* context, size_t bytes,
+                                                             bool reuseGlassFields) {
+    context->reuseGlassFields = reuseGlassFields;
     context->setMaxBudgetedBytes(bytes);
+}
+
+bool peach_graphite_reuses_glass_fields(const skgpu::graphite::Recorder* recorder) {
+    return gFrameDevice && gFrameDevice->recorder.get() == recorder && gFrameDevice->reuseGlassFields;
 }
 
 EMSCRIPTEN_KEEPALIVE void peach_ck_graphite_perform_deferred_cleanup(GraphiteDeviceContext* context, int ageMs) {

@@ -13,6 +13,7 @@
 namespace peach::scroll {
 constexpr uint32_t kScrollOffsetDispositionMask = 3;
 constexpr uint32_t kScrollFlashRevisionMask = 0xffff0000u;
+constexpr uint32_t kScrollReservedTitle = 1u << 15;
 constexpr uint32_t kScrollIndicatorMask =
     PEACH_SCROLL_NO_HORIZONTAL_INDICATOR | PEACH_SCROLL_NO_VERTICAL_INDICATOR;
 enum KeyboardDismissMode : uint32_t {
@@ -106,6 +107,8 @@ bool workerPointerScroll(peach_node node, WorkerPointerScroll phase, double poin
                          double time, double x = 0, double y = 0, const PointerGroup* group = nullptr,
                          bool notify = false, bool handoff = false, double coefficient = 0.55,
                          const ScrollPanTransfer& transfer = {}, double animationEpoch = NAN);
+bool relayMountedScroll(peach_node node, WorkerPointerScroll phase, double pointer, double time,
+                        double x, double y, bool handoff, const ScrollPanTransfer& transfer, double epoch);
 bool uikitPanTracks(peach_node node, int pointer);
 std::vector<double> pointerWheelTarget(peach_node node);
 std::array<double, 2> pointerWheelShift(peach_node node);

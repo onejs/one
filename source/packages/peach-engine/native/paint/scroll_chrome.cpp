@@ -55,6 +55,8 @@ struct Overlay {
   bool pending_flash = false;
   bool tracking = false;
   bool released = false;
+  bool animating = false;
+  bool syncOffset = false;
   bool paints_at_rest = false;
   Overlay() { inputs.fill(NAN); }
 };
@@ -111,8 +113,17 @@ Track track_for(int slot, int platform) {
   const double content = table.recordValue(node, horizontal ? kScrollChildWidth : kScrollChildHeight);
   double leadInset = content_inset(insets, horizontal ? "left" : "top");
   double trailInset = content_inset(insets, horizontal ? "right" : "bottom");
+  // the controller resolves SwiftUI layout insets before the mirror receives them.
+  if (leadInset == 0 && trailInset == 0 && scroll && scroll->scrollController) {
+    const auto inset = adjustedScrollInsets(node);
+    leadInset = inset[horizontal ? 1 : 0];
+    trailInset = inset[horizontal ? 3 : 2];
+  }
   if (leadInset == 0 && trailInset == 0 && scroll && scroll->scrollConfig.size() > 37) {
-    const double cfgLead = scroll->scrollConfig[horizontal ? 36 : 34];
+    // a separately hosted title is outside the viewport and leaves the range when collapsed.
+    const bool collapsed = !horizontal && (uint32_t(scroll->scrollConfig[kScrollRecordOptions]) &
+        kScrollReservedTitle) && offset >= 0;
+    const double cfgLead = collapsed ? 0 : scroll->scrollConfig[horizontal ? 36 : 34];
     const double cfgTrail = scroll->scrollConfig[horizontal ? 37 : 35];
     if (std::isfinite(cfgLead)) leadInset = cfgLead;
     if (std::isfinite(cfgTrail)) trailInset = cfgTrail;
@@ -168,7 +179,8 @@ std::array<double, 3> extent_for(int slot, bool horizontal, bool rtl, double mar
     if (!horizontal && adjust && viewport < 0) {
       if (const auto* scroll = table.record(table.handle(slot));
           scroll && scroll->scrollConfig.size() > 37) {
-        if (std::isfinite(scroll->scrollConfig[34]) && scroll->scrollConfig[34] > 0)
+        if (!(uint32_t(scroll->scrollConfig[kScrollRecordOptions]) & kScrollReservedTitle) &&
+            std::isfinite(scroll->scrollConfig[34]) && scroll->scrollConfig[34] > 0)
           input[3] = std::max(input[3], scroll->scrollConfig[34]);
         if (std::isfinite(scroll->scrollConfig[35]) && scroll->scrollConfig[35] > 0)
           input[5] = std::max(input[5], scroll->scrollConfig[35]);
@@ -236,9 +248,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_scroll_chrome_flash(int slot) {
   peach_scroll_indicator_scrolled(slot);
   return 1;
 }
-void peach::scroll::setIndicatorTracking(int slot, bool tracking) {
+void peach::scroll::setIndicatorPhase(int slot, bool tracking, bool animating) {
   if (slot < 0 || device.platform != PEACH_PERSONALITY_IOS) return;
   auto& state = overlay(slot);
+  // the final offset can arrive with the first idle sample
+  state.syncOffset = !tracking && (animating || state.animating);
+  state.animating = animating;
   if (state.tracking == tracking) return;
   state.tracking = tracking;
   state.released = !tracking;
@@ -353,7 +368,10 @@ peach::scroll::ChromePaint peach::scroll::prepare_chrome(int slot, double now) {
   state.pending_flash = false;
   const bool released = state.released;
   state.released = false;
+  const bool syncOffset = state.syncOffset;
+  state.syncOffset = false;
   if (track.shown) {
+    if (syncOffset) peach_scroll_indicator_event(slot, 3, now);
     if (flash) peach_scroll_indicator_event(slot, 1, now);
     if (state.tracking) peach_scroll_indicator_event(slot, 2, now);
     if (released) peach_scroll_indicator_event(slot, 4, now);

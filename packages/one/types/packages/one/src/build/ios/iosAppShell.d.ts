@@ -90,9 +90,8 @@ export declare function installIOSAppFramework({ source, name, bundle, output, }
 export declare function installIOSAppDeferredFrameworks(sources: string[], bundle: string, output: string): void;
 export declare function compileIOSAppImageTool(output: string): string;
 export declare function iosAppShellKey(app: NativeAppManifest | undefined, root: string): string;
-export declare function buildIOSAppResources({ app, expoFonts, root, bundle, output, sdk, deploymentTarget, toolchainKey, imageTool, }: {
+export declare function buildIOSArtwork({ app, root, bundle, output, sdk, deploymentTarget, toolchainKey, imageTool, }: {
     app?: NativeAppManifest;
-    expoFonts?: string[];
     root: string;
     bundle: string;
     output: string;
@@ -100,11 +99,18 @@ export declare function buildIOSAppResources({ app, expoFonts, root, bundle, out
     deploymentTarget: string;
     toolchainKey: string;
     imageTool?: string;
-}): {
+}): Promise<{
     assetInfo: Plist;
-    fontFiles: string[];
     launchScreen: boolean;
-};
+}>;
+export declare function installIOSAppResources({ app, expoFonts, root, bundle, output, sdk, }: {
+    app?: NativeAppManifest;
+    expoFonts: string[];
+    root: string;
+    bundle: string;
+    output: string;
+    sdk: 'iphoneos' | 'iphonesimulator';
+}): string[];
 type IOSAppLink = {
     key: string;
     imageUUID: string;

@@ -309,32 +309,37 @@ export class SourceEdits {
           advance(content.slice(from))
         }
       } else {
-        let first = true
         let inWord = false
-        for (let offset = chunk.start; offset < chunk.end; offset++) {
+        for (let offset = chunk.start; offset < chunk.end; ) {
           const code = this.original.charCodeAt(offset)
           if (code === 10) {
+            offset++
             originalLine++
             originalColumn = 0
             line++
             column = 0
-            first = true
             inWord = false
-          } else {
-            if (hires || first) {
-              if (hires === 'boundary') {
-                const lowerCode = code | 32
-                const letter = lowerCode >= 97 && lowerCode <= 122
-                const digit = code >= 48 && code <= 57
-                const word = letter || digit || code === 95
-                if (!word || !inWord)
-                  writer.add(line, column, 0, originalLine, originalColumn)
-                inWord = word
-              } else writer.add(line, column, 0, originalLine, originalColumn)
-            }
+          } else if (hires === 'boundary') {
+            const lowerCode = code | 32
+            const letter = lowerCode >= 97 && lowerCode <= 122
+            const digit = code >= 48 && code <= 57
+            const word = letter || digit || code === 95
+            if (!word || !inWord)
+              writer.add(line, column, 0, originalLine, originalColumn)
+            inWord = word
+            offset++
             originalColumn++
             column++
-            first = false
+          } else {
+            const nextLine = lineStarts[originalLine + 1]
+            const end =
+              nextLine === undefined ? chunk.end : Math.min(nextLine - 1, chunk.end)
+            const length = end - offset
+            writer.add(line, column, 0, originalLine, originalColumn)
+            if (hires && length > 1) writer.advanceColumns(length - 1)
+            originalColumn += length
+            column += length
+            offset = end
           }
         }
       }

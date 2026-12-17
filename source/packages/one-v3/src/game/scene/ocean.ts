@@ -159,7 +159,7 @@ fn resolve(@builtin(global_invocation_id) point: vec3u) {
   let foam = max(crest, trail * exp(-clock.delta * 1.18));
   newFoam[i] = foam;
   textureStore(displacement, vec2i(point.xy), i32(layer), vec4f(wave, foam));
-  textureStore(differential, vec2i(point.xy), i32(layer), vec4f(slope, jacobian, dot(slope, slope)));
+  textureStore(differential, vec2i(point.xy), i32(layer), vec4f(slope, foam, dot(slope, slope)));
 }
 `
 

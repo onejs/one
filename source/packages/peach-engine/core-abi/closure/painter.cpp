@@ -530,7 +530,14 @@ TextStyle runStyle(peach_core* core, const peach_text_run& run, bool androidPlac
   const auto* font = fontDescriptor(core, run.font);
   peach_text::FontSelection selection;
   std::vector<SkString> families;
-  if (androidPlacement) {
+#if defined(__ANDROID__)
+  // android draws with the families its layout resolved; the catalog holds only loaded fonts,
+  // so its first would stand in for the system font
+  constexpr bool androidFamilies = true;
+#else
+  const bool androidFamilies = androidPlacement;
+#endif
+  if (androidFamilies) {
     const auto family = atomString(core, font->family);
     families = painter.source.resolveFamilies(family == "System" || family == "system-ui"
         ? std::string_view{} : family);
@@ -1096,7 +1103,7 @@ void painterPurgeTextCaches(peach_core* core) {
 void painterRetire(peach_core* core, int slot) {
   core->painter->engine->retire(slot);
   if (core->painter->cssBlendSlots.erase(slot) || core->painter->cssBlendContexts.contains(slot))
-    core->active->cssPositionProjectionDirty = true;
+    cssProjectionSubtreeChanged(core, slot);
   core->painter->cssBlendContexts.erase(slot);
 #if defined(SK_BUILD_FOR_IOS) || defined(SK_BUILD_FOR_MAC)
   core->painter->capturedInlineText.erase(slot);
@@ -1306,7 +1313,7 @@ void painterStyle(peach_core* core, int slot, const peach_style_entry& entry, si
       auto& slots = core->painter->cssBlendSlots;
       const bool changed = peach_style_store::visualBlendMode(slot)
           ? slots.insert(slot).second : slots.erase(slot) != 0;
-      core->active->cssPositionProjectionDirty |= changed;
+      if (changed) cssProjectionSubtreeChanged(core, slot);
     }
     using namespace peach_scene;
     constexpr int mask = kPaintMixBlend | kPaintBlendLayer | kPaintFillBlend |

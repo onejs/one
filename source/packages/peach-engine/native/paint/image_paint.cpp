@@ -20,6 +20,7 @@
 #include "../core/scene_stream.h"
 #include "../core/sha256.h"
 #include "../image/image_geometry.h"
+#include "../image/image_paint_host.h"
 #include "../pointer_lane.h"
 #include "include/codec/SkCodec.h"
 #include "include/core/SkBitmap.h"
@@ -30,6 +31,7 @@
 #include "include/core/SkImageGenerator.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPicture.h"
+#include "include/core/SkPictureRecorder.h"
 #include "include/core/SkShader.h"
 #include "include/core/SkVertices.h"
 #include "include/effects/SkImageFilters.h"
@@ -53,9 +55,19 @@ bool axisAligned(const SkMatrix& m) {
     return m.getSkewX() == 0 && m.getSkewY() == 0 && m.getPerspX() == 0 && m.getPerspY() == 0;
 }
 
+int layerFilter(int filter, bool downscale) {
+    switch (filter) {
+        case kNearestMagnification: return downscale ? kSampleLinear : kSampleNearest;
+        case kNearestMinification: return downscale ? kSampleNearest : kSampleLinear;
+        case kTrilinear: return downscale ? kSampleMipmapped : kSampleLinear;
+        case kTrilinearNearest: return downscale ? kSampleMipmapped : kSampleNearest;
+        default: return filter == kSampleNearest ? kSampleNearest : kSampleLinear;
+    }
+}
+
 // the sampling a draw takes: an explicit filter, an unscaled pixel copy, or
 // the device footprint's mipmaps against cubic
-int samplingMode(const SkMatrix& m, const double* in) {
+int samplingMode(const SkMatrix& m, const double* in, bool rn) {
     if (in[8] == 1 || in[8] == 2) return static_cast<int>(in[8]);
     if (in[9] != 0) return kSampleNearest;
     const double pending = in[11];
@@ -65,7 +77,9 @@ int samplingMode(const SkMatrix& m, const double* in) {
     const double deviceW = in[12] * std::hypot(double(m[0]), double(m[3])) * pending;
     const double deviceH = in[13] * std::hypot(double(m[1]), double(m[4])) * pending;
     const bool downscale = deviceW + 0.5 < in[2] - in[0] || deviceH + 0.5 < in[3] - in[1];
-    if (in[8] == kNearestMagnification) return downscale ? kSampleLinear : kSampleNearest;
+    if (in[8] >= kNearestMagnification) return layerFilter(static_cast<int>(in[8]), downscale);
+    // uiimageview's linear magnification preserves the value at each source texel center.
+    if (rn && !downscale) return kSampleLinear;
     return in[14] != 0 && downscale ? kSampleMipmapped : kSampleCubic;
 }
 
@@ -258,7 +272,7 @@ ContentsCenterAxis contentsCenterAxis(double extent, double origin, double lengt
 }
 
 int drawContentsCenter(SkCanvas* canvas, SkImage* image, const float* dst,
-                       const double* center, double sourceScale, bool nearestMagnification,
+                       const double* center, double sourceScale, int filter,
                        double pending, SkPaint paint) {
     const auto x = contentsCenterAxis(image->width(), center[0], center[2],
                                      dst[0], dst[2], sourceScale);
@@ -275,7 +289,8 @@ int drawContentsCenter(SkCanvas* canvas, SkImage* image, const float* dst,
     uint16_t indices[2][54];
     int counts[2] = {};
     double deviceX = 0, deviceY = 0;
-    if (nearestMagnification) {
+    const bool mixed = filter >= kNearestMagnification;
+    if (mixed) {
         const auto& matrix = canvas->getTotalMatrix();
         deviceX = std::hypot(double(matrix[0]), double(matrix[3])) * pending;
         deviceY = std::hypot(double(matrix[1]), double(matrix[4])) * pending;
@@ -284,30 +299,32 @@ int drawContentsCenter(SkCanvas* canvas, SkImage* image, const float* dst,
         if (y.destination[row] >= y.destination[row + 1]) continue;
         for (int column = 0; column < 3; ++column) {
             if (x.destination[column] >= x.destination[column + 1]) continue;
-            const bool nearest = nearestMagnification &&
+            const bool magnified = mixed &&
                 (x.destination[column + 1] - x.destination[column]) * deviceX + 0.5 >=
                     x.source[column + 1] - x.source[column] &&
                 (y.destination[row + 1] - y.destination[row]) * deviceY + 0.5 >=
                     y.source[row + 1] - y.source[row];
-            auto& count = counts[nearest];
+
+            const int bucket = mixed && !magnified ? 1 : 0;
+            auto& count = counts[bucket];
             const int upperLeft = row * 4 + column;
-            indices[nearest][count++] = upperLeft;
-            indices[nearest][count++] = upperLeft + 1;
-            indices[nearest][count++] = upperLeft + 4;
-            indices[nearest][count++] = upperLeft + 1;
-            indices[nearest][count++] = upperLeft + 5;
-            indices[nearest][count++] = upperLeft + 4;
+            indices[bucket][count++] = upperLeft;
+            indices[bucket][count++] = upperLeft + 1;
+            indices[bucket][count++] = upperLeft + 4;
+            indices[bucket][count++] = upperLeft + 1;
+            indices[bucket][count++] = upperLeft + 5;
+            indices[bucket][count++] = upperLeft + 4;
         }
     }
-    for (int nearest = 0; nearest < 2; ++nearest) {
-        if (!counts[nearest]) continue;
+    for (int bucket = 0; bucket < 2; ++bucket) {
+        if (!counts[bucket]) continue;
         const auto mesh = SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode, 16, positions,
-                coordinates, nullptr, counts[nearest], indices[nearest]);
+                coordinates, nullptr, counts[bucket], indices[bucket]);
         paint.setShader(image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
-                samplingOptions(nearest ? kSampleNearest : kSampleLinear)));
+                samplingOptions(layerFilter(filter, bucket == 1))));
         canvas->drawVertices(mesh, SkBlendMode::kSrc, paint);
     }
-    return counts[0] || !counts[1] ? kSampleLinear : kSampleNearest;
+    return layerFilter(filter, counts[1] != 0);
 }
 
 double jsRound(double value) { return std::floor(value + 0.5); }
@@ -333,6 +350,15 @@ void drawPictureContours(SkCanvas* canvas, SkSurface* surface, const SkPicture& 
     SkPaint paint;
     paint.setShader(std::move(shader));
     canvas->drawRect(bounds, paint);
+}
+
+sk_sp<SkShader> tiledImageShader(SkImage* image, SkSize size, const SkRect& tile, SkPoint origin) {
+    SkPictureRecorder recorder;
+    const auto bounds = SkRect::MakeSize(size);
+    recorder.beginRecording(bounds)->drawImageRect(image, bounds, SkSamplingOptions(SkFilterMode::kLinear));
+    const auto matrix = SkMatrix::Translate(origin.x(), origin.y());
+    return recorder.finishRecordingAsPicture()->makeShader(
+        SkTileMode::kRepeat, SkTileMode::kRepeat, SkFilterMode::kLinear, &matrix, &tile);
 }
 
 int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
@@ -479,13 +505,20 @@ int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
         peach_box_clip(canvas, x, y, w, h, radii[0], radii[1], radii[2], radii[3], in[kShape]);
     }
     int sampling = kSampleNone;
+    const bool croppedRepeat = mode == kRepeat && !cappedRepeat &&
+        (src[0] != 0 || src[1] != 0 || src[2] != imgW || src[3] != imgH);
+    const auto repeatedCrop = [&]() {
+        const float sx = placeW / imgW, sy = placeH / imgH;
+        const auto tile = SkRect::MakeLTRB(src[0] * sx, src[1] * sy, src[2] * sx, src[3] * sy);
+        return tiledImageShader(image, SkSize::Make(placeW, placeH), tile, {float(x), float(y)});
+    };
     if (wireframe) {
         sk_sp<SkShader> source;
         SkRect bounds;
         if (mode == kRepeat) {
             const SkMatrix local = SkMatrix::MakeAll(float(placeW / imgW), 0, float(x),
                                                      0, float(placeH / imgH), float(y), 0, 0, 1);
-            source = image->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat,
+            source = croppedRepeat ? repeatedCrop() : image->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat,
                     SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone), &local);
             sampling = kSampleRepeat;
             bounds = SkRect::MakeXYWH(float(x), float(y), float(w), float(h));
@@ -495,7 +528,7 @@ int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
             const SkMatrix local = SkMatrix::MakeAll(
                     float(scaleX), 0, float(dst[0] - src[0] * scaleX),
                     0, float(scaleY), float(dst[1] - src[1] * scaleY), 0, 0, 1);
-            const bool mipmapped = samplingMode(canvas->getTotalMatrix(), sample) == kSampleMipmapped;
+            const bool mipmapped = samplingMode(canvas->getTotalMatrix(), sample, rn) == kSampleMipmapped;
             source = image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
                     mipmapped ? SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear)
                               : SkSamplingOptions(SkCubicResampler{1 / 3.f, 1 / 3.f}),
@@ -560,7 +593,7 @@ int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
         sampling = kSampleRepeat;
     } else if (contentsCenter && !blurred) {
         sampling = drawContentsCenter(canvas, image, dst, slices, sourceScale,
-                in[kSampling] == kNearestMagnification, pending, paint);
+                static_cast<int>(in[kSampling]), pending, paint);
     } else if (mode == kStretch && rn && hasCaps) {
         const double left = jsRound(slices[0] * sourceScale), top = jsRound(slices[1] * sourceScale);
         const double right = jsRound(slices[2] * sourceScale), bottom = jsRound(slices[3] * sourceScale);
@@ -578,7 +611,11 @@ int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
             sampling = kSampleLinear;
         }
     }
-    if (sampling == kSampleNone && mode == kRepeat && !cappedRepeat) {
+    if (sampling == kSampleNone && croppedRepeat) {
+        paint.setShader(repeatedCrop());
+        canvas->drawRect(SkRect::MakeXYWH(x, y, w, h), paint);
+        sampling = kSampleRepeat;
+    } else if (sampling == kSampleNone && mode == kRepeat && !cappedRepeat) {
         const auto filter = in[kSampling] == double(kSampleNearest) ? kSampleNearest : kSampleLinear;
         paint.setShader(image->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat,
                 samplingOptions(filter)));
@@ -596,7 +633,7 @@ int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
         sample[8] = in[kSampling];
         sample[9] = rn && mode == kNone;
         sample[10] = (flags & kLive) != 0;
-        sampling = samplingMode(canvas->getTotalMatrix(), sample);
+        sampling = samplingMode(canvas->getTotalMatrix(), sample, rn);
         canvas->drawImageRect(image, SkRect::MakeLTRB(src[0], src[1], src[2], src[3]),
                               SkRect::MakeLTRB(dst[0], dst[1], dst[2], dst[3]),
                               samplingOptions(sampling), &paint,
@@ -634,7 +671,7 @@ void drawPreplacedUnclipped(SkCanvas* canvas, const double* in, SkImage* image,
         double(image->width()), double(image->height()),
     };
     const SkMatrix& m = canvas->getTotalMatrix();
-    int sampling = samplingMode(m, sample);
+    int sampling = samplingMode(m, sample, flags & kRN);
     if (sampling == kSampleCubic && (flags & kLive) && !canMipmap && in[kSampling] == 0) {
         const double deviceW = placeW * std::hypot(double(m[0]), double(m[3]));
         const double deviceH = placeH * std::hypot(double(m[1]), double(m[4]));
@@ -1233,6 +1270,27 @@ sk_sp<SkImage> encodedPictureImage(const void* bytes, size_t length) {
         return SkCodecs::DeferredImage(std::move(codec));
     }, [length](const SkImage&) { return length; });
 }
+
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+sk_sp<SkImage> compositorPictureImage(const void* bytes, size_t length, int waitingSlot,
+                                      bool& pending) {
+    pending = false;
+    auto image = peach_decoded_resource::get<SkImage>(bytes, length, "peach decoded picture image", [&] {
+        const auto* data = static_cast<const uint8_t*>(bytes);
+        const bool sized = length > 12 && !std::memcmp(data, kSizedMagic, 4);
+        const SkISize size = sized ? SkISize{int(le32(data + 4)), int(le32(data + 8))} : SkISize{};
+        return peach_image::offThreadDecodedImage(sized ? data + 12 : data,
+                                                  sized ? length - 12 : length, size, waitingSlot,
+                                                  pending);
+    }, [](const SkImage& image) { return image.imageInfo().computeMinByteSize(); });
+    if (image || pending) return image;
+    if (!peach_gif_require_picture_decoder()) {
+        pending = true;
+        return nullptr;
+    }
+    return encodedPictureImage(bytes, length);
+}
+#endif
 
 namespace {
 constexpr uint8_t kReferenceMagic[4] = {'P', 'C', 'R', 'F'};

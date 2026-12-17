@@ -596,7 +596,9 @@ export class Value<T> {
     if (this.compute || this.existing)
       throw new Error('a derived or platform value is read-only')
     if (this.nativeCore) this.get()
-    if (Object.is(this.current, next)) return
+    if (!Object.is(this.current, next)) this.write(next)
+  }
+  private write(next: T | number): void {
     batchExprMemo?.clear()
     if (this.nativeCore) this.nativeWrite = true
     this.current = next
@@ -651,16 +653,21 @@ export class Value<T> {
       running.settled = resolve
       const settle = resolved.settle
       if (!settle) return
+      const finish = () => {
+        if (this.animation !== running) return
+        running.settled = undefined
+        this.stopAnimation()
+        this.write(settle.to)
+        resolve(true)
+      }
       running.timer = setTimeout(
         () => {
           if (this.animation !== running) return
-          running.settled = undefined
-          this.stopAnimation()
-          this.current = settle.to
-          this.revision++
-          this.invalidate()
-          schedule()
-          resolve(true)
+          // an attached kernel starts at presentation. let its final frame run
+          // before detaching if the wall clock reached the deadline first.
+          if (requestFrame && this.attachments.size && this.get() !== settle.to)
+            requestFrame(finish)
+          else finish()
         },
         Math.max(0, settle.at - Date.now()),
       )

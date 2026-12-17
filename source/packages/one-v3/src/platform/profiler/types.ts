@@ -201,7 +201,11 @@ export type OnePerfSpan = {
 }
 
 export type OneProfilerStallFields = {
+  turnsOver4ms: number
+  turnsOver8ms: number
   turnsOver16ms: number
+  // what ran during slow turns' time outside every named phase, from one backtrace per turn
+  otherCauses: { cause: string; ms: number; turns: number; nativeStack: string[] }[]
   worstStall: OneProfilerStall | null
   slowBridgeCalls: OneProfilerBridgeCall[]
   slowBridgeTotal: number

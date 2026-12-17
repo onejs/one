@@ -84,21 +84,45 @@ struct FullscreenPass {
   wgpu::TextureView target;
 };
 
-struct EffectTargets {
+struct PassTextures {
+  std::array<wgpu::Texture, 2> textures;
+  ~PassTextures() {
+    for (const auto& texture : textures) if (texture) texture.Destroy();
+  }
+};
+
+struct EffectTargets : PassTextures {
   std::array<wgpu::TextureView, 3> sources;
   std::array<wgpu::BindGroup, 3> inputs;
   std::array<wgpu::BindGroup, 3> filters, composites;
   wgpu::Buffer uniforms;
 };
 
-struct MotionTargets {
+struct LayerTargets : PassTextures {
   wgpu::TextureView color, resolve;
   wgpu::BindGroup input;
 };
 
-struct DisplayTargets {
-  wgpu::TextureView color, resolve;
-  wgpu::BindGroup input;
+struct RestoreTarget {
+  wgpu::Texture texture;
+  wgpu::TextureView view;
+  wgpu::BindGroup group;
+  ~RestoreTarget() {
+    if (texture) texture.Destroy();
+  }
+};
+
+struct LiquidTarget {
+  wgpu::Texture liquid, reflectionColorTex, reflectionDepthTex;
+  wgpu::TextureView reflectionColor, reflectionDepth, liquidView, opaqueDepth;
+  wgpu::BindGroup liquidBindings, oceanBindings, restoreGroup;
+  uint32_t reflectionWidth = 0, reflectionHeight = 0;
+  uint64_t oceanEpoch = 0;
+  ~LiquidTarget() {
+    if (liquid) liquid.Destroy();
+    if (reflectionColorTex) reflectionColorTex.Destroy();
+    if (reflectionDepthTex) reflectionDepthTex.Destroy();
+  }
 };
 
 struct RenderTargets {
@@ -106,12 +130,14 @@ struct RenderTargets {
   wgpu::Texture hdr;
   std::array<FullscreenPass, 3> bloom;
   std::vector<FullscreenPass> mips;
-  mutable wgpu::BindGroup aoBindings, fogBindings;
+  mutable wgpu::BindGroup aoBindings, fogBindings, sceneRestore;
   mutable std::unique_ptr<EffectTargets> effectTargets;
-  mutable std::unique_ptr<MotionTargets> motionTargets;
-  mutable std::unique_ptr<DisplayTargets> displayTargets;
+  mutable std::unique_ptr<LayerTargets> motionTargets, displayTargets;
+  mutable std::unique_ptr<RestoreTarget> restoreTarget;
+  mutable std::unique_ptr<LiquidTarget> liquidTarget;
   bool depthRetained = true;
   bool linear = false;
+  bool transientColor = false;
 };
 
 struct RenderOutput {
@@ -142,6 +168,7 @@ struct ColorLut {
 struct DepthOverlay {
   wgpu::RenderPipeline pipeline;
   wgpu::Buffer uniform;
+  bool resolved = false;
 };
 
 struct EffectAsset {
@@ -204,15 +231,19 @@ struct RenderResources : RenderAssets {
   wgpu::BindGroup neutralLut;
   uint32_t batchStride = 256;
   uint32_t maxBatches = 256;
+  bool directDraws = false;
   uint32_t frameStride = 1024;
   uint32_t lightsPerCluster = 32;
   uint32_t maxCascades = 4;
   uint32_t atlasSize = 2048;
+  bool sunShadow16 = false;
+  wgpu::TextureFormat hdrFormat = wgpu::TextureFormat::RGBA16Float;
 };
 
 class Renderer {
  public:
   Renderer(RenderResources resources, RenderSchema schema, wgpu::StringView visibilityShader);
+  ~Renderer();
   void updateResources(RenderAssets next);
   void updateOutputs(std::vector<RenderOutput> outputs);
   std::vector<uint32_t> takeAssetRequests();
@@ -247,7 +278,7 @@ class Renderer {
       const CameraFrame& frame, const core::Mat4& projection, core::Vec2 depthOfField,
       float motionBlur, const wgpu::BindGroup& motion,
       const wgpu::BindGroup& lut, FrameStats& stats);
-  const DisplayTargets& displayTargets(const RenderTargets& targets);
+  const LayerTargets& displayTargets(const RenderTargets& targets);
   wgpu::BindGroup encodeMotion(const wgpu::CommandEncoder& encoder, const Tick& tick,
       const RenderTargets& targets, const View& view, const std::array<uint32_t, 4>& viewport,
       const Matrix& projection, FrameStats& stats);
@@ -259,14 +290,20 @@ class Renderer {
   void ensureLighting(uint32_t lightCount, uint32_t tileCount);
   void collectAreaLights(const Ticks& ticks, uint32_t layers, float alpha);
   void drawDepthOverlays(const wgpu::CommandEncoder& encoder, const RenderTargets& targets,
-      const wgpu::TextureView& resolve, const std::array<uint32_t, 4>& viewport, bool keep,
-      bool ao, bool fog, const CameraFrame& camera, const core::Mat4& projection,
-      const core::ResolvedLook& look, float time, float exposure, const wgpu::BindGroup& shadows,
-      FrameStats& stats);
+      const wgpu::TextureView& resolve, const wgpu::Texture& source,
+      const std::array<uint32_t, 4>& viewport, bool keep, bool ao, bool fog, bool resolved,
+      const CameraFrame& camera, const core::Mat4& projection, const core::ResolvedLook& look,
+      float time, float exposure, const wgpu::BindGroup& shadows, FrameStats& stats);
+  const wgpu::RenderPipeline& ensureRestorePipeline(bool withDepth, wgpu::TextureFormat format);
+  const wgpu::BindGroup& restoreBindings(wgpu::BindGroup& group, const wgpu::TextureView& view);
+  const wgpu::BindGroup& copyToRestoreScratch(
+      const wgpu::CommandEncoder& encoder, const RenderTargets& targets,
+      const wgpu::Texture& source);
   struct ShadowMap {
     uint32_t owner = 0;
+    wgpu::Texture texture;
     wgpu::TextureView view;
-    std::array<wgpu::TextureView, 4> cascades;
+    std::vector<wgpu::TextureView> cascades;
     wgpu::BindGroup bindings;
     std::array<float, 68> projection{};
     uint32_t size = 0, light = 0, cascadeCount = 0;
@@ -275,15 +312,23 @@ class Renderer {
   void rebuildShadowBindings(ShadowMap& map);
   wgpu::BindGroup bindEnvironment(const Tick& tick, const View& camera, const Vec3& eye, const ShadowMap& map);
   void captureProbes(const Ticks& ticks, const SceneSettings& settings, float alpha, float time, FrameStats& stats);
-  void ensureShadowMap(ShadowMap& map, uint32_t size);
-  void ensureReflection(uint32_t width, uint32_t height, float scale, bool liquid, const wgpu::TextureView& depth);
+  void ensureShadowMap(ShadowMap& map, uint32_t size, uint32_t layers);
+  void ensureReflection(const RenderTargets& targets, uint32_t width, uint32_t height,
+      float scale, bool liquid);
   uint64_t casterKey(const Ticks&, uint32_t layers, float alpha, const Vec3& eye) const;
   void rebuildSceneBindings();
   void updateBatchOffsets();
   void encodeOcean(const wgpu::CommandEncoder& commands, float time);
   void syncParticles(const Tick& tick);
   void simulateParticles(const Ticks& ticks, float alpha, float time);
-  void drawBatch(const wgpu::RenderPassEncoder& pass, RenderPass view, uint32_t index, bool materialShadow = false) const;
+  struct BatchPass {
+    const wgpu::RenderPassEncoder& encoder;
+    RenderPass view;
+    WGPURenderPipeline pipeline = nullptr;
+    const Mesh* mesh = nullptr;
+    WGPUBindGroup group = nullptr;
+  };
+  void drawBatch(BatchPass& pass, uint32_t index, const wgpu::RenderPipeline& pipeline, bool materialShadow = false) const;
 
   RenderResources resources_;
   RenderSchema schema_;
@@ -318,6 +363,7 @@ class Renderer {
   wgpu::BindGroup environmentGroup_, boundShadow_;
   bool environmentRequested_ = false;
   bool reflectionRequested_ = false;
+  wgpu::Texture atlasTexture_;
   wgpu::TextureView atlas_;
   wgpu::Buffer atlasTiles_;
   wgpu::BindGroup atlasRead_, clusterGroup_;
@@ -325,10 +371,9 @@ class Renderer {
   std::vector<core::AtlasTileDesc> previousTiles_;
   std::vector<core::GpuAtlasTile> previousGpuTiles_;
   std::vector<std::pair<uint32_t, uint64_t>> tileCasters_;
-  wgpu::Texture liquid_;
-  wgpu::TextureView reflectionColor_, reflectionDepth_, liquidView_, opaqueDepth_;
-  wgpu::BindGroup liquidBindings_, oceanBindings_;
-  uint32_t reflectionWidth_ = 0, reflectionHeight_ = 0;
+  wgpu::BindGroupLayout restoreLayout_;
+  std::array<wgpu::RenderPipeline, 2> restoreColor_{}, restoreColorNoDepth_{};
+  uint64_t oceanEpoch_ = 0;
   float oceanTime_ = -1;
   bool oceanRequested_ = false;
   uint32_t foam_ = 0;

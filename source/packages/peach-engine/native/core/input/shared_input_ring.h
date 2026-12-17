@@ -48,6 +48,7 @@ enum RecordKind : int {
   // a gesture handler event for the js thread a react native app's ui worker recognized: time,
   // byte count, then the framed value packed eight bytes to a word (gesture_seam_host.cpp)
   kKindGestureSeam = 11,
+  kKindMountedScroll = 13,
   kKindMountedTouchCancellation = 12,  // app surface, generation, pointer
 };
 
@@ -107,7 +108,7 @@ struct WheelRecord {
 
 struct WheelTrackRecord {
   std::string surfaceId;
-  int phase = 0;  // 0=begin, 1=move, 2=end
+  int phase = 0;  // 0=begin, 1=move, 2=rest, 6=release
   double id = 0;
   double nativeWindowRoot = NAN;
   double a = 0, b = 0, c = 0, d = 0, e = 0;  // begin: x,y,dx,dy,ts; move: ox,oy,ts
@@ -219,10 +220,10 @@ inline void encodeWheelTrackMove(std::vector<double>& out, std::string_view surf
 }
 
 inline void encodeWheelTrackEnd(std::vector<double>& out, std::string_view surfaceId, double id,
-                                double nativeWindowRoot) {
+                                double nativeWindowRoot, int phase) {
   out.clear();
   encodeString(out, surfaceId, true);
-  out.push_back(2.0);
+  out.push_back(phase);
   out.push_back(id);
   out.push_back(nativeWindowRoot);
 }

@@ -997,14 +997,15 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
     BitmapPublication bitmap{};
     const bool packedBefore = leafCold && leafCold->rasterWidth;
     if ((leafChanged || packedBefore) && imageKey.starts_with(peach_image_record::kGuestBitmapPrefix)) {
-      // the compositor owns an imported image through its leaf, not the author's bitmap table.
+      // the compositor owns an imported image through its leaf; a composed UI worker also
+      // authors local guest bitmaps (publishImported=true, surface=false).
       if (source.publishImported && peach_image_record::View{leaf}.surface()) {
         bitmap.pin = peach_leaf_record::pixels(slot);
         if (!bitmap.pin) return fail(PEACH_E_STATE, "imported bitmap has no pinned pixels");
-      } else {
-        const auto found = source.guestBitmap ? source.guestBitmap(imageKey) : std::nullopt;
-        if (!found) return fail(PEACH_E_STATE, "guest bitmap pixels are missing from the scene publisher");
+      } else if (const auto found = source.guestBitmap ? source.guestBitmap(imageKey) : std::nullopt) {
         bitmap = *found;
+      } else if (!source.publishImported) {
+        return fail(PEACH_E_STATE, "guest bitmap pixels are missing from the scene publisher");
       }
     }
     const int rasterWidth = bitmap.pin && source.guestBitmapRaster

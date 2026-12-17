@@ -276,7 +276,16 @@ struct Expression {
 }
 
 - (void)mount:(CALayer*)layer {
-  if (_finished) { [self cancel]; return; }
+  if (_finished) {
+    // the display link can still have the pre-animation model when CA finishes.
+    // commit the absolute destination before removing its presentation.
+    if (_layer == layer && !_animation.additive && [_animation isKindOfClass:CABasicAnimation.class]) {
+      CABasicAnimation* basic = (CABasicAnimation*)_animation;
+      [layer setValue:basic.toValue forKeyPath:basic.keyPath];
+    }
+    [self cancel];
+    return;
+  }
   if (_mounted && _layer == layer) return;
   [self cancel];
   _layer = layer;
@@ -296,7 +305,8 @@ struct Expression {
 }
 
 - (void)animationDidStop:(CAAnimation*)animation finished:(BOOL)finished {
-  if (_diagnosticActive && [[animation valueForKey:@"peachDiagnosticGeneration"] unsignedLongLongValue] == _diagnosticGeneration) {
+  if (!_mounted || [[animation valueForKey:@"peachDiagnosticGeneration"] unsignedLongLongValue] != _diagnosticGeneration) return;
+  if (_diagnosticActive) {
     _diagnosticActive = NO;
     PeachDiagnosticAnimation(false);
   }

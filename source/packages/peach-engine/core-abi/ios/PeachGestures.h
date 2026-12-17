@@ -12,7 +12,12 @@
 
 @interface PeachGestures : NSObject
 - (void)attachInput:(UIView*)root;
-- (NSSet<NSNumber*>*)nodes;
+// a node is a gesture node while it has a recognizer or a switch. visits each node whose
+// membership may have changed since `revision`, or every member when `revision` is from no
+// earlier call, and returns the revision to pass next time
+- (uint64_t)gestureNodesSince:(uint64_t)revision visit:(void (^)(peach_node node, BOOL member))visit;
+// whether gesture nodes or recognizer bindings changed since `revision`
+- (BOOL)changedSinceGestureNodes:(uint64_t)revision;
 - (void)synchronizeAfterLayout:(BOOL)layoutChanged;
 @end
 

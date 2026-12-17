@@ -28,6 +28,7 @@
 #include "src/sksl/SkSLUtil.h"
 
 #if defined(__EMSCRIPTEN__)
+#include <emscripten/emscripten.h>
 #include <emscripten/version.h>
 #endif
 
@@ -379,6 +380,9 @@ void DawnCaps::initCaps(const DawnBackendContext& backendContext, const ContextO
     if (backendContext.fDevice.HasFeature(wgpu::FeatureName::TransientAttachments)) {
         fSupportedTransientAttachmentUsage = wgpu::TextureUsage::TransientAttachment;
     }
+#else
+    fSupportedTransientAttachmentUsage = static_cast<wgpu::TextureUsage>(
+            EM_ASM_INT({ return globalThis.GPUTextureUsage?.TRANSIENT_ATTACHMENT | 0; }));
 #endif
 
 #if !defined(__EMSCRIPTEN__)

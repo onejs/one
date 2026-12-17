@@ -7,7 +7,7 @@ namespace peach_layout {
 
 struct ControllerHooks {
   void (*onNodeLayout)(peach_node node, int slot) = nullptr;
-  double (*swiftKeyboardInset)(int32_t slot, double height) = nullptr;
+  double (*swiftKeyboardInset)(int32_t slot, double height, bool (*isSwiftKeyboardRoot)(int32_t)) = nullptr;
   bool (*nativeSheetIsOpenDuoFor)(peach_node node) = nullptr;
 };
 

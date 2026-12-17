@@ -25,13 +25,13 @@
 #include "include/core/SkTileMode.h"
 #include "include/effects/SkImageFilters.h"
 #include "include/effects/SkRuntimeEffect.h"
+#include "src/shaders/SkImageShader.h"
 #if defined(SK_GRAPHITE)
 #include "include/gpu/graphite/Image.h"
 #endif
 
 #include "continuous_shape.h"
 #include "surface_snapshot.h"
-#include "glass_draw_surfaces.h"
 #include "glass_cache_policy.h"
 #include "../core/js_math.h"
 
@@ -166,19 +166,17 @@ half4 main(float2 p) {
     return compiled.get();
 }
 
-// blur the same padded, downsampled crop javascript used to draw. sibling
-// surfaces stay with their parent gpu context and use size buckets so a menu
-// spring does not allocate a render target on every step.
+// graphite can pad a capture to a reusable texture size. clamp every tap to the copied pixels.
+inline sk_sp<SkShader> glassSample(SkImage* image, SkISize size, SkFilterMode filter,
+                                   const SkMatrix* matrix = nullptr) {
+    return SkImageShader::MakeSubset(sk_ref_sp(image), SkRect::Make(size), SkTileMode::kClamp,
+                                     SkTileMode::kClamp, SkSamplingOptions(filter), matrix);
+}
+
 class GlassBlurSurfaces {
 public:
-    sk_sp<SkImage> capture(double parentHandle, int x, int y, int width, int height,
-                            double tenantHandle, double tenantScale) {
-        SkSurface* parent = peach::lanePointer<SkSurface>(parentHandle);
-        if (!parent || width <= 0 || height <= 0) return nullptr;
-        const SkIRect subset = SkIRect::MakeXYWH(x, y, width, height);
-        if (!tenantHandle) return peach_surface_snapshot::snapshot(parent, subset);
-        SkImage* tenant = peach::lanePointer<SkImage>(tenantHandle);
-        if (!tenant) return nullptr;
+    sk_sp<SkImage> captureTenant(SkSurface* parent, int x, int y, int width, int height,
+                                SkImage* tenant, double tenantScale) {
         sk_sp<SkSurface> target = scratch(parent, width, height);
         if (!target) return nullptr;
         SkCanvas* canvas = target->getCanvas();
@@ -196,44 +194,24 @@ public:
         return peach_surface_snapshot::take(std::move(target));
     }
 
-    sk_sp<SkImage> draw(double parentHandle, double sharpHandle, int blurW, int blurH,
-                        int leftPad, int topPad, int rightPad, int bottomPad,
-                        double sigma, double scale) {
-        SkSurface* parent = peach::lanePointer<SkSurface>(parentHandle);
-        SkImage* sharp = peach::lanePointer<SkImage>(sharpHandle);
-        if (!parent || !sharp || blurW <= 0 || blurH <= 0 || scale <= 0) return nullptr;
+    sk_sp<SkImage> draw(SkSurface* parent, SkImage* sharp, SkIRect crop, double sigma, double scale) {
+        const int blurW = std::max(1.0, std::ceil(crop.width() * scale));
+        const int blurH = std::max(1.0, std::ceil(crop.height() * scale));
+        const int edge = static_cast<int>(std::ceil(3 * sigma * scale));
+        const int leftPad = crop.left() == 0 ? edge : 0, topPad = crop.top() == 0 ? edge : 0;
+        const int rightPad = crop.right() == parent->width() ? edge : 0;
+        const int bottomPad = crop.bottom() == parent->height() ? edge : 0;
         const int width = blurW + leftPad + rightPad;
         const int height = blurH + topPad + bottomPad;
         if (width <= 0 || height <= 0) return nullptr;
         const float lowSigma = static_cast<float>(std::max(0.01, sigma * scale));
-#if defined(SK_GRAPHITE)
-        if (scale >= 0.999 && leftPad == 0 && topPad == 0 && rightPad == 0 && bottomPad == 0 &&
-            lowSigma <= 2.0f) {
-            sk_sp<SkSurface> target = scratch(parent, blurW, blurH);
-            if (!target) return nullptr;
-            SkRuntimeEffect::ChildPtr child[] = {sharp->makeShader(
-                    SkTileMode::kClamp, SkTileMode::kClamp,
-                    SkSamplingOptions(SkFilterMode::kNearest, SkMipmapMode::kNone))};
-            sk_sp<SkShader> shader = smallGaussian()->makeShader(
-                    SkData::MakeWithCopy(&lowSigma, sizeof(lowSigma)), child);
-            if (shader) {
-                SkPaint paint;
-                paint.setShader(std::move(shader));
-                paint.setBlendMode(SkBlendMode::kSrc);
-                target->getCanvas()->drawRect(SkRect::MakeIWH(blurW, blurH), paint);
-                return peach_surface_snapshot::take(std::move(target));
-            }
-        }
-#endif
         // one pass box-filters the crop to the blur resolution and one more
         // blurs it there, reading the box image with clamped edges
         const float ratio = static_cast<float>(1 / scale);
         const float taps = std::max(1.0f, std::ceil(ratio / 2));
         const float uniforms[4] = {static_cast<float>(leftPad), static_cast<float>(topPad), ratio,
                                    taps};
-        SkRuntimeEffect::ChildPtr child[] = {sharp->makeShader(
-                SkTileMode::kClamp, SkTileMode::kClamp,
-                SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone))};
+        SkRuntimeEffect::ChildPtr child[] = {glassSample(sharp, crop.size(), SkFilterMode::kLinear)};
         sk_sp<SkShader> source =
                 boxDownsample()->makeShader(SkData::MakeWithCopy(uniforms, sizeof(uniforms)), child);
         if (!source) return nullptr;
@@ -256,7 +234,7 @@ public:
         SkIRect out;
         SkIPoint offset;
         sk_sp<SkImage> image;
-        const SkIRect bounds = SkIRect::MakeWH(sharp->width(), sharp->height());
+        const SkIRect bounds = SkIRect::MakeSize(crop.size());
 #if defined(SK_GRAPHITE)
         if (auto* recorder = parent->recorder())
             image = SkImages::MakeWithFilter(recorder, sk_ref_sp(sharp), filter.get(), bounds,
@@ -271,12 +249,9 @@ public:
         return image->makeSubset(parent->baseRecorder(), out, {});
     }
 
-    // the narrow blur of `sharp`'s width x height pixels from x, y
-    sk_sp<SkImage> narrow(double parentHandle, double sharpHandle, int width, int height,
-                           double sigma, int x = 0, int y = 0) {
-        SkSurface* parent = peach::lanePointer<SkSurface>(parentHandle);
-        SkImage* sharp = peach::lanePointer<SkImage>(sharpHandle);
-        if (!parent || !sharp || width <= 0 || height <= 0) return nullptr;
+    sk_sp<SkImage> narrow(SkSurface* parent, SkImage* sharp, SkISize size, SkIRect subset,
+                          double sigma) {
+        const int x = subset.x(), y = subset.y(), width = subset.width(), height = subset.height();
         const int sigmaKey = static_cast<int>(std::round(std::max(0.0, sigma) * 10));
         const float rounded = static_cast<float>(sigmaKey) / 10.0f;
 #if defined(SK_GRAPHITE)
@@ -287,9 +262,7 @@ public:
             sk_sp<SkSurface> target = scratch(parent, width, height);
             if (!target) return nullptr;
             const SkMatrix shift = SkMatrix::Translate(static_cast<float>(-x), static_cast<float>(-y));
-            SkRuntimeEffect::ChildPtr child[] = {sharp->makeShader(
-                    SkTileMode::kClamp, SkTileMode::kClamp,
-                    SkSamplingOptions(SkFilterMode::kNearest, SkMipmapMode::kNone), &shift)};
+            SkRuntimeEffect::ChildPtr child[] = {glassSample(sharp, size, SkFilterMode::kNearest, &shift)};
             sk_sp<SkShader> shader = smallGaussian()->makeShader(
                     SkData::MakeWithCopy(&s, sizeof(s)), child);
             if (shader) {
@@ -306,8 +279,7 @@ public:
             filter = SkImageFilters::Blur(rounded, rounded, SkTileMode::kClamp, nullptr);
         }
         if (!filter) return nullptr;
-        const SkIRect subset = SkIRect::MakeXYWH(x, y, width, height);
-        const SkIRect bounds = SkIRect::MakeWH(sharp->width(), sharp->height());
+        const SkIRect bounds = SkIRect::MakeSize(size);
         SkIRect out;
         SkIPoint offset;
         sk_sp<SkImage> image;
@@ -329,8 +301,8 @@ public:
         paint.setImageFilter(filter);
         SkCanvas* canvas = target->getCanvas();
         canvas->clear(SK_ColorTRANSPARENT);
-        canvas->drawImage(sharp, static_cast<float>(-x), static_cast<float>(-y), SkSamplingOptions(),
-                          &paint);
+        canvas->drawImageRect(sharp, SkRect::Make(size), SkRect::Make(size).makeOffset(-x, -y),
+                              SkSamplingOptions(), &paint, SkCanvas::kStrict_SrcRectConstraint);
         return peach_surface_snapshot::take(std::move(target));
     }
 
@@ -2650,7 +2622,7 @@ struct Ink {
     sk_sp<SkImage> backdrop;
     sk_sp<SkRuntimeEffect> effect;
     float uniforms[15];
-    double crop[2] = {};
+    SkIRect crop = SkIRect::MakeEmpty();
 
     sk_sp<SkShader> shader(double offsetX, double offsetY) const {
         if (!backdrop || !effect) return nullptr;
@@ -2658,9 +2630,7 @@ struct Ink {
         std::copy(uniforms, uniforms + 15, values);
         values[2] = static_cast<float>(offsetX);
         values[3] = static_cast<float>(offsetY);
-        sk_sp<SkShader> children[] = {backdrop->makeShader(
-                SkTileMode::kClamp, SkTileMode::kClamp,
-                SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone))};
+        sk_sp<SkShader> children[] = {glassSample(backdrop.get(), crop.size(), SkFilterMode::kLinear)};
         if (!children[0]) return nullptr;
         return effect->makeShader(SkData::MakeWithCopy(values, sizeof(values)), children, 1);
     }
@@ -2743,6 +2713,7 @@ inline sk_sp<SkRuntimeEffect> rasterRefraction(const sk_sp<SkRuntimeEffect>& eff
 struct Material {
     sk_sp<SkRuntimeEffect> effect;
     sk_sp<SkImage> children[4];
+    SkISize sizes[4];
     // each child's pixel at the origin of the coordinates the effect samples
     float origins[4][2] = {};
     bool sampled = false;
@@ -2784,7 +2755,6 @@ struct Material {
     bool shade(SkCanvas* canvas, const float* values, double x, double y, double w,
                double h) const {
         if (!effect) return false;
-        const SkSamplingOptions linear(SkFilterMode::kLinear, SkMipmapMode::kNone);
         SkMatrix local;
         if (sampled) local.set9(sampleMatrix);
         sk_sp<SkShader> shaders[4];
@@ -2792,10 +2762,8 @@ struct Material {
             if (!children[i]) return false;
             const SkMatrix shift = SkMatrix::Translate(-origins[i][0], -origins[i][1]);
             const bool shifted = origins[i][0] != 0 || origins[i][1] != 0;
-            shaders[i] = children[i]->makeShader(SkTileMode::kClamp, SkTileMode::kClamp, linear,
-                                                 i == 0 && sampled ? &local
-                                                 : shifted         ? &shift
-                                                                   : nullptr);
+            shaders[i] = glassSample(children[i].get(), sizes[i], SkFilterMode::kLinear,
+                                     i == 0 && sampled ? &local : shifted ? &shift : nullptr);
             if (!shaders[i]) return false;
         }
         const sk_sp<SkRuntimeEffect> specialized = rasterRefraction(effect, values, children);

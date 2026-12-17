@@ -697,7 +697,8 @@ peach_status valuesFrame(ValuesHost& host, double time, bool scrolling) {
     if (value.needsFrameAnchor) {
       value.needsFrameAnchor = false;
       const double shift = time - value.anchorTime;
-      if (shift > 0 && shift <= 50.0) {
+      // the previous display tick can predate this source by an entire idle interval.
+      if (shift > 0) {
         std::vector<size_t> anchors;
         for (const auto& code : value.kernel->code) {
           if (code.op == peach_kernel_ir::kLeaf && code.c == 0 && code.b >= 0)

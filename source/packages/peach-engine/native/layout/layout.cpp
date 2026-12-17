@@ -507,7 +507,7 @@ std::vector<int32_t> gVerticalRows;
 std::unordered_set<int32_t> gGuideOffsets;
 
 int32_t slotOf(YGNodeConstRef node);
-void forceSubtree(YGNodeRef root, const std::unordered_set<int32_t>* separate = nullptr);
+void forceSubtree(YGNodeRef root, const std::unordered_set<int32_t>* changedTrees = nullptr);
 
 bool inFlowGuide(YGNodeRef node) {
   return YGNodeStyleGetDisplay(node) != YGDisplayNone &&
@@ -1476,7 +1476,15 @@ void clearReadbackFlags(int32_t slot, YGNodeRef node) {
   YGNodeSetHasNewLayout(node, false);
 }
 
-void forceSubtree(YGNodeRef root, const std::unordered_set<int32_t>* separate) {
+struct AbsolutePlacement {
+  peach_block::AbsoluteInputs inputs;
+  YGNodeRef parent;
+  std::array<float, 4> frame;
+  bool rtl;
+};
+std::unordered_map<int32_t, AbsolutePlacement> gAbsolutePlacements;
+
+void forceSubtree(YGNodeRef root, const std::unordered_set<int32_t>* changedTrees) {
   markReadbackPath(root);
   gWalk.clear();
   gWalk.push_back({root, 0, false, false});
@@ -1487,7 +1495,16 @@ void forceSubtree(YGNodeRef root, const std::unordered_set<int32_t>* separate) {
     const size_t count = YGNodeGetChildCount(node);
     for (size_t i = 0; i < count; i++) {
       auto child = YGNodeGetChild(node, i);
-      if (!separate || !separate->contains(slotOf(child))) gWalk.push_back({child, 0, false, false});
+      const int32_t slot = slotOf(child);
+      if (changedTrees && changedTrees->contains(slot)) continue;
+      // a sibling edit leaves a clean absolute box under the same owner. placement
+      // still checks its containing block and static position before reusing the frame.
+      if (changedTrees && node == root && !(gFlags[slot] & kPendingReadback) &&
+          YGNodeStyleGetPositionType(child) == YGPositionTypeAbsolute && !YGNodeIsDirty(child)) {
+        const auto prior = gAbsolutePlacements.find(slot);
+        if (prior != gAbsolutePlacements.end() && prior->second.parent == node) continue;
+      }
+      gWalk.push_back({child, 0, false, false});
     }
   }
 }
@@ -1613,14 +1630,6 @@ struct FixedAnchor {
   bool valid = false;
 };
 std::unordered_map<int32_t, FixedAnchor> gViewportFixed;
-struct AbsolutePlacement {
-  peach_block::AbsoluteInputs inputs;
-  YGNodeRef parent;
-  std::array<float, 4> frame;
-  bool rtl;
-};
-std::unordered_map<int32_t, AbsolutePlacement> gAbsolutePlacements;
-
 std::array<float, 4> absoluteFrame(YGNodeRef node) {
   return {YGNodeLayoutGetLeft(node), YGNodeLayoutGetTop(node),
           YGNodeLayoutGetWidth(node), YGNodeLayoutGetHeight(node)};
@@ -1774,6 +1783,7 @@ struct SwiftNode {
   float params[peach_swift::kParamCount];
   peach_swift::Size frame{NAN, NAN};
   peach_swift::Padding padding;
+  peach_swift::TextSpacing textSpacing;
   peach_swift::Cache cache;
   std::vector<peach_swift::GridTrack> tracks;
   int32_t trackCount = 0;
@@ -1786,6 +1796,16 @@ std::vector<SwiftNode> gSwift;
 float gSwiftInput[peach_swift::kParamCount];
 std::vector<peach_swift::GridTrack> gSwiftTracksInput;
 std::unordered_set<int32_t> gSwiftNodes;
+std::unordered_map<int32_t, peach_style_store::SwiftMatch> gSwiftMatches;
+struct MatchFrame {
+  double x = 0, y = 0, width = 0, height = 0;
+};
+struct MatchSource {
+  int32_t slot;
+  MatchFrame start, presented;
+};
+using MatchSources = std::unordered_map<std::string, MatchSource>;
+std::unordered_map<int32_t, MatchSources> gMatchSources;
 std::unordered_map<int32_t, peach_swift::Insets> gSwiftRootInsets;
 
 YGNodeRef rowOwner(YGNodeRef node) {
@@ -2048,6 +2068,8 @@ class YogaSwiftTree final : public peach_swift::Tree {
     return result;
   }
   peach_swift::TextSpacing hostTextSpacing(int32_t slot, bool bottom) override {
+    const auto& spacing = gSwift[slot].textSpacing;
+    if (!std::isnan(bottom ? spacing.bottom : spacing.top)) return spacing;
     const auto hasPad = [](YGNodeRef node, YGEdge edge) {
       const YGValue v = YGNodeStyleGetPadding(node, edge);
       return (v.unit == YGUnitPoint || v.unit == YGUnitPercent) && v.value > 0;
@@ -2105,7 +2127,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
   }
   void place(int32_t slot, double x, double y, peach_swift::Size size,
              peach_swift::Proposal proposal, peach_swift::Insets insets) override {
-    if (tracksGeometrySafeArea_) peach_swift_readbacks::geometryInsetsChanged(slot, insets);
+    if (tracksGeometrySafeArea_) peach_swift_readbacks::geometryLayoutChanged(slot, size, insets);
     YGNodeRef node = gNodes[slot];
     if (kind(slot) == peach_swift::kScroll &&
         peach::scroll::stageSwiftLayoutInsets(slot, insets.top, insets.bottom)) {
@@ -2249,6 +2271,59 @@ class YogaSwiftTree final : public peach_swift::Tree {
     return out;
   }
 };
+
+// a follower keeps its slot in the parent stack. only the child inside the
+// modifier takes the shared proposal and moves to the source's anchor.
+void placeMatchedChildren(YogaSwiftTree& tree, YGNodeRef root, int32_t rootSlot) {
+  const auto frame = [root](int32_t slot, MatchFrame& out) {
+    auto node = gNodes[slot];
+    out.width = YGNodeLayoutGetWidth(node);
+    out.height = YGNodeLayoutGetHeight(node);
+    for (; node && node != root; node = YGNodeGetOwner(node)) {
+      out.x += YGNodeLayoutGetLeft(node);
+      out.y += YGNodeLayoutGetTop(node);
+    }
+    return node == root;
+  };
+  auto& prior = gMatchSources[rootSlot];
+  MatchSources sources;
+  for (const auto& [slot, match] : gSwiftMatches) {
+    MatchFrame target;
+    if (!match.source || !frame(slot, target)) continue;
+    target.x += target.width * match.x;
+    target.y += target.height * match.y;
+    auto& source = sources.try_emplace(match.key, MatchSource{slot, target, target}).first->second;
+    const auto previous = prior.find(match.key);
+    if (previous == prior.end() || match.progress == 1) continue;
+    const auto& before = previous->second;
+    source.start = before.slot == slot ? before.start : before.presented;
+    if (match.position) {
+      source.presented.x = std::lerp(source.start.x, target.x, match.progress);
+      source.presented.y = std::lerp(source.start.y, target.y, match.progress);
+    }
+    if (match.size) {
+      source.presented.width = std::lerp(source.start.width, target.width, match.progress);
+      source.presented.height = std::lerp(source.start.height, target.height, match.progress);
+    }
+  }
+  prior = std::move(sources);
+  for (const auto& [slot, match] : gSwiftMatches) {
+    MatchFrame own;
+    if (!frame(slot, own) || tree.childCount(slot) != 1) continue;
+    const auto found = prior.find(match.key);
+    if (found == prior.end()) continue;
+    const MatchFrame& source = found->second.presented;
+    peach_swift::Size size = match.size ? peach_swift::Size{source.width, source.height}
+                                       : peach_swift::Size{own.width, own.height};
+    const double x = match.position ? source.x - own.x - size.width * match.x : 0;
+    const double y = match.position ? source.y - own.y - size.height * match.y : 0;
+    const auto child = tree.child(slot, 0);
+    const peach_swift::Proposal proposal{size.width, size.height};
+    tree.place(child, x, y, size, proposal, {});
+    if (!peach_swift::hostLaysOutChildren(tree.kind(child)))
+      peach_swift::placeChildren(tree, child, size, proposal);
+  }
+}
 
 double yogaProposal(float length, YGMeasureMode mode) {
   return mode == YGMeasureModeUndefined ? NAN : length;
@@ -3976,10 +4051,37 @@ peach_swift::Insets swiftRootInsets(int32_t slot) {
           inherit(device.safe_right, device.width - page[4] - page[2])};
 }
 
+int32_t swiftWindowRoot(int32_t slot) {
+  // a hosted scene keeps its window under a stable, full-size zstack.
+  if (gSwift[slot].kind == peach_swift::kZStack) {
+    const auto& children = sourceChildren(slot);
+    if (children.size() == 1) slot = slotOf(children.front());
+  }
+  return gSwift[slot].kind == peach_swift::kWindowRoot ? slot : -1;
+}
+
+bool isSwiftKeyboardRoot(int32_t slot) {
+  if (slot < 0 || slot >= int32_t(gSwift.size())) return false;
+  const auto kind = gSwift[slot].kind;
+  if (kind != peach_swift::kHost && swiftWindowRoot(slot) < 0 &&
+      kind != peach_swift::kUIKitHosting && gSwift[slot].params[peach_swift::kBoundsProposal] != 1)
+    return false;
+  YGNodeRef node = gNodes[slot];
+  YGNodeRef owner = node ? YGNodeGetOwner(node) : nullptr;
+  return !owner || gSwift[slotOf(owner)].kind == 0;
+}
+
 double swiftKeyboardInset(int32_t slot, double height) {
-  if (gSwift[slot].kind != peach_swift::kHost || height <= 0) return 0;
+  if (height <= 0 || !isSwiftKeyboardRoot(slot)) return 0;
   auto fn = peach_layout::controllerHooks().swiftKeyboardInset;
-  return fn ? fn(slot, height) : 0;
+  if (!fn) return 0;
+  if (gSwift[slot].kind == peach_swift::kUIKitHosting) {
+    // a hosting controller owns its safe area even when a sibling contains the editor.
+    const auto ignored = gSwift[slot].params[peach_swift::kIgnoresSafeAreaRegions];
+    if (std::isfinite(ignored) && (static_cast<int>(ignored) & 2)) return 0;
+    return fn(slot, height, nullptr);
+  }
+  return fn(slot, height, isSwiftKeyboardRoot);
 }
 
 peach_swift::Insets windowRootInsets(YGNodeRef node, double width, double height) {
@@ -4141,7 +4243,8 @@ void placeRoots() {
     }
     RootPlacement& placed = gPlaced[slot];
     bool dirty = std::isnan(placed.width);
-    const bool windowRoot = gSwift[slot].kind == peach_swift::kWindowRoot;
+    const int32_t window = swiftWindowRoot(slot);
+    const bool windowRoot = window >= 0;
     const auto [reservedTop, reservedBottom] =
         peach::one_safe_area::reservedNavigationBodyInsets(peach_core_scene::sceneSlots().handle(slot));
     const auto insets = windowRoot ? windowRootInsets(node, width, height)
@@ -4165,16 +4268,22 @@ void placeRoots() {
       }
       YogaSwiftTree tree;
       auto rootInsets = windowRoot ? insets : swiftRootInsets(slot);
+      if (keyboardInset > 0 && !windowRoot) rootInsets.bottom = std::max(0.0, rootInsets.bottom - keyboardInset);
       rootInsets.keyboardBottom = keyboardInset;
       const double availableHeight = height - keyboardInset;
       const peach_swift::Proposal proposal{width, unboundedHeight ? NAN : availableHeight};
       tree.place(slot, YGNodeLayoutGetLeft(node), YGNodeLayoutGetTop(node),
                  {width, height}, {width, unboundedHeight ? NAN : height}, rootInsets);
       if (windowRoot) {
-        peach_swift::placeWindowRoot(tree, slot, {width, height}, insets);
+        if (window != slot) tree.place(window, 0, 0, {width, height}, proposal, rootInsets);
+        peach_swift::placeWindowRoot(tree, window, {width, height}, rootInsets);
       } else {
-        peach_swift::placeChildren(tree, slot, {width, availableHeight}, proposal, rootInsets, insets);
+        auto band = insets;
+        if (keyboardInset > 0) band.bottom = std::max(0.0, band.bottom - keyboardInset);
+        peach_swift::placeChildren(tree, slot, {width, availableHeight}, proposal, rootInsets, band);
       }
+      if (!gSwiftMatches.empty()) placeMatchedChildren(tree, node, slot);
+      else if (!gMatchSources.empty()) gMatchSources.erase(slot);
     }
     clearDirtySubtree(children);
 #endif
@@ -4475,7 +4584,7 @@ bool windowDeviceChanged(const peach_device& previous, const peach_device& next)
 
 void forceReadbackTrees(const std::unordered_set<int32_t>& roots) {
   for (const int32_t slot : roots)
-    forceSubtree(gNodes[slot], roots.size() > 1 ? &roots : nullptr);
+    forceSubtree(gNodes[slot], &roots);
 }
 
 bool hasInlineAttachments(int32_t slot) {
@@ -5481,6 +5590,8 @@ void peach_layout_node_free(int32_t slot) {
   gPlaced[slot] = {};
 #ifndef PEACH_NO_SWIFT_LAYOUT
   gSwiftNodes.erase(slot);
+  gSwiftMatches.erase(slot);
+  gMatchSources.erase(slot);
   gSwiftRootInsets.erase(slot);
   gSwift[slot].kind = peach_swift::kNone;
   gSwift[slot].inputs = {};
@@ -5727,11 +5838,21 @@ static bool applySwift(int32_t slot, YGNodeRef node, const EncodedInputs& inputs
   peach_swift::normalizeParams(gSwiftInput);
   // a fixed symbol frame carries pixel fractions into the host row's strict ceiling
   const peach_swift::Size frame{style.frameWidth, style.frameHeight};
-  if (swift.kind == kind && memcmp(swift.params, gSwiftInput, sizeof gSwiftInput) == 0 &&
+  bool matchChanged = false;
+  if (style.match) {
+    auto [it, added] = gSwiftMatches.try_emplace(slot, *style.match);
+    matchChanged = added || it->second != *style.match;
+    if (matchChanged && !added) it->second = *style.match;
+  } else if (!gSwiftMatches.empty()) {
+    matchChanged = gSwiftMatches.erase(slot) != 0;
+  }
+  if (!matchChanged && swift.kind == kind && memcmp(swift.params, gSwiftInput, sizeof gSwiftInput) == 0 &&
       memcmp(&swift.frame, &frame, sizeof frame) == 0 &&
+      memcmp(&swift.textSpacing, &style.textSpacing, sizeof style.textSpacing) == 0 &&
       memcmp(&swift.padding, &style.padding, sizeof style.padding) == 0) return true;
   swift.frame = frame;
   swift.padding = style.padding;
+  swift.textSpacing = style.textSpacing;
   const bool kinded = kind != peach_swift::kNone;
   const bool wasKinded = swift.kind != peach_swift::kNone;
   if (swift.kind == peach_swift::kWindowRoot && kind != peach_swift::kWindowRoot)
@@ -6824,7 +6945,8 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
           if (!origin && scale == 0 && binding.point > 0 &&
               peach_style_store::layoutStyleFlag(slot, peach_style_store::field("_pixelSnapped"))) {
             commitX = std::floor(x * binding.point + 1e-6) / binding.point;
-            commitY = std::floor(y * binding.point + 1e-6) / binding.point;
+            commitY = peach_style_store::layoutStyleFlag(slot, peach_style_store::field("_uikitLabel"))
+                ? roundFrame(y, binding.point) : std::floor(y * binding.point + 1e-6) / binding.point;
           }
           Commit commit{slot, binding.tag, {
               commitX, commitY,

@@ -93,10 +93,10 @@ double now(void*) {
   return double(time.tv_sec) * 1000 + double(time.tv_nsec) / 1e6;
 }
 
-void logError(const std::string& message) {
+void logLines(int priority, const std::string& message) {
   for (size_t start = 0; start < message.size();) {
     const auto end = message.find('\n', start);
-    __android_log_write(ANDROID_LOG_ERROR, "One", message.substr(start, end - start).c_str());
+    __android_log_write(priority, "One", message.substr(start, end - start).c_str());
     if (end == std::string::npos) break;
     start = end + 1;
   }
@@ -942,10 +942,10 @@ struct Runtime {
   }
 
   void reportException(JSValueRef error) {
-    logError(string(context, error));
+    logLines(ANDROID_LOG_ERROR, string(context, error));
     if (!JSValueIsObject(context, error)) return;
     const auto stack = get(context, JSValueToObject(context, error, nullptr), "stack");
-    if (JSValueIsString(context, stack)) logError(string(context, stack));
+    if (JSValueIsString(context, stack)) logLines(ANDROID_LOG_ERROR, string(context, stack));
   }
 
   bool replaceCallback(JSObjectRef& slot, JSValueRef value, JSValueRef* error) {
@@ -2007,9 +2007,10 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     return result;
   }
   if (op == "log" || op == "error") {
-    const auto message = string(context, arg(1));
-    if (op == "error") logError(message);
-    else __android_log_write(ANDROID_LOG_INFO, "One", message.c_str());
+    // log takes a logcat priority, info when it has none
+    logLines(op == "error" ? ANDROID_LOG_ERROR
+        : JSValueIsNumber(context, arg(2)) ? int(JSValueToNumber(context, arg(2), nullptr)) : ANDROID_LOG_INFO,
+        string(context, arg(1)));
     return result;
   }
   if (op == "setCommandKeyHandler" && replaceCallback(commandKeyCallback, arg(1), error)) {

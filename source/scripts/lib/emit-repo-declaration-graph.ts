@@ -29,7 +29,6 @@ export async function emitRepoDeclarationGraph({
   repository,
   output,
   roots: relativeRoots,
-  publicRoot,
   compilerOptions,
   globalDeclarations,
   relocateReference,
@@ -38,7 +37,6 @@ export async function emitRepoDeclarationGraph({
   repository: string
   output: string
   roots: readonly string[]
-  publicRoot?: string
   compilerOptions?: (options: CompilerOptions) => CompilerOptions
   globalDeclarations?: ReadonlySet<string>
   relocateReference?: (
@@ -222,15 +220,11 @@ export async function emitRepoDeclarationGraph({
           dependency.includes('/node_modules/')
         )
           continue
-        if (publicRoot && dependency.startsWith(publicRoot + '/')) {
-          path = join(output, '..', relative(publicRoot, dependency))
-        } else {
-          if (!visited.has(dependency)) {
-            pending.push(dependency)
-            visited.add(dependency)
-          }
-          path = declarationPath(dependency)
+        if (!visited.has(dependency)) {
+          pending.push(dependency)
+          visited.add(dependency)
         }
+        path = declarationPath(dependency)
       }
       const local = relative(dirname(target), path)
       const relativePath = isPath ? local : local.replace(/\.d\.([cm]?)ts$/, '.$1js')

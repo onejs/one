@@ -76,6 +76,7 @@ int surfaceContainerSlot(peach_surface surface);
 int documentParent(int slot);
 int documentFirstChild(int slot);
 uint64_t cssGeneration();
+uint8_t cssInterfaceStyle(int slot);
 void markLayoutDirtyForContainer(int slot, int dirtyMask);
 void requestFrameForSurface(peach_surface surface);
 uint32_t scopeForSurface(peach_surface surface);
@@ -112,6 +113,7 @@ void forgetAdoption(int slot);
 bool hasAnyAdoption();
 peach_status stageUIKitPlacement(peach_txn* txn, uint32_t scope, peach_node view,
                                 const peach_uikit::OnePlacement* placement);
+bool applyDeferredReactAdoption(peach_node view, peach_node oneNode);
 void finishUIKitPlacements(bool committed);
 void onChildren(int slot, const int32_t* children, size_t count);
 void onGuestScopeClosed(peach_surface surface);

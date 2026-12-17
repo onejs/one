@@ -87,7 +87,7 @@ peach_status stageGeometryReader(peach_txn*, peach_node, std::span<const uint8_t
 peach_status refineGeometryReaders(uint32_t scope, std::span<const uint8_t> rows, uint32_t count);
 void geometryFrameChanged(peach_node);
 bool tracksGeometrySafeArea();
-void geometryInsetsChanged(int32_t slot, peach_swift::Insets);
+void geometryLayoutChanged(int32_t slot, peach_swift::Size size, peach_swift::Insets);
 void geometrySourceChanged(peach_node, bool topologyChanged = false);
 std::span<const peach_node> updateGeometryRoots();
 
@@ -103,7 +103,7 @@ struct LayoutPacket {
 
 enum class Query : uint32_t {
   measure, place, raster, rasterPixels, rasterSymbol, measureParagraph, layerPresentation, rasterNode, windowFrames, windowOrigin,
-  geometryReads, canvasSymbol, toolbarItemFrame, hyphenation
+  geometryReads, canvasSymbol, toolbarItemFrame, hyphenation, dimensions
 };
 
 struct WindowFrame {
@@ -130,7 +130,7 @@ struct ParagraphPacket {
 
 struct RasterPacket {
   Query operation;
-  uint32_t opaque;
+  uint32_t flags;  // bit 0 opaque, bits 1-2 color rendering mode
   uint64_t root;
   double width, height, scale;
 };

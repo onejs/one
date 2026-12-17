@@ -104,7 +104,7 @@ export async function finishIOSApp({
   compiled,
   bunProgram,
   hostProjectRoot,
-  imageTool,
+  artwork,
   guestFramework,
   deferredFrameworks = [],
   font,
@@ -133,7 +133,7 @@ export async function finishIOSApp({
   compiled: boolean
   bunProgram: ReturnType<typeof prepareBunProgram> | null
   hostProjectRoot: string
-  imageTool?: string
+  artwork: Awaited<ReturnType<typeof iosShell.buildIOSArtwork>>
   guestFramework?: string
   deferredFrameworks?: string[]
   font?: string
@@ -184,16 +184,13 @@ export async function finishIOSApp({
     writeFileSync(path, Buffer.from(await content.arrayBuffer()))
   }
   writeNativeAssets(bundle, nativeAssets)
-  const resources = iosShell.buildIOSAppResources({
+  const fontFiles = iosShell.installIOSAppResources({
     app: manifest,
     expoFonts: react ? iosAppFonts(hostProjectRoot, output) : [],
     root: hostProjectRoot,
     output,
     bundle,
     sdk,
-    deploymentTarget: iosDeploymentTarget,
-    toolchainKey: readFileSync(join(sdkPath, 'SDKSettings.json'), 'utf8'),
-    imageTool,
   })
   const entitlements = iosShell.writeIOSAppMetadata({
     app: manifest,
@@ -208,7 +205,8 @@ export async function finishIOSApp({
     moduleContract,
     embeddedProgram: bunProgram?.program,
     images: iosBundleImages(bundle, target ?? binary),
-    ...resources,
+    ...artwork,
+    fontFiles,
   })
   iosShell.buildIOSWidgetExtension({
     app: manifest,

@@ -134,7 +134,9 @@ final class PeachShareTarget {
     if (name == null || name.isEmpty()) name = "item-" + (index + 1);
     String type = resolver.getType(source);
     if (type == null) type = sharedType == null ? "application/octet-stream" : sharedType;
-    File target = new File(directory, index + "-" + name.replace('/', '_'));
+    // the provider's name stays in the draft; the file takes a short name it can always have
+    java.util.regex.Matcher extension = java.util.regex.Pattern.compile("\\.[A-Za-z0-9]{1,10}$").matcher(name);
+    File target = new File(directory, index + (extension.find() ? extension.group() : ""));
     try (InputStream input = resolver.openInputStream(source);
          OutputStream output = new FileOutputStream(target)) {
       if (input == null) throw new IOException("the shared item could not be opened");

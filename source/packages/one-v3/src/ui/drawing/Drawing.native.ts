@@ -51,8 +51,11 @@ export const PathBuilder = {
 }
 
 export const ParagraphBuilder = {
-  Make: (style: ParagraphStyle): ParagraphBuilderValue =>
-    drawing.ParagraphBuilder.Make(style),
+  Make: (style: ParagraphStyle): ParagraphBuilderValue => {
+    const builder = drawing.ParagraphBuilder.Make(style)
+    // the native builder has no dispose; it holds only the text and styles reset releases
+    return Object.assign(builder, { dispose: () => builder.reset() })
+  },
 }
 
 export const Shader = {

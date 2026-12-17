@@ -53,7 +53,9 @@ export default {
 
 `applicationId` is the package name. Passkeys and App Links use it too. A release build (`--signing-key`) requires it; until you set it, debug builds use the identifier iOS derives from the app name.
 
-## Build, check and test
+## Develop, check and build
+
+Run `one dev --target android` to open the app on the connected device or emulator, or on the first emulator the SDK lists. Leave it running while you edit: saved files reload in place. See [one dev](one-dev.md#native-development).
 
 Run `one check --target android` to catch browser-only CSS, DOM globals and iOS-only imports, then build:
 

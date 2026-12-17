@@ -202,16 +202,17 @@ export async function withR2SingleFlight<T>({
       }
 
       let preemptedBy: R2Lease | undefined
-      const updateOwnedLease = async (next: R2Lease | null) => {
+      const updateOwnedLease = async (action: 'renew' | 'release') => {
         const current = await readLease()
         if (current.owner?.id !== lease.id) {
           if (current.owner) preemptedBy = current.owner
-          return false
+          return
         }
-        if (await replaceLease(next, current.etag)) return true
+        // reading the owner can take several heartbeat intervals under build load.
+        const next = action === 'renew' ? { ...lease, heartbeatAtMs: Date.now() } : null
+        if (await replaceLease(next, current.etag)) return next?.heartbeatAtMs
         const latest = await readLease()
         if (latest.owner && latest.owner.id !== lease.id) preemptedBy = latest.owner
-        return false
       }
       const controller = new AbortController()
       const buildSignal = signal
@@ -235,12 +236,11 @@ export async function withR2SingleFlight<T>({
       let heartbeatPending: Promise<void> | undefined
       const timer = setInterval(() => {
         if (controller.signal.aborted || heartbeatPending) return
-        const heartbeat: R2Lease = { ...lease, heartbeatAtMs: Date.now() }
-        heartbeatPending = updateOwnedLease(heartbeat)
-          .then((updated) => {
-            if (updated) {
+        heartbeatPending = updateOwnedLease('renew')
+          .then((heartbeatAtMs) => {
+            if (heartbeatAtMs !== undefined) {
               clearTimeout(expires)
-              expires = expiry(heartbeat.heartbeatAtMs)
+              expires = expiry(heartbeatAtMs)
             } else lostLease()
           })
           .catch((error: unknown) => {
@@ -288,7 +288,7 @@ export async function withR2SingleFlight<T>({
         await heartbeatPending
         clearTimeout(expires)
         if (!preemptedBy) {
-          await updateOwnedLease(null).catch((error: unknown) => {
+          await updateOwnedLease('release').catch((error: unknown) => {
             const message = error instanceof Error ? error.message : String(error)
             console.error(`[shared-cache] lease release warning (${label}): ${message}`)
           })

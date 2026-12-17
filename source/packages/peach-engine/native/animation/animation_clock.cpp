@@ -325,15 +325,24 @@ double frameIntervalMs() {
   return FrameRecord::bitsToDouble(state.frLoadU64(offsetof(FrameRecord, interval_bits), record.interval_bits));
 }
 
-void awaitCoalescedInput() {
+void awaitCoalescedInput(bool (*has_input)(void*), void* ctx) {
   const auto& state = clockState();
-  if (!state.table_relay.bound() || peach_frame_mode() != kFrameModeRealtime) return;
-  // the page writes the pointer before signaling demand. sampling the wake first
-  // closes the race with a move arriving as the ui worker takes its snapshot.
+  if (!state.table_relay.bound() || !state.table_relay.wait ||
+      peach_frame_mode() != kFrameModeRealtime)
+    return;
+  // page_input writes the pointer ring before incrementing demand_wake; sampling
+  // demand_wake before checking has_input closes the race and survives unrelated
+  // demand wakes (such as tenant react commits) without dropping a drag frame.
   constexpr auto wake = offsetof(FrameRecord, demand_wake);
-  const uint32_t seen = state.frLoadU32(wake, state.record().demand_wake);
-  if (!(peach_frame_has_demand() & kDemandInput))
-    state.frWait(wake, seen, 0.5);
+  using Clock = std::chrono::steady_clock;
+  const auto until = Clock::now() + std::chrono::duration<double, std::milli>(0.5);
+  for (;;) {
+    const uint32_t seen = state.frLoadU32(wake, state.record().demand_wake);
+    if (has_input(ctx)) return;
+    const double left = std::chrono::duration<double, std::milli>(until - Clock::now()).count();
+    if (left <= 0.0) return;
+    state.frWait(wake, seen, left);
+  }
 }
 
 double frameTimeOriginMs(double host_origin_ms) {

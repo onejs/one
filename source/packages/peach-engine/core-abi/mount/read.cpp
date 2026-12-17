@@ -5,11 +5,14 @@
 #include "../core/core.h"
 #include "../value/values.h"
 #include "../../native/core/resources.h"
+#include "../style/shadow_style.h"
 #include "../style/text_style.h"
 #include "../style/visual_style.h"
 #include "../text/text_record.h"
 #include "../../native/scene_table.h"
+#include "../../native/core/style/border_style.h"
 #include "../../native/core/style/gradient_style.h"
+#include "../../native/layout/layout.h"
 #include "../../native/core/style/style_store.h"
 #include "../../native/core/style/visual_style.h"
 #include "../../native/paint/walk_order.h"
@@ -36,7 +39,12 @@ peach_mount_node readNode(peach_core* core, int slot, int parent) {
     node.frame.y += d[kTranslateY];
   }
   node.opacity = d[kOpacity];
-  node.corner_radii = d + kRadii;
+  // css lengths and percentages resolve against the box, then fit as the painter fits them
+  const auto css = peach_style_store::cssCornerRadii(slot, d[kWidth], d[kHeight],
+                                                     peach_layout::usesCssLayout(slot));
+  for (int corner = 0; corner < 4; ++corner)
+    node.corner_radii[corner] = css ? std::min((*css)[corner].width, (*css)[corner].height)
+                                    : d[kRadii + corner];
   const bool ownVisible = peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_visible;
   if (ownVisible && (i[kPaintBits] & kPaintFill))
     for (int channel = 0; channel < 4; ++channel)
@@ -75,7 +83,8 @@ void visitNode(peach_core* core, int slot, int parent, peach_mount_visit visit,
   }
   if (peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_visible &&
       (((i[kPaintBits] & kPaintGradient) && peach_style_store::gradientLayerCount(slot)) ||
-       (i[kPaintBits] & kPaintBorder)))
+       (i[kPaintBits] & kPaintBorder) || !shadowStyleBoxes(core->shadowStyles, core, slot).empty() ||
+       peach_paint::cssFilterBlur(slot) > 0))
     node.background_revision = 1 + 2 * static_cast<uint64_t>(core->cold[slot].localPaintRevision)
         + core->active->device.dark;
   visit(user, &node);

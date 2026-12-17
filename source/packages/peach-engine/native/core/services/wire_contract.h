@@ -1,6 +1,8 @@
 #ifndef PEACH_CORE_WIRE_CONTRACT_H_
 #define PEACH_CORE_WIRE_CONTRACT_H_
 #include "service_value.h"
+#include <algorithm>
+#include <initializer_list>
 
 namespace peach::services {
 inline constexpr double kMaxMetalLibraryBytes = 16.0 * 1024.0 * 1024.0;
@@ -13,6 +15,38 @@ struct WireResult {
   bool rangeError = false;
   bool failed() const { return error || dynamicError; }
 };
+inline WireResult readKotlinSemantics(const Value& value) {
+  if (value.kind != PEACH_SERVICE_ARRAY) return {{}, "Kotlin scene returned invalid semantics"};
+  auto result = Value::array();
+  for (const auto& node : value.items) {
+    const auto& parent = node.get("parent");
+    const auto& checked = node.get("checked");
+    const auto hasBooleans = [&](std::initializer_list<const char*> names) {
+      return std::all_of(names.begin(), names.end(),
+          [&](const char* name) { return node.get(name).kind == PEACH_SERVICE_BOOLEAN; });
+    };
+    if (node.kind != PEACH_SERVICE_OBJECT || node.get("id").kind != PEACH_SERVICE_NUMBER ||
+        (parent.kind != PEACH_SERVICE_NULL && parent.kind != PEACH_SERVICE_NUMBER) ||
+        node.get("className").kind != PEACH_SERVICE_TEXT ||
+        !hasBooleans({"clickable", "focusable", "focused", "enabled", "selected", "visible"}) ||
+        (checked.kind != PEACH_SERVICE_NULL && checked.kind != PEACH_SERVICE_BOOLEAN))
+      return {{}, "Kotlin scene returned an invalid semantics node"};
+    const auto& bounds = node.get("bounds");
+    if (!bounds.defined()) return {{}, "Kotlin semantics node has no bounds"};
+    if (bounds.kind != PEACH_SERVICE_ARRAY || bounds.items.size() != 4 ||
+        !std::all_of(bounds.items.begin(), bounds.items.end(),
+            [](const Value& item) { return item.kind == PEACH_SERVICE_NUMBER; }))
+      return {{}, "Kotlin scene returned an invalid rect"};
+    auto parsed = Value::object();
+    for (auto key : {"id", "parent", "className", "clickable", "focusable", "focused", "enabled", "checked", "selected", "visible"})
+      parsed.set(key, node.get(key));
+    for (auto key : {"role", "text", "contentDescription", "testTag"})
+      parsed.set(key, node.get(key).kind == PEACH_SERVICE_TEXT ? node.get(key) : Value::null());
+    parsed.set("bounds", bounds);
+    result.items.push_back(std::move(parsed));
+  }
+  return {std::move(result)};
+}
 WireResult secureItemContract(const Value& arguments, bool reply);
 WireResult clipboardContract(WireContract contract, const Value& value);
 WireResult barcodeContract(WireContract contract, const Value& value);

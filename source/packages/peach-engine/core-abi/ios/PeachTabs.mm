@@ -39,10 +39,12 @@ static BOOL sameTabValue(id a, id b) {
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self.owner screen:self.screenKey event:@"willAppear"]; }
 - (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; [self.owner screen:self.screenKey event:@"didAppear"]; }
 - (void)viewWillDisappear:(BOOL)animated { [super viewWillDisappear:animated]; [self.owner screen:self.screenKey event:@"willDisappear"]; }
-- (void)viewDidDisappear:(BOOL)animated {
-  [super viewDidDisappear:animated];
+- (void)viewDidDisappear:(BOOL)animated { [super viewDidDisappear:animated]; [self.owner screen:self.screenKey event:@"didDisappear"]; }
+// a hidden tab keeps its text rasters for the next switch, as uikit keeps a label's contents,
+// and drops them when memory runs low.
+- (void)didReceiveMemoryWarning {
+  [super didReceiveMemoryWarning];
   PeachDiscardDetachedRasters(self.viewIfLoaded);
-  [self.owner screen:self.screenKey event:@"didDisappear"];
 }
 @end
 
@@ -392,9 +394,10 @@ static BOOL PeachStackHidesBottomBar(NSArray<UIViewController*>* controllers) {
   return NO;
 }
 
+// as uikit does for a tab's own stack, the bar hides before a push slides in and
+// returns as a pop starts, over both cards.
 - (void)prepareStack:(UINavigationController*)navigation controllers:(NSArray<UIViewController*>*)controllers {
-  if (navigation.parentViewController != [self selectedController] || !navigation.viewIfLoaded.window ||
-      !PeachStackHidesBottomBar(controllers)) return;
+  if (navigation.parentViewController != [self selectedController] || !navigation.viewIfLoaded.window) return;
   [self updateTabBarVisibilityForStack:navigation controllers:controllers animated:NO];
 }
 
@@ -652,10 +655,14 @@ static BOOL PeachStackHidesBottomBar(NSArray<UIViewController*>* controllers) {
   if (![origin isEqualToString:@"programmatic-js"]) { _uiProvenance = _provenance; _hasUIState = YES; }
 }
 
+- (NSDictionary*)selection:(NSString*)origin repeated:(BOOL)repeated effect:(BOOL)effect {
+  return @{@"selectedScreenKey": _selectedKey, @"provenance": @(_provenance), @"isRepeated": @(repeated),
+    @"hasTriggeredSpecialEffect": @(effect), @"actionOrigin": origin};
+}
+
 - (void)emitSelection:(NSString*)origin repeated:(BOOL)repeated effect:(BOOL)effect {
   if (_emit && _selectedKey.length && origin.length)
-    _emit(@"tabSelected", @{@"selectedScreenKey": _selectedKey, @"provenance": @(_provenance),
-      @"isRepeated": @(repeated), @"hasTriggeredSpecialEffect": @(effect), @"actionOrigin": origin});
+    _emit(@"tabSelected", [self selection:origin repeated:repeated effect:effect]);
 }
 
 - (void)reject:(const std::pair<std::string, double>&)request reason:(NSString*)reason {
@@ -829,7 +836,16 @@ static BOOL PeachStackHidesBottomBar(NSArray<UIViewController*>* controllers) {
   [self progress:screen.screenKey origin:@"user"];
   [self updateTabBarVisibilityForStack:nil controllers:nil animated:NO];
   [self ensureSelectedTabLaidOut:screen];
-  [self emitSelection:@"user" repeated:NO effect:NO];
+  // a screen still waiting for its first content renders it before this frame. uikit already
+  // shows one whose content is mounted, so javascript hears of it once this frame commits: a
+  // timer wakes the run loop again, where the main queue would drain before the commit.
+  if (!screen.view.subviews.count) return [self emitSelection:@"user" repeated:NO effect:NO];
+  NSDictionary* selection = [self selection:@"user" repeated:NO effect:NO];
+  __weak PeachTabs* weakSelf = self;
+  [NSRunLoop.mainRunLoop addTimer:[NSTimer timerWithTimeInterval:0 repeats:NO block:^(NSTimer*) {
+    PeachTabs* tabs = weakSelf;
+    if (tabs && tabs->_emit) tabs->_emit(@"tabSelected", selection);
+  }] forMode:NSRunLoopCommonModes];
 }
 
 - (void)tabBarController:(UITabBarController*)tabs didSelectViewController:(UIViewController*)controller {

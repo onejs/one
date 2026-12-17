@@ -168,7 +168,7 @@ class GlassPrograms {
             SkIRect captureBounds = pill->box;
             captureBounds.join(outNeed);
             captureBounds.intersect(surfaceBounds);
-            auto img = peach_surface_snapshot::snapshot(surface_, captureBounds);
+            auto img = captureGlass(captureBounds);
             if (!img) return nullptr;
             matrixBackdrop_.image = std::move(img);
             matrixBackdrop_.bounds = captureBounds;
@@ -178,8 +178,8 @@ class GlassPrograms {
         const SkMatrix translate = SkMatrix::Translate(
                 static_cast<float>(matrixBackdrop_.bounds.x()),
                 static_cast<float>(matrixBackdrop_.bounds.y()));
-        return matrixBackdrop_.image->makeShader(
-                SkTileMode::kClamp, SkTileMode::kClamp,
+        return SkImageShader::MakeSubset(matrixBackdrop_.image,
+                SkRect::Make(matrixBackdrop_.bounds.size()), SkTileMode::kClamp, SkTileMode::kClamp,
                 SkSamplingOptions(SkFilterMode::kNearest), &translate);
     }
     void noteMatrixBackdropDraw(const SkIRect& need) {
@@ -624,7 +624,8 @@ class GlassPrograms {
                         SkRect::MakeLTRB(x - v[1], y - v[1], x + w + v[1], y + h + v[1]);
                     canvas->saveLayer(SkCanvas::SaveLayerRec(
                         v[2] ? &rect : nullptr, &paint, nullptr, SkTileMode::kClamp, nullptr,
-                        v[3] ? SkCanvas::kInitWithPrevious_SaveLayerFlag | SkCanvas::kF16ColorType
+                        v[3] ? SkCanvas::kInitWithPrevious_SaveLayerFlag |
+                                   peach_uikit_glass::backdropF16Flag(canvas)
                              : 0));
                     break;
                 }
@@ -887,7 +888,20 @@ class GlassPrograms {
         double merge = 0;
         bool operator==(const SharpKey&) const = default;
     };
+    sk_sp<SkImage> captureGlass(const SkIRect& crop) {
+#if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
+        // snapSpecial copies the top device into budgeted scratch storage. a
+        // saveLayer can replace that device while the backdrop still reads the root.
+        if (peach_graphite_reuses_glass_fields(surface_->recorder())) {
+            auto canvas = surface_->getCanvas();
+            if (peach_backdrop::persistentDevice(canvas, SkCanvasPriv::TopDevice(canvas)))
+                return peach_backdrop::snapshot(canvas, crop);
+        }
+#endif
+        return peach_surface_snapshot::snapshot(surface_, crop);
+    }
     sk_sp<SkImage> sharp(int x, int y, int w, int h, const Operation& op) {
+        if (!surface_ || w <= 0 || h <= 0) return nullptr;
         const bool readsTenant = (op.kind == Refract || op.kind == UIKit) && op.values[21] != 0;
         const auto tenant = tenants_.find(surfaceId_);
         SkImage* source =
@@ -903,8 +917,10 @@ class GlassPrograms {
                              : op.kind == UIKit && op.values[53] ? op.values[55] : 0;
         const SharpKey key = {x, y, w, h, handle(source), scale,
                               merge ? 0 : surface_->generationID(), -1, -1, merge};
+        const auto crop = SkIRect::MakeXYWH(x, y, w, h);
         if (auto found = framed(key)) return found;
-        auto image = blur_.capture(peach::pointerLane(surface_), x, y, w, h, peach::pointerLane(source), scale);
+        auto image = source ? blur_.captureTenant(surface_, x, y, w, h, source, scale)
+                            : captureGlass(crop);
         if (image) sharp_.push_back({key, image});
         return image;
     }
@@ -932,11 +948,7 @@ class GlassPrograms {
         const std::array<double, 2> key = {sigma, scale};
         for (const auto& [at, image] : level.blurs)
             if (at == key) return image;
-        const int edge = static_cast<int>(std::ceil(3 * sigma * scale));
-        auto image = blur_.draw(peach::pointerLane(surface_), peach::pointerLane(level.base.get()),
-                                std::max(1.0, std::ceil(level.base->width() * scale)),
-                                std::max(1.0, std::ceil(level.base->height() * scale)), edge, edge,
-                                edge, edge, sigma, scale);
+        auto image = blur_.draw(surface_, level.base.get(), level.base->bounds(), sigma, scale);
         if (!image) return nullptr;
         if (level.blurs.size() >= 4) level.blurs.erase(level.blurs.begin());
         level.blurs.push_back({key, image});
@@ -990,14 +1002,13 @@ class GlassPrograms {
         const double py = key.matrix[3] * (x + v[0]) + key.matrix[4] * (y + v[1]) + key.matrix[5];
         for (auto it = covers_.rbegin(); it != covers_.rend(); ++it) {
             const Ink& ink = *it;
-            if (px >= ink.crop[0] && py >= ink.crop[1] &&
-                px < ink.crop[0] + ink.backdrop->width() &&
-                py < ink.crop[1] + ink.backdrop->height()) {
+            if (px >= ink.crop.left() && py >= ink.crop.top() &&
+                px < ink.crop.right() && py < ink.crop.bottom()) {
                 Ink inherited = ink;
                 inherited.uniforms[0] =
-                    key.matrix[0] * x + key.matrix[1] * y + key.matrix[2] - ink.crop[0];
+                    key.matrix[0] * x + key.matrix[1] * y + key.matrix[2] - ink.crop.left();
                 inherited.uniforms[1] =
-                    key.matrix[3] * x + key.matrix[4] * y + key.matrix[5] - ink.crop[1];
+                    key.matrix[3] * x + key.matrix[4] * y + key.matrix[5] - ink.crop.top();
                 inherited.uniforms[4] = key.matrix[0];
                 inherited.uniforms[5] = key.matrix[3];
                 inherited.uniforms[6] = key.matrix[1];
@@ -1060,7 +1071,11 @@ class GlassPrograms {
     };
     std::vector<GroupBackdrop> groupBackdrops_;
     std::unordered_map<double, int> inkReaders_;
-    std::unordered_map<double, sk_sp<SkImage>> probes_;
+    struct MaterialProbe {
+        sk_sp<SkImage> image;
+        SkISize size = SkISize::Make(1, 1);
+    };
+    std::unordered_map<double, MaterialProbe> probes_;
     std::unordered_map<double, double> appearances_;
     std::vector<Ink> covers_;
     std::vector<double> inputStorage_;
@@ -1200,7 +1215,7 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
         key.census[kRefractCropPixels] += static_cast<double>(cw) * ch;
     }
 
-    sk_sp<SkImage> probe;
+    MaterialProbe probe;
     if (v[15]) {
         appearances_[v[15]] = v[30];
         auto found = probes_.find(v[15]);
@@ -1223,13 +1238,13 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
             const int r = std::min(static_cast<double>(sw), std::ceil(pb[2]));
             const int b = std::min(static_cast<double>(sh), std::ceil(pb[3]));
             if (r > l && b > t) {
-                probe = peach_surface_snapshot::snapshot(surface_, SkIRect::MakeXYWH(l, t, r - l, b - t));
-                if (probe) {
+                if (auto image = captureGlass(SkIRect::MakeLTRB(l, t, r, b))) {
+                    probe = {image, SkISize::Make(r - l, b - t)};
                     probes_[v[15]] = probe;
                     const double merge = op.values[34] ? op.values[14] : 0;
                     sharp_.push_back({{l, t, r - l, b - t, 0, 1,
                                        merge ? 0 : surface_->generationID(), -1, -1, merge},
-                                      probe});
+                                      std::move(image)});
                 }
             }
         }
@@ -1277,8 +1292,7 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
     sk_sp<SkImage> blurred;
     bool frozen = false;
     if (v[42] && sigma >= 1) {
-        blurred = cache_.motion(surfaceId_, motionKey, snapshot,
-                                static_cast<int>(std::floor(sigma + 0.5)), v[13] && !merged);
+        blurred = cache_.motion(surfaceId_, motionKey, snapshot, sigmaRound, v[13] && !merged);
         moving_ |= cache_.motionStatus()[0] == 1;
         frozen = cache_.motionStatus()[1] == 1;
     }
@@ -1359,15 +1373,8 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
             flat(canvas, op, x, y, w, h);
             return;
         }
-        if (sigma < 1)
-            blurred = source;
-        else {
-            const int edge = static_cast<int>(std::ceil(3 * sigma * scale));
-            blurred = blur_.draw(
-                peach::pointerLane(surface_), peach::pointerLane(source.get()), std::max(1.0, std::ceil(bw * scale)),
-                std::max(1.0, std::ceil(bh * scale)), bx == 0 ? edge : 0, by == 0 ? edge : 0,
-                bx + bw == sw ? edge : 0, by + bh == sh ? edge : 0, sigma, scale);
-        }
+        blurred = sigma < 1 ? source : blur_.draw(surface_, source.get(),
+                                                  SkIRect::MakeXYWH(bx, by, bw, bh), sigma, scale);
         if (!blurred) {
             flat(canvas, op, x, y, w, h);
             return;
@@ -1393,22 +1400,22 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
         flat(canvas, op, x, y, w, h);
         return;
     }
+    const auto crop = SkISize::Make(cw, ch);
+    const auto sourceSize = based ? source->dimensions() : crop;
     auto narrow = source;
     const double narrowSigma =
         0.5 + (v[3] - 0.5) * std::pow(std::max(0.0, (std::min(w, h) - 62) / 46), 1.2);
     const double narrowPx = std::sqrt(std::max(0.0, narrowSigma * narrowSigma - 0.25)) * px;
     if (narrowPx >= 0.3) {
         auto retained = persistent && exact ? cache_.narrow(surfaceId_, cacheKey, narrowPx) : nullptr;
-        const SharpKey nk = {cx, cy, cw, ch, handle(source.get()), 0, 0,
-                             static_cast<int>(std::floor(sigma + 0.5)),
+        const SharpKey nk = {cx, cy, cw, ch, handle(source.get()), 0, 0, sigmaRound,
                              static_cast<int>(std::floor(narrowPx * 10 + 0.5))};
         if (retained)
             narrow = retained;
         else if (auto found = framed(nk))
             narrow = found;
-        else if (auto image =
-                     blur_.narrow(peach::pointerLane(surface_), peach::pointerLane(source.get()), cw, ch, narrowPx,
-                                  based ? cx : 0, based ? cy : 0)) {
+        else if (auto image = blur_.narrow(surface_, source.get(), sourceSize,
+                     SkIRect::MakeXYWH(based ? cx : 0, based ? cy : 0, cw, ch), narrowPx)) {
             narrow = image;
             sharp_.push_back({nk, image});
         }
@@ -1452,13 +1459,12 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
     set(material, "iVisibleMax",
         {jsMax(visible[2], sample[2]) - cx, jsMax(visible[3], sample[3]) - cy});
     set(material, "iCapturePadding", {static_cast<double>(padding)});
-    set(material, "iHasSharedMaterialProbe", {probe ? 1.0 : 0.0});
+    set(material, "iHasSharedMaterialProbe", {probe.image ? 1.0 : 0.0});
     set(material, "iSharedMaterialProbeSize",
-        {probe ? static_cast<double>(probe->width()) : 1,
-         probe ? static_cast<double>(probe->height()) : 1});
+        {static_cast<double>(probe.size.width()), static_cast<double>(probe.size.height())});
     material.children[0] = blurred;
     material.children[1] = source;
-    material.children[2] = probe ? probe : source;
+    material.children[2] = probe.image ? probe.image : source;
     if (based) {
         for (int i : {1, 2}) {
             if (material.children[i] != source) continue;
@@ -1467,6 +1473,10 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
         }
     }
     material.children[3] = narrow;
+    material.sizes[0] = scale == 1 ? crop : blurred->dimensions();
+    material.sizes[1] = sourceSize;
+    material.sizes[2] = probe.image ? probe.size : sourceSize;
+    material.sizes[3] = narrow == source ? sourceSize : narrow->dimensions();
     if (scale < 1) {
         material.sampled = true;
         const double ox = frozen || frozenImage ? 0 : cx, oy = frozen || frozenImage ? 0 : cy;
@@ -1485,8 +1495,7 @@ inline void GlassPrograms::refract(SkCanvas* canvas, const Operation& op, const 
         Ink ink;
         ink.backdrop = source;
         ink.effect = op.ink;
-        ink.crop[0] = cx;
-        ink.crop[1] = cy;
+        ink.crop = SkIRect::MakeSize(sourceSize).makeOffset(cx, cy);
         const double values[15] = {m[2] - cx, m[5] - cy, 0,     0,     m[0],  m[3],  m[1], m[4],
                                    v[24],     v[25],     v[26], v[27], v[28], v[29], v[30]};
         for (int i = 0; i < 15; i++) ink.uniforms[i] = static_cast<float>(values[i]);
@@ -1919,8 +1928,7 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
         Ink ink;
         ink.backdrop = image;
         ink.effect = adaptiveForegroundEffect();
-        ink.crop[0] = crop.x();
-        ink.crop[1] = crop.y();
+        ink.crop = crop;
         ink.uniforms[0] = localToDevice.getTranslateX() - crop.x();
         ink.uniforms[1] = localToDevice.getTranslateY() - crop.y();
         ink.uniforms[2] = ink.uniforms[3] = 0;
@@ -1952,7 +1960,7 @@ inline bool GlassPrograms::drawUIKit(SkCanvas* canvas, const Operation& op, cons
             return true;
         }
     }
-    if (uikit_.draw(canvas, surface_, backdrop.get(), level,
+    if (uikit_.draw(canvas, surface_, backdrop.get(), groupCrop.size(), level,
                     (!cacheKey.empty() || groupHit || retainedPyramid) ? &retainedPyramid : nullptr,
                     backdropIsDst)) {
         const bool projective = matrix[6] != 0 || matrix[7] != 0 || matrix[8] != 1;
@@ -2068,6 +2076,7 @@ inline bool GlassPrograms::receive(const uint8_t* bytes, size_t length, int slot
             Operation op{kind, data[at + 1] != 0, data[at + 2], data[at + 3], data[at + 4],
                          data[at + 5], {values, values + count}, std::move(effect), nullptr};
             if (kind == Refract && values[23]) op.ink = adaptiveForegroundEffect();
+            if (kind == UIKit && op.values[40] >= 0) op.values[40] = slot;
             program->ops.push_back(std::move(op));
         }
         at = start + count;

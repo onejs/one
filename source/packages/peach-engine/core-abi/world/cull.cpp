@@ -1,5 +1,6 @@
-#include "cull.h"
+#include "batches.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace peach::world {
@@ -59,7 +60,7 @@ void Culler::resize(uint32_t capacity, uint32_t batches, const wgpu::Buffer& cur
   transforms_ = makeBuffer(device_, storage | wgpu::BufferUsage::CopySrc, uint64_t(capacity) * 12 * sizeof(float));
   for (auto& view : views_) {
     view.frame = makeBuffer(device_, wgpu::BufferUsage::Uniform | upload, sizeof(Frame));
-    view.instances = makeBuffer(device_, storage, uint64_t(capacity) * sizeof(uint32_t));
+    view.instances = makeBuffer(device_, storage | upload, uint64_t(capacity) * sizeof(uint32_t));
     view.draws = makeBuffer(device_, storage | upload | wgpu::BufferUsage::Indirect,
         uint64_t(batches) * sizeof(IndirectDraw));
     const wgpu::Buffer buffers[] = {view.frame, candidates_, current, previous,
@@ -86,15 +87,54 @@ void Culler::order(std::span<const uint32_t> indices) {
   if (!indices.empty()) device_.GetQueue().WriteBuffer(order_, 0, indices.data(), indices.size_bytes());
 }
 
+void Culler::prepareDirect(const Ticks& ticks, const RenderSchema& schema,
+    std::span<const Candidate> candidates, float alpha) {
+  const auto component = column(*ticks.current, schema.globalTransform, 0)
+      ? schema.globalTransform : schema.transform;
+  const auto p = column(*ticks.current, component, 0), p0 = column(*ticks.previous, component, 0);
+  const auto s = column(*ticks.current, component, 2), s0 = column(*ticks.previous, component, 2);
+  direct_.clear();
+  entries_.resize(candidates.size());
+  for (const auto& item : candidates) {
+    if (!item.passes) continue;
+    const uint32_t row = item.instance & 0xfffff;
+    const float t = item.instance & kFresh ? 1.f : alpha;
+    const auto mix = [&](const Column* a, const Column* b, uint32_t axis) {
+      return scalar(a, row, axis) * (1.f - t) + scalar(b, row, axis) * t;
+    };
+    const float scale = std::max({std::abs(mix(s0, s, 0)), std::abs(mix(s0, s, 1)), std::abs(mix(s0, s, 2))});
+    direct_.push_back({item, mix(p0, p, 0), mix(p0, p, 1), mix(p0, p, 2),
+        item.radius < 0 ? -1.f : item.radius * scale});
+  }
+}
+
 void Culler::beginFrame(RenderPass pass, const Matrix& vp, std::span<const IndirectDraw> draws,
     float alpha, float mirrorHeight, uint32_t layers) {
   auto& view = views_[size_t(pass)];
   if (!count_ || draws.empty()) return;
-  const Frame frame{{plane(vp, 0, 1), plane(vp, 0, -1), plane(vp, 1, 1), plane(vp, 1, -1),
+  Frame frame{{plane(vp, 0, 1), plane(vp, 0, -1), plane(vp, 1, 1), plane(vp, 1, -1),
       plane(vp, 2, 1, true), plane(vp, 2, -1)}, alpha, mirrorHeight, count_, capacity_, uint32_t(pass), layers};
   const auto queue = device_.GetQueue();
+  if (!direct_.empty()) {
+    view.counts.assign(draws.size(), 0);
+    for (const auto& bound : direct_) {
+      const auto& item = bound.item;
+      if (!(item.passes & (1u << frame.pass)) || !(item.layers & layers)) continue;
+      const float y = pass == RenderPass::Reflection ? 2 * mirrorHeight - bound.y : bound.y;
+      const bool ordered = pass == RenderPass::Main && item.order != UINT32_MAX;
+      if (!ordered && bound.radius >= 0 && std::ranges::any_of(frame.planes, [&](const auto& p) {
+            return p[0] * bound.x + p[1] * y + p[2] * bound.z + p[3] < -bound.radius;
+          })) continue;
+      entries_[item.offset + view.counts[item.batch]++] = item.instance & ~kFresh;
+    }
+    queue.WriteBuffer(view.instances, 0, entries_.data(), entries_.size() * sizeof(uint32_t));
+    // keep interpolation on the gpu, with no second writer to the compacted list.
+    if (pass != RenderPass::Main) return;
+    frame.layers = 0;
+  } else {
+    queue.WriteBuffer(view.draws, 0, draws.data(), draws.size_bytes());
+  }
   queue.WriteBuffer(view.frame, 0, &frame, sizeof(frame));
-  queue.WriteBuffer(view.draws, 0, draws.data(), draws.size_bytes());
   view.active = true;
 }
 

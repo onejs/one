@@ -256,7 +256,7 @@ bool ScrollGesture::end(double time, double now) {
     settle_after_touch(now, initialStepMs);
     return true;
   }
-  bouncing_ = false;
+  bouncing_ = overscrolled && !personality_.android();
   start_animation(now, initialStepMs);
   return true;
 }
@@ -308,7 +308,8 @@ void ScrollGesture::start_animation(double now, double initial_step_ms) {
 
 bool ScrollGesture::frame(double now) {
   if (!animating_) return false;
-  const double dt = personality_.momentum_frame_duration(now - last_tick_, momentum_lag_);
+  const bool edge = bouncing_ && !props_.paging_enabled && !refresh_.holding();
+  const double dt = personality_.momentum_frame_duration(now - last_tick_, momentum_lag_, edge);
   last_tick_ = now;
   if (dt <= 0) return true;
   const MomentumStep next = refresh_.holding() && offset_ < geometry_.min

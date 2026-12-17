@@ -68,6 +68,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE double peach_paint_layer_policy(int slot, int op
             peach_paint_glass_inputs_publish(slot);
             return glassNeedsJsPaint(slot);
         case 9: {
+            // a canvas rim expands by one screen pixel and fades with the camera.
+            if (canvasProps(slot).rimShadowZoom > 0) return NAN;
             if (policyNumber(slot, kShadowOpacity) <= 0) return 0;
             const auto* key = styleFacts(slot).key(paintField("boxShadow"));
             const size_t count = store::boxShadowCount(slot);

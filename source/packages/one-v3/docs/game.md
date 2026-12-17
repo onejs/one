@@ -121,6 +121,7 @@ world.spawn(Scene.Transform(), Scene.Model({ mesh: sofa, material: Scene.standar
 | Reference kinds | Explicit app holds (`Assets.hold` / `Assets.release`) and any live entity storing the handle in a `World.asset` column (or material, camera, or effect reference) keep an asset alive. |
 | Data vs. loader assets | Data assets start with 1 hold so module-level assets stay valid forever. Loader assets (`() => Promise<T>`) start with 0 holds, load on first use, draw `fallback` while loading or evicted, and LRU-evict when unused and over pool budget. |
 | GPU upload & inspection | CPU buffers drop after GPU upload unless retained. `Assets.info(id)` inspects `{ state, cpu, gpu, uses, holds }`, and `Assets.Event` emits `'ready' | 'evicted' | 'failed'` messages readable via `world.read(Assets.Event)`. |
+| Mesh geometry | `Scene.geometry.read(mesh: number): Geometry \| undefined` copies the ready mesh in local space, including its vertex attributes and skin data. You can edit the copy and pass it to `Scene.mesh` without changing the original. If the CPU data is unavailable, it returns `undefined`. Reading never triggers a load, reads back from the GPU or substitutes a fallback mesh. |
 | Custom assets | `Assets.custom(dataOrLoader, options)` and `Assets.read(id)` manage arbitrary app data under the same pools. |
 
 ## Mounting a scene

@@ -11,8 +11,7 @@ import {
 } from '../core/web/dom-intersection'
 import { DOMList } from '../core/web/dom-list'
 import {
-  installMatchMedia,
-  matchMedia,
+  mediaMatcher,
   MediaQueryList,
   MediaQueryListEvent,
   collectMediaChanges,
@@ -67,6 +66,9 @@ export class DOMDocument extends EventTarget {
   readonly nodeType = 9
   readonly nodeName = '#document'
   readonly parentNode = null
+  get defaultView() {
+    return globalThis
+  }
   get visibilityState() {
     return visibility
   }
@@ -158,6 +160,7 @@ export function documentAppState(state: AppState) {
 
 let formDataInstalled = false
 let stopViewport: (() => void) | undefined
+let windowCore: Viewport | undefined
 
 // the interfaces an app tests elements with. every native element is one class,
 // so each interface matches by tag, and constructing one throws as in browsers
@@ -192,34 +195,22 @@ const elementInterfaces = {
   HTMLTextAreaElement: tagInterface('HTMLTextAreaElement', 'TEXTAREA'),
 }
 
-export function installDOMGlobals(core: Viewport, focus?: () => PeachInstance | null) {
-  const window = globalThis
-  installEventGlobals(window)
-  installFileList()
-  if (!formDataInstalled && typeof globalThis.FormData === 'function') {
-    installDOMFormData()
-    formDataInstalled = true
-  }
-  if (core.localStorage) installDOMStorage(core.localStorage)
-  installMatchMedia(core)
-  setOuterTargets(() => [document, window])
+type WindowDocument = { getSelection(): unknown }
+
+// the members a window answers from its own viewport: the global window's, and each
+// secondary desktop window's view of it
+function defineWindow(
+  ownWindow: object,
+  core: Viewport,
+  ownDocument: WindowDocument,
+  scrolling: () => ElementGeometry | null,
+) {
   const viewport = () => core.styleViewport()
-  documentViewport = viewport
-  documentFocus = focus
-  const scrollX = {
-    get: () => document.scrollingElement?.scrollLeft ?? 0,
-    configurable: true,
-  }
-  const scrollY = {
-    get: () => document.scrollingElement?.scrollTop ?? 0,
-    configurable: true,
-  }
-  // an accessor lets the hosted guest proxy return its own window identity.
-  if (!Object.hasOwn(window, 'window'))
-    Object.defineProperty(window, 'window', { get: () => window })
-  Object.defineProperties(window, {
-    self: { value: window, configurable: true, writable: true },
-    document: { value: document, configurable: true, writable: true },
+  const scrollX = { get: () => scrolling()?.scrollLeft ?? 0, configurable: true }
+  const scrollY = { get: () => scrolling()?.scrollTop ?? 0, configurable: true }
+  Object.defineProperties(ownWindow, {
+    self: { value: ownWindow, configurable: true, writable: true },
+    document: { value: ownDocument, configurable: true, writable: true },
     screen: {
       configurable: true,
       value: {
@@ -241,42 +232,91 @@ export function installDOMGlobals(core: Viewport, focus?: () => PeachInstance | 
     pageXOffset: scrollX,
     pageYOffset: scrollY,
   })
+  Object.assign(ownWindow, {
+    getSelection: () => ownDocument.getSelection(),
+    matchMedia: mediaMatcher(core),
+    scrollTo: (options: Parameters<ElementGeometry['scrollTo']>[0], y?: number) =>
+      scrolling()?.scrollTo(options, y),
+    addEventListener: EventTarget.prototype.addEventListener.bind(ownWindow),
+    removeEventListener: EventTarget.prototype.removeEventListener.bind(ownWindow),
+    dispatchEvent: EventTarget.prototype.dispatchEvent.bind(ownWindow),
+  })
+  // the numbers, since a host can update its viewport object in place
+  let { width, height } = viewport()
+  return core.observeStyleViewport(() => {
+    const next = viewport()
+    const reportMediaChanges = collectMediaChanges(core)
+    if (next.width !== width || next.height !== height) {
+      width = next.width
+      height = next.height
+      const event = new Event('resize')
+      event.isTrusted = true
+      dispatchOuter(event, ownWindow)
+    }
+    reportMediaChanges()
+  })
+}
+
+export function installDOMGlobals(core: Viewport, focus?: () => PeachInstance | null) {
+  const window = globalThis
+  installEventGlobals(window)
+  installFileList()
+  if (!formDataInstalled && typeof globalThis.FormData === 'function') {
+    installDOMFormData()
+    formDataInstalled = true
+  }
+  if (core.localStorage) installDOMStorage(core.localStorage)
+  setOuterTargets(() => [document, window])
+  documentViewport = () => core.styleViewport()
+  documentFocus = focus
+  windowCore = core
+  // an accessor lets the hosted guest proxy return its own window identity.
+  if (!Object.hasOwn(window, 'window'))
+    Object.defineProperty(window, 'window', { get: () => window })
   Object.assign(window, {
     ...elementInterfaces,
     Range: PeachRange,
-    getSelection: () => document.getSelection(),
     getComputedStyle,
-    scrollTo: (options: Parameters<ElementGeometry['scrollTo']>[0], y?: number) =>
-      document.scrollingElement?.scrollTo(options, y),
     DOMMatrixReadOnly,
     DOMRect,
     DOMRectList,
     DOMRectReadOnly,
     IntersectionObserver,
     IntersectionObserverEntry,
-    matchMedia,
     MediaQueryList,
     MediaQueryListEvent,
     MutationObserver,
     MutationRecord,
     ResizeObserver,
     ResizeObserverEntry,
-    addEventListener: EventTarget.prototype.addEventListener.bind(window),
-    removeEventListener: EventTarget.prototype.removeEventListener.bind(window),
-    dispatchEvent: EventTarget.prototype.dispatchEvent.bind(window),
   })
   // a reload installs again over the previous run's globals
   stopViewport?.()
-  let size = viewport()
-  stopViewport = core.observeStyleViewport(() => {
-    const next = viewport()
-    const reportMediaChanges = collectMediaChanges()
-    if (next.width !== size.width || next.height !== size.height) {
-      size = next
-      const event = new Event('resize')
-      event.isTrusted = true
-      dispatchOuter(event, window)
-    }
-    reportMediaChanges()
-  })
+  stopViewport = defineWindow(window, core, document, () => document.scrollingElement)
+}
+
+// a core without a viewport, such as a headless root's, renders in the global window
+const ownsViewport = (core: PeachCore): core is PeachCore & Viewport =>
+  !!core.styleViewport && !!core.observeStyleViewport && !!core.mediaMatch
+
+// a root's document.defaultView: the global window when the root renders in it, else a
+// view for the root's own desktop window that every other global shows through
+export function rootWindow(
+  core: PeachCore,
+  ownDocument: WindowDocument,
+  scrolling: () => ElementGeometry | null,
+) {
+  let view: object | undefined
+  let stop: (() => void) | undefined
+  return {
+    get(): object {
+      if (core === windowCore || !ownsViewport(core)) return globalThis
+      if (view) return view
+      const created: object = Object.create(globalThis)
+      Object.defineProperty(created, 'window', { value: created })
+      stop = defineWindow(created, core, ownDocument, scrolling)
+      return (view = created)
+    },
+    release: () => stop?.(),
+  }
 }

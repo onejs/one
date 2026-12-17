@@ -43,31 +43,47 @@ bool isSelectorContextFree(const SheetChunk& chunk, const Selector& selector, bo
   return contextFreePrefix(chunk, subject) == subject.size();
 }
 
-Feature directParentFeature(std::span<const Instruction> subject, size_t subjectEnd) {
-  if (subjectEnd >= subject.size() || subject[subjectEnd].op != SelectorOp::Parent) return {};
+bool isCombinator(SelectorOp op) {
+  switch (op) {
+    case SelectorOp::Parent: case SelectorOp::Ancestor: case SelectorOp::Previous:
+    case SelectorOp::Preceding: case SelectorOp::Child: case SelectorOp::Descendant:
+    case SelectorOp::Next: case SelectorOp::Following:
+      return true;
+    default:
+      return false;
+  }
+}
+
+size_t compoundEnd(std::span<const Instruction> code, size_t from) {
+  while (from < code.size() && !isCombinator(code[from].op)) ++from;
+  return from;
+}
+
+// the id, class or tag a compound requires
+Feature compoundFeature(std::span<const Instruction> code, size_t from) {
   Feature found{};
-  for (size_t index = subjectEnd + 1; index < subject.size(); ++index) {
-    const auto& instruction = subject[index];
-    switch (instruction.op) {
-      case SelectorOp::Id:
-        return {SelectorOp::Id, instruction.a};
-      case SelectorOp::Class:
-        if (!found) found = {SelectorOp::Class, instruction.a};
-        break;
-      case SelectorOp::Parent:
-      case SelectorOp::Ancestor:
-      case SelectorOp::Previous:
-      case SelectorOp::Preceding:
-      case SelectorOp::Child:
-      case SelectorOp::Descendant:
-      case SelectorOp::Next:
-      case SelectorOp::Following:
-        return found;
-      default:
-        break;
-    }
+  for (size_t index = from; index < code.size() && !isCombinator(code[index].op); ++index) {
+    const auto& instruction = code[index];
+    if (instruction.op == SelectorOp::Id) return {SelectorOp::Id, instruction.a};
+    if (instruction.op == SelectorOp::Class && found.op != SelectorOp::Class) found = {SelectorOp::Class, instruction.a};
+    if (instruction.op == SelectorOp::Tag && !found) found = {SelectorOp::Tag, instruction.a};
   }
   return found;
+}
+
+// the compound the subject's parent must match, past any sibling combinators
+Feature siblingsParentFeature(std::span<const Instruction> code) {
+  size_t at = compoundEnd(code, 0);
+  while (at < code.size() &&
+         (code[at].op == SelectorOp::Previous || code[at].op == SelectorOp::Preceding))
+    at = compoundEnd(code, at + 1);
+  return at < code.size() && code[at].op == SelectorOp::Parent ? compoundFeature(code, at + 1) : Feature{};
+}
+
+Feature directParentFeature(std::span<const Instruction> subject, size_t subjectEnd) {
+  if (subjectEnd >= subject.size() || subject[subjectEnd].op != SelectorOp::Parent) return {};
+  const Feature found = compoundFeature(subject, subjectEnd + 1);
+  return found.op == SelectorOp::Tag ? Feature{} : found;
 }
 
 }
@@ -107,12 +123,17 @@ void StyleDocument::populateElementIndex(ElementIndex& added) {
 
 void StyleDocument::indexSelector(const SheetChunk& chunk, const Selector& selector,
                                   Feature subject, std::vector<Relation> route) {
-  const auto add = [&](Feature changed) {
+  const auto code = selector.code.in(chunk.code);
+  const auto add = [&](Feature changed, bool structural = false) {
     auto& rules = invalidations_[changed];
-    const Invalidation rule{subject, route};
+    Invalidation rule{subject, route};
+    if (structural && route.empty()) {
+      rule.self = compoundFeature(code, 0);
+      rule.parent = siblingsParentFeature(code);
+    }
     if (std::ranges::find(rules, rule) == rules.end()) rules.push_back(rule);
   };
-  for (const auto& instruction : selector.code.in(chunk.code)) {
+  for (const auto& instruction : code) {
     const auto op = instruction.op;
     switch (op) {
       case SelectorOp::Class:
@@ -138,7 +159,7 @@ void StyleDocument::indexSelector(const SheetChunk& chunk, const Selector& selec
         route.pop_back();
         break;
       case SelectorOp::Nth: {
-        add({op});
+        add({op}, true);
         const auto alternatives = Range{instruction.c, instruction.d >> 2}.in(chunk.selectorLists);
         if (alternatives.empty()) break;
         route.push_back(Relation::Peer);
@@ -160,7 +181,7 @@ void StyleDocument::indexSelector(const SheetChunk& chunk, const Selector& selec
         break;
       case SelectorOp::Previous:
       case SelectorOp::Preceding:
-        add({SelectorOp::Previous});
+        add({SelectorOp::Previous}, true);
         route.push_back(op == SelectorOp::Previous ? Relation::Previous : Relation::Preceding);
         break;
       case SelectorOp::Child:
@@ -183,6 +204,18 @@ void StyleDocument::indexSelector(const SheetChunk& chunk, const Selector& selec
       case SelectorOp::Scope:
         break;
     }
+  }
+}
+
+bool StyleDocument::holds(Slot slot, Feature feature) const {
+  if (!feature) return true;
+  const auto* element = elementAt(slot);
+  if (!element) return false;
+  switch (feature.op) {
+    case SelectorOp::Id: return element->id == feature.atom;
+    case SelectorOp::Class: return std::ranges::binary_search(element->classes(), feature.atom);
+    case SelectorOp::Tag: return element->tag == (element->html ? atoms_.folded(feature.atom) : feature.atom);
+    default: return true;
   }
 }
 
@@ -246,9 +279,12 @@ void StyleDocument::changeFeature(Slot slot, Feature feature) {
     if (set.subject && !set.route.empty() &&
         (candidates == elementsByFeature_.end() || candidates->second.empty())) continue;
     if (set.route.empty()) {
-      if (feature.op != SelectorOp::Has || !set.subject ||
-          (candidates != elementsByFeature_.end() && candidates->second.contains(slot)))
-        mark(slot);
+      const bool structural = feature.op == SelectorOp::Previous || feature.op == SelectorOp::Nth;
+      if ((feature.op == SelectorOp::Has || structural) && set.subject &&
+          (candidates == elementsByFeature_.end() || !candidates->second.contains(slot)))
+        continue;
+      if (structural && (!holds(slot, set.self) || !holds(elements_[slot].parent, set.parent))) continue;
+      mark(slot);
       continue;
     }
     // walk from the change when the route has a fixed forward direction

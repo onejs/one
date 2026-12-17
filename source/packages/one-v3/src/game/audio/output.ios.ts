@@ -15,11 +15,11 @@ declare global {
     | undefined
 }
 
-export function createOutput(world: World): AudioOutput {
+export function createOutput(world: World): AudioOutput | undefined {
+  // hosted iOS previews run in a worker without the device audio mixer.
+  if (!globalThis.__peachWorldAudio) return
   const nativeWorld = world.nativeWorld
-  if (!nativeWorld || !globalThis.__peachWorldAudio) {
-    throw new Error('one/game audio needs the Peach iOS audio host')
-  }
+  if (!nativeWorld) throw new Error('one/game audio needs native world storage')
   const call = globalThis.__peachWorldAudio(
     nativeWorld,
     new Uint32Array([Source.id, Listener.id, GlobalTransform.id]),

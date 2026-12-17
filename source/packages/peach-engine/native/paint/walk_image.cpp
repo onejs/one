@@ -1,4 +1,5 @@
 #include "walk_internal.h"
+#include "../image/image_paint_host.h"
 
 using namespace peach_walk;
 using namespace peach_scene;
@@ -664,6 +665,9 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                     std::memcpy(&header, saved.bytes, sizeof header);
 #ifdef __EMSCRIPTEN__
                     if ((header.flags & PEACH_SCENE_PICTURE_ENCODED_IMAGES) &&
+#ifndef PEACH_GUEST
+                        !peach_image::canDecodeEncodedOffThread() &&
+#endif
                         !peach_gif_require_picture_decoder()) return deferRecording();
 #endif
                     if (slot < static_cast<int>(decodedLeafPictures.size()) &&
@@ -677,7 +681,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                         const std::string* remoteScope = nullptr;
 #endif
                         picture = peach_text_transport::picture(saved.bytes + sizeof header, header.bytes,
-                                                                remoteScope);
+                                                                remoteScope, slot);
                         if (!picture) return deferRecording();
                         if (slot >= static_cast<int>(decodedLeafPictures.size()))
                             decodedLeafPictures.resize(slot + 1);

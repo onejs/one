@@ -14,6 +14,7 @@
 #include "src/gpu/graphite/Surface_Graphite.h"
 #endif
 #include "../scene_table.h"
+#include "boundary_policy.h"
 #include "damage.h"
 #include "replay_observation.h"
 #include <algorithm>
@@ -96,6 +97,9 @@ struct Key {
         if (retainDevice) key.device = sk_ref_sp(device);
         key.deviceId = device;
         if (includeDependencies && !dependencies(slot, key.inputs)) return;
+        // node lanes hold both schemes' colors, so a theme flip changes no dependency
+        key.inputs.push_back(peach_paint::policyContext.dark);
+        key.inputs.push_back(peach_paint::policyContext.increaseContrast);
         key.deviceToGlobal = device->deviceToGlobal().asM33();
         key.clip = device->devClipBounds();
         key.x = x;

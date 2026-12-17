@@ -3,12 +3,18 @@
 #include <webgpu/webgpu_cpp.h>
 #include <array>
 #include <span>
+#include <vector>
 
 namespace peach::world {
 
 enum class RenderPass : uint32_t {
   Main, Reflection, NearShadow, MiddleShadow, FarShadow, Cascade3Shadow, Atlas, Count,
 };
+
+inline constexpr uint32_t kFresh = 0x40000000;
+
+struct Ticks;
+struct RenderSchema;
 
 struct Candidate {
   uint32_t instance;
@@ -39,6 +45,8 @@ class Culler {
   void order(std::span<const uint32_t> indices);
   void beginFrame(RenderPass pass, const Matrix& viewProjection,
       std::span<const IndirectDraw> draws, float alpha, float mirrorHeight, uint32_t layers);
+  void prepareDirect(const Ticks&, const RenderSchema&, std::span<const Candidate>, float alpha);
+  uint32_t count(RenderPass pass, uint32_t index) const { return views_[size_t(pass)].counts[index]; }
   void encode(const wgpu::CommandEncoder& encoder);
   const wgpu::Buffer& transforms() const { return transforms_; }
   const wgpu::Buffer& instances(RenderPass pass) const { return views_[size_t(pass)].instances; }
@@ -50,12 +58,19 @@ class Culler {
     wgpu::Buffer instances;
     wgpu::Buffer draws;
     wgpu::BindGroup group;
+    std::vector<uint32_t> counts;
     bool active = false;
   };
   std::array<View, size_t(RenderPass::Count)> views_;
   wgpu::Device device_;
   wgpu::ComputePipeline pipeline_;
   wgpu::Buffer candidates_, transforms_, order_;
+  struct Bound {
+    Candidate item;
+    float x, y, z, radius;
+  };
+  std::vector<Bound> direct_;
+  std::vector<uint32_t> entries_;
   uint32_t capacity_ = 0;
   uint32_t count_ = 0;
 };

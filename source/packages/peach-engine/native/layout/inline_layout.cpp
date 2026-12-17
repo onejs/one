@@ -36,8 +36,6 @@ using peach_block::InlineLines;
 using peach_block::InlineRect;
 using peach_block::join;
 
-// a box's rounded font ascent and descent, its content area, and its used
-// line height
 struct FontBox {
   double ascent = 0;
   double descent = 0;
@@ -47,6 +45,11 @@ struct FontBox {
   double rawAscent = 0;
   double fontHeight = 0;
   double tightAscentOffset = 0;
+  double baselineScale = 0;
+
+  double paintBaseline(double y) const {
+    return baselineScale > 0 ? std::ceil(y * baselineScale) / baselineScale : y + tightAscentOffset;
+  }
 };
 
 // a box's height above and below the baseline with its half leading
@@ -71,7 +74,7 @@ bool sameFace(const Face& a, const Face& b) {
     return std::tie(face.fontSize, face.weight, face.italic, face.textTransform, face.fontVariant,
         face.letterSpacing, face.wordSpacing, face.textIndent.unit, face.verticalAlign,
         face.verticalOffset, face.whiteSpace, face.align, face.alignLast, face.clips, face.ellipsizes,
-        face.floorTightAscent, face.leadingAbove, face.deviceScale, face.wrapStyle, face.hyphens,
+        face.iosMetrics, face.leadingAbove, face.deviceScale, face.wrapStyle, face.hyphens,
         face.lineClamp, face.wordBreak, face.overflowWrap, face.families);
   };
   const auto sameLength = [](double x, double y) {
@@ -1311,6 +1314,8 @@ class Paragraphs final : public Engine {
     }
     out.lines = static_cast<int32_t>(lineCount);
     out.height = fitted && !clamped ? std::max(top, fitted->clearedBottom) : top;
+    if (rootFace.iosMetrics && std::isnan(rootFace.lineHeight))
+      out.height = std::ceil(out.height * rootFace.deviceScale) / rootFace.deviceScale;
     out.firstBaseline = baseline.front();
     out.lastBaseline = baseline.back();
     if (measure) return;
@@ -1658,7 +1663,7 @@ class Paragraphs final : public Engine {
         }
         if (index != current) {
           current = index;
-          glyphBaseline = itemBaseline(index, line) + boxes[index].tightAscentOffset;
+          glyphBaseline = boxes[index].paintBaseline(itemBaseline(index, line));
           run = &(*glyphs_)[items[index].node];
           run->push_back({info->font, {}, {}, static_cast<float>(glyphBaseline - rect.y)});
           // a glyph usually consumes a byte of its item, so this covers the run's remaining glyphs
@@ -1703,7 +1708,7 @@ class Paragraphs final : public Engine {
       auto& trail = trails[line];
       if (trail.owner == SIZE_MAX || trail.firstClipped) continue;
       const auto& rect = out.rects[trail.owner];
-      const double glyphBaseline = baseline[line] + boxes[trail.owner].tightAscentOffset - rect.y;
+      const double glyphBaseline = boxes[trail.owner].paintBaseline(baseline[line]) - rect.y;
       const double width = trail.native ? trail.native->markerWidth : markerWidth;
       const auto capture = [&](double markerLeft) {
         const size_t start = built.utf8[trail.owner];
@@ -1962,6 +1967,13 @@ class Paragraphs final : public Engine {
       }
     }
     if (!std::isnan(face.lineHeight)) box.lineHeight = snap(face.lineHeight);
+    else if (face.iosMetrics && box.fontHeight > 0) {
+      // textkit keeps fractional font metrics until the paragraph is measured.
+      box.ascent = box.rawAscent;
+      box.descent = box.fontHeight - box.rawAscent;
+      box.lineHeight = box.fontHeight;
+      box.baselineScale = face.deviceScale;
+    }
     const double halfLeading = (face.lineHeight - box.ascent - box.descent) / 2;
     if (face.leadingAbove && box.fontHeight > 0 && !std::isnan(face.lineHeight) &&
         face.lineHeight > box.fontHeight) {
@@ -1972,7 +1984,7 @@ class Paragraphs final : public Engine {
       const double roundedAscent = std::floor(box.rawAscent * scale + 0.5) / scale;
       box.tightAscentOffset =
           (box.lineHeight - ceiledNatural + roundedAscent) - extent(box).above;
-    } else if (face.floorTightAscent && box.fontHeight > 0 && halfLeading >= 0 && halfLeading < 1) {
+    } else if (face.iosMetrics && box.fontHeight > 0 && halfLeading >= 0 && halfLeading < 1) {
       // tight ios css lines floor glyph ascent without changing line box geometry.
       box.tightAscentOffset =
           std::floor(box.rawAscent + (face.lineHeight - box.fontHeight) / 2) - box.ascent;

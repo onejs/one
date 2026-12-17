@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   cpSync,
@@ -14,6 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import { frameworkFile } from '@one/bundler/framework-files'
 import { embeddedUpdate } from '../../updates/embeddedUpdate'
 import { defaultIOSPurposeStrings } from './iosPurposeStrings'
@@ -867,7 +868,7 @@ function installShellStep(
   bundle: string,
   cache: string,
   key: string,
-  build: (staging: string) => void,
+  build: (staging: string) => void | Promise<void>,
   retainedFiles?: ReadonlySet<string>,
 ) {
   const receipt = join(cache, 'receipt.json')
@@ -882,18 +883,23 @@ function installShellStep(
   const staging = join(cache, 'staging')
   rmSync(staging, { recursive: true, force: true })
   mkdirSync(staging, { recursive: true })
-  build(staging)
-  const files = readdirSync(staging)
-  for (const file of previous?.files ?? []) {
-    if (!retainedFiles?.has(file.toLowerCase()))
-      rmSync(join(bundle, file), { recursive: true, force: true })
+  const built = build(staging)
+  if (built) return built.then(install)
+  install()
+
+  function install() {
+    const files = readdirSync(staging)
+    for (const file of previous?.files ?? []) {
+      if (!retainedFiles?.has(file.toLowerCase()))
+        rmSync(join(bundle, file), { recursive: true, force: true })
+    }
+    for (const file of files) {
+      const destination = join(bundle, file)
+      rmSync(destination, { recursive: true, force: true })
+      renameSync(join(staging, file), destination)
+    }
+    writeFileSync(receipt, JSON.stringify({ key, files } satisfies ShellStep))
   }
-  for (const file of files) {
-    const destination = join(bundle, file)
-    rmSync(destination, { recursive: true, force: true })
-    renameSync(join(staging, file), destination)
-  }
-  writeFileSync(receipt, JSON.stringify({ key, files } satisfies ShellStep))
 }
 
 export function installIOSAppFramework({
@@ -1098,9 +1104,10 @@ export function iosAppShellKey(app: NativeAppManifest | undefined, root: string)
   return key.digest('hex')
 }
 
-export function buildIOSAppResources({
+const runAssetTool = promisify(execFile)
+
+export async function buildIOSArtwork({
   app,
-  expoFonts = [],
   root,
   bundle,
   output,
@@ -1110,7 +1117,6 @@ export function buildIOSAppResources({
   imageTool,
 }: {
   app?: NativeAppManifest
-  expoFonts?: string[]
   root: string
   bundle: string
   output: string
@@ -1145,7 +1151,7 @@ export function buildIOSAppResources({
     .update(iosAppShellKey(app, root))
     .update(readFileSync(imageSource))
     .digest('hex')
-  installShellStep(bundle, cache, assetKey, (staging) => {
+  await installShellStep(bundle, cache, assetKey, async (staging) => {
     const catalog = join(cache, 'Images.xcassets')
     rmSync(catalog, { recursive: true, force: true })
     rmSync(storyboardFile, { force: true })
@@ -1352,7 +1358,7 @@ export function buildIOSAppResources({
 
     const partialPlist = join(cache, 'actool.plist')
     // runner-toolchain-platform: darwin
-    execFileSync('xcrun', [
+    await runAssetTool('xcrun', [
       '--sdk',
       sdk,
       'actool',
@@ -1386,14 +1392,14 @@ export function buildIOSAppResources({
     .update(JSON.stringify(devices))
     .update(storyboard)
     .digest('hex')
-  installShellStep(
+  await installShellStep(
     bundle,
     join(output, 'app-shell-storyboard'),
     storyboardKey,
-    (staging) => {
+    async (staging) => {
       if (!splash) return
       // runner-toolchain-platform: darwin
-      execFileSync('xcrun', [
+      await runAssetTool('xcrun', [
         '--sdk',
         sdk,
         'ibtool',
@@ -1407,6 +1413,26 @@ export function buildIOSAppResources({
     },
   )
 
+  const assetInfo: Plist = JSON.parse(readFileSync(partial, 'utf8'))
+  return { assetInfo, launchScreen: Boolean(splash) }
+}
+
+export function installIOSAppResources({
+  app,
+  expoFonts,
+  root,
+  bundle,
+  output,
+  sdk,
+}: {
+  app?: NativeAppManifest
+  expoFonts: string[]
+  root: string
+  bundle: string
+  output: string
+  sdk: 'iphoneos' | 'iphonesimulator'
+}) {
+  const ios = app?.ios
   const fonts: [string, string][] = (app?.fonts ?? []).map((file) => [
     resolve(root, file),
     basename(file),
@@ -1451,8 +1477,7 @@ export function buildIOSAppResources({
   const resourceNames = new Set(resources.map(([, file]) => file.toLowerCase()))
   installShellFiles(bundle, join(output, 'app-shell-resources'), resources, fontRoots)
   installShellFiles(bundle, join(output, 'app-shell-fonts'), fonts, resourceNames)
-  const assetInfo: Plist = JSON.parse(readFileSync(partial, 'utf8'))
-  return { assetInfo, fontFiles, launchScreen: Boolean(splash) }
+  return fontFiles
 }
 
 function installShellFiles(

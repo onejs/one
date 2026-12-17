@@ -352,7 +352,6 @@ void prepareSelection(int slot, const double* paragraph, double* out) {
       if (!readonly) {
         std::copy_n(cursor, 4, handle);
         std::copy_n(cursor, 3, highlight);
-        highlight[3] = 0.2f;
       }
     }
   } else {

@@ -8,6 +8,11 @@
 #include <string_view>
 
 class SkRuntimeEffect;
+class SkColorFilter;
+
+namespace peach_paint {
+sk_sp<SkRuntimeEffect> uiMaterialEffect();
+}
 
 // a css filter list as image filters, left to right: each op reads the last
 // one's output.
@@ -20,6 +25,7 @@ inline double* input() {
 int readCssFilter(std::string_view source, double* output);
 
 // the op's color matrix; false for an op that is not a color matrix
+sk_sp<SkColorFilter> canvasColorFilter(const double* op);
 bool colorMatrix(const double* op, float out[20]);
 SkRuntimeEffect* backdropBlurNormalizationEffect();
 

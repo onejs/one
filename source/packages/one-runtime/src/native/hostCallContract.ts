@@ -116,15 +116,6 @@ declare global {
     height: number,
     maxDimension: number,
   ):
-    | {
-        readonly image: ImageBitmap
-        readonly bounds: {
-          readonly x: number
-          readonly y: number
-          readonly width: number
-          readonly height: number
-        }
-      }
     | Promise<{
         readonly image: ImageBitmap
         readonly bounds: {

@@ -2,7 +2,8 @@
 #import <UIKit/UIKit.h>
 #import "PeachHitTest.h"
 
-@interface PeachBoxView : UIView <PeachHitView, AXCustomContentProvider>
+@interface PeachBoxView : UIView <PeachHitView, AXCustomContentProvider, UIAccessibilityContainerDataTable,
+    UIAccessibilityContainerDataTableCell>
 @property(nonatomic) uint32_t peachHit;
 @property(nonatomic) peach_node peachNode;
 @property(nonatomic) peach_core* hitCore;

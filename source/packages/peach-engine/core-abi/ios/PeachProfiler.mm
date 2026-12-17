@@ -3,6 +3,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -36,10 +37,10 @@ constexpr size_t kMaxFrames = 8192;
 constexpr size_t kMaxTurns = 16384;
 constexpr size_t kRollingWindowCapacity = 256;
 constexpr NSUInteger kMaxReactCommits = 512;
-// 16 ms misses a 60 Hz frame; 6 ms threatens a 120 Hz ProMotion frame (8.33 ms budget once OS/CA
-// overhead is included), so backtrace at 6 ms and record interaction phases from 5 ms.
+// 16 ms misses a 60 Hz frame and 8 ms a 120 Hz ProMotion frame; 4 ms is the main-thread budget
+// for any one piece of work, so backtrace from 4 ms and record interaction phases from 5 ms.
 constexpr double kStallSec = 0.016;
-constexpr double kWatchStallSec = 0.006;
+constexpr double kWatchStallSec = 0.004;
 constexpr double kInteractionPhaseSec = 0.005;
 constexpr size_t kSlowBridgeCapacity = 16;
 constexpr size_t kPhaseCount = static_cast<size_t>(PeachStallPhase::Count);
@@ -86,6 +87,14 @@ struct StallRecord {
   uint32_t depth = 0;
   uintptr_t pcs[peach_native_sampler::kMaxFrames]{};
 };
+
+// a backtrace from the unattributed part of one slow turn, weighted by that part's length.
+struct OtherSample {
+  double seconds = 0;
+  uint32_t depth = 0;
+  uintptr_t pcs[peach_native_sampler::kMaxFrames]{};
+};
+constexpr size_t kOtherSampleCapacity = 64;
 
 struct BridgeRecord {
   char op[96];
@@ -149,6 +158,10 @@ struct SessionState {
   bool sampleJs = true;
   bool trackReact = true;
   bool samplingEnabled = false;
+  // telemetry drains the sampler in small batches as javascript runs, so no one drain is long.
+  std::vector<JSStringRef> traceBatches;
+  double jsSecSinceTraceDrain = 0;
+  bool traceDrainScheduled = false;
   double startMono = 0;
   uint64_t startWallMs = 0;
   double totalBusySec = 0;
@@ -159,8 +172,11 @@ struct SessionState {
   double longestFrameMs = 0;
   double longestTurnSec = 0;
   uint32_t stalledTurns = 0;
+  uint32_t turnsOver4ms = 0;
+  uint32_t turnsOver8ms = 0;
   uint32_t turnsOver16ms = 0;
   StallRecord worstStall;
+  std::vector<OtherSample> otherSamples;
   BridgeRecord slowBridge[kSlowBridgeCapacity]{};
   size_t slowBridgeHead = 0;
   size_t slowBridgeCount = 0;
@@ -179,8 +195,6 @@ struct SessionState {
   NSString* filePrefix = nil;
   NSString* commandId = nil;
   uint64_t sessionToken = 0;
-  std::vector<void (^)(NSString*)> deferredTelemetry;
-  bool telemetryDeferScheduled = false;
 };
 
 struct RollingState {
@@ -524,6 +538,73 @@ id describeStall(const StallRecord& stall, NSString* phase = nil) {
   return described;
 }
 
+// names what ran during the main thread's unattributed time from one backtrace: the first rule
+// with a matching frame wins, so work a system feature starts is charged to that feature.
+struct OtherCauseRule {
+  const char* cause;
+  std::initializer_list<const char*> frames;
+};
+const OtherCauseRule kOtherCauseRules[] = {
+  {"profiler", {"scheduleTraceDrain", "runTelemetrySnapshot", "SamplingProfiler", "censusHostingViews"}},
+  {"heapSweep", {"scheduleHeapSweep", "_mi_thread_idle_work", "collectIdleHeap", "collectRetiredHeap"}},
+  {"keyboard", {"Keyboard", "UIKB", "UIInputWindowController", "UIInputViewSet"}},
+  {"navigationTransition", {"NavigationParallaxTransition", "UIPercentDrivenInteractiveTransition",
+    "_UIViewControllerTransitionConductor", "UINavigationController", "_UIViewControllerTransition"}},
+  {"presentation", {"UIPresentationController", "UISheetPresentationController", "presentViewController"}},
+  {"textInput", {"UITextView", "UITextField", "UITextPasteController", "UITextInteraction", "PeachTextarea"}},
+  {"media", {"AVPlayer", "AVFCore", "AVFAudio"}},
+  {"swiftUI", {"SwiftUI", "AttributeGraph", "AGGraph"}},
+  {"glass", {"Glass", "VisualEffect"}},
+  {"viewInsertion", {"_addSubview:", "_didMoveFromWindow", "_willMoveToWindow", "removeFromSuperview"}},
+  {"uikitLayout", {"layoutSublayersOfLayer", "layoutBelowIfNeeded", "layoutSubviews", "NSISEngine",
+    "_calculatedSystemLayoutSize", "_updateConstraints"}},
+  {"peachMount", {"PeachMount"}},
+  {"peachFrame", {"PeachDisplayLinkTarget", "-[PeachJSC frame:]"}},
+  {"gestures", {"UIGestureRecognizer", "Gestures`", "sendEvent:"}},
+  {"timer", {"__NSFireTimer", "IS_CALLING_OUT_TO_A_TIMER"}},
+  {"mainQueue", {"_dispatch_main_queue_callback"}},
+};
+
+NSArray* describeOtherCauses(const std::vector<OtherSample>& samples) {
+  if (samples.empty()) return @[];
+  constexpr size_t kRules = std::size(kOtherCauseRules);
+  __block std::array<double, kRules + 1> seconds{};
+  __block std::array<uint32_t, kRules + 1> turns{};
+  __block std::array<const OtherSample*, kRules + 1> heaviest{};
+  dispatch_sync(gSymbolQueue, ^{
+    if (!gSymbolizer) gSymbolizer = new peach_native_sampler::Symbolizer;
+    for (const auto& sample : samples) {
+      uintptr_t lookups[peach_native_sampler::kMaxFrames];
+      for (uint32_t i = 0; i < sample.depth; ++i) lookups[i] = i > 0 ? sample.pcs[i] - 1 : sample.pcs[i];
+      gSymbolizer->resolveBatch(lookups, sample.depth);
+      size_t matched = kRules;
+      for (size_t rule = 0; rule < kRules && matched == kRules; ++rule) {
+        for (uint32_t i = 0; i < sample.depth && matched == kRules; ++i) {
+          const char* frame = gSymbolizer->name(sample.pcs[i], i > 0).c_str();
+          for (const char* needle : kOtherCauseRules[rule].frames)
+            if (std::strstr(frame, needle)) matched = rule;
+        }
+      }
+      seconds[matched] += sample.seconds;
+      ++turns[matched];
+      if (!heaviest[matched] || heaviest[matched]->seconds < sample.seconds) heaviest[matched] = &sample;
+    }
+  });
+  NSMutableArray* causes = [NSMutableArray array];
+  for (size_t rule = 0; rule <= kRules; ++rule) {
+    if (!turns[rule]) continue;
+    [causes addObject:@{
+      @"cause": rule < kRules ? @(kOtherCauseRules[rule].cause) : @"unknown",
+      @"ms": @(roundMs(seconds[rule])),
+      @"turns": @(turns[rule]),
+      // a release build cannot name its own frames, so the heaviest backtrace goes out for offline symbols
+      @"nativeStack": describeStack(heaviest[rule]->pcs, heaviest[rule]->depth, true),
+    }];
+  }
+  [causes sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"ms" ascending:NO]]];
+  return causes;
+}
+
 // keep the worst call even if newer calls filled the ring.
 std::vector<BridgeRecord> slowBridgeCalls() {
   const size_t count = gSession.slowBridgeCount;
@@ -617,7 +698,8 @@ void recordStall(StallRecord& stall, double startSec, double turnSec,
 }
 
 void resetStallWindow() {
-  gSession.turnsOver16ms = 0;
+  gSession.turnsOver4ms = gSession.turnsOver8ms = gSession.turnsOver16ms = 0;
+  gSession.otherSamples.clear();
   gSession.worstStall = StallRecord{};
   gSession.slowBridgeHead = gSession.slowBridgeCount = 0;
   gSession.slowBridgeTotal = 0;
@@ -789,25 +871,28 @@ NSNumber* nonnegativeNumber(id value) {
   return std::isfinite(number) && number >= 0 ? value : nil;
 }
 
-NSArray* parseJSCSamplingTraces(JSStringRef json, NSDictionary** sourceURLs = nullptr) {
-  id parsed = parseAndReleaseJSON(json);
-  if ([parsed isKindOfClass:NSArray.class]) return static_cast<NSArray*>(parsed);
-  if ([parsed isKindOfClass:NSDictionary.class]) {
+// parses and releases drained sampler batches in order, merging their traces and source urls.
+NSArray* parseJSCSamplingTraces(const std::vector<JSStringRef>& batches, NSMutableDictionary* sourceURLs) {
+  NSMutableArray* traces = [NSMutableArray array];
+  for (JSStringRef json : batches) {
+    id parsed = parseAndReleaseJSON(json);
+    if ([parsed isKindOfClass:NSArray.class]) {
+      [traces addObjectsFromArray:parsed];
+      continue;
+    }
+    if (![parsed isKindOfClass:NSDictionary.class]) continue;
     NSDictionary* report = static_cast<NSDictionary*>(parsed);
-    if (sourceURLs && [report[@"sources"] isKindOfClass:NSArray.class]) {
-      NSMutableDictionary* urls = [NSMutableDictionary dictionary];
+    if ([report[@"sources"] isKindOfClass:NSArray.class]) {
       for (NSDictionary* source in report[@"sources"]) {
         if (![source isKindOfClass:NSDictionary.class]) continue;
         id key = source[@"sourceID"];
         id url = source[@"url"] ?: source[@"sourceURL"];
-        if ([key isKindOfClass:NSNumber.class] && [url isKindOfClass:NSString.class]) urls[key] = url;
+        if ([key isKindOfClass:NSNumber.class] && [url isKindOfClass:NSString.class]) sourceURLs[key] = url;
       }
-      *sourceURLs = urls;
     }
-    id traces = report[@"traces"];
-    if ([traces isKindOfClass:NSArray.class]) return static_cast<NSArray*>(traces);
+    if ([report[@"traces"] isKindOfClass:NSArray.class]) [traces addObjectsFromArray:report[@"traces"]];
   }
-  return @[];
+  return traces;
 }
 
 NSURL* defaultProfilerDirectory() {
@@ -2021,7 +2106,7 @@ BOOL PeachProfilerStart(NSDictionary* options) {
   PeachDiagnosticCaptureWork(startMono);
   PeachDiagnosticsEnableProfilerHooks(true, gOverlayVisible || !telemetry);
   syncCorePhaseObserver();
-  gStallWatch.start(kWatchStallSec);
+  gStallWatch.start(kWatchStallSec, &PeachStallPhaseAttributed);
   syncBridgeSink();
   if (!telemetry) {
     gNativeSampler.start(1000);
@@ -2067,9 +2152,12 @@ NSDictionary* PeachProfilerStop(NSDictionary* options) {
   const double wallOriginMs = double(gSession.startWallMs) - gSession.startMono * 1000.0;
 
   NSArray* rawTraces = @[];
-  NSDictionary* sourceURLs = nil;
+  NSMutableDictionary* sourceURLs = [NSMutableDictionary dictionary];
+  for (JSStringRef batch : std::exchange(gSession.traceBatches, {})) JSStringRelease(batch);
   if (gSession.sampleJs && gSession.samplingEnabled && gJSContext) {
-    if (!gSession.telemetry) rawTraces = parseJSCSamplingTraces(takeJSCSamplingTraces(gJSContext), &sourceURLs);
+    if (!gSession.telemetry) {
+      if (JSStringRef traces = takeJSCSamplingTraces(gJSContext)) rawTraces = parseJSCSamplingTraces({traces}, sourceURLs);
+    }
     peach::JscApiLock lock(gJSContext);
     if (JSContextGroupRef group = JSContextGetGroup(gJSContext)) {
       JSContextGroupDisableSamplingProfiler(group);
@@ -2082,10 +2170,7 @@ NSDictionary* PeachProfilerStop(NSDictionary* options) {
 
   flushInteractions(endMono);
   const InteractionSpans capturedSpans = drainInteractionSpans();
-  auto pendingTelemetry = std::exchange(gSession.deferredTelemetry, {});
-  gSession.telemetryDeferScheduled = false;
   gSession.active = false;
-  for (void (^cb)(NSString*) : pendingTelemetry) cb(nil);
   if (gSession.telemetry) {
     const std::lock_guard lock(gDeviceConditionsMutex);
     gDeviceConditions.reset();
@@ -2253,7 +2338,10 @@ NSDictionary* PeachProfilerStop(NSDictionary* options) {
     @"topInterpretedJsFunctions": cpu.topInterpretedFunctions ?: @[],
     @"reactCommits": @(rawReactCommits.count),
     @"topReactComponents": topReactComponents ?: @[],
+    @"turnsOver4ms": @(gSession.turnsOver4ms),
+    @"turnsOver8ms": @(gSession.turnsOver8ms),
     @"turnsOver16ms": @(gSession.turnsOver16ms),
+    @"otherCauses": describeOtherCauses(gSession.otherSamples),
     @"worstStall": describeStall(gSession.worstStall),
     @"slowBridgeCalls": describeSlowBridgeCalls(slowBridgeCalls()),
     @"slowBridgeTotal": @(gSession.slowBridgeTotal),
@@ -2300,23 +2388,20 @@ NSDictionary* PeachProfilerStop(NSDictionary* options) {
   return report;
 }
 
-static void deliverTelemetryResult(std::shared_ptr<std::vector<void (^)(NSString*)>> pending,
-                                   NSString* json, int remaining) {
+static void deliverTelemetryResult(void (^complete)(NSString*), NSString* json, int remaining) {
   if (remaining > 0 &&
       (!gInteractions.empty() || !PeachDiagnosticsInteraction(CACurrentMediaTime()).idle)) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-      deliverTelemetryResult(pending, json, remaining - 1);
+      deliverTelemetryResult(complete, json, remaining - 1);
     });
     return;
   }
-  for (size_t i = 0; i < pending->size(); ++i) (*pending)[i](i == 0 ? json : nil);
+  complete(json);
 }
 
-static void runTelemetrySnapshot(std::vector<void (^)(NSString*)> callbacks) {
-  if (!gSession.active || !gSession.telemetry) {
-    for (void (^cb)(NSString*) : callbacks) cb(nil);
-    return;
-  }
+BOOL PeachProfilerTakeTelemetrySnapshot(void (^complete)(NSString*)) {
+  if (!gSession.active || !gSession.telemetry) return NO;
+  complete = [complete copy];
   const auto deviceConditions = std::make_shared<DeviceConditionsWindow>(takeDeviceConditions());
   const double now = deviceConditions->endSec;
   const uint64_t wallMs = uint64_t(NSDate.date.timeIntervalSince1970 * 1000.0);
@@ -2324,7 +2409,10 @@ static void runTelemetrySnapshot(std::vector<void (^)(NSString*)> callbacks) {
   PeachProfilerRecordInteractionTime(now);
   const PeachInteractionState interactionState = PeachDiagnosticsInteraction(now);
   const double durationSec = std::max(0.001, now - gSession.startMono);
-  JSStringRef tracesJSON = gSession.samplingEnabled ? takeJSCSamplingTraces(gJSContext) : nullptr;
+  auto traceBatches = std::make_shared<std::vector<JSStringRef>>(std::exchange(gSession.traceBatches, {}));
+  if (gSession.samplingEnabled)
+    if (JSStringRef traces = takeJSCSamplingTraces(gJSContext)) traceBatches->push_back(traces);
+  gSession.jsSecSinceTraceDrain = 0;
   JSStringRef commitsJSON = gSession.trackReact ? drainReactCommitsFromJS() : nullptr;
   NSArray* pushedCommits = gSession.reactCommits ?: @[];
   gSession.reactCommits = nil;
@@ -2340,6 +2428,8 @@ static void runTelemetrySnapshot(std::vector<void (^)(NSString*)> callbacks) {
     uint32_t frameCount = 0;
     uint32_t droppedFrames = 0;
     uint32_t stalledTurns = 0;
+    uint32_t turnsOver4ms = 0;
+    uint32_t turnsOver8ms = 0;
     uint32_t turnsOver16ms = 0;
     uint32_t slowBridgeTotal = 0;
     double longestFrameMs = 0;
@@ -2358,6 +2448,8 @@ static void runTelemetrySnapshot(std::vector<void (^)(NSString*)> callbacks) {
   mainSnap.frameCount = gSession.frameCount;
   mainSnap.droppedFrames = gSession.droppedFrames;
   mainSnap.stalledTurns = gSession.stalledTurns;
+  mainSnap.turnsOver4ms = gSession.turnsOver4ms;
+  mainSnap.turnsOver8ms = gSession.turnsOver8ms;
   mainSnap.turnsOver16ms = gSession.turnsOver16ms;
   mainSnap.slowBridgeTotal = gSession.slowBridgeTotal;
   mainSnap.longestFrameMs = gSession.longestFrameMs;
@@ -2384,11 +2476,11 @@ static void runTelemetrySnapshot(std::vector<void (^)(NSString*)> callbacks) {
   std::memset(gSession.phaseSec, 0, sizeof(gSession.phaseSec));
   const auto spans = std::make_shared<InteractionSpans>(drainInteractionSpans());
   const auto bridgeCalls = std::make_shared<std::vector<BridgeRecord>>(slowBridgeCalls());
-  const auto pending = std::make_shared<std::vector<void (^)(NSString*)>>(std::move(callbacks));
+  const auto otherSamples = std::make_shared<std::vector<OtherSample>>(std::move(gSession.otherSamples));
   resetStallWindow();
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-    NSDictionary* sourceURLs = nil;
-    NSArray* traces = parseJSCSamplingTraces(tracesJSON, &sourceURLs);
+    NSMutableDictionary* sourceURLs = [NSMutableDictionary dictionary];
+    NSArray* traces = parseJSCSamplingTraces(*traceBatches, sourceURLs);
     NSArray* commits = [pushedCommits arrayByAddingObjectsFromArray:parseReactCommits(commitsJSON)];
     NSMutableDictionary* phases = [NSMutableDictionary dictionaryWithCapacity:kPhaseCount + 1];
     double attributedSec = 0;
@@ -2428,7 +2520,10 @@ static void runTelemetrySnapshot(std::vector<void (^)(NSString*)> callbacks) {
       @"longestFrameMs": @(std::round(mainSnap.longestFrameMs * 100.0) / 100.0),
       @"stalledTurns": @(mainSnap.stalledTurns),
       @"longestTurnMs": @(std::round(mainSnap.longestTurnSec * 100000.0) / 100.0),
+      @"turnsOver4ms": @(mainSnap.turnsOver4ms),
+      @"turnsOver8ms": @(mainSnap.turnsOver8ms),
       @"turnsOver16ms": @(mainSnap.turnsOver16ms),
+      @"otherCauses": describeOtherCauses(*otherSamples),
       @"slowBridgeTotal": @(mainSnap.slowBridgeTotal),
       @"interaction": describeInteractionState(mainSnap.interaction),
       @"workWindows": workWithReactRenders(workWindows, commits, wallOriginMs),
@@ -2454,53 +2549,9 @@ static void runTelemetrySnapshot(std::vector<void (^)(NSString*)> callbacks) {
       ? [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding]
       : nil;
     dispatch_async(dispatch_get_main_queue(), ^{
-      deliverTelemetryResult(pending, json, 20);
+      deliverTelemetryResult(complete, json, 20);
     });
   });
-}
-
-static bool shouldDeferTelemetry(double now) {
-  const double elapsed = now - gSession.startMono;
-  if (elapsed >= 180.0) return false;
-  if (!gInteractions.empty()) return true;
-  const PeachInteractionState state = PeachDiagnosticsInteraction(now);
-  // never drain JSC sampling traces mid-scroll or mid-gesture until the 3-minute safety valve.
-  if (!state.idle) return true;
-  const double quietSec = elapsed >= 120.0 ? 1.0 : 2.5;
-  return state.sinceInputSec >= 0 && state.sinceInputSec < quietSec;
-}
-
-static void scheduleDeferredTelemetry(uint64_t token) {
-  gSession.telemetryDeferScheduled = true;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-    if (gSession.sessionToken != token) return;
-    if (!gSession.active || !gSession.telemetry) {
-      gSession.telemetryDeferScheduled = false;
-      auto stale = std::exchange(gSession.deferredTelemetry, {});
-      for (void (^cb)(NSString*) : stale) cb(nil);
-      return;
-    }
-    if (shouldDeferTelemetry(CACurrentMediaTime())) {
-      scheduleDeferredTelemetry(token);
-      return;
-    }
-    gSession.telemetryDeferScheduled = false;
-    auto ready = std::exchange(gSession.deferredTelemetry, {});
-    if (!ready.empty()) runTelemetrySnapshot(std::move(ready));
-  });
-}
-
-BOOL PeachProfilerTakeTelemetrySnapshot(void (^complete)(NSString*)) {
-  if (!gSession.active || !gSession.telemetry) return NO;
-  // defer the main-thread JSC sample drain while touching, scrolling, or pausing briefly between gestures.
-  if (shouldDeferTelemetry(CACurrentMediaTime())) {
-    gSession.deferredTelemetry.push_back([complete copy]);
-    if (!gSession.telemetryDeferScheduled) scheduleDeferredTelemetry(gSession.sessionToken);
-    return YES;
-  }
-  auto callbacks = std::exchange(gSession.deferredTelemetry, {});
-  callbacks.push_back([complete copy]);
-  runTelemetrySnapshot(std::move(callbacks));
   return YES;
 }
 
@@ -2660,6 +2711,39 @@ void PeachProfilerRecordOverlaySelfTime(double durationSec) {
   if (durationSec > 0) gOverlaySelfSecThisTurn += durationSec;
 }
 
+// a drain costs about 0.1 ms per sample on a phone, so telemetry drains after every 20 ms of
+// javascript, as its own main queue task rather than inside the turn that ran the javascript.
+static void scheduleTraceDrain(double jsSec) {
+  constexpr double kTraceBatchJsSec = 0.02;
+  gSession.jsSecSinceTraceDrain += jsSec;
+  if (!gSession.samplingEnabled || gSession.traceDrainScheduled || gSession.jsSecSinceTraceDrain < kTraceBatchJsSec) return;
+  gSession.traceDrainScheduled = true;
+  const uint64_t token = gSession.sessionToken;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (gSession.sessionToken != token) return;
+    gSession.traceDrainScheduled = false;
+    if (!gSession.active || !gSession.samplingEnabled || !gJSContext) return;
+    gSession.jsSecSinceTraceDrain = 0;
+    if (JSStringRef traces = takeJSCSamplingTraces(gJSContext)) gSession.traceBatches.push_back(traces);
+  });
+}
+
+// keeps the heaviest unattributed backtraces of the window; classifying them waits for the snapshot.
+static void recordOtherSample(double otherSec) {
+  if (otherSec < 0.001) return;
+  auto& samples = gSession.otherSamples;
+  OtherSample sample;
+  sample.depth = gStallWatch.takeUnattributed(sample.pcs);
+  if (!sample.depth) return;
+  sample.seconds = otherSec;
+  if (samples.size() < kOtherSampleCapacity) {
+    samples.push_back(sample);
+    return;
+  }
+  auto lightest = std::ranges::min_element(samples, {}, &OtherSample::seconds);
+  if (lightest->seconds < otherSec) *lightest = sample;
+}
+
 void PeachProfilerRecordTurn(double startSec, double durationSec, const double* phaseSeconds,
                              size_t phaseCount, double caCommitSec) {
   const double endSec = startSec + durationSec + caCommitSec;
@@ -2693,12 +2777,21 @@ void PeachProfilerRecordTurn(double startSec, double durationSec, const double* 
 
   const double turnSec = durationSec + caCommitSec;
   const StallRecord* stall = nullptr;
-  if (inSession && turnSec >= kStallSec) ++gSession.turnsOver16ms;
+  if (inSession && turnSec >= kWatchStallSec) {
+    ++gSession.turnsOver4ms;
+    if (turnSec >= 0.008) ++gSession.turnsOver8ms;
+    if (turnSec >= kStallSec) ++gSession.turnsOver16ms;
+    recordOtherSample(turnSec - attributed);
+  }
   if (inSession && turnSec >= kWatchStallSec && turnSec > gSession.worstStall.durationSec) {
     recordStall(gSession.worstStall, startSec, turnSec, phaseSeconds, count, caCommitSec);
     stall = &gSession.worstStall;
   }
   if (trackingInteractions()) interactionTurn(startSec, turnSec, phaseSeconds, count, caCommitSec, stall);
+  // the turn that started the session sampled javascript too, so it counts toward the next drain.
+  if (gSession.active && gSession.telemetry)
+    scheduleTraceDrain(phaseSeconds[static_cast<size_t>(PeachStallPhase::JavaScriptTask)] +
+      phaseSeconds[static_cast<size_t>(PeachStallPhase::ReactCommit)]);
   if (!inSession) return;
   gSession.totalBusySec += durationSec;
   gSession.totalCaCommitSec += caCommitSec;

@@ -1,5 +1,25 @@
+import { info } from '../assets'
 import { color } from '../math'
-import type { Geometry } from './components'
+import { meshStore, type Geometry } from './components'
+
+/** copy the resident mesh in local space, without starting a load or following a fallback */
+export function read(mesh: number): Geometry | undefined {
+  if (info(mesh).state !== 'ready') return
+  const source = meshStore.get(mesh)
+  if (!source) return
+  const { vertices, indices, radius, uv, uv1, custom, alpha, skin } = source
+  const copy = {
+    vertices: vertices.slice(),
+    indices: indices.slice(),
+    radius,
+    uv: uv?.slice(),
+    uv1: uv1?.slice(),
+    custom: custom?.slice(),
+    alpha: alpha?.slice(),
+    skin: skin && { joints: skin.joints.slice(), weights: skin.weights.slice() },
+  }
+  return copy
+}
 
 type Rgb = readonly [number, number, number]
 type Paint = string | Rgb
@@ -151,32 +171,44 @@ export function sphere({
   paint?: Paint
   flat?: boolean
 }) {
+  segments = Math.ceil(segments)
+  rings = Math.ceil(rings)
   const b: Builder = { vertices: [], indices: [] }
   const c = rgb(paint)
-  const at = (i: number, j: number): Rgb => {
+  const at = (i: number, j: number, scale = radius): Rgb => {
     const theta = (j / rings) * Math.PI
     const phi = (i / segments) * Math.PI * 2
     return [
-      Math.sin(theta) * Math.cos(phi) * radius,
-      Math.cos(theta) * radius,
-      Math.sin(theta) * Math.sin(phi) * radius,
+      Math.sin(theta) * Math.cos(phi) * scale,
+      Math.cos(theta) * scale,
+      Math.sin(theta) * Math.sin(phi) * scale,
     ]
+  }
+  if (!flat && segments > 0 && rings > 1) {
+    // each pole is one vertex. wrap the last face of every band to the first.
+    for (let j = 0; j <= rings; j++) {
+      const count = j === 0 || j === rings ? 1 : segments
+      for (let i = 0; i < count; i++) {
+        const n = at(i, j, 1)
+        vertex(b, [n[0] * radius, n[1] * radius, n[2] * radius], n, c)
+      }
+    }
   }
   for (let j = 0; j < rings; j++)
     for (let i = 0; i < segments; i++) {
-      const a = at(i, j),
-        b1 = at(i + 1, j),
-        c1 = at(i + 1, j + 1),
-        d1 = at(i, j + 1)
       if (flat) {
-        if (j > 0) triangle(b, a, b1, d1, c)
-        if (j < rings - 1) triangle(b, b1, c1, d1, c)
+        const right = at(i + 1, j)
+        const below = at(i, j + 1)
+        if (j > 0) triangle(b, at(i, j), right, below, c)
+        if (j < rings - 1) triangle(b, right, at(i + 1, j + 1), below, c)
         continue
       }
-      const n = (p: Rgb): Rgb => [p[0] / radius, p[1] / radius, p[2] / radius]
-      const s = b.vertices.length / 9
-      for (const p of [a, b1, c1, d1]) vertex(b, p, n(p), c)
-      b.indices.push(s, s + 1, s + 3, s + 1, s + 2, s + 3)
+      const row = 1 + j * segments
+      const next = (i + 1) % segments
+      const right = j === 0 ? 0 : row - segments + next
+      const below = j === rings - 1 ? row : row + i
+      if (j > 0) b.indices.push(row - segments + i, right, below)
+      if (j < rings - 1) b.indices.push(right, row + next, below)
     }
   return finish(b)
 }
@@ -194,33 +226,27 @@ export function torus({
   sides?: number
   paint?: Paint
 }) {
+  segments = Math.ceil(segments)
+  sides = Math.ceil(sides)
   const b: Builder = { vertices: [], indices: [] }
   const c = rgb(paint)
-  for (let i = 0; i < segments; i++)
+  for (let i = 0; i < segments; i++) {
+    const u = (i / segments) * Math.PI * 2
+    const row = i * sides
+    const next = ((i + 1) % segments) * sides
     for (let j = 0; j < sides; j++) {
-      const s = b.vertices.length / 9
-      for (const [di, dj] of [
-        [0, 0],
-        [1, 0],
-        [1, 1],
-        [0, 1],
-      ]) {
-        const u = ((i + di) / segments) * Math.PI * 2
-        const v = ((j + dj) / sides) * Math.PI * 2
-        const n: Rgb = [Math.cos(v) * Math.cos(u), Math.sin(v), Math.cos(v) * Math.sin(u)]
-        vertex(
-          b,
-          [
-            (radius + tube * Math.cos(v)) * Math.cos(u),
-            tube * Math.sin(v),
-            (radius + tube * Math.cos(v)) * Math.sin(u),
-          ],
-          n,
-          c,
-        )
-      }
-      b.indices.push(s, s + 3, s + 2, s, s + 2, s + 1)
+      const v = (j / sides) * Math.PI * 2
+      const r = radius + tube * Math.cos(v)
+      vertex(
+        b,
+        [r * Math.cos(u), tube * Math.sin(v), r * Math.sin(u)],
+        [Math.cos(v) * Math.cos(u), Math.sin(v), Math.cos(v) * Math.sin(u)],
+        c,
+      )
+      const k = (j + 1) % sides
+      b.indices.push(row + j, row + k, next + k, row + j, next + k, next + j)
     }
+  }
   return finish(b)
 }
 

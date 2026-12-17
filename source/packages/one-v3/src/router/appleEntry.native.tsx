@@ -105,6 +105,8 @@ export function createAppleApp(
           navigation.clearHistory()
           if (href === '/') return
         }
+        // a link to the screen already showing leaves it, as a native app does.
+        if (href === navigation.entry().location.href) return
         await navigation.push(href)
       } catch (error) {
         console.error(error)

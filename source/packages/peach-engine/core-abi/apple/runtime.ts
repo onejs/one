@@ -233,17 +233,25 @@ function xcrun(sdk: AppleSDK, args: string[]) {
   }).trim()
 }
 
-export function appleToolchain(sdk: AppleSDK) {
+function xcodeVersion() {
   const xcode = /^Xcode (\S+)/.exec(
     // runner-toolchain-platform: darwin
     execFileSync('xcodebuild', ['-version'], { encoding: 'utf8' }),
   )?.[1]
   if (!isXcodeVersion(xcode)) throw new Error('Unrecognized Xcode version: ' + xcode)
+  return xcode
+}
+
+function swiftVersion(sdk: AppleSDK) {
+  return xcrun(sdk, ['swiftc', '--version']).split('\n')[0]
+}
+
+export function appleToolchain(sdk: AppleSDK, xcode = xcodeVersion()) {
   return {
     xcode,
     sdk: xcrun(sdk, ['--show-sdk-build-version']),
     clang: xcrun(sdk, ['clang++', '--version']).split('\n')[0],
-    swift: xcrun(sdk, ['swiftc', '--version']).split('\n')[0],
+    swift: swiftVersion(sdk),
   }
 }
 
@@ -420,7 +428,7 @@ export function readAppleRuntime(directory: string, sdk: AppleSDK, abi: string) 
     throw new Error(
       `The One runtime at ${root} was built for Bun ${manifest.compilerRevision}, but ${process.execPath} is Bun ${Bun.revision}; pin host-bun-pins.json and bunEngine.ts to one Bun revision`,
     )
-  const consumerToolchain = appleToolchain(sdk)
+  const xcode = xcodeVersion()
   const producer = manifest.appleToolchain
   const compileKit =
     manifest.compileKit && readCompileKit(join(root, 'kit'), manifest.compileKit)
@@ -428,12 +436,14 @@ export function readAppleRuntime(directory: string, sdk: AppleSDK, abi: string) 
   // rebuilding a textual interface drops the clang flags its importer needs. another
   // compiler gets the modules rebuilt once from interfaces that carry those flags
   function consumerCompileKit() {
-    if (!compileKit || producer.swift === consumerToolchain.swift) return compileKit
+    if (!compileKit) return
+    const swift = swiftVersion(sdk)
+    if (producer.swift === swift) return compileKit
     const flags = compileKit.swiftFlags
     const modules = join(
       root,
       'kit-modules',
-      createHash('sha256').update(consumerToolchain.swift).digest('hex').slice(0, 16),
+      createHash('sha256').update(swift).digest('hex').slice(0, 16),
     )
     if (!existsSync(modules)) {
       const interfaceFlags = [
@@ -503,7 +513,7 @@ export function readAppleRuntime(directory: string, sdk: AppleSDK, abi: string) 
     return { ...compileKit, swiftFlags: ['-I', modules, ...flags] }
   }
   if (
-    consumerToolchain.xcode.localeCompare(producer.xcode, 'en', {
+    xcode.localeCompare(producer.xcode, 'en', {
       numeric: true,
     }) < 0
   ) {
@@ -524,7 +534,10 @@ export function readAppleRuntime(directory: string, sdk: AppleSDK, abi: string) 
   }
   return {
     ...manifest,
-    consumerToolchain,
+    // only simulator link reuse needs the full toolchain fingerprint.
+    get consumerToolchain() {
+      return appleToolchain(sdk, xcode)
+    },
     consumerCompileKit,
     sdkPath: appleSDKPath(sdk),
     compiler: process.execPath,

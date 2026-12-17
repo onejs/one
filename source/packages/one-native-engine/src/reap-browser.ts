@@ -736,6 +736,7 @@ function mergeFeatureSwitches(args: string[], enabled: string[] = []): string[] 
       if (feature) (match[1] === 'enable' ? enable : disable).add(feature)
     }
   }
+  for (const feature of enabled) disable.delete(feature)
   return [
     ...rest,
     `--enable-features=${[...enable].join(',')}`,
@@ -1009,16 +1010,13 @@ export function softwareChromeLaunchOptions(
   }
   const unmanagedCallerArgs = callerArgs.filter((arg) => {
     return (
-      !arg.startsWith('--use-angle=') &&
-      arg !== '--disable-gpu' &&
-      arg !== '--enable-gpu' &&
-      arg !== '--enable-gpu-rasterization' &&
-      arg !== '--enable-zero-copy' &&
-      arg !== '--ignore-gpu-blocklist' &&
-      arg !== '--disable-gpu-watchdog' &&
-      arg !== '--enable-skia-graphite' &&
-      !/^--enable-unsafe-webgpu(?:=.*)?$/i.test(arg) &&
-      !/^--enable-unsafe-swiftshader(?:=.*)?$/i.test(arg)
+      !isSoftwareRendererArgument(arg) &&
+      !/^--(?:use-angle|use-gl|use-vulkan|enable-unsafe-webgpu)(?:=|$)/i.test(arg) &&
+      !/^--disable-(?:gpu-compositing|software-rasterizer|skia-graphite|vulkan|webgpu|gpu-watchdog)(?:=|$)/i.test(
+        arg,
+      ) &&
+      !/^--enable-(?:gpu|gpu-rasterization|zero-copy|skia-graphite)(?:=|$)/i.test(arg) &&
+      arg !== '--ignore-gpu-blocklist'
     )
   })
   const software: Record<string, unknown> = {

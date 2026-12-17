@@ -540,7 +540,9 @@ export class Navigation {
   ) {
     const { entries, routes } = this.#session.state
     if (history) {
-      const index = entries.findIndex((entry) => entry.key === history.key)
+      const index = entries.findIndex(
+        (entry) => entry.key === history.key && entry.location.href === history.href,
+      )
       if (index !== -1) {
         const location = entries[index].location
         const redirect = this.prepare && (await this.#prepareLocation(location))

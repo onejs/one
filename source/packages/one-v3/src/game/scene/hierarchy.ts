@@ -55,7 +55,9 @@ export const propagateHierarchy = system(
     }
     const stamp = visitStamp
     const checkHidden = world.count(Hidden) > 0 || world.count(InheritedHidden) > 0
-    let updated = false
+    // use one row cursor for writes so only changed fields enter the render snapshot.
+    const row = world.row(0, 0)
+    const pose = row.get(GlobalTransform)
 
     const resolve = (slot: number, id: number) => {
       if (visited[slot] === stamp) return
@@ -63,29 +65,17 @@ export const propagateHierarchy = system(
       const p3 = slot * 3
       const r4 = slot * 4
       const parentId = world.parent(id)
-      const hasParent = parentId !== 0 && world.has(parentId, Transform)
-      let px: number,
-        py: number,
-        pz: number,
-        rx: number,
-        ry: number,
-        rz: number,
-        rw: number,
-        sx: number,
-        sy: number,
-        sz: number
-      if (!hasParent) {
-        px = localPos[p3]
-        py = localPos[p3 + 1]
-        pz = localPos[p3 + 2]
-        rx = localRot[r4]
-        ry = localRot[r4 + 1]
-        rz = localRot[r4 + 2]
-        rw = localRot[r4 + 3]
-        sx = localScale[p3]
-        sy = localScale[p3 + 1]
-        sz = localScale[p3 + 2]
-      } else {
+      let px = localPos[p3]
+      let py = localPos[p3 + 1]
+      let pz = localPos[p3 + 2]
+      let rx = localRot[r4]
+      let ry = localRot[r4 + 1]
+      let rz = localRot[r4 + 2]
+      let rw = localRot[r4 + 3]
+      let sx = localScale[p3]
+      let sy = localScale[p3 + 1]
+      let sz = localScale[p3 + 2]
+      if (parentId && world.has(parentId, Transform)) {
         const pSlot = parentId & 0xfffff
         if (visited[pSlot] !== stamp) resolve(pSlot, parentId)
         const pp3 = pSlot * 3
@@ -97,63 +87,33 @@ export const propagateHierarchy = system(
           pry = gRot[pr4 + 1],
           prz = gRot[pr4 + 2],
           prw = gRot[pr4 + 3]
-        quatRotateVec(
-          prx,
-          pry,
-          prz,
-          prw,
-          localPos[p3] * psx,
-          localPos[p3 + 1] * psy,
-          localPos[p3 + 2] * psz,
-          scratchVec,
-        )
+        quatRotateVec(prx, pry, prz, prw, px * psx, py * psy, pz * psz, scratchVec)
         px = Math.fround(gPos[pp3] + scratchVec[0])
         py = Math.fround(gPos[pp3 + 1] + scratchVec[1])
         pz = Math.fround(gPos[pp3 + 2] + scratchVec[2])
-        quatMul(
-          prx,
-          pry,
-          prz,
-          prw,
-          localRot[r4],
-          localRot[r4 + 1],
-          localRot[r4 + 2],
-          localRot[r4 + 3],
-          scratchQuat,
-        )
+        quatMul(prx, pry, prz, prw, rx, ry, rz, rw, scratchQuat)
         rx = Math.fround(scratchQuat[0])
         ry = Math.fround(scratchQuat[1])
         rz = Math.fround(scratchQuat[2])
         rw = Math.fround(scratchQuat[3])
-        sx = Math.fround(psx * localScale[p3])
-        sy = Math.fround(psy * localScale[p3 + 1])
-        sz = Math.fround(psz * localScale[p3 + 2])
+        sx = Math.fround(psx * sx)
+        sy = Math.fround(psy * sy)
+        sz = Math.fround(psz * sz)
       }
 
+      row.index = slot
+      row.id = id
+      if (gPos[p3] !== px || gPos[p3 + 1] !== py || gPos[p3 + 2] !== pz)
+        pose.position.set(px, py, pz)
       if (
-        gPos[p3] !== px ||
-        gPos[p3 + 1] !== py ||
-        gPos[p3 + 2] !== pz ||
         gRot[r4] !== rx ||
         gRot[r4 + 1] !== ry ||
         gRot[r4 + 2] !== rz ||
-        gRot[r4 + 3] !== rw ||
-        gScale[p3] !== sx ||
-        gScale[p3 + 1] !== sy ||
-        gScale[p3 + 2] !== sz
-      ) {
-        gPos[p3] = px
-        gPos[p3 + 1] = py
-        gPos[p3 + 2] = pz
-        gRot[r4] = rx
-        gRot[r4 + 1] = ry
-        gRot[r4 + 2] = rz
-        gRot[r4 + 3] = rw
-        gScale[p3] = sx
-        gScale[p3 + 1] = sy
-        gScale[p3 + 2] = sz
-        updated = true
-      }
+        gRot[r4 + 3] !== rw
+      )
+        pose.rotation.set(rx, ry, rz, rw)
+      if (gScale[p3] !== sx || gScale[p3 + 1] !== sy || gScale[p3 + 2] !== sz)
+        pose.scale.set(sx, sy, sz)
 
       if (checkHidden) {
         // cascade Hidden -> InheritedHidden
@@ -171,7 +131,6 @@ export const propagateHierarchy = system(
       const slot = dense[i]
       resolve(slot, world.idOf(slot))
     }
-    if (updated) world.columns(GlobalTransform)
   },
   { schedule: Schedule.PostUpdate },
 )

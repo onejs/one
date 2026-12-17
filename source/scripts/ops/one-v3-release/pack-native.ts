@@ -176,6 +176,12 @@ async function manifest(directory: string) {
 // what ships is compiled: no C, C++, Objective-C, Java, Kotlin or Swift source and no source maps
 const sourceFile = /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|m|mm|java|kts?|swift|map)$/i
 const headerFile = /\.(?:h|hh|hpp|hxx)$/i
+// the stock Swift an app's widget and share extensions compile with, public in onejs/one
+const extensionSourceDirectories = [
+  'packages/one-v3/native/ios-widgets',
+  'packages/one-v3/native/apple/ios/ShareTarget',
+  'packages/one-v3/native/apple/ios/ShareTargetStore',
+]
 
 // an Apple runtime's compile kit is the interface app-owned native modules compile
 // against, so its headers ship; implementation source never does
@@ -184,7 +190,10 @@ function auditEntries(archive: string, entries: readonly string[]) {
     (entry) =>
       isEngineSourcePath(entry) ||
       (sourceFile.test(entry) &&
-        !(entry.startsWith('package/kit/') && headerFile.test(entry))),
+        !(entry.startsWith('package/kit/') && headerFile.test(entry)) &&
+        !extensionSourceDirectories.some((directory) =>
+          entry.startsWith(`package/${directory}/`),
+        )),
   )
   if (sources.length)
     throw new Error(`${archive} ships source: ${sources.slice(0, 20).join(', ')}`)
@@ -992,6 +1001,11 @@ async function assembleCompilerPackage(
     engine + '/macos/One.entitlements',
     'packages/one-v3/native/apple/sdk-generation.json',
     'packages/one-v3/src/build/one-icon.png',
+    ...extensionSourceDirectories.flatMap((directory) =>
+      readdirSync(join(repo, directory))
+        .filter((file) => file.endsWith('.swift'))
+        .map((file) => directory + '/' + file),
+    ),
     ...sdkFrameworks.map(
       (framework) => 'packages/one-v3/native/apple/sdk/ios-types/' + framework + '.d.ts',
     ),

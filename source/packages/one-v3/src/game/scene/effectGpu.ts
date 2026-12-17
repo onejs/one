@@ -3,8 +3,9 @@ import { recordOf } from '../assets'
 import { EffectInput } from './effectInput'
 import { effectStore } from './effects'
 import { textureShader, type MaterialMap } from './materialTextures'
-import { hdrFormat, type PostStack } from './post'
+import { unrollLoops } from './unrollLoops'
 import type { motionGpu } from './motionGpu'
+import type { PostStack } from './post'
 import type { TextureUploads } from './textureGpu'
 
 const displayPasses = /* wgsl */ `
@@ -12,7 +13,8 @@ const displayPasses = /* wgsl */ `
   let sample = textureSampleLevel(scene, linearSampler, in.uv, 0.0);
   let alpha = clamp(sample.a, 0.0, 1.0);
   let strength = coverage(sample.rgb, alpha);
-  return vec4f(displayColor(in.uv, strength) * strength, alpha);
+  if (strength <= 0.0) { return vec4f(0.0); }
+  return vec4f(displayColor(sample.rgb, in.uv, strength) * strength, alpha);
 }
 
 @fragment fn presentDisplay(in: Screen) -> @location(0) vec4f {
@@ -81,14 +83,15 @@ export class EffectGpu {
         },
       ],
     })
+    const sceneFormat = post.sceneFormat
     const [canvas, grade, ldr] = await Promise.all([
       post.createPipelineAsync(format, 'presentDisplay', displayPasses, true),
-      post.createPipelineAsync(hdrFormat, 'gradeDisplay', displayPasses),
+      post.createPipelineAsync(sceneFormat, 'gradeDisplay', displayPasses),
       format === 'rgba8unorm'
         ? undefined
         : post.createPipelineAsync('rgba8unorm', 'presentDisplay', displayPasses, true),
     ])
-    return new EffectGpu(device, msaa, {
+    return new EffectGpu(device, msaa, sceneFormat, {
       input,
       grade,
       canvas,
@@ -99,6 +102,7 @@ export class EffectGpu {
   private constructor(
     private readonly device: GPUDevice,
     private readonly msaa: boolean,
+    private readonly sceneFormat: GPUTextureFormat,
     postPipelines: EffectGpu['postPipelines'],
   ) {
     this.postPipelines = postPipelines
@@ -178,7 +182,7 @@ export class EffectGpu {
           : [this.postPipelines.input],
       }),
       vertex: { module, entryPoint: 'fullscreen' },
-      fragment: { module, entryPoint, targets: [{ format: hdrFormat }] },
+      fragment: { module, entryPoint, targets: [{ format: this.sceneFormat }] },
     })
   }
 
@@ -216,14 +220,15 @@ export class EffectGpu {
       ? this.device.createBindGroupLayout({ entries })
       : undefined
     const module = this.device.createShaderModule({
-      code: tgpu.resolve({
-        config,
-        externals: {
-          EffectInput,
-          userEffect: fragment,
-          ...(values && { effectValues: values }),
-        },
-        template: /* wgsl */ `
+      code: unrollLoops(
+        tgpu.resolve({
+          config,
+          externals: {
+            EffectInput,
+            userEffect: fragment,
+            ...(values && { effectValues: values }),
+          },
+          template: /* wgsl */ `
 ${effectShaderInput(this.msaa)}
 ${declarations}
 
@@ -239,7 +244,8 @@ ${declarations}
   return mix(color, result, frame.timeWeight.y);
 }
 `,
-      }),
+        }),
+      ),
     })
     const bindGroupLayouts = [this.postPipelines.input]
     if (layout) bindGroupLayouts.push(layout)
@@ -247,7 +253,7 @@ ${declarations}
       .createRenderPipelineAsync({
         layout: this.device.createPipelineLayout({ bindGroupLayouts }),
         vertex: { module, entryPoint: 'fullscreen' },
-        fragment: { module, entryPoint: 'run', targets: [{ format: hdrFormat }] },
+        fragment: { module, entryPoint: 'run', targets: [{ format: this.sceneFormat }] },
       })
       .then((pipeline) => {
         if (this.pending.get(id) === work) {

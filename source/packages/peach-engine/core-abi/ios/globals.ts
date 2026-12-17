@@ -14,7 +14,7 @@ const {
 } = globalThis
 type SocketEvent =
   | { type: 'open'; protocol: string }
-  | { type: 'message'; data: string }
+  | { type: 'message'; data: string | ArrayBuffer }
   | { type: 'error'; message: string }
   | { type: 'close'; code: number; reason: string }
 type SocketHandler<T extends Event> = ((this: DevWebSocket, event: T) => void) | null
@@ -30,7 +30,8 @@ class DevWebSocket extends EventTarget {
   private negotiatedProtocol = ''
   readyState = DevWebSocket.CONNECTING
   onopen: SocketHandler<Event> = null
-  onmessage: SocketHandler<MessageEvent<string>> = null
+  binaryType: BinaryType = 'blob'
+  onmessage: SocketHandler<MessageEvent<string | ArrayBuffer | Blob>> = null
   onerror: SocketHandler<ErrorEvent> = null
   onclose: SocketHandler<CloseEvent> = null
   constructor(
@@ -55,10 +56,23 @@ class DevWebSocket extends EventTarget {
   get protocol() {
     return this.negotiatedProtocol
   }
-  send(message: string) {
+  send(message: string | ArrayBuffer | ArrayBufferView | Blob) {
     if (this.readyState !== DevWebSocket.OPEN)
       throw new Error('the development socket is not open')
-    call('socketSend', this.id, message)
+    if (message instanceof Blob) {
+      // keep the frame in order with synchronous sends that follow it.
+      const bytes = Bun.peek(message.arrayBuffer())
+      if (!(bytes instanceof ArrayBuffer))
+        throw new TypeError('Expected an in-memory Blob')
+      message = bytes
+    }
+    const payload =
+      typeof message === 'string' || message instanceof Uint8Array
+        ? message
+        : ArrayBuffer.isView(message)
+          ? new Uint8Array(message.buffer, message.byteOffset, message.byteLength)
+          : new Uint8Array(message)
+    call('socketSend', this.id, payload)
   }
   close(code = 1000, reason = '') {
     if (!Number.isInteger(code) || (code !== 1000 && (code < 3000 || code > 4999)))
@@ -76,7 +90,12 @@ class DevWebSocket extends EventTarget {
       case 'message':
         return this.notify(
           this.onmessage,
-          new HostMessageEvent('message', { data: event.data }),
+          new HostMessageEvent('message', {
+            data:
+              typeof event.data === 'string' || this.binaryType === 'arraybuffer'
+                ? event.data
+                : new Blob([event.data]),
+          }),
         )
       case 'error':
         return this.notify(

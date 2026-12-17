@@ -11,6 +11,7 @@
 // render-worker/shell-home-publish-clock.ts, and JS rAF tick loops in
 // react-native/Animated.ts, react-native/index.ts, and render-worker/worklet-frames.ts.
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -141,7 +142,16 @@ double animationEpochMs();
 double rawHostTimeMs();
 double frameTimeMs();
 double frameIntervalMs();
-void awaitCoalescedInput();
+inline bool displayLinkPaused = false;
+struct DisplayFrame { double published, timestamp; };
+inline std::vector<DisplayFrame> displayFrames;
+inline double presentationTime(double epoch) {
+  if (displayFrames.empty() || epoch > displayFrames.back().published) return epoch;
+  const auto next = std::upper_bound(displayFrames.begin(), displayFrames.end(), epoch,
+      [](double time, const DisplayFrame& frame) { return time < frame.published; });
+  return next == displayFrames.begin() ? epoch : (next - 1)->timestamp;
+}
+void awaitCoalescedInput(bool (*has_input)(void*), void* ctx);
 void awaitUiInput(uint64_t frameNumber);
 void releaseUiInput(uint64_t frameNumber);
 double frameTimeOriginMs(double host_origin_ms);

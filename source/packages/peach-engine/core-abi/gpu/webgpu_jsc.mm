@@ -1842,7 +1842,8 @@ static void installHostGlobals(JSGlobalContextRef ctx) {
     {"STORAGE", WGPUBufferUsage_Storage}, {"INDIRECT", WGPUBufferUsage_Indirect}, {"QUERY_RESOLVE", WGPUBufferUsage_QueryResolve}});
   constants("GPUTextureUsage", {{"COPY_SRC", WGPUTextureUsage_CopySrc}, {"COPY_DST", WGPUTextureUsage_CopyDst},
     {"TEXTURE_BINDING", WGPUTextureUsage_TextureBinding}, {"STORAGE_BINDING", WGPUTextureUsage_StorageBinding},
-    {"RENDER_ATTACHMENT", WGPUTextureUsage_RenderAttachment}});
+    {"RENDER_ATTACHMENT", WGPUTextureUsage_RenderAttachment},
+    {"TRANSIENT_ATTACHMENT", WGPUTextureUsage_TransientAttachment}});
   constants("GPUShaderStage", {{"VERTEX", WGPUShaderStage_Vertex}, {"FRAGMENT", WGPUShaderStage_Fragment},
     {"COMPUTE", WGPUShaderStage_Compute}});
   constants("GPUColorWrite", {{"RED", WGPUColorWriteMask_Red}, {"GREEN", WGPUColorWriteMask_Green},

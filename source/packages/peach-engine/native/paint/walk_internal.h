@@ -435,7 +435,6 @@ int policyMirrorSource(int slot);
 bool paintClips(int slot);
 bool paintHasRadius(int slot);
 void preparePaintFilter(int slot, bool dark);
-sk_sp<SkRuntimeEffect> uiMaterialEffect();
 bool readPaintMaterial(int slot);
 bool preparePaintMaterial(int slot);
 void buildPaintInk(int slot);
@@ -1623,7 +1622,7 @@ inline sk_sp<SkBlender> backdropColorMatrixBlender(const T* matrix, const double
     return blendEffect(0)->makeBlender(SkData::MakeWithCopy(uniforms, sizeof(uniforms)));
 }
 bool sourceLinearBlendMode(int mode);
-extern const SkBlendMode viewBlendModes[20];
+extern const SkBlendMode viewBlendModes[peach_style_store::kUIKitBlendCount];
 int viewBlendEffect(unsigned mode);
 inline bool isBlenderMode(int blendMode) {
     return blendMode == kPaintBlendRuntime || blendMode == kPaintBlendMatrix;
@@ -1981,7 +1980,7 @@ private:
     mutable bool fColored = false;
 };
 
-// replays a kPaintBlendMatrix subtree directly with kSrcOver using a device-space
+// replays a kPaintBlendMatrix subtree directly with kSrcOver using device-space ink.
 class MatrixInkCanvas final : public SkPaintFilterCanvas {
 public:
     MatrixInkCanvas(SkCanvas* canvas, sk_sp<SkShader> deviceInk)
@@ -1989,18 +1988,24 @@ public:
 
 protected:
     bool onFilter(SkPaint& paint) const override {
-        SkColor4f color = paint.getColor4f();
-        const SkShader* shader = paint.getShader();
-        SkColor4f constant;
-        if (shader && !as_SB(shader)->isConstant(&constant)) return true;
-        if (shader) color = {constant.fR, constant.fG, constant.fB, constant.fA * color.fA};
-        if (const SkColorFilter* own = paint.getColorFilter()) {
-            color = own->filterColor4f(color, sk_srgb_singleton(), sk_srgb_singleton());
-        }
         SkMatrix toLocal;
         if (!fTarget->getLocalToDevice().asM33().invert(&toLocal)) return false;
+        auto ink = fDeviceInk->makeWithLocalMatrix(toLocal);
+        SkColor4f color = paint.getColor4f();
+        const auto* shader = paint.getShader();
+        SkColor4f constant;
+        if (shader && !as_SB(shader)->isConstant(&constant)) {
+            // a displaced subtree returns as a shader. its coverage still masks the backdrop ink.
+            auto mask = paint.refShader();
+            if (auto filter = paint.refColorFilter()) mask = mask->makeWithColorFilter(std::move(filter));
+            ink = SkShaders::Blend(SkBlendMode::kDstIn, std::move(ink), std::move(mask));
+        } else {
+            if (shader) color = {constant.fR, constant.fG, constant.fB, constant.fA * color.fA};
+            if (const SkColorFilter* own = paint.getColorFilter())
+                color = own->filterColor4f(color, sk_srgb_singleton(), sk_srgb_singleton());
+        }
         paint.setColorFilter(nullptr);
-        paint.setShader(fDeviceInk->makeWithLocalMatrix(toLocal));
+        paint.setShader(std::move(ink));
         paint.setAlphaf(color.fA);
         return true;
     }

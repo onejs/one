@@ -3,6 +3,7 @@
 
 #include "continuous_shape.h"
 #include "surface_snapshot.h"
+#include "src/shaders/SkImageShader.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkSamplingOptions.h"
 #include "include/core/SkShader.h"
@@ -15,6 +16,10 @@
 #include "include/effects/SkRuntimeEffect.h"
 #include <algorithm>
 #include <array>
+#if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
+#include <bit>
+extern "C" bool peach_graphite_reuses_glass_fields(const skgpu::graphite::Recorder*);
+#endif
 #include <cmath>
 #include <vector>
 #if PEACH_CPU_GLASS_RASTER
@@ -22,6 +27,15 @@
 #endif
 
 namespace peach_uikit_glass {
+
+inline SkCanvas::SaveLayerFlags backdropF16Flag(const SkCanvas* canvas) {
+#if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
+    if (canvas && peach_graphite_reuses_glass_fields(canvas->recorder())) return 0;
+#else
+    (void)canvas;
+#endif
+    return SkCanvas::kF16ColorType;
+}
 
 inline sk_sp<SkRuntimeEffect> sdfUnionEffect() {
     static const auto effect = SkRuntimeEffect::MakeForShader(SkString(
@@ -57,31 +71,54 @@ half4 main(float2 p) {
 // material contour and the content displacement. it never blurs painted glass.
 class SdfField {
 public:
-    static bool drawUnion(SkSurface* surface, const float* values, float left, float top) {
+    static sk_sp<SkSurface> target(SkSurface* parent, int width, int height,
+                                   SkColorType color) {
+        const auto info = SkImageInfo::Make(width, height, color,
+                                            kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
+#ifdef SK_GRAPHITE
+        // bucket the backing texture across animation frames. the shader samples only
+        // the logical field, including when a kernel tap extends past its edge.
+        if (auto recorder = parent->recorder()) {
+            return skgpu::graphite::Surface::Make(recorder, info, "GlassField",
+                    skgpu::Budgeted::kYes, skgpu::Mipmapped::kNo, SkBackingFit::kApprox);
+        }
+#endif
+        return parent->makeSurface(info);
+    }
+
+private:
+    static sk_sp<SkSurface> target(SkSurface* parent, int width, int height) {
+        if (!parent) return nullptr;
+#if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
+        // webkit retains retired textures across frames. reuse the large field
+        // intermediates while keeping kernel taps inside the logical subset.
+        if (peach_graphite_reuses_glass_fields(parent->recorder())) {
+            if (width > 512 && width < 2048) width = std::bit_ceil(unsigned(width));
+            if (height > 512 && height < 2048) height = std::bit_ceil(unsigned(height));
+        }
+#endif
+        return target(parent, width, height, kRGBA_F16_SkColorType);
+    }
+
+    static sk_sp<SkImage> generate(SkSurface* parent, int width, int height, const float* values,
+                                    float left, float top) {
+        auto surface = target(parent, width, height);
         const auto effect = sdfUnionEffect();
-        if (!effect || !surface) return false;
+        if (!effect || !surface) return nullptr;
         auto shader = effect->makeShader(SkData::MakeWithCopy(values, 18 * sizeof(float)), nullptr, 0);
-        if (!shader) return false;
+        if (!shader) return nullptr;
         SkPaint paint;
         paint.setShader(shader);
         paint.setBlendMode(SkBlendMode::kSrc);
         auto canvas = surface->getCanvas();
         canvas->save();
         canvas->translate(-left, -top);
-        canvas->drawRect(SkRect::MakeXYWH(left, top, surface->width(), surface->height()), paint);
+        canvas->drawRect(SkRect::MakeXYWH(left, top, width, height), paint);
         canvas->restore();
-        return true;
+        return peach_surface_snapshot::take(std::move(surface));
     }
 
-    static sk_sp<SkImage> generate(SkSurface* surface, const float* values, float left, float top) {
-        return drawUnion(surface, values, left, top) ? peach_surface_snapshot::snapshot(surface) : nullptr;
-    }
-
-    static sk_sp<SkImage> generate(sk_sp<SkSurface> surface, const float* values, float left, float top) {
-        return drawUnion(surface.get(), values, left, top) ? peach_surface_snapshot::take(std::move(surface))
-                                                           : nullptr;
-    }
-
+public:
     static sk_sp<SkRuntimeEffect> kernelEffect() {
         static const auto effect = SkRuntimeEffect::MakeForShader(SkString(R"(
 uniform shader fieldInput;
@@ -198,30 +235,41 @@ private:
 #endif
 
 public:
-    static sk_sp<SkImage> filter(SkSurface* parent, sk_sp<SkImage> input, float radius, float& scale) {
-        if (radius <= 0) return input;
+    static sk_sp<SkShader> shader(SkSurface* parent, int width, int height, const float* values,
+                                   float left, float top, float radius, double unit, SkTileMode tile) {
+        auto input = generate(parent, width, height, values, left, top);
+        if (!input) return nullptr;
+        const auto sample = [&](SkTileMode mode, const SkMatrix* matrix) {
+            return SkImageShader::MakeSubset(input, SkRect::MakeIWH(width, height), mode, mode,
+                    SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone), matrix);
+        };
+        float scale = 1;
+        const auto result = [&] {
+            const auto transform = SkMatrix::MakeAll(scale / unit, 0, left / unit,
+                    0, scale / unit, top / unit, 0, 0, 1);
+            return sample(tile, &transform);
+        };
+        if (radius <= 0) return result();
 #if !PEACH_CPU_GLASS_RASTER
         const auto effect = kernelEffect();
         if (!effect) return nullptr;
 #endif
-        int width = input->width(), height = input->height();
         double variance = static_cast<double>(radius) * radius;
         const bool large = variance > 100;
         const auto stage = [&](const Kernel& kernel, int axis, int factor) -> bool {
+#if !PEACH_CPU_GLASS_RASTER
+            const auto child = sample(SkTileMode::kClamp, nullptr);
+            if (!child) return false;
+#endif
             if (axis == 0) width = (width + factor - 1) / factor;
             else height = (height + factor - 1) / factor;
-            const auto info = SkImageInfo::Make(width, height, kRGBA_F16_SkColorType,
-                                                kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
-            auto surface = parent->makeSurface(info);
+            auto surface = target(parent, width, height);
             if (!surface) return false;
 #if PEACH_CPU_GLASS_RASTER
             SkPixmap pixels;
             if (!input->peekPixels(&pixels) || pixels.colorType() != kRGBA_F16_SkColorType) return false;
             filterRaster(surface.get(), pixels, kernel, axis, factor);
 #else
-            const auto child = input->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
-                    SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone));
-            if (!child) return false;
             float uniforms[28] = {axis == 0 ? static_cast<float>(factor) : 1,
                                   axis == 1 ? static_cast<float>(factor) : 1,
                                   kernel.downsample ? 1.0f : 0.0f, 0};
@@ -253,7 +301,7 @@ public:
         }
         for (int axis = 0; axis < 2; axis++)
             if (!stage(narrowKernel(static_cast<float>(variance), axis), axis, 1)) return nullptr;
-        return input;
+        return result();
     }
 
 };

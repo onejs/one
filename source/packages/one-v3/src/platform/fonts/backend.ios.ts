@@ -1,4 +1,3 @@
-import { digestFontCacheUrl } from './cacheDigest'
 import type { fontsNative as Sdk } from './backend.sdk'
 
 let backend: ReturnType<typeof Sdk> | undefined
@@ -7,9 +6,8 @@ let backend: ReturnType<typeof Sdk> | undefined
 // use. the host's text engine caches faces apart from CoreText, so each
 // registration is forwarded for text that already missed the face.
 export const fontsNative = (): ReturnType<typeof Sdk> =>
-  (backend ??= require('./backend.sdk').fontsNative(
-    digestFontCacheUrl,
-    async (name, uri) => {
+  (backend ??= require('./loader').createLoader(
+    async (name: string, uri: string | null) => {
       await __peachCall('fontRegistered', name, uri)
     },
   ))

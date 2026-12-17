@@ -71,7 +71,7 @@ struct Face {
   uint8_t alignLast = kAuto;
   bool clips = false;
   bool ellipsizes = false;
-  bool floorTightAscent = false;
+  bool iosMetrics = false;
   bool leadingAbove = false;
   double deviceScale = 1;
   Wrap wrapStyle = Wrap::autoWrap;

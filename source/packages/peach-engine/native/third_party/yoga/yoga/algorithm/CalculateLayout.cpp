@@ -528,8 +528,7 @@ static float measureGrowingRowWidth(
   float width = line.sizeConsumed;
   for (auto* child : line.itemsInFlow) {
     if (yoga::isDefined(widthLimit) && width >= widthLimit) break;
-    if (child->resolveFlexGrow() <= 0 ||
-        child->resolveFlexBasis(direction, axis, YGUndefined, ownerWidth).isUndefined()) {
+    if (child->resolveFlexGrow() <= 0 || child->processFlexBasis().isAuto()) {
       continue;
     }
     const auto basis = child->getLayout().computedFlexBasis;
@@ -1452,10 +1451,17 @@ static float distributeFreeSpaceSecondPass(
           currentLineChild->getProcessedDimension(dimension(crossAxis))
               .isRelative() &&
           sizingModeCrossDim != SizingMode::StretchFit;
-      childCrossSizingMode =
-          yoga::isUndefined(childCrossSize) || isLoosePercentageMeasurement
-          ? SizingMode::MaxContent
-          : SizingMode::StretchFit;
+      if (css && isLoosePercentageMeasurement && yoga::isDefined(availableInnerCrossDim)) {
+        // css: the percentage is cyclic while the container sizes to fit, so the item
+        // gives its content, held to the space there is like any fit-content item
+        childCrossSize = availableInnerCrossDim;
+        childCrossSizingMode = SizingMode::FitContent;
+      } else {
+        childCrossSizingMode =
+            yoga::isUndefined(childCrossSize) || isLoosePercentageMeasurement
+            ? SizingMode::MaxContent
+            : SizingMode::StretchFit;
+      }
     }
 
     constrainMaxSizeForMode(

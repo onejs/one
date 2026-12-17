@@ -107,7 +107,10 @@ function findModule(
 export function isCheckFile(file: string) {
   return (
     (sourceFile.test(file) || file.endsWith('.css')) &&
-    !/\.(?:d|test|spec)\.[cm]?[jt]sx?$/.test(file)
+    !/\.(?:d|test|spec)\.[cm]?[jt]sx?$/.test(file) &&
+    // test code: __tests__ anywhere, and the project's own test or tests folder (a
+    // nested one can be a route)
+    !/(?:^|\/)__tests__\/|^tests?\//.test(file)
   )
 }
 
