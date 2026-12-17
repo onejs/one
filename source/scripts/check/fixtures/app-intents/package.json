@@ -1,0 +1,5 @@
+{
+  "name": "one-intent-fixture",
+  "private": true,
+  "dependencies": { "one": "*" }
+}

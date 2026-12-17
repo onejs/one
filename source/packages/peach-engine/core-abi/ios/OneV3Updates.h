@@ -2,6 +2,7 @@
 
 @interface OneV3Updates : NSObject
 + (NSString*)sourceForLaunch;
++ (NSString*)sourceForLaunchHeadless:(BOOL)headless;
 + (void)markLaunchSuccessful;
 + (void)resetForReload;
 + (BOOL)hasModuleSource;

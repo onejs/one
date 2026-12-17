@@ -238,6 +238,11 @@ final class OneUpdatesLauncher: NSObject {
   }
 
   @objc static func sourceForLaunch() -> String? {
+    sourceForLaunch(headless: false)
+  }
+
+  @objc(sourceForLaunchHeadless:)
+  static func sourceForLaunch(headless: Bool) -> String? {
     guard let config, !selected else { return nil }
     selected = true
     if let data = try? Data(contentsOf: stateURL),
@@ -259,11 +264,14 @@ final class OneUpdatesLauncher: NSObject {
       let available = candidates(config)
       for candidate in available {
         let id = candidate.manifest.id
+        guard let record = state.records[id] else { continue }
+        // Only a rendered route can confirm a trial. Leave it staged when
+        // this process may exit without ever attaching a scene.
+        if headless && !record.proven { continue }
         let modules = usesModules(candidate.manifest)
         // a module update launches the compiled app, which loads the source itself
         let source = modules ? nil : source(candidate.manifest)
         guard
-          let record = state.records[id],
           modules || source != nil,
           modules || candidate.manifest.assets.allSatisfy({ asset in
             guard let bytes = try? Data(

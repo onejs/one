@@ -1933,17 +1933,7 @@ if (react) {
           output,
           'PeachApp',
           appSwift,
-          [
-            ...appSwiftFlags,
-            ...(headless?.intent
-              ? [
-                  '-emit-const-values-path',
-                  headless.intent.constValues,
-                  '-const-gather-protocols-list',
-                  headless.intent.protocolList,
-                ]
-              : []),
-          ],
+          [...appSwiftFlags, ...(headless?.intent?.flags ?? [])],
           [
             ...appSwiftInputs,
             ...(headless?.intent ? [headless.intent.protocolList] : []),

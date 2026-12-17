@@ -214,14 +214,23 @@ export async function swiftModule(
     swiftCompilerVersion(toolchain.sdk),
   ])
   const identity = swiftReceipt(cacheRoot, cacheRoot, sources, flags, headers, extra)
+  // App Intents metadata needs the constants from this exact compilation.
+  // They live outside the module cache, so only reuse a verified local pair.
+  const valuesIndex = flags.indexOf('-emit-const-values-path')
+  const values = valuesIndex < 0 ? undefined : flags[valuesIndex + 1]
+  const receiptValue = () =>
+    values
+      ? identity + ':' + createHash('sha256').update(readFileSync(values)).digest('hex')
+      : identity
   const receipt = object + '.inputs'
   if (
     existsSync(object) &&
     existsSync(receipt) &&
-    readFileSync(receipt, 'utf8') === identity
+    (!values || existsSync(values)) &&
+    readFileSync(receipt, 'utf8') === receiptValue()
   )
     return object
-  for (const previousRoot of previousRoots) {
+  for (const previousRoot of values ? [] : previousRoots) {
     const previousPrefix = join(previousRoot, relative(cacheRoot, directory), name)
     const previousReceipt = previousPrefix + '.o.inputs'
     if (
@@ -286,6 +295,7 @@ export async function swiftModule(
     return value
   }
   const sharedSourceKey = (() => {
+    if (values) return ''
     const hash = createHash('sha256')
       .update('peach-swift-module-v1\0')
       .update(extra)
@@ -372,8 +382,9 @@ export async function swiftModule(
     '-o',
     object,
   ]
+  if (values) rmSync(receipt, { force: true })
   await toolchain.run('xcrun', args)
-  writeFileSync(receipt, identity)
+  writeFileSync(receipt, receiptValue())
   if (manifestPath && existsSync(depFile)) {
     const selfOutputs = new Set(
       SWIFT_MODULE_SUFFIXES.flatMap((suffix) => [

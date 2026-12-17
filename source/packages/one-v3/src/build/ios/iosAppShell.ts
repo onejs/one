@@ -178,7 +178,11 @@ function swiftString(value: string) {
   )
 }
 
-export function prepareIOSHeadlessServices(app: NativeAppManifest, output: string) {
+export function prepareIOSHeadlessServices(
+  app: NativeAppManifest,
+  output: string,
+  binding: 'swift' | 'objc' = 'swift',
+) {
   const intents = app.ios?.appIntents?.actions
   const background = app.ios?.backgroundTasks
   if (!intents?.length && !background) return
@@ -189,13 +193,21 @@ export function prepareIOSHeadlessServices(app: NativeAppManifest, output: strin
     ...(intents?.length ? ['OneAppIntents'] : []),
     ...(background ? ['OneBackgroundTasks'] : []),
   ]
+  const installed = binding === 'objc'
+  const controls = installed ? '' : 'import PeachOneControls'
+  const perform = installed
+    ? 'OnePerformIntent(id, text)'
+    : 'OneAppIntentsCoordinator.shared.perform(identifier: id, text: text)'
+  const register = installed
+    ? 'OneRegisterIntentHost(start)'
+    : 'OneAppIntentsCoordinator.shared.register(startHost: start)'
   writeText(
     sources[0],
-    `import PeachOneControls
+    `${controls || 'import Foundation'}
 
 @_cdecl("PeachRegisterOneHeadlessServices")
 func registerOneHeadlessServices(_ start: @convention(block) @escaping () -> Void) {
-${intents?.length ? '  OneAppIntentsCoordinator.shared.register(startHost: start)\n' : ''}${background ? '  OneBackgroundTasksCoordinator.shared.register(startHost: start)\n' : ''}}
+${intents?.length ? '  ' + register + '\n' : ''}${background ? '  OneBackgroundTasksCoordinator.shared.register(startHost: start)\n' : ''}}
 `,
   )
   if (!intents?.length) return { sources, services }
@@ -242,11 +254,11 @@ ${action.description ? `  static let description = IntentDescription(${swiftStri
     intentSource,
     `import AppIntents
 import Foundation
-import PeachOneControls
+${controls}
 
 private func runOneAppIntent(_ id: String, _ text: String?) async throws -> String {
   try await withCheckedThrowingContinuation { continuation in
-    OneAppIntentsCoordinator.shared.perform(identifier: id, text: text) { result, error in
+    ${perform} { result, error in
       if let error { continuation.resume(throwing: error) }
       else if let result { continuation.resume(returning: result) }
       else { continuation.resume(throwing: NSError(domain: "OneAppIntents", code: 3)) }
@@ -265,6 +277,7 @@ ${shortcuts.join('\n')}
   )
   const protocolList = join(work, 'intent-protocols.json')
   writeText(protocolList, JSON.stringify(['AppIntent', 'AppShortcutsProvider']))
+  const constValues = join(work, 'PeachApp.swiftconstvalues')
   return {
     sources: [...sources, intentSource],
     services,
@@ -272,7 +285,13 @@ ${shortcuts.join('\n')}
       work,
       intentSource,
       protocolList,
-      constValues: join(work, 'PeachApp.swiftconstvalues'),
+      constValues,
+      flags: [
+        '-emit-const-values-path',
+        constValues,
+        '-const-gather-protocols-list',
+        protocolList,
+      ],
     },
   }
 }
@@ -319,7 +338,17 @@ enum OneWidgetConfiguration {
   }
 }
 
+function xcodeBuildVersion() {
+  // runner-toolchain-platform: darwin
+  const version = execFileSync('xcodebuild', ['-version'], { encoding: 'utf8' }).match(
+    /^Build version (\S+)$/m,
+  )?.[1]
+  if (!version) throw new Error('xcodebuild did not report a build version')
+  return version
+}
+
 function compileAppIntentsMetadata({
+  version = xcodeBuildVersion(),
   module,
   sdk,
   sdkPath,
@@ -329,6 +358,7 @@ function compileAppIntentsMetadata({
   sources,
   constValues,
 }: {
+  version?: string
   module: string
   sdk: string
   sdkPath: string
@@ -342,11 +372,6 @@ function compileAppIntentsMetadata({
     // runner-toolchain-platform: darwin
     execFileSync('xcrun', ['--sdk', sdk, '--find', tool], { encoding: 'utf8' }).trim()
   const swift = findTool('swiftc')
-  // runner-toolchain-platform: darwin
-  const version = execFileSync('xcodebuild', ['-version'], { encoding: 'utf8' }).match(
-    /^Build version (\S+)$/m,
-  )?.[1]
-  if (!version) throw new Error('xcodebuild did not report a build version')
   const files = join(work, 'metadata-sources.txt')
   const values = join(work, 'metadata-constants.txt')
   writeFileSync(files, sources.join('\n') + '\n')
@@ -398,14 +423,24 @@ export function buildIOSAppIntentsMetadata({
     return
   }
   const { work, intentSource, constValues } = intent
+  const version = xcodeBuildVersion()
+  const cache = join(work, 'metadata')
+  const hasActions = (root: string) =>
+    ['extract.actionsdata', 'version.json'].every(
+      (file) =>
+        statSync(join(root, 'Metadata.appintents', file), { throwIfNoEntry: false })
+          ?.size,
+    )
+  if (!hasActions(bundle)) rmSync(join(cache, 'receipt.json'), { force: true })
   const key = createHash('sha256').update(
-    JSON.stringify([sdk, sdkPath, deploymentTarget]),
+    JSON.stringify([sdk, sdkPath, deploymentTarget, version]),
   )
   for (const path of [intentSource, constValues, join(sdkPath, 'SDKSettings.json')]) {
     key.update(readFileSync(path))
   }
-  installShellStep(bundle, join(work, 'metadata'), key.digest('hex'), (staging) => {
+  installShellStep(bundle, cache, key.digest('hex'), (staging) => {
     compileAppIntentsMetadata({
+      version,
       module: 'PeachApp',
       sdk,
       sdkPath,
@@ -415,6 +450,7 @@ export function buildIOSAppIntentsMetadata({
       sources: [intentSource],
       constValues,
     })
+    if (!hasActions(staging)) throw new Error('Xcode produced no App Intents metadata')
   })
 }
 
