@@ -4,8 +4,22 @@ import type { Report, SourceParsers } from './types'
 const css = new Map<string, readonly string[]>(Object.entries(manifest.css))
 const pseudoClasses = new Set(manifest.pseudoClasses)
 const pseudoElements = new Set(manifest.pseudoElements)
-// the build inlines @import, and @charset only names the file's encoding
-const atRules = new Set([...manifest.atRules, 'import', 'charset'])
+// the build inlines @import, @charset only names the file's encoding, and Tailwind v4's
+// PostCSS plugin compiles its directives away (docs/guides-css.md)
+const atRules = new Set([
+  ...manifest.atRules,
+  'import',
+  'charset',
+  'theme',
+  'source',
+  'utility',
+  'variant',
+  'custom-variant',
+  'apply',
+  'reference',
+  'config',
+  'plugin',
+])
 const nativeOnlyProperties = new Set(manifest.nativeOnlyProperties)
 const cssWide = /^(?:inherit|initial|unset|revert|revert-layer)$/i
 const substitutions = /\b(?:var|env|if|attr|anchor|anchor-size)\(/i

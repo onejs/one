@@ -45,7 +45,7 @@ export interface CryptoPrimitives {
     readonly xchacha20Poly1305: ChaCha20Poly1305;
 }
 export interface Crypto extends CryptoPrimitives {
-    digest(algorithm: DigestAlgorithm, data: BufferSource): Promise<ArrayBuffer>;
+    digest(algorithm: DigestAlgorithm, data: ArrayBuffer | ArrayBufferView<ArrayBuffer>): Promise<ArrayBuffer>;
     digestString(algorithm: DigestAlgorithm, data: string, options?: DigestStringOptions): Promise<string>;
     aesEncrypt(plaintext: BinaryInput, key: import("./aes.js").AESEncryptionKey, options?: AESEncryptOptions): Promise<import("./aes.js").AESSealedData>;
     aesDecrypt(sealedData: import("./aes.js").AESSealedData, key: import("./aes.js").AESEncryptionKey, options: AESDecryptOptions & {

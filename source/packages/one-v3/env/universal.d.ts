@@ -11,8 +11,6 @@ type ElementInterface<Instance> = {
 }
 
 declare global {
-  interface HTMLElementTagNameMap {}
-  interface SVGElementTagNameMap {}
   namespace WebAssembly {
     interface Module {}
   }

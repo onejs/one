@@ -69,4 +69,4 @@ export default {
 }
 ```
 
-Put `@import "tailwindcss";` in a stylesheet. `one dev` and `one build` run PostCSS on it. Run `one check` to confirm the utilities you use work on native.
+Put `@import "tailwindcss";` in a stylesheet. `one dev` and `one build` run PostCSS on it. `one check` accepts Tailwind's directives, such as `@theme` and `@custom-variant`, since PostCSS compiles them away. It checks your own CSS, not the utility CSS Tailwind generates.

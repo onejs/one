@@ -84,7 +84,10 @@ export interface CryptoPrimitives {
 
 export interface Crypto extends CryptoPrimitives {
   /** digest of bytes, as an ArrayBuffer */
-  digest(algorithm: DigestAlgorithm, data: BufferSource): Promise<ArrayBuffer>
+  digest(
+    algorithm: DigestAlgorithm,
+    data: ArrayBuffer | ArrayBufferView<ArrayBuffer>,
+  ): Promise<ArrayBuffer>
   /** digest of a utf-8 string, hex by default */
   digestString(
     algorithm: DigestAlgorithm,

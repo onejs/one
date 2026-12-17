@@ -48,7 +48,41 @@ one dev --target macos
 
 ## Contributing
 
-`source/` is a snapshot of each release. Check changes to the TypeScript packages with `bun scripts/check.ts`. The macOS, iOS and Android hosts can't be built from this repository yet, because their build needs native inputs and scripts that aren't published. For a native change, open a pull request that says how you tested it. Maintainers build the hosts, test the change end to end, and carry it into a release with credit.
+`source/` is a snapshot of each release. Check changes to the TypeScript packages with `bun scripts/check.ts`.
+
+### Building One from source
+
+`source/` holds everything that builds One's CLI, framework and native runtimes. Prebuilt inputs that take hours to compile (the Bun engine hosts and the Linux VM kernel) download from One's release origin and are checked against the SHA-256 digests in `source/packages/peach-engine/scripts/public-prebuilts.json`.
+
+You need:
+
+- [Bun](https://bun.sh).
+- Skia's upstream checkout at `~/builders/skia`, at the `skiaUpstreamRevision` in `source/packages/peach-engine/vendor/canvaskit-revisions.json`, with its dependencies synced (`python3 tools/git-sync-deps`). This also fetches emsdk at the pinned `emsdkRevision`.
+- For Android, on Linux x64: JDK 21, CMake 3.22 or later, and an Android SDK with NDK 27.1.12297006, with `ANDROID_HOME` set.
+- For Apple platforms, on macOS: Xcode.
+
+The build hashes the files Git tracks, so build from `source/` as its own repository:
+
+```sh
+cp -R source ~/one-source && cd ~/one-source
+git init -q && git add -A && git commit -qm source
+bun install
+```
+
+1. On Linux, build the Android runtimes. They're stored under `~/builders/cache/one-v3-release/runtimes`.
+
+   ```sh
+   bun scripts/ops/one-v3-release/produce.ts /tmp/one-out --android
+   ```
+
+2. Copy `~/builders/cache/one-v3-release/runtimes` to the same path on the Mac.
+3. On the Mac, build the web framework, the CLI, the iOS and macOS runtimes, the Stage runtime and the native compiler:
+
+   ```sh
+   bun scripts/ops/one-v3-release/produce.ts /tmp/one-out
+   ```
+
+For a native change, open a pull request that says how you tested it. Maintainers build the hosts, test the change end to end, and carry it into a release with credit.
 
 ## License
 

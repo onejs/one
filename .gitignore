@@ -1,4 +1,2 @@
 node_modules
-/source/bun.lock
 .DS_Store
-/source/packages/peach-compat/dist-pressability/

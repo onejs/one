@@ -22,6 +22,9 @@ declare global {
   // part props to what every One platform supports; web programs keep full DOM
   // and CSS types
   interface OneStyleEnvironment {}
+  // lib.dom fills these in; a program without it still compiles the web branches below
+  interface HTMLElementTagNameMap {}
+  interface SVGElementTagNameMap {}
 }
 
 // the CSS properties style() accepts in this program
