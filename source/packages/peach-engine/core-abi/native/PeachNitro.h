@@ -3,8 +3,8 @@
 #include <jsi/jsi.h>
 #include <memory>
 
-namespace margelo::nitro { class Dispatcher; }
 namespace peach {
+class MainDispatcher;
 std::unique_ptr<facebook::jsi::Runtime> createNitroRuntime(
-    JSGlobalContextRef context, std::shared_ptr<margelo::nitro::Dispatcher> dispatcher);
+    JSGlobalContextRef context, std::shared_ptr<MainDispatcher> dispatcher);
 }
