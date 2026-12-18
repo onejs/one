@@ -48,6 +48,20 @@ export function StackLayout() {
       <Stack.Screen name="feed" options={{ tabBarIcon: { type: 'sfSymbol', name: 'house' } }} />
       {/* @ts-expect-error an app's own option, which the iOS native stack throws for */}
       <Stack.Screen name="inbox" options={{ drawerIcon: 'tray' }} />
+      <Stack.Screen
+        name="details"
+        options={{
+          animation: 'slide_from_left',
+          headerBlurEffect: 'systemChromeMaterial',
+          sheetBackgroundEffect: { 0: 'systemThinMaterial', 1: { type: 'glass' } },
+        }}
+      />
+      {/* @ts-expect-error an animation the iOS native stack throws for */}
+      <Stack.Screen name="photo" options={{ animation: 'slide_from_top' }} />
+      {/* @ts-expect-error a blur UIKit has no style for */}
+      <Stack.Screen name="search" options={{ headerBlurEffect: 'frosted' }} />
+      {/* @ts-expect-error a blur UIKit has no style for */}
+      <Stack.Screen name="filters" options={{ sheetBackgroundEffect: { 0: 'frosted' } }} />
     </Stack>
   )
 }

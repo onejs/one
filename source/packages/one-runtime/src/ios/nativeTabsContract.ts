@@ -55,7 +55,9 @@ export type TabAppearance = {
   tabBarShadowColor?: ProcessedColor
   tabBarBlurEffect?: TabBarBlurEffect
 }
-export type Screen = ViewProps & { [K in ScreenEvents]?: Handler } & {
+export type Screen = Pick<ViewProps, 'style' | 'pointerEvents' | 'collapsable'> & {
+  [K in ScreenEvents]?: Handler
+} & {
   screenKey: string
   preventNativeSelection?: boolean
   title?: string | null
@@ -100,7 +102,7 @@ export type Screen = ViewProps & { [K in ScreenEvents]?: Handler } & {
   overrideScrollViewContentInsetAdjustmentBehavior?: boolean
   userInterfaceStyle?: 'unspecified' | 'light' | 'dark'
 }
-export type Host = ViewProps & { [K in HostEvents]?: Handler } & {
+export type Host = Pick<ViewProps, 'style'> & { [K in HostEvents]?: Handler } & {
   children?: ReactNode
   navStateRequest: { selectedScreenKey: string; baseProvenance: number }
   rejectStaleNavStateUpdates?: boolean

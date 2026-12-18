@@ -14,7 +14,6 @@ import {
   useRef,
   useState,
 } from 'react'
-import { dispatchHeaderSearch } from '../../../one-v3/src/router/uikitStackTypes'
 import { flattenStyleObject } from '../globals/flatten-style'
 import { bindNumber, bindStyleValue, coreValue, flushBindings } from '../value/client'
 import {
@@ -37,12 +36,15 @@ import {
 } from './native-safe-area'
 import { NativeZoomContext, type ZoomSpec, type ZoomRegistration } from './native-zoom'
 import { UIKitRouteActivity } from './uikit-route-activity'
-import type {
-  HeaderBadge,
-  HeaderItem,
-  HeaderSearchOptions,
-  MenuEntry,
-  UIKitStackOptions,
+import {
+  defaultStackAnimations,
+  dispatchHeaderSearch,
+  nativeStackAnimations,
+  type HeaderBadge,
+  type HeaderItem,
+  type HeaderSearchOptions,
+  type MenuEntry,
+  type UIKitStackOptions,
 } from '../../../one-v3/src/router/uikitStackTypes'
 import type {
   ColorValue as OneColorValue,
@@ -248,32 +250,36 @@ const supportedSearchProps = new Set(
     shouldShowHintSearchIcon: true,
   } satisfies Record<keyof NonNullable<Options['headerSearchBarOptions']>, true>),
 )
+type ButtonItem = Extract<HeaderItem, { type: 'button' }>
+type MenuItem = Extract<HeaderItem, { type: 'menu' }>
+// the core hosts a button and a menu as one bar button, which takes either's names
+const barButtonProps = Object.keys({
+  type: true,
+  label: true,
+  disabled: true,
+  selected: true,
+  variant: true,
+  tintColor: true,
+  width: true,
+  'aria-label': true,
+  'aria-description': true,
+  icon: true,
+  sharesBackground: true,
+  hidesSharedBackground: true,
+  changesSelectionAsPrimaryAction: true,
+  identifier: true,
+  badge: true,
+  labelStyle: true,
+} satisfies Record<Exclude<keyof ButtonItem | keyof MenuItem, 'onClick' | 'menu'>, true>)
+// compiled apps built before the aria rename still send these names
+const ariaProps = ['accessibilityLabel', 'accessibilityHint']
 const supportedButtonProps = new Set([
-  'type',
-  'label',
+  ...barButtonProps,
+  ...ariaProps,
   'onClick',
   'onPress',
-  'disabled',
-  'selected',
-  'variant',
-  'tintColor',
-  'width',
-  'aria-label',
-  'aria-description',
-  // compiled apps built before the aria rename still send these names
-  'accessibilityLabel',
-  'accessibilityHint',
-  'icon',
-  'sharesBackground',
-  'hidesSharedBackground',
-  'changesSelectionAsPrimaryAction',
-  'identifier',
-  'badge',
-  'labelStyle',
 ])
-const supportedMenuProps = new Set(
-  [...supportedButtonProps].filter((name) => name !== 'onClick' && name !== 'onPress'),
-).add('menu')
+const supportedMenuProps = new Set([...barButtonProps, ...ariaProps, 'menu'])
 function headerImage(
   icon: MenuEntry['icon'],
   resolveImage: Parameters<typeof barImageSource>[1],
@@ -351,27 +357,16 @@ const nativePresentations = new Set([
   'containedModal',
   'containedTransparentModal',
 ])
-const nativeAnimations = new Set([
-  'default',
-  'none',
-  'fade',
-  'fade_from_bottom',
-  'flip',
-  'simple_push',
-  'slide_from_bottom',
-])
-const defaultAnimations = new Set([
-  'slide_from_right',
-  'slide_from_left',
-  'ios_from_right',
-  'ios_from_left',
-])
-const preferredTransitions = new Set<string>([
-  'coverVertical',
-  'flipHorizontal',
-  'crossDissolve',
-  'partialCurl',
-])
+const nativeAnimations = new Set<string>(nativeStackAnimations)
+const defaultAnimations = new Set<string>(defaultStackAnimations)
+const preferredTransitions = new Set(
+  Object.keys({
+    coverVertical: true,
+    flipHorizontal: true,
+    crossDissolve: true,
+    partialCurl: true,
+  } satisfies Record<Extract<Options['preferredTransition'], string>, true>),
+)
 
 function headerExtendsOverContent(options: Options) {
   return options.headerTransparent ?? options.headerLargeTitleEnabled ?? false

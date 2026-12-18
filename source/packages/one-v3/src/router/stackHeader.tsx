@@ -26,7 +26,7 @@ type HeaderTitleProps = {
 export type StackHeaderProps = {
   children?: ReactNode
   hidden?: boolean
-  blurEffect?: string
+  blurEffect?: UIKitStackOptions['headerBlurEffect']
   style?: StyleProp<HeaderStyle>
   largeStyle?: StyleProp<Omit<HeaderStyle, 'color'>>
 }

@@ -1,3 +1,5 @@
+import type { BlurEffect } from './uikitStackTypes'
+
 export type NativeTabGroupOptions = {
   children: readonly string[]
   allowsReordering?: boolean
@@ -11,29 +13,8 @@ export type NativeTabPlacement =
   | 'pinned'
   | 'fixed'
   | 'sidebarOnly'
-export type TabBarBlurEffect =
-  | 'none'
-  | 'systemDefault'
-  | 'extraLight'
-  | 'light'
-  | 'dark'
-  | 'regular'
-  | 'prominent'
-  | 'systemUltraThinMaterial'
-  | 'systemThinMaterial'
-  | 'systemMaterial'
-  | 'systemThickMaterial'
-  | 'systemChromeMaterial'
-  | 'systemUltraThinMaterialLight'
-  | 'systemThinMaterialLight'
-  | 'systemMaterialLight'
-  | 'systemThickMaterialLight'
-  | 'systemChromeMaterialLight'
-  | 'systemUltraThinMaterialDark'
-  | 'systemThinMaterialDark'
-  | 'systemMaterialDark'
-  | 'systemThickMaterialDark'
-  | 'systemChromeMaterialDark'
+// the tab bar's own default, or a UIKit blur
+export type TabBarBlurEffect = 'systemDefault' | BlurEffect
 
 export type TabBarSystemItem =
   | 'none'
