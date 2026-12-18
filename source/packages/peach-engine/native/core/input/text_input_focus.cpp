@@ -1,9 +1,18 @@
 #include "text_input_runtime.h"
+#include "../../paint/walk_order.h"
 #include "../../scene_table.h"
 #include <unordered_set>
 #include <vector>
 
 namespace {
+bool parked(const peach_core_scene::NodeRecord& record, peach_node node) {
+  using namespace peach_core_scene;
+  if (static_cast<uint32_t>(record.values[kInteractionFacts]) & kInputParked) return true;
+  // a native container keeps its inactive screens mounted in React without a window.
+  return (record.flags & kFabricDrawnByParent) &&
+      peach_paint::nativePlacementParent(sceneSlots().resolve(node)) < 0;
+}
+
 struct Traversal {
   int current = -1;
   std::vector<peach_node> fields;
@@ -32,9 +41,7 @@ Traversal traverse(peach_node root, peach_node current, bool toolbar) {
       }
     }
   }
-  for (peach_node node = group ? group : root; node; node = table.record(node)->parent)
-    if (static_cast<uint32_t>(table.record(node)->values[kInteractionFacts]) & kInputParked)
-      return result;
+  if (peach_text_input::inputParked(group ? group : root)) return result;
   std::vector<peach_node> pending;
   if (group) {
     const auto& children = table.record(group)->children;
@@ -48,7 +55,7 @@ Traversal traverse(peach_node root, peach_node current, bool toolbar) {
     const auto& record = *table.record(node);
     if (record.flags & kFragmentRecord) continue;
     const auto facts = static_cast<uint32_t>(record.values[kInteractionFacts]);
-    if ((facts & kInputParked) || (toolbar && (facts & kInputToolbarGroup))) continue;
+    if (parked(record, node) || (toolbar && (facts & kInputToolbarGroup))) continue;
     const int slot = table.resolve(node);
     if ((facts & kInputText) && !(facts & kInputEditableFalse) &&
         !record.hidden() && slot >= 0) {
@@ -63,6 +70,13 @@ Traversal traverse(peach_node root, peach_node current, bool toolbar) {
   }
   return result;
 }
+}
+
+bool peach_text_input::inputParked(peach_node node) {
+  auto& table = peach_core_scene::sceneSlots();
+  for (; const auto* record = table.record(node); node = record->parent)
+    if (parked(*record, node)) return true;
+  return false;
 }
 
 peach_node peach_text_input::adjacentInput(peach_node root, peach_node current, int direction,

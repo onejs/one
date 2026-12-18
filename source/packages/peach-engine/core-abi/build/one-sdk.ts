@@ -20,7 +20,13 @@ import { sdkGeneratorRevision } from '../../../one-v3/native/apple/sdk-generator
 import { sdkVersion } from '../../../one-v3/native/apple/sdk-generator/graph'
 import { builderArchive } from '../../scripts/builder-archive'
 import type { AppleSdkPlatform } from '../../../one-v3/native/apple/sdk-generator/target'
-import type { OneNativeControlsSDKInput } from '../../../peachsim/src/one-native-controls-package'
+
+export interface OneNativeControlsSDKInput {
+  files: ReadonlyMap<string, string>
+  modules: readonly string[]
+  defines?: readonly string[]
+  reemitForWasi?: (diagnostic: string) => Promise<ReadonlyMap<string, string> | undefined>
+}
 
 const CONTROLS_MANIFEST = 'manifest.json'
 

@@ -11,6 +11,7 @@ export type SvgKind =
   | 'g'
   | 'defs'
   | 'linearGradient'
+  | 'pattern'
   | 'radialGradient'
   | 'stop'
   | 'image'

@@ -1643,14 +1643,8 @@ static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem*
   if (!transition) return;
   UIViewController* from = [transition viewControllerForKey:UITransitionContextFromViewControllerKey];
   id tabs = navigation.tabBarController.delegate;
-  if ([tabs isKindOfClass:PeachTabs.class] && ![navigation.viewControllers containsObject:from]) {
-    PeachTabs* owner = static_cast<PeachTabs*>(tabs);
-    [owner prepareStack:navigation controllers:navigation.viewControllers];
-    __weak UINavigationController* weakNavigation = navigation;
-    [transition animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-      if (context.isCancelled && weakNavigation) [owner prepareStack:weakNavigation controllers:weakNavigation.viewControllers];
-    }];
-  }
+  if ([tabs isKindOfClass:PeachTabs.class] && ![navigation.viewControllers containsObject:from])
+    [static_cast<PeachTabs*>(tabs) prepareStack:navigation popping:transition];
   if (!transition.isInteractive) {
     // a tapped back pop is already committed: tell react now so a quick tap onto
     // another row during the pop animation pushes onto the revealed stack.

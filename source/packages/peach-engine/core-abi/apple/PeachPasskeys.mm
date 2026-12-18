@@ -159,18 +159,21 @@ ASAuthorizationRequest* authorizationRequest(NSString* json, BOOL registerKey) {
   id credential = authorization.credential;
   NSData* credentialID = nil;
   NSDictionary* response = nil;
+  ASAuthorizationPublicKeyCredentialAttachment attachment = ASAuthorizationPublicKeyCredentialAttachmentPlatform;
   Class registrationClass = authClass(@"ASAuthorizationPlatformPublicKeyCredentialRegistration");
   Class assertionClass = authClass(@"ASAuthorizationPlatformPublicKeyCredentialAssertion");
   if (registrationClass && [credential isKindOfClass:registrationClass]) {
     ASAuthorizationPlatformPublicKeyCredentialRegistration* registration = credential;
     if (registration.rawAttestationObject) {
       credentialID = registration.credentialID;
+      attachment = registration.attachment;
       response = @{@"clientDataJSON": encoded(registration.rawClientDataJSON),
                    @"attestationObject": encoded(registration.rawAttestationObject)};
     }
   } else if (assertionClass && [credential isKindOfClass:assertionClass]) {
     ASAuthorizationPlatformPublicKeyCredentialAssertion* assertion = credential;
     credentialID = assertion.credentialID;
+    attachment = assertion.attachment;
     response = @{@"clientDataJSON": encoded(assertion.rawClientDataJSON),
                  @"authenticatorData": encoded(assertion.rawAuthenticatorData),
                  @"signature": encoded(assertion.signature), @"userHandle": encoded(assertion.userID)};
@@ -181,6 +184,9 @@ ASAuthorizationRequest* authorizationRequest(NSString* json, BOOL registerKey) {
   }
   NSString* identifier = encoded(credentialID);
   NSDictionary* result = @{@"id": identifier, @"rawId": identifier, @"type": @"public-key",
+                            @"authenticatorAttachment":
+                                attachment == ASAuthorizationPublicKeyCredentialAttachmentCrossPlatform
+                                    ? @"cross-platform" : @"platform",
                             @"response": response, @"clientExtensionResults": @{}};
   NSError* error = nil;
   NSData* data = [NSJSONSerialization dataWithJSONObject:result options:0 error:&error];

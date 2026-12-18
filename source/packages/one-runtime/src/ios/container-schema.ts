@@ -164,6 +164,7 @@ const tabScreen = struct('TabScreen', {
   searchAutoFocus: flag(),
   tabBarHidden: optionalFlag,
   tabBarHiddenAnimationEnabled: optionalFlag,
+  hiddenTransition: choice(['system', 'attached'], 'TabHiddenTransition'),
   hasBottomAccessory: optionalFlag,
   icon: barImage,
   selectedIcon: barImage,
@@ -187,6 +188,8 @@ export const TABS = struct('Tabs', {
   mode: choice(['automatic', 'tabBar', 'tabSidebar']),
   sidebarPlacement: choice(['automatic', 'sidebar', 'tabBar']),
   accessory: optionalNumber,
+  // a OneTabBar child drawn in place of the system tab bar
+  bar: optionalNumber,
   transitioningDelegate: string(),
   customizationIdentifier: string(),
   compactTabIdentifiers: optionalList(string('')),

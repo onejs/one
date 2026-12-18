@@ -1,6 +1,6 @@
 #include "WaylandTarget.h"
 #include "viewporter-client-protocol.h"
-#include "../gpu/dawn_disk_cache.h"
+#include "../gpu/dawn_cache.h"
 #include "../gpu/dawn_init.h"
 #include "../gpu/gpu_surface.h"
 
@@ -150,13 +150,7 @@ bool WaylandTarget::open(GtkWidget* canvas, const WaylandGlobals& globals, const
 
   wgpu::DeviceDescriptor deviceDescriptor;
   wgpu::DawnCacheDeviceDescriptor cache;
-  static auto* const diskCache = [] {
-    const auto* base = g_get_user_cache_dir();
-    g_mkdir_with_parents(base, 0700);
-    return new gpu::DawnDiskCache(std::string(base) + "/one-dawn");
-  }();
-  diskCache->connect(cache);
-  deviceDescriptor.nextInChain = &cache;
+  gpu::attachDawnCache(deviceDescriptor, cache);
   deviceDescriptor.SetUncapturedErrorCallback(
       [](const wgpu::Device&, wgpu::ErrorType, wgpu::StringView message) { report(message); });
   std::string deviceError;

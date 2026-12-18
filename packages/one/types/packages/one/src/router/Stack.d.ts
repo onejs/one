@@ -72,6 +72,7 @@ export type ScreenOptions = SheetPresentationOptions & {
     };
     tabBarHidden?: boolean;
     tabBarHiddenAnimationEnabled?: boolean;
+    tabBarHiddenTransition?: 'system' | 'attached';
     tabBarScrollEdgeAppearance?: {
         backgroundColor?: ColorValue;
         shadowColor?: ColorValue;

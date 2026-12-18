@@ -13,6 +13,7 @@
     "./host-fetch-slot": "./src/hostFetchContract.ts",
     "./event-identity": "./src/event-identity.ts",
     "./client-origin": "./src/client-origin.ts",
+    "./run-stages": "./src/run-stages.ts",
     "./profiler": "./src/profilerContract.ts",
     "./profiler-categories": "./src/profilerCategories.ts",
     "./simulator-route": "./src/simulator-route.ts",

@@ -8,7 +8,7 @@ export { href, type Href, type RouteType, type StandardSchemaV1 } from "./routeT
 export type { SearchParamsOptions, SearchParamsUpdate, SearchParamsUpdateOptions, SearchValue, UseSearchParamsSchemaResult, } from "./searchParamsTypes.js";
 export { useSafeAreaCornerRadius, useSafeAreaFrame, useSafeAreaInsets } from "./safeArea.js";
 export { Stack, Protected, type ProtectedProps, type ScreenEntry, type StackScreenOptions, type StackScreenProps, } from "./Stack.js";
-export { NativeTabs, Tabs } from "./Tabs.js";
+export { NativeTabs, Tabs, type TabBarRenderProps } from "./Tabs.js";
 export { Split } from "./Split.js";
 export { InactiveBoundary, useInactive, type InactiveBoundaryProps, type InactiveMode, } from "./inactive.js";
 export type { OneLinkingConfig } from "./nativeLinks.js";

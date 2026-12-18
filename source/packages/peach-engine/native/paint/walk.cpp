@@ -2122,8 +2122,9 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     const auto isolation = bits & kPaintBlendLayer ? peach_style_store::visualIsolation(slot)
                                                     : peach_style_store::kNoIsolation;
     const bool pureIsolation = isolation == peach_style_store::kIsolate && !(bits & kPaintMixBlend);
+    // a curved clip covers the isolated result once, not each overlapping draw.
     const bool explicitBlendLayer = (bits & kPaintBlendLayer) != 0 &&
-                                    (!pureIsolation || (flags & kPortalView) || subtreeUsesBlend(slot));
+        (!pureIsolation || (flags & kPortalView) || !canvas->isClipRect() || subtreeUsesBlend(slot));
     bool blendLayer = explicitBlendLayer || cssBlendIsolation;
     const int blendMode = (bits >> kPaintBlendShift) & kPaintBlendMask;
     const bool wireframe = drawsWireframe();

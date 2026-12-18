@@ -223,8 +223,13 @@ export async function swiftModule(
       ? identity + ':' + createHash('sha256').update(readFileSync(values)).digest('hex')
       : identity
   const receipt = object + '.inputs'
+  // a reused compile must hold every output this one writes
+  const interfaceRequested = flags.includes('-emit-module-interface-path')
+  const compiled = (prefix: string) =>
+    existsSync(prefix + '.o') &&
+    (!interfaceRequested || existsSync(prefix + '.swiftinterface'))
   if (
-    existsSync(object) &&
+    compiled(join(directory, name)) &&
     existsSync(receipt) &&
     (!values || existsSync(values)) &&
     readFileSync(receipt, 'utf8') === receiptValue()
@@ -234,7 +239,7 @@ export async function swiftModule(
     const previousPrefix = join(previousRoot, relative(cacheRoot, directory), name)
     const previousReceipt = previousPrefix + '.o.inputs'
     if (
-      existsSync(previousPrefix + '.o') &&
+      compiled(previousPrefix) &&
       existsSync(previousReceipt) &&
       readFileSync(previousReceipt, 'utf8') === identity
     ) {
@@ -351,7 +356,7 @@ export async function swiftModule(
       const cachedDir = digest
         ? join(sharedCacheRoot, 'objects', digest.slice(0, 2), digest)
         : ''
-      if (cachedDir && existsSync(join(cachedDir, `${name}.o`))) {
+      if (cachedDir && compiled(join(cachedDir, name))) {
         copySwiftModule(join(cachedDir, name), join(directory, name))
         writeFileSync(receipt, identity)
         return object

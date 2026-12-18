@@ -253,13 +253,24 @@ public final class PeachNotifications extends BroadcastReceiver {
     return persisted == null ? null : new JSONObject(persisted);
   }
 
-  // a reboot or a force stop drops every alarm, and before Android 15 only a reboot says so
+  // a reboot or a force stop drops every alarm, and before Android 15 only a reboot says so.
+  // future schedules arm again, repeats start over from now, and expired one-time ones are dropped
   static void restore(Context context) {
+    long now = System.currentTimeMillis();
     for (String key : storage(context).getAll().keySet()) {
       if (!key.startsWith("pending:")) continue;
       try {
         JSONObject schedule = read(context, key);
-        if (schedule != null) arm(context, key.substring("pending:".length()), schedule.getLong("when"));
+        if (schedule == null) continue;
+        String id = key.substring("pending:".length());
+        long when = schedule.getLong("when");
+        long interval = schedule.getLong("interval");
+        if (when > now) arm(context, id, when);
+        else if (interval == 0) cancel(context, id);
+        else {
+          save(context, id, schedule.put("when", now + interval));
+          arm(context, id, now + interval);
+        }
       } catch (JSONException failure) {
         android.util.Log.e("One", "Invalid stored notification", failure);
       }

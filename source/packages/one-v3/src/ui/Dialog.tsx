@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -255,6 +256,15 @@ export function Root({
     else dialog.show()
   }, [])
   const generation = useRef(0)
+  // what the commit asks for: a cleanup that still finds it open is a hidden screen's
+  // (a paused Activity runs every layout cleanup) or an unmount, never a close.
+  // insertion effects run before a commit's layout cleanups and stay through a hide
+  const renderedOpen = useRef(open)
+  useInsertionEffect(() => {
+    renderedOpen.current = open
+  }, [open])
+  // the close a hide makes is no request to close
+  const closedForHide = useRef(false)
   const sheetEnteringRef = useRef(false)
   const sheetExitingRef = useRef(false)
   const sheetMotionRef = useRef<Animation[]>([])
@@ -502,6 +512,7 @@ export function Root({
 
       // a dialog still open is one reopened while its sheet was leaving
       if (!dialog.open) {
+        closedForHide.current = false
         const opener = document.activeElement
         openerRef.current =
           opener instanceof HTMLElement && opener !== document.body ? opener : null
@@ -563,6 +574,12 @@ export function Root({
       }
       return () => {
         sheetEnteringRef.current = false
+        // a hidden screen leaves the top layer, so the page it covers takes input; the
+        // next run opens it again when the screen shows with open still true
+        if (renderedOpen.current && dialog.open) {
+          closedForHide.current = true
+          dialog.close()
+        }
       }
     }
 
@@ -653,7 +670,7 @@ export function Root({
       escapeForPopup = false
     }
     const onClose = (event: Event) => {
-      if (!latest.current.open) return
+      if (closedForHide.current || !latest.current.open) return
       if (escapeForPopup || requestClose('escape-key', event).canceled) show(dialog)
       escapeForPopup = false
     }

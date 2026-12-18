@@ -135,11 +135,22 @@ export function readSigningEntitlements(
   }
   const accessGroups = read('keychain-access-groups')
   const applicationGroups = read('com.apple.security.application-groups')
-  // ios adds an app's application groups after its keychain-access-groups (and
-  // application identifier) to the keychain access groups it may name
-  const keychainAccessGroups = accessGroups && [
-    ...new Set([...accessGroups, ...(applicationGroups ?? [])]),
-  ]
+  // signing adds the application identifier; an entitlements file never names it
+  const identifier = dictionary['application-identifier']
+  if (identifier !== undefined && typeof identifier !== 'string')
+    throw new Error('application-identifier is not a string')
+  // ios lets an app name its keychain-access-groups, then its application
+  // identifier, then its application groups
+  const keychainAccessGroups =
+    accessGroups || identifier !== undefined
+      ? [
+          ...new Set([
+            ...(accessGroups ?? []),
+            ...(identifier ? [identifier] : []),
+            ...(applicationGroups ?? []),
+          ]),
+        ]
+      : undefined
   return {
     siriEntitled: dictionary['com.apple.developer.siri'] === true,
     healthKitEntitled: dictionary['com.apple.developer.healthkit'] === true,

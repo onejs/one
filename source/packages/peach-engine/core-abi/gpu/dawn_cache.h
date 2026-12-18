@@ -257,8 +257,21 @@ inline void attachDawnCache(wgpu::DeviceDescriptor& desc, wgpu::DawnCacheDeviceD
 
 }  // namespace peach::gpu
 #else
+#include "dawn_disk_cache.h"
+
 namespace peach::gpu {
-inline void attachDawnCache(wgpu::DeviceDescriptor&, wgpu::DawnCacheDeviceDescriptor&) {}
+inline void attachDawnCache(wgpu::DeviceDescriptor& desc, wgpu::DawnCacheDeviceDescriptor& cache) {
+  static auto* const disk = [] {
+    const char* xdg = std::getenv("XDG_CACHE_HOME");
+    const char* home = std::getenv("HOME");
+    const std::string base = xdg && *xdg ? xdg : home && *home ? std::string(home) + "/.cache" : "/tmp";
+    mkdir(base.c_str(), 0700);
+    return new DawnDiskCache(base + "/one-dawn");
+  }();
+  disk->connect(cache);
+  cache.nextInChain = desc.nextInChain;
+  desc.nextInChain = &cache;
+}
 inline void prewarmDawnCache() {}
 }  // namespace peach::gpu
 #endif

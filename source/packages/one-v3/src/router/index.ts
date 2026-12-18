@@ -61,7 +61,7 @@ export {
   type StackScreenOptions,
   type StackScreenProps,
 } from './Stack'
-export { NativeTabs, Tabs } from './Tabs'
+export { NativeTabs, Tabs, type TabBarRenderProps } from './Tabs'
 export { Split } from './Split'
 export {
   InactiveBoundary,

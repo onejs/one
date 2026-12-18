@@ -29,6 +29,7 @@ export function createAndroidTabsHost({
     focused,
     select,
     onTabPress,
+    tabBar,
   }: ComponentProps<NonNullable<ContextType<typeof TabsHostContext>>>) {
     const [visited, setVisited] = useState(() => new Set<string>())
     if (!visited.has(focused.key)) setVisited(new Set(visited).add(focused.key))
@@ -38,13 +39,14 @@ export function createAndroidTabsHost({
       : focused
     if (!selected) return focused.element
     const { tabBarStyle, tabBarHidden } = selected.options
+    const barHidden = tabBarHidden ?? tabBarStyle?.display === 'none'
     return (
       <>
         <Activity mode={hidden ? 'hidden' : 'visible'}>
           <AndroidTabsContainer
             style={{ flex: 1 }}
             navStateRequest={{ selectedScreenKey: selected.key, baseProvenance: 0 }}
-            tabBarHidden={tabBarHidden ?? tabBarStyle?.display === 'none'}
+            tabBarHidden={tabBar !== undefined || barHidden}
             onTabSelected={({ nativeEvent }) => {
               const { selectedScreenKey } = nativeEvent
               if (
@@ -155,6 +157,7 @@ export function createAndroidTabsHost({
                 )
               })}
           </AndroidTabsContainer>
+          {!barHidden && tabBar}
         </Activity>
         {hidden && focused.element}
       </>

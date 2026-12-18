@@ -211,6 +211,25 @@ struct Result {
 };
 
 Result test(Host& host, int root, const Query& query);
+
+// why a touch at the query's point reaches `target` or not, given the slot the
+// walk returned for it: the cause and the view it names
+enum Miss : int {
+  kReached = 0,         // the hit is the target or inside it (the hit)
+  kMissCovered = 1,     // another view takes the touch (that view)
+  kMissNotLaidOut = 2,  // the target has no area (the target)
+  kMissOutside = 3,     // the point is outside the target's box (the target)
+  kMissHidden = 4,      // hidden, display none or below the touch opacity (that view)
+  kMissPointerEvents = 5,  // its pointerEvents or an ancestor's refuses touches (that view)
+  kMissClipped = 6,     // an ancestor clips the point away (the ancestor)
+  kMissNothing = 7,     // nothing under the point takes a touch (the target)
+  kMissDisabled = 8,    // the touch reaches a disabled control (the control)
+};
+struct Explanation {
+  Miss miss = kReached;
+  int slot = -1;
+};
+Explanation explain(Host& host, const Query& query, int hit, int target);
 Result local_point(Host& host, int slot, double x, double y);
 int menu_scroll_exclusion(int slot);
 

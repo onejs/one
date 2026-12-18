@@ -18,7 +18,6 @@ export function createNativeRuntime(
 ): NativeRuntime {
   let current: Revision = { epoch: '', sequence: 0 }
   let revisionChange: PromiseWithResolvers<void> | undefined
-  let disconnected = false
   const refreshListeners = new Set<(update: RefreshUpdate) => boolean>()
   const pendingRoutes = new Map<string, Promise<void>>()
 
@@ -56,7 +55,6 @@ export function createNativeRuntime(
           return new Promise<void>(() => {})
         }
         while (current.sequence < sequence) {
-          if (disconnected) throw new Error('browser development connection closed')
           await (revisionChange ??= Promise.withResolvers<void>()).promise
         }
         continue
@@ -132,11 +130,6 @@ export function createNativeRuntime(
   }
 
   return {
-    disconnect() {
-      disconnected = true
-      revisionChange?.resolve()
-      revisionChange = undefined
-    },
     revision: () => ({ ...current }),
     require: (id) => requireModule(id),
     refreshFamily: refresh.getFamilyByType,

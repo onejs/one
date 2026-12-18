@@ -11,14 +11,16 @@ export const PINNED_PLAYWRIGHT_CORE = {
     'sha512-BC4s8y6SEVA6Q1rSxZTto8hI1KUI3xXlHGZgvGqP4IqPdI/a6FX9H29IDNz7vKo9l21b6LfYosScPL6M3xxyDQ==',
 }
 
-export function installPinnedPlaywrightCore(destDir: string) {
+// registry is the npm registry origin that serves the tarball, or a passthrough
+// of it; the integrity check holds either way.
+export function installPinnedPlaywrightCore(destDir: string, registry: string) {
   const { version, integrity } = PINNED_PLAYWRIGHT_CORE
   const [algorithm, value] = integrity.split('-', 2)
   if (algorithm !== 'sha512' || !value) {
     throw new Error('Invalid browser installer integrity')
   }
   return installVerifiedTarball({
-    url: `https://registry.npmjs.org/playwright-core/-/playwright-core-${version}.tgz`,
+    url: `${registry}/playwright-core/-/playwright-core-${version}.tgz`,
     digest: { algorithm, encoding: 'base64', value },
     destDir,
     installedMarker: 'package.json',

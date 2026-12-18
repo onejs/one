@@ -24,10 +24,6 @@ if [[ ! -f "${ROOT}/source-ready" || ! -f "${SKIA}/bin/gn" || ! -s "${icu_data}"
   source "${ENGINE_ROOT}/scripts/skia-variant-tree.sh"
   "${SKIA}/bin/fetch-gn"
 fi
-if [[ ! -s "${icu_data}" ]]; then
-  echo "incomplete skia externals, missing ${icu_data}: run git -C ${SKIA_BASE}/third_party/externals/icu checkout -- flutter" >&2
-  exit 2
-fi
 if [[ -n "${DAWN_PATCH}" ]]; then (
   shopt -s dotglob nullglob
   EXTERNALS=${SKIA}/third_party/externals
@@ -37,8 +33,9 @@ if [[ -n "${DAWN_PATCH}" ]]; then (
   shared=$(relative_path "${BASE_EXTERNALS}" "${EXTERNALS}")
   for dep in "${BASE_EXTERNALS}"/*; do
     name=${dep##*/}
+    # a link left dangling when SKIA_BASE moved is relinked
     if [[ "${name}" != dawn && ! -e "${EXTERNALS}/${name}" ]]; then
-      ln -s "${shared}/${name}" "${EXTERNALS}/${name}"
+      ln -sfn "${shared}/${name}" "${EXTERNALS}/${name}"
     fi
   done
   module=src/dawn/native/metal/ShaderModuleMTL.mm
@@ -53,7 +50,7 @@ if [[ -n "${DAWN_PATCH}" ]]; then (
     for dep in "${base}"/*; do
       name=${dep##*/}
       if [[ "${name}" != "${child}" && ! -e "${overlay}/${name}" ]]; then
-        ln -s "${shared}/${name}" "${overlay}/${name}"
+        ln -sfn "${shared}/${name}" "${overlay}/${name}"
       fi
     done
     if [[ "${path}" != */* ]]; then break; fi
@@ -66,4 +63,8 @@ if [[ -n "${DAWN_PATCH}" ]]; then (
     patch -f -s -p1 -d "${EXTERNALS}/dawn" < "${DAWN_PATCH}"
   fi
 ); fi
+if [[ ! -s "${icu_data}" ]]; then
+  echo "incomplete skia externals, missing ${icu_data}: run git -C ${SKIA_BASE}/third_party/externals/icu checkout -- flutter" >&2
+  exit 2
+fi
 touch "${ROOT}/source-ready"

@@ -37,6 +37,9 @@ import type { GesturePointer } from '../../../one-v3/src/platform/gesture/gestur
 import type { ViewProps } from '@one/runtime/react-native/View'
 
 type Event = PeachGestureEvent & {
+  handlerTag: number
+  scaleChange: number
+  canceled: boolean
   absoluteX: number
   absoluteY: number
   numberOfPointers: number
@@ -47,6 +50,7 @@ type Event = PeachGestureEvent & {
 }
 type Touch = { id: number; x: number; y: number; absoluteX: number; absoluteY: number }
 type TouchEvent = {
+  handlerTag: number
   allTouches: Touch[]
   changedTouches: Touch[]
   numberOfTouches: number
@@ -94,6 +98,7 @@ export class GestureBuilder {
     return this
   }
   handle: PeachRecognizer = 0
+  pointerCount = 0
   previous: Event | null = null
   constructor(plan: GesturePlan) {
     if (plan.kind !== 'recognizer')
@@ -362,6 +367,10 @@ globalThis.peachGestureEvent = (handle, input) => {
     ...input,
     node: node.node,
     recognizer: Number(handle),
+    handlerTag: Number(handle),
+    scaleChange: input.scale / (builder.previous?.scale || 1),
+    canceled:
+      input.state === GestureState.cancelled || input.state === GestureState.failed,
     absoluteX: input.surfaceX,
     absoluteY: input.surfaceY,
     numberOfPointers: input.pointers,
@@ -410,9 +419,9 @@ function deliverPointers(
   }))
   const changedTouches = touches.filter((_, index) => !points[index]!.stationary)
   const allTouches = touches.filter((_, index) => phase < 2 || points[index]!.stationary)
-  const set = (state: GestureState) =>
-    entry.node.container.core.setRecognizerState(handle, state, allTouches.length)
+  entry.builder.pointerCount = allTouches.length
   const event = {
+    handlerTag: handle,
     allTouches,
     changedTouches,
     numberOfTouches: allTouches.length,
@@ -420,12 +429,28 @@ function deliverPointers(
     state: entry.builder.previous?.state ?? GestureState.possible,
   }
   const manager = {
-    begin: () => set(GestureState.began),
-    activate: () => set(GestureState.active),
-    fail: () => set(GestureState.failed),
-    end: () => set(GestureState.ended),
+    begin: () => setState(handle, GestureState.began),
+    activate: () => GestureStateManager.activate(handle),
+    fail: () => GestureStateManager.fail(handle),
+    end: () => GestureStateManager.deactivate(handle),
   }
   callback(event, manager)
+}
+
+function setState(handle: PeachRecognizer, state: GestureState) {
+  const entry = listeners.get(handle)
+  if (entry)
+    entry.node.container.core.setRecognizerState(
+      handle,
+      state,
+      entry.builder.pointerCount,
+    )
+}
+
+export const GestureStateManager = {
+  activate: (handle: PeachRecognizer) => setState(handle, GestureState.active),
+  fail: (handle: PeachRecognizer) => setState(handle, GestureState.failed),
+  deactivate: (handle: PeachRecognizer) => setState(handle, GestureState.ended),
 }
 
 function describeGesture(gesture: Plan) {

@@ -15,7 +15,7 @@ export function seekScrollEnd(
   view: HTMLElement,
   horizontal: boolean,
   animated: boolean,
-  covered?: () => boolean,
+  cover?: () => boolean,
 ) {
   if (animated && frames.has(view)) return
   const read = () => (horizontal ? view.scrollLeft : view.scrollTop)
@@ -31,6 +31,7 @@ export function seekScrollEnd(
   if (!animated) {
     stopScrollEndSeek(view)
     show(end())
+    cover?.()
     return
   }
 
@@ -49,7 +50,7 @@ export function seekScrollEnd(
       position = goal - 0.5 * viewport()
       coverUntil = time + 250
     } else if (coverUntil !== undefined) {
-      if (time >= coverUntil || !covered || covered()) {
+      if (time >= coverUntil || !cover || cover()) {
         coverUntil = undefined
         velocity = frequency * (goal - position)
       }
@@ -66,8 +67,9 @@ export function seekScrollEnd(
       }
       position = goal + next
     }
-    fresh = false
     show(position)
+    if (fresh) cover?.()
+    fresh = false
     shown = read()
     frames.set(view, requestAnimationFrame(advance))
   }

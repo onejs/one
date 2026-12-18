@@ -50,6 +50,8 @@ one dev --target macos
 
 `source/` is a snapshot of each release. Check changes to the TypeScript packages with `bun scripts/check.ts`.
 
+To run the React runtime conformance suite, run `bun install` in `source/`, then `bun run test:react-runtime` in `source/packages/one-v3`. If you fix a rendering or reconciler bug, add a case that reproduces it to `source/packages/one-v3/test/react-runtime/conformance.test.tsx` in the same pull request.
+
 ### Building One from source
 
 `source/` holds everything that builds One's CLI, framework and native runtimes. Prebuilt inputs that take hours to compile (the Bun engine hosts and the Linux VM kernel) download from One's release origin and are checked against the SHA-256 digests in `source/packages/peach-engine/scripts/public-prebuilts.json`.

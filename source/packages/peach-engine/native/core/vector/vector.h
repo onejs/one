@@ -6,6 +6,7 @@
 #include <span>
 
 namespace peach_vector {
+constexpr size_t kMaxContentBytes = 16 * 1024 * 1024;
 enum MaskRegion { kUserRegion, kObjectRegion, kUnboundedRegion, kBasicShapeRegion };
 enum MaskContent { kUserContent, kObjectContent, kTransformedObjectContent };
 constexpr double kSvgSource = 2;

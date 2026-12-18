@@ -35,6 +35,7 @@ class PropRenderer : private DrawingCommands {
   std::vector<Layer> layers;
   std::vector<std::function<void()>> pending;
   double dark = 0;
+  bool hasPatterns = false;
 
   bool failed() const { return !error.empty() || host.failed(); }
   bool missing(Value v) { return host.isNull(v) || host.isUndefined(v); }
@@ -64,6 +65,7 @@ class PropRenderer : private DrawingCommands {
       const auto index = nodes.size(), parent = frame.node;
       nodes[parent].children.push_back(index);
       nodes.push_back({str(child["kind"]), props, parent, {}});
+      if (nodes.back().kind == "pattern") hasPatterns = true;
       const auto id = props["id"];
       if (host.isString(id)) definitions.try_emplace(str(id), index);
       const auto children = child["children"];
@@ -162,7 +164,8 @@ class PropRenderer : private DrawingCommands {
       return true;
     }
     const auto it = definitions.find(id);
-    if (it == definitions.end() || nodes[it->second].kind != "linearGradient") {
+    const bool radial = it != definitions.end() && nodes[it->second].kind == "radialGradient";
+    if (!radial && (it == definitions.end() || nodes[it->second].kind != "linearGradient")) {
       error = "unsupported vector brush " + id;
       return false;
     }
@@ -182,8 +185,16 @@ class PropRenderer : private DrawingCommands {
     const auto p = def.props;
     const bool user = is(p["gradientUnits"], "userSpaceOnUse");
     const double w = user ? box.width : 1, h = user ? box.height : 1;
-    const auto at = emit(PEACH_VECTOR_LINEAR, {double(user), length(p["x1"], w), length(p["y1"], h),
-        length(p["x2"], w, w), length(p["y2"], h)});
+    size_t at;
+    if (radial) {
+      const double cx = length(p["cx"], w, w / 2), cy = length(p["cy"], h, h / 2);
+      const double basis = std::hypot(w, h) / std::sqrt(2.);
+      at = emit(PEACH_VECTOR_RADIAL, {double(user), length(p["fx"], w, cx),
+          length(p["fy"], h, cy), cx, cy, length(p["fr"], basis), length(p["r"], basis, basis / 2)});
+    } else {
+      at = emit(PEACH_VECTOR_LINEAR, {double(user), length(p["x1"], w), length(p["y1"], h),
+          length(p["x2"], w, w), length(p["y2"], h)});
+    }
     const auto m = matrix(p["gradientTransform"]);
     output.insert(output.end(), m.begin(), m.end());
     output.push_back(double(stops.size()));
@@ -261,6 +272,54 @@ class PropRenderer : private DrawingCommands {
     return false;
   }
 
+  void pattern(size_t index, const Node& node, Scope scope, Box box) {
+    const auto p = nodes[index].props;
+    if (!is(p["patternUnits"], "userSpaceOnUse") || is(p["patternContentUnits"], "objectBoundingBox") ||
+        !missing(p["patternTransform"]) || !missing(p["viewBox"])) {
+      error = "vector patterns require user-space tiles without a transform or viewBox";
+      return;
+    }
+    const double w = length(p["width"], box.width), h = length(p["height"], box.height);
+    if (w <= 0 || h <= 0 || box.width <= 0 || box.height <= 0 || failed()) return;
+    const double x = length(p["x"], box.width), y = length(p["y"], box.height);
+    const double left = x + std::floor((box.x - x) / w) * w;
+    const double top = y + std::floor((box.y - y) / h) * h;
+    const double cols = std::ceil((box.x + box.width - left) / w);
+    const double rows = std::ceil((box.y + box.height - top) / h);
+    if (activeEffects.size() >= 64 || !activeEffects.insert(index).second) {
+      error = "cyclic or excessively nested vector effect";
+      return;
+    }
+    // record the tile once and repeat its commands under the shape's alpha mask.
+    const auto mask = emit(PEACH_VECTOR_MASK, {1, kUnboundedRegion, kUserContent, 0, 0, 0, 0, 0});
+    const auto tile = basicClip("4 b", {0, 0, w, h});
+    pending.push_back([=, this, &node] {
+      activeEffects.erase(index);
+      finishClip(tile, "4 b");
+      const std::vector<double> commands(output.begin() + tile, output.end());
+      output.resize(tile);
+      constexpr auto limit = kMaxContentBytes / sizeof(double);
+      if (!(rows > 0 && cols > 0 && tile + rows * cols * (commands.size() + 11) <= limit)) {
+        error = "vector pattern exceeds the vector content limit";
+        return;
+      }
+      for (size_t row = 0; row < rows; ++row) for (size_t col = 0; col < cols; ++col) {
+        save(1, Matrix{1, 0, 0, 1, left + col * w, top + row * h});
+        output.insert(output.end(), commands.begin(), commands.end());
+        emit(PEACH_VECTOR_RESTORE);
+      }
+      output[mask + 9] = double(output.size() - tile);
+      if (geometry(node, scope, box)) {
+        emit(PEACH_VECTOR_SOLID, {0, 0, 0, 1});
+        emit(PEACH_VECTOR_FILL, {double(is(inherited(scope, "fillRule"), "evenodd")),
+            scalar(inherited(scope, "fillOpacity"), 1)});
+      }
+      finish(mask);
+      if (!missing(inherited(scope, "stroke")) && geometry(node, scope, box)) strokeShape(scope, box);
+    });
+    draw(index, {nodes[index].parent, true}, box, false, box, Group::effect);
+  }
+
   void paint(Scope scope, Box box, bool clip) {
     const auto prop = [&](const char* key) { return inherited(scope, key); };
     if (clip) {
@@ -270,6 +329,11 @@ class PropRenderer : private DrawingCommands {
     }
     if (brush(prop("fill"), scope, box))
       emit(PEACH_VECTOR_FILL, {double(is(prop("fillRule"), "evenodd")), scalar(prop("fillOpacity"), 1)});
+    strokeShape(scope, box);
+  }
+
+  void strokeShape(Scope scope, Box box) {
+    const auto prop = [&](const char* key) { return inherited(scope, key); };
     const auto stroke = prop("stroke");
     if (missing(stroke) || failed() || !brush(stroke, scope, box)) return;
     const double diagonal = std::hypot(box.width, box.height) / std::sqrt(2.);
@@ -330,6 +394,7 @@ class PropRenderer : private DrawingCommands {
     const auto p = node.props;
     const std::string_view kind = group == Group::normal ? std::string_view(node.kind) : "g";
     if (kind == "defs" || kind == "mask" || kind == "clipPath" || kind == "linearGradient" ||
+        kind == "pattern" || kind == "radialGradient" ||
         kind == "stop" || (group != Group::effect && is(p["display"], "none")) || (clipping && kind == "image")) return;
     if (kind == "svg") {
       const Box nested{length(p["x"], box.width), length(p["y"], box.height),
@@ -423,6 +488,8 @@ class PropRenderer : private DrawingCommands {
       const auto visibility = str(inherited(scope, "visibility"));
       if (visibility == "hidden" || visibility == "collapse") return;
       if (kind == "image") image(p, box);
+      else if (const auto fill = hasPatterns && !clipping ? resource(inherited(scope, "fill"), "pattern") : none; fill != none)
+        pattern(fill, node, scope, box);
       else if (geometry(node, scope, box) && !failed()) paint(scope, box, clipping);
     }
   }

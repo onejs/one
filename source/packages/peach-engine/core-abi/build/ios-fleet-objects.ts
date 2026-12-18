@@ -17,7 +17,7 @@ import {
 
 const bucket = 'soot-cf-demo-files'
 const artifacts =
-  /(?:\.(?:a|o(?:\.d|\.inputs)?)|\.swiftmodule|\.swiftdoc|\.swiftsourceinfo|\.abi\.json|-Swift\.h)$/
+  /(?:\.(?:a|o(?:\.d|\.inputs)?)|\.swiftmodule|\.swiftinterface|\.swiftdoc|\.swiftsourceinfo|\.abi\.json|-Swift\.h)$/
 const originFile = 'artifact-origin'
 
 export function iosFleetObjects(directory: string, module: string, inputs: string) {

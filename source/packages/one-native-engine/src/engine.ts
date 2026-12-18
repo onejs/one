@@ -436,6 +436,13 @@ async function createNativeEngine(
       '.cjs',
       '.json',
     ],
+    extensionAlias: web
+      ? undefined
+      : {
+          '.js': ['.js', '.ts', '.tsx'],
+          '.mjs': ['.mjs', '.mts'],
+          '.cjs': ['.cjs', '.cts'],
+        },
     mainFields: reactNative
       ? ['react-native', 'browser', 'main', 'module']
       : ['browser', 'module', 'main'],

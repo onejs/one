@@ -53,7 +53,7 @@ auto guestGeometry(Host& h, const std::string& op, std::span<const typename Host
   if (op == "kind") {
     constexpr std::string_view tags[] = {"path", "circle", "rect", "ellipse", "line", "polyline",
         "polygon", "svg", "g", "defs", "linearGradient", "radialGradient", "stop", "image", "mask",
-        "clipPath", "use", "symbol"};
+        "clipPath", "use", "symbol", "pattern"};
     const auto kind = text(h, input);
     return std::find(std::begin(tags), std::end(tags), kind) != std::end(tags) ? input : h.value("defs");
   }

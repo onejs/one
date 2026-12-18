@@ -84,6 +84,7 @@ export type Screen = ViewProps & { [K in ScreenEvents]?: Handler } & {
   automaticallyActivatesSearch?: boolean
   tabBarHidden?: boolean
   tabBarHiddenAnimationEnabled?: boolean
+  tabBarHiddenTransition?: 'system' | 'attached'
   hasBottomAccessory?: boolean
   standardAppearance?: TabAppearance
   scrollEdgeAppearance?: TabAppearance
@@ -136,6 +137,7 @@ declare module 'react' {
       RNSTabsHostIOS: TabsHostProps
       RNSTabsScreenIOS: Screen & { children?: ReactNode; key?: Key }
       OneTabIcon: TabIcon & { key?: Key }
+      OneTabBar: { children?: ReactNode; key?: Key }
     }
   }
 }

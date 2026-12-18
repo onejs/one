@@ -100,6 +100,7 @@ struct PointerGroup {
 };
 enum class WorkerPointerScroll { down, move, up, cancel };
 bool deferPointerScrollDelivery(bool defer);
+bool nativeWheelPhase(int slot, bool ended);
 struct ScrollPanTransfer {
   double adjusted_delta = NAN, sheet_scale = NAN, origin_time = NAN;
   std::optional<VelocitySample> previous;

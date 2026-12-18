@@ -54,6 +54,7 @@ bool parameter(const Value& v) {
 bool annotation(const Value& v) { return object(v) && text(v.get("key")) && text(v.get("value")); }
 bool function(const Value& v) {
   if (!object(v) || !text(v.get("name")) || !text(v.get("qualifier")) || !text(v.get("returnType")) ||
+      (v.has("wgslName") && (!text(v.get("wgslName")) || v.get("wgslName").text.empty())) ||
       !text(v.get("mslReturnType")) || (v.get("takesLayer").defined() && !yes(v.get("takesLayer"))) ||
       (v.has("viewportDepth") && (v.get("qualifier").text != "fragment" ||
         !oneOf(v.get("viewportDepth"), {"unused", "position"}))) ||

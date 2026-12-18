@@ -1,0 +1,2304 @@
+import { expect, spyOn, test } from 'bun:test'
+import {
+  Activity,
+  Component,
+  createContext,
+  createRef,
+  forwardRef,
+  isValidElement,
+  lazy,
+  memo,
+  Suspense,
+  startTransition,
+  use,
+  useActionState,
+  useCallback,
+  useContext,
+  useDeferredValue,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useInsertionEffect,
+  useLayoutEffect,
+  useMemo,
+  useOptimistic,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+  type ReactNode,
+  type RefObject,
+} from 'react'
+import * as compilerRuntime from 'react/compiler-runtime'
+import {
+  clearDevRenders,
+  recentDevRenders,
+  recordDevRenders,
+  renderDiagnosticsActive,
+  setDevRenderCapture,
+} from '../../src/devMenu/inspect'
+import { summarizeComponentRenders } from '../../src/platform/profiler/reactCommits'
+import { createRenderer, startListPreparation } from '../../src/react-runtime/reconciler'
+import { runWithInput } from '../../src/react-runtime/renderDiagnostics'
+import { counterChain, list, sparseCounter } from './fixtures'
+import { memoryContainer, memoryHost, textContent } from './memory'
+import { createOneRoot } from './one'
+import { createStockRoot } from './stock'
+import type { HostPreparation, Work } from '../../src/react-runtime/hostContract'
+
+function compilerCache(length: number): unknown[] {
+  const create: unknown = Reflect.get(compilerRuntime, 'c')
+  if (typeof create !== 'function') throw new Error('React Compiler cache is unavailable')
+  const cache: unknown = create(length)
+  if (!Array.isArray(cache)) throw new Error('Invalid React Compiler cache')
+  return cache
+}
+
+for (const [renderer, createRoot] of [
+  ['React 19.3', createStockRoot],
+  ['One', createOneRoot],
+] as const) {
+  test(`${renderer} preserves keyed host nodes across reorders and commits sparse updates`, () => {
+    const container = memoryContainer()
+    const root = createRoot(container)
+    root.flush(() => root.render(list(4)))
+    const first = container.children[0]?.children[0]
+    root.flush(() => root.render(list(4, true)))
+    expect(container.children[0]?.children[3]).toBe(first)
+    expect(textContent(container)).toBe('3210')
+    const chain = counterChain(32)
+    root.flush(() => root.render(chain.element))
+    root.flush(chain.update)
+    expect(textContent(container)).toBe('1')
+    expect(chain.renders).toBe(2)
+    expect(container.commits).toBe(4)
+    const keyed = (keys: readonly number[]) => (
+      <ul>
+        {keys.map((key) => (
+          <li key={key}>{key}</li>
+        ))}
+      </ul>
+    )
+    root.flush(() => root.render(keyed([0, 1, 2, 3])))
+    const retained = container.children[0]?.children[1]
+    root.flush(() => root.render(keyed([2, 4, 1, 5])))
+    expect(textContent(container)).toBe('2415')
+    expect(container.children[0]?.children[2]).toBe(retained)
+    const sparse = sparseCounter(8)
+    root.flush(() => root.render(sparse.element))
+    const sibling = container.children[0]?.children[7]
+    root.flush(sparse.update)
+    expect(textContent(container)).toBe('01231567')
+    expect(container.children[0]?.children[7]).toBe(sibling)
+    expect(sparse.renders).toBe(2)
+    root.flush(() => root.render(<section>before</section>))
+    const section = container.children[0]
+    root.flush(() => root.render(<section>{chain.element}</section>))
+    root.flush(chain.update)
+    expect(container.children[0]).toBe(section)
+    expect(textContent(container)).toBe('1')
+    root.flush(() => root.render(null))
+    expect(container.children).toEqual([])
+  })
+
+  test(`${renderer} matches React on keyed head insert/remove, nested fragments, memo bailouts, and DirectText swaps`, () => {
+    const container = memoryContainer()
+    const root = createRoot(container)
+    const MemoRow = memo(function MemoRow({ id, extra }: { id: number; extra?: string }) {
+      if (id % 5 === 0) return null
+      if (id % 3 === 0) {
+        return (
+          <>
+            <span>{`a${id}`}</span>
+            {extra ? <span>{extra}</span> : null}
+            <span>{`b${id}`}</span>
+          </>
+        )
+      }
+      return <span>{`r${id}`}</span>
+    })
+    const list = (ids: number[], extraFor?: number) => (
+      <div>
+        {ids.map((id) =>
+          id % 4 === 1 ? (
+            <span key={id}>{`h${id}`}</span>
+          ) : (
+            <MemoRow key={id} id={id} extra={extraFor === id ? `x${id}` : undefined} />
+          ),
+        )}
+      </div>
+    )
+    const expectedText = (ids: number[], extraFor?: number) =>
+      ids
+        .map((id) => {
+          if (id % 4 === 1) return `h${id}`
+          if (id % 5 === 0) return ''
+          if (id % 3 === 0) return `a${id}${extraFor === id ? `x${id}` : ''}b${id}`
+          return `r${id}`
+        })
+        .join('')
+
+    // head insert, head remove, full reversal, and nested update alongside parent reorder
+    let ids = [1, 2, 3, 4, 5, 6, 7, 8]
+    root.flush(() => root.render(list(ids)))
+    expect(textContent(container)).toBe(expectedText(ids))
+    const byText = () =>
+      new Map(container.children[0]!.children.map((node) => [textContent(node), node]))
+    let prevNodes = byText()
+
+    const steps: Array<[number[], number | undefined]> = [
+      [[10, 11, 12, ...ids], undefined], // head insert
+      [ids, undefined], // head remove
+      [[...ids].reverse(), 6], // full reversal + nested fragment insert while parent reorders
+      [[6, 3, 1, 2, 4, 5, 7, 8], 3], // move fragments + swap nested extra across double-buffered alternates
+      [[7, 8, 9, 10, 1, 2], undefined], // mixed delete + insert + reorder with bailed-out MemoRows
+      [[1, 2, 3, 4, 5, 6, 7, 8, 9], 9],
+    ]
+    let seed = 1337
+    const nextRand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      return seed
+    }
+    for (let round = 0; round < 40; round++) {
+      const pool = Array.from({ length: 18 }, (_, i) => i + 1)
+      const next: number[] = []
+      const count = nextRand() % 14
+      for (let i = 0; i < count; i++) {
+        const pick = nextRand() % pool.length
+        next.push(pool.splice(pick, 1)[0]!)
+      }
+      steps.push([next, round % 2 === 0 ? next[0] : undefined])
+    }
+
+    for (const [nextIds, extraFor] of steps) {
+      root.flush(() => root.render(list(nextIds, extraFor)))
+      expect(textContent(container)).toBe(expectedText(nextIds, extraFor))
+      const curNodes = byText()
+      for (const [label, node] of curNodes) {
+        if (prevNodes.has(label) && !label.startsWith('x')) {
+          expect(node).toBe(prevNodes.get(label))
+        }
+      }
+      prevNodes = curNodes
+    }
+
+    // DirectText <-> Host children round-trips
+    root.flush(() => root.render(<div>plain</div>))
+    expect(textContent(container)).toBe('plain')
+    root.flush(() =>
+      root.render(
+        <div>
+          <span>one</span>
+          <span>two</span>
+        </div>,
+      ),
+    )
+    expect(textContent(container)).toBe('onetwo')
+    root.flush(() => root.render(<div>back</div>))
+    expect(textContent(container)).toBe('back')
+    root.flush(() => root.render(<div>{null}</div>))
+    expect(textContent(container)).toBe('')
+    root.flush(() => root.render(null))
+    expect(container.children).toEqual([])
+  })
+
+  test(`${renderer} runs insertion, layout and passive effects in commit order`, () => {
+    const container = memoryContainer()
+    const root = createRoot(container)
+    const log: string[] = []
+    function Test({ value }: { value: string }) {
+      useInsertionEffect(() => {
+        log.push('insert ' + value)
+        return () => {
+          log.push('remove ' + value)
+        }
+      }, [value])
+      useLayoutEffect(() => {
+        log.push('layout ' + textContent(container))
+        return () => {
+          log.push('unlayout ' + value)
+        }
+      }, [value])
+      useEffect(() => {
+        log.push('passive ' + value)
+        return () => {
+          log.push('unpassive ' + value)
+        }
+      }, [value])
+      return <div>{value}</div>
+    }
+    root.flush(() => root.render(<Test value="a" />))
+    root.flushEffects()
+    expect(log.splice(0)).toEqual(['insert a', 'layout a', 'passive a'])
+    root.flush(() => root.render(<Test value="b" />))
+    root.flushEffects()
+    expect(log).toEqual([
+      'remove a',
+      'insert b',
+      'unlayout a',
+      'layout b',
+      'unpassive a',
+      'passive b',
+    ])
+    root.flush(() => root.render(null))
+    root.flushEffects()
+  })
+
+  test(`${renderer} finishes passive effects before rendering their synchronous updates`, async () => {
+    const root = createRoot(memoryContainer())
+    const events: string[] = []
+    function Scene() {
+      const [value, setValue] = useState(0)
+      useEffect(() => {
+        root.flush(() => setValue(1))
+        return () => {
+          events.push('unmount')
+        }
+      }, [])
+      useEffect(() => {
+        events.push('setup ' + value)
+        return () => {
+          events.push('cleanup ' + value)
+        }
+      }, [value])
+      return null
+    }
+    root.flush(() => root.render(<Scene />))
+    root.flushEffects()
+    await Promise.resolve()
+    root.flushEffects()
+    root.flush(() => root.render(null))
+    root.flushEffects()
+    expect(events).toEqual(['setup 0', 'cleanup 0', 'setup 1', 'unmount', 'cleanup 1'])
+  })
+
+  test(`${renderer} settles effects that set equal state through unstable dependencies`, async () => {
+    const container = memoryContainer()
+    const root = createRoot(container)
+    let renders = 0
+    function Test() {
+      const [value, setValue] = useState(0)
+      const [, dispatch] = useReducer((state: number, _action: null) => state, 0)
+      renders++
+      const reset = () => setValue(0)
+      const touch = () => dispatch(null)
+      useEffect(() => {
+        reset()
+        touch()
+      }, [reset, touch])
+      return <div>{value}</div>
+    }
+    root.flush(() => root.render(<Test />))
+    for (let turn = 0; turn < 10; turn++) await new Promise((done) => setTimeout(done, 0))
+    expect(renders).toBe(2)
+    expect(textContent(container)).toBe('0')
+    root.flush(() => root.render(null))
+  })
+
+  test(`${renderer} stops a layout effect that updates on every commit`, async () => {
+    const container = memoryContainer()
+    const root = createRoot(container)
+    let renders = 0
+    class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+      state = { failed: false }
+      static getDerivedStateFromError() {
+        return { failed: true }
+      }
+      render() {
+        return this.state.failed ? <span>stopped</span> : this.props.children
+      }
+    }
+    function Loop() {
+      const [count, setCount] = useState(0)
+      renders++
+      useLayoutEffect(() => setCount(count + 1))
+      return <div>{count}</div>
+    }
+    root.flush(() =>
+      root.render(
+        <Boundary>
+          <Loop />
+        </Boundary>,
+      ),
+    )
+    for (let turn = 0; turn < 10; turn++) await new Promise((done) => setTimeout(done, 0))
+    expect(textContent(container)).toBe('stopped')
+    expect(renders).toBeGreaterThan(50)
+    expect(renders).toBeLessThan(60)
+    root.flush(() => root.render(null))
+  })
+
+  test(`${renderer} keeps a store update from child layout cleanup`, () => {
+    const container = memoryContainer()
+    const root = createRoot(container)
+    const listeners = new Set<() => void>()
+    let snapshot = 0
+    let setChild = (_value: number) => {}
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    }
+    function Child() {
+      const [value, set] = useState(0)
+      setChild = set
+      useLayoutEffect(
+        () => () => {
+          snapshot = 1
+          for (const listener of listeners) listener()
+        },
+        [value],
+      )
+      return <i>{value}</i>
+    }
+    const Reader = memo(function Reader() {
+      const value = useSyncExternalStore(subscribe, () => snapshot)
+      return (
+        <>
+          <span>{value}</span>
+          <Child />
+        </>
+      )
+    })
+    root.flush(() => root.render(<Reader />))
+    root.flushEffects()
+    root.flush(() => setChild(1))
+    expect(textContent(container)).toBe('11')
+    root.flush(() => root.render(null))
+  })
+
+  test(`${renderer} preserves hook identity, reads context, and updates a portal`, () => {
+    const container = memoryContainer()
+    const target = memoryContainer()
+    const root = createRoot(container)
+    const handle = createRef<{ read(): string }>()
+    const context = createContext('default')
+    let snapshot = 0
+    let notify = () => {}
+    let subscriptions = 0
+    let cleanups = 0
+    const subscribe = (listener: () => void) => {
+      subscriptions++
+      notify = listener
+      return () => {
+        cleanups++
+        notify = () => {}
+      }
+    }
+    let runs = 0
+    let computations = 0
+    let id = ''
+    let callback = () => {}
+    let update = (_change: number) => {}
+    const Value = memo(
+      forwardRef<{ read(): string }, { seed: number }>(function Value({ seed }, ref) {
+        runs++
+        const string = useContext(context) + use(context)
+        const [count, dispatch] = useReducer(
+          (state: number, change: number) => state + change,
+          seed,
+          (value) => value * 2,
+        )
+        update = dispatch
+        const store = useSyncExternalStore(subscribe, () => snapshot)
+        const saved = useRef({ id: '' })
+        const ownId = useId()
+        if (!id) id = ownId
+        expect(ownId).toBe(id)
+        const call = useCallback(() => {}, [])
+        if (runs === 1) callback = call
+        expect(call).toBe(callback)
+        const memoValue = useMemo(() => {
+          computations++
+          return string + ':' + count + ':' + store
+        }, [string, count, store])
+        useImperativeHandle(ref, () => ({ read: () => memoValue }), [memoValue])
+        useLayoutEffect(() => {
+          saved.current.id = ownId
+        }, [saved, ownId])
+        const cache = compilerCache(2)
+        if (cache[0] !== memoValue) {
+          cache[0] = memoValue
+          cache[1] = <output>{memoValue}</output>
+        }
+        const element = cache[1]
+        if (!isValidElement(element)) throw new Error('Invalid cached element')
+        return element
+      }),
+    )
+    const tree = (value: string) => (
+      <context.Provider value={value}>
+        {root.portal(<Value seed={2} ref={handle} />, target)}
+      </context.Provider>
+    )
+    root.flush(() => root.render(tree('a')))
+    root.flushEffects()
+    expect(textContent(target)).toBe('aa:4:0')
+    root.flush(() => root.render(tree('a')))
+    expect(runs).toBe(1)
+    root.flush(() => update(3))
+    root.flush(() => {
+      snapshot = 5
+      notify()
+    })
+    expect(handle.current?.read()).toBe('aa:7:5')
+    root.flush(() => root.render(tree('b')))
+    root.flushEffects()
+    expect(textContent(target)).toBe('bb:7:5')
+    expect(computations).toBe(4)
+    expect(subscriptions).toBe(1)
+    expect(cleanups).toBe(0)
+    root.flush(() => root.render(null))
+    root.flushEffects()
+    expect(handle.current).toBeNull()
+    expect(target.children).toEqual([])
+    expect(cleanups).toBe(1)
+  })
+
+  test(`${renderer} ignores extra arguments passed to useState and useReducer dispatchers`, () => {
+    const container = memoryContainer()
+    const root = createRoot(container)
+    let setText: ((next: string) => void) | undefined
+    let dispatchCount: ((delta: number) => void) | undefined
+    function Form() {
+      const [text, set] = useState('')
+      const [count, dispatch] = useReducer((n: number, delta: number) => n + delta, 0)
+      setText = set
+      dispatchCount = dispatch
+      return <span>{`${text}:${count}`}</span>
+    }
+    root.flush(() => root.render(<Form />))
+    expect(textContent(container)).toBe(':0')
+    root.flush(() => {
+      // multi-arg callbacks like onValueChange(next, details) pass an object as the 2nd arg
+      if (setText)
+        Reflect.apply(setText, undefined, [
+          'Core Team',
+          { reason: 'input', canceled: false },
+        ])
+      if (dispatchCount)
+        Reflect.apply(dispatchCount, undefined, [2, { reason: 'increment' }])
+    })
+    expect(textContent(container)).toBe('Core Team:2')
+    root.flush(() => root.render(null))
+  })
+
+  test(`${renderer} shows a Suspense fallback and catches a descendant error`, async () => {
+    const container = memoryContainer()
+    const root = createRoot(container)
+    const content = Promise.withResolvers<string>()
+    const module = Promise.withResolvers<{ default: () => ReactNode }>()
+    const Lazy = lazy(() => module.promise)
+    function ComponentUsingPromise() {
+      return <span>{use(content.promise)}</span>
+    }
+    const tree = () => (
+      <Suspense fallback={<em>waiting</em>}>
+        <Lazy />
+        <ComponentUsingPromise />
+      </Suspense>
+    )
+    root.flush(() => root.render(tree()))
+    expect(textContent(container)).toBe('waiting')
+    const reveal = Promise.withResolvers<void>()
+    container.notify = () => {
+      if (textContent(container) === 'lazy:data') reveal.resolve()
+    }
+    content.resolve('data')
+    module.resolve({ default: () => <span>lazy:</span> })
+    await reveal.promise
+    container.notify = null
+    expect(textContent(container)).toBe('lazy:data')
+
+    const caught: unknown[] = []
+    const failure = new Error('render failure')
+    class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+      state = { failed: false }
+      static getDerivedStateFromError() {
+        return { failed: true }
+      }
+      componentDidCatch(error: Error) {
+        caught.push(error)
+      }
+      render() {
+        return this.state.failed ? <span>recovered</span> : this.props.children
+      }
+    }
+    let fail = () => {}
+    function Broken() {
+      const [broken, set] = useState(false)
+      fail = () => set(true)
+      if (broken) throw failure
+      return <span>intact</span>
+    }
+    root.flush(() =>
+      root.render(
+        <Boundary>
+          <Broken />
+        </Boundary>,
+      ),
+    )
+    expect(textContent(container)).toBe('intact')
+    root.flush(fail)
+    expect(textContent(container)).toBe('recovered')
+    expect(caught).toEqual([failure])
+
+    const layoutFailure = new Error('layout effect failure')
+    function BrokenLayout() {
+      useLayoutEffect(() => {
+        throw layoutFailure
+      }, [])
+      return <span>before layout</span>
+    }
+    root.flush(() =>
+      root.render(
+        <Boundary key="layout">
+          <BrokenLayout />
+        </Boundary>,
+      ),
+    )
+    expect(textContent(container)).toBe('recovered')
+    expect(caught).toEqual([failure, layoutFailure])
+
+    const refFailure = new Error('ref attachment failure')
+    const refCalls: boolean[] = []
+    root.flush(() =>
+      root.render(
+        <Boundary key="ref">
+          <span
+            ref={(node) => {
+              refCalls.push(node !== null)
+              if (node !== null) throw refFailure
+            }}
+          >
+            before ref
+          </span>
+        </Boundary>,
+      ),
+    )
+    expect(textContent(container)).toBe('recovered')
+    expect(caught).toEqual([failure, layoutFailure, refFailure])
+    expect(refCalls).toEqual([true, false])
+
+    let transition = (_action: () => void | Promise<void>) => {}
+    function BrokenTransition() {
+      const [pending, start] = useTransition()
+      transition = start
+      return <span>{pending ? 'pending' : 'intact'}</span>
+    }
+    for (const asynchronous of [false, true]) {
+      const transitionFailure = new Error('transition action failure')
+      const action = Promise.withResolvers<void>()
+      root.flush(() =>
+        root.render(
+          <Boundary key={String(asynchronous)}>
+            <BrokenTransition />
+          </Boundary>,
+        ),
+      )
+      expect(textContent(container)).toBe('intact')
+      const recovered = Promise.withResolvers<void>()
+      container.notify = () => {
+        if (textContent(container) === 'recovered') recovered.resolve()
+      }
+      if (asynchronous) {
+        root.flush(() => transition(() => action.promise))
+        expect(textContent(container)).toBe('pending')
+        action.reject(transitionFailure)
+      } else
+        root.flush(() =>
+          transition(() => {
+            throw transitionFailure
+          }),
+        )
+      await recovered.promise
+      container.notify = null
+      expect(caught.at(-1)).toBe(transitionFailure)
+    }
+    root.flush(() => root.render(null))
+  })
+
+  test(`${renderer} passes the pre-mutation snapshot to a class update`, () => {
+    const container = memoryContainer()
+    const root = createRoot(container)
+    const updates: Array<[string, string, string]> = []
+
+    class Snapshot extends Component<{ value: string }, object, string> {
+      getSnapshotBeforeUpdate() {
+        return textContent(container)
+      }
+
+      componentDidUpdate(
+        previous: Readonly<{ value: string }>,
+        _state: object,
+        snapshot?: string,
+      ) {
+        updates.push([previous.value, snapshot ?? '', textContent(container)])
+      }
+
+      render() {
+        return <span>{this.props.value}</span>
+      }
+    }
+
+    root.flush(() => root.render(<Snapshot value="before" />))
+    root.flush(() => root.render(<Snapshot value="after" />))
+    expect(updates).toEqual([['before', 'before', 'after']])
+    root.flush(() => root.render(null))
+  })
+
+  test(`${renderer} preserves Activity state and reconnects layout effects`, () => {
+    const container = memoryContainer()
+    const root = createRoot(container)
+    const log: string[] = []
+    const lifecycle: string[] = []
+    let update = (_value: number) => {}
+    function Counter() {
+      const [count, set] = useState(0)
+      update = set
+      useLayoutEffect(() => {
+        log.push('connect')
+        return () => {
+          log.push('disconnect')
+        }
+      }, [])
+      return (
+        <div>
+          <span>{count}</span>
+        </div>
+      )
+    }
+    class VisibleCounter extends Component {
+      componentDidMount() {
+        lifecycle.push('mount')
+      }
+      componentWillUnmount() {
+        lifecycle.push('unmount')
+      }
+      render() {
+        return <Counter />
+      }
+    }
+    const counter = <VisibleCounter />
+    const tree = (mode: 'hidden' | 'visible') => (
+      <Activity mode={mode}>{counter}</Activity>
+    )
+    root.flush(() => root.render(tree('visible')))
+    const instance = container.children[0]
+    root.flush(() => update(8))
+    root.flush(() => root.render(tree('hidden')))
+    expect(textContent(container)).toBe('')
+    expect(instance?.hidden).toBe(true)
+    expect(instance?.children[0]?.hidden).toBe(false)
+    expect(log).toEqual(['connect', 'disconnect'])
+    expect(lifecycle).toEqual(['mount', 'unmount'])
+    root.flush(() => root.render(tree('visible')))
+    expect(textContent(container)).toBe('8')
+    expect(container.children[0]).toBe(instance)
+    expect(log).toEqual(['connect', 'disconnect', 'connect'])
+    expect(lifecycle).toEqual(['mount', 'unmount', 'mount'])
+    root.flush(() => root.render(null))
+  })
+
+  test(`${renderer} reaches context readers below memoized subtrees`, async () => {
+    const settle = async () => {
+      for (let turn = 0; turn < 10; turn++)
+        await new Promise((done) => setTimeout(done, 0))
+    }
+    const container = memoryContainer()
+    const root = createRoot(container)
+    const outer = createContext('o0')
+    const inner = createContext('i0')
+    let staticRenders = 0
+    let startReading = () => {}
+    function Reader() {
+      return <b>{useContext(outer) + useContext(inner)}</b>
+    }
+    function Late() {
+      const [reading, setReading] = useState(false)
+      startReading = () => setReading(true)
+      return <i>{reading ? use(outer) : '-'}</i>
+    }
+    const Static = memo(function Static() {
+      staticRenders++
+      return (
+        <div>
+          <Reader />
+          <Late />
+          <outer.Consumer>{(value) => <u>{value}</u>}</outer.Consumer>
+          <outer.Provider value="s">
+            <Reader />
+          </outer.Provider>
+        </div>
+      )
+    })
+    const tree = (o: string, i: string, mode: 'hidden' | 'visible') => (
+      <outer.Provider value={o}>
+        <inner.Provider value={i}>
+          <Static />
+          <Activity mode={mode}>
+            <Static />
+          </Activity>
+        </inner.Provider>
+      </outer.Provider>
+    )
+    root.flush(() => root.render(tree('o0', 'i0', 'visible')))
+    expect(textContent(container)).toBe('o0i0-o0si0'.repeat(2))
+    root.flush(() => root.render(tree('o1', 'i0', 'hidden')))
+    expect(textContent(container)).toBe('o1i0-o1si0')
+    root.flush(() => root.render(tree('o1', 'i1', 'hidden')))
+    expect(textContent(container)).toBe('o1i1-o1si1')
+    root.flush(startReading)
+    root.flush(() => root.render(tree('o1', 'i1', 'visible')))
+    await settle()
+    expect(textContent(container)).toBe('o1i1-o1si1o1i1o1o1si1')
+    root.flush(() => startTransition(() => root.render(tree('o2', 'i1', 'visible'))))
+    await settle()
+    expect(textContent(container)).toBe('o2i1-o2si1o2i1o2o2si1')
+    expect(staticRenders).toBe(2)
+    root.flush(() => root.render(null))
+  })
+
+  test(`${renderer} keeps actions pending and reverts optimistic state when they settle`, async () => {
+    const container = memoryContainer()
+    const root = createRoot(container)
+    const reply = Promise.withResolvers<number>()
+    let send = () => {}
+    function Editor() {
+      const [value, action, acting] = useActionState(
+        async (before: number, amount: number) => before + amount + (await reply.promise),
+        2,
+      )
+      const [optimistic, setOptimistic] = useOptimistic(
+        value,
+        (current, amount: number) => current + amount,
+      )
+      const [pending, start] = useTransition()
+      const deferred = useDeferredValue(value, 0)
+      send = () =>
+        start(() => {
+          setOptimistic(3)
+          action(3)
+        })
+      return (
+        <p>{`${optimistic}:${pending || acting ? 'pending' : 'settled'}:${deferred}`}</p>
+      )
+    }
+    root.flush(() => root.render(<Editor />))
+    expect(textContent(container)).toBe('2:settled:0')
+    root.flush(send)
+    expect(textContent(container)).toContain('5:pending:')
+    const complete = new Promise<void>((resolve) => {
+      container.notify = () => {
+        if (textContent(container) === '9:settled:9') resolve()
+      }
+    })
+    reply.resolve(4)
+    await complete
+    container.notify = null
+    expect(textContent(container)).toBe('9:settled:9')
+    root.flush(() => root.render(null))
+  })
+
+  test(`${renderer} keeps external-store reads consistent when interrupting an explicit transition`, async () => {
+    const container = memoryContainer()
+    const root = createRoot(container)
+    let snapshot = 1
+    const listeners = new Set<() => void>()
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    }
+    const notify = () => {
+      for (const listener of listeners) listener()
+    }
+    let start = () => {}
+    let mutateOnRender = false
+    const commits: string[] = []
+    function Store() {
+      return <span>{useSyncExternalStore(subscribe, () => snapshot)}</span>
+    }
+    function Mutator({ phase }: { phase: string }) {
+      if (phase === 'next' && mutateOnRender) {
+        mutateOnRender = false
+        snapshot = 2
+      }
+      return <em>{phase}</em>
+    }
+    function Scene() {
+      const [phase, setPhase] = useState('initial')
+      start = () => startTransition(() => setPhase('next'))
+      return (
+        <main>
+          <Store />
+          <Mutator phase={phase} />
+          <Store />
+        </main>
+      )
+    }
+
+    root.flush(() => root.render(<Scene />))
+    root.flushEffects()
+    expect(textContent(container)).toBe('1initial1')
+
+    const settled = Promise.withResolvers<void>()
+    container.notify = () => {
+      const text = textContent(container)
+      commits.push(text)
+      if (text === '2next2') settled.resolve()
+    }
+    mutateOnRender = true
+    start()
+    await settled.promise
+    container.notify = null
+    for (const committed of commits) expect(committed[0]).toBe(committed.at(-1))
+    expect(textContent(container)).toBe('2next2')
+
+    const notified = Promise.withResolvers<void>()
+    container.notify = () => {
+      const text = textContent(container)
+      commits.push(text)
+      if (text === '3next3') notified.resolve()
+    }
+    startTransition(() => {
+      snapshot = 3
+      notify()
+    })
+    await notified.promise
+    container.notify = null
+    for (const committed of commits) expect(committed[0]).toBe(committed.at(-1))
+    expect(textContent(container)).toBe('3next3')
+    root.flush(() => root.render(null))
+    root.flushEffects()
+  })
+}
+
+test('One yields mid-transition, commits urgent input, and replays in update order', () => {
+  const container = memoryContainer()
+  const slices: Work[] = []
+  let budget = 0
+  const root = createOneRoot(container, {
+    schedule(work) {
+      slices.push(work)
+      return () => {
+        const index = slices.indexOf(work)
+        if (index !== -1) slices.splice(index, 1)
+      }
+    },
+    shouldYield: () => budget-- <= 0,
+  })
+
+  let set = (_update: (value: number) => number) => {}
+  const rendered: number[] = []
+  let renderCache: unknown[] = []
+  function Scene() {
+    const [value, update] = useState(1)
+    const cache = compilerCache(2)
+    if (cache[0] !== value) {
+      cache[0] = value
+      cache[1] = <h1>{value}</h1>
+    }
+    set = update
+    rendered.push(value)
+    renderCache = cache
+    const heading = cache[1]
+    if (!isValidElement(heading)) throw new Error('Missing cached heading')
+    return (
+      <main>
+        {heading}
+        {list(40)}
+      </main>
+    )
+  }
+
+  root.flush(() => root.render(<Scene />))
+  const heading = container.children[0]!.children[0]!
+  const commits = container.commits
+  const committedCache = renderCache
+  startTransition(() => set((value) => value + 10))
+  budget = 10
+  const remaining = slices.shift()!(false)
+  expect(remaining).toBeFunction()
+  expect(rendered).toEqual([1, 11])
+  expect(committedCache[0]).toBe(1)
+  expect(textContent(heading)).toBe('1')
+  expect(container.commits).toBe(commits)
+
+  root.flush(() => set((value) => value * 2))
+  expect(textContent(heading)).toBe('2')
+  expect(container.commits).toBe(commits + 1)
+  remaining?.(true)
+  expect(textContent(heading)).toBe('22')
+  expect(container.commits).toBe(commits + 2)
+  expect(rendered).toEqual([1, 11, 2, 22])
+  root.flush(() => root.render(null))
+})
+
+test('rolling telemetry with the dev menu closed traces no renders', () => {
+  const container = memoryContainer()
+  const traced = { commits: 0, interactionReads: 0 }
+  const renderer = createRenderer(memoryHost, {
+    scheduler: { schedule: () => () => {}, shouldYield: () => false },
+    diagnostics: {
+      active: renderDiagnosticsActive,
+      interactionActive() {
+        traced.interactionReads++
+        return false
+      },
+      commit() {
+        traced.commits++
+      },
+    },
+  })
+  const root = renderer.createRoot(container)
+  let increment = () => {}
+  function Counter() {
+    const [count, setCount] = useState(0)
+    increment = () => setCount((value) => value + 1)
+    return <output>{count}</output>
+  }
+
+  globalThis.__oneProfilerActive = 'telemetry'
+  try {
+    renderer.flushSync(() => root.render(<Counter />))
+    increment()
+    renderer.flushSyncWork()
+    expect(textContent(container)).toBe('1')
+    expect(traced).toEqual({ commits: 0, interactionReads: 0 })
+
+    globalThis.__oneProfilerActive = true
+    increment()
+    renderer.flushSyncWork()
+    expect(textContent(container)).toBe('2')
+    expect(traced).toEqual({ commits: 1, interactionReads: 1 })
+  } finally {
+    globalThis.__oneProfilerActive = undefined
+  }
+})
+
+test('One abandons detached host preparation when urgent input commits', () => {
+  const frames: FrameRequestCallback[] = []
+  const work: Work[] = []
+  const oldRaf = globalThis.requestAnimationFrame
+  let time = 0
+  const clock = spyOn(performance, 'now').mockImplementation(() => time)
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback)
+  try {
+    const container = memoryContainer()
+    const prepared: unknown[] = []
+    const discarded: unknown[] = []
+    const attached: unknown[] = []
+    let interrupt = true
+    const renderer = createRenderer(
+      {
+        ...memoryHost,
+        prepareInitialInstance: memoryHost.createInstance,
+        prepareDetachedTree(instance) {
+          return {
+            *prepare(): HostPreparation {
+              prepared.push(instance)
+              if (interrupt) time++
+              yield 'native'
+            },
+            discard() {
+              discarded.push(instance)
+            },
+          }
+        },
+      },
+      {
+        scheduler: {
+          schedule(task) {
+            work.push(task)
+            return () => {}
+          },
+          shouldYield: () => interrupt && prepared.length > 0,
+        },
+      },
+    )
+    const root = renderer.createRoot(container)
+    let setRows = (_value: boolean) => {}
+    let setTitle = (_value: string) => {}
+    let setVisible = (_value: boolean) => {}
+    function Screen() {
+      const [rows, updateRows] = useState(false)
+      const [title, updateTitle] = useState('ready')
+      const [visible, updateVisible] = useState(false)
+      setRows = updateRows
+      setTitle = updateTitle
+      setVisible = updateVisible
+      return (
+        <main>
+          <h1>{title}</h1>
+          {rows && (
+            <Activity mode={visible ? 'visible' : 'hidden'}>
+              <section
+                ref={(node) => {
+                  if (node) attached.push(node)
+                }}
+              >
+                <span>first</span>
+                <span>last</span>
+              </section>
+            </Activity>
+          )}
+        </main>
+      )
+    }
+    renderer.flushSync(() => root.render(<Screen />))
+    startTransition(() => setRows(true))
+    expect(work.shift()!(false)).toBeUndefined()
+    expect(frames).toHaveLength(1)
+    expect(prepared).toHaveLength(1)
+    expect(textContent(container)).toBe('ready')
+    expect(attached).toHaveLength(0)
+
+    renderer.flushSync(() => setTitle('input'))
+    expect(textContent(container)).toBe('input')
+    expect(attached).toHaveLength(0)
+    expect(discarded).toEqual([prepared[0]])
+
+    interrupt = false
+    frames.shift()!(0)
+    expect(work.shift()!(true)).toBeUndefined()
+    expect(prepared).toHaveLength(2)
+    expect(container.children[0]?.children[1]).toBeUndefined()
+    expect(frames).toHaveLength(1)
+    let task = work.shift()
+    while (task || frames.length) {
+      if (!task) frames.shift()!(0)
+      task = (task?.(true) || work.shift()) ?? undefined
+    }
+    expect(textContent(container)).toBe('input')
+    expect(attached).toHaveLength(0)
+    expect(container.children[0]?.children[1]).toBe(prepared[1])
+
+    renderer.flushSync(() => setVisible(true))
+    expect(textContent(container)).toBe('inputfirstlast')
+    expect(attached).toEqual([prepared[1]])
+  } finally {
+    clock.mockRestore()
+    globalThis.requestAnimationFrame = oldRaf
+  }
+})
+
+test('One discards a visible transition before publishing stale hosts', () => {
+  const frames: FrameRequestCallback[] = []
+  const work: Work[] = []
+  const clock = spyOn(performance, 'now').mockReturnValue(0)
+  const oldRaf = globalThis.requestAnimationFrame
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback)
+  try {
+    const container = memoryContainer()
+    const prepared: unknown[] = []
+    const discarded: unknown[] = []
+    const attached: unknown[] = []
+    const renderer = createRenderer(
+      {
+        ...memoryHost,
+        prepareInitialInstance: memoryHost.createInstance,
+        prepareDetachedTree(instance, _parent, kind) {
+          expect(kind).toBe('transition')
+          return {
+            *prepare(): HostPreparation {
+              prepared.push(instance)
+              yield 'native'
+            },
+            discard() {
+              discarded.push(instance)
+            },
+          }
+        },
+      },
+      {
+        scheduler: {
+          schedule(task) {
+            work.push(task)
+            return () => {}
+          },
+          shouldYield: () => prepared.length > 0 && !discarded.length,
+        },
+      },
+    )
+    const root = renderer.createRoot(container)
+    let setRows = (_value: boolean) => {}
+    let setTitle = (_value: string) => {}
+    function Screen() {
+      const [rows, updateRows] = useState(false)
+      const [title, updateTitle] = useState('ready')
+      setRows = updateRows
+      setTitle = updateTitle
+      return (
+        <main>
+          <h1>{title}</h1>
+          {rows && (
+            <section
+              ref={(node) => {
+                if (node) attached.push(node)
+              }}
+            >
+              first last
+            </section>
+          )}
+        </main>
+      )
+    }
+
+    renderer.flushSync(() => root.render(<Screen />))
+    startTransition(() => setRows(true))
+    let next = work.shift()!(false)
+    expect(prepared).toHaveLength(1)
+    expect(textContent(container)).toBe('ready')
+    expect(attached).toHaveLength(0)
+
+    renderer.flushSync(() => setTitle('input'))
+    expect(textContent(container)).toBe('input')
+    expect(discarded).toEqual([prepared[0]])
+    expect(attached).toHaveLength(0)
+
+    while (next || work.length || frames.length) {
+      const task = next || work.shift()
+      if (task) next = task(true)
+      else frames.shift()!(0)
+    }
+    expect(prepared).toHaveLength(2)
+    expect(textContent(container)).toBe('inputfirst last')
+    expect(attached).toEqual([prepared[1]])
+  } finally {
+    clock.mockRestore()
+    globalThis.requestAnimationFrame = oldRaf
+  }
+})
+
+test('One discards a superseded speculative row before publishing it', () => {
+  const frames: FrameRequestCallback[] = []
+  const work: Work[] = []
+  const oldRaf = globalThis.requestAnimationFrame
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback)
+  try {
+    const container = memoryContainer()
+    const prepared: unknown[] = []
+    const discarded: unknown[] = []
+    let current = true
+    const renderer = createRenderer(
+      {
+        ...memoryHost,
+        prepareInitialInstance: memoryHost.createInstance,
+        prepareDetachedTree(instance, parent, kind) {
+          if (!current) return
+          expect(kind).toBe('speculative-list-row')
+          expect(parent).toBe(container.children[0])
+          return {
+            *prepare() {
+              prepared.push(instance)
+              current = false
+              yield
+            },
+            isCurrent: () => current,
+            discard() {
+              discarded.push(instance)
+            },
+          }
+        },
+      },
+      {
+        scheduler: {
+          schedule(task) {
+            work.push(task)
+            return () => {}
+          },
+          shouldYield: () => false,
+        },
+      },
+    )
+    const root = renderer.createRoot(container)
+    let setRows = (_value: boolean) => {}
+    function List() {
+      const [rows, updateRows] = useState(false)
+      setRows = updateRows
+      return (
+        <main>
+          {rows && (
+            <section>
+              <span>row</span>
+            </section>
+          )}
+        </main>
+      )
+    }
+    renderer.flushSync(() => root.render(<List />))
+    const commits = container.commits
+    startListPreparation(() => setRows(true))
+    for (let turn = 0; turn < 30 && (work.length || frames.length); turn++) {
+      const task = work.shift()
+      if (task) {
+        const next = task(false)
+        if (next) work.unshift(next)
+      } else frames.shift()!(0)
+    }
+    expect(prepared).toHaveLength(1)
+    expect(discarded).toEqual(prepared)
+    expect(container.children[0]?.children[0]).not.toBe(prepared[0])
+    expect(textContent(container)).toBe('row')
+    expect(container.commits).toBe(commits + 1)
+  } finally {
+    globalThis.requestAnimationFrame = oldRaf
+  }
+})
+
+test('One yields between pending passive effects before rendering a transition', () => {
+  const container = memoryContainer()
+  const slices: Work[] = []
+  let outOfTime = true
+  const root = createOneRoot(container, {
+    schedule(work) {
+      slices.push(work)
+      return () => {
+        const index = slices.indexOf(work)
+        if (index !== -1) slices.splice(index, 1)
+      }
+    },
+    shouldYield: () => outOfTime,
+  })
+  const effects: number[] = []
+  function Row({ id }: { id: number }) {
+    useEffect(() => {
+      effects.push(id)
+    }, [id])
+    return null
+  }
+  function Scene() {
+    const [label, setLabel] = useState('before')
+    useLayoutEffect(() => {
+      startTransition(() => setLabel('after'))
+    }, [])
+    return (
+      <main>
+        {label}
+        <Row id={1} />
+        <Row id={2} />
+        <Row id={3} />
+      </main>
+    )
+  }
+
+  root.flush(() => root.render(<Scene />))
+  expect(slices).toHaveLength(2)
+  expect(effects).toEqual([])
+  const second = slices.shift()!(false)
+  expect(effects).toEqual([1])
+  expect(textContent(container)).toBe('before')
+  const third = second!(false)
+  expect(effects).toEqual([1, 2])
+  expect(textContent(container)).toBe('before')
+  outOfTime = false
+  third!(false)
+  expect(effects).toEqual([1, 2, 3])
+  expect(textContent(container)).toBe('after')
+  expect(slices).toHaveLength(0)
+  root.flush(() => root.render(null))
+})
+
+test('One restarts a pass when a child render changes an external store', () => {
+  const container = memoryContainer()
+  const root = createOneRoot(container)
+  const listeners = new Set<() => void>()
+  let snapshot = 0
+  let setChild = (_value: number) => {}
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+    }
+  }
+  function Child() {
+    const [value, set] = useState(0)
+    setChild = set
+    if (value === 1 && snapshot === 0) {
+      snapshot = 1
+      for (const listener of listeners) listener()
+    }
+    return <i>{value}</i>
+  }
+  const Reader = memo(function Reader() {
+    const value = useSyncExternalStore(subscribe, () => snapshot)
+    return (
+      <>
+        <span>{value}</span>
+        <Child />
+      </>
+    )
+  })
+  root.flush(() => root.render(<Reader />))
+  root.flushEffects()
+  root.flush(() => setChild(1))
+  expect(textContent(container)).toBe('11')
+  root.flush(() => root.render(null))
+})
+
+test('One batches live store writes on the concurrent root without tearing', () => {
+  const frames: FrameRequestCallback[] = []
+  const work: Work[] = []
+  const oldRaf = globalThis.requestAnimationFrame
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback)
+  let budget = Infinity
+  try {
+    const renderer = createRenderer(memoryHost, {
+      concurrentStoreUpdates: true,
+      scheduler: {
+        schedule(task) {
+          work.push(task)
+          return () => {
+            const index = work.indexOf(task)
+            if (index !== -1) work.splice(index, 1)
+          }
+        },
+        shouldYield: () => budget-- <= 0,
+      },
+    })
+    const container = memoryContainer()
+    const root = renderer.createRoot(container)
+    const commits: string[] = []
+    container.notify = () => {
+      commits.push(textContent(container))
+    }
+    let version = 0
+    const listeners = new Set<() => void>()
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    }
+    const read = () => version
+    function put(next: number) {
+      version = next
+      for (const listener of listeners) listener()
+    }
+    const Reader = memo(function Reader() {
+      return <span>{useSyncExternalStore(subscribe, read)}</span>
+    })
+    const first = <Reader />
+    let input = (_value: string) => {}
+    let mount = (_value: boolean) => {}
+    function Scene() {
+      const [show, setShow] = useState(false)
+      const [label, setLabel] = useState('initial')
+      mount = setShow
+      input = setLabel
+      return (
+        <section>
+          {first}
+          <em>{label}</em>
+          {show ? <Reader /> : null}
+        </section>
+      )
+    }
+    renderer.flushSync(() => root.render(<Scene />))
+    root.flushEffects()
+    expect(textContent(container)).toBe('0initial')
+    put(1)
+    put(2)
+    expect(frames.length).toBe(1)
+    renderer.flushSyncWork()
+    expect(textContent(container)).toBe('0initial')
+    frames.shift()!(0)
+    work.shift()!(false)
+    budget = 4
+    const remaining = work.shift()!(false)
+    expect(remaining).toBeFunction()
+    renderer.flushSync(() => input('input'))
+    expect(textContent(container)).toBe('0input')
+    remaining?.(true)
+    expect(textContent(container)).toBe('2input')
+
+    put(3)
+    renderer.flushSync(() => mount(true))
+    expect(commits).toEqual(['0initial', '0input', '2input', '3input3'])
+  } finally {
+    globalThis.requestAnimationFrame = oldRaf
+  }
+})
+
+test('One commits an urgent update when a store read differs outside render', () => {
+  const work: Work[] = []
+  const renderer = createRenderer(memoryHost, {
+    concurrentStoreUpdates: true,
+    scheduler: {
+      schedule(task) {
+        work.push(task)
+        return () => {
+          const index = work.indexOf(task)
+          if (index !== -1) work.splice(index, 1)
+        }
+      },
+      shouldYield: () => false,
+    },
+  })
+  const container = memoryContainer()
+  const root = renderer.createRoot(container)
+  let snapshot: { clips: string[] } = { clips: [] }
+  const listeners = new Set<() => void>()
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+    }
+  }
+  // valtio's useSnapshot: outside render it keeps the committed snapshot while
+  // the keys the component read are unchanged, and only a layout effect advances it
+  function useSnapshot() {
+    const last = useRef<typeof snapshot | undefined>(undefined)
+    let inRender = true
+    const value = useSyncExternalStore(subscribe, () =>
+      !inRender && last.current && last.current.clips.length === snapshot.clips.length
+        ? last.current
+        : snapshot,
+    )
+    inRender = false
+    useLayoutEffect(() => {
+      last.current = value
+    })
+    return value
+  }
+  let renders = 0
+  let open = () => {}
+  function Library() {
+    if (++renders > 20) throw new Error('render loop')
+    const { clips } = useSnapshot()
+    const [shown, setShown] = useState(false)
+    open = () => setShown(true)
+    return <span>{`${shown ? 'ready' : 'open'} ${clips.length}`}</span>
+  }
+  renderer.flushSync(() => root.render(<Library />))
+  root.flushEffects()
+  snapshot = { clips: [] }
+  for (const listener of listeners) listener()
+  renders = 0
+  renderer.flushSync(() => open())
+  expect(textContent(container)).toBe('ready 0')
+  expect(renders).toBeLessThan(4)
+})
+
+test('One publishes a layout effect store write across roots before the next frame', async () => {
+  const frames: FrameRequestCallback[] = []
+  const work: Work[] = []
+  const oldRaf = globalThis.requestAnimationFrame
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback)
+  try {
+    const renderer = createRenderer(memoryHost, {
+      concurrentStoreUpdates: true,
+      scheduler: {
+        schedule(task) {
+          work.push(task)
+          return () => {
+            const index = work.indexOf(task)
+            if (index !== -1) work.splice(index, 1)
+          }
+        },
+        shouldYield: () => false,
+      },
+    })
+    const container = memoryContainer()
+    const root = renderer.createRoot(container)
+    const otherContainer = memoryContainer()
+    const otherRoot = renderer.createRoot(otherContainer)
+    let version = 0
+    const listeners = new Set<() => void>()
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    }
+    const Reader = memo(function Reader() {
+      return <span>{useSyncExternalStore(subscribe, () => version)}</span>
+    })
+    let select = (_value: number) => {}
+    function Writer() {
+      const [selected, setSelected] = useState(0)
+      select = setSelected
+      useLayoutEffect(() => {
+        version = selected
+        for (const listener of listeners) listener()
+      }, [selected])
+      return <em>{selected}</em>
+    }
+    renderer.flushSync(() => {
+      otherRoot.render(<Reader />)
+      root.render(
+        <section>
+          <Reader />
+          <Writer />
+        </section>,
+      )
+    })
+    root.flushEffects()
+    otherRoot.flushEffects()
+    expect(textContent(container)).toBe('00')
+    expect(textContent(otherContainer)).toBe('0')
+    startTransition(() => select(1))
+    while (work.length) work.shift()!(false)
+    await Promise.resolve()
+    expect(textContent(container)).toBe('11')
+    expect(textContent(otherContainer)).toBe('1')
+    expect(frames.length).toBe(0)
+  } finally {
+    globalThis.requestAnimationFrame = oldRaf
+  }
+})
+
+test('One resumes a new Suspense boundary when its lazy import resolves before commit', async () => {
+  const work = new Set<Work>()
+  let shouldYield = false
+  const lazyModule = Promise.withResolvers<{ default: () => ReactNode }>()
+  const Deferred = lazy(() => {
+    shouldYield = true
+    return lazyModule.promise
+  })
+  const container = memoryContainer()
+  const renderer = createRenderer(memoryHost, {
+    scheduler: {
+      schedule(task) {
+        work.add(task)
+        return () => {
+          work.delete(task)
+        }
+      },
+      shouldYield: () => shouldYield,
+    },
+  })
+  const root = renderer.createRoot(container)
+  renderer.flushSync(() => root.render(<span>home</span>))
+  startTransition(() =>
+    root.render(
+      <Suspense fallback={<span>waiting</span>}>
+        <Deferred />
+      </Suspense>,
+    ),
+  )
+  const [first] = work
+  if (!first) throw new Error('expected a scheduled transition')
+  work.delete(first)
+  const continuation = first(false)
+  expect(shouldYield).toBe(true)
+  expect(textContent(container)).toBe('home')
+  if (!continuation) throw new Error('expected the transition to yield')
+  work.add(continuation)
+
+  lazyModule.resolve({ default: () => <span>ready</span> })
+  await lazyModule.promise
+  shouldYield = false
+  for (const task of [...work]) {
+    work.delete(task)
+    const next = task(false)
+    if (next) work.add(next)
+  }
+  expect(textContent(container)).toBe('ready')
+  expect(work.size).toBe(0)
+})
+
+test('One publishes store peers through a suspended store update', async () => {
+  const frames: FrameRequestCallback[] = []
+  const work = new Set<Work>()
+  const oldRaf = globalThis.requestAnimationFrame
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback)
+  try {
+    const container = memoryContainer()
+    const renderer = createRenderer(memoryHost, {
+      concurrentStoreUpdates: true,
+      scheduler: {
+        schedule(task) {
+          work.add(task)
+          return () => {
+            work.delete(task)
+          }
+        },
+        shouldYield: () => false,
+      },
+    })
+    const root = renderer.createRoot(container)
+    function store() {
+      let version = 0
+      const listeners = new Set<() => void>()
+      return {
+        read: () => version,
+        subscribe(listener: () => void) {
+          listeners.add(listener)
+          return () => {
+            listeners.delete(listener)
+          }
+        },
+        put(next: number) {
+          version = next
+          for (const listener of listeners) listener()
+        },
+      }
+    }
+    const shared = store()
+    const independent = store()
+    const loaded = Promise.withResolvers<void>()
+    const navigated = Promise.withResolvers<void>()
+    let attempts = 0
+    let input = (_value: string) => {}
+    let navigate = () => {}
+    let showDetails = () => {}
+    function SlowReader() {
+      const [detail, setDetail] = useState(false)
+      showDetails = () => startTransition(() => setDetail(true))
+      const version = useSyncExternalStore(shared.subscribe, shared.read)
+      if (version === 2) {
+        attempts++
+        use(loaded.promise)
+      }
+      return (
+        <span>
+          slow:{version} {detail ? 'details ' : ''}
+        </span>
+      )
+    }
+    function SharedReader() {
+      return (
+        <span>shared:{useSyncExternalStore(shared.subscribe, () => shared.read())} </span>
+      )
+    }
+    function IndependentReader() {
+      return (
+        <span>
+          other:{useSyncExternalStore(independent.subscribe, independent.read)}{' '}
+        </span>
+      )
+    }
+    function Route() {
+      const [next, setNext] = useState(false)
+      navigate = () => startTransition(() => setNext(true))
+      if (next) use(navigated.promise)
+      return <span>{next ? 'next' : 'route'} </span>
+    }
+    function Input() {
+      const [value, setValue] = useState('empty')
+      input = setValue
+      return <span>{value}</span>
+    }
+    function drain() {
+      for (const frame of frames.splice(0)) frame(0)
+      for (let turn = 0; work.size && turn < 10; turn++) {
+        for (const task of [...work]) {
+          work.delete(task)
+          const next = task(false)
+          if (next) work.add(next)
+        }
+      }
+      expect(work.size).toBe(0)
+    }
+    renderer.flushSync(() =>
+      root.render(
+        <main>
+          <Suspense fallback={<span>loading </span>}>
+            <SlowReader />
+          </Suspense>
+          <SharedReader />
+          <IndependentReader />
+          <Suspense fallback={<span>navigating </span>}>
+            <Route />
+          </Suspense>
+          <Input />
+        </main>,
+      ),
+    )
+    root.flushEffects()
+    const commits: string[] = [textContent(container)]
+    container.notify = () => {
+      commits.push(textContent(container))
+    }
+
+    navigate()
+    shared.put(2)
+    independent.put(2)
+    runWithInput(() => input('draft'))
+    renderer.flushSyncWork()
+    expect(textContent(container)).toBe('slow:0 shared:0 other:0 route draft')
+    drain()
+    expect(textContent(container)).toBe('loading shared:2 other:2 route draft')
+    expect(attempts).toBeGreaterThan(0)
+    const suspendedAttempts = attempts
+
+    independent.put(3)
+    drain()
+    expect(textContent(container)).toBe('loading shared:2 other:3 route draft')
+    expect(attempts).toBe(suspendedAttempts)
+
+    navigated.resolve()
+    await navigated.promise
+    drain()
+    expect(textContent(container)).toBe('loading shared:2 other:3 next draft')
+    showDetails()
+    drain()
+    expect(textContent(container)).toBe('loading shared:2 other:3 next draft')
+
+    shared.put(3)
+    loaded.resolve()
+    await loaded.promise
+    drain()
+    expect(textContent(container)).toBe('slow:3 details shared:3 other:3 next draft')
+    for (const commit of commits) {
+      expect(commit).not.toContain('navigating')
+      if (commit.startsWith('slow:'))
+        expect(commit).toMatch(/^slow:(\d+) (?:details )?shared:\1 /)
+    }
+  } finally {
+    globalThis.requestAnimationFrame = oldRaf
+  }
+})
+
+test('One attributes urgent updates, explicit transitions, and store consistency', () => {
+  const container = memoryContainer()
+  const tasks = new Set<Work>()
+  const calls: Array<{ op: string; payload: unknown }> = []
+  let active = true
+  let interacting = false
+  const renderer = createRenderer(memoryHost, {
+    scheduler: {
+      schedule(work) {
+        tasks.add(work)
+        return () => {
+          tasks.delete(work)
+        }
+      },
+      shouldYield: () => false,
+    },
+    diagnostics: {
+      active: () => active,
+      interactionActive: () => interacting,
+      highlightsEnabled: () => true,
+      highlightNodeId(node) {
+        if (node.parent && typeof node.props.nodeId === 'number') return node.props.nodeId
+      },
+      commit(host, renders, highlights) {
+        recordDevRenders(renders, interacting)
+        calls.push({
+          op: 'commit',
+          payload: {
+            commit: host.commits,
+            components: summarizeComponentRenders(renders, true),
+          },
+        })
+        if (highlights.length) calls.push({ op: 'renderHighlights', payload: highlights })
+      },
+    },
+  })
+  const root = renderer.createRoot(container)
+  const context = createContext(0)
+  const readerId = 4_294_967_300
+  let setCount = (_value: number) => {}
+  let increment = () => {}
+  let snapshot = 0
+  let mutateStoreInTransition = false
+  let notify = () => {}
+  const subscribe = (listener: () => void) => {
+    notify = listener
+    return () => {
+      notify = () => {}
+    }
+  }
+  const Reader = memo(function Reader() {
+    const count = useContext(context)
+    if (count === 1) {
+      const end = performance.now() + 5
+      while (performance.now() < end) {}
+    }
+    return <output {...{ nodeId: readerId }}>{count}</output>
+  })
+  const Row = memo(function Row({ id }: { id: number }) {
+    return <i {...{ nodeId: id }} />
+  })
+  function Rows() {
+    return [<Row key="a" id={8} />, <Row key="b" id={9} />]
+  }
+  function Store() {
+    const value = useSyncExternalStore(subscribe, () => snapshot)
+    return <span {...{ nodeId: 7 }}>{value}</span>
+  }
+  function StoreMutator({ total }: { total: number }) {
+    if (total === 3 && mutateStoreInTransition) {
+      mutateStoreInTransition = false
+      snapshot = 6
+    }
+    return null
+  }
+  function Scene() {
+    const [count, set] = useState(0)
+    const [total, dispatch] = useReducer((value: number) => value + 1, 0)
+    const [layout, setLayout] = useState(0)
+    setCount = set
+    increment = dispatch
+    useLayoutEffect(() => {
+      if (count === 2) setLayout(2)
+    }, [count])
+    return (
+      <main {...{ nodeId: 6 }}>
+        <context.Provider value={count}>
+          <Reader />
+        </context.Provider>
+        <Store />
+        <StoreMutator total={total} />
+        <Rows />
+        {total}:{layout}
+      </main>
+    )
+  }
+
+  const runTasks = () => {
+    for (const task of [...tasks]) {
+      tasks.delete(task)
+      const continuation = task(true)
+      if (continuation) tasks.add(continuation)
+    }
+  }
+  const expectSample = (name: string, sample: object) => {
+    expect(calls).toContainEqual(
+      expect.objectContaining({
+        op: 'commit',
+        payload: expect.objectContaining({
+          components: expect.arrayContaining([
+            expect.objectContaining({
+              name,
+              count: 1,
+              durationMs: expect.any(Number),
+              samples: [expect.objectContaining(sample)],
+            }),
+          ]),
+        }),
+      }),
+    )
+  }
+  const expectHighlight = (
+    nodeId: number,
+    kind: string,
+    label: string,
+    container = expect.any(Boolean),
+  ) => {
+    expect(calls).toContainEqual({
+      op: 'renderHighlights',
+      payload: expect.arrayContaining([
+        expect.objectContaining({
+          nodeId,
+          kind,
+          label,
+          container,
+          ms: expect.any(Number),
+        }),
+      ]),
+    })
+  }
+  const highlightedNodes = () =>
+    calls.flatMap(({ op, payload }) =>
+      op === 'renderHighlights' && Array.isArray(payload)
+        ? payload.map((highlight) => highlight.nodeId)
+        : [],
+    )
+
+  setDevRenderCapture(true)
+  try {
+    renderer.flushSync(() => root.render(<Scene />))
+    root.flushEffects()
+    expect(textContent(container)).toBe('000:0')
+    expectSample('Scene', { lane: 'Urgent', trigger: 'root.render' })
+    calls.length = 0
+
+    increment()
+    renderer.flushSyncWork()
+    expect(textContent(container)).toBe('001:0')
+    expectSample('Scene', { lane: 'Urgent', hook: 'useReducer', trigger: 'update' })
+    // Reader and both rows bailed out: Scene's box flashes as a container and
+    // the rows Rows rendered around stay dark
+    expectHighlight(6, 'sync', 'Scene', true)
+    expect(highlightedNodes()).not.toContain(readerId)
+    expect(highlightedNodes()).not.toContain(8)
+    expect(highlightedNodes()).not.toContain(9)
+    calls.length = 0
+
+    startTransition(() => {
+      snapshot = 5
+      notify()
+    })
+    renderer.flushSyncWork()
+    expect(textContent(container)).toBe('051:0')
+    expectSample('Store', {
+      lane: 'Urgent',
+      hook: 'useSyncExternalStore',
+      trigger: 'update',
+    })
+    expectHighlight(7, 'sync', 'Store', false)
+    calls.length = 0
+
+    startTransition(increment)
+    renderer.flushSyncWork()
+    expect(textContent(container)).toBe('051:0')
+    expect(calls).toEqual([])
+    runTasks()
+    expect(textContent(container)).toBe('052:0')
+    expectSample('Scene', { lane: 'Transition', hook: 'useReducer', trigger: 'update' })
+    expectHighlight(6, 'transition', 'Scene')
+    calls.length = 0
+
+    interacting = true
+    startTransition(() => setCount(1))
+    interacting = false
+    renderer.flushSyncWork()
+    expect(textContent(container)).toBe('052:0')
+    runTasks()
+    expect(textContent(container)).toBe('152:0')
+    expectSample('Scene', { lane: 'Transition', hook: 'useState', interaction: true })
+    expectSample('Reader', { lane: 'Transition', hook: 'useContext', interaction: true })
+    expectHighlight(readerId, 'slow', 'Reader')
+    calls.length = 0
+
+    mutateStoreInTransition = true
+    startTransition(increment)
+    runTasks()
+    expect(textContent(container)).toBe('152:0')
+    renderer.flushSyncWork()
+    expect(textContent(container)).toBe('162:0')
+    expectSample('Store', {
+      lane: 'Urgent',
+      hook: 'useSyncExternalStore',
+      trigger: 'store consistency',
+    })
+    expectHighlight(7, 'sync', 'Store')
+    calls.length = 0
+    runTasks()
+    expect(textContent(container)).toBe('163:0')
+    expectSample('Scene', { lane: 'Transition', hook: 'useReducer', trigger: 'update' })
+    calls.length = 0
+
+    runWithInput(() => setCount(2))
+    renderer.flushSyncWork()
+    expect(textContent(container)).toBe('263:2')
+    expectSample('Scene', { lane: 'Urgent', hook: 'useState', trigger: 'input' })
+    expectSample('Scene', {
+      lane: 'Urgent',
+      hook: 'useState',
+      trigger: 'useLayoutEffect',
+    })
+    expectHighlight(6, 'sync', 'Scene')
+    expect(recentDevRenders()).toContainEqual(
+      expect.objectContaining({
+        name: 'Reader',
+        hook: 'useContext',
+        kind: 'slow',
+        count: 1,
+        duringInteraction: true,
+      }),
+    )
+    clearDevRenders()
+    expect(recentDevRenders()).toEqual([])
+    calls.length = 0
+
+    renderer.flushSync(increment)
+    expect(textContent(container)).toBe('264:2')
+    expectSample('Scene', { lane: 'Urgent', hook: 'useReducer', trigger: 'flushSync' })
+    calls.length = 0
+    active = false
+    renderer.flushSync(increment)
+    expect(textContent(container)).toBe('265:2')
+    expect(calls).toEqual([])
+  } finally {
+    setDevRenderCapture(false)
+    clearDevRenders()
+    renderer.flushSync(() => root.render(null))
+    root.flushEffects()
+  }
+})
+
+test('One does not mark fibers mounted or strand refs when resetAfterCommit throws', () => {
+  const container = memoryContainer()
+  const errors: string[] = []
+  let failFlush = true
+  let trigger: (next: number) => void = () => {}
+  const renderer = createRenderer(
+    {
+      ...memoryHost,
+      resetAfterCommit(target) {
+        memoryHost.resetAfterCommit(target)
+        if (failFlush) {
+          failFlush = false
+          throw new TypeError('native flush failed')
+        }
+      },
+    },
+    {
+      scheduler: {
+        schedule: (work) => {
+          queueMicrotask(() => work(false))
+          return () => {}
+        },
+        shouldYield: () => false,
+      },
+      onUncaughtError: (error) => errors.push(String(error)),
+    },
+  )
+  function Box(props: { ref: RefObject<HTMLDivElement | null> }) {
+    return <div ref={props.ref} />
+  }
+  function SafeArea() {
+    const ref = useRef<HTMLDivElement | null>(null)
+    const [, setCount] = useState(0)
+    trigger = setCount
+    useLayoutEffect(() => {
+      if (!ref.current) throw new Error('missing host ref')
+    }, [])
+    const memoBox = useRef<ReactNode>(null)
+    memoBox.current ??= <Box ref={ref} />
+    return memoBox.current
+  }
+
+  const root = renderer.createRoot(container)
+  renderer.flushSync(() => root.render(<SafeArea />))
+  expect(errors).toEqual(['TypeError: native flush failed'])
+  renderer.flushSync(() => trigger(1))
+  expect(errors).toEqual(['TypeError: native flush failed'])
+  renderer.flushSync(() => root.render(<SafeArea />))
+  expect(errors).toEqual(['TypeError: native flush failed'])
+})
+
+test('One schedules background state after a host frame and commits input first', async () => {
+  const container = memoryContainer()
+  const frames: (() => void)[] = []
+  const tasks: Work[] = []
+  const renderer = createRenderer(memoryHost, {
+    scheduler: {
+      schedule(work) {
+        tasks.push(work)
+        return () => {}
+      },
+      shouldYield: () => false,
+    },
+  })
+  const root = renderer.createRoot(container, null, (frame) => frames.push(frame))
+  let update: ((suffix: string) => void) | undefined
+  function Scene() {
+    const [text, setText] = useState('')
+    update = (suffix) => setText((previous) => previous + suffix)
+    return <span>{text}</span>
+  }
+  renderer.flushSync(() => root.render(<Scene />))
+  update!('a')
+  update!('b')
+  await Promise.resolve()
+  expect(textContent(container)).toBe('')
+  expect(frames).toHaveLength(1)
+  expect(tasks).toHaveLength(0)
+
+  runWithInput(() => update!('c'))
+  renderer.flushSyncWork()
+  expect(textContent(container)).toBe('c')
+  renderer.flushSync(() => update!('d'))
+  expect(textContent(container)).toBe('cd')
+
+  frames.shift()!()
+  expect(textContent(container)).toBe('cd')
+  tasks.shift()!(false)
+  expect(textContent(container)).toBe('abcd')
+})
+
+test('One diagnostics report reparented subtrees at the highest ancestor without flagging normal commits', () => {
+  const container = memoryContainer()
+  const commits: ReturnType<typeof summarizeComponentRenders>[] = []
+  const renderer = createRenderer(memoryHost, {
+    scheduler: {
+      schedule: (work) => {
+        queueMicrotask(() => work(false))
+        return () => {}
+      },
+      shouldYield: () => false,
+    },
+    diagnostics: {
+      active: () => true,
+      interactionActive: () => false,
+      commit(_host, renders) {
+        commits.push(summarizeComponentRenders(renders, true))
+      },
+    },
+  })
+  function Leaf({ label }: { label: string }) {
+    return <span>{label}</span>
+  }
+  function Section({ label }: { label: string }) {
+    return (
+      <section>
+        <Leaf label={label} />
+      </section>
+    )
+  }
+  function App({
+    sectionKey,
+    wrapped,
+    label,
+    show = true,
+  }: {
+    sectionKey: string
+    wrapped: boolean
+    label: string
+    show?: boolean
+  }) {
+    if (!show) return null
+    const content = <Section key={sectionKey} label={label} />
+    return wrapped ? <div>{content}</div> : content
+  }
+
+  const root = renderer.createRoot(container)
+  // initial mount: no reparenting
+  renderer.flushSync(() => root.render(<App sectionKey="a" wrapped={false} label="v1" />))
+  expect(commits.at(-1)?.filter((c) => c.reparented)).toEqual([])
+
+  // ordinary update: no reparenting
+  renderer.flushSync(() => root.render(<App sectionKey="a" wrapped={false} label="v2" />))
+  expect(commits.at(-1)?.filter((c) => c.reparented)).toEqual([])
+
+  // key change on Section: rolled up to Section (subtree=2), Leaf not duplicated
+  renderer.flushSync(() => root.render(<App sectionKey="b" wrapped={false} label="v2" />))
+  expect(
+    commits
+      .at(-1)
+      ?.filter((c) => c.reparented)
+      .map((c) => ({ name: c.name, reparented: c.reparented })),
+  ).toEqual([
+    {
+      name: 'Section',
+      reparented: {
+        count: 1,
+        maxSubtree: 2,
+        keyChanged: true,
+        previousParent: 'App',
+        nextParent: 'App',
+      },
+    },
+  ])
+
+  // wrapper change (App -> div): rolled up to Section (subtree=2)
+  renderer.flushSync(() => root.render(<App sectionKey="b" wrapped={true} label="v2" />))
+  expect(
+    commits
+      .at(-1)
+      ?.filter((c) => c.reparented)
+      .map((c) => ({ name: c.name, reparented: c.reparented })),
+  ).toEqual([
+    {
+      name: 'Section',
+      reparented: {
+        count: 1,
+        maxSubtree: 2,
+        keyChanged: false,
+        previousParent: 'App',
+        nextParent: 'div',
+      },
+    },
+  ])
+
+  // clean unmount: no reparenting
+  renderer.flushSync(() =>
+    root.render(<App sectionKey="b" wrapped={true} label="v2" show={false} />),
+  )
+  expect(commits.at(-1)?.filter((c) => c.reparented)).toEqual([])
+})
+
+test('One keeps its measured frame interval across idle gaps and commits once native preparation finishes', () => {
+  const frames: FrameRequestCallback[] = []
+  const work: Work[] = []
+  let now = 1000
+  const clock = spyOn(performance, 'now').mockImplementation(() => now)
+  const oldRaf = globalThis.requestAnimationFrame
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback)
+  try {
+    const container = memoryContainer()
+    let nativeSteps = 0
+    const renderer = createRenderer(
+      {
+        ...memoryHost,
+        prepareInitialInstance: memoryHost.createInstance,
+        prepareDetachedTree() {
+          return {
+            *prepare(): HostPreparation {
+              // 3 native steps of 3 ms each: fills one 16 ms frame (13 ms budget) once
+              // the display interval is known, then finishes with no extra native work.
+              for (let i = 0; i < 3; i++) {
+                nativeSteps++
+                now += 3
+                yield 'native'
+              }
+            },
+            discard() {},
+          }
+        },
+      },
+      {
+        scheduler: {
+          schedule(task) {
+            work.push(task)
+            return () => {}
+          },
+          shouldYield: () => false,
+        },
+      },
+    )
+    const root = renderer.createRoot(container)
+    let setPage = (_value: string) => {}
+    function App() {
+      const [page, updatePage] = useState('home')
+      setPage = updatePage
+      return (
+        <main>
+          <section key={page}>{page}</section>
+        </main>
+      )
+    }
+    renderer.flushSync(() => root.render(<App />))
+
+    // first transition measures the 16 ms frame interval across consecutive resumes.
+    startTransition(() => setPage('a'))
+    while (work.length || frames.length) {
+      const task = work.shift()
+      if (task) task(false)
+      else {
+        now += 16
+        frames.shift()!(now)
+      }
+    }
+    expect(textContent(container)).toBe('a')
+
+    // after a 5 s idle gap, the next transition should keep the 16 ms budget on its first
+    // resumed slice (running all remaining native steps in one frame) and commit immediately
+    // on the next frame without yielding an extra empty frame.
+    now += 5000
+    nativeSteps = 0
+    let resumeFrames = 0
+    startTransition(() => setPage('b'))
+    work.shift()!(false) // initial 2 ms slice runs step 1 (3 ms) and yields
+    expect(nativeSteps).toBe(1)
+    expect(frames).toHaveLength(1)
+
+    now += 16
+    resumeFrames++
+    frames.shift()!(now)
+    work.shift()!(false) // first resumed slice has 13 ms budget: runs steps 2 & 3, finishes, yields once
+    expect(nativeSteps).toBe(3)
+    expect(textContent(container)).toBe('a')
+    expect(frames).toHaveLength(1)
+
+    now += 16
+    resumeFrames++
+    frames.shift()!(now)
+    work.shift()!(false) // preparation is already done with no native work this slice -> commits immediately
+    expect(textContent(container)).toBe('b')
+    expect(frames).toHaveLength(0)
+    expect(resumeFrames).toBe(2)
+  } finally {
+    clock.mockRestore()
+    globalThis.requestAnimationFrame = oldRaf
+  }
+})

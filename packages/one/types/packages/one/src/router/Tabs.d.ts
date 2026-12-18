@@ -1,3 +1,4 @@
+import { type ReactNode } from 'react';
 import { type Location, type Navigation } from "./navigation.js";
 import { type ScreenSet } from "./routeRenderContext.js";
 import { Protected, Screen, type LayoutNavigatorProps, type ScreenEntry } from "./Stack.js";
@@ -16,10 +17,16 @@ export interface TabsHostProps extends ScreenSet {
     dismissAdopted?(tabName: string, targetScreenKey: string, completedNatively: boolean): void;
     tabsLayoutFile?: string;
     onTabPress?(name: string): boolean;
+    tabBar?: ReactNode;
+}
+export interface TabBarRenderProps {
+    selectedTab: string;
+    selectTab(name: string): void;
 }
 interface TabsLayoutProps extends LayoutNavigatorProps {
     compactTabNames?: readonly string[];
     onNativeHandle?: NativeHandleCallback<UITabBarController>;
+    tabBar?(props: TabBarRenderProps): ReactNode;
 }
 export { TabsHostContext } from "./tabsHostContext.js";
 export declare function useVisitedScreens(value: ScreenSet | undefined, web?: boolean): ScreenEntry[];
@@ -33,7 +40,7 @@ export declare function useTabLayout(props: LayoutNavigatorProps, native?: boole
         latest: Map<string, StackFrame>;
         tabForLocation: (location: Location) => string | undefined;
     } | null;
-    custom: import("react").ReactNode[];
+    custom: ReactNode[];
     navigation: Navigation;
     layout: RouteModule | undefined;
 };

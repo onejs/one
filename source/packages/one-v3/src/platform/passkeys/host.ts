@@ -27,10 +27,12 @@ function credential(json: string): Omit<PasskeyRegistration, 'response'> & {
     !isRecord(value.clientExtensionResults)
   )
     throw new Error('The OS returned an invalid passkey credential')
+  const { authenticatorAttachment } = value
   return {
     id: value.id,
     rawId: value.rawId,
     type: value.type,
+    ...(typeof authenticatorAttachment === 'string' ? { authenticatorAttachment } : {}),
     clientExtensionResults: value.clientExtensionResults,
     response: { ...value.response, clientDataJSON: value.response.clientDataJSON },
   }

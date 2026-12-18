@@ -732,6 +732,7 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   std::unordered_map<peach_node, id<PeachContainer>> _containers;
   NSHashTable<id<PeachBoundContainerValues>>* _boundValueContainers;
   NSHashTable<PeachSwiftUI*>* _glassControls;
+  NSHashTable<PeachReservedRegions*>* _reservedRegions;
   NSMutableDictionary<NSNumber*, UIToolTipInteraction*>* _tooltips;
   NSMutableDictionary<NSNumber*, PeachNativeHandleSlot*>* _nativeHandles;
   NSMutableSet<NSNumber*>* _cssColoredControls;
@@ -1786,7 +1787,11 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
 }
 
 - (void)markBackdropDirtyInView:(UIView*)view {
-  if (!_updating && view.window) [_gpu refreshShaderVisibilityInView:view];
+  if (!_updating && view.window) {
+    for (PeachReservedRegions* regions in _reservedRegions)
+      if ([regions isDescendantOfView:view]) [regions setNeedsLayout];
+    [_gpu refreshShaderVisibilityInView:view];
+  }
   if (_glassControls.count && !_updating && view.window) [self refreshGlassVisibilityForLayer:view.layer];
   if (!_gpu.hasBackdropShaders || !view || !view.window) return;
   const CGRect inWindow = [view.window convertRect:view.bounds fromView:view];
@@ -1982,6 +1987,8 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
     if (!regions) {
       regions = [PeachReservedRegions new];
       [self nativeView:node view:regions];
+      if (!_reservedRegions) _reservedRegions = NSHashTable.weakObjectsHashTable;
+      [_reservedRegions addObject:regions];
     }
     regions.emit = emit;
     return;
@@ -3730,7 +3737,6 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         PeachTableListDisableSafeAreaIsolationForView(native);
       }
       if (!CGRectEqualToRect(native.frame, view.bounds)) native.frame = view.bounds;
-      if ([native isKindOfClass:PeachReservedRegions.class]) [native setNeedsLayout];
       if (native.clipsToBounds) {
         native.layer.cornerRadius = backing.cornerRadius;
         native.layer.cornerCurve = backing.cornerCurve;
@@ -5505,6 +5511,8 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   if (valueStatus != PEACH_OK) return valueStatus;
   [self announceChangedLiveRegions];
   if (!paintOnly) {
+    // an ancestor can move a provider in window coordinates without changing its local bounds.
+    for (PeachReservedRegions* regions in _reservedRegions) [regions setNeedsLayout];
     [self refreshGlassVisibilityForLayer:nil];
   } else if (_glassControls.count && changes.nodes.size() == 1) {
     if (CALayer* layer = _mounted.layer(changes.nodes.front()).backing) [self refreshGlassVisibilityForLayer:layer];

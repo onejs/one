@@ -5,7 +5,7 @@ import {
   maybeUnpackValue,
   type GestureSharedValue,
 } from './gesture-handler-values'
-export { GestureDetector } from './gesture-handler'
+export * from './gesture-handler'
 
 type Dynamic<T> = T | GestureSharedValue<T>
 type Offsets = Dynamic<number | readonly [Dynamic<number>, Dynamic<number>]>
@@ -16,7 +16,17 @@ function offsets(value: Offsets): number | readonly [number, number] {
     : [maybeUnpackValue(range[0]), maybeUnpackValue(range[1])]
 }
 type Callback = Parameters<GestureBuilder['onStart']>[0]
+type TouchCallback = Parameters<GestureBuilder['onTouchesDown']>[0]
+type Factory = () => GestureBuilder
 type Config = {
+  manualActivation?: Dynamic<boolean>
+  activateAfterLongPress?: Dynamic<number>
+  shouldActivateOnStart?: Dynamic<boolean>
+  disallowInterruption?: Dynamic<boolean>
+  onTouchesDown?: TouchCallback
+  onTouchesMove?: TouchCallback
+  onTouchesUp?: TouchCallback
+  onTouchesCancel?: TouchCallback
   enabled?: Dynamic<boolean>
   shouldCancelWhenOutside?: Dynamic<boolean>
   cancelsTouchesInView?: Dynamic<boolean>
@@ -47,8 +57,16 @@ let nextListener = 1
 function allocateListener() {
   return nextListener++
 }
-function configure(builder: GestureBuilder, config: Config, pan: boolean) {
-  const next = pan ? Gesture.Pan() : Gesture.Tap()
+function configure(builder: GestureBuilder, config: Config, create: Factory) {
+  const next = create()
+  if (config.manualActivation !== undefined)
+    next.manualActivation(maybeUnpackValue(config.manualActivation))
+  if (config.activateAfterLongPress !== undefined)
+    next.activateAfterLongPress(maybeUnpackValue(config.activateAfterLongPress))
+  if (config.shouldActivateOnStart !== undefined)
+    next.shouldActivateOnStart(maybeUnpackValue(config.shouldActivateOnStart))
+  if (config.disallowInterruption !== undefined)
+    next.disallowInterruption(maybeUnpackValue(config.disallowInterruption))
   if (config.enabled !== undefined) next.enabled(maybeUnpackValue(config.enabled))
   if (config.shouldCancelWhenOutside !== undefined)
     next.shouldCancelWhenOutside(maybeUnpackValue(config.shouldCancelWhenOutside))
@@ -83,6 +101,12 @@ function configure(builder: GestureBuilder, config: Config, pan: boolean) {
   next.blocksExternalGesture(...relations(config.block))
   builder.descriptor = next.descriptor
   builder.relations = next.relations
+  builder.touches = {
+    0: config.onTouchesDown,
+    1: config.onTouchesMove,
+    2: config.onTouchesUp,
+    3: config.onTouchesCancel,
+  }
   builder.callbacks = {
     begin: config.onBegin,
     start: config.onActivate,
@@ -91,9 +115,9 @@ function configure(builder: GestureBuilder, config: Config, pan: boolean) {
     finalize: config.onFinalize,
   }
 }
-function useGesture(config: Config, pan: boolean) {
-  const builder = useMemo(() => (pan ? Gesture.Pan() : Gesture.Tap()), [pan])
-  configure(builder, config, pan)
+function useGesture(config: Config, create: Factory) {
+  const builder = useMemo(() => create(), [create])
+  configure(builder, config, create)
   useLayoutEffect(() => {
     const subscriptions: { value: GestureSharedValue<unknown>; id: number }[] = []
     const observe = (value: unknown) => {
@@ -104,7 +128,7 @@ function useGesture(config: Config, pan: boolean) {
       if (!isGestureSharedValue(value)) return
       const id = allocateListener()
       value.addListener(id, () => {
-        configure(builder, config, pan)
+        configure(builder, config, create)
         builder.changed()
       })
       subscriptions.push({ value, id })
@@ -113,12 +137,21 @@ function useGesture(config: Config, pan: boolean) {
     return () => {
       for (const { value, id } of subscriptions) value.removeListener(id)
     }
-  }, [builder, config, pan])
+  }, [builder, config, create])
   return builder
 }
 export function usePanGesture(config: Config = {}) {
-  return useGesture(config, true)
+  return useGesture(config, Gesture.Pan)
 }
 export function useTapGesture(config: Config = {}) {
-  return useGesture(config, false)
+  return useGesture(config, Gesture.Tap)
 }
+export function useNativeGesture(config: Config = {}) {
+  return useGesture(config, Gesture.Native)
+}
+export function usePinchGesture(config: Config = {}) {
+  return useGesture(config, Gesture.Pinch)
+}
+export const useSimultaneousGestures = Gesture.Simultaneous
+export const useExclusiveGestures = Gesture.Exclusive
+export const useCompetingGestures = Gesture.Race

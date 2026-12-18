@@ -419,6 +419,17 @@ function BrowserList<T>({
   }, [])
   useLayoutEffect(() => stopAnimation, [stopAnimation])
 
+  const coverJump = useCallback(() => {
+    const current = controller.current
+    if (!current) return false
+    if (current.covered()) return true
+    // jumps can run inside layout effects. flush after the commit and before paint.
+    queueMicrotask(() => {
+      if (controller.current === current) flushDOMRoots(() => current.coverJump())
+    })
+    return false
+  }, [])
+
   const scrollToTarget = useCallback(
     (target: ScrollTarget, animated = true) => {
       stopAnimation()
@@ -440,6 +451,7 @@ function BrowserList<T>({
       const distance = Math.abs(destination - offset)
       if (!animated || !distance) {
         view.scrollTo({ left, top: destination, behavior: 'instant' })
+        coverJump()
         return
       }
       const duration = Math.min(500, 180 + Math.sqrt(distance) * 5)
@@ -472,12 +484,13 @@ function BrowserList<T>({
           behavior: 'instant',
         })
         offset = view.scrollTop
+        coverJump()
         progress = nextProgress
         animationFrame.current = requestAnimationFrame(advance)
       }
       animationFrame.current = requestAnimationFrame(advance)
     },
-    [atEnd, stopAnimation],
+    [atEnd, stopAnimation, coverJump],
   )
   const chromeSizes = useRef<{
     viewport?: { width: number; height: number }
@@ -1042,7 +1055,7 @@ function BrowserList<T>({
         const rows = body.current
         if (!view || !rows) return
         following.current = Boolean(threshold)
-        seekScrollEnd(view, false, animated, () => controller.current?.covered() ?? false)
+        seekScrollEnd(view, false, animated, coverJump)
       },
       scrollToIndex({ index, animated, viewPosition = 0, viewOffset = 0 }) {
         const currentKeys = committedModel.current.keys
@@ -1066,7 +1079,7 @@ function BrowserList<T>({
         scrollToTarget(target, animated)
       },
     }),
-    [scrollToTarget, stopAnimation, threshold],
+    [scrollToTarget, stopAnimation, threshold, coverJump],
   )
 
   const handleScroll = useCallback(

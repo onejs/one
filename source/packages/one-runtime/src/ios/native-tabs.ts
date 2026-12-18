@@ -24,6 +24,7 @@ import type { ColorValue, Host, Screen, TabIcon } from './nativeTabsContract'
 export const RNSTabsHostIOS = 'RNSTabsHostIOS'
 export const RNSTabsScreenIOS = 'RNSTabsScreenIOS'
 export const OneTabIcon = 'OneTabIcon'
+export const OneTabBar = 'OneTabBar'
 
 const hostProps = new Set([
   'style',
@@ -43,6 +44,7 @@ const hostProps = new Set([
   'tabBarTintColor',
   'tabBarMinimizeBehavior',
   'tabBarControllerMode',
+  'compactTabIdentifiers',
   'tabBarSidebarPreferredPlacement',
   'bottomAccessoryHidden',
   'prominentScreenKey',
@@ -77,6 +79,7 @@ const screenProps = new Set([
   'automaticallyActivatesSearch',
   'tabBarHidden',
   'tabBarHiddenAnimationEnabled',
+  'tabBarHiddenTransition',
   'hasBottomAccessory',
   'standardAppearance',
   'scrollEdgeAppearance',
@@ -116,6 +119,7 @@ function tabsSpec(
   screens: readonly { node: number; screen: Screen }[],
   icons: readonly { node: number; icon: TabIcon }[],
   accessory: number | undefined,
+  bar: number | undefined,
   { processColor, resolveImage }: BarAppearance,
 ): RecordValue<typeof TABS> {
   const iconNode = (key: string, selected: boolean) =>
@@ -134,6 +138,7 @@ function tabsSpec(
     mode: host.tabBarControllerMode,
     sidebarPlacement: host.tabBarSidebarPreferredPlacement,
     accessory,
+    bar,
     transitioningDelegate: host.transitioningDelegate,
     customizationIdentifier: host.customizationIdentifier,
     compactTabIdentifiers: host.compactTabIdentifiers,
@@ -160,6 +165,7 @@ function tabsSpec(
         searchAutoFocus: screen.automaticallyActivatesSearch,
         tabBarHidden: screen.tabBarHidden,
         tabBarHiddenAnimationEnabled: screen.tabBarHiddenAnimationEnabled,
+        hiddenTransition: screen.tabBarHiddenTransition,
         hasBottomAccessory: screen.hasBottomAccessory,
         icon: tabIcon(
           screen.iconType,
@@ -265,12 +271,22 @@ function tabsHost(appearance: BarAppearance) {
       const host = hostOf(props)
       const accessory = host.bottomAccessoryHidden
         ? undefined
-        : children.find(({ type }) => type !== RNSTabsScreenIOS && type !== OneTabIcon)
-            ?.node
+        : children.find(
+            ({ type }) =>
+              type !== RNSTabsScreenIOS && type !== OneTabIcon && type !== OneTabBar,
+          )?.node
+      const bar = children.find(({ type }) => type === OneTabBar)?.node
       return new ContainerRecord(ContainerKind.tabs)
         .write(
           TABS,
-          tabsSpec(host, screens(children), tabIcons(children), accessory, appearance),
+          tabsSpec(
+            host,
+            screens(children),
+            tabIcons(children),
+            accessory,
+            bar,
+            appearance,
+          ),
         )
         .bytes()
     },
@@ -321,6 +337,13 @@ registerContainerPart(OneTabIcon, {
     if (!isTabIcon(props))
       throw new Error('OneTabIcon requires a screenKey, selected and size')
     return { rnStyle: { position: 'absolute', width: props.size, height: props.size } }
+  },
+})
+
+// a layout's own tab bar, which the tabs place where the system bar would be
+registerContainerPart(OneTabBar, {
+  box() {
+    return { rnStyle: { position: 'absolute', left: 0, right: 0, bottom: 0 } }
   },
 })
 

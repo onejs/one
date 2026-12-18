@@ -135,6 +135,12 @@ export type ScreenOptions = SheetPresentationOptions & {
   }
   tabBarHidden?: boolean
   tabBarHiddenAnimationEnabled?: boolean
+  /**
+   * iOS. How a bar hidden by a pushed `hidesBottomBarWhenPushed` screen returns as that screen pops.
+   * `'system'` (default) shows it over both screens as the pop starts, as iOS 26 does; `'attached'`
+   * slides it in with the revealed screen, under the leaving one.
+   */
+  tabBarHiddenTransition?: 'system' | 'attached'
   tabBarScrollEdgeAppearance?: {
     backgroundColor?: ColorValue
     shadowColor?: ColorValue

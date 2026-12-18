@@ -86,6 +86,15 @@ static bool delaysContentTouches(UIView* target) {
   return false;
 }
 
+// a view by its own testID, else its class inside the nearest testID above it
+static NSString* PeachTapViewName(UIView* view) {
+  if (view.accessibilityIdentifier.length) return [@"#" stringByAppendingString:view.accessibilityIdentifier];
+  for (UIView* up = view.superview; up; up = up.superview)
+    if (up.accessibilityIdentifier.length)
+      return [NSString stringWithFormat:@"%@ in #%@", NSStringFromClass(view.class), up.accessibilityIdentifier];
+  return NSStringFromClass(view.class);
+}
+
 static UIView* textInput(UIView* view) {
   for (; view; view = view.superview)
     if (isTextInputView(view)) return view;
@@ -622,6 +631,8 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
   NSMapTable<UIView*, PeachGestureInput*>* _inputs;
   NSMutableSet<PeachGestureInput*>* _trackingInputs;
   NSMapTable<UITouch*, UIView<PeachInputRoot>*>* _roots;
+  // the touched view's parent at touch down; uikit delivers no responder callback to a view moved since
+  NSMapTable<UITouch*, UIView*>* _parents;
   NSMapTable<UITouch*, NSArray<UIGestureRecognizer*>*>* _textTouches;
   NSMapTable<UITouch*, PeachNativeDrag*>* _nativeDrags;
   NSHashTable<UIGestureRecognizer*>* _textGestures;
@@ -659,6 +670,7 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
     _indirectScrolls = [NSMapTable weakToStrongObjectsMapTable];
     _indirectPinches = [NSMapTable weakToStrongObjectsMapTable];
     _roots = [NSMapTable weakToStrongObjectsMapTable];
+    _parents = [NSMapTable weakToWeakObjectsMapTable];
     _textTouches = [NSMapTable weakToStrongObjectsMapTable];
     _nativeDrags = [NSMapTable weakToStrongObjectsMapTable];
     _textGestures = [NSHashTable weakObjectsHashTable];
@@ -1099,6 +1111,7 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
         UIView<PeachInputRoot>* root = inputRoot(touch.view);
         if (!root || root.runtime != self.runtime) continue;
         [_roots setObject:root forKey:touch];
+        [_parents setObject:touch.view.superview forKey:touch];
         [_activeTouches addObject:touch];
         [self nativeDragForTouch:touch];
         [self trackTextGestures:touch];
@@ -1155,12 +1168,14 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
     if (!touch || ![_activeTouches containsObject:touch]) continue;
     UIView<PeachInputRoot>* root = [_roots objectForKey:touch];
     const bool stationary = ![changed containsObject:touch];
+    const bool moved = touch.view.superview != [_parents objectForKey:touch];
     if (terminal && !stationary) {
       [_activeTouches removeObject:touch];
       [_textTouches removeObjectForKey:touch];
       [_nativeDrags removeObjectForKey:touch];
-      // uikit can still deliver the view's release after its recognizers saw the lift.
-      if (phase == PEACH_POINTER_CANCEL || !touch.view) {
+      // uikit can still deliver the view's release after its recognizers saw the lift,
+      // unless the view moved.
+      if (phase == PEACH_POINTER_CANCEL || moved) {
         [_roots removeObjectForKey:touch];
         [_touches replacePointerAtIndex:index withPointer:nullptr];
       }
@@ -1190,6 +1205,11 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
           hit = peach_mount_hit_test_in_root(self.runtime.core, self.runtime.surface, hitRoot, x, y);
         UIView* host = [self.runtime.mount hitViewForNode:hit];
         if (!host || (![target isDescendantOfView:host] && ![host isDescendantOfView:target])) {
+          if (!nativeBar) {
+            NSString* core = hit ? (host ? PeachTapViewName(host) : @"a node with no view") : @"nothing";
+            std::fprintf(stderr, "[peach] tap at %.0f,%.0f dropped: uikit hit %s, but the core hit %s, off that view's path\n",
+                         x, y, PeachTapViewName(target).UTF8String, core.UTF8String);
+          }
           [_touches replacePointerAtIndex:index withPointer:nullptr];
           [_roots removeObjectForKey:touch];
           [_activeTouches removeObject:touch];
@@ -1202,12 +1222,14 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
       contentTouchDelays.push_back(!stationary && delaysContentTouches(PeachDrawnRowTouchTarget(touch.view)));
     }
     points.push_back({pointer, stationary ? 1u : 0u, x, y});
-    // uikit can drop the view without delivering a responder cancellation, and
-    // cancelling a pointer clears its touch slot before touchesCancelled reaches the view.
-    if (!stationary && (phase == PEACH_POINTER_CANCEL || !touch.view)) {
+    // no responder callback reaches a view uikit dropped or the mount moved, so its lift ends
+    // the view's touches and a drop cancels them; cancelling a pointer clears its touch slot
+    // before touchesCancelled reaches the view.
+    const bool lifted = phase == PEACH_POINTER_UP && touch.view && moved;
+    if (!stationary && (phase == PEACH_POINTER_CANCEL || lifted || !touch.view)) {
       uint32_t beganContentGesture = 0;
-      peach_mount_input_view_touches(self.runtime.core, self.runtime.surface, PEACH_TOUCH_CANCELLED,
-        &points.back(), 1, time * 1000, &beganContentGesture);
+      peach_mount_input_view_touches(self.runtime.core, self.runtime.surface,
+        lifted ? PEACH_TOUCH_ENDED : PEACH_TOUCH_CANCELLED, &points.back(), 1, time * 1000, &beganContentGesture);
     }
     hasChanged |= !stationary;
   }

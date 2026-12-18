@@ -27,11 +27,11 @@ export declare namespace StandardSchemaV1 {
         readonly version: 1;
         readonly vendor: string;
         readonly validate: (input: unknown, options?: Options) => Result<Output> | Promise<Result<Output>>;
-        readonly types?: Types<Input, Output>;
+        readonly types?: Types<Input, Output> | undefined;
     }
     type Result<Output> = SuccessResult<Output> | FailureResult;
     interface Options {
-        readonly libraryOptions?: Record<string, unknown>;
+        readonly libraryOptions?: Record<string, unknown> | undefined;
     }
     interface SuccessResult<Output> {
         readonly value: Output;
@@ -42,7 +42,7 @@ export declare namespace StandardSchemaV1 {
     }
     interface Issue {
         readonly message: string;
-        readonly path?: readonly (PropertyKey | PathSegment)[];
+        readonly path?: readonly (PropertyKey | PathSegment)[] | undefined;
     }
     interface PathSegment {
         readonly key: PropertyKey;

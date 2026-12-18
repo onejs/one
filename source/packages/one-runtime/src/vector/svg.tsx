@@ -54,14 +54,13 @@ export const Path = shape('path'),
   Ellipse = shape('ellipse'),
   Defs = shape('defs'),
   LinearGradient = shape('linearGradient'),
+  Pattern = shape('pattern'),
+  RadialGradient = shape('radialGradient'),
   Stop = shape('stop'),
   Image = shape('image'),
   Mask = shape('mask'),
   ClipPath = shape('clipPath'),
   Use = shape('use')
-export function RadialGradient(): never {
-  throw new Error('radial gradients are not part of the core SVG adapter')
-}
 export function Text({ children, ...props }: SvgShapeProps) {
   const parts = Children.toArray(children)
   if (parts.some((part) => typeof part !== 'string' && typeof part !== 'number'))

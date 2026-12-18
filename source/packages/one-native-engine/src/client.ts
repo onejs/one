@@ -32,6 +32,8 @@ export function installPeachDevHost(
   return disconnect
 }
 
+let reconnectDelay = 250
+
 export function connectNativeDevServer(
   url: string,
   runtime: NativeRuntime,
@@ -74,7 +76,10 @@ export function connectNativeDevServer(
     else if (socket.readyState === WebSocket.OPEN) socket.send(message)
   }
   if (platform === 'web') window.addEventListener('__one:hot-send', sendHot)
+  let opened = false
   socket.onopen = () => {
+    opened = true
+    reconnectDelay = 250
     host.connectConsole?.(socket)
     for (const message of pendingHot) socket.send(message)
     pendingHot.length = 0
@@ -158,16 +163,21 @@ export function connectNativeDevServer(
       host.reload()
     }
   }
+  let reconnect: ReturnType<typeof setTimeout> | undefined
   socket.onclose = () => {
     clearTimeout(refreshing)
     if (platform === 'web') window.removeEventListener('__one:hot-send', sendHot)
-    runtime.disconnect()
-    host.error(`${platform} development connection closed; reload to reconnect`)
+    if (opened) host.error(`${platform} development connection closed; reconnecting`)
+    // the server answers a socket from a stale revision with a reload
+    reconnect = setTimeout(
+      () => connectNativeDevServer(url, runtime, host, platform),
+      reconnectDelay,
+    )
+    reconnectDelay = Math.min(reconnectDelay * 2, 4000)
   }
-  socket.onerror = () => host.error(`${platform} development connection failed`)
   host.onConnect?.(() => {
+    clearTimeout(reconnect)
     socket.onclose = null
-    socket.onerror = null
     socket.onmessage = null
     socket.close()
   })

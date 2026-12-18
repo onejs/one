@@ -636,9 +636,20 @@ sk_cfp<CGImageRef> rasterInline(const InlineRaster& raster, CGColorSpaceRef spac
 UIImage* paragraphImage(CGImageRef image, CGFloat scale);
 CGColorSpaceRef srgbColorSpace();
 UIImage* rasterImage(CGRect bounds, CGFloat scale, BOOL opaque, void (^draw)(CGContextRef));
-void setParagraphContents(CALayer* layer, UIImage* image, CGFloat rasterWidth) {
+// a stroke below the line box, like a double underline's second line, draws past it
+CGRect decoratedBounds(CGRect bounds, std::span<const peach_core_impl::InlineDecorationStroke> decorations) {
+  if (decorations.empty()) return bounds;
+  SkRect ink = SkRect::MakeXYWH(bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height);
+  peach_inline::includeDecorationBounds(ink, decorations);
+  bounds.size.height = std::max<CGFloat>(bounds.size.height, ink.bottom() - bounds.origin.y);
+  return bounds;
+}
+void setParagraphContents(CALayer* layer, UIImage* image, CGSize raster) {
   if (image && layer.contentsScale != image.scale) layer.contentsScale = image.scale;
-  CALayerContentsGravity gravity = image && image.size.width < rasterWidth ? kCAGravityTopLeft : kCAGravityResize;
+  // a bitmap cropped to its glyphs, or one carrying decoration ink below its box, keeps its size
+  const bool unsized = image && (image.size.width < raster.width ||
+      image.size.height * image.scale > std::ceil(raster.height * image.scale));
+  CALayerContentsGravity gravity = unsized ? kCAGravityTopLeft : kCAGravityResize;
   if (layer.contentsGravity != gravity && ![layer.contentsGravity isEqualToString:gravity])
     layer.contentsGravity = gravity;
   layer.contents = (__bridge id)image.CGImage;
@@ -861,7 +872,7 @@ static void updateDocumentSelection(CAShapeLayer* __strong& selection, CALayer* 
     }
     installTiles(tiles, image.tiles, self);
     if (tiles && self.contentsScale != tiles.contentsScale) self.contentsScale = tiles.contentsScale;
-    setParagraphContents(self, image.bitmap, rasterBounds.size.width);
+    setParagraphContents(self, image.bitmap, rasterBounds.size);
     return;
   }
   if (!tintedInk) {
@@ -874,7 +885,7 @@ static void updateDocumentSelection(CAShapeLayer* __strong& selection, CALayer* 
   if (!CGRectEqualToRect(tintedInk.frame, self.bounds)) tintedInk.frame = self.bounds;
   if (!CGRectEqualToRect(tintedInk.mask.frame, tintedInk.bounds)) tintedInk.mask.frame = tintedInk.bounds;
   installTiles(tiles, image.tiles, tintedInk.mask);
-  setParagraphContents(tintedInk.mask, image.bitmap, rasterBounds.size.width);
+  setParagraphContents(tintedInk.mask, image.bitmap, rasterBounds.size);
   CGColorRef tint = inlineInk.color.CGColor;
   if (tintedInk.backgroundColor != tint &&
       (!tintedInk.backgroundColor || !tint || !CGColorEqualToColor(tintedInk.backgroundColor, tint)))
@@ -2044,6 +2055,7 @@ void PeachTextSetBodyScale(peach_core* core, CGFloat scale) {
 - (UIColor*)inlineTint;
 - (BOOL)inlineInkSuppressed;
 - (void)drawInline:(CGContextRef)context tinted:(BOOL)tinted;
+- (CGRect)inkBounds:(CGRect)bounds;
 - (void)drawInContext:(CGContextRef)context;
 - (BOOL)drawsInLayer:(CALayer*)layer;
 @end
@@ -2120,7 +2132,8 @@ static bool outsideParagraphClip(CALayer* layer) {
     [self attachImage:[view tiledImage] tint:tint];
     return;
   }
-  UIImage* image = rasterImage(bounds, view.contentScaleFactor, view.opaque, ^(CGContextRef context) {
+  UIImage* image = rasterImage(tint || view.opaque ? bounds : [view inkBounds:bounds], view.contentScaleFactor, view.opaque,
+      ^(CGContextRef context) {
     if (tint) [view drawInline:context tinted:YES];
     else [view drawInContext:context];
   });
@@ -2148,7 +2161,7 @@ static bool outsideParagraphClip(CALayer* layer) {
       self.backgroundColor = nil;
     }
     installTiles(tiles, image.tiles, self);
-    self.contents = (__bridge id)image.bitmap.CGImage;
+    setParagraphContents(self, image.bitmap, self.bounds.size);
   }
 }
 @end
@@ -2536,6 +2549,10 @@ static bool outsideParagraphClip(CALayer* layer) {
       .tinted = _tintsInlineInk}, _fadeSpans);
 }
 
+- (CGRect)inkBounds:(CGRect)bounds {
+  return _inlineText ? decoratedBounds(bounds, _inlineInk.decorations) : bounds;
+}
+
 - (void)drawInline:(CGContextRef)context tinted:(BOOL)tinted {
   drawInlineInk(_inlineInk, context, tinted);
 }
@@ -2645,8 +2662,10 @@ void drawInlineInk(const InlineRaster& ink, CGContextRef context) {
 InlineRaster inlineRaster(const ParagraphRaster& raster, size_t index) {
   const auto& ink = *raster.inlineInk;
   const bool tinted = raster.tinted;
-  return {index, raster.bounds, raster.scale, bool(raster.opaque), ink.glyphs,
-    tinted ? std::span<const peach_core_impl::InlineDecorationStroke>{} : ink.decorations,
+  const auto decorations = tinted ? std::span<const peach_core_impl::InlineDecorationStroke>{}
+                                  : std::span<const peach_core_impl::InlineDecorationStroke>(ink.decorations);
+  return {index, raster.opaque ? raster.bounds : decoratedBounds(raster.bounds, decorations), raster.scale, bool(raster.opaque), ink.glyphs,
+    decorations,
     ink.selectionRects, (tinted ? UIColor.whiteColor : ink.color).CGColor,
     tinted ? nullptr : ink.selectionColor.CGColor, tinted ? nullptr : ink.selectionBackground.CGColor};
 }

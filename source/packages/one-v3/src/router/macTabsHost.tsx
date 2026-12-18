@@ -126,6 +126,7 @@ export function AppKitTabsHost({
   focused,
   select,
   onTabPress,
+  tabBar,
 }: TabsHostProps) {
   const controller = useRef<{ send(spec: ContainerRecord): void }>(null)
   const iconViews = useRef(new Map<string, PeachInstance>())
@@ -137,7 +138,8 @@ export function AppKitTabsHost({
   const sidebar =
     options.tabBarControllerMode === 'tabSidebar' &&
     options.tabBarSidebarPreferredPlacement !== 'tabBar'
-  const visible = !options.tabBarHidden && options.tabBarStyle?.display !== 'none'
+  const barVisible = !options.tabBarHidden && options.tabBarStyle?.display !== 'none'
+  const visible = barVisible && tabBar === undefined
   const items = screens.flatMap((screen) => {
     if (screen.options.href === null) return []
     const active = screen === focused
@@ -236,7 +238,7 @@ export function AppKitTabsHost({
       />
     </MacTabsSplitContext>
   )
-  return (
+  const container = (
     <NativeContainer
       controller={controller}
       kind="macTabs"
@@ -343,5 +345,13 @@ export function AppKitTabsHost({
         </NativeView>
       )}
     </NativeContainer>
+  )
+  return tabBar === undefined ? (
+    container
+  ) : (
+    <NativeView style={{ flex: 1 }}>
+      {container}
+      {barVisible && tabBar}
+    </NativeView>
   )
 }

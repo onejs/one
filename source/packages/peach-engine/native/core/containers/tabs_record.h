@@ -16,6 +16,8 @@
 
 namespace peach_container {
 
+enum class TabHiddenTransition : uint8_t { system, attached };
+
 enum class TabStyle : uint8_t { unspecified, light, dark };
 
 struct TabGroup {
@@ -126,6 +128,7 @@ struct TabScreen {
   bool searchAutoFocus = false;
   std::optional<bool> tabBarHidden;
   std::optional<bool> tabBarHiddenAnimationEnabled;
+  TabHiddenTransition hiddenTransition = TabHiddenTransition::system;
   std::optional<bool> hasBottomAccessory;
   std::optional<BarImage> icon;
   std::optional<BarImage> selectedIcon;
@@ -156,6 +159,7 @@ inline void readRecord(Reader& in, TabScreen& out) {
   out.searchAutoFocus = in.flag();
   out.tabBarHidden = in.optionalFlag();
   out.tabBarHiddenAnimationEnabled = in.optionalFlag();
+  out.hiddenTransition = TabHiddenTransition(uint8_t(in.number()));
   out.hasBottomAccessory = in.optionalFlag();
   out.icon = in.barImage();
   out.selectedIcon = in.barImage();
@@ -179,6 +183,7 @@ struct Tabs {
   uint8_t mode = 0;  // automatic, tabBar, tabSidebar
   uint8_t sidebarPlacement = 0;  // automatic, sidebar, tabBar
   std::optional<double> accessory;
+  std::optional<double> bar;
   std::optional<std::string> transitioningDelegate;
   std::optional<std::string> customizationIdentifier;
   std::optional<std::vector<std::string>> compactTabIdentifiers;
@@ -201,6 +206,7 @@ inline void readRecord(Reader& in, Tabs& out) {
   out.mode = uint8_t(uint8_t(in.number()));
   out.sidebarPlacement = uint8_t(uint8_t(in.number()));
   out.accessory = in.optionalNumber();
+  out.bar = in.optionalNumber();
   if (const auto value = in.string()) out.transitioningDelegate = std::string(*value);
   if (const auto value = in.string()) out.customizationIdentifier = std::string(*value);
   if (const double count1 = in.number(); count1 >= 0) {

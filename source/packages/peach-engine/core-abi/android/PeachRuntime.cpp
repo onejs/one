@@ -1115,7 +1115,6 @@ struct Runtime {
     loopHost.report = [](void* user, JSValueRef exception) {
       static_cast<Runtime*>(user)->reportException(exception);
     };
-    loop.reset(host::loopCreate(context, loopHost));
     if (nitroHooks) {
       nitro = nitroHooks->install(context, this, [](void* user) {
         static_cast<Runtime*>(user)->requestFrame(host::kFrameCommit);
@@ -1126,6 +1125,8 @@ struct Runtime {
       }, device.width, device.height, hasHingeSensor, hingeAngle);
       if (!nitro) return false;
     }
+    // react's JSI installers assume any nativeRuntimeScheduler is their own host object.
+    loop.reset(host::loopCreate(context, loopHost));
     peach_host_services services{};
     services.user = this;
     services.now_ms = now;

@@ -37,7 +37,6 @@ export type UpdateResult = {
     reason: string;
 };
 export interface NativeRuntime {
-    disconnect: () => void;
     start: (revision: Revision, modules: ModuleDefinition[], entry: string) => unknown;
     apply: (revision: Revision, modules: ModuleDefinition[], removed: string[]) => UpdateResult;
     register: (revision: Revision, modules: ModuleDefinition[]) => void;

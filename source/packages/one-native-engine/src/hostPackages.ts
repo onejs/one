@@ -35,7 +35,7 @@ const runtimePackages = new Map([
 
 const adapters = join(import.meta.dirname, '../../one-runtime/src/react-native')
 const reactNativeLibraries = new Map([
-  ['react-native-gesture-handler', 'gesture-handler.tsx'],
+  ['react-native-gesture-handler', 'gesture-handler-v3.ts'],
   ['react-native-reanimated', 'reanimated.tsx'],
   ['react-native-worklets', 'reanimated-worklets.ts'],
   ['react-native-safe-area-context', 'safe-area-context.tsx'],

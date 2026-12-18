@@ -82,7 +82,6 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
-import androidx.fragment.app.FragmentActivity;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.window.layout.WindowMetricsCalculator;
 import com.google.android.material.color.DynamicColors;
@@ -101,7 +100,7 @@ import java.util.function.BooleanSupplier;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-public class PeachActivity extends FragmentActivity {
+public class PeachActivity extends PeachActivityBase {
   private static final SparseArray<String> COMMAND_KEYS = new SparseArray<>();
   static final int SCROLL_MOVED = 0;
   static final int SCROLL_DRAG_BEGAN = 1;

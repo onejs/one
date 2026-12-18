@@ -13,6 +13,7 @@ function DefaultWebTabs({
   select,
   targets,
   onTabPress,
+  tabBar,
 }: TabsHostProps) {
   const compact = useCompactWebWindow()
   const sidebar =
@@ -44,7 +45,12 @@ function DefaultWebTabs({
         minWidth: 0,
       }}
     >
-      {visible && (
+      {visible && tabBar !== undefined && (
+        <div style={{ flexShrink: 0, position: 'sticky', insetBlockEnd: 0 }}>
+          {tabBar}
+        </div>
+      )}
+      {visible && tabBar === undefined && (
         <Tabs.List
           style={{
             display: 'flex',

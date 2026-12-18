@@ -15,6 +15,9 @@ interface PasskeyCredential<Response> {
   id: string
   rawId: string
   type: 'public-key'
+  // 'platform' for the device's own authenticator, 'cross-platform' for a roaming one
+  // such as a security key or another phone
+  authenticatorAttachment?: string
   response: Response
   clientExtensionResults: Record<string, unknown>
 }

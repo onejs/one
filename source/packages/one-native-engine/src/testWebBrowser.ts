@@ -48,7 +48,7 @@ export async function resolveWebBrowser() {
   return withRuntimeInstallLock(cache, async () => {
     const installer = join(cache, 'installer')
     if (!existsSync(join(installer, 'package.json'))) {
-      await installPinnedPlaywrightCore(installer)
+      await installPinnedPlaywrightCore(installer, 'https://registry.npmjs.org')
     }
     const env = {
       ...bunEnvironment(

@@ -12,7 +12,7 @@ import {
 } from './browserForms'
 import { registerDOMRenderer } from './flushRoots'
 import { createRenderer } from './reconciler'
-import { isInputEventType, runWithInput } from './renderDiagnostics'
+import { isDiscreteInputEvent, isInputEventType, runWithInput } from './renderDiagnostics'
 import { scheduler } from './scheduler'
 import type { HostProps, HydrationHost, MutationHost } from './hostContract'
 import type {} from '@one/native-engine/types'
@@ -558,6 +558,11 @@ function domRoot(
     },
     {
       scheduler,
+      // a trusted key, press or click is urgent whoever listens for it, as in React DOM
+      hasEventPriority: () => {
+        const { event } = globalThis
+        return event !== undefined && isDiscreteInputEvent(event)
+      },
       ...options,
       refreshFamily: runtime?.refreshFamily,
     },

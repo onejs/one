@@ -73,6 +73,8 @@ bool softBottomEdge(peach_node scroll);
 enum class RouteEdge : uint32_t { Top = 1, Bottom = 2 };
 void setRouteScrollEdges(peach_node node, uint32_t softEdges);
 bool softRouteWithin(peach_node body, RouteEdge edge);
+// whether a node shows, painted inside body
+bool shownWithin(peach_node node, peach_node body);
 void onDeviceChanged(peach_surface surface);
 using ScrollReportDetach = void (*)(void*, peach_node);
 peach_node attachScrollReport(peach_node node, void* user, ScrollReportDetach detach);

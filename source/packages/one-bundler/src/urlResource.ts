@@ -258,6 +258,10 @@ export function createUrlResource(root: string, publicDir = 'public', basePath =
             changed = true
             const url = emitAssetUrl(file, readFileSync(file), environment)
             edits.overwrite(path.start, path.end, JSON.stringify(url + suffix))
+            // development modules see a file: import.meta.url; the page's dev
+            // server serves the asset
+            if (environment.mode === 'development')
+              edits.overwrite(base.start, base.end, 'globalThis.location.href')
           },
         }).visit(syntax.program)
         if (!changed) return

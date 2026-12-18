@@ -996,16 +996,23 @@ private struct OneNativeHostRoot: View {
   private var appearances = 0
   private var lifetime = 0
 
-  public override func propagateActive(_ active: Bool) {}
+  // swiftui consumes menu actions without ever mounting their declaring views.
+  private var parentActive = false
+
+  public override func propagateActive(_ active: Bool) {
+    parentActive = active
+    super.propagateActive(active || appearances > 0)
+  }
 
   private func changeAppearances(_ delta: Int, lifetime: Int) {
     guard lifetime == self.lifetime else { return }
     appearances = max(0, appearances + delta)
-    super.propagateActive(appearances > 0)
+    super.propagateActive(parentActive || appearances > 0)
   }
 
   private func clearVisibility() {
     lifetime += 1
+    parentActive = false
     appearances = 0
     super.propagateActive(false)
   }

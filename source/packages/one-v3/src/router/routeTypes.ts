@@ -61,11 +61,11 @@ export declare namespace StandardSchemaV1 {
       input: unknown,
       options?: Options,
     ) => Result<Output> | Promise<Result<Output>>
-    readonly types?: Types<Input, Output>
+    readonly types?: Types<Input, Output> | undefined
   }
   export type Result<Output> = SuccessResult<Output> | FailureResult
   export interface Options {
-    readonly libraryOptions?: Record<string, unknown>
+    readonly libraryOptions?: Record<string, unknown> | undefined
   }
   export interface SuccessResult<Output> {
     readonly value: Output
@@ -76,7 +76,7 @@ export declare namespace StandardSchemaV1 {
   }
   export interface Issue {
     readonly message: string
-    readonly path?: readonly (PropertyKey | PathSegment)[]
+    readonly path?: readonly (PropertyKey | PathSegment)[] | undefined
   }
   export interface PathSegment {
     readonly key: PropertyKey

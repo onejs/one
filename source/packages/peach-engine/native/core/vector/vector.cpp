@@ -137,7 +137,7 @@ bool validSvgNodes(const double* words, size_t count, int depth) {
 }
 bool peach_vector::valid(const uint8_t* bytes, size_t length, bool allowSource) {
   if (!length) return true;
-  if (!bytes || length % 8 || length < 64 || length > 16 * 1024 * 1024) return false;
+  if (!bytes || length % 8 || length < 64 || length > kMaxContentBytes) return false;
   std::vector<double> words(length / 8);
   std::memcpy(words.data(), bytes, length);
   if (!std::all_of(words.begin(), words.end(), [](double n) { return std::isfinite(n); })) return false;

@@ -1119,7 +1119,6 @@ class Paragraphs final : public Engine {
     }
     InlineParagraph& paragraph = *built.paragraph;
     const bool bounded = std::isfinite(width);
-    const FontBox rootBox = fontBox(container, rootFace);
     STArray<4, FontBox> boxes;
     STArray<5, AlignmentBox> alignments;
     STArray<4, uint8_t> whiteSpace;
@@ -1134,28 +1133,42 @@ class Paragraphs final : public Engine {
       box.lineHeight = font.lineHeight;
       box.extent = own;
     };
-    configure(alignments[0], rootFace, rootBox, extent(rootBox));
-    STArray<4, int32_t> parents{0};
-    for (size_t i = 0; i < count; ++i) {
-      const auto& item = items[i];
-      alignments[i + 1].parent = parents.back();
-      if (item.kind == InlineItem::kClose) {
-        if (parents.size() > 1) parents.pop_back();
-        continue;
+    // fractional keeps ios natural font metrics; otherwise each face keeps its
+    // rounded ascent and descent
+    const auto metricsFace = [](const Face& face, bool fractional, Face& storage) -> const Face& {
+      if (fractional || !face.iosMetrics) return face;
+      storage = face;
+      storage.iosMetrics = false;
+      return storage;
+    };
+    const auto configureBoxes = [&](bool fractional) {
+      Face rootMetrics;
+      const Face& root = metricsFace(rootFace, fractional, rootMetrics);
+      const FontBox rootFont = fontBox(container, root);
+      configure(alignments[0], root, rootFont, extent(rootFont));
+      STArray<4, int32_t> parents{0};
+      for (size_t i = 0; i < count; ++i) {
+        const auto& item = items[i];
+        alignments[i + 1].parent = parents.back();
+        if (item.kind == InlineItem::kClose) {
+          if (parents.size() > 1) parents.pop_back();
+          continue;
+        }
+        if (item.kind == InlineItem::kFloat) continue;
+        Face storage, metrics;
+        const Face& face = metricsFace(this->face(item.node, storage), fractional, metrics);
+        whiteSpace[i] = face.whiteSpace;
+        boxes[i] = fontBox(item.node, face);
+        configure(alignments[i + 1], face, boxes[i], item.kind == InlineItem::kAtomicInline
+            ? Extent{item.ascent, item.descent} : extent(boxes[i]));
+        if (item.kind != InlineItem::kRun && !item.anonymousTable) {
+          alignments[i + 1].align = face.verticalAlign;
+          alignments[i + 1].value = face.verticalOffset;
+        }
+        if (item.kind == InlineItem::kOpen) parents.push_back(static_cast<int32_t>(i + 1));
       }
-      if (item.kind == InlineItem::kFloat) continue;
-      Face storage;
-      const Face& face = this->face(item.node, storage);
-      whiteSpace[i] = face.whiteSpace;
-      boxes[i] = fontBox(item.node, face);
-      configure(alignments[i + 1], face, boxes[i], item.kind == InlineItem::kAtomicInline
-          ? Extent{item.ascent, item.descent} : extent(boxes[i]));
-      if (item.kind != InlineItem::kRun && !item.anonymousTable) {
-        alignments[i + 1].align = face.verticalAlign;
-        alignments[i + 1].value = face.verticalOffset;
-      }
-      if (item.kind == InlineItem::kOpen) parents.push_back(static_cast<int32_t>(i + 1));
-    }
+    };
+    configureBoxes(true);
     const FittedLines* fitted = constrained ? &built.fitted : nullptr;
     if (constrained && (space || built.width != width || built.indent != indent)) {
       std::vector<LineExtent> extents;
@@ -1217,6 +1230,13 @@ class Paragraphs final : public Engine {
     if (!lineCount) return;
     const bool clamped = rootFace.lineClamp && rootFace.lineClamp < lineCount;
     if (clamped) lineCount = rootFace.lineClamp;
+    // textkit sizes an unclamped single line by its rounded ascent and descent,
+    // and wrapped, clamped or truncated text by its fractional font height
+    // (TESTED: iOS 27 one-line 13pt rows step 27pt under a 12pt gap; a
+    // truncated 16pt title over two clamped 14pt lines fills 53pt)
+    const bool fractional = rootFace.iosMetrics &&
+        (lineCount > 1 || rootFace.lineClamp || rootFace.ellipsizes);
+    if (rootFace.iosMetrics && !fractional) configureBoxes(false);
     const auto visibleEnd = clamped ? static_cast<uint32_t>(metrics[lineCount - 1].fEndIncludingNewline) : UINT_MAX;
     // each line's range, and its end before trailing white space
     STArray<4, uint32_t> lineStart, lineEnd, lineNext;
@@ -1314,7 +1334,7 @@ class Paragraphs final : public Engine {
     }
     out.lines = static_cast<int32_t>(lineCount);
     out.height = fitted && !clamped ? std::max(top, fitted->clearedBottom) : top;
-    if (rootFace.iosMetrics && std::isnan(rootFace.lineHeight))
+    if (fractional && std::isnan(rootFace.lineHeight))
       out.height = std::ceil(out.height * rootFace.deviceScale) / rootFace.deviceScale;
     out.firstBaseline = baseline.front();
     out.lastBaseline = baseline.back();

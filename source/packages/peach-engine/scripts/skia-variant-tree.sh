@@ -20,10 +20,11 @@ rsync -r --executability --checksum --delete \
   --exclude=/third_party/externals --exclude=/third_party/gn/ --exclude=/third_party/ninja/ \
   --exclude=/bin/gn --exclude='/bin/ninja*' --exclude=/modules/canvaskit/peach \
   "${SKIA_SOURCE}/" "${SKIA}/"
-# a device tree replaces the link with a directory that overlays patched dawn files
-if [[ ! -L "${SKIA}/third_party/externals" && ! -d "${SKIA}/third_party/externals" ]]; then
+# a device tree replaces the link with a directory that overlays patched dawn files; a link
+# left dangling when SKIA_BASE moved is relinked
+if [[ ! -e "${SKIA}/third_party/externals" ]]; then
   # relative, so the copy still resolves after builders/ moves to another home or host
-  ln -s "$(perl -MCwd=realpath -MFile::Spec -e 'print File::Spec->abs2rel(realpath($ARGV[0]), realpath($ARGV[1]))' \
+  ln -sfn "$(perl -MCwd=realpath -MFile::Spec -e 'print File::Spec->abs2rel(realpath($ARGV[0]), realpath($ARGV[1]))' \
     "${SKIA_BASE}/third_party/externals" "${SKIA}/third_party")" "${SKIA}/third_party/externals"
 fi
 "${SKIA}/bin/fetch-ninja"

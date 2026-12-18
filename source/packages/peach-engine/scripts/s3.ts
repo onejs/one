@@ -15,10 +15,17 @@ function sha256(data: Buffer | string): string {
   return createHash('sha256').update(data).digest('hex')
 }
 
+// sigv4 signs the rfc 3986 encoding, which also escapes the !'()* that
+// encodeURIComponent leaves bare
 function encodeKeyPath(key: string): string {
   return key
     .split('/')
-    .map((part) => encodeURIComponent(part))
+    .map((part) =>
+      encodeURIComponent(part).replace(
+        /[!'()*]/g,
+        (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+      ),
+    )
     .join('/')
 }
 

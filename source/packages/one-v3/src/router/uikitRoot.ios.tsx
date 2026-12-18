@@ -2,6 +2,7 @@ import { BarAppearanceContext } from '@one/runtime/ios/bar-appearance'
 import { NativeSafeAreaProviderHost } from '@one/runtime/ios/native-safe-area'
 import { RNSSplitHost, RNSSplitScreen } from '@one/runtime/ios/native-split-view'
 import {
+  OneTabBar,
   OneTabIcon,
   RNSTabsHostIOS,
   RNSTabsScreenIOS,
@@ -650,6 +651,7 @@ const UIKitTabItem = memo(function UIKitTabItem({
         tabBarHiddenAnimationEnabled={
           options.tabBarHiddenAnimationEnabled ?? options.tabBarVisibilityAnimationEnabled
         }
+        tabBarHiddenTransition={options.tabBarHiddenTransition}
         hasBottomAccessory={options.tabBarBottomAccessory !== undefined}
         standardAppearance={hasAppearance ? barAppearance : undefined}
         scrollEdgeAppearance={scrollEdgeAppearance}
@@ -712,6 +714,7 @@ function UIKitTabsHost({
   dismissAdopted,
   tabsLayoutFile,
   onTabPress,
+  tabBar,
 }: ComponentProps<NonNullable<ContextType<typeof TabsHostContext>>>) {
   const host = useRef<PeachInstance>(null)
   useNativeHandle(host, onNativeHandle)
@@ -871,6 +874,7 @@ function UIKitTabsHost({
           {bottomAccessory(accessoryEnvironment)}
         </NativeSafeAreaProviderHost>
       )}
+      {tabBar !== undefined && <OneTabBar>{tabBar}</OneTabBar>}
     </RNSTabsHostIOS>
   )
 }

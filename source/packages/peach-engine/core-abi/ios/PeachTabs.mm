@@ -64,6 +64,17 @@ static BOOL sameTabValue(id a, id b) {
 - (CGSize)sizeThatFits:(CGSize)size { return size; }
 @end
 
+// holds a layout's own tab bar where the system bar sits; touches beside its content reach the tab
+@interface PeachTabBarSlot : UIView
+@end
+
+@implementation PeachTabBarSlot
+- (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
+  UIView* hit = [super hitTest:point withEvent:event];
+  return hit == self ? nil : hit;
+}
+@end
+
 static UIFont* tabTitleFont(const peach_container::TabItemState& state) {
   NSString* family = PeachRecordString(state.tabBarItemTitleFontFamily);
   // rctfont: the system family, 14 points and regular weight unless the props name others.
@@ -174,6 +185,8 @@ static UIImage* PeachTabIconImage(id<PeachViewLookup> views, const std::optional
   NSArray<NSNumber*>* _mountedChildren;
   CGRect _mountedBounds;
   peach_node _accessoryNode;
+  __weak UIView* _barContent;
+  PeachTabBarSlot* _barSlot;
 }
 
 - (instancetype)init {
@@ -209,7 +222,7 @@ static UIImage* PeachTabIconImage(id<PeachViewLookup> views, const std::optional
 - (id)nativeHandleObject { return _controller.parentViewController ? _controller : nil; }
 
 - (BOOL)ownsView:(UIView*)view {
-  if (view == _accessoryContent) return YES;
+  if (view == _accessoryContent || (view && view == _barContent)) return YES;
   for (PeachTabScreenController* screen in _screens.allValues)
     if (screen.isViewLoaded && screen.view == view) return YES;
   return NO;
@@ -231,6 +244,7 @@ static UIImage* PeachTabIconImage(id<PeachViewLookup> views, const std::optional
     [_children removeAllObjects];
     return;
   }
+  [self mountBar:views bounds:container.bounds];
   // any change to a child layer remounts its container, so a scrolling tab screen
   // arrives here every frame; the tabs depend only on the spec, children and bounds.
   if (_spec == _mountedSpec &&
@@ -395,10 +409,102 @@ static BOOL PeachStackHidesBottomBar(NSArray<UIViewController*>* controllers) {
 }
 
 // as uikit does for a tab's own stack, the bar hides before a push slides in and
-// returns as a pop starts, over both cards.
+// returns as a pop starts.
 - (void)prepareStack:(UINavigationController*)navigation controllers:(NSArray<UIViewController*>*)controllers {
   if (navigation.parentViewController != [self selectedController] || !navigation.viewIfLoaded.window) return;
   [self updateTabBarVisibilityForStack:navigation controllers:controllers animated:NO];
+}
+
+// a bar returns as a pop starts and hides again if the pop is cancelled. as ios 26 does, it shows
+// over both screens; an attached one slides in with the revealed screen, under the leaving one.
+- (void)prepareStack:(UINavigationController*)navigation popping:(id<UIViewControllerTransitionCoordinator>)transition {
+  const BOOL wasHidden = [self barHidden];
+  [self prepareStack:navigation controllers:navigation.viewControllers];
+  PeachTabScreenController* selected = [self selectedController];
+  UIView* bars = _barSlot ?: _controller.tabBar;
+  while (bars.superview && bars.superview != _controller.view) bars = bars.superview;
+  const BOOL slides = wasHidden && ![self barHidden] && bars.superview && selected &&
+    selected->spec.hiddenTransition == peach_container::TabHiddenTransition::attached;
+  const CGFloat direction =
+    navigation.view.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ? -1 : 1;
+  // both stack animators move the revealed screen in from 30% of the width.
+  const CGFloat parallax = 0.3 * bars.bounds.size.width;
+  UIView* mask = slides ? [[UIView alloc] initWithFrame:bars.bounds] : nil;
+  mask.backgroundColor = UIColor.blackColor;
+  __weak PeachTabs* weakSelf = self;
+  __weak UINavigationController* weakNavigation = navigation;
+  [transition animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext>) {
+    if (!slides) return;
+    const CGRect bounds = bars.bounds;
+    [UIView performWithoutAnimation:^{
+      bars.transform = CGAffineTransformMakeTranslation(-direction * parallax, 0);
+      mask.frame = CGRectMake(direction > 0 ? 0 : bounds.size.width - parallax, 0, parallax, bounds.size.height);
+      bars.maskView = mask;
+    }];
+    bars.transform = CGAffineTransformIdentity;
+    mask.frame = bounds;
+  } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+    if (slides) {
+      bars.maskView = nil;
+      bars.transform = CGAffineTransformIdentity;
+    }
+    if (context.isCancelled && weakNavigation) [weakSelf prepareStack:weakNavigation controllers:weakNavigation.viewControllers];
+  }];
+}
+
+- (BOOL)barHidden { return _barSlot ? _barSlot.hidden : _controller.tabBarHidden; }
+
+// a layout's own bar sits where the system bar would; it stays in front of the tab content
+- (void)mountBar:(id<PeachViewLookup>)views bounds:(CGRect)bounds {
+  const peach_node node = _spec->bar ? static_cast<peach_node>(*_spec->bar) : 0;
+  UIView* content = node ? [views viewForNode:node] : nil;
+  if (!content) {
+    [_barSlot removeFromSuperview];
+    _barSlot = nil;
+    _barContent = nil;
+    return;
+  }
+  if (!_barSlot) {
+    _barSlot = [PeachTabBarSlot new];
+    _barSlot.hidden = YES;
+  }
+  if (content.superview != _barSlot) [_barSlot addSubview:content];
+  _barContent = content;
+  if (_barSlot.superview != _controller.view) [_controller.view addSubview:_barSlot];
+  else if (_controller.view.subviews.lastObject != _barSlot) [_controller.view bringSubviewToFront:_barSlot];
+  const CGFloat height = [views layoutSizeForNode:node].height;
+  const CGRect frame = CGRectMake(0, bounds.size.height - height, bounds.size.width, height);
+  if (!CGRectEqualToRect(_barSlot.frame, frame)) {
+    // an attached slide moves the slot by its transform, so its frame is set without one
+    const CGAffineTransform transform = _barSlot.transform;
+    _barSlot.transform = CGAffineTransformIdentity;
+    _barSlot.frame = frame;
+    _barSlot.transform = transform;
+    content.frame = _barSlot.bounds;
+    [self insetScreensForBar:nil controllers:nil];
+  }
+}
+
+// as uikit insets a tab's screens for its bar: every screen below and including the first one
+// that hides the bar lays out clear of it
+- (void)insetScreensForBar:(UINavigationController*)incoming controllers:(NSArray<UIViewController*>*)controllers {
+  const CGFloat inset = MAX(0, _barSlot.bounds.size.height - _controller.view.safeAreaInsets.bottom);
+  for (PeachTabScreenController* screen in _screens.allValues) {
+    const peach_container::TabScreen* options = screen->configured ? &screen->spec : nullptr;
+    const bool tabHidden = (options && options->tabBarHidden ? options->tabBarHidden : _spec->tabBarHidden).value_or(false);
+    for (UIViewController* child in screen.childViewControllers) {
+      if (![child isKindOfClass:UINavigationController.class]) continue;
+      BOOL hides = tabHidden;
+      UINavigationController* navigation = static_cast<UINavigationController*>(child);
+      for (UIViewController* controller in navigation == incoming ? controllers : navigation.viewControllers) {
+        hides |= controller.hidesBottomBarWhenPushed;
+        UIEdgeInsets insets = controller.additionalSafeAreaInsets;
+        insets.bottom = hides ? 0 : inset;
+        if (!UIEdgeInsetsEqualToEdgeInsets(insets, controller.additionalSafeAreaInsets))
+          controller.additionalSafeAreaInsets = insets;
+      }
+    }
+  }
 }
 
 - (void)stackDidShow:(UINavigationController*)navigation {
@@ -439,12 +545,17 @@ static BOOL PeachStackHidesBottomBar(NSArray<UIViewController*>* controllers) {
     : _spec->tabBarHiddenAnimationEnabled;
   const BOOL animate = allowAnimation && !incoming && animation && _controller.tabBar.window != nil;
   _updatingTabBarVisibility = YES;
-  if (requested || previouslyApplied || !_spec->nativeDefaults) {
+  if (_barSlot) {
+    if (!_controller.tabBarHidden) [_controller setTabBarHidden:YES animated:NO];
+    _barSlot.hidden = hidden;
+    [self insetScreensForBar:incoming controllers:controllers];
+  } else if (requested || previouslyApplied || !_spec->nativeDefaults) {
     if (_controller.tabBarHidden != hidden)
       [_controller setTabBarHidden:hidden animated:animate];
   }
   if (@available(iOS 26.0, *)) {
-    const BOOL showAccessory = !hidden && (!options || options->hasBottomAccessory.value_or(true));
+    // the layout's own bar replaces the system bar and the accessory it carries
+    const BOOL showAccessory = !_barSlot && !hidden && (!options || options->hasBottomAccessory.value_or(true));
     UITabAccessory* desired = showAccessory ? _accessory : nil;
     if (_controller.bottomAccessory != desired) {
       if (animate) {
@@ -910,6 +1021,8 @@ static BOOL PeachStackHidesBottomBar(NSArray<UIViewController*>* controllers) {
   [_controller willMoveToParentViewController:nil];
   [_controller.view removeFromSuperview];
   [_controller removeFromParentViewController];
+  [_barSlot removeFromSuperview];
+  _barSlot = nil;
   _accessory = nil;
 }
 

@@ -85,7 +85,8 @@ struct InputTarget { uint32_t root; InputTargetKind kind; };
 enum class OnePlacementRole : uint32_t { hostView = 1, contentView, fabricChild };
 struct OnePlacement {
   OnePlacementRole role;
-  uint32_t reserved;
+  // a content view's React mask by tag, when UIKit knows the mask's view but not its node
+  uint32_t maskTag;
   peach_node oneNode, hostContentNode;
 };
 static_assert(sizeof(OnePlacement) == 24);

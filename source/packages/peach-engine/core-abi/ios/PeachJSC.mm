@@ -14,6 +14,7 @@
 #import "PeachMount.h"
 #import "PeachTableList.h"
 #include <array>
+#include <os/log.h>
 #include <memory>
 #if PEACH_NATIVE_WEBGPU
 #include "../gpu/webgpu_jsc.h"
@@ -273,6 +274,12 @@ struct DiagnosticReactPass {
   uint32_t batch = 0;
 };
 
+
+// javascript console lines reach the unified log that Console.app and `log` read, under the app's subsystem
+static void PeachConsoleLog(os_log_type_t type, const char* message) {
+  static const os_log_t log = os_log_create(NSBundle.mainBundle.bundleIdentifier.UTF8String ?: "One", "console");
+  os_log_with_type(log, type, "%{public}s", message);
+}
 
 @implementation PeachJSC {
   peach::jsc::NodeEventListeners _nodeEvents;
@@ -825,6 +832,7 @@ struct DiagnosticReactPass {
 - (void)report:(NSString*)message {
   if (self.onError) self.onError(message);
   std::fprintf(stderr, "peach javascript: %s\n", message.UTF8String);
+  PeachConsoleLog(OS_LOG_TYPE_ERROR, message.UTF8String);
 }
 
 - (void)report:(NSString*)message status:(peach_status)status {
@@ -1454,7 +1462,9 @@ struct DiagnosticReactPass {
     PeachSetDiagnosticMetadata(record(context, args[1]));
   }
   else if (op == "log") {
-    std::fprintf(stderr, "peach: %s\n", string(context, args[1]).c_str());
+    const auto message = string(context, args[1]);
+    std::fprintf(stderr, "peach: %s\n", message.c_str());
+    PeachConsoleLog(OS_LOG_TYPE_DEFAULT, message.c_str());
   }
   else if (op == "reload") {
     if ([NSBundle.mainBundle objectForInfoDictionaryKey:@"PeachBundleURL"] && self.onReload)

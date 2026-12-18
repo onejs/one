@@ -13,6 +13,12 @@ export namespace DOM {
     toJSON(): Record<string, number>
   }
 
+  // what every animation getAnimations() answers carries, CSS and script alike
+  interface Animation {
+    readonly effect: { getComputedTiming(): { endTime?: number } } | null
+    readonly finished: Promise<Animation>
+  }
+
   interface List<Item> extends Iterable<Item> {
     readonly length: number
     readonly [index: number]: Item
@@ -199,6 +205,7 @@ export namespace DOM {
     setPointerCapture(id: number): void
     releasePointerCapture(id: number): void
     hasPointerCapture(id: number): boolean
+    getAnimations(options?: { subtree?: boolean }): Animation[]
   }
 
   interface InputElement extends Element {

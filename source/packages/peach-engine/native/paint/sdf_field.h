@@ -72,22 +72,25 @@ half4 main(float2 p) {
 class SdfField {
 public:
     static sk_sp<SkSurface> target(SkSurface* parent, int width, int height,
-                                   SkColorType color) {
+                                   SkColorType color, bool kept = false) {
         const auto info = SkImageInfo::Make(width, height, color,
                                             kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
 #ifdef SK_GRAPHITE
         // bucket the backing texture across animation frames. the shader samples only
-        // the logical field, including when a kernel tap extends past its edge.
+        // the logical field, including when a kernel tap extends past its edge. a budgeted
+        // target is scratch: graphite hands its texture to later work once the recording
+        // has read it, so an image kept past this recording owns its texture.
         if (auto recorder = parent->recorder()) {
             return skgpu::graphite::Surface::Make(recorder, info, "GlassField",
-                    skgpu::Budgeted::kYes, skgpu::Mipmapped::kNo, SkBackingFit::kApprox);
+                    kept ? skgpu::Budgeted::kNo : skgpu::Budgeted::kYes, skgpu::Mipmapped::kNo,
+                    SkBackingFit::kApprox);
         }
 #endif
         return parent->makeSurface(info);
     }
 
 private:
-    static sk_sp<SkSurface> target(SkSurface* parent, int width, int height) {
+    static sk_sp<SkSurface> target(SkSurface* parent, int width, int height, bool kept) {
         if (!parent) return nullptr;
 #if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
         // webkit retains retired textures across frames. reuse the large field
@@ -97,12 +100,12 @@ private:
             if (height > 512 && height < 2048) height = std::bit_ceil(unsigned(height));
         }
 #endif
-        return target(parent, width, height, kRGBA_F16_SkColorType);
+        return target(parent, width, height, kRGBA_F16_SkColorType, kept);
     }
 
     static sk_sp<SkImage> generate(SkSurface* parent, int width, int height, const float* values,
-                                    float left, float top) {
-        auto surface = target(parent, width, height);
+                                    float left, float top, bool kept) {
+        auto surface = target(parent, width, height, kept);
         const auto effect = sdfUnionEffect();
         if (!effect || !surface) return nullptr;
         auto shader = effect->makeShader(SkData::MakeWithCopy(values, 18 * sizeof(float)), nullptr, 0);
@@ -237,7 +240,7 @@ private:
 public:
     static sk_sp<SkShader> shader(SkSurface* parent, int width, int height, const float* values,
                                    float left, float top, float radius, double unit, SkTileMode tile) {
-        auto input = generate(parent, width, height, values, left, top);
+        auto input = generate(parent, width, height, values, left, top, radius <= 0);
         if (!input) return nullptr;
         const auto sample = [&](SkTileMode mode, const SkMatrix* matrix) {
             return SkImageShader::MakeSubset(input, SkRect::MakeIWH(width, height), mode, mode,
@@ -256,14 +259,14 @@ public:
 #endif
         double variance = static_cast<double>(radius) * radius;
         const bool large = variance > 100;
-        const auto stage = [&](const Kernel& kernel, int axis, int factor) -> bool {
+        const auto stage = [&](const Kernel& kernel, int axis, int factor, bool kept) -> bool {
 #if !PEACH_CPU_GLASS_RASTER
             const auto child = sample(SkTileMode::kClamp, nullptr);
             if (!child) return false;
 #endif
             if (axis == 0) width = (width + factor - 1) / factor;
             else height = (height + factor - 1) / factor;
-            auto surface = target(parent, width, height);
+            auto surface = target(parent, width, height, kept);
             if (!surface) return false;
 #if PEACH_CPU_GLASS_RASTER
             SkPixmap pixels;
@@ -289,18 +292,18 @@ public:
         };
         while (variance / 16 - 1.1025 >= (large ? 7.5 : 3.5)) {
             for (int axis = 0; axis < 2; axis++)
-                if (!stage(downsampleKernel(4, axis), axis, 4)) return nullptr;
+                if (!stage(downsampleKernel(4, axis), axis, 4, false)) return nullptr;
             variance = variance / 16 - 1.1025;
             scale *= 4;
         }
         while (variance > (large ? 56.25 : 12.25)) {
             for (int axis = 0; axis < 2; axis++)
-                if (!stage(downsampleKernel(2, axis), axis, 2)) return nullptr;
+                if (!stage(downsampleKernel(2, axis), axis, 2, false)) return nullptr;
             variance = variance / 4 - 2.56;
             scale *= 2;
         }
         for (int axis = 0; axis < 2; axis++)
-            if (!stage(narrowKernel(static_cast<float>(variance), axis), axis, 1)) return nullptr;
+            if (!stage(narrowKernel(static_cast<float>(variance), axis), axis, 1, axis == 1)) return nullptr;
         return result();
     }
 

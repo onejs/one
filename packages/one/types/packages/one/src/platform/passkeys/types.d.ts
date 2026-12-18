@@ -17,6 +17,7 @@ interface PasskeyCredential<Response> {
     id: string;
     rawId: string;
     type: 'public-key';
+    authenticatorAttachment?: string;
     response: Response;
     clientExtensionResults: Record<string, unknown>;
 }

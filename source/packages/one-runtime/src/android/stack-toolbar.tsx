@@ -1,8 +1,11 @@
 import { useLayoutEffect, useRef } from 'react'
 import { useWindowSize } from '../../../one-v3/src/platform/windowSize'
+import {
+  dispatchHeaderSearch,
+  type UIKitStackOptions,
+} from '../../../one-v3/src/router/uikitStackTypes'
 import { ContainerKind, ContainerRecord } from '../ios/container-record'
 import { NativeContainer } from '../ios/native-container'
-import type { UIKitStackOptions } from '../../../one-v3/src/router/uikitStackTypes'
 
 export const androidToolbarHeight = 56
 
@@ -70,13 +73,7 @@ export function AndroidStackToolbar({
           if (typeof payload.index === 'number') actions[payload.index]?.onClick()
           return
         }
-        if (search) {
-          const handler = Object.entries(search).find(([name]) => name === event)?.[1]
-          if (typeof handler === 'function')
-            handler({
-              nativeEvent: { text: typeof payload.text === 'string' ? payload.text : '' },
-            })
-        }
+        dispatchHeaderSearch(search, event, payload.text)
       }}
     />
   )

@@ -106,6 +106,7 @@ export function androidHostJavaSources({
   linked: AndroidLinked
 }) {
   return [
+    reactActivity ? 'react/PeachActivityBase.java' : 'plain/PeachActivityBase.java',
     'PeachActivity.java',
     'PeachHost.java',
     'PeachContainerRecord.java',

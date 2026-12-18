@@ -378,7 +378,8 @@ public final class OneIconLauncherActivity extends Activity {
     dark: boolean,
     splash?: { backgroundColor: string; source?: string },
   ) => {
-    const theme = dark ? 'Theme.Material.NoActionBar' : 'Theme.Material.Light.NoActionBar'
+    const base = plain ? 'android:style/Theme.Material' : 'Theme.AppCompat'
+    const theme = base + (dark ? '.NoActionBar' : '.Light.NoActionBar')
     const artwork =
       splash?.source &&
       image('drawable', dark ? 'one_splash_dark' : 'one_splash', splash.source)
@@ -387,7 +388,7 @@ public final class OneIconLauncherActivity extends Activity {
       : ''
     write(
       join(resources, `values${qualifier}/theme.xml`),
-      `<resources><style name="OneAppTheme" parent="android:style/${theme}">${splashItems}</style></resources>`,
+      `<resources><style name="OneAppTheme" parent="${theme}">${splashItems}</style></resources>`,
     )
   }
   const dark = app.userInterfaceStyle === 'dark'

@@ -113,7 +113,7 @@ void forgetAdoption(int slot);
 bool hasAnyAdoption();
 peach_status stageUIKitPlacement(peach_txn* txn, uint32_t scope, peach_node view,
                                 const peach_uikit::OnePlacement* placement);
-bool applyDeferredReactAdoption(peach_node view, peach_node oneNode);
+bool applyDeferredReactAdoption(peach_node view, peach_node oneNode, peach_node mask);
 void finishUIKitPlacements(bool committed);
 void onChildren(int slot, const int32_t* children, size_t count);
 void onGuestScopeClosed(peach_surface surface);

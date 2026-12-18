@@ -66,6 +66,12 @@ committed to disk before `setItem` or `removeItem` returns.
 **Web and Linux.** Each key is stored in `localStorage` with a `One.Storage.`
 prefix, so `getAllKeys` lists only this store's entries.
 
+**Failed writes.** When `setItem` or `removeItem` throws, treat the change as
+unsaved: reads in the same session may already return it, but it may not
+survive a restart. The error doesn't say why the write failed, and Android's
+store can't tell a full disk from other failures. Keep the source of anything
+you can't afford to lose until a later write succeeds.
+
 ## API reference
 
 | Method | Returns |

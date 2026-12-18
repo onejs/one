@@ -50,7 +50,6 @@ export type RefreshUpdate = {
 export type UpdateResult = { type: 'refresh' } | { type: 'reload'; reason: string }
 
 export interface NativeRuntime {
-  disconnect: () => void
   start: (revision: Revision, modules: ModuleDefinition[], entry: string) => unknown
   apply: (
     revision: Revision,

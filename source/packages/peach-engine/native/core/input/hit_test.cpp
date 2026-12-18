@@ -104,9 +104,11 @@ bool shapeContains(uint32_t shape, Point p, double x, double y, double w, double
   return false;
 }
 
+// an empty box takes no touch, as CGRectContainsPoint and android's Rect.contains answer
 bool rectContains(Point p, double x, double y, double w, double h, const Record& record) {
   const double maxX = x + w + record.slop[1];
   const double maxY = y + h + record.slop[2];
+  if (!(maxX > x - record.slop[3] && maxY > y - record.slop[0])) return false;
   const bool exclusive = record.flags & kMaxEdgesExclusive;
   return p.x >= x - record.slop[3] && (exclusive ? p.x < maxX : p.x <= maxX) &&
          p.y >= y - record.slop[0] && (exclusive ? p.y < maxY : p.y <= maxY);
@@ -495,6 +497,44 @@ Result local_point(Host& host, int slot, double x, double y) {
     }
   }
   return {};
+}
+
+Explanation explain(Host& host, const Query& query, int hit, int target) {
+  for (int at = hit; at >= 0; at = ints(at)[kParent])
+    if (at == target) return {kReached, hit};
+  const double* box = doubles(target);
+  if (!(box[kWidth] > 0 && box[kHeight] > 0)) return {kMissNotLaidOut, target};
+  if (peach_style_store::visualVisibility(target) != PEACH_ENUM_visibility_visible)
+    return {kMissHidden, target};
+  for (int at = target; at >= 0; at = ints(at)[kParent]) {
+    const uint32_t flags = get(at).flags;
+    const int display = peach_style_store::visualDisplay(at);
+    if (hiddenRecord(at, flags) || display == 1 ||
+        (query.minimumOpacity > 0 && !(doubles(at)[kOpacity] >= query.minimumOpacity)))
+      return {kMissHidden, at};
+    const int styled = peach_style_store::visualPointerEvents(at);
+    const uint32_t mode = pointerEvents(at, styled);
+    if (mode == kPointerNone || (at == target && mode == kPointerBoxNone) ||
+        (at != target && mode == kPointerBoxOnly && display != 2) ||
+        (at == target && ((flags & kCssPointerNone) ||
+                          (styled != int(kPointerAuto) && inheritsCssPointerNone(target)))))
+      return {kMissPointerEvents, at};
+    if (flags & kPortalView) break;
+  }
+  const Result local = local_point(host, target, query.x, query.y);
+  if (local.slot < 0 || local.x < 0 || local.y < 0 || local.x > box[kWidth] || local.y > box[kHeight])
+    return {kMissOutside, target};
+  for (int at = ints(target)[kParent]; at >= 0; at = ints(at)[kParent]) {
+    const uint32_t flags = get(at).flags;
+    if ((ints(at)[kFlags] & kOverflowClip) || (flags & kScrollView)) {
+      const Result clip = local_point(host, at, query.x, query.y);
+      const double* d = doubles(at);
+      if (clip.slot < 0 || clip.x < 0 || clip.y < 0 || clip.x > d[kWidth] || clip.y > d[kHeight])
+        return {kMissClipped, at};
+    }
+    if (flags & kPortalView) break;
+  }
+  return hit >= 0 ? Explanation{kMissCovered, hit} : Explanation{kMissNothing, target};
 }
 
 Result test(Host& host, int root, const Query& query) {

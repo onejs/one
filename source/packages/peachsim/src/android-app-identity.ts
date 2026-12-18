@@ -58,11 +58,19 @@ function manifestAttributes(manifest: XmlElement) {
 export function androidPackageManifest(
   manifest: XmlElement | undefined,
 ): AndroidPackageManifest {
-  if (!manifest) return { supportsRtl: false, requestedPermissions: [] }
+  if (!manifest)
+    return {
+      applicationLabel: null,
+      versionName: null,
+      supportsRtl: false,
+      requestedPermissions: [],
+    }
   const { attribute, application, androidManifestPermissions } =
     manifestAttributes(manifest)
   const rtl = application?.attributes[`${attribute}supportsRtl`]
   return {
+    versionName: manifest.attributes[attribute + 'versionName'] ?? null,
+    applicationLabel: application?.attributes[attribute + 'label'] ?? null,
     supportsRtl: /^(?:true|True|TRUE)$/.test(rtl?.trim() ?? ''),
     requestedPermissions: androidManifestPermissions,
   }

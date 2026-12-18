@@ -179,7 +179,7 @@ export class BrowserListWindow {
       this.pins = pinned
     }
     this.updateMounted(mounted)
-    core.configure(handle, this.view.scrollTop, Command.Position, top, height)
+    this.samplePosition()
   }
 
   acknowledge(mounted: readonly number[] | Uint32Array) {
@@ -207,6 +207,16 @@ export class BrowserListWindow {
         this.height,
       ),
     )
+  }
+
+  private samplePosition() {
+    const { core, handle, view, top, height } = this
+    core.configure(handle, view.scrollTop, Command.Position, top, height)
+  }
+
+  coverJump() {
+    this.samplePosition()
+    this.deliver()
   }
 
   private scroll = (event: Event) =>

@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from 'react'
 import { navigationView } from './hooks'
 import {
@@ -58,6 +59,15 @@ export interface TabsHostProps extends ScreenSet {
   ): void
   tabsLayoutFile?: string
   onTabPress?(name: string): boolean
+  // the layout's own bar, drawn where the platform's tab bar would be
+  tabBar?: ReactNode
+}
+
+export interface TabBarRenderProps {
+  /** The selected tab's name. */
+  selectedTab: string
+  /** Selects a tab as a press on its tab bar item does, running its tabPress listeners first. */
+  selectTab(name: string): void
 }
 
 interface TabsLayoutProps extends LayoutNavigatorProps {
@@ -65,6 +75,8 @@ interface TabsLayoutProps extends LayoutNavigatorProps {
   compactTabNames?: readonly string[]
   /** iOS. Receives the borrowed UITabBarController after mount and null when the tabs detach. */
   onNativeHandle?: NativeHandleCallback<UITabBarController>
+  /** A bar drawn in place of the platform's tab bar. It hides and returns with pushed screens as the tab bar does. */
+  tabBar?(props: TabBarRenderProps): ReactNode
 }
 
 export { TabsHostContext } from './tabsHostContext'
@@ -292,6 +304,14 @@ function dispatchTabPress(screen: ScreenEntry, navigation: Navigation) {
   return event.defaultPrevented === true
 }
 
+// the bar renders as its own component, so hooks in the layout's bar belong to it
+function TabBar({
+  render,
+  ...props
+}: TabBarRenderProps & { render(props: TabBarRenderProps): ReactNode }) {
+  return render(props)
+}
+
 function LayoutTabs(props: TabsLayoutProps) {
   const host = useContext(TabsHostContext)
   const Host =
@@ -382,6 +402,15 @@ function LayoutTabs(props: TabsLayoutProps) {
   )
   if (!tabs) return null
   const { value, tabForLocation, targets } = tabs
+  const tabBar = props.tabBar && (
+    <TabBar
+      render={props.tabBar}
+      selectedTab={value.focused.name}
+      selectTab={(name) => {
+        if (!onTabPress(name) && name !== value.focused.name) selectTab(name, true)
+      }}
+    />
+  )
   return (
     <NavigatorScreensContext value={value}>
       <NavigatorScreenListeners screens={value.screens} />
@@ -398,6 +427,7 @@ function LayoutTabs(props: TabsLayoutProps) {
           tabsLayoutFile={layout?.file}
           onTabPress={onTabPress}
           select={selectTab}
+          tabBar={tabBar}
         />
       ) : custom.length ? (
         custom

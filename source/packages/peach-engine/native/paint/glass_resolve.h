@@ -226,7 +226,8 @@ peach_paint::PaintValue writeGlassEffect(bool clear, int scheme, double radius,
 void writeToolbarButton(double radius, double* record, peach_paint::PaintValue* paintOut = nullptr);
 void writeSheet(double* record);
 void writeRegularGlass(double radius, double* record, peach_paint::PaintValue* paintOut = nullptr);
-void writeActionSheet(double radius, bool darkAlert, double* record, peach_paint::PaintValue* paintOut = nullptr);
+void writeActionSheet(double radius, bool darkAlert, double* record,
+                      peach_paint::PaintValue* paintOut = nullptr, bool permission = false);
 void writeToolbarCapsule(double radius, bool prominent, const double* tint, double* record,
                          peach_paint::PaintValue* paintOut = nullptr, int colorScheme = 0);
 peach_paint::PaintValue writeButtonGlass(double radius, bool prominent, bool enabled, bool uiKit,
