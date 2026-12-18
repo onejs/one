@@ -13,6 +13,7 @@ import type { ColorValue, StyleProp, TextStyle, ViewStyle } from "../style/nativ
 import type { NativeTabGroupOptions, NativeTabPlacement, TabBarBlurEffect, TabBarSystemItem } from "./nativeTabTypes.js";
 import type { NavigationEvent, NavigationTarget } from "./navigation.js";
 import type { Href } from "./routeTypes.js";
+import type { TabBarIcon } from "./tabOptions.js";
 import type { HeaderSearchOptions, UIKitStackOptions } from "./uikitStackTypes.js";
 import type { RouteModule } from "../../../one-route-manifest/src/manifest.js";
 import type { RouteParams } from "../../../one-route-manifest/src/match.js";
@@ -98,6 +99,15 @@ export type ScreenOptions = SheetPresentationOptions & {
     tabBarSystemItem?: TabBarSystemItem;
     tabBarVisibilityAnimationEnabled?: boolean;
     sceneStyle?: StyleProp<ViewStyle>;
+    title?: string;
+    headerShown?: boolean;
+    headerTransparent?: boolean;
+    gestureEnabled?: boolean;
+    tabBarIcon?: TabBarIcon;
+    tabBarLabel?: string;
+    tabBarBadge?: string | number;
+    tabBarAccessibilityLabel?: string;
+    tabBarButtonTestID?: string;
     [key: string]: unknown;
 };
 type ScreenListeners = {

@@ -1,3 +1,4 @@
+import { relative } from 'node:path'
 import { parseArgs } from 'node:util'
 
 // `help` is the line one <command> --help prints for the flag; a command whose use of
@@ -638,7 +639,24 @@ export function oneErrorMessage(error: unknown): string {
     error instanceof AggregateError ? [error, ...error.errors] : [error]
   const messages = errors.map((item) => {
     const message = item instanceof Error ? item.message : String(item)
-    return message.replace(/\s*\r?\n\s*/g, ' ').trim()
+    // a bun build message names its file, line and column, as one dev prints them
+    const position =
+      item instanceof Error && 'position' in item ? item.position : undefined
+    const place =
+      position &&
+      typeof position === 'object' &&
+      'file' in position &&
+      typeof position.file === 'string' &&
+      position.file
+        ? relative(process.cwd(), position.file) +
+          // a plugin's error has no place of bun's, and One's parse errors start with theirs
+          ('line' in position && position.line
+            ? `:${position.line}:${'column' in position ? position.column : 0} `
+            : /^\d+:\d+ /.test(message)
+              ? ':'
+              : ': ')
+        : ''
+    return (place + message).replace(/\s*\r?\n\s*/g, ' ').trim()
   })
   return [...new Set(messages.filter(Boolean))].join('\n') || 'One command failed'
 }

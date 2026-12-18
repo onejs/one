@@ -73,6 +73,9 @@ for (const [method, priority] of [
   console[method] = (...values: unknown[]) =>
     __peachCall('log', consoleText(values), priority)
 console.error = (...values: unknown[]) => __peachCall('error', consoleText(values))
+// bun prints what a timer, microtask or promise leaves uncaught to stderr, which logcat never reads
+process.on('uncaughtException', (error) => console.error(error))
+process.on('unhandledRejection', (reason) => console.error(reason))
 
 export function startAndroidRoot(app: ReactNode, plain = false) {
   const core = Object.assign(createNativeCore('android', plain), {

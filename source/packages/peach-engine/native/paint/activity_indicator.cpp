@@ -111,7 +111,7 @@ struct Paint {
   double dim = 0;
   uint32_t light = 0, dark = 0;
   bool android = false, animating = false, hides = false, centers = false;
-  double start = NAN;
+  double start = NAN, rate = 1, origin = 0;
   int heldFrame = 0, presentedFrame = -1;
 };
 
@@ -120,8 +120,9 @@ std::set<int> animated;
 
 int sampleFrame(const Paint& paint, double now) {
   if (!std::isfinite(paint.start)) return paint.heldFrame;
-  const double elapsed = std::max(0.0, now - paint.start);
-  return (paint.heldFrame + int(std::fmod(elapsed, kRevolution) / kPetalInterval)) % kPetalFrameCount;
+  const double elapsed = now * paint.rate + paint.origin - paint.start;
+  const int frames = int(std::fmod(elapsed, kRevolution) / kPetalInterval);
+  return (paint.heldFrame + frames + kPetalFrameCount) % kPetalFrameCount;
 }
 
 bool visibleUnder(int slot, int root) {
@@ -163,7 +164,11 @@ void setPaint(int slot, const peach_paint::PaintValue& style) {
   paint.hides = style.get("hides").truthy();
   paint.centers = style.get("centers").truthy();
   const bool animating = style.get("animating").truthy();
-  const bool animatingChanged = paint.animating != animating;
+  const double rate = style.get("rate").defined() ? style.get("rate").numericValue() : 1;
+  const double origin = style.get("origin").defined() ? style.get("origin").numericValue() : 0;
+  const bool animatingChanged = paint.animating != animating || paint.rate != rate || paint.origin != origin;
+  paint.rate = rate;
+  paint.origin = origin;
   if (paint.animating && !animating)
     paint.heldFrame = paint.presentedFrame >= 0 ? paint.presentedFrame : paint.heldFrame;
   if (animatingChanged) {
@@ -171,7 +176,7 @@ void setPaint(int slot, const peach_paint::PaintValue& style) {
     if (android) paint.heldFrame = 0;
   }
   paint.animating = animating;
-  if (animating) animated.insert(slot);
+  if (animating && rate != 0) animated.insert(slot);
   else animated.erase(slot);
 #if !defined(PEACH_GUEST) && !defined(PEACH_STANDALONE_CORE)
   if (animatingChanged) peach_host_invalidate(slot, 0);

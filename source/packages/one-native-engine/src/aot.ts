@@ -7,6 +7,7 @@ import {
   type ModuleResolveOptions,
 } from '@one/bundler/module-resolver'
 import {
+  oxcErrorText,
   parseSync,
   Visitor,
   type ExportNamedDeclaration,
@@ -505,9 +506,7 @@ export async function writeNativeAotGraph(
     }
     const parsed = parseSync(file, rawContents, parseOptions(module))
     if (parsed.errors.length)
-      throw new Error(
-        `${module.id}: ${parsed.errors.map(({ message }) => message).join('\n')}`,
-      )
+      throw new Error(`${module.id}:${oxcErrorText(rawContents, parsed.errors)}`)
     const code = new SourceEdits(rawContents)
     for (const reference of rawContents.matchAll(
       /^\/\/\/\s*<reference\s+path=["']([^"']+)["']/gm,

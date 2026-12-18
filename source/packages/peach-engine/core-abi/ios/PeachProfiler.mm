@@ -2744,6 +2744,24 @@ static void recordOtherSample(double otherSec) {
   if (lightest->seconds < otherSec) *lightest = sample;
 }
 
+// uikit answers applicationState through its scene lifecycle monitor, too slow to ask every turn.
+static UIApplicationState currentAppState() {
+  static UIApplicationState state = [] {
+    const std::pair<NSNotificationName, UIApplicationState> changes[] = {
+      {UIApplicationDidBecomeActiveNotification, UIApplicationStateActive},
+      {UIApplicationWillResignActiveNotification, UIApplicationStateInactive},
+      {UIApplicationDidEnterBackgroundNotification, UIApplicationStateBackground},
+      {UIApplicationWillEnterForegroundNotification, UIApplicationStateInactive}};
+    for (const auto& [name, next] : changes) {
+      const UIApplicationState value = next;
+      [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil
+                                                  usingBlock:^(NSNotification*) { state = value; }];
+    }
+    return UIApplication.sharedApplication.applicationState;
+  }();
+  return state;
+}
+
 void PeachProfilerRecordTurn(double startSec, double durationSec, const double* phaseSeconds,
                              size_t phaseCount, double caCommitSec) {
   const double endSec = startSec + durationSec + caCommitSec;
@@ -2751,7 +2769,7 @@ void PeachProfilerRecordTurn(double startSec, double durationSec, const double* 
   gOverlaySelfSecThisTurn = 0;
   // iOS background suspend (_prepareForSuspend) and app-switcher snapshots (FBSSceneSnapshotAction)
   // are system lifecycle work, not interactive foreground stalls.
-  const UIApplicationState appState = UIApplication.sharedApplication.applicationState;
+  const UIApplicationState appState = currentAppState();
   if (appState == UIApplicationStateBackground) return;
   auto& slot = gRolling.turns[gRolling.turnHead];
   slot.endSec = endSec;

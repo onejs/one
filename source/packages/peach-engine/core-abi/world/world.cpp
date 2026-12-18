@@ -50,10 +50,8 @@ struct peach_world {
   int previous = 0;
   int current = 1;
   std::mutex publish;
-#ifdef __APPLE__
   void (*notifyTick)(void*) = nullptr;
   void* tickContext = nullptr;
-#endif
   std::shared_ptr<peach::world::Animator> animation;
 };
 
@@ -80,13 +78,11 @@ Ticks readTicks(peach_world* world) {
   return {previous ? previous : current, current};
 }
 
-#ifdef __APPLE__
 void observeTick(peach_world* world, void (*notify)(void*), void* context) {
   const std::lock_guard lock(world->publish);
   world->notifyTick = notify;
   world->tickContext = context;
 }
-#endif
 
 }
 
@@ -251,8 +247,6 @@ extern "C" peach_status peach_world_commit_tick(peach_world* world, uint64_t tic
   const std::lock_guard lock(world->publish);
   world->previous = world->current;
   world->current = write;
-#ifdef __APPLE__
   if (world->notifyTick) world->notifyTick(world->tickContext);
-#endif
   return PEACH_OK;
 }

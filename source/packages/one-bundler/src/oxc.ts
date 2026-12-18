@@ -242,3 +242,15 @@ export function transformSync(
 ): TransformResult {
   return compiler().transformSync(...args)
 }
+
+// each of oxc's messages after the line and column of its first label, as bun places its own
+export function oxcErrorText(code: string, errors: readonly OxcError[]) {
+  return errors
+    .map(({ message, labels }) => {
+      const start = labels[0]?.start
+      if (start === undefined) return message
+      const before = code.slice(0, start)
+      return `${before.split('\n').length}:${start - before.lastIndexOf('\n')} ${message}`
+    })
+    .join('\n')
+}

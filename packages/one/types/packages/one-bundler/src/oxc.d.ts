@@ -30,3 +30,4 @@ export declare function getOxcModule(): WebAssembly.Module;
 export declare function initializeOxc(module: WebAssembly.Module): void;
 export declare function parseSync(filename: string, source: string, options?: ParserOptions): ParseResult;
 export declare function transformSync(...args: Parameters<Binding['transformSync']>): TransformResult;
+export declare function oxcErrorText(code: string, errors: readonly OxcError[]): string;

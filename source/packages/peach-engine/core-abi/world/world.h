@@ -44,9 +44,7 @@ peach_status animate(peach_world* world, float dt, std::span<uint32_t> words);
 // holds both immutable ticks while the render owner reads or uploads them.
 Ticks readTicks(peach_world* world);
 
-#ifdef __APPLE__
 // the observer may signal a consumer but must not call back into the world
 void observeTick(peach_world* world, void (*notify)(void*), void* context);
-#endif
 
 }

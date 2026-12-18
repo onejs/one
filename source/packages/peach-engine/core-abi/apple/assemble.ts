@@ -21,6 +21,7 @@ import {
   hasIOSAppLink,
   iosAppGroups,
   iosPushEnvironment,
+  prepareIOSHeadlessServices,
   simulatorEntitlementLinkFlags,
   validateIOSAppManifest,
 } from '../../../one-v3/src/build/ios/iosAppShell'
@@ -132,9 +133,17 @@ export async function assembleInstalledAppleApp({
     if (!runtime.features.includes('plainIOS'))
       throw new Error('This One release cannot build iOS apps without React Native')
   }
-  if (manifest.ios.widgets || manifest.ios.appIntents || manifest.ios.backgroundTasks)
+  if (manifest.ios.widgets || manifest.ios.backgroundTasks)
+    throw new Error('This One runtime has no widget or background task inputs')
+  const headless = prepareIOSHeadlessServices(manifest, output, 'objc')
+  if (headless && app.swiftRoot)
+    throw new Error('App Intents require a JavaScript root layout on iOS')
+  if (
+    headless &&
+    !runtime.groupInputs.some((part) => part.requires.includes('oneHeadless'))
+  )
     throw new Error(
-      'This One runtime has no widget, App Intent or background task inputs',
+      'App Intents require a newer One iOS runtime with headless support. Upgrade One and rebuild the app.',
     )
 
   const bundle = join(output, manifest.displayName + '.app')
@@ -190,11 +199,13 @@ export async function assembleInstalledAppleApp({
   } = iosAppLinkSet(graph, {
     plainIOS: !reactNative,
     compiled: !devURL,
+    headlessServices: headless?.services,
   })
   requireRuntimeCapabilities(graph, runtime, reactNative, services)
   const nativeLinkSet = new Set([
     ...(groups ?? (devURL ? Object.keys(oneLinkSet.groups) : [])),
     ...services,
+    ...(headless ? ['oneHeadless'] : []),
     ...(graph.markdown ? ['markdown'] : []),
     ...(graph.drawing ? ['drawing'] : []),
     ...(linksWebGPU ? ['webgpu'] : []),
@@ -257,9 +268,10 @@ export async function assembleInstalledAppleApp({
   const appNative = await compileInstalledAppNative({
     root,
     output,
-    compileKit: runtime.consumerCompileKit,
+    runtime,
     toolchain,
     nitroModules,
+    headless,
     swiftPackages: graph.swiftPackages,
     appPackages,
     reactNative,
@@ -368,6 +380,7 @@ export async function assembleInstalledAppleApp({
     iosDeploymentTarget: deploymentTarget,
     manifest,
     oneApp: app,
+    headless,
     devURL,
     react: true,
     compiled: !devURL,

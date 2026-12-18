@@ -167,9 +167,6 @@ void enqueue_gesture_seam(peach_node node, uint32_t channel, double time_ms,
                           std::span<const uint8_t> payload);
 void enqueue_shell_region(uint8_t region_code, uint8_t phase, double pointer_id, double x,
                           double y, double now_ms, uint8_t pointer_type_code);
-void enqueue_wheel_reply(double reply_id, uint32_t target_kind, uint16_t surface_tag,
-                         double target_node, double target_allocation, const double* fields_10);
-
 // T2a shared families on PEACH_EVENT_FRAME_CHANGED (surface bits 28..30 = subkind):
 //   0 = layout (x, y, width, height)
 //   1 = textLayout (revision, line_count, text_id)

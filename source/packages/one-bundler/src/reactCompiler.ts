@@ -2,7 +2,7 @@ import { isAbsolute, join, relative, sep } from 'node:path'
 import { frameworkFile } from './frameworkFiles'
 import { mapMaybePromise } from './maybePromise'
 import { scannedModuleInputs, type scanModuleInput } from './moduleSyntax'
-import { oxcWasmPath } from './oxc'
+import { oxcErrorText, oxcWasmPath } from './oxc'
 import { compileReact, runOxcInBackground } from './oxcWorker'
 import { restoreReactCompilerTypes } from './reactCompilerTypes'
 import { composeSourceMaps } from './sourceMap'
@@ -73,12 +73,15 @@ export function reactCompiler(
           filename = path,
           readMap = () => module.map,
         ) => {
+          // the compiler's labels count utf-8 bytes
+          const sourceBytes = Buffer.from(contents)
+          const offset = (bytes: number) =>
+            sourceBytes.subarray(0, bytes).toString().length
           if (report && result.errors.length) {
-            const sourceBytes = Buffer.from(contents)
             for (const error of result.errors) {
               const label = error.labels[0]
               report(path, {
-                offset: sourceBytes.subarray(0, label?.start ?? 0).toString().length,
+                offset: offset(label?.start ?? 0),
                 message: error.message,
                 hint:
                   label?.message && label.message !== error.message
@@ -89,7 +92,18 @@ export function reactCompiler(
           }
           if (result.fatal) {
             if (report) return
-            throw new Error(result.errors.map((error) => error.message).join('\n'))
+            throw new Error(
+              oxcErrorText(
+                contents,
+                result.errors.map((error) => ({
+                  ...error,
+                  labels: error.labels.map((label) => ({
+                    ...label,
+                    start: offset(label.start),
+                  })),
+                })),
+              ),
+            )
           }
           let compiledCode = result.code
           let compiledMap = result.map && JSON.stringify(result.map)

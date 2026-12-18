@@ -145,10 +145,6 @@ bool dispatch_shell_ring_pointer(int owner, const char* surface_id, size_t surfa
 bool dispatch_shell_ring_wheel(int owner, const char* surface_id, size_t surface_len,
                                double x, double y, double dx, double dy, double timestamp,
                                double root, DirectDragHooks& hooks);
-bool dispatch_shell_ring_wheel_track(int owner, const char* surface_id, size_t surface_len,
-                                     int phase, double id, const std::vector<double>& input,
-                                     double root, DirectDragHooks& hooks,
-                                     std::vector<double>& out);
 bool has_shell_interaction(int owner, const char* surface_id, size_t surface_len, double pointer);
 
 enum ShellScrollCounter {

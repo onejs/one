@@ -1,5 +1,6 @@
 #pragma once
 #include "../peach_core_scroll.h"
+#include "../../layout/swift_layout.h"
 #include "scroll_physics.h"
 #include "scroll_sticky.h"
 #include <array>
@@ -71,7 +72,7 @@ ControllerState* const* controllerStateAddresses(size_t capacity);
 void configureController(int slot, const double* values, size_t count);
 void setNavigationInsets(peach_node node, double top, double bottom, bool reservedTitle = false);
 void setControllerBottomInset(peach_node node, double bottom);
-bool stageSwiftLayoutInsets(int slot, double top, double bottom);
+bool stageSwiftLayoutInsets(int slot, peach_swift::Insets insets);
 bool swiftLayoutInsetsChanged(const SceneController& controller);
 enum class ScrollCommandSource { scene, uikitOffset, uikitShift, endSeek };
 bool runControllerCommand(int slot, const peach_scroll_command& command,

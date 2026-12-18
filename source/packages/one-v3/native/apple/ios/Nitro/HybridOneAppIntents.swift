@@ -10,7 +10,16 @@ public final class OneAppIntentsCoordinator: NSObject {
     let identifier: String
     let text: String?
     let finish: (String?, NSError?) -> Void
+    let deadline: DispatchTime
     var delivered: Bool
+
+    // A busy main queue can run a claim or completion before the overdue timer.
+    var pending: Bool { !delivered && .now() < deadline }
+
+    func timeout() {
+      finish(nil, OneAppIntentsCoordinator.error(1,
+        "E_APP_INTENTS_TIMEOUT: action handler did not finish within 20 seconds"))
+    }
   }
 
   private struct Listener {
@@ -32,6 +41,7 @@ public final class OneAppIntentsCoordinator: NSObject {
   public func register(startHost: @escaping () -> Void) {
     precondition(Thread.isMainThread)
     self.startHost = startHost
+    if running.values.contains(where: { $0.pending }) { startHost() }
   }
 
   @objc(performWithIdentifier:text:completion:)
@@ -40,20 +50,25 @@ public final class OneAppIntentsCoordinator: NSObject {
     text: String?,
     completion: @escaping (String?, NSError?) -> Void
   ) {
+    let deadline = DispatchTime.now() + Self.handlerTimeoutSeconds
     DispatchQueue.main.async {
       guard self.configuredIds.contains(identifier) else {
         completion(nil, Self.error(2, "E_APP_INTENTS_INPUT: action is not configured"))
         return
       }
+      let request = Running(
+        identifier: identifier, text: text, finish: completion, deadline: deadline, delivered: false)
+      guard request.pending else { return request.timeout() }
       let executionId = UUID().uuidString
-      self.running[executionId] = Running(
-        identifier: identifier, text: text, finish: completion, delivered: false)
-      DispatchQueue.main.asyncAfter(deadline: .now() + Self.handlerTimeoutSeconds) { [weak self] in
-        guard let request = self?.running.removeValue(forKey: executionId) else { return }
-        request.finish(nil, Self.error(1, "E_APP_INTENTS_TIMEOUT: action handler did not finish within 20 seconds"))
+      self.running[executionId] = request
+      DispatchQueue.main.asyncAfter(deadline: deadline) {
+        self.running.removeValue(forKey: executionId)?.timeout()
       }
-      if self.listeners[identifier] == nil { self.startHost?() }
-      self.deliver(executionId)
+      if let listener = self.listeners[identifier] {
+        if let invocation = self.claim(executionId) { listener.callback(invocation) }
+      } else {
+        self.startHost?()
+      }
     }
   }
 
@@ -62,14 +77,12 @@ public final class OneAppIntentsCoordinator: NSObject {
       userInfo: [NSLocalizedDescriptionKey: message])
   }
 
-  private func deliver(_ executionId: String) {
-    precondition(Thread.isMainThread)
-    guard var request = running[executionId], !request.delivered,
-      let listener = listeners[request.identifier] else { return }
+  private func claim(_ executionId: String) -> AppIntentInvocation? {
+    guard var request = running[executionId], request.pending else { return nil }
     request.delivered = true
     running[executionId] = request
-    listener.callback(AppIntentInvocation(executionId: executionId,
-      identifier: request.identifier, text: request.text))
+    return AppIntentInvocation(executionId: executionId,
+      identifier: request.identifier, text: request.text)
   }
 
   fileprivate func addListener(
@@ -96,21 +109,17 @@ public final class OneAppIntentsCoordinator: NSObject {
       throw oneNativeError("E_APP_INTENTS_INPUT", "AppIntents.defineAction: action is not configured")
     }
     let ids = running.compactMap { executionId, request in
-      request.identifier == identifier && !request.delivered ? executionId : nil
+      request.identifier == identifier ? executionId : nil
     }
-    return ids.compactMap { executionId in
-      guard var request = running[executionId] else { return nil }
-      request.delivered = true
-      running[executionId] = request
-      return AppIntentInvocation(executionId: executionId,
-        identifier: identifier, text: request.text)
-    }
+    return ids.compactMap(claim)
   }
 
   fileprivate func complete(_ executionId: String, success: Bool, output: String) {
     precondition(Thread.isMainThread)
     guard let request = running.removeValue(forKey: executionId) else { return }
-    if success {
+    if .now() >= request.deadline {
+      request.timeout()
+    } else if success {
       request.finish(output, nil)
     } else {
       request.finish(nil, Self.error(2, "E_APP_INTENTS_HANDLER: \(output)"))

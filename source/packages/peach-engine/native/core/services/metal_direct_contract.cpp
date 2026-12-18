@@ -47,7 +47,7 @@ bool compiled(const Value& v, double limit) {
 }
 bool nonnegative(const Value& v) { return safe(v) && v.number >= 0; }
 bool planeColorFormat(const Value& v) {
-  return oneOf(v, {"r8unorm", "rg8unorm", "r16float", "r32float", "rg16float", "rgba16float", "rgba32uint", "rgba32sint"});
+  return oneOf(v, {"r8unorm", "rg8unorm", "r16float", "r16uint", "r32float", "r32uint", "rg16float", "rgba16float", "rgba32uint", "rgba32sint"});
 }
 bool colorFormat(const Value& v) {
   return oneOf(v, {"rgba8unorm", "bgra8unorm", "rgba8unorm-srgb", "bgra8unorm-srgb"}) || planeColorFormat(v);
@@ -57,7 +57,7 @@ std::string colorFormatOr(const Value& v) {
 }
 double texelSize(std::string_view format) {
   if (format == "r8unorm" || format == "a8unorm") return 1;
-  if (format == "rg8unorm" || format == "r16float") return 2;
+  if (format == "rg8unorm" || format == "r16float" || format == "r16uint" || format == "depth16unorm") return 2;
   if (format == "rgba32uint" || format == "rgba32sint") return 16;
   return format == "rgba16float" ? 8 : 4;
 }
@@ -67,6 +67,19 @@ bool indexedBytes(const Value& v) {
 }
 bool resource(const Value& v) { return indexedBytes(v) && v.get("index").number < 31; }
 bool isTrue(const Value& value) { return value.kind == PEACH_SERVICE_BOOLEAN && value.truthy(); }
+bool privateMipRange(const Value& v) {
+  const auto& levels = v.get("mipLevelCount");
+  if (!v.has("mipLevelCount")) return !v.has("mipLevel");
+  const auto& level = v.get("mipLevel");
+  return positive(levels) && levels.number <= 32 &&
+      std::ldexp(1.0, int(levels.number) - 1) <= std::max(v.get("width").number, v.get("height").number) &&
+      !oneOf(v.get("format"), {"depth16unorm", "depth32float"}) &&
+      (!v.has("mipLevel") || (nonnegative(level) && level.number < levels.number)) &&
+      (!v.has("storageWrite") || v.has("mipLevel"));
+}
+double mipDimension(const Value& texture, const char* key) {
+  return std::max(1.0, std::floor(std::ldexp(texture.get(key).number, -int(texture.get("mipLevel").number))));
+}
 bool texture(const Value& v, double limit, bool registration = false) {
   if (!indexedBytes(v) || !positive(v.get("width")) || !positive(v.get("height"))) return false;
   const auto& bytes = v.get("bytes").text;
@@ -75,15 +88,17 @@ bool texture(const Value& v, double limit, bool registration = false) {
   const auto& levels = v.get("mipLevelCount");
   const bool volume = v.has("depth");
   if (volume && (!positive(v.get("depth")) || v.has("arrayLength") || v.has("cube") || v.has("generateMipmaps"))) return false;
-  if ((volume || v.has("mipLevelCount") || v.has("arrayLength") || v.has("cube")) &&
+  if ((volume || v.has("arrayLength") || v.has("cube")) &&
       (v.has("privateTexture") || v.has("attachment") || v.has("storageWrite"))) return false;
-  if (v.has("mipLevelCount") && (!positive(levels) || levels.number > 32)) return false;
   if (v.has("arrayLength") && !positive(layers)) return false;
   if (v.has("cube") && (!isTrue(v.get("cube")) || v.get("width").number != v.get("height").number)) return false;
+  if (v.has("storageWrite") && (!isTrue(v.get("storageWrite")) ||
+      !oneOf(format, {"rgba8unorm", "bgra8unorm", "r16float", "r32float", "r32uint", "rgba32sint", "rgba32uint"}))) return false;
   if (v.has("privateTexture"))
-    return positive(v.get("privateTexture")) && !v.has("attachment") &&
-        (colorFormat(format) || oneOf(format, {"depth32float"})) && bytes.empty() &&
-        (!v.has("storageWrite") || (isTrue(v.get("storageWrite")) && oneOf(format, {"rgba8unorm", "rgba32sint", "rgba32uint"})));
+    return positive(v.get("privateTexture")) && !v.has("attachment") && privateMipRange(v) &&
+        (colorFormat(format) || oneOf(format, {"depth16unorm", "depth32float"})) && bytes.empty();
+  if (v.has("mipLevel") || (v.has("mipLevelCount") &&
+      (v.has("attachment") || v.has("storageWrite") || !positive(levels) || levels.number > 32))) return false;
   double width = v.get("width").number, height = v.get("height").number;
   double depth = volume ? v.get("depth").number : 1;
   double texels = width * height * depth;
@@ -101,8 +116,7 @@ bool texture(const Value& v, double limit, bool registration = false) {
         !v.has("cube") && !v.has("arrayLength") && oneOf(format, {"rgba8unorm", "bgra8unorm-srgb", "rgba8unorm-srgb"}) &&
         size <= limit && bytes.size() == base64Length(v.get("width").number * v.get("height").number * 4);
   if (v.has("storageWrite"))
-    return isTrue(v.get("storageWrite")) && oneOf(format, {"rgba8unorm", "bgra8unorm", "rgba32sint", "rgba32uint"}) &&
-        nonnegative(v.get("attachment")) && size <= limit &&
+    return nonnegative(v.get("attachment")) && size <= limit &&
         (bytes.empty() || bytes.size() == base64Length(size));
   if (v.has("format") && !planeColorFormat(format) &&
       !oneOf(format, {"a8unorm", "bgra8unorm-srgb", "rgba8unorm-srgb"})) return false;
@@ -249,10 +263,10 @@ bool pipeline(const Value& v) {
       (!v.has("fragmentLibraryId") || boundedInteger(v.get("fragmentLibraryId"), 1, INT32_MAX)) &&
       (!v.has("vertexLayouts") || vertexLayouts(v.get("vertexLayouts"))) &&
       text(v.get("vertex")) && !v.get("vertex").text.empty() &&
-      (v.has("depthOnly")
-        ? depthOnly(v) && !pipelineDepthFormat(v).empty() && !v.has("fragment") &&
-          !v.has("fragmentLibraryId") && !v.has("fragmentConstants")
-        : text(v.get("fragment")) && !v.get("fragment").text.empty()) &&
+      (!v.has("depthOnly") || (depthOnly(v) && !pipelineDepthFormat(v).empty())) &&
+      (v.has("fragment")
+        ? text(v.get("fragment")) && !v.get("fragment").text.empty()
+        : v.has("depthOnly") && !v.has("fragmentLibraryId") && !v.has("fragmentConstants")) &&
       colorTarget(v) && validColorSlots(v) &&
       std::all_of(v.get("additionalColors").items.begin(), v.get("additionalColors").items.end(), colorTarget) &&
       (!v.has("samples") || boundedInteger(v.get("samples"), 4, 4)) &&
@@ -386,15 +400,18 @@ bool renderPass(const Value& v, double limit, size_t renderTextures) {
   }
   return true;
 }
-bool privateTexture(const Value& v) {
+bool privateTexture(const Value& v, bool region = false) {
   return object(v) && positive(v.get("id")) && positive(v.get("width")) &&
-      positive(v.get("height")) && colorFormat(v.get("format"));
+      positive(v.get("height")) && (colorFormat(v.get("format")) ||
+      (region && oneOf(v.get("format"), {"depth16unorm", "depth32float"})));
 }
 double textureBytes(const Value& texture) {
   return base64Length(texture.get("width").number * texture.get("height").number *
       texelSize(texture.get("format").text));
 }
-bool renderTexture(const Value& v) {
+bool renderTexture(const Value& v, bool transfer = false) {
+  if (v.has("mipLevel") || v.has("mipLevelCount"))
+    return transfer && privateTexture(v) && privateMipRange(v);
   return privateTexture(v) || (object(v) && !v.has("id") && positive(v.get("width")) &&
       positive(v.get("height")) && colorFormat(v.get("format")) && base64(v.get("bytes")) &&
       v.get("bytes").text.size() <= base64Length(kMaxMetalResourceBytes) &&
@@ -402,8 +419,8 @@ bool renderTexture(const Value& v) {
 }
 bool blitRegion(const Value& texture, const Value& origin, const Value& size) {
   return tuple(origin, 2) && nonnegative(origin.items[0]) && nonnegative(origin.items[1]) &&
-      origin.items[0].number + size.items[0].number <= texture.get("width").number &&
-      origin.items[1].number + size.items[1].number <= texture.get("height").number;
+      origin.items[0].number + size.items[0].number <= mipDimension(texture, "width") &&
+      origin.items[1].number + size.items[1].number <= mipDimension(texture, "height");
 }
 bool imageFilterStage(const Value& v) {
   const auto& source = v.get("source");
@@ -470,14 +487,15 @@ bool renderStages(const Value& v, bool sequence, double limit, size_t renderText
     } else if (sequence && (blit || copyToBuffer || filter || oneOf(stage.get("type"), {"coreImage"}))) {
       const auto& inputs = stage.get("inputs");
       const auto& dest = stage.get("destination");
-      if (!copyToBuffer && !renderTexture(dest)) return false;
+      if (!copyToBuffer && !renderTexture(dest, blit)) return false;
       if (blit || copyToBuffer) {
         const auto& source = stage.get("source");
         const auto& size = stage.get("size");
-        if (!renderTexture(source) || !tuple(size, 2) || !positive(size.items[0]) ||
+        if (!renderTexture(source, true) || !tuple(size, 2) || !positive(size.items[0]) ||
             !positive(size.items[1]) || !blitRegion(source, stage.get("sourceOrigin"), size)) return false;
         if (blit && (source.get("format").text != dest.get("format").text ||
-            (source.has("id") && dest.has("id") && source.get("id").same(dest.get("id"))) ||
+            (source.has("id") && dest.has("id") && source.get("id").same(dest.get("id")) &&
+             source.get("mipLevel").number == dest.get("mipLevel").number) ||
             (source.has("attachment") && dest.has("attachment") &&
              source.get("attachment").same(dest.get("attachment"))) ||
             !blitRegion(dest, stage.get("destinationOrigin"), size))) return false;
@@ -498,7 +516,7 @@ bool renderStages(const Value& v, bool sequence, double limit, size_t renderText
       const auto count = blit || copyToBuffer || filter ? 1 : inputs.items.size();
       for (size_t i = 0; i < count; ++i) {
         const auto& input = blit || copyToBuffer || filter ? stage.get("source") : inputs.items[i];
-        if (!renderTexture(input)) return false;
+        if (!blit && !copyToBuffer && !filter && !renderTexture(input)) return false;
         if (input.has("id")) continue;
         if (!input.has("attachment")) {
           const auto size = textureBytes(input);
@@ -681,7 +699,8 @@ bool operation(const Value& v) {
     if (v.has("readMipmaps")) return isTrue(v.get("readMipmaps")) && v.keys.size() == 3 &&
         boundedInteger(v.get("id"), 1, INT32_MAX);
     const auto& region = v.get("region");
-    if (!privateTexture(v) || !scissorRect(region, v.get("width").number, v.get("height").number) ||
+    if (!privateTexture(v, true) || !privateMipRange(v)) return false;
+    if (!scissorRect(region, mipDimension(v, "width"), mipDimension(v, "height")) ||
         !positive(region.items[2]) || !positive(region.items[3])) return false;
     const auto size = region.items[2].number * region.items[3].number * texelSize(v.get("format").text);
     const auto& bytes = v.get("bytes");

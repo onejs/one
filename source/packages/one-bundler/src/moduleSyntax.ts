@@ -1,4 +1,4 @@
-import { parseSync, Visitor, type Program, type Span } from './oxc'
+import { oxcErrorText, parseSync, Visitor, type Program, type Span } from './oxc'
 import type { LoadedModule } from './types'
 
 export const scannedModuleInputs = new WeakMap<
@@ -97,8 +97,7 @@ export function scanSource(program: Program, web: boolean) {
 
 export function scanModuleInput(path: string, code: string, web: boolean) {
   const parsed = parseSync(path, code)
-  if (parsed.errors.length)
-    return { error: parsed.errors.map(({ message }) => message).join('\n') }
+  if (parsed.errors.length) return { error: oxcErrorText(code, parsed.errors) }
   return { source: scanSource(parsed.program, web) }
 }
 
@@ -114,8 +113,7 @@ type Imported = { kind: 'imported'; callee: Span }
 
 export function scanModuleOutput(path: string, code: string, dev: boolean) {
   const parsed = parseSync(path, code)
-  if (parsed.errors.length)
-    throw new Error(parsed.errors.map(({ message }) => message).join('\n'))
+  if (parsed.errors.length) throw new Error(oxcErrorText(code, parsed.errors))
 
   const emitted = new Set<string>()
   const required = new Set<string>()

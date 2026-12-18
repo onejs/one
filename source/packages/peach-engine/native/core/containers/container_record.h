@@ -75,6 +75,7 @@ enum Kind : uint32_t {
   kAndroidMenu = 0x265,
   kAndroidCompose = 0x266,
   kAndroidMap = 0x267,
+  kAndroidRangeInput = 0x268,
 };
 
 // a color as react native processes it: 0xAARRGGBB, or the names of a

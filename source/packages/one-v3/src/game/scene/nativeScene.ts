@@ -83,6 +83,62 @@ export interface NativeScene extends WorldInput {
   (op: 14): Float32Array
 }
 
+// a native host that reads no pointers itself, so the page forwards the canvas's pointer events
+interface PagePointerScene extends NativeScene {
+  (
+    op: 15,
+    phase: number,
+    pointer: number,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    time: number,
+    type: number,
+    button: number,
+    buttons: number,
+  ): void
+  readonly pagePointers: true
+}
+
+// down, move, up, cancel, and a lost capture as a cancel
+const pointerEvents = [
+  'pointerdown',
+  'pointermove',
+  'pointerup',
+  'pointercancel',
+  'lostpointercapture',
+] as const
+
+function forwardPointers(
+  canvas: HTMLCanvasElement,
+  scene: PagePointerScene,
+  signal: AbortSignal,
+) {
+  pointerEvents.forEach((type, phase) =>
+    canvas.addEventListener(
+      type,
+      (event) => {
+        if (phase === 0) canvas.setPointerCapture(event.pointerId)
+        scene(
+          15,
+          Math.min(phase, 3),
+          event.pointerId,
+          event.offsetX,
+          event.offsetY,
+          canvas.clientWidth,
+          canvas.clientHeight,
+          event.timeStamp,
+          event.pointerType === 'touch' ? 1 : event.pointerType === 'pen' ? 2 : 0,
+          event.button,
+          event.buttons,
+        )
+      },
+      { signal },
+    ),
+  )
+}
+
 declare global {
   var __peachStartWorldRenderer:
     | ((
@@ -91,7 +147,7 @@ declare global {
         shader: string,
         schema: Uint32Array,
         resources: Resources,
-      ) => NativeScene)
+      ) => NativeScene | PagePointerScene)
     | undefined
 }
 
@@ -153,7 +209,8 @@ function nativeEngineSchema(): Uint32Array {
   ])
 }
 
-type MountScene = (renderer: Renderer) => NativeScene
+// the signal ends with the scene
+type MountScene = (renderer: Renderer, signal: AbortSignal) => NativeScene
 
 export async function prepareScene(
   canvas: HTMLCanvasElement,
@@ -165,14 +222,17 @@ export async function prepareScene(
   if (start) {
     const native = world.nativeWorld
     if (!native) throw new Error('one/game needs native world storage')
-    return (renderer) =>
-      start(
+    return (renderer, signal) => {
+      const scene = start(
         canvasNode(canvas),
         native,
         visibilityShader,
         schema,
         renderer.nativeResources(),
       )
+      if ('pagePointers' in scene) forwardPointers(canvas, scene, signal)
+      return scene
+    }
   }
   const host = await prepareBrowserWorld()
   world.attachNativeWorld(host.create)

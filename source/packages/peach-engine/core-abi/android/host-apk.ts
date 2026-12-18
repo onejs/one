@@ -159,6 +159,7 @@ export function androidHostJavaSources({
     'PeachMaterialDialog.java',
     'PeachDOMDateInput.java',
     'PeachDOMPicker.java',
+    'PeachDOMRangeInput.java',
     'PeachDOMSelect.java',
     'PeachPopup.java',
     'PeachEditText.java',

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { platformSuffixes } from '@one/route-manifest'
-import { parseSync, type Node } from './oxc'
+import { oxcErrorText, parseSync, type Node } from './oxc'
 import { importedName, type SourceSyntax } from './sourceSyntax'
 import type { SourceEdits } from './sourceEdits'
 import type { BuildEnvironment, CompilerPlugin, ResolvedModule } from './types'
@@ -200,8 +200,9 @@ export function exportsFrom(
   const exports = new Map<string, Export>()
   const starred = new Map<string, Export | null>()
   const imports = new Map<string, Export>()
-  const { program, errors } = parseSync(path, readFileSync(path, 'utf8'))
-  if (errors.length) throw new Error(errors.map(({ message }) => message).join('\n'))
+  const code = readFileSync(path, 'utf8')
+  const { program, errors } = parseSync(path, code)
+  if (errors.length) throw new Error(oxcErrorText(code, errors))
   for (const declaration of program.body) {
     if (
       declaration.type !== 'ImportDeclaration' ||

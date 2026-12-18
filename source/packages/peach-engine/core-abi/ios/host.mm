@@ -28,10 +28,9 @@ static void prefetchEmbeddedProgram(void) {
   });
 }
 
-static PeachReactViewController* pendingController;
+static PeachReactViewController* launchController;
 #if PEACH_ONE_HEADLESS
 extern "C" void PeachRegisterOneHeadlessServices(dispatch_block_t start);
-static __weak PeachReactViewController* activeController;
 #endif
 
 @protocol PeachNativeRouteSlots <NSObject>
@@ -47,12 +46,14 @@ static __weak PeachReactViewController* activeController;
 - (void)scene:(UIScene*)scene willConnectToSession:(UISceneSession*)session options:(UISceneConnectionOptions*)options {
   PeachSetLaunchURL(options.URLContexts.allObjects.firstObject.URL ?: options.userActivities.allObjects.firstObject.webpageURL);
   self.window = [[PeachInputWindow alloc] initWithWindowScene:static_cast<UIWindowScene*>(scene)];
-  PeachReactViewController* controller = pendingController ?: [PeachReactViewController new];
-  pendingController = nil;
-  self.controller = controller;
+  PeachReactViewController* controller = launchController ?: [PeachReactViewController new];
 #if PEACH_ONE_HEADLESS
-  activeController = controller;
+  // The generated app has one scene. Retain its runtime across disconnection.
+  launchController = controller;
+#else
+  launchController = nil;
 #endif
+  self.controller = controller;
   Class<PeachNativeRouteRoot> bridgeClass = NSClassFromString(@"OneNativeRouteBridge");
   id<PeachNativeRouteRoot> routes = [bridgeClass shared];
   __weak PeachReactViewController* weak = controller;
@@ -104,15 +105,15 @@ static __weak PeachReactViewController* activeController;
 #if PEACH_ONE_HEADLESS
   PeachRegisterOneHeadlessServices(^{
     dispatch_async(dispatch_get_main_queue(), ^{
-      if (activeController || pendingController) return;
-      pendingController = [PeachReactViewController new];
-      [pendingController startHeadless];
+      if (launchController) return;
+      launchController = [PeachReactViewController new];
+      [launchController startHeadless];
     });
   });
 #else
-  if (!pendingController && !NSClassFromString(@"OneNativeRouteBridge")) {
-    pendingController = [PeachReactViewController new];
-    PeachReactViewController* controller = pendingController;
+  if (!launchController && !NSClassFromString(@"OneNativeRouteBridge")) {
+    launchController = [PeachReactViewController new];
+    PeachReactViewController* controller = launchController;
     dispatch_async(dispatch_get_main_queue(), ^{ [controller prewarmForLaunch]; });
   }
 #endif

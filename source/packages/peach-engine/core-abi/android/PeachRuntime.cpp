@@ -25,7 +25,9 @@
 #include "../peach_core_vector.h"
 #include "../value/jsc.h"
 #include "../value/values.h"
+#include "../world/image-jsc.h"
 #include "../world/jsc.h"
+#include "../world/player.h"
 #include "../../native/core/containers/container_record.h"
 #include "../../native/core/containers/keyboard_record.h"
 #include "../../native/core/containers/media_record.h"
@@ -91,6 +93,16 @@ double now(void*) {
   timespec time{};
   clock_gettime(CLOCK_MONOTONIC, &time);
   return double(time.tv_sec) * 1000 + double(time.tv_nsec) / 1e6;
+}
+
+JSValueRef startWorldRenderer(JSContextRef context, JSObjectRef, JSObjectRef, size_t count, const JSValueRef args[],
+    JSValueRef* exception);
+
+void defineGlobal(JSContextRef context, const char* name, JSObjectRef value) {
+  const auto key = JSStringCreateWithUTF8CString(name);
+  JSObjectSetProperty(context, JSContextGetGlobalObject(context), key, value,
+      kJSPropertyAttributeReadOnly | kJSPropertyAttributeDontDelete, nullptr);
+  JSStringRelease(key);
 }
 
 void logLines(int priority, const std::string& message) {
@@ -253,6 +265,7 @@ struct Runtime {
   jmethodID virtualKeyboardVisibility = nullptr;
   jmethodID configureInput = nullptr, commandInput = nullptr, releaseInput = nullptr;
   jmethodID configureDateInput = nullptr;
+  jmethodID configureRangeInput = nullptr;
   jmethodID configureSelect = nullptr;
   jmethodID configureKeyboardGesture = nullptr;
   jmethodID configureScroll = nullptr, commandScroll = nullptr;
@@ -341,6 +354,8 @@ struct Runtime {
   peach::android::GPU gpu;
   struct CameraZoom { peach_value value; double applied = NAN; };
   std::unordered_map<peach_node, CameraZoom> cameraZooms;
+  // each one/game world's frame, drawn on the page's device and copied into its canvas
+  std::unordered_map<peach_node, wgpu::Texture> worldTargets;
 
   void prepareDrawn() {
     if (preparingDrawn) return;
@@ -1237,6 +1252,9 @@ struct Runtime {
     });
     peachInstallValues(context, core, peachAndroidVectorText);
     peach::world::jsc::install(context, core);
+    defineGlobal(context, "__peachStartWorldRenderer", JSObjectMakeFunctionWithCallback(context, nullptr, startWorldRenderer));
+    defineGlobal(context, "__peachDecodeWorldImage",
+        JSObjectMakeFunctionWithCallback(context, nullptr, peach::world::jsc::decodeImage));
     peach::installSchedulerPolicy(context);
     JSValueRef error = nullptr;
     const int status = host::loopRunEntry(loop.get(), &error);
@@ -1888,6 +1906,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       case peach_container::kAndroidTabs: method = configureTabs; break;
       case peach_container::kAndroidKotlinSource: method = configureKotlinSource; break;
       case peach_container::kAndroidDateInput: method = configureDateInput; break;
+      case peach_container::kAndroidRangeInput: method = configureRangeInput; break;
       case peach_container::kAndroidSelect: method = configureSelect; break;
       case peach_container::kAndroidToolbar: method = configureToolbar; break;
       case peach_container::kAndroidCompose: method = configureCompose; break;
@@ -2613,7 +2632,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     uint32_t visible = 0;
     const double origin = value(2);
     if (code == PeachCoreOp::focused) change.next = peach_focus_current(core, surface, &visible);
-    else if (origin >= PEACH_FOCUS_ORIGIN_SCRIPT && origin <= PEACH_FOCUS_ORIGIN_NATIVE)
+    else if (origin >= PEACH_FOCUS_ORIGIN_SCRIPT && origin <= PEACH_FOCUS_ORIGIN_PRESS_CANCEL)
       status = peach_focus_set(core, surface, node(1), static_cast<peach_focus_origin>(origin), &change);
     else status = PEACH_E_INVALID;
     const JSValueRef previous = text(context, std::to_string(change.previous));
@@ -2656,6 +2675,51 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
 }
 
 Runtime runtime;
+
+// a one/game world drawn on the page's WebGPU device into its node's canvas each surface frame. no native
+// recognizer reads the canvas's touches, so the page forwards its pointer events
+JSValueRef startWorldRenderer(JSContextRef context, JSObjectRef, JSObjectRef, size_t count, const JSValueRef args[],
+    JSValueRef* exception) {
+  uint32_t width, height;
+  const auto node = count && JSValueIsNumber(context, args[0])
+      ? static_cast<peach_node>(JSValueToNumber(context, args[0], nullptr)) : 0;
+  if (!node || peach_node_canvas_size(runtime.core, node, &width, &height) != PEACH_OK)
+    return peach::world::jsc::failure(context, exception, PEACH_E_STATE);
+  runtime.gpu.canvas(node);
+  if (runtime.activity) runtime.env->CallVoidMethod(runtime.activity, runtime.configureGPU, static_cast<jlong>(node));
+  peach::world::PlayerHost host{runtime.context,
+      [](peach_node node, const wgpu::Device& device, uint32_t width, uint32_t height) {
+        auto& target = runtime.worldTargets[node];
+        if (!target || target.GetWidth() != width || target.GetHeight() != height) {
+          wgpu::TextureDescriptor descriptor;
+          descriptor.size = {width, height, 1};
+          // the format the page's navigator.gpu.getPreferredCanvasFormat() names
+          descriptor.format = wgpu::TextureFormat::BGRA8Unorm;
+          descriptor.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
+          target = device.CreateTexture(&descriptor);
+        }
+        return target;
+      },
+      [](peach_node node, const wgpu::Device& device, const wgpu::Texture& texture) {
+        runtime.gpu.present(node, device, texture, true);
+      },
+      [](peach_node node, uint32_t, bool detach) {
+        if (detach) runtime.worldTargets.erase(node);
+        else runtime.requestFrame(host::kFramePaint);
+      },
+      [](JSObjectRef callback) {
+        runtime.postHostTask([callback] {
+          JSValueRef error = nullptr;
+          JSObjectCallAsFunction(runtime.context, callback, nullptr, 0, nullptr, &error);
+          JSValueUnprotect(runtime.context, callback);
+          if (error) runtime.reportException(error);
+          host::loopRuntimeTurn(runtime.loop.get());
+        });
+      },
+      true};
+  uint32_t id = 0;
+  return peach::world::startPlayer(context, count, args, std::move(host), id, exception);
+}
 }
 
 extern "C" __attribute__((visibility("default"))) void peach_android_set_nitro(
@@ -2735,6 +2799,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.virtualKeyboardVisibility = env->GetMethodID(type, "virtualKeyboardVisibility", "(Z)V");
     runtime.configureInput = env->GetMethodID(type, "configureInput", "(JLjava/lang/String;)V");
     runtime.configureDateInput = env->GetMethodID(type, "configureDateInput", "(J[B)V");
+    runtime.configureRangeInput = env->GetMethodID(type, "configureRangeInput", "(J[B)V");
     runtime.configureSelect = env->GetMethodID(type, "configureSelect", "(J[B)V");
     runtime.commandInput = env->GetMethodID(type, "commandInput", "(JLjava/lang/String;Ljava/lang/String;)V");
     runtime.releaseInput = env->GetMethodID(type, "releaseInput", "(J)V");
@@ -3055,9 +3120,11 @@ host::FrameResult Runtime::mountFrame(double time) {
   updateVirtualViews();
   pinCoreScrollHolds();
   const bool overlayAnimating = env->CallBooleanMethod(activity, finishDisplayFrame, time) == JNI_TRUE;
+  const bool worldsAnimating = peach::world::playerFrames(time);
   double next = NAN;
   peach_mount_next_frame(core, surface, time, &next);
-  if (peach_value_take_changed(core, 0) || scrolling || overlayAnimating || shaderAnimating) next = time;
+  if (peach_value_take_changed(core, 0) || scrolling || overlayAnimating || shaderAnimating || worldsAnimating)
+    next = time;
   return {status, next, peach_core_pending_events(core) != 0};
 }
 

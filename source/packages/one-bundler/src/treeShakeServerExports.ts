@@ -1,6 +1,6 @@
 // ported from the One 2 client tree shaker.
 import { relative } from 'node:path'
-import { parseSync } from './oxc'
+import { oxcErrorText, parseSync } from './oxc'
 import { SourceEdits } from './sourceEdits'
 
 const LOADER_STUB = `export function loader(){}`
@@ -347,7 +347,7 @@ export async function transformTreeShakeClient(
   try {
     parseResult = parseSync(filename, code)
     if (parseResult.errors && parseResult.errors.length > 0) {
-      const errorMessage = parseResult.errors.map((error) => error.message).join('\n')
+      const errorMessage = oxcErrorText(code, parseResult.errors)
       if (isProd) {
         throw new Error(
           `[one] Failed to parse ${id} with server exports:\n${errorMessage}`,

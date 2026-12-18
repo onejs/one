@@ -10,7 +10,8 @@ import { clearTextInputListener, setTextInputListener } from '../native/text-inp
 import type { PeachCore, PeachNode } from '../../web/coreContract'
 
 const fields = new Map<PeachNode, DOMTextInputSpec>()
-const dates = new Set<PeachNode>()
+// the native control a date or range input mounts
+const controls = new Map<PeachNode, 'androidDateInput' | 'androidRangeInput'>()
 const selects = new Set<PeachNode>()
 const keyboardTypes: Record<string, string> = {
   numeric: 'number-pad',
@@ -22,7 +23,7 @@ const keyboardTypes: Record<string, string> = {
 }
 
 export function supportsAndroidInput(type: InputType) {
-  return isTextInput(type) || isDateInput(type)
+  return isTextInput(type) || isDateInput(type) || type === 'range'
 }
 
 export const configureAndroidSelect: NonNullable<PeachCore['configureSelect']> = (
@@ -58,9 +59,10 @@ export const configureAndroidInput: NonNullable<PeachCore['configureInput']> = (
   submit,
   paste,
 ) => {
-  if (spec.kind === 'date') {
-    if (fields.has(node)) clearAndroidInput(node)
-    dates.add(node)
+  if (spec.kind === 'date' || spec.kind === 'range') {
+    const kind = spec.kind === 'date' ? 'androidDateInput' : 'androidRangeInput'
+    if (fields.has(node) || (controls.get(node) ?? kind) !== kind) clearAndroidInput(node)
+    controls.set(node, kind)
     containerListeners.set(node, ({ event, payload }) => {
       const { value, eventCount, revision } = payload
       if (
@@ -71,21 +73,29 @@ export const configureAndroidInput: NonNullable<PeachCore['configureInput']> = (
       )
         change(value, eventCount, revision)
     })
-    const record = new ContainerRecord(ContainerKind.androidDateInput)
+    const record = new ContainerRecord(ContainerKind[kind])
       .flag(true)
       .number(spec.revision)
       .number(spec.acknowledged)
       .number(spec.value)
-      .optionalNumber(spec.min)
-      .optionalNumber(spec.max)
-      .string(spec.components)
-      .string(spec.label)
-      .flag(spec.disabled)
-    sendNativeContainer(node, 'androidDateInput', record.bytes())
+    if (spec.kind === 'date')
+      record
+        .optionalNumber(spec.min)
+        .optionalNumber(spec.max)
+        .string(spec.components)
+        .string(spec.label)
+    else
+      record
+        .number(spec.min)
+        .number(spec.max)
+        .number(spec.step)
+        .string(spec.label)
+        .string(spec.valueText)
+    sendNativeContainer(node, kind, record.flag(spec.disabled).bytes())
     return
   }
   if (!('focus' in spec)) return
-  if (dates.has(node)) clearAndroidInput(node)
+  if (controls.has(node)) clearAndroidInput(node)
   const previous = fields.get(node)
   fields.set(node, spec)
   const command = (name: string, args: unknown[] = []) =>
@@ -149,12 +159,14 @@ export function clearAndroidInput(node: PeachNode) {
       new ContainerRecord(ContainerKind.androidSelect).flag(false).bytes(),
     )
   }
-  if (dates.delete(node)) {
+  const control = controls.get(node)
+  if (control) {
+    controls.delete(node)
     containerListeners.delete(node)
     sendNativeContainer(
       node,
-      'androidDateInput',
-      new ContainerRecord(ContainerKind.androidDateInput).flag(false).bytes(),
+      control,
+      new ContainerRecord(ContainerKind[control]).flag(false).bytes(),
     )
   }
   if (!fields.delete(node)) return

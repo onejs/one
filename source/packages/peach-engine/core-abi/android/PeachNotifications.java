@@ -253,6 +253,19 @@ public final class PeachNotifications extends BroadcastReceiver {
     return persisted == null ? null : new JSONObject(persisted);
   }
 
+  // a reboot or a force stop drops every alarm, and before Android 15 only a reboot says so
+  static void restore(Context context) {
+    for (String key : storage(context).getAll().keySet()) {
+      if (!key.startsWith("pending:")) continue;
+      try {
+        JSONObject schedule = read(context, key);
+        if (schedule != null) arm(context, key.substring("pending:".length()), schedule.getLong("when"));
+      } catch (JSONException failure) {
+        android.util.Log.e("One", "Invalid stored notification", failure);
+      }
+    }
+  }
+
   private static void save(Context context, String id, JSONObject schedule) {
     storage(context).edit().putString("pending:" + id, schedule.toString()).apply();
   }
@@ -285,11 +298,7 @@ public final class PeachNotifications extends BroadcastReceiver {
       if (TAP.equals(intent.getAction())) {
         takeResponse(context, intent);
       } else if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
-        for (String key : storage(context).getAll().keySet()) {
-          if (!key.startsWith("pending:")) continue;
-          JSONObject schedule = read(context, key);
-          if (schedule != null) arm(context, key.substring("pending:".length()), schedule.getLong("when"));
-        }
+        restore(context);
       } else if (ALARM.equals(intent.getAction()) && intent.getData() != null) {
         String id = intent.getData().getLastPathSegment();
         JSONObject schedule = read(context, "pending:" + id);

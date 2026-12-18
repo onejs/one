@@ -17,6 +17,9 @@ final class PeachDrawnSurface extends TextureView implements TextureView.Surface
   private final long node;
   private final LongFunction<View> realPeer;
   private PeachDrawnAccessibility accessibility;
+  // the GPU takes a new Surface for a new window, and Vulkan refuses the texture a second one
+  private SurfaceTexture targetTexture;
+  private Surface target;
 
   PeachDrawnSurface(PeachActivity activity, View surfaceRoot, long core, int surface, long node,
                     LongFunction<View> realPeer) {
@@ -75,16 +78,23 @@ final class PeachDrawnSurface extends TextureView implements TextureView.Surface
   }
 
   @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) {
-    Surface target = new Surface(texture);
-    try {
-      activity.updateDrawnSurface(node, target, width, height);
-    } finally {
-      target.release();
+    if (texture != targetTexture) {
+      releaseTarget();
+      target = new Surface(texture);
+      targetTexture = texture;
     }
+    activity.updateDrawnSurface(node, target, width, height);
+  }
+
+  private void releaseTarget() {
+    if (target != null) target.release();
+    target = null;
+    targetTexture = null;
   }
 
   @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
     activity.updateDrawnSurface(node, null, 0, 0);
+    releaseTarget();
     return !activity.retireGPUSurface(0, texture);
   }
 

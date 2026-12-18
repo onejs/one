@@ -260,6 +260,7 @@ export async function linkAndroidHost({
     { source: join(host, '../native/PeachHostLoop.cpp'), extra: [] },
     { source: join(markdown, 'host-markdown.cpp'), extra: [] },
     { source: join(host, 'PeachMount.cpp'), extra: [] },
+    { source: join(host, '../world/player.cpp'), extra: [] },
     { source: join(host, 'PeachText.cpp'), extra: [] },
     ...extraSources,
   ]

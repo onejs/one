@@ -8,7 +8,7 @@ import type { AppIntentInvocation } from './contracts'
 export type AppIntentHandler = (text: string | null) => string | Promise<string>
 
 let hybrid: OneAppIntents | undefined
-const handlers = new Map<string, AppIntentHandler>()
+const handlers = new Map<string, (invocation: AppIntentInvocation) => void>()
 
 function native(): OneAppIntents {
   if (!isIOS()) throw new Error('AppIntents requires an iOS native build')
@@ -25,7 +25,6 @@ function defineAction(identifier: string, handler: AppIntentHandler): () => void
   if (handlers.has(identifier)) {
     throw new Error(`AppIntents.defineAction: ${identifier} is already defined`)
   }
-  handlers.set(identifier, handler)
   const dispatch = (invocation: AppIntentInvocation): void => {
     Promise.resolve()
       .then(() => handler(invocation.text ?? null))
@@ -39,6 +38,7 @@ function defineAction(identifier: string, handler: AppIntentHandler): () => void
         native().complete(invocation.executionId, false, errorMessage(error))
       })
   }
+  handlers.set(identifier, dispatch)
   let remove: (() => void) | undefined
   try {
     // subscription is future-only; this explicit pull claims cold requests.
@@ -50,7 +50,7 @@ function defineAction(identifier: string, handler: AppIntentHandler): () => void
     rethrowNativeError(error)
   }
   return () => {
-    if (handlers.get(identifier) !== handler) return
+    if (handlers.get(identifier) !== dispatch) return
     handlers.delete(identifier)
     remove?.()
   }

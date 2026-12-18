@@ -20,16 +20,18 @@ import {
 } from '../native/nitro-build'
 import { linkDeferredAppleFramework } from './deferred-framework'
 import { podInputs } from './nitro-pods'
-import type { AppleCompileKit } from './runtime'
+import type { prepareIOSHeadlessServices } from '../../../one-v3/src/build/ios/iosAppShell'
+import type { readAppleRuntime } from './runtime'
 
 // app-owned Swift and Nitro sources, compiled against the installed runtime's kit
 // exactly as the source build compiles them against One's services module
 export async function compileInstalledAppNative({
   root,
   output,
-  compileKit,
+  runtime,
   toolchain,
   nitroModules,
+  headless,
   swiftPackages,
   appPackages,
   reactNative = false,
@@ -38,9 +40,10 @@ export async function compileInstalledAppNative({
 }: {
   root: string
   output: string
-  compileKit: () => AppleCompileKit | undefined
+  runtime: Pick<ReturnType<typeof readAppleRuntime>, 'compileKit' | 'consumerCompileKit'>
   toolchain: SwiftToolchain & { deploymentTarget: string }
   nitroModules: ReturnType<typeof appleNitroModules>
+  headless?: ReturnType<typeof prepareIOSHeadlessServices>
   swiftPackages: readonly string[]
   appPackages: ReturnType<typeof appPackageInputs>
   reactNative?: boolean
@@ -51,17 +54,51 @@ export async function compileInstalledAppNative({
   const linkFlags: string[] = []
   const deferred: Array<Promise<Awaited<ReturnType<typeof linkDeferredAppleFramework>>>> =
     []
-  if (
-    !nitroModules.size &&
-    !swiftPackages.length &&
-    !reactNativeLibraries.length &&
-    !sqlite
-  )
-    return { objects, linkFlags, deferred }
-  const kit = compileKit()
+  const hasModules =
+    nitroModules.size || swiftPackages.length || reactNativeLibraries.length || sqlite
+  if (!headless && !hasModules) return { objects, linkFlags, deferred }
+  const kit = hasModules ? runtime.consumerCompileKit() : runtime.compileKit
   if (!kit) throw new Error('Install a One iOS runtime that compiles app native modules')
   const work = join(output, 'app-native')
   mkdirSync(work, { recursive: true })
+  if (headless?.intent) {
+    // The compiled kit exposes the coordinator through Objective-C. Its
+    // partitioned Swift implementation has no importable module interface.
+    const bridge = join(work, 'OneAppIntentsBridge.h')
+    writeFileSync(
+      bridge,
+      `#import "PeachOneControls-Swift.h"
+static inline void OneRegisterIntentHost(void (^ _Nonnull start)(void)) {
+  [[OneAppIntentsCoordinator shared] registerWithStartHost:start];
+}
+static inline void OnePerformIntent(NSString * _Nonnull identifier, NSString * _Nullable text,
+    void (^ _Nonnull finish)(NSString * _Nullable, NSError * _Nullable)) {
+  [[OneAppIntentsCoordinator shared] performWithIdentifier:identifier text:text completion:finish];
+}
+`,
+    )
+    objects.push(
+      await swiftModule(
+        toolchain,
+        work,
+        'PeachApp',
+        headless.sources,
+        [
+          '-import-objc-header',
+          bridge,
+          '-Xcc',
+          '-I' + kit.directory,
+          ...headless.intent.flags,
+        ],
+        [
+          bridge,
+          join(kit.directory, 'PeachOneControls-Swift.h'),
+          headless.intent.protocolList,
+        ],
+      ),
+    )
+  }
+  if (!hasModules) return { objects, linkFlags, deferred }
   const compiler = execFileSync('xcrun', ['--sdk', toolchain.sdk, '-f', 'clang++'], {
     encoding: 'utf8',
   }).trim()

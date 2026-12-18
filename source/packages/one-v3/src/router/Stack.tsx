@@ -71,6 +71,7 @@ import type {
 } from './nativeTabTypes'
 import type { NavigationEvent, NavigationTarget } from './navigation'
 import type { Href } from './routeTypes'
+import type { TabBarIcon } from './tabOptions'
 import type {
   HeaderItem,
   HeaderSearchOptions,
@@ -159,6 +160,15 @@ export type ScreenOptions = SheetPresentationOptions & {
   tabBarSystemItem?: TabBarSystemItem
   tabBarVisibilityAnimationEnabled?: boolean
   sceneStyle?: StyleProp<ViewStyle>
+  title?: string
+  headerShown?: boolean
+  headerTransparent?: boolean
+  gestureEnabled?: boolean
+  tabBarIcon?: TabBarIcon
+  tabBarLabel?: string
+  tabBarBadge?: string | number
+  tabBarAccessibilityLabel?: string
+  tabBarButtonTestID?: string
   [key: string]: unknown
 }
 

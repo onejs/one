@@ -2130,7 +2130,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
     if (tracksGeometrySafeArea_) peach_swift_readbacks::geometryLayoutChanged(slot, size, insets);
     YGNodeRef node = gNodes[slot];
     if (kind(slot) == peach_swift::kScroll &&
-        peach::scroll::stageSwiftLayoutInsets(slot, insets.top, insets.bottom)) {
+        peach::scroll::stageSwiftLayoutInsets(slot, insets)) {
       YGNodeSetHasNewLayout(node, true);
       markReadbackPath(node);
     }

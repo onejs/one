@@ -39,7 +39,6 @@ enum RecordKind : int {
   kKindScroll = 2,
   kKindShellRegion = 3,
   kKindWheel = 4,
-  kKindWheelTrack = 5,
   kKindScreenProgress = 6,
   // an image lifecycle event for a node the producer owns (shell/image_lifecycle.h);
   // 6-8 are BrowserInputKind
@@ -104,14 +103,6 @@ struct WheelRecord {
   std::string surfaceId;
   double x = 0, y = 0, deltaX = 0, deltaY = 0, timestamp = 0, nativeWindowRoot = NAN;
   uint32_t flags = 0;
-};
-
-struct WheelTrackRecord {
-  std::string surfaceId;
-  int phase = 0;  // 0=begin, 1=move, 2=rest, 6=release
-  double id = 0;
-  double nativeWindowRoot = NAN;
-  double a = 0, b = 0, c = 0, d = 0, e = 0;  // begin: x,y,dx,dy,ts; move: ox,oy,ts
 };
 
 inline void encodeString(std::vector<double>& out, std::string_view value, bool present = true) {
@@ -189,43 +180,6 @@ inline void encodeWheel(std::vector<double>& out, std::string_view surfaceId, do
   out.push_back(timestamp);
   out.push_back(nativeWindowRoot);
   if (flags != 0) out.push_back(double(flags));
-}
-
-inline void encodeWheelTrackBegin(std::vector<double>& out, std::string_view surfaceId, double id,
-                                  double nativeWindowRoot, double x, double y, double deltaX,
-                                  double deltaY, double timestamp) {
-  out.clear();
-  encodeString(out, surfaceId, true);
-  out.push_back(0.0);
-  out.push_back(id);
-  out.push_back(nativeWindowRoot);
-  out.push_back(x);
-  out.push_back(y);
-  out.push_back(deltaX);
-  out.push_back(deltaY);
-  out.push_back(timestamp);
-}
-
-inline void encodeWheelTrackMove(std::vector<double>& out, std::string_view surfaceId, double id,
-                                 double nativeWindowRoot, double offsetX, double offsetY,
-                                 double timestamp) {
-  out.clear();
-  encodeString(out, surfaceId, true);
-  out.push_back(1.0);
-  out.push_back(id);
-  out.push_back(nativeWindowRoot);
-  out.push_back(offsetX);
-  out.push_back(offsetY);
-  out.push_back(timestamp);
-}
-
-inline void encodeWheelTrackEnd(std::vector<double>& out, std::string_view surfaceId, double id,
-                                double nativeWindowRoot, int phase) {
-  out.clear();
-  encodeString(out, surfaceId, true);
-  out.push_back(phase);
-  out.push_back(id);
-  out.push_back(nativeWindowRoot);
 }
 
 class Decoder {
@@ -347,26 +301,6 @@ class Decoder {
     out.timestamp = number();
     out.nativeWindowRoot = number();
     out.flags = at_ < size_ ? uint32_t(number()) : 0u;
-    return ok_;
-  }
-
-  bool wheelTrack(WheelTrackRecord& out) {
-    bool present = false;
-    if (!string(out.surfaceId, present) || !present) return false;
-    out.phase = int(number());
-    out.id = number();
-    out.nativeWindowRoot = number();
-    if (out.phase == 0) {
-      out.a = number();
-      out.b = number();
-      out.c = number();
-      out.d = number();
-      out.e = number();
-    } else if (out.phase == 1) {
-      out.a = number();
-      out.b = number();
-      out.c = number();
-    }
     return ok_;
   }
 

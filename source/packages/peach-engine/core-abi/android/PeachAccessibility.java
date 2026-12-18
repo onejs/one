@@ -24,6 +24,10 @@ final class PeachAccessibility extends View.AccessibilityDelegate {
       LIVE_POLITE = 1048576, LIVE_ASSERTIVE = 2097152;
   private static final int ACTION_START = 5;
   private static final int ACTION_ACTIVATE = -1, ACTION_INCREMENT = -4, ACTION_DECREMENT = -5;
+  // a page along the scroller's axis, which the core takes itself
+  private static final int ACTION_PAGE_FORWARD = -6, ACTION_PAGE_BACKWARD = -7;
+  // a css scroller's room: forward, backward, a scroller at all
+  private static final int SCROLL_FORWARD = 1, SCROLL_BACKWARD = 2, SCROLLER = 4;
   static final int ACTION_UNHANDLED = Integer.MIN_VALUE;
 
   static final class Description {
@@ -34,8 +38,10 @@ final class PeachAccessibility extends View.AccessibilityDelegate {
     final long[] labels;
     // aria-rowcount and aria-colcount (-1 unknown), aria-rowindex and aria-colindex (0 none)
     final int[] grid;
+    final int scroll;
 
-    Description(int flags, int role, byte[][] fields, float[] range, long[] labels, int[] grid) {
+    Description(int flags, int role, byte[][] fields, float[] range, long[] labels, int[] grid, int scroll) {
+      this.scroll = scroll;
       this.flags = flags;
       this.role = role;
       this.fields = fields;
@@ -151,6 +157,11 @@ final class PeachAccessibility extends View.AccessibilityDelegate {
       info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD);
       info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD);
     }
+    if ((description.scroll & SCROLLER) != 0) {
+      info.setScrollable(true);
+      if ((description.scroll & SCROLL_FORWARD) != 0) info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD);
+      if ((description.scroll & SCROLL_BACKWARD) != 0) info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD);
+    }
     for (int index = ACTION_START; index < description.fields.length; index += 2) {
       String name = description.field(index);
       String actionLabel = description.field(index + 1);
@@ -179,6 +190,10 @@ final class PeachAccessibility extends View.AccessibilityDelegate {
     if ((description.flags & ADJUST) != 0) {
       if (action == AccessibilityAction.ACTION_SCROLL_FORWARD.getId()) return ACTION_INCREMENT;
       if (action == AccessibilityAction.ACTION_SCROLL_BACKWARD.getId()) return ACTION_DECREMENT;
+    }
+    if ((description.scroll & SCROLLER) != 0) {
+      if (action == AccessibilityAction.ACTION_SCROLL_FORWARD.getId()) return ACTION_PAGE_FORWARD;
+      if (action == AccessibilityAction.ACTION_SCROLL_BACKWARD.getId()) return ACTION_PAGE_BACKWARD;
     }
     return ACTION_UNHANDLED;
   }

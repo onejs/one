@@ -261,13 +261,33 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachVector_rasterImag
   return read;
 }
 
+namespace {
+// a css scroller's axis (1 y, 0 x), or -1 when the node scrolls neither way
+int scrollAxis(peach_core* core, int slot) {
+  const auto* css = slot >= 0 ? peach_core_impl::cssScrollFor(core, slot) : nullptr;
+  return !css ? -1 : (css->userAxes & 2) ? 1 : (css->userAxes & 1) ? 0 : -1;
+}
+
+// PeachAccessibility's scroll room: 1 forward, 2 backward, 4 a scroller at all
+jint scrollRoom(peach_core* core, peach_node node) {
+  const peach_core_impl::SurfaceScope scope(core, node);
+  const int slot = peach_core_impl::slotOf(core, node);
+  const int axis = scope ? scrollAxis(core, slot) : -1;
+  if (axis < 0) return 0;
+  const auto* d = core->table->doubles(slot);
+  const double offset = d[axis ? peach_scene::kScrollY : peach_scene::kScrollX];
+  const double end = peach_core_impl::scrollContentExtent(core, slot, axis == 0) - d[2 + axis];
+  return 4 | (offset < end - 0.5 ? 1 : 0) | (offset > 0.5 ? 2 : 0);
+}
+}
+
 extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachAccessibility_read(
     JNIEnv* env, jclass, jlong handle, jlong node) {
   auto* core = reinterpret_cast<peach_core*>(handle);
   peach_accessibility_record record{};
   if (peach_accessibility_read(core, node, &record) != PEACH_OK) return nullptr;
   const auto type = env->FindClass("dev/peach/core/PeachAccessibility$Description");
-  const auto init = env->GetMethodID(type, "<init>", "(II[[B[F[J[I)V");
+  const auto init = env->GetMethodID(type, "<init>", "(II[[B[F[J[II)V");
   const auto byteArray = env->FindClass("[B");
   const auto fields = env->NewObjectArray(5 + 2 * record.action_count, byteArray, nullptr);
   env->DeleteLocalRef(byteArray);
@@ -332,7 +352,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachAccessibility_read
   }
   const auto result = env->ExceptionCheck() || !grid ? nullptr :
       env->NewObject(type, init, static_cast<jint>(record.flags), static_cast<jint>(record.role), fields, range,
-          labels, grid);
+          labels, grid, scrollRoom(core, node));
   if (grid) env->DeleteLocalRef(grid);
   if (range) env->DeleteLocalRef(range);
   if (labels) env->DeleteLocalRef(labels);
@@ -342,8 +362,17 @@ extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachAccessibility_read
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachAccessibility_perform(
-    JNIEnv*, jclass, jlong core, jlong node, jint action) {
-  return peach_accessibility_perform(reinterpret_cast<peach_core*>(core), node, action) == PEACH_OK;
+    JNIEnv*, jclass, jlong handle, jlong node, jint action) {
+  auto* core = reinterpret_cast<peach_core*>(handle);
+  // PeachAccessibility's page forward (-6) and backward (-7), as the page keys scroll
+  if (action == -6 || action == -7) {
+    const peach_core_impl::SurfaceScope scope(core, static_cast<peach_node>(node));
+    const int slot = peach_core_impl::slotOf(core, node);
+    const int axis = scope ? scrollAxis(core, slot) : -1;
+    return axis >= 0 && peach_core_impl::keyScroll(core, slot, axis, peach_core_impl::ScrollStep::page,
+        action == -6 ? 1 : -1);
+  }
+  return peach_accessibility_perform(core, node, action) == PEACH_OK;
 }
 
 extern "C" JNIEXPORT jlongArray JNICALL Java_dev_peach_core_PeachDrawnAccessibility_read(

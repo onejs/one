@@ -1,6 +1,6 @@
 import { existsSync, statSync } from 'node:fs'
 import { dirname, relative, resolve, sep } from 'node:path'
-import { parseSync, Visitor } from './oxc'
+import { oxcErrorText, parseSync, Visitor } from './oxc'
 import { SourceEdits } from './sourceEdits'
 import { composeSourceMaps } from './sourceMap'
 import { createPathsMatcher, getTsconfig } from './tsconfigPaths'
@@ -117,8 +117,7 @@ export function importMetaGlob(root: string, tsConfigPaths = true): CompilerPlug
           source,
           /\.[cm]?js$/.test(id) ? { lang: 'jsx' } : undefined,
         )
-        if (parsed.errors.length)
-          throw new Error(parsed.errors.map((error) => error.message).join('\n'))
+        if (parsed.errors.length) throw new Error(oxcErrorText(source, parsed.errors))
         const edits = new SourceEdits(source)
         const imports: string[] = []
         const watchFiles = new Set(module.watchFiles ?? [])

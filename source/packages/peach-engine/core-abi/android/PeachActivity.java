@@ -598,6 +598,7 @@ public class PeachActivity extends FragmentActivity {
     host = PeachHost.get(this);
     browser = new PeachBrowser(this);
     readNotificationResponse(getIntent());
+    PeachNotifications.restore(this);
     accessibility = getSystemService(AccessibilityManager.class);
     accessibility.addAccessibilityStateChangeListener(accessibilityChanged);
     getContentResolver().registerContentObserver(
@@ -1771,6 +1772,7 @@ public class PeachActivity extends FragmentActivity {
   private void configureInput(long node, String props) { mount.configureInput(node, props); }
 
   private void configureDateInput(long node, byte[] props) { mount.configureDateInput(node, props); }
+  private void configureRangeInput(long node, byte[] props) { mount.configureRangeInput(node, props); }
 
   private void configureSelect(long node, byte[] props) { mount.configureSelect(node, props); }
 

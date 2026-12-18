@@ -21,7 +21,7 @@ export declare function simulatorEntitlementLinkFlags(output: string, bundleId: 
 export declare function iosAppGroups(app?: OneNativeApp): string[];
 export declare function iosPushEnvironment(app?: NativeAppManifest): "development" | "production" | undefined;
 export declare function validateIOSAppManifest(app: NativeAppManifest): void;
-export declare function prepareIOSHeadlessServices(app: NativeAppManifest, output: string): {
+export declare function prepareIOSHeadlessServices(app: NativeAppManifest, output: string, binding?: 'swift' | 'objc'): {
     sources: string[];
     services: string[];
     intent?: undefined;
@@ -33,6 +33,7 @@ export declare function prepareIOSHeadlessServices(app: NativeAppManifest, outpu
         intentSource: string;
         protocolList: string;
         constValues: string;
+        flags: string[];
     };
 } | undefined;
 export declare function prepareIOSWidgetSources(app: NativeAppManifest, output: string): {

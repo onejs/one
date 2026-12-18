@@ -249,7 +249,7 @@ export function View({
         if (!live) return scene.dispose()
         let player: NativeScene
         try {
-          player = mount(scene)
+          player = mount(scene, inputListeners.signal)
         } catch (error) {
           scene.dispose()
           throw error

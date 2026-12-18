@@ -3755,7 +3755,13 @@ function dispatchDOMTap(instance: PeachInstance, event: PeachGestureEvent) {
 
 // the element the core hit tests at a surface point
 function hitElement(container: Container, x: number, y: number, root?: PeachNode) {
-  const hit = container.core.hitTest?.(x, y, container.surface, root)
+  // the root's walk skips a child a stacking context above it paints, so its touch tests the surface
+  const hit = container.core.hitTest?.(
+    x,
+    y,
+    container.surface,
+    root === container.root.node ? undefined : root,
+  )
   for (
     let node: Parent | undefined | null =
       hit === undefined ? undefined : container.nodes.get(hit);
@@ -6524,13 +6530,10 @@ function rootHandle(
     outerListen = listen
     const txn = transaction(container)
     txn.setDomListen(container.root.node, NODE_NONE, DomListenFlag.outer, listen)
-    if (container.core.pointerType?.(container.surface) === 'mouse')
-      txn.observe(
-        container.root.node,
-        (listen.capture | listen.bubble) & (POINTER_BITS | MOUSE_BITS)
-          ? Observe.touch
-          : 0,
-      )
+    txn.observe(
+      container.root.node,
+      (listen.capture | listen.bubble) & (POINTER_BITS | MOUSE_BITS) ? Observe.touch : 0,
+    )
     if (!container.committing) flushCoreCommit(container)
   }
   syncOuterRoute()

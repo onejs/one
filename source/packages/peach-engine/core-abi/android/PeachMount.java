@@ -28,6 +28,7 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
@@ -636,6 +637,7 @@ public final class PeachMount {
   private final LongSparseArray<Long> contextMenus = new LongSparseArray<>();
   private final LongSparseArray<PeachProgressBar.Props> progressProps = new LongSparseArray<>();
   private final LongSparseArray<PeachDOMDateInput.Props> dateInputProps = new LongSparseArray<>();
+  private final LongSparseArray<PeachDOMRangeInput.Props> rangeInputProps = new LongSparseArray<>();
   private final LongSparseArray<PeachDOMSelect.Props> selectProps = new LongSparseArray<>();
   private final LongSparseArray<JSONObject> switchProps = new LongSparseArray<>();
   private final LongSparseArray<PeachPager.Props> pagerProps = new LongSparseArray<>();
@@ -848,6 +850,7 @@ public final class PeachMount {
       menuTriggers.remove(handle);
       progressProps.remove(handle);
       dateInputProps.remove(handle);
+      rangeInputProps.remove(handle);
       selectProps.remove(handle);
       switchProps.remove(handle);
       tabsProps.remove(handle);
@@ -886,7 +889,7 @@ public final class PeachMount {
     publishedAccessibilityClient = accessibilityClient;
     LongSparseArray<Boolean> handles = new LongSparseArray<>();
     LongSparseArray<?>[] registries = {inputProps, keyboardGestures, refreshProps, menuTriggers,
-        contextMenus, progressProps, dateInputProps, selectProps, switchProps, pagerProps,
+        contextMenus, progressProps, dateInputProps, rangeInputProps, selectProps, switchProps, pagerProps,
         tabsProps, scrollMarkers, reservedRegions, sheetProps, domPresentationProps, swipeRows,
         tooltipText, stacks, toolbarProps, feedback, composeProps, kotlinSourceProps, cameraProps,
         videoProps, mapProps, effects, webViewProps, gpuCanvases, drawings};
@@ -1100,6 +1103,13 @@ public final class PeachMount {
           PeachDOMSelect view = new PeachDOMSelect(context,
               (event, payload) -> containerEvents.send(handle, event, payload));
           view.configure(select);
+          return new Node(view, null);
+        }
+        PeachDOMRangeInput.Props rangeInput = rangeInputProps.get(handle);
+        if (rangeInput != null) {
+          PeachDOMRangeInput view = new PeachDOMRangeInput(context,
+              (event, payload) -> containerEvents.send(handle, event, payload));
+          view.configure(rangeInput);
           return new Node(view, null);
         }
         PeachDOMDateInput.Props dateInput = dateInputProps.get(handle);
@@ -1540,6 +1550,16 @@ public final class PeachMount {
     }
   }
 
+  void configureRangeInput(long handle, byte[] bytes) {
+    PeachContainerRecord record = new PeachContainerRecord(bytes);
+    View view = view(handle);
+    if (record.flag()) {
+      PeachDOMRangeInput.Props props = new PeachDOMRangeInput.Props(record);
+      putViewProperties(rangeInputProps, handle, props);
+      if (view instanceof PeachDOMRangeInput) ((PeachDOMRangeInput) view).configure(props);
+    } else removeViewProperties(rangeInputProps, handle);
+  }
+
   void configureSelect(long handle, byte[] bytes) {
     PeachContainerRecord record = new PeachContainerRecord(bytes);
     View view = view(handle);
@@ -1976,6 +1996,12 @@ public final class PeachMount {
   }
 
   private void detach(Node node) {
+    // a focused field leaving takes its keyboard with it, unless the update focused another field
+    if (node.view.findFocus() instanceof PeachEditText) root.post(() -> {
+      if (root.findFocus() instanceof PeachEditText) return;
+      InputMethodManager ime = root.getContext().getSystemService(InputMethodManager.class);
+      if (ime != null) ime.hideSoftInputFromWindow(root.getWindowToken(), 0);
+    });
     if (node.seek != null) node.seek.stop(false);
     node.pagerParent = null;
     if (node.composeParent != null) {
@@ -2042,6 +2068,8 @@ public final class PeachMount {
     if (!replace && (checkViewTypes || viewTypesChanged)) {
       boolean changedDateInput = (dateInputProps.get(handle) != null)
           != (node != null && node.view instanceof PeachDOMDateInput);
+      boolean changedRangeInput = (rangeInputProps.get(handle) != null)
+          != (node != null && node.view instanceof PeachDOMRangeInput);
       boolean changedSelect = (selectProps.get(handle) != null)
           != (node != null && node.view instanceof PeachDOMSelect);
       boolean newGesture = keyboardGestures.get(handle) != null
@@ -2085,7 +2113,7 @@ public final class PeachMount {
           && !(node.view instanceof GPUCanvasHost);
       boolean changedDrawing = node != null
           && (drawings.get(handle) != null) != (node.view instanceof PeachDrawing);
-      replace = changedDateInput || changedSelect || newGesture || newRefresh || newMenu || newSwipe
+      replace = changedDateInput || changedRangeInput || changedSelect || newGesture || newRefresh || newMenu || newSwipe
           || newProgress || newSwitch || newTabs || newMarker || newSheet || newDOMPresentation || newToolbar || newWebView
           || newCompose || newKotlinSource || newEffect || newPager || newRegions || newCamera || newVideo || newMap
           || newGPUCanvas || changedDrawing;

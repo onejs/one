@@ -1,4 +1,5 @@
 import {
+  oxcErrorText,
   parseSync,
   visitorKeys,
   type CallExpression,
@@ -149,7 +150,7 @@ function syntaxFor(file: string, source: string, loader?: LoadedModule['loader']
         : undefined
   const parsed = parseSync(file, source, lang ? { lang } : undefined)
   if (parsed.errors.length)
-    throw new Error(file + ': ' + parsed.errors.map(({ message }) => message).join('\n'))
+    throw new Error(`${file}:${oxcErrorText(source, parsed.errors)}`)
   const { program } = parsed
   const parents = new WeakMap<Node, Node>()
   const scopes = new WeakMap<Node, Scope>()

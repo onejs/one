@@ -752,10 +752,12 @@ static void profileTap(UITouch* touch) {
   }
 }
 - (void)startIfWindowReady {
-  if (_portals || _started) return;
+  if (_portals || (_started && !_headless)) return;
   UIWindow* window = self.viewIfLoaded.window;
   if (!window || self.view.bounds.size.width <= 0 || self.view.bounds.size.height <= 0) return;
   [self layoutChanged];
+  const BOOL attaching = _headless;
+  _headless = NO;
   PeachHoldLaunchScreen(window);
   [self attachDevMenuGestures];
 #if TARGET_OS_SIMULATOR
@@ -770,29 +772,26 @@ static void profileTap(UITouch* touch) {
     PeachReactViewController* current = owner;
     return current ? current->_mount.keyboard.frame : CGRectZero;
   }];
-  if (_prewarmed && _runtime) {
+  if ((_prewarmed || attaching) && _runtime) {
     __weak PeachSimulatorTestSession* test = _testSession;
     _runtime.onSimulatorTestRoute = ^(NSString* route) { test.route = route; };
   }
 #endif
-  [self start];
+  if (!attaching) {
+    [self start];
+  } else if (_running) {
+    _runtime.headless = NO;
+    // The entry may still be loading. A later startAppleRoot must see the scene.
+    [_runtime evaluate:@"globalThis.peachHeadless = false; globalThis.peachAttachScene?.()" sourceURL:@"peach://scene"];
+    [self requestFrame];
+  }
 }
 - (void)viewDidLayoutSubviews {
   [super viewDidLayoutSubviews];
   if (_portals) return;
+  if (!_started || _headless) { [self startIfWindowReady]; return; }
   if (!self.view.window || self.view.bounds.size.width <= 0 || self.view.bounds.size.height <= 0) return;
   [self layoutChanged];
-  if (_headless) {
-    _headless = NO;
-    PeachHoldLaunchScreen(self.view.window);
-    if (_running) {
-      _runtime.headless = NO;
-      [_runtime evaluate:@"globalThis.peachAttachScene()" sourceURL:@"peach://scene"];
-      [self requestFrame];
-    }
-    return;
-  }
-  [self startIfWindowReady];
 }
 - (void)startHeadless {
   if (_started) return;
@@ -1307,7 +1306,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
     [_bundleTask resume];
     return;
   }
-  if (NSString* update = [OneV3Updates sourceForLaunch]) {
+  if (NSString* update = [OneV3Updates sourceForLaunchHeadless:_headless]) {
     [self startSource:update update:YES];
     return;
   }
@@ -1454,7 +1453,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
   _mount.images = _runtime.images;
   _running = YES;
   [_runtime tick:CACurrentMediaTime() * 1000];
-  if (_headless) return;
+  if (_headless || !_runtime.surface) return;
   if ([_mount update:_runtime.core surface:_runtime.surface reason:"initial app mount"] != PEACH_OK)
     [NSException raise:NSInternalInconsistencyException format:@"the core could not mount the app"];
   [self settleInitialSafeArea];
@@ -1541,6 +1540,8 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
 }
 
 - (void)mountFrame:(const char*)reason {
+  // Headless tasks can schedule a frame before the React root creates a surface.
+  if (!_runtime.surface) return;
   if (!_contentAppeared || [_mount needsUpdateForCore:_runtime.core surface:_runtime.surface]) {
     [self runMount:reason];
   } else {

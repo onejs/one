@@ -1,4 +1,4 @@
-import { createElement, type ComponentType } from 'react'
+import { createElement, type ComponentType, type ReactNode } from 'react'
 import type { ColorValue } from '../style/nativeStyleTypes'
 import type { BarImageSource } from './uikitStackTypes'
 
@@ -18,7 +18,26 @@ type ResolvedTabIcon =
       imageMode?: never
     }
 
-type TabIconProps = { color: ColorValue; size: number; focused: boolean }
+export type TabIconProps = { color: ColorValue; size: number; focused: boolean }
+
+// an image tabBarIcon names: an image source, or an SF Symbol or asset catalog name
+export type TabIconDescriptor =
+  | {
+      type: 'image'
+      source: BarImageSource | BarImageSource[]
+      // false draws the image in its own colors
+      tinted?: boolean
+    }
+  | {
+      type: 'sfSymbol' | 'xcasset'
+      name: string
+      renderingMode?: 'monochrome' | 'multicolor' | 'hierarchical' | 'palette'
+    }
+
+export type TabBarIcon =
+  | TabIconDescriptor
+  | ComponentType<TabIconProps>
+  | ((props: TabIconProps) => ReactNode | TabIconDescriptor)
 
 const wrappedComponents = new Set([
   Symbol.for('react.memo'),

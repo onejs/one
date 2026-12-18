@@ -8,8 +8,12 @@ an optional string and returns a string. Declare the actions in config, then
 define their handlers in the native setup file, so a Shortcuts run that
 starts the app from cold can reach them.
 
-On iOS prebuild generates a Swift `AppIntent` for each action, with its
-shortcut phrases. On Android and web `defineAction` checks its arguments and
+The iOS build generates a Swift `AppIntent` for each action, with its
+shortcut phrases. Packaged iOS builds require a JavaScript root layout and
+a One runtime with headless support. If the build reports that your runtime
+lacks headless support, upgrade One and rebuild the app.
+
+On Android and web `defineAction` checks its arguments and
 returns a remover that does nothing; no system action is registered.
 
 ## Usage
@@ -61,11 +65,15 @@ as the app.
 
 ## How it works
 
-Shortcuts discovers the generated actions after an iOS rebuild. The set of
-actions is fixed at build time: `defineAction` throws for an identifier the
-build did not declare. Each invocation is delivered once. Invocations that
-arrive before JavaScript defines the handler are held and handed to it when
-`defineAction` runs; later ones go straight to the handler.
+By default, a shortcut can start JavaScript without opening a window.
+Set `openAppWhenRun: true` to bring the app forward. The handler can run
+before React mounts, so save any requested destination in application
+state and let the UI read it when ready. Opening the app after a headless
+launch reuses the running JavaScript environment.
+
+`defineAction` throws for an identifier the build did not declare. One
+delivers each invocation at most once. If the handler hasn't registered
+yet, One holds the request in memory until registration or timeout.
 
 A missing, throwing, or stalled handler fails the Shortcuts run. Native
 gives each invocation 20 seconds, startup included, and reports a timeout
@@ -99,16 +107,22 @@ The handler is `(text: string | null) => string | Promise<string>`.
 
 ## Limits and gotchas
 
-- **Handlers live in the setup file.** A cold Shortcuts launch starts
-  JavaScript without a window, so a handler defined in a component never
-  runs.
+- **Handlers live in the setup file.** A headless launch doesn't mount
+  React, so a handler registered only in a component may never run.
 - **Strings in, strings out.** One optional text parameter, one string
   result. Anything richer must be serialized into those.
-- **Twenty seconds in total.** Startup counts against the limit.
+- **Twenty seconds in total.** Startup counts against the limit. A timeout
+  ends the Shortcuts request. JavaScript already running can still produce
+  side effects, and One ignores its late result.
 - **Duplicates throw.** Defining the same identifier twice throws. Remove
   the first definition before defining it again.
-- **Discovery needs a rebuild.** New actions appear in Shortcuts only
-  after prebuild regenerates the Swift types and the app reinstalls.
+- **Discovery needs a rebuild.** Rebuild and reinstall the app after
+  changing action definitions. An over-the-air update can change handlers
+  for existing actions but cannot add new actions to Shortcuts.
+- **Headless launches defer update trials.** A headless launch uses a
+  previously confirmed update or the embedded app. A staged update can
+  start on a foreground cold launch or a foreground `One.Updates.reload()`.
+  The first rendered route confirms it.
 
 ## Examples
 

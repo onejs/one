@@ -1,5 +1,6 @@
 // ported from One's iosLinkSetAnalysis.ts (see the One v3 platform license).
 import {
+  oxcErrorText,
   parseSync,
   type Node,
   type AssignmentExpression,
@@ -128,7 +129,8 @@ export function analyzeModule(
   let program: Node
   try {
     const parsed = parseSync(filename, code, { lang, sourceType: 'unambiguous' })
-    if (parsed.errors.length) throw new Error(parsed.errors[0].message)
+    if (parsed.errors.length)
+      throw new Error(oxcErrorText(code, parsed.errors.slice(0, 1)))
     program = parsed.program
   } catch {
     for (const [, specifier] of code.matchAll(/['"]([^'"]+)['"]/g))

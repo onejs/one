@@ -118,9 +118,17 @@ class LayerCopy {
     });
   }
 
-  // warm the snapshot renderer after launch on a utility queue.
+  // warm the snapshot renderer and every core animation layer class's copy plan after launch on
+  // a utility queue.
   static void prewarm() {
     @autoreleasepool {
+      unsigned count = 0;
+      const char** names = objc_copyClassNamesForImage(class_getImageName(CALayer.class), &count);
+      [CATransaction begin];
+      for (unsigned i = 0; i < count; ++i)
+        if (Class type = objc_getClass(names[i]); [type isSubclassOfClass:CALayer.class]) plan(type);
+      [CATransaction commit];
+      free(names);
       id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
       if (!dev) return;
       auto ready = std::make_shared<Drawing>(dev);
@@ -285,7 +293,6 @@ class LayerCopy {
       std::make_shared<std::vector<std::shared_ptr<Drawing>>>();
   wgpu::Device fenceDevice_;
   wgpu::SharedFence fence_;
-  std::unordered_map<void*, std::shared_ptr<const Plan>> plans_;
   std::unordered_map<void*, CALayer*> copies_;
   std::vector<std::pair<CALayer*, CALayer*>> fixups_;
 
@@ -327,11 +334,21 @@ class LayerCopy {
 
   // every writable property core animation declares for the layer's nearest core animation
   // class (uikit, avfoundation and mapkit subclasses copy as that class), with its default.
-  const std::shared_ptr<const Plan>& plan(Class base) {
-    auto& cached = plans_[(__bridge void*)base];
-    if (cached) return cached;
-    static NSBundle* core = [NSBundle bundleForClass:CALayer.class];
-    if ([NSBundle bundleForClass:base] != core) return cached = plan(class_getSuperclass(base));
+  static std::shared_ptr<const Plan> plan(Class type) {
+    static std::mutex mu;
+    static auto* plans = new std::unordered_map<void*, std::shared_ptr<const Plan>>();
+    std::lock_guard lock(mu);
+    if (const auto found = plans->find((__bridge void*)type); found != plans->end()) return found->second;
+    static const char* core = class_getImageName(CALayer.class);
+    Class base = type;
+    for (const char* image; (image = class_getImageName(base)) == nullptr || std::strcmp(image, core);)
+      base = class_getSuperclass(base);
+    auto shared = (*plans)[(__bridge void*)base];
+    if (!shared) shared = (*plans)[(__bridge void*)base] = buildPlan(base);
+    return (*plans)[(__bridge void*)type] = shared;
+  }
+
+  static std::shared_ptr<const Plan> buildPlan(Class base) {
     static NSSet* skipped = [NSSet setWithArray:@[@"sublayers", @"superlayer", @"mask", @"delegate",
       @"unsafeUnretainedDelegate", @"layoutManager", @"frame", @"constraints", @"actions", @"style",
       @"states", @"stateTransitions", @"sourceLayer", @"hash", @"superclass",
@@ -371,13 +388,13 @@ class LayerCopy {
       }
       free(list);
     }
-    return cached = std::move(result);
+    return result;
   }
 
   CALayer* copyLayer(CALayer* source) {
-    const Plan& layout = *plan(object_getClass(source));
-    CALayer* copy = [layout.base layer];
-    for (const Property& property : layout.properties) property.copy(source, copy, property);
+    const auto layout = plan(object_getClass(source));
+    CALayer* copy = [layout->base layer];
+    for (const Property& property : layout->properties) property.copy(source, copy, property);
     // uikit backing stores sit the other way up from CGImage and IOSurface contents.
     if (id contents = source.contents; contents && !source.sublayers.count) {
       const CFTypeID type = CFGetTypeID((__bridge CFTypeRef)contents);

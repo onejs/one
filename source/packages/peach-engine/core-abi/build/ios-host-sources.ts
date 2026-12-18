@@ -128,6 +128,7 @@ export function iosHostSources(options: IOSHostSourcesOptions) {
 }
 
 const IOS_HOST_VARIANT_DEFINES = {
+  oneHeadless: 'PEACH_ONE_HEADLESS',
   OneKeyboard: 'PEACH_ONE_KEYBOARD',
   markdown: 'PEACH_NATIVE_MARKDOWN',
   drawing: 'PEACH_NATIVE_DRAWING',
