@@ -1,6 +1,132 @@
 import { createElement, type ComponentType, type ReactNode } from 'react'
-import type { ColorValue } from '../style/nativeStyleTypes'
-import type { BarImageSource } from './uikitStackTypes'
+import type {
+  ColorValue,
+  StyleProp,
+  TextStyle,
+  ViewStyle,
+} from '../style/nativeStyleTypes'
+import type {
+  NativeTabGroupOptions,
+  NativeTabPlacement,
+  TabBarBlurEffect,
+  TabBarSystemItem,
+} from './nativeTabTypes'
+import type { Href } from './routeTypes'
+import type { ScreenHeader } from './Stack'
+import type { BarImageSource, UIKitStackOptions } from './uikitStackTypes'
+
+// what the iOS tab's own stack shows in its root screen's header
+export const tabHeaderOptionKeys = [
+  'title',
+  'header',
+  'headerTitle',
+  'headerSubtitle',
+  'headerBackground',
+  'headerTitleStyle',
+  'headerTitleAlign',
+  'headerLargeTitleEnabled',
+  'headerLargeTitleStyle',
+  'headerLargeStyle',
+  'headerLargeTitleShadowVisible',
+  'headerLeft',
+  'headerRight',
+  'headerShown',
+  'headerTintColor',
+  'headerStyle',
+  'headerTransparent',
+  'headerBlurEffect',
+  'headerShadowVisible',
+  'headerBackTitle',
+  'headerBackIcon',
+  'headerBackTitleStyle',
+  'headerBackVisible',
+  'headerBackButtonMenuEnabled',
+  'headerBackButtonDisplayMode',
+  'headerNavigationItemStyle',
+  'headerMinimizationBehavior',
+  'headerRestorationBehavior',
+  'safeAreaAdjustment',
+  'headerLeftBackgroundVisible',
+  'headerRightBackgroundVisible',
+  'unstable_headerInsets',
+  'scrollEdgeEffects',
+  'unstable_headerLeftItems',
+  'unstable_headerRightItems',
+  'headerSearchBarOptions',
+] as const satisfies readonly (keyof UIKitStackOptions | 'header')[]
+
+// the stack options the iOS tab's own stack takes from the tab for its root screen
+export const autoTabStackOptionKeys = [
+  ...tabHeaderOptionKeys,
+  'contentStyle',
+  'inactive',
+  'statusBarStyle',
+  'statusBarHidden',
+  'statusBarAnimation',
+  'autoHideHomeIndicator',
+  'orientation',
+  'keyboardHandlingEnabled',
+] as const satisfies readonly (keyof UIKitStackOptions | 'header')[]
+
+type TabStackOptionKey = Exclude<(typeof autoTabStackOptionKeys)[number], 'header'>
+
+/** The options of a `Tabs` or `NativeTabs` screen: the tab's own, and the stack options its root screen takes on iOS. */
+export interface TabsScreenOptions extends Pick<UIKitStackOptions, TabStackOptionKey> {
+  header?: ScreenHeader<TabsScreenOptions>
+  tabBarActiveTintColor?: ColorValue
+  tabBarInactiveTintColor?: ColorValue
+  tabBarItemLabelVisibilityMode?: 'auto' | 'selected' | 'labeled' | 'unlabeled'
+  tabBarLabelStyle?: Pick<
+    TextStyle,
+    'color' | 'fontFamily' | 'fontSize' | 'fontStyle' | 'fontWeight'
+  >
+  tabBarLabelPositionAdjustment?: Partial<
+    Record<
+      'stacked' | 'inline' | 'compactInline',
+      { horizontal?: number; vertical?: number }
+    >
+  >
+  tabBarBadgeStyle?: { backgroundColor?: ColorValue; color?: ColorValue }
+  tabBarStyle?: {
+    backgroundColor?: ColorValue
+    shadowColor?: ColorValue
+    display?: 'flex' | 'none'
+  }
+  tabBarHidden?: boolean
+  tabBarHiddenAnimationEnabled?: boolean
+  tabBarScrollEdgeAppearance?: {
+    backgroundColor?: ColorValue
+    shadowColor?: ColorValue
+    blurEffect?: TabBarBlurEffect
+  } | null
+  tabBarBlurEffect?: TabBarBlurEffect
+  tabBarMinimizeBehavior?: 'automatic' | 'none' | 'onScrollDown' | 'onScrollUp'
+  tabBarRepeatedPressBehavior?: { popToTop?: boolean; scrollToTop?: boolean }
+  tabBarControllerMode?: 'auto' | 'tabBar' | 'tabSidebar'
+  tabBarSidebarPreferredPlacement?: 'auto' | 'sidebar' | 'tabBar'
+  tabBarBottomAccessory?: (environment: 'regular' | 'inline') => ReactNode
+  lazy?: boolean
+  popToTopOnBlur?: boolean
+  tabBarRole?: 'prominent' | 'search'
+  tabBarSearchAutoFocus?: boolean
+  tabGroup?: NativeTabGroupOptions
+  tabCustomizationIdentifier?: string
+  tabBarItemPlacement?: NativeTabPlacement
+  tabBarItemAllowsHiding?: boolean
+  tabBarSelectionEnabled?: boolean
+  /** Pushes this href when the tab is pressed; the tab never selects and needs no route file. */
+  action?: Href
+  /** `null` leaves the screen out of the tab bar; a string sends the tab to that href instead of the screen's route. */
+  href?: Extract<Href, string> | null
+  tabBarSystemItem?: TabBarSystemItem
+  tabBarVisibilityAnimationEnabled?: boolean
+  sceneStyle?: StyleProp<ViewStyle>
+  tabBarIcon?: TabBarIcon
+  tabBarLabel?: string
+  tabBarBadge?: string | number
+  tabBarAccessibilityLabel?: string
+  tabBarButtonTestID?: string
+}
 
 type ResolvedTabIcon =
   | {

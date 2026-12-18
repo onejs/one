@@ -56,7 +56,8 @@ export default function Sidebar() {
 | `preferredCompactColumn` | `'sidebar' \| 'content' \| 'detail'` | Column shown first when collapsed. Defaults to `sidebar`. |
 
 `Split` also takes the props every layout navigator takes, such as
-`initialRouteName` and `screenOptions`.
+`initialRouteName` and `screenOptions`. `Split.Screen` and `screenOptions` take the
+[`<Stack />`](../components-Stack.md) options, since the detail column is a native stack.
 
 ## useScreen().split
 

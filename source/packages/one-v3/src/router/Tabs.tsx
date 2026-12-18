@@ -26,7 +26,9 @@ import {
   useLayoutNavigator,
   type LayoutNavigatorProps,
   type ScreenEntry,
+  type NavigatorScreen,
   type ScreenOptions,
+  type ScreenProps,
 } from './Stack'
 import {
   layoutScreenAtLocation,
@@ -40,6 +42,7 @@ import { ParentTabStackContext } from './tabStackAdoption'
 import { WebTabsHost } from './webTabsHost'
 import type { UITabBarController } from '../../native/apple/sdk/ios-types/UIKit'
 import type { NativeHandleCallback } from '../platform/nativeHandle.ios'
+import type { TabsScreenOptions } from './tabOptions'
 import type { RouteModule } from '@one/route-manifest'
 
 export interface TabsHostProps extends ScreenSet {
@@ -60,7 +63,7 @@ export interface TabsHostProps extends ScreenSet {
   onTabPress?(name: string): boolean
 }
 
-interface TabsLayoutProps extends LayoutNavigatorProps {
+interface TabsLayoutProps extends LayoutNavigatorProps<TabsScreenOptions> {
   /** iOS 18+. The visible tab names a compact-width tab bar shows; omitted shows every tab. */
   compactTabNames?: readonly string[]
   /** iOS. Receives the borrowed UITabBarController after mount and null when the tabs detach. */
@@ -408,9 +411,13 @@ function LayoutTabs(props: TabsLayoutProps) {
   )
 }
 
+const TabsScreen: NavigatorScreen<TabsScreenOptions> = Screen
+
 export const Tabs = /* @__PURE__ */ Object.assign(LayoutTabs, {
-  Screen,
+  Screen: TabsScreen,
   Protected,
 })
 
 export { Tabs as NativeTabs }
+
+export type TabsScreenProps = ScreenProps<TabsScreenOptions>

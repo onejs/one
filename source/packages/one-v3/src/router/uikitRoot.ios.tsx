@@ -70,7 +70,12 @@ import {
   type ScreenOptions,
 } from './Stack'
 import { StackRouteHeader } from './stackHeader'
-import { resolveTabIcon, tabIconValue } from './tabOptions'
+import {
+  autoTabStackOptionKeys,
+  resolveTabIcon,
+  tabHeaderOptionKeys,
+  tabIconValue,
+} from './tabOptions'
 import { TabsHostContext } from './tabsHostContext'
 import {
   NestedTabStackContext,
@@ -305,57 +310,6 @@ function UIKitStackHost({
     />
   )
 }
-
-const tabHeaderOptionKeys = [
-  'title',
-  'header',
-  'headerTitle',
-  'headerSubtitle',
-  'headerBackground',
-  'headerTitleStyle',
-  'headerTitleAlign',
-  'headerLargeTitleEnabled',
-  'headerLargeTitleStyle',
-  'headerLargeStyle',
-  'headerLargeTitleShadowVisible',
-  'headerLeft',
-  'headerRight',
-  'headerShown',
-  'headerTintColor',
-  'headerStyle',
-  'headerTransparent',
-  'headerBlurEffect',
-  'headerShadowVisible',
-  'headerBackTitle',
-  'headerBackIcon',
-  'headerBackTitleStyle',
-  'headerBackVisible',
-  'headerBackButtonMenuEnabled',
-  'headerBackButtonDisplayMode',
-  'headerNavigationItemStyle',
-  'headerMinimizationBehavior',
-  'headerRestorationBehavior',
-  'safeAreaAdjustment',
-  'headerLeftBackgroundVisible',
-  'headerRightBackgroundVisible',
-  'unstable_headerInsets',
-  'scrollEdgeEffects',
-  'unstable_headerLeftItems',
-  'unstable_headerRightItems',
-  'headerSearchBarOptions',
-] as const satisfies readonly (keyof ScreenOptions)[]
-
-const autoTabStackOptionKeys = [
-  ...tabHeaderOptionKeys,
-  'contentStyle',
-  'inactive',
-  'statusBarStyle',
-  'statusBarHidden',
-  'statusBarAnimation',
-  'autoHideHomeIndicator',
-  'orientation',
-  'keyboardHandlingEnabled',
-] as const satisfies readonly (keyof ScreenOptions)[]
 
 function setOption<Key extends keyof ScreenOptions>(
   options: ScreenOptions,

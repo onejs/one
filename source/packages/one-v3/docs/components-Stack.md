@@ -34,6 +34,8 @@ export default function Layout() {
 
 A `Stack.Screen` `name` is the route file path inside the layout folder, without the extension. For a nested index page, `name` can also be the route path, such as `posts/[id]` for `posts/[id]/index.tsx`; if both are declared, the file path wins. Render `<Stack.Screen options>` inside a page to set its options from the page itself, for example a title from loaded data.
 
+`Stack.Screen` and `screenOptions` take the stack options documented here, and nothing else: a tab option such as `tabBarIcon` fails the type check, since the iOS native stack throws for an option it has no host for.
+
 ## Header composition API
 
 Configure the native header with `Stack.Header`:

@@ -53,21 +53,9 @@ import {
 import { ZoomLayers } from './zoomLayers'
 import type { UINavigationController } from '../../native/apple/sdk/ios-types/UIKit'
 import type { IOSScreenHandles, NativeHandleCallback } from '../platform/nativeHandle.ios'
-import type {
-  ColorValue,
-  StyleProp,
-  TextStyle,
-  ViewStyle,
-} from '../style/nativeStyleTypes'
-import type {
-  NativeTabGroupOptions,
-  NativeTabPlacement,
-  TabBarBlurEffect,
-  TabBarSystemItem,
-} from './nativeTabTypes'
 import type { NavigationEvent, NavigationTarget } from './navigation'
 import type { Href } from './routeTypes'
-import type { TabBarIcon } from './tabOptions'
+import type { TabsScreenOptions } from './tabOptions'
 import type {
   HeaderItem,
   HeaderSearchOptions,
@@ -76,66 +64,27 @@ import type {
 import type { RouteModule } from '@one/route-manifest'
 import type { RouteParams } from '@one/route-manifest/match'
 
-export interface ScreenOptions extends UIKitStackOptions {
-  header?: (props: {
-    back?: { title: string | undefined; href: string | undefined }
-    options: ScreenOptions
-    route: Pick<ScreenEntry, 'key' | 'name' | 'params'>
-    navigation: NavigationView
-  }) => ReactNode
-  tabBarActiveTintColor?: ColorValue
-  tabBarInactiveTintColor?: ColorValue
-  tabBarItemLabelVisibilityMode?: 'auto' | 'selected' | 'labeled' | 'unlabeled'
-  tabBarLabelStyle?: Pick<
-    TextStyle,
-    'color' | 'fontFamily' | 'fontSize' | 'fontStyle' | 'fontWeight'
-  >
-  tabBarLabelPositionAdjustment?: Partial<
-    Record<
-      'stacked' | 'inline' | 'compactInline',
-      { horizontal?: number; vertical?: number }
-    >
-  >
-  tabBarBadgeStyle?: { backgroundColor?: ColorValue; color?: ColorValue }
-  tabBarStyle?: {
-    backgroundColor?: ColorValue
-    shadowColor?: ColorValue
-    display?: 'flex' | 'none'
-  }
-  tabBarHidden?: boolean
-  tabBarHiddenAnimationEnabled?: boolean
-  tabBarScrollEdgeAppearance?: {
-    backgroundColor?: ColorValue
-    shadowColor?: ColorValue
-    blurEffect?: TabBarBlurEffect
-  } | null
-  tabBarBlurEffect?: TabBarBlurEffect
-  tabBarMinimizeBehavior?: 'automatic' | 'none' | 'onScrollDown' | 'onScrollUp'
-  tabBarRepeatedPressBehavior?: { popToTop?: boolean; scrollToTop?: boolean }
-  tabBarControllerMode?: 'auto' | 'tabBar' | 'tabSidebar'
-  tabBarSidebarPreferredPlacement?: 'auto' | 'sidebar' | 'tabBar'
-  tabBarBottomAccessory?: (environment: 'regular' | 'inline') => ReactNode
-  lazy?: boolean
-  popToTopOnBlur?: boolean
-  tabBarRole?: 'prominent' | 'search'
-  tabBarSearchAutoFocus?: boolean
-  tabGroup?: NativeTabGroupOptions
-  tabCustomizationIdentifier?: string
-  tabBarItemPlacement?: NativeTabPlacement
-  tabBarItemAllowsHiding?: boolean
-  tabBarSelectionEnabled?: boolean
-  /** Tabs. Pushes this href when the tab is pressed; the tab never selects and needs no route file. */
-  action?: Href
-  /** Tabs. `null` leaves the screen out of the tab bar; a string sends the tab to that href instead of the screen's route. */
-  href?: Extract<Href, string> | null
-  tabBarSystemItem?: TabBarSystemItem
-  tabBarVisibilityAnimationEnabled?: boolean
-  sceneStyle?: StyleProp<ViewStyle>
-  tabBarIcon?: TabBarIcon
-  tabBarLabel?: string
-  tabBarBadge?: string | number
-  tabBarAccessibilityLabel?: string
-  tabBarButtonTestID?: string
+export type ScreenHeader<Options> = (props: {
+  back?: { title: string | undefined; href: string | undefined }
+  options: Options
+  route: Pick<ScreenEntry, 'key' | 'name' | 'params'>
+  navigation: NavigationView
+}) => ReactNode
+
+/** The options of a `Stack` or `Split` screen: the iOS native stack throws for any other name. */
+export interface StackScreenOptions extends UIKitStackOptions {
+  header?: ScreenHeader<StackScreenOptions>
+}
+
+/** Options an app's own `Drawer` or `Navigator` UI reads, declared by augmenting this interface from `one`. */
+export interface CustomScreenOptions {}
+
+/** The options of a `Drawer` or `Navigator` screen, of a resolved screen and of `setOptions`, which cannot know its navigator. */
+export interface ScreenOptions
+  extends Omit<StackScreenOptions, 'header'>,
+    Omit<TabsScreenOptions, 'header'>,
+    CustomScreenOptions {
+  header?: ScreenHeader<ScreenOptions>
 }
 
 type ScreenListeners = {
@@ -144,7 +93,11 @@ type ScreenListeners = {
   ) => void
 }
 
-interface ScreenProps {
+export type ScreenOptionsInput<Options> =
+  | Options
+  | ((props: { route: { name: string; params: RouteParams } }) => Options)
+
+export interface ScreenProps<Options = ScreenOptions> {
   name?: string
   children?: ReactNode
   initialParams?: RouteParams
@@ -158,10 +111,11 @@ interface ScreenProps {
         route: Pick<ScreenEntry, 'key' | 'name' | 'params'>
         navigation: NavigationView
       }) => ScreenListeners)
-  options?:
-    | ScreenOptions
-    | ((props: { route: { name: string; params: RouteParams } }) => ScreenOptions)
+  options?: ScreenOptionsInput<Options>
 }
+
+/** A navigator's `Screen`: the one component `layoutChildren` reads, typed by that navigator's options. */
+export type NavigatorScreen<Options> = (props: ScreenProps<Options>) => null
 
 export interface ProtectedProps {
   guard: boolean
@@ -211,6 +165,8 @@ export function Screen({ options, children }: ScreenProps) {
   }, [navigation, configured])
   return null
 }
+
+export const StackScreen: NavigatorScreen<StackScreenOptions> = Screen
 
 export function Protected({ guard, children }: ProtectedProps) {
   return guard ? children : null
@@ -372,10 +328,10 @@ export function layoutChildren(
   return { screens, denied, custom, controls }
 }
 
-export interface LayoutNavigatorProps {
+export interface LayoutNavigatorProps<Options = ScreenOptions> {
   children?: ReactNode
   initialRouteName?: string
-  screenOptions?: ScreenProps['options']
+  screenOptions?: ScreenOptionsInput<Options>
 }
 
 export function resolveScreenOptions(
@@ -579,7 +535,7 @@ export function useStackLayout(props: LayoutNavigatorProps) {
   }
 }
 
-interface StackLayoutProps extends LayoutNavigatorProps {
+interface StackLayoutProps extends LayoutNavigatorProps<StackScreenOptions> {
   /** iOS. Receives the borrowed UINavigationController after mount and null when the stack detaches. */
   onNativeHandle?: NativeHandleCallback<UINavigationController>
 }
@@ -1106,12 +1062,11 @@ export function WebStackScreens({
 }
 
 export const Stack = /* @__PURE__ */ Object.assign(LayoutStack, {
-  Screen,
+  Screen: StackScreen,
   Protected,
   Header: StackHeader,
   SearchBar: StackSearchBar,
   Toolbar: StackToolbar,
 })
 
-export type StackScreenOptions = ScreenOptions
-export type { ScreenProps as StackScreenProps }
+export type StackScreenProps = ScreenProps<StackScreenOptions>

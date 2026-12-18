@@ -8,14 +8,13 @@ import {
   type ContextType,
 } from 'react'
 import { HostInactiveBoundary } from './inactive'
-import { tabIconValue } from './tabOptions'
-import type { ScreenOptions } from './Stack'
+import { tabIconValue, type TabsScreenOptions } from './tabOptions'
 import type { TabsHostContext } from './tabsHostContext'
 import type { BarAppearanceContext } from '@one/runtime/ios/bar-appearance'
 
 interface AndroidTabAppearance {
   resolveColor(
-    color: ScreenOptions['tabBarActiveTintColor'],
+    color: TabsScreenOptions['tabBarActiveTintColor'],
   ): ReturnType<React.ContextType<typeof BarAppearanceContext>['processColor']>
   resolveImage(source: unknown): { uri: string } | undefined
 }
