@@ -143,6 +143,10 @@ export type HeaderSearchOptions<Color = ColorValue> = {
     shouldShowHintSearchIcon?: boolean;
 };
 export declare function dispatchHeaderSearch<Color>(search: HeaderSearchOptions<Color> | undefined, event: unknown, text: unknown): void;
+export type BlurEffect = 'none' | 'extraLight' | 'light' | 'dark' | 'regular' | 'prominent' | 'systemUltraThinMaterial' | 'systemThinMaterial' | 'systemMaterial' | 'systemThickMaterial' | 'systemChromeMaterial' | 'systemUltraThinMaterialLight' | 'systemThinMaterialLight' | 'systemMaterialLight' | 'systemThickMaterialLight' | 'systemChromeMaterialLight' | 'systemUltraThinMaterialDark' | 'systemThinMaterialDark' | 'systemMaterialDark' | 'systemThickMaterialDark' | 'systemChromeMaterialDark';
+export declare const nativeStackAnimations: readonly ['default', 'none', 'fade', 'fade_from_bottom', 'flip', 'simple_push', 'slide_from_bottom'];
+export declare const defaultStackAnimations: readonly ['slide_from_right', 'slide_from_left', 'ios_from_right', 'ios_from_left'];
+export type StackAnimation = (typeof nativeStackAnimations)[number] | (typeof defaultStackAnimations)[number];
 type HeaderTitleRenderer<Color> = {
     render(props: {
         children: string;
@@ -164,7 +168,7 @@ export interface UIKitStackOptions<Color = ColorValue, Text extends {
     headerTitleAlign?: 'left' | 'center';
     headerLargeTitleEnabled?: boolean;
     headerLargeTitleStyle?: StyleProp<Pick<Text, 'fontFamily' | 'fontSize' | 'color'> & {
-        fontWeight?: string;
+        fontWeight?: string | number;
     }>;
     headerLargeStyle?: StyleProp<Pick<View, 'backgroundColor'>>;
     headerLargeTitleShadowVisible?: boolean;
@@ -176,7 +180,7 @@ export interface UIKitStackOptions<Color = ColorValue, Text extends {
     contentStyle?: StyleProp<View>;
     inactive?: InactiveMode;
     headerTransparent?: boolean;
-    headerBlurEffect?: string;
+    headerBlurEffect?: BlurEffect;
     headerShadowVisible?: boolean;
     headerBackTitle?: string;
     headerBackIcon?: HeaderIcon;
@@ -229,7 +233,7 @@ export interface UIKitStackOptions<Color = ColorValue, Text extends {
         sourceBarButtonItemIdentifier: string;
         sourceIdentifier?: never;
     }));
-    animation?: string;
+    animation?: StackAnimation;
     animationDuration?: number;
     animationTypeForReplace?: 'push' | 'pop';
     gestureEnabled?: boolean;
@@ -262,7 +266,7 @@ export interface UIKitStackOptions<Color = ColorValue, Text extends {
     sheetWidthFollowsPreferredContentSizeWhenEdgeAttached?: boolean;
     sheetPrefersPageSizing?: boolean;
     sheetSourceIdentifier?: string;
-    sheetBackgroundEffect?: Partial<Record<number, string | {
+    sheetBackgroundEffect?: Partial<Record<number, BlurEffect | {
         type: 'glass';
         style?: 'regular' | 'clear';
         tintColor?: Color;

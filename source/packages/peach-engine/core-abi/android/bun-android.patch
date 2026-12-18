@@ -1,0 +1,139 @@
+diff --git a/src/crash_handler/lib.rs b/src/crash_handler/lib.rs
+index e107816..1534a38 100644
+--- a/src/crash_handler/lib.rs
++++ b/src/crash_handler/lib.rs
+@@ -413,10 +413,57 @@ impl Write for StderrWriter {
+         {
+             let _ = bun_sys::write(bun_sys::Fd::stderr(), bytes);
+         }
++        #[cfg(target_os = "android")]
++        write_android_log(bytes);
+         Ok(())
+     }
+ }
+ 
++/// Android discards an app's stderr, so the report also goes to the log, a line at a
++/// time, written before the crash reporter stops the process.
++#[cfg(target_os = "android")]
++fn write_android_log(bytes: &[u8]) {
++    use core::sync::atomic::{AtomicBool, Ordering};
++    struct Line(core::cell::UnsafeCell<([u8; 1024], usize)>);
++    // SAFETY: `WRITING` admits one writer at a time
++    unsafe impl Sync for Line {}
++    static LINE: Line = Line(core::cell::UnsafeCell::new(([0; 1024], 0)));
++    static WRITING: AtomicBool = AtomicBool::new(false);
++    // a second thread crashing at once still writes its report to stderr
++    if WRITING.swap(true, Ordering::Acquire) {
++        return;
++    }
++    type LogWrite = unsafe extern "C" fn(
++        core::ffi::c_int,
++        *const core::ffi::c_char,
++        *const core::ffi::c_char,
++    ) -> core::ffi::c_int;
++    // an app process has liblog loaded; Bun's own compiler, on a bare bionic, has none
++    // SAFETY: dlsym with a NUL-terminated name
++    let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"__android_log_write".as_ptr()) };
++    if symbol.is_null() {
++        return;
++    }
++    // SAFETY: `__android_log_write` has this signature
++    let log_write: LogWrite = unsafe { core::mem::transmute(symbol) };
++    // SAFETY: see `Line`
++    let (line, length) = unsafe { &mut *LINE.0.get() };
++    for &byte in bytes {
++        if byte == b'\n' || *length == line.len() - 1 {
++            line[*length] = 0;
++            // SAFETY: `line` is NUL-terminated; 7 is ANDROID_LOG_FATAL
++            unsafe { log_write(7, c"Bun".as_ptr(), line.as_ptr().cast()) };
++            *length = 0;
++            if byte == b'\n' {
++                continue;
++            }
++        }
++        line[*length] = byte;
++        *length += 1;
++    }
++    WRITING.store(false, Ordering::Release);
++}
++
+ // ──────────────────────────────────────────────────────────────────────────
+ mod draft {
+ 
+@@ -3038,22 +3085,26 @@ mod draft {
+             let sig = reason.terminal_signal();
+ 
+             // Install default handler so that the raise below will terminate.
++            // A process that installed none of ours, as an Android app does, keeps its
++            // own, so the raise reaches the system's crash reporter.
+             let sigact = DefaultAction::default();
+-            for s in [
+-                libc::SIGSEGV,
+-                libc::SIGILL,
+-                libc::SIGBUS,
+-                libc::SIGABRT,
+-                libc::SIGFPE,
+-                libc::SIGHUP,
+-                libc::SIGTERM,
+-                // Keep SIGTRAP reset so the `core::intrinsics::abort_immediate()`
+-                // fallback (brk on aarch64) is lethal even when JS installed
+-                // a SIGTRAP listener via `process.on("SIGTRAP")` (npm's
+-                // `signal-exit` package does).
+-                libc::SIGTRAP,
+-            ] {
+-                sigaction(s, Some(&sigact), None);
++            if bun_core::CRASH_HANDLER_INSTALLED.load(Ordering::Relaxed) {
++                for s in [
++                    libc::SIGSEGV,
++                    libc::SIGILL,
++                    libc::SIGBUS,
++                    libc::SIGABRT,
++                    libc::SIGFPE,
++                    libc::SIGHUP,
++                    libc::SIGTERM,
++                    // Keep SIGTRAP reset so the `core::intrinsics::abort_immediate()`
++                    // fallback (brk on aarch64) is lethal even when JS installed
++                    // a SIGTRAP listener via `process.on("SIGTRAP")` (npm's
++                    // `signal-exit` package does).
++                    libc::SIGTRAP,
++                ] {
++                    sigaction(s, Some(&sigact), None);
++                }
+             }
+ 
+             // We may be running inside the signal handler for `sig`, in which
+@@ -3062,7 +3113,7 @@ mod draft {
+             // delivered.
+             bun_core::signal::unblock(sig);
+ 
+-            // With SIG_DFL installed and the signal unblocked this terminates the process.
++            // With SIG_DFL or the system crash reporter installed and the signal unblocked this terminates the process.
+             bun_core::signal::raise(sig);
+             // If we somehow get here, fall through to a guaranteed-fatal trap.
+             core::intrinsics::abort_immediate();
+diff --git a/src/runtime/bin_entry/embed.rs b/src/runtime/bin_entry/embed.rs
+index 41b147f..eca8e63 100644
+--- a/src/runtime/bin_entry/embed.rs
++++ b/src/runtime/bin_entry/embed.rs
+@@ -80,6 +80,9 @@ pub(crate) unsafe extern "C" fn bun_embed_create(argc: c_int, argv: *const *cons
+         Bun__askForAddressSpaceToStart();
+     }
+     unsafe { bun_core::init_argv(argc, argv.cast()) };
++    // android's crash reporter keeps the signal handlers it installed, so a native
++    // crash leaves a tombstone and its fatal-signal line in the crash log
++    #[cfg(not(target_os = "android"))]
+     bun_crash_handler::init();
+     bun_core::output::stdio::init();
+     }
+@@ -218,3 +221,11 @@ pub(crate) unsafe extern "C" fn bun_embed_collect_full() {
+     let _lock = vm.global().vm().get_api_lock();
+     vm.garbage_collect_from_js(true);
+ }
++
++#[cfg(target_os = "android")]
++#[unsafe(no_mangle)]
++pub(crate) unsafe extern "C" fn bun_embed_poll_fd() -> c_int {
++    let event_loop = embedded().0.event_loop();
++    event_loop.ensure_waker();
++    event_loop.usockets_loop().fd()
++}

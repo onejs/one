@@ -243,6 +243,7 @@ type Child = {
 }
 
 const emptyProps: Props = {}
+const emptyClassContext = {}
 const emptyHooks: Hook[] = []
 const emptyContexts: FunctionState['contexts'] = []
 const emptyFunctionState: FunctionState = { hooks: emptyHooks, contexts: emptyContexts }
@@ -753,7 +754,8 @@ class RuntimeRoot<I, C, H> {
     const changed = this.#changedStores
     if (!changed) return
     for (const owner of changed) {
-      if (owner.mounted && !owner.hidden) this.#schedule(owner, lane, 'useSyncExternalStore')
+      if (owner.mounted && !owner.hidden)
+        this.#schedule(owner, lane, 'useSyncExternalStore')
       else changed.delete(owner)
     }
   }
@@ -1645,11 +1647,15 @@ class RuntimeRoot<I, C, H> {
           types.set(fiber.owner, component)
         }
         if (isClassComponent(component)) {
+          const context = 'contextType' in component ? component.contextType : null
           const captured = pass.captures?.get(fiber.owner)
           const start = pass.trace ? performance.now() : undefined
           const { record, children: output } = renderClass(
             component,
             props,
+            object(context)
+              ? subscribeContext(fiber.scope, context, fiber.owner)
+              : emptyClassContext,
             fiber.classState,
             captured?.kind === 'error' ? captured : null,
             pass.lane,
@@ -2093,8 +2099,10 @@ class RuntimeRoot<I, C, H> {
         const { instance } = next
         const oldProps = instance.props
         const oldState = instance.state
+        const oldContext = instance.context
         instance.props = next.props
         instance.state = next.state
+        instance.context = next.context
         try {
           ;(classSnapshots ??= new Map()).set(
             fiber,
@@ -2105,6 +2113,7 @@ class RuntimeRoot<I, C, H> {
         } finally {
           instance.props = oldProps
           instance.state = oldState
+          instance.context = oldContext
         }
       }
     }

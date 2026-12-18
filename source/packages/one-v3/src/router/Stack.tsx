@@ -19,11 +19,7 @@ import {
 import { navigationView, useNavigation, type NavigationView } from './hooks'
 import { InactiveBoundary, type InactiveMode } from './inactive'
 import { routeParamsWithDefaults } from './navigation'
-import {
-  PresentationScreen,
-  presentationType,
-  type SheetPresentationOptions,
-} from './Presentations'
+import { PresentationScreen, presentationType } from './Presentations'
 import {
   RouteView,
   useAppRuntime,
@@ -57,21 +53,9 @@ import {
 import { ZoomLayers } from './zoomLayers'
 import type { UINavigationController } from '../../native/apple/sdk/ios-types/UIKit'
 import type { IOSScreenHandles, NativeHandleCallback } from '../platform/nativeHandle.ios'
-import type {
-  ColorValue,
-  StyleProp,
-  TextStyle,
-  ViewStyle,
-} from '../style/nativeStyleTypes'
-import type {
-  NativeTabGroupOptions,
-  NativeTabPlacement,
-  TabBarBlurEffect,
-  TabBarSystemItem,
-} from './nativeTabTypes'
 import type { NavigationEvent, NavigationTarget } from './navigation'
 import type { Href } from './routeTypes'
-import type { TabBarIcon } from './tabOptions'
+import type { TabsScreenOptions } from './tabOptions'
 import type {
   HeaderItem,
   HeaderSearchOptions,
@@ -80,102 +64,28 @@ import type {
 import type { RouteModule } from '@one/route-manifest'
 import type { RouteParams } from '@one/route-manifest/match'
 
-export type ScreenOptions = SheetPresentationOptions & {
-  header?: (props: {
-    back?: { title: string | undefined; href: string | undefined }
-    options: ScreenOptions
-    route: Pick<ScreenEntry, 'key' | 'name' | 'params'>
-    navigation: NavigationView
-  }) => ReactNode
-  headerTitle?: UIKitStackOptions['headerTitle']
-  headerSubtitle?: UIKitStackOptions['headerSubtitle']
-  headerTintColor?: UIKitStackOptions['headerTintColor']
-  headerBackVisible?: UIKitStackOptions['headerBackVisible']
-  unstable_headerLeftItems?: UIKitStackOptions['unstable_headerLeftItems']
-  unstable_headerRightItems?: UIKitStackOptions['unstable_headerRightItems']
-  headerBackground?: UIKitStackOptions['headerBackground']
-  headerBackIcon?: UIKitStackOptions['headerBackIcon']
-  headerBackButtonDisplayMode?: UIKitStackOptions['headerBackButtonDisplayMode']
-  hidesBottomBarWhenPushed?: UIKitStackOptions['hidesBottomBarWhenPushed']
-  headerMinimizationBehavior?: UIKitStackOptions['headerMinimizationBehavior']
-  headerRestorationBehavior?: UIKitStackOptions['headerRestorationBehavior']
-  safeAreaAdjustment?: UIKitStackOptions['safeAreaAdjustment']
-  keyboardHandlingEnabled?: boolean
-  /** What the screen does while hidden: stays live, pauses, or unmounts. */
-  inactive?: InactiveMode
-  presentation?: string
-  popover?: UIKitStackOptions['popover']
-  adaptivePresentation?: UIKitStackOptions['adaptivePresentation']
-  transitioningDelegate?: UIKitStackOptions['transitioningDelegate']
-  preferredTransition?: UIKitStackOptions['preferredTransition']
-  sheetSelectedDetentIndex?: UIKitStackOptions['sheetSelectedDetentIndex']
-  sheetPrefersPageSizing?: UIKitStackOptions['sheetPrefersPageSizing']
-  sheetSourceIdentifier?: UIKitStackOptions['sheetSourceIdentifier']
-  sheetBackgroundEffect?: UIKitStackOptions['sheetBackgroundEffect']
-  sheetWidthFollowsPreferredContentSizeWhenEdgeAttached?: UIKitStackOptions['sheetWidthFollowsPreferredContentSizeWhenEdgeAttached']
-  headerSearchBarOptions?: HeaderSearchOptions
-  tabBarActiveTintColor?: ColorValue
-  tabBarInactiveTintColor?: ColorValue
-  tabBarItemLabelVisibilityMode?: 'auto' | 'selected' | 'labeled' | 'unlabeled'
-  tabBarLabelStyle?: Pick<
-    TextStyle,
-    'color' | 'fontFamily' | 'fontSize' | 'fontStyle' | 'fontWeight'
-  >
-  tabBarLabelPositionAdjustment?: Partial<
-    Record<
-      'stacked' | 'inline' | 'compactInline',
-      { horizontal?: number; vertical?: number }
-    >
-  >
-  tabBarBadgeStyle?: { backgroundColor?: ColorValue; color?: ColorValue }
-  tabBarStyle?: {
-    backgroundColor?: ColorValue
-    shadowColor?: ColorValue
-    display?: 'flex' | 'none'
-  }
-  tabBarHidden?: boolean
-  tabBarHiddenAnimationEnabled?: boolean
-  /**
-   * iOS. How a bar hidden by a pushed `hidesBottomBarWhenPushed` screen returns as that screen pops.
-   * `'system'` (default) shows it over both screens as the pop starts, as iOS 26 does; `'attached'`
-   * slides it in with the revealed screen, under the leaving one.
-   */
-  tabBarHiddenTransition?: 'system' | 'attached'
-  tabBarScrollEdgeAppearance?: {
-    backgroundColor?: ColorValue
-    shadowColor?: ColorValue
-    blurEffect?: TabBarBlurEffect
-  } | null
-  tabBarBlurEffect?: TabBarBlurEffect
-  tabBarMinimizeBehavior?: 'automatic' | 'none' | 'onScrollDown' | 'onScrollUp'
-  tabBarRepeatedPressBehavior?: { popToTop?: boolean; scrollToTop?: boolean }
-  tabBarControllerMode?: 'auto' | 'tabBar' | 'tabSidebar'
-  tabBarSidebarPreferredPlacement?: 'auto' | 'sidebar' | 'tabBar'
-  tabBarBottomAccessory?: (environment: 'regular' | 'inline') => ReactNode
-  lazy?: boolean
-  popToTopOnBlur?: boolean
-  tabBarRole?: 'prominent' | 'search'
-  tabBarSearchAutoFocus?: boolean
-  tabGroup?: NativeTabGroupOptions
-  tabCustomizationIdentifier?: string
-  tabBarItemPlacement?: NativeTabPlacement
-  tabBarItemAllowsHiding?: boolean
-  tabBarSelectionEnabled?: boolean
-  /** Tabs. Pushes this href when the tab is pressed; the tab never selects and needs no route file. */
-  action?: Href
-  tabBarSystemItem?: TabBarSystemItem
-  tabBarVisibilityAnimationEnabled?: boolean
-  sceneStyle?: StyleProp<ViewStyle>
-  title?: string
-  headerShown?: boolean
-  headerTransparent?: boolean
-  gestureEnabled?: boolean
-  tabBarIcon?: TabBarIcon
-  tabBarLabel?: string
-  tabBarBadge?: string | number
-  tabBarAccessibilityLabel?: string
-  tabBarButtonTestID?: string
-  [key: string]: unknown
+export type ScreenHeader<Options> = (props: {
+  back?: { title: string | undefined; href: string | undefined }
+  options: Options
+  route: Pick<ScreenEntry, 'key' | 'name' | 'params'>
+  navigation: NavigationView
+}) => ReactNode
+
+/** The options of a `Stack` or `Split` screen: the iOS native stack throws for any other name. */
+export interface StackScreenOptions extends UIKitStackOptions {
+  header?: ScreenHeader<StackScreenOptions>
+}
+
+/** Options an app's own `Drawer` or `Navigator` UI reads, declared by augmenting this interface from `one`. */
+export interface CustomScreenOptions {}
+
+/** The options of a `Drawer` or `Navigator` screen, of a resolved screen and of `setOptions`, which cannot know its navigator. */
+export interface ScreenOptions
+  extends
+    Omit<StackScreenOptions, 'header'>,
+    Omit<TabsScreenOptions, 'header'>,
+    CustomScreenOptions {
+  header?: ScreenHeader<ScreenOptions>
 }
 
 type ScreenListeners = {
@@ -184,7 +94,11 @@ type ScreenListeners = {
   ) => void
 }
 
-interface ScreenProps {
+export type ScreenOptionsInput<Options> =
+  | Options
+  | ((props: { route: { name: string; params: RouteParams } }) => Options)
+
+export interface ScreenProps<Options = ScreenOptions> {
   name?: string
   children?: ReactNode
   initialParams?: RouteParams
@@ -198,10 +112,11 @@ interface ScreenProps {
         route: Pick<ScreenEntry, 'key' | 'name' | 'params'>
         navigation: NavigationView
       }) => ScreenListeners)
-  options?:
-    | ScreenOptions
-    | ((props: { route: { name: string; params: RouteParams } }) => ScreenOptions)
+  options?: ScreenOptionsInput<Options>
 }
+
+/** A navigator's `Screen`: the one component `layoutChildren` reads, typed by that navigator's options. */
+export type NavigatorScreen<Options> = (props: ScreenProps<Options>) => null
 
 export interface ProtectedProps {
   guard: boolean
@@ -251,6 +166,8 @@ export function Screen({ options, children }: ScreenProps) {
   }, [navigation, configured])
   return null
 }
+
+export const StackScreen: NavigatorScreen<StackScreenOptions> = Screen
 
 export function Protected({ guard, children }: ProtectedProps) {
   return guard ? children : null
@@ -412,10 +329,10 @@ export function layoutChildren(
   return { screens, denied, custom, controls }
 }
 
-export interface LayoutNavigatorProps {
+export interface LayoutNavigatorProps<Options = ScreenOptions> {
   children?: ReactNode
   initialRouteName?: string
-  screenOptions?: ScreenProps['options']
+  screenOptions?: ScreenOptionsInput<Options>
 }
 
 export function resolveScreenOptions(
@@ -572,9 +489,15 @@ export function useStackLayout(props: LayoutNavigatorProps) {
           : resolved
       const override = overrides.get(frame.key)
       const options = override ? { ...baseOptions, ...override } : baseOptions
-      const info = { name: frame.name, params, href, isFocused, options }
-      return {
+      const info = {
         key: String(frame.key),
+        name: frame.name,
+        params,
+        href,
+        isFocused,
+        options,
+      }
+      return {
         ...info,
         listeners: screen?.listeners,
         onNativeHandle: screen?.onNativeHandle,
@@ -619,7 +542,7 @@ export function useStackLayout(props: LayoutNavigatorProps) {
   }
 }
 
-interface StackLayoutProps extends LayoutNavigatorProps {
+interface StackLayoutProps extends LayoutNavigatorProps<StackScreenOptions> {
   /** iOS. Receives the borrowed UINavigationController after mount and null when the stack detaches. */
   onNativeHandle?: NativeHandleCallback<UINavigationController>
 }
@@ -686,10 +609,7 @@ function useStackHost(
       )
       const resolved = resolveScreenOptions(defaults, screen?.options, name, params)
       const override = navigation.getScreenOptions(layout?.file).get(candidate.key)
-      const presentation =
-        typeof override?.presentation === 'string'
-          ? override.presentation
-          : resolved.presentation
+      const presentation = override?.presentation ?? resolved.presentation
       // a push, bar-hiding ones included, joins the active tab's stack as in uikit.
       return presentationType(presentation) !== undefined
     },
@@ -1149,12 +1069,11 @@ export function WebStackScreens({
 }
 
 export const Stack = /* @__PURE__ */ Object.assign(LayoutStack, {
-  Screen,
+  Screen: StackScreen,
   Protected,
   Header: StackHeader,
   SearchBar: StackSearchBar,
   Toolbar: StackToolbar,
 })
 
-export type StackScreenOptions = UIKitStackOptions & ScreenOptions
-export type { ScreenProps as StackScreenProps }
+export type StackScreenProps = ScreenProps<StackScreenOptions>

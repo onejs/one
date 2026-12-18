@@ -337,6 +337,7 @@ const rootScreenOptions = {}
 export function entryScreen(entry: Entry): ScreenInfo {
   const route = entry.location.match?.route
   return {
+    key: String(entry.key),
     name: route ? routeName(route.file) : '',
     href: entry.location.href,
     params: entry.location.params,

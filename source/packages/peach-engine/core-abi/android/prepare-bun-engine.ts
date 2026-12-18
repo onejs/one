@@ -20,11 +20,9 @@ const engines = {
   },
 } as const
 const arm64Emulator = 'compiler/qemu-aarch64'
-const linkInputs = [
-  'bun-android-poll-fd.patch',
-  'bun-engine.exports',
-  'link-bun-engine.ts',
-].map((input) => readFileSync(join(here, input)))
+const linkInputs = ['bun-android.patch', 'bun-engine.exports', 'link-bun-engine.ts'].map(
+  (input) => readFileSync(join(here, input)),
+)
 const cache = join(
   process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'),
   'one/bun-engine/android',

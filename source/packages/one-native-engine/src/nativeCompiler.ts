@@ -518,6 +518,14 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
         importer.includes('/react-native-webview/')
       )
         return { kind: 'file', path: join(here, 'native-webview-module.ts') }
+      // Expo loads RN's environment explicitly. The compatibility entry already
+      // owns setup, including the host's fetch and scheduler.
+      if (
+        !plain &&
+        (specifier === 'react-native/setup-env' ||
+          specifier === 'react-native/Libraries/Core/InitializeCore')
+      )
+        return { kind: 'file', path: join(abi, 'react-native/native.ts') }
       if (specifier === 'react-native')
         return {
           kind: 'file',

@@ -42,12 +42,20 @@ export function packedPath(path: string) {
 // the packed frameworkFiles module: the toolchain's one seam for finding framework
 // files, answering repo-relative paths from the packed layout under `root` (a JS expression)
 export function packedFrameworkFiles(root: string) {
-  return `import { join } from 'node:path'
+  return `import { statSync } from 'node:fs'
+import { join } from 'node:path'
 const root = ${root}
 export function frameworkFile(path) {
   return join(root, path.startsWith('${frameworkPath}/') ? '${packedFramework}' + path.slice(${frameworkPath.length}) : path)
 }
-export function frameworkModule(path) { return Bun.resolveSync(frameworkFile(path), root) }
+// the packed layout holds compiled .js; bun's resolver answers a lookup made during a
+// build from that build's state, so the file is found directly
+export function frameworkModule(path) {
+  const file = frameworkFile(path)
+  for (const candidate of [file + '.js', file, join(file, 'index.js')])
+    if (statSync(candidate, { throwIfNoEntry: false })?.isFile()) return candidate
+  throw new Error('Cannot find framework module ' + path)
+}
 `
 }
 const roots = [

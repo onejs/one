@@ -14,17 +14,19 @@ type HeaderStyle = {
 
 type TitleStyle = Pick<TextStyle, 'color' | 'fontFamily' | 'fontSize' | 'fontWeight'>
 
+type AlignedTitleStyle = TitleStyle & { textAlign?: 'left' | 'center' }
+
 type HeaderTitleProps = {
   children?: string
   large?: boolean
-  style?: StyleProp<TitleStyle & { textAlign?: 'left' | 'center' }>
+  style?: StyleProp<AlignedTitleStyle>
   largeStyle?: StyleProp<TitleStyle>
 }
 
 export type StackHeaderProps = {
   children?: ReactNode
   hidden?: boolean
-  blurEffect?: string
+  blurEffect?: UIKitStackOptions['headerBlurEffect']
   style?: StyleProp<HeaderStyle>
   largeStyle?: StyleProp<Omit<HeaderStyle, 'color'>>
 }
@@ -73,8 +75,8 @@ export function stackHeaderOptions(options: ScreenOptions, header: StackHeaderPr
   const { children, hidden, blurEffect } = header
   if (hidden) return { ...options, headerShown: false }
 
-  const style = flattenStyleObject(header.style)
-  const edge = flattenStyleObject(header.largeStyle)
+  const style = flattenStyleObject<HeaderStyle>(header.style)
+  const edge = flattenStyleObject<Omit<HeaderStyle, 'color'>>(header.largeStyle)
   const resolved: ScreenOptions = { ...options, headerShown: true }
   if (blurEffect !== undefined) resolved.headerBlurEffect = blurEffect
   if (style && 'backgroundColor' in style && style.backgroundColor !== undefined) {
@@ -113,8 +115,8 @@ export function stackHeaderOptions(options: ScreenOptions, header: StackHeaderPr
       return
     }
     if (!isValidElement<HeaderTitleProps>(child) || child.type !== Title) return
-    const title = flattenStyleObject(child.props.style)
-    const largeTitle = flattenStyleObject(child.props.largeStyle)
+    const title = flattenStyleObject<AlignedTitleStyle>(child.props.style)
+    const largeTitle = flattenStyleObject<TitleStyle>(child.props.largeStyle)
     if (child.props.children !== undefined) resolved.title = child.props.children
     if (child.props.large !== undefined)
       resolved.headerLargeTitleEnabled = child.props.large

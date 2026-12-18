@@ -14,7 +14,16 @@ import {
   useRef,
   useState,
 } from 'react'
-import { dispatchHeaderSearch } from '../../../one-v3/src/router/uikitStackTypes'
+import {
+  defaultStackAnimations,
+  dispatchHeaderSearch,
+  nativeStackAnimations,
+  type HeaderBadge,
+  type HeaderItem,
+  type HeaderSearchOptions,
+  type MenuEntry,
+  type UIKitStackOptions,
+} from '../../../one-v3/src/router/uikitStackTypes'
 import { flattenStyleObject } from '../globals/flatten-style'
 import { bindNumber, bindStyleValue, coreValue, flushBindings } from '../value/client'
 import {
@@ -37,13 +46,6 @@ import {
 } from './native-safe-area'
 import { NativeZoomContext, type ZoomSpec, type ZoomRegistration } from './native-zoom'
 import { UIKitRouteActivity } from './uikit-route-activity'
-import type {
-  HeaderBadge,
-  HeaderItem,
-  HeaderSearchOptions,
-  MenuEntry,
-  UIKitStackOptions,
-} from '../../../one-v3/src/router/uikitStackTypes'
 import type {
   ColorValue as OneColorValue,
   TextStyle as OneTextStyle,
@@ -138,137 +140,146 @@ interface Props {
   onGestureCancel?(key: string): void
   onDetentChange?(key: string, index: number): void
 }
-const supportedOptions = new Set([
-  'title',
-  'headerTitle',
-  'headerSubtitle',
-  'headerBackground',
-  'headerTitleStyle',
-  'headerTitleAlign',
-  'headerLargeTitleEnabled',
-  'headerLargeTitleStyle',
-  'headerLargeStyle',
-  'headerLargeTitleShadowVisible',
-  'headerLeft',
-  'headerRight',
-  'headerShown',
-  'headerTintColor',
-  'headerStyle',
-  'contentStyle',
-  'inactive',
-  'popover',
-  'adaptivePresentation',
-  'transitioningDelegate',
-  'headerTransparent',
-  'headerBlurEffect',
-  'headerShadowVisible',
-  'headerBackTitle',
-  'headerBackIcon',
-  'headerBackTitleStyle',
-  'headerBackVisible',
-  'headerBackButtonMenuEnabled',
-  'headerBackButtonDisplayMode',
-  'headerNavigationItemStyle',
-  'headerMinimizationBehavior',
-  'headerRestorationBehavior',
-  'safeAreaAdjustment',
-  'headerLeftBackgroundVisible',
-  'headerRightBackgroundVisible',
-  'unstable_headerInsets',
-  'presentation',
-  'preferredTransition',
-  'animation',
-  'animationDuration',
-  'animationTypeForReplace',
-  'gestureEnabled',
-  'hidesBottomBarWhenPushed',
-  'keyboardHandlingEnabled',
-  'gestureDirection',
-  'fullScreenGestureEnabled',
-  'fullScreenGestureShadowEnabled',
-  'animationMatchesGesture',
-  'gestureResponseDistance',
-  'scrollEdgeEffects',
-  'statusBarStyle',
-  'statusBarHidden',
-  'statusBarAnimation',
-  'autoHideHomeIndicator',
-  'orientation',
-  'sheetAllowedDetents',
-  'sheetLargestUndimmedDetentIndex',
-  'sheetGrabberVisible',
-  'sheetCornerRadius',
-  'sheetExpandsWhenScrolledToEdge',
-  'sheetInitialDetentIndex',
-  'sheetSelectedDetentIndex',
-  'sheetPreferredContentSizeWidth',
-  'sheetWidthFollowsPreferredContentSizeWhenEdgeAttached',
-  'sheetPrefersPageSizing',
-  'sheetSourceIdentifier',
-  'sheetBackgroundEffect',
-  'sheetPrefersEdgeAttachedInCompactHeight',
-  'sheetPlacement',
-  'sheetShouldOverflowTopInset',
-  'sheetResizeAnimationEnabled',
-  'sheetElevation',
-  'unstable_sheetFooter',
-  'unstable_headerLeftItems',
-  'unstable_headerRightItems',
-  'headerSearchBarOptions',
-])
-const supportedSearchProps = new Set([
-  'ref',
-  'placeholder',
-  'autoCapitalize',
-  'hideWhenScrolling',
-  'obscureBackground',
-  'hideNavigationBar',
-  'cancelButtonText',
-  'barTintColor',
-  'tintColor',
-  'textColor',
-  'placement',
-  'allowToolbarIntegration',
-  'inputType',
-  'onChange',
-  'onSearchButtonPress',
-  'onCancelButtonPress',
-  'onFocus',
-  'onBlur',
-  'autoFocus',
-  'disableBackButtonOverride',
-  'onClose',
-  'onOpen',
-  'hintTextColor',
-  'headerIconColor',
-  'shouldShowHintSearchIcon',
-])
+// keyed by the option types, so a name they gain or lose without a host here fails to compile
+const supportedOptions = new Set(
+  Object.keys({
+    title: true,
+    headerTitle: true,
+    headerSubtitle: true,
+    headerBackground: true,
+    headerTitleStyle: true,
+    headerTitleAlign: true,
+    headerLargeTitleEnabled: true,
+    headerLargeTitleStyle: true,
+    headerLargeStyle: true,
+    headerLargeTitleShadowVisible: true,
+    headerLeft: true,
+    headerRight: true,
+    headerShown: true,
+    headerTintColor: true,
+    headerStyle: true,
+    contentStyle: true,
+    inactive: true,
+    popover: true,
+    adaptivePresentation: true,
+    transitioningDelegate: true,
+    headerTransparent: true,
+    headerBlurEffect: true,
+    headerShadowVisible: true,
+    headerBackTitle: true,
+    headerBackIcon: true,
+    headerBackTitleStyle: true,
+    headerBackVisible: true,
+    headerBackButtonMenuEnabled: true,
+    headerBackButtonDisplayMode: true,
+    headerNavigationItemStyle: true,
+    headerMinimizationBehavior: true,
+    headerRestorationBehavior: true,
+    safeAreaAdjustment: true,
+    headerLeftBackgroundVisible: true,
+    headerRightBackgroundVisible: true,
+    unstable_headerInsets: true,
+    presentation: true,
+    preferredTransition: true,
+    animation: true,
+    animationDuration: true,
+    animationTypeForReplace: true,
+    gestureEnabled: true,
+    hidesBottomBarWhenPushed: true,
+    keyboardHandlingEnabled: true,
+    gestureDirection: true,
+    fullScreenGestureEnabled: true,
+    fullScreenGestureShadowEnabled: true,
+    animationMatchesGesture: true,
+    gestureResponseDistance: true,
+    scrollEdgeEffects: true,
+    statusBarStyle: true,
+    statusBarHidden: true,
+    statusBarAnimation: true,
+    autoHideHomeIndicator: true,
+    orientation: true,
+    sheetAllowedDetents: true,
+    sheetLargestUndimmedDetentIndex: true,
+    sheetGrabberVisible: true,
+    sheetCornerRadius: true,
+    sheetExpandsWhenScrolledToEdge: true,
+    sheetInitialDetentIndex: true,
+    sheetSelectedDetentIndex: true,
+    sheetPreferredContentSizeWidth: true,
+    sheetWidthFollowsPreferredContentSizeWhenEdgeAttached: true,
+    sheetPrefersPageSizing: true,
+    sheetSourceIdentifier: true,
+    sheetBackgroundEffect: true,
+    sheetPrefersEdgeAttachedInCompactHeight: true,
+    sheetPlacement: true,
+    sheetShouldOverflowTopInset: true,
+    sheetResizeAnimationEnabled: true,
+    sheetElevation: true,
+    unstable_sheetFooter: true,
+    unstable_headerLeftItems: true,
+    unstable_headerRightItems: true,
+    headerSearchBarOptions: true,
+  } satisfies Record<keyof Options, true>),
+)
+const supportedSearchProps = new Set(
+  Object.keys({
+    ref: true,
+    placeholder: true,
+    autoCapitalize: true,
+    hideWhenScrolling: true,
+    obscureBackground: true,
+    hideNavigationBar: true,
+    cancelButtonText: true,
+    barTintColor: true,
+    tintColor: true,
+    textColor: true,
+    placement: true,
+    allowToolbarIntegration: true,
+    inputType: true,
+    onChange: true,
+    onSearchButtonPress: true,
+    onCancelButtonPress: true,
+    onFocus: true,
+    onBlur: true,
+    autoFocus: true,
+    disableBackButtonOverride: true,
+    onClose: true,
+    onOpen: true,
+    hintTextColor: true,
+    headerIconColor: true,
+    shouldShowHintSearchIcon: true,
+  } satisfies Record<keyof NonNullable<Options['headerSearchBarOptions']>, true>),
+)
+type ButtonItem = Extract<HeaderItem, { type: 'button' }>
+type MenuItem = Extract<HeaderItem, { type: 'menu' }>
+// the core hosts a button and a menu as one bar button, which takes either's names
+const barButtonProps = Object.keys({
+  type: true,
+  label: true,
+  disabled: true,
+  selected: true,
+  variant: true,
+  tintColor: true,
+  width: true,
+  'aria-label': true,
+  'aria-description': true,
+  icon: true,
+  sharesBackground: true,
+  hidesSharedBackground: true,
+  changesSelectionAsPrimaryAction: true,
+  identifier: true,
+  badge: true,
+  labelStyle: true,
+} satisfies Record<Exclude<keyof ButtonItem | keyof MenuItem, 'onClick' | 'menu'>, true>)
+// compiled apps built before the aria rename still send these names
+const ariaProps = ['accessibilityLabel', 'accessibilityHint']
 const supportedButtonProps = new Set([
-  'type',
-  'label',
+  ...barButtonProps,
+  ...ariaProps,
   'onClick',
   'onPress',
-  'disabled',
-  'selected',
-  'variant',
-  'tintColor',
-  'width',
-  'aria-label',
-  'aria-description',
-  // compiled apps built before the aria rename still send these names
-  'accessibilityLabel',
-  'accessibilityHint',
-  'icon',
-  'sharesBackground',
-  'hidesSharedBackground',
-  'changesSelectionAsPrimaryAction',
-  'identifier',
-  'badge',
-  'labelStyle',
 ])
-const supportedMenuProps = new Set(
-  [...supportedButtonProps].filter((name) => name !== 'onClick' && name !== 'onPress'),
-).add('menu')
+const supportedMenuProps = new Set([...barButtonProps, ...ariaProps, 'menu'])
 function headerImage(
   icon: MenuEntry['icon'],
   resolveImage: Parameters<typeof barImageSource>[1],
@@ -346,27 +357,16 @@ const nativePresentations = new Set([
   'containedModal',
   'containedTransparentModal',
 ])
-const nativeAnimations = new Set([
-  'default',
-  'none',
-  'fade',
-  'fade_from_bottom',
-  'flip',
-  'simple_push',
-  'slide_from_bottom',
-])
-const defaultAnimations = new Set([
-  'slide_from_right',
-  'slide_from_left',
-  'ios_from_right',
-  'ios_from_left',
-])
-const preferredTransitions = new Set<string>([
-  'coverVertical',
-  'flipHorizontal',
-  'crossDissolve',
-  'partialCurl',
-])
+const nativeAnimations = new Set<string>(nativeStackAnimations)
+const defaultAnimations = new Set<string>(defaultStackAnimations)
+const preferredTransitions = new Set(
+  Object.keys({
+    coverVertical: true,
+    flipHorizontal: true,
+    crossDissolve: true,
+    partialCurl: true,
+  } satisfies Record<Extract<Options['preferredTransition'], string>, true>),
+)
 
 function headerExtendsOverContent(options: Options) {
   return options.headerTransparent ?? options.headerLargeTitleEnabled ?? false
@@ -1069,17 +1069,13 @@ export function UIKitStack({
           } else
             throw new Error('A UIKit zoom transition needs exactly one source identifier')
         }
-        if (
-          options.headerTitle !== undefined &&
-          typeof options.headerTitle !== 'string' &&
-          typeof options.headerTitle !== 'function'
-        )
-          throw new Error('native stack header needs a title string or render function')
         const titleStyle = flattenStyleObject<NonNullable<TextStyle>>(
           options.headerTitleStyle,
         )
         const largeTitleStyle = flattenStyleObject<
-          Pick<TextStyle, 'fontFamily' | 'fontSize' | 'color'> & { fontWeight?: string }
+          Pick<TextStyle, 'fontFamily' | 'fontSize' | 'color'> & {
+            fontWeight?: string | number
+          }
         >(options.headerLargeTitleStyle)
         const backTitleStyle = flattenStyleObject<NonNullable<TextStyle>>(
           options.headerBackTitleStyle,

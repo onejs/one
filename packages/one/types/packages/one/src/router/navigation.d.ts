@@ -4,6 +4,7 @@ import { NavigationSession, sessionKey } from "./navigationSession.js";
 import type { NavigationTransition, TransitionBlocker } from "./blockerTypes.js";
 import type { NavigationTarget, SearchUpdate } from "./navigationLocation.js";
 import type { RouteModuleCache } from "./routeModules.js";
+import type { ScreenOptions } from "./Stack.js";
 import type { RouteModule } from "../../../one-route-manifest/src/manifest.js";
 import type { InitialRouteData } from "../../../one-route-manifest/src/loaders.js";
 export type { NavigationTarget, SearchUpdate } from "./navigationLocation.js";
@@ -141,8 +142,8 @@ export declare class Navigation {
     subscribeRouteEvent(key: number, listener: RouteEventListener): () => void;
     emitRouteEvent(key: number, event: RouteEvent): void;
     subscribeOptions: (listener: () => void) => () => void;
-    getScreenOptions(layout: string | undefined): ReadonlyMap<number, Record<string, unknown>>;
-    setOptions(key: number, layout: string | undefined, options: Record<string, unknown>): void;
+    getScreenOptions(layout: string | undefined): ReadonlyMap<number, ScreenOptions>;
+    setOptions(key: number, layout: string | undefined, options: ScreenOptions): void;
     attach(host: NavigationHost): () => void;
     restore(href: string, history?: HistoryEntry): Promise<void>;
     resolve(href: NavigationTarget, from?: string): {

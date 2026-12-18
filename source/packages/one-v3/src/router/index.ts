@@ -56,12 +56,14 @@ export { useSafeAreaCornerRadius, useSafeAreaFrame, useSafeAreaInsets } from './
 export {
   Stack,
   Protected,
+  type CustomScreenOptions,
   type ProtectedProps,
   type ScreenEntry,
   type StackScreenOptions,
   type StackScreenProps,
 } from './Stack'
-export { NativeTabs, Tabs, type TabBarRenderProps } from './Tabs'
+export { NativeTabs, Tabs, type TabBarRenderProps, type TabsScreenProps } from './Tabs'
+export type { TabsScreenOptions } from './tabOptions'
 export { Split } from './Split'
 export {
   InactiveBoundary,

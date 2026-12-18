@@ -50,6 +50,20 @@ export default function Layout() {
 
 A component inside `<Drawer>` that is not a `Drawer.Screen` or `Drawer.Protected` replaces the default rendering.
 
+## Options your drawer reads
+
+A `Drawer.Screen` takes every option One declares. An option only your drawer reads, such as an icon, is declared by augmenting `CustomScreenOptions`; `useScreen().options` then carries it, typed, and a misspelled name still fails the type check:
+
+```ts
+declare module 'one' {
+  interface CustomScreenOptions {
+    icon?: string
+  }
+}
+```
+
+The same declaration types the options of a custom `Navigator` screen. `Stack.Screen` and `Tabs.Screen` do not take them.
+
 ## Props and subcomponents
 
 | API | Type | Default | Description |

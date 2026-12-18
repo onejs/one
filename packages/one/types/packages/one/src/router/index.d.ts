@@ -7,8 +7,9 @@ export type { LoaderProps, LoaderMatch as RouteMatch } from "../../../one-route-
 export { href, type Href, type RouteType, type StandardSchemaV1 } from "./routeTypes.js";
 export type { SearchParamsOptions, SearchParamsUpdate, SearchParamsUpdateOptions, SearchValue, UseSearchParamsSchemaResult, } from "./searchParamsTypes.js";
 export { useSafeAreaCornerRadius, useSafeAreaFrame, useSafeAreaInsets } from "./safeArea.js";
-export { Stack, Protected, type ProtectedProps, type ScreenEntry, type StackScreenOptions, type StackScreenProps, } from "./Stack.js";
-export { NativeTabs, Tabs, type TabBarRenderProps } from "./Tabs.js";
+export { Stack, Protected, type CustomScreenOptions, type ProtectedProps, type ScreenEntry, type StackScreenOptions, type StackScreenProps, } from "./Stack.js";
+export { NativeTabs, Tabs, type TabBarRenderProps, type TabsScreenProps } from "./Tabs.js";
+export type { TabsScreenOptions } from "./tabOptions.js";
 export { Split } from "./Split.js";
 export { InactiveBoundary, useInactive, type InactiveBoundaryProps, type InactiveMode, } from "./inactive.js";
 export type { OneLinkingConfig } from "./nativeLinks.js";

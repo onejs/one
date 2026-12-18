@@ -177,6 +177,50 @@ export function dispatchHeaderSearch<Color>(
     Reflect.apply(handler, undefined, [{ nativeEvent: { text: value } }])
 }
 
+// UIKit's blur styles (PeachBlurStyle in core-abi/ios/PeachContainer.h), and none
+export type BlurEffect =
+  | 'none'
+  | 'extraLight'
+  | 'light'
+  | 'dark'
+  | 'regular'
+  | 'prominent'
+  | 'systemUltraThinMaterial'
+  | 'systemThinMaterial'
+  | 'systemMaterial'
+  | 'systemThickMaterial'
+  | 'systemChromeMaterial'
+  | 'systemUltraThinMaterialLight'
+  | 'systemThinMaterialLight'
+  | 'systemMaterialLight'
+  | 'systemThickMaterialLight'
+  | 'systemChromeMaterialLight'
+  | 'systemUltraThinMaterialDark'
+  | 'systemThinMaterialDark'
+  | 'systemMaterialDark'
+  | 'systemThickMaterialDark'
+  | 'systemChromeMaterialDark'
+
+// the transitions the iOS stack hosts; the slides name UIKit's own push
+export const nativeStackAnimations = [
+  'default',
+  'none',
+  'fade',
+  'fade_from_bottom',
+  'flip',
+  'simple_push',
+  'slide_from_bottom',
+] as const
+export const defaultStackAnimations = [
+  'slide_from_right',
+  'slide_from_left',
+  'ios_from_right',
+  'ios_from_left',
+] as const
+export type StackAnimation =
+  | (typeof nativeStackAnimations)[number]
+  | (typeof defaultStackAnimations)[number]
+
 type HeaderTitleRenderer<Color> = {
   render(props: { children: string; tintColor?: Color }): ReactNode
 }['render']
@@ -198,7 +242,7 @@ export interface UIKitStackOptions<
   headerTitleAlign?: 'left' | 'center'
   headerLargeTitleEnabled?: boolean
   headerLargeTitleStyle?: StyleProp<
-    Pick<Text, 'fontFamily' | 'fontSize' | 'color'> & { fontWeight?: string }
+    Pick<Text, 'fontFamily' | 'fontSize' | 'color'> & { fontWeight?: string | number }
   >
   headerLargeStyle?: StyleProp<Pick<View, 'backgroundColor'>>
   headerLargeTitleShadowVisible?: boolean
@@ -208,9 +252,10 @@ export interface UIKitStackOptions<
   headerTintColor?: Color
   headerStyle?: StyleProp<View>
   contentStyle?: StyleProp<View>
+  /** What the screen does while hidden: stays live, pauses, or unmounts. */
   inactive?: InactiveMode
   headerTransparent?: boolean
-  headerBlurEffect?: string
+  headerBlurEffect?: BlurEffect
   headerShadowVisible?: boolean
   headerBackTitle?: string
   headerBackIcon?: HeaderIcon
@@ -258,7 +303,7 @@ export interface UIKitStackOptions<
         | { sourceIdentifier: string; sourceBarButtonItemIdentifier?: never }
         | { sourceBarButtonItemIdentifier: string; sourceIdentifier?: never }
       ))
-  animation?: string
+  animation?: StackAnimation
   animationDuration?: number
   animationTypeForReplace?: 'push' | 'pop'
   gestureEnabled?: boolean
@@ -304,7 +349,7 @@ export interface UIKitStackOptions<
   sheetBackgroundEffect?: Partial<
     Record<
       number,
-      | string
+      | BlurEffect
       | {
           type: 'glass'
           style?: 'regular' | 'clear'

@@ -82,11 +82,12 @@ function DrawerLayout() {
 
 | Property | Type | Description |
 | --- | --- | --- |
+| `key` | `string` | This screen's key, the same as its entry's `key` in its navigator's `screens`. |
 | `name` | `string` | This screen's name: the route file path in its layout folder, without the extension. |
 | `href` | `string` | This screen's URL path. |
 | `params` | `object` | This screen's params. |
 | `isFocused` | `boolean` | Whether this screen is focused. |
-| `options` | `object` | This screen's options: `screenOptions`, then the `Screen` options, then options the page set itself. Empty outside a navigator. |
+| `options` | `object` | This screen's options: `screenOptions`, then the `Screen` options, then options the page set itself. Empty outside a navigator. Options of your own are declared on `CustomScreenOptions`; see [`<Drawer />`](components-Drawer.md#options-your-drawer-reads). |
 | `screens` | `ScreenEntry[]` | The nearest navigator's screens: a stack bottom first, tabs and drawer screens in the order declared. Empty outside a navigator. |
 | `focused` | `ScreenEntry \| undefined` | The nearest navigator's focused screen. |
 | `drawer` | `object \| undefined` | Inside a `<Drawer>`, including screens of a navigator nested in it: `isOpen`, `open()`, `close()`, `toggle()`. |

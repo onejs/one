@@ -19,10 +19,11 @@ import { SplitPathnameContext, splitRoot, type SplitRouteBinding } from './split
 import {
   NavigatorScreenListeners,
   Protected,
-  Screen,
+  StackScreen,
   useStackLayout,
   type LayoutNavigatorProps,
   type ScreenEntry,
+  type StackScreenOptions,
 } from './Stack'
 import {
   layoutInstanceId,
@@ -40,7 +41,7 @@ import type { RouteParams } from '@one/route-manifest/match'
 type Column = 'sidebar' | 'content' | 'detail'
 export type ColumnVisibility = 'automatic' | 'all' | 'doubleColumn' | 'detailOnly'
 
-export interface SplitProps extends LayoutNavigatorProps {
+export interface SplitProps extends LayoutNavigatorProps<StackScreenOptions> {
   sidebar?: readonly string[] | string
   content?: string
   sidebarWidth?: { min?: number; ideal: number; max?: number }
@@ -473,4 +474,7 @@ export function LayoutSplit(
   )
 }
 
-export const Split = /* @__PURE__ */ Object.assign(SplitRoot, { Screen, Protected })
+export const Split = /* @__PURE__ */ Object.assign(SplitRoot, {
+  Screen: StackScreen,
+  Protected,
+})

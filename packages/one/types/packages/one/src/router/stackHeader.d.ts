@@ -9,18 +9,19 @@ type HeaderStyle = {
     color?: ColorValue;
 };
 type TitleStyle = Pick<TextStyle, 'color' | 'fontFamily' | 'fontSize' | 'fontWeight'>;
+type AlignedTitleStyle = TitleStyle & {
+    textAlign?: 'left' | 'center';
+};
 type HeaderTitleProps = {
     children?: string;
     large?: boolean;
-    style?: StyleProp<TitleStyle & {
-        textAlign?: 'left' | 'center';
-    }>;
+    style?: StyleProp<AlignedTitleStyle>;
     largeStyle?: StyleProp<TitleStyle>;
 };
 export type StackHeaderProps = {
     children?: ReactNode;
     hidden?: boolean;
-    blurEffect?: string;
+    blurEffect?: UIKitStackOptions['headerBlurEffect'];
     style?: StyleProp<HeaderStyle>;
     largeStyle?: StyleProp<Omit<HeaderStyle, 'color'>>;
 };

@@ -14,39 +14,35 @@ export function AndroidStackToolbar({
   name,
   onBack,
 }: {
-  options: Record<string, unknown> & Pick<UIKitStackOptions, 'unstable_headerRightItems'>
+  options: UIKitStackOptions
   name: string
   onBack?: () => void
 }) {
   useWindowSize()
   const controller = useRef<{ send(spec: object): void }>(null)
   const title =
-    typeof options.headerTitle === 'string' ? options.headerTitle : options.title
+    (typeof options.headerTitle === 'string' ? options.headerTitle : options.title) ??
+    name
   const { safeArea } = __peachCall('deviceMetrics')
   const style = options.headerStyle
   const background =
     style && typeof style === 'object' && 'backgroundColor' in style
       ? style.backgroundColor
       : undefined
-  const searchOptions = options.headerSearchBarOptions
-  const search =
-    searchOptions && typeof searchOptions === 'object' ? searchOptions : undefined
-  const placeholder = search && 'placeholder' in search ? search.placeholder : undefined
-  const backLabel =
-    typeof options.headerBackTitle === 'string' ? options.headerBackTitle : 'Back'
+  const search = options.headerSearchBarOptions
+  const placeholder = search?.placeholder
+  const backLabel = options.headerBackTitle ?? 'Back'
   const actions =
     options
       .unstable_headerRightItems?.({ canGoBack: !!onBack, tintColor: 'currentColor' })
       .flatMap((item) => (item.type === 'button' && item.label ? [item] : [])) ?? []
   useLayoutEffect(() => {
     const record = new ContainerRecord(ContainerKind.androidToolbar)
-      .string(typeof title === 'string' ? title : name)
+      .string(title)
       .number(safeArea.top)
       .flag(!!onBack && options.headerBackVisible !== false)
       .string(backLabel)
-      .string(
-        search ? (typeof placeholder === 'string' ? placeholder : 'Search') : undefined,
-      )
+      .string(search ? (placeholder ?? 'Search') : undefined)
       .count(actions.length)
     for (const action of actions)
       record.string(action.label).flag(action.disabled).string(action['aria-label'])

@@ -8,14 +8,13 @@ import {
   type ContextType,
 } from 'react'
 import { HostInactiveBoundary } from './inactive'
-import { tabIconValue } from './tabOptions'
-import type { ScreenOptions } from './Stack'
+import { tabIconValue, type TabsScreenOptions } from './tabOptions'
 import type { TabsHostContext } from './tabsHostContext'
 import type { BarAppearanceContext } from '@one/runtime/ios/bar-appearance'
 
 interface AndroidTabAppearance {
   resolveColor(
-    color: ScreenOptions['tabBarActiveTintColor'],
+    color: TabsScreenOptions['tabBarActiveTintColor'],
   ): ReturnType<React.ContextType<typeof BarAppearanceContext>['processColor']>
   resolveImage(source: unknown): { uri: string } | undefined
 }
@@ -99,32 +98,19 @@ export function createAndroidTabsHost({
                   <AndroidTabsScreen
                     key={key}
                     screenKey={key}
-                    title={
-                      typeof options.tabBarLabel === 'string'
-                        ? options.tabBarLabel
-                        : (options.title ?? name)
-                    }
+                    title={options.tabBarLabel ?? options.title ?? name}
                     drawableIconResourceName={resource}
                     imageIconResource={image}
                     icon={isValidElement(plainIcon) ? plainIcon : undefined}
                     selectedIcon={isValidElement(focusedIcon) ? focusedIcon : undefined}
                     preventNativeSelection={options.tabBarSelectionEnabled === false}
                     badgeValue={
-                      typeof options.tabBarBadge === 'string' ||
-                      typeof options.tabBarBadge === 'number'
-                        ? String(options.tabBarBadge)
-                        : undefined
+                      options.tabBarBadge === undefined
+                        ? undefined
+                        : String(options.tabBarBadge)
                     }
-                    tabBarItemTestID={
-                      typeof options.tabBarButtonTestID === 'string'
-                        ? options.tabBarButtonTestID
-                        : undefined
-                    }
-                    tabBarItemAccessibilityLabel={
-                      typeof options.tabBarAccessibilityLabel === 'string'
-                        ? options.tabBarAccessibilityLabel
-                        : undefined
-                    }
+                    tabBarItemTestID={options.tabBarButtonTestID}
+                    tabBarItemAccessibilityLabel={options.tabBarAccessibilityLabel}
                     standardAppearance={{
                       tabBarBackgroundColor: resolveColor(tabBarStyle?.backgroundColor),
                       tabBarItemLabelVisibilityMode:

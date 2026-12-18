@@ -27,7 +27,9 @@ import {
   useLayoutNavigator,
   type LayoutNavigatorProps,
   type ScreenEntry,
+  type NavigatorScreen,
   type ScreenOptions,
+  type ScreenProps,
 } from './Stack'
 import {
   layoutScreenAtLocation,
@@ -41,6 +43,7 @@ import { ParentTabStackContext } from './tabStackAdoption'
 import { WebTabsHost } from './webTabsHost'
 import type { UITabBarController } from '../../native/apple/sdk/ios-types/UIKit'
 import type { NativeHandleCallback } from '../platform/nativeHandle.ios'
+import type { TabsScreenOptions } from './tabOptions'
 import type { RouteModule } from '@one/route-manifest'
 
 export interface TabsHostProps extends ScreenSet {
@@ -70,7 +73,7 @@ export interface TabBarRenderProps {
   selectTab(name: string): void
 }
 
-interface TabsLayoutProps extends LayoutNavigatorProps {
+interface TabsLayoutProps extends LayoutNavigatorProps<TabsScreenOptions> {
   /** iOS 18+. The visible tab names a compact-width tab bar shows; omitted shows every tab. */
   compactTabNames?: readonly string[]
   /** iOS. Receives the borrowed UITabBarController after mount and null when the tabs detach. */
@@ -176,6 +179,7 @@ export function useTabLayout(props: LayoutNavigatorProps, native = false) {
           provisionalEntries.set(name, actionEntry)
         }
         const action = {
+          key: name,
           name,
           params: {},
           href: typeof actionOptions.action === 'string' ? actionOptions.action : '',
@@ -184,7 +188,6 @@ export function useTabLayout(props: LayoutNavigatorProps, native = false) {
         }
         return [
           {
-            key: name,
             ...action,
             listeners: screen.listeners,
             element: (
@@ -217,9 +220,10 @@ export function useTabLayout(props: LayoutNavigatorProps, native = false) {
         entry = navigation.provisionalEntry(location)
         provisionalEntries.set(name, entry)
       }
-      const target = typeof options.href === 'string' ? options.href : undefined
+      const target = options.href ?? undefined
       if (options.href !== null) targets.set(name, target ?? href)
       const tab = {
+        key: name,
         name,
         params,
         href: target ?? location.pathname + location.search + location.hash,
@@ -228,7 +232,6 @@ export function useTabLayout(props: LayoutNavigatorProps, native = false) {
       }
       return [
         {
-          key: name,
           ...tab,
           listeners: screen?.listeners,
           element: (
@@ -438,9 +441,13 @@ function LayoutTabs(props: TabsLayoutProps) {
   )
 }
 
+const TabsScreen: NavigatorScreen<TabsScreenOptions> = Screen
+
 export const Tabs = /* @__PURE__ */ Object.assign(LayoutTabs, {
-  Screen,
+  Screen: TabsScreen,
   Protected,
 })
 
 export { Tabs as NativeTabs }
+
+export type TabsScreenProps = ScreenProps<TabsScreenOptions>

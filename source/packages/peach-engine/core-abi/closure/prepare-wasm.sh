@@ -19,7 +19,9 @@ READY=${ROOT}/libs-ready
 mkdir -p "${ROOT}"
 exec 9>>"${ROOT}.lock"
 perl -e 'open(my $f, ">&=", 9) or die $!; flock($f, 2) or die $!'
-if [[ -f "${READY}" && -f "${ROOT}/out/libskia.a" ]]; then exit 0; fi
+# a finished tree still reads the base checkout's externals through its link, so a link
+# left dangling when that checkout moved sends the tree through skia-variant-tree.sh again
+if [[ -f "${READY}" && -f "${ROOT}/out/libskia.a" && -e "${ROOT}/skia/third_party/externals" ]]; then exit 0; fi
 
 skia_input_probe=$(node "${ENGINE_ROOT}/scripts/canvaskit-preflight.ts" "${ENGINE_ROOT}" --builder-probe=headless)
 bash -c "$skia_input_probe"

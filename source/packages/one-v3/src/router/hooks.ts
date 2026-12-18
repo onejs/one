@@ -44,6 +44,7 @@ import type {
   SearchParamsUpdateOptions,
   UseSearchParamsSchemaResult,
 } from './searchParamsTypes'
+import type { ScreenOptions } from './Stack'
 import type { ScreenEntry } from './Stack'
 import type { RouteModule } from '@one/route-manifest'
 import type { LoaderProps } from '@one/route-manifest/loaders'
@@ -264,7 +265,7 @@ export type NavigationView = Pick<Navigation, 'canGoBack' | 'setParams'> & {
   replace: NavigateRoute
   goBack: Navigation['back']
   clearHistory(): void
-  setOptions(options: Record<string, unknown>): void
+  setOptions(options: ScreenOptions): void
   getState(): NavigatorState
   getId(): string | undefined
   getParent<T = NavigationView>(id?: string): T | undefined

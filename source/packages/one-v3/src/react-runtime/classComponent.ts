@@ -12,6 +12,7 @@ import type { HostProps } from './hostContract'
 type ClassInstance = {
   props?: unknown
   state?: unknown
+  context?: unknown
   updater?: unknown
   render(): unknown
   componentDidMount?(): void
@@ -34,6 +35,7 @@ export type ClassState = {
   callbacks: (() => void)[]
   props: HostProps
   state: unknown
+  context: unknown
   caught: CapturedError | null
   boundary: boolean
   connected: boolean
@@ -65,6 +67,7 @@ function merge(state: unknown, partial: unknown): unknown {
 export function renderClass(
   type: Function,
   props: HostProps,
+  context: unknown,
   previous: ClassState | null,
   caught: CapturedError | null,
   lane: Lane,
@@ -72,7 +75,8 @@ export function renderClass(
   priority: () => Lane,
   schedule: (owner: Owner, lane: Lane) => void,
 ) {
-  const instance: unknown = previous?.instance ?? Reflect.construct(type, [props])
+  const instance: unknown =
+    previous?.instance ?? Reflect.construct(type, [props, context])
   if (!isClassInstance(instance)) throw new Error('Invalid React class component')
   const committedQueue =
     previous?.queue ?? createQueue<unknown, ClassUpdate>(instance.state ?? null)
@@ -126,14 +130,17 @@ export function renderClass(
   }
   const previousProps = instance.props
   const previousState = instance.state
+  const previousContext = instance.context
   let children: unknown
   instance.props = props
   instance.state = state
+  instance.context = context
   try {
     children = caught && !('getDerivedStateFromError' in type) ? null : instance.render()
   } finally {
     instance.props = previousProps
     instance.state = previousState
+    instance.context = previousContext
   }
   const record: ClassState = {
     instance,
@@ -141,6 +148,7 @@ export function renderClass(
     callbacks,
     props,
     state,
+    context,
     caught,
     connected: previous?.connected ?? false,
     boundary:
@@ -155,4 +163,5 @@ export function commitClass(state: ClassState) {
   commitQueue(state.queue)
   state.instance.props = state.props
   state.instance.state = state.state
+  state.instance.context = state.context
 }

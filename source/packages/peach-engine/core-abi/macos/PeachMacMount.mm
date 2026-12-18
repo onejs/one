@@ -102,6 +102,7 @@ static NSDictionary<NSString*, id<CAAction>>* peachNoLayerActions() {
 static char borderKey;
 static char boxShadowKey;
 static char radiusMaskKey;
+static char scrollFillKey;
 static char listMotionMaskKey;
 static char imageLayerKey;
 static char symbolLayerKey;
@@ -2464,22 +2465,39 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
   if (backing.cornerRadius != cornerRadius) backing.cornerRadius = cornerRadius;
   // a view's backing layer turns on its view's clipping whenever its corner radius is set, which
   // would cut away box shadows and overflow, so clipping follows the node after the radius
-  const BOOL clips = node.clips || node.kind == PEACH_NODE_IMAGE;
+  // AppKit owns a scroll view's layer and repaints its background and border, so the
+  // box paints on a layer of ours beneath the transparent clip view
+  CALayer* fill = backing;
+  if (scroll) {
+    fill = objc_getAssociatedObject(backing, &scrollFillKey);
+    if (!fill) {
+      fill = [CALayer layer];
+      fill.zPosition = -1;
+      objc_setAssociatedObject(backing, &scrollFillKey, fill, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [backing insertSublayer:fill atIndex:0];
+    }
+    if (!CGRectEqualToRect(fill.frame, backing.bounds)) fill.frame = backing.bounds;
+    if (fill.cornerRadius != cornerRadius) fill.cornerRadius = cornerRadius;
+  }
+  // a scroll view's clip view clips its content, so its own layer keeps the box's shadow
+  const BOOL clips = !scroll && (node.clips || node.kind == PEACH_NODE_IMAGE);
   if (view && view.clipsToBounds != clips) view.clipsToBounds = clips;
   if (backing.masksToBounds != clips) backing.masksToBounds = clips;
-  CAShapeLayer* radiusMask = objc_getAssociatedObject(backing, &radiusMaskKey);
+  if (scroll && scroll.contentView.layer.cornerRadius != cornerRadius) scroll.contentView.layer.cornerRadius = cornerRadius;
+  CALayer* clipped = scroll ? scroll.contentView.layer : backing;
+  CAShapeLayer* radiusMask = objc_getAssociatedObject(clipped, &radiusMaskKey);
   if (!uniform && node.clips) {
     if (!radiusMask) {
       radiusMask = [CAShapeLayer layer];
-      objc_setAssociatedObject(backing, &radiusMaskKey, radiusMask, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      objc_setAssociatedObject(clipped, &radiusMaskKey, radiusMask, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    radiusMask.frame = backing.bounds;
-    CGPathRef path = contour(backing.bounds, corners);
+    radiusMask.frame = clipped.bounds;
+    CGPathRef path = contour(clipped.bounds, corners);
     radiusMask.path = path;
     CGPathRelease(path);
-    if (backing.mask != radiusMask) backing.mask = radiusMask;
-  } else if (radiusMask && backing.mask == radiusMask) {
-    backing.mask = nil;
+    if (clipped.mask != radiusMask) clipped.mask = radiusMask;
+  } else if (radiusMask && clipped.mask == radiusMask) {
+    clipped.mask = nil;
   }
   if (_core->cold[slot].listRow) {
     const auto row = peach_core_impl::listPresentation(_core, slot);
@@ -2582,7 +2600,7 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
       }
       if (generated && contents) CGImageRelease(contents);
     }
-    else if (kind == kPaintBorderItem) { applyBorders(backing, v, scale, cssRadii, curves); hasBorders = YES; }
+    else if (kind == kPaintBorderItem) { applyBorders(fill, v, scale, cssRadii, curves); hasBorders = YES; }
     else if (kind == kPaintOutlineItem) {
       CAShapeLayer* outline = PeachOutline(v, scale, backing.bounds, corners, contour);
       if (outline) { [backing insertSublayer:outline atIndex:unsigned(boxShadows.count)]; [boxShadows addObject:outline]; }
@@ -2613,13 +2631,13 @@ static CALayer* lastDecorationLayer(CALayer* layer) {
   }
   if (oldDecorations || boxShadows.count)
     objc_setAssociatedObject(backing, &boxShadowKey, boxShadows.count ? boxShadows : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  const CGColorRef color = background.CGColor, current = backing.backgroundColor;
+  const CGColorRef color = background.CGColor, current = fill.backgroundColor;
   if (color != current && (!color || !current || !CGColorEqualToColor(color, current)))
-    backing.backgroundColor = color;
+    fill.backgroundColor = color;
   if (backing.shadowOpacity != shadowOpacity) backing.shadowOpacity = shadowOpacity;
   if (!hasBorders) {
-    if (backing.borderWidth) backing.borderWidth = 0;
-    clearBorders(backing);
+    if (fill.borderWidth) fill.borderWidth = 0;
+    clearBorders(fill);
   }
   if (node.kind == PEACH_NODE_TEXT && !isInput) {
     const peach_text_record* record;

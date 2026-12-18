@@ -1,9 +1,9 @@
 import { type ComponentType } from 'react';
 import { type ScreenSet, type SplitControls } from "./routeRenderContext.js";
-import { Protected, Screen, type LayoutNavigatorProps, type ScreenEntry } from "./Stack.js";
+import { Protected, type LayoutNavigatorProps, type ScreenEntry, type StackScreenOptions } from "./Stack.js";
 type Column = 'sidebar' | 'content' | 'detail';
 export type ColumnVisibility = 'automatic' | 'all' | 'doubleColumn' | 'detailOnly';
-export interface SplitProps extends LayoutNavigatorProps {
+export interface SplitProps extends LayoutNavigatorProps<StackScreenOptions> {
     sidebar?: readonly string[] | string;
     content?: string;
     sidebarWidth?: {
@@ -33,7 +33,7 @@ export declare function LayoutSplit(props: SplitProps & {
     collapsed?: boolean;
 }): import("react").JSX.Element | null;
 export declare const Split: typeof SplitRoot & {
-    Screen: typeof Screen;
+    Screen: import("./Stack.js").NavigatorScreen<StackScreenOptions>;
     Protected: typeof Protected;
 };
 export {};

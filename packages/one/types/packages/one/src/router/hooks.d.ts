@@ -5,6 +5,7 @@ import { type UseScreenResult } from "./routeRenderContext.js";
 import type { Navigation, NavigationEvent, NavigationOptions, NavigationTarget } from "./navigation.js";
 import type { RouteType, StandardSchemaV1 } from "./routeTypes.js";
 import type { SearchParamsOptions, UseSearchParamsSchemaResult } from "./searchParamsTypes.js";
+import type { ScreenOptions } from "./Stack.js";
 import type { RouteModule } from "../../../one-route-manifest/src/manifest.js";
 import type { LoaderProps } from "../../../one-route-manifest/src/loaders.js";
 import type { RouteParams } from "../../../one-route-manifest/src/match.js";
@@ -55,7 +56,7 @@ export type NavigationView = Pick<Navigation, 'canGoBack' | 'setParams'> & {
     replace: NavigateRoute;
     goBack: Navigation['back'];
     clearHistory(): void;
-    setOptions(options: Record<string, unknown>): void;
+    setOptions(options: ScreenOptions): void;
     getState(): NavigatorState;
     getId(): string | undefined;
     getParent<T = NavigationView>(id?: string): T | undefined;

@@ -16,7 +16,7 @@ export interface RouteScope {
 
 export type ScreenInfo = Pick<
   ScreenEntry,
-  'name' | 'href' | 'params' | 'isFocused' | 'options'
+  'key' | 'name' | 'href' | 'params' | 'isFocused' | 'options'
 >
 
 export interface ScreenSet {

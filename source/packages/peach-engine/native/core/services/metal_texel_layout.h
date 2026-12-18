@@ -11,7 +11,7 @@ namespace peach::services {
 
 inline uint32_t texelSize(std::string_view fmt) {
   if (fmt == "r8unorm" || fmt == "a8unorm") return 1;
-  if (fmt == "r16float" || fmt == "rg8unorm" || fmt == "r16uint" || fmt == "depth16unorm") return 2;
+  if (fmt == "abgr4unorm" || fmt == "r16float" || fmt == "rg8unorm" || fmt == "r16uint" || fmt == "depth16unorm") return 2;
   if (fmt == "rgba16float" || fmt == "rg32float") return 8;
   if (fmt == "rgba32float" || fmt == "rgba32uint" || fmt == "rgba32sint") return 16;
   return 4;

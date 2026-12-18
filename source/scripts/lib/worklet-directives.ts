@@ -15,8 +15,8 @@ import {
 } from './worklet-syntax'
 
 // the classic react-native-worklets transform: a function with a 'worklet'
-// directive (or a callback upstream names a worklet) becomes a factory call that
-// attaches `__closure`, `__workletHash` and `__initData` to the function.
+// directive (or a callback upstream names a worklet) gets its captured values,
+// hash and serialized code attached to the function.
 
 const globals = new Set(
   `globalThis Infinity NaN undefined eval isFinite isNaN parseFloat parseInt decodeURI
@@ -435,7 +435,7 @@ export function transformWorkletDirectives(source: string, path: string) {
           ? child(statement, 'declaration')
           : statement,
       )
-    // `exports.x = x` must follow the declarations the transform turns into consts
+    // commonjs exports must follow worklet initialization
     const exported = (statement: Node) => {
       const expression = child(statement, 'expression')
       const left =
@@ -522,6 +522,7 @@ export function transformWorkletDirectives(source: string, path: string) {
     'BlockStatement',
     'StaticBlock',
     'ExportNamedDeclaration',
+    'ExportDefaultDeclaration',
   ])
 
   function lower(fn: Node): Done {
@@ -599,6 +600,9 @@ export function transformWorkletDirectives(source: string, path: string) {
     }
 
     const { workletName, reactName } = workletNames(fn)
+    const parent = parents.get(owner)
+    const declared =
+      fn.type === 'FunctionDeclaration' && own && parent && declares.has(parent.type)
     const generator = fn.generator === true ? '*' : ''
     const prefix = fn.async === true ? 'async ' : ''
     const keepsMemo = directives(fn).some(
@@ -607,7 +611,7 @@ export function transformWorkletDirectives(source: string, path: string) {
 
     const build = (code: boolean) => {
       const e = new SourceEdits(source)
-      const head = `${code ? '(' : ''}${prefix}function${generator} ${code ? workletName : ''}(`
+      const head = `${code ? '(' : ''}${prefix}function${generator} ${code ? workletName : declared ? reactName : ''}(`
       const decl = [
         ...(code && selfRefs.length ? [`const ${workletName} = this._recur;`] : []),
         ...(code && closure.length
@@ -707,19 +711,26 @@ export function transformWorkletDirectives(source: string, path: string) {
     } else edits.appendLeft(statement.start, declaration)
 
     const lineOffset = closure.length > 0 ? 1 - (closure.length + 2) : 1
-    const lines = [
-      ...(release ? [] : [`const _e = [new global.Error(), ${lineOffset}, -27];`]),
-      `const ${reactName} = ${build(false).toString()};`,
+    const metadata = [
       ...(closure.length ? [`${reactName}.__closure = [${closure.join(', ')}];`] : []),
       `${reactName}.__workletHash = ${hash};`,
       `${reactName}.__initData = ${initName};`,
-      ...(release ? [] : [`${reactName}.__stackDetails = _e;`]),
-      `return ${reactName};`,
+      ...(release
+        ? []
+        : [`${reactName}.__stackDetails = [new global.Error(), ${lineOffset}, -27];`]),
     ]
     const free = [initName, ...closure]
+    const implementation = build(false).toString()
+    // another worklet in this scope can capture the function before its declaration
+    if (declared)
+      return { owner, replacement: [implementation, ...metadata].join('\n'), free }
+    const lines = [
+      `const ${reactName} = ${implementation};`,
+      ...metadata,
+      `return ${reactName};`,
+    ]
     const call = `(function ${workletName}Factory([${free.join(', ')}]) {\n${lines.join('\n')}\n})([${free.join(', ')}])`
 
-    const parent = parents.get(owner)
     let replacement = call
     const key = owner !== fn ? child(owner, 'key') : undefined
     const keyText = key
@@ -730,13 +741,6 @@ export function transformWorkletDirectives(source: string, path: string) {
     if (owner.type === 'Property') replacement = `${keyText}: ${call}`
     else if (owner.type === 'MethodDefinition')
       replacement = `${owner.static === true ? 'static ' : ''}${keyText} = ${call};`
-    else if (
-      fn.type === 'FunctionDeclaration' &&
-      own &&
-      parent &&
-      declares.has(parent.type)
-    )
-      replacement = `const ${String(own.name)} = ${call};`
     return { owner, replacement, free }
   }
 

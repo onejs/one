@@ -18,6 +18,7 @@ import { RouteValidationError, validateParams } from './validateParams'
 import type { NavigationTransition, TransitionBlocker } from './blockerTypes'
 import type { NavigationTarget, SearchUpdate } from './navigationLocation'
 import type { RouteModuleCache } from './routeModules'
+import type { ScreenOptions } from './Stack'
 import type { RouteModule } from '@one/route-manifest'
 import type { InitialRouteData } from '@one/route-manifest/loaders'
 
@@ -173,7 +174,7 @@ export {
   queryParams,
   resolveHref,
 } from './navigationLocation'
-const emptyScreenOptions: ReadonlyMap<number, Record<string, unknown>> = new Map()
+const emptyScreenOptions: ReadonlyMap<number, ScreenOptions> = new Map()
 
 function isPromiseLike<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
   return (
@@ -204,10 +205,7 @@ export class Navigation {
   #scrollGroups = new Map<string, number>()
   #scrollPolicies = new Map<symbol, ScrollPolicy>()
   #optionListeners = new Set<() => void>()
-  #screenOptions = new Map<
-    string | undefined,
-    ReadonlyMap<number, Record<string, unknown>>
-  >()
+  #screenOptions = new Map<string | undefined, ReadonlyMap<number, ScreenOptions>>()
   #loadListeners = new Set<(state: LoadingState) => void>()
   #loadState: LoadingState = 'loaded'
   #restoredPathname?: string
@@ -510,11 +508,14 @@ export class Navigation {
     return this.#screenOptions.get(layout) ?? emptyScreenOptions
   }
 
-  setOptions(key: number, layout: string | undefined, options: Record<string, unknown>) {
+  setOptions(key: number, layout: string | undefined, options: ScreenOptions) {
     const screens = this.getScreenOptions(layout)
     const previous = screens.get(key)
+    const current = new Map(Object.entries(previous ?? {}))
     if (
-      Object.entries(options).every(([name, value]) => Object.is(previous?.[name], value))
+      Object.entries(options).every(([name, value]) =>
+        Object.is(current.get(name), value),
+      )
     )
       return
     this.#screenOptions.set(
@@ -1433,7 +1434,7 @@ export class Navigation {
       for (const key of this.#session.focusMemory.keys())
         if (!keys.has(key)) this.#session.focusMemory.delete(key)
       for (const [layout, screens] of this.#screenOptions) {
-        let active: Map<number, Record<string, unknown>> | undefined
+        let active: Map<number, ScreenOptions> | undefined
         for (const key of screens.keys()) {
           if (!keys.has(key)) (active ??= new Map(screens)).delete(key)
         }

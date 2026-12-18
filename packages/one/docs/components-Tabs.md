@@ -89,6 +89,8 @@ For a press that runs code instead of pushing a route, set `tabBarSelectionEnabl
 | `options.inactive` | What a hidden tab does: `'pause'` (default) keeps state and stops effects, `'keep'` keeps it running, `'unmount'` drops it. See [hidden screens](routing.md#hidden-screens). |
 | `Tabs.Protected` | Hides tab screens behind a condition; see [`<Protected />`](components-Protected.md). |
 
+`Tabs.Screen` and `screenOptions` take the tab options and, for the header iOS shows above a tab, the stack's header options, `contentStyle`, the status bar options, `orientation` and `keyboardHandlingEnabled`. Any other stack option, such as `presentation`, fails the type check.
+
 A tab is mounted the first time it is focused.
 
 ## Web tab bar
