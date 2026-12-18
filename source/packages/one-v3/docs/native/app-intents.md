@@ -9,7 +9,9 @@ define their handlers in the native setup file, so a Shortcuts run that
 starts the app from cold can reach them.
 
 The iOS build generates a Swift `AppIntent` for each action, with its
-shortcut phrases. Packaged iOS builds require a JavaScript root layout and
+shortcut phrases, and trains those phrases for Siri. Intents that need more
+than a string can be [written in Swift](#swift-intents). Packaged iOS builds
+require a JavaScript root layout and
 a One runtime with headless support. If the build reports that your runtime
 lacks headless support, upgrade One and rebuild the app.
 
@@ -78,8 +80,63 @@ yet, One holds the request in memory until registration or timeout.
 A missing, throwing, or stalled handler fails the Shortcuts run. Native
 gives each invocation 20 seconds, startup included, and reports a timeout
 past that; a thrown error or a non-string result reports a handler error.
-Siri voice invocation, app entities, and typed parameters are outside this
-API.
+App entities and typed parameters are outside `defineAction`; write those
+intents in Swift.
+
+## Swift intents
+
+An app can define its own `AppIntent`, `AppEntity`, `EntityQuery` and
+`AppShortcutsProvider` types in Swift. Put them in a Swift package of the
+app, which is a directory holding a `Package.swift`, and list that
+directory:
+
+```ts fileName=one.config.ts
+appIntents: {
+  swiftPackages: ['./native/MyIntents'],
+},
+```
+
+```swift fileName=native/MyIntents/OpenPlace.swift
+import AppIntents
+
+struct Place: AppEntity {
+  static let typeDisplayRepresentation: TypeDisplayRepresentation = "Place"
+  static let defaultQuery = Places()
+  let id: String
+  let name: String
+  var displayRepresentation: DisplayRepresentation {
+    DisplayRepresentation(title: "\(name)")
+  }
+}
+
+struct Places: EnumerableEntityQuery {
+  func entities(for identifiers: [String]) async throws -> [Place] {
+    try await allEntities().filter { identifiers.contains($0.id) }
+  }
+  func allEntities() async throws -> [Place] {
+    [Place(id: "harbor", name: "Harbor")]
+  }
+}
+
+struct OpenPlace: AppIntent {
+  static let title: LocalizedStringResource = "Open Place"
+  @Parameter(title: "Place") var place: Place
+  func perform() async throws -> some IntentResult & ReturnsValue<String> {
+    .result(value: place.name)
+  }
+}
+```
+
+The package compiles as its own module, the same one a JavaScript import of
+its Swift files uses, and links into the app executable. The build reads
+the module's intents, entities and queries into the app's
+`Metadata.appintents` beside the generated actions, then trains every
+shortcut phrase. One reads nothing else from the package: what an entity
+stores and how a query finds it stay in your Swift.
+
+iOS reads one `AppShortcutsProvider` per app. The generated actions come
+with one, so a build that also finds a provider in a listed package stops
+and names both.
 
 ## API reference
 
@@ -102,6 +159,7 @@ The handler is `(text: string | null) => string | Promise<string>`.
 | --- | --- | --- | --- |
 | Actions | Shortcuts app | None | None |
 | Declare | At build | Ignored | Ignored |
+| Swift intents | Listed packages | Ignored | Ignored |
 | Handler | Setup file | Never called | Never called |
 | Timeout | 20 seconds | Never runs | Never runs |
 
@@ -117,8 +175,12 @@ The handler is `(text: string | null) => string | Promise<string>`.
 - **Duplicates throw.** Defining the same identifier twice throws. Remove
   the first definition before defining it again.
 - **Discovery needs a rebuild.** Rebuild and reinstall the app after
-  changing action definitions. An over-the-air update can change handlers
-  for existing actions but cannot add new actions to Shortcuts.
+  changing action definitions or Swift intents. An over-the-air update can
+  change handlers for existing actions but cannot add new actions to
+  Shortcuts.
+- **Swift intent packages link into the app.** A listed package cannot be
+  one that loads later as a deferred framework; the system looks up an
+  intent's type in the app executable.
 - **Headless launches defer update trials.** A headless launch uses a
   previously confirmed update or the embedded app. A staged update can
   start on a foreground cold launch or a foreground `One.Updates.reload()`.

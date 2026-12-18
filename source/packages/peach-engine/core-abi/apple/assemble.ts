@@ -21,6 +21,8 @@ import {
   hasIOSAppLink,
   iosAppGroups,
   iosPushEnvironment,
+  iosAppSwiftPackages,
+  prepareIOSAppIntentPackages,
   prepareIOSHeadlessServices,
   simulatorEntitlementLinkFlags,
   validateIOSAppManifest,
@@ -136,6 +138,7 @@ export async function assembleInstalledAppleApp({
   if (manifest.ios.widgets || manifest.ios.backgroundTasks)
     throw new Error('This One runtime has no widget or background task inputs')
   const headless = prepareIOSHeadlessServices(manifest, output, 'objc')
+  const intentPackages = prepareIOSAppIntentPackages(manifest, root, output)
   if (headless && app.swiftRoot)
     throw new Error('App Intents require a JavaScript root layout on iOS')
   if (
@@ -272,7 +275,8 @@ export async function assembleInstalledAppleApp({
     toolchain,
     nitroModules,
     headless,
-    swiftPackages: graph.swiftPackages,
+    intentPackages,
+    swiftPackages: iosAppSwiftPackages(graph.swiftPackages, intentPackages),
     appPackages,
     reactNative,
     reactNativeLibraries: graph.reactNativeLibraries,
@@ -381,6 +385,7 @@ export async function assembleInstalledAppleApp({
     manifest,
     oneApp: app,
     headless,
+    intentPackages,
     devURL,
     react: true,
     compiled: !devURL,

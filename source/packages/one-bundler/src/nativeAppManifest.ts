@@ -229,7 +229,12 @@ export interface NativeAppManifest {
     // statically compiled App Intents for One.AppIntents. handlers live
     // in the native setupFile so Shortcuts can start the app in the background.
     appIntents?: {
-      actions: Array<{
+      // swift packages of the app whose sources define their own AppIntent,
+      // AppEntity, EntityQuery or AppShortcutsProvider types. each entry is the
+      // directory holding a Package.swift, relative to the project. the build
+      // extracts their App Intents metadata and trains their shortcut phrases.
+      swiftPackages?: string[]
+      actions?: Array<{
         id: string
         title: string
         description?: string

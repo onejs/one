@@ -352,6 +352,8 @@ if (manifest) iosShell?.validateIOSAppManifest(manifest)
 const iosAppGroups = iosShell?.iosAppGroups(manifest) ?? []
 const widgetSources = manifest && iosShell?.prepareIOSWidgetSources(manifest, output)
 const headless = manifest && iosShell?.prepareIOSHeadlessServices(manifest, output)
+const intentPackages =
+  manifest && iosShell?.prepareIOSAppIntentPackages(manifest, hostProjectRoot, output)
 if (headless && (!oneApp || appMain))
   throw new Error('App Intents and background tasks require the generated One iOS host')
 const requestedDeployment = manifest?.ios?.deploymentTarget
@@ -408,7 +410,10 @@ const nativeImports =
         simulators: false,
       }
 reportIOSPhase('resolve app graph and native imports')
-const swiftPackages = nativeImports.swiftPackages.map((directory) => ({
+const swiftPackages = (
+  iosShell?.iosAppSwiftPackages(nativeImports.swiftPackages, intentPackages) ??
+  nativeImports.swiftPackages
+).map((directory) => ({
   directory,
   ...writeSwiftPackageArtifacts(directory, 'ios'),
 }))
@@ -504,6 +509,7 @@ const cachedSources =
   !process.env.PEACH_HOST_SWIFT_SOURCES &&
   !process.env.PEACH_HOST_OBJC_SOURCES &&
   !headless &&
+  !intentPackages &&
   !widgetSources
     ? nativeLinkSources()
     : undefined
@@ -567,6 +573,7 @@ const devHost =
   !process.env.PEACH_HOST_SWIFT_SOURCES &&
   !process.env.PEACH_HOST_OBJC_SOURCES &&
   !headless &&
+  !intentPackages &&
   !widgetSources
     ? iosDevHostReceipt(
         output,
@@ -1895,25 +1902,41 @@ if (react) {
   const appSwiftInputs = [...services.headers, ...appPackages.inputs]
   const packageIds = new Set<string>()
   for (const { directory, packageId, defaultViewFiles, files, glue } of swiftPackages) {
-    if (defaultViewFiles.length || !glue)
+    // a package of App Intents may reach JavaScript only through One.AppIntents
+    const intents = intentPackages?.packages.get(packageId)
+    if (defaultViewFiles.length || (!glue && !intents))
       throw new Error(
         'iOS Swift source packages must export a typed view or command: ' + directory,
       )
     if (packageIds.has(packageId)) throw new Error('Duplicate Swift package ' + packageId)
     packageIds.add(packageId)
-    const source = join(generatedSwift, packageId + 'NativeSource.swift')
-    writeFileSync(source, glue)
-    const sources = [...Object.keys(files).map((name) => join(directory, name)), source]
+    const sources = Object.keys(files).map((name) => join(directory, name))
+    if (glue) {
+      const source = join(generatedSwift, packageId + 'NativeSource.swift')
+      writeFileSync(source, glue)
+      sources.push(source)
+    }
     const framework = 'OneSwiftPackage_' + packageId
     const object = await swiftModule(
       toolchain,
       output,
       framework,
       sources,
-      [...appSwiftFlags, ...swiftPackageCompileFlags(directory)],
-      appSwiftInputs,
+      [
+        ...appSwiftFlags,
+        ...swiftPackageCompileFlags(directory),
+        ...(intents?.flags ?? []),
+      ],
+      [...appSwiftInputs, ...(intents ? [intentPackages!.protocolList] : [])],
     )
+    if (intents) intents.sources = sources
     const linkFlags = deferredAppSwiftPackages.get(packageId)
+    // the system finds an intent's type in the app executable before any
+    // deferred framework has loaded
+    if (linkFlags && intents)
+      throw new Error(
+        `The App Intents package ${packageId} cannot link as a deferred framework`,
+      )
     if (linkFlags)
       deferredNative.push(() =>
         linkDeferredAppleFramework(toolchain, output, framework, [object, ...linkFlags]),
@@ -3150,6 +3173,7 @@ if (iosShell) {
     oneApp,
     widgetSources,
     headless,
+    intentPackages,
     devURL,
     react,
     compiled,

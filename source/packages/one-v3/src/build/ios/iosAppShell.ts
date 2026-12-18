@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -16,6 +17,7 @@ import {
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { swiftPackageId } from '@one/bundler/swift-package-id'
 import { embeddedUpdate } from '../../updates/embeddedUpdate'
 import { defaultIOSPurposeStrings } from './iosPurposeStrings'
 import type { OneNativeApp } from '@one/bundler/project-options'
@@ -297,6 +299,95 @@ ${shortcuts.join('\n')}
   }
 }
 
+// what Apple's metadata processor reads from app-owned Swift. the generated
+// actions above only need the first two.
+const appIntentProtocols = [
+  'AppIntent',
+  'OpenIntent',
+  'AppShortcutsProvider',
+  'AppEntity',
+  'AppEnum',
+  'TransientAppEntity',
+  'EntityQuery',
+  'EnumerableEntityQuery',
+  'EntityStringQuery',
+  'EntityPropertyQuery',
+  'DynamicOptionsProvider',
+]
+
+export type IOSAppIntentPackage = {
+  directory: string
+  packageId: string
+  module: string
+  constValues: string
+  flags: string[]
+  // the files this module compiled from, recorded by the build that compiles it
+  sources: string[]
+}
+
+// app-owned App Intents stay in the app's Swift package, which keeps its own
+// module. gather that module's constants where it compiles, so its intents,
+// entities, queries and shortcuts provider reach the metadata.
+export function prepareIOSAppIntentPackages(
+  app: NativeAppManifest,
+  root: string,
+  output: string,
+) {
+  const declared = app.ios?.appIntents?.swiftPackages
+  if (declared === undefined) return
+  const key = 'native.app.ios.appIntents.swiftPackages'
+  if (!Array.isArray(declared) || !declared.length)
+    throw new Error(key + ' must list at least one Swift package directory')
+  const work = join(output, 'app-shell-intent-packages')
+  mkdirSync(work, { recursive: true })
+  const protocolList = join(work, 'intent-protocols.json')
+  writeText(protocolList, JSON.stringify(appIntentProtocols))
+  const packages = new Map<string, IOSAppIntentPackage>()
+  for (const [index, entry] of declared.entries()) {
+    const name = `${key}[${index}]`
+    if (typeof entry !== 'string' || !entry.trim())
+      throw new Error(name + ' must be a directory path')
+    const path = resolve(root, entry)
+    if (!existsSync(join(path, 'Package.swift')))
+      throw new Error(`${name}: ${entry} has no Package.swift`)
+    const directory = realpathSync(path)
+    const packageId = swiftPackageId(directory)
+    if (packages.has(packageId))
+      throw new Error(`${name}: ${entry} repeats the Swift package ${packageId}`)
+    const module = 'OneSwiftPackage_' + packageId
+    const constValues = join(work, module + '.swiftconstvalues')
+    packages.set(packageId, {
+      directory,
+      packageId,
+      module,
+      constValues,
+      flags: [
+        '-emit-const-values-path',
+        constValues,
+        '-const-gather-protocols-list',
+        protocolList,
+      ],
+      sources: [],
+    })
+  }
+  return { work, protocolList, packages }
+}
+
+// the Swift packages a build compiles: the ones JavaScript imports from, then
+// any App Intents package that nothing imports.
+export function iosAppSwiftPackages(
+  linked: readonly string[],
+  intents: ReturnType<typeof prepareIOSAppIntentPackages>,
+) {
+  const ids = new Set(linked.map(swiftPackageId))
+  return [
+    ...linked,
+    ...[...(intents?.packages.values() ?? [])]
+      .filter(({ packageId }) => !ids.has(packageId))
+      .map(({ directory }) => directory),
+  ]
+}
+
 export function prepareIOSWidgetSources(app: NativeAppManifest, output: string) {
   const widgets = app.ios?.widgets
   if (!widgets) return
@@ -339,6 +430,13 @@ enum OneWidgetConfiguration {
   }
 }
 
+function iosTool(sdk: string, tool: string) {
+  // runner-toolchain-platform: darwin
+  return execFileSync('xcrun', ['--sdk', sdk, '--find', tool], {
+    encoding: 'utf8',
+  }).trim()
+}
+
 function xcodeBuildVersion() {
   // runner-toolchain-platform: darwin
   const version = execFileSync('xcodebuild', ['-version'], { encoding: 'utf8' }).match(
@@ -358,6 +456,7 @@ function compileAppIntentsMetadata({
   staging,
   sources,
   constValues,
+  staticMetadata = [],
 }: {
   version?: string
   module: string
@@ -368,15 +467,17 @@ function compileAppIntentsMetadata({
   staging: string
   sources: string[]
   constValues: string
+  // extracted metadata of the modules linked into this one's executable
+  staticMetadata?: string[]
 }) {
-  const findTool = (tool: string) =>
-    // runner-toolchain-platform: darwin
-    execFileSync('xcrun', ['--sdk', sdk, '--find', tool], { encoding: 'utf8' }).trim()
+  const findTool = (tool: string) => iosTool(sdk, tool)
   const swift = findTool('swiftc')
   const files = join(work, 'metadata-sources.txt')
   const values = join(work, 'metadata-constants.txt')
   writeFileSync(files, sources.join('\n') + '\n')
   writeFileSync(values, constValues + '\n')
+  const merged = join(work, 'metadata-static.txt')
+  if (staticMetadata.length) writeFileSync(merged, staticMetadata.join('\n') + '\n')
   const target = `arm64-apple-ios${deploymentTarget}${sdk === 'iphonesimulator' ? '-simulator' : ''}`
   execFileSync(
     findTool('appintentsmetadataprocessor'),
@@ -401,9 +502,107 @@ function compileAppIntentsMetadata({
       files,
       '--swift-const-vals-list',
       values,
+      ...(staticMetadata.length ? ['--static-metadata-file-list', merged] : []),
     ],
     { stdio: 'inherit' },
   )
+}
+
+type IntentModule = {
+  name: string
+  work: string
+  sources: string[]
+  constValues: string
+  // where a build error should point
+  origin: string
+}
+
+const intentActionsFile = 'Metadata.appintents/extract.actionsdata'
+
+// the types of one compiled module that conform to an App Intents protocol,
+// as the Swift compiler reported them.
+function intentConformers(constValues: string, protocol: string) {
+  const types: unknown = JSON.parse(readFileSync(constValues, 'utf8'))
+  if (!Array.isArray(types)) return []
+  return types.flatMap((type: unknown) => {
+    if (!type || typeof type !== 'object') return []
+    const name: unknown = Reflect.get(type, 'typeName')
+    const conformances: unknown = Reflect.get(type, 'conformances')
+    return typeof name === 'string' &&
+      Array.isArray(conformances) &&
+      conformances.includes('AppIntents.' + protocol)
+      ? [name]
+      : []
+  })
+}
+
+function readIntentMetadata(root: string) {
+  const data: unknown = JSON.parse(readFileSync(join(root, intentActionsFile), 'utf8'))
+  const keys = (field: string) => {
+    const value: unknown = data && typeof data === 'object' ? Reflect.get(data, field) : 0
+    return value && typeof value === 'object' ? Object.keys(value) : []
+  }
+  return {
+    actions: keys('actions'),
+    entities: keys('entities'),
+    queries: keys('queries'),
+    shortcuts: keys('autoShortcuts').length,
+  }
+}
+
+// Xcode trains spoken phrases apart from extracting the action definitions.
+// without the archive, Siri knows the shortcuts but cannot match their phrases.
+function trainIOSAppShortcutPhrases({
+  sdk,
+  bundle,
+  metadata,
+  work,
+}: {
+  sdk: string
+  bundle: string
+  metadata: string
+  work: string
+}) {
+  const info = join(bundle, 'Info.plist')
+  const plist = (key: string) =>
+    // runner-toolchain-platform: darwin
+    execFileSync('plutil', ['-extract', key, 'raw', '-o', '-', info], {
+      encoding: 'utf8',
+    }).trim()
+  const training = join(work, 'training')
+  rmSync(training, { recursive: true, force: true })
+  mkdirSync(training, { recursive: true })
+  rmSync(join(bundle, 'Metadata.appintents/nlu'), { recursive: true, force: true })
+  // the processor trains nothing and exits zero without a development region.
+  plist('CFBundleDevelopmentRegion')
+  execFileSync(
+    iosTool(sdk, 'appintentsnltrainingprocessor'),
+    [
+      '--infoplist-path',
+      info,
+      '--temp-dir-path',
+      training,
+      '--bundle-id',
+      plist('CFBundleIdentifier'),
+      '--product-path',
+      bundle,
+      '--extracted-metadata-path',
+      metadata,
+      '--archive-ssu-assets',
+    ],
+    { stdio: 'inherit' },
+  )
+  // the archive lands under the product, which the metadata is not part of yet
+  const archived = join(bundle, 'Metadata.appintents/nlu')
+  const archive = join(metadata, 'nlu')
+  if (archived !== archive && existsSync(archived)) {
+    rmSync(archive, { recursive: true, force: true })
+    renameSync(archived, archive)
+  }
+  if (!statSync(join(archive, 'nlu.lzfse'), { throwIfNoEntry: false })?.size)
+    throw new Error(
+      'Xcode trained no App Shortcut phrases: Metadata.appintents has no nlu archive',
+    )
 }
 
 export function buildIOSAppIntentsMetadata({
@@ -412,18 +611,42 @@ export function buildIOSAppIntentsMetadata({
   sdkPath,
   deploymentTarget,
   intent,
+  packages,
 }: {
   bundle: string
   sdk: string
   sdkPath: string
   deploymentTarget: string
   intent: NonNullable<ReturnType<typeof prepareIOSHeadlessServices>>['intent']
+  packages?: ReturnType<typeof prepareIOSAppIntentPackages>
 }) {
-  if (!intent) {
+  const modules: IntentModule[] = []
+  if (intent)
+    modules.push({
+      name: 'PeachApp',
+      work: intent.work,
+      sources: [intent.intentSource],
+      constValues: intent.constValues,
+      origin: 'native.app.ios.appIntents.actions',
+    })
+  for (const item of packages?.packages.values() ?? []) {
+    if (!item.sources.length)
+      throw new Error(`The App Intents package ${item.directory} was not compiled`)
+    const work = join(packages!.work, item.module)
+    mkdirSync(work, { recursive: true })
+    modules.push({
+      name: item.module,
+      work,
+      sources: item.sources,
+      constValues: item.constValues,
+      origin: item.directory,
+    })
+  }
+  if (!modules.length) {
     rmSync(join(bundle, 'Metadata.appintents'), { recursive: true, force: true })
     return
   }
-  const { work, intentSource, constValues } = intent
+  const work = intent?.work ?? packages!.work
   const version = xcodeBuildVersion()
   const cache = join(work, 'metadata')
   const hasActions = (root: string) =>
@@ -434,24 +657,100 @@ export function buildIOSAppIntentsMetadata({
     )
   if (!hasActions(bundle)) rmSync(join(cache, 'receipt.json'), { force: true })
   const key = createHash('sha256').update(
-    JSON.stringify([sdk, sdkPath, deploymentTarget, version]),
-  )
-  for (const path of [intentSource, constValues, join(sdkPath, 'SDKSettings.json')]) {
-    key.update(readFileSync(path))
-  }
-  installShellStep(bundle, cache, key.digest('hex'), (staging) => {
-    compileAppIntentsMetadata({
-      version,
-      module: 'PeachApp',
+    JSON.stringify([
       sdk,
       sdkPath,
       deploymentTarget,
-      work,
+      version,
+      modules.map((module) => [module.name, module.sources.length]),
+    ]),
+  )
+  // phrase training reads the app's name, identifier and region from Info.plist
+  for (const path of [
+    ...modules.flatMap((module) => [...module.sources, module.constValues]),
+    join(sdkPath, 'SDKSettings.json'),
+    join(bundle, 'Info.plist'),
+  ]) {
+    key.update(readFileSync(path))
+  }
+  installShellStep(bundle, cache, key.digest('hex'), (staging) => {
+    // the metadata names one provider, and a merge keeps only the provider,
+    // phrases and training of the module it runs for. that module must be the
+    // one that owns the app's AppShortcutsProvider.
+    const providers = modules.flatMap((module) =>
+      intentConformers(module.constValues, 'AppShortcutsProvider').map((type) => ({
+        module,
+        type,
+      })),
+    )
+    if (providers.length > 1)
+      throw new Error(
+        'iOS reads one AppShortcutsProvider per app, and this app has ' +
+          providers.length +
+          ': ' +
+          providers
+            .map(({ module, type }) =>
+              module.name === 'PeachApp'
+                ? `the one One generates for ${module.origin}`
+                : `${type} in ${module.origin}`,
+            )
+            .join(' and ') +
+          '. The phrases of all but one would be dropped. Keep a single provider.',
+      )
+    const main = providers[0]?.module ?? modules[0]!
+    const extract = (module: IntentModule, root: string, staticMetadata: string[]) => {
+      compileAppIntentsMetadata({
+        version,
+        module: module.name,
+        sdk,
+        sdkPath,
+        deploymentTarget,
+        work: module.work,
+        staging: root,
+        sources: module.sources,
+        constValues: module.constValues,
+        staticMetadata,
+      })
+      if (!hasActions(root))
+        throw new Error('Xcode produced no App Intents metadata for ' + module.origin)
+    }
+    const linked = modules
+      .filter((module) => module !== main)
+      .map((module) => {
+        const root = join(module.work, 'metadata')
+        rmSync(root, { recursive: true, force: true })
+        mkdirSync(root, { recursive: true })
+        extract(module, root, [])
+        return { module, root }
+      })
+    extract(
+      main,
       staging,
-      sources: [intentSource],
-      constValues,
-    })
-    if (!hasActions(staging)) throw new Error('Xcode produced no App Intents metadata')
+      linked.map(({ root }) => join(root, intentActionsFile)),
+    )
+    // the merge exits zero when it drops a module, so compare what went in.
+    const merged = readIntentMetadata(staging)
+    for (const { module, root } of linked) {
+      const own = readIntentMetadata(root)
+      for (const kind of ['actions', 'entities', 'queries'] as const) {
+        const missing = own[kind].filter((name) => !merged[kind].includes(name))
+        if (missing.length)
+          throw new Error(
+            `Xcode dropped the App Intents ${kind} ${missing.join(', ')} of ${module.origin} from the app's metadata`,
+          )
+      }
+      if (own.shortcuts)
+        throw new Error(
+          `Xcode would drop the App Shortcuts of ${module.origin} from the app's metadata`,
+        )
+    }
+    if (merged.shortcuts)
+      trainIOSAppShortcutPhrases({
+        sdk,
+        bundle,
+        metadata: join(staging, 'Metadata.appintents'),
+        work,
+      })
   })
 }
 
@@ -816,7 +1115,7 @@ export function writeIOSAppMetadata({
     info.OneBackgroundRefreshTaskIdentifiers = refresh
     info.OneBackgroundProcessingTaskIdentifiers = processing
   }
-  if (ios?.appIntents)
+  if (ios?.appIntents?.actions)
     info.OneAppIntentIdentifiers = ios.appIntents.actions.map(({ id }) => id)
 
   if (app?.updates) info.OneUpdatesRuntimeVersion = app.updates.runtimeVersion

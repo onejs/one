@@ -20,7 +20,10 @@ import {
 } from '../native/nitro-build'
 import { linkDeferredAppleFramework } from './deferred-framework'
 import { podInputs } from './nitro-pods'
-import type { prepareIOSHeadlessServices } from '../../../one-v3/src/build/ios/iosAppShell'
+import type {
+  prepareIOSAppIntentPackages,
+  prepareIOSHeadlessServices,
+} from '../../../one-v3/src/build/ios/iosAppShell'
 import type { readAppleRuntime } from './runtime'
 
 // app-owned Swift and Nitro sources, compiled against the installed runtime's kit
@@ -32,6 +35,7 @@ export async function compileInstalledAppNative({
   toolchain,
   nitroModules,
   headless,
+  intentPackages,
   swiftPackages,
   appPackages,
   reactNative = false,
@@ -44,6 +48,7 @@ export async function compileInstalledAppNative({
   toolchain: SwiftToolchain & { deploymentTarget: string }
   nitroModules: ReturnType<typeof appleNitroModules>
   headless?: ReturnType<typeof prepareIOSHeadlessServices>
+  intentPackages?: ReturnType<typeof prepareIOSAppIntentPackages>
   swiftPackages: readonly string[]
   appPackages: ReturnType<typeof appPackageInputs>
   reactNative?: boolean
@@ -262,25 +267,37 @@ static inline void OnePerformIntent(NSString * _Nonnull identifier, NSString * _
       directory,
       'ios',
     )
-    if (defaultViewFiles.length || !glue)
+    // a package of App Intents may reach JavaScript only through One.AppIntents
+    const intents = intentPackages?.packages.get(packageId)
+    if (defaultViewFiles.length || (!glue && !intents))
       throw new Error(
         'iOS Swift source packages must export a typed view or command: ' + directory,
       )
     if (packageIds.has(packageId)) throw new Error('Duplicate Swift package ' + packageId)
     packageIds.add(packageId)
-    const source = join(work, packageId + 'NativeSource.swift')
-    writeFileSync(source, glue)
-    const sources = [...Object.keys(files).map((name) => join(directory, name)), source]
+    const sources = Object.keys(files).map((name) => join(directory, name))
+    if (glue) {
+      const source = join(work, packageId + 'NativeSource.swift')
+      writeFileSync(source, glue)
+      sources.push(source)
+    }
     const framework = 'OneSwiftPackage_' + packageId
     const object = await swiftModule(
       toolchain,
       work,
       framework,
       sources,
-      [...swiftFlags, ...swiftPackageCompileFlags(directory)],
-      swiftInputs,
+      [...swiftFlags, ...swiftPackageCompileFlags(directory), ...(intents?.flags ?? [])],
+      [...swiftInputs, ...(intents ? [intentPackages!.protocolList] : [])],
     )
+    if (intents) intents.sources = sources
     const packageLinkFlags = appPackages.deferredSwiftPackages.get(packageId)
+    // the system finds an intent's type in the app executable before any
+    // deferred framework has loaded
+    if (packageLinkFlags && intents)
+      throw new Error(
+        `The App Intents package ${packageId} cannot link as a deferred framework`,
+      )
     if (packageLinkFlags)
       deferred.push(
         linkDeferredAppleFramework(toolchain, work, framework, [
