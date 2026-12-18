@@ -343,9 +343,9 @@ const tabHeaderOptionKeys = [
   'unstable_headerLeftItems',
   'unstable_headerRightItems',
   'headerSearchBarOptions',
-]
+] as const satisfies readonly (keyof ScreenOptions)[]
 
-const autoTabStackOptionKeys = new Set([
+const autoTabStackOptionKeys = [
   ...tabHeaderOptionKeys,
   'contentStyle',
   'inactive',
@@ -355,33 +355,34 @@ const autoTabStackOptionKeys = new Set([
   'autoHideHomeIndicator',
   'orientation',
   'keyboardHandlingEnabled',
-])
+] as const satisfies readonly (keyof ScreenOptions)[]
+
+function setOption<Key extends keyof ScreenOptions>(
+  options: ScreenOptions,
+  key: Key,
+  value: ScreenOptions[Key],
+) {
+  if (value === undefined) delete options[key]
+  else options[key] = value
+}
 
 const emptyAdoptedScreens: readonly ScreenEntry[] = []
 
 function withTabRootHeader(screen: ScreenEntry, tab: NestedTabStack): ScreenEntry {
   const options = { ...screen.options }
-  for (const key of tabHeaderOptionKeys) {
-    const value = tab.rootOptions[key]
-    if (value === undefined) delete options[key]
-    else options[key] = value
-  }
+  for (const key of tabHeaderOptionKeys) setOption(options, key, tab.rootOptions[key])
   options.title ??= tab.tabName
   return { ...screen, options }
 }
 
 function autoTabRootOptions(
   tabOptions: ScreenOptions,
-  override?: Record<string, unknown>,
+  override?: ScreenOptions,
 ): ScreenOptions {
   const resolved: ScreenOptions = {}
-  for (const [key, value] of Object.entries(tabOptions)) {
-    if (value !== undefined && autoTabStackOptionKeys.has(key)) resolved[key] = value
-  }
-  if (override) {
-    for (const [key, value] of Object.entries(override)) {
-      if (value !== undefined && autoTabStackOptionKeys.has(key)) resolved[key] = value
-    }
+  for (const key of autoTabStackOptionKeys) {
+    const value = override?.[key]
+    setOption(resolved, key, value === undefined ? tabOptions[key] : value)
   }
   if (resolved.headerShown === undefined) resolved.headerShown = false
   return resolved
@@ -557,20 +558,16 @@ const UIKitTabItem = memo(function UIKitTabItem({
     }
   }, [screen.key, options.tabBarIcon, idleColor, activeColor])
   const repeat = options.tabBarRepeatedPressBehavior
-  const repeatedTabSelection =
-    repeat && typeof repeat === 'object'
-      ? {
-          popToRoot: !('popToTop' in repeat) || repeat.popToTop !== false,
-          scrollToTop: !('scrollToTop' in repeat) || repeat.scrollToTop !== false,
-        }
-      : undefined
+  const repeatedTabSelection = repeat && {
+    popToRoot: repeat.popToTop !== false,
+    scrollToTop: repeat.scrollToTop !== false,
+  }
   const label =
-    typeof options.tabBarLabel === 'string'
-      ? options.tabBarLabel
-      : options.tabBarRole === 'search' ||
-          (options.tabBarSystemItem && options.tabBarSystemItem !== 'none')
-        ? undefined
-        : (options.title ?? screen.name)
+    options.tabBarLabel ??
+    (options.tabBarRole === 'search' ||
+    (options.tabBarSystemItem && options.tabBarSystemItem !== 'none')
+      ? undefined
+      : (options.title ?? screen.name))
   const itemAppearance = {
     tabBarItemTitleFontFamily: labelStyle?.fontFamily,
     tabBarItemTitleFontSize: labelStyle?.fontSize,
@@ -666,22 +663,11 @@ const UIKitTabItem = memo(function UIKitTabItem({
         preventNativeSelection={options.tabBarSelectionEnabled === false}
         specialEffects={repeatedTabSelection ? { repeatedTabSelection } : undefined}
         badgeValue={
-          typeof options.tabBarBadge === 'string' ||
-          typeof options.tabBarBadge === 'number'
-            ? String(options.tabBarBadge)
-            : undefined
+          options.tabBarBadge === undefined ? undefined : String(options.tabBarBadge)
         }
-        tabBarItemTestID={
-          typeof options.tabBarButtonTestID === 'string'
-            ? options.tabBarButtonTestID
-            : undefined
-        }
+        tabBarItemTestID={options.tabBarButtonTestID}
         tabBarItemAccessibilityLabel={
-          typeof options.tabBarAccessibilityLabel === 'string'
-            ? options.tabBarAccessibilityLabel
-            : label === '' && typeof options.title === 'string'
-              ? options.title
-              : undefined
+          options.tabBarAccessibilityLabel ?? (label === '' ? options.title : undefined)
         }
       >
         {options.tabBarSelectionEnabled === false ? null : options.lazy !== true ||

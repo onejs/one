@@ -32,6 +32,7 @@ import {
   type UseScreenResult,
 } from './routeRenderContext'
 import { SplitPathnameContext, SplitRouteContext } from './splitScope'
+import type { ScreenOptions } from './Stack'
 import type {
   Navigation,
   NavigationEvent,
@@ -264,7 +265,7 @@ export type NavigationView = Pick<Navigation, 'canGoBack' | 'setParams'> & {
   replace: NavigateRoute
   goBack: Navigation['back']
   clearHistory(): void
-  setOptions(options: Record<string, unknown>): void
+  setOptions(options: ScreenOptions): void
   getState(): NavigatorState
   getId(): string | undefined
   getParent<T = NavigationView>(id?: string): T | undefined

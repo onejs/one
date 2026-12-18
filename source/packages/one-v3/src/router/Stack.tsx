@@ -19,11 +19,7 @@ import {
 import { navigationView, useNavigation, type NavigationView } from './hooks'
 import { InactiveBoundary, type InactiveMode } from './inactive'
 import { routeParamsWithDefaults } from './navigation'
-import {
-  PresentationScreen,
-  presentationType,
-  type SheetPresentationOptions,
-} from './Presentations'
+import { PresentationScreen, presentationType } from './Presentations'
 import {
   RouteView,
   useAppRuntime,
@@ -80,40 +76,13 @@ import type {
 import type { RouteModule } from '@one/route-manifest'
 import type { RouteParams } from '@one/route-manifest/match'
 
-export type ScreenOptions = SheetPresentationOptions & {
+export interface ScreenOptions extends UIKitStackOptions {
   header?: (props: {
     back?: { title: string | undefined; href: string | undefined }
     options: ScreenOptions
     route: Pick<ScreenEntry, 'key' | 'name' | 'params'>
     navigation: NavigationView
   }) => ReactNode
-  headerTitle?: UIKitStackOptions['headerTitle']
-  headerSubtitle?: UIKitStackOptions['headerSubtitle']
-  headerTintColor?: UIKitStackOptions['headerTintColor']
-  headerBackVisible?: UIKitStackOptions['headerBackVisible']
-  unstable_headerLeftItems?: UIKitStackOptions['unstable_headerLeftItems']
-  unstable_headerRightItems?: UIKitStackOptions['unstable_headerRightItems']
-  headerBackground?: UIKitStackOptions['headerBackground']
-  headerBackIcon?: UIKitStackOptions['headerBackIcon']
-  headerBackButtonDisplayMode?: UIKitStackOptions['headerBackButtonDisplayMode']
-  hidesBottomBarWhenPushed?: UIKitStackOptions['hidesBottomBarWhenPushed']
-  headerMinimizationBehavior?: UIKitStackOptions['headerMinimizationBehavior']
-  headerRestorationBehavior?: UIKitStackOptions['headerRestorationBehavior']
-  safeAreaAdjustment?: UIKitStackOptions['safeAreaAdjustment']
-  keyboardHandlingEnabled?: boolean
-  /** What the screen does while hidden: stays live, pauses, or unmounts. */
-  inactive?: InactiveMode
-  presentation?: string
-  popover?: UIKitStackOptions['popover']
-  adaptivePresentation?: UIKitStackOptions['adaptivePresentation']
-  transitioningDelegate?: UIKitStackOptions['transitioningDelegate']
-  preferredTransition?: UIKitStackOptions['preferredTransition']
-  sheetSelectedDetentIndex?: UIKitStackOptions['sheetSelectedDetentIndex']
-  sheetPrefersPageSizing?: UIKitStackOptions['sheetPrefersPageSizing']
-  sheetSourceIdentifier?: UIKitStackOptions['sheetSourceIdentifier']
-  sheetBackgroundEffect?: UIKitStackOptions['sheetBackgroundEffect']
-  sheetWidthFollowsPreferredContentSizeWhenEdgeAttached?: UIKitStackOptions['sheetWidthFollowsPreferredContentSizeWhenEdgeAttached']
-  headerSearchBarOptions?: HeaderSearchOptions
   tabBarActiveTintColor?: ColorValue
   tabBarInactiveTintColor?: ColorValue
   tabBarItemLabelVisibilityMode?: 'auto' | 'selected' | 'labeled' | 'unlabeled'
@@ -157,19 +126,16 @@ export type ScreenOptions = SheetPresentationOptions & {
   tabBarSelectionEnabled?: boolean
   /** Tabs. Pushes this href when the tab is pressed; the tab never selects and needs no route file. */
   action?: Href
+  /** Tabs. `null` leaves the screen out of the tab bar; a string sends the tab to that href instead of the screen's route. */
+  href?: Extract<Href, string> | null
   tabBarSystemItem?: TabBarSystemItem
   tabBarVisibilityAnimationEnabled?: boolean
   sceneStyle?: StyleProp<ViewStyle>
-  title?: string
-  headerShown?: boolean
-  headerTransparent?: boolean
-  gestureEnabled?: boolean
   tabBarIcon?: TabBarIcon
   tabBarLabel?: string
   tabBarBadge?: string | number
   tabBarAccessibilityLabel?: string
   tabBarButtonTestID?: string
-  [key: string]: unknown
 }
 
 type ScreenListeners = {
@@ -680,10 +646,7 @@ function useStackHost(
       )
       const resolved = resolveScreenOptions(defaults, screen?.options, name, params)
       const override = navigation.getScreenOptions(layout?.file).get(candidate.key)
-      const presentation =
-        typeof override?.presentation === 'string'
-          ? override.presentation
-          : resolved.presentation
+      const presentation = override?.presentation ?? resolved.presentation
       // a push, bar-hiding ones included, joins the active tab's stack as in uikit.
       return presentationType(presentation) !== undefined
     },
@@ -1150,5 +1113,5 @@ export const Stack = /* @__PURE__ */ Object.assign(LayoutStack, {
   Toolbar: StackToolbar,
 })
 
-export type StackScreenOptions = UIKitStackOptions & ScreenOptions
+export type StackScreenOptions = ScreenOptions
 export type { ScreenProps as StackScreenProps }

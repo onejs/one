@@ -1,9 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useWindowSize } from '../../../one-v3/src/platform/windowSize'
-import {
-  HostInactiveBoundary,
-  type InactiveMode,
-} from '../../../one-v3/src/router/inactive'
+import { HostInactiveBoundary } from '../../../one-v3/src/router/inactive'
 import { containerListeners } from '../ios/container-events'
 import { HeaderHeightContext, HeaderShownContext } from '../ios/stack-header-contexts'
 import { NativeView } from '../native/view'
@@ -12,6 +9,7 @@ import { PeachInstance } from '../web/react-client'
 import { AndroidStackSheet } from './stack-sheet'
 import { AndroidStackToolbar, androidToolbarHeight } from './stack-toolbar'
 import type { PeachNode } from '../web/coreContract'
+import type { UIKitStackOptions } from '../../../one-v3/src/router/uikitStackTypes'
 
 const mountedDisplay = style.ordinal('display', 'flex')
 
@@ -20,7 +18,7 @@ interface Screen {
   name: string
   isFocused: boolean
   element: ReactNode
-  options: Record<string, unknown> & { inactive?: InactiveMode }
+  options: UIKitStackOptions
 }
 
 declare global {

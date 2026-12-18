@@ -1069,17 +1069,13 @@ export function UIKitStack({
           } else
             throw new Error('A UIKit zoom transition needs exactly one source identifier')
         }
-        if (
-          options.headerTitle !== undefined &&
-          typeof options.headerTitle !== 'string' &&
-          typeof options.headerTitle !== 'function'
-        )
-          throw new Error('native stack header needs a title string or render function')
         const titleStyle = flattenStyleObject<NonNullable<TextStyle>>(
           options.headerTitleStyle,
         )
         const largeTitleStyle = flattenStyleObject<
-          Pick<TextStyle, 'fontFamily' | 'fontSize' | 'color'> & { fontWeight?: string }
+          Pick<TextStyle, 'fontFamily' | 'fontSize' | 'color'> & {
+            fontWeight?: string | number
+          }
         >(options.headerLargeTitleStyle)
         const backTitleStyle = flattenStyleObject<NonNullable<TextStyle>>(
           options.headerBackTitleStyle,

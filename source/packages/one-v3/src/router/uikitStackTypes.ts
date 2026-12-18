@@ -198,7 +198,7 @@ export interface UIKitStackOptions<
   headerTitleAlign?: 'left' | 'center'
   headerLargeTitleEnabled?: boolean
   headerLargeTitleStyle?: StyleProp<
-    Pick<Text, 'fontFamily' | 'fontSize' | 'color'> & { fontWeight?: string }
+    Pick<Text, 'fontFamily' | 'fontSize' | 'color'> & { fontWeight?: string | number }
   >
   headerLargeStyle?: StyleProp<Pick<View, 'backgroundColor'>>
   headerLargeTitleShadowVisible?: boolean
@@ -208,6 +208,7 @@ export interface UIKitStackOptions<
   headerTintColor?: Color
   headerStyle?: StyleProp<View>
   contentStyle?: StyleProp<View>
+  /** What the screen does while hidden: stays live, pauses, or unmounts. */
   inactive?: InactiveMode
   headerTransparent?: boolean
   headerBlurEffect?: string

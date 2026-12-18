@@ -205,7 +205,7 @@ export function useTabLayout(props: LayoutNavigatorProps, native = false) {
         entry = navigation.provisionalEntry(location)
         provisionalEntries.set(name, entry)
       }
-      const target = typeof options.href === 'string' ? options.href : undefined
+      const target = options.href ?? undefined
       if (options.href !== null) targets.set(name, target ?? href)
       const tab = {
         name,

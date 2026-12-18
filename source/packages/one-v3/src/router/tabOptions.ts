@@ -106,7 +106,3 @@ export function resolveTabIcon(icon: unknown): ResolvedTabIcon | undefined {
           : 'default',
   }
 }
-
-export function tabBadge(value: unknown) {
-  return typeof value === 'string' || typeof value === 'number' ? value : undefined
-}
