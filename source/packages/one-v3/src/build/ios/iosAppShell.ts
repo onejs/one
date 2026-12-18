@@ -218,9 +218,12 @@ export function prepareIOSHeadlessServices(
   ]
   const installed = binding === 'objc'
   const controls = installed ? '' : 'import PeachOneControls'
-  const perform = installed
-    ? 'OnePerformIntent(id, text)'
-    : 'OneAppIntentsCoordinator.shared.perform(identifier: id, text: text)'
+  const begin = installed
+    ? 'OneBeginIntent(id, text)'
+    : 'OneAppIntentsCoordinator.shared.begin(identifier: id, text: text, timeout: 0)'
+  const cancel = installed
+    ? 'OneCancelIntent(execution)'
+    : 'OneAppIntentsCoordinator.shared.cancel(executionId: execution)'
   const register = installed
     ? 'OneRegisterIntentHost(start)'
     : 'OneAppIntentsCoordinator.shared.register(startHost: start)'
@@ -237,6 +240,7 @@ ${delivered ? '  ' + register + '\n' : ''}${background ? '  OneBackgroundTasksCo
   const intentSource = join(work, 'OneAppIntents.swift')
   const types = intents.map((action, index) => {
     const text = action.textParameterTitle
+    const dialog = action.resultDialog !== false
     return `struct OneAppIntent${index}: AppIntent {
   static let title: LocalizedStringResource = ${swiftString(action.title)}
 ${action.description ? `  static let description = IntentDescription(${swiftString(action.description)})\n` : ''}${action.openAppWhenRun ? '  static let openAppWhenRun = true\n' : ''}${
@@ -248,9 +252,9 @@ ${action.description ? `  static let description = IntentDescription(${swiftStri
 `
         : ''
     }
-  func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+  func perform() async throws -> some IntentResult & ReturnsValue<String>${dialog ? ' & ProvidesDialog' : ''} {
     let result = try await runOneAppIntent(${swiftString(action.id)}, ${text ? 'text' : 'nil'})
-    return .result(value: result, dialog: IntentDialog(stringLiteral: result))
+    return .result(value: result${dialog ? ', dialog: IntentDialog(stringLiteral: result)' : ''})
   }
 }`
   })
@@ -278,13 +282,58 @@ ${action.description ? `  static let description = IntentDescription(${swiftStri
 import Foundation
 ${controls}
 
-private func runOneAppIntent(_ id: String, _ text: String?) async throws -> String {
-  try await withCheckedThrowingContinuation { continuation in
-    ${perform} { result, error in
-      if let error { continuation.resume(throwing: error) }
-      else if let result { continuation.resume(returning: result) }
-      else { continuation.resume(throwing: NSError(domain: "OneAppIntents", code: 3)) }
+// what a person reads when an action fails: the handler's own words
+private struct OneAppIntentFailure: LocalizedError, CustomLocalizedStringResourceConvertible {
+  let message: String
+  var errorDescription: String? { message }
+  var localizedStringResource: LocalizedStringResource { "\\(message)" }
+}
+
+// the task running an intent can be cancelled before, while, or after its
+// invocation starts. whichever side arrives second cancels it.
+private final class OneAppIntentRun: @unchecked Sendable {
+  private let lock = NSLock()
+  private var execution: String?
+  private var cancelled = false
+
+  func start(_ execution: String) -> Bool {
+    lock.withLock {
+      self.execution = execution
+      return cancelled
     }
+  }
+
+  func cancel() -> String? {
+    lock.withLock {
+      cancelled = true
+      return execution
+    }
+  }
+}
+
+private func runOneAppIntent(_ id: String, _ text: String?) async throws -> String {
+  let run = OneAppIntentRun()
+  return try await withTaskCancellationHandler {
+    try await withCheckedThrowingContinuation { continuation in
+      let execution = ${begin} { result, error in
+        if let error = error as NSError? {
+          // 4: the invocation was cancelled, which the system does not report
+          if error.code == 4 {
+            continuation.resume(throwing: CancellationError())
+          } else {
+            continuation.resume(throwing: OneAppIntentFailure(
+              message: error.localizedFailureReason ?? error.localizedDescription))
+          }
+        } else if let result {
+          continuation.resume(returning: result)
+        } else {
+          continuation.resume(throwing: NSError(domain: "OneAppIntents", code: 3))
+        }
+      }
+      if run.start(execution) { ${cancel} }
+    }
+  } onCancel: {
+    if let execution = run.cancel() { ${cancel} }
   }
 }
 

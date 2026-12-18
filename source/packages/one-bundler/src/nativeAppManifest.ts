@@ -251,6 +251,9 @@ export interface NativeAppManifest {
         shortcutPhrases?: string[]
         systemImageName?: string
         openAppWhenRun?: boolean
+        // false finishes the action without showing its result as a dialog.
+        // the result is still the action's output in the Shortcuts app.
+        resultDialog?: boolean
       }>
     }
   }

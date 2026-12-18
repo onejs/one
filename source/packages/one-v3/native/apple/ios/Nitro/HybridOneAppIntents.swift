@@ -101,15 +101,16 @@ public final class OneAppIntentsCoordinator: NSObject {
       switch outcome {
       case .result(let output): completion(output, nil)
       case .failed(let message):
-        completion(nil, Self.error(2, "E_APP_INTENTS_HANDLER: \(message)"))
+        completion(nil, Self.error(2, "E_APP_INTENTS_HANDLER: \(message)", .failed(message)))
       case .notConfigured:
-        completion(nil, Self.error(2, "E_APP_INTENTS_INPUT: action is not configured"))
+        completion(nil, Self.error(2, "E_APP_INTENTS_INPUT: action is not configured",
+          .notConfigured(identifier)))
       case .expired(let limit):
         completion(nil, Self.error(1,
           "E_APP_INTENTS_TIMEOUT: action handler did not finish within "
-            + String(format: "%g", limit) + " seconds"))
+            + String(format: "%g", limit) + " seconds", .expired))
       case .cancelled:
-        completion(nil, Self.error(4, "E_APP_INTENTS_CANCELLED: action was cancelled"))
+        completion(nil, Self.error(4, "E_APP_INTENTS_CANCELLED: action was cancelled", .cancelled))
       }
     }
   }
@@ -169,9 +170,13 @@ public final class OneAppIntentsCoordinator: NSObject {
     }
   }
 
-  private static func error(_ code: Int, _ message: String) -> NSError {
-    NSError(domain: "OneAppIntents", code: code,
-      userInfo: [NSLocalizedDescriptionKey: message])
+  // the description keeps its code for callers that read it. the failure
+  // reason is the sentence a person should see.
+  private static func error(_ code: Int, _ message: String, _ shown: OneAppIntentError) -> NSError {
+    NSError(domain: "OneAppIntents", code: code, userInfo: [
+      NSLocalizedDescriptionKey: message,
+      NSLocalizedFailureReasonErrorKey: shown.errorDescription ?? message,
+    ])
   }
 
   private func claim(_ executionId: String) -> AppIntentInvocation? {

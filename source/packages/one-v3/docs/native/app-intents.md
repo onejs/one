@@ -53,7 +53,9 @@ the Shortcuts app; it has no spoken phrase and no tile. Without
 `textParameterTitle` the action takes no input and the handler receives
 null. Each action also takes an optional `description`, extra
 `shortcutPhrases`, a `systemImageName` for its tile (default `bolt.fill`),
-and `openAppWhenRun` to bring the app forward.
+and `openAppWhenRun` to bring the app forward. When the action finishes, the
+system shows the handler's result as a dialog; `resultDialog: false`
+finishes quietly, and the result is still the action's output.
 
 ```ts fileName=app-intents-setup.ts
 import { One } from 'one'
@@ -83,6 +85,8 @@ yet, One holds the request in memory until registration or timeout.
 A missing, throwing, or stalled handler fails the Shortcuts run. Native
 gives each invocation 20 seconds, startup included, and reports a timeout
 past that; a thrown error or a non-string result reports a handler error.
+The system shows the message the handler threw, as written. When the system
+cancels a run, the invocation is cancelled and the handler's signal aborts.
 App entities and typed parameters are outside `defineAction`; write those
 intents in Swift.
 

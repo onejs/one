@@ -69,6 +69,11 @@ export async function compileInstalledAppNative({
   if (headless) {
     // The compiled kit exposes the coordinator through Objective-C. Its
     // partitioned Swift implementation has no importable module interface.
+    const controls = join(kit.directory, 'PeachOneControls-Swift.h')
+    if (!readFileSync(controls, 'utf8').includes('beginWithIdentifier:'))
+      throw new Error(
+        'App Intents require a newer One iOS runtime that can cancel an action. Upgrade One and rebuild the app.',
+      )
     const bridge = join(work, 'OneAppIntentsBridge.h')
     writeFileSync(
       bridge,
@@ -76,9 +81,12 @@ export async function compileInstalledAppNative({
 static inline void OneRegisterIntentHost(void (^ _Nonnull start)(void)) {
   [[OneAppIntentsCoordinator shared] registerWithStartHost:start];
 }
-static inline void OnePerformIntent(NSString * _Nonnull identifier, NSString * _Nullable text,
+static inline NSString * _Nonnull OneBeginIntent(NSString * _Nonnull identifier, NSString * _Nullable text,
     void (^ _Nonnull finish)(NSString * _Nullable, NSError * _Nullable)) {
-  [[OneAppIntentsCoordinator shared] performWithIdentifier:identifier text:text completion:finish];
+  return [[OneAppIntentsCoordinator shared] beginWithIdentifier:identifier text:text timeout:0 completion:finish];
+}
+static inline void OneCancelIntent(NSString * _Nonnull execution) {
+  [[OneAppIntentsCoordinator shared] cancelExecution:execution];
 }
 `,
     )
@@ -95,11 +103,7 @@ static inline void OnePerformIntent(NSString * _Nonnull identifier, NSString * _
           '-I' + kit.directory,
           ...(headless.intent?.flags ?? []),
         ],
-        [
-          bridge,
-          join(kit.directory, 'PeachOneControls-Swift.h'),
-          ...(headless.intent ? [headless.intent.protocolList] : []),
-        ],
+        [bridge, controls, ...(headless.intent ? [headless.intent.protocolList] : [])],
       ),
     )
   }
