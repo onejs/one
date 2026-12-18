@@ -237,6 +237,10 @@ export interface NativeAppManifest {
       // one, the build generates none, and an action below cannot declare
       // shortcut phrases.
       swiftPackages?: string[]
+      // identifiers the app's own Swift sends to JavaScript with
+      // OneAppIntents.dispatch. they generate no action and no provider;
+      // define a handler for each with One.AppIntents.defineAction.
+      identifiers?: string[]
       actions?: Array<{
         id: string
         title: string

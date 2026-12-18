@@ -66,7 +66,7 @@ export async function compileInstalledAppNative({
   if (!kit) throw new Error('Install a One iOS runtime that compiles app native modules')
   const work = join(output, 'app-native')
   mkdirSync(work, { recursive: true })
-  if (headless?.intent) {
+  if (headless) {
     // The compiled kit exposes the coordinator through Objective-C. Its
     // partitioned Swift implementation has no importable module interface.
     const bridge = join(work, 'OneAppIntentsBridge.h')
@@ -93,12 +93,12 @@ static inline void OnePerformIntent(NSString * _Nonnull identifier, NSString * _
           bridge,
           '-Xcc',
           '-I' + kit.directory,
-          ...headless.intent.flags,
+          ...(headless.intent?.flags ?? []),
         ],
         [
           bridge,
           join(kit.directory, 'PeachOneControls-Swift.h'),
-          headless.intent.protocolList,
+          ...(headless.intent ? [headless.intent.protocolList] : []),
         ],
       ),
     )

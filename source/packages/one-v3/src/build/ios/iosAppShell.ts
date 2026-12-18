@@ -191,7 +191,10 @@ export function prepareIOSHeadlessServices(
 ) {
   const intents = app.ios?.appIntents?.actions
   const background = app.ios?.backgroundTasks
-  if (!intents?.length && !background) return
+  // app Swift dispatches these to JavaScript. they need the same host that
+  // starts without a window, and generate no intent of their own.
+  const delivered = Boolean(intents?.length || iosAppIntentIdentifiers(app).length)
+  if (!delivered && !background) return
   const phrasesOf = (action: NonNullable<typeof intents>[number]) => [
     ...new Set(
       [action.shortcutPhrase, ...(action.shortcutPhrases ?? [])].filter(
@@ -210,7 +213,7 @@ export function prepareIOSHeadlessServices(
   mkdirSync(work, { recursive: true })
   const sources = [join(work, 'OneHeadlessServices.swift')]
   const services = [
-    ...(intents?.length ? ['OneAppIntents'] : []),
+    ...(delivered ? ['OneAppIntents'] : []),
     ...(background ? ['OneBackgroundTasks'] : []),
   ]
   const installed = binding === 'objc'
@@ -227,7 +230,7 @@ export function prepareIOSHeadlessServices(
 
 @_cdecl("PeachRegisterOneHeadlessServices")
 func registerOneHeadlessServices(_ start: @convention(block) @escaping () -> Void) {
-${intents?.length ? '  ' + register + '\n' : ''}${background ? '  OneBackgroundTasksCoordinator.shared.register(startHost: start)\n' : ''}}
+${delivered ? '  ' + register + '\n' : ''}${background ? '  OneBackgroundTasksCoordinator.shared.register(startHost: start)\n' : ''}}
 `,
   )
   if (!intents?.length) return { sources, services }
@@ -317,6 +320,28 @@ ${shortcuts.join('\n')}
       ],
     },
   }
+}
+
+// the identifiers app Swift dispatches to JavaScript, apart from the actions
+function iosAppIntentIdentifiers(app?: Pick<NativeAppManifest, 'ios'>) {
+  const declared = app?.ios?.appIntents?.identifiers
+  if (declared === undefined) return []
+  const key = 'native.app.ios.appIntents.identifiers'
+  if (!Array.isArray(declared)) throw new Error(key + ' must be a list of identifiers')
+  const actions = new Set(app?.ios?.appIntents?.actions?.map(({ id }) => id))
+  const seen = new Set<string>()
+  for (const [index, id] of declared.entries()) {
+    const name = `${key}[${index}]`
+    if (typeof id !== 'string' || !id.trim())
+      throw new Error(name + ' must be a nonempty string')
+    if (seen.has(id)) throw new Error(`${name} repeats ${JSON.stringify(id)}`)
+    if (actions.has(id))
+      throw new Error(
+        `${name}: ${JSON.stringify(id)} is already an action. An action's own id reaches its handler.`,
+      )
+    seen.add(id)
+  }
+  return declared
 }
 
 // what Apple's metadata processor reads from app-owned Swift. the generated
@@ -1170,8 +1195,12 @@ export function writeIOSAppMetadata({
     info.OneBackgroundRefreshTaskIdentifiers = refresh
     info.OneBackgroundProcessingTaskIdentifiers = processing
   }
-  if (ios?.appIntents?.actions)
-    info.OneAppIntentIdentifiers = ios.appIntents.actions.map(({ id }) => id)
+  const intentIds = iosAppIntentIdentifiers(app)
+  if (ios?.appIntents?.actions || intentIds.length)
+    info.OneAppIntentIdentifiers = [
+      ...(ios?.appIntents?.actions ?? []).map(({ id }) => id),
+      ...intentIds,
+    ]
 
   if (app?.updates) info.OneUpdatesRuntimeVersion = app.updates.runtimeVersion
   const updatable =

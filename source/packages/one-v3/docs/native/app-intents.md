@@ -63,9 +63,10 @@ One.AppIntents.defineAction('com.example.myapp.echo', async (text) => {
 })
 ```
 
-The handler returns a string or a promise of one. `defineAction` returns a
-remover that is safe to call twice; normally the registration lives as long
-as the app.
+The handler returns a string or a promise of one. Its second argument
+describes the run: an id, the deadline, and a signal that aborts when the
+run ends early. `defineAction` returns a remover that is safe to call twice;
+normally the registration lives as long as the app.
 
 ## How it works
 
@@ -162,6 +163,64 @@ instead of losing the phrase; without phrases it stays available in the
 Shortcuts app. A second provider in the listed packages also stops the
 build.
 
+### Send a Swift intent to JavaScript
+
+A Swift intent can hand its work to a JavaScript handler. List the
+identifier. It generates no action and no provider:
+
+```ts fileName=one.config.ts
+appIntents: {
+  swiftPackages: ['./native/MyIntents'],
+  identifiers: ['com.example.myapp.open-place'],
+},
+```
+
+In Swift, `OneAppIntents.dispatch` sends a string and waits for the
+handler's result. It reaches a running handler directly, or starts
+JavaScript without a window and holds the request, the same as a generated
+action:
+
+```swift fileName=native/MyIntents/OpenPlace.swift
+func perform() async throws -> some IntentResult & ProvidesDialog {
+  let reply = try await OneAppIntents.dispatch(
+    "com.example.myapp.open-place", payload: place.id)
+  return .result(dialog: "\(reply)")
+}
+```
+
+The handler takes the invocation as a second argument:
+
+```ts fileName=setup.ts
+One.AppIntents.defineAction(
+  'com.example.myapp.open-place',
+  async (placeId, invocation) => {
+    const place = await loadPlace(placeId, { signal: invocation.signal })
+    // answer the system first, and show UI only if it took the answer
+    if (invocation.complete(place.name)) showPlace(place)
+  },
+)
+```
+
+`invocation.signal` aborts when the invocation is cancelled or its deadline
+passes, and `invocation.ended` then says which. `invocation.complete` and
+`invocation.fail` answer before the handler returns. Each returns whether
+native took the answer: `false` means the invocation had already ended, so
+the system is no longer waiting and the handler should not present UI for
+it. A handler that answers this way can return nothing.
+
+`dispatch` throws `OneAppIntentError`. `.failed` carries the message the
+handler threw, `.expired` means no handler finished in time, `.cancelled`
+means the invocation was cancelled, and `.notConfigured` means the
+identifier isn't listed. Each describes itself as a plain sentence, so the
+system shows a rethrown one as written. An error your intent throws itself
+never passes through One.
+
+Cancelling the task that called `dispatch` cancels the invocation, which
+is what the system does when it cancels the intent.
+`OneAppIntents.cancel(identifier)` cancels every unfinished invocation of
+an identifier from anywhere in your Swift. `timeout:` shortens the 20
+second limit and cannot extend it.
+
 ## API reference
 
 <PropsTable
@@ -175,7 +234,50 @@ build.
   ]}
 />
 
-The handler is `(text: string | null) => string | Promise<string>`.
+The handler is `(text: string | null, invocation: AppIntentContext) =>
+string | void | Promise<string | void>`. It returns the result, or answers
+through the invocation and returns nothing.
+
+<PropsTable
+  title="AppIntentContext"
+  data={[
+    {
+      "name": "id",
+      "type": "string",
+      "description": "Names this run. No two runs share one."
+    },
+    {
+      "name": "identifier",
+      "type": "string",
+      "description": "The identifier the handler is defined for."
+    },
+    {
+      "name": "deadline",
+      "type": "number",
+      "description": "Epoch milliseconds after which the system is told the run timed out."
+    },
+    {
+      "name": "signal",
+      "type": "AbortSignal",
+      "description": "Aborts when the run is cancelled or its deadline passes."
+    },
+    {
+      "name": "ended",
+      "type": "'cancelled' | 'expired' | undefined",
+      "description": "Why the signal aborted."
+    },
+    {
+      "name": "complete",
+      "type": "(output?: string) => boolean",
+      "description": "Answer now. True when native took the result."
+    },
+    {
+      "name": "fail",
+      "type": "(message: string) => boolean",
+      "description": "Fail now with a message. True when native took it."
+    }
+  ]}
+/>
 
 ## Platform differences
 
@@ -184,6 +286,7 @@ The handler is `(text: string | null) => string | Promise<string>`.
 | Actions | Shortcuts app | None | None |
 | Declare | At build | Ignored | Ignored |
 | Swift intents | Listed packages | Ignored | Ignored |
+| Swift dispatch | Listed identifiers | Ignored | Ignored |
 | Handler | Setup file | Never called | Never called |
 | Timeout | 20 seconds | Never runs | Never runs |
 
@@ -195,7 +298,12 @@ The handler is `(text: string | null) => string | Promise<string>`.
   result. Anything richer must be serialized into those.
 - **Twenty seconds in total.** Startup counts against the limit. A timeout
   ends the Shortcuts request. JavaScript already running can still produce
-  side effects, and One ignores its late result.
+  side effects, and One ignores its late result. Watch `invocation.signal`
+  to stop early, and check what `invocation.complete` returns before
+  presenting UI.
+- **Cancellation is a request to stop.** The system gets its answer when an
+  invocation is cancelled. The handler keeps running until it reads the
+  signal.
 - **Duplicates throw.** Defining the same identifier twice throws. Remove
   the first definition before defining it again.
 - **Discovery needs a rebuild.** Rebuild and reinstall the app after
