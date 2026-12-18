@@ -137,8 +137,13 @@ export async function assembleInstalledAppleApp({
   }
   if (manifest.ios.widgets || manifest.ios.backgroundTasks)
     throw new Error('This One runtime has no widget or background task inputs')
-  const headless = prepareIOSHeadlessServices(manifest, output, 'objc')
   const intentPackages = prepareIOSAppIntentPackages(manifest, root, output)
+  const headless = prepareIOSHeadlessServices(
+    manifest,
+    output,
+    'objc',
+    intentPackages?.provider,
+  )
   if (headless && app.swiftRoot)
     throw new Error('App Intents require a JavaScript root layout on iOS')
   if (

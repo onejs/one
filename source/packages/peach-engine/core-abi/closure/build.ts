@@ -351,9 +351,16 @@ const iosShell = ios
 if (manifest) iosShell?.validateIOSAppManifest(manifest)
 const iosAppGroups = iosShell?.iosAppGroups(manifest) ?? []
 const widgetSources = manifest && iosShell?.prepareIOSWidgetSources(manifest, output)
-const headless = manifest && iosShell?.prepareIOSHeadlessServices(manifest, output)
 const intentPackages =
   manifest && iosShell?.prepareIOSAppIntentPackages(manifest, hostProjectRoot, output)
+const headless =
+  manifest &&
+  iosShell?.prepareIOSHeadlessServices(
+    manifest,
+    output,
+    'swift',
+    intentPackages?.provider,
+  )
 if (headless && (!oneApp || appMain))
   throw new Error('App Intents and background tasks require the generated One iOS host')
 const requestedDeployment = manifest?.ios?.deploymentTarget

@@ -48,10 +48,12 @@ export default {
 
 IDs and titles must be nonempty, and IDs unique. Each phrase must contain
 `{app}`, which becomes the app's name; Apple requires the name in every
-shortcut phrase. Without `textParameterTitle` the action takes no input and
-the handler receives null. Each action also takes an optional `description`,
-extra `shortcutPhrases`, a `systemImageName` for its tile (default
-`bolt.fill`), and `openAppWhenRun` to bring the app forward.
+shortcut phrase. An action without `shortcutPhrase` is still an action in
+the Shortcuts app; it has no spoken phrase and no tile. Without
+`textParameterTitle` the action takes no input and the handler receives
+null. Each action also takes an optional `description`, extra
+`shortcutPhrases`, a `systemImageName` for its tile (default `bolt.fill`),
+and `openAppWhenRun` to bring the app forward.
 
 ```ts fileName=app-intents-setup.ts
 import { One } from 'one'
@@ -134,9 +136,31 @@ the module's intents, entities and queries into the app's
 shortcut phrase. One reads nothing else from the package: what an entity
 stores and how a query finds it stay in your Swift.
 
-iOS reads one `AppShortcutsProvider` per app. The generated actions come
-with one, so a build that also finds a provider in a listed package stops
-and names both.
+iOS reads one `AppShortcutsProvider` per app. One generates a provider for
+the phrases in `actions` unless a listed package declares its own. Then
+yours is the only one, and it owns every App Shortcut:
+
+```swift fileName=native/MyIntents/Shortcuts.swift
+import AppIntents
+
+struct MyShortcuts: AppShortcutsProvider {
+  static var appShortcuts: [AppShortcut] {
+    AppShortcut(
+      intent: OpenPlace(),
+      phrases: ["Open \(\.$place) in \(.applicationName)"],
+      shortTitle: "Open Place",
+      systemImageName: "mappin"
+    )
+  }
+}
+```
+
+The generated intents live in the app's main module, where your provider
+cannot name them. So with your own provider, an action in `actions` that
+still declares `shortcutPhrase` or `shortcutPhrases` stops the build
+instead of losing the phrase; without phrases it stays available in the
+Shortcuts app. A second provider in the listed packages also stops the
+build.
 
 ## API reference
 
@@ -178,6 +202,8 @@ The handler is `(text: string | null) => string | Promise<string>`.
   changing action definitions or Swift intents. An over-the-air update can
   change handlers for existing actions but cannot add new actions to
   Shortcuts.
+- **One shortcuts provider.** Your own `AppShortcutsProvider` replaces the
+  generated one. Generated actions cannot have phrases beside it.
 - **Swift intent packages link into the app.** A listed package cannot be
   one that loads later as a deferred framework; the system looks up an
   intent's type in the app executable.

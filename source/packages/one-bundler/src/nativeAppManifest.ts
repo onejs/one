@@ -233,13 +233,17 @@ export interface NativeAppManifest {
       // AppEntity, EntityQuery or AppShortcutsProvider types. each entry is the
       // directory holding a Package.swift, relative to the project. the build
       // extracts their App Intents metadata and trains their shortcut phrases.
+      // iOS reads one AppShortcutsProvider per app: when a package here has
+      // one, the build generates none, and an action below cannot declare
+      // shortcut phrases.
       swiftPackages?: string[]
       actions?: Array<{
         id: string
         title: string
         description?: string
         textParameterTitle?: string
-        shortcutPhrase: string
+        // an action without phrases still appears in the Shortcuts app
+        shortcutPhrase?: string
         shortcutPhrases?: string[]
         systemImageName?: string
         openAppWhenRun?: boolean

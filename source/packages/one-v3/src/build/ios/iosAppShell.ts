@@ -17,6 +17,7 @@ import {
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { writeSwiftPackageArtifacts } from '@one/bundler/native-source-contract'
 import { swiftPackageId } from '@one/bundler/swift-package-id'
 import { embeddedUpdate } from '../../updates/embeddedUpdate'
 import { defaultIOSPurposeStrings } from './iosPurposeStrings'
@@ -185,10 +186,26 @@ export function prepareIOSHeadlessServices(
   app: NativeAppManifest,
   output: string,
   binding: 'swift' | 'objc' = 'swift',
+  // the AppShortcutsProvider the app's own Swift supplies, when it has one
+  appProvider?: IOSAppShortcutsProvider,
 ) {
   const intents = app.ios?.appIntents?.actions
   const background = app.ios?.backgroundTasks
   if (!intents?.length && !background) return
+  const phrasesOf = (action: NonNullable<typeof intents>[number]) => [
+    ...new Set(
+      [action.shortcutPhrase, ...(action.shortcutPhrases ?? [])].filter(
+        (phrase) => phrase !== undefined,
+      ),
+    ),
+  ]
+  // iOS reads one provider per app and the app's own Swift cannot name these
+  // generated intents, so their phrases would have no provider to live in.
+  const spoken = appProvider && intents?.find((action) => phrasesOf(action).length)
+  if (spoken)
+    throw new Error(
+      `native.app.ios.appIntents.actions: ${JSON.stringify(spoken.id)} declares a shortcut phrase, but the app has its own AppShortcutsProvider, ${appProvider.type} in ${appProvider.file}. iOS reads one provider per app, so One generates none and the phrase would be dropped. Remove shortcutPhrase and shortcutPhrases from the action, or remove ${appProvider.type}.`,
+    )
   const work = join(output, 'app-shell-intents')
   mkdirSync(work, { recursive: true })
   const sources = [join(work, 'OneHeadlessServices.swift')]
@@ -234,10 +251,8 @@ ${action.description ? `  static let description = IntentDescription(${swiftStri
   }
 }`
   })
-  const shortcuts = intents.map((action, index) => {
-    const phrases = [
-      ...new Set([action.shortcutPhrase, ...(action.shortcutPhrases ?? [])]),
-    ].map(
+  const shortcuts = intents.flatMap((action, index) => {
+    const phrases = phrasesOf(action).map(
       (phrase) =>
         '"' +
         phrase
@@ -246,6 +261,7 @@ ${action.description ? `  static let description = IntentDescription(${swiftStri
           .join('\\(.applicationName)') +
         '"',
     )
+    if (!phrases.length) return []
     return `    AppShortcut(
       intent: OneAppIntent${index}(),
       phrases: [${phrases.join(', ')}],
@@ -270,13 +286,17 @@ private func runOneAppIntent(_ id: String, _ text: String?) async throws -> Stri
 }
 
 ${types.join('\n\n')}
-
+${
+  shortcuts.length
+    ? `
 struct OneAppShortcuts: AppShortcutsProvider {
   static var appShortcuts: [AppShortcut] {
 ${shortcuts.join('\n')}
   }
 }
-`,
+`
+    : ''
+}`,
   )
   const protocolList = join(work, 'intent-protocols.json')
   writeText(protocolList, JSON.stringify(['AppIntent', 'AppShortcutsProvider']))
@@ -315,6 +335,26 @@ const appIntentProtocols = [
   'DynamicOptionsProvider',
 ]
 
+export type IOSAppShortcutsProvider = {
+  type: string
+  // the file that declares it, relative to the project
+  file: string
+}
+
+// the types of one Swift file that adopt AppShortcutsProvider. comments and
+// strings are blanked first so they cannot supply a match. the compiler's
+// own report confirms the result once the module has compiled.
+function swiftShortcutsProviders(source: string) {
+  const code = source
+    .replace(/"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"/g, '""')
+    .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ')
+  return [
+    ...code.matchAll(
+      /\b(?:struct|class|enum|actor|extension)\s+([\w.]+)[^{;]*?:[^{;]*\bAppShortcutsProvider\b/g,
+    ),
+  ].map((match) => match[1]!)
+}
+
 export type IOSAppIntentPackage = {
   directory: string
   packageId: string
@@ -343,6 +383,7 @@ export function prepareIOSAppIntentPackages(
   const protocolList = join(work, 'intent-protocols.json')
   writeText(protocolList, JSON.stringify(appIntentProtocols))
   const packages = new Map<string, IOSAppIntentPackage>()
+  const providers: IOSAppShortcutsProvider[] = []
   for (const [index, entry] of declared.entries()) {
     const name = `${key}[${index}]`
     if (typeof entry !== 'string' || !entry.trim())
@@ -369,8 +410,20 @@ export function prepareIOSAppIntentPackages(
       ],
       sources: [],
     })
+    // the same files the build compiles into this module
+    for (const file of Object.keys(writeSwiftPackageArtifacts(directory, 'ios').files))
+      for (const type of swiftShortcutsProviders(
+        readFileSync(join(directory, file), 'utf8'),
+      ))
+        providers.push({ type, file: join(entry, file) })
   }
-  return { work, protocolList, packages }
+  if (providers.length > 1)
+    throw new Error(
+      `iOS reads one AppShortcutsProvider per app, and ${key} has ${providers.length}: ${providers
+        .map(({ type, file }) => `${type} in ${file}`)
+        .join(' and ')}. Keep one and move the other's shortcuts into it.`,
+    )
+  return { work, protocolList, packages, provider: providers[0] }
 }
 
 // the Swift packages a build compiles: the ones JavaScript imports from, then
@@ -683,6 +736,8 @@ export function buildIOSAppIntentsMetadata({
         type,
       })),
     )
+    // the source scan decided whether to generate a provider. the compiler
+    // has the last word: a provider the scan missed shows up here.
     if (providers.length > 1)
       throw new Error(
         'iOS reads one AppShortcutsProvider per app, and this app has ' +
@@ -691,7 +746,7 @@ export function buildIOSAppIntentsMetadata({
           providers
             .map(({ module, type }) =>
               module.name === 'PeachApp'
-                ? `the one One generates for ${module.origin}`
+                ? `the one One generates for the shortcut phrases of ${module.origin}`
                 : `${type} in ${module.origin}`,
             )
             .join(' and ') +
