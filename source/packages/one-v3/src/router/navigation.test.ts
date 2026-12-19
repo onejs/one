@@ -93,3 +93,12 @@ test('dismiss past the reload entry goes back without rewriting the current one'
   navigation.dismiss(2)
   expect(calls).toEqual(['go -2'])
 })
+
+test('back does not return to an entry clearHistory dropped', async () => {
+  const navigation = reloadedNavigation()
+  await navigation.push('/d')
+  navigation.clearHistory()
+  calls.length = 0
+  navigation.back()
+  expect(calls).toEqual([])
+})

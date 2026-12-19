@@ -217,6 +217,8 @@ export class Navigation {
     (PageRoute & { slot: string; owner: string })[]
   >()
   #seededCount = 0
+  // clearHistory dropped entries the browser still holds
+  #cleared = false
   #immediateLayouts = new Map<string, number>()
   #stagedCard?: { entry: Entry; source: Entry; active: boolean; ready: boolean }
   #stagedCardListeners = new Set<() => void>()
@@ -572,6 +574,7 @@ export class Navigation {
     }
     this.#base = history?.index ?? 0
     this.#seededCount = 0
+    this.#cleared = false
     this.#next = Math.max(key + 1, this.#next)
     this.#publish(next, 0)
     if (redirect) await this.replace(redirect)
@@ -641,9 +644,9 @@ export class Navigation {
     this.cancelPending()
     if (this.#session.host?.go) {
       const target = this.#session.state.index - steps
-      // with nothing seeded every entry behind this one is the browser's, those from
-      // before a reload included
-      if (!this.#seededCount || target >= this.#seededCount) {
+      // with nothing seeded or cleared, every entry behind this one is the browser's,
+      // those from before a reload included
+      if (target >= this.#seededCount || (!this.#seededCount && !this.#cleared)) {
         this.#session.host.go(-steps)
       } else {
         const next = Math.max(0, target)
@@ -694,6 +697,7 @@ export class Navigation {
   dismissAll = () => this.dismiss(this.#base + this.#session.state.index)
 
   clearHistory = (layout?: RouteModule) => {
+    this.#cleared = true
     const { entries, index } = this.#session.state
     const current = this.entry()
     const prior = layout
