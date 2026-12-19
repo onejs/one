@@ -265,6 +265,8 @@ export function compileCSSMedia(prelude: CssNode | null): QueryInstruction[] | u
 
 export function compileCSSMediaList(list: CssNode | null | undefined) {
   if (list?.type !== 'MediaQueryList') return
+  // an empty list matches all media; a list of only invalid queries matches none
+  if (list.children.isEmpty) return [instruction(QueryFeature.True)]
   const output: QueryInstruction[] = []
   for (const query of list.children) {
     if (query.type !== 'MediaQuery') continue
