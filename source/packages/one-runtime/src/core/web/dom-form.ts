@@ -69,18 +69,23 @@ export function validity(control: PeachInstance): ValidityState {
   if (!tag || !props) return flags
   const type = controlType(control)
   const value = String(control.value ?? '')
-  if (type === 'radio' && control.name) {
+  if (tag === 'input' && type === 'radio' && control.name) {
     // a required radio makes its whole group miss a value until one is checked
-    const group = [...control.container.nodes.values()].filter(
-      (node) =>
-        node.dom?.tag === 'input' &&
-        node.name === control.name &&
-        controlType(node) === 'radio' &&
-        formOwner(node) === formOwner(control),
-    )
-    flags.valueMissing =
-      group.some((radio) => radio.hasAttribute('required')) &&
-      !group.some((radio) => radio.checked)
+    const form = formOwner(control)
+    for (const node of control.container.nodes.values()) {
+      if (
+        node.dom?.tag !== 'input' ||
+        node.name !== control.name ||
+        controlType(node) !== 'radio' ||
+        formOwner(node) !== form
+      )
+        continue
+      if (node.checked) {
+        flags.valueMissing = false
+        break
+      }
+      if (node.hasAttribute('required')) flags.valueMissing = true
+    }
   } else if (control.hasAttribute('required') && type !== 'hidden' && tag !== 'button') {
     if (type === 'checkbox' || type === 'radio') flags.valueMissing = !control.checked
     else flags.valueMissing = value === ''

@@ -70,3 +70,9 @@ test('a required radio without a name misses a value until it is checked', () =>
   new Control('form', {}, [alone, other])
   expect([missing(alone), missing(other)]).toEqual([true, false])
 })
+
+test('a button whose type is radio is not part of a radio group', () => {
+  const button = new Control('button', { type: 'radio', name: 'size' })
+  new Control('form', {}, [radio({ name: 'size', required: true }), button])
+  expect(missing(button)).toBe(false)
+})
