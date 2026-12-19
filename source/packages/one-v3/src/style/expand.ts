@@ -433,6 +433,17 @@ const fontSize =
 function font(value: Scalar): Record<string, Scalar> | undefined {
   if (typeof value === 'number' || value.includes('var(')) return
   const parts = splitComponents(value)
+  // a variable font takes any weight from 1 to 1000. a bare number with no size after
+  // it is read as the size
+  return (
+    fontParts(parts, /^(?:bold|bolder|lighter|[1-9]\d{0,2}(?:\.\d+)?|1000)$/) ??
+    fontParts(parts, /^(?:bold|bolder|lighter|[1-9]00)$/)
+  )
+}
+function fontParts(
+  parts: string[],
+  fontWeight: RegExp,
+): Record<string, Scalar> | undefined {
   const out: Record<string, Scalar> = {
     fontStyle: 'normal',
     fontVariantCaps: 'normal',
@@ -444,7 +455,7 @@ function font(value: Scalar): Record<string, Scalar> | undefined {
     const part = parts[index]
     if (part === 'italic' || part === 'oblique') out.fontStyle = part
     else if (part === 'small-caps') out.fontVariantCaps = part
-    else if (/^(?:bold|bolder|lighter|[1-9]00)$/.test(part)) out.fontWeight = part
+    else if (fontWeight.test(part)) out.fontWeight = part
     else if (fontStretches.has(part)) out.fontStretch = part
     else if (part !== 'normal') break
   }
