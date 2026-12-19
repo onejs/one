@@ -113,7 +113,7 @@ export function droppedTable(sql: string) {
 
 export function sqliteMigrationSql(sql: string) {
   return sql.replace(
-    /^CREATE\s+(TABLE|(?:UNIQUE\s+)?INDEX)\s+(?!IF NOT EXISTS\s+)/i,
+    /^CREATE\s+(TABLE|(?:UNIQUE\s+)?INDEX)(?!\s+IF\s+NOT\s+EXISTS\b)\s+/i,
     'CREATE $1 IF NOT EXISTS ',
   )
 }
