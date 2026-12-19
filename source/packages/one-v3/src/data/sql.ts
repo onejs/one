@@ -20,7 +20,8 @@ function defaultSql(column: Column): string {
     return "(CAST(unixepoch('subsec') * 1000 AS INTEGER))"
   }
   if (value === null) return 'NULL'
-  if (typeof value === 'boolean') return value ? '1' : '0'
+  // a json column stores JSON text, so its true is 'true', not a boolean column's 1
+  if (typeof value === 'boolean' && column.kind !== 'json') return value ? '1' : '0'
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new Error('SQLite defaults must be finite')
     return String(value)
