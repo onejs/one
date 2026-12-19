@@ -37,7 +37,7 @@ import { LiveActivities, Widgets, WidgetUI } from 'one/widgets'
 | `One.LocalAuthentication` | Unavailable | Face ID / Touch ID | Touch ID | BiometricPrompt (API 30+) | Unavailable |
 | `One.LanguageModel` | Unavailable | Foundation Models (iOS 26+) | Foundation Models (macOS 26+) | Gemini Nano via AICore | Unavailable |
 | `one/database` (SQLite) | Key-value stores only | Sync + `openAsync` worker | Sync + `openAsync` worker | Key-value stores only | Missing |
-| `One.Updates` (OTA) | Not applicable | Signed JS + asset updates | Disabled | Disabled | Not applicable |
+| `One.Updates` (OTA) | Not applicable | Signed JS + asset updates | Disabled | Signed whole-app JS + asset updates | Not applicable |
 | Native routes (`.swift` / `.kt`) | TypeScript routes | SwiftUI `.swift` routes | SwiftUI `.swift` routes | Compose `.kt` routes | TypeScript routes |
 
 For a view that runs only on iOS or Android, place the code in the matching platform file. On iOS, keep `one/ios/*` SDK imports out of shared modules so the build links only the frameworks your app uses. Configure OS permissions and entitlements under `native.app` in `one.config.ts`.
@@ -287,7 +287,7 @@ Parameters and return values must be serializable (`structuredClone`), and the b
 
 ## Over-the-air updates
 
-Publish signed updates for iOS release builds from your static host or CDN. One matches the runtime version and bundle ID, verifies the signed manifest and downloads the asset for the installed binary. Pass the binary’s module contract to keep unchanged modules compiled. Native changes require a new binary and runtime version. See the [Over-the-air updates guide](/docs/guides-ota-updates) and the [Updates API reference](/native/updates).
+Publish signed updates for iOS and Android release builds from your static host or CDN. One matches the runtime version and the bundle ID (Android: the application ID), verifies the signed manifest and downloads the asset for the installed binary. On iOS, pass the binary’s module contract to keep unchanged modules compiled; Android updates are always whole-app updates. Native changes require a new binary and runtime version. See the [Over-the-air updates guide](/docs/guides-ota-updates) and the [Updates API reference](/native/updates).
 
 ## Build targets
 
