@@ -79,7 +79,7 @@ const swiftUIHostedProps: Readonly<Record<string, readonly SwiftUIProp[]>> = {
     ...split,
   ],
   OneNativeArrangementSlot: [['placement', 'string'], ...split],
-  OneNativeUIKitHost: [['viewId', 'number']],
+  OneNativeUIKitHost: [['viewId', 'number'], ['measureRevision', 'number']],
   OneNativeContent: [
     ['contentId', 'number'],
     ['sourceId', 'number'],
