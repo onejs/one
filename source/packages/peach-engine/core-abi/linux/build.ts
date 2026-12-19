@@ -47,7 +47,7 @@ const coreOutput = join(output, 'core')
 const skia = process.env.PEACH_CLOSURE_SKIA ?? nativeSkiaTree().skia
 const libraries = process.env.PEACH_CLOSURE_LIBS ?? nativeSkiaLibraries('host')
 function run(command: string, args: string[], env = process.env) {
-  execFileSync(command, args, { stdio: 'inherit', env })
+  execFileSync(command, args, { stdio: 'inherit', env, windowsHide: true })
 }
 
 mkdirSync(output, { recursive: true })

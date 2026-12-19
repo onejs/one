@@ -1,5 +1,6 @@
 import { existsSync, statSync } from 'node:fs'
-import { dirname, relative, resolve, sep } from 'node:path'
+import { dirname, relative, resolve } from 'node:path'
+import { posixSeparators } from '@one/host-paths'
 import { oxcErrorText, parseSync, Visitor } from './oxc'
 import { SourceEdits } from './sourceEdits'
 import { composeSourceMaps } from './sourceMap'
@@ -245,7 +246,7 @@ export function importMetaGlob(root: string, tsConfigPaths = true): CompilerPlug
                 (input.startsWith('/')
                   ? resolve(root, `.${input}`)
                   : resolve(baseDir, input))
-              return `${negative ? '!' : ''}${result.split(sep).join('/')}`
+              return `${negative ? '!' : ''}${posixSeparators(result)}`
             })
             const exhaustive = options.exhaustive === true
             const exclusions = absolute
@@ -264,7 +265,7 @@ export function importMetaGlob(root: string, tsConfigPaths = true): CompilerPlug
               if (pattern.startsWith('!')) continue
               const directory = globBase(pattern)
               watchDirectories.add(directory)
-              const globPattern = relative(directory, pattern).split(sep).join('/')
+              const globPattern = posixSeparators(relative(directory, pattern))
               const glob =
                 options.caseSensitive === false
                   ? insensitivePattern(globPattern)
@@ -303,11 +304,11 @@ export function importMetaGlob(root: string, tsConfigPaths = true): CompilerPlug
             const onlyKeys = /\bObject\.keys\(\s*$/.test(source.slice(0, node.start))
             const props = files.map((file, index) => {
               const keyBase = base ? baseDir : relativeKeys ? importerDir : root
-              let key = relative(keyBase, file).split(sep).join('/')
+              let key = posixSeparators(relative(keyBase, file))
               if (!key.startsWith('../'))
                 key = `${!base && !relativeKeys ? '/' : './'}${key}`
               if (onlyKeys) return `${JSON.stringify(key)}:0`
-              let specifier = relative(importerDir, file).split(sep).join('/')
+              let specifier = posixSeparators(relative(importerDir, file))
               if (!specifier.startsWith('../')) specifier = `./${specifier}`
               specifier += query
               const requested =

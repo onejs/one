@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
-import { relative, sep } from 'node:path'
+import { relative } from 'node:path'
+import { posixSeparators } from '@one/host-paths'
 import { frameworkModule } from './frameworkFiles'
 import { parseSync, Visitor, type ModuleExportName, type Program } from './oxc'
 import { SourceEdits } from './sourceEdits'
@@ -12,8 +13,6 @@ export const UNIVERSAL_ID = LOADER_JSX_PREFIX + 'universal'
 export const LOADER_JSX_MODULE = frameworkModule('packages/one-v3/src/router/loaderJSX')
 
 const USE_CLIENT_RE = /(['"])use client\1/
-
-const toPosix = (path: string) => path.split(sep).join('/')
 
 function hasUseClientDirective(program: Program): boolean {
   for (const node of program.body) {
@@ -72,7 +71,7 @@ export function transformUseClient(code: string, id: string, root: string) {
   const exports = collectClientExports(parsed.program)
   if (!exports.length) return
 
-  const path = toPosix(relative(root, id))
+  const path = posixSeparators(relative(root, id))
   const s = new SourceEdits(code)
   const tags = exports
     .map(
@@ -167,11 +166,11 @@ export async function collectLoaderJSXRegistrationImports(
       const resolved = await resolve(source, importer)
       if (!resolved || resolved.external) continue
       if (/node_modules/.test(resolved.id)) {
-        usesLink ||= usesOnePackage(toPosix(resolved.id))
+        usesLink ||= usesOnePackage(posixSeparators(resolved.id))
         continue
       }
       const file = resolved.id.split('?')[0]!
-      const posixFile = toPosix(file)
+      const posixFile = posixSeparators(file)
       if (posixFile.includes('/packages/one-v3/')) continue
       if (seen.has(file)) continue
       seen.add(file)

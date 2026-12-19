@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { dirname, isAbsolute, relative } from 'node:path'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { leavesFolder, posixSeparators } from '@one/host-paths'
 import type { NativeAotGraph, NativeAotModule } from '@one/native-engine/types'
 
 const frameworkRoot = frameworkFile('.')
@@ -55,20 +56,28 @@ function portable(root: string, output: string, workspace: string, text: string)
     .reduce((result, [place, name]) => result.replaceAll(place, name), text)
 }
 
+const packageBoundary = '/node_modules/'
+
+// `file` relative to `directory` in its `/` form, where it lies inside it
+function inside(directory: string, file: string) {
+  const path = posixSeparators(relative(directory, file))
+  if (!leavesFolder(path)) return path
+}
+
 // keys stay the same between the machine that builds the app and the one that
 // publishes its update
 function moduleKey(root: string, output: string, workspace: string, file: string) {
   if (!isAbsolute(file)) return portable(root, output, workspace, file)
-  const generated = relative(output, file)
-  if (!generated.startsWith('../')) return 'gen:' + generated
-  const packageBoundary = '/node_modules/'
-  const installed = file.indexOf(packageBoundary)
-  if (installed !== -1) return 'package:' + file.slice(installed + packageBoundary.length)
-  const application = relative(root, file)
-  if (!application.startsWith('../')) return 'app:' + application
-  const framework = relative(frameworkRoot, file)
-  if (!framework.startsWith('../')) return 'one:' + framework
-  return 'workspace:' + relative(workspace, file)
+  const generated = inside(output, file)
+  if (generated !== undefined) return 'gen:' + generated
+  const path = posixSeparators(file)
+  const installed = path.indexOf(packageBoundary)
+  if (installed !== -1) return 'package:' + path.slice(installed + packageBoundary.length)
+  const application = inside(root, file)
+  if (application !== undefined) return 'app:' + application
+  const framework = inside(frameworkRoot, file)
+  if (framework !== undefined) return 'one:' + framework
+  return 'workspace:' + posixSeparators(relative(workspace, file))
 }
 
 // the directory holding the app and every source module outside it, which both
@@ -78,12 +87,13 @@ function sharedRoot(root: string, output: string, ids: readonly string[]) {
   for (const id of ids) {
     if (
       !isAbsolute(id) ||
-      id.includes('/node_modules/') ||
-      !relative(output, id).startsWith('../') ||
-      !relative(frameworkRoot, id).startsWith('../')
+      posixSeparators(id).includes(packageBoundary) ||
+      inside(output, id) !== undefined ||
+      inside(frameworkRoot, id) !== undefined
     )
       continue
-    while (relative(shared, id).startsWith('../')) shared = dirname(shared)
+    while (inside(shared, id) === undefined && dirname(shared) !== shared)
+      shared = dirname(shared)
   }
   return shared
 }

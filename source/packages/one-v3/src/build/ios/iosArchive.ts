@@ -6,7 +6,7 @@ import { writePlist } from './iosAppShell'
 import { iosBundleImages, missingIOSPurposeStrings } from './iosPurposeStrings'
 
 function run(command: string, args: string[]) {
-  return execFileSync(command, args, { encoding: 'utf8' }).trim()
+  return execFileSync(command, args, { encoding: 'utf8', windowsHide: true }).trim()
 }
 
 function readInfo(plist: string, key: string) {

@@ -25,11 +25,11 @@ type LinuxHostLink = {
 }
 
 function run(command: string, args: string[]) {
-  execFileSync(command, args, { stdio: 'inherit' })
+  execFileSync(command, args, { stdio: 'inherit', windowsHide: true })
 }
 
 async function runAsync(command: string, args: string[]) {
-  const child = spawn(command, args, { stdio: 'inherit' })
+  const child = spawn(command, args, { stdio: 'inherit', windowsHide: true })
   const status = await new Promise<number | null>((resolveExit, reject) => {
     child.on('error', reject)
     child.on('close', resolveExit)
@@ -38,7 +38,7 @@ async function runAsync(command: string, args: string[]) {
 }
 
 function pkgConfig(...args: string[]) {
-  return execFileSync('pkg-config', args, { encoding: 'utf8' }).trim()
+  return execFileSync('pkg-config', args, { encoding: 'utf8', windowsHide: true }).trim()
 }
 
 export async function linkLinuxHost({
@@ -134,7 +134,10 @@ export async function linkLinuxHost({
     output,
     repo,
     compiler,
-    version: execFileSync(compiler, ['--version'], { encoding: 'utf8' }).trim(),
+    version: execFileSync(compiler, ['--version'], {
+      encoding: 'utf8',
+      windowsHide: true,
+    }).trim(),
     mode: 'linux-host',
     portablePrefixes: [
       [skia, '<skia>'],

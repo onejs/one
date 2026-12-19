@@ -22,6 +22,7 @@ export async function posthogIOSModule({
 }) {
   const swiftVersion = execFileSync('xcrun', ['swiftc', '--version'], {
     encoding: 'utf8',
+    windowsHide: true,
   })
   const key = createHash('sha256')
     .update(revision)
@@ -49,7 +50,7 @@ export async function posthogIOSModule({
           throw new Error('PostHog iOS source checksum mismatch')
         const staging = mkdtempSync(join(directory, 'source-'))
         try {
-          execFileSync('tar', ['-xz', '-C', staging], { input: bytes })
+          execFileSync('tar', ['-xz', '-C', staging], { input: bytes, windowsHide: true })
           renameSync(join(staging, 'posthog-ios-' + revision), source)
         } finally {
           rmSync(staging, { recursive: true, force: true })
@@ -75,9 +76,11 @@ export async function posthogIOSModule({
       ]
       execFileSync('env', [...swift, '--target', 'PostHog', '--jobs', String(jobs)], {
         stdio: 'inherit',
+        windowsHide: true,
       })
       const products = execFileSync('env', [...swift, '--show-bin-path'], {
         encoding: 'utf8',
+        windowsHide: true,
       }).trim()
       const architecture = target.replace(/ios[\d.]+/, 'ios')
       return {

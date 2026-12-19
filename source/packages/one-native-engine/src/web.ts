@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { bunExecutable } from '@one/bundler/bun-process'
 import { clientTreeShake } from '@one/bundler/client-tree-shake'
 import { createDevSsr, developmentCacheKey } from '@one/bundler/dev-ssr'
@@ -21,6 +21,7 @@ import { createWebCss } from '@one/bundler/web-css'
 import { createWebEntry } from '@one/bundler/web-entry'
 import { webEnvironment } from '@one/bundler/web-environment'
 import { webPlatform } from '@one/bundler/web-platform'
+import { leavesFolder } from '@one/host-paths'
 import { file, serve, type ServerWebSocket } from 'bun'
 import { webSsrCssPath } from './client'
 import { createWebDevtools } from './devtools'
@@ -272,7 +273,7 @@ export async function createWebDevServer(options: {
         if (pathname) {
           const path = resolve(publicRoot, `.${pathname}`)
           const offset = relative(publicRoot, path)
-          if (offset !== '..' && !offset.startsWith(`..${sep}`) && !isAbsolute(offset)) {
+          if (!leavesFolder(offset)) {
             const asset = file(path)
             if (await asset.exists()) return new Response(asset)
           }

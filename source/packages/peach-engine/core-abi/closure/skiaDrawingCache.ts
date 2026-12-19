@@ -39,6 +39,7 @@ export function skiaDrawingCache(
       env,
       encoding: 'utf8',
       maxBuffer: 32 << 20,
+      windowsHide: true,
     })
   const recipe = createHash('sha256')
     .update(

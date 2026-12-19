@@ -4,6 +4,7 @@ import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveContainedFile } from '@one/bundler/file-assets'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { posixSeparators } from '@one/host-paths'
 import { jsonObject } from './json'
 
 type JsonRpcId = string | number | null
@@ -39,21 +40,21 @@ function resolveDocsDir(root: string, releaseRoot?: URL): string | null {
   return null
 }
 
-function summarizeDoc(
+export function summarizeDoc(
   markdown: string,
   slug: string,
 ): { title: string; summary: string } {
-  const front = /^---\n([\s\S]*?)\n---\n/.exec(markdown)
+  const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(markdown)
   const field = (key: string) =>
     front?.[1]
-      .split('\n')
+      .split(/\r?\n/)
       .find((line) => line.startsWith(`${key}:`))
       ?.slice(key.length + 1)
       .trim()
       .replace(/^"(.*)"$/, '$1')
   const lines = markdown
     .slice(front?.[0].length ?? 0)
-    .split('\n')
+    .split(/\r?\n/)
     .map((line) => line.trim())
   const heading = lines.find((line) => line.startsWith('# '))
   const title = field('title') ?? (heading ? heading.slice(2).trim() : slug)
@@ -69,14 +70,15 @@ function summarizeDoc(
   return { title, summary: (field('description') ?? paragraph ?? '').slice(0, 200) }
 }
 
-async function listDocs(docsDir: string | null): Promise<DocEntry[]> {
+// a doc's slug names its folders with `/` on every host
+export async function listDocs(docsDir: string | null): Promise<DocEntry[]> {
   if (!docsDir) return []
   const base = await realpath(docsDir)
   const files = (await readdir(base, { recursive: true, withFileTypes: true }))
     .filter(
       (entry) => entry.name.endsWith('.md') && (entry.isFile() || entry.isSymbolicLink()),
     )
-    .map((entry) => relative(base, join(entry.parentPath, entry.name)))
+    .map((entry) => posixSeparators(relative(base, join(entry.parentPath, entry.name))))
     .sort((a, b) => (a === 'README.md' ? -1 : b === 'README.md' ? 1 : a.localeCompare(b)))
   const entries: DocEntry[] = []
   for (const file of files) {

@@ -13,6 +13,11 @@ import {
   oneErrorMessage,
   parseOneArguments,
 } from '../../one-v3/src/cli/cliArguments'
+import {
+  requireAndroidCompilerHost,
+  requireLinuxReleaseHost,
+  requireWindowsReleaseHost,
+} from './nativeHosts'
 import type { StandaloneCli } from './cliUpgrade'
 import type { NativeDevTarget } from './devTarget'
 
@@ -326,12 +331,7 @@ async function runCommand(
       : undefined
   if (target !== undefined && !devTarget) throw new Error(oneCommandUsage('dev'))
   const androidDev = devTarget === 'android'
-  if (
-    androidDev &&
-    !(process.platform === 'linux' && process.arch === 'x64') &&
-    !(process.platform === 'darwin' && process.arch === 'arm64')
-  )
-    throw new Error('Android development requires Linux x86_64 or an Apple Silicon Mac')
+  if (androidDev) requireAndroidCompilerHost()
   if (
     devTarget &&
     !androidDev &&
@@ -343,6 +343,7 @@ async function runCommand(
     !Bun.spawnSync(['xcrun', '--find', 'simctl'], {
       stdout: 'ignore',
       stderr: 'ignore',
+      windowsHide: true,
     }).success
   )
     throw new Error('Install Xcode and select it in Xcode Settings under Locations')
@@ -368,13 +369,8 @@ async function runCommand(
     !devTarget
   ) {
     const { target, runtime, outdir } = values
-    const {
-      isNativeBuildTarget,
-      nativeBuildPackages,
-      requireLinuxReleaseHost,
-      requireWindowsReleaseHost,
-      runNativeBuild,
-    } = await import('./nativeRelease')
+    const { isNativeBuildTarget, nativeBuildPackages, runNativeBuild } =
+      await import('./nativeRelease')
     if (command !== 'build' || !isNativeBuildTarget(target))
       throw new Error(oneCommandUsage('build'))
     const android = target === 'android' || target === 'android-x86_64'

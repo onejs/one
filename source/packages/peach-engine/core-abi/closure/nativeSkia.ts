@@ -14,8 +14,9 @@ import {
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { posixSeparators } from '@one/host-paths'
 import { nativeSkiaSourcesSha256 } from '../../scripts/canvaskit-manifest.ts'
-import { androidSdk } from '../android/sdk.ts'
+import { androidNdkVersion, androidSdk } from '../android/sdk.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const engine = resolve(here, '../..')
@@ -136,7 +137,7 @@ export function prepareNativeSkiaSource(source: ReturnType<typeof nativeSkiaTree
       source.root,
       ...(source.dawnPatch ? [source.dawnPatch] : []),
     ],
-    { stdio: 'inherit' },
+    { stdio: 'inherit', windowsHide: true },
   )
   if (prepared.error) throw prepared.error
   if (prepared.status !== 0) process.exit(prepared.status ?? 1)
@@ -163,7 +164,7 @@ export function nativeSkiaEngineHeaders() {
       'skia/modules',
       ':(exclude)skia/modules/canvaskit',
     ],
-    { encoding: 'utf8' },
+    { encoding: 'utf8', windowsHide: true },
   )
   if (found.status !== 0 && found.status !== 1) throw new Error(found.stderr.trim())
   const pending = found.stdout
@@ -228,9 +229,8 @@ export function nativeSkiaLibraries(target: string) {
   )
 }
 
-// the ndk the android toolchain installer pins (scripts/ops/beast/android-toolchain.sh)
 function androidNdk(sdk = androidSdk()) {
-  return join(sdk, 'ndk/27.1.12297006')
+  return join(sdk, 'ndk', androidNdkVersion)
 }
 
 export function nativeSkiaAndroidNdk(libraries: string) {
@@ -241,6 +241,12 @@ export function nativeSkiaAndroidNdk(libraries: string) {
   if (!ndk)
     throw new Error(`native Skia inputs in ${libraries} do not name an Android NDK`)
   return ndk
+}
+
+// gn reads a Windows toolchain folder in its `/` form, without the separator Visual Studio's
+// environment ends some of them with
+function windowsFolder(folder: string | undefined) {
+  return folder === undefined ? undefined : posixSeparators(folder).replace(/\/$/, '')
 }
 
 export function nativeSkiaArguments(target: string, includeDirs: string[], sdk?: string) {
@@ -304,10 +310,10 @@ export function nativeSkiaArguments(target: string, includeDirs: string[], sdk?:
       ? {
           target_os: 'win',
           target_cpu: 'x64',
-          clang_win: process.env.PEACH_WINDOWS_LLVM?.replaceAll('\\', '/'),
-          win_vc: process.env.VCINSTALLDIR?.replaceAll('\\', '/').replace(/\/$/, ''),
-          win_sdk: process.env.WindowsSdkDir?.replaceAll('\\', '/').replace(/\/$/, ''),
-          win_sdk_version: process.env.WindowsSDKVersion?.replace(/[\\/]$/, ''),
+          clang_win: windowsFolder(process.env.PEACH_WINDOWS_LLVM),
+          win_vc: windowsFolder(process.env.VCINSTALLDIR),
+          win_sdk: windowsFolder(process.env.WindowsSdkDir),
+          win_sdk_version: windowsFolder(process.env.WindowsSDKVersion),
           win_toolchain_version: process.env.VCToolsVersion?.trim(),
           dawn_enable_d3d11: false,
           dawn_enable_d3d12: true,
@@ -320,7 +326,7 @@ export function nativeSkiaArguments(target: string, includeDirs: string[], sdk?:
     // the closure adapter supplies the emscripten header the patched graphite sources include;
     // remap build-machine prefixes so shipped native binaries contain no local home/builder paths
     extra_cflags: [
-      ...includeDirs.map((directory) => '-I' + directory.replaceAll('\\', '/')),
+      ...includeDirs.map((directory) => '-I' + posixSeparators(directory)),
       ...(process.platform !== 'win32'
         ? [
             `-ffile-prefix-map=${nativeSkiaTree(target).root}=/build/skia`,

@@ -1,4 +1,5 @@
 import {
+  execFile,
   spawn,
   spawnSync,
   type ChildProcess,
@@ -17,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Duplex } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { readProcessTable } from './process-table.ts'
+import { readProcessTable, windowsProcessLines } from './process-table.ts'
 
 const GRACEFUL_TIMEOUT_MS = 3_000
 const FORCED_EXIT_TIMEOUT_MS = 1_000
@@ -105,6 +106,7 @@ export function spawnOwnedProcessGroup(
       ...launch,
       detached: true,
       stdio: output ? ['pipe', ...output] : ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
     },
   )
   ownedProcessGroups.add(child)
@@ -123,7 +125,6 @@ export function spawnOwnedProcessGroup(
   return child
 }
 
-// keep this self-contained: the detached browser host embeds its source.
 export function listProcessChildren(parents: number[], timeoutMs = 10_000): number[] {
   if (parents.some((pid) => !Number.isInteger(pid) || pid <= 1))
     throw new Error('process inspection requires valid parent pids')
@@ -153,12 +154,19 @@ export function listProcessChildren(parents: number[], timeoutMs = 10_000): numb
       }
     }
     children = lists.join(' ')
+  } else if (process.platform === 'win32') {
+    children = windowsProcessLines(
+      parents.map((pid) => `ParentProcessId=${pid}`).join(' OR '),
+      '$_.ProcessId',
+      Math.max(1, deadline - Date.now()),
+    ).join(' ')
   } else {
     const result = spawnSync('pgrep', ['-P', parents.join(',')], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: Math.max(1, timeoutMs),
       killSignal: 'SIGKILL',
+      windowsHide: true,
     })
     if (result.error || (result.status !== 0 && result.status !== 1)) {
       throw new Error(
@@ -226,6 +234,7 @@ async function protectProcessFreeze(rootPid: number) {
       // the launcher exits before capture, reparenting the guard outside any
       // nested target tree. fd 3 survives that exit, unlike child.stdin.
       stdio: ['ignore', 'pipe', 'ignore', 'pipe'],
+      windowsHide: true,
     },
   )
   let guardClosed = false
@@ -345,6 +354,7 @@ export function killOrphanedProcessGroup(pgid: number, memberPid: number): boole
       stdio: 'ignore',
       timeout: FORCED_EXIT_TIMEOUT_MS,
       killSignal: 'SIGKILL',
+      windowsHide: true,
     }).status === 0
   )
 }
@@ -361,6 +371,27 @@ async function waitForExit(
     await sleep(50)
   }
   return gone()
+}
+
+// Windows has no process groups to signal: taskkill /T ends a process and every process it started
+const taskkillTree = (pid: number) => ['/PID', String(pid), '/T', '/F']
+
+export async function terminateProcessTree(child: ChildProcess): Promise<void> {
+  if (process.platform !== 'win32') return terminateProcessGroup(child, 'SIGKILL', 0)
+  const pid = child.pid
+  if (pid === undefined || child.exitCode !== null || child.signalCode !== null) return
+  await new Promise<void>((resolve, reject) =>
+    execFile('taskkill', taskkillTree(pid), { windowsHide: true }, (error) =>
+      error && child.exitCode === null && child.signalCode === null
+        ? reject(error)
+        : resolve(),
+    ),
+  )
+}
+
+// the synchronous form, for a `process.on('exit')` sweep
+export function terminateProcessTreeSync(pid: number) {
+  spawnSync('taskkill', taskkillTree(pid), { stdio: 'ignore', windowsHide: true })
 }
 
 /**

@@ -102,6 +102,7 @@ function swiftCompilerVersion(sdk: string) {
   if (version === undefined) {
     const probe = spawnSync('xcrun', ['--sdk', sdk, 'swiftc', '--version'], {
       encoding: 'utf8',
+      windowsHide: true,
     })
     if (probe.status !== 0) throw new Error(probe.stderr)
     version = probe.stdout

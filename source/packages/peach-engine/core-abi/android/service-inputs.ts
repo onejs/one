@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { storedModule } from '../build/store'
-import { androidServicesGradle } from './nitro-packages'
+import { androidServicesGradle } from './gradle'
 
 // the host libraries with the Maven libraries of the services an app links
 export async function androidServiceLibraries(
@@ -49,9 +49,11 @@ tasks.register('stageServices', Sync) {
         "rootProject.name = 'one-android-services'\n",
       )
       writeFileSync(join(directory, 'build.gradle'), project)
+      const [java, ...gradle] = await androidServicesGradle()
       execFileSync(
-        await androidServicesGradle(),
+        java,
         [
+          ...gradle,
           '--no-daemon',
           '--max-workers',
           process.env.TM_EXEC_CPU_CORES ?? '8',
@@ -59,7 +61,7 @@ tasks.register('stageServices', Sync) {
           directory,
           'stageServices',
         ],
-        { stdio: 'inherit' },
+        { stdio: 'inherit', windowsHide: true },
       )
       return {
         files: readdirSync(join(directory, 'runtime'))

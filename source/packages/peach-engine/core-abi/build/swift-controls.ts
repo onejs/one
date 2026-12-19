@@ -32,6 +32,7 @@ function swiftUIDependencies(objects: readonly string[]) {
   const output = execFileSync('xcrun', ['nm', '-P', '-g', ...objects], {
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
+    windowsHide: true,
   })
   let object = ''
   for (const line of output.split('\n')) {

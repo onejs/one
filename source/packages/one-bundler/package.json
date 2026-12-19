@@ -65,6 +65,7 @@
     "./oxc": "./src/oxc.ts"
   },
   "dependencies": {
+    "@one/host-paths": "workspace:*",
     "@one/route-manifest": "workspace:*",
     "tinyest-for-wgsl": "0.4.3"
   },

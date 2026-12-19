@@ -24,7 +24,7 @@ export function notarizeMacDmg(
       '--issuer',
       key.issuer,
     ],
-    { encoding: 'utf8' },
+    { encoding: 'utf8', windowsHide: true },
   )
   const result: unknown = JSON.parse(receipt)
   if (
@@ -37,8 +37,14 @@ export function notarizeMacDmg(
     throw new Error('Apple did not accept the notarization submission')
   }
   // runner-toolchain-platform: darwin
-  execFileSync('xcrun', ['stapler', 'staple', image], { stdio: 'inherit' })
+  execFileSync('xcrun', ['stapler', 'staple', image], {
+    stdio: 'inherit',
+    windowsHide: true,
+  })
   // runner-toolchain-platform: darwin
-  execFileSync('xcrun', ['stapler', 'validate', image], { stdio: 'inherit' })
+  execFileSync('xcrun', ['stapler', 'validate', image], {
+    stdio: 'inherit',
+    windowsHide: true,
+  })
   return receipt
 }

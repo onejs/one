@@ -65,6 +65,7 @@ export type DiffLine = {
   oldLine?: number
   newLine?: number
   spans?: DiffSpan[]
+  noNewlineAtEnd?: true
 }
 
 export type DiffHunk = {

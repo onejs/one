@@ -26,13 +26,18 @@ export const capture = (args: string[], cwd?: string) =>
     cwd,
     encoding: 'utf8',
     maxBuffer: 128 * 1024 * 1024,
+    windowsHide: true,
   })
 export const run = (args: string[], cwd?: string) => {
-  execFileSync(args[0], args.slice(1), { cwd, stdio: 'inherit' })
+  execFileSync(args[0], args.slice(1), { cwd, stdio: 'inherit', windowsHide: true })
 }
 export function runAsync(args: string[], cwd?: string): Promise<void> {
   return new Promise((done, fail) => {
-    const child = spawn(args[0], args.slice(1), { cwd, stdio: 'inherit' })
+    const child = spawn(args[0], args.slice(1), {
+      cwd,
+      stdio: 'inherit',
+      windowsHide: true,
+    })
     child.once('error', fail)
     child.once('exit', (code, signal) => {
       if (code === 0) done()

@@ -30,11 +30,17 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { extname, join, posix, relative, resolve } from 'node:path'
+import { leavesFolder, posixSeparators } from '@one/host-paths'
 import { parseSync, Visitor } from 'oxc-parser'
 import { isRecord } from '../../src/helpers/objectGuards'
 import type { Metafile, OutputFile } from 'esbuild'
 
 const REPO = resolve(import.meta.dir, '../..')
+
+// receipts name inputs and outputs in their `/` form, whatever host wrote them
+function repoPath(path: string) {
+  return posixSeparators(relative(REPO, resolve(path)))
+}
 
 // bind public output bytes to the actual contributing input graph.
 export function publicOriginReceipt(
@@ -48,11 +54,11 @@ export function publicOriginReceipt(
   function origin(metafilePath: string): string {
     // esbuild names an import that carries attributes `<path> with { type: 'json' }`.
     const path = metafilePath.replace(/ with \{.*\}$/, '')
-    const declared = relative(REPO, resolve(path))
+    const declared = repoPath(path)
     if (declared.startsWith('packages/peach-engine/'))
       throw new Error(`[private-package-leak] bundled private engine input: ${declared}`)
-    const input = relative(REPO, realpathSync(resolve(path)))
-    if (input === '..' || input.startsWith('../'))
+    const input = repoPath(realpathSync(resolve(path)))
+    if (leavesFolder(input))
       throw new Error(`bundle input is outside the selected source tree: ${path}`)
     return input
   }
@@ -76,7 +82,7 @@ export function publicOriginReceipt(
         rejected.add(input)
       }
     }
-    outputs[relative(outputRoot, file.path)] = {
+    outputs[posixSeparators(relative(outputRoot, file.path))] = {
       sha256: createHash('sha256').update(file.contents).digest('hex'),
       inputs,
     }
@@ -87,14 +93,12 @@ export function publicOriginReceipt(
       if (visited.has(input)) return input
       visited.add(input)
       const importers = Object.entries(metafile.inputs).filter(([, record]) =>
-        record.imports.some((edge) => relative(REPO, resolve(edge.path)) === input),
+        record.imports.some((edge) => repoPath(edge.path) === input),
       )
       return (
         input +
         (importers.length
-          ? ' <- [' +
-            importers.map(([path]) => parents(relative(REPO, resolve(path)))).join(', ') +
-            ']'
+          ? ' <- [' + importers.map(([path]) => parents(repoPath(path))).join(', ') + ']'
           : '')
       )
     }
@@ -264,7 +268,9 @@ export function findPrivatePackageLeaks(
         )
           throw new Error(`private engine origin in ${file}`)
         const target = resolve(base, file)
-        if (!target.startsWith(base + '/')) throw new Error(`invalid output path ${file}`)
+        const inside = posixSeparators(relative(base, target))
+        if (!inside || leavesFolder(inside))
+          throw new Error(`invalid output path ${file}`)
         const hashes = certified.get(target) ?? new Set<string>()
         hashes.add(record.sha256)
         certified.set(target, hashes)

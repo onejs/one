@@ -12,7 +12,9 @@ export async function bundleMetalLibraries(
   packPath = join(import.meta.dir, 'dawn-metal-shaders.json.br'),
 ) {
   const pack = await readFile(packPath)
-  const compiler = execFileSync('xcrun', ['--sdk', sdk, 'metal', '--version'])
+  const compiler = execFileSync('xcrun', ['--sdk', sdk, 'metal', '--version'], {
+    windowsHide: true,
+  })
   const target = {
     iphonesimulator: 'air64-apple-ios26.0-simulator',
     iphoneos: 'air64-apple-ios26.0',
@@ -46,7 +48,7 @@ export async function bundleMetalLibraries(
             await writeFile(input, source)
             const compiler = Bun.spawn(
               ['xcrun', ...options, input, '-o', join(libraries, name + '.metallib')],
-              { stdout: 'inherit', stderr: 'inherit' },
+              { stdout: 'inherit', stderr: 'inherit', windowsHide: true },
             )
             if (await compiler.exited)
               throw new Error(`Metal compilation failed for ${hash}`)

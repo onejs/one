@@ -2,12 +2,14 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { terminateProcessGroup } from '../../packages/one-native-engine/src/process-group.ts'
+import { terminateProcessTree } from '../../packages/one-native-engine/src/process-group.ts'
 
-// a kernel flock on a persistent file, held by a perl child until
-// this side closes its stdin. the kernel drops it when the holder dies, so no
-// pid, staleness or unlink protocol exists; never unlink the file, because a
-// waiter holding the old inode would then share the lock with a new one.
+type LockMode = 'wait' | 'try' | 'shared'
+
+// a kernel lock on a persistent file, held by a child until this side closes its
+// stdin. the kernel drops it when the holder dies, so no pid, staleness or unlink
+// protocol exists; never unlink the file, because a waiter holding the old inode
+// would then share the lock with a new one.
 const LOCK_PERL = `
 use Fcntl qw(LOCK_EX LOCK_NB LOCK_SH);
 my ($file, $mode) = @ARGV;
@@ -22,14 +24,55 @@ print "ready\\n";
 sysread STDIN, my $buf, 1;
 `
 
-async function acquire(
-  file: string,
-  mode: 'wait' | 'try' | 'shared',
-  startTimeoutMs?: number,
-) {
+// Windows has neither flock nor perl: a handle that shares the file with no other
+// holder is its exclusive lock, and one that shares reading and writing its shared
+// lock. a sharing (32) or lock (33) violation means another holder has it.
+const LOCK_POWERSHELL = `
+$ErrorActionPreference = 'Stop'
+$file = $env:ONE_KERNEL_LOCK_FILE
+$mode = $env:ONE_KERNEL_LOCK_MODE
+$share = if ($mode -eq 'shared') { 'ReadWrite' } else { 'None' }
+while ($true) {
+  try {
+    $lock = [IO.File]::Open($file, 'OpenOrCreate', 'ReadWrite', $share)
+    break
+  } catch {
+    $cause = $_.Exception.GetBaseException()
+    if (-not ($cause -is [IO.IOException]) -or ($cause.HResult -band 0xFFFF) -notin 32, 33) {
+      throw
+    }
+    if ($mode -eq 'try') { [Console]::Out.Write("busy\`n"); exit 0 }
+    Start-Sleep -Milliseconds 50
+  }
+}
+[Console]::Out.Write("ready\`n")
+[void][Console]::In.Read()
+`
+
+// the program that holds a lock on this host, with what it reads the lock from
+export function lockHolder(file: string, mode: LockMode, platform: NodeJS.Platform) {
+  return platform === 'win32'
+    ? {
+        command: 'powershell.exe',
+        args: [
+          '-NoLogo',
+          '-NoProfile',
+          '-NonInteractive',
+          '-EncodedCommand',
+          Buffer.from(LOCK_POWERSHELL, 'utf16le').toString('base64'),
+        ],
+        env: { ONE_KERNEL_LOCK_FILE: file, ONE_KERNEL_LOCK_MODE: mode },
+      }
+    : { command: 'perl', args: ['-e', LOCK_PERL, file, mode], env: {} }
+}
+
+async function acquire(file: string, mode: LockMode, startTimeoutMs?: number) {
   mkdirSync(dirname(file), { recursive: true })
-  const child = spawn('perl', ['-e', LOCK_PERL, file, mode], {
+  const holder = lockHolder(file, mode, process.platform)
+  const child = spawn(holder.command, holder.args, {
+    env: { ...process.env, ...holder.env },
     stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
   })
   let stderr = ''
   child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()))
@@ -43,7 +86,7 @@ async function acquire(
         : setTimeout(() => {
             stopping = true
             const message = `lock ${file} did not start${stderr ? `: ${stderr.trim()}` : ''}`
-            terminateProcessGroup(child, 'SIGKILL').then(
+            terminateProcessTree(child).then(
               () => reject(new Error(message)),
               (error: unknown) =>
                 reject(
@@ -145,14 +188,17 @@ export function tryHoldKernelLockSync(file: string): (() => void) | undefined {
 function holdKernelLockSyncMode(
   file: string,
   timeoutMs: number,
-  mode: 'wait' | 'try',
+  mode: Exclude<LockMode, 'shared'>,
 ): (() => void) | undefined {
   mkdirSync(dirname(file), { recursive: true })
   const ready = `${file}.${randomUUID()}.ready`
   const out = openSync(ready, 'w+')
   rmSync(ready)
-  const child = spawn('perl', ['-e', LOCK_PERL, file, mode], {
+  const holder = lockHolder(file, mode, process.platform)
+  const child = spawn(holder.command, holder.args, {
+    env: { ...process.env, ...holder.env },
     stdio: ['pipe', out, 'ignore'],
+    windowsHide: true,
   })
   const release = () => {
     child.kill('SIGKILL')

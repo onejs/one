@@ -47,6 +47,7 @@ export function linuxTarget(config: NativeOptions) {
           },
           stdout: Bun.file(log),
           stderr: Bun.file(log),
+          windowsHide: true,
         })
         let closed = false
         const close = async () => {

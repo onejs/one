@@ -38,6 +38,7 @@ import {
   upstreamManifests,
   upstreamUnits,
 } from '../../scripts/canvaskit-upstream'
+import { androidClang, androidNdkToolchain } from '../android/sdk'
 import {
   checkDeferredFrameworkBindings,
   linkDeferredAppleFramework,
@@ -160,10 +161,10 @@ const sdk = mode === 'ios' ? 'iphoneos' : 'iphonesimulator'
 const sdkPath = ios
   ? spawnSync('xcrun', ['--sdk', sdk, '--show-sdk-path'], {
       encoding: 'utf8',
+      windowsHide: true,
     }).stdout.trim()
   : ''
 const androidArch = mode === 'android-x86_64' ? 'x86_64' : 'aarch64'
-const androidTriple = `${androidArch}-linux-android`
 const wasm = mode === 'wasm' || mode === 'webgpu'
 const webgpu = mode === 'webgpu'
 const port = process.env.PEACH_CLOSURE_WEBGPU_PORT ?? ''
@@ -634,11 +635,8 @@ if (!wasm) {
     )
 }
 const ndk = android ? nativeSkiaAndroidNdk(libraries) : ''
-const ndkSysroot = join(
-  ndk,
-  'toolchains/llvm/prebuilt',
-  process.platform === 'darwin' ? 'darwin-x86_64' : 'linux-x86_64',
-)
+const ndkSysroot = androidNdkToolchain(ndk)
+const ndkClang = androidClang(ndk, androidArch)
 copyFileSync(
   join(native, 'core/style/peach_core_closure_fields.h'),
   join(output, 'peach_core_closure_fields.h'),
@@ -650,7 +648,7 @@ if (!light) {
 }
 
 function run(command: string, args: string[], env = process.env) {
-  const result = spawnSync(command, args, { stdio: 'inherit', env })
+  const result = spawnSync(command, args, { stdio: 'inherit', env, windowsHide: true })
   if (result.error) throw result.error
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
@@ -922,10 +920,11 @@ const [compiler, ...compilerArgs] =
           `arm64-apple-ios${iosDeploymentTarget}${mode === 'ios' ? '' : '-simulator'}`,
         ]
       : android
-        ? [join(ndkSysroot, 'bin/clang++'), `--target=${androidTriple}29`, '-fPIC']
+        ? [ndkClang.cxx, ndkClang.target, '-fPIC']
         : [join(skia, 'third_party/externals/emsdk/upstream/emscripten/em++')]
 const version = spawnSync(compiler, [...compilerArgs, '--version'], {
   encoding: 'utf8',
+  windowsHide: true,
 })
 if (version.status !== 0) throw new Error(version.stderr || 'compiler unavailable')
 // wasm and compiled iOS release optimize cold native code for size, promoting hot frame-path units to speed
@@ -1070,7 +1069,7 @@ async function runSlot(command: string, args: string[]) {
     const child = execFile(
       command,
       args,
-      { maxBuffer: 1 << 28 },
+      { maxBuffer: 1 << 28, windowsHide: true },
       (error, stdout, stderr) => {
         children.delete(child)
         process.stdout.write(stdout)
@@ -2370,7 +2369,7 @@ if (library) {
     const builtins = execFileSync(
       compiler,
       ['--rtlib=compiler-rt', '--print-libgcc-file-name'],
-      { encoding: 'utf8' },
+      { encoding: 'utf8', windowsHide: true },
     ).trim()
     writeFileSync(
       response,
@@ -2398,6 +2397,7 @@ if (library) {
     const result = spawnSync(nativeArchiver, ['-M'], {
       input: script,
       stdio: ['pipe', 'inherit', 'inherit'],
+      windowsHide: true,
     })
     if (result.status !== 0)
       throw result.error ?? new Error('could not archive the native core')
@@ -2592,7 +2592,7 @@ if (wasm && !light) {
     const commands = spawnSync(
       join(skia, 'third_party/ninja/ninja'),
       ['-C', libraries, '-t', 'commands', original],
-      { encoding: 'utf8' },
+      { encoding: 'utf8', windowsHide: true },
     )
     if (commands.status !== 0) throw new Error(commands.stderr)
     const command = commands.stdout
@@ -2643,7 +2643,7 @@ if (wasm && !light) {
         '-o',
         target,
       ],
-      { cwd: libraries, stdio: 'inherit' },
+      { cwd: libraries, stdio: 'inherit', windowsHide: true },
     )
     if (result.status !== 0) process.exit(result.status ?? 1)
     objects.push(target)
@@ -2794,6 +2794,7 @@ if (ios && sanitize) {
   const runtime = `libclang_rt.${sanitize === 'tsan' ? 'tsan' : 'asan'}_ios${mode === 'ios' ? '' : 'sim'}_dynamic.dylib`
   const resources = execFileSync(compiler, [...compilerArgs, '-print-resource-dir'], {
     encoding: 'utf8',
+    windowsHide: true,
   }).trim()
   mkdirSync(join(bundle, 'Frameworks'), { recursive: true })
   copyFileSync(

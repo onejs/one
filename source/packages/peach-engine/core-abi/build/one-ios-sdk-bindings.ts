@@ -68,7 +68,7 @@ async function compileIosSdkBindings(
   const swiftVersion = execFileSync(
     'xcrun',
     ['--sdk', toolchain.sdk, 'swiftc', '--version'],
-    { encoding: 'utf8' },
+    { encoding: 'utf8', windowsHide: true },
   )
   const hash = createHash('sha256').update(
     JSON.stringify([

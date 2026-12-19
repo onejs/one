@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { removeRetryingSync } from '@one/host-paths/files'
 import { coreWasmSourceKey } from '../../../packages/peach-engine/core-abi/closure/ios-native-link-cache'
 import { skiaSourcesSha256 } from '../../../packages/peach-engine/scripts/canvaskit-manifest'
 import { executionOutputRoot } from '../../lib/execution-output-root.mjs'
@@ -27,7 +28,12 @@ export function stageRuntimeKey() {
 export function buildStageRuntime(
   work: string,
   run = (args: string[], env: NodeJS.ProcessEnv) => {
-    execFileSync(args[0]!, args.slice(1), { cwd: root, env, stdio: [0, 2, 2] })
+    execFileSync(args[0]!, args.slice(1), {
+      cwd: root,
+      env,
+      stdio: [0, 2, 2],
+      windowsHide: true,
+    })
   },
 ) {
   run(
@@ -58,6 +64,6 @@ if (import.meta.main) {
       copyFileSync(join(runtime, file), join(out, file))
     }
   } finally {
-    rmSync(work, { recursive: true, force: true })
+    removeRetryingSync(work, { recursive: true, force: true })
   }
 }

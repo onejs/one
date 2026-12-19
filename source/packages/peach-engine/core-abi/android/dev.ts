@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path'
 import { loadOneOptions } from '@one/bundler/project-options'
 import { command } from '../../../one-native-engine/src/testNative/transport'
 import { androidApp, assembleInstalledAndroidApp } from './assemble'
+import { startEmulator } from './emulator'
 import { androidABI, type AndroidRuntimeTarget } from './runtime'
 import { androidSdk } from './sdk'
 
@@ -52,7 +53,7 @@ async function androidDevice(adb: string, emulator: string, device?: string) {
   if (!avd)
     throw new Error('Create an Android Virtual Device in Android Studio and try again')
   console.log(`Starting Android emulator ${avd}`)
-  Bun.spawn([emulator, '-avd', avd], { stdio: ['ignore', 'ignore', 'ignore'] }).unref()
+  startEmulator(emulator, avd)
   await command(adb, ['wait-for-device'], undefined, undefined, bootTimeout)
   const [serial] = (await command(adb, ['get-serialno'])).split(/\r?\n/)
   const deadline = Date.now() + bootTimeout

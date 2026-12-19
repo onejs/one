@@ -44,6 +44,7 @@ export function checkHostImports(
   const nm = spawnSync('nm', [...flags, ...inputs], {
     encoding: 'utf8',
     maxBuffer: 1 << 28,
+    windowsHide: true,
   })
   if (nm.status !== 0) {
     throw new Error(`nm failed inspecting host imports: ${nm.stderr || nm.stdout}`)
@@ -224,6 +225,7 @@ if (import.meta.main && !command) {
       const object = join(objects, file.replaceAll('/', '-') + '.o')
       const compiled = spawnSync(compiler, [...flags, '-w', '-c', path, '-o', object], {
         encoding: 'utf8',
+        windowsHide: true,
       })
       if (compiled.status !== 0)
         problems.push(
@@ -231,7 +233,9 @@ if (import.meta.main && !command) {
             compiled.stderr.split('\n').slice(0, 12).join('\n'),
         )
       else if (
-        /emscripten/.test(execFileSync('nm', ['-u', object], { encoding: 'utf8' }))
+        /emscripten/.test(
+          execFileSync('nm', ['-u', object], { encoding: 'utf8', windowsHide: true }),
+        )
       )
         problems.push('native object needs an emscripten symbol')
       if (existsSync(emcc)) {
@@ -245,7 +249,7 @@ if (import.meta.main && !command) {
                 ),
             )
             .concat('-w', '-fsyntax-only', path),
-          { encoding: 'utf8' },
+          { encoding: 'utf8', windowsHide: true },
         )
         if (wasm.status !== 0)
           problems.push(

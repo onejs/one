@@ -344,7 +344,7 @@ async function buildTidekeep() {
   execFileSync(
     'bun',
     ['run', 'export', '--base-path', '/demos/tidekeep'],
-    { cwd: srcRoot, stdio: 'inherit' },
+    { cwd: srcRoot, stdio: 'inherit', windowsHide: true },
   )
 
   // normalize the explicit public file URL before the router hydrates

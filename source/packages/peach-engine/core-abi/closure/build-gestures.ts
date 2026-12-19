@@ -42,6 +42,7 @@ export function buildGestures() {
   const tree = wasmSkiaTree()
   execFileSync('bash', [join(here, 'prepare-wasm.sh'), tree.root, '--headers-only'], {
     stdio: ['ignore', 2, 2],
+    windowsHide: true,
   })
   linkGestures(
     emscriptenCompiler(join(tree.skia, 'third_party/externals/emsdk')),
@@ -96,7 +97,10 @@ function buildBrowserKernel(
       name === 'world'
         ? linkBrowserWorld(cache, work)
         : emscriptenCompiler(browserSdk(cache, emsdkRevision))
-    const version = execFileSync(compiler, ['--version'], { encoding: 'utf8' })
+    const version = execFileSync(compiler, ['--version'], {
+      encoding: 'utf8',
+      windowsHide: true,
+    })
     if (!version.includes(` ${emscriptenVersion} (`))
       throw new Error(
         `browser ${name} requires Emscripten ${emscriptenVersion}: ${compiler}`,
@@ -168,6 +172,7 @@ function linkBrowserWorld(cache: string, work: string) {
   if (!existsSync(headers) || !existsSync(compiler)) {
     execFileSync('bash', [join(here, 'prepare-wasm.sh'), tree.root, '--headers-only'], {
       stdio: ['ignore', 2, 2],
+      windowsHide: true,
     })
     if (!existsSync(headers)) {
       const built = dirname(prepareWebGpuPort(tree.skia, join(work, 'port')).port)
@@ -182,7 +187,7 @@ function linkBrowserWorld(cache: string, work: string) {
   execFileSync(
     process.execPath,
     [join(engine, 'scripts/canvaskit-world-build.ts'), compiler, headers, work],
-    { stdio: ['ignore', 2, 2] },
+    { stdio: ['ignore', 2, 2], windowsHide: true },
   )
   return compiler
 }
@@ -194,7 +199,11 @@ function browserSdk(cache: string, revision: string): string {
   const sdk = join(cache, `emsdk-${revision}`)
   if (existsSync(emscriptenCompiler(sdk))) return sdk
   const stage = mkdtempSync(join(cache, 'emsdk-setup-'))
-  const options: ExecFileSyncOptions = { cwd: stage, stdio: ['ignore', 2, 2] }
+  const options: ExecFileSyncOptions = {
+    cwd: stage,
+    stdio: ['ignore', 2, 2],
+    windowsHide: true,
+  }
   try {
     execFileSync('git', ['init', '--quiet'], options)
     execFileSync(
@@ -269,6 +278,7 @@ function linkKernel(
     {
       stdio: ['ignore', 2, 2],
       env: { ...process.env, NODE_OPTIONS: undefined },
+      windowsHide: true,
     },
   )
   checkBudget(binary, name, brotliBudget)

@@ -4,10 +4,10 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { removeRetrying } from '@one/host-paths/files'
 import {
   androidPushConfig,
   writeAndroidAppShell,
@@ -378,6 +378,6 @@ export async function packageAndroidHost({
       development,
     })
   } finally {
-    rmSync(staging, { recursive: true, force: true })
+    await removeRetrying(staging, { recursive: true, force: true })
   }
 }

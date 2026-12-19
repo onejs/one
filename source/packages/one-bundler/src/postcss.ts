@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isBunEmbedded } from '@one/host-paths'
 import {
   systemColorLightDark,
   systemColorPalette,
@@ -115,7 +116,7 @@ async function runProjectPostcss(
   contents: string,
 ) {
   let result: ProjectResult | undefined
-  const embedded = Bun.main.startsWith('/$bunfs/')
+  const embedded = isBunEmbedded(Bun.main)
   const entry = embedded ? 'one:postcss' : fileURLToPath(import.meta.url)
   const child = Bun.spawn([bunExecutable, entry, root, mode, file, from], {
     cwd: root,
@@ -126,6 +127,7 @@ async function runProjectPostcss(
     ipc(message: ProjectResult) {
       result = message
     },
+    windowsHide: true,
   })
   const [status, errors] = await Promise.all([
     child.exited,

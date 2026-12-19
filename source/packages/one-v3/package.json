@@ -168,6 +168,7 @@
   "dependencies": {
     "@one/runtime": "workspace:*",
     "@one/bundler": "workspace:*",
+    "@one/host-paths": "workspace:*",
     "@one/native-engine": "workspace:*",
     "@one/route-manifest": "workspace:*",
     "@peach/globals": "workspace:*",

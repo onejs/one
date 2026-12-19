@@ -41,6 +41,7 @@ export async function startLinuxDisplay(root: string) {
     env,
     stdout: 'ignore',
     stderr: Bun.file(log),
+    windowsHide: true,
   })
   async function close() {
     if (sway.exitCode === null && sway.signalCode === null) sway.kill()

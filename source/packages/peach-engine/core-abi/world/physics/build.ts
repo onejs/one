@@ -14,7 +14,7 @@ export function buildPhysics(directory: string, configure: string[]) {
   const staged = join(directory, 'source')
   mkdirSync(staged, { recursive: true })
   for (const file of sourceFiles) copyFileSync(join(source, file), join(staged, file))
-  const options: ExecFileSyncOptions = { stdio: ['ignore', 2, 2] }
+  const options: ExecFileSyncOptions = { stdio: ['ignore', 2, 2], windowsHide: true }
   execFileSync(
     'cmake',
     [

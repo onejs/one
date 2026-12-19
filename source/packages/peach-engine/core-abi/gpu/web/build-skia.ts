@@ -25,7 +25,12 @@ const engine = resolve(here, '../../..')
 const cores = process.env.TM_EXEC_CORES ?? '4'
 assertStandaloneSkiaInputs(skia)
 function run(command: string, args: string[], env = process.env) {
-  const result = spawnSync(command, args, { stdio: 'inherit', cwd: skia, env })
+  const result = spawnSync(command, args, {
+    stdio: 'inherit',
+    cwd: skia,
+    env,
+    windowsHide: true,
+  })
   if (result.error) throw result.error
   if (result.status !== 0) process.exit(result.status ?? 1)
 }

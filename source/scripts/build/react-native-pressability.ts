@@ -36,6 +36,7 @@ import {
 } from '../../packages/peachsim/scripts/library-inputs'
 import { captureProofResolutionDirectories } from '../../packages/peachsim/scripts/proof-resolution-inputs.ts'
 import { isRecord } from '../../src/helpers/objectGuards'
+import { isReactNativeFlowSource } from './react-native-flow-source'
 
 const root = resolve(import.meta.dirname, '../..')
 const require = createRequire(import.meta.url)
@@ -122,6 +123,7 @@ const flowCompilerEntries = [flow.entry]
 
 const baseDriverPaths = [
   import.meta.filename,
+  resolve(import.meta.dirname, 'react-native-flow-source.ts'),
   resolve(root, 'packages/one-bundler/src/flowSyntax.ts'),
   resolve(root, 'packages/peach-compat/src/pressability-native-seams.ts'),
   resolve(root, 'packages/peachsim/scripts/library-inputs.ts'),
@@ -323,7 +325,7 @@ export async function buildReactNativePressability(readOnly = false): Promise<vo
                 const source = readFileSync(path, 'utf8')
                 snapshot.inputs[path] = contentHash(source)
                 captureResolutionInputs(dirname(path), packageRoot, snapshot)
-                if (!path.includes('/react-native/') || !path.endsWith('.js'))
+                if (!isReactNativeFlowSource(path))
                   return {
                     contents: source,
                     loader: path.endsWith('.json') ? 'json' : 'js',
@@ -404,7 +406,7 @@ export { default as registerCallableModule } from ${JSON.stringify(entries['reac
                 const source = readFileSync(path, 'utf8')
                 snapshot.inputs[path] = contentHash(source)
                 captureResolutionInputs(dirname(path), packageRoot, snapshot)
-                if (!path.includes('/react-native/') || !path.endsWith('.js'))
+                if (!isReactNativeFlowSource(path))
                   return {
                     contents: source,
                     loader: path.endsWith('.json') ? 'json' : 'js',
@@ -586,7 +588,7 @@ export const AssetSourceResolver = /* @__PURE__ */ createAssetSourceResolver(__p
               const source = readFileSync(path, 'utf8')
               snapshot.inputs[path] = contentHash(source)
               captureResolutionInputs(dirname(path), packageRoot, snapshot)
-              if (!path.includes('/react-native/') || !path.endsWith('.js'))
+              if (!isReactNativeFlowSource(path))
                 return {
                   contents: source,
                   loader: path.endsWith('.json') ? 'json' : 'js',

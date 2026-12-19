@@ -3,5 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {},
-  "imports": {}
+  "imports": {},
+  "dependencies": {
+    "@one/host-paths": "workspace:*"
+  }
 }

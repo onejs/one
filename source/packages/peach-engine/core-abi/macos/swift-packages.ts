@@ -151,7 +151,11 @@ export function buildMacSwiftPackageDylib({
     return dylib
 
   // runner-toolchain-platform: darwin
-  const run = (args: string[]) => execFileSync('xcrun', args, { stdio: 'inherit' })
+  const run = (args: string[]) =>
+    execFileSync('xcrun', args, {
+      stdio: 'inherit',
+      windowsHide: true,
+    })
   if (module) mkdirSync(dirname(module), { recursive: true })
   run([
     'swiftc',
@@ -227,6 +231,7 @@ export function buildMacSwiftPackageDylib({
     // runner-toolchain-platform: darwin
     execFileSync('xcrun', ['--sdk', 'macosx', '-f', 'swiftc'], {
       encoding: 'utf8',
+      windowsHide: true,
     }).trim(),
     '../../lib/swift/macosx',
   )

@@ -125,26 +125,28 @@ export function treeDigest(root: string): string {
 export function unpackUpstream(source: UpstreamSource, into: string): string {
   mkdirSync(into, { recursive: true })
   const archive = `${into}.tar.gz`
-  execFileSync('curl', [
-    '--fail',
-    '--silent',
-    '--show-error',
-    '--location',
-    '--retry',
-    '3',
-    '--output',
-    archive,
-    upstreamArchiveUrl(source),
-  ])
+  execFileSync(
+    'curl',
+    [
+      '--fail',
+      '--silent',
+      '--show-error',
+      '--location',
+      '--retry',
+      '3',
+      '--output',
+      archive,
+      upstreamArchiveUrl(source),
+    ],
+    { windowsHide: true },
+  )
   const gitiles = isGitiles(source.repository)
   const archived = createHash('sha256').update(readFileSync(archive)).digest('hex')
-  execFileSync('tar', [
-    'xzf',
-    archive,
-    '-C',
-    into,
-    ...(gitiles ? [] : ['--strip-components=1']),
-  ])
+  execFileSync(
+    'tar',
+    ['xzf', archive, '-C', into, ...(gitiles ? [] : ['--strip-components=1'])],
+    { windowsHide: true },
+  )
   rmSync(archive)
   return gitiles ? treeDigest(into) : archived
 }

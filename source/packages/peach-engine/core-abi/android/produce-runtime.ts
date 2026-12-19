@@ -2,7 +2,7 @@
 // against the Bun template, the compiled Java host and its archives, and the Bun
 // template and compiler the installed build writes each app's program with.
 // usage: bun produce-runtime.ts <android|android-x86_64> --out <slice> [--work <dir>] [--engine <dir>] [--react-native]
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import {
   copyFileSync,
   existsSync,
@@ -18,7 +18,8 @@ import { parseArgs } from 'node:util'
 import { unzipSync, zipSync } from 'fflate'
 import { readCoreABI } from '../apple/runtime'
 import { nativeSkiaAndroidNdk, nativeSkiaLibraries } from '../closure/nativeSkia'
-import { androidEffectArchives } from './archive-inputs'
+import { readZipEntry, readZipFile } from '../build/zip'
+import { androidArchiveClasses, androidEffectArchives } from './archive-inputs'
 import {
   androidHostJavaSources,
   androidLinkedServices,
@@ -35,13 +36,9 @@ import {
 import { androidNitroInputs } from './nitro-inputs'
 import { buildAndroidNitroPackages, linkAndroidNitroAddon } from './nitro-packages'
 import { sdkTools } from './package-apk'
-import {
-  androidBunCompilerFiles,
-  androidBunNdk,
-  restoreAndroidBunEngine,
-} from './prepare-bun-engine'
+import { androidBunCompilerFiles, restoreAndroidBunEngine } from './prepare-bun-engine'
 import { androidABI, androidHostKey, writeAndroidRuntime } from './runtime'
-import { androidSdk } from './sdk'
+import { androidClang, androidNdkVersion, androidSdk } from './sdk'
 import { androidServiceLibraries } from './service-inputs'
 
 const repo = resolve(import.meta.dirname, '../../../..')
@@ -63,7 +60,7 @@ const reactNative = values['react-native']
 const sdk = androidSdk()
 const work = resolve(values.work ?? values.out + '.work')
 const abi = androidABI(target)
-const ndk = process.env.ANDROID_NDK_ROOT ?? join(sdk, 'ndk', androidBunNdk)
+const ndk = process.env.ANDROID_NDK_ROOT ?? join(sdk, 'ndk', androidNdkVersion)
 const core = join(work, 'core')
 const env = { ...process.env, ANDROID_NDK_ROOT: ndk, PEACH_CLOSURE_OUT: core }
 const runAsync = (...args: string[]) =>
@@ -72,6 +69,7 @@ const runAsync = (...args: string[]) =>
       cwd: repo,
       env,
       stdio: 'inherit',
+      windowsHide: true,
     })
     child.on('error', rejectRun)
     child.on('close', (code) => {
@@ -133,18 +131,12 @@ const nativePromise = (async () => {
     const libraries = process.env.PEACH_CLOSURE_LIBS ?? nativeSkiaLibraries(target)
     const linkNdk = nativeSkiaAndroidNdk(libraries)
     const arch = target === 'android' ? 'aarch64' : 'x86_64'
-    const compiler = join(
-      linkNdk,
-      'toolchains/llvm/prebuilt',
-      process.platform === 'darwin' ? 'darwin-x86_64' : 'linux-x86_64',
-      'bin',
-      `${arch}-linux-android29-clang++`,
-    )
+    const clang = androidClang(linkNdk, arch)
     await runAsync(
       join(import.meta.dirname, '../markdown/build.ts'),
-      'android',
+      target,
       join(core, target, 'markdown'),
-      compiler,
+      clang.cxx,
     )
     const features = ['drawing']
     const hosts: Record<string, string> = {}
@@ -165,9 +157,9 @@ const nativePromise = (async () => {
         hosts[key] = join(inputs, 'lib', abi, 'libpeach.so')
       }),
     )
-    return { engine, compiler, features, hosts }
+    return { engine, clang, features, hosts }
   })()
-  const [{ engine, compiler, features, hosts }, built] = await Promise.all([
+  const [{ engine, clang, features, hosts }, built] = await Promise.all([
     coreAndHostsPromise,
     nitroBuiltPromise,
   ])
@@ -177,20 +169,18 @@ const nativePromise = (async () => {
     ['libNitroModules.so', 'react-native-nitro-modules-release.aar'],
     ['libjsi.so', `react-android-${nitro.reactNative}-release.aar`],
   ] as const) {
-    const source = built.files.find((file) => file.endsWith('/' + archive))
+    const source = built.files.find((file) => basename(file) === archive)
     if (!source) throw new Error('Nitro build produced no ' + archive)
     writeFileSync(
       join(link, library),
-      execFileSync('unzip', ['-p', source, `jni/${abi}/${library}`], {
-        maxBuffer: 64 * 1024 * 1024,
-      }),
+      readZipEntry(readZipFile(source), `jni/${abi}/${library}`),
     )
   }
   copyFileSync(hosts.plain!, join(link, 'libpeach.so'))
   copyFileSync(join(engine, 'libbun.so'), join(link, 'libbun.so'))
   await linkAndroidNitroAddon({
-    compiler,
-    nitroFlags: await androidNitroInputs(repo, compiler, true),
+    clang,
+    nitroFlags: await androidNitroInputs(repo, clang, true),
     jscHeaders: join(engine, 'jsc'),
     embedHeaders: engine,
     libraries: link,
@@ -278,7 +268,7 @@ console.log(
   writeAndroidRuntime(values.out, {
     target,
     abi: readCoreABI(join(repo, 'packages/peach-engine/native/core/peach_core.h')),
-    ndk: androidBunNdk,
+    ndk: androidNdkVersion,
     template: join(engine, 'libbun.so'),
     compiler,
     emulator,
@@ -302,14 +292,14 @@ console.log(
 function reactNativeArchives(plain: string[], nitro: string[]) {
   const owners = new Map<string, string>()
   for (const file of plain)
-    for (const name of archiveClasses(file, work)) owners.set(name, file)
+    for (const name of androidArchiveClasses(file)) owners.set(name, file)
   const names = new Set(plain.map((file) => basename(file)))
   const replaced = new Set<string>()
   const added: string[] = []
   for (const file of nitro) {
     if (names.has(basename(file))) continue
     const shared = new Set(
-      archiveClasses(file, work).flatMap((name) => owners.get(name) ?? []),
+      androidArchiveClasses(file).flatMap((name) => owners.get(name) ?? []),
     )
     const library = archiveVersion(file)
     if (
@@ -348,22 +338,4 @@ function archiveVersion(file: string) {
   const [, name = file, version = '0'] =
     basename(file).match(/^(.+?)-(\d[\w.-]*?)\.(?:aar|jar)$/) ?? []
   return { name, version }
-}
-
-function archiveClasses(file: string, work: string) {
-  const list = (jar: string) =>
-    execFileSync('unzip', ['-Z1', jar], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-      .split('\n')
-      .filter((name) => name.endsWith('.class'))
-  if (extname(file) === '.jar') return list(file)
-  const entries = execFileSync('unzip', ['-Z1', file], { encoding: 'utf8' }).split('\n')
-  if (!entries.includes('classes.jar')) return []
-  const bytes = execFileSync('unzip', ['-p', file, 'classes.jar'], {
-    maxBuffer: 256 * 1024 * 1024,
-  })
-  // a zip with no entries is its 22-byte end record alone, which unzip rejects
-  if (bytes.length <= 22) return []
-  const jar = join(work, 'archive-classes.jar')
-  writeFileSync(jar, bytes)
-  return list(jar)
 }

@@ -238,9 +238,13 @@ export async function finishIOSApp({
     const staging = mkdtempSync(join(output, 'dsym-'))
     try {
       const dsym = join(staging, name)
-      execFileSync('xcrun', ['dsymutil', target, '-o', dsym], { stdio: 'inherit' })
+      execFileSync('xcrun', ['dsymutil', target, '-o', dsym], {
+        stdio: 'inherit',
+        windowsHide: true,
+      })
       const uuids = execFileSync('xcrun', ['dwarfdump', '--uuid', target, dsym], {
         encoding: 'utf8',
+        windowsHide: true,
       })
       const [image, symbols, ...extra] = uuids.match(/^UUID: [A-F0-9-]+/gim) ?? []
       if (!image || image !== symbols || extra.length)
@@ -254,7 +258,10 @@ export async function finishIOSApp({
       )
       rmSync(debug.symbols, { recursive: true, force: true })
       renameSync(dsym, debug.symbols)
-      execFileSync('xcrun', ['strip', '-S', '-x', target], { stdio: 'inherit' })
+      execFileSync('xcrun', ['strip', '-S', '-x', target], {
+        stdio: 'inherit',
+        windowsHide: true,
+      })
     } finally {
       rmSync(staging, { recursive: true, force: true })
     }

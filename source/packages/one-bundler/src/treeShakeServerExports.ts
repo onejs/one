@@ -1,5 +1,6 @@
 // ported from the One 2 client tree shaker.
 import { relative } from 'node:path'
+import { posixSeparators } from '@one/host-paths'
 import { oxcErrorText, parseSync } from './oxc'
 import { SourceEdits } from './sourceEdits'
 
@@ -645,7 +646,7 @@ function doTreeShakeClient(
         // compute routeId relative to the router root so it matches the
         // route contextKey format buildPage looks the stub up by.
         // contextKeys are like "./_layout.tsx", "./matches-test/page1+ssg.tsx"
-        const fromRoot = relative(root, id).replace(/\\/g, '/')
+        const fromRoot = posixSeparators(relative(root, id))
         const prefix = routerRoot.replace(/^\.\//, '').replace(/\/$/, '') + '/'
         const routeId =
           './' + (fromRoot.startsWith(prefix) ? fromRoot.slice(prefix.length) : fromRoot)

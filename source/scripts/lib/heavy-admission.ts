@@ -81,6 +81,7 @@ export function repositoryInterlockScope(
 ): string {
   const result = spawnSync('git', ['-C', repository, 'rev-parse', '--show-toplevel'], {
     encoding: 'utf8',
+    windowsHide: true,
   })
   if (result.error) throw result.error
   if (result.status !== 0)
@@ -106,6 +107,7 @@ export function windowOwnsScopes(
 export function releaseHeavyWindow(): void {
   const released = spawnSync('tm', ['machine', 'grant', 'release'], {
     stdio: ['ignore', 'ignore', 'inherit'],
+    windowsHide: true,
   })
   if (released.error) throw released.error
   if (released.status !== 0)
@@ -228,6 +230,7 @@ export function ensureHeavyCoreGrant(
     {
       stdio: 'inherit',
       env: { ...process.env, PEACH_HEAVY_GRANT_REEXEC: scriptFile },
+      windowsHide: true,
     },
   )
   if (admitted.error) throw admitted.error
@@ -365,7 +368,7 @@ async function runChild(argv: string[], env: NodeJS.ProcessEnv, releaseAfterMs?:
         throw new Error('invalid remote Mac handshake descriptor')
       stdio[6] = 'inherit'
     }
-    const child = spawn(argv[0]!, argv.slice(1), { stdio, env })
+    const child = spawn(argv[0]!, argv.slice(1), { stdio, env, windowsHide: true })
     const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
     const handlers = signals.map((signal) => () => child.kill(signal))
     signals.forEach((signal, index) => process.on(signal, handlers[index]!))

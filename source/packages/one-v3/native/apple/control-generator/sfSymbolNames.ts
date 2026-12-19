@@ -20,12 +20,13 @@ export function readSymbolNames(): { version: string; names: string[] } {
   const version = execFileSync(
     'plutil',
     ['-extract', 'CFBundleShortVersionString', 'raw', `${app}/Contents/Info.plist`],
-    { encoding: 'utf8' },
+    { encoding: 'utf8', windowsHide: true },
   ).trim()
   const catalog: unknown = JSON.parse(
     execFileSync('plutil', ['-convert', 'json', '-o', '-', plist], {
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
     }),
   )
   const symbols =

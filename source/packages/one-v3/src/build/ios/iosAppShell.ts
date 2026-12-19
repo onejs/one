@@ -341,9 +341,10 @@ enum OneWidgetConfiguration {
 
 function xcodeBuildVersion() {
   // runner-toolchain-platform: darwin
-  const version = execFileSync('xcodebuild', ['-version'], { encoding: 'utf8' }).match(
-    /^Build version (\S+)$/m,
-  )?.[1]
+  const version = execFileSync('xcodebuild', ['-version'], {
+    encoding: 'utf8',
+    windowsHide: true,
+  }).match(/^Build version (\S+)$/m)?.[1]
   if (!version) throw new Error('xcodebuild did not report a build version')
   return version
 }
@@ -371,7 +372,10 @@ function compileAppIntentsMetadata({
 }) {
   const findTool = (tool: string) =>
     // runner-toolchain-platform: darwin
-    execFileSync('xcrun', ['--sdk', sdk, '--find', tool], { encoding: 'utf8' }).trim()
+    execFileSync('xcrun', ['--sdk', sdk, '--find', tool], {
+      encoding: 'utf8',
+      windowsHide: true,
+    }).trim()
   const swift = findTool('swiftc')
   const files = join(work, 'metadata-sources.txt')
   const values = join(work, 'metadata-constants.txt')
@@ -402,7 +406,7 @@ function compileAppIntentsMetadata({
       '--swift-const-vals-list',
       values,
     ],
-    { stdio: 'inherit' },
+    { stdio: 'inherit', windowsHide: true },
   )
 }
 
@@ -529,7 +533,7 @@ export function buildIOSWidgetExtension({
           '-o',
           join(staging, 'OneWidgets'),
         ],
-        { stdio: 'inherit' },
+        { stdio: 'inherit', windowsHide: true },
       )
       compileAppIntentsMetadata({
         module: 'OneWidgets',
@@ -666,6 +670,7 @@ export function buildIOSShareExtension({
     // runner-toolchain-platform: darwin
     execFileSync('xcrun', [...args, '-o', join(staging, executable)], {
       stdio: 'inherit',
+      windowsHide: true,
     })
   })
   writePlist(join(extension, 'Info.plist'), {
@@ -964,7 +969,7 @@ export function installIOSAppFramework({
       const framework = join(staging, name)
       cpSync(source, framework, { recursive: true, verbatimSymlinks: true })
       // runner-toolchain-platform: darwin
-      execFileSync('codesign', ['-f', '-s', '-', framework])
+      execFileSync('codesign', ['-f', '-s', '-', framework], { windowsHide: true })
     },
   )
 }
@@ -988,7 +993,7 @@ export function installIOSAppDeferredFrameworks(
         const target = join(staging, basename(source))
         cpSync(source, target, { recursive: true, verbatimSymlinks: true })
         // runner-toolchain-platform: darwin
-        execFileSync('codesign', ['-f', '-s', '-', target])
+        execFileSync('codesign', ['-f', '-s', '-', target], { windowsHide: true })
       }
     },
   )
@@ -1100,6 +1105,7 @@ export function compileIOSAppImageTool(output: string) {
   // runner-toolchain-platform: darwin
   execFileSync('xcrun', ['--sdk', 'macosx', 'swiftc', '-O', source, '-o', output], {
     stdio: 'inherit',
+    windowsHide: true,
   })
   return output
 }
@@ -1224,13 +1230,17 @@ export async function buildIOSArtwork({
         if (existsSync(images))
           throw new Error(`asset catalog already contains ${preview}`)
         mkdirSync(images, { recursive: true })
-        execFileSync(compiler, [
-          resolve(root, config.source),
-          join(images, 'preview'),
-          'preview',
-          config.backgroundColor,
-          '64',
-        ])
+        execFileSync(
+          compiler,
+          [
+            resolve(root, config.source),
+            join(images, 'preview'),
+            'preview',
+            config.backgroundColor,
+            '64',
+          ],
+          { windowsHide: true },
+        )
         writeAsset(images, {
           images: [1, 2, 3].map((scale) => ({
             filename: scale === 1 ? 'preview.png' : `preview@${scale}x.png`,
@@ -1259,13 +1269,17 @@ export async function buildIOSArtwork({
           const pixels = points * scale
           const file = `icon-${pixels}`
           if (!rendered.has(pixels)) {
-            execFileSync(compiler, [
-              resolve(root, config.source),
-              join(directory, file),
-              'icon',
-              config.backgroundColor,
-              String(pixels),
-            ])
+            execFileSync(
+              compiler,
+              [
+                resolve(root, config.source),
+                join(directory, file),
+                'icon',
+                config.backgroundColor,
+                String(pixels),
+              ],
+              { windowsHide: true },
+            )
             rendered.add(pixels)
           }
           return {
@@ -1299,13 +1313,11 @@ export async function buildIOSArtwork({
             ]
           : []),
       ].map(({ mode, from, color }) => {
-        execFileSync(compiler, [
-          resolve(root, from),
-          join(directory, mode),
-          mode,
-          color ?? '',
-          '1024',
-        ])
+        execFileSync(
+          compiler,
+          [resolve(root, from), join(directory, mode), mode, color ?? '', '1024'],
+          { windowsHide: true },
+        )
         return {
           idiom: 'universal',
           platform: 'ios',
@@ -1351,7 +1363,7 @@ export async function buildIOSArtwork({
               appearance === 'dark' ? darkColor : lightColor,
               String(resize === 'contain' ? width : 0),
             ],
-            { encoding: 'utf8' },
+            { encoding: 'utf8', windowsHide: true },
           ).trim()
           if (appearance === 'light') size = dimensions
           for (const scale of resize === 'contain' ? [1, 2, 3] : [1]) {
@@ -1394,29 +1406,38 @@ export async function buildIOSArtwork({
 
     const partialPlist = join(cache, 'actool.plist')
     // runner-toolchain-platform: darwin
-    await runAssetTool('xcrun', [
-      '--sdk',
-      sdk,
-      'actool',
-      '--compile',
-      staging,
-      '--platform',
-      sdk,
-      '--minimum-deployment-target',
-      deploymentTarget,
-      ...devices,
-      '--app-icon',
-      primary,
-      ...Object.keys(alternates ?? {}).flatMap((name) => ['--alternate-app-icon', name]),
-      ...(accent ? ['--accent-color', 'AccentColor'] : []),
-      '--output-partial-info-plist',
-      partialPlist,
-      catalog,
-    ])
+    await runAssetTool(
+      'xcrun',
+      [
+        '--sdk',
+        sdk,
+        'actool',
+        '--compile',
+        staging,
+        '--platform',
+        sdk,
+        '--minimum-deployment-target',
+        deploymentTarget,
+        ...devices,
+        '--app-icon',
+        primary,
+        ...Object.keys(alternates ?? {}).flatMap((name) => [
+          '--alternate-app-icon',
+          name,
+        ]),
+        ...(accent ? ['--accent-color', 'AccentColor'] : []),
+        '--output-partial-info-plist',
+        partialPlist,
+        catalog,
+      ],
+      { windowsHide: true },
+    )
     writeFileSync(
       partial,
       // runner-toolchain-platform: darwin
-      execFileSync('plutil', ['-convert', 'json', '-o', '-', partialPlist]),
+      execFileSync('plutil', ['-convert', 'json', '-o', '-', partialPlist], {
+        windowsHide: true,
+      }),
     )
   })
 
@@ -1435,17 +1456,21 @@ export async function buildIOSArtwork({
     async (staging) => {
       if (!splash) return
       // runner-toolchain-platform: darwin
-      await runAssetTool('xcrun', [
-        '--sdk',
-        sdk,
-        'ibtool',
-        '--compile',
-        join(staging, 'LaunchScreen.storyboardc'),
-        '--minimum-deployment-target',
-        deploymentTarget,
-        ...devices,
-        storyboardFile,
-      ])
+      await runAssetTool(
+        'xcrun',
+        [
+          '--sdk',
+          sdk,
+          'ibtool',
+          '--compile',
+          join(staging, 'LaunchScreen.storyboardc'),
+          '--minimum-deployment-target',
+          deploymentTarget,
+          ...devices,
+          storyboardFile,
+        ],
+        { windowsHide: true },
+      )
     },
   )
 
@@ -1695,21 +1720,27 @@ export function signIOSApp({
     renameSync(binary, executable)
     try {
       // runner-toolchain-platform: darwin
-      execFileSync('codesign', ['-f', '-s', '-', '-i', simulatorIdentity, executable])
+      execFileSync('codesign', ['-f', '-s', '-', '-i', simulatorIdentity, executable], {
+        windowsHide: true,
+      })
     } finally {
       renameSync(executable, binary)
     }
   } else {
     // runner-toolchain-platform: darwin
-    execFileSync('codesign', [
-      '-f',
-      '-s',
-      '-',
-      ...(entitlements
-        ? ['--entitlements', entitlements, '--generate-entitlement-der']
-        : []),
-      bundle,
-    ])
+    execFileSync(
+      'codesign',
+      [
+        '-f',
+        '-s',
+        '-',
+        ...(entitlements
+          ? ['--entitlements', entitlements, '--generate-entitlement-der']
+          : []),
+        bundle,
+      ],
+      { windowsHide: true },
+    )
   }
   writeFileSync(receipt, JSON.stringify(inputs(unsigned)))
 }

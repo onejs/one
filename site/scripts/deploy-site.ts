@@ -57,6 +57,7 @@ const result = spawnSync(
     cwd: root,
     stdio: 'inherit',
     env: process.env,
+    windowsHide: true,
   }
 )
 

@@ -5,8 +5,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import zlib from 'node:zlib'
-import { terminateProcessGroup } from './process-group.ts'
+import { terminateProcessTree } from './process-group.ts'
 import type { Writable } from 'node:stream'
+import { removeRetryingSync, renameRetryingSync } from '@one/host-paths/files'
 
 // sha256-verified downloads and the per-tree install lock shared by the native
 // toolchain installer and the runtime delivery of thin CLIs
@@ -313,7 +314,7 @@ async function installVerifiedTarballLocked(
     await tarball.verify?.(tmpDir)
     signal?.throwIfAborted()
     try {
-      fs.renameSync(tmpDir, destDir)
+      renameRetryingSync(tmpDir, destDir)
     } catch (err) {
       if (!isErrnoCode(err, 'ENOTEMPTY', 'EEXIST')) throw err
       // another installer landed the same verified tree while this one
@@ -328,12 +329,12 @@ async function installVerifiedTarballLocked(
       // that copy has the same digest, so keep it.
       const aside = `${tmpDir}-replaced`
       try {
-        fs.renameSync(destDir, aside)
+        renameRetryingSync(destDir, aside)
       } catch (moveErr) {
         if (!isErrnoCode(moveErr, 'ENOENT')) throw moveErr
       }
       try {
-        fs.renameSync(tmpDir, destDir)
+        renameRetryingSync(tmpDir, destDir)
       } catch (landErr) {
         if (
           !isErrnoCode(landErr, 'ENOTEMPTY', 'EEXIST') ||
@@ -343,11 +344,11 @@ async function installVerifiedTarballLocked(
         }
         await tarball.verify?.(destDir)
       } finally {
-        fs.rmSync(aside, { recursive: true, force: true })
+        removeRetryingSync(aside, { recursive: true, force: true })
       }
     }
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    removeRetryingSync(tmpDir, { recursive: true, force: true })
     fs.rmSync(downloadDir, { recursive: true, force: true })
   }
 }
@@ -410,13 +411,14 @@ async function runExtractor(
     cwd: input?.cwd,
     stdio,
     detached: process.platform !== 'win32',
+    windowsHide: true,
   })
   const fed = typeof stdin === 'function' && child.stdin ? stdin(child.stdin) : undefined
   // a broken feed ends the extractor's input; its own error is reported below.
   void fed?.catch(() => {})
   let stopping: Promise<void> | undefined
   const abort = () => {
-    stopping ??= terminateProcessGroup(child, 'SIGKILL', 0)
+    stopping ??= terminateProcessTree(child)
     // the finally below owns completion, including descendants that re-group.
     void stopping.catch(() => {})
   }

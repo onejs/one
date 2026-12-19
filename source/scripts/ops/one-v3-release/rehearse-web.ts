@@ -21,6 +21,7 @@ function bun(cwd: string, args: string[], cliPrefix?: string) {
     },
     stdout: 'inherit',
     stderr: 'inherit',
+    windowsHide: true,
   })
   if (result.exitCode !== 0) {
     throw new Error(`bun ${args.join(' ')} exited with ${result.exitCode} in ${cwd}`)
@@ -79,6 +80,7 @@ export async function observeRehearsedWeb(
     stdout: 'pipe',
     stderr: 'inherit',
     timeout: 60_000,
+    windowsHide: true,
   })
   try {
     const output = server.stdout.pipeThrough(new TextDecoderStream()).getReader()
@@ -126,7 +128,10 @@ export async function packRehearsalWeb(root: string, deterministicStamp?: string
 export function readRehearsalWeb(artifact: string) {
   const manifest = (file: string) =>
     JSON.parse(
-      execFileSync('tar', ['-xOzf', artifact, 'package/' + file], { encoding: 'utf8' }),
+      execFileSync('tar', ['-xOzf', artifact, 'package/' + file], {
+        encoding: 'utf8',
+        windowsHide: true,
+      }),
     )
   const {
     name,

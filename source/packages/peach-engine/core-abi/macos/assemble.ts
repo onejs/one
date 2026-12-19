@@ -307,6 +307,7 @@ export function assembleMacOSApp({
       [join(release.sparkle.dir, 'Sparkle.framework'), embeddedSparkle],
       {
         stdio: 'inherit',
+        windowsHide: true,
       },
     )
     const version = join(embeddedSparkle, 'Versions/Current')
@@ -339,12 +340,16 @@ export function assembleMacOSApp({
       ['dsymutil', binary, '-o', join(output, basename(bundle) + '.dSYM')],
       {
         stdio: 'inherit',
+        windowsHide: true,
       },
     )
   }
   if (release || extractedDsym)
     // runner-toolchain-platform: darwin
-    execFileSync('xcrun', ['strip', '-S', '-x', binary], { stdio: 'inherit' })
+    execFileSync('xcrun', ['strip', '-S', '-x', binary], {
+      stdio: 'inherit',
+      windowsHide: true,
+    })
   if (provisioningProfile) cpSync(resolve(provisioningProfile), profile)
   else rmSync(profile, { force: true })
   const signStarted = performance.now()
@@ -370,13 +375,23 @@ export function writeMacIcon(
   mkdirSync(iconset)
   for (const points of [16, 32, 128, 256, 512])
     for (const scale of [1, 2])
-      execFileSync(tool, [
-        source,
-        join(iconset, `icon_${points}x${points}${scale === 2 ? '@2x' : ''}`),
-        'mac',
-        background,
-        String(points * scale),
-      ])
+      execFileSync(
+        tool,
+        [
+          source,
+          join(iconset, `icon_${points}x${points}${scale === 2 ? '@2x' : ''}`),
+          'mac',
+          background,
+          String(points * scale),
+        ],
+        { windowsHide: true },
+      )
   // runner-toolchain-platform: darwin
-  execFileSync('iconutil', ['-c', 'icns', iconset, '-o', join(resources, 'AppIcon.icns')])
+  execFileSync(
+    'iconutil',
+    ['-c', 'icns', iconset, '-o', join(resources, 'AppIcon.icns')],
+    {
+      windowsHide: true,
+    },
+  )
 }

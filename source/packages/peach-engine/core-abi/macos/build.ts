@@ -151,13 +151,13 @@ const app =
       )
     : undefined
 function run(command: string, args: string[], env = process.env) {
-  const result = spawnSync(command, args, { stdio: 'inherit', env })
+  const result = spawnSync(command, args, { stdio: 'inherit', env, windowsHide: true })
   if (result.error) throw result.error
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
 function runAsync(command: string, args: string[], env = process.env) {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn(command, args, { stdio: 'inherit', env })
+    const child = spawn(command, args, { stdio: 'inherit', env, windowsHide: true })
     child.on('error', reject)
     child.on('exit', (status) => (status === 0 ? resolve() : process.exit(status ?? 1)))
   })
@@ -190,6 +190,7 @@ const nativeGraph = runtimeOut
     })
 const sdk = spawnSync('xcrun', ['--show-sdk-path'], {
   encoding: 'utf8',
+  windowsHide: true,
 }).stdout.trim()
 const engineObject = join(engine, 'BunEngine.o')
 const artifact = runtimeOut
@@ -468,7 +469,10 @@ const hostSources = [
 ]
 const hostObjects = hostSources.map((_, index) => join(output, 'host-' + index + '.o'))
 const swiftServiceSourceSet = new Set(macServices.swiftSources)
-const clangVersion = spawnSync('xcrun', ['clang++', '--version'], { encoding: 'utf8' })
+const clangVersion = spawnSync('xcrun', ['clang++', '--version'], {
+  encoding: 'utf8',
+  windowsHide: true,
+})
 if (clangVersion.status !== 0)
   throw new Error(clangVersion.stderr || 'could not identify clang++')
 const realRepo = realpathSync(repo)

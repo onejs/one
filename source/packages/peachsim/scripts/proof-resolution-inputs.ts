@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, readdirSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { leavesFolder } from '@one/host-paths'
 import { parseSync, Visitor } from 'oxc-parser'
 
 export type ProofResolutionDirectory = {
@@ -62,9 +63,7 @@ export function captureProofGlobRoots(
     if (
       !hash ||
       !/\.[cm]?[jt]sx?$/.test(file) ||
-      isAbsolute(within) ||
-      within === '..' ||
-      within.startsWith(`..${sep}`) ||
+      leavesFolder(within) ||
       within.split(sep).includes('node_modules')
     )
       continue
@@ -142,7 +141,7 @@ export function captureProofGlobRoots(
           const prefix = wildcard < 0 ? patternPath : patternPath.slice(0, wildcard)
           const directory = prefix.endsWith(sep) ? prefix.slice(0, -1) : dirname(prefix)
           const path = relative(root, directory)
-          if (!path || isAbsolute(path) || path === '..' || path.startsWith(`..${sep}`))
+          if (!path || leavesFolder(path))
             throw new Error(`proof glob root is not scoped to the repository: ${within}`)
           roots.set(path, exhaustive || roots.get(path) === true)
         }
@@ -201,13 +200,7 @@ export function captureProofResolutionDirectories(
   for (const input of paths) {
     let current = resolve(input)
     let path = relative(root, current)
-    if (
-      isAbsolute(path) ||
-      path === '..' ||
-      path.startsWith(`..${sep}`) ||
-      path.split(sep).includes('node_modules')
-    )
-      continue
+    if (leavesFolder(path) || path.split(sep).includes('node_modules')) continue
     while (path) {
       const parent = dirname(current)
       const parentPath = relative(root, parent) || '.'

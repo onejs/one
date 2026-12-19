@@ -10,7 +10,6 @@ import {
   readdirSync,
   realpathSync,
   renameSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
@@ -21,13 +20,17 @@ import {
   basename,
   delimiter,
   dirname,
+  extname,
   isAbsolute,
   join,
+  posix,
   relative,
   resolve,
   sep,
 } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { leavesFolder, posixSeparators } from '@one/host-paths'
+import { removeRetryingSync, renameRetryingSync } from '@one/host-paths/files'
 import globalsPackage from '../../peach-globals/package.json' with { type: 'json' }
 import {
   captureProofGlobRoots,
@@ -66,22 +69,47 @@ declare global {
   var __peachNodeBuildInputs: ProducerBuildInputs | undefined
 }
 
+const WINDOWS_EXECUTABLE_SUFFIXES = '.COM;.EXE;.BAT;.CMD'
+
+// windows tells an executable by a suffix its PATHEXT lists, every other host by its mode.
+function executableNames(
+  command: string,
+  platform: NodeJS.Platform,
+  executableSuffixes: string,
+): string[] {
+  if (platform !== 'win32') return [command]
+  const suffixes = executableSuffixes
+    .split(';')
+    .filter(Boolean)
+    .map((suffix) => suffix.toLowerCase())
+  return suffixes.includes(extname(command).toLowerCase())
+    ? [command]
+    : suffixes.map((suffix) => `${command}${suffix}`)
+}
+
 // select at the launch boundary, using the same cwd and PATH as spawn. the selected
 // path is what to execute: shims and multicall tools dispatch on how they are invoked.
 export function selectBuildCommand(
   command: string,
   cwd: string,
   searchPath = process.env.PATH ?? '/usr/bin:/bin',
+  platform: NodeJS.Platform = process.platform,
+  executableSuffixes = process.env.PATHEXT ?? WINDOWS_EXECUTABLE_SUFFIXES,
 ): string {
-  const candidates = command.includes('/')
-    ? [resolve(cwd, command)]
-    : searchPath.split(delimiter).map((entry) => resolve(cwd, entry, command))
-  for (const candidate of candidates) {
-    try {
-      accessSync(candidate, constants.X_OK)
-      if (statSync(candidate).isFile()) return candidate
-    } catch {
-      // an unavailable PATH candidate does not prevent a later one winning.
+  const commandPath = posixSeparators(command)
+  const directories = commandPath.includes('/')
+    ? [cwd]
+    : searchPath.split(delimiter).map((entry) => resolve(cwd, entry))
+  const names = executableNames(commandPath, platform, executableSuffixes)
+  for (const directory of directories) {
+    for (const name of names) {
+      const candidate = resolve(directory, name)
+      try {
+        if (platform !== 'win32') accessSync(candidate, constants.X_OK)
+        if (statSync(candidate).isFile()) return candidate
+      } catch {
+        // an unavailable PATH candidate does not prevent a later one winning.
+      }
     }
   }
   throw new Error(`build command is unavailable: ${command}`)
@@ -189,10 +217,12 @@ function loadFileHashCache(): void {
       }
     }
   } catch (error) {
-    if (
-      !(error && typeof error === 'object' && Reflect.get(error, 'code') === 'ENOENT')
-    ) {
-      rmSync(FILE_HASH_CACHE_PATH, { force: true })
+    if (!(
+      error &&
+      typeof error === 'object' &&
+      Reflect.get(error, 'code') === 'ENOENT'
+    )) {
+      removeRetryingSync(FILE_HASH_CACHE_PATH, { force: true })
     }
   }
 }
@@ -213,7 +243,7 @@ function flushFileHashCache(): void {
     writeFileSync(tmp, JSON.stringify(entries), 'utf8')
     renameSync(tmp, FILE_HASH_CACHE_PATH)
   } catch {
-    rmSync(tmp, { force: true })
+    removeRetryingSync(tmp, { force: true })
   }
 }
 
@@ -231,8 +261,7 @@ function fileIdentity(path: string): string | null {
   const stat = statSync(path, { bigint: true, throwIfNoEntry: false })
   if (!stat?.isFile()) return null
   // bun hardlinks node_modules across worktrees on linux; concurrent installs bump ctimeNs via st_nlink without changing bytes.
-  const isNodeModule =
-    path.includes(`${sep}node_modules${sep}`) || path.includes('/node_modules/')
+  const isNodeModule = posixSeparators(path).includes('/node_modules/')
   return isNodeModule
     ? `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`
     : `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
@@ -419,6 +448,70 @@ export function directoryHash(
   return hash
 }
 
+// a directory's path below the repository in its `/` form, as git names it, and whether
+// its inventory is portable: inside the checkout and outside every dependency tree.
+export function repositoryDirectory(relativePath: string): {
+  path: string
+  portable: boolean
+} {
+  const path = posixSeparators(relativePath)
+  return {
+    path,
+    portable: !(path.split('/').includes('node_modules') || leavesFolder(path)),
+  }
+}
+
+export type InventoryEntry = Pick<
+  Dirent,
+  'name' | 'isFile' | 'isDirectory' | 'isSymbolicLink'
+>
+
+// only known generated outputs can leave portable source inventory.
+export function isGeneratedInventoryEntry(
+  repositoryPath: string,
+  root: boolean,
+  entry: InventoryEntry,
+): boolean {
+  return (
+    (root &&
+      ((entry.isFile() &&
+        ((entry.name.startsWith('.tmp-') && entry.name.endsWith('.lock')) ||
+          /^\.[0-9a-f]+-[0-9a-f]+\.bun-build$/.test(entry.name))) ||
+        // gitignored dotenv files/links vary between CI runners and lander workspaces;
+        // builds that read them record each env file explicitly as a content input.
+        ((entry.isFile() || entry.isSymbolicLink()) &&
+          /^\.env(?:\..+)?$/.test(entry.name)))) ||
+    (entry.isDirectory() && entry.name === '__pycache__') ||
+    // the CLI and site materialize proof outputs alongside tracked inputs.
+    // the files actually imported are fingerprinted by content.
+    (repositoryPath === 'packages/peach-compat/src/generated' &&
+      (entry.isFile() || entry.isDirectory())) ||
+    // the native producer writes this C++ header into its checkout.
+    (repositoryPath === 'packages/peach-engine/scripts' &&
+      entry.isFile() &&
+      entry.name === 'site-seed.h') ||
+    // content-named cli companions accumulate differently per checkout;
+    // the one a build loads is recorded as an input by content.
+    (repositoryPath === 'public/sootsim/node' &&
+      entry.isFile() &&
+      /^cli-[a-f0-9]{64}\.cjs$/.test(entry.name)) ||
+    // the cli build writes these identities into the package root that
+    // its node runtime build records as a resolution directory.
+    (repositoryPath === 'packages/peachsim' &&
+      entry.isFile() &&
+      /^(?:runtime-companion|node-runtime)\.json(?:\.\d+\.tmp)?$/.test(entry.name)) ||
+    (repositoryPath === 'public' &&
+      ((entry.isDirectory() &&
+        (entry.name === 'deps-native' ||
+          entry.name === 'deps-web' ||
+          entry.name === 'editor-types')) ||
+        (entry.isFile() &&
+          (entry.name === 'sw.js' ||
+            entry.name === 'sootsim-runtime.js' ||
+            entry.name === 'editor-types.json'))))
+  )
+}
+
 function directoryInventory(
   path: string,
   packageRoot: string,
@@ -437,13 +530,10 @@ function directoryInventory(
   // a workspace package reached through its node_modules link is the same
   // directory as the package itself, so it takes the package's inventory rules.
   const realPath = realpathSync.native(path)
-  const repositoryPath = relative(realRepositoryRoot, realPath)
-  const portable = !(
-    repositoryPath.split('/').includes('node_modules') ||
-    isAbsolute(repositoryPath) ||
-    repositoryPath === '..' ||
-    repositoryPath.startsWith('../')
+  const { path: repositoryPath, portable } = repositoryDirectory(
+    relative(realRepositoryRoot, realPath),
   )
+  const repositoryEntry = (name: string) => posix.join(repositoryPath, name)
   // a workspace package's build outputs leave its inventory wherever it is
   // fingerprinted: another package's build records it as a resolution
   // directory while that package's own build writes its outputs concurrently.
@@ -452,51 +542,10 @@ function directoryInventory(
     path === repositoryRoot ||
     (portable &&
       siblings.some((entry) => entry.isFile() && entry.name === 'package.json'))
-  // only known generated outputs can leave portable source inventory.
   const candidates = portable
     ? siblings
-        .filter(
-          (entry) =>
-            (root &&
-              ((entry.isFile() &&
-                ((entry.name.startsWith('.tmp-') && entry.name.endsWith('.lock')) ||
-                  /^\.[0-9a-f]+-[0-9a-f]+\.bun-build$/.test(entry.name))) ||
-                // gitignored dotenv files/links vary between CI runners and lander workspaces;
-                // builds that read them record each env file explicitly as a content input.
-                ((entry.isFile() || entry.isSymbolicLink()) &&
-                  /^\.env(?:\..+)?$/.test(entry.name)))) ||
-            (entry.isDirectory() && entry.name === '__pycache__') ||
-            // the CLI and site materialize proof outputs alongside tracked inputs.
-            // the files actually imported are fingerprinted by content.
-            (repositoryPath === 'packages/peach-compat/src/generated' &&
-              (entry.isFile() || entry.isDirectory())) ||
-            // the native producer writes this C++ header into its checkout.
-            (repositoryPath === 'packages/peach-engine/scripts' &&
-              entry.isFile() &&
-              entry.name === 'site-seed.h') ||
-            // content-named cli companions accumulate differently per checkout;
-            // the one a build loads is recorded as an input by content.
-            (repositoryPath === 'public/sootsim/node' &&
-              entry.isFile() &&
-              /^cli-[a-f0-9]{64}\.cjs$/.test(entry.name)) ||
-            // the cli build writes these identities into the package root that
-            // its node runtime build records as a resolution directory.
-            (repositoryPath === 'packages/peachsim' &&
-              entry.isFile() &&
-              /^(?:runtime-companion|node-runtime)\.json(?:\.\d+\.tmp)?$/.test(
-                entry.name,
-              )) ||
-            (repositoryPath === 'public' &&
-              ((entry.isDirectory() &&
-                (entry.name === 'deps-native' ||
-                  entry.name === 'deps-web' ||
-                  entry.name === 'editor-types')) ||
-                (entry.isFile() &&
-                  (entry.name === 'sw.js' ||
-                    entry.name === 'sootsim-runtime.js' ||
-                    entry.name === 'editor-types.json')))),
-        )
-        .map((entry) => join(repositoryPath, entry.name))
+        .filter((entry) => isGeneratedInventoryEntry(repositoryPath, root, entry))
+        .map((entry) => repositoryEntry(entry.name))
     : []
   // drop only candidates git confirms are untracked and ignored, in one call each.
   let inert: Set<string>
@@ -510,7 +559,7 @@ function directoryInventory(
       const tracked = spawnSync(
         'git',
         ['--literal-pathspecs', 'ls-files', '-z', '--', ...candidates],
-        { cwd: repositoryRoot, encoding: 'utf8' },
+        { cwd: repositoryRoot, encoding: 'utf8', windowsHide: true },
       )
       if (tracked.error || tracked.status !== 0)
         throw (
@@ -529,6 +578,7 @@ function directoryInventory(
           cwd: repositoryRoot,
           encoding: 'utf8',
           input: untracked.join('\0'),
+          windowsHide: true,
         })
         if (ignored.error || (ignored.status !== 0 && ignored.status !== 1))
           throw (
@@ -547,14 +597,14 @@ function directoryInventory(
     .filter((entry) => !root || !isGeneratedRootEntry(entry))
     .filter(
       (entry) =>
-        !inert.has(join(repositoryPath, entry.name)) ||
+        !inert.has(repositoryEntry(entry.name)) ||
         // generated peers and build locks are not competing source. tracked,
         // unignored and unknown siblings still preserve shadowing changes.
         siblings.some(
           (sibling) =>
             sibling.name !== entry.name &&
             sourceStem(sibling.name) === sourceStem(entry.name) &&
-            !inert.has(join(repositoryPath, sibling.name)),
+            !inert.has(repositoryEntry(sibling.name)),
         ),
     )
     // a bare specifier never starts with a dot, so dot entries in node_modules
@@ -1023,9 +1073,7 @@ export function viteBuildInputsRecord(
   const path = (value: string) => {
     if (!isAbsolute(value) || value.includes('\0')) return value
     const local = relative(identityRoot, value)
-    return local === '..' || local.startsWith(`..${sep}`) || isAbsolute(local)
-      ? value
-      : local || '.'
+    return leavesFolder(local) ? value : local || '.'
   }
   const portable = (entries: Record<string, string | null>) =>
     Object.fromEntries(Object.entries(entries).map(([file, hash]) => [path(file), hash]))
@@ -1098,7 +1146,7 @@ export function writeViteBuildInputs(
     partial,
     `${stringifyBuildInputs(viteBuildInputsRecord(root, snapshot, identityRoot))}\n`,
   )
-  renameSync(partial, recordPath)
+  renameRetryingSync(partial, recordPath)
 }
 
 export function readViteBuildInputs(

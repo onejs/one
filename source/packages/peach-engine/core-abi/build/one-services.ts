@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   constants,
@@ -51,6 +51,7 @@ import { dependencyPaths, hashTree, storedModule } from './store'
 import { swiftControls } from './swift-controls'
 import { portablePath, relocate, swiftModule, type SwiftToolchain } from './swift-module'
 import { swiftUIControls } from './swiftui-controls'
+import { applyPatchFile } from './unified-patch'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const ios = join(here, '../ios')
@@ -220,7 +221,7 @@ export async function oneServicesModule(
   const swiftVersion = spawnSync(
     'xcrun',
     ['--sdk', toolchain.sdk, 'swiftc', '--version'],
-    { encoding: 'utf8' },
+    { encoding: 'utf8', windowsHide: true },
   )
   if (swiftVersion.status !== 0) throw new Error(swiftVersion.stderr)
   const hash = createHash('sha256')
@@ -351,13 +352,9 @@ export async function oneServicesModule(
           mode: constants.COPYFILE_FICLONE,
         })
       }
-      execFileSync(
-        'patch',
-        ['--silent', '--batch', '--forward', '--fuzz=0', '-p1', '-i', nitroCachePatch],
-        {
-          cwd: join(directory, 'node_modules/react-native-nitro-modules'),
-          stdio: 'inherit',
-        },
+      applyPatchFile(
+        nitroCachePatch,
+        join(directory, 'node_modules/react-native-nitro-modules'),
       )
       const host = join(directory, 'host')
       mkdirSync(host, { recursive: true })

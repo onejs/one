@@ -209,7 +209,12 @@ function packPackage(stage: string, output: string) {
         execFileSync(
           'npm',
           ['pack', '--ignore-scripts', '--json', '--pack-destination', output],
-          { cwd: stage, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+          {
+            cwd: stage,
+            encoding: 'utf8',
+            maxBuffer: 64 * 1024 * 1024,
+            windowsHide: true,
+          },
         ),
       ),
     )
@@ -271,9 +276,13 @@ async function packRuntime(
           {
             env: { ...process.env, COPYFILE_DISABLE: '1' },
             stdio: ['ignore', 'pipe', 'inherit'],
+            windowsHide: true,
           },
         )
-        const pigzProc = spawn(pigz, pigzArgs, { stdio: ['pipe', 'pipe', 'inherit'] })
+        const pigzProc = spawn(pigz, pigzArgs, {
+          stdio: ['pipe', 'pipe', 'inherit'],
+          windowsHide: true,
+        })
         const out = createWriteStream(archive)
         tarProc.stdout.pipe(pigzProc.stdin)
         pigzProc.stdout.pipe(out)
@@ -317,6 +326,7 @@ async function packRuntime(
         {
           env: { ...process.env, COPYFILE_DISABLE: '1' },
           maxBuffer: 2 ** 32,
+          windowsHide: true,
         },
       )
       await writeFile(archive, Bun.gzipSync(tar, { level: 9 }))
@@ -1131,6 +1141,7 @@ export async function packAndroidRuntime(output: string, path: string) {
       execFileSync('unzip', ['-Z1', join(path, file)], {
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
+        windowsHide: true,
       }).split('\n'),
     )
   return packRuntime(

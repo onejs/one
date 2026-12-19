@@ -48,6 +48,7 @@ export async function command(
     stderr: 'pipe',
     env,
     signal: AbortSignal.timeout(timeoutMs),
+    windowsHide: true,
   })
   const [code, output, errors] = await Promise.all([
     proc.exited,

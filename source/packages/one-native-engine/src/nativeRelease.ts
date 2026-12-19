@@ -43,16 +43,6 @@ export const nativeTargetSlices = {
   windows: 'windows-x64',
 }
 
-export function requireLinuxReleaseHost() {
-  if (process.platform !== 'linux' || process.arch !== 'x64')
-    throw new Error('One Linux release builds require a Linux x86_64 host')
-}
-
-export function requireWindowsReleaseHost() {
-  if (process.platform !== 'win32' || process.arch !== 'x64')
-    throw new Error('One Windows release builds require a Windows x64 host')
-}
-
 type NativeBuildTarget = keyof typeof nativeTargetSlices
 export const nativeTargetNames = {
   ios: 'iOS',
@@ -334,6 +324,7 @@ export function runNativeProgram(root: string, args: string[], failure: string) 
     env: bunEnvironment(),
     stdout: 'pipe',
     stderr: 'pipe',
+    windowsHide: true,
   })
   const output = result.stdout.toString().trimEnd()
   if (!result.success) {

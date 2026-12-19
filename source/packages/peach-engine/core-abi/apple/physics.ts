@@ -13,6 +13,7 @@ export async function applePhysics(
 ) {
   const clang = execFileSync('xcrun', ['--sdk', sdk, '--find', 'clang++'], {
     encoding: 'utf8',
+    windowsHide: true,
   }).trim()
   const configure = [
     '-DCMAKE_SYSTEM_NAME=' + (sdk === 'macosx' ? 'Darwin' : 'iOS'),
@@ -23,7 +24,7 @@ export async function applePhysics(
   ]
   const hash = createHash('sha256')
     .update(JSON.stringify(configure))
-    .update(execFileSync(clang, ['--version']))
+    .update(execFileSync(clang, ['--version'], { windowsHide: true }))
   for (const path of [...physicsInputs, join(sdkPath, 'SDKSettings.json')])
     hash.update(readFileSync(path))
   const { libraries } = await storedModule(

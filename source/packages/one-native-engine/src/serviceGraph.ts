@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { frameworkFile } from '@one/bundler/framework-files'
 import {
@@ -16,6 +16,7 @@ import { parseSync, Visitor, type Node } from '@one/bundler/oxc'
 import { nativeAppInput, oneRuntimeInput } from '@one/native-engine/app-input'
 import { macSdkFacadeId, sdkFacades } from '../../one-v3/native/apple/sdk/facades'
 import { oneReactNativeLibraries } from './hostPackages'
+import { installedPackageRoot, posixSeparators } from '@one/host-paths'
 import { readOneServiceSpecs } from './nitroInputs'
 import { discoverOneSdkSelectionWithDiagnostics } from './sdkSelection'
 import type { NativeAotGraph } from '@one/native-engine/types'
@@ -23,8 +24,8 @@ import type { NativeAotGraph } from '@one/native-engine/types'
 export const oneAppleSourceRoot = fileURLToPath(
   new URL('../../one-v3/native/apple/', import.meta.url),
 )
-const peachEngineRoot = frameworkFile('packages/peach-engine') + '/'
-const oneV3SourceRoot = frameworkFile('packages/one-v3/src') + '/'
+const peachEngineRoot = frameworkFile('packages/peach-engine') + sep
+const oneV3SourceRoot = frameworkFile('packages/one-v3/src') + sep
 const gameEntry = nativeAppInput(resolve(oneV3SourceRoot, 'game/index.ts'))
 const physicsEntry = nativeAppInput(resolve(oneV3SourceRoot, 'game/physics/index.ts'))
 const onePlatformSourceRoot = fileURLToPath(
@@ -68,9 +69,9 @@ function nativePackageInput(repo: string, name: string) {
   const packagePath = searchPaths
     ?.map((directory) => join(directory, name))
     .find(existsSync)
-  const root = packagePath ? realpathSync(packagePath) + '/' : null
+  const root = packagePath ? realpathSync(packagePath) + sep : null
   return (path: string) =>
-    ('/' + path).includes('/node_modules/' + name + '/') ||
+    ('/' + posixSeparators(path)).includes('/node_modules/' + name + '/') ||
     (root !== null && resolve(repo, path).startsWith(root))
 }
 
@@ -78,11 +79,13 @@ export function importsNativePackage(repo: string, inputs: string[], name: strin
   return inputs.some(nativePackageInput(repo, name))
 }
 
-const packageRoot = /^(.*\/node_modules\/(?:@[^/]+\/)?[^/@][^/]*)\//
+function installedPackageRoots(inputs: readonly string[]) {
+  return new Set(inputs.flatMap((input) => installedPackageRoot(input) ?? []))
+}
 
 // installed packages that declare one.androidModules and whose JavaScript the app reaches
 export function discoverAndroidModulePackages(inputs: readonly string[]) {
-  const roots = new Set(inputs.flatMap((input) => packageRoot.exec(input)?.[1] ?? []))
+  const roots = installedPackageRoots(inputs)
   return [...roots]
     .filter(
       (root) =>
@@ -100,7 +103,7 @@ export function discoverNitroPackages(
   inputs: readonly string[],
   platform: 'apple' | 'android',
 ) {
-  const roots = new Set(inputs.flatMap((input) => packageRoot.exec(input)?.[1] ?? []))
+  const roots = installedPackageRoots(inputs)
   return [...roots]
     .filter((root) => existsSync(join(root, 'nitro.json')))
     .map((root) => realpathSync(root))
@@ -114,7 +117,7 @@ export function discoverReactNativeLibraries(
   inputs: readonly string[],
   platform: 'apple' | 'android',
 ) {
-  const roots = new Set(inputs.flatMap((input) => packageRoot.exec(input)?.[1] ?? []))
+  const roots = installedPackageRoots(inputs)
   return [...roots]
     .filter((root) => {
       if (
@@ -170,7 +173,7 @@ function isNitroRoot(root: string) {
 }
 
 export function isNitroPackageFile(file: string) {
-  const root = packageRoot.exec(file)?.[1]
+  const root = installedPackageRoot(file)
   return root !== undefined && isNitroRoot(root)
 }
 
@@ -320,12 +323,14 @@ export function discoverOneServices(
   )
 }
 
+const sdkFacadeRoot = posixSeparators(sdkFacades)
+
 function oneSdkFramework(input: string) {
   if (input.startsWith('one-virtual:'))
     return macSdkFacadeId.exec(input.slice('one-virtual:'.length))?.[1]
-  const path = resolve(input)
-  if (path.startsWith(sdkFacades))
-    return /^(\w+)(?:\/|\.mjs$)/.exec(path.slice(sdkFacades.length))?.[1]
+  const path = posixSeparators(resolve(input))
+  if (path.startsWith(sdkFacadeRoot))
+    return /^(\w+)(?:\/|\.mjs$)/.exec(path.slice(sdkFacadeRoot.length))?.[1]
 }
 
 export function discoverOneSdkFrameworks(inputs: string[]) {
@@ -477,19 +482,23 @@ export function discoverOneLinkSet(
       )
     })
   if (webViewUsed) groups.add('web')
-  const isFrameworkInternal = (id: string) =>
-    legacyOneInput(id) ||
-    id.endsWith('.d.ts') ||
-    id.startsWith(peachEngineRoot) ||
-    id.startsWith(oneV3SourceRoot) ||
-    id.startsWith(sdkFacades) ||
-    componentHostTables.has(id) ||
-    id.includes('/packages/one-bundler/') ||
-    id.includes('/packages/peachsim/') ||
-    id.includes('/packages/peach-compat/') ||
-    id.includes('/packages/peach-globals/') ||
-    id.includes('/packages/peach-kit/') ||
-    id.includes('/node_modules/css-tree/')
+  const isFrameworkInternal = (id: string) => {
+    const modulePath = posixSeparators(id)
+    return (
+      legacyOneInput(id) ||
+      id.endsWith('.d.ts') ||
+      id.startsWith(peachEngineRoot) ||
+      id.startsWith(oneV3SourceRoot) ||
+      id.startsWith(sdkFacades) ||
+      componentHostTables.has(id) ||
+      modulePath.includes('/packages/one-bundler/') ||
+      modulePath.includes('/packages/peachsim/') ||
+      modulePath.includes('/packages/peach-compat/') ||
+      modulePath.includes('/packages/peach-globals/') ||
+      modulePath.includes('/packages/peach-kit/') ||
+      modulePath.includes('/node_modules/css-tree/')
+    )
+  }
   const videoUsed =
     usage.all ||
     modules.some(({ id, contents }) => {

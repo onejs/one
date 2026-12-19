@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { cp, mkdir, realpath, writeFile } from 'node:fs/promises'
 import { isBuiltin } from 'node:module'
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { posixSeparators } from '@one/host-paths'
 import { build } from 'esbuild'
 import { exportRuntimeDirectory } from '../../../packages/one-bundler/src/webStage'
 import framework from '../../../packages/one-v3/package.json'
@@ -10,6 +11,7 @@ import { publicOriginReceipt } from '../../check/private-package-leak'
 import {
   emitOneAppTypes,
   oneTypeExports,
+  isNestedModule,
   packedFrameworkFiles,
   packedPath,
 } from './emit-app-types'
@@ -26,6 +28,7 @@ const webResolution = Symbol()
 const workspaceImports = new Set([
   '@contrast/runtime-delivery',
   '@one/bundler',
+  '@one/host-paths',
   '@one/native-engine',
   '@one/route-manifest',
   '@one/runtime',
@@ -37,6 +40,31 @@ const workspaceImports = new Set([
 const peers = new Set(['react', 'react-dom', 'scheduler', 'typegpu'])
 const bundledPackages = new Set(['react-refresh/runtime', 'tinyest-for-wgsl'])
 const bundledDependency = /\/node_modules\/(?:react-refresh|tinyest(?:-for-wgsl)?)\//
+
+// a path below the repository in its `/` form, which the packed layout and its allowlist read
+export function repoRelative(file: string) {
+  return posixSeparators(relative(repo, file))
+}
+
+// the specifier a packed module or manifest reaches a packed file by, on every host
+export function packageSpecifier(directory: string, file: string) {
+  const local = posixSeparators(relative(directory, file))
+  return local.startsWith('.') ? local : './' + local
+}
+
+export function isBundledDependency(importer: string) {
+  return bundledDependency.test(posixSeparators(importer))
+}
+
+// where a source file lands below the packed dist-lib
+export function emittedPath(dist: string, input: string) {
+  const path = packedPath(repoRelative(input))
+  if (input.endsWith('.mjs')) return join(dist, path)
+  return join(
+    dist,
+    path.endsWith('.json') ? path + '.js' : path.replace(/\.[cm]?[jt]sx?$/, '.js'),
+  )
+}
 
 export async function stageWebPackage(
   stage: string,
@@ -109,7 +137,7 @@ export async function stageWebPackage(
     )
       continue
     if (name === './stage/embed.js') {
-      result.default = './' + relative(stage, stageEmbedFile)
+      result.default = packageSpecifier(stage, stageEmbedFile)
       continue
     }
     if ('browser' in targets) {
@@ -117,11 +145,11 @@ export async function stageWebPackage(
         throw new Error(`Expected a browser export path for ${name}`)
       const file = join(frameworkDir, targets.browser)
       webEntries.add(file)
-      result.browser = './' + relative(stage, emitted(file))
+      result.browser = packageSpecifier(stage, emitted(file))
     }
     const file = join(frameworkDir, fallback)
     webEntries.add(file)
-    result.default = './' + relative(stage, emitted(file))
+    result.default = packageSpecifier(stage, emitted(file))
   }
   const roots = [
     webTool,
@@ -150,12 +178,7 @@ export async function stageWebPackage(
     ].map((path) => resolveEntry('./packages/' + path)),
   ]
   function emitted(input: string) {
-    const path = packedPath(relative(repo, input))
-    if (input.endsWith('.mjs')) return join(dist, path)
-    return join(
-      dist,
-      path.endsWith('.json') ? path + '.js' : path.replace(/\.[cm]?[jt]sx?$/, '.js'),
-    )
+    return emittedPath(dist, input)
   }
   await mkdir(stage, { recursive: true })
   for (const { module, request, build } of oneBrowserKernels) {
@@ -309,7 +332,7 @@ export async function stageWebPackage(
                   return
                 if (
                   bundledPackages.has(path) ||
-                  (bundledDependency.test(importer) &&
+                  (isBundledDependency(importer) &&
                     (path === 'tinyest' || path.startsWith('.')))
                 )
                   return
@@ -340,7 +363,7 @@ export async function stageWebPackage(
                     resolved = Bun.resolveSync(path, resolveDir)
                   }
                   const dependency = await realpath(resolved)
-                  const from = relative(repo, dependency)
+                  const from = repoRelative(dependency)
                   if (
                     !sourcePackages.some((dir) =>
                       from.startsWith('packages/' + dir + '/'),
@@ -351,9 +374,8 @@ export async function stageWebPackage(
                     inputs.add(dependency)
                     pending.push(dependency)
                   }
-                  const local = relative(fromDirectory, emitted(dependency))
                   return {
-                    path: local.startsWith('.') ? local : './' + local,
+                    path: packageSpecifier(fromDirectory, emitted(dependency)),
                     external: true,
                   }
                 }
@@ -396,7 +418,7 @@ export async function stageWebPackage(
   await cp(join(repo, devtools, 'LICENSE'), join(dist, devtools, 'LICENSE'))
   const nativeTemplates = join(
     dist,
-    packedPath(relative(repo, join(frameworkDir, 'native'))),
+    packedPath(repoRelative(join(frameworkDir, 'native'))),
   )
   await mkdir(nativeTemplates, { recursive: true })
   await cp(
@@ -417,7 +439,7 @@ export async function stageWebPackage(
     const source = await realpath(join(repo, 'node_modules', name))
     await cp(source, destination, {
       recursive: true,
-      filter: (file) => !relative(source, file).split('/').includes('node_modules'),
+      filter: (file) => !isNestedModule(source, file),
     })
   }
   const sourceCommit =
@@ -425,6 +447,7 @@ export async function stageWebPackage(
     execFileSync('git', ['rev-parse', 'HEAD'], {
       cwd: repo,
       encoding: 'utf8',
+      windowsHide: true,
     }).trim()
   await writeFile(join(stage, 'types/stamp'), options.deterministicStamp ?? sourceCommit)
   await writeFile(
@@ -465,7 +488,7 @@ export async function stageWebPackage(
     options.cli === 'bundled'
       ? `#!/usr/bin/env bun
 import { cp } from 'node:fs/promises'
-import { runOne } from ${JSON.stringify('../' + relative(stage, emitted(webTool)))}
+import { runOne } from ${JSON.stringify(packageSpecifier(join(stage, 'bin'), emitted(webTool)))}
 const root = new URL('../', import.meta.url)
 await runOne(process.argv.slice(2), {
   root,
@@ -551,7 +574,7 @@ export async function packWeb(
     execFileSync(
       'npm',
       ['pack', '--ignore-scripts', '--json', '--pack-destination', output],
-      { cwd: stage, encoding: 'utf8' },
+      { cwd: stage, encoding: 'utf8', windowsHide: true },
     ),
   )
   return join(output, name.filename)

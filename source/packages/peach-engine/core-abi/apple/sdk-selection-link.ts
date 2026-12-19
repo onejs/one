@@ -82,13 +82,17 @@ ${cases.join('\n')}
   )
   const compiler = execFileSync('xcrun', ['--sdk', toolchain.sdk, '-f', 'clang'], {
     encoding: 'utf8',
+    windowsHide: true,
   }).trim()
   const compile = createObjectCompiler({
     output: directory,
     repo: directory,
     mode: toolchain.sdk,
     compiler,
-    version: execFileSync(compiler, ['--version'], { encoding: 'utf8' }),
+    version: execFileSync(compiler, ['--version'], {
+      encoding: 'utf8',
+      windowsHide: true,
+    }),
     run: toolchain.run,
   })
   const object = join(directory, 'OneInstalledSDK.o')

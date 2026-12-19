@@ -1,75 +1,21 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import {
   cpSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
-import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { applyPatchFile } from '../build/unified-patch'
 import { nitroPromiseReceiverPatch } from '../native/nitro-build'
 import { compileAndroidObjects } from './compile-objects'
-
-// the Gradle, Android Gradle plugin and Kotlin that React Native 0.88 builds with; its
-// Gradle plugin's Kotlin cannot read later Gradle APIs. Gradle is fetched once per machine
-const gradleVersion = '9.4.1'
-const gradleSha256 = '2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb'
-
-const pendingGradle = new Map<string, Promise<string>>()
-
-// the services build's Android Gradle plugin needs Gradle 9.5, newer than the
-// version React Native's Kotlin plugin builds with
-export const androidServicesGradle = () =>
-  androidGradle(
-    '9.5.0',
-    '553c78f50dafcd54d65b9a444649057857469edf836431389695608536d6b746',
-  )
-
-export function androidGradle(version = gradleVersion, sha256 = gradleSha256) {
-  const key = `${version}:${sha256}`
-  const inflight = pendingGradle.get(key)
-  if (inflight) return inflight
-  const promise = (async () => {
-    const cache = join(process.env.ONE_HOME || join(homedir(), '.one'), 'native/gradle')
-    const home = join(cache, 'gradle-' + version)
-    const gradle = join(home, 'bin/gradle')
-    if (existsSync(gradle)) return gradle
-    const name = `gradle-${version}-bin.zip`
-    const response = await fetch('https://services.gradle.org/distributions/' + name)
-    if (!response.ok) throw new Error(`Could not download ${name}: ${response.status}`)
-    const bytes = Buffer.from(await response.arrayBuffer())
-    if (createHash('sha256').update(bytes).digest('hex') !== sha256)
-      throw new Error(name + ' failed its checksum')
-    mkdirSync(cache, { recursive: true })
-    const staging = mkdtempSync(join(cache, '.gradle-'))
-    try {
-      writeFileSync(join(staging, name), bytes)
-      execFileSync('unzip', ['-q', join(staging, name), '-d', staging], {
-        stdio: 'inherit',
-      })
-      try {
-        renameSync(join(staging, 'gradle-' + version), home)
-      } catch (error) {
-        if (!existsSync(gradle)) throw error
-      }
-    } finally {
-      rmSync(staging, { recursive: true, force: true })
-    }
-    return gradle
-  })().finally(() => {
-    pendingGradle.delete(key)
-  })
-  pendingGradle.set(key, promise)
-  return promise
-}
+import { androidGradle } from './gradle'
+import type { AndroidClang } from './sdk'
 
 function androidLibrary(root: string) {
   const config: unknown = JSON.parse(readFileSync(join(root, 'nitro.json'), 'utf8'))
@@ -110,7 +56,7 @@ export async function buildAndroidNitroPackages({
   const project = join(layout, 'android')
   rmSync(layout, { recursive: true, force: true })
   mkdirSync(project, { recursive: true })
-  symlinkSync(join(app, 'node_modules'), join(layout, 'node_modules'))
+  symlinkSync(join(app, 'node_modules'), join(layout, 'node_modules'), 'junction')
   writeFileSync(
     join(project, 'gradle.properties'),
     'android.useAndroidX=true\nandroid.newDsl=false\nandroid.builtInKotlin=false\norg.gradle.jvmargs=-Xmx3g\n',
@@ -118,11 +64,7 @@ export async function buildAndroidNitroPackages({
   for (const directory of ['android', 'cpp'])
     cpSync(join(nitro, directory), join(project, 'nitro', directory), { recursive: true })
   // nitro 0.37.2 binds the promise constructor when returning settled promises.
-  execFileSync(
-    'patch',
-    ['--batch', '--forward', '--fuzz=0', '-p1', '--input', nitroPromiseReceiverPatch],
-    { cwd: join(project, 'nitro'), stdio: 'inherit' },
-  )
+  applyPatchFile(nitroPromiseReceiverPatch, join(project, 'nitro'))
   const packages = roots.map((root, index) => ({
     root,
     project: `nitro-package-${index}`,
@@ -212,11 +154,12 @@ tasks.register('stageNitroPackages', Sync) {
 }
 `,
   )
-  const gradle = await androidGradle()
+  const [java, ...gradle] = await androidGradle()
   await new Promise<void>((resolveRun, rejectRun) => {
     const child = spawn(
-      gradle,
+      java,
       [
+        ...gradle,
         '--no-daemon',
         '--max-workers',
         process.env.TM_EXEC_CPU_CORES ?? '8',
@@ -225,7 +168,7 @@ tasks.register('stageNitroPackages', Sync) {
         '-PreactNativeArchitectures=' + abi,
         ':stageNitroPackages',
       ],
-      { stdio: 'inherit' },
+      { stdio: 'inherit', windowsHide: true },
     )
     child.on('error', rejectRun)
     child.on('close', (code) => {
@@ -276,14 +219,14 @@ ${libraries.map((library) => `    System.loadLibrary(${JSON.stringify(library)})
 // the Nitro half of the host, loaded by apps that import Nitro packages. it registers
 // with libpeach through peach_android_set_nitro and shares the app's libNitroModules.
 export async function linkAndroidNitroAddon({
-  compiler,
+  clang,
   nitroFlags,
   jscHeaders,
   embedHeaders,
   libraries,
   output,
 }: {
-  compiler: string
+  clang: AndroidClang
   nitroFlags: string[]
   jscHeaders: string
   embedHeaders: string
@@ -302,8 +245,9 @@ export async function linkAndroidNitroAddon({
     const objects = sources.map((source, index) => join(work, `${index}.o`))
     await compileAndroidObjects(
       sources.map((source, index) => ({
-        compiler,
+        compiler: clang.cxx,
         args: [
+          clang.target,
           '-std=c++20',
           '-fPIC',
           '-O2',
@@ -319,26 +263,31 @@ export async function linkAndroidNitroAddon({
         ],
       })),
     )
-    execFileSync(compiler, [
-      '-shared',
-      '-fPIC',
-      '-Wl,--no-undefined',
-      '-Wl,--gc-sections',
-      '-Wl,--strip-all',
-      '-Wl,-z,max-page-size=16384',
-      '-Wl,-soname,libpeachnitro.so',
-      ...objects,
-      ...nitroFlags.filter((flag) => flag.endsWith('.o')),
-      '-L' + libraries,
-      '-lpeach',
-      '-lbun',
-      '-lNitroModules',
-      '-ljsi',
-      '-llog',
-      '-landroid',
-      '-o',
-      output,
-    ])
+    execFileSync(
+      clang.cxx,
+      [
+        clang.target,
+        '-shared',
+        '-fPIC',
+        '-Wl,--no-undefined',
+        '-Wl,--gc-sections',
+        '-Wl,--strip-all',
+        '-Wl,-z,max-page-size=16384',
+        '-Wl,-soname,libpeachnitro.so',
+        ...objects,
+        ...nitroFlags.filter((flag) => flag.endsWith('.o')),
+        '-L' + libraries,
+        '-lpeach',
+        '-lbun',
+        '-lNitroModules',
+        '-ljsi',
+        '-llog',
+        '-landroid',
+        '-o',
+        output,
+      ],
+      { windowsHide: true },
+    )
   } finally {
     rmSync(work, { recursive: true, force: true })
   }

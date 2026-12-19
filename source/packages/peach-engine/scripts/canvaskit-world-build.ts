@@ -9,7 +9,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
+import { leavesFolder } from '@one/host-paths'
 import { worldWasmArtifacts } from '../core-abi/world/wasmArtifacts.ts'
 import {
   buildJobs,
@@ -83,21 +84,9 @@ function hashDirectoryEntries(dir: string): [string, string | null][] {
 
 function encodeWorldDep(abs: string, engine: string, port: string): string | null {
   const relEngine = relative(engine, abs)
-  if (
-    relEngine &&
-    relEngine !== '..' &&
-    !relEngine.startsWith('..' + sep) &&
-    !isAbsolute(relEngine)
-  )
-    return `engine:${relEngine}`
+  if (relEngine && !leavesFolder(relEngine)) return `engine:${relEngine}`
   const relPort = relative(port, abs)
-  if (
-    relPort &&
-    relPort !== '..' &&
-    !relPort.startsWith('..' + sep) &&
-    !isAbsolute(relPort)
-  )
-    return `port:${relPort}`
+  if (relPort && !leavesFolder(relPort)) return `port:${relPort}`
   return null
 }
 

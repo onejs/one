@@ -6,11 +6,12 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { posixSeparators } from '@one/host-paths'
+import { removeRetrying, renameRetrying } from '@one/host-paths/files'
 
 const digest = '9ad895a6b039e3a8f8c22a1009f866800b840a74b50db9218d13319e215ea8a4'
 const release =
@@ -32,15 +33,18 @@ export async function windowsDxcRoot(output: string) {
     const contents = join(staging, 'contents')
     mkdirSync(contents)
     writeFileSync(archive, bytes)
-    execFileSync('tar.exe', ['-xf', archive, '-C', contents], { stdio: 'inherit' })
+    execFileSync('tar.exe', ['-xf', archive, '-C', contents], {
+      stdio: 'inherit',
+      windowsHide: true,
+    })
     try {
-      renameSync(contents, root)
+      await renameRetrying(contents, root)
     } catch (error) {
       if (!existsSync(root)) throw error
     }
     return root
   } finally {
-    rmSync(staging, { recursive: true, force: true })
+    await removeRetrying(staging, { recursive: true, force: true })
   }
 }
 
@@ -52,7 +56,7 @@ export function buildDawnWithDxc(
 ) {
   const file = join(skia, 'third_party/externals/dawn/third_party/CMakeLists.txt')
   const original = readFileSync(file, 'utf8')
-  const dxc = root.replaceAll('\\', '/')
+  const dxc = posixSeparators(root)
   const block = /if \(DAWN_USE_BUILT_DXC\)\r?\n    AddSubdirectoryDXC\(\)\r?\nendif\(\)/
   if (!block.test(original)) throw new Error('Could not locate Dawn’s DXC target')
   const configured =

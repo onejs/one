@@ -2,6 +2,7 @@ import { createHash, createPrivateKey, randomUUID, sign } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { bunExecutable } from '@one/bundler/bun-process'
+import { removeRetrying } from '@one/host-paths/files'
 import { bunEngineRoot } from '@one/native-engine/bun-engine'
 import { buildCoreAppRelease, buildCoreModuleSource } from '@one/native-engine/bundle-app'
 import { jsonArray, jsonObject, jsonRecord, jsonString } from '@one/native-engine/json'
@@ -232,6 +233,6 @@ export async function publishUpdate({
       resources,
     )
   } finally {
-    await rm(work, { recursive: true, force: true })
+    await removeRetrying(work, { recursive: true, force: true })
   }
 }

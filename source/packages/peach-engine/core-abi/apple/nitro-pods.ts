@@ -98,7 +98,9 @@ async function podSource(spec: PodSpec, directory: string) {
   const staging = source + '.partial'
   rmSync(staging, { recursive: true, force: true })
   mkdirSync(staging)
-  execFileSync('tar', ['-xzf', archive, '-C', staging, '--strip-components=1'])
+  execFileSync('tar', ['-xzf', archive, '-C', staging, '--strip-components=1'], {
+    windowsHide: true,
+  })
   renameSync(staging, source)
   rmSync(archive)
   return source

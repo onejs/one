@@ -73,7 +73,11 @@ try {
       / -o bun-profile$/,
       ` -Wl,-u,bun_embed_create,-u,bun_embed_run_entry,-u,bun_embed_tick,-u,bun_embed_next_timeout,-u,bun_embed_poll_fd -Wl,-e,bun_embed_create -Wl,-soname,libbun.so,-z,max-page-size=16384 -o ${pending}`,
     )
-  execFileSync('sh', ['-c', `exec ${shared}`], { cwd: directory, stdio: 'inherit' })
+  execFileSync('sh', ['-c', `exec ${shared}`], {
+    cwd: directory,
+    stdio: 'inherit',
+    windowsHide: true,
+  })
   renameSync(pending, output)
 } finally {
   rmSync(staging, { recursive: true, force: true })

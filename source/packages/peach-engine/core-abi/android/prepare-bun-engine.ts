@@ -5,11 +5,12 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { withKernelLock } from '../../../../scripts/lib/kernel-lock'
 import { builderArchive } from '../../scripts/builder-archive'
-import { type AndroidRuntimeTarget, androidCompilerCommand } from './runtime'
+import { androidCompilerCommand } from './compiler'
+import { androidNdkVersion } from './sdk'
+import type { AndroidRuntimeTarget } from './runtime'
 
 const here = import.meta.dirname
 const revision = '39a2e9dee7c8d0f4eb087ca9c20ba9964db45fd0'
-export const androidBunNdk = '27.1.12297006'
 // the x86_64 engine builds for the baseline x86-64 instruction set that emulators expose;
 // only the arm64 compiler needs an emulator on a Linux x86_64 builder
 const engines = {
@@ -31,7 +32,7 @@ const files = ['libbun.so', 'embed.h', 'jsc', 'compiler']
 
 function engineKey(target: AndroidRuntimeTarget) {
   const key = createHash('sha256').update(
-    `${revision}:${engines[target].build}:lto:trimmable:${androidBunNdk}:llvm-23.1.1:qemu-user-10.2.1:bionic-api-37`,
+    `${revision}:${engines[target].build}:lto:trimmable:${androidNdkVersion}:llvm-23.1.1:qemu-user-10.2.1:bionic-api-37`,
   )
   for (const input of linkInputs) key.update(input)
   return key.digest('hex')
@@ -116,6 +117,7 @@ if (import.meta.main) {
   const header = (file: string) =>
     execFileSync('readelf', ['--file-header', '--program-headers', '--wide', file], {
       encoding: 'utf8',
+      windowsHide: true,
     })
   const compilerHeader = header(compiler)
   // the executable names the engine's target
@@ -139,6 +141,7 @@ if (import.meta.main) {
   }
   const sourceRevision = execFileSync('git', ['-C', engineSource, 'rev-parse', 'HEAD'], {
     encoding: 'utf8',
+    windowsHide: true,
   }).trim()
   if (sourceRevision !== revision)
     throw new Error(`Expected Bun Engine source at ${revision}`)
@@ -153,6 +156,7 @@ if (import.meta.main) {
       ['--no-env-file', join(here, 'link-bun-engine.ts'), resolve(linkCommand), library],
       {
         stdio: 'inherit',
+        windowsHide: true,
       },
     )
     const elf = execFileSync(
@@ -160,6 +164,7 @@ if (import.meta.main) {
       ['--file-header', '--dyn-syms', '--wide', library],
       {
         encoding: 'utf8',
+        windowsHide: true,
       },
     )
     if (!new RegExp(`Machine:\\s+${machine}`).test(elf))

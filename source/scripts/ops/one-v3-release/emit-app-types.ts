@@ -15,6 +15,7 @@ import { cp, realpath, writeFile } from 'node:fs/promises'
 import { isBuiltin } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
+import { posixSeparators } from '@one/host-paths'
 import framework from '../../../packages/one-v3/package.json'
 import { emitRepoDeclarationGraph } from '../../lib/emit-repo-declaration-graph'
 import {
@@ -30,6 +31,8 @@ const universal = frameworkPath + '/env/universal.d.ts'
 const jsx = frameworkPath + '/src/jsx.d.ts'
 const externalTypePackages = new Set(['bun', 'typegpu'])
 const packedFramework = 'packages/one'
+const packedSources =
+  /^packages\/(?:one-v3|one-bundler|one-native-engine|one-route-manifest|one-runtime)\//
 
 // the packed package names the framework's own folder after the package; the other
 // source packages keep their workspace names
@@ -37,6 +40,21 @@ export function packedPath(path: string) {
   return path === frameworkPath || path.startsWith(frameworkPath + '/')
     ? packedFramework + path.slice(frameworkPath.length)
     : path
+}
+
+// a declaration the packed types carry beside the framework's own, which keeps its import
+export function packsDeclaration(file: string) {
+  return packedSources.test(posixSeparators(relative(repo, file)))
+}
+
+// whether a file sits in a node_modules folder nested below the package copied from source
+export function isNestedModule(source: string, file: string) {
+  return posixSeparators(relative(source, file)).split('/').includes('node_modules')
+}
+
+// the specifier a packed React declaration imports the packed csstype by
+export function csstypeImport(declaration: string, output: string) {
+  return posixSeparators(relative(dirname(declaration), join(output, 'csstype/index.js')))
 }
 
 // the packed frameworkFiles module: the toolchain's one seam for finding framework
@@ -206,14 +224,7 @@ export async function emitOneAppTypes(output: string) {
     globalDeclarations: new Set([universal, jsx]),
     outputPath: packedPath,
     relocateReference(file, specifier, resolved) {
-      const path = resolved && relative(repo, resolved)
-      if (
-        path &&
-        /^packages\/(?:one-v3|one-bundler|one-native-engine|one-route-manifest|one-runtime)\//.test(
-          path,
-        )
-      )
-        return
+      if (resolved && packsDeclaration(resolved)) return
       // bare, so the app's own React types and One's resolve to one copy: the packed
       // tsconfig maps react to the bundled copy, and an app that sets its own paths
       // resolves both through node_modules
@@ -243,16 +254,17 @@ export async function emitOneAppTypes(output: string) {
     await cp(source, target, {
       recursive: true,
       filter: (path) =>
-        !relative(source, path).split('/').includes('node_modules') &&
-        !/\.(?:js|mjs|cjs|map)$/.test(path),
+        !isNestedModule(source, path) && !/\.(?:js|mjs|cjs|map)$/.test(path),
     })
   }
   // keep release declarations usable even when a file: install drops nested node_modules
   for (const file of ['react/index.d.ts', 'react/ts5.0/index.d.ts']) {
     const path = join(output, file)
-    const css = relative(dirname(path), join(output, 'csstype/index.js'))
     const source = await Bun.file(path).text()
-    await writeFile(path, source.replace('from "csstype"', `from "${css}"`))
+    await writeFile(
+      path,
+      source.replace('from "csstype"', `from "${csstypeImport(path, output)}"`),
+    )
   }
   await cp(join(frameworkDir, 'tsconfig'), join(output, 'tsconfig'), { recursive: true })
   const tsconfig = async (

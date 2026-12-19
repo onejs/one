@@ -2,10 +2,24 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { installedPackageRoot, posixSeparators } from '@one/host-paths'
 import { jsonArray, jsonObject, jsonRecord, jsonString } from './json'
 import type { NativeAotGraph } from './types'
 
 const sources = frameworkFile('packages/one-native-engine/typed')
+
+// the installed package a module id belongs to, and the module's path inside it
+export function installedModule(id: string) {
+  const packageRoot = installedPackageRoot(id)
+  if (!packageRoot) return
+  const marker = '/node_modules/'
+  return {
+    packageRoot,
+    name: packageRoot.slice(packageRoot.lastIndexOf(marker) + marker.length),
+    path: posixSeparators(id).slice(packageRoot.length + 1),
+  }
+}
+
 function parseFullTypesManifest(value: unknown, file: string) {
   if (
     !jsonObject(value) ||
@@ -59,18 +73,14 @@ export async function applyRegisteredAotSources(graph: NativeAotGraph) {
   const modules = await Promise.all(
     graph.modules.map(async (module) => {
       if (module.loader !== 'js') return module
-      const marker = '/node_modules/'
-      const boundary = module.id.lastIndexOf(marker)
-      if (boundary === -1) return module
-      const base = module.id.slice(0, boundary + marker.length)
-      const relative = module.id.slice(base.length)
-      const name = relative.split('/', relative.startsWith('@') ? 2 : 1).join('/')
-      const path = relative.slice(name.length + 1)
+      const installed = installedModule(module.id)
+      if (!installed) return module
+      const { packageRoot, name, path } = installed
       const candidates = registry
         .get(name)
         ?.filter(({ manifest }) => Object.hasOwn(manifest.lay, path))
       if (!candidates?.length) return module
-      const packageFile = join(base, name, 'package.json')
+      const packageFile = join(packageRoot, 'package.json')
       let version = packageVersions.get(packageFile)
       if (!version) {
         version = readFile(packageFile, 'utf8').then((text) => {

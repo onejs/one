@@ -25,12 +25,17 @@ export function prepareWebGpuPort(skia: string, output: string) {
   ]) {
     const actual = execFileSync('git', ['-C', path, 'rev-parse', 'HEAD'], {
       encoding: 'utf8',
+      windowsHide: true,
     }).trim()
     if (actual !== revision)
       throw new Error(`${path}: expected ${revision}, got ${actual}`)
   }
   function run(command: string, args: string[]) {
-    const result = spawnSync(command, args, { stdio: ['ignore', 2, 2], cwd: skia })
+    const result = spawnSync(command, args, {
+      stdio: ['ignore', 2, 2],
+      cwd: skia,
+      windowsHide: true,
+    })
     if (result.error) throw result.error
     if (result.status !== 0) throw new Error(`${command} exited ${result.status}`)
   }

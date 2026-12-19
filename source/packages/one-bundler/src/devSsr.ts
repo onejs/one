@@ -1,7 +1,9 @@
 import { existsSync, readdirSync, watch, type FSWatcher } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { isBunEmbedded, leavesFolder } from '@one/host-paths'
+import { removeRetrying } from '@one/host-paths/files'
 import { projectRouteKey } from '@one/route-manifest'
 import { matchRoute } from '@one/route-manifest/match'
 import { plugin } from 'bun'
@@ -120,11 +122,11 @@ export async function createDevSsr(options: {
   let watching = false
   function isRoutePath(path: string) {
     const offset = relative(appDir, path)
-    return offset !== '..' && !offset.startsWith(`..${sep}`) && !isAbsolute(offset)
+    return !leavesFolder(offset)
   }
   const graph = createModuleGraph({
     onDependency(path, isDirectory) {
-      if (path.startsWith('/$bunfs/')) return
+      if (isBunEmbedded(path)) return
       if (isDirectory) {
         watchedDirectories.add(path)
         if (watching) watchDirectory(path)
@@ -511,7 +513,7 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
       watchers.clear()
       await building
       releaseModules()
-      await rm(outdir, { recursive: true, force: true })
+      await removeRetrying(outdir, { recursive: true, force: true })
     },
   }
 }
