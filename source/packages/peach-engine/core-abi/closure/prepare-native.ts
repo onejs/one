@@ -15,6 +15,7 @@ import { availableParallelism } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { withKernelLock } from '../../../../scripts/lib/kernel-lock.ts'
+import { androidClang, androidNdkTool, androidNdkToolchain } from '../android/sdk'
 import {
   listR2Objects,
   loadBuilderR2Credentials,
@@ -122,6 +123,7 @@ function build(output: string) {
   if (ios) {
     environment.SDKROOT = spawnSync('xcrun', ['--sdk', sdk(), '--show-sdk-path'], {
       encoding: 'utf8',
+      windowsHide: true,
     }).stdout.trim()
     environment.IPHONEOS_DEPLOYMENT_TARGET = '17.0'
   }
@@ -145,10 +147,7 @@ function build(output: string) {
       : ''
   if (android && process.platform === 'darwin') {
     const tools = join(output, 'build-tools')
-    const ndkAr = join(
-      nativeSkiaAndroidNdk(output),
-      'toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-ar',
-    )
+    const ndkAr = androidNdkTool(nativeSkiaAndroidNdk(output), 'llvm-ar')
     // apple ar discards elf object files when dawn combines its library
     ensureNativeIncludeLink(join(tools, 'ar'), ndkAr, undefined, { replaceSymlink: true })
     environment.PATH = `${tools}:${environment.PATH ?? ''}`
@@ -187,12 +186,9 @@ function build(output: string) {
 // and Burmese dictionaries, so the Android archive takes that set in its place
 function takeSharedICUData(output: string) {
   const data = join(skia, 'third_party/externals/icu/flutter/icudtl.dat')
-  const bin = join(
-    nativeSkiaAndroidNdk(output),
-    'toolchains/llvm/prebuilt',
-    process.platform === 'darwin' ? 'darwin-x86_64' : 'linux-x86_64',
-    'bin',
-  )
+  const ndk = nativeSkiaAndroidNdk(output)
+  const bin = join(androidNdkToolchain(ndk), 'bin')
+  const clang = androidClang(ndk, target === 'android' ? 'aarch64' : 'x86_64')
   const assembly = join(output, 'icudtl_dat.S')
   const member = join(output, 'libicu.icudtl_dat.o')
   writeFileSync(
@@ -208,17 +204,7 @@ function takeSharedICUData(output: string) {
       '',
     ].join('\n'),
   )
-  run(
-    join(bin, 'clang'),
-    [
-      `--target=${target === 'android' ? 'aarch64' : 'x86_64'}-linux-android29`,
-      '-c',
-      assembly,
-      '-o',
-      member,
-    ],
-    process.env,
-  )
+  run(clang.cc, [clang.target, '-c', assembly, '-o', member], process.env)
   const archive = join(output, 'libicu.a')
   run(join(bin, 'llvm-ar'), ['d', archive, 'libicu.icudtl_dat.o'], process.env)
   run(join(bin, 'llvm-ar'), ['r', archive, member], process.env)
@@ -227,7 +213,7 @@ function takeSharedICUData(output: string) {
 }
 
 function run(command: string, argv: string[], env: NodeJS.ProcessEnv) {
-  const result = spawnSync(command, argv, { stdio: 'inherit', env })
+  const result = spawnSync(command, argv, { stdio: 'inherit', env, windowsHide: true })
   if (result.error) throw result.error
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
@@ -267,11 +253,13 @@ function sharedArchiveKey() {
           darwin ? ['clang', '--version'] : ['--version'],
           {
             encoding: 'utf8',
+            windowsHide: true,
           },
         ).split('\n')[0],
         darwin
           ? execFileSync('xcrun', ['--sdk', sdk(), '--show-sdk-build-version'], {
               encoding: 'utf8',
+              windowsHide: true,
             })
           : '',
       ].join('\n')
@@ -288,7 +276,7 @@ async function fetchArchive(key: string, output: string) {
     const extracted = join(staging, 'archive')
     writeFileSync(archive, bytes)
     mkdirSync(extracted)
-    execFileSync('tar', ['-xzf', archive, '-C', extracted])
+    execFileSync('tar', ['-xzf', archive, '-C', extracted], { windowsHide: true })
     if (!existsSync(join(extracted, 'source-key')))
       throw new Error(`${key} holds no source-key`)
     // an interrupted local build leaves objects nothing else reads
@@ -325,7 +313,9 @@ async function publishArchive(key: string, output: string) {
   const staging = mkdtempSync(output + '.publish-')
   try {
     const archive = join(staging, 'archive.tar.gz')
-    execFileSync('tar', ['-czf', archive, '--exclude', '*.d', '-C', output, ...files])
+    execFileSync('tar', ['-czf', archive, '--exclude', '*.d', '-C', output, ...files], {
+      windowsHide: true,
+    })
     await uploadToR2(
       key,
       readFileSync(archive),

@@ -212,6 +212,7 @@
   },
   "scripts": {},
   "dependencies": {
+    "@one/host-paths": "workspace:*",
     "@one/runtime": "workspace:*",
     "@react-native/virtualized-lists": "catalog:",
     "@jridgewell/trace-mapping": "^0.3.31",

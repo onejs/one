@@ -8,6 +8,7 @@
 // unchanged. tenant boot validates both before evaluation and clears the realm
 // store when neither carries identity.
 
+import { posixSeparators } from '@one/host-paths'
 import { findBundleFooter } from '@peach/globals/bundle-global-footer'
 import { nativeAppIdentityFromAndroidManifest } from './android-app-identity'
 export {
@@ -1473,21 +1474,31 @@ export function selectNativeAppIdentityReader<Reader>(
   return canExtractNativeAppIdentity(platform) ? readers[platform] : null
 }
 
+// project files keyed by their project-relative path in `/` form, as an Xcode
+// project and a gradle build name them on every host.
+function projectFiles(files: NativeAppIdentityFiles): NativeAppIdentityFiles {
+  return Object.fromEntries(
+    Object.entries(files).map(([file, text]) => [posixSeparators(file), text]),
+  )
+}
+
 // read the identity a bundle builder transports. files are project-relative
 // paths to their text, so both a checked-out app directory and a stored
-// project file map resolve identically. null when the project carries no
-// resolvable native config.
+// project file map resolve identically; every reader, `resourceUri` included,
+// sees each path in its `/` form. null when the project carries no resolvable
+// native config.
 export function extractNativeAppIdentityFromFiles(
-  files: NativeAppIdentityFiles,
+  hostFiles: NativeAppIdentityFiles,
   platform: unknown,
   parseInfoPlist: (source: string) => unknown,
   iosTarget?: string,
   resourceUri?: (file: string) => string | undefined,
   androidMergedManifest?: string,
 ): NativeAppIdentity | null {
+  const files = projectFiles(hostFiles)
   if (platform === 'android') {
     const candidates = androidMergedManifest
-      ? [androidMergedManifest]
+      ? [posixSeparators(androidMergedManifest)]
       : Object.keys(files).filter((file) =>
           /^android\/[^/]+\/build\/intermediates\/merged_manifests\/.+\/AndroidManifest\.xml$/.test(
             file,

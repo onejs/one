@@ -7,7 +7,6 @@ import { $ } from 'bun'
 // with no path, reads Contrast's origin/landing: the primary checkout stays on main, which trails landing.
 
 const siteRoot = resolve(import.meta.dir, '..')
-const sourceDir = await resolveSource(process.argv[2] ?? process.env.ONE_V3_DOCS)
 
 async function resolveSource(path: string | undefined): Promise<string> {
   if (path) return resolve(path)
@@ -71,7 +70,9 @@ function rewriteCodeFences(markdown: string): string {
   return markdown.replace(/^```(tsx?|css|json)\s+([^\s`]+)$/gm, '```$1 fileName=$2')
 }
 
-function toMdx(section: string, slug: string, raw: string): string {
+// a checkout may end the source's lines with `\r\n`; the site's pages end them with `\n`
+export function toMdx(section: string, slug: string, source: string): string {
+  const raw = source.replace(/\r\n?/g, '\n')
   if (raw.startsWith('---\n')) {
     const end = raw.indexOf('\n---\n', 4)
     if (end >= 0) {
@@ -93,24 +94,27 @@ function toMdx(section: string, slug: string, raw: string): string {
   return `---\ntitle: ${JSON.stringify(title)}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n`
 }
 
-for (const [section, inputDir] of [
-  ['docs', sourceDir],
-  ['native', join(sourceDir, 'native')],
-]) {
-  const outputDir = join(siteRoot, 'data', section)
-  await mkdir(outputDir, { recursive: true })
-  const files = (await readdir(inputDir)).filter((name) => name.endsWith('.md')).sort()
-  const generated = new Set<string>()
-  for (const file of files) {
-    const base = file.slice(0, -3)
-    const slug = section === 'docs' ? slugOverrides[base] ?? base : base
-    const raw = await readFile(join(inputDir, file), 'utf8')
-    const output = slug + '.mdx'
-    await writeFile(join(outputDir, output), toMdx(section, slug, raw))
-    generated.add(output)
+if (import.meta.main) {
+  const sourceDir = await resolveSource(process.argv[2] ?? process.env.ONE_V3_DOCS)
+  for (const [section, inputDir] of [
+    ['docs', sourceDir],
+    ['native', join(sourceDir, 'native')],
+  ]) {
+    const outputDir = join(siteRoot, 'data', section)
+    await mkdir(outputDir, { recursive: true })
+    const files = (await readdir(inputDir)).filter((name) => name.endsWith('.md')).sort()
+    const generated = new Set<string>()
+    for (const file of files) {
+      const base = file.slice(0, -3)
+      const slug = section === 'docs' ? slugOverrides[base] ?? base : base
+      const raw = await readFile(join(inputDir, file), 'utf8')
+      const output = slug + '.mdx'
+      await writeFile(join(outputDir, output), toMdx(section, slug, raw))
+      generated.add(output)
+    }
+    for (const file of await readdir(outputDir)) {
+      if (file.endsWith('.mdx') && !generated.has(file)) await rm(join(outputDir, file))
+    }
+    console.log('synced ' + files.length + ' pages into data/' + section)
   }
-  for (const file of await readdir(outputDir)) {
-    if (file.endsWith('.mdx') && !generated.has(file)) await rm(join(outputDir, file))
-  }
-  console.log('synced ' + files.length + ' pages into data/' + section)
 }

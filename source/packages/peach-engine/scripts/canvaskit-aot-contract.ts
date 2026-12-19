@@ -155,7 +155,7 @@ if (import.meta.main) {
     execFileSync(
       process.execPath,
       [join(dirname(fileURLToPath(import.meta.url)), './minify-js.mjs'), directory],
-      { stdio: 'inherit' },
+      { stdio: 'inherit', windowsHide: true },
     )
     writeFileSync(
       canvasKitAotContractPath(glue),

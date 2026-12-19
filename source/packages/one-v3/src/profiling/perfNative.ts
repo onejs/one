@@ -670,6 +670,7 @@ class AppImageSymbols {
         input: offsets.map((offset) => `0x${offset.toString(16)}`).join('\n'),
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
+        windowsHide: true,
       },
     ).split('\n')
     offsets.forEach((offset, i) => {
@@ -734,6 +735,7 @@ function findDsymBinary(directories: string[], uuid: string): string | undefined
     }
     const indexed = spawnSync('mdfind', [`com_apple_xcode_dsym_uuids == '${uuid}'`], {
       encoding: 'utf8',
+      windowsHide: true,
     })
     yield* indexed.stdout?.split('\n').filter(Boolean) ?? []
   })()
@@ -744,6 +746,7 @@ function findDsymBinary(directories: string[], uuid: string): string | undefined
       const binary = join(dwarfDirectory, name)
       const uuids = spawnSync('xcrun', ['dwarfdump', '--uuid', binary], {
         encoding: 'utf8',
+        windowsHide: true,
       }).stdout
       if (uuids?.toUpperCase().includes(`UUID: ${uuid.toUpperCase()} (ARM64)`))
         return binary
@@ -940,6 +943,7 @@ function detectSimulatorBundleId(udid: string): string {
 export function runningSimulatorApps(udid: string): string[] {
   const list = execFileSync('xcrun', ['simctl', 'spawn', udid, 'launchctl', 'list'], {
     encoding: 'utf8',
+    windowsHide: true,
   })
   const running: string[] = []
   for (const line of list.split('\n')) {
@@ -954,6 +958,7 @@ export function runningSimulatorApps(udid: string): string[] {
 function simContainer(udid: string, bundleId: string): string {
   return execFileSync('xcrun', ['simctl', 'get_app_container', udid, bundleId, 'data'], {
     encoding: 'utf8',
+    windowsHide: true,
   }).trim()
 }
 
@@ -985,12 +990,11 @@ export async function requestSimulatorProfile(
   try {
     writeFileSync(pendingFile, JSON.stringify(payload), { mode: 0o600 })
     renameSync(pendingFile, join(profilerDir, 'command.json'))
-    execFileSync('xcrun', [
-      'simctl',
-      'notify_post',
-      udid,
-      `dev.one.profiler.command.${bundleId}`,
-    ])
+    execFileSync(
+      'xcrun',
+      ['simctl', 'notify_post', udid, `dev.one.profiler.command.${bundleId}`],
+      { windowsHide: true },
+    )
     return await waitForFile(resultFile, timeoutMs)
   } finally {
     rmSync(pendingFile, { force: true })
@@ -1591,18 +1595,22 @@ export async function profileNative(values: OneCliValues): Promise<number> {
         throw new Error('--device requires --scheme for runtime triggers')
       const mode =
         values.overlay === 'on' ? '1' : values.overlay === 'off' ? '0' : 'toggle'
-      execFileSync('xcrun', [
-        'devicectl',
-        'device',
-        'process',
-        'launch',
-        '--device',
-        values.device,
-        '--payload-url',
-        `${values.scheme}://__one_profiler/overlay?visible=${mode}`,
-        '--',
-        bundleId,
-      ])
+      execFileSync(
+        'xcrun',
+        [
+          'devicectl',
+          'device',
+          'process',
+          'launch',
+          '--device',
+          values.device,
+          '--payload-url',
+          `${values.scheme}://__one_profiler/overlay?visible=${mode}`,
+          '--',
+          bundleId,
+        ],
+        { windowsHide: true },
+      )
       console.log(`overlay ${values.overlay} sent to ${bundleId} on ${values.device}`)
       return 0
     }
@@ -1611,18 +1619,22 @@ export async function profileNative(values: OneCliValues): Promise<number> {
     const url = values.stop
       ? `${values.scheme}://__one_profiler/stop?id=${commandId}`
       : `${values.scheme}://__one_profiler/start?id=${commandId}${values.start ? '' : '&duration=' + durationSec}`
-    execFileSync('xcrun', [
-      'devicectl',
-      'device',
-      'process',
-      'launch',
-      '--device',
-      values.device,
-      '--payload-url',
-      url,
-      '--',
-      bundleId,
-    ])
+    execFileSync(
+      'xcrun',
+      [
+        'devicectl',
+        'device',
+        'process',
+        'launch',
+        '--device',
+        values.device,
+        '--payload-url',
+        url,
+        '--',
+        bundleId,
+      ],
+      { windowsHide: true },
+    )
     if (values.start) {
       console.log(`started profiling ${bundleId} on ${values.device}`)
       return 0
@@ -1653,7 +1665,7 @@ export async function profileNative(values: OneCliValues): Promise<number> {
           '--destination',
           local,
         ],
-        { stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 },
+        { stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000, windowsHide: true },
       )
       return local
     }

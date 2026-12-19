@@ -57,6 +57,7 @@
     "./nitro-globals": "./src/nitro-globals.ts"
   },
   "dependencies": {
+    "@one/host-paths": "workspace:*",
     "@one/runtime": "workspace:*"
   }
 }

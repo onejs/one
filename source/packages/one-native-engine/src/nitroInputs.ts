@@ -442,6 +442,7 @@ export function generateOneNitroBindings(options: {
   const result = spawnSync('node', [generator, specs, '--out', generated], {
     cwd: input,
     encoding: 'utf8',
+    windowsHide: true,
   })
   if (result.status !== 0) throw new Error(result.stderr || result.stdout)
   if (!existsSync(initializer))

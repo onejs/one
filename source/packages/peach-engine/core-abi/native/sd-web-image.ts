@@ -27,7 +27,7 @@ export async function sdWebImageInputs(output: string) {
       throw new Error(`SDWebImage ${version} source checksum mismatch`)
     const staging = mkdtempSync(join(output, 'sdwebimage-'))
     try {
-      execFileSync('tar', ['-xz', '-C', staging], { input: bytes })
+      execFileSync('tar', ['-xz', '-C', staging], { input: bytes, windowsHide: true })
       renameSync(join(staging, release), destination)
     } finally {
       rmSync(staging, { recursive: true, force: true })

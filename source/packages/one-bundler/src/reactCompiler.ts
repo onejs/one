@@ -1,4 +1,5 @@
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { join, relative } from 'node:path'
+import { leavesFolder, posixSeparators } from '@one/host-paths'
 import { frameworkFile } from './frameworkFiles'
 import { mapMaybePromise } from './maybePromise'
 import { scannedModuleInputs, type scanModuleInput } from './moduleSyntax'
@@ -11,7 +12,7 @@ import { transformCache } from './transformCache'
 import type { OneProjectOptions } from './projectOptions'
 import type { CompilerPlugin } from './types'
 
-const frameworkSource = frameworkFile('packages/one-v3/src/')
+const frameworkSource = posixSeparators(frameworkFile('packages/one-v3/src/'))
 
 type ReactCompilerDiagnostic = {
   offset: number
@@ -64,7 +65,7 @@ export function reactCompiler(
           kind !== 'file' ||
           typeof contents !== 'string' ||
           environment.consumer !== 'client' ||
-          !include(path, contents) ||
+          !include(posixSeparators(path), contents) ||
           contents.includes('<one-widget-')
         )
           return
@@ -141,8 +142,7 @@ export function reactCompiler(
             | undefined = releaseOutput && map ? JSON.parse(map) : undefined
           const portable =
             releaseOutput &&
-            !isAbsolute(projectPath) &&
-            !projectPath.startsWith('..' + sep) &&
+            !leavesFolder(projectPath) &&
             (!map ||
               (inputMap &&
                 !inputMap.sourceRoot &&

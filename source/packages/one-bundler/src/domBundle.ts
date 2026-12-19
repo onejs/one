@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { posixSeparators } from '@one/host-paths'
 import { build, resolveSync } from 'bun'
 import { createBunPlugin } from './bun'
 import { environmentAliases } from './environmentAliases'
@@ -82,7 +83,7 @@ export function createDOMBundle(
         )
           return
         const path = realpathSync(file)
-        const identity = relative(root, path).replaceAll('\\', '/')
+        const identity = posixSeparators(relative(root, path))
         const id =
           'dom-' + createHash('sha256').update(identity).digest('hex').slice(0, 32)
         entries.set(id, path)

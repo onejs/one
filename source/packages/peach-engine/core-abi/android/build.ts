@@ -17,6 +17,7 @@ import {
   androidModuleArchiveDirectory,
   buildAndroidKotlinSources,
 } from './native-sources'
+import { androidNdkVersion } from './sdk'
 import { androidServiceLibraries } from './service-inputs'
 
 const args = process.argv.slice(2)
@@ -88,7 +89,7 @@ if (peachActivity && !oneActivity && !standaloneKotlin) {
     app: root,
     sources: [],
     inputs,
-    ndk: process.env.ANDROID_NDK_ROOT ?? '27.1.12297006',
+    ndk: process.env.ANDROID_NDK_ROOT ?? androidNdkVersion,
     appModules: { sources: [], archives: [], maven: [] },
   })
 }

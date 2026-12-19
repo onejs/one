@@ -15,12 +15,11 @@ import { availableParallelism, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { withKernelLock } from '../../../../../scripts/lib/kernel-lock'
 import { builderArchive } from '../../../scripts/builder-archive'
-import { androidBunNdk } from '../prepare-bun-engine'
-import { androidSdk } from '../sdk'
+import { androidClang, androidNdkToolchain, androidNdkVersion, androidSdk } from '../sdk'
 
 const here = import.meta.dirname
 const linux = '6.18.67'
-const key = createHash('sha256').update(`linux-${linux}:ndk-${androidBunNdk}`)
+const key = createHash('sha256').update(`linux-${linux}:ndk-${androidNdkVersion}`)
 for (const input of ['kernel.config', 'init.c'])
   key.update(readFileSync(join(here, input)))
 const inputKey = key.digest('hex')
@@ -42,24 +41,17 @@ export function linuxVMKernelArchive() {
 export function compileLinuxVMLauncher(launcher: string) {
   const source = join(here, 'LinuxVM')
   // runner-toolchain-platform: darwin
-  execFileSync('xcrun', [
-    'swiftc',
-    '-O',
-    '-target',
-    'arm64-apple-macos13',
-    '-o',
-    launcher,
-    source + '.swift',
-  ])
+  execFileSync(
+    'xcrun',
+    ['swiftc', '-O', '-target', 'arm64-apple-macos13', '-o', launcher, source + '.swift'],
+    { windowsHide: true },
+  )
   // runner-toolchain-platform: darwin
-  execFileSync('codesign', [
-    '--force',
-    '--sign',
-    '-',
-    '--entitlements',
-    source + '.entitlements',
-    launcher,
-  ])
+  execFileSync(
+    'codesign',
+    ['--force', '--sign', '-', '--entitlements', source + '.entitlements', launcher],
+    { windowsHide: true },
+  )
   return launcher
 }
 
@@ -94,17 +86,14 @@ if (import.meta.main) {
   if (operation !== '--publish' || !source || extra.length)
     throw new Error(`usage: kernel.ts --publish <Linux ${linux} source>`)
   const sdk = androidSdk()
-  const llvm = join(
-    sdk,
-    'ndk',
-    androidBunNdk,
-    'toolchains/llvm/prebuilt/linux-x86_64/bin/',
-  )
+  const ndk = join(sdk, 'ndk', androidNdkVersion)
+  const llvm = join(androidNdkToolchain(ndk), 'bin') + '/'
+  const clang = androidClang(ndk, 'aarch64')
   const make = (build: string, ...args: string[]) =>
     execFileSync(
       'make',
       ['-s', '-C', resolve(source), 'ARCH=arm64', 'LLVM=' + llvm, 'O=' + build, ...args],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] },
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true },
     )
   if (make(resolve(source), 'kernelversion').trim() !== linux)
     throw new Error(`Expected the Linux ${linux} source`)
@@ -112,17 +101,21 @@ if (import.meta.main) {
   const stage = mkdtempSync(join(output, '../publish-'))
   try {
     const init = join(stage, 'init')
-    execFileSync(llvm + 'clang', [
-      '--target=aarch64-linux-android29',
-      '-static',
-      '-O2',
-      '-s',
-      '-Wall',
-      '-Werror',
-      '-o',
-      init,
-      join(here, 'init.c'),
-    ])
+    execFileSync(
+      clang.cc,
+      [
+        clang.target,
+        '-static',
+        '-O2',
+        '-s',
+        '-Wall',
+        '-Werror',
+        '-o',
+        init,
+        join(here, 'init.c'),
+      ],
+      { windowsHide: true },
+    )
     const list = join(stage, 'initramfs.list')
     writeFileSync(
       list,
@@ -159,7 +152,9 @@ if (import.meta.main) {
     make(build, '-j' + jobs, 'Image')
     const image = join(stage, 'archive')
     mkdirSync(image)
-    execFileSync('cp', [join(build, 'arch/arm64/boot/Image'), join(image, 'Image')])
+    execFileSync('cp', [join(build, 'arch/arm64/boot/Image'), join(image, 'Image')], {
+      windowsHide: true,
+    })
     await linuxVMKernelArchive().publish(image, ['Image'])
     console.log(inputKey)
   } finally {

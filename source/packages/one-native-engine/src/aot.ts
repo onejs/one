@@ -16,6 +16,7 @@ import {
 import { SourceEdits } from '@one/bundler/source-edits'
 import { platformSuffixes } from '@one/route-manifest'
 import { composeSourceMaps } from '../../one-bundler/src/sourceMap'
+import { posixSeparators } from '@one/host-paths'
 import { jsonArray, jsonObject, jsonRecord, jsonString } from './json'
 import type { NativeAotGraph, NativeAotModule } from './types'
 
@@ -207,7 +208,7 @@ export function nativeTypeScriptSource(file: string, platform: string): string {
         typeof pkg.source !== 'string'
       )
         return file
-      const built = file.slice(directory.length + 1)
+      const built = posixSeparators(file.slice(directory.length + 1))
       const relative = built.replace(
         /^(?:dist(?:\/(?:esm|cjs|mjs|commonjs|module))?|lib\/(?:module|commonjs|src))\//,
         '',
@@ -381,7 +382,7 @@ export async function writeNativeAotGraph(
       m.loader === 'ts' &&
       m.sourcePath !== undefined &&
       m.sourcePath !== m.id &&
-      m.id.endsWith('/node_modules/react/cjs/react.production.js'),
+      posixSeparators(m.id).endsWith('/node_modules/react/cjs/react.production.js'),
   )
   const reactProdFile = reactProdModule ? files.get(reactProdModule.id) : undefined
   const productionJS = new Bun.Transpiler({

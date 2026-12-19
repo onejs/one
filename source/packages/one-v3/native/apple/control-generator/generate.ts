@@ -80,11 +80,14 @@ const { values, positionals } = parseArgs({
 const output = values['out-dir']
   ? resolve(values['out-dir'])
   : resolve(import.meta.dir, '../ios/Generated')
-const xcode = execFileSync('xcodebuild', ['-version'], { encoding: 'utf8' }).trim()
+const xcode = execFileSync('xcodebuild', ['-version'], {
+  encoding: 'utf8',
+  windowsHide: true,
+}).trim()
 const sdkBuild = execFileSync(
   'xcrun',
   ['--sdk', 'iphonesimulator', '--show-sdk-build-version'],
-  { encoding: 'utf8' },
+  { encoding: 'utf8', windowsHide: true },
 ).trim()
 if (
   xcode !== 'Xcode 27.1\nBuild version 27A9269' ||

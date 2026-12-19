@@ -36,7 +36,7 @@ export function iosFleetObjects(directory: string, module: string, inputs: strin
     using stage = mkdtempDisposableSync(join(directory, '.fleet-'))
     const archive = join(stage.path, 'objects.tar.gz')
     writeFileSync(archive, bytes)
-    execFileSync('tar', ['-xzf', archive, '-C', directory])
+    execFileSync('tar', ['-xzf', archive, '-C', directory], { windowsHide: true })
     const origin = join(directory, originFile)
     const source = readFileSync(origin, 'utf8')
     if (source !== directory) {
@@ -73,16 +73,11 @@ export function iosFleetObjects(directory: string, module: string, inputs: strin
             .map((file) => file.name)
         const archive = join(stage.path, 'objects.tar.gz')
         writeFileSync(join(stage.path, originFile), directory)
-        execFileSync('tar', [
-          '-czf',
-          archive,
-          '-C',
-          directory,
-          ...files,
-          '-C',
-          stage.path,
-          originFile,
-        ])
+        execFileSync(
+          'tar',
+          ['-czf', archive, '-C', directory, ...files, '-C', stage.path, originFile],
+          { windowsHide: true },
+        )
         await uploadToR2(
           key(inputs),
           readFileSync(archive),

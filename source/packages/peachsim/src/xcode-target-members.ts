@@ -1,5 +1,7 @@
 // target membership is shared by disk projects and stored-file identity extraction.
-// callers supply path resolution and file enumeration for their own filesystem.
+// callers supply path resolution and file enumeration for their own filesystem; each path
+// they hand in is read in its `/` form, as the project file names them.
+import { posixSeparators } from '@one/host-paths'
 import { isDict, list, str, type PlistDict } from './openstep-plist'
 
 // Xcodeproj::Constants::FILE_TYPES_BY_EXTENSION
@@ -91,10 +93,12 @@ function groupParentsOf(objects: PlistDict): Map<string, string> {
 
 export function xcodePathResolver(
   objects: PlistDict,
-  projectDir: string,
-  join: (base: string, own: string) => string,
+  hostProjectDir: string,
+  hostJoin: (base: string, own: string) => string,
   sourceTreeRoot?: (tree: string) => string,
 ): (id: string) => string | null {
+  const projectDir = posixSeparators(hostProjectDir)
+  const join = (base: string, own: string) => posixSeparators(hostJoin(base, own))
   const parents = groupParentsOf(objects)
   const paths = new Map<string, string | null>()
   const resolve = (id: string): string | null => {
@@ -172,9 +176,9 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
   }
   return (
     targetId: string,
-    resolvePath: (id: string) => string | null,
-    filesUnder: (path: string) => string[],
-    join: (base: string, own: string) => string,
+    hostResolvePath: (id: string) => string | null,
+    hostFilesUnder: (path: string) => string[],
+    hostJoin: (base: string, own: string) => string,
     visit: (
       file: string,
       kind: 'source' | 'header' | 'resource',
@@ -184,6 +188,12 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
     ) => void,
     include: (file: string) => boolean = () => true,
   ): void => {
+    const resolvePath = (id: string) => {
+      const path = hostResolvePath(id)
+      return path === null ? null : posixSeparators(path)
+    }
+    const filesUnder = (path: string) => hostFilesUnder(path).map(posixSeparators)
+    const join = (base: string, own: string) => posixSeparators(hostJoin(base, own))
     const target = objects[targetId]
     if (!isDict(target)) return
     for (const phaseId of list(target.buildPhases)) {
@@ -221,13 +231,13 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
             }
             continue
           }
-          const root = file.replace(/[\\/]+$/, '')
+          const root = file.replace(/\/+$/, '')
           // xcode copies the reference's spelling even when the disk lookup folded case.
           let folder: string | undefined
           if (FOLDER_REFERENCE.test(type)) {
-            const name = root.split(/[\\/]/).pop()
+            const name = root.split('/').pop()
             const declared = isDict(ref)
-              ? str(ref.path)?.split(/[\\/]/).filter(Boolean).pop()
+              ? str(ref.path)?.split('/').filter(Boolean).pop()
               : undefined
             folder = declared?.toLowerCase() === name?.toLowerCase() ? declared : name
           }
@@ -235,7 +245,7 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
             visit(
               inner,
               'resource',
-              folder && `${folder}/${inner.slice(root.length + 1).replaceAll('\\', '/')}`,
+              folder && `${folder}/${inner.slice(root.length + 1)}`,
             )
         }
       }

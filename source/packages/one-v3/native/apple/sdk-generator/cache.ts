@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { isBunEmbedded } from '@one/host-paths'
 
 let revision: string | undefined
 export function sdkGeneratorRevision(): string {
@@ -24,11 +25,15 @@ export function sdkGeneratorRevision(): string {
         .update('\0')
     }
   } else {
-    const entry = Bun.main.startsWith('/$bunfs/') ? process.execPath : Bun.main
-    hash.update(readFileSync(entry))
+    hash.update(readFileSync(generatorBinary(Bun.main, process.execPath)))
   }
   revision = hash.digest('hex')
   return revision
+}
+
+// a compiled executable embeds the generator, so its own bytes stand for its source
+export function generatorBinary(main: string, execPath: string) {
+  return isBunEmbedded(main) ? execPath : main
 }
 
 export function readSdkCacheRecord(file: string): unknown {

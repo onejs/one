@@ -96,7 +96,7 @@ export async function packRuntimeCompanion(
       fingerprint.update(new Uint8Array(await artifact.arrayBuffer()))
       await Bun.write(join(staging, file), artifact)
     }
-    execFileSync('tar', ['-xzf', coreArchive, '-C', staging])
+    execFileSync('tar', ['-xzf', coreArchive, '-C', staging], { windowsHide: true })
     await copyFile(
       join(repo, 'packages/peach-conformance/src/assets/fonts/figtree-OFL.txt'),
       join(staging, 'font-license.txt'),
@@ -108,14 +108,11 @@ export async function packRuntimeCompanion(
       kind === 'stage' ? stageRuntimeArchivePrefix : headlessRuntimeArchivePrefix
     const name = prefix + fingerprint.digest('hex').slice(0, 16) + '.tgz'
     const archive = join(output, name)
-    execFileSync('tar', [
-      '-czf',
-      archive,
-      '-C',
-      staging,
-      ...files,
-      ...renderers.map(({ file }) => file),
-    ])
+    execFileSync(
+      'tar',
+      ['-czf', archive, '-C', staging, ...files, ...renderers.map(({ file }) => file)],
+      { windowsHide: true },
+    )
     return archive
   } finally {
     await rm(staging, { recursive: true, force: true })

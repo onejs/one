@@ -20,7 +20,9 @@ import { requireNitroGenerator } from '../../../one-native-engine/src/serviceGra
 import { androidKotlinSourceFiles } from '../../../one-v3/src/build/android/androidKotlinRoutes'
 import { generateAndroidApp } from '../../../one-v3/src/build/iosApp'
 import { embeddedUpdate } from '../../../one-v3/src/updates/embeddedUpdate'
+import { readZipEntry, readZipFile } from '../build/zip'
 import { compileBunProgram } from '../closure/bun-program'
+import { androidArchiveClasses } from './archive-inputs'
 import {
   androidAppNativeSources,
   androidConfiguredServices,
@@ -46,6 +48,7 @@ import {
   type AndroidRuntimeTarget,
 } from './runtime'
 import { androidServiceLibraries } from './service-inputs'
+import { androidNdkTool } from './sdk'
 
 export async function assembleInstalledAndroidApp({
   root,
@@ -160,7 +163,7 @@ export async function assembleInstalledAndroidApp({
   const program = join(output, 'libbun.so')
   if (devURL)
     compileBunProgram({
-      command: runtime.compiler,
+      compiler: runtime.compiler,
       entry: fileURLToPath(new URL('./dev-entry.ts', import.meta.url)),
       aot: false,
       define: { ONE_ANDROID_DEV_BUNDLE_URL: JSON.stringify(devURL.href) },
@@ -170,7 +173,7 @@ export async function assembleInstalledAndroidApp({
     })
   else if (graph.aot)
     compileBunProgram({
-      command: runtime.compiler,
+      compiler: runtime.compiler,
       entry: graph.aot.entry,
       workerEntries: graph.aot.workerEntries,
       aot: true,
@@ -212,9 +215,9 @@ export async function assembleInstalledAndroidApp({
   mkdirSync(libraries, { recursive: true })
   const ndk = process.env.ANDROID_NDK_ROOT ?? join(sdk, 'ndk', runtime.ndk)
   execFileSync(
-    join(ndk, 'toolchains/llvm/prebuilt', process.platform + '-x86_64', 'bin/llvm-strip'),
+    androidNdkTool(ndk, 'llvm-strip'),
     ['--strip-all', '-o', join(libraries, 'libbun.so'), program],
-    { stdio: 'inherit' },
+    { stdio: 'inherit', windowsHide: true },
   )
   copyFileSync(host, join(libraries, 'libpeach.so'))
   const nitro = graph.nitroPackages.length
@@ -233,10 +236,9 @@ export async function assembleInstalledAndroidApp({
     // React Native's Gradle plugin likewise keeps one
     writeFileSync(
       join(libraries, 'libc++_shared.so'),
-      execFileSync(
-        'unzip',
-        ['-p', nitro.reactAndroid, `jni/${androidABI(target)}/libc++_shared.so`],
-        { maxBuffer: 64 * 1024 * 1024 },
+      readZipEntry(
+        readZipFile(nitro.reactAndroid),
+        `jni/${androidABI(target)}/libc++_shared.so`,
       ),
     )
   }
@@ -366,16 +368,16 @@ async function nitroPackageInputs({
   // the runtime's archives already resolved newer copies of the AndroidX and Facebook
   // libraries a package's Gradle graph also pulls in, sometimes under renamed artifacts
   const installed = new Set(
-    runtime.archives.flatMap((file) => archiveClasses(file, output)),
+    runtime.archives.flatMap((file) => androidArchiveClasses(file)),
   )
-  const reactAndroid = built.files.find((file) =>
-    file.endsWith(`/react-android-${runtime.nitro.reactNative}-release.aar`),
+  const reactAndroid = built.files.find(
+    (file) => basename(file) === `react-android-${runtime.nitro.reactNative}-release.aar`,
   )
   if (!reactAndroid) throw new Error('The Nitro package build resolved no react-android')
   return {
     reactAndroid,
     archives: built.files.filter(
-      (file) => !archiveClasses(file, output).some((name) => installed.has(name)),
+      (file) => !androidArchiveClasses(file).some((name) => installed.has(name)),
     ),
     activity: nitroActivitySource(join(output, 'nitro-java'), built.libraries),
   }
@@ -416,29 +418,11 @@ async function appKotlinInputs({
     .sort()
     .map((file) => join(directory, file))
   const installed = new Set(
-    runtime.archives.flatMap((file) => archiveClasses(file, output)),
+    runtime.archives.flatMap((file) => androidArchiveClasses(file)),
   )
   return files.filter(
     (file) =>
       basename(file) === basename(archive) ||
-      !archiveClasses(file, output).some((name) => installed.has(name)),
+      !androidArchiveClasses(file).some((name) => installed.has(name)),
   )
-}
-
-function archiveClasses(file: string, work: string) {
-  const list = (jar: string) =>
-    execFileSync('unzip', ['-Z1', jar], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-      .split('\n')
-      .filter((name) => name.endsWith('.class'))
-  if (extname(file) === '.jar') return list(file)
-  const entries = execFileSync('unzip', ['-Z1', file], { encoding: 'utf8' }).split('\n')
-  if (!entries.includes('classes.jar')) return []
-  const bytes = execFileSync('unzip', ['-p', file, 'classes.jar'], {
-    maxBuffer: 256 * 1024 * 1024,
-  })
-  // a zip with no entries is its 22-byte end record alone, which unzip rejects
-  if (bytes.length <= 22) return []
-  const jar = join(work, 'archive-classes.jar')
-  writeFileSync(jar, bytes)
-  return list(jar)
 }

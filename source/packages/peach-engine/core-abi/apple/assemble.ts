@@ -261,7 +261,7 @@ export async function assembleInstalledAppleApp({
     optimizeSwift: true,
     debugLines: true,
     async run(command: string, args: string[]) {
-      execFileSync(command, args, { stdio: 'inherit' })
+      execFileSync(command, args, { stdio: 'inherit', windowsHide: true })
     },
   }
   const appPackages = appPackageInputs(process.env.PEACH_HOST_PACKAGES)

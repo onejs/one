@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { removeRetrying } from '@one/host-paths/files'
 import { bunExecutable, bunEnvironment } from '@one/bundler/bun-process'
 import { CdpWs } from './cdp-ws'
 import {
@@ -15,6 +16,7 @@ import {
   UNATTENDED_MEDIA_CHROME_ARGS,
 } from './reap-browser'
 import { withRuntimeInstallLock } from './verifiedDownload'
+import { webBrowserArguments } from './webBrowserArguments'
 
 function findWebBrowser() {
   for (const name of [
@@ -64,6 +66,7 @@ export async function resolveWebBrowser() {
         env,
         stdout: 'pipe',
         stderr: 'pipe',
+        windowsHide: true,
       })
       const [code, stdout, stderr] = await Promise.all([
         child.exited,
@@ -115,27 +118,13 @@ export async function launchWebBrowser(executable: string) {
     try {
       await stop?.()
     } finally {
-      await rm(profile, { force: true, recursive: true })
+      await removeRetrying(profile, { force: true, recursive: true })
     }
   }
   try {
     const { browser, reapNow } = await launchReapedScoped(async () => {
       const child = Bun.spawn(
-        [
-          executable,
-          '--headless',
-          '--no-first-run',
-          '--no-default-browser-check',
-          '--disable-background-networking',
-          '--password-store=basic',
-          '--use-mock-keychain',
-          '--mute-audio',
-          ...UNATTENDED_MEDIA_CHROME_ARGS,
-          '--remote-debugging-address=127.0.0.1',
-          '--remote-debugging-port=0',
-          '--user-data-dir=' + profile,
-          'about:blank',
-        ],
+        [executable, ...webBrowserArguments(profile, UNATTENDED_MEDIA_CHROME_ARGS)],
         {
           env:
             process.platform === 'linux'
@@ -143,6 +132,7 @@ export async function launchWebBrowser(executable: string) {
               : process.env,
           stdout: 'ignore',
           stderr: 'ignore',
+          windowsHide: true,
         },
       )
       return { process: () => child }

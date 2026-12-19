@@ -1,4 +1,5 @@
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { relative, resolve } from 'node:path'
+import { leavesFolder, posixSeparators } from '@one/host-paths'
 import { scanStylesheet, webSchemeColors } from './cssSyntax'
 import { frameworkModule } from './frameworkFiles'
 import { assetHash, hashedAssetDirectory } from './hashedAssets'
@@ -123,17 +124,14 @@ export async function writeClientAssets({
       const path = outputByInput.get(dependency.entryPoint)
       return path ? [path, ...preloadDependencies(path)] : []
     }
-    const webApp = relative(
-      process.cwd(),
-      frameworkModule('packages/one-v3/src/router/webMount'),
+    const webApp = posixSeparators(
+      relative(process.cwd(), frameworkModule('packages/one-v3/src/router/webMount')),
     )
-      .split(sep)
-      .join('/')
     const setup = setupModule ? preloadImport(entryInput, setupModule) : []
     if (eager.has(webApp)) {
       const oneDOMSource = frameworkModule('packages/one-v3/src/react-runtime/browser')
       const oneDOMPath = outputByInput.get(
-        relative(process.cwd(), oneDOMSource).split(sep).join('/'),
+        posixSeparators(relative(process.cwd(), oneDOMSource)),
       )
       const reactDOM = preloadImport(webApp, 'react-dom/client')
       bootstrapPreloads = oneDOMPath
@@ -151,8 +149,8 @@ export async function writeClientAssets({
   for (const [path, output] of Object.entries(outputs)) {
     if (!output.entryPoint || !path.endsWith('.js')) continue
     const route = relative(appDir, resolve(output.entryPoint))
-    if (isAbsolute(route) || route === '..' || route.startsWith('..' + sep)) continue
-    const key = './' + route.split(sep).join('/')
+    if (leavesFolder(route)) continue
+    const key = './' + posixSeparators(route)
     routeEntries[key] = path
     const styles = new Set<string>()
     const visited = new Set([entry])

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { findProjectModule } from '@one/bundler/module-resolver'
+import { requireAndroidCompilerHost } from '@one/native-engine/native-hosts'
 import { assembleInstalledAndroidApp } from './assemble'
 import { androidRuntimePackageName } from './runtime'
 import type { AndroidReleaseSigning } from './package-apk'
@@ -28,7 +29,7 @@ function releaseSigning(keystore: string): AndroidReleaseSigning {
         '-storepass:env',
         storePassword,
       ],
-      { encoding: 'utf8' },
+      { encoding: 'utf8', windowsHide: true },
     )
     const keys = [
       ...listing.matchAll(/^Alias name: (.+)\n(?:.+\n)*?Entry type: PrivateKeyEntry$/gm),
@@ -75,15 +76,7 @@ export async function buildInstalledAndroidApp(
     throw new Error('--build-number must be an integer from 1 to 2100000000')
   if (keystore && values.unsigned)
     throw new Error('--signing-key and --unsigned cannot be combined')
-  // the Android Bun writes the app's AoT image: on Linux x86_64 (natively for x86_64, under
-  // user-mode qemu for arm64), and in a Linux VM on Apple silicon, with Rosetta for x86_64
-  if (
-    !(process.platform === 'linux' && process.arch === 'x64') &&
-    !(process.platform === 'darwin' && process.arch === 'arm64')
-  )
-    throw new Error(
-      'One Android builds run on Linux x86_64 (on Windows, inside WSL 2) or an Apple silicon Mac',
-    )
+  requireAndroidCompilerHost()
   const root = resolve(values.project)
   const manifest = values.runtime
     ? resolve(values.runtime, 'runtime.json')

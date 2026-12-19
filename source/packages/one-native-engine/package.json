@@ -12,6 +12,7 @@
     "./release": "./src/release.ts",
     "./runtime": "./src/runtime.ts",
     "./types": "./src/types.ts",
+    "./native-hosts": "./src/nativeHosts.ts",
     "./native-release": "./src/nativeRelease.ts",
     "./json": "./src/json.ts",
     "./module-loader": "./src/moduleLoader.ts",
@@ -33,6 +34,7 @@
   "dependencies": {
     "@one/runtime": "workspace:*",
     "@one/bundler": "workspace:*",
+    "@one/host-paths": "workspace:*",
     "@one/route-manifest": "workspace:*",
     "@peach/globals": "workspace:*",
     "css-tree": "3.2.1",

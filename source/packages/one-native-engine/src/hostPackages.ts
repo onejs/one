@@ -1,5 +1,6 @@
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import onePackage from '../../one-v3/package.json'
+import { posixSeparators } from '@one/host-paths'
 
 export const animatedHeaderImport =
   /(^|\/)useAnimatedHeaderHeight(?:\.js)?$|^@react-navigation\/native-stack\/animated-header-context$/
@@ -40,7 +41,7 @@ const reactNativeLibraries = new Map([
   ['react-native-worklets', 'reanimated-worklets.ts'],
   ['react-native-safe-area-context', 'safe-area-context.tsx'],
 ])
-const framework = resolve(import.meta.dirname, '../..') + '/'
+const framework = resolve(import.meta.dirname, '../..') + sep
 
 // react native libraries One implements or compiles itself; an app's other native
 // libraries compile from their own podspecs
@@ -58,13 +59,14 @@ const gestureImports = new Map([
 ])
 
 export function resolveMotionImport(specifier: string, importer: string) {
-  if (importer.includes('/react-native-reanimated/src/')) {
-    if (specifier === './core' && importer.endsWith('/WorkletEventHandler.native.ts'))
+  const importerPath = posixSeparators(importer)
+  if (importerPath.includes('/react-native-reanimated/src/')) {
+    if (specifier === './core' && importerPath.endsWith('/WorkletEventHandler.native.ts'))
       return join(adapters, 'reanimated-events.ts')
     if (specifier.endsWith('/WorkletEventHandler'))
       return resolve(dirname(importer), `${specifier}.native.ts`)
   }
-  if (importer.includes('/react-native-gesture-handler/')) {
+  if (importerPath.includes('/react-native-gesture-handler/')) {
     const adapter = gestureImports.get(specifier)
     if (adapter) return join(adapters, adapter)
   }

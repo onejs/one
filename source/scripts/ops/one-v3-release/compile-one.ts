@@ -26,6 +26,7 @@ export interface CompileOneOptions {
 function defaultPreviewVersion() {
   const sha = execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], {
     encoding: 'utf8',
+    windowsHide: true,
   }).trim()
   return `3.0.0-preview.${sha}`
 }
@@ -135,7 +136,7 @@ await runOne(process.argv.slice(2), {
         '--outfile',
         compiled,
       ],
-      { cwd: staging, stdout: 'inherit', stderr: 'inherit' },
+      { cwd: staging, stdout: 'inherit', stderr: 'inherit', windowsHide: true },
     )
     const status = await built.exited
     if (status !== 0)

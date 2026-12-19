@@ -11,21 +11,23 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { linkFile, removeRetrying } from '@one/host-paths/files'
 import { oneSpecFiles } from '../../../one-native-engine/src/nitroInputs'
 import { oneNativeSources } from '../../../one-native-engine/src/serviceGraph'
 import { hashTree, storedModule } from '../build/store'
+import { applyPatchFile } from '../build/unified-patch'
+import { readZipEntry, readZipFile } from '../build/zip'
 import { nitroPromiseReceiverPatch } from '../native/nitro-build'
 import { androidEffectSources } from './archive-inputs'
 import { androidControlSources, stageAndroidControlSources } from './control-sources'
+import { androidServicesGradle } from './gradle'
 import { androidNitrogenInputs, generateAndroidNitro } from './nitro-inputs'
-import { androidServicesGradle } from './nitro-packages'
-import { androidSdk } from './sdk'
+import { androidBuildTools, androidSdk } from './sdk'
 import type { androidSQLiteInputs } from './sqlite-inputs'
 
 function files(root: string, pattern: RegExp) {
@@ -284,7 +286,7 @@ export async function stageOneAndroidServices(
             viewSchema,
             ...viewSpecs,
           ],
-          { stdio: 'inherit' },
+          { stdio: 'inherit', windowsHide: true },
         )
         execFileSync(
           'node',
@@ -295,17 +297,17 @@ export async function stageOneAndroidServices(
             join(library, 'views'),
             'dev.onejs.onenative',
           ],
-          { stdio: 'inherit' },
+          { stdio: 'inherit', windowsHide: true },
         )
         for (const { path, file } of kotlinFiles) {
           const target = join(manifest, 'java', file)
           mkdirSync(dirname(target), { recursive: true })
-          symlinkSync(path, target)
+          linkFile(path, target, process.platform)
         }
         for (const { path, file } of cppSources) {
           const target = join(library, 'cpp', file)
           mkdirSync(dirname(target), { recursive: true })
-          symlinkSync(path, target)
+          linkFile(path, target, process.platform)
         }
         generateAndroidNitro(
           library,
@@ -326,22 +328,13 @@ export async function stageOneAndroidServices(
         }
         if (nitroVersion === '0.37.1') {
           // nitro 0.37.2 binds the promise constructor when returning settled promises.
-          execFileSync(
-            'patch',
-            [
-              '--batch',
-              '--forward',
-              '--fuzz=0',
-              '-p1',
-              '--input',
-              nitroPromiseReceiverPatch,
-            ],
-            { cwd: join(project, 'nitro'), stdio: 'inherit' },
-          )
+          applyPatchFile(nitroPromiseReceiverPatch, join(project, 'nitro'))
         }
+        const [java, ...gradle] = await androidServicesGradle()
         execFileSync(
-          await androidServicesGradle(),
+          java,
           [
+            ...gradle,
             '--no-daemon',
             '--max-workers',
             process.env.TM_EXEC_CPU_CORES ?? '8',
@@ -357,17 +350,17 @@ export async function stageOneAndroidServices(
                   '-PoneSQLiteHeaders=' + sqlite.includeDir,
                 ]
               : []),
-            '-Pandroid.aapt2FromMavenOverride=' + join(sdk, 'build-tools/37.0.0/aapt2'),
+            '-Pandroid.aapt2FromMavenOverride=' + androidBuildTools(sdk).aapt2,
             ':services:stageRuntime',
           ],
-          { stdio: 'inherit' },
+          { stdio: 'inherit', windowsHide: true },
         )
         const artifacts = join(project, 'build/apk-inputs')
         const files = readdirSync(artifacts).sort()
         for (const file of files) renameSync(join(artifacts, file), join(cache, file))
         return { files }
       } finally {
-        rmSync(project, { force: true, recursive: true })
+        await removeRetrying(project, { force: true, recursive: true })
       }
     },
   )
@@ -394,9 +387,9 @@ export async function stageOneAndroidServices(
     ['libNitroModules.so', nitroArchive],
     ['libOneAndroidServices.so', join(archives, 'services-release.aar')],
   ]) {
-    const bytes = execFileSync('unzip', ['-p', archive, 'jni/' + abi + '/' + file], {
-      maxBuffer: 64 * 1024 * 1024,
-    })
-    writeFileSync(join(libraries, file), bytes)
+    writeFileSync(
+      join(libraries, file),
+      readZipEntry(readZipFile(archive), 'jni/' + abi + '/' + file),
+    )
   }
 }

@@ -210,6 +210,7 @@
     "./windows/root": "./src/windows/root.ts"
   },
   "dependencies": {
+    "@one/host-paths": "workspace:*",
     "css-tree": "3.2.1",
     "react-reconciler": "0.34.0",
     "svgpath": "catalog:",

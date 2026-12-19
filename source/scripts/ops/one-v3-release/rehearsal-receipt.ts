@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { copyFile, mkdir, realpath, rm } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { leavesFolder } from '@one/host-paths'
 import { z } from 'zod'
 
 export const releaseRepo = resolve(import.meta.dir, '../../..')
@@ -35,12 +36,14 @@ function sourceCommit() {
     execFileSync('git', ['status', '--porcelain'], {
       cwd: releaseRepo,
       encoding: 'utf8',
+      windowsHide: true,
     }).trim()
   )
     throw new Error('Commit tracked release inputs before running the rehearsal')
   return execFileSync('git', ['rev-parse', 'HEAD'], {
     cwd: releaseRepo,
     encoding: 'utf8',
+    windowsHide: true,
   }).trim()
 }
 
@@ -63,7 +66,7 @@ export async function retireRehearsal(root: string, receipt: ReleaseReceipt) {
     const parent = dirname(target)
     const inside = relative(real, target)
     try {
-      if (!inside || inside.startsWith('..') || (await realpath(parent)) !== parent)
+      if (!inside || leavesFolder(inside) || (await realpath(parent)) !== parent)
         throw new Error('it is outside the rehearsal')
       await rm(target, { recursive, force: true })
     } catch (error) {
@@ -90,13 +93,14 @@ export async function beginRehearsal(output: string, producedCommit?: string) {
   const requested = resolve(output)
   const root = join(await realpath(dirname(requested)), basename(requested))
   const fromRepo = relative(await realpath(releaseRepo), root)
-  if (!fromRepo.startsWith('..' + sep) && fromRepo !== '..')
+  if (!leavesFolder(fromRepo))
     throw new Error('Use a new rehearsal directory outside Contrast')
   const checkout = sourceCommit()
   const revision = producedCommit ?? checkout
   if (revision !== checkout)
     execFileSync('git', ['merge-base', '--is-ancestor', revision, checkout], {
       cwd: releaseRepo,
+      windowsHide: true,
     })
   await mkdir(root)
   const receipt: ReleaseReceipt = {
@@ -127,6 +131,7 @@ export async function beginRehearsal(output: string, producedCommit?: string) {
         const contents = execFileSync('tar', ['-tzf', archive], {
           encoding: 'utf8',
           maxBuffer: 16 * 1024 * 1024,
+          windowsHide: true,
         })
           .trim()
           .split('\n')

@@ -66,6 +66,7 @@ if (import.meta.main) {
   // every push to main runs this; only the push that carries a new version releases it
   const published = spawnSync('npm', ['view', `${name}@${version}`, 'version'], {
     encoding: 'utf8',
+    windowsHide: true,
   })
   if (published.status === 0 && published.stdout.trim() === version) {
     console.log(`${name}@${version} is already on npm`)
@@ -101,6 +102,6 @@ if (import.meta.main) {
       manifest.distTag,
       ...(dryRun ? ['--dry-run'] : ['--provenance']),
     ],
-    { cwd: join(repo, 'packages/one'), stdio: 'inherit' },
+    { cwd: join(repo, 'packages/one'), stdio: 'inherit', windowsHide: true },
   )
 }

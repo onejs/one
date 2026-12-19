@@ -18,7 +18,7 @@ export function codesign(args: string[]) {
   const keychain = process.env.SIGNING_KEYCHAIN
   const scope = keychain && !args.includes('-') ? ['--keychain', keychain] : []
   // runner-toolchain-platform: darwin
-  execFileSync('codesign', [...scope, ...args], { stdio: 'inherit' })
+  execFileSync('codesign', [...scope, ...args], { stdio: 'inherit', windowsHide: true })
 }
 
 // a Developer ID release updates through Sparkle; a Mac App Store release
@@ -110,10 +110,12 @@ export async function macSigningEntitlements({
     execFileSync('plutil', ['-extract', key, format, '-o', '-', '-'], {
       input,
       encoding: 'utf8',
+      windowsHide: true,
     }).trim()
   const requested: Record<string, unknown> = JSON.parse(
     execFileSync('plutil', ['-convert', 'json', '-o', '-', entitlements], {
       encoding: 'utf8',
+      windowsHide: true,
     }),
   )
   const path = profile
@@ -131,6 +133,7 @@ export async function macSigningEntitlements({
   if (!path) return { entitlements, profile: undefined }
   const payload = execFileSync('security', ['cms', '-D', '-i', path], {
     encoding: 'utf8',
+    windowsHide: true,
   })
   const platforms: unknown = JSON.parse(read(payload, 'Platform', 'json'))
   if (!Array.isArray(platforms) || !platforms.includes('OSX'))
@@ -153,6 +156,7 @@ export async function macSigningEntitlements({
       'com.apple.application-identifier': appId,
       'com.apple.developer.team-identifier': read(payload, 'TeamIdentifier.0', 'raw'),
     }),
+    windowsHide: true,
   })
   return { entitlements: signing, profile: path }
 }
@@ -169,8 +173,12 @@ export function distributeMacApp(
     throw new Error('set ONE_SPARKLE_PRIVATE_KEY_FILE')
   const appleKey = packageOnly ? undefined : appStoreConnectKey()
   // runner-toolchain-platform: darwin
-  execFileSync('codesign', ['--verify', '--deep', '--strict', bundle])
-  const info = Bun.spawnSync(['codesign', '--display', '--verbose=4', bundle])
+  execFileSync('codesign', ['--verify', '--deep', '--strict', bundle], {
+    windowsHide: true,
+  })
+  const info = Bun.spawnSync(['codesign', '--display', '--verbose=4', bundle], {
+    windowsHide: true,
+  })
   if (
     info.exitCode !== 0 ||
     !info.stderr.toString().includes('Authority=Developer ID Application:')
@@ -184,7 +192,7 @@ export function distributeMacApp(
     mkdirSync(artifacts)
     const image = join(artifacts, `${name}-${release.version}-${release.buildNumber}.dmg`)
     // runner-toolchain-platform: darwin
-    execFileSync('ditto', [bundle, join(volume, basename(bundle))])
+    execFileSync('ditto', [bundle, join(volume, basename(bundle))], { windowsHide: true })
     symlinkSync('/Applications', join(volume, 'Applications'))
     // apfs needs room for copy transactions beyond the final file sizes
     const files = new Bun.Glob('**/*').scanSync({
@@ -214,7 +222,7 @@ export function distributeMacApp(
         'ULFO',
         image,
       ],
-      { stdio: 'inherit' },
+      { stdio: 'inherit', windowsHide: true },
     )
     codesign(['--sign', identity, '--timestamp', image])
     if (appleKey && ONE_SPARKLE_PRIVATE_KEY_FILE)
@@ -254,7 +262,7 @@ function finishMacDistribution(
       join(artifacts, 'appcast.xml'),
       artifacts,
     ],
-    { stdio: 'inherit' },
+    { stdio: 'inherit', windowsHide: true },
   )
 }
 
@@ -277,18 +285,25 @@ export function distributeMacAppStore(
   packageOnly = false,
 ) {
   const appleKey = packageOnly ? undefined : appStoreConnectKey()
-  execFileSync('codesign', ['--verify', '--deep', '--strict', bundle])
-  const info = Bun.spawnSync(['codesign', '--display', '--verbose=4', bundle])
+  execFileSync('codesign', ['--verify', '--deep', '--strict', bundle], {
+    windowsHide: true,
+  })
+  const info = Bun.spawnSync(['codesign', '--display', '--verbose=4', bundle], {
+    windowsHide: true,
+  })
   if (
     info.exitCode !== 0 ||
     !info.stderr.toString().includes('Authority=Apple Distribution:')
   )
     throw new Error('a Mac App Store build requires an Apple Distribution signature')
-  const decoded = execFileSync('security', ['cms', '-D', '-i', profile])
+  const decoded = execFileSync('security', ['cms', '-D', '-i', profile], {
+    windowsHide: true,
+  })
   const field = (key: string) =>
     execFileSync('plutil', ['-extract', key, 'raw', '-o', '-', '-'], {
       input: decoded,
       encoding: 'utf8',
+      windowsHide: true,
     }).trim()
   const team = field('TeamIdentifier.0')
   const bundleId = execFileSync(
@@ -301,18 +316,22 @@ export function distributeMacAppStore(
       '-',
       join(bundle, 'Contents/Info.plist'),
     ],
-    { encoding: 'utf8' },
+    { encoding: 'utf8', windowsHide: true },
   ).trim()
   const { destination, stage } = releaseStage(bundle, release)
   try {
     const archive = join(stage, `${name}.xcarchive`)
     const appPath = `Applications/${basename(bundle)}`
     mkdirSync(join(archive, 'Products/Applications'), { recursive: true })
-    execFileSync('ditto', [bundle, join(archive, 'Products', appPath)])
+    execFileSync('ditto', [bundle, join(archive, 'Products', appPath)], {
+      windowsHide: true,
+    })
     mkdirSync(join(archive, 'dSYMs'))
     const symbols = bundle + '.dSYM'
     if (existsSync(symbols))
-      execFileSync('ditto', [symbols, join(archive, 'dSYMs', basename(symbols))])
+      execFileSync('ditto', [symbols, join(archive, 'dSYMs', basename(symbols))], {
+        windowsHide: true,
+      })
     writePlist(join(archive, 'Info.plist'), {
       ArchiveVersion: 2,
       CreationDate: new Date(),
@@ -357,7 +376,7 @@ export function distributeMacAppStore(
           '-authenticationKeyIssuerID',
           appleKey.issuer,
         ],
-        { stdio: 'inherit' },
+        { stdio: 'inherit', windowsHide: true },
       )
     }
     renameSync(stage, destination)

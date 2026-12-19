@@ -80,7 +80,7 @@ writeFileSync(process.argv[1], JSON.stringify([...new Set(resolved)]))
 `,
       result,
     ],
-    { cwd: projectRoot, stdio: 'inherit' },
+    { cwd: projectRoot, stdio: 'inherit', windowsHide: true },
   )
   const files: unknown = JSON.parse(readFileSync(result, 'utf8'))
   if (

@@ -1,6 +1,7 @@
 import { composeSourceMaps } from './sourceMap'
 import { transformTreeShakeClient } from './treeShakeServerExports'
 import type { CompilerPlugin } from './types'
+import { posixSeparators } from '@one/host-paths'
 
 export function clientTreeShake(root: string, routerRoot = 'app'): CompilerPlugin {
   return {
@@ -10,7 +11,7 @@ export function clientTreeShake(root: string, routerRoot = 'app'): CompilerPlugi
       run(module, id, environment) {
         if (
           environment.consumer !== 'client' ||
-          /(?:^|[\\/])node_modules(?:[\\/]|$)/.test(id) ||
+          /(?:^|\/)node_modules(?:\/|$)/.test(posixSeparators(id)) ||
           typeof module.contents !== 'string'
         ) {
           return

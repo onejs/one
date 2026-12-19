@@ -27,6 +27,38 @@ function linuxClockTicks(): number {
 
 let clockTicks: number | undefined
 
+// Windows has no ps: CIM's Win32_Process holds what ps reads elsewhere, one line per match.
+// chromium-admission.ts readChromiumQueue writes this query out, since an inlined copy cannot import it
+export function windowsProcessLines(
+  filter: string,
+  expression: string,
+  timeoutMs = 10_000,
+) {
+  const result = spawnSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `Get-CimInstance Win32_Process -Filter '${filter}' | ForEach-Object { ${expression} }`,
+    ],
+    {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: timeoutMs,
+      killSignal: 'SIGKILL',
+      windowsHide: true,
+    },
+  )
+  if (result.error || result.status !== 0)
+    throw new Error(
+      result.error?.message ||
+        result.stderr.trim() ||
+        `powershell exited ${result.status}`,
+    )
+  return result.stdout.split(/\r?\n/).filter((line) => line.trim())
+}
+
 // an unreadable table throws. only a process that exited during the scan can
 // disappear, so permissions and malformed rows never look like an empty group.
 // a named pid limits reads to that identity; groups use the full table.
@@ -87,6 +119,7 @@ export function readProcessTable(timeoutMs = 10_000, pid?: number): ProcessRow[]
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: timeoutMs,
       killSignal: 'SIGKILL',
+      windowsHide: true,
     },
   )
   // ps returns one when the selected process has exited.

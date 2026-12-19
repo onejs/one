@@ -28,6 +28,7 @@ export async function linkDeferredAppleFramework(
   const binary = join(framework, module)
   const swift = execFileSync('xcrun', ['--sdk', toolchain.sdk, '-f', 'swiftc'], {
     encoding: 'utf8',
+    windowsHide: true,
   }).trim()
   await toolchain.run('xcrun', [
     '--sdk',
@@ -55,6 +56,7 @@ function hostImports(binary: string) {
   const imports = execFileSync('xcrun', ['dyld_info', '-imports', binary], {
     encoding: 'utf8',
     maxBuffer: 4 * 1024 * 1024,
+    windowsHide: true,
   })
   return [...imports.matchAll(/(\S+) +\(from <flat-namespace>\)/g)].map(
     ([, name]) => name,
@@ -69,6 +71,7 @@ export function checkDeferredFrameworkBindings(
   const exportTable = execFileSync('xcrun', ['dyld_info', '-exports', host], {
     encoding: 'utf8',
     maxBuffer: 4 * 1024 * 1024,
+    windowsHide: true,
   })
   const exports = new Set(
     [...exportTable.matchAll(/^\s*0x[\da-f]+\s+(\S+)/gim)].map(([, name]) => name),

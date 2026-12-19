@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { createDOMBundle } from '@one/bundler/dom-bundle'
 import { frameworkFile } from '@one/bundler/framework-files'
 import { swiftPackageDirOf } from '@one/bundler/swift-package-id'
@@ -18,6 +18,7 @@ import {
 import { writeNativeAotGraph } from './aot'
 import { normalizeNativeAotCycles } from './aotCycles'
 import { nativeAppInput, oneRuntimeInput } from './appInput'
+import { posixSeparators } from '@one/host-paths'
 import { pruneMacPlatformCatalog } from './macPlatformCatalog'
 import { coreNativeCompiler } from './nativeCompiler'
 import {
@@ -115,8 +116,8 @@ type CoreAppBundleInput = Omit<
 const reactNativePackage =
   /(?:^|\/)node_modules\/(?:@react-native(?:-[^/]+)?\/|(?:@[^/]+\/)?react-native(?:[-/]|$))/
 const reactNativeAdapters = [
-  frameworkFile('packages/peach-engine/core-abi/react-native') + '/',
-  frameworkFile('packages/peach-engine/src/react-native') + '/',
+  frameworkFile('packages/peach-engine/core-abi/react-native') + sep,
+  frameworkFile('packages/peach-engine/src/react-native') + sep,
 ]
 const platformHostPreludes = {
   ios: frameworkFile('packages/peach-engine/core-abi/ios/globals.ts'),
@@ -173,7 +174,7 @@ function verifyNativeModules(
     if (
       !isNitroPackageFile(id) &&
       (reactNativeAdapters.some((prefix) => id.startsWith(prefix)) ||
-        reactNativePackage.test(id))
+        reactNativePackage.test(posixSeparators(id)))
     ) {
       const from = (importers.get(id) ?? []).filter((importer) => reached.has(importer))
       throw new Error(

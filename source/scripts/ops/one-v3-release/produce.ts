@@ -12,7 +12,7 @@ import { basename, dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
 import { stageRuntimeArchivePrefix } from '../../../packages/one-native-engine/src/nativeRelease'
-import { androidBunNdk } from '../../../packages/peach-engine/core-abi/android/prepare-bun-engine'
+import { androidNdkVersion } from '../../../packages/peach-engine/core-abi/android/sdk'
 import {
   appleRuntimeManifest,
   appleToolchain,
@@ -98,7 +98,12 @@ type AppleSDK = (typeof targets)[number]['sdk']
 
 function run(args: string[], env = process.env) {
   const [command, commandArgs] = heavyCommand(args, nativeBuildHeavyCores())
-  execFileSync(command, commandArgs, { cwd: releaseRepo, env, stdio: 'inherit' })
+  execFileSync(command, commandArgs, {
+    cwd: releaseRepo,
+    env,
+    stdio: 'inherit',
+    windowsHide: true,
+  })
 }
 
 // releases build, fingerprint and rehearse with the oldest released xcode One supports (never
@@ -156,7 +161,7 @@ export function androidRuntimeFingerprint(
       JSON.stringify([
         sources,
         target,
-        androidBunNdk,
+        androidNdkVersion,
         ...(reactNative ? ['react-native'] : []),
       ]),
     ),
@@ -343,7 +348,9 @@ async function stageRuntime(source: Source, store: Store | undefined) {
       staging,
       `${stageRuntimeArchivePrefix}${fingerprint.slice(0, 16)}.tgz`,
     )
-    execFileSync('tar', ['-czf', archive, '-C', runtime, ...stageRuntimeFiles])
+    execFileSync('tar', ['-czf', archive, '-C', runtime, ...stageRuntimeFiles], {
+      windowsHide: true,
+    })
     rmSync(work, { recursive: true, force: true })
     return { archive, sdkFrameworks: [] }
   })

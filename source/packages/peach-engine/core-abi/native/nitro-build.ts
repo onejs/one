@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   mkdirSync,
@@ -10,8 +10,9 @@ import {
   rmSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { leavesFolder } from '@one/host-paths'
 import {
   generateOneNitroBindings,
   linkOneNitroInput as link,
@@ -21,6 +22,7 @@ import {
   type OneSwiftImplementation,
 } from '../../../one-native-engine/src/nitroInputs'
 import { oneNativeSources, oneService } from '../../../one-native-engine/src/serviceGraph'
+import { patchedSource } from '../build/unified-patch'
 import { swiftPackageSources } from './one-service-inputs'
 import type { LoadedOneProjectOptions } from '@one/bundler/project-options'
 
@@ -84,19 +86,13 @@ export function nitroBuildInputs(
   // a newer nitro must fail this exact patch loudly instead of shipping without the receiver fix
   if (major > 0 || minor > 37 || (minor === 37 && patchLevel >= 1)) {
     promiseSource = join(output, 'NitroCommonGlobals.cpp')
-    execFileSync(
-      'patch',
-      [
-        '-s',
-        '--batch',
-        '--fuzz=0',
-        '-i',
+    writeFileSync(
+      promiseSource,
+      patchedSource(
         nitroPromiseReceiverPatch,
-        '-o',
-        promiseSource,
-        commonGlobals,
-      ],
-      { stdio: 'inherit' },
+        'cpp/utils/CommonGlobals.cpp',
+        readFileSync(commonGlobals, 'utf8'),
+      ),
     )
   }
   // linux implements nitro's platform half in core-abi/linux/NitroPlatform.cpp
@@ -314,6 +310,7 @@ export function nitroSwiftInputs(
   // runner-toolchain-platform: darwin
   const sdkPath = spawnSync('xcrun', ['--sdk', sdk, '--show-sdk-path'], {
     encoding: 'utf8',
+    windowsHide: true,
   })
   if (sdkPath.status !== 0) throw new Error(sdkPath.stderr)
   const nativeInputs = nitroBuildInputs(
@@ -366,7 +363,7 @@ export function nitroSwiftInputs(
     .map((name) => `#import <${name}/${name}.h>`)
   const bridgeImports = [...implementations.bridgeHeaders].map((file) => {
     const rel = relative(appleIosRoot, file)
-    return !rel.startsWith('..') && !isAbsolute(rel)
+    return !leavesFolder(rel)
       ? `#import ${JSON.stringify(rel)}`
       : `#import ${JSON.stringify(file)}`
   })

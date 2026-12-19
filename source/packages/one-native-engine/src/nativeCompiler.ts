@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { clientTreeShake } from '@one/bundler/client-tree-shake'
 import {
   absorbedSafeAreaAliases,
@@ -45,6 +45,7 @@ import {
   resolveMotionImport,
   resolveReactNativeManifest,
 } from './hostPackages'
+import { posixSeparators } from '@one/host-paths'
 import { nativeAssetModule, nativePublicAssets } from './nativeAssets'
 import { staticTemplateCompiler } from './staticTemplateCompiler'
 import type { CompilerPlugin } from '@one/bundler'
@@ -245,6 +246,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
   const plugin = {
     name: 'core-native-host',
     resolve(specifier, importer) {
+      const importerPath = posixSeparators(importer)
       if (specifier === 'one/jsx-runtime' || specifier === 'one/jsx-dev-runtime')
         return {
           kind: 'file',
@@ -253,7 +255,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       if (
         platform === 'ios' &&
         specifier === 'scheduler' &&
-        importer.includes('/react-reconciler/cjs/')
+        importerPath.includes('/react-reconciler/cjs/')
       ) {
         return {
           kind: 'file',
@@ -284,7 +286,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
         }
       // both Android hosts serve One's services from the activity, as @one/* calls
       if (platform === 'android') {
-        if (specifier.startsWith('.') && importer.startsWith(onePlatform + '/')) {
+        if (specifier.startsWith('.') && importer.startsWith(onePlatform + sep)) {
           const path =
             resolve(dirname(importer), specifier).replace(/\.native$/, '') +
             '.plain.android.ts'
@@ -305,7 +307,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
           specifier === 'react-native' &&
           dirname(importer) === join(onePlatform, 'specs') &&
           /\/OneNative(?:Blur|Camera|EdgeFade|Mask|Pager)NativeComponent\.native\.ts$/.test(
-            importer,
+            importerPath,
           )
         )
           return { kind: 'file', path: join(abi, 'android/ui-codegen.ts') }
@@ -421,10 +423,10 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       if (platform === 'ios') {
         if (plain) {
           const filePath =
-            specifier.startsWith('.') && importer.startsWith(oneSource + '/')
+            specifier.startsWith('.') && importer.startsWith(oneSource + sep)
               ? resolve(dirname(importer), specifier)
               : specifier
-          if (filePath.startsWith(oneSource + '/')) {
+          if (filePath.startsWith(oneSource + sep)) {
             // specialization emits absolute filenames; relative filenames with extensions stay literal.
             const file = plainIOSFile(
               specifier === filePath ? filePath.replace(/\.tsx?$/, '') : filePath,
@@ -433,8 +435,8 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
           }
           if (
             specifier === 'react-native' &&
-            importer.startsWith(onePlatform + '/specs/') &&
-            /\/OneNative\w+NativeComponent\.native\.ts$/.test(importer)
+            importer.startsWith(join(onePlatform, 'specs') + sep) &&
+            /\/OneNative\w+NativeComponent\.native\.ts$/.test(importerPath)
           ) {
             return { kind: 'file', path: join(here, 'swift-ui-codegen.tsx') }
           }
@@ -471,12 +473,14 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       if (motion) return { kind: 'file', path: motion }
       if (
         /(^|\/)Animated\/Animated(?:\.js)?$/.test(specifier) &&
-        (specifier.startsWith('react-native/') || importer.includes('/react-native/'))
+        (specifier.startsWith('react-native/') || importerPath.includes('/react-native/'))
       )
         return { kind: 'file', path: join(abi, 'react-native/animated.tsx') }
       if (
         specifier === '../../common' &&
-        importer.endsWith('/react-native-reanimated/src/animation/spring/springUtils.ts')
+        importerPath.endsWith(
+          '/react-native-reanimated/src/animation/spring/springUtils.ts',
+        )
       )
         return {
           kind: 'file',
@@ -484,7 +488,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
         }
       if (
         /(^|\/)VirtualizedList(?:\.js)?$/.test(specifier) &&
-        resolve(dirname(importer), specifier)
+        posixSeparators(resolve(dirname(importer), specifier))
           .replace(/\.js$/, '')
           .endsWith('/@react-native/virtualized-lists/Lists/VirtualizedList')
       )
@@ -496,7 +500,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
         return { kind: 'file', path: animatedHeaderContext(projectRequire) }
       if (
         platform === 'ios' &&
-        importer.includes('/@react-navigation/elements/') &&
+        importerPath.includes('/@react-navigation/elements/') &&
         /^\.\/(?:Header\/)?Header(?:Height|Shown)Context(?:\.[jt]sx?)?$/.test(specifier)
       ) {
         return {
@@ -515,7 +519,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
         }
       if (
         /NativeRNCWebViewModule(?:\.ts)?$/.test(specifier) &&
-        importer.includes('/react-native-webview/')
+        importerPath.includes('/react-native-webview/')
       )
         return { kind: 'file', path: join(here, 'native-webview-module.ts') }
       // Expo loads RN's environment explicitly. The compatibility entry already
@@ -545,7 +549,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       )
       if (
         target &&
-        (importer.includes('/react-native/') || specifier.startsWith('react-native/'))
+        (importerPath.includes('/react-native/') || specifier.startsWith('react-native/'))
       )
         return { kind: 'file', path: target }
       if (platform === 'macos' || platform === 'linux') {
@@ -554,8 +558,10 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
         if (
           source === 'react-native/' + keyboard ||
           (source.startsWith('.') &&
-            importer.includes('/react-native/') &&
-            resolve(dirname(importer), source).endsWith('/react-native/' + keyboard))
+            importerPath.includes('/react-native/') &&
+            posixSeparators(resolve(dirname(importer), source)).endsWith(
+              '/react-native/' + keyboard,
+            ))
         )
           return {
             kind: 'file',
@@ -567,7 +573,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       if (
         platform === 'ios' &&
         /\/NativeStackView(?:\.native)?(?:\.js)?$/.test(specifier) &&
-        importer.includes('/@react-navigation/native-stack/')
+        importerPath.includes('/@react-navigation/native-stack/')
       )
         return { kind: 'file', path: join(here, 'native-stack.tsx') }
       if (isFrameworkApp && specifier.startsWith('one/')) {
@@ -669,7 +675,9 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
           file,
           root,
           platform,
-          !urlOnly && !plain && (!isFrameworkApp || file.includes('/node_modules/')),
+          !urlOnly &&
+            !plain &&
+            (!isFrameworkApp || posixSeparators(file).includes('/node_modules/')),
           nativeAssets,
         ),
       ),
@@ -684,7 +692,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
               compile: compileNativeStylesheet,
               include: nativeAppCSS
                 ? undefined
-                : (file) => file.startsWith(oneSource + '/'),
+                : (file) => file.startsWith(oneSource + sep),
             }).plugin,
           ]
         : []),
@@ -705,7 +713,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
             if (plain || typeof module.contents !== 'string') return
             const source = module.contents
             const kernels =
-              !path.includes('/node_modules/') &&
+              !posixSeparators(path).includes('/node_modules/') &&
               /useAnimatedStyle|useDerivedValue|useAnimatedReaction/.test(source)
             if (!kernels && !/['"]worklet['"]/.test(source)) return
             return import('../../../scripts/lib/reanimated-bundle-plugin').then(

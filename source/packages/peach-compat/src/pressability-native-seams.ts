@@ -1,14 +1,14 @@
 import { dirname, resolve } from 'node:path'
+import { posixSeparators } from '@one/host-paths'
 
 // upstream JS keeps its relative imports; only native host dependencies redirect.
 export function resolvePressabilityNativeSeam(
   source: string,
   importer: string,
 ): string | null {
-  if (!source.startsWith('.') || !importer.includes('/react-native/')) return null
-  const target = resolve(dirname(importer), source)
-    .replace(/\\/g, '/')
-    .replace(/\.js$/, '')
+  const from = posixSeparators(importer)
+  if (!source.startsWith('.') || !from.includes('/react-native/')) return null
+  const target = posixSeparators(resolve(dirname(from), source)).replace(/\.js$/, '')
   const seams: Record<string, string> = {
     '/Libraries/ReactNative/UIManager':
       "export { UIManager as default } from '@peach/compat/rn-upstream-seams';",
@@ -33,7 +33,7 @@ export function resolvePressabilityNativeSeam(
 }
 
 export function pressabilityTimerImports(id: string): string {
-  return id
+  return posixSeparators(id)
     .split('?')[0]
     ?.endsWith('/react-native/Libraries/Pressability/Pressability.js')
     ? "import { setTimeout, clearTimeout } from '@peach/compat/rn-upstream-seams';\n"

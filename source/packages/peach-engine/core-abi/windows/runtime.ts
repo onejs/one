@@ -1,15 +1,8 @@
 import { createHash } from 'node:crypto'
-import {
-  copyFile,
-  lstat,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from 'node:fs/promises'
+import { copyFile, lstat, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { posixSeparators } from '@one/host-paths'
+import { removeRetrying, renameRetrying } from '@one/host-paths/files'
 import { jsonObject, jsonPattern, jsonRecord } from '@one/native-engine/json'
 import {
   nativeTargetSlices,
@@ -75,7 +68,7 @@ export async function writeWindowsRuntime(
 ) {
   const output = resolve(destination)
   const names = Array.from(new Bun.Glob('**/*').scanSync({ cwd: host, onlyFiles: true }))
-    .map((path) => path.replaceAll('\\', '/'))
+    .map(posixSeparators)
     .filter(isRuntimeFile)
     .sort()
   requireHostFiles(names)
@@ -93,9 +86,9 @@ export async function writeWindowsRuntime(
       join(staging, 'runtime.json'),
       JSON.stringify({ format: 1, slice: nativeTargetSlices.windows, abi, files }),
     )
-    await rename(staging, output)
+    await renameRetrying(staging, output)
   } finally {
-    await rm(staging, { recursive: true, force: true })
+    await removeRetrying(staging, { recursive: true, force: true })
   }
 }
 

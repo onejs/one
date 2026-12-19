@@ -10,20 +10,22 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { removeRetrying, removeRetryingSync } from '@one/host-paths/files'
 import { hashTree, storedModule } from '../build/store'
+import { extractZip, readZipFile, writeForwardSlashEntryNames } from '../build/zip'
 import {
   androidArchiveInputsFile,
   androidBundletool,
   unpackAndroidArchives,
 } from './archive-inputs'
-import { androidSdk } from './sdk'
+import { runJava } from './java'
+import { androidBuildTools, androidBuildToolsVersion, androidSdk } from './sdk'
 
 const PACKAGER_FILE = fileURLToPath(import.meta.url)
 const HOST_RULES = fileURLToPath(new URL('peach-host.pro', import.meta.url))
@@ -59,7 +61,14 @@ interface AndroidApk {
 }
 
 function run(tool: string, args: string[]) {
-  execFileSync(tool, args, { stdio: 'inherit' })
+  execFileSync(tool, args, { stdio: 'inherit', windowsHide: true })
+}
+
+// aapt2 on Windows names each file below a folder of an assets directory with `\`, as
+// assets/fonts\a.ttf, which Android's AssetManager never finds
+function linkResources(aapt2: string, output: string, options: string[]) {
+  run(aapt2, ['link', '-o', output, ...options])
+  if (process.platform === 'win32') writeForwardSlashEntryNames(output)
 }
 
 // the SDK pieces a build reads, checked together so one message names everything missing
@@ -80,7 +89,7 @@ export function sdkTools(compileSdk: number, ndk?: string) {
   const missing = [
     ...(installed ? [] : ['cmdline-tools;latest']),
     ...[
-      'build-tools;37.0.0',
+      `build-tools;${androidBuildToolsVersion}`,
       `platforms;${platform}`,
       ...(ndk ? [`ndk;${ndk}`] : []),
     ].filter((name) => !existsSync(join(sdk, ...name.split(';')))),
@@ -95,7 +104,7 @@ export function sdkTools(compileSdk: number, ndk?: string) {
       join(installed, 'apkanalyzer-classpath.jar'),
       join(installed, 'build-system/manifest-merger/tools.manifest-merger.jar'),
     ],
-    tools: join(sdk, 'build-tools/37.0.0'),
+    tools: androidBuildTools(sdk),
     api: join(sdk, 'platforms', platform, 'android.jar'),
   }
 }
@@ -146,7 +155,7 @@ function debugKey() {
     }
     return key
   } finally {
-    rmSync(staging, { recursive: true, force: true })
+    removeRetryingSync(staging, { recursive: true, force: true })
   }
 }
 
@@ -171,13 +180,10 @@ export async function packageAndroidApk(inputs: AndroidApk) {
   const bundle = signing && inputs.output.replace(/\.apk$/, '') + '.aab'
   const key = inputs.unsigned ? undefined : (signing?.keystore ?? debugKey())
   const bundletool = bundle && (await androidBundletool())
-  const aapt2 = join(tools, 'aapt2')
-  const r8 = join(tools, 'lib', 'd8.jar')
-  const zipalign = join(tools, 'zipalign')
-  const apksigner = join(tools, 'apksigner')
+  const { aapt2, d8: r8, zipalign, apksigner } = tools
   const sdkIdentity = JSON.stringify([
     api,
-    tools,
+    tools.directory,
     ...[api, aapt2, r8, zipalign, apksigner, ...manifestTools].map(apkIdentity),
   ])
   const fingerprint = createHash('sha256').update(
@@ -211,7 +217,7 @@ export async function packageAndroidApk(inputs: AndroidApk) {
     if (resources) run(aapt2, ['compile', '--dir', resources, '-o', compiled])
     const unpacked = unpackAndroidArchives(archives, staging)
     const mergedManifest = join(staging, 'AndroidManifest.xml')
-    run('java', [
+    runJava('java', [
       '-cp',
       manifestTools.join(delimiter),
       'com.android.manifmerger.Merger',
@@ -256,10 +262,7 @@ export async function packageAndroidApk(inputs: AndroidApk) {
         ? ['--auto-add-overlay', ...compiledResources.flatMap((file) => ['-R', file])]
         : compiledResources),
     ]
-    run(aapt2, [
-      'link',
-      '-o',
-      unsigned,
+    linkResources(aapt2, unsigned, [
       '--proguard',
       resourceRules,
       ...(namespaces.length
@@ -342,10 +345,14 @@ export async function packageAndroidApk(inputs: AndroidApk) {
     let artifact = aligned
     if (key) {
       artifact = join(staging, 'signed.apk')
-      run(apksigner, [
-        // apksigner's conscrypt loads a native library, which JDK 24+ warns about on every
-        // run; the wrapper turns -J-x into the JVM option --x
-        '-J-enable-native-access=ALL-UNNAMED',
+      runJava('java', [
+        // the heap and stack apksigner's wrappers start it with; its conscrypt loads a native
+        // library, which JDK 24+ warns about on every run
+        '-Xmx1024M',
+        '-Xss1m',
+        '--enable-native-access=ALL-UNNAMED',
+        '-jar',
+        apksigner,
         'sign',
         '--v4-signing-enabled',
         'false',
@@ -386,7 +393,7 @@ export async function packageAndroidApk(inputs: AndroidApk) {
     renameSync(pendingReceipt, receipt)
     return inputs.output
   } finally {
-    rmSync(staging, { recursive: true, force: true })
+    await removeRetrying(staging, { recursive: true, force: true })
   }
 }
 
@@ -412,10 +419,10 @@ function packageAndroidBundle({
   signing: AndroidReleaseSigning
 }) {
   const proto = join(staging, 'proto.apk')
-  run(aapt2, ['link', '--proto-format', '-o', proto, ...link])
+  linkResources(aapt2, proto, ['--proto-format', ...link])
   const module = join(staging, 'base')
   mkdirSync(join(module, 'manifest'), { recursive: true })
-  run('unzip', ['-q', proto, '-d', module])
+  extractZip(readZipFile(proto), module)
   renameSync(
     join(module, 'AndroidManifest.xml'),
     join(module, 'manifest/AndroidManifest.xml'),
@@ -438,7 +445,7 @@ function packageAndroidBundle({
     }),
   )
   const unsigned = join(staging, 'unsigned.aab')
-  run('java', [
+  runJava('java', [
     '-jar',
     bundletool,
     'build-bundle',
@@ -465,7 +472,7 @@ function packageAndroidBundle({
 function compileJava(java: string[], jars: string[], api: string, classes: string) {
   mkdirSync(classes, { recursive: true })
   if (java.length)
-    run('javac', [
+    runJava('javac', [
       // generated R.java carries UTF-8 text whatever the host locale
       '-encoding',
       'UTF-8',
@@ -505,7 +512,7 @@ async function compileDex(
   development: boolean,
 ) {
   const d8 = (args: string[]) =>
-    run('java', [
+    runJava('java', [
       '-cp',
       r8,
       'com.android.tools.r8.D8',
@@ -576,7 +583,7 @@ async function compileDex(
         for (const file of libraries)
           linkSync(file, join(directory, `classes${++index}.dex`))
       } else
-        run('java', [
+        runJava('java', [
           '-cp',
           r8,
           'com.android.tools.r8.R8',

@@ -23,6 +23,7 @@ import {
   readAotCoverage,
 } from '../../../one-native-engine/src/aotCoverage'
 import { appleTarget, type AppleSDK } from '../apple/link'
+import { type BunCompiler, type BunEnvironment, hostBunCompiler } from './bun-compiler'
 
 const PAGE = 0x4000
 const MAGIC = Buffer.from('BUNAOT01')
@@ -113,9 +114,22 @@ export function readEmbeddedBunProgram(executable: string) {
   return image.bytes.subarray(offset, offset + size)
 }
 
-function runBunCommand(command: string, args: string[], report?: string) {
+const compilerVariables = {
+  NODE_ENV: 'production',
+  BUN_AOT_REPLACE_WRITTEN: '1',
+} as const
+
+const hostEnvironment = () => ({ ...process.env, ...compilerVariables })
+
+function runBunCommand(
+  command: string,
+  args: string[],
+  report?: string,
+  environment: BunEnvironment = hostEnvironment(),
+) {
   const child = spawnSync(command, args, {
-    env: { ...process.env, NODE_ENV: 'production', BUN_AOT_REPLACE_WRITTEN: '1' },
+    env: environment,
+    windowsHide: true,
     stdio: report ? 'pipe' : ['ignore', process.stderr, process.stderr],
     encoding: 'utf8',
     maxBuffer: 128 * 1024 * 1024,
@@ -135,10 +149,16 @@ function runBunCommand(command: string, args: string[], report?: string) {
   }
 }
 
-function runBunCommandAsync(command: string, args: string[], report?: string) {
+function runBunCommandAsync(
+  command: string,
+  args: string[],
+  report?: string,
+  environment: BunEnvironment = hostEnvironment(),
+) {
   return new Promise<void>((resolvePromise, rejectPromise) => {
     const child = spawn(command, args, {
-      env: { ...process.env, NODE_ENV: 'production', BUN_AOT_REPLACE_WRITTEN: '1' },
+      env: environment,
+      windowsHide: true,
       stdio: report
         ? ['ignore', 'pipe', 'pipe']
         : ['ignore', process.stderr, process.stderr],
@@ -281,7 +301,7 @@ function createBunStamper({
 }
 
 type CompileBunProgramOptions = {
-  command: readonly [string, ...string[]]
+  compiler: BunCompiler
   entry: string
   workerEntries?: readonly string[]
   aot: boolean
@@ -296,7 +316,7 @@ type CompileBunProgramOptions = {
 }
 
 function bunCompileInvocation({
-  command,
+  compiler: { command, path, environment },
   entry,
   workerEntries = [],
   aot,
@@ -313,8 +333,8 @@ function bunCompileInvocation({
   const args = [
     ...prefix,
     'compile',
-    entry,
-    ...workerEntries,
+    path(entry),
+    ...workerEntries.map(path),
     ...(aot ? ['--no-script'] : ['--no-aot']),
     ...(trim ? ['--trim'] : []),
     ...(keepNames
@@ -327,15 +347,22 @@ function bunCompileInvocation({
       : ['--production']),
     '--no-compile-autoload-dotenv',
     '--no-compile-autoload-bunfig',
-    ...(aot ? ['--explain=json', '--metafile=' + join(work, 'aot-metafile.json')] : []),
+    ...(aot
+      ? ['--explain=json', '--metafile=' + path(join(work, 'aot-metafile.json'))]
+      : []),
     ...(aot ? ['--aot-symbols'] : []),
-    ...(tsconfig ? ['--tsconfig-override=' + tsconfig] : []),
+    ...(tsconfig ? ['--tsconfig-override=' + path(tsconfig)] : []),
     ...Object.entries(define).map(([key, value]) => `--define=${key}=${value}`),
     ...(aot ? ['--aot-huge-heap'] : []),
-    '--compile-executable-path=' + template,
-    '--outfile=' + outfile,
+    '--compile-executable-path=' + path(template),
+    '--outfile=' + path(outfile),
   ]
-  return { executable, args, report }
+  return {
+    executable,
+    args,
+    report,
+    environment: environment(process.env, compilerVariables),
+  }
 }
 
 function recordAotCoverage(work: string, report: string, aot: boolean) {
@@ -345,17 +372,17 @@ function recordAotCoverage(work: string, report: string, aot: boolean) {
   console.log(formatAotCoverage(coverage))
 }
 
-// an AoT image names the os, architecture and runtime it was written for, so `command` runs
-// the target runtime's own bun, under an emulator when the build host differs.
+// an AoT image names the os, architecture and runtime it was written for, so `compiler` runs
+// the target runtime's own bun, under an emulator or in a Linux system when the build host differs.
 export function compileBunProgram(options: CompileBunProgramOptions) {
-  const { executable, args, report } = bunCompileInvocation(options)
-  runBunCommand(executable, args, report)
+  const { executable, args, report, environment } = bunCompileInvocation(options)
+  runBunCommand(executable, args, report, environment)
   recordAotCoverage(options.work, report, options.aot)
 }
 
 export async function compileBunProgramAsync(options: CompileBunProgramOptions) {
-  const { executable, args, report } = bunCompileInvocation(options)
-  await runBunCommandAsync(executable, args, report)
+  const { executable, args, report, environment } = bunCompileInvocation(options)
+  await runBunCommandAsync(executable, args, report, environment)
   recordAotCoverage(options.work, report, options.aot)
 }
 
@@ -648,6 +675,7 @@ function finalizeCompiledBunProgram({
     const names = execFileSync('xcrun', ['nm', '-n', '-m', compiled], {
       encoding: 'utf8',
       maxBuffer: 128 * 1024 * 1024,
+      windowsHide: true,
     })
     symbols = Array.from(
       names.matchAll(/^([0-9a-f]+) \(__BUN,__bun\) non-external (.+)$/gm),
@@ -772,11 +800,10 @@ function beginPrepareBunProgram(options: PrepareBunProgramOptions) {
   }
   rmSync(programReceipt, { force: true })
   rmSync(join(work, 'identity-stamp'), { force: true })
-  const command: readonly [string, ...string[]] = [compiler]
   return {
     kind: 'compile' as const,
     compile: {
-      command,
+      compiler: hostBunCompiler([compiler]),
       entry,
       workerEntries,
       aot,

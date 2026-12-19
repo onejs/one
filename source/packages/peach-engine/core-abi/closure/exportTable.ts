@@ -127,6 +127,7 @@ function symbolsOf(objects: string[], filter: string, prefix: string): Set<strin
   const listed = spawnSync('nm', ['-g', filter, ...objects], {
     encoding: 'utf8',
     maxBuffer: 1 << 28,
+    windowsHide: true,
   })
   if (listed.status !== 0) throw new Error('nm failed: ' + listed.stderr)
   const symbols = new Set<string>()

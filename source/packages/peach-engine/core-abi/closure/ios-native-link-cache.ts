@@ -86,6 +86,7 @@ function trackedInputs(
       cwd: root,
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
     })
     return result.status === 0 ? result.stdout : null
   }
@@ -216,7 +217,7 @@ export function oneRuntimeSourceKeys(framework: string, commit: string) {
   const result = spawnSync(
     'git',
     ['ls-tree', '-r', '-z', '--full-tree', commit, '--', ...ONE_RUNTIME_INPUT_PATHS],
-    { cwd: framework, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+    { cwd: framework, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true },
   )
   if (result.status !== 0) return
   const appleEntries: string[] = []

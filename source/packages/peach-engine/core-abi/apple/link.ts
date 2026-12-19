@@ -53,6 +53,7 @@ export function linkAppleProgram({
           // runner-toolchain-platform: darwin
           execFileSync('xcrun', ['--sdk', sdk, '-f', 'swiftc'], {
             encoding: 'utf8',
+            windowsHide: true,
           }).trim(),
           '../../lib/swift',
           sdk,
@@ -61,6 +62,6 @@ export function linkAppleProgram({
       '-o',
       binary,
     ],
-    { stdio: 'inherit' },
+    { stdio: 'inherit', windowsHide: true },
   )
 }

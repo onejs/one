@@ -36,8 +36,12 @@ export async function compileMacNitroPackages(
     throw new Error('The One macOS runtime must include the Nitro C++ compile kit')
   const compiler = execFileSync('xcrun', ['--sdk', 'macosx', '-f', 'clang++'], {
     encoding: 'utf8',
+    windowsHide: true,
   }).trim()
-  const version = execFileSync(compiler, ['--version'], { encoding: 'utf8' })
+  const version = execFileSync(compiler, ['--version'], {
+    encoding: 'utf8',
+    windowsHide: true,
+  })
   const exec = promisify(execFile)
   const run = async (command: string, args: string[]) => {
     await exec(command, args)

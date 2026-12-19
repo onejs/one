@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
+import { posixSeparators } from '@one/host-paths'
 import { build, resolveSync } from 'bun'
 import { backgroundClientSource, backgroundWorkerSource } from './backgroundWorker'
 import { createBunPlugin } from './bun'
@@ -27,7 +28,7 @@ function builtReferenceId(url: string) {
 }
 
 function workerId(root: string, path: string, contents: string) {
-  const key = assetHash(relative(root, path).split(sep).join('/') + '\0' + contents, 20)
+  const key = assetHash(posixSeparators(relative(root, path)) + '\0' + contents, 20)
   return `one-worker-${key}.js`
 }
 

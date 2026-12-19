@@ -48,7 +48,8 @@ import * as path from 'node:path'
 import { acquireChromiumAdmission, readChromiumQueue } from './chromium-admission.ts'
 import { currentHeadlessHost, resolveHeadless } from './headless-policy.ts'
 import { startLaunchDeadline } from './launch-deadline.ts'
-import { listProcessChildren } from './process-group.ts'
+import { listProcessChildren, terminateProcessTreeSync } from './process-group.ts'
+import { windowsProcessLines } from './process-table.ts'
 
 export type BrowserLaunchRuntime = {
   platform: NodeJS.Platform
@@ -155,17 +156,28 @@ function withHostHeadless(
 }
 
 function processCommand(pid: number): string {
+  if (process.platform === 'win32')
+    return windowsProcessLines(`ProcessId=${pid}`, '$_.CommandLine').join('\n')
   return execFileSync('/bin/ps', ['-p', String(pid), '-o', 'command='], {
     encoding: 'utf8',
+    windowsHide: true,
   }).trim()
 }
 
+// a process's start and command line: a reused pid names another process
+const windowsIdentity =
+  "$_.CreationDate.ToUniversalTime().ToString('o') + ' ' + $_.CommandLine"
+
 export function processIdentity(pid: number): string | null {
   try {
-    const identity = execFileSync(
-      '/bin/ps',
-      ['-p', String(pid), '-o', 'lstart=', '-o', 'command='],
-      { encoding: 'utf8' },
+    const identity = (
+      process.platform === 'win32'
+        ? windowsProcessLines(`ProcessId=${pid}`, windowsIdentity).join('\n')
+        : execFileSync(
+            '/bin/ps',
+            ['-p', String(pid), '-o', 'lstart=', '-o', 'command='],
+            { encoding: 'utf8', windowsHide: true },
+          )
     ).trim()
     return identity || null
   } catch {
@@ -358,6 +370,7 @@ export function rootChromePid(b: unknown): number | null {
 // launch, so we walk the tree at reap time to catch them all. postorder: kill
 // children BEFORE the root so reparenting can't strand them.
 export function killTree(pid: number): void {
+  if (process.platform === 'win32') return terminateProcessTreeSync(pid)
   let kids: number[] = []
   try {
     kids = listProcessChildren([pid])

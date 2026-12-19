@@ -41,7 +41,7 @@ const skia = resolve(values.skia)
 const out = resolve(values.out)
 const libraries = join(out, 'skia')
 function run(command: string, args: string[], cwd = here, env = process.env) {
-  execFileSync(command, args, { cwd, env, stdio: 'inherit' })
+  execFileSync(command, args, { cwd, env, stdio: 'inherit', windowsHide: true })
 }
 
 if (stage === 'skia') {

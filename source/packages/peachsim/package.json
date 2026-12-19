@@ -18,5 +18,8 @@
       "default": "./dist-lib/native-app-identity.cjs"
     }
   },
-  "imports": {}
+  "imports": {},
+  "dependencies": {
+    "@one/host-paths": "workspace:*"
+  }
 }

@@ -58,6 +58,7 @@ if (!values['device-app']) {
         PEACH_CLOSURE_OUT: output,
         PEACH_HOST_PROJECT_ROOT: root,
       },
+      windowsHide: true,
     },
   )
 }
@@ -119,6 +120,6 @@ async function exportArchive(
       '-authenticationKeyIssuerID',
       key.issuer,
     ],
-    { stdio: 'inherit' },
+    { stdio: 'inherit', windowsHide: true },
   )
 }

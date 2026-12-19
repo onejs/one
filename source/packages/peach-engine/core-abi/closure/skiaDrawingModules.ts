@@ -80,6 +80,7 @@ export async function skiaDrawingModules(
           cwd: directory,
           env: environment,
           stdio: 'inherit',
+          windowsHide: true,
         })
         if (result.error) throw result.error
         if (result.status !== 0)

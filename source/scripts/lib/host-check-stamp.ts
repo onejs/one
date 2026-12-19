@@ -15,7 +15,8 @@ import {
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { leavesFolder, posixSeparators } from '@one/host-paths'
 import { fileHash } from '../../packages/peachsim/scripts/library-inputs.ts'
 import { isRecord } from '../../src/helpers/objectGuards.ts'
 
@@ -142,6 +143,11 @@ export function hashDirectoryEntries(
   return hash.digest('hex')
 }
 
+// the file below its folder's real path; a root folder (`C:\`, `/`) ends in its separator
+export function withRealParent(file: string, realParent: string) {
+  return join(realParent, basename(file))
+}
+
 function normalizeRepoPath(
   realRoot: string,
   candidate: string,
@@ -162,10 +168,7 @@ function normalizeRepoPath(
         }
         dirRealpathCache.set(parent, realParent)
       }
-      resolved = join(
-        realParent,
-        abs.slice(parent.length + (parent.endsWith('/') ? 0 : 1)),
-      )
+      resolved = withRealParent(abs, realParent)
     } else if (lstat) {
       try {
         resolved = realpathSync(abs)
@@ -180,8 +183,8 @@ function normalizeRepoPath(
       resolved = abs
     }
   }
-  const rel = relative(realRoot, resolved).replaceAll('\\', '/')
-  if (!rel || rel.startsWith('../') || isAbsolute(rel)) return null
+  const rel = posixSeparators(relative(realRoot, resolved))
+  if (!rel || leavesFolder(rel)) return null
   return rel
 }
 
@@ -203,6 +206,7 @@ function gitStdout(repoRoot: string, args: readonly string[]): string | null {
       cwd: repoRoot,
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
     },
   )
   return result.status === 0 ? result.stdout : null
@@ -402,8 +406,8 @@ export function collectLoadedRepoFiles(repoRoot: string): string[] {
     } catch {
       continue
     }
-    const rel = relative(realRoot, real).replaceAll('\\', '/')
-    if (!rel || rel.startsWith('../') || isAbsolute(rel)) continue
+    const rel = posixSeparators(relative(realRoot, real))
+    if (!rel || leavesFolder(rel)) continue
     if (rel.split('/').includes('node_modules')) continue
     files.add(rel)
   }
@@ -482,8 +486,8 @@ export async function collectEntryClosureFiles(
       const resolved = req.resolve(specifier)
       if (!isAbsolute(resolved)) return null
       const real = realpathSync(resolved)
-      const rel = relative(realRoot, real).replaceAll('\\', '/')
-      if (!rel || rel.startsWith('../') || isAbsolute(rel)) return null
+      const rel = posixSeparators(relative(realRoot, real))
+      if (!rel || leavesFolder(rel)) return null
       if (rel.split('/').includes('node_modules')) return null
       return real
     } catch {

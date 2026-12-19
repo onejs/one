@@ -1,10 +1,17 @@
-import { spawn } from 'node:child_process'
+import { type SpawnOptions, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 
-let terminal: ReturnType<typeof spawn> | undefined
+type Started = {
+  on(event: 'error', listener: (error: Error) => void): unknown
+  on(event: 'close', listener: (code: number | null) => void): unknown
+  kill(): unknown
+}
+type Start = (command: string, args: readonly string[], options: SpawnOptions) => Started
 
-export function openEditor(file: string, configured?: string) {
+let terminal: Started | undefined
+
+export function openEditor(file: string, configured?: string, start: Start = spawn) {
   const location = /^(.*?):(\d+)(?::(\d+))?$/.exec(file)
   const path = resolve(location?.[1] ?? file)
   if (!existsSync(path)) return
@@ -53,7 +60,9 @@ export function openEditor(file: string, configured?: string) {
   } else args.push(path)
 
   if (interactive) terminal?.kill()
-  const child = spawn(editor, args, { stdio: 'inherit' })
+  // the editor starts for its own window, which windowsHide would start hidden on Windows: a
+  // program started with SW_HIDE shows its first window that way
+  const child = start(editor, args, { stdio: 'inherit', windowsHide: false })
   if (interactive) terminal = child
   child.on('error', (error) => console.error(`Could not open ${path}: ${error.message}`))
   child.on('close', (code) => {

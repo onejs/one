@@ -5,6 +5,7 @@
   "workspaces": [
     "packages/contrast-bundler",
     "packages/one-bundler",
+    "packages/one-host-paths",
     "packages/one-native-engine",
     "packages/one-route-manifest",
     "packages/one-runtime",

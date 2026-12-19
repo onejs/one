@@ -101,12 +101,30 @@ export function readChromiumQueue(
       : []
   if (unread.length) {
     const startedAt = new Map<number, number>()
-    const out = childProcess.spawnSync(
-      'ps',
-      ['-p', unread.map((e) => e.pid).join(','), '-o', 'pid=,lstart='],
-      { encoding: 'utf8' },
+    // the query process-table.ts windowsProcessLines runs, written out because an inlined copy
+    // of this function cannot import it
+    const windowsFilter = unread.map((e) => `ProcessId=${e.pid}`).join(' OR ')
+    const windowsStart =
+      "[string]$_.ProcessId + ' ' + $_.CreationDate.ToUniversalTime().ToString('o')"
+    const out = (
+      process.platform === 'win32'
+        ? childProcess.spawnSync(
+            'powershell.exe',
+            [
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              `Get-CimInstance Win32_Process -Filter '${windowsFilter}' | ForEach-Object { ${windowsStart} }`,
+            ],
+            { encoding: 'utf8', windowsHide: true },
+          )
+        : childProcess.spawnSync(
+            'ps',
+            ['-p', unread.map((e) => e.pid).join(','), '-o', 'pid=,lstart='],
+            { encoding: 'utf8', windowsHide: true },
+          )
     ).stdout
-    for (const line of (out ?? '').split('\n')) {
+    for (const line of (out ?? '').split(/\r?\n/)) {
       const m = /^\s*(\d+)\s+(.+?)\s*$/.exec(line)
       if (m) startedAt.set(Number(m[1]), Date.parse(m[2]!))
     }

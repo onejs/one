@@ -5,12 +5,12 @@ import {
   mkdir,
   mkdtemp,
   readdir,
-  rename,
-  rm,
   unlink,
   writeFile,
 } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
+import { leavesFolder } from '@one/host-paths'
+import { removeRetrying, renameRetrying } from '@one/host-paths/files'
 import { buildClient } from './buildClient'
 import { buildServer } from './buildServer'
 import { writeNodeListener, writeVercelOutput } from './deployment'
@@ -45,12 +45,7 @@ type BuildAppOptions = {
 
 function checkAssetsDirectory(publicRoot: string, assets: string) {
   const publicToAssets = relative(publicRoot, assets)
-  if (
-    publicToAssets === '' ||
-    (publicToAssets !== '..' &&
-      !publicToAssets.startsWith(`..${sep}`) &&
-      !isAbsolute(publicToAssets))
-  ) {
+  if (publicToAssets === '' || !leavesFolder(publicToAssets)) {
     throw new Error('build assets directory must be outside the public directory')
   }
 }
@@ -255,11 +250,11 @@ export async function exportStaticApp(options: Omit<BuildAppOptions, 'target'>) 
       throw new Error(`export output conflicts with existing path: ${to}`)
     if (existing) {
       await mkdir(dirname(backup), { recursive: true })
-      await rename(to, backup)
-      undo.push(() => rename(backup, to))
+      await renameRetrying(to, backup)
+      undo.push(() => renameRetrying(backup, to))
     }
-    await rename(source, to)
-    undo.push(() => rename(to, source))
+    await renameRetrying(source, to)
+    undo.push(() => renameRetrying(to, source))
   }
 
   let recovered = true
@@ -278,7 +273,7 @@ export async function exportStaticApp(options: Omit<BuildAppOptions, 'target'>) 
     }
     throw error
   } finally {
-    if (recovered) await rm(work, { recursive: true, force: true })
+    if (recovered) await removeRetrying(work, { recursive: true, force: true })
   }
   return destination
 }

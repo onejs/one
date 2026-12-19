@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
+import { posixSeparators } from '@one/host-paths'
 import { frameworkFile } from '@one/bundler/framework-files'
 import { insertPackageVersionsFooter } from '@peach/globals/package-versions'
 import { insertNativeAppIdentityFooter } from 'peachsim/native-app-identity'
@@ -76,9 +77,9 @@ function hostedCoreAbiKey(
     : specifier.startsWith('@one/runtime/')
       ? '/one-runtime/src/' + specifier.slice('@one/runtime/'.length)
       : isAbsolute(specifier)
-        ? specifier.replaceAll('\\', '/')
+        ? posixSeparators(specifier)
         : specifier.startsWith('.')
-          ? resolve(dirname(importer), specifier).replaceAll('\\', '/')
+          ? posixSeparators(resolve(dirname(importer), specifier))
           : undefined
   if (!candidate) return undefined
   for (const marker of CORE_ABI_MARKERS) {
@@ -201,9 +202,7 @@ registerHostedPeachTenant({
         return { kind: 'file', path: fontLoaderPeach }
       if (
         (specifier === 'react-native' || specifier.startsWith('react-native/')) &&
-        /\/OneNative\w+NativeComponent\.native\.[jt]sx?$/.test(
-          importer.replaceAll('\\', '/'),
-        )
+        /\/OneNative\w+NativeComponent\.native\.[jt]sx?$/.test(posixSeparators(importer))
       ) {
         const key = `${PEACH_CORE_ABI_PREFIX}/ios/swift-ui-codegen`
         hostModules.add(key)

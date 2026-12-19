@@ -82,6 +82,7 @@ function cleanGitTreeKey(root: string, skip?: string): string | null {
   const tree = spawnSync('git', ['-C', root, 'rev-parse', 'HEAD:./'], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
+    windowsHide: true,
   })
   if (tree.status !== 0) return null
   const oid = tree.stdout.trim()
@@ -98,7 +99,7 @@ function cleanGitTreeKey(root: string, skip?: string): string | null {
       '--',
       '.',
     ],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true },
   )
   if (status.status !== 0 || status.stdout !== '') return null
   return skip ? `${oid}-${sha(skip).slice(0, 16)}` : oid

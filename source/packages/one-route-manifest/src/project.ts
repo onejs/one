@@ -1,5 +1,6 @@
 import { readdirSync, statSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { leavesFolder, posixSeparators } from '@one/host-paths'
 import { routeFiles } from './files'
 import {
   compileRouteManifest,
@@ -50,7 +51,7 @@ export async function discoverProjectRoutes(root: string, explicitDirectory?: st
   root = resolve(root)
   const source = discoverRouteSource(root, explicitDirectory)
   let config = source.kind === 'config' ? await loadRouteConfig(source.file) : undefined
-  const routerRoot = relative(root, source.directory) || '.'
+  const routerRoot = posixSeparators(relative(root, source.directory)) || '.'
   return {
     ...source,
     routerRoot,
@@ -61,7 +62,7 @@ export async function discoverProjectRoutes(root: string, explicitDirectory?: st
     },
     watches(file: string) {
       if (source.kind === 'directory') return true
-      const path = relative(source.directory, file)
+      const path = posixSeparators(relative(source.directory, file))
       return !path
         .split('/')
         .some((part) => ['.git', '.one', 'dist', 'node_modules'].includes(part))
@@ -113,10 +114,12 @@ async function loadRouteConfig(file: string): Promise<RouteConfig> {
           build.onResolve({ filter: /^one(?:\/routes)?$/ }, () => ({
             path: Bun.resolveSync('./config', import.meta.dir),
           }))
-          build.onResolve({ filter: /^(?![./]|node:|bun:)/ }, ({ path, importer }) => ({
-            path: Bun.resolveSync(path, dirname(importer)),
-            external: true,
-          }))
+          // a Windows path, the entry's included, starts with its drive, not `/`
+          build.onResolve({ filter: /^(?![./]|node:|bun:)/ }, ({ path, importer }) =>
+            isAbsolute(path)
+              ? undefined
+              : { path: Bun.resolveSync(path, dirname(importer)), external: true },
+          )
         },
       },
     ],
@@ -204,8 +207,8 @@ function configRouteEntries(
   const entries: RouteEntry[] = []
   const base = dirname(source.file)
   const relativeFile = (file: string) => {
-    const path = relative(source.directory, file)
-    if (path === '..' || path.startsWith('../'))
+    const path = posixSeparators(relative(source.directory, file))
+    if (leavesFolder(path))
       throw new Error(`${source.file}: route source must be inside the project: ${file}`)
     return './' + path
   }

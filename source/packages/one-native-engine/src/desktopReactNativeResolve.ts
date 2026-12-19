@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
+import { leavesFolder, posixSeparators } from '@one/host-paths'
 
 type DesktopPlatform = 'macos' | 'linux'
 
@@ -52,20 +53,18 @@ const PLATFORM_MODULE = 'Libraries/Utilities/Platform'
 const BARE_PLATFORM =
   /^react-native\/Libraries\/Utilities\/Platform(?:\.(?:js|ts|tsx|jsx))?$/
 
-function slashRelative(from: string, to: string): string {
-  return relative(from, to).split('\\').join('/')
-}
+const relativePosix = (from: string, to: string) => posixSeparators(relative(from, to))
 
 function isPackageEntry(importerFile: string, rnRoot: string): boolean {
   try {
-    return slashRelative(rnRoot, realpathSync(importerFile)) === 'index.js'
+    return relativePosix(rnRoot, realpathSync(importerFile)) === 'index.js'
   } catch {
     return false
   }
 }
 
 function isPlatformTarget(rnRoot: string, target: string): boolean {
-  const rel = slashRelative(rnRoot, target).replace(/\.(tsx|ts|jsx|js)$/, '')
+  const rel = relativePosix(rnRoot, target).replace(/\.(tsx|ts|jsx|js)$/, '')
   return rel === PLATFORM_MODULE
 }
 
@@ -99,11 +98,11 @@ export function desktopReactNativeFile(
         const directory = dirname(importerFile)
         let inside: string
         try {
-          inside = slashRelative(rnRoot, realpathSync(directory))
+          inside = relativePosix(rnRoot, realpathSync(directory))
         } catch {
-          inside = slashRelative(rnRoot, directory)
+          inside = relativePosix(rnRoot, directory)
         }
-        if (!inside.startsWith('..')) return null
+        if (!leavesFolder(inside)) return null
       }
     }
     return platformOverrideFile(platformRoot, platform)
@@ -118,8 +117,7 @@ export function desktopReactNativeFile(
   } catch {
     return null
   }
-  const fromRoot = relative(rnRoot, importerReal)
-  if (fromRoot.startsWith('..')) return null
+  if (leavesFolder(relativePosix(rnRoot, importerReal))) return null
 
   const target = resolve(importerReal, source)
   // the package entry re-exports Platform. its importer is index.js, so the

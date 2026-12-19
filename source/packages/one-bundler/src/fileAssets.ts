@@ -1,10 +1,11 @@
 import { createReadStream } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
-import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { extname, relative, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { hashedAssetDirectory } from './hashedAssets'
 import type { ReadableStreamDefaultReader } from 'node:stream/web'
+import { leavesFolder, posixSeparators } from '@one/host-paths'
 
 export function selectEncoding(header: string | null) {
   const weights = new Map<string, number>()
@@ -57,8 +58,7 @@ function missingFile(error: NodeJS.ErrnoException) {
 }
 
 function contains(root: string, file: string) {
-  const offset = relative(root, file)
-  return offset !== '..' && !offset.startsWith(`..${sep}`) && !isAbsolute(offset)
+  return !leavesFolder(relative(root, file))
 }
 
 interface ServedFile {
@@ -126,7 +126,7 @@ export function createFileAssets(
       if (!base) return missing()
       const candidate = resolve(base, `.${path}`)
       if (!contains(base, candidate)) return missing()
-      const canonicalPath = '/' + relative(base, candidate).split(sep).join('/')
+      const canonicalPath = '/' + posixSeparators(relative(base, candidate))
       const variant = compressedPaths.has(canonicalPath)
       const range = generatedPath === undefined ? request.headers.get('range') : null
       const compressed =

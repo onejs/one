@@ -6,8 +6,9 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hashTree, storedModule } from '../build/store'
 import { compileAndroidObjects } from './compile-objects'
+import type { AndroidClang } from './sdk'
 
-export async function androidSQLiteInputs(app: string, compiler: string) {
+export async function androidSQLiteInputs(app: string, clang: AndroidClang) {
   const require = createRequire(resolve(app, 'package.json'))
   const sqlite = join(
     dirname(require.resolve('@op-engineering/op-sqlite/package.json')),
@@ -20,15 +21,14 @@ export async function androidSQLiteInputs(app: string, compiler: string) {
     '-I' + join(react, 'jsi'),
     '-I' + join(react, 'callinvoker'),
   ]
-  const c = compiler.slice(0, -2)
-  const flags = ['-fPIC', '-O2']
+  const flags = [clang.target, '-fPIC', '-O2']
   const cpp = readdirSync(sqlite)
     .filter((name) => name.endsWith('.cpp'))
     .sort()
     .map((name) => join(sqlite, name))
   const key = createHash('sha256')
-    .update(compiler)
-    .update(execFileSync(compiler, ['--version']))
+    .update(clang.cxx)
+    .update(execFileSync(clang.cxx, [clang.target, '--version'], { windowsHide: true }))
     .update(JSON.stringify(flags))
     .update(readFileSync(fileURLToPath(import.meta.url)))
   for (const directory of [
@@ -47,11 +47,11 @@ export async function androidSQLiteInputs(app: string, compiler: string) {
       const engine = join(cache, 'sqlite3.c.o')
       await compileAndroidObjects([
         ...cpp.map((source, index) => ({
-          compiler,
+          compiler: clang.cxx,
           args: ['-std=c++23', ...flags, ...includes, '-c', source, '-o', objects[index]],
         })),
         {
-          compiler: c,
+          compiler: clang.cc,
           args: [...flags, ...includes, '-c', join(sqlite, 'sqlite3.c'), '-o', engine],
         },
       ])

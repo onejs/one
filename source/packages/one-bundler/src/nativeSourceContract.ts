@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
+import { posixSeparators } from '@one/host-paths'
 import {
   frameworkGeneratedHeader,
   linkedSwiftRouteBindings,
@@ -1743,7 +1744,7 @@ export function nativeSourceContract(file: string, source: string): NativeSource
 }
 
 export function kotlinSourceId(root: string, file: string): string {
-  const path = relative(root, file).replaceAll('\\', '/')
+  const path = posixSeparators(relative(root, file))
   if (!path.endsWith('.kt')) throw new Error(`${file} is not a kotlin source`)
   return `K_${createHash('sha256').update(path).digest('hex').slice(0, 16)}`
 }
@@ -1964,7 +1965,7 @@ function swiftPackageArtifacts(
   const views: Record<string, string[]> = {}
   const defaultViewFiles: string[] = []
   for (const [file, contract] of sources) {
-    const name = relative(packageDir, file).replaceAll('\\', '/')
+    const name = posixSeparators(relative(packageDir, file))
     files[name] = [...contract.modules, ...contract.views].map((entry) => entry.name)
     for (const module of contract.modules)
       modules[module.name] = module.methods.map((method) => method.name)

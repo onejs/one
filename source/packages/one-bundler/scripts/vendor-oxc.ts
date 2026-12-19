@@ -17,7 +17,10 @@ const parser = join(oxc, 'napi/parser/src-js')
 const out = resolve(import.meta.dirname, '../vendor/oxc')
 
 const git = (...args: string[]) =>
-  execFileSync('git', ['-C', oxc, ...args], { encoding: 'utf8' }).trim()
+  execFileSync('git', ['-C', oxc, ...args], {
+    encoding: 'utf8',
+    windowsHide: true,
+  }).trim()
 if (git('status', '--porcelain', '--', 'napi', 'crates', 'Cargo.lock'))
   throw new Error('commit the oxc checkout before vendoring it')
 

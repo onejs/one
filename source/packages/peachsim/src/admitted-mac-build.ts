@@ -14,7 +14,7 @@ export function teamMachineInstalled(): boolean {
   // state for tm to read) leaves nothing for tm to place.
   if (process.env.CONTRAST_HEAVY_ADMITTED === '1') return false
   if (!existsSync(join(homedir(), '.team-machine'))) return false
-  const result = spawnSync('tm', ['--version'], { stdio: 'ignore' })
+  const result = spawnSync('tm', ['--version'], { stdio: 'ignore', windowsHide: true })
   return !result.error && result.status === 0
 }
 
@@ -36,6 +36,7 @@ export function nativeWindowAdmission(): WindowAdmission | null {
   const result = spawnSync('tm', ['machine', 'grant', 'show', '--json'], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'inherit'],
+    windowsHide: true,
   })
   // a host without tm (a disposable guest) has no window registry to admit it
   if (result.error && 'code' in result.error && result.error.code === 'ENOENT')
