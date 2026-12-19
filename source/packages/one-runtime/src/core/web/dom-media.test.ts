@@ -36,6 +36,8 @@ test('other constant lists keep their result', () => {
   expect(matches('print')).toBe(false)
   expect(matches('not all')).toBe(false)
   expect(matches('print, screen')).toBe(true)
+  // a no-break space isn't CSS whitespace
+  expect(matches('\u00a0')).toBe(false)
 })
 
 test('an empty media query list matches in a build without the runtime CSS compiler', () => {
