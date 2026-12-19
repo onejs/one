@@ -202,6 +202,7 @@ function MarkdownChunks({
 
 export function Markdown({
   source,
+  search,
   className,
   inset,
   streaming = false,
@@ -253,6 +254,8 @@ export function Markdown({
       }
     >
       <MarkdownBlocks
+        search={search}
+        searchImage={(image, key) => <MarkdownImage key={key} {...image} />}
         source={source}
         streaming={streaming}
         renderBlock={renderBlock}
