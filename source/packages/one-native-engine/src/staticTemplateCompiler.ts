@@ -73,7 +73,8 @@ function staticNodes(
         ? styleLiteral(raw.expression)
         : raw?.type === 'Literal' &&
             typeof raw.value === 'string' &&
-            !raw.value.includes('\n')
+            !raw.value.includes('\n') &&
+            !raw.value.includes('&')
           ? raw.value
           : raw === null
             ? true
@@ -101,6 +102,9 @@ function staticNodes(
   const children: (Node | string)[] = []
   for (const child of element.children) {
     if (child.type === 'JSXText') {
+      // oxc leaves JSX text and attribute strings undecoded, so one that may hold an
+      // HTML entity stays with the JSX transform, which decodes it
+      if (child.value.includes('&')) return false
       const text = textChild(child.value)
       if (text) children.push(text)
     } else if (child.type === 'JSXExpressionContainer') {
