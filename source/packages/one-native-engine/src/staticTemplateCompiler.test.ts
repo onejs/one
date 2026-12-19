@@ -30,3 +30,10 @@ test('leaves text and attributes with an HTML entity to the JSX transform', () =
   ])
     expect(compile(source)).toBeUndefined()
 })
+
+test('templates an ampersand that starts no entity', () => {
+  const output = compile(
+    'export const A = () => <div className="[&_svg]:size-4"><p title="R&D">Q&A, Tom & Jerry;</p></div>',
+  )
+  expect(templateTexts(output!.contents)).toEqual(['Q&A, Tom & Jerry;'])
+})

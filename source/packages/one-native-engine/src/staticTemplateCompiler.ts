@@ -20,6 +20,9 @@ const runtime = nativeAppInput(
   join(import.meta.dir, '../../one-runtime/src/core/web/static-template.ts'),
 )
 const literalAttributes = new Set(['dir', 'id', 'lang', 'role', 'title'])
+// oxc leaves JSX text and attribute strings undecoded, so one that may hold an HTML
+// entity stays with the JSX transform, which decodes it
+const htmlEntity = /&#?\w+;/
 type TemplateExtraction = {
   nodes: StaticTemplateNode[]
   textSlots: number[]
@@ -74,7 +77,7 @@ function staticNodes(
         : raw?.type === 'Literal' &&
             typeof raw.value === 'string' &&
             !raw.value.includes('\n') &&
-            !raw.value.includes('&')
+            !htmlEntity.test(raw.value)
           ? raw.value
           : raw === null
             ? true
@@ -102,9 +105,7 @@ function staticNodes(
   const children: (Node | string)[] = []
   for (const child of element.children) {
     if (child.type === 'JSXText') {
-      // oxc leaves JSX text and attribute strings undecoded, so one that may hold an
-      // HTML entity stays with the JSX transform, which decodes it
-      if (child.value.includes('&')) return false
+      if (htmlEntity.test(child.value)) return false
       const text = textChild(child.value)
       if (text) children.push(text)
     } else if (child.type === 'JSXExpressionContainer') {
