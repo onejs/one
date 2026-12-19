@@ -43,7 +43,7 @@ function addCreateRouteImport(content: string): string {
   const match = content.match(oneImportRegex)
 
   if (match) {
-    const existingImports = match[1].trim()
+    const existingImports = match[1].trim().replace(/,$/, '')
     const newImports = existingImports ? `${existingImports}, createRoute` : 'createRoute'
     return content.replace(oneImportRegex, `import { ${newImports} } from 'one'`)
   }
@@ -67,7 +67,7 @@ function addRouteTypeImport(content: string): string {
   const match = content.match(oneTypeImportRegex)
 
   if (match) {
-    const existingImports = match[1].trim()
+    const existingImports = match[1].trim().replace(/,$/, '')
     const newImports = existingImports ? `${existingImports}, RouteType` : 'RouteType'
     return content.replace(oneTypeImportRegex, `import type { ${newImports} } from 'one'`)
   }
@@ -85,14 +85,19 @@ function addRouteTypeImport(content: string): string {
 function findLastImportIndex(content: string): number {
   const lines = content.split('\n')
   let lastImportIndex = -1
+  // inside an import's specifier list that spans lines
+  let specifiers = false
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim()
     if (
+      specifiers ||
       line.startsWith('import ') ||
       (lastImportIndex >= 0 && (line.startsWith('from ') || line === '}'))
     ) {
       lastImportIndex = i
+      if (line.includes('{') || line.includes('}'))
+        specifiers = line.lastIndexOf('{') > line.lastIndexOf('}')
     } else if (lastImportIndex >= 0 && line && !line.startsWith('//')) {
       break
     }
