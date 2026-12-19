@@ -61,7 +61,10 @@ export function nativeClipboardData(items: readonly unknown[]): NativeClipboardD
         if (each.kind === 'string' && callback) queueMicrotask(() => callback(each.text))
       },
     })),
-    getData: (format: string) =>
-      format === 'text/plain' || format === 'text' ? text : '',
+    // formats match ASCII case-insensitively, so getData('Text') reads the text too
+    getData(format: string) {
+      const type = String(format).toLowerCase()
+      return type === 'text/plain' || type === 'text' ? text : ''
+    },
   }
 }
