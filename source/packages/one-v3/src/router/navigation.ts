@@ -641,7 +641,9 @@ export class Navigation {
     this.cancelPending()
     if (this.#session.host?.go) {
       const target = this.#session.state.index - steps
-      if (target >= this.#seededCount) {
+      // with nothing seeded every entry behind this one is the browser's, those from
+      // before a reload included
+      if (!this.#seededCount || target >= this.#seededCount) {
         this.#session.host.go(-steps)
       } else {
         const next = Math.max(0, target)
