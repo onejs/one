@@ -8,13 +8,22 @@ export type { Calendar, Locale, LocalizationApi }
 // currency and measurement are not exposed on the web, so they stay null as
 // in expo-localization. on the server every read is the en-US fallback, so a
 // route module that imports this renders under SSR and SSG.
+
+// Intl.Locale info is read through getTextInfo()/getWeekInfo(), the only form
+// WebKit has, or the older textInfo/weekInfo accessors
+function localeInfo(locale: Intl.Locale, name: 'textInfo' | 'weekInfo'): unknown {
+  const fields = locale as unknown as Record<string, unknown>
+  const read = fields[name === 'textInfo' ? 'getTextInfo' : 'getWeekInfo']
+  return typeof read === 'function' ? read.call(locale) : fields[name]
+}
+
 function localeFor(tag: string): Locale {
   try {
     const parsed = new Intl.Locale(tag)
     const numbers = new Intl.NumberFormat(tag).formatToParts(1234567.89)
     const part = (type: string) =>
       numbers.find((entry) => entry.type === type)?.value ?? null
-    const textInfo = 'textInfo' in parsed ? parsed.textInfo : undefined
+    const textInfo = localeInfo(parsed, 'textInfo')
     const direction =
       textInfo && typeof textInfo === 'object' && 'direction' in textInfo
         ? textInfo.direction
@@ -54,8 +63,11 @@ function getCalendars(): [Calendar, ...Calendar[]] {
   if (typeof Intl === 'undefined') return [FALLBACK_CALENDAR]
   try {
     const options = new Intl.DateTimeFormat().resolvedOptions()
-    const parsed = new Intl.Locale(options.locale)
-    const weekInfo = 'weekInfo' in parsed ? parsed.weekInfo : undefined
+    const weekInfo = localeInfo(new Intl.Locale(options.locale), 'weekInfo')
+    // a format resolves its hour cycle only when it shows the hour
+    const { hourCycle } = new Intl.DateTimeFormat(options.locale, {
+      hour: 'numeric',
+    }).resolvedOptions()
     const firstDay =
       weekInfo &&
       typeof weekInfo === 'object' &&
@@ -68,9 +80,7 @@ function getCalendars(): [Calendar, ...Calendar[]] {
         calendar: options.calendar ?? null,
         timeZone: options.timeZone ?? null,
         uses24hourClock:
-          parsed.hourCycle === undefined
-            ? null
-            : parsed.hourCycle === 'h23' || parsed.hourCycle === 'h24',
+          hourCycle === undefined ? null : hourCycle === 'h23' || hourCycle === 'h24',
         // weekInfo numbers monday as 1; expo numbers sunday as 1.
         firstWeekday: firstDay === undefined ? null : (firstDay % 7) + 1,
       },
