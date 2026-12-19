@@ -40,3 +40,13 @@ test('joins a one-line import that ends in a comma', async () => {
     `import type { Href, RouteType } from 'one'\n\ntype Route = RouteType<'/posts/[id]'>\n`,
   )
 })
+
+test('ignores braces in comments beside an import', async () => {
+  const output = await inject(
+    `import {\n  useState, // }\n  useEffect,\n} from 'react'\nimport './page.css' // {\n${page}`,
+    'runtime',
+  )
+  expect(output).toStartWith(
+    `import {\n  useState, // }\n  useEffect,\n} from 'react'\nimport './page.css' // {\nimport { createRoute } from 'one'\n\nconst route = createRoute<'/posts/[id]'>()\n`,
+  )
+})

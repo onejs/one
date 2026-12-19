@@ -96,8 +96,9 @@ function findLastImportIndex(content: string): number {
       (lastImportIndex >= 0 && (line.startsWith('from ') || line === '}'))
     ) {
       lastImportIndex = i
-      if (line.includes('{') || line.includes('}'))
-        specifiers = line.lastIndexOf('{') > line.lastIndexOf('}')
+      const code = line.replace(/\/\/.*|\/\*.*?\*\//g, '')
+      if (code.includes('{') || code.includes('}'))
+        specifiers = code.lastIndexOf('{') > code.lastIndexOf('}')
     } else if (lastImportIndex >= 0 && line && !line.startsWith('//')) {
       break
     }
