@@ -209,18 +209,6 @@ struct PixmapView {
     }
 };
 
-// exact IEEE-754 float32 -> half-precision rounding matching continuous_shape.h `toHalf`.
-static inline float toHalf(float v) {
-    const float a = std::fabs(v);
-    if (a < 6.1e-5f) return 0.0f;
-    uint32_t bits;
-    std::memcpy(&bits, &a, sizeof(bits));
-    bits = (bits + 0x00001000u) & 0xFFFFE000u;
-    float r;
-    std::memcpy(&r, &bits, sizeof(r));
-    return v < 0.0f ? -r : r;
-}
-
 struct ContinuousShape {
     float hx = 0, hy = 0, radius = 0;
     float csx = 1, csy = 1;

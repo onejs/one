@@ -151,7 +151,12 @@ const char* BitmapTextRenderStep::fragmentCoverageSkSL() const {
                                                                          "text_atlas_1, "
                                                                          "text_atlas_2, "
                                                                          "text_atlas_3), "
-                                                    "int(maskFormat));";
+                                                    "int(maskFormat) & 3);"
+           "float inkAlpha = floor(float(maskFormat) * 0.25);"
+           "if (inkAlpha > 0) {"
+           "    float mask = floor(float(outputCoverage.r) * 255 + 0.5);"
+           "    outputCoverage = half4(floor((mask * inkAlpha + 254) / 255) / inkAlpha);"
+           "}";
 }
 
 bool BitmapTextRenderStep::usesUniformsInFragmentSkSL() const { return false; }
@@ -167,7 +172,7 @@ void BitmapTextRenderStep::writeVertices(DrawWriter* dw,
                                dw,
                                subRunData.startGlyphIndex(),
                                subRunData.glyphCount(),
-                               subRunData.subRun()->instanceFlags(),
+                               subRunData.bitmapTextFlags(),
                                ssboIndex,
                                params.order().depthAsFloat());
 }

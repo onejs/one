@@ -1239,25 +1239,19 @@ struct GraphiteDeviceContext {
                                               "SootSimGraphiteTextureSurface");
     }
 
-    // releaseId, when nonzero, names the javascript callback the texture's
-    // release runs, exactly once, including when no image comes back
-    sk_sp<SkImage> makeImageFromTexture(const wgpu::Texture& texture,
+    sk_sp<SkImage> makeImageFromTexture(WGPUTexture texture,
                                         int textureFormat,
                                         int width,
                                         int height,
                                         bool opaque,
-                                        int releaseId,
+                                        void (*releaseProc)(void*),
+                                        void* releaseCtx,
                                         bool displayP3 = false) {
-        auto fail = [releaseId]() -> sk_sp<SkImage> {
-            if (releaseId != 0) {
-                graphiteTextureImageReleased(releaseId);
-            }
+        auto fail = [=]() -> sk_sp<SkImage> {
+            if (releaseProc) releaseProc(releaseCtx);
             return nullptr;
         };
-        if (destroyed || !recorder || !context || width <= 0 || height <= 0) {
-            return fail();
-        }
-        if (!texture) {
+        if (destroyed || !recorder || !context || !texture || width <= 0 || height <= 0) {
             return fail();
         }
 
@@ -1280,7 +1274,7 @@ struct GraphiteDeviceContext {
 
         // WrapTexture runs the release itself when it fails
         const skgpu::graphite::BackendTexture backendTexture =
-                skgpu::graphite::BackendTextures::MakeDawn(texture.Get());
+                skgpu::graphite::BackendTextures::MakeDawn(texture);
         auto colorSpace = colorType == kAlpha_8_SkColorType ? nullptr
             : displayP3 ? SkColorSpace::MakeRGB(SkNamedTransferFn::kSRGB, SkNamedGamut::kDisplayP3)
                         : SkColorSpace::MakeSRGB();
@@ -1290,8 +1284,8 @@ struct GraphiteDeviceContext {
                                      opaque ? kOpaque_SkAlphaType : kPremul_SkAlphaType,
                                      std::move(colorSpace),
                                      skgpu::Origin::kTopLeft,
-                                     releaseId != 0 ? releaseGraphiteTextureImage : nullptr,
-                                     reinterpret_cast<void*>(static_cast<intptr_t>(releaseId)),
+                                     releaseProc,
+                                     releaseCtx,
                                      "SootSimGraphiteTextureImage");
     }
 
@@ -2119,8 +2113,8 @@ static GraphiteDeviceContext* makeGraphiteDeviceContext(
                 !pin.upload(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(texture.Get())))) {
                 return nullptr;
             }
-            return gFrameDevice->makeImageFromTexture(texture, int(descriptor.format),
-                pixels.width, pixels.height, (pixels.flags & peach_pixel_surface::kOpaque) != 0, 0,
+            return gFrameDevice->makeImageFromTexture(texture.Get(), int(descriptor.format),
+                pixels.width, pixels.height, (pixels.flags & peach_pixel_surface::kOpaque) != 0, nullptr, nullptr,
                 (pixels.flags & peach_pixel_surface::kDisplayP3) != 0);
         }).release();
     };
@@ -2312,7 +2306,9 @@ EMSCRIPTEN_KEEPALIVE SkImage* peach_ck_graphite_texture_image(GraphiteDeviceCont
         return nullptr;
     }
     return deviceContext
-            ->makeImageFromTexture(acquired, textureFormat, width, height, opaque != 0, releaseId)
+            ->makeImageFromTexture(acquired.Get(), textureFormat, width, height, opaque != 0,
+                                   releaseId != 0 ? releaseGraphiteTextureImage : nullptr,
+                                   reinterpret_cast<void*>(static_cast<intptr_t>(releaseId)))
             .release();
 }
 
@@ -2452,40 +2448,12 @@ SkSurface* peach_graphite_make_texture_surface(WGPUTexture texture, int width, i
 SkImage* peach_graphite_make_texture_image(
         WGPUTexture texture, int textureFormat, int width, int height, int opaque,
         void (*releaseProc)(void*), void* releaseCtx) {
-    if (!gFrameDevice || !texture || gFrameDevice->destroyed || !gFrameDevice->recorder ||
-        !gFrameDevice->context || width <= 0 || height <= 0) {
+    if (!gFrameDevice) {
         if (releaseProc) releaseProc(releaseCtx);
         return nullptr;
     }
-    SkColorType colorType;
-    switch (static_cast<wgpu::TextureFormat>(textureFormat)) {
-        case wgpu::TextureFormat::RGBA8Unorm:
-        case wgpu::TextureFormat::RGBA8UnormSrgb:
-            colorType = kRGBA_8888_SkColorType;
-            break;
-        case wgpu::TextureFormat::BGRA8Unorm:
-        case wgpu::TextureFormat::BGRA8UnormSrgb:
-            colorType = kBGRA_8888_SkColorType;
-            break;
-        case wgpu::TextureFormat::R8Unorm:
-            colorType = kAlpha_8_SkColorType;
-            break;
-        default:
-            if (releaseProc) releaseProc(releaseCtx);
-            return nullptr;
-    }
-    const skgpu::graphite::BackendTexture backendTexture =
-            skgpu::graphite::BackendTextures::MakeDawn(texture);
-    return SkImages::WrapTexture(
-            gFrameDevice->recorder.get(),
-            backendTexture,
-            colorType,
-            opaque != 0 ? kOpaque_SkAlphaType : kPremul_SkAlphaType,
-            colorType == kAlpha_8_SkColorType ? nullptr : SkColorSpace::MakeSRGB(),
-            skgpu::Origin::kTopLeft,
-            releaseProc,
-            releaseCtx,
-            "SootSimGraphiteTextureImage").release();
+    return gFrameDevice->makeImageFromTexture(texture, textureFormat, width, height, opaque != 0,
+                                              releaseProc, releaseCtx).release();
 }
 
 const char* peach_graphite_residency_report_json() {

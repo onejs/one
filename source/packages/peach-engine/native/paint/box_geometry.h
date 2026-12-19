@@ -46,6 +46,9 @@ inline bool radiiCircular(const double* r, double width, double height) {
            r[3] * std::min(bottom, left) == used;
 }
 
+// masked corners split each edge at its midpoint before applying the mask.
+inline constexpr double kMaskedContinuous = 2;
+
 // pure uncut uniform continuous corner max deviation from circular arc is 0.01713 * radius;
 // shared across live fill/clip/shadow and retained picture playback so transitions match
 inline constexpr double kSquircleDeviation = 0.01713;

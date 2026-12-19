@@ -81,6 +81,10 @@ export interface NativeAppIdentity {
   // declarations from the selected app manifest merger output; install-time
   // SDK filtering belongs to the evaluation's device, not the bundle builder.
   androidManifestPermissions?: readonly AndroidManifestPermission[]
+  // the merged manifest's uses-sdk targetSdkVersion and application supportsRtl,
+  // which the app's compiled Kotlin modules read from its package
+  androidTargetSdk?: number
+  androidSupportsRtl?: true
   // the application meta-data one prebuild stamps for native.app.photoLibrary.addOnly.
   // carried only from the completed merger output when the value is literal true.
   androidPhotoLibraryAddOnly?: true
@@ -224,6 +228,15 @@ export function isNativeAppIdentity(value: unknown): value is NativeAppIdentity 
     value.androidPhotoLibraryAddOnly !== undefined &&
     value.androidPhotoLibraryAddOnly !== true
   )
+    return false
+  if (
+    value.androidTargetSdk !== undefined &&
+    (typeof value.androidTargetSdk !== 'number' ||
+      !Number.isInteger(value.androidTargetSdk) ||
+      value.androidTargetSdk <= 0)
+  )
+    return false
+  if (value.androidSupportsRtl !== undefined && value.androidSupportsRtl !== true)
     return false
   if (value.googleSignIn !== undefined && !isRecord(value.googleSignIn)) return false
   if (value.bundleIcons !== undefined && !isRecord(value.bundleIcons)) return false
@@ -415,6 +428,12 @@ export function readNativeAppIdentity(value: unknown): NativeAppIdentity | null 
     ...(value.androidPhotoLibraryAddOnly === undefined
       ? {}
       : { androidPhotoLibraryAddOnly: value.androidPhotoLibraryAddOnly }),
+    ...(value.androidTargetSdk === undefined
+      ? {}
+      : { androidTargetSdk: value.androidTargetSdk }),
+    ...(value.androidSupportsRtl === undefined
+      ? {}
+      : { androidSupportsRtl: value.androidSupportsRtl }),
     ...(value.googleSignIn === undefined
       ? {}
       : { googleSignIn: structuredClone(value.googleSignIn) }),

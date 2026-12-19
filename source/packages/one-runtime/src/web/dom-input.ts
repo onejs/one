@@ -303,7 +303,26 @@ export function lastDOMInputSpec(instance: PeachInstance) {
 }
 
 export function releaseDOMInput(instance: PeachInstance) {
+  namedInputs.get(instance.container)?.delete(instance)
   if (inputs.delete(instance)) instance.container.core.clearDOMControl?.(instance.node)
+}
+
+// the name each native input was configured with: its label's text or element can change in a
+// commit that leaves the input alone
+const namedInputs = new WeakMap<PeachInstance['container'], Map<PeachInstance, string>>()
+
+function accessibleName(instance: PeachInstance) {
+  const name = instance.container.core.accessibilityName?.(instance.node)
+  return name && { label: name.name, hint: name.description || undefined }
+}
+
+export function renamedDOMInputs(container: PeachInstance['container']) {
+  const named = namedInputs.get(container)
+  if (!named) return []
+  return [...named].flatMap(([instance, key]) => {
+    const name = accessibleName(instance)
+    return name && `${name.label}\0${name.hint ?? ''}` !== key ? [instance] : []
+  })
 }
 
 function finite(value: unknown, fallback: number) {
@@ -406,15 +425,17 @@ export function commitDOMInput(
     ((multiline && !!core.configureTextarea) || hasNativeDOMInput(core, type))
   const computed = nativeInput && core.computedStyle?.(instance.node)
   const entries = computed ? readStyleRecord(computed) : undefined
-  const accessibility = core.accessibilityRecord?.(instance.node)
-  const details =
-    nativeInput &&
-    accessibility &&
-    core.accessibilityDetails?.(instance.node, accessibility)
+  const name = nativeInput && accessibleName(instance)
+  let named = namedInputs.get(instance.container)
+  if (!name) named?.delete(instance)
+  else {
+    if (!named) namedInputs.set(instance.container, (named = new Map()))
+    named.set(instance, `${name.label}\0${name.hint ?? ''}`)
+  }
   const common = {
     id: props['data-testid'] ?? props.id ?? '',
-    label: details ? details.name : (props['aria-label'] ?? ''),
-    hint: details ? details.description || undefined : props['aria-description'],
+    label: name ? name.label : (props['aria-label'] ?? ''),
+    hint: name ? name.hint : props['aria-description'],
     disabled,
     tint: domControlTint(entries),
     acknowledged: state.acknowledged,

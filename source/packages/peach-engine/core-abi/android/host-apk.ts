@@ -143,7 +143,9 @@ export function androidHostJavaSources({
     'PeachPasskeys.java',
     'PeachNotifications.java',
     ...(oneActivity ? ['PeachOneActivity.java', 'PeachOneViewHost.java'] : []),
-    ...(reactActivity ? ['PeachReactActivity.java', 'PeachReactProps.java'] : []),
+    ...(reactActivity
+      ? ['PeachReactActivity.java', 'PeachReactProps.java', 'PeachReactViews.java']
+      : []),
     'PeachMount.java',
     'PeachJava.java',
     'PeachSubclass.java',

@@ -141,7 +141,7 @@ final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
     }
     info.setScreenReaderFocusable(node.text ||
         (description.flags & (PeachAccessibility.ELEMENT | PeachAccessibility.GROUP)) != 0);
-    info.setFocusable(info.isScreenReaderFocusable() || info.isClickable());
+    info.setFocusable(info.isFocusable() || info.isScreenReaderFocusable() || info.isClickable());
     info.setAccessibilityFocused(focused == node.id);
     info.addAction(focused == node.id ? AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS
         : AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);
@@ -161,8 +161,10 @@ final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
   }
 
   @Override public AccessibilityNodeInfo findFocus(int focus) {
-    if (focus != AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) return null;
-    return createAccessibilityNodeInfo(focused);
+    if (focus == AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) return createAccessibilityNodeInfo(focused);
+    update();
+    Node node = handles.get(focus(core, surface));
+    return node == null ? null : info(node);
   }
 
   @Override public List<AccessibilityNodeInfo> findAccessibilityNodeInfosByText(String text, int id) {
@@ -252,4 +254,5 @@ final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
 
   private static native long[] read(long core, int surface, long scope, long[] revision);
   private static native byte[] readText(long core, long node);
+  private static native long focus(long core, int surface);
 }

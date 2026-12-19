@@ -2,14 +2,23 @@
 
 ### Features
 
-- Give useScreen() the screen's own key (onejs/one#1464)
-- Type each navigator's screen options strictly, with CustomScreenOptions for app-read names (onejs/one#1469, onejs/one#1472, onejs/one#1476)
+- App-owned Swift App Intents, Swift dispatch to JavaScript handlers and action polish
 
 ### Fixes
 
-- Subscribe class components to their declared React context
-- Leave Android native crashes to the system crash reporter, with Bun's report in the log (onejs/one#1483)
-- Paint a scroll box's background, border and shadow on its first frame (onejs/one#1481)
-- Share React Native environment setup with Expo in compatibility mode
+- Keep the OneSwiftPackages import conditional for the native controls build
+- App Intents rebuilds, cancellation, provider and package handling
+- Drive Android sticky headers with native scroll motion
+- Apply a Stack screen's statusBarHidden on Android (onejs/one#1498)
+- Bind React Navigation native stacks on Android
+- Preserve inherited methods in React Native releases
+- Report the focused element as focused in Android accessibility (onejs/one#1491)
+- Connect native pager events to React Native worklets
+- Scope Reanimated runtime flags to the active worklet
+- Keep delivering a drag's touches under an iOS CSS scroller once its pan fails (onejs/one#1490)
+- Name iOS native form controls from their labels (onejs/one#1488)
+- Install Expo modules and mount native Android views in React Native apps
+- Run Reanimated layout builders and scroll refs on the native host
+- Expose React Native networking, layout, modal and batching exports
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.12.0...v3.13.0
+**Full changelog**: https://github.com/onejs/one/compare/v3.13.0...v3.14.0

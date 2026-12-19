@@ -51,6 +51,13 @@ bool parameter(const Value& v) {
         v.get("wgslType").text == "texture_2d<f32>" && isNull(v.get("resource")))) &&
       (isNull(v.get("resource")) || resource(v.get("resource")));
 }
+bool parameters(const Value& v) {
+  // AIR expands argument tables into separate buffer, texture and sampler slots.
+  if (!every(v, parameter, 32 + 31 + 31 + 16)) return false;
+  return v.items.size() <= 32 || std::count_if(v.items.begin(), v.items.end(), [](const Value& p) {
+    return isNull(p.get("resource"));
+  }) <= 32;
+}
 bool annotation(const Value& v) { return object(v) && text(v.get("key")) && text(v.get("value")); }
 bool function(const Value& v) {
   if (!object(v) || !text(v.get("name")) || !text(v.get("qualifier")) || !text(v.get("returnType")) ||
@@ -59,7 +66,7 @@ bool function(const Value& v) {
       (v.has("viewportDepth") && (v.get("qualifier").text != "fragment" ||
         !oneOf(v.get("viewportDepth"), {"unused", "position"}))) ||
       (v.has("pointRaster") && (v.get("qualifier").text != "vertex" || !yes(v.get("pointRaster")))) ||
-      !every(v.get("parameters"), parameter, 32) ||
+      !parameters(v.get("parameters")) ||
       (v.get("resources").defined() && !every(v.get("resources"), sampler)) ||
       !every(v.get("attributes"), attribute, 64) || (v.has("hostName") && !text(v.get("hostName"))) ||
       (v.has("annotations") && !every(v.get("annotations"), annotation, 8))) return false;

@@ -8,10 +8,3 @@ void OneAppIntentsRegisterHost(RCTReactNativeFactory *factory, NSDictionary *lau
     OneStartHeadlessReactHost(factory, launchOptions);
   }];
 }
-
-void OneAppIntentsPerform(NSString *identifier, NSString *text,
-                          void (^completion)(NSString *, NSError *)) {
-  [[OneAppIntentsCoordinator shared] performWithIdentifier:identifier
-                                                      text:text
-                                                completion:completion];
-}

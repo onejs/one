@@ -1,3 +1,4 @@
+import { writeSwiftPackageArtifacts } from "../../../../one-bundler/src/nativeSourceContract.js";
 import type { OneNativeApp } from "../../../../one-bundler/src/projectOptions.js";
 import type { NativeAppManifest } from "../../router/nativeHost.native.js";
 type PlistValue = string | number | boolean | Date | PlistValue[] | Plist;
@@ -29,6 +30,7 @@ export declare function prepareIOSHeadlessServices(app: NativeAppManifest, outpu
     sources: string[];
     services: string[];
     intent: {
+        spoken: string[];
         work: string;
         intentSource: string;
         protocolList: string;
@@ -36,17 +38,42 @@ export declare function prepareIOSHeadlessServices(app: NativeAppManifest, outpu
         flags: string[];
     };
 } | undefined;
+export type IOSAppIntentPackage = {
+    directory: string;
+    packageId: string;
+    module: string;
+    constValues: string;
+    flags: string[];
+    sources: string[];
+};
+export declare function prepareIOSAppIntentPackages(app: NativeAppManifest, root: string, output: string): {
+    work: string;
+    protocolList: string;
+    packages: Map<string, IOSAppIntentPackage>;
+} | undefined;
+export declare function iosAppSwiftPackages(linked: readonly string[], listed: ReturnType<typeof prepareIOSAppIntentPackages>): string[];
+export declare function iosSwiftPackageModule({ directory, packageId, defaultViewFiles, files, glue, }: {
+    directory: string;
+} & ReturnType<typeof writeSwiftPackageArtifacts>, listed: ReturnType<typeof prepareIOSAppIntentPackages>, generated: string): {
+    framework: string;
+    sources: string[];
+    flags: string[];
+    inputs: string[];
+    compiled(deferred: boolean): void;
+};
 export declare function prepareIOSWidgetSources(app: NativeAppManifest, output: string): {
     work: string;
     extensionSources: string[];
     hostSwift: string[];
 } | undefined;
-export declare function buildIOSAppIntentsMetadata({ bundle, sdk, sdkPath, deploymentTarget, intent, }: {
+export declare function buildIOSAppIntentsMetadata({ bundle, output, sdk, sdkPath, deploymentTarget, intent, packages, }: {
     bundle: string;
+    output: string;
     sdk: string;
     sdkPath: string;
     deploymentTarget: string;
     intent: NonNullable<ReturnType<typeof prepareIOSHeadlessServices>>['intent'];
+    packages?: ReturnType<typeof prepareIOSAppIntentPackages>;
 }): void;
 export declare function buildIOSWidgetExtension({ app, bundle, sdk, sdkPath, deploymentTarget, sources, }: {
     app?: NativeAppManifest;

@@ -39,9 +39,13 @@ final class PeachAccessibility extends View.AccessibilityDelegate {
     // aria-rowcount and aria-colcount (-1 unknown), aria-rowindex and aria-colindex (0 none)
     final int[] grid;
     final int scroll;
+    // the node holds the page's focus
+    final boolean focused;
 
-    Description(int flags, int role, byte[][] fields, float[] range, long[] labels, int[] grid, int scroll) {
+    Description(int flags, int role, byte[][] fields, float[] range, long[] labels, int[] grid, int scroll,
+        boolean focused) {
       this.scroll = scroll;
+      this.focused = focused;
       this.flags = flags;
       this.role = role;
       this.fields = fields;
@@ -107,6 +111,10 @@ final class PeachAccessibility extends View.AccessibilityDelegate {
     if (Build.VERSION.SDK_INT >= 30 && value != null) info.setStateDescription(value);
     if ((flags & DISABLED) != 0) info.setEnabled(false);
     if ((flags & SELECTED) != 0) info.setSelected(true);
+    if (description.focused) {
+      info.setFocusable(true);
+      info.setFocused(true);
+    }
     if (description.range != null) {
       float[] range = description.range;
       info.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(

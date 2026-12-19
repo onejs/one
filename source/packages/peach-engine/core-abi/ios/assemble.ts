@@ -99,6 +99,7 @@ export async function finishIOSApp({
   oneApp,
   widgetSources,
   headless,
+  intentPackages,
   devURL,
   react,
   compiled,
@@ -128,6 +129,7 @@ export async function finishIOSApp({
   oneApp?: Awaited<ReturnType<typeof generateIOSApp>>
   widgetSources?: ReturnType<typeof iosShell.prepareIOSWidgetSources>
   headless?: ReturnType<typeof iosShell.prepareIOSHeadlessServices>
+  intentPackages?: ReturnType<typeof iosShell.prepareIOSAppIntentPackages>
   devURL: URL | null
   react: boolean
   compiled: boolean
@@ -227,10 +229,12 @@ export async function finishIOSApp({
   })
   iosShell.buildIOSAppIntentsMetadata({
     bundle,
+    output,
     sdk,
     sdkPath,
     deploymentTarget: iosDeploymentTarget,
     intent: headless?.intent,
+    packages: intentPackages,
   })
   if (target && compiled) {
     if (!compiledFrames || !aot) throw new Error('the iOS app has no compiled frames')

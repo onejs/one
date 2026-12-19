@@ -495,7 +495,7 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       if (animatedHeaderImport.test(specifier))
         return { kind: 'file', path: animatedHeaderContext(projectRequire) }
       if (
-        platform === 'ios' &&
+        (platform === 'ios' || platform === 'android') &&
         importer.includes('/@react-navigation/elements/') &&
         /^\.\/(?:Header\/)?Header(?:Height|Shown)Context(?:\.[jt]sx?)?$/.test(specifier)
       ) {
@@ -565,11 +565,17 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
         if (file) return { kind: 'file', path: file }
       }
       if (
-        platform === 'ios' &&
+        (platform === 'ios' || platform === 'android') &&
         /\/NativeStackView(?:\.native)?(?:\.js)?$/.test(specifier) &&
         importer.includes('/@react-navigation/native-stack/')
       )
-        return { kind: 'file', path: join(here, 'native-stack.tsx') }
+        return {
+          kind: 'file',
+          path:
+            platform === 'android'
+              ? join(abi, 'react-native/android-native-stack.tsx')
+              : join(here, 'native-stack.tsx'),
+        }
       if (isFrameworkApp && specifier.startsWith('one/')) {
         // resolve the runtime export beside the compiler, outside the app's editor type paths.
         const { path } = resolveFramework(

@@ -16,7 +16,7 @@ export declare const platformServices: {
     }>;
     AppInfo: import("./app-info/types.js").ReloadableAppInfo;
     AppIntents: Readonly<{
-        defineAction: (identifier: string, handler: import("./app-intents/unavailable.js").AppIntentHandler) => () => void;
+        defineAction: (identifier: string, handler: import("./app-intents/contracts.js").AppIntentHandler) => () => void;
     }>;
     AppTracking: Readonly<{
         getPermissionStatus: () => import("./app-tracking/contracts.js").AppTrackingPermissionStatus;

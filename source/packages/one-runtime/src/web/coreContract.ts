@@ -755,6 +755,8 @@ export interface PeachCore extends Partial<PeachHtmlGeometry> {
   // the node's accessibility record, which the core derives for an HTML element
   accessibilityRecord?(node: PeachNode): AccessibilityProps | undefined
   accessibilityDetails?(node: PeachNode, props: AccessibilityProps): AccessibilityDetails
+  // the name and description a native core computes for the node, from its labels and relations
+  accessibilityName?(node: PeachNode): { name: string; description: string }
   activateAccessibility?(node: PeachNode): void
   videoState?(node: PeachNode): VideoSnapshot | null
   videoCommand?(node: PeachNode, command: 'play' | 'pause' | 'seek', time?: number): void

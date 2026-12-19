@@ -21,10 +21,7 @@ import { brotliCompressSync, constants } from 'node:zlib'
 import { bundleCoreApp } from '@one/native-engine/bundle-app'
 import { build as esbuild } from 'esbuild'
 import { enterOneBun } from '../../../../scripts/ops/one-v3-release/host-bun'
-import {
-  swiftPackageCompileFlags,
-  writeSwiftPackageArtifacts,
-} from '../../../one-bundler/src/nativeSourceContract'
+import { writeSwiftPackageArtifacts } from '../../../one-bundler/src/nativeSourceContract'
 import { bunEngineRoot } from '../../../one-native-engine/src/bunEngine'
 import {
   iosAppLinkSet,
@@ -351,7 +348,10 @@ const iosShell = ios
 if (manifest) iosShell?.validateIOSAppManifest(manifest)
 const iosAppGroups = iosShell?.iosAppGroups(manifest) ?? []
 const widgetSources = manifest && iosShell?.prepareIOSWidgetSources(manifest, output)
-const headless = manifest && iosShell?.prepareIOSHeadlessServices(manifest, output)
+const intentPackages =
+  manifest && iosShell?.prepareIOSAppIntentPackages(manifest, hostProjectRoot, output)
+const headless =
+  manifest && iosShell?.prepareIOSHeadlessServices(manifest, output, 'swift')
 if (headless && (!oneApp || appMain))
   throw new Error('App Intents and background tasks require the generated One iOS host')
 const requestedDeployment = manifest?.ios?.deploymentTarget
@@ -408,7 +408,10 @@ const nativeImports =
         simulators: false,
       }
 reportIOSPhase('resolve app graph and native imports')
-const swiftPackages = nativeImports.swiftPackages.map((directory) => ({
+const swiftPackages = (
+  iosShell?.iosAppSwiftPackages(nativeImports.swiftPackages, intentPackages) ??
+  nativeImports.swiftPackages
+).map((directory) => ({
   directory,
   ...writeSwiftPackageArtifacts(directory, 'ios'),
 }))
@@ -504,6 +507,7 @@ const cachedSources =
   !process.env.PEACH_HOST_SWIFT_SOURCES &&
   !process.env.PEACH_HOST_OBJC_SOURCES &&
   !headless &&
+  !intentPackages &&
   !widgetSources
     ? nativeLinkSources()
     : undefined
@@ -567,6 +571,7 @@ const devHost =
   !process.env.PEACH_HOST_SWIFT_SOURCES &&
   !process.env.PEACH_HOST_OBJC_SOURCES &&
   !headless &&
+  !intentPackages &&
   !widgetSources
     ? iosDevHostReceipt(
         output,
@@ -1893,30 +1898,28 @@ if (react) {
     swiftPackages.length > 0,
   )
   const appSwiftInputs = [...services.headers, ...appPackages.inputs]
-  const packageIds = new Set<string>()
-  for (const { directory, packageId, defaultViewFiles, files, glue } of swiftPackages) {
-    if (defaultViewFiles.length || !glue)
-      throw new Error(
-        'iOS Swift source packages must export a typed view or command: ' + directory,
-      )
-    if (packageIds.has(packageId)) throw new Error('Duplicate Swift package ' + packageId)
-    packageIds.add(packageId)
-    const source = join(generatedSwift, packageId + 'NativeSource.swift')
-    writeFileSync(source, glue)
-    const sources = [...Object.keys(files).map((name) => join(directory, name)), source]
-    const framework = 'OneSwiftPackage_' + packageId
+  for (const artifacts of swiftPackages) {
+    const module = iosShell!.iosSwiftPackageModule(
+      artifacts,
+      intentPackages,
+      generatedSwift,
+    )
     const object = await swiftModule(
       toolchain,
       output,
-      framework,
-      sources,
-      [...appSwiftFlags, ...swiftPackageCompileFlags(directory)],
-      appSwiftInputs,
+      module.framework,
+      module.sources,
+      [...appSwiftFlags, ...module.flags],
+      [...appSwiftInputs, ...module.inputs],
     )
-    const linkFlags = deferredAppSwiftPackages.get(packageId)
+    const linkFlags = deferredAppSwiftPackages.get(artifacts.packageId)
+    module.compiled(Boolean(linkFlags))
     if (linkFlags)
       deferredNative.push(() =>
-        linkDeferredAppleFramework(toolchain, output, framework, [object, ...linkFlags]),
+        linkDeferredAppleFramework(toolchain, output, module.framework, [
+          object,
+          ...linkFlags,
+        ]),
       )
     else objects.push(object)
   }
@@ -2956,6 +2959,9 @@ if (runtimeOut) {
         'drawing',
         'physics',
         'gameAudio',
+        // the App Intents dispatch contract: OneAppIntents in OneSwiftPackages,
+        // with cancellation and end reports
+        'appIntents',
       ],
       reactNativeVersion: plainIOS
         ? undefined
@@ -3150,6 +3156,7 @@ if (iosShell) {
     oneApp,
     widgetSources,
     headless,
+    intentPackages,
     devURL,
     react,
     compiled,

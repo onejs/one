@@ -335,16 +335,18 @@ export declare function resolveAppleApp(root: string, app: OneNativeApp | undefi
             refresh?: string[];
             processing?: string[];
         };
+        swiftPackages?: string[];
         appIntents?: {
-            actions: Array<{
+            actions?: Array<{
                 id: string;
-                title: string;
+                title?: string;
                 description?: string;
                 textParameterTitle?: string;
-                shortcutPhrase: string;
+                shortcutPhrase?: string;
                 shortcutPhrases?: string[];
                 systemImageName?: string;
                 openAppWhenRun?: boolean;
+                resultDialog?: boolean;
             }>;
         };
         diagnostics?: boolean;

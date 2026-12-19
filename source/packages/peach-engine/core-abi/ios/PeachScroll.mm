@@ -1,6 +1,7 @@
 #import "PeachScroll.h"
 #import "PeachAccessibility.h"
 #import "PeachDiagnostics.h"
+#import "PeachGestures.h"
 #import "PeachImage.h"
 #import "PeachText.h"
 #include "../core/core.h"
@@ -127,22 +128,24 @@ using namespace peach_composite;
   return ![_options[@"usesNativeTouchCancellation"] boolValue] ||
     [super touchesShouldCancelInContentView:view];
 }
+// the touches go straight to the input root: once the pan fails, uikit stops passing a scroll
+// view's touches on through the plain views between them
 - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
   [self endSeek];
   [super touchesBegan:touches withEvent:event];
-  [self.nextResponder touchesBegan:touches withEvent:event];
+  [PeachInputRootOf(self) touchesBegan:touches withEvent:event];
 }
 - (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
   [super touchesMoved:touches withEvent:event];
-  [self.nextResponder touchesMoved:touches withEvent:event];
+  [PeachInputRootOf(self) touchesMoved:touches withEvent:event];
 }
 - (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
   [super touchesEnded:touches withEvent:event];
-  [self.nextResponder touchesEnded:touches withEvent:event];
+  [PeachInputRootOf(self) touchesEnded:touches withEvent:event];
 }
 - (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
   [super touchesCancelled:touches withEvent:event];
-  [self.nextResponder touchesCancelled:touches withEvent:event];
+  [PeachInputRootOf(self) touchesCancelled:touches withEvent:event];
 }
 - (BOOL)adjustsKeyboardInsets {
   return !_horizontal && [_options[@"automaticallyAdjustKeyboardInsets"] boolValue];

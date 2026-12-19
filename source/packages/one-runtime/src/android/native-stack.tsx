@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react'
 import { useWindowSize } from '../../../one-v3/src/platform/windowSize'
 import { HostInactiveBoundary } from '../../../one-v3/src/router/inactive'
 import { containerListeners } from '../ios/container-events'
@@ -8,7 +14,6 @@ import { style } from '../web/client'
 import { PeachInstance } from '../web/react-client'
 import { AndroidStackSheet } from './stack-sheet'
 import { AndroidStackToolbar, androidToolbarHeight } from './stack-toolbar'
-import type { UIKitStackOptions } from '../../../one-v3/src/router/uikitStackTypes'
 import type { PeachNode } from '../web/coreContract'
 
 const mountedDisplay = style.ordinal('display', 'flex')
@@ -18,7 +23,7 @@ interface Screen {
   name: string
   isFocused: boolean
   element: ReactNode
-  options: UIKitStackOptions
+  options: ComponentProps<typeof AndroidStackToolbar>['options']
 }
 
 declare global {
@@ -30,6 +35,7 @@ declare global {
     leaving: PeachNode | 0,
     active: boolean,
   ): void
+  function __peachCall(op: 'routeStatusBarHidden', hidden: boolean | undefined): void
 }
 
 export function AndroidStack({
@@ -93,6 +99,12 @@ export function AndroidStack({
       containerListeners.delete(node)
     }
   }, [])
+  const statusBarHidden = visible.options.statusBarHidden
+  useLayoutEffect(() => {
+    if (statusBarHidden === undefined) return
+    __peachCall('routeStatusBarHidden', statusBarHidden)
+    return () => __peachCall('routeStatusBarHidden', undefined)
+  }, [statusBarHidden])
   const detents = focused.options.sheetAllowedDetents
   const requested = Array.isArray(detents) ? detents[0] : undefined
   const fraction =

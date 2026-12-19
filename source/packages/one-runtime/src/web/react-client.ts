@@ -238,6 +238,7 @@ import {
   isCheckable,
   isTextInput,
   releaseDOMInput,
+  renamedDOMInputs,
   writeDOMInput,
   reviseDOMInputFocus,
   reviseDOMInputSelection,
@@ -863,6 +864,12 @@ export class PeachInstance extends ElementImage {
         syncRnStyle(this.container, txn, this, this.props),
       )
     }
+  }
+
+  setRnStyle(txn: Commit, style: RnStyleDeclarations) {
+    const nextFacts = { style }
+    txn.setCssElement(this.node, '#rn', nextFacts, this.rnStyleFacts)
+    this.rnStyleFacts = nextFacts
   }
 
   isWindowDetached() {
@@ -2400,9 +2407,7 @@ function syncRnStyle(
   )
   instance.rnStyleBindings = resolved.bindings
   reconcileRnStyleSources(instance, resolved.sources)
-  const nextFacts = { style: resolved.declarations }
-  txn.setCssElement(instance.node, '#rn', nextFacts, instance.rnStyleFacts)
-  instance.rnStyleFacts = nextFacts
+  instance.setRnStyle(txn, resolved.declarations)
 }
 
 function desiredBindings(props: Props, extra?: readonly StyleBinding[]) {
@@ -5442,6 +5447,8 @@ function flushCoreCommit(container: Container) {
       container.dirtyContainerHosts.delete(instance)
       writeContainerHost(container, instance)
     }
+    for (const instance of renamedDOMInputs(container))
+      container.domControls.add(instance)
     for (const instance of container.domControls) {
       const change = () => dispatchDOMValue(instance)
       if (isDOMInput(instance.dom?.tag)) {

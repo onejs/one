@@ -5,9 +5,22 @@
 #include "include/effects/SkRuntimeEffect.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <string>
 
 namespace peach_uikit_glass {
+inline float toHalf(float v) {
+    const float a = std::fabs(v);
+    if (a < 6.1e-5f) return 0.0f;
+    uint32_t bits;
+    std::memcpy(&bits, &a, sizeof(bits));
+    bits = (bits + 0x00001000u) & 0xFFFFE000u;
+    float r;
+    std::memcpy(&r, &bits, sizeof(r));
+    return v < 0.0f ? -r : r;
+}
+
 // the continuous-corner distance, its corner profile rounded to half
 // precision as core animation's shader stores it
 constexpr const char* kContinuousSdf = R"(
@@ -28,8 +41,7 @@ float2 continuousCornerS(float2 halfSize, float radius) {
   return radius > 0 ? clamp(1.891557216644287 *
       (float2(1.5286649465560913) - halfSize / radius), 0, 1) : float2(1);
 }
-float3 continuousShapeSdf(float2 p, float2 halfSize, float radius) {
-  float2 cornerS = continuousCornerS(halfSize, radius);
+float3 continuousProfile(float2 p, float2 halfSize, float radius, float2 cornerS) {
   float2 ap = abs(p);
   float2 sg = float2(p.x < 0 ? -1 : 1, p.y < 0 ? -1 : 1);
   if (radius <= 0) {
@@ -56,6 +68,9 @@ float3 continuousShapeSdf(float2 p, float2 halfSize, float radius) {
   float ln = length(mq);
   float2 n = ln > 0 ? mq / ln : (q.x > q.y ? float2(1, 0) : float2(0, 1));
   return float3(d, n * sg);
+}
+float3 continuousShapeSdf(float2 p, float2 halfSize, float radius) {
+  return continuousProfile(p, halfSize, radius, continuousCornerS(halfSize, radius));
 }
 )";
 
@@ -321,6 +336,8 @@ float3 popoverShapeSdf(float2 p, float2 bodyHalf, float bodyRadius, float4 arrow
 };
 constexpr const char* kPopoverShapeSdf = PopoverShape::source;
 
+// layer fills take the profile of the nearer edge. coverage uses the
+// distance differences between neighbouring lanes of a 2x2 pixel quad.
 inline sk_sp<SkRuntimeEffect> continuousFillEffect() {
     static const auto effect = SkRuntimeEffect::MakeForShader(SkString(
         (std::string(R"(
@@ -330,10 +347,25 @@ uniform float2 halfSize;
 uniform float radius;
 uniform float px;
 )") + peach_uikit_glass::kContinuousSdf + R"(
+float layerDistance(float2 q, float2 corners) {
+    float2 inset = halfSize - abs(q);
+    float weight = inset.x < inset.y ? corners.y : corners.x;
+    return continuousProfile(q, halfSize, abs(radius), float2(weight)).x;
+}
 half4 main(float2 p) {
-    float3 s = continuousShapeSdf(p - center, halfSize, radius);
-    float fw = (abs(s.y) + abs(s.z)) * px;
-    float coverage = clamp(0.5 - s.x / max(fw, 1e-4), 0, 1);
+    float2 q = p - center;
+    float2 edge = halfSize - abs(q);
+    if (min(edge.x, edge.y) > abs(radius) * 0.5 + px) return source.eval(p);
+    float2 corners = continuousCornerS(halfSize, abs(radius));
+    float d = layerDistance(q, corners);
+    float coverage = d < 0 ? 1 : 0;
+    if (abs(d) < px) {
+        float2 stepPx = (1 - 2 * mod(floor(p / px), 2)) * px;
+        if (radius < 0) stepPx = clamp(q + stepPx, -halfSize, halfSize) - q;
+        float dx = layerDistance(q + float2(stepPx.x, 0), corners) - d;
+        float dy = layerDistance(q + float2(0, stepPx.y), corners) - d;
+        coverage = clamp(0.5 - d / max(abs(dx) + abs(dy), 1e-4), 0, 1);
+    }
     return source.eval(p) * coverage;
 }
 )").c_str())).effect;

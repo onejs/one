@@ -393,6 +393,7 @@ export async function bundleCoreApp({
             dependencies: {},
           }
         : undefined,
+      nativeOptions && nativeOptions.reactNative,
     )
     const workerEntries = await Promise.all(
       Array.from(workers ?? [], async ([name, contents]) => {

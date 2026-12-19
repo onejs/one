@@ -163,6 +163,9 @@ export function nativeAppIdentityFromAndroidManifest(
       }
     }
   }
+  const targetSdk = manifest.children
+    .find((element) => element.name === 'uses-sdk')
+    ?.attributes[`${attribute}targetSdkVersion`]?.trim()
   return {
     applicationName,
     appVersion,
@@ -170,6 +173,15 @@ export function nativeAppIdentityFromAndroidManifest(
     bundleIdentifier,
     platform: 'android',
     androidManifestPermissions,
+    ...(targetSdk && /^[1-9][0-9]*$/.test(targetSdk)
+      ? { androidTargetSdk: Number(targetSdk) }
+      : {}),
+    // aapt2 parses true, True and TRUE as the boolean true
+    ...(/^(?:true|True|TRUE)$/.test(
+      application.attributes[`${attribute}supportsRtl`]?.trim() ?? '',
+    )
+      ? { androidSupportsRtl: true as const }
+      : {}),
     ...(androidPhotoLibraryAddOnly === undefined ? {} : { androidPhotoLibraryAddOnly }),
   }
 }

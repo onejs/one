@@ -1,7 +1,5 @@
-import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { availableParallelism, homedir } from 'node:os'
-import { join } from 'node:path'
+import { availableParallelism } from 'node:os'
+import { runTeamMachine } from './team-machine'
 
 export type WindowAdmission =
   | { kind: 'heavy' | 'quiet'; cores: number | null; scopes: string[] }
@@ -13,9 +11,8 @@ export function teamMachineInstalled(): boolean {
   // a parent that holds the admission (the runtime release's scratch home has no team machine
   // state for tm to read) leaves nothing for tm to place.
   if (process.env.CONTRAST_HEAVY_ADMITTED === '1') return false
-  if (!existsSync(join(homedir(), '.team-machine'))) return false
-  const result = spawnSync('tm', ['--version'], { stdio: 'ignore' })
-  return !result.error && result.status === 0
+  const result = runTeamMachine(['--version'], { stdio: 'ignore' })
+  return result !== undefined && !result.error && result.status === 0
 }
 
 // do not cache authority: release returns capacity while this process stays live.
@@ -32,11 +29,10 @@ export function windowAdmission(): WindowAdmission | null {
 }
 
 export function nativeWindowAdmission(): WindowAdmission | null {
-  if (!existsSync(join(homedir(), '.team-machine'))) return null
-  const result = spawnSync('tm', ['machine', 'grant', 'show', '--json'], {
-    encoding: 'utf8',
+  const result = runTeamMachine(['machine', 'grant', 'show', '--json'], {
     stdio: ['ignore', 'pipe', 'inherit'],
   })
+  if (!result) return null
   // a host without tm (a disposable guest) has no window registry to admit it
   if (result.error && 'code' in result.error && result.error.code === 'ENOENT')
     return null

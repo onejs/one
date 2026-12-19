@@ -106,6 +106,8 @@ export async function buildAndroidNitroPackages({
   work: string
 }) {
   // React Native's Gradle plugin finds node_modules beside the Gradle root
+  const cores = process.env.TM_EXEC_CPU_CORES ?? '8'
+  const processors = '-XX:ActiveProcessorCount=' + cores
   const layout = join(work, 'nitro-gradle')
   const project = join(layout, 'android')
   rmSync(layout, { recursive: true, force: true })
@@ -123,11 +125,10 @@ export async function buildAndroidNitroPackages({
     ['--batch', '--forward', '--fuzz=0', '-p1', '--input', nitroPromiseReceiverPatch],
     { cwd: join(project, 'nitro'), stdio: 'inherit' },
   )
-  const packages = roots.map((root, index) => ({
-    root,
-    project: `nitro-package-${index}`,
-    library: androidLibrary(root),
-  }))
+  const packages = roots.map((root) => {
+    const library = androidLibrary(root)
+    return { root, project: 'nitro-package-' + library, library }
+  })
   // packages that apply com.facebook.react get it as a React Native app does, from
   // the @react-native/gradle-plugin their react-native peer installs
   const reactPlugin = roots
@@ -176,6 +177,11 @@ ext {
 subprojects {
     layout.buildDirectory = rootProject.layout.buildDirectory.dir(project.name)
     plugins.withId('com.android.library') {
+        android.defaultConfig.externalNativeBuild.cmake.arguments.addAll([
+            '-DCMAKE_JOB_POOLS=one_native=${cores}',
+            '-DCMAKE_JOB_POOL_COMPILE=one_native',
+            '-DCMAKE_JOB_POOL_LINK=one_native'
+        ])
         android.externalNativeBuild.cmake.buildStagingDirectory =
             rootProject.layout.buildDirectory.dir(project.name + '-cxx').get().asFile
     }
@@ -218,8 +224,10 @@ tasks.register('stageNitroPackages', Sync) {
       gradle,
       [
         '--no-daemon',
-        '--max-workers',
-        process.env.TM_EXEC_CPU_CORES ?? '8',
+        '--no-parallel',
+        '--max-workers=1',
+        '-Dorg.gradle.jvmargs=-Xmx3g ' + processors,
+        '-Pkotlin.daemon.jvmargs=' + processors,
         '-p',
         project,
         '-PreactNativeArchitectures=' + abi,
@@ -278,6 +286,7 @@ ${libraries.map((library) => `    System.loadLibrary(${JSON.stringify(library)})
 export async function linkAndroidNitroAddon({
   compiler,
   nitroFlags,
+  reactModules,
   jscHeaders,
   embedHeaders,
   libraries,
@@ -285,6 +294,7 @@ export async function linkAndroidNitroAddon({
 }: {
   compiler: string
   nitroFlags: string[]
+  reactModules?: { archives: string[]; abi: string }
   jscHeaders: string
   embedHeaders: string
   // holds libpeach, libbun, libNitroModules and libjsi to link against
@@ -299,6 +309,31 @@ export async function linkAndroidNitroAddon({
       join(import.meta.dirname, '../native/jsi/JscRuntime.cpp'),
     ]
     const flags = nitroFlags.filter((flag) => !flag.endsWith('.o'))
+    const linked: string[] = []
+    if (reactModules) {
+      flags.push('-DPEACH_ANDROID_REACT_MODULES')
+      for (const [name, prefix] of [
+        ['reactnative', 'react-android-'],
+        ['fbjni', 'fbjni-'],
+      ] as const) {
+        const archive = reactModules.archives.find(
+          (path) => basename(path).startsWith(prefix) && path.endsWith('.aar'),
+        )
+        if (!archive) throw new Error('React Native did not resolve ' + prefix + '*.aar')
+        const headers = 'prefab/modules/' + name + '/include'
+        const binaries = 'jni/' + reactModules.abi
+        execFileSync('unzip', [
+          '-q',
+          archive,
+          headers + '/*',
+          binaries + '/lib' + name + '.so',
+          '-d',
+          work,
+        ])
+        flags.push('-I', join(work, headers))
+        linked.push(join(work, binaries, 'lib' + name + '.so'))
+      }
+    }
     const objects = sources.map((source, index) => join(work, `${index}.o`))
     await compileAndroidObjects(
       sources.map((source, index) => ({
@@ -334,6 +369,7 @@ export async function linkAndroidNitroAddon({
       '-lbun',
       '-lNitroModules',
       '-ljsi',
+      ...linked,
       '-llog',
       '-landroid',
       '-o',

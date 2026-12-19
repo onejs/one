@@ -5,6 +5,7 @@ import { join } from 'node:path'
 export const swiftPackageSources = [
   'OneSwiftPackage.swift',
   'OneNativeSourceDispatch.swift',
+  'OneAppIntentsDispatch.swift',
   'NativeSource/OneNativeSourceEvents.swift',
 ]
 // the directory of the clang module those sources import, inside the services directory

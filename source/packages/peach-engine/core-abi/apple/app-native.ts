@@ -1,14 +1,16 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import {
-  swiftPackageCompileFlags,
-  writeSwiftPackageArtifacts,
-} from '../../../one-bundler/src/nativeSourceContract'
+import { writeSwiftPackageArtifacts } from '../../../one-bundler/src/nativeSourceContract'
 import {
   linkedNitroVersion,
   requireNitroGenerator,
 } from '../../../one-native-engine/src/serviceGraph'
+import {
+  iosSwiftPackageModule,
+  type prepareIOSAppIntentPackages,
+  type prepareIOSHeadlessServices,
+} from '../../../one-v3/src/build/ios/iosAppShell'
 import { appSwiftCompileFlags, type appPackageInputs } from '../build/app-inputs'
 import { deferredNitroSources } from '../build/deferred-nitro'
 import { swiftModule, type SwiftToolchain } from '../build/swift-module'
@@ -20,7 +22,6 @@ import {
 } from '../native/nitro-build'
 import { linkDeferredAppleFramework } from './deferred-framework'
 import { podInputs } from './nitro-pods'
-import type { prepareIOSHeadlessServices } from '../../../one-v3/src/build/ios/iosAppShell'
 import type { readAppleRuntime } from './runtime'
 
 // app-owned Swift and Nitro sources, compiled against the installed runtime's kit
@@ -32,6 +33,7 @@ export async function compileInstalledAppNative({
   toolchain,
   nitroModules,
   headless,
+  intentPackages,
   swiftPackages,
   appPackages,
   reactNative = false,
@@ -44,6 +46,7 @@ export async function compileInstalledAppNative({
   toolchain: SwiftToolchain & { deploymentTarget: string }
   nitroModules: ReturnType<typeof appleNitroModules>
   headless?: ReturnType<typeof prepareIOSHeadlessServices>
+  intentPackages?: ReturnType<typeof prepareIOSAppIntentPackages>
   swiftPackages: readonly string[]
   appPackages: ReturnType<typeof appPackageInputs>
   reactNative?: boolean
@@ -57,23 +60,28 @@ export async function compileInstalledAppNative({
   const hasModules =
     nitroModules.size || swiftPackages.length || reactNativeLibraries.length || sqlite
   if (!headless && !hasModules) return { objects, linkFlags, deferred }
-  const kit = hasModules ? runtime.consumerCompileKit() : runtime.compileKit
+  // generated intents dispatch through OneSwiftPackages, which the consumer kit carries
+  const kit =
+    hasModules || headless?.intent ? runtime.consumerCompileKit() : runtime.compileKit
   if (!kit) throw new Error('Install a One iOS runtime that compiles app native modules')
   const work = join(output, 'app-native')
   mkdirSync(work, { recursive: true })
-  if (headless?.intent) {
+  if (headless) {
     // The compiled kit exposes the coordinator through Objective-C. Its
-    // partitioned Swift implementation has no importable module interface.
+    // partitioned Swift implementation has no importable module interface,
+    // and its generated header's C++ half needs Nitro's headers under the
+    // C++ interop OneSwiftPackages requires, so registration declares the
+    // one method it calls.
     const bridge = join(work, 'OneAppIntentsBridge.h')
     writeFileSync(
       bridge,
-      `#import "PeachOneControls-Swift.h"
+      `#import <Foundation/Foundation.h>
+@interface OneAppIntentsCoordinator : NSObject
+@property (class, readonly, nonnull) OneAppIntentsCoordinator *shared;
+- (void)registerWithStartHost:(void (^ _Nonnull)(void))start;
+@end
 static inline void OneRegisterIntentHost(void (^ _Nonnull start)(void)) {
-  [[OneAppIntentsCoordinator shared] registerWithStartHost:start];
-}
-static inline void OnePerformIntent(NSString * _Nonnull identifier, NSString * _Nullable text,
-    void (^ _Nonnull finish)(NSString * _Nullable, NSError * _Nullable)) {
-  [[OneAppIntentsCoordinator shared] performWithIdentifier:identifier text:text completion:finish];
+  [OneAppIntentsCoordinator.shared registerWithStartHost:start];
 }
 `,
     )
@@ -86,15 +94,11 @@ static inline void OnePerformIntent(NSString * _Nonnull identifier, NSString * _
         [
           '-import-objc-header',
           bridge,
-          '-Xcc',
-          '-I' + kit.directory,
-          ...headless.intent.flags,
+          ...(headless.intent
+            ? [...appSwiftCompileFlags(kit, appPackages, false), ...headless.intent.flags]
+            : []),
         ],
-        [
-          bridge,
-          join(kit.directory, 'PeachOneControls-Swift.h'),
-          headless.intent.protocolList,
-        ],
+        [bridge, ...(headless.intent ? [headless.intent.protocolList] : [])],
       ),
     )
   }
@@ -256,34 +260,26 @@ static inline void OnePerformIntent(NSString * _Nonnull identifier, NSString * _
   }
   const swiftFlags = appSwiftCompileFlags(kit, appPackages, swiftPackages.length > 0)
   const swiftInputs = [...kit.headers, ...appPackages.inputs]
-  const packageIds = new Set<string>()
   for (const directory of swiftPackages) {
-    const { packageId, defaultViewFiles, files, glue } = writeSwiftPackageArtifacts(
-      directory,
-      'ios',
+    const artifacts = writeSwiftPackageArtifacts(directory, 'ios')
+    const module = iosSwiftPackageModule(
+      { directory, ...artifacts },
+      intentPackages,
+      work,
     )
-    if (defaultViewFiles.length || !glue)
-      throw new Error(
-        'iOS Swift source packages must export a typed view or command: ' + directory,
-      )
-    if (packageIds.has(packageId)) throw new Error('Duplicate Swift package ' + packageId)
-    packageIds.add(packageId)
-    const source = join(work, packageId + 'NativeSource.swift')
-    writeFileSync(source, glue)
-    const sources = [...Object.keys(files).map((name) => join(directory, name)), source]
-    const framework = 'OneSwiftPackage_' + packageId
     const object = await swiftModule(
       toolchain,
       work,
-      framework,
-      sources,
-      [...swiftFlags, ...swiftPackageCompileFlags(directory)],
-      swiftInputs,
+      module.framework,
+      module.sources,
+      [...swiftFlags, ...module.flags],
+      [...swiftInputs, ...module.inputs],
     )
-    const packageLinkFlags = appPackages.deferredSwiftPackages.get(packageId)
+    const packageLinkFlags = appPackages.deferredSwiftPackages.get(artifacts.packageId)
+    module.compiled(Boolean(packageLinkFlags))
     if (packageLinkFlags)
       deferred.push(
-        linkDeferredAppleFramework(toolchain, work, framework, [
+        linkDeferredAppleFramework(toolchain, work, module.framework, [
           object,
           ...packageLinkFlags,
         ]),

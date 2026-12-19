@@ -1632,6 +1632,12 @@ void Device::drawAtlasSubRun(const sktext::gpu::AtlasSubRun* subRun,
                                               this->imageInfo().colorSpace()->gammaIsLinear();
     const Transform& localToDevice = this->localToDeviceTransform();
 
+    // keep opacity out of the atlas key. only solid ios glyph masks
+    // quantize the product of ink opacity and coverage to a byte.
+    const auto maskAlpha = (this->surfaceProps().flags() & SkSurfaceProps::kIosTextMask_Flag) &&
+                           subRun->maskFormat() == MaskFormat::kA8 && paint.isSrcOver() &&
+                           !paint.getShader() && !paint.getColorFilter() && paint.getAlpha() < 255
+            ? paint.getAlpha() : 0;
     const int subRunEnd = subRun->glyphCount();
 
     if (!subRun->glyphVector().hasBackendData()) {
@@ -1666,6 +1672,7 @@ void Device::drawAtlasSubRun(const sktext::gpu::AtlasSubRun* subRun,
                                                    glyphsRegenerated,
                                                    SkPaintPriv::ComputeLuminanceColor(paint),
                                                    useGammaCorrectDistanceTable,
+                                                   maskAlpha,
                                                    this->surfaceProps().pixelGeometry(),
                                                    fRecorder)),
                                paintParams,

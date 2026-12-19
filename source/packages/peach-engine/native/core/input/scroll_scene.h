@@ -15,6 +15,8 @@ namespace peach::scroll {
 constexpr uint32_t kScrollOffsetDispositionMask = 3;
 constexpr uint32_t kScrollFlashRevisionMask = 0xffff0000u;
 constexpr uint32_t kScrollReservedTitle = 1u << 15;
+// the scroll declares a soft top edge effect, which a bar observing it draws
+constexpr uint32_t kScrollSoftTopEdge = 1u << 2;
 constexpr uint32_t kScrollIndicatorMask =
     PEACH_SCROLL_NO_HORIZONTAL_INDICATOR | PEACH_SCROLL_NO_VERTICAL_INDICATOR;
 enum KeyboardDismissMode : uint32_t {

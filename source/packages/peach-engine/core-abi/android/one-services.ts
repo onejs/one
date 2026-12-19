@@ -111,6 +111,89 @@ function androidNitroPackages(roots: string[]) {
   })
 }
 
+// the installed React Native host uses the same keyboard module as a source build
+export function androidKeyboardPackage(work: string, nitro: string) {
+  const root = join(work, 'one-keyboard')
+  const project = join(root, 'android')
+  const main = join(project, 'src/main')
+  const services = join(oneNativeSources.android, 'services')
+  const kotlin = join(services, 'kotlin')
+  rmSync(root, { recursive: true, force: true })
+  mkdirSync(join(main, 'assets'), { recursive: true })
+  mkdirSync(join(main, 'java'), { recursive: true })
+  copyFileSync(
+    join(services, 'KEYBOARD-LICENSE.txt'),
+    join(main, 'assets/one-keyboard-license.txt'),
+  )
+  cpSync(join(kotlin, 'dev/onejs/keyboard'), join(main, 'java/keyboard'), {
+    recursive: true,
+  })
+  for (const file of [
+    join(kotlin, 'com/margelo/nitro/one/HybridOneKeyboard.kt'),
+    join(import.meta.dirname, 'services/android/kotlin/OneKeyboardHost.kt'),
+  ])
+    copyFileSync(file, join(main, 'java', basename(file)))
+  const specs = oneSpecFiles([
+    join(oneNativeSources.platform, 'specs/OneKeyboard.nitro.ts'),
+  ])
+  generateAndroidNitro(root, nitro, specs, 'OneAndroidKeyboard', {
+    OneKeyboard: {
+      android: { language: 'kotlin', implementationClassName: 'HybridOneKeyboard' },
+    },
+  })
+  writeFileSync(join(main, 'AndroidManifest.xml'), '<manifest/>')
+  writeFileSync(
+    join(project, 'build.gradle'),
+    `apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+android {
+    namespace 'dev.onejs.keyboard'
+    compileSdkVersion rootProject.ext.compileSdkVersion
+    ndkVersion rootProject.ext.ndkVersion
+    defaultConfig {
+        minSdkVersion rootProject.ext.minSdkVersion
+        ndk { abiFilters providers.gradleProperty('reactNativeArchitectures').get() }
+        externalNativeBuild.cmake.arguments '-DANDROID_STL=c++_shared', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+    }
+    buildFeatures.prefab true
+    // React Native and Nitro package their own shared libraries.
+    packagingOptions {
+        excludes = ['**/libNitroModules.so', '**/libc++_shared.so', '**/libfbjni.so', '**/libjsi.so', '**/libreactnative.so']
+    }
+    sourceSets.main.java.srcDir '../nitrogen/generated/android/kotlin'
+    externalNativeBuild.cmake.path 'CMakeLists.txt'
+}
+dependencies {
+    implementation project(':react-native-nitro-modules')
+    implementation 'com.facebook.react:react-android'
+    implementation 'androidx.dynamicanimation:dynamicanimation-ktx:1.0.0-alpha03'
+}
+`,
+  )
+  writeFileSync(
+    join(project, 'CMakeLists.txt'),
+    `cmake_minimum_required(VERSION 3.22)
+project(OneAndroidKeyboard)
+set(CMAKE_CXX_STANDARD 20)
+add_library(OneAndroidKeyboard SHARED Keyboard.cpp)
+include(../nitrogen/generated/android/OneAndroidKeyboard+autolinking.cmake)
+`,
+  )
+  writeFileSync(
+    join(project, 'Keyboard.cpp'),
+    `#include <fbjni/fbjni.h>
+#include "OneAndroidKeyboardOnLoad.hpp"
+
+extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
+  return facebook::jni::initialize(vm, [] {
+    margelo::nitro::one::registerAllNatives();
+  });
+}
+`,
+  )
+  return root
+}
+
 export async function stageOneAndroidServices(
   app: string,
   inputs: string,

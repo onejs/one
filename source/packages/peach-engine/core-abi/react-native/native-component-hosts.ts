@@ -234,7 +234,7 @@ export function supportedNativeComponent(name: string) {
     }: typeof import('../android/video-player') = require('../android/video-player')
     return AndroidVideoPlayer
   }
-  if (name === 'OneNativePager') return NativePager
+  if (name === 'OneNativePager' || name === 'RNCViewPager') return NativePager
   if (name === 'OneNativePictureInPicture') return NativePictureInPicture
   if (name === 'OneToolbarHost') return NativeToolbarHost
   if (name === 'OneToolbarItem') return NativeToolbarItem

@@ -47,7 +47,7 @@ static BOOL isTextInputView(UIView* view) {
   return conforms;
 }
 
-static UIView<PeachInputRoot>* inputRoot(UIView* view) {
+UIView<PeachInputRoot>* PeachInputRootOf(UIView* view) {
   for (; view; view = view.superview)
     if (isInputRootView(view)) return (UIView<PeachInputRoot>*)view;
   return nil;
@@ -597,7 +597,7 @@ static BOOL allTouchesFinished(UIGestureRecognizer* recognizer, UIEvent* event) 
 @implementation PeachTextRangePress
 - (BOOL)selectsRange { return YES; }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer*)recognizer shouldReceiveTouch:(UITouch*)touch {
-  if (self.numberOfTouches || inputRoot(touch.view) != self.view) return NO;
+  if (self.numberOfTouches || PeachInputRootOf(touch.view) != self.view) return NO;
   self.paragraph = PeachRangeTextAtPoint(touch.view, self.view, [touch locationInView:self.view]);
   return self.paragraph != 0;
 }
@@ -712,7 +712,7 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
 }
 - (void)indirectScroll:(UIPanGestureRecognizer*)pan {
   if (pan.state != UIGestureRecognizerStateChanged) return;
-  UIView<PeachInputRoot>* root = inputRoot(pan.view);
+  UIView<PeachInputRoot>* root = PeachInputRootOf(pan.view);
   peach_core* core = self.runtime.core;
   if (!root || !core) return;
   UIView* coord = root.inputCoordinateView;
@@ -725,7 +725,7 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
                     -delta.x, -delta.y, NSProcessInfo.processInfo.systemUptime * 1000.0, &held);
 }
 - (void)indirectPinch:(UIPinchGestureRecognizer*)pinch {
-  UIView<PeachInputRoot>* root = inputRoot(pinch.view);
+  UIView<PeachInputRoot>* root = PeachInputRootOf(pinch.view);
   peach_core* core = self.runtime.core;
   if (!root || !core) return;
   uint32_t phase = 1u;
@@ -1108,7 +1108,7 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
     for (UITouch* touch in allTouches) {
       if (touch.phase != native) continue;
       if (phase == PEACH_POINTER_DOWN && ![_activeTouches containsObject:touch]) {
-        UIView<PeachInputRoot>* root = inputRoot(touch.view);
+        UIView<PeachInputRoot>* root = PeachInputRootOf(touch.view);
         if (!root || root.runtime != self.runtime) continue;
         [_roots setObject:root forKey:touch];
         [_parents setObject:touch.view.superview forKey:touch];
@@ -1556,7 +1556,7 @@ void PeachDeliverViewTouches(UIView<PeachInputRoot>* root, peach_touch_phase pha
 }
 
 void PeachHighlightControl(UIControl* control, BOOL highlighted) {
-  PeachJSC* runtime = inputRoot(control.superview).runtime;
+  PeachJSC* runtime = PeachInputRootOf(control.superview).runtime;
   if (runtime) [objc_getAssociatedObject(runtime, &association) highlightControl:control highlighted:highlighted];
 }
 
@@ -1566,7 +1566,7 @@ BOOL PeachGestureOwnsDrag(PeachInputView* view, UIGestureRecognizer* recognizer)
 }
 
 peach_node PeachRangeTextAtPoint(UIView* hitView, UIView* coordinateView, CGPoint point) {
-  UIView<PeachInputRoot>* root = inputRoot(hitView);
+  UIView<PeachInputRoot>* root = PeachInputRootOf(hitView);
   PeachJSC* runtime = root.runtime;
   peach_core* core = runtime.core;
   if (!core) return 0;
@@ -1586,11 +1586,11 @@ void PeachCancelTouchesInView(UIView<PeachInputRoot>* view) {
 }
 
 void PeachCancelTouchesContainingView(UIView* view) {
-  PeachCancelTouchesInView(inputRoot(view));
+  PeachCancelTouchesInView(PeachInputRootOf(view));
 }
 
 void PeachCancelAllTouchesContainingView(UIView* view) {
-  for (auto* root = inputRoot(view); root; root = inputRoot(root.superview)) {
+  for (auto* root = PeachInputRootOf(view); root; root = PeachInputRootOf(root.superview)) {
     if (PeachJSC* runtime = root.runtime) {
       [objc_getAssociatedObject(runtime, &association) cancelAllTouches];
       return;

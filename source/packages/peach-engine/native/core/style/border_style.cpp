@@ -80,7 +80,7 @@ bool stageBorderStyle(int slot, const peach_paint::PaintStyleFacts& style, unsig
       double path[5];
       for (size_t index = 0; index < 5; ++index) path[index] = value.elements[index].number;
       std::memcpy(entries.data() + start, path, sizeof(path));
-    } else if (id == field("_squircle") || id == field("_coreAnimationShadowPath")) {
+    } else if ((id == field("_squircle") && value.kind != kNumber) || id == field("_coreAnimationShadowPath")) {
       entry.unit = PEACH_STYLE_NUMBER;
       entry.value[0] = id == field("_coreAnimationShadowPath") || value.truthy();
     } else if (const auto members = enumMembers(id); !members.empty()) {
@@ -193,6 +193,7 @@ struct BorderRecord {
   int strokeCode = 0;
   int borderCurve = 0;
   bool squircle = false;
+  bool maskedCorners = false;
   double smoothing = 1.0;
   int shadowPathState = 0;
   double shadowPath[5]{0, 0, 0, 0, 0};
@@ -209,6 +210,10 @@ struct BorderRecord {
   bool caColorsMatch[2]{true, true};
   bool hasNonZeroRadius = false;
   bool hasVisible[2][2]{};
+
+  double squircleShape() const {
+    return maskedCorners ? peach_box::kMaskedContinuous : smoothing;
+  }
 };
 
 namespace {
@@ -465,7 +470,10 @@ void borderStyleSet(DerivedStyleRecords* styles, const peach_style_entry& entry)
       return;
     }
     case field("borderCurve"): r.borderCurve = styleOrdinal(entry, enumMembers(entry.field)) == 1; return;
-    case field("_squircle"): r.squircle = !unset && value != 0; return;
+    case field("_squircle"):
+      r.squircle = !unset && value != 0;
+      r.maskedCorners = !unset && value == peach_box::kMaskedContinuous;
+      return;
     case field("_squircleSmoothing"):
       r.smoothing = unset ? 1.0 : std::min(1.0, std::max(0.0, value));
       return;
@@ -628,7 +636,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_border_read(int slot, int dark) {
   out[kOutHasVisibleBorder] = r.hasVisible[contrast][darkScheme] ? 1.0 : 0.0;
   out[kOutContinuousCorners] = borderContinuousCorners(slot);
   out[kOutSquircle] = r.squircle ? 1.0 : 0.0;
-  out[kOutSmoothing] = r.smoothing;
+  out[kOutSmoothing] = r.squircleShape();
   out[kOutHasNonZeroRadius] = r.hasNonZeroRadius ? 1.0 : 0.0;
   for (int side = 0; side < 4; ++side) {
     const float* rgba = r.paintSideColors[side].channels(contrast).rgba[darkScheme];
@@ -646,7 +654,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_border_read(int slot, int dark) {
 double peach_style_store::borderSquircleShape(int slot, int part, const double radii[4], double w,
                                               double h, bool dark) {
   const BorderRecord& r = recordForRead(slot);
-  if (r.squircle) return r.smoothing;
+  if (r.squircle) return r.squircleShape();
   if (r.borderCurve != 1 || part == 4) return -1.0;
   if (!peach_box::radiiCircular(radii, w, h)) return -1.0;
   if (part == 0) return 1.0;

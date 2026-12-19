@@ -15,7 +15,7 @@
 //
 // shape arguments: `squircle` < 0 is a plain box (rect when every radius is
 // under 0.001, rrect otherwise); >= 0 is the continuous corner with that
-// smoothing amount, already clamped to [0, 1].
+// smoothing amount in [0, 1], or kMaskedContinuous for masked layer corners.
 
 #include "include/core/SkBlender.h"
 #include "include/core/SkBlurTypes.h"
@@ -153,12 +153,13 @@ struct Radii {
     double tl, tr, br, bl;
 };
 
+// core animation includes the near edge and excludes the far edge at pixel centers.
+float layerEdge(double point) {
+    return std::nextafter(static_cast<float>(point), -std::numeric_limits<float>::infinity());
+}
+
 void clipLayerBounds(SkCanvas* canvas, double x, double y, double w, double h) {
-    // core animation includes the near edge and excludes the far edge at pixel centers.
-    const auto edge = [](double point) {
-        return std::nextafter(static_cast<float>(point), -std::numeric_limits<float>::infinity());
-    };
-    canvas->clipRect(SkRect::MakeLTRB(edge(x), edge(y), edge(x + w), edge(y + h)));
+    canvas->clipRect(SkRect::MakeLTRB(layerEdge(x), layerEdge(y), layerEdge(x + w), layerEdge(y + h)));
 }
 
 bool isRectCorners(const Radii& r) {
@@ -445,7 +446,10 @@ SkPath buildSquirclePath(double x, double y, double w, double h, const Radii& r,
     const double cornerY[4] = {y, y + h, y + h, y};
     // how much of an edge of length `length` a corner of radius `own` owns
     // against its neighbour's `other`
-    auto split = [](double length, double own, double other) {
+    const bool masked = amount == peach_box::kMaskedContinuous;
+    if (masked) amount = 1;
+    auto split = [masked](double length, double own, double other) {
+        if (masked) return length / 2;
         return own + other > 0 ? length * own / (own + other) : length / 2;
     };
     // the split on the edge each corner's outline arrives along
@@ -888,10 +892,8 @@ int drawRoundedPerSideBorderStroke(SkCanvas* canvas, double x, double y, double 
 // small mask and one upload.
 struct ShadowMaskKey {
     double w, h, tl, tr, br, bl, sigma, squircle;
-    bool operator==(const ShadowMaskKey& o) const {
-        return w == o.w && h == o.h && tl == o.tl && tr == o.tr && br == o.br && bl == o.bl &&
-               sigma == o.sigma && squircle == o.squircle;
-    }
+    double pointScale, offsetX, offsetY;
+    bool operator==(const ShadowMaskKey&) const = default;
 };
 
 struct ShadowMask {
@@ -1101,8 +1103,21 @@ sk_sp<SkImage> shadowMask(const ShadowMaskKey& key, double pad) {
     sk_sp<SkImage> image = SkImages::RasterFromPixmapCopy(
             SkPixmap(SkImageInfo::MakeA8(width, height), texels.data(), width));
     if (!image) return nullptr;
+    if (key.pointScale) {
+        // the blur can use fewer texels than the caster. cut its silhouette
+        // out on the layer's point grid before the screen samples the mask.
+        auto clipped = SkSurfaces::Raster(SkImageInfo::MakeA8(width * key.pointScale, height * key.pointScale));
+        if (!clipped) return nullptr;
+        auto* canvas = clipped->getCanvas();
+        canvas->scale(key.pointScale, key.pointScale);
+        canvas->drawImage(image, 0, 0, SkSamplingOptions(SkFilterMode::kLinear));
+        paint.setBlendMode(SkBlendMode::kDstOut);
+        drawBox(canvas, paint, pad - key.offsetX, pad - key.offsetY, key.w, key.h, radii, key.squircle);
+        image = clipped->makeImageSnapshot();
+        if (!image) return nullptr;
+    }
     gShadowMasks.insert(gShadowMasks.begin(), {key, image});
-    gShadowMaskBytes += static_cast<size_t>(width) * height;
+    gShadowMaskBytes += static_cast<size_t>(image->width()) * image->height();
     while (gShadowMaskBytes > kShadowMaskBudget && gShadowMasks.size() > 1) {
         const SkImage* last = gShadowMasks.back().image.get();
         gShadowMaskBytes -= static_cast<size_t>(last->width()) * last->height();
@@ -1481,7 +1496,7 @@ static void compositeShadowPatch(const SkPixmap& dst, const SkPixmap& mask, floa
 static void drawShadowMask9Patch(SkCanvas* canvas, float r, float g, float b, float a,
                                  double squircle, double sigma, double x, double y, double w,
                                  double h, const Radii& radii, double offsetX, double offsetY,
-                                 int motion, const SkPixmap* composite = nullptr) {
+                                 int motion, const SkPixmap* composite = nullptr, double pointScale = 0) {
     if (w <= 0 || h <= 0) return;
     const Radii clamped = clampRadii(w, h, radii);
     const Radii shape = motion ? clampRadii(w, h, {std::round(clamped.tl), std::round(clamped.tr),
@@ -1491,7 +1506,7 @@ static void drawShadowMask9Patch(SkCanvas* canvas, float r, float g, float b, fl
     // how far a corner's curve reaches along its edges, and how far past it a
     // texel still sees the curve through the blur and its antialiased texel
     const double zone = squircle >= 0 ? kZone : 1;
-    const double reach = pad + 1;
+    const double reach = (pointScale ? std::max({pad, std::abs(offsetX), std::abs(offsetY)}) : pad) + 1;
     // along an axis of length `len` whose ends' corners reach `lo` and `hi`:
     // the texels cut - 1 to cut + 1 sit in the band, and the mask drops
     // `stretch` texels, which the draw gives back by stretching texel `cut`
@@ -1512,7 +1527,8 @@ static void drawShadowMask9Patch(SkCanvas* canvas, float r, float g, float b, fl
     const Band by = band(h, std::max(shape.tl, shape.tr), std::max(shape.bl, shape.br));
     const sk_sp<SkImage> mask =
             shadowMask({w - bx.stretch - bx.fraction, h - by.stretch - by.fraction, shape.tl,
-                        shape.tr, shape.br, shape.bl, sigma, squircle},
+                        shape.tr, shape.br, shape.bl, sigma, squircle, pointScale,
+                        pointScale ? offsetX : 0, pointScale ? offsetY : 0},
                        pad);
     if (!mask) return;
     // an axis's source spans, and each span's drawn length
@@ -1534,8 +1550,9 @@ static void drawShadowMask9Patch(SkCanvas* canvas, float r, float g, float b, fl
     };
     int srcX[4], srcY[4];
     double dstW[3], dstH[3];
-    const int nx = spans(bx, mask->width(), srcX, dstW);
-    const int ny = spans(by, mask->height(), srcY, dstH);
+    const double scale = pointScale ? pointScale : 1;
+    const int nx = spans(bx, mask->width() / scale, srcX, dstW);
+    const int ny = spans(by, mask->height() / scale, srcY, dstH);
     SkPaint paint;
     setColor(paint, r, g, b, a);
     // the fast constraint samples each span's neighbours in the small mask,
@@ -1547,7 +1564,8 @@ static void drawShadowMask9Patch(SkCanvas* canvas, float r, float g, float b, fl
     for (int j = 0; j < ny; j++) {
         double left = x + offsetX - pad;
         for (int i = 0; i < nx; i++) {
-            const auto src = SkRect::MakeLTRB(srcX[i], srcY[j], srcX[i + 1], srcY[j + 1]);
+            const auto src = SkRect::MakeLTRB(srcX[i] * scale, srcY[j] * scale,
+                                              srcX[i + 1] * scale, srcY[j + 1] * scale);
             const auto dst = xywh(left, top, dstW[i], dstH[j]);
             if (composite) {
                 compositeShadowPatch(*composite, texels, paint.getAlphaf(),
@@ -1574,14 +1592,17 @@ EMSCRIPTEN_KEEPALIVE void peach_box_layer_shadow(SkCanvas* canvas, float r, floa
                                                  float a, double squircle, double sigma,
                                                  double x, double y, double w, double h,
                                                  double tl, double tr, double br, double bl,
-                                                 double offsetX, double offsetY, int motion) {
+                                                 double offsetX, double offsetY, int motion, double grid) {
     if (w <= 0 || h <= 0) return;
     const Radii radii = clampRadii(w, h, {tl, tr, br, bl});
-    canvas->save();
-    clipBox(canvas, x, y, w, h, radii, squircle, SkClipOp::kDifference, true);
+    const double pad = std::ceil(3 * sigma) + 1;
+    const bool pointMask = !motion && squircle == 1 && radii.tl > 0 && radii.tl == radii.tr &&
+            radii.tl == radii.br && radii.tl == radii.bl &&
+            std::ceil(w + 2 * pad) * std::ceil(h + 2 * pad) <= kShadowMaskBudget * grid * grid;
+    SkAutoCanvasRestore restore(canvas, !pointMask);
+    if (!pointMask) clipBox(canvas, x, y, w, h, radii, squircle, SkClipOp::kDifference, true);
     drawShadowMask9Patch(canvas, r, g, b, a, squircle, sigma, x, y, w, h, radii, offsetX, offsetY,
-                         motion);
-    canvas->restore();
+                         motion, nullptr, pointMask ? 1 / grid : 0);
 }
 
 // an outer box shadow drawn from the local-space 9-patch shadowMask cache so
@@ -1682,25 +1703,59 @@ EMSCRIPTEN_KEEPALIVE void peach_box_shadow_inset(SkCanvas* canvas, float r, floa
 // field with L1 coverage, rather than antialiasing the fitted outline. share
 // its decoded profile with the liquid-glass material.
 void drawContinuousFill(SkCanvas* canvas, SkPaint paint, double x, double y,
-                        double w, double h, double radius, double pendingDeviceScale) {
-    SkRuntimeShaderBuilder builder(peach_uikit_glass::continuousFillEffect());
-    builder.uniform("center") = SkV2{float(x + w / 2), float(y + h / 2)};
-    builder.uniform("halfSize") = SkV2{float(w / 2), float(h / 2)};
-    builder.uniform("radius") = float(radius);
+                        double w, double h, const Radii& radii, double pendingDeviceScale,
+                        bool lower = false) {
     const SkMatrix matrix = canvas->getTotalMatrix();
+    const bool split = radii.tl != radii.bl;
+    const float corner = float(lower ? radii.bl : radii.tl);
+    float mid = 0;
+    if (split) {
+        mid = layerEdge(y + h / 2);
+        if (matrix.isScaleTranslate() && matrix.getScaleY() > 0 && pendingDeviceScale > 0) {
+            // a pixel quad spanning the midpoint belongs to the curved end.
+            const double scaleY = matrix.getScaleY() * pendingDeviceScale;
+            const double origin = matrix.getTranslateY() * pendingDeviceScale;
+            const double quad = ((y + h / 2) * scaleY + origin) / 2;
+            const double edge = (radii.tl ? std::ceil(quad) : std::floor(quad)) * 2;
+            mid = float(std::clamp((edge - origin) / scaleY, y, y + h));
+            if (!corner) {
+                canvas->drawRect(ltrb(x, lower ? mid : y, x + w, lower ? y + h : mid), paint);
+                return;
+            }
+        }
+    }
+    SkRuntimeShaderBuilder builder(peach_uikit_glass::continuousFillEffect());
+    builder.uniform("halfSize") = SkV2{float(w / 2), float(h / 2)};
+    // a negative radius bounds derivative samples to a rounded row end.
+    builder.uniform("radius") = split ? -corner : corner;
     // a boundary recording replays with the device scale its matrix lacks
     const float scale = std::hypot(matrix.getScaleX(), matrix.getSkewY()) * pendingDeviceScale;
     const float px = 1 / scale;
     builder.uniform("px") = px;
+    // derivatives pair device pixels, even when the fill is drawn at a local origin.
+    SkMatrix phase = SkMatrix::I();
+    if (!paint.getShader() && matrix.isScaleTranslate() && matrix.getScaleX() > 0 &&
+        matrix.getScaleX() == matrix.getScaleY() && std::isfinite(px)) {
+        phase.setTranslate(-std::remainder(matrix.getTranslateX() * pendingDeviceScale, 2.0) * px,
+                           -std::remainder(matrix.getTranslateY() * pendingDeviceScale, 2.0) * px);
+    }
+    builder.uniform("center") = SkV2{float(x + w / 2) - phase.getTranslateX(),
+                                     float(y + h / 2) - phase.getTranslateY()};
     // the shader supplies antialiasing, so the hard raster bounds must include the outer half pixel.
     const float outset = paint.isSrcOver() && std::isfinite(px) ? px * 0.5f : 0;
     const auto bounds = xywh(x, y, w, h).makeOutset(outset, outset);
+    // masked ends share the full box profile but own disjoint halves of its coverage.
+    SkAutoCanvasRestore half(canvas, split);
+    if (split) {
+        canvas->clipRect(ltrb(bounds.left(), lower ? mid : bounds.top(),
+                              bounds.right(), lower ? bounds.bottom() : mid));
+    }
     SkPaint interiorPaint = paint;
     interiorPaint.setAntiAlias(false);
     builder.child("source") = paint.getShader() ? sk_ref_sp(paint.getShader())
         : SkShaders::Color(paint.getColor4f(), nullptr);
     if (!paint.getShader()) paint.setColor(SK_ColorWHITE);
-    paint.setShader(builder.makeShader());
+    paint.setShader(builder.makeShader(&phase));
     paint.setAntiAlias(false);
 #if !defined(SK_GRAPHITE) && !defined(PEACH_NO_CPU_GLASS_RASTER)
     // cpu raster runs continuousFillEffect per pixel in the SkRP interpreter;
@@ -1710,12 +1765,13 @@ void drawContinuousFill(SkCanvas* canvas, SkPaint paint, double x, double y,
         std::abs(std::abs(matrix.getScaleX()) - std::abs(matrix.getScaleY())) < 1e-4f &&
         std::isfinite(px) && px > 0) {
         const double edge = 2.0 * px;
+        const double radius = std::max(radii.tl, radii.bl);
         const double rs = radius * kZone + edge;
         const double ox0 = bounds.left(), oy0 = bounds.top(), ox1 = bounds.right(), oy1 = bounds.bottom();
         const double ex0 = x + edge, ey0 = y + edge, ex1 = x + w - edge, ey1 = y + h - edge;
         const double cx0 = x + rs, cy0 = y + rs, cx1 = x + w - rs, cy1 = y + h - rs;
         const bool hasInnerX = cx1 > cx0 && ey1 > ey0;
-        const bool hasInnerY = cy1 > cy0 && ex1 > ex0;
+        const bool hasInnerY = cy1 > cy0 && ex1 > ex0 && (!hasInnerX || !split);
         const double interiorArea =
             (hasInnerX && hasInnerY)
                 ? (ex1 - ex0) * (cy1 - cy0) + (cx1 - cx0) * ((cy0 - ey0) + (ey1 - cy1))
@@ -1786,17 +1842,25 @@ EMSCRIPTEN_KEEPALIVE int peach_box_fill(SkCanvas* canvas, float r, float g, floa
                       canvas->getTotalMatrix().rectStaysRect();
     SkAutoCanvasRestore bounds(canvas, clip);
     if (clip) clipLayerBounds(canvas, x, y, w, h);
-    if (squircle == 1 && radii.tl > 0 && radii.tl == radii.tr &&
-        radii.tl == radii.br && radii.tl == radii.bl &&
+    // keep translucent continuous backgrounds at layer precision until edge coverage is applied.
+    const bool translucentRect = squircle == 1 && isRectCorners(radii) && antiAlias &&
+                                 a < 1 && !shader && !blender && blendMode < 0;
+    if (translucentRect) paint.setAlphaf(peach_uikit_glass::toHalf(a));
+    if ((squircle == peach_box::kMaskedContinuous || (squircle == 1 && radii.tl == radii.bl)) &&
+        (translucentRect || radii.tl > 0 || radii.bl > 0) && radii.tl == radii.tr && radii.bl == radii.br &&
         !squircleFitsAnalyticRRect(canvas, w, h, radii, squircle, pendingDeviceScale)) {
         // cached host pictures place opaque fills locally. share that float
         // placement with fresh draws; translucent and shader fills keep their
         // authored blend and shader coordinates.
         const bool local = !shader && a == 1;
         SkAutoCanvasRestore placement(canvas, local);
-        if (local) canvas->translate(static_cast<float>(x), static_cast<float>(y));
-        drawContinuousFill(canvas, paint, local ? 0 : x, local ? 0 : y,
-                           w, h, radii.tl, pendingDeviceScale);
+        if (local) {
+            canvas->translate(static_cast<float>(x), static_cast<float>(y));
+            x = y = 0;
+        }
+        drawContinuousFill(canvas, paint, x, y, w, h, radii, pendingDeviceScale);
+        if (radii.tl != radii.bl)
+            drawContinuousFill(canvas, paint, x, y, w, h, radii, pendingDeviceScale, true);
         return 1;
     }
     return drawBox(canvas, paint, x, y, w, h, {tl, tr, br, bl}, squircle);

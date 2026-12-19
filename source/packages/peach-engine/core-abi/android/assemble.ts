@@ -21,6 +21,7 @@ import { androidKotlinSourceFiles } from '../../../one-v3/src/build/android/andr
 import { generateAndroidApp } from '../../../one-v3/src/build/iosApp'
 import { embeddedUpdate } from '../../../one-v3/src/updates/embeddedUpdate'
 import { compileBunProgram } from '../closure/bun-program'
+import { packageExpoHost } from './expo-host'
 import {
   androidAppNativeSources,
   androidConfiguredServices,
@@ -227,8 +228,9 @@ export async function assembleInstalledAndroidApp({
         ndk,
       })
     : null
-  if (nitro) {
+  if (reactNative || nitro)
     copyFileSync(runtime.nitro.library, join(libraries, 'libpeachnitro.so'))
+  if (nitro) {
     // packages may bundle their own C++ runtime; the add-on links react-android's, and
     // React Native's Gradle plugin likewise keeps one
     writeFileSync(
@@ -275,6 +277,25 @@ export async function assembleInstalledAndroidApp({
     return linked[service.name] ? classes.linked : classes.unlinked
   })
   const appPath = join(output, unsigned ? 'app-release-unsigned.apk' : 'app.apk')
+  const nativeSources = appKotlin.length
+    ? androidAppNativeSources(linked)
+    : androidNoNativeSources(linked)
+  if (graph.reactNativeLibraries.some((path) => basename(path) === 'expo-modules-core')) {
+    packageExpoHost({
+      root,
+      inputs,
+      runtime,
+      abi: androidABI(target),
+      nativeSources,
+      appPath,
+      applicationId: manifest.android.applicationId,
+      version: manifest.version,
+      versionCode: manifest.android.versionCode,
+      unsigned,
+      signing,
+    })
+    return { appPath, manifest }
+  }
   await packageAndroidHost({
     manifest,
     root,
@@ -285,9 +306,7 @@ export async function assembleInstalledAndroidApp({
         ? 'dev.peach.core.PeachReactActivity'
         : 'dev.peach.core.PeachActivity',
     reactActivity: reactNative,
-    nativeSources: appKotlin.length
-      ? androidAppNativeSources(linked)
-      : androidNoNativeSources(linked),
+    nativeSources,
     output: appPath,
     unsigned,
     signing,

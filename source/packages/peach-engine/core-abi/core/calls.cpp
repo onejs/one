@@ -1,6 +1,7 @@
 #include "calls.h"
 
 #include "../../native/core/bridge_records.h"
+#include "../peach_core_accessibility.h"
 #include "../../native/core/dom/geometry.h"
 #include "../../native/core/list/plan_value.h"
 #include "../input/node_geometry_values.h"
@@ -430,6 +431,16 @@ peach_status answer(peach_core* core, peach_surface surface, State& state, Peach
     case Op::hitTest:
       result = double(peach_mount_hit_test_in_root(core, surface, args.handle(2), args.number(0), args.number(1)));
       return PEACH_OK;
+    case Op::accessibilityName: {
+      const auto read = [&](auto property) {
+        std::string value(property(core, args.handle(0), nullptr, 0), '\0');
+        if (!value.empty()) property(core, args.handle(0), value.data(), value.size());
+        return Value(value);
+      };
+      result = Value::array();
+      result.items = {read(peach_accessibility_label), read(peach_accessibility_description)};
+      return PEACH_OK;
+    }
     case Op::focus: {
       const double origin = args.number(1);
       if (!(origin >= double(PEACH_FOCUS_ORIGIN_SCRIPT) && origin <= double(PEACH_FOCUS_ORIGIN_PRESS_CANCEL))) return PEACH_E_INVALID;
@@ -501,13 +512,9 @@ peach_status answer(peach_core* core, peach_surface surface, State& state, Peach
       return peach_input_hover(core, surface, static_cast<peach_hover_phase>(args.number(0)), args.number(1),
                                args.number(2), args.number(3), args.number(4));
     case Op::motion: {
-      const auto target = args.handle(0), scroll = args.handle(3);
       const auto input = record(1);
       const peach::MotionRecord kernel(input.data(), input.size());
-      if (!kernel.valid) return PEACH_E_INVALID;
-      return scroll ? peach_closure_scroll_motion(core, target, scroll, args.number(4), &kernel.value,
-                                                  args.number(2))
-                    : peach_closure_motion(core, target, &kernel.value, args.number(2));
+      return kernel.bind(core, args.handle(0), args.number(2), args.handle(3), args.number(4));
     }
     case Op::drainEventRecords: {
       static_assert(sizeof(peach_event) == 152 && offsetof(peach_event, data) == 24);

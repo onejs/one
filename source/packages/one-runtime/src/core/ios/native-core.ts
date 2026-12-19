@@ -156,6 +156,7 @@ type Results = {
   computedValue: string
   fontZeroAdvance: number
   hitTest: Handle
+  accessibilityName: [string, string]
   domRoute: number
   focus: [previous: Handle, next: Handle, visible: boolean]
   focused: [node: Handle, visible: boolean]
@@ -417,6 +418,10 @@ export function createNativeCore(
     },
     hitTest: (x: number, y: number, _surface: PeachSurface, root = 0) =>
       unpackHandle(call('hitTest', x, y, root)),
+    accessibilityName(node) {
+      const [name, description] = call('accessibilityName', node)
+      return { name, description }
+    },
     domRoute: (target, type, flags, out, related = 0) =>
       call('domRoute', target, type, flags, out, related),
     focused() {
@@ -749,7 +754,7 @@ export function createNativeCore(
       call(
         'motion',
         node,
-        platform === 'android' ? JSON.stringify(kernel) : motionRecord(kernel, output),
+        motionRecord(kernel, output),
         output,
         scroll?.node ?? 0,
         scroll?.axis === 'x' ? 1 : 0,

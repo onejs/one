@@ -34,6 +34,7 @@ import {
 } from './native-sources'
 import { androidNitroInputs } from './nitro-inputs'
 import { buildAndroidNitroPackages, linkAndroidNitroAddon } from './nitro-packages'
+import { androidKeyboardPackage } from './one-services'
 import { sdkTools } from './package-apk'
 import {
   androidBunCompilerFiles,
@@ -119,7 +120,7 @@ const nativePromise = (async () => {
   // Nitro's Gradle/CMake build is independent of core Skia and host linking; overlap it.
   const nitroBuiltPromise = buildAndroidNitroPackages({
     app: repo,
-    roots: [],
+    roots: reactNative ? [androidKeyboardPackage(work, nitroRoot)] : [],
     nitro: nitroRoot,
     reactNative: nitro.reactNative,
     abi,
@@ -191,6 +192,7 @@ const nativePromise = (async () => {
   await linkAndroidNitroAddon({
     compiler,
     nitroFlags: await androidNitroInputs(repo, compiler, true),
+    reactModules: reactNative ? { archives: built.files, abi } : undefined,
     jscHeaders: join(engine, 'jsc'),
     embedHeaders: engine,
     libraries: link,

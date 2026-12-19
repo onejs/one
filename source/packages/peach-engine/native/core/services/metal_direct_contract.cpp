@@ -142,6 +142,12 @@ bool texture(const Value& v, double limit, bool registration = false) {
 bool sampler(const Value& v) {
   const auto address = [](const Value& mode) { return oneOf(mode, {"clamp-to-edge", "repeat", "mirror-repeat"}); };
   const auto& index = v.get("index");
+  const auto& anisotropy = v.get("maxAnisotropy");
+  if (anisotropy.defined()) {
+    if (!integer(anisotropy) || anisotropy.number < 1 || anisotropy.number > 16) return false;
+    if (anisotropy.number > 1 && (v.get("minFilter").text != "linear" ||
+        v.get("magFilter").text != "linear" || v.get("mipmapFilter").text != "linear")) return false;
+  }
   const auto& minLod = v.get("lodMinClamp");
   const auto& maxLod = v.get("lodMaxClamp");
   const auto lower = minLod.defined() ? minLod.number : 0;
@@ -186,11 +192,17 @@ bool bindings(const Value& v, double limit, size_t renderTextures = 0) {
     } else if (!resource(item) || item.get("bytes").text.empty()) return false;
   }
   for (const auto& item : textures.items) {
+    const bool swizzled = item.has("swizzle");
+    if (swizzled) {
+      const auto& channels = item.get("swizzle");
+      if (!text(channels) || channels.text.size() != 4 || channels.text.find_first_not_of("rgba01") != std::string::npos ||
+          item.has("storageWrite") || oneOf(item.get("format"), {"depth16unorm", "depth32float"})) return false;
+    }
     if (item.has("renderTexture")) {
       const auto& id = item.get("renderTexture");
       const auto& index = item.get("index");
       if (!nonnegative(index) || index.number >= 31 || !nonnegative(id) ||
-          id.number >= renderTextures || item.keys.size() != 2) return false;
+          id.number >= renderTextures || item.keys.size() != (swizzled ? 3u : 2u)) return false;
     } else if (!texture(item, limit) || item.get("index").number >= 31) return false;
   }
   for (const auto& item : samplers.items) if (!sampler(item)) return false;
@@ -377,7 +389,7 @@ bool renderPass(const Value& v, double limit, size_t renderTextures) {
       return false;
   if (!hasStencil && (v.has("loadStencil") || v.has("storeStencil"))) return false;
   if (v.has("depthOnly") && (!depthOnly(v) || depthFormat.empty() || v.has("attachment") || v.has("discardColor") ||
-      v.has("privateTexture") || v.has("bytes") || v.has("clear") || v.has("load"))) return false;
+      v.has("privateTexture") || v.has("colorMip") || v.has("bytes") || v.has("clear") || v.has("load"))) return false;
   if (!validColorSlots(v)) return false;
   double sharedBytes = 0;
   for (size_t i = 0; i <= colors.items.size() && !v.has("depthOnly"); ++i) {
@@ -388,6 +400,13 @@ bool renderPass(const Value& v, double limit, size_t renderTextures) {
         (color.has("discardColor") && (v.has("samples") || !isTrue(color.get("discardColor")))) ||
         (!oneOf(color.get("load"), {"clear"}) && (v.has("samples") || !oneOf(color.get("load"), {"load"}))) ||
         !tuple(clear, 4) || !std::all_of(clear.items.begin(), clear.items.end(), number)) return false;
+    if (color.has("colorMip")) {
+      const auto& mip = color.get("colorMip");
+      if (!color.has("privateTexture") || v.has("samples") || !object(mip) ||
+          !boundedInteger(mip.get("width"), 1, INT32_MAX) || !boundedInteger(mip.get("height"), 1, INT32_MAX) ||
+          !mip.has("mipLevel") || !privateMipRange(mip) ||
+          mipDimension(mip, "width") != width || mipDimension(mip, "height") != height) return false;
+    }
     if (color.has("privateTexture")) {
       if (!boundedInteger(color.get("privateTexture"), 1, INT32_MAX) || !color.get("bytes").text.empty()) return false;
     } else {

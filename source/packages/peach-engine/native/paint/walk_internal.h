@@ -298,7 +298,7 @@ void peach_box_shadow_inset(SkCanvas* canvas, float r, float g, float b, float a
 void peach_box_layer_shadow(SkCanvas* canvas, float r, float g, float b, float a,
                             double squircle, double sigma, double x, double y, double w,
                             double h, double tl, double tr, double br, double bl,
-                            double offsetX, double offsetY, int motion);
+                            double offsetX, double offsetY, int motion, double grid);
 void peach_box_clip_difference(SkCanvas* canvas, double x, double y, double w, double h,
                                double tl, double tr, double br, double bl, double squircle);
 void peach_box_cached_outer_shadow(SkCanvas* canvas, float r, float g, float b, float a,

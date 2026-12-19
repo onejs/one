@@ -1,11 +1,9 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, type ComponentProps } from 'react'
 import { useWindowSize } from '../../../one-v3/src/platform/windowSize'
-import {
-  dispatchHeaderSearch,
-  type UIKitStackOptions,
-} from '../../../one-v3/src/router/uikitStackTypes'
+import { dispatchHeaderSearch } from '../../../one-v3/src/router/uikitStackTypes'
 import { ContainerKind, ContainerRecord } from '../ios/container-record'
 import { NativeContainer } from '../ios/native-container'
+import type { UIKitStack } from '../ios/uikit-stack'
 
 export const androidToolbarHeight = 56
 
@@ -14,7 +12,7 @@ export function AndroidStackToolbar({
   name,
   onBack,
 }: {
-  options: UIKitStackOptions
+  options: ComponentProps<typeof UIKitStack>['descriptors'][string]['options']
   name: string
   onBack?: () => void
 }) {

@@ -1,5 +1,6 @@
 import { value, type Value } from '@one/runtime/value/client'
 import { sharedSources, type SharedValue } from '@one/runtime/value/reanimated-source'
+import { useEffect, useState } from 'react'
 import {
   animationDefinition,
   compileAnimation,
@@ -132,4 +133,10 @@ export function makeMutable<T>(initial: T): SharedValue<T> {
 }
 export function numericSource(source: Value<unknown>): source is Value<number> {
   return typeof source.get() === 'number'
+}
+
+export function useSharedValue<T>(initial: T): SharedValue<T> {
+  const [mutable] = useState(() => new Mutable(initial))
+  useEffect(() => () => mutable.dispose(), [mutable])
+  return mutable
 }

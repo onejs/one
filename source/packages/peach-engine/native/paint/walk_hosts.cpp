@@ -1077,6 +1077,13 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_host_ledger() {
     SkGraphics::SetFontCacheCountLimit(512);
 #endif
 
+#ifdef __EMSCRIPTEN__
+// skia's legacy N32 blitters compute source-over as dst * (256 - a) >> 8, a level below the gpu
+// and ios; wasm has no 8-bit raster pipeline, so the pipeline blitter blends in float at no cost
+extern bool gSkForceRasterPipelineBlitter;
+[[maybe_unused]] const bool rasterBlendsInFloat = gSkForceRasterPipelineBlitter = true;
+#endif
+
 // a new frame's promotion budget
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_host_frame() {
   PEACH_HOST_FRAME_SCOPE;

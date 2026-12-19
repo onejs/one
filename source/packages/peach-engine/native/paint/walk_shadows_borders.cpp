@@ -778,7 +778,7 @@ void paintShadows(SkCanvas* canvas, int damageId, int slot, int kind, double x, 
             peach_box_layer_shadow(canvas, op.color[0], op.color[1], op.color[2], alpha, shape,
                                    op.sigma / divisor, x * s, y * s, w * s, h * s, radii[0] * s,
                                    radii[1] * s, radii[2] * s, radii[3] * s, op.offsetX * s,
-                                   op.offsetY * s, motion > 0 ? 1 : 0);
+                                   op.offsetY * s, motion > 0 ? 1 : 0, s);
             if (s != 1) canvas->restore();
             continue;
         }

@@ -287,7 +287,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachAccessibility_read
   peach_accessibility_record record{};
   if (peach_accessibility_read(core, node, &record) != PEACH_OK) return nullptr;
   const auto type = env->FindClass("dev/peach/core/PeachAccessibility$Description");
-  const auto init = env->GetMethodID(type, "<init>", "(II[[B[F[J[II)V");
+  const auto init = env->GetMethodID(type, "<init>", "(II[[B[F[J[IIZ)V");
   const auto byteArray = env->FindClass("[B");
   const auto fields = env->NewObjectArray(5 + 2 * record.action_count, byteArray, nullptr);
   env->DeleteLocalRef(byteArray);
@@ -350,9 +350,11 @@ extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachAccessibility_read
         static_cast<jint>(record.column_index)};
     env->SetIntArrayRegion(grid, 0, 4, values);
   }
+  const peach_core_impl::SurfaceScope scope(core, static_cast<peach_node>(node));
+  const jboolean focused = scope && core->active->focus.handle == static_cast<peach_node>(node);
   const auto result = env->ExceptionCheck() || !grid ? nullptr :
       env->NewObject(type, init, static_cast<jint>(record.flags), static_cast<jint>(record.role), fields, range,
-          labels, grid, scrollRoom(core, node));
+          labels, grid, scrollRoom(core, node), focused);
   if (grid) env->DeleteLocalRef(grid);
   if (range) env->DeleteLocalRef(range);
   if (labels) env->DeleteLocalRef(labels);
@@ -373,6 +375,12 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachAccessibility_per
         action == -6 ? 1 : -1);
   }
   return peach_accessibility_perform(core, node, action) == PEACH_OK;
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachDrawnAccessibility_focus(
+    JNIEnv*, jclass, jlong core, jint surface) {
+  return static_cast<jlong>(peach_focus_current(reinterpret_cast<peach_core*>(core),
+      static_cast<peach_surface>(surface), nullptr));
 }
 
 extern "C" JNIEXPORT jlongArray JNICALL Java_dev_peach_core_PeachDrawnAccessibility_read(

@@ -345,6 +345,8 @@ struct Runtime {
   // the activity's views, so an activity that replaces a destroyed one receives them again
   std::map<std::pair<peach_node, std::string>, std::vector<JSValueRef>> configurations;
   std::optional<bool> statusBarHidden, statusBarDarkContent;
+  // the visible stack screen's statusBarHidden, which wins over the app's own while it is set
+  std::optional<bool> routeStatusBarHidden;
   bool preparingDrawn = false;
   wgpu::Device readyDrawnDevice;
   peach_surface drawnSurface = 0;
@@ -525,8 +527,8 @@ struct Runtime {
 
   void applyStatusBar() {
     if (!activity) return;
-    if (statusBarHidden)
-      env->CallVoidMethod(activity, statusBar, JNI_TRUE, static_cast<jboolean>(*statusBarHidden));
+    if (const auto hidden = routeStatusBarHidden ? routeStatusBarHidden : statusBarHidden)
+      env->CallVoidMethod(activity, statusBar, JNI_TRUE, static_cast<jboolean>(*hidden));
     if (statusBarDarkContent)
       env->CallVoidMethod(activity, statusBar, JNI_FALSE, static_cast<jboolean>(*statusBarDarkContent));
   }
@@ -1673,6 +1675,16 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     }
     return result;
   }
+  if (op == "routeStatusBarHidden") {
+    const auto value = arg(1);
+    routeStatusBarHidden = JSValueIsBoolean(context, value)
+        ? std::optional<bool>(JSValueToBoolean(context, value)) : std::nullopt;
+    // a screen that stops overriding hands the bar back to the app, which shows it unless it hid it
+    if (!routeStatusBarHidden && !statusBarHidden && activity)
+      env->CallVoidMethod(activity, statusBar, JNI_TRUE, JNI_FALSE);
+    applyStatusBar();
+    return result;
+  }
   if (op == "statusBarHidden" || op == "statusBarDarkContent") {
     (op == "statusBarHidden" ? statusBarHidden : statusBarDarkContent) = JSValueToBoolean(context, arg(1));
     applyStatusBar();
@@ -2616,6 +2628,15 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
                                            : peach_node_frame(core, node(1), &frame);
     result = rect(frame);
   } else if (code == PeachCoreOp::hitTest) return text(context, std::to_string(peach_mount_hit_test_in_root(core, surface, node(3), value(1), value(2))));
+  else if (code == PeachCoreOp::accessibilityName) {
+    const auto read = [&](auto property) {
+      std::string value(property(core, node(1), nullptr, 0), '\0');
+      if (!value.empty()) property(core, node(1), value.data(), value.size());
+      return text(context, value);
+    };
+    const JSValueRef name[]{read(peach_accessibility_label), read(peach_accessibility_description)};
+    result = JSObjectMakeArray(context, 2, name, error);
+  }
   else if (op == "scrollAnchor") {
     const double index = value(3), threshold = value(4);
     if (!(index >= 0 && index <= UINT32_MAX && index == std::floor(index)) || !std::isfinite(threshold))
@@ -2623,7 +2644,11 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     else status = peach_mount_scroll_anchor(core, node(1), node(2), static_cast<uint32_t>(index), threshold);
   }
   else if (code == PeachCoreOp::setScrollOffset) status = peach_core_scroll_to(core, node(1), value(2), value(3), value(4));
-  else if (code == PeachCoreOp::setFocus) {
+  else if (code == PeachCoreOp::motion) {
+    const auto input = bytes(2);
+    const peach::MotionRecord kernel(input.data(), input.size());
+    status = kernel.bind(core, node(1), value(3), node(4), value(5));
+  } else if (code == PeachCoreOp::setFocus) {
     const peach_focus_record record{static_cast<uint32_t>(value(2)), static_cast<int32_t>(value(3))};
     status = peach_txn_set_focus(transaction, node(1), &record);
   } else if (code == PeachCoreOp::setFocusClient) {

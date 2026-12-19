@@ -39,7 +39,30 @@ type LayoutValues = {
   targetHeight: number
 }
 export type LayoutAnimationFunction = (values: Partial<LayoutValues>) => LayoutAnimation
-export type LayoutAnimationBuilder = LayoutPreset | LayoutAnimationFunction
+export type LayoutAnimationBuilder =
+  | { build(): LayoutAnimationFunction }
+  | LayoutAnimationFunction
+export { Keyframe } from 'react-native-reanimated/src/layoutReanimation/animationBuilder/Keyframe'
+export {
+  FadeIn,
+  FadeOut,
+  FadeInUp,
+  FadeOutUp,
+  FadeInDown,
+  FadeOutDown,
+} from 'react-native-reanimated/src/layoutReanimation/defaultAnimations/Fade'
+export {
+  ZoomIn,
+  ZoomOut,
+} from 'react-native-reanimated/src/layoutReanimation/defaultAnimations/Zoom'
+export {
+  SlideInLeft,
+  SlideOutLeft,
+  SlideInRight,
+  SlideOutRight,
+  SlideInDown,
+  SlideOutDown,
+} from 'react-native-reanimated/src/layoutReanimation/defaultAnimations/Slide'
 
 type PhysicsSpringConfig = {
   mass?: number
@@ -55,7 +78,7 @@ class LayoutPreset {
   private callback?: (finished: boolean) => void
   constructor(
     private readonly entering: boolean,
-    private readonly effect: 'fade' | 'fade-down' | 'flip-y' | 'linear',
+    private readonly effect: 'flip-y' | 'linear',
   ) {}
   duration(ms: number): LayoutPreset {
     const next = this.copy()
@@ -135,40 +158,20 @@ class LayoutPreset {
           callback: this.callback,
         }
       }
-      if (this.effect === 'flip-y') {
-        const edgeOn = Math.PI / 2
-        const perspective = { perspective: 500 }
-        return {
-          initialValues: {
-            transform: [perspective, { rotateY: this.entering ? edgeOn : 0 }],
-          },
-          animations: {
-            transform: [perspective, { rotateY: animate(this.entering ? 0 : edgeOn) }],
-          },
-          callback: this.callback,
-        }
-      }
-      const down = this.effect === 'fade-down'
+      const edgeOn = Math.PI / 2
+      const perspective = { perspective: 500 }
       return {
         initialValues: {
-          opacity: this.entering ? 0 : 1,
-          ...(down ? { transform: [{ translateY: this.entering ? 25 : 0 }] } : {}),
+          transform: [perspective, { rotateY: this.entering ? edgeOn : 0 }],
         },
         animations: {
-          opacity: animate(this.entering ? 1 : 0),
-          ...(down
-            ? { transform: [{ translateY: animate(this.entering ? 0 : 25) }] }
-            : {}),
+          transform: [perspective, { rotateY: animate(this.entering ? 0 : edgeOn) }],
         },
         callback: this.callback,
       }
     }
   }
 }
-export const FadeIn = new LayoutPreset(true, 'fade')
-export const FadeOut = new LayoutPreset(false, 'fade')
-export const FadeInDown = new LayoutPreset(true, 'fade-down')
-export const FadeOutDown = new LayoutPreset(false, 'fade-down')
 export const FlipInEasyY = new LayoutPreset(true, 'flip-y')
 export const FlipOutEasyY = new LayoutPreset(false, 'flip-y')
 export const LinearTransition = new LayoutPreset(true, 'linear')
@@ -186,7 +189,7 @@ export function runLayoutTransition(
   previous: PeachRect,
   target: PeachRect,
 ) {
-  const definition = (builder instanceof LayoutPreset ? builder.build() : builder)({
+  const definition = ('build' in builder ? builder.build() : builder)({
     currentOriginX: previous.x,
     currentOriginY: previous.y,
     currentWidth: previous.width,
@@ -321,8 +324,11 @@ export function runLayoutAnimation(
   completed?: () => void,
   frame = measureCoreNode(host),
 ): () => void {
+  const { window } = __peachCall('deviceMetrics')
   const values = frame
     ? {
+        windowWidth: window.width,
+        windowHeight: window.height,
         currentOriginX: frame.x,
         currentOriginY: frame.y,
         currentWidth: frame.width,
@@ -337,7 +343,7 @@ export function runLayoutAnimation(
         targetGlobalOriginY: frame.pageY,
       }
     : {}
-  const definition = (builder instanceof LayoutPreset ? builder.build() : builder)(values)
+  const definition = ('build' in builder ? builder.build() : builder)(values)
   const initialTransform = definition.initialValues.transform
   const perspective: unknown =
     Array.isArray(initialTransform) && initialTransform[0]
@@ -362,12 +368,17 @@ export function runLayoutAnimation(
   let finished = false
   let duration = 0
   const start = Date.now()
-  const play = (property: MotionProperty, initial: number, token: unknown) => {
+  const play = (
+    property: MotionProperty,
+    initial: number,
+    token: unknown,
+    origin = 0,
+  ) => {
     const animation = animationDefinition(token)
     if (!animation || !kernelAnimation(animation))
       throw new Error('layout animation requires a numeric animation')
-    const compiled = compileAnimation(animation, initial, start)
-    const source = value(initial)
+    const compiled = compileAnimation(animation, initial, start, origin)
+    const source = value(initial - origin)
     source.animate(compiled.kernel, compiled.output)
     settle.push(() => {
       source.stopAnimation()
@@ -411,6 +422,16 @@ export function runLayoutAnimation(
       const initial: unknown = Reflect.get(definition.initialValues, key)
       if (typeof initial !== 'number')
         throw new Error(`layout motion requires numeric ${key}`)
+      if (frame && (key === 'originX' || key === 'originY')) {
+        const horizontal = key === 'originX'
+        play(
+          horizontal ? MotionProperty.layoutX : MotionProperty.layoutY,
+          initial,
+          token,
+          horizontal ? frame.x : frame.y,
+        )
+        continue
+      }
       const property = properties[key]?.[0]
       if (!property) throw new Error(`unsupported layout motion property ${key}`)
       play(property, initial, token)

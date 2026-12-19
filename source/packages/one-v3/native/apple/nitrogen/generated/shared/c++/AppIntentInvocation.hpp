@@ -43,10 +43,11 @@ namespace margelo::nitro::one {
     std::string executionId     SWIFT_PRIVATE;
     std::string identifier     SWIFT_PRIVATE;
     std::optional<std::string> text     SWIFT_PRIVATE;
+    double deadline     SWIFT_PRIVATE;
 
   public:
     AppIntentInvocation() = default;
-    explicit AppIntentInvocation(std::string executionId, std::string identifier, std::optional<std::string> text): executionId(executionId), identifier(identifier), text(text) {}
+    explicit AppIntentInvocation(std::string executionId, std::string identifier, std::optional<std::string> text, double deadline): executionId(executionId), identifier(identifier), text(text), deadline(deadline) {}
 
   public:
     friend bool operator==(const AppIntentInvocation& lhs, const AppIntentInvocation& rhs) = default;
@@ -64,7 +65,8 @@ namespace margelo::nitro {
       return margelo::nitro::one::AppIntentInvocation(
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionId"))),
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "identifier"))),
-        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "text")))
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "text"))),
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "deadline")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::one::AppIntentInvocation& arg) {
@@ -72,6 +74,7 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "executionId"), JSIConverter<std::string>::toJSI(runtime, arg.executionId));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "identifier"), JSIConverter<std::string>::toJSI(runtime, arg.identifier));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "text"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.text));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "deadline"), JSIConverter<double>::toJSI(runtime, arg.deadline));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -85,6 +88,7 @@ namespace margelo::nitro {
       if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionId")))) return false;
       if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "identifier")))) return false;
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "text")))) return false;
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "deadline")))) return false;
       return true;
     }
   };

@@ -88,11 +88,12 @@ if (Object.hasOwn(hostModules, 'AppState') && process.env.VXRN_PLATFORM === 'ios
   appleAppState.subscribe((state) =>
     RCTDeviceEventEmitter.emit('appStateDidChange', { app_state: state }),
   )
+const linkedModule = Reflect.get(globalThis, '__turboModuleProxy')
 export const NativeModules = new Proxy(globalThis.nativeModuleProxy, {
   get(target, name) {
-    return Object.hasOwn(hostModules, name)
-      ? Reflect.get(hostModules, name)
-      : Reflect.get(target, name)
+    if (Object.hasOwn(hostModules, name)) return Reflect.get(hostModules, name)
+    const value = Reflect.get(target, name)
+    return value ?? (typeof name === 'string' ? linkedModule?.(name) : undefined)
   },
   ownKeys: (target) => [
     ...new Set([...Reflect.ownKeys(target), ...Reflect.ownKeys(hostModules)]),
