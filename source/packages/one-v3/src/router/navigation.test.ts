@@ -55,18 +55,24 @@ const manifest = createRouteManifest([
   './d.tsx',
 ])
 
-function reloadedNavigation() {
-  state = reloaded
+// what webMount does when the page loads, with the entries initialRouteName seeds
+function load(seeded: string[] = []) {
   const navigation = new Navigation(
     manifest,
     currentHref(),
     historyEntry(window.history.state),
   )
+  navigation.seedBackStack(seeded.map((href) => navigation.resolve(href)!))
   connectBrowserHistory(navigation[sessionKey], (run) => run(navigation), {
     retain: () => () => {},
   } as never)
   calls.length = 0
   return navigation
+}
+
+function reloadedNavigation() {
+  state = reloaded
+  return load()
 }
 
 beforeEach(() => {
@@ -101,4 +107,21 @@ test('back does not return to an entry clearHistory dropped', async () => {
   calls.length = 0
   navigation.back()
   expect(calls).toEqual([])
+})
+
+test('dismissAll after a reload does not count entries the browser never held', async () => {
+  state = null
+  const navigation = load(['/a'])
+  await navigation.push('/d')
+  load().dismissAll()
+  expect(calls).toEqual(['go -1'])
+})
+
+test('a reload after clearHistory does not count the seeded entries it dropped', async () => {
+  state = null
+  const navigation = load(['/a'])
+  navigation.clearHistory()
+  await navigation.push('/d')
+  load().dismissAll()
+  expect(calls).toEqual(['go -1'])
 })
