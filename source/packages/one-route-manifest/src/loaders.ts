@@ -81,8 +81,8 @@ export function loaderRequestPath({
   const stem = encodeReservedFilenameChars(
     new URL(pathname, 'http://one.local').pathname.replace(/^\/|\/$/g, ''),
   )
-    // escape '%' so parseLoaderRequest never reads a path's own %3D as a proxied '='
-    .replaceAll('%', '=25')
+    // escape a path's own %3D, which parseLoaderRequest would read as a proxied '='
+    .replace(/%(?=3d)/gi, '=25')
     .replaceAll('_', '=5f')
     .replaceAll('/', '=2f')
   const token = refetch === undefined ? '' : `_refetch_${refetch}_`
