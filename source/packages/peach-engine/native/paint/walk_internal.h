@@ -2188,6 +2188,8 @@ peach_glass::Key glassKey(const Walk& walk, int slot, double x, double y, double
 sk_sp<SkImageFilter> contentShadowFilter(int slot, double& reach);
 constexpr double kLittleGlowReach = 4;
 const SkGradient& littleGlowProfile();
+// canvas rim shadow masks kept, one per artboard size (walk_shadows_borders.cpp)
+constexpr size_t kRimShadowImages = 8;
 void paintShadows(SkCanvas* canvas, int damageId, int slot, int kind, double x, double y, double w,
                   double h, const double* radii, double opacity, double rootScale,
                   double motionMs = -1, bool glass = false);

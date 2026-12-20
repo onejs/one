@@ -46,6 +46,9 @@ const keywordMediaValues: Record<
 function parseSimpleMediaQuery(
   query: string,
 ): { media: string; code: readonly QueryInstruction[] } | undefined {
+  // an empty media query list matches all media
+  if (/^[ \t\n\f\r]*$/.test(query))
+    return { media: '', code: [instruction(QueryFeature.True)] }
   const lengthMatch = simpleLengthMedia.exec(query)
   if (lengthMatch) {
     const rawName = lengthMatch[1]!.toLowerCase()

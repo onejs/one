@@ -1,7 +1,6 @@
 #include "numeric_text.h"
 
 #include "../pointer_lane.h"
-#include "../scene_table.h"
 #include "../text/attributed_paragraph.h"
 #include "../text/grapheme_boundaries.h"
 #include "modules/skparagraph/include/Paragraph.h"
@@ -16,7 +15,6 @@
 #include <unordered_set>
 
 extern "C" int peach_scene_node_valid(uint64_t node);
-extern "C" uintptr_t peach_scene_slots_lanes(int);
 
 namespace peach_numeric_text {
 namespace {
@@ -202,16 +200,15 @@ void retire(int slot) {
 bool hasAny() { return !states.empty() || !active.empty(); }
 
 double operation(uint64_t node, int operation, double* data) {
-    // the frame's tick: data[0] is the animation time. the tags of the texts
+    // the frame's tick: data[0] is the animation time. the slots of the texts
     // mid transition come back, their count at data[0], and a finished one
     // is listed once more so its settled text paints
     if (operation == 10) {
-        static std::vector<int32_t> tags;
-        tags.clear();
+        static std::vector<int32_t> slots;
+        slots.clear();
         const double now = data[0];
         frameTime = now;
         frameRevision++;
-        const auto* integers = reinterpret_cast<const int32_t*>(peach_scene_slots_lanes(1));
         for (auto at = states.begin(); at != states.end();) {
             if (!peach_scene_node_valid(at->second.node)) {
                 active.erase(at->first);
@@ -224,12 +221,12 @@ double operation(uint64_t node, int operation, double* data) {
                     state.paint.reset();
                     active.erase(at->first);
                 }
-                tags.push_back(integers[at->first * peach_scene::kI32Stride + peach_scene::kTag]);
+                slots.push_back(at->first);
             }
             ++at;
         }
-        data[0] = static_cast<double>(tags.size());
-        return static_cast<double>(reinterpret_cast<uintptr_t>(tags.data()));
+        data[0] = static_cast<double>(slots.size());
+        return static_cast<double>(reinterpret_cast<uintptr_t>(slots.data()));
     }
     if (operation == 11) return static_cast<double>(active.size());
     if (!peach_scene_node_valid(node)) return 0;

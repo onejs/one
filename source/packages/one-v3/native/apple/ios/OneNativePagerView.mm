@@ -154,6 +154,7 @@
   CGFloat logical = MIN(MAX(0, [self physicalPage:physical]), (CGFloat)_pages.count - 1);
   NSInteger position = floor(logical);
   [self emitScroll:position offset:logical - position];
+  if (scrollView.dragging || scrollView.decelerating) [self selectPage:llround(logical)];
 }
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView { [self state:@"dragging"]; }
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {

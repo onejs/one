@@ -102,7 +102,12 @@ export async function parallelLimit<T>(
 }
 // a compile whose argv and every file its last depfile named still hash the same
 // restores that compile's object; anything else compiles and records anew.
-function restoreCachedObject(args: string[], cwd: string, cache: string) {
+function prepareCompile(
+  args: string[],
+  cwd: string,
+  cache: string,
+  inputSha = contentSha,
+) {
   const output = resolve(cwd, args[args.indexOf('-o') + 1])
   const entry = join(cache, sha(output))
   const key = sha(JSON.stringify([cwd, args]))
@@ -112,13 +117,25 @@ function restoreCachedObject(args: string[], cwd: string, cache: string) {
     )
     if (
       record.key === key &&
-      Object.entries(record.inputs).every(([path, digest]) => contentSha(path) === digest)
+      Object.entries(record.inputs).every(([path, digest]) => inputSha(path) === digest)
     ) {
       copyFileSync(entry + '.o', output)
-      return { hit: true as const, output, entry, key }
+      return
     }
   }
-  return { hit: false as const, output, entry, key }
+  mkdirSync(cache, { recursive: true })
+  const depfile = entry + '.d'
+  return {
+    command: [...args, '-MD', '-MF', depfile],
+    record() {
+      const inputs = depfilePaths(depfile, cwd)
+      copyFileSync(output, entry + '.o')
+      writeJson(entry + '.json', {
+        key,
+        inputs: Object.fromEntries(inputs.map((path) => [path, inputSha(path)])),
+      })
+    },
+  }
 }
 export function depfilePaths(depfile: string, cwd: string): string[] {
   return read(depfile)
@@ -129,27 +146,28 @@ export function depfilePaths(depfile: string, cwd: string): string[] {
     .filter(Boolean)
     .map((path) => resolve(cwd, path.replaceAll('\\ ', ' ')))
 }
-function recordCachedObject(output: string, entry: string, key: string, cwd: string) {
-  const inputs = depfilePaths(entry + '.d', cwd)
-  copyFileSync(output, entry + '.o')
-  writeJson(entry + '.json', {
-    key,
-    inputs: Object.fromEntries(inputs.map((path) => [path, contentSha(path)])),
-  })
-}
 export function compileOnce(args: string[], cwd: string, cache: string) {
-  const state = restoreCachedObject(args, cwd, cache)
-  if (state.hit) return
-  mkdirSync(cache, { recursive: true })
-  run([...args, '-MD', '-MF', state.entry + '.d'], cwd)
-  recordCachedObject(state.output, state.entry, state.key, cwd)
+  const step = prepareCompile(args, cwd, cache)
+  if (!step) return
+  run(step.command, cwd)
+  step.record()
 }
-export async function compileOnceAsync(args: string[], cwd: string, cache: string) {
-  const state = restoreCachedObject(args, cwd, cache)
-  if (state.hit) return
-  mkdirSync(cache, { recursive: true })
-  await runAsync([...args, '-MD', '-MF', state.entry + '.d'], cwd)
-  recordCachedObject(state.output, state.entry, state.key, cwd)
+// parallel translation units share inputs. generated headers can change between batches.
+export function compileBatch(out: string, cache: string) {
+  const digests = new Map<string, string>()
+  const inputSha = (path: string) => {
+    const known = digests.get(path)
+    if (known) return known
+    const digest = contentSha(path)
+    if (digest) digests.set(path, digest)
+    return digest
+  }
+  return async (args: string[], cwd = out) => {
+    const step = prepareCompile(args, cwd, cache, inputSha)
+    if (!step) return
+    await runAsync(step.command, cwd)
+    step.record()
+  }
 }
 export function files(root: string): string[] {
   return readdirSync(root, { withFileTypes: true })

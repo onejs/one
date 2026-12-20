@@ -201,6 +201,9 @@ struct Surface {
   std::optional<LayoutBatch> layoutBatch;
   uint64_t transactionGeneration = 0;
   uint64_t mountAppearanceGeneration = 0;
+#if defined(__ANDROID__)
+  double nativeScrollGeneration = 0;
+#endif
   std::vector<int32_t> nativeScrollNodes;
 #if defined(__APPLE__)
   uint32_t hiddenActivityRoots = 0;
@@ -377,6 +380,8 @@ void intersectionsDestroy(peach_core* core);
 bool domTextSize(peach_core* core, int slot, double width, double* out);
 peach_rect projectNodeBox(peach_core* core, int slot, peach_rect box);
 bool live(peach_core* core, int slot);
+// css direction inherits: the nearest ancestor that sets it decides
+bool rightToLeft(peach_core* core, int slot);
 uint64_t livenessRevision(peach_core* core);
 int capacity(peach_core* core);
 int surfaceSlot(peach_core* core, peach_node handle);

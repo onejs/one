@@ -7,11 +7,13 @@ import {
   type NativeAccessibilityProps,
 } from '@one/runtime/native/accessibility'
 import { nativeRef } from '@one/runtime/native/ref'
+import { nativeLayoutEvent } from '@one/runtime/native/view-host'
 import { Image, type PeachInstance } from '@one/runtime/web/react-client'
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { convertObjectFitToResizeMode } from 'react-native/Libraries/Image/ImageUtils'
 import resolveAssetSource from 'react-native/Libraries/Image/resolveAssetSource'
 import type { StyleProp } from '../../../one-v3/src/style/nativeStyleTypes'
+import type { ViewProps } from '@one/runtime/native/view-props'
 
 type ImageStyle = {
   objectFit?: Parameters<typeof convertObjectFitToResizeMode>[0]
@@ -36,6 +38,7 @@ function imageSources(source: ImageViewProps['source']): readonly ImageSource[] 
 
 // RCTImageView's props as Image.ios.js passes them
 type ImageViewProps = NativeAccessibilityProps & {
+  onLayout?: ViewProps['onLayout']
   source?: readonly ImageSource[] | ImageSource | number
   style?: StyleProp<ImageStyle>
   resizeMode?: ImageStyle['resizeMode']
@@ -145,8 +148,12 @@ export const NativeImage = forwardRef<unknown, ImageViewProps>(
           },
         ]}
         onFrame={
-          sources.length > 1
-            ? (event) => setSize({ width: event.frame.width, height: event.frame.height })
+          sources.length > 1 || props.onLayout
+            ? ({ frame }) => {
+                if (sources.length > 1)
+                  setSize({ width: frame.width, height: frame.height })
+                props.onLayout?.(nativeLayoutEvent(ref.current, frame))
+              }
             : undefined
         }
         onLoad={

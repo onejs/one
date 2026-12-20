@@ -20,6 +20,8 @@ struct TextSelection {
     uint32_t pointer = 0, clicks = 1;
     double x = 0, y = 0, time = 0;
     bool touch = false, dragging = false, cancelledArena = false, extending = false;
+    // a drag's last point and its next autoscroll frame, infinite while no scroller moves
+    double lastX = 0, lastY = 0, scrollAt = std::numeric_limits<double>::infinity();
   };
   peach_text_point anchor{}, focus{};
   std::map<int, std::vector<std::pair<size_t, size_t>>> ranges;
@@ -56,6 +58,8 @@ class SelectionHost : public DomTree {
   virtual void invalidateTextPaint(int slot) = 0;
   virtual void selectionChanged() = 0;
   virtual bool copyText(std::string_view) = 0;
+  // a programmatic scroll of a scroll container, clamped to its range
+  virtual void scrollTo(int slot, double x, double y) = 0;
 };
 
 enum class TextPointer { Pass, Consume, Cancel };

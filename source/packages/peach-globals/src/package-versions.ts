@@ -80,6 +80,57 @@ export function insertPackageVersionsFooter(
   return insertBundleGlobalFooter(source, FOOTER, readPackageVersions(versions))
 }
 
+// boot stops before evaluation when the app's native packages cannot load,
+// instead of failing later on a misleading module import. each message is
+// plain text for a CLI and crosses worker and frame boundaries as text, so
+// viewers read the failure back from it.
+export type NativeBootFailure =
+  // no producer recorded the install, so no image can be selected
+  | { kind: 'unrecorded'; packages: string[] }
+  // no published image holds these name@version entries for this runtime
+  | { kind: 'unpublished'; packages: string[]; queued: boolean }
+  | { kind: 'incompatible'; packages: string[]; reason: string }
+
+const NATIVE_BOOT_FAILURES = [
+  [
+    'unrecorded',
+    'the bundle does not record the installed versions of its native packages: ',
+  ],
+  [
+    'queued',
+    'no published native image holds these packages for this runtime; queued to build: ',
+  ],
+  ['unpublished', 'no published native image holds these packages for this runtime: '],
+  ['incompatible', 'these native packages cannot load on this runtime: '],
+] as const
+
+export function nativeBootFailureError(failure: NativeBootFailure): Error {
+  const key = failure.kind === 'unpublished' && failure.queued ? 'queued' : failure.kind
+  const prefix = NATIVE_BOOT_FAILURES.find(([kind]) => kind === key)![1]
+  const reason = failure.kind === 'incompatible' ? `; ${failure.reason}` : ''
+  return new Error(`${prefix}${failure.packages.join(', ')}${reason}`)
+}
+
+export function readNativeBootFailure(message: string): NativeBootFailure | null {
+  for (const [key, prefix] of NATIVE_BOOT_FAILURES) {
+    const at = message.indexOf(prefix)
+    if (at < 0) continue
+    const rest = message.slice(at + prefix.length).split('\n')[0]!
+    if (key === 'incompatible') {
+      const split = rest.indexOf('; ')
+      return {
+        kind: 'incompatible',
+        packages: rest.slice(0, split).split(', '),
+        reason: rest.slice(split + 2),
+      }
+    }
+    const packages = rest.split(', ').filter(Boolean)
+    if (key === 'unrecorded') return { kind: 'unrecorded', packages }
+    return { kind: 'unpublished', packages, queued: key === 'queued' }
+  }
+  return null
+}
+
 export function detachPackageVersionsFooter(source: string): {
   source: string
   versions: PackageVersions | null

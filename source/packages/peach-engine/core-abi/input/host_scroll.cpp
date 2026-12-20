@@ -440,8 +440,11 @@ static void scrollLayoutChanged(peach_core* core, CssScroll& state, bool demand,
   const auto content = cssContentSize(core, slot,
       cssAbsoluteContainingBlock(slot, cssPosition(core, slot)), padding[0], padding[1], false,
       std::max(0.0, d[kWidth] - insets[1] - insets[3]));
+  // a right-to-left scroller rests at its right edge and scrolls to the overflow past its left
+  // edge, so scrollLeft runs negative toward the start
+  const bool rtl = xScroll && rightToLeft(core, slot);
   const std::array<double, 2> extent{
-    xScroll ? content.right + d[kBorderWidths + 1] : d[kWidth],
+    !xScroll ? d[kWidth] : rtl ? d[kWidth] - content.left : content.right + d[kBorderWidths + 1],
     yScroll ? content.bottom + d[kBorderWidths + 2] : d[kHeight],
   };
   if ((!demand || !lazyHidden) && (state.content != extent || state.userAxes != axes || !state.programAxes)) {
@@ -478,8 +481,9 @@ static void scrollLayoutChanged(peach_core* core, CssScroll& state, bool demand,
   // the host's bounce runs past the content until it settles, so a layout pass during its drag
   // or momentum keeps that overscroll instead of snapping it to the edge.
   const bool moving = state.hostMoving;
-  const double x = std::clamp(state.savedX, moving ? std::min(0.0, d[kScrollX]) : 0.0,
-                              moving ? std::max(maxX, d[kScrollX]) : maxX);
+  const double lowX = rtl ? -maxX : 0, highX = rtl ? 0 : maxX;
+  const double x = std::clamp(state.savedX, moving ? std::min(lowX, d[kScrollX]) : lowX,
+                              moving ? std::max(highX, d[kScrollX]) : highX);
   const double y = std::clamp(state.savedY, moving ? std::min(0.0, d[kScrollY]) : 0.0,
                               moving ? std::max(maxY, d[kScrollY]) : maxY);
   state.programAxes = programAxes;

@@ -591,12 +591,12 @@ export class Value<T> {
     if (this.compute && (this.dirty || !this.active)) this.evaluate()
     return this.current
   }
-  set(next: T): void {
+  set(next: T, forceUpdate = false): void {
     if (this.animation || this.expr) this.stopAnimation()
     if (this.compute || this.existing)
       throw new Error('a derived or platform value is read-only')
     if (this.nativeCore) this.get()
-    if (!Object.is(this.current, next)) this.write(next)
+    if (forceUpdate || !Object.is(this.current, next)) this.write(next)
   }
   private write(next: T | number): void {
     batchExprMemo?.clear()

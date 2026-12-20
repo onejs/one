@@ -611,9 +611,11 @@ export const macOS = Object.freeze({ ${Object.keys(desktopControls).join(', ')} 
       : undefined
   const staticTemplates =
     (styles && plain) || (platform === 'macos' && nativeOptions?.reactNative !== true)
+  // the app's export conditions apply to native builds as they do to the web build
+  const conditions = [...(plain ? ['one-native'] : []), ...(oneOptions?.bun?.conditions ?? [])]
   return {
     bunPlugins: oneOptions?.bun?.plugins,
-    conditions: plain ? ['one-native'] : undefined,
+    conditions: conditions.length ? conditions : undefined,
     define: {
       ...Object.fromEntries(
         Object.entries(environment).map(([key, value]) => [

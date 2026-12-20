@@ -1195,12 +1195,13 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
             hitRoot = [(id<PeachHitView>)view peachNode];
             if (hitRoot) break;
           }
-          if ([view isKindOfClass:UINavigationBar.class]) {
+          if ([view isKindOfClass:UINavigationBar.class] || [view isKindOfClass:UITabBar.class]) {
             nativeBar = true;
             break;
           }
         }
-        // native bar chrome owns this contact; a page tap would blur its focused field.
+        // native bar chrome owns this contact; a page hit would blur its focused field or
+        // click the content under the bar, which can be a paused screen.
         if (!nativeBar)
           hit = peach_mount_hit_test_in_root(self.runtime.core, self.runtime.surface, hitRoot, x, y);
         UIView* host = [self.runtime.mount hitViewForNode:hit];

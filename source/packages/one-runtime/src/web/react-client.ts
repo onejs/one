@@ -68,6 +68,11 @@ import {
   transferRegistrations,
 } from '../core/web/dom-mutations'
 import {
+  domControlName,
+  forgetDOMControlName,
+  renamedDOMControls,
+} from '../core/web/dom-name'
+import {
   deliverResizeObservations,
   markResizeCommit,
   markResizeTarget,
@@ -238,7 +243,6 @@ import {
   isCheckable,
   isTextInput,
   releaseDOMInput,
-  renamedDOMInputs,
   writeDOMInput,
   reviseDOMInputFocus,
   reviseDOMInputSelection,
@@ -4738,6 +4742,7 @@ function releaseInstance(
     instance.presentation = undefined
   }
   if (instance.dom?.tag === 'style') container.stylesheetDirty = true
+  forgetDOMControlName(instance)
   if (instance.dom?.tag === 'select') releaseDOMSelect(instance)
   if (isDOMInput(instance.dom?.tag)) releaseDOMInput(instance)
   if (instance.valueBindings) {
@@ -5447,7 +5452,7 @@ function flushCoreCommit(container: Container) {
       container.dirtyContainerHosts.delete(instance)
       writeContainerHost(container, instance)
     }
-    for (const instance of renamedDOMInputs(container))
+    for (const instance of renamedDOMControls(container))
       container.domControls.add(instance)
     for (const instance of container.domControls) {
       const change = () => dispatchDOMValue(instance)
@@ -5455,7 +5460,10 @@ function flushCoreCommit(container: Container) {
         if (commitDOMChecked(instance)) uncheckRadioGroup(instance)
         configureDOMInput(instance)
       } else if (instance.dom?.tag === 'progress')
-        container.core.configureProgress?.(instance.node, domProgress(instance))
+        container.core.configureProgress?.(instance.node, {
+          ...domProgress(instance),
+          ...domControlName(instance),
+        })
       else if (instance.dom?.tag === 'details') commitDetails(instance)
       else if (instance.presentation) commitPresentation(instance)
       else commitDOMSelect(instance, change)

@@ -269,6 +269,14 @@ export function pathFromSVG(svg: string): WebPath | null {
     if (!Number.isFinite(value)) throw new SyntaxError('expected a number')
     return value
   }
+  // an arc flag is one character, so `a9 9 0 11-18 0` packs both flags into one token
+  const flag = () => {
+    const token = tokens[index]
+    if (token?.[0] !== '0' && token?.[0] !== '1') throw new SyntaxError('expected a flag')
+    if (token.length === 1) index++
+    else tokens[index] = token.slice(1)
+    return token[0] === '1'
+  }
   try {
     while (index < tokens.length) {
       if (/[a-z]/i.test(tokens[index]!)) command = tokens[index++]!
@@ -277,7 +285,8 @@ export function pathFromSVG(svg: string): WebPath | null {
       const relative = command !== command.toUpperCase()
       const dx = relative ? x : 0
       const dy = relative ? y : 0
-      if (index + argumentCounts[lower]! > tokens.length) return null
+      // packed arc flags make fewer tokens than arguments; read and flag reject a short arc
+      if (lower !== 'a' && index + argumentCounts[lower]! > tokens.length) return null
       if (lower === 'm') {
         x = read() + dx
         y = read() + dy
@@ -313,8 +322,8 @@ export function pathFromSVG(svg: string): WebPath | null {
         const rx = Math.abs(read())
         const ry = Math.abs(read())
         const rotation = read()
-        const large = read() !== 0
-        const sweep = read() !== 0
+        const large = flag()
+        const sweep = flag()
         const toX = read() + dx
         const toY = read() + dy
         arcTo(builder, x, y, rx, ry, rotation, large, sweep, toX, toY)

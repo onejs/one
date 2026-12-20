@@ -327,9 +327,13 @@ export async function uploadToR2Immutable(
   {
     bucket,
     cacheControl = 'public, max-age=31536000',
+    unpublished = false,
   }: {
     bucket?: string
     cacheControl?: string
+    // the key belongs to an entry whose completion marker is absent, so differing
+    // bytes are an interrupted writer's leftover that nothing serves yet
+    unpublished?: boolean
   } = {},
 ): Promise<string> {
   // try a conditional put directly for small payloads (1 RTT on the common new-key
@@ -372,10 +376,21 @@ export async function uploadToR2Immutable(
     existing.bytes[1] === 0x8b
       ? gunzipSync(existing.bytes)
       : existing.bytes
-  if (!existingDecoded.equals(expected))
+  if (!existingDecoded.equals(expected)) {
+    if (unpublished)
+      return uploadToR2(
+        key,
+        body,
+        contentType,
+        cacheControl,
+        false,
+        bucket,
+        contentEncoding,
+      )
     throw new R2ImmutableConflict(
       `${key} already holds different bytes: refusing to overwrite`,
     )
+  }
   if ((existing.contentEncoding ?? undefined) !== contentEncoding)
     return uploadToR2(
       key,

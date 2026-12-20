@@ -36,7 +36,9 @@ function checkHook(
     args.length !== hook.shell.argTypes.length ||
     args.some((type, i) => type !== hook.shell.argTypes[i])
   )
-    throw new TypeError(`Invalid TypeGPU signature for Scene.materials.${label}`)
+    throw new TypeError(
+      `Scene.materials.${label} takes (${args.map((type) => type.type).join(', ')}) and returns ${result.type}`,
+    )
 }
 
 function liquidMaterial(

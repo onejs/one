@@ -1507,6 +1507,11 @@ void scrolled(peach_core* core, int slot, double x, double y, double vx, double 
   paintChanged(core, slot);
   peach_scene_bounds_changed(slot);
   const double bounds = ++core->boundsGen;
+#if defined(__ANDROID__)
+  // the scroll view already applied this offset. any dependent changes stamp their own revisions.
+  if (native && core->table->slot(slot).kind == PEACH_NODE_SCROLL)
+    ++core->active->nativeScrollGeneration;
+#endif
   for (int current = slot; current >= 0; current = ints(core, current)[kParent]) {
     lanes(core, current)[kBoundsGen] = bounds;
     lanes(core, current)[kBoundedVersion] = -1;
@@ -1565,6 +1570,17 @@ peach_surface nodeSurface(peach_core* core, peach_node node) {
   const int slot = slotOf(core, node);
   return slot >= 0 ? core->table->slot(slot).surface : 0;
 }
+bool rightToLeft(peach_core* core, int slot) {
+  for (int at = slot; at >= 0; at = ints(core, at)[kParent]) {
+    const auto& style = core->cold[at].layout();
+    if (style.unit[peach_core_style::k_direction] != peach_core_style::kUnitNumber + 1) continue;
+    const auto direction = style.value[peach_core_style::k_direction];
+    if (direction == PEACH_ENUM_direction_rtl) return true;
+    if (direction == PEACH_ENUM_direction_ltr) return false;
+  }
+  return false;
+}
+
 bool live(peach_core* core, int slot) {
   return core && slot >= 0 && slot < capacity(core) && core->table->slot(slot).state == State::live;
 }
@@ -1666,15 +1682,7 @@ void applyLayout(peach_core* core) {
   auto& dirty = core->active->layoutDirty;
   const size_t dirtyCount = dirty.size();
   for (auto& [slot, padding] : core->scrollContentPadding) {
-    bool rtl = false;
-    for (int at = slot; at >= 0; at = ints(core, at)[kParent]) {
-      const auto& style = core->cold[at].layout();
-      const auto direction = style.value[peach_core_style::k_direction];
-      if (style.unit[peach_core_style::k_direction] != peach_core_style::kUnitNumber + 1) continue;
-      if (direction == PEACH_ENUM_direction_rtl) rtl = true;
-      else if (direction != PEACH_ENUM_direction_ltr) continue;
-      break;
-    }
+    const bool rtl = rightToLeft(core, slot);
     if (core->cold[slot].layoutDirty || padding.rtl != rtl) {
       if (!core->cold[slot].layoutDirty) dirty.push_back(slot);
       padding.rtl = rtl;
@@ -2000,7 +2008,8 @@ static std::unique_ptr<peach::input::PointerArena> makeInput(peach_core* core) {
 #endif
           [](void* user, int slot) {
             return (static_cast<peach_core*>(user)->cold[slot].observe & PEACH_CLOSURE_TOUCH_SLOP) != 0;
-          }, inputHitSlop});
+          }, inputHitSlop,
+          [](void* user, int slot) { return rightToLeft(static_cast<peach_core*>(user), slot); }});
 }
 
 extern "C" peach_status peach_core_create(const peach_host_services* services, peach_core** out) {

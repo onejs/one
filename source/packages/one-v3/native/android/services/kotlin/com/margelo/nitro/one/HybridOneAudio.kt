@@ -875,7 +875,10 @@ class HybridOneAudio : HybridOneAudioSpec(), PermissionListener {
         managed.paused = false
         if (current != null && managed.prepared) {
             applyPlayerRate(managed, current)
-            try { current.start() } catch (e: Exception) {
+            try {
+                current.start()
+                managed.error = null
+            } catch (e: Exception) {
                 throw OneNativeError(E_STATE, "Audio.playerPlay: the audio operation is not ready")
             }
         }
@@ -1037,7 +1040,10 @@ class HybridOneAudio : HybridOneAudioSpec(), PermissionListener {
                 managed.error = null
                 applyPlayerRate(managed, mp)
                 if (!managed.paused && !managed.ended) {
-                    try { mp.start() } catch (e: Exception) { }
+                    try { mp.start() } catch (e: Exception) {
+                        managed.error = e.message ?: "Audio playback could not start"
+                        managed.paused = true
+                    }
                     syncManaged(managed)
                 } else {
                     // a freshly prepared MediaPlayer can report isPlaying on

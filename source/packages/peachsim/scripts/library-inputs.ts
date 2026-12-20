@@ -150,7 +150,8 @@ export function contentHash(contents: Uint8Array | string): string {
   return createHash('sha256').update(contents).digest('hex')
 }
 
-export function libraryBuildEnvironmentDigest(): string {
+export function libraryBuildEnvironmentDigest(output: 'dist-lib' | 'dist-cli'): string {
+  if (output === 'dist-lib') return contentHash('')
   return contentHash(
     process.env.CONTRAST_POSTHOG_API_KEY || process.env.VITE_POSTHOG_API_KEY || '',
   )
@@ -316,6 +317,8 @@ const realRepositoryRoot = realpathSync.native(repositoryRoot)
 // build resolves sources. sibling source files still belong in the inventory.
 function isGeneratedRootEntry(entry: Dirent): boolean {
   const { name } = entry
+  // a linked worktree has a .git file where a standalone checkout has a directory.
+  if (name === '.git') return true
   if (/^\.dist-(?:lib|cli|web)-inputs\.json(?:\.tmp-\d+)?$/.test(name)) return true
   return (
     entry.isDirectory() &&

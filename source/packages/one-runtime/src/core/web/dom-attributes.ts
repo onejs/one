@@ -293,6 +293,10 @@ export abstract class ElementAttributes extends ElementGeometry {
     return this.dom ? this.hasAttribute('hidden') : undefined
   }
 
+  set hidden(value: boolean | undefined) {
+    this.toggleAttribute('hidden', Boolean(value))
+  }
+
   get inert() {
     return this.dom ? this.hasAttribute('inert') : undefined
   }

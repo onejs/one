@@ -993,9 +993,62 @@ type SurfacePair = {
 
 type SurfaceSlot = { pair: SurfacePair; index: number }
 
+export class SurfaceSlots extends WeakMap<Material, SurfaceSlot> {
+  private readonly byCode = new Map<string, SurfaceSlot>()
+
+  collect(ids: ReadonlySet<number>) {
+    const assets = []
+    // earlier batches already have immutable pipelines.
+    const open = new Map<Material['light'], SurfacePair>()
+    for (const id of ids) {
+      if (recordOf(id)?.kind !== 'material') continue
+      const asset = renderMaterial(id)
+      if (!asset) continue
+      assets.push({ id, asset })
+      const mat = asset.value
+      if (
+        !mat.surface ||
+        this.has(mat) ||
+        mat.shading !== 'lit' ||
+        mat.alpha !== 'opaque' ||
+        mat.doubleSided ||
+        !mat.depthWrite ||
+        !mat.tonemapped ||
+        mat.clearcoat ||
+        mat.volume ||
+        mat.liquid ||
+        mat.ocean ||
+        mat.vertex ||
+        mat.instances ||
+        mat.particles ||
+        needsTextures(mat)
+      )
+        continue
+      // pair surfaces before compiling so a draw can select either one uniformly.
+      // larger groups drive up fragment cost on tile-based GPUs.
+      const code = moduleCode(mat)
+      let slot = this.byCode.get(code)
+      if (!slot) {
+        const pair = open.get(mat.light)
+        if (pair) {
+          pair.second = mat.surface
+          open.delete(mat.light)
+          slot = { pair, index: 1 }
+        } else {
+          slot = { pair: { first: mat.surface }, index: 0 }
+          open.set(mat.light, slot.pair)
+        }
+        this.byCode.set(code, slot)
+      }
+      this.set(mat, slot)
+    }
+    return assets
+  }
+}
+
 type RendererDeviceCache = {
   renderers: Set<Renderer>
-  surfaces: Map<string, SurfaceSlot>
+  surfaces: SurfaceSlots
   shaderModules: Map<string, GPUShaderModule>
   sharedLayout: GPUBindGroupLayout
   batchLayout: GPUBindGroupLayout
@@ -1139,7 +1192,7 @@ function getRendererDeviceCache(device: GPUDevice): RendererDeviceCache {
   })
   const cache: RendererDeviceCache = {
     renderers: new Set(),
-    surfaces: new Map(),
+    surfaces: new SurfaceSlots(),
     shaderModules: new Map(),
     sharedLayout,
     batchLayout,
@@ -1545,7 +1598,6 @@ export class Renderer {
   private readonly lutIds = new Set<number>()
   private readonly meshBuffers = new Map<number, MeshGpu>()
   private readonly materialGpus = new Map<number, MaterialGpu>()
-  private readonly surfaceSlots = new WeakMap<Material, SurfaceSlot>()
   private readonly unsubEvict: () => void
   private readonly unsubAsset: () => void
   private quality: ResolvedQuality
@@ -2102,12 +2154,13 @@ export class Renderer {
     this.clusterPipeline = base.cluster
   }
 
-  private ensureMaterialGpu(id: number, skin?: SkinGpu): MaterialGpu | undefined {
-    const resolved = renderMaterial(id)
-    if (!resolved) return undefined
-    const prior = this.materialGpus.get(resolved.id)
+  private ensureMaterialGpu(
+    resolved: NonNullable<ReturnType<typeof renderMaterial>>,
+    skin?: SkinGpu,
+  ): MaterialGpu | undefined {
+    const { id, value: mat } = resolved
+    const prior = this.materialGpus.get(id)
     const existing = prior?.features === this.materialFeatures ? prior : undefined
-    const mat = resolved.value
     if (existing?.version === resolved.version && (!skin || existing.skin))
       return existing
     if (mat.particles && !this.particlesReady) {
@@ -2123,7 +2176,7 @@ export class Renderer {
       return skin && !existing?.skin ? undefined : existing
     }
     const features = this.materialFeatures
-    const pendingKey = `${resolved.id}:${resolved.version}:${features}:${Boolean(skin)}`
+    const pendingKey = `${id}:${resolved.version}:${features}:${Boolean(skin)}`
     if (this.pendingMaterials.has(pendingKey))
       return skin && !existing?.skin ? undefined : existing
     const textures = this.textures?.materialTextures(mat)
@@ -2198,7 +2251,7 @@ export class Renderer {
       .then(([pipelines, skinPipelines, particles]) => {
         if (this.disposed) return
         if (
-          renderMaterial(resolved.id)?.version !== resolved.version ||
+          renderMaterial(id)?.version !== resolved.version ||
           this.materialFeatures !== features
         )
           return
@@ -2207,7 +2260,7 @@ export class Renderer {
           pipelines,
           layout,
           textures?.maps,
-          this.materialGpus.get(resolved.id)?.uniform,
+          this.materialGpus.get(id)?.uniform,
           particles,
         )
         if (skinPipelines && skinLayout) {
@@ -2224,51 +2277,10 @@ export class Renderer {
   }
 
   private async prepareMaterials() {
-    const assets = []
-    const open = new Map<Material['light'], SurfacePair>()
-    for (const id of this.nativeAssetIds) {
-      if (recordOf(id)?.kind !== 'material') continue
-      const asset = renderMaterial(id)
-      if (!asset || asset.id !== id) continue
-      assets.push(asset)
-      const mat = asset.value
-      if (
-        !mat.surface ||
-        mat.shading !== 'lit' ||
-        mat.alpha !== 'opaque' ||
-        mat.doubleSided ||
-        !mat.depthWrite ||
-        !mat.tonemapped ||
-        mat.clearcoat ||
-        mat.volume ||
-        mat.liquid ||
-        mat.ocean ||
-        mat.vertex ||
-        mat.instances ||
-        mat.particles ||
-        needsTextures(mat)
-      )
-        continue
-      // pair surfaces before compiling so a draw can select either one uniformly.
-      // larger groups drive up fragment cost on tile-based GPUs.
-      const code = moduleCode(mat)
-      let slot = this.deviceCache.surfaces.get(code)
-      if (!slot) {
-        const pair = open.get(mat.light)
-        if (pair) {
-          pair.second = mat.surface
-          open.delete(mat.light)
-          slot = { pair, index: 1 }
-        } else {
-          slot = { pair: { first: mat.surface }, index: 0 }
-          open.set(mat.light, slot.pair)
-        }
-        this.deviceCache.surfaces.set(code, slot)
-      }
-      this.surfaceSlots.set(mat, slot)
-    }
+    const assets = this.deviceCache.surfaces.collect(this.nativeAssetIds)
     await Promise.all(
-      assets.map(async (asset) => {
+      assets.map(async ({ id, asset }) => {
+        if (id !== asset.id) return
         if (asset.value.particles) await this.loadParticles()
         if (needsTextures(asset.value)) await this.loadTextures()
         if (asset.value.liquid && !asset.value.ocean) await this.loadLiquidShade()
@@ -2336,7 +2348,7 @@ export class Renderer {
         this.areaLight,
         false,
         display,
-        textures ? undefined : this.surfaceSlots.get(mat)?.pair,
+        textures ? undefined : this.deviceCache.surfaces.get(mat)?.pair,
       )
       if (liquid && mat.ocean && !this.oceanSurface)
         this.oceanSurface = createOceanSurface(
@@ -2526,7 +2538,7 @@ export class Renderer {
     data[7] = mat.alphaCutoff
     data[8] = mat.roughness
     data[9] = mat.metalness
-    data[10] = this.surfaceSlots.get(mat)?.index ?? 0
+    data[10] = this.deviceCache.surfaces.get(mat)?.index ?? 0
     data[11] = mat.alpha === 'multiply' ? 1 : 0
     data[12] = mat.normalScale ?? 1
     data[13] = mat.gltf?.strength ?? 1
@@ -2804,13 +2816,10 @@ export class Renderer {
     }> = []
     const uploads = this.textures?.uploads
     const skin = meshes.some((mesh) => mesh.skin) ? this.skinGpu : undefined
-    for (const id of this.nativeAssetIds) {
-      if (recordOf(id)?.kind !== 'material') continue
-      const resolved = renderMaterial(id)
-      if (!resolved) continue
-      const gpu = this.ensureMaterialGpu(resolved.id, skin)
-      const mat = resolved.value
+    for (const { id, asset } of this.deviceCache.surfaces.collect(this.nativeAssetIds)) {
+      const gpu = this.ensureMaterialGpu(asset, skin)
       if (!gpu) continue
+      const mat = asset.value
       const opaque = (gpu.alpha === 'opaque' || gpu.alpha === 'mask') && !gpu.liquid
       const record = {
         id,

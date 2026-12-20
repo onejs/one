@@ -1,24 +1,20 @@
 ## What's changed
 
-### Features
-
-- App-owned Swift App Intents, Swift dispatch to JavaScript handlers and action polish
-
 ### Fixes
 
-- Keep the OneSwiftPackages import conditional for the native controls build
-- App Intents rebuilds, cancellation, provider and package handling
-- Drive Android sticky headers with native scroll motion
-- Apply a Stack screen's statusBarHidden on Android (onejs/one#1498)
-- Bind React Navigation native stacks on Android
-- Preserve inherited methods in React Native releases
-- Report the focused element as focused in Android accessibility (onejs/one#1491)
-- Connect native pager events to React Native worklets
-- Scope Reanimated runtime flags to the active worklet
-- Keep delivering a drag's touches under an iOS CSS scroller once its pan fails (onejs/one#1490)
-- Name iOS native form controls from their labels (onejs/one#1488)
-- Install Expo modules and mount native Android views in React Native apps
-- Run Reanimated layout builders and scroll refs on the native host
-- Expose React Native networking, layout, modal and batching exports
+- Carry follow-ups to router, templates, media, radio and font fixes (onejs/one#1511 #1517 #1518 #1522 #1537)
+- Bridge UIKit edge insets as their fields (onejs/one#1529)
+- Name native selects and progress bars from their labels (onejs/one#1509)
+- Name the expected signature when a material hook is refused
+- Deliver iOS drag positions to React Native and animated listeners
+- Deliver React Native layout measurements and in-place shared value updates
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.13.0...v3.14.0
+### Performance
+
+- Reuse post pipelines across scene changes
+- Reuse paired shaders for streamed materials
+- Send Android only the mounted nodes whose records changed
+- Republish the Android device only when its metrics change
+- Skip Android view tree updates for native scroll offsets
+
+**Full changelog**: https://github.com/onejs/one/compare/v3.14.0...v3.14.1

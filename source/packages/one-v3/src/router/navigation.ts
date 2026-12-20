@@ -217,6 +217,8 @@ export class Navigation {
     (PageRoute & { slot: string; owner: string })[]
   >()
   #seededCount = 0
+  // clearHistory dropped entries the browser still holds
+  #cleared = false
   #immediateLayouts = new Map<string, number>()
   #stagedCard?: { entry: Entry; source: Entry; active: boolean; ready: boolean }
   #stagedCardListeners = new Set<() => void>()
@@ -565,13 +567,14 @@ export class Navigation {
     if (!this.#allowRemoval(next, 0)) {
       if (history)
         this.#session.host?.go?.(
-          this.#base + this.#session.state.index - history.index,
+          this.#browserIndex(this.#session.state.index) - history.index,
           true,
         )
       return
     }
     this.#base = history?.index ?? 0
     this.#seededCount = 0
+    this.#cleared = false
     this.#next = Math.max(key + 1, this.#next)
     this.#publish(next, 0)
     if (redirect) await this.replace(redirect)
@@ -623,6 +626,12 @@ export class Navigation {
     return this.#session.subscribeToCommit(listener)
   }
 
+  // the browser never holds the seeded entries, so its index leaves them out. after a
+  // reload it is the number of entries that history.go() can go back
+  #browserIndex(index: number) {
+    return this.#base + index - this.#seededCount
+  }
+
   canGoBack = () => this.#base + this.#session.state.index > 0
   canDismiss = this.canGoBack
 
@@ -641,7 +650,9 @@ export class Navigation {
     this.cancelPending()
     if (this.#session.host?.go) {
       const target = this.#session.state.index - steps
-      if (target >= this.#seededCount) {
+      // with nothing seeded or cleared, every entry behind this one is the browser's,
+      // those from before a reload included
+      if (target >= this.#seededCount || (!this.#seededCount && !this.#cleared)) {
         this.#session.host.go(-steps)
       } else {
         const next = Math.max(0, target)
@@ -650,7 +661,7 @@ export class Navigation {
           this.#seededCount = next
           this.#session.host?.replace?.({
             key: entry.key,
-            index: this.#base + next,
+            index: this.#browserIndex(next),
             href: entry.location.href,
             visibleHref: visiblePath(entry.location.href),
           })
@@ -692,6 +703,7 @@ export class Navigation {
   dismissAll = () => this.dismiss(this.#base + this.#session.state.index)
 
   clearHistory = (layout?: RouteModule) => {
+    this.#cleared = true
     const { entries, index } = this.#session.state
     const current = this.entry()
     const prior = layout
@@ -708,8 +720,11 @@ export class Navigation {
     const next = [...prior, current]
     this.cancelPending()
     this.#allowRemoval(next, prior.length, false)
-    this.#base = this.#session.host?.go ? this.#base + index - prior.length : 0
+    const browserIndex = this.#browserIndex(index)
     this.#seededCount = Math.min(this.#seededCount, prior.length)
+    this.#base = this.#session.host?.go
+      ? browserIndex - prior.length + this.#seededCount
+      : 0
     this.#publish(next, prior.length)
   }
 
@@ -1281,7 +1296,7 @@ export class Navigation {
           : index
     const history: HistoryEntry = {
       key,
-      index: this.#base + next,
+      index: this.#browserIndex(next),
       href: location.href,
       visibleHref: mask ? resolveHref(mask.href) : visiblePath(location.href),
       unmaskOnReload: mask?.unmaskOnReload,

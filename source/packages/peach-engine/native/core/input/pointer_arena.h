@@ -62,6 +62,8 @@ struct Host {
   // the observer's moves inside the slop arrive as PEACH_TOUCH_MOVED_IN_SLOP
   bool (*holds_touch_slop)(void* user, int slot) = nullptr;
   const double* (*css_hit_slop)(void* user, int slot) = nullptr;
+  // a right-to-left css scroller rests at its right edge, so scrollLeft runs negative toward the start
+  bool (*right_to_left)(void* user, int slot) = nullptr;
 };
 
 // a container's content is its children, the way react native's scroll view

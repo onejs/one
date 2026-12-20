@@ -37,7 +37,8 @@ double wheel_exp(double x) {
   return poly * std::bit_cast<double>(scale_bits);
 }
 
-double pick(double value, double fallback) { return std::isfinite(value) ? value : fallback; }
+// an unset field is NaN; an infinite one is no limit
+double pick(double value, double fallback) { return std::isnan(value) ? fallback : value; }
 
 bool terminal(int state) { return state == kEnded || state == kFailed || state == kCancelled; }
 
@@ -465,7 +466,7 @@ void Arena::emit_state(Event event) {
 }
 
 void Arena::schedule(Recognizer& r, int timer, double at) {
-  if (std::isnan(at)) {
+  if (!std::isfinite(at)) {
     clear_timer(r, timer);
   } else {
     if (!r.timers) armed_timers_.push_back(&r);

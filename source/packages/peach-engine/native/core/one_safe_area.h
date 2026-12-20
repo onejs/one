@@ -1,6 +1,7 @@
 #pragma once
 
 #include "peach_core.h"
+#include "input/scroll_geometry.h"
 #include "services/service_value.h"
 
 #include <array>
@@ -24,6 +25,9 @@ void setBarInset(peach_node view, double overlap, std::array<double, 2> reserved
 std::array<double, 2> reservedNavigationBodyInsets(peach_node view);
 double navigationScrollTopInset(peach_node scroll);
 double navigationScrollBottomInset(peach_node scroll, bool adjusts = true);
+std::array<double, 4> scrollInsets(const peach_device& device, const peach_rect& frame,
+                                   peach::scroll::InsetBehavior behavior, bool scrollable,
+                                   double topBar, double bottomBar);
 uint64_t navigationBarInsetRevision();
 // the height a controller's bars cover at the bottom of a view laid out under
 // them, excluding descendants of excludedSubtree; 0 removes it

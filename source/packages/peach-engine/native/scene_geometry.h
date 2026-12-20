@@ -4,7 +4,8 @@
 #include <array>
 #include <cmath>
 #include <unordered_map>
-#include "scene_table.h"
+#include "scene_bounds.h"
+#include "paint/walk_order.h"
 #include "scene_transform.h"
 #include "core/input/scroll_sticky.h"
 #include "core/style/transform_style.h"
@@ -106,13 +107,13 @@ class ScreenGeometry {
     std::unordered_map<int, ScreenQuad> rareQuads;
 
     int parent(int slot) const {
-        return geometryInts(slot)[kFlags] & kPortalView ? -1 : geometryInts(slot)[kParent];
+        return geometryInts(slot)[kFlags] & kPortalView ? -1 : peach_paint::nativeInputParent(slot);
     }
     ScreenPoint position(int slot) {
         if (static_cast<size_t>(slot) < positions.size() && positions[slot].stamp == epoch)
             return positions[slot].value;
         const double* d = geometryDoubles(slot);
-        ScreenPoint p{d[kX], d[kY]};
+        ScreenPoint p = peach_paint::nativePlacementParent(slot) >= 0 ? ScreenPoint{} : ScreenPoint{d[kX], d[kY]};
         if (geometryInts(slot)[kFlags] & kStickyHeader) p.y += stickyTranslateY(slot);
         const int above = parent(slot);
         if (above >= 0) {
@@ -144,20 +145,8 @@ class ScreenGeometry {
         return result;
     }
     ScreenPoint absolute(int slot, bool ignoreSelf) const {
-        const double* d = geometryDoubles(slot);
-        ScreenPoint p{d[kX], d[kY]};
-        if (!ignoreSelf) { p.x += d[kTranslateX]; p.y += d[kTranslateY]; }
-        if (geometryInts(slot)[kFlags] & kStickyHeader) p.y += stickyTranslateY(slot);
-        for (int at = parent(slot); at >= 0; at = parent(at)) {
-            d = geometryDoubles(at);
-            if (geometryInts(at)[kFlags] & kPortalView) {
-                p.x += d[kX] + d[kTranslateX]; p.y += d[kY] + d[kTranslateY];
-                break;
-            }
-            p.x += d[kX] - d[kScrollX]; p.y += d[kY] - d[kScrollY];
-            p.x += d[kTranslateX]; p.y += d[kTranslateY];
-            if (geometryInts(at)[kFlags] & kStickyHeader) p.y += stickyTranslateY(at);
-        }
+        ScreenPoint p;
+        absolutePosition(slot, !ignoreSelf, p.x, p.y, false, stickyTranslateY);
         return p;
     }
 

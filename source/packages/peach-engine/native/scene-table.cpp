@@ -326,33 +326,29 @@ double resolveOrigin(double mode, double value, double offset, double size) {
 
 void absolutePosition(int slot, bool self, double& outX, double& outY,
                       bool ignorePresentation, double (*sticky)(int)) {
-  const double* d = scene_doubles + slot * kF64Stride;
-  double x = d[kX];
-  double y = d[kY];
-  if (self && !(ignorePresentation &&
-                (scene_integers[slot * kI32Stride + kFlags] & kPresentationLayerTransform))) {
-    x += d[kTranslateX];
-    y += d[kTranslateY];
-  }
-  if (sticky && (scene_integers[slot * kI32Stride + kFlags] & kStickyHeader)) y += sticky(slot);
-  if ((scene_integers[slot * kI32Stride + kFlags] & kPortalView) == 0) {
-    for (int parent = scene_integers[slot * kI32Stride + kParent]; parent >= 0;
-         parent = scene_integers[parent * kI32Stride + kParent]) {
-      const double* p = scene_doubles + parent * kF64Stride;
-      if ((scene_integers[parent * kI32Stride + kFlags] & kPortalView) != 0) {
-        x += p[kX] + p[kTranslateX];
-        y += p[kY] + p[kTranslateY];
-        break;
-      }
-      x += p[kX] - p[kScrollX];
-      y += p[kY] - p[kScrollY];
-      const int flags = scene_integers[parent * kI32Stride + kFlags];
-      if (!(ignorePresentation && (flags & kPresentationLayerTransform))) {
-        x += p[kTranslateX];
-        y += p[kTranslateY];
-      }
-      if (sticky && (flags & kStickyHeader)) y += sticky(parent);
+  double x = 0, y = 0;
+  for (int at = slot; at >= 0;) {
+    const int32_t* i = scene_integers + at * kI32Stride;
+    const double* d = scene_doubles + at * kF64Stride;
+    const int flags = i[kFlags];
+    const int placed = peach_paint::nativePlacementParent(at);
+    // a native placement supplies both the parent and the fabric child's origin.
+    const double left = placed < 0 ? d[kX] : 0;
+    const double top = placed < 0 ? d[kY] : 0;
+    if (at != slot && (flags & kPortalView)) {
+      x += left + d[kTranslateX];
+      y += top + d[kTranslateY];
+      break;
     }
+    x += at == slot ? left : left - d[kScrollX];
+    y += at == slot ? top : top - d[kScrollY];
+    if ((at != slot || self) && !(ignorePresentation && (flags & kPresentationLayerTransform))) {
+      x += d[kTranslateX];
+      y += d[kTranslateY];
+    }
+    if (sticky && (flags & kStickyHeader)) y += sticky(at);
+    if (flags & kPortalView) break;
+    at = placed >= 0 ? placed : i[kParent];
   }
   outX = x;
   outY = y;

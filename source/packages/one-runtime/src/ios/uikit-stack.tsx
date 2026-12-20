@@ -974,9 +974,14 @@ export function UIKitStack({
           )
             accessibilityHint = value
         }
-        const labelStyle = flattenStyleObject<
+        const authoredLabelStyle = flattenStyleObject<
           Omit<NonNullable<TextStyle>, 'fontWeight'> & { fontWeight?: string | number }
         >(item.labelStyle)
+        // react-navigation's item title font starts from fonts.regular (useHeaderConfigProps)
+        const labelStyle =
+          chrome.nativeDefaults === true
+            ? authoredLabelStyle
+            : { fontWeight: fonts.regular.fontWeight, ...authoredLabelStyle }
         const button = {
           ...item,
           index,

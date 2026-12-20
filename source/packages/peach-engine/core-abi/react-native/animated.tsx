@@ -59,7 +59,28 @@ const ANGLE: Record<string, number> = {
   turn: 2 * Math.PI,
 }
 class AnimatedNode {
+  private listenerId = 0
+  private readonly listeners = new Map<string, () => void>()
   constructor(readonly source: Value<number>) {}
+  addListener(listener: (state: { value: number }) => void): string {
+    const id = String(++this.listenerId)
+    this.listeners.set(
+      id,
+      this.source.subscribe(() => listener({ value: this.__getValue() })),
+    )
+    return id
+  }
+  removeListener(id: string): void {
+    this.listeners.get(id)?.()
+    this.listeners.delete(id)
+  }
+  removeAllListeners(): void {
+    for (const remove of this.listeners.values()) remove()
+    this.listeners.clear()
+  }
+  hasListeners(): boolean {
+    return this.listeners.size > 0
+  }
   __getValue(): number {
     return this.source.get()
   }
@@ -126,8 +147,6 @@ export class AnimatedValue extends AnimatedNode {
   private readonly mutable: Mutable<number>
   private readonly offset: Value<number>
   private readonly initial: number
-  private listenerId = 0
-  private readonly listeners = new Map<string, () => void>()
   constructor(initial: number, _config?: { useNativeDriver?: boolean }) {
     const mutable = new Mutable(initial),
       offset = value(0),
@@ -169,25 +188,6 @@ export class AnimatedValue extends AnimatedNode {
   resetAnimation(callback?: (current: number) => void): void {
     this.stopAnimation(callback)
     this.mutable.set(this.initial)
-  }
-  addListener(listener: (state: { value: number }) => void): string {
-    const id = String(++this.listenerId)
-    this.listeners.set(
-      id,
-      this.source.subscribe(() => listener({ value: this.__getValue() })),
-    )
-    return id
-  }
-  removeListener(id: string): void {
-    this.listeners.get(id)?.()
-    this.listeners.delete(id)
-  }
-  removeAllListeners(): void {
-    for (const remove of this.listeners.values()) remove()
-    this.listeners.clear()
-  }
-  hasListeners(): boolean {
-    return this.listeners.size > 0
   }
   playKernel(animation: AnimationKernel, start: number): void {
     this.mutable.play(animation, start)

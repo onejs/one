@@ -663,11 +663,16 @@ function doTreeShakeClient(
     } else {
       // Remove only the server declarators
       const decl = stmt.declaration
+      // declarators before the first kept one take the comma after them and later
+      // ones the comma before, so adjacent removals never overlap
+      const firstKept = decl.declarations.findIndex(
+        (d: any) => !info.declaratorsToRemove.has(d),
+      )
       for (let i = decl.declarations.length - 1; i >= 0; i--) {
         const d = decl.declarations[i]
         if (info.declaratorsToRemove.has(d)) {
-          if (i === 0) {
-            const next = decl.declarations[1]
+          if (i < firstKept) {
+            const next = decl.declarations[i + 1]
             overwritePreservingLines(d.start, next.start)
           } else {
             const prev = decl.declarations[i - 1]
@@ -709,13 +714,17 @@ function doTreeShakeClient(
         overwritePreservingLines(stmt.start, end)
       } else {
         // Check if any individual declarators should be removed
-        for (let i = stmt.declarations.length - 1; i >= 0; i--) {
-          const d = stmt.declarations[i]
+        const exclusive = (d: any) => {
           const names = new Set<string>()
           extractPatternBindings(d.id, names)
-          if (Array.from(names).every((n) => exclusiveServerBindings.has(n))) {
-            if (i === 0) {
-              const next = stmt.declarations[1]
+          return Array.from(names).every((n) => exclusiveServerBindings.has(n))
+        }
+        const firstKept = stmt.declarations.findIndex((d: any) => !exclusive(d))
+        for (let i = stmt.declarations.length - 1; i >= 0; i--) {
+          const d = stmt.declarations[i]
+          if (exclusive(d)) {
+            if (i < firstKept) {
+              const next = stmt.declarations[i + 1]
               overwritePreservingLines(d.start, next.start)
             } else {
               const prev = stmt.declarations[i - 1]

@@ -75,7 +75,7 @@ export interface NativeAppIdentity {
   bundleName?: string
   // CFBundleShortVersionString; null when the app declares none (iOS 3 era apps).
   appVersion: string | null
-  buildVersion: string
+  buildVersion: string | null
   bundleIdentifier: string
   platform: NativeAppIdentityPlatform
   // declarations from the selected app manifest merger output; install-time
@@ -362,9 +362,8 @@ export function isNativeAppIdentity(value: unknown): value is NativeAppIdentity 
   if (value.appVersion !== null && nonEmptyString(value.appVersion) === null) return false
   if (nonEmptyString(value.bundleIdentifier) === null) return false
   const buildVersion = nonEmptyString(value.buildVersion)
-  if (buildVersion === null) return false
-  if (platform === 'android' && !/^[1-9][0-9]*$/.test(buildVersion)) return false
-  return true
+  if (platform === 'ios') return value.buildVersion === null || buildVersion !== null
+  return buildVersion !== null && /^[1-9][0-9]*$/.test(buildVersion)
 }
 
 // read a host-supplied identity. absent/null clears it; a present value that is
@@ -563,8 +562,8 @@ export function readNativeAppIdentityFromInfoPlistDictionary(
   if (!isRecord(dictionary)) return null
   const bundleIdentifier = nonEmptyString(dictionary.CFBundleIdentifier)
   const appVersion = nonEmptyString(dictionary.CFBundleShortVersionString)
-  const buildVersion = nonEmptyString(dictionary.CFBundleVersion) ?? appVersion
-  if (!bundleIdentifier || !buildVersion) return null
+  const buildVersion = nonEmptyString(dictionary.CFBundleVersion)
+  if (!bundleIdentifier) return null
 
   const bundleName = nonEmptyString(dictionary.CFBundleName) ?? undefined
   const applicationDisplayName =
@@ -1136,7 +1135,6 @@ function nativeAppIdentityFromIos(
     plistString(plist, 'CFBundleVersion'),
     settings.CURRENT_PROJECT_VERSION,
   )
-  if (!buildVersion) return null
 
   // CFNetwork names the bundle by CFBundleName, else the executable, which
   // Xcode names after PRODUCT_NAME.

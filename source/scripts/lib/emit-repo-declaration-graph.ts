@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import {
   mkdirSync,
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -11,6 +13,24 @@ import { parseSync, Visitor } from 'oxc-parser'
 import { formatDiagnostics, type CompilerOptions, type Snapshot } from 'typescript/async'
 import { serverFS } from 'typescript/fs'
 import { createCompilerAPI } from './native-typescript'
+
+export function writeDeclarations(output: string, declarations: Map<string, string>) {
+  mkdirSync(output, { recursive: true })
+  const existing = new Set<string>()
+  for (const entry of readdirSync(output, { recursive: true, withFileTypes: true })) {
+    if (entry.isFile()) existing.add(join(entry.parentPath, entry.name))
+  }
+  for (const [file, text] of declarations) {
+    const bytes = Buffer.from(text)
+    if (existing.delete(file) && readFileSync(file).equals(bytes)) continue
+    mkdirSync(dirname(file), { recursive: true })
+    const staged = `${file}.${process.pid}.${randomUUID()}.tmp`
+    writeFileSync(staged, bytes)
+    renameSync(staged, file)
+  }
+  for (const file of existing) if (!file.endsWith('.tmp')) rmSync(file, { force: true })
+  return [...declarations.keys()]
+}
 
 function parseDeclaration(source: string, file: string) {
   const parsed = parseSync(file, source, {
@@ -101,7 +121,7 @@ export async function emitRepoDeclarationGraph({
     snapshot = expanded
     program = next
   }
-  const files: string[] = []
+  const outputs = new Map<string, string>()
   const visited = new Set(roots)
   let pending = [...visited]
   const resolutions = new Map<string, Promise<string | null>>()
@@ -233,9 +253,7 @@ export async function emitRepoDeclarationGraph({
     }
     for (const edit of replacements.sort((a, b) => b.start - a.start))
       text = text.slice(0, edit.start) + edit.text + text.slice(edit.end)
-    mkdirSync(dirname(target), { recursive: true })
-    writeFileSync(target, text)
-    files.push(target)
+    outputs.set(target, text)
   }
   try {
     while (pending.length) {
@@ -263,12 +281,7 @@ export async function emitRepoDeclarationGraph({
       )
       if (pending.length > 1) pending.sort()
     }
-    files.sort()
-    const retained = new Set(files)
-    for (const entry of readdirSync(output, { recursive: true, withFileTypes: true })) {
-      const file = join(entry.parentPath, entry.name)
-      if (entry.isFile() && !retained.has(file)) rmSync(file)
-    }
+    const files = writeDeclarations(output, outputs).sort()
     const inputList = [...visited].sort()
     return { files, inputs: inputList }
   } finally {

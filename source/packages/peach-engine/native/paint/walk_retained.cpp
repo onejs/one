@@ -731,11 +731,23 @@ public:
                         target->drawRect(rect, paint);
                     }
                 }
-                // compile the mask pipeline during overview paint, before the first zoom.
+                // compile the mask pipeline and build each artboard size's rim mask
+                // during overview paint, one size a frame, so the first zoom past
+                // rimShadowZoom draws every rim from cache
                 static const void* warmedRecorder = nullptr;
-                if (warmedRecorder != target->recorder() && !cameraMotion &&
-                    fSlot < static_cast<int>(shadows.size()) && !shadows[fSlot].empty()) {
+                static std::vector<std::array<double, 3>> warmedRims;
+                static double warmedFrameMs = -1;
+                if (warmedRecorder != target->recorder()) {
                     warmedRecorder = target->recorder();
+                    warmedRims.clear();
+                }
+                const std::array<double, 3> rim = {nodeW, nodeH, radii[0]};
+                if (!cameraMotion && walk.frameMs != warmedFrameMs &&
+                    warmedRims.size() < kRimShadowImages &&
+                    fSlot < static_cast<int>(shadows.size()) && !shadows[fSlot].empty() &&
+                    std::find(warmedRims.begin(), warmedRims.end(), rim) == warmedRims.end()) {
+                    warmedFrameMs = walk.frameMs;
+                    warmedRims.push_back(rim);
                     SkAutoCanvasRestore warmRestore(target, true);
                     const float pad = static_cast<float>(2.0 / zoom);
                     target->clipRect(SkRect::MakeXYWH(static_cast<float>(nodeX + nodeW) - pad,

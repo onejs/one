@@ -75,7 +75,10 @@ type ObjectCompiler = {
   run(command: string, args: string[]): Promise<void>
 }
 
+// our wasm sdk's WASI.sdk sysroot changes with every sdk roll, so its headers
+// key by content like any other input.
 function isImmutableSdkHeader(path: string): boolean {
+  if (path.includes('/WASI.sdk/')) return false
   return (
     path.includes('.sdk/System/Library/') ||
     path.includes('.sdk/usr/include/') ||

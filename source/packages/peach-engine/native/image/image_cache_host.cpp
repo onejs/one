@@ -690,6 +690,17 @@ bool peach_image::installGuestMarkerImage(const std::string& source, const uint8
 }
 #endif
 
+#ifndef PEACH_GUEST
+// a node can still paint its decoded image after the cache replaces the same key.
+void peach_image::holdDecodedImage(int id, const std::string& key, SkImage* image) {
+  if (image) {
+    cache().set_held_image(id, std::make_shared<HostHeldImage>(
+        0, image, image_kit_version, image->hasMipmaps()));
+  }
+  cache().node_hold(id, key, image != nullptr, image != nullptr);
+}
+#endif
+
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
 namespace {
 // a shared scene raster is named by its content, so every scope holding one
@@ -824,11 +835,7 @@ bool bindCachedRemoteImage(int id, const std::string& key, bool draw) {
       image = restored.get();
     }
   }
-  if (image) {
-    cache().set_held_image(id, std::make_shared<HostHeldImage>(
-        0, image, image_kit_version, image->hasMipmaps()));
-  }
-  cache().node_hold(id, key, image != nullptr, image != nullptr);
+  peach_image::holdDecodedImage(id, key, image);
   if (draw && image) cache().node_draw(id, cache().recording_picture(), false);
   return image != nullptr;
 }

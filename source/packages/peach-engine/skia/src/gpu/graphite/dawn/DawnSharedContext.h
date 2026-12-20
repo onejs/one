@@ -14,8 +14,11 @@
 
 #include "include/gpu/graphite/dawn/DawnBackendContext.h"
 #include "include/private/SkLog.h"
+#include "include/private/SkMutex.h"
 #include "src/gpu/graphite/ThreadSafeResourceProvider.h"
 #include "src/gpu/graphite/dawn/DawnCaps.h"
+
+#include <unordered_map>
 
 namespace skgpu::graphite {
 
@@ -44,6 +47,26 @@ public:
     int textureBindGroupCacheCapacity() const { return fTextureBindGroupCacheCapacity; }
     const wgpu::Instance& instance() const { return fInstance; }
     const wgpu::ShaderModule& noopFragment() const { return fNoopFragment; }
+
+    // paints share their render step's vertex program, so each distinct vertex
+    // program converts to wgsl and compiles once per context
+    struct VertexKey {
+        uint64_t hash;
+        uint64_t size;
+        bool highPrecision;
+        bool operator==(const VertexKey& that) const {
+            return hash == that.hash && size == that.size && highPrecision == that.highPrecision;
+        }
+    };
+    wgpu::ShaderModule findVertexModule(const VertexKey& key) const {
+        SkAutoMutexExclusive hold(fVertexModulesLock);
+        auto it = fVertexModules.find(key);
+        return it == fVertexModules.end() ? wgpu::ShaderModule() : it->second;
+    }
+    void addVertexModule(const VertexKey& key, const wgpu::ShaderModule& module) const {
+        SkAutoMutexExclusive hold(fVertexModulesLock);
+        fVertexModules.emplace(key, module);
+    }
 
     void recordInstrumentation(DawnInstrumentationEvent event,
                                uint64_t cpuMicros = 0,
@@ -121,6 +144,12 @@ private:
     // A noop fragment shader, it is used to workaround dawn a validation error(dawn doesn't allow
     // a pipeline with a color attachment but without a fragment shader).
     wgpu::ShaderModule fNoopFragment;
+
+    struct VertexKeyHash {
+        size_t operator()(const VertexKey& key) const { return key.hash; }
+    };
+    mutable SkMutex fVertexModulesLock;
+    mutable std::unordered_map<VertexKey, wgpu::ShaderModule, VertexKeyHash> fVertexModules;
 
     std::array<wgpu::BindGroupLayout, 4> fUniformBuffersBindGroupLayouts;
     wgpu::BindGroupLayout fSingleTextureSamplerBindGroupLayout;

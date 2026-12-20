@@ -628,7 +628,7 @@ static bool drawRimShadowImage(SkCanvas* canvas, int slot,
         auto shader = image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
                                         SkSamplingOptions(SkFilterMode::kLinear));
         if (!shader) return false;
-        if (rimShadowImages.size() >= 8) rimShadowImages.pop_back();
+        if (rimShadowImages.size() >= kRimShadowImages) rimShadowImages.pop_back();
         cached = rimShadowImages.insert(rimShadowImages.begin(),
                                        {std::move(key), std::move(shader), std::move(vertices)});
     }

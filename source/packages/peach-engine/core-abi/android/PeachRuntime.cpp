@@ -2779,7 +2779,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.captureElement = env->GetMethodID(type, "captureElement", "(IJZDDDDD)V");
     runtime.embeddedAssetURL = env->GetMethodID(type, "embeddedAssetURL", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.isFontLoaded = env->GetMethodID(type, "isFontLoaded", "(Ljava/lang/String;)Z");
-    runtime.publish = env->GetMethodID(type, "publish", "(JI[JJ)V");
+    runtime.publish = env->GetMethodID(type, "publish", "(JI[JZ)V");
     runtime.platformAttachments = env->GetMethodID(type, "platformAttachments", "(Z)[J");
     runtime.pagerPageOffset = env->GetMethodID(type, "pagerPageOffset", "(J)[D");
     runtime.measureWindow = env->GetMethodID(type, "measureWindow", "(J)[D");
@@ -2897,7 +2897,15 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
       runtime.device.scale != density;
   runtime.windowHeight = windowHeight;
   runtime.measuredHeight = height;
-  runtime.device = {PEACH_PERSONALITY_ANDROID, width, runtime.viewportHeight(), density,
+  const double viewportHeight = runtime.viewportHeight();
+  // the root attaches on every layout pass. republishing the device repaints every surface and
+  // tells js its dimensions changed, so only a changed device publishes.
+  const bool metricsChanged = windowResized || appearanceChanged || contrastChanged ||
+      textEnvironmentChanged || runtime.reducedMotion != reducedMotion ||
+      runtime.device.height != viewportHeight || runtime.device.safe_top != top ||
+      runtime.device.safe_right != right || runtime.device.safe_bottom != bottom ||
+      runtime.device.safe_left != left;
+  runtime.device = {PEACH_PERSONALITY_ANDROID, width, viewportHeight, density,
       top, right, bottom, left, dark};
   runtime.fontScale = fontScale;
   runtime.reducedMotion = reducedMotion;
@@ -2923,7 +2931,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
       runtime.invoke("peachAttachScene", 0, nullptr);
       host::loopRuntimeTurn(runtime.loop.get());
     }
-    if (runtime.surface) {
+    if (runtime.surface && metricsChanged) {
       peach_css_set_reduced_motion(runtime.core, runtime.reducedMotion);
       if (contrastChanged)
         peach_css_platform_colors(runtime.core, nullptr,
@@ -3100,7 +3108,7 @@ host::FrameResult Runtime::mountFrame(double time) {
   }
   const auto revision = projectDrawn();
   env->CallVoidMethod(activity, publish, reinterpret_cast<jlong>(core), surface, retired,
-      static_cast<jlong>(revision));
+      static_cast<jboolean>(revision != 0));
   if (retired) env->DeleteLocalRef(retired);
   if (env->ExceptionCheck()) return {-PEACH_E_INVALID};
   for (auto it = cameraZooms.begin(); it != cameraZooms.end();) {
@@ -3560,7 +3568,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportScroll
   if (!publishingScroll && peach_core_impl::valuesObserveScroll(runtime.core, handle)) {
     publishingScroll = true;
     env->CallVoidMethod(activity, runtime.publish, reinterpret_cast<jlong>(runtime.core), runtime.surface,
-        nullptr, static_cast<jlong>(runtime.drawnRevision));
+        nullptr, static_cast<jboolean>(runtime.drawnRevision != 0));
     publishingScroll = false;
   }
 }

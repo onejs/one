@@ -311,7 +311,7 @@ export const ScrollView = Object.assign(
     const content = useRef<PeachInstance>(null)
     const viewport = useRef<Size>({ width: 0, height: 0 })
     const contentSize = useRef<Size>({ width: 0, height: 0 })
-    const lastScroll = useRef(0)
+    const lastScroll = useRef<number | null>(null)
     const [animatedEvents, setAnimatedEvents] = useState(false)
     const frameHandlers = useRef<{
       viewport(frame: PeachRect): void
@@ -437,42 +437,31 @@ export const ScrollView = Object.assign(
       bottom: record.adjustedInset.bottom + automaticInsets.bottom,
       left: record.adjustedInset.left + automaticInsets.left,
     }
-    const nativeEvent = (
-      event: PeachScrollEvent,
-      velocity: boolean,
-    ): NativeScrollEvent => ({
-      contentOffset: { ...event.offset },
-      contentSize: { ...contentSize.current },
-      layoutMeasurement: { ...viewport.current },
-      contentInset: { ...(nativeContentInsets.current ?? record.adjustedInset) },
-      zoomScale: 1,
-      ...(velocity
-        ? { velocity: { x: event.velocity.x / 1000, y: event.velocity.y / 1000 } }
-        : null),
-    })
+    // RCTScrollViewComponentView admits a frame before the event reaches either listener.
+    const requested = props.scrollEventThrottle ?? 0
+    const throttle =
+      android || requested > 1000 / 60 ? requested : requested < 0 ? Infinity : 0
     const onScroll = (event: PeachScrollEvent) => {
+      const moved = event.phase === ScrollPhase.moved
+      const throttled =
+        moved &&
+        lastScroll.current !== null &&
+        event.timeMs - lastScroll.current <= throttle
+      if (throttled && !android) return
+      if (!throttled) lastScroll.current = moved ? event.timeMs : null
       const target = scroll.current
       const name = SCROLL_EVENTS[event.phase]
-      if (target)
-        dispatchAnimatedEvent(
-          target,
-          name,
-          nativeEvent(event, event.phase === ScrollPhase.dragEnded),
-        )
-      if (event.phase === ScrollPhase.moved) {
-        const throttle = props.scrollEventThrottle ?? 0
-        if (lastScroll.current && event.timeMs - lastScroll.current <= throttle) return
-        lastScroll.current = event.timeMs
-        props.onScroll?.({ nativeEvent: nativeEvent(event, false), target })
-        return
+      const nativeEvent: NativeScrollEvent = {
+        contentOffset: { ...event.offset },
+        contentSize: { ...contentSize.current },
+        layoutMeasurement: { ...viewport.current },
+        contentInset: { ...(nativeContentInsets.current ?? record.adjustedInset) },
+        zoomScale: 1,
       }
-      // drag and momentum edges always deliver the next scroll, as RCTScrollView does
-      lastScroll.current = 0
-      const handler = props[name]
-      handler?.({
-        nativeEvent: nativeEvent(event, event.phase === ScrollPhase.dragEnded),
-        target,
-      })
+      if (event.phase === ScrollPhase.dragEnded)
+        nativeEvent.velocity = { x: event.velocity.x / 1000, y: event.velocity.y / 1000 }
+      if (target) dispatchAnimatedEvent(target, name, nativeEvent)
+      if (!throttled) props[name]?.({ nativeEvent, target })
     }
     const view = (
       <CoreScroll

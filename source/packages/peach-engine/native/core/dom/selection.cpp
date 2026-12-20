@@ -364,6 +364,46 @@ std::pair<peach_text_point, peach_text_point> paragraphAt(SelectionHost& host, p
   return {fromParagraph(host, paragraph, previous == std::string_view::npos ? 0 : previous + 1),
           fromParagraph(host, paragraph, next == std::string_view::npos ? source.size() : next + 1)};
 }
+
+constexpr double kAutoscrollFrame = 1000.0 / 60;
+
+// scrolls each scroll container around slot toward a point past its edge, faster the
+// farther past, as AppKit and chromium scroll under a held selection drag
+bool autoscroll(SelectionHost& host, int slot, double x, double y, double elapsed) {
+  bool moved = false;
+  for (int at = host.parent(slot); at >= 0; at = host.parent(at)) {
+    if (host.isScrollContainer(at)) {
+      const auto box = host.bounds(at);
+      const double past[2] = {x - std::clamp(x, box.x, box.x + box.width),
+                              y - std::clamp(y, box.y, box.y + box.height)};
+      if (past[0] || past[1]) {
+        const auto* d = host.doubles(at);
+        const double from[2] = {d[peach_scene::kScrollX], d[peach_scene::kScrollY]};
+        double to[2] = {from[0], from[1]};
+        for (int axis = 0; axis < 2; ++axis)
+          if (past[axis])
+            to[axis] += std::copysign(std::min(80 + std::abs(past[axis]) * 12, 2400.0) * elapsed / 1000, past[axis]);
+        host.scrollTo(at, to[0], to[1]);
+        const auto* now = host.doubles(at);
+        moved |= now[peach_scene::kScrollX] != from[0] || now[peach_scene::kScrollY] != from[1];
+      }
+    }
+    if (at == host.container()) break;
+  }
+  return moved;
+}
+
+void extendSelection(SelectionHost& host, TextSelection::Press& press, int hit, double x, double y) {
+  int root = textRangeRoot(host, hit);
+  if (root >= 0) {
+    press.column = host.handle(columnOf(host, root));
+  } else if (const int column = host.resolve(press.column); column >= 0) {
+    root = nearestParagraph(host, column, x, y);
+  }
+  if (root < 0) return;
+  const auto focus = caretAt(host, root, x, y);
+  if (focus.node && !samePoint(focus, host.selection.focus)) textSelectionSet(host, press.fixed, focus);
+}
 }  // namespace
 
 int peach_core_impl::textSelectionLevel(SelectionHost& host, int slot) {
@@ -587,15 +627,12 @@ TextPointer peach_core_impl::textSelectionPointer(SelectionHost& host, peach_poi
   }
   if (press.dragging && phase == PEACH_POINTER_MOVE && (press.extending || moved >= threshold)) {
     press.extending = true;
-    int root = textRangeRoot(host, hit);
-    if (root >= 0) {
-      press.column = host.handle(columnOf(host, root));
-    } else if (const int column = host.resolve(press.column); column >= 0) {
-      root = nearestParagraph(host, column, point.x, point.y);
-    }
-    if (root >= 0) {
-      const auto focus = caretAt(host, root, point.x, point.y);
-      if (focus.node && !samePoint(focus, selection.focus)) textSelectionSet(host, press.fixed, focus);
+    extendSelection(host, press, hit, point.x, point.y);
+    press.lastX = point.x;
+    press.lastY = point.y;
+    if (!std::isfinite(press.scrollAt)) {
+      press.scrollAt = time + kAutoscrollFrame;
+      host.requestFrame();
     }
   }
   const auto result = !press.dragging ? TextPointer::Pass
@@ -619,7 +656,9 @@ TextPointer peach_core_impl::textSelectionPointer(SelectionHost& host, peach_poi
 
 double peach_core_impl::textSelectionNextFrame(const TextSelection& selection) {
   const auto& press = selection.press;
-  return press && press->touch && !press->dragging ? press->time + 500
+  return !press ? std::numeric_limits<double>::infinity()
+      : press->dragging ? press->scrollAt
+      : press->touch ? press->time + 500
       : std::numeric_limits<double>::infinity();
 }
 
@@ -627,6 +666,18 @@ void peach_core_impl::textSelectionFrame(SelectionHost& host, double time) {
   if (time < textSelectionNextFrame(host.selection)) return;
   auto& selection = host.selection;
   auto& press = *selection.press;
+  if (press.dragging) {
+    const int focus = host.resolve(selection.focus.node);
+    const double elapsed = std::min(time - press.scrollAt + kAutoscrollFrame, 50.0);
+    if (focus < 0 || !autoscroll(host, focus, press.lastX, press.lastY, elapsed)) {
+      press.scrollAt = std::numeric_limits<double>::infinity();
+      return;
+    }
+    extendSelection(host, press, -1, press.lastX, press.lastY);
+    press.scrollAt = time + kAutoscrollFrame;
+    host.requestFrame();
+    return;
+  }
   if (selectionSlot(host, press.start) < 0) {
     selection.press.reset();
     return;

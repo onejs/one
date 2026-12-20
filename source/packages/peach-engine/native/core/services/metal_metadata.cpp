@@ -23,7 +23,12 @@ bool resource(const Value& v) {
   return object(v) && oneOf(v.get("kind"), {"buffer", "texture", "sampler"}) && index(v.get("index")) &&
       index(v.get("group")) && index(v.get("binding")) &&
       (!v.get("unused").defined() || yes(v.get("unused"))) &&
+      (!v.get("sampleOffsets").defined() || (v.get("kind").text == "sampler" && every(v.get("sampleOffsets"), index))) &&
       (!v.get("textureFormatBinding").defined() || (v.get("kind").text == "texture" && index(v.get("textureFormatBinding")))) &&
+      (!v.get("depthBinding").defined() || (v.get("kind").text == "sampler" && index(v.get("depthBinding")))) &&
+      (!v.get("minBindingSize").defined() || (v.get("kind").text == "buffer" && index(v.get("minBindingSize")))) &&
+      (!v.get("depthFilterBinding").defined() || (v.get("depthBinding").defined() && index(v.get("depthFilterBinding")))) &&
+      (!v.get("depthNearestOnly").defined() || (v.get("depthBinding").defined() && yes(v.get("depthNearestOnly")))) &&
       (!v.get("pointer").defined() || (yes(v.get("pointer")) && v.get("kind").text == "buffer" &&
         text(v.get("mslType")) && index(v.get("elementStride")) && index(v.get("sourceElementStride"))));
 }
@@ -58,7 +63,6 @@ bool parameters(const Value& v) {
     return isNull(p.get("resource"));
   }) <= 32;
 }
-bool annotation(const Value& v) { return object(v) && text(v.get("key")) && text(v.get("value")); }
 bool function(const Value& v) {
   if (!object(v) || !text(v.get("name")) || !text(v.get("qualifier")) || !text(v.get("returnType")) ||
       (v.has("wgslName") && (!text(v.get("wgslName")) || v.get("wgslName").text.empty())) ||
@@ -69,18 +73,19 @@ bool function(const Value& v) {
       !parameters(v.get("parameters")) ||
       (v.get("resources").defined() && !every(v.get("resources"), sampler)) ||
       !every(v.get("attributes"), attribute, 64) || (v.has("hostName") && !text(v.get("hostName"))) ||
-      (v.has("annotations") && !every(v.get("annotations"), annotation, 8))) return false;
-  std::vector<const Value*> strings;
+      (v.has("annotations") && v.get("annotations").kind != PEACH_SERVICE_ARRAY)) return false;
+  const auto& annotations = v.get("annotations").items;
+  size_t next = 0;
   const Value* host = nullptr;
   for (const auto& a : v.get("attributes").items) {
     if (isNull(a.get("value"))) continue;
-    strings.push_back(&a);
+    if (next == annotations.size()) return false;
+    const auto& entry = annotations[next++];
+    if (!object(entry) || !entry.get("key").same(a.get("name")) ||
+        !entry.get("value").same(a.get("value"))) return false;
     if (!host && a.get("name").text == "host_name") host = &a;
   }
-  const auto& annotations = v.get("annotations").items;
-  if ((!strings.empty() && annotations.size() != strings.size()) || annotations.size() > strings.size()) return false;
-  for (size_t i = 0; i < annotations.size(); ++i)
-    if (annotations[i].get("key").text != strings[i]->get("name").text || annotations[i].get("value").text != strings[i]->get("value").text) return false;
+  if (next != annotations.size()) return false;
   return host ? v.get("hostName").same(host->get("value")) : !v.has("hostName");
 }
 bool binding(const Value& v) {

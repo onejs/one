@@ -17,7 +17,9 @@ Value nativeUIProviderPolicy(const Value& command) {
       }
       return result;
     };
-    return token(command.get("name")) + "/" + token(command.get("version")) + " CFNetwork/3896.100.1.2.1 Darwin/27.0.0";
+    const auto version = token(command.get("version"));
+    return token(command.get("name")) + (version.empty() ? " (unknown version)" : "/" + version) +
+           " CFNetwork/3896.100.1.2.1 Darwin/27.0.0";
   }
   const auto& query = command.get("query");
   const auto& permission = command.get("permission");

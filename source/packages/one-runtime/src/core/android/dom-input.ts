@@ -140,6 +140,7 @@ export const configureAndroidInput: NonNullable<PeachCore['configureInput']> = (
       autoComplete: spec.autoComplete,
       returnKeyType: spec.enterKeyHint || (spec.type === 'search' ? 'search' : undefined),
       submitBehavior: multiline && !spec.enterKeyHint ? 'newline' : 'submit',
+      cursorColor: spec.tint,
     }),
   )
   if (previous?.selection.revision !== spec.selection.revision) {

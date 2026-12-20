@@ -57,6 +57,7 @@ class ClosureSelectionHost final : public ClosureDomHost<SelectionHost> {
     client.copy(client.user, text.data(), text.size());
     return true;
   }
+  void scrollTo(int slot, double x, double y) override { peach_core_scroll_to(core_, handle(slot), x, y, 0); }
 };
 }  // namespace
 

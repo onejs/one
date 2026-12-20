@@ -547,22 +547,21 @@ if (import.meta.main) {
     }
     await enterOneBun()
     const rehearsal = await beginRehearsal(output)
-    await Promise.all(
-      missing.map(async ({ target, reactNative, key }) => {
-        const { index, artifact, inStore } = await androidRuntime(
-          rehearsal,
-          store,
-          target,
-          reactNative,
-        )
-        if (store && !inStore) {
-          if ((await store.writeArchive(readFileSync(artifact))) !== index.archive)
-            throw new Error('Android runtime archive changed before upload: ' + artifact)
-          await store.write(key, Buffer.from(JSON.stringify(index)), 'application/json')
-        }
-        console.log(artifact)
-      }),
-    )
+    // each native build blocks the event loop, so finish signed uploads before the next build
+    for (const { target, reactNative, key } of missing) {
+      const { index, artifact, inStore } = await androidRuntime(
+        rehearsal,
+        store,
+        target,
+        reactNative,
+      )
+      if (store && !inStore) {
+        if ((await store.writeArchive(readFileSync(artifact))) !== index.archive)
+          throw new Error('Android runtime archive changed before upload: ' + artifact)
+        await store.write(key, Buffer.from(JSON.stringify(index)), 'application/json')
+      }
+      console.log(artifact)
+    }
     process.exit(0)
   }
   if (process.platform !== 'darwin' || process.arch !== 'arm64')

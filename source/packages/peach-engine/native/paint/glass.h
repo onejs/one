@@ -312,7 +312,7 @@ private:
     // a target drawn once and handed to its image whole: the backend's
     // scratch textures recycle it, and no copy splits a pass
     static sk_sp<SkSurface> scratch(SkSurface* parent, int width, int height) {
-        return parent->makeSurface(SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
+        return parent->makeSurface(SkImageInfo::Make(width, height, parent->imageInfo().colorType(),
                                                      kPremul_SkAlphaType, SkColorSpace::MakeSRGB()));
     }
 

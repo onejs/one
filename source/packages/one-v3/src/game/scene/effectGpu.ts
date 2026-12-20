@@ -3,9 +3,9 @@ import { recordOf } from '../assets'
 import { EffectInput } from './effectInput'
 import { effectStore } from './effects'
 import { textureShader, type MaterialMap } from './materialTextures'
+import { cachedPostPipeline, type PostStack } from './post'
 import { unrollLoops } from './unrollLoops'
 import type { motionGpu } from './motionGpu'
-import type { PostStack } from './post'
 import type { TextureUploads } from './textureGpu'
 
 const displayPasses = /* wgsl */ `
@@ -172,18 +172,38 @@ export class EffectGpu {
   }
 
   postPipeline(entryPoint: string, code: string, extra?: GPUBindGroupLayout) {
-    const module = this.device.createShaderModule({
-      code: effectShaderInput(this.msaa) + code,
-    })
-    return this.device.createRenderPipelineAsync({
-      layout: this.device.createPipelineLayout({
-        bindGroupLayouts: extra
-          ? [this.postPipelines.input, extra]
-          : [this.postPipelines.input],
-      }),
-      vertex: { module, entryPoint: 'fullscreen' },
-      fragment: { module, entryPoint, targets: [{ format: this.sceneFormat }] },
-    })
+    return this.pipeline(
+      entryPoint,
+      effectShaderInput(this.msaa) + code,
+      extra,
+      this.device,
+    )
+  }
+
+  private pipeline(
+    entryPoint: string,
+    code: string,
+    extra: GPUBindGroupLayout | undefined,
+    owner: object,
+  ) {
+    const key = `${this.sceneFormat}/${entryPoint}/${code}`
+    return cachedPostPipeline(
+      this.device,
+      key,
+      () => {
+        const module = this.device.createShaderModule({ code })
+        return {
+          layout: this.device.createPipelineLayout({
+            bindGroupLayouts: extra
+              ? [this.postPipelines.input, extra]
+              : [this.postPipelines.input],
+          }),
+          vertex: { module, entryPoint: 'fullscreen' },
+          fragment: { module, entryPoint, targets: [{ format: this.sceneFormat }] },
+        }
+      },
+      owner,
+    )
   }
 
   private compileAsync(id: number, descriptor: Descriptor) {
@@ -219,16 +239,15 @@ export class EffectGpu {
     const layout = entries.length
       ? this.device.createBindGroupLayout({ entries })
       : undefined
-    const module = this.device.createShaderModule({
-      code: unrollLoops(
-        tgpu.resolve({
-          config,
-          externals: {
-            EffectInput,
-            userEffect: fragment,
-            ...(values && { effectValues: values }),
-          },
-          template: /* wgsl */ `
+    const code = unrollLoops(
+      tgpu.resolve({
+        config,
+        externals: {
+          EffectInput,
+          userEffect: fragment,
+          ...(values && { effectValues: values }),
+        },
+        template: /* wgsl */ `
 ${effectShaderInput(this.msaa)}
 ${declarations}
 
@@ -244,17 +263,9 @@ ${declarations}
   return mix(color, result, frame.timeWeight.y);
 }
 `,
-        }),
-      ),
-    })
-    const bindGroupLayouts = [this.postPipelines.input]
-    if (layout) bindGroupLayouts.push(layout)
-    const work = this.device
-      .createRenderPipelineAsync({
-        layout: this.device.createPipelineLayout({ bindGroupLayouts }),
-        vertex: { module, entryPoint: 'fullscreen' },
-        fragment: { module, entryPoint: 'run', targets: [{ format: this.sceneFormat }] },
-      })
+      }),
+    )
+    const work = this.pipeline('run', code, layout, descriptor)
       .then((pipeline) => {
         if (this.pending.get(id) === work) {
           this.pending.delete(id)

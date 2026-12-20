@@ -90,6 +90,8 @@ export type BrowserLaunchPolicy = {
   // does: GPU-less Linux and Windows servers use the bundled browser in
   // software, a Mac requires its GPU. unset keeps softwareChromeAllowed.
   software?: boolean
+  // only the CLI provisioner selects an executable after platform policy.
+  provisionedExecutable?: string
 }
 
 export type ChromiumLaunchAdmission = {
@@ -249,7 +251,7 @@ export function assertGpuBrowserCommand(
       .filter((feature) => !kept.has(feature))
     if (dropped.length > 0) {
       throw new Error(
-        `[reap-browser] Chrome keeps only its last ${name.slice(0, -1)} switch, which dropped ${dropped.join(',')}; add them to the merged list in packages/one-native-engine/src/reap-browser.ts`,
+        `[reap-browser] Chrome keeps only its last ${name.slice(0, -1)} switch, which dropped ${dropped.join(',')}`,
       )
     }
   }
@@ -911,17 +913,17 @@ function platformChromeLaunch<B>(
 ): () => Promise<B> {
   return async () => {
     const runtime = policy.runtime ?? currentRuntime()
-    if (policy.software ?? softwareChromeAllowed(runtime)) {
-      return launchWithPauseAwareDeadline(
-        launch,
-        softwareChromeLaunchOptions(opts, runtime),
-      )
-    }
-    const gpuOptions = chromeLaunchOptions(opts, runtime)
+    const software = policy.software ?? softwareChromeAllowed(runtime)
+    const options = software
+      ? softwareChromeLaunchOptions(opts, runtime)
+      : chromeLaunchOptions(opts, runtime)
+    if (policy.provisionedExecutable)
+      options.executablePath = policy.provisionedExecutable
     let browser: B
     try {
-      browser = await launchWithPauseAwareDeadline(launch, gpuOptions)
+      browser = await launchWithPauseAwareDeadline(launch, options)
     } catch (err) {
+      if (policy.provisionedExecutable || software) throw err
       const msg = err instanceof Error ? err.message : String(err)
       const missing =
         /not found at|not installed|Chromium distribution|Executable doesn't exist|No such file/i.test(
@@ -933,6 +935,7 @@ function platformChromeLaunch<B>(
         { cause: err },
       )
     }
+    if (software) return browser
     try {
       await validateLaunchedGpuBrowser(
         browser,

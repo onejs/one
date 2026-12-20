@@ -496,7 +496,6 @@ public final class PeachMount {
     long handle;
     long parentHandle;
     boolean retired;
-    int nextChild;
     int image;
     boolean pixelated, imageFilter;
     PeachText.Paragraph paragraph;
@@ -676,23 +675,29 @@ public final class PeachMount {
   private <T> void putViewProperties(LongSparseArray<T> registry, long handle, T value) {
     registry.put(handle, value);
     viewTypesChanged = true;
+    touched.add(handle);
   }
 
   private void removeViewProperties(LongSparseArray<?> registry, long handle) {
-    if (registry.get(handle) != null) viewTypesChanged = true;
+    if (registry.get(handle) != null) {
+      viewTypesChanged = true;
+      touched.add(handle);
+    }
     registry.remove(handle);
   }
 
   private static final int MOUNT_UNCHANGED = -1;
+  private static final int MOUNT_PARTIAL = -2;
+  // the native side keeps what each node last published and sends only changed nodes
+  private long published = createPublished();
+  private final MutableLongList touched = new MutableLongList();
+  private boolean partialPublish, needsFullPublish;
   private final long[] publishedState = new long[8];
   private Context darkContext, lightContext;
   private boolean publishedStateValid;
   private int publishedSurface;
-  private long publishedDrawnRevision;
   private float publishedDensity, publishedFontScale;
-  private boolean mountPropertiesChanged;
   private int revision;
-  private int nextRootChild;
   private long core;
   private boolean accessibilityEnabled;
   private PeachText.ParagraphRenderer paragraphRenderer;
@@ -726,21 +731,20 @@ public final class PeachMount {
         containerEvents.send(stack, "retired", "{\"screen\":" + screen + "}"));
   }
 
-  public int update(long core, int surface, boolean accessibility, long[] retired, long drawnRevision) {
+  public int update(long core, int surface, boolean accessibility, long[] retired, boolean drawnScopes) {
     metrics = root.getResources().getDisplayMetrics();
     float density = metrics.density;
     float fontScale = root.getResources().getConfiguration().fontScale;
-    boolean canReuse = publishedStateValid && this.core == core && publishedSurface == surface
-        && publishedDrawnRevision == drawnRevision
-        && !accessibilityEnabled && !accessibility && retired == null && scrollAnchors.size() == 0
-        && !viewTypesChanged && !mountPropertiesChanged
+    boolean canDiff = publishedStateValid && this.core == core && publishedSurface == surface
+        && !accessibilityEnabled && !accessibility && scrollAnchors.size() == 0
         && publishedDensity == density && publishedFontScale == fontScale;
+    boolean propertiesChanged = touched.getSize() != 0;
+    long[] forced = canDiff ? forcedHandles() : null;
+    touched.clear();
     publishedStateValid = false;
-    mountPropertiesChanged = false;
     this.core = core;
     accessibilityEnabled = accessibility;
     revision++;
-    nextRootChild = 0;
     // clear retired siblings from the placement indices. descendants leave with their parent.
     if (retired != null) {
       for (long handle : retired) {
@@ -758,14 +762,34 @@ public final class PeachMount {
     checkViewTypes = viewTypesChanged;
     viewTypesChanged = false;
     publishedSurface = surface;
-    int status = publish(core, surface, accessibility, publishedState, canReuse, drawnRevision != 0);
+    staleHandles.clear();
+    partialPublish = canDiff;
+    needsFullPublish = false;
+    int status = publish(core, surface, accessibility, publishedState, canDiff, propertiesChanged,
+        forced, drawnScopes, published);
+    if (status == MOUNT_PARTIAL && needsFullPublish) {
+      // a replaced view lost the children this pass did not send
+      revision++;
+      staleHandles.clear();
+      partialPublish = false;
+      status = publish(core, surface, accessibility, publishedState, false, true, null,
+          drawnScopes, published);
+    }
+    partialPublish = false;
     if (status == MOUNT_UNCHANGED) {
       revision--;
+    } else if (status == MOUNT_PARTIAL) {
+      removeStaleNodes();
     } else {
       if (status != 0) {
         viewTypesChanged |= checkViewTypes;
         return status;
       }
+      staleHandles.clear();
+      nodes.forEachValue(node -> {
+        if (node.revision != revision) staleHandles.add(node.handle);
+        return Unit.INSTANCE;
+      });
       removeStaleNodes();
     }
     for (int i = 0; i < effects.size(); i++) {
@@ -826,23 +850,43 @@ public final class PeachMount {
       observer.addOnPreDrawListener(applyScrollCommands);
       root.requestLayout();
     }
-    publishedDrawnRevision = drawnRevision;
     publishedDensity = density;
     publishedFontScale = fontScale;
     publishedStateValid = true;
     return 0;
   }
 
+  // nodes the native side no longer visits
+  private void removed(long[] handles) {
+    for (long handle : handles) staleHandles.add(handle);
+  }
+
+  // java also reads these nodes from the core or places their children by call order
+  private long[] forcedHandles() {
+    LongSparseArray<?>[] registries = {inputProps, selectProps, dateInputProps, rangeInputProps,
+        pagerProps, composeProps};
+    int count = touched.getSize();
+    for (LongSparseArray<?> registry : registries) count += registry.size();
+    if (count == 0) return null;
+    long[] handles = new long[count];
+    int next = 0;
+    for (int index = 0; index < touched.getSize(); index++) handles[next++] = touched.get(index);
+    for (LongSparseArray<?> registry : registries)
+      for (int index = 0; index < registry.size(); index++) handles[next++] = registry.keyAt(index);
+    return handles;
+  }
+
+  void releasePublished() {
+    releasePublished(published);
+    published = 0;
+  }
+
   private void removeStaleNodes() {
-    staleHandles.clear();
-    nodes.forEachValue(node -> {
-      if (node.revision != revision) staleHandles.add(node.handle);
-      return Unit.INSTANCE;
-    });
     staleHandles.sortDescending();
     for (int s = 0; s < staleHandles.getSize(); s++) {
       long handle = staleHandles.get(s);
       Node node = nodes.get(handle);
+      if (node == null) continue;
       unmount(node);
       releaseInput(handle);
       keyboardGestures.remove(handle);
@@ -881,8 +925,11 @@ public final class PeachMount {
     }
   }
 
-  private native int publish(long core, int surface, boolean accessibility,
-                             long[] publishedState, boolean canReuse, boolean drawnScopes);
+  private native int publish(long core, int surface, boolean accessibility, long[] publishedState,
+                             boolean canDiff, boolean propertiesChanged, long[] forced,
+                             boolean drawnScopes, long published);
+  private static native long createPublished();
+  private static native void releasePublished(long published);
 
   long[] platformAttachments(boolean first, boolean accessibilityClient) {
     if (!first && !viewTypesChanged && accessibilityClient == publishedAccessibilityClient) return null;
@@ -1355,7 +1402,7 @@ public final class PeachMount {
 
   void configureScroll(long handle, int flags, double decelerationRate,
       double snapInterval, double[] snapOffsets) {
-    mountPropertiesChanged = true;
+    touched.add(handle);
     if (snapOffsets == null) {
       scrollOptions.remove(handle);
       return;
@@ -1526,7 +1573,6 @@ public final class PeachMount {
 
   void configureInput(long handle, String json) {
     try {
-      mountPropertiesChanged = true;
       JSONObject props = new JSONObject(json);
       putViewProperties(inputProps, handle, props);
       Node node = nodes.get(handle);
@@ -1626,7 +1672,6 @@ public final class PeachMount {
   }
 
   void releaseInput(long handle) {
-    if (inputProps.get(handle) != null) mountPropertiesChanged = true;
     removeViewProperties(inputProps, handle);
     inputCommands.remove(handle);
   }
@@ -1857,7 +1902,7 @@ public final class PeachMount {
 
   void configureViewFeedback(long handle, String json) {
     try {
-      mountPropertiesChanged = true;
+      touched.add(handle);
       JSONObject props = new JSONObject(json);
       JSONObject background = props.optJSONObject("background");
       JSONObject foreground = props.optJSONObject("foreground");
@@ -2039,17 +2084,23 @@ public final class PeachMount {
                     double scrollShift, double scrollAnchorThreshold,
                     double scrollX, double scrollY, long inlineTextRevision, float[] radii,
                     float outlineWidth, float outlineOffset, int outlineColor, int outlineStyle,
-                    double drawnWidth, double drawnHeight) {
+                    double drawnWidth, double drawnHeight, int index) {
     Node parent = nodes.get(parentHandle);
-    if (parentHandle != 0 && (parent == null || parent.revision != revision)) return;
+    // a partial pass leaves unchanged parents at their earlier revision
+    if (parentHandle != 0 && (parent == null || (!partialPublish && parent.revision != revision))) {
+      if (partialPublish && nodes.get(handle) != null) needsFullPublish = true;
+      return;
+    }
     if (interfaceStyle == INTERFACE_INHERIT && parent != null) interfaceStyle = parent.interfaceStyle;
     ComposeView composeParent = parent != null && parent.view instanceof ComposeView
         ? (ComposeView) parent.view : null;
     PeachPager pagerParent = parent != null && parent.view instanceof PeachPager
         ? (PeachPager) parent.view : null;
     FrameLayout container = parent == null ? root : parent.children;
-    if (container == null && composeParent == null && pagerParent == null) return;
-    int index = parent == null ? nextRootChild++ : parent.nextChild++;
+    if (container == null && composeParent == null && pagerParent == null) {
+      if (partialPublish && nodes.get(handle) != null) needsFullPublish = true;
+      return;
+    }
     Node node = nodes.get(handle);
     JSONObject input = inputProps.get(handle);
     boolean wasInput = node != null && node.view instanceof PeachEditText;
@@ -2122,6 +2173,7 @@ public final class PeachMount {
     boolean restoreFocus = false;
     if (replace) {
       if (node != null) {
+        needsFullPublish |= partialPublish;
         if (wasInput && input != null) {
           previousInput = (PeachEditText) node.view;
           restoreFocus = previousInput.hasFocus();
@@ -2153,7 +2205,6 @@ public final class PeachMount {
     }
     node.revision = revision;
     node.parentHandle = parentHandle;
-    node.nextChild = 0;
 
     View view = node.view;
     if (kind != SCROLL && node.children != null)

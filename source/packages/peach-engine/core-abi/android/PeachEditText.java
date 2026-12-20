@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -465,6 +467,12 @@ final class PeachEditText extends EditText {
     submitBehavior = props.optString("submitBehavior", multiline ? "newline" : "blurAndSubmit");
     setShowSoftInputOnFocus(!readOnly && props.optBoolean("showSoftInputOnFocus", true));
     setCursorVisible(!readOnly && !props.optBoolean("caretHidden"));
+    // caret-color; transparent tints the caret away. auto keeps the theme's accent
+    Drawable cursor = Build.VERSION.SDK_INT >= 29 ? getTextCursorDrawable() : null;
+    if (cursor != null) {
+      if (props.has("cursorColor")) cursor.mutate().setTint(props.optInt("cursorColor"));
+      else cursor.setTintList(null);
+    }
     setSelectAllOnFocus(props.optBoolean("selectTextOnFocus"));
     String hint = props.optString("placeholder", "");
     if (!TextUtils.equals(getHint(), hint)) setParagraphHint(hint);

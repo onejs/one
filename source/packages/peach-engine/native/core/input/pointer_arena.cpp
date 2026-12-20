@@ -554,8 +554,11 @@ scroll::Range PointerArena::scroll_range(int slot, bool horizontal, double extra
   const double trailing = ios ? (horizontal ? p.adjusted_inset_right : p.adjusted_inset_bottom) : 0;
   const scroll::Range range{min, std::fmax(min,
       extent(slot, horizontal) - doubles(slot)[horizontal ? kWidth : kHeight] + trailing + extraTrailingInset)};
+  if (css_scroll_container(slot))
+    return horizontal && host_.right_to_left && host_.right_to_left(host_.user, slot)
+        ? scroll::Range{-range.max, -range.min} : range;
   // a bounded native offset and the range used to settle it share a pixel grid
-  return ios && !css_scroll_container(slot) ? scroll::round_ios_scroll_range(range, scale_) : range;
+  return ios ? scroll::round_ios_scroll_range(range, scale_) : range;
 }
 
 void PointerArena::configure(int slot) {

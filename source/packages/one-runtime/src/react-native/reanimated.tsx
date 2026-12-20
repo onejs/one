@@ -38,6 +38,10 @@ import {
   updateLoggerConfig,
   type LoggerConfig,
 } from 'react-native-reanimated/src/common/logger'
+import {
+  addWhitelistedNativeProps,
+  addWhitelistedUIProps,
+} from 'react-native-reanimated/src/deprecated'
 import { interpolate, clamp } from 'react-native-reanimated/src/interpolation'
 import AccessibilityInfo from 'react-native/Libraries/Components/AccessibilityInfo/AccessibilityInfo'
 import { findNodeHandle, instanceForTag } from './native-renderer'
@@ -69,7 +73,10 @@ import type { ViewProps } from '@one/runtime/react-native/View'
 import type { AnimatableValue } from 'react-native-reanimated/src/commonTypes'
 
 export { interpolateColor } from 'react-native-reanimated/src/interpolateColor'
-export { useScrollOffset } from 'react-native-reanimated/src/hook/useScrollOffset.native'
+export {
+  useScrollOffset,
+  useScrollOffset as useScrollViewOffset,
+} from 'react-native-reanimated/src/hook/useScrollOffset.native'
 export { useHandler } from 'react-native-reanimated/src/hook/useHandler'
 export { useEvent } from 'react-native-reanimated/src/hook/useEvent'
 export { useAnimatedScrollHandler } from 'react-native-reanimated/src/hook/useAnimatedScrollHandler'
@@ -682,6 +689,8 @@ let animatedFlatList:
   | ReturnType<typeof createAnimatedComponent<FlatListProps<unknown>>>
   | undefined
 const Animated = {
+  addWhitelistedNativeProps,
+  addWhitelistedUIProps,
   View: createAnimatedComponent(View),
   Text: createAnimatedComponent(Text),
   Image: createAnimatedComponent(NativeImage),

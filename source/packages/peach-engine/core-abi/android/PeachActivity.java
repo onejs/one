@@ -1164,8 +1164,8 @@ public class PeachActivity extends PeachActivityBase {
     return mount.platformAttachments(first, accessibility.isEnabled());
   }
 
-  private void publish(long core, int surface, long[] retired, long drawnRevision) {
-    int status = mount.update(core, surface, accessibility.isEnabled(), retired, drawnRevision);
+  private void publish(long core, int surface, long[] retired, boolean drawnScopes) {
+    int status = mount.update(core, surface, accessibility.isEnabled(), retired, drawnScopes);
     if (status != 0) throw new IllegalStateException("Android view mount failed with status " + status);
     PeachText.applyFades(core, surface, mount);
   }
@@ -2372,6 +2372,7 @@ public class PeachActivity extends PeachActivityBase {
     attached = false;
     Choreographer.getInstance().removeFrameCallback(render);
     runtimeHandler.removeCallbacksAndMessages(null);
+    mount.releasePublished();
     super.onDestroy();
   }
 

@@ -415,6 +415,22 @@ bool exiting(peach_node node);
 // one display tick on the controls clock; true while a channel moves
 bool frame(double now);
 
+// geometry readers read SwiftUI's model layout, as on iOS, while animated
+// layout dimensions present in-between values. a pass over presented
+// dimensions notifies no reader; after a commit while one animates, the scene
+// lays out once with every animated dimension at its model value first
+bool presentsLayout();
+bool beginModelLayout();
+void endModelLayout();
+template <class Layout>
+void layoutModelFirst(Layout&& layout) {
+  if (beginModelLayout()) {
+    layout();
+    endModelLayout();
+  }
+  layout();
+}
+
 void reset();
 
 }  // namespace peach_swift_animation
