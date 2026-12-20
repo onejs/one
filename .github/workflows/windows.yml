@@ -135,19 +135,25 @@ jobs:
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\one-bun" | Out-Null
           & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C "$env:RUNNER_TEMP\one-bun"
 
-      - name: Bundle the starter with oxc on the main thread
-        timeout-minutes: 12
+      - name: Bundle the starter under Wasm compiler variants
+        timeout-minutes: 20
         run: |
-          $bun = "$env:RUNNER_TEMP\one-bun\bun.exe"
-          $file = 'packages/one-bundler/src/oxcWorker.ts'
-          (Get-Content $file -Raw).Replace("const limit = Math.min(4, availableParallelism() - 1)", "const limit = process.platform === 'win32' ? 0 : Math.min(4, availableParallelism() - 1)") | Set-Content $file -NoNewline
-          Select-String -Path $file -Pattern 'const limit'
-          $out = "$env:RUNNER_TEMP\serial.log"
-          $p = Start-Process -FilePath $bun -ArgumentList @('packages/peach-engine/core-abi/windows/bundle.ts', '--project', 'examples/one-v3-starter', '--routes', 'routes', '--out', "$env:RUNNER_TEMP\starter-serial") -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err"
-          if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id -Force; Write-Host "PROBE serial HUNG" } else { Write-Host "PROBE serial exit $($p.ExitCode)" }
-          Get-Content $out -Tail 15; Get-Content "$out.err" -Tail 15
-          Get-ChildItem -Recurse "$env:RUNNER_TEMP\starter-serial" -ErrorAction SilentlyContinue | Select-Object -First 15 | ForEach-Object { "$($_.Length) $($_.FullName)" }
-          git checkout -- $file
+          $pinned = "$env:RUNNER_TEMP\one-bun\bun.exe"
+          $stock = (Get-Command bun).Source
+          function probe($name, $exe, $flags) {
+            foreach ($pair in ($flags -split ';' | Where-Object { $_ })) { $k, $v = $pair -split '='; Set-Item "env:$k" $v }
+            $out = "$env:RUNNER_TEMP\$name.log"
+            $p = Start-Process -FilePath $exe -ArgumentList @('packages/peach-engine/core-abi/windows/bundle.ts', '--project', 'examples/one-v3-starter', '--routes', 'routes', '--out', "$env:RUNNER_TEMP\starter-$name") -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err"
+            if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force; Write-Host "PROBE $name HUNG" } else { Write-Host "PROBE $name exit $($p.ExitCode)" }
+            Get-Content $out -Tail 4; Get-Content "$out.err" | Select-String -Pattern 'panic|rror' | Select-Object -First 3
+            foreach ($pair in ($flags -split ';' | Where-Object { $_ })) { $k, $v = $pair -split '='; Remove-Item "env:$k" }
+          }
+          & $stock --version
+          probe stock $stock ''
+          probe onecompiler $pinned 'BUN_JSC_numberOfWasmCompilerThreads=1'
+          probe noomg $pinned 'BUN_JSC_useOMGJIT=0'
+          probe interpreter $pinned 'BUN_JSC_useBBQJIT=0;BUN_JSC_useOMGJIT=0;BUN_JSC_useWasmIPIntSIMD=0'
+          probe nowasmjit $pinned 'BUN_JSC_useWasmJIT=0'
           exit 0
 
       - name: Probe the resolver
