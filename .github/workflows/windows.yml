@@ -136,13 +136,18 @@ jobs:
           & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C "$env:RUNNER_TEMP\one-bun"
 
       - name: Probe oxc workers sharing one Wasm module
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: |
           $bun = "$env:RUNNER_TEMP\one-bun\bun.exe"
-          & $bun ../.github/wasm-workers.ts 2>&1 | Select-Object -Last 5
-          Write-Host "PROBE workers exit $LASTEXITCODE"
-          & $bun -e "require('node:os').availableParallelism = () => 1; await import('./packages/peach-engine/core-abi/windows/bundle.ts')" -- --project examples/one-v3-starter --routes routes --out "$env:RUNNER_TEMP/starter-serial" 2>&1 | Select-Object -Last 4
-          Write-Host "PROBE serial-oxc bundle exit $LASTEXITCODE"
+          function probe($name, [string[]]$arguments) {
+            $out = "$env:RUNNER_TEMP\$name.log"
+            $p = Start-Process -FilePath $bun -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err"
+            if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; Write-Host "PROBE $name HUNG" } else { Write-Host "PROBE $name exit $($p.ExitCode)" }
+            Get-Content $out -Tail 12; Get-Content "$out.err" -Tail 6
+          }
+          probe own @('../.github/wasm-workers.ts', 'own')
+          probe shared @('../.github/wasm-workers.ts', 'shared')
+          probe serial @('-e', "require('node:os').availableParallelism = () => 1; await import('./packages/peach-engine/core-abi/windows/bundle.ts')", '--', '--project', 'examples/one-v3-starter', '--routes', 'routes', '--out', "$env:RUNNER_TEMP/starter-serial")
           exit 0
 
       - name: Probe the resolver
