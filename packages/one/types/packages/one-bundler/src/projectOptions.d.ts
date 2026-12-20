@@ -142,7 +142,11 @@ export interface OneProjectOptions {
         public?: boolean | string[];
     };
     web?: {
-        renderer?: 'dom' | 'canvas';
+        renderer?: 'dom' | 'canvas' | (string & {});
+        plugins?: {
+            client?: readonly CompilerPlugin[];
+            server?: readonly CompilerPlugin[];
+        };
         defaultRenderMode?: RenderMode;
         redirects?: WebServerBuild['redirects'];
         deploy?: DeployTarget | {
@@ -356,6 +360,15 @@ export declare function resolveAppleApp(root: string, app: OneNativeApp | undefi
     };
 };
 export declare function appEnvironment(app: OneAppOptions | undefined): Record<string, string>;
+export declare function webRendering(oneOptions: OneProjectOptions, options: {
+    renderer?: string;
+    clientPlugins?: readonly CompilerPlugin[];
+    serverPlugins?: readonly CompilerPlugin[];
+}): {
+    renderer: string | undefined;
+    clientPlugins: CompilerPlugin[];
+    serverPlugins: CompilerPlugin[];
+};
 export declare function loadOneOptions(root: string): Promise<LoadedOneProjectOptions>;
 export declare function loadProjectRoutes(root: string, options: OneProjectOptions, override?: string): Promise<ProjectRoutes>;
 export declare function nativePublicFiles(root: string, include: boolean | readonly string[]): {

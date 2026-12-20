@@ -1,5 +1,6 @@
 package dev.peach.core;
 
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
@@ -87,6 +88,11 @@ final class PeachAccessibility extends View.AccessibilityDelegate {
 
   @Override public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfo info) {
     super.onInitializeAccessibilityNodeInfo(view, info);
+    // android hides a view at alpha 0 from assistive tech; the web keeps an element at
+    // opacity 0, as a code field laid over drawn cells needs
+    if (!info.isVisibleToUser() && view.isShown()
+        && view.getWindowVisibility() == View.VISIBLE && view.getGlobalVisibleRect(new Rect()))
+      info.setVisibleToUser(true);
     Description description = read(core.getAsLong(), node);
     if (description == null) return;
     populate(info, description);

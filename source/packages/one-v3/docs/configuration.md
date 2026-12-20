@@ -312,7 +312,7 @@ export default {
 
 - `concurrency`: how many static pages render at once.
 - `workers`: `false` renders static pages on the main thread.
-- `securityScan`: scan client bundles for credentials: `'warn'` (the default), `'error'`, `false`, or `{ level, safePatterns }`.
+- `securityScan`: scan client bundles for credentials: `'warn'` (the default), `'error'`, `false`, or `{ level, safePatterns }`. A finding that contains a `safePatterns` string, or matches one of its regular expressions, is not reported.
 
 ## environmentGuards
 

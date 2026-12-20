@@ -16,6 +16,7 @@ import { buildServer } from './buildServer'
 import { writeNodeListener, writeVercelOutput } from './deployment'
 import {
   loadOneOptions,
+  webRendering,
   loadProjectRoutes,
   type OneProjectOptions,
   type WebAppFlags,
@@ -60,6 +61,7 @@ export async function buildApp(options: BuildAppOptions) {
   // the project need the project's real path too
   const root = realpathSync(resolve(options.root))
   const oneOptions = options.oneOptions ?? (await loadOneOptions(root))
+  const rendering = webRendering(oneOptions, options)
   const deploy = oneOptions.web?.deploy
   const platform = typeof deploy === 'string' ? deploy : deploy?.target
   const staticExport = options.target === 'static'
@@ -92,7 +94,7 @@ export async function buildApp(options: BuildAppOptions) {
     cacheKey: options.cacheKey,
     flags: options.flags,
     publicDir: options.publicDir,
-    renderer: options.renderer,
+    renderer: rendering.renderer,
     basePath,
   }
   const background = createWebBackground({ root, development: false, basePath })
@@ -102,7 +104,7 @@ export async function buildApp(options: BuildAppOptions) {
       outdir: assets,
       keepComponentNames: options.keepComponentNames,
       environment: options.clientEnvironment,
-      plugins: options.clientPlugins,
+      plugins: rendering.clientPlugins,
     },
     background,
   )
@@ -115,7 +117,7 @@ export async function buildApp(options: BuildAppOptions) {
       outdir: server,
       target,
       environment: options.serverEnvironment,
-      plugins: options.serverPlugins,
+      plugins: rendering.serverPlugins,
       client: client.assets,
       staticAssets: {
         directory: assets,

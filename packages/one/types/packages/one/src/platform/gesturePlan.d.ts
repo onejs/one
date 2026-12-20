@@ -125,7 +125,13 @@ export declare function deliver(handlers: GestureHandlers, slot: Slot, input: Ge
 export declare function publishGestureOutputs(outputs: GestureOutputs, sample: GestureSample, batch: (update: () => void) => void): void;
 export declare function deliverSample(gesture: Gesture, slot: Slot, sample: GestureSample, batch: (update: () => void) => void): void;
 export declare function dispatchPointers(slot: Slot, gesture: Gesture, batch: PointerBatch, control: (pointers: number) => GestureControl): void;
-export declare function useGesturePlan(plan: GesturePlan | undefined, mount: (target: unknown, plan: GesturePlan, current: () => Gesture[]) => () => void): (target: unknown) => (() => void) | undefined;
+type MountPlan = (target: unknown, plan: GesturePlan, current: () => Gesture[]) => () => void;
+export type GestureAttachment = {
+    update(plan: GesturePlan): void;
+    dispose(): void;
+};
+export declare function attachGesturePlan(mount: MountPlan, target: unknown, plan: GesturePlan): GestureAttachment;
+export declare function useGesturePlan(plan: GesturePlan | undefined, mount: MountPlan): (target: unknown) => (() => void) | undefined;
 export declare function createSlot(gesture: Gesture): Slot;
 export declare const Gestures: Readonly<{
     scroll: ScrollGestureTarget;

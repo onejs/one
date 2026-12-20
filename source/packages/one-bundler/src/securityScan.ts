@@ -43,7 +43,7 @@ export async function scanBundleForSecrets(
 ) {
   const matchesSafePattern = [...accepted, ...safePatterns].map((pattern) =>
     typeof pattern === 'string'
-      ? (value: string) => pattern === value
+      ? (value: string) => value.includes(pattern)
       : (value: string) => {
           pattern.lastIndex = 0
           return pattern.test(value)

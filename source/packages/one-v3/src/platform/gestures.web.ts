@@ -27,6 +27,7 @@ import {
   deliverSample,
   dispatchPointers,
   flatten,
+  attachGesturePlan,
   useGesturePlan,
   type Gesture,
   type GesturePlan,
@@ -1106,4 +1107,9 @@ export const Gestures: WebGestures = Object.freeze({ ...gestureMethods })
 
 export function useGesture(plan?: GesturePlan) {
   return useGesturePlan(plan, mount)
+}
+
+// attaches a plan to an element without React; update and dispose follow the element's lifetime
+export function attachGesture(element: Element, plan: GesturePlan) {
+  return attachGesturePlan(mount, element, plan)
 }

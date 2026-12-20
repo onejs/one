@@ -9,6 +9,7 @@ export { Fonts } from '../platform/fonts/index'
 export { Glass } from '../platform/ui/Glass'
 export { TextInput } from '../platform/universal/TextInput/index'
 export { SafeArea } from '../router/safeAreaWeb'
+export { createListWindow, type ListWindow } from './listWindow'
 
 export const ReservedRegions = /* @__PURE__ */ Object.freeze({
   Provider: createReservedRegionsProvider(DomView),

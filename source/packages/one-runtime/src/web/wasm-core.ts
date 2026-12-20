@@ -150,37 +150,39 @@ export async function linkWasmCore<P extends Painter>(
   let html: WasmHtmlImports | undefined
   let nestedHandler: NestedScrollHandler | null = null
   let frameListener: (() => void) | null = null
-  let pendingImages = 0
   const MAX_CONCURRENT_RESOURCE_LOADS = 6
   let activeResourceLoads = 0
   const queuedResourceLoads: Array<{ resource: number; url: string }> = []
   let coreDestroyed = false
-  const drainResourceLoads = () => {
-    while (
-      !coreDestroyed &&
-      activeResourceLoads < MAX_CONCURRENT_RESOURCE_LOADS &&
-      queuedResourceLoads.length
-    ) {
-      const next = queuedResourceLoads.shift()!
-      activeResourceLoads++
-      const failed = () => {
-        if (!coreDestroyed) call('peach_web_resource', core, next.resource, 0, 0, 0, 0)
+  // the last node using an image can disappear while it waits for a slot or bytes.
+  const released = (resource: number) =>
+    coreDestroyed ||
+    int('peach_resource_read', core, resource, scratch) === PeachStatus.staleHandle
+  const loadResource = async (resource: number, url: string) => {
+    activeResourceLoads++
+    try {
+      const loaded = extension.loadImage?.(resource, url)
+      if (loaded) return await loaded
+      const blob = await fetchImageBlob(url)
+      if (released(resource)) return
+      if (extension.imageBytes && blob.type.split(';', 1)[0] === 'image/svg+xml') {
+        const bytes = new Uint8Array(await blob.arrayBuffer())
+        if (!released(resource)) extension.imageBytes(resource, bytes)
+      } else {
+        const bitmap = await createImageBitmap(blob)
+        if (released(resource)) bitmap.close()
+        else await extension.image(resource, bitmap, url)
       }
-      const loaded =
-        extension.loadImage?.(next.resource, next.url) ??
-        fetchImageBlob(next.url).then(async (blob) => {
-          if (coreDestroyed) return
-          if (extension.imageBytes && blob.type.split(';', 1)[0] === 'image/svg+xml') {
-            extension.imageBytes(next.resource, new Uint8Array(await blob.arrayBuffer()))
-          } else {
-            await extension.image(next.resource, await createImageBitmap(blob), next.url)
-          }
-        })
-      void loaded.catch(failed).finally(() => {
-        activeResourceLoads--
-        pendingImages = Math.max(0, pendingImages - 1)
-        drainResourceLoads()
-      })
+    } catch {
+      if (!coreDestroyed) call('peach_web_resource', core, resource, 0, 0, 0, 0)
+    } finally {
+      activeResourceLoads--
+      while (queuedResourceLoads.length) {
+        const next = queuedResourceLoads.shift()!
+        if (released(next.resource)) continue
+        void loadResource(next.resource, next.url)
+        break
+      }
     }
   }
   let responder: ((node: number, action: number, phase: number) => number) | null = null
@@ -236,9 +238,9 @@ export async function linkWasmCore<P extends Painter>(
     peach_web_load_resource(resource: number, pointer: number, length: number) {
       if (coreDestroyed) return
       const url = decodeNativeText(bytes().subarray(pointer, pointer + length))
-      pendingImages++
-      queuedResourceLoads.push({ resource, url })
-      drainResourceLoads()
+      if (activeResourceLoads < MAX_CONCURRENT_RESOURCE_LOADS)
+        void loadResource(resource, url)
+      else queuedResourceLoads.push({ resource, url })
     },
   })
   buffer = linked.buffer
@@ -468,7 +470,7 @@ export async function linkWasmCore<P extends Painter>(
     device.personality ? mouse.delete(surface) : mouse.add(surface)
   const host: PeachCore & P & WasmHost = {
     ...extension,
-    pendingImageCount: () => pendingImages,
+    pendingImageCount: () => activeResourceLoads + queuedResourceLoads.length,
     pointerType: (surface) => (mouse.has(surface) ? 'mouse' : undefined),
     onFrameRequest(listener) {
       frameListener = listener
@@ -677,7 +679,7 @@ export async function linkWasmCore<P extends Painter>(
     },
     destroy() {
       coreDestroyed = true
-      pendingImages = Math.max(0, pendingImages - queuedResourceLoads.splice(0).length)
+      queuedResourceLoads.length = 0
       call('peach_core_destroy', core)
       for (const slot of transfer) call('free', slot.pointer)
       call('free', eventBuffer)

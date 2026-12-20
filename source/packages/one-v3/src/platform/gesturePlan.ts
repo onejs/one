@@ -1,4 +1,4 @@
-import { useCallback, useInsertionEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef } from 'react'
 import { GestureState, RecognizerFlag, RecognizerKind } from './gesture/codes'
 import { gesture as declare } from './gesture/gestures'
 import type { GestureSource, PeachGestureEvent } from './gesture/gestureContract'
@@ -434,38 +434,73 @@ function runCustom(
   })
 }
 
-export function useGesturePlan(
-  plan: GesturePlan | undefined,
-  mount: (target: unknown, plan: GesturePlan, current: () => Gesture[]) => () => void,
-) {
-  const latest = useRef(plan ? flatten(plan) : [])
-  useInsertionEffect(() => {
-    latest.current = plan ? flatten(plan) : []
+type MountPlan = (
+  target: unknown,
+  plan: GesturePlan,
+  current: () => Gesture[],
+) => () => void
+
+export type GestureAttachment = {
+  // a plan of the same shape swaps the callbacks and keeps an active drag; a new shape remounts
+  update(plan: GesturePlan): void
+  dispose(): void
+}
+
+export function attachGesturePlan(
+  mount: MountPlan,
+  target: unknown,
+  plan: GesturePlan,
+): GestureAttachment {
+  let gestures = flatten(plan)
+  let key = signature(plan)
+  let release = mount(target, plan, () => gestures)
+  return {
+    update(next) {
+      gestures = flatten(next)
+      const nextKey = signature(next)
+      if (nextKey === key) return
+      key = nextKey
+      release()
+      release = mount(target, next, () => gestures)
+    },
+    dispose() {
+      release()
+      release = () => {}
+    },
+  }
+}
+
+export function useGesturePlan(plan: GesturePlan | undefined, mount: MountPlan) {
+  const latest = useRef(plan)
+  // each attached element, holding no attachment while the plan is unset
+  const attached = useRef(new Map<unknown, GestureAttachment | undefined>())
+  useLayoutEffect(() => {
+    latest.current = plan
+    for (const [target, attachment] of attached.current) {
+      if (attachment && plan) attachment.update(plan)
+      else {
+        attachment?.dispose()
+        attached.current.set(target, plan && attachGesturePlan(mount, target, plan))
+      }
+    }
   })
-  const key = plan ? signature(plan) : null
-  const [mounted, setMounted] = useState({ key, plan })
-  if (mounted.key !== key) setMounted({ key, plan })
   // a ref composed without its cleanup detaches with a null call instead
-  const releases = useRef(new Map<unknown, () => void>())
   return useCallback(
     (target: unknown) => {
+      const detach = (element: unknown) => {
+        attached.current.get(element)?.dispose()
+        attached.current.delete(element)
+      }
       if (target === null) {
-        for (const release of releases.current.values()) release()
-        releases.current.clear()
+        for (const element of [...attached.current.keys()]) detach(element)
         return
       }
-      releases.current.get(target)?.()
-      releases.current.delete(target)
-      if (!mounted.plan) return
-      const release = mount(target, mounted.plan, () => latest.current)
-      releases.current.set(target, release)
-      return () => {
-        if (releases.current.get(target) !== release) return
-        releases.current.delete(target)
-        release()
-      }
+      detach(target)
+      const plan = latest.current
+      attached.current.set(target, plan && attachGesturePlan(mount, target, plan))
+      return () => detach(target)
     },
-    [mount, mounted],
+    [mount],
   )
 }
 

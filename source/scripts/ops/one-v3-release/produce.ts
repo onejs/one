@@ -569,14 +569,27 @@ if (import.meta.main) {
   if (values['warm-apple'] !== undefined) {
     const slice = appleSlices.find(({ name }) => name === values['warm-apple'])
     if (!slice) throw new Error('Unknown Apple runtime: ' + values['warm-apple'])
-    if (await store?.read(appleIndexKey(slice))) {
+    const key = appleIndexKey(slice)
+    if (await store?.read(key)) {
       console.log('Already stored ' + slice.name)
       process.exit(0)
     }
     await enterOneBun()
     const source = await beginRehearsal(output)
-    await appleRuntime(source, slice.target, undefined, slice.reactNative)
+    const { index, artifact, inStore } = await appleRuntime(
+      source,
+      slice.target,
+      store,
+      slice.reactNative,
+    )
     source.verifySource()
+    if (store && !inStore) {
+      if ((await store.writeArchive(readFileSync(artifact))) !== index.archive)
+        throw new Error(
+          `${slice.name} runtime archive changed before upload: ` + artifact,
+        )
+      await store.write(key, Buffer.from(JSON.stringify(index)), 'application/json')
+    }
     process.exit(0)
   }
   if (store && (await runtimesStored(store))) {

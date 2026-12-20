@@ -311,7 +311,6 @@ export function captureLoadedCompilerInputs(
 }
 
 const repositoryRoot = resolve(import.meta.dirname, '../../..')
-const realRepositoryRoot = realpathSync.native(repositoryRoot)
 
 // build receipts, output directories and tool state may appear while another
 // build resolves sources. sibling source files still belong in the inventory.
@@ -344,8 +343,7 @@ function isInertDependencyRoot(path: string): boolean {
 
 const realRootCache = new Map<string, string>()
 const inertGitCache = new Map<string, Set<string>>()
-let gitIndexPathCache: string | null | undefined
-let turnGitIndexStamp: string | undefined
+const turnGitIndexStamps = new Map<string, string>()
 
 function cachedRealPath(target: string): string {
   let resolved = realRootCache.get(target)
@@ -356,41 +354,28 @@ function cachedRealPath(target: string): string {
   return resolved
 }
 
-function gitIndexStamp(): string {
-  if (turnGitIndexStamp !== undefined) return turnGitIndexStamp
-  if (gitIndexPathCache === undefined) {
-    const dotGit = join(repositoryRoot, '.git')
-    const stat = lstatSync(dotGit, { throwIfNoEntry: false })
-    if (stat?.isDirectory()) {
-      gitIndexPathCache = join(dotGit, 'index')
-    } else if (stat?.isFile()) {
-      const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'))
-      gitIndexPathCache = match
-        ? join(resolve(repositoryRoot, match[1]!.trim()), 'index')
-        : null
-    } else {
-      gitIndexPathCache = null
-    }
+function gitIndexStamp(checkout: string): string {
+  const cached = turnGitIndexStamps.get(checkout)
+  if (cached) return cached
+  let gitDir = join(checkout, '.git')
+  if (lstatSync(gitDir, { throwIfNoEntry: false })?.isFile()) {
+    const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitDir, 'utf8'))
+    if (match) gitDir = resolve(checkout, match[1]!.trim())
   }
-  const indexStat = gitIndexPathCache
-    ? statSync(gitIndexPathCache, { bigint: true, throwIfNoEntry: false })
-    : undefined
-  const ignoreStat = statSync(join(repositoryRoot, '.gitignore'), {
-    bigint: true,
-    throwIfNoEntry: false,
-  })
-  turnGitIndexStamp = `${indexStat?.mtimeNs ?? 0}:${indexStat?.size ?? 0}:${ignoreStat?.mtimeNs ?? 0}`
-  queueMicrotask(() => {
-    turnGitIndexStamp = undefined
-  })
-  return turnGitIndexStamp
+  const options = { bigint: true, throwIfNoEntry: false } as const
+  const indexStat = statSync(join(gitDir, 'index'), options)
+  const ignoreStat = statSync(join(checkout, '.gitignore'), options)
+  const stamp = `${checkout}\0${indexStat?.mtimeNs ?? 0}:${indexStat?.size ?? 0}:${ignoreStat?.mtimeNs ?? 0}`
+  if (!turnGitIndexStamps.size) queueMicrotask(() => turnGitIndexStamps.clear())
+  turnGitIndexStamps.set(checkout, stamp)
+  return stamp
 }
 
 // one collator orders every key; localeCompare builds a new one per comparison.
 const keyCollator = new Intl.Collator()
 const hashedDirectories = new Map<string, { identity: string; hash: string | null }>()
 
-function directoryCacheIdentity(path: string): string | null {
+function directoryCacheIdentity(path: string, checkout: string): string | null {
   const stat = statSync(path, { bigint: true, throwIfNoEntry: false })
   if (!stat?.isDirectory()) return null
   const nmStat = lstatSync(join(path, 'node_modules'), {
@@ -400,23 +385,24 @@ function directoryCacheIdentity(path: string): string | null {
   const nmStamp = nmStat
     ? `${nmStat.dev}:${nmStat.ino}:${nmStat.size}:${nmStat.mtimeNs}:${nmStat.ctimeNs}`
     : 'none'
-  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}|${nmStamp}|${gitIndexStamp()}`
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}|${nmStamp}|${gitIndexStamp(checkout)}`
 }
 
 export function directoryHash(
   path: string,
   packageRoot: string,
   identityRoot: string = packageRoot,
+  checkout = repositoryRoot,
 ): string | null {
-  const identity = directoryCacheIdentity(path)
+  const identity = directoryCacheIdentity(path, checkout)
   if (identity === null) return null
   const cacheKey = `${path}\0${packageRoot}\0${identityRoot}`
   const known = hashedDirectories.get(cacheKey)
   if (known?.identity === identity) return known.hash
-  const inventory = directoryInventory(path, packageRoot, identityRoot)
+  const inventory = directoryInventory(path, packageRoot, identityRoot, checkout)
   const hash =
     inventory && contentHash(JSON.stringify([inventory.identity, inventory.entries]))
-  if (directoryCacheIdentity(path) === identity) {
+  if (directoryCacheIdentity(path, checkout) === identity) {
     hashedDirectories.set(cacheKey, { identity, hash })
   }
   return hash
@@ -426,6 +412,7 @@ function directoryInventory(
   path: string,
   packageRoot: string,
   identityRoot: string,
+  checkout = repositoryRoot,
 ): { identity: string; entries: string[][] } | null {
   if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) return null
   if (isInertDependencyRoot(path)) return null
@@ -440,7 +427,7 @@ function directoryInventory(
   // a workspace package reached through its node_modules link is the same
   // directory as the package itself, so it takes the package's inventory rules.
   const realPath = realpathSync.native(path)
-  const repositoryPath = relative(realRepositoryRoot, realPath)
+  const repositoryPath = relative(cachedRealPath(checkout), realPath)
   const portable = !(
     repositoryPath.split('/').includes('node_modules') ||
     isAbsolute(repositoryPath) ||
@@ -452,7 +439,7 @@ function directoryInventory(
   // directory while that package's own build writes its outputs concurrently.
   const root =
     path === packageRoot ||
-    path === repositoryRoot ||
+    path === checkout ||
     (portable &&
       siblings.some((entry) => entry.isFile() && entry.name === 'package.json'))
   // only known generated outputs can leave portable source inventory.
@@ -504,7 +491,7 @@ function directoryInventory(
   // drop only candidates git confirms are untracked and ignored, in one call each.
   let inert: Set<string>
   if (candidates.length > 0) {
-    const gitCacheKey = `${gitIndexStamp()}\0${repositoryPath}\0${candidates.join('\0')}`
+    const gitCacheKey = `${gitIndexStamp(checkout)}\0${repositoryPath}\0${candidates.join('\0')}`
     const cachedInert = inertGitCache.get(gitCacheKey)
     if (cachedInert) {
       inert = cachedInert
@@ -513,7 +500,7 @@ function directoryInventory(
       const tracked = spawnSync(
         'git',
         ['--literal-pathspecs', 'ls-files', '-z', '--', ...candidates],
-        { cwd: repositoryRoot, encoding: 'utf8' },
+        { cwd: checkout, encoding: 'utf8' },
       )
       if (tracked.error || tracked.status !== 0)
         throw (
@@ -529,7 +516,7 @@ function directoryInventory(
       const untracked = candidates.filter((candidate) => !trackedEntries.has(candidate))
       if (untracked.length > 0) {
         const ignored = spawnSync('git', ['check-ignore', '-z', '--stdin'], {
-          cwd: repositoryRoot,
+          cwd: checkout,
           encoding: 'utf8',
           input: untracked.join('\0'),
         })
@@ -670,17 +657,18 @@ export function libraryLookupDirectories(
   entries: Iterable<string>,
   compilerEntry: string,
   compilerOverride: string | null,
+  checkout = repositoryRoot,
 ): Set<string> {
   const directories = packageResolutionDirectories(
     join(packageRoot, 'scripts/build-cli.ts'),
     [...entries, 'esbuild'].sort(),
-    repositoryRoot,
+    checkout,
   )
   if (compilerOverride === null) {
     for (const directory of packageResolutionDirectories(
       compilerEntry,
       [`@esbuild/${process.platform}-${process.arch}`],
-      repositoryRoot,
+      checkout,
     ))
       directories.add(directory)
   }
