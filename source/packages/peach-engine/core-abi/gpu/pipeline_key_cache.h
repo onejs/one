@@ -9,14 +9,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <utility>
+#include <system_error>
 #include <vector>
-
-#include <sys/stat.h>
 
 #include "include/core/SkData.h"
 #include "include/core/SkExecutor.h"
@@ -126,8 +126,8 @@ class PipelineKeyCache {
       dirty_ = false;
       keys = keys_;
     }
-    for (size_t slash = file_.find('/', 1); slash != std::string::npos; slash = file_.find('/', slash + 1))
-      ::mkdir(file_.substr(0, slash).c_str(), 0755);
+    std::error_code error;
+    std::filesystem::create_directories(std::filesystem::path(file_).parent_path(), error);
     const std::string temp = file_ + ".tmp";
     FILE* out = std::fopen(temp.c_str(), "wb");
     if (!out) return;
@@ -141,7 +141,8 @@ class PipelineKeyCache {
            std::fwrite(key.data(), 1, size, out) == size;
     }
     ok = std::fclose(out) == 0 && ok;
-    if (!ok || std::rename(temp.c_str(), file_.c_str()) != 0) std::remove(temp.c_str());
+    if (ok) std::filesystem::rename(temp, file_, error);
+    if (!ok || error) std::remove(temp.c_str());
   }
 
   const std::string file_;
