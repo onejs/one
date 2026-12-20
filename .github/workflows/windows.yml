@@ -77,8 +77,17 @@ jobs:
       - name: Build the host
         run: ../scripts/windows/build.ps1 -Stage host -Output "$env:RUNNER_TEMP/one-windows"
 
+      - name: Fetch One's host Bun
+        run: |
+          $archive = "$env:RUNNER_TEMP\bun-windows-x64.tgz"
+          Invoke-WebRequest https://github.com/onejs/bun-engine/releases/download/host-windows-x64-490ba60/bun-windows-x64.tgz -OutFile $archive
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne '73C810B0291A67F819B5004BDAB018735538C8DD7C958577172C8B652B8EB847') { throw 'host Bun archive digest mismatch' }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\one-bun" | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C "$env:RUNNER_TEMP\one-bun"
+          & "$env:RUNNER_TEMP\one-bun\bun.exe" --revision
+
       - name: Bundle the starter
-        run: bun packages/peach-engine/core-abi/windows/bundle.ts --project examples/one-v3-starter --routes routes --out "$env:RUNNER_TEMP/one-windows-starter"
+        run: '& "$env:RUNNER_TEMP\one-bun\bun.exe" packages/peach-engine/core-abi/windows/bundle.ts --project examples/one-v3-starter --routes routes --out "$env:RUNNER_TEMP/one-windows-starter"'
 
       - name: Run the starter and press its counter
         shell: powershell
