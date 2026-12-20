@@ -135,28 +135,11 @@ jobs:
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\one-bun" | Out-Null
           & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C "$env:RUNNER_TEMP\one-bun"
 
-      - name: Probe
+      - name: Probe the resolver
         run: |
           $bun = "$env:RUNNER_TEMP\one-bun\bun.exe"
-          $probes = [ordered]@{
-            hello = @('-e', "console.log('hello')")
-            resolve = @('-e', "console.log(Bun.resolveSync('react', process.cwd()))")
-            profile = @('-e', "console.log(Bun.resolveSync('react', process.cwd(), 'react-native'))")
-            transpile = @('-e', "console.log(new Bun.Transpiler({loader:'tsx'}).transformSync('const a: number = <b/>').length)")
-            worker = @('-e', "const w = new Worker('data:text/javascript,postMessage(1)'); w.onmessage = (e) => { console.log('worker', e.data); w.terminate() }")
-            build = @('-e', "const r = await Bun.build({ entrypoints: ['packages/peach-engine/core-abi/windows/bundle.ts'], target: 'bun', external: ['*'] }); console.log('build', r.success)")
-            import_options = @('-e', "await import('./packages/peach-engine/core-abi/native/bundle-options.ts'); console.log('imported options')")
-            import_ios = @('-e', "await import('./packages/one-v3/src/build/iosApp.ts'); console.log('imported iosApp')")
-            import_bundle = @('-e', "await import('@one/native-engine/bundle-app'); console.log('imported bundle-app')")
-            stock_bundle = @('STOCK')
-            pinned_bundle = @('packages/peach-engine/core-abi/windows/bundle.ts', '--project', 'examples/one-v3-starter', '--routes', 'routes', '--out', "$env:RUNNER_TEMP/one-windows-starter")
-          }
-          foreach ($name in $probes.Keys) {
-            $args = $probes[$name]
-            Write-Host "::group::$name"
-            if ($args[0] -eq 'STOCK') { & bun packages/peach-engine/core-abi/windows/bundle.ts --project examples/one-v3-starter --routes routes --out "$env:RUNNER_TEMP/stock-starter" 2>&1 | Select-Object -Last 15 }
-            else { & $bun @args 2>&1 | Select-Object -Last 25 }
-            Write-Host "::endgroup::"
+          foreach ($name in 'package','relative','absoluteBackslash','absoluteForward','absoluteFromCwd','alias','aliasForward','missing') {
+            & $bun ../.github/windows-probe.ts $name 2>&1 | Select-String -Pattern '->|threw|panic|Segmentation' | Select-Object -First 3
             Write-Host "PROBE $name exit $LASTEXITCODE"
           }
           exit 0
