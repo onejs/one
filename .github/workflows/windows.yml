@@ -148,12 +148,11 @@ jobs:
             Get-Content $out -Tail 4; Get-Content "$out.err" | Select-String -Pattern 'panic|rror' | Select-Object -First 3
             foreach ($pair in ($flags -split ';' | Where-Object { $_ })) { $k, $v = $pair -split '='; Remove-Item "env:$k" }
           }
-          & $stock --version
-          probe stock $stock ''
-          probe onecompiler $pinned 'BUN_JSC_numberOfWasmCompilerThreads=1'
-          probe noomg $pinned 'BUN_JSC_useOMGJIT=0'
-          probe interpreter $pinned 'BUN_JSC_useBBQJIT=0;BUN_JSC_useOMGJIT=0;BUN_JSC_useWasmIPIntSIMD=0'
-          probe nowasmjit $pinned 'BUN_JSC_useWasmJIT=0'
+          probe simdon $pinned 'BUN_JSC_useWasmSIMD=1'
+          probe simdoff $pinned 'BUN_JSC_useWasmSIMD=0'
+          probe nobbqsimd $pinned 'BUN_JSC_useBBQJIT=0'
+          & $pinned -e "const b=Uint8Array.from([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,22,1,20,0,253,12,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,11]); console.log('simd valid', WebAssembly.validate(b)); const m=new WebAssembly.Module(b); console.log('simd module ok')" 2>&1 | Select-Object -Last 3
+          Write-Host "PROBE tinysimd exit $LASTEXITCODE"
           exit 0
 
       - name: Probe the resolver
