@@ -3,6 +3,7 @@
 #import "PeachImage.h"
 #endif
 #import "PeachGestures.h"
+#import "PeachMenu.h"
 #import <objc/runtime.h>
 #include <algorithm>
 #include "One-Swift.h"
@@ -42,30 +43,19 @@ static NSArray<PeachToolbarEntry*>* toolbarEntries(NSArray<NSNumber*>* nodes, id
   return entries;
 }
 
-static UIBarButtonItemStyle toolbarStyle(ToolbarEntry::Style style) {
-  if (style == ToolbarEntry::Style::done) return UIBarButtonItemStyleDone;
-  if (style == ToolbarEntry::Style::prominent) {
-    if (@available(iOS 26.0, *)) return UIBarButtonItemStyleProminent;
-    return UIBarButtonItemStyleDone;
-  }
-  return UIBarButtonItemStylePlain;
-}
-
 static UIFont* toolbarFont(const peach_container::BarFont& font, CGFloat defaultSize) {
   const CGFloat size = font.size.value_or(0) ?: defaultSize;
-  constexpr double regular = 400;
-  const double weightValue = font.weight.value_or(regular);
-  const UIFontWeight weights[] = {UIFontWeightUltraLight, UIFontWeightThin, UIFontWeightLight,
-    UIFontWeightRegular, UIFontWeightMedium, UIFontWeightSemibold, UIFontWeightBold, UIFontWeightHeavy,
-    UIFontWeightBlack};
-  const UIFontWeight weight = weights[(int(std::clamp(weightValue > 0 ? weightValue : regular, 100.0, 900.0)) + 50) / 100 - 1];
+  const double weightValue = font.weight.value_or(0);
+  const UIFontWeight weight = weightValue > 0 ? PeachFontWeight(static_cast<uint32_t>(std::min(weightValue, 900.0)))
+    : UIFontWeightRegular;
   NSString* family = PeachRecordString(font.family);
   if (!family.length || [family isEqualToString:@"System"]) return [UIFont systemFontOfSize:size weight:weight];
+  if (UIFont* named = [UIFont fontWithName:family size:size]) return named;
   UIFontDescriptor* descriptor = [UIFontDescriptor fontDescriptorWithFontAttributes:@{
     UIFontDescriptorFamilyAttribute: family,
     UIFontDescriptorTraitsAttribute: @{UIFontWeightTrait: @(weight)},
   }];
-  return [UIFont fontWithName:family size:size] ?: [UIFont fontWithDescriptor:descriptor size:size];
+  return [UIFont fontWithDescriptor:descriptor size:size];
 }
 
 @interface PeachToolbarEntry () <PeachToolbarParent>
@@ -132,32 +122,25 @@ static UIFont* toolbarFont(const peach_container::BarFont& font, CGFloat default
   return PeachRecordBarImage(*image, self, ^(UIImage*) { [weakSelf entryChanged]; });
 }
 - (UIMenuElement*)element {
+  NSMutableArray<UIMenuElement*>* children = nil;
   if (_children.count) {
-    NSMutableArray* elements = [NSMutableArray array];
-    for (PeachToolbarEntry* child in _children) [elements addObject:[child element]];
-    UIMenuOptions options = 0;
-    if (_spec.displayAsPalette) options |= UIMenuOptionsDisplayAsPalette;
-    if (_spec.singleSelection) options |= UIMenuOptionsSingleSelection;
-    if (_spec.displayInline) options |= UIMenuOptionsDisplayInline;
-    if (_spec.destructive) options |= UIMenuOptionsDestructive;
-    const UIMenuElementSize sizes[] = {UIMenuElementSizeAutomatic, UIMenuElementSizeSmall, UIMenuElementSizeMedium,
-      UIMenuElementSizeLarge};
-    const UIMenuElementSize preferredSize = sizes[_spec.preferredElementSize < 4 ? _spec.preferredElementSize : 0];
-    PeachMenuRecord* record = [[PeachMenuRecord alloc] initWithTitle:PeachRecordString(_spec.title) ?: @""
-      image:[self image:_spec.icon] identifier:nil subtitle:PeachRecordString(_spec.subtitle) discoverabilityTitle:nil];
-    return [record makeMenuWithOptions:options children:elements preferredSize:preferredSize];
+    children = [NSMutableArray arrayWithCapacity:_children.count];
+    for (PeachToolbarEntry* child in _children) [children addObject:[child element]];
   }
-  UIMenuElementAttributes flags = 0;
-  if (_spec.destructive) flags |= UIMenuElementAttributesDestructive;
-  if (_spec.disabled) flags |= UIMenuElementAttributesDisabled;
-  if (_spec.hidden) flags |= UIMenuElementAttributesHidden;
-  if (_spec.keepPresented) flags |= UIMenuElementAttributesKeepsMenuPresented;
-  UIMenuElementState state = _spec.isOn ? UIMenuElementStateOn : UIMenuElementStateOff;
   PeachMenuRecord* record = [[PeachMenuRecord alloc] initWithTitle:PeachRecordString(_spec.title) ?: @""
     image:[self image:_spec.icon] identifier:nil subtitle:PeachRecordString(_spec.subtitle)
-    discoverabilityTitle:PeachRecordString(_spec.discoverabilityLabel)];
+    discoverabilityTitle:children ? nil : PeachRecordString(_spec.discoverabilityLabel)];
+  if (children) {
+    const UIMenuOptions options = PeachMenuOptions(_spec.singleSelection, _spec.displayAsPalette,
+      _spec.displayInline, _spec.destructive);
+    return [record makeMenuWithOptions:options children:children
+      preferredSize:PeachMenuPreferredSize(_spec.preferredElementSize)];
+  }
+  const UIMenuElementAttributes attributes = PeachMenuAttributes(_spec.disabled, _spec.destructive,
+    _spec.hidden, _spec.keepPresented);
+  const UIMenuElementState state = _spec.isOn ? UIMenuElementStateOn : UIMenuElementStateOff;
   __weak PeachToolbarEntry* weakSelf = self;
-  return [record makeActionWithAttributes:flags state:state handler:^{ [weakSelf selected]; }];
+  return [record makeActionWithAttributes:attributes state:state handler:^{ [weakSelf selected]; }];
 }
 - (UIBarButtonItem*)barButtonItem:(UIViewController*)controller {
   if (_spec.hidden) return nil;
@@ -205,7 +188,10 @@ static UIFont* toolbarFont(const peach_container::BarFont& font, CGFloat default
       item.badge = value;
     }
   }
-  item.style = toolbarStyle(_spec.barButtonItemStyle);
+  // uikit aliases done and prominent to the same style
+  const auto barStyle = _spec.barButtonItemStyle;
+  item.style = barStyle == ToolbarEntry::Style::done || barStyle == ToolbarEntry::Style::prominent
+    ? UIBarButtonItemStyleDone : UIBarButtonItemStylePlain;
   if (_spec.width && type != Type::fixedSpacer) item.width = *_spec.width;
   item.selected = _spec.selected;
   item.enabled = !_spec.disabled;

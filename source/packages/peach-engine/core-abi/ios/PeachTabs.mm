@@ -236,9 +236,7 @@ static UIImage* PeachTabIconImage(id<PeachViewLookup> views, const std::optional
   if (!_controller.parentViewController) {
     UIViewController* parent = PeachContainingController(container);
     NSAssert(parent, @"tabs require a containing view controller");
-    [parent addChildViewController:_controller];
-    [container addSubview:_controller.view];
-    [_controller didMoveToParentViewController:parent];
+    PeachAttachController(parent, _controller, container, false);
   }
   if (!_spec) {
     [_children removeAllObjects];
@@ -1018,9 +1016,7 @@ static BOOL PeachStackHidesBottomBar(NSArray<UIViewController*>* controllers) {
   _controller.delegate = nil;
   _controller.selectionChanged = nil;
   for (PeachTabScreenController* screen in _screens.allValues) screen.owner = nil;
-  [_controller willMoveToParentViewController:nil];
-  [_controller.view removeFromSuperview];
-  [_controller removeFromParentViewController];
+  PeachDetachController(_controller);
   [_barSlot removeFromSuperview];
   _barSlot = nil;
   _accessory = nil;

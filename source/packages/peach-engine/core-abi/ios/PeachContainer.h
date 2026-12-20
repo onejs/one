@@ -70,6 +70,20 @@ static inline UIViewController* PeachContainingController(UIView* view) {
   return static_cast<UIViewController*>(responder);
 }
 
+static inline void PeachAttachController(UIViewController* parent, UIViewController* child,
+    UIView* container, bool sizeToBounds) {
+  [parent addChildViewController:child];
+  if (sizeToBounds) child.view.frame = container.bounds;
+  [container addSubview:child.view];
+  [child didMoveToParentViewController:parent];
+}
+
+static inline void PeachDetachController(UIViewController* child) {
+  [child willMoveToParentViewController:nil];
+  [child.viewIfLoaded removeFromSuperview];
+  [child removeFromParentViewController];
+}
+
 static inline UIView* PeachTakeControllerView(id<PeachViewLookup> views, peach_node node) {
   UIView* view = [views viewForNode:node];
   // uikit checks the view's existing ancestors when adding its new controller.

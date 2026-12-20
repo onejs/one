@@ -1102,7 +1102,13 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
     if (_headerView && _headerView != nextHeaderView && _headerView.superview == _headerHost)
       [_headerView removeFromSuperview];
     if (nextHeaderView && nextHeaderView.superview != _headerHost) [_headerHost addSubview:nextHeaderView];
-    const CGRect childFrame = CGRectMake(0, _paddingTop, w, headerContentH);
+    // projected input reads points in host coordinates, so the padding sits above the header origin.
+    CGRect bounds = _headerHost.bounds;
+    if (bounds.origin.y != -_paddingTop) {
+      bounds.origin.y = -_paddingTop;
+      _headerHost.bounds = bounds;
+    }
+    const CGRect childFrame = CGRectMake(0, 0, w, headerContentH);
     const BOOL sizeChanged = std::abs(_headerHost.frame.size.height - headerTotalH) > 0.5 ||
                              std::abs(_headerHost.frame.size.width - w) > 0.5;
     if (sizeChanged || _table.tableHeaderView != _headerHost) {

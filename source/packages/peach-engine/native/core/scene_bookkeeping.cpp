@@ -15,7 +15,10 @@ extern "C" int peach_paint_pins_style(int slot);
 extern "C" __attribute__((weak)) void peach_paint_flush_memo(int active);
 extern "C" double peach_paint_generation() { return bookkeeping.generation(); }
 extern "C" double peach_paint_floor() { return bookkeeping.floor(); }
-extern "C" void peach_scene_bookkeeping_invalidate(int slot) { bookkeeping.invalidate(slot); }
+extern "C" void peach_scene_bookkeeping_invalidate(int slot) {
+  if (slot < 0) return;
+  bookkeeping.invalidate(slot);
+}
 
 extern "C" void peach_scene_bookkeeping_frame(double* config) {
   bookkeeping.bindFrame(config);
@@ -25,32 +28,40 @@ extern "C" double* peach_scene_bookkeeping_clock() {
   return bookkeeping.clock();
 }
 extern "C" double peach_scene_bookkeeping_read(int column) {
+  if (column < 0 || column >= 4) return 0;
   return bookkeeping.clock()[column];
 }
 extern "C" void peach_scene_bookkeeping_batch(int begin) {
   bookkeeping.batch(begin != 0);
 }
 extern "C" EMSCRIPTEN_KEEPALIVE double peach_scene_bookkeeping_mark(int slot, int kind) {
+  if (kind != 3 && kind != 4 && slot < 0) return 0;
   if (kind == 0) peach_paint_admission_drop(slot);
   if (kind == 5 && !(peach_paint::nodeFacts(slot).flags & peach_paint::kNodePromoted)) kind = 2;
   return bookkeeping.mark(slot, kind);
 }
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_scene_bookkeeping_reset(int slot, int fresh) {
+  if (slot < 0) return;
   bookkeeping.reset(slot, fresh != 0);
 }
 extern "C" double peach_scene_bookkeeping_reset_bulk(const int32_t* slots, size_t count, int fresh) {
+  if (!slots && count) return 0;
   return bookkeeping.resetBulk(slots, count, fresh != 0);
 }
 extern "C" void peach_scene_bookkeeping_stamp(int slot) {
+  if (slot < 0) return;
   bookkeeping.stamp(slot);
 }
 extern "C" void peach_scene_bookkeeping_admission(int slot, int present) {
+  if (slot < 0) return;
   bookkeeping.admission(slot, present != 0);
 }
 extern "C" void peach_scene_bookkeeping_drop_below(int slot) {
+  if (slot < 0) return;
   bookkeeping.dropBelow(slot, peach_paint_admission_drop);
 }
 extern "C" void peach_scene_bookkeeping_flush(int root, int fresh, int self) {
+  if (root < 0) return;
   if (peach_paint_flush_memo) peach_paint_flush_memo(1);
   bookkeeping.flush(root, fresh != 0, peach_paint_classify_current,
                     [root, self](int slot) { return (self || slot != root) && peach_paint_pins_style(slot); });

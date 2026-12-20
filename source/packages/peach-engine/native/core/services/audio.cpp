@@ -103,7 +103,7 @@ extern "C" peach_status peach_audio_set_text(peach_audio* audio, peach_audio_pro
   if (!audio || (!value && len)) return PEACH_E_INVALID;
   std::string* target;
   switch (property) {
-    case PEACH_AUDIO_SRC: target = &audio->src; break;
+    case PEACH_AUDIO_SRC: target = &audio->src; audio->errorCode = 0; audio->errorMessage.clear(); break;
     case PEACH_AUDIO_PRELOAD: if (!value) return PEACH_E_INVALID; target = &audio->preload; break;
     case PEACH_AUDIO_CROSS_ORIGIN: target = &audio->crossOrigin; audio->crossOriginNull = !value; break;
     default: return PEACH_E_INVALID;
@@ -118,7 +118,7 @@ extern "C" peach_status peach_audio_send_command(peach_audio* audio, peach_audio
   switch (command) {
     case PEACH_AUDIO_PLAY: if (!audio->src.empty()) { audio->paused = 0; audio->ended = 0; } break;
     case PEACH_AUDIO_PAUSE: audio->paused = 1; break;
-    case PEACH_AUDIO_LOAD: audio->currentTime = 0; break;
+    case PEACH_AUDIO_LOAD: audio->currentTime = 0; audio->errorCode = 0; audio->errorMessage.clear(); break;
     default: return PEACH_E_INVALID;
   }
   audio->send(PEACH_AUDIO_COMMAND, command);
@@ -139,6 +139,9 @@ extern "C" peach_status peach_audio_receive(peach_audio* audio, const peach_audi
   if (snapshot->error_code) {
     audio->errorCode = snapshot->error_code;
     audio->errorMessage.assign(snapshot->error_message.data ? snapshot->error_message.data : "", snapshot->error_message.len);
+  } else {
+    audio->errorCode = 0;
+    audio->errorMessage.clear();
   }
   return PEACH_OK;
 }

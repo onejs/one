@@ -220,7 +220,7 @@ export class Navigation {
   // clearHistory dropped entries the browser still holds
   #cleared = false
   #immediateLayouts = new Map<string, number>()
-  #stagedCard?: { entry: Entry; source: Entry; active: boolean; ready: boolean }
+  #stagedCard?: { entry: Entry; source: Entry; ready: boolean }
   #stagedCardListeners = new Set<() => void>()
   #tabsBacks = new Map<string, TabsBack>()
 
@@ -234,7 +234,7 @@ export class Navigation {
     const source = this.entry()
     const staged = this.#stagedCard
     if (phase !== 'prepare') {
-      if (!staged?.active || staged.entry.location.href !== href) return
+      if (!staged || staged.entry.location.href !== href) return
       if (phase === 'cancel') this.#releaseStagedCard()
       else if (staged.source === source) staged.ready = true
       return
@@ -242,32 +242,24 @@ export class Navigation {
     const location = this.resolve(href)
     if (
       !location?.match ||
-      (staged?.active &&
-        staged.source === source &&
-        staged.entry.location.href === location.href)
+      (staged?.source === source && staged.entry.location.href === location.href)
     )
       return
     this.#stagedCard = {
       source,
       entry: {
-        key: staged?.entry.key ?? this.#next++,
+        key: this.#next++,
         location,
         layoutKeys: inheritLayoutKeys(location, source),
       },
-      active: true,
       ready: false,
     }
     for (const listener of this.#stagedCardListeners) listener()
   }
 
-  #releaseStagedCard(enteredKey?: number) {
-    const staged = this.#stagedCard
-    if (!staged?.active) return
-    // reuse the offscreen slot after cancellation so the stack can drop its body.
-    this.#stagedCard =
-      staged.entry.key === enteredKey
-        ? undefined
-        : { ...staged, active: false, ready: false }
+  #releaseStagedCard() {
+    if (!this.#stagedCard) return
+    this.#stagedCard = undefined
     for (const listener of this.#stagedCardListeners) listener()
   }
 
@@ -1471,6 +1463,6 @@ export class Navigation {
         ) === true)
     this.#session.notify()
     this.#session.immediate = false
-    if (leaving !== entries[index]) this.#releaseStagedCard(entries[index].key)
+    if (leaving !== entries[index]) this.#releaseStagedCard()
   }
 }

@@ -16,6 +16,7 @@
 #include "../scene_slots.h"
 #include "../node_record.h"
 #include "../node_stacking.h"
+#include "../uikit_commit.h"
 
 namespace peach::hit {
 namespace {
@@ -82,6 +83,7 @@ Point inverseTransform(Host& host, bool presenting, int slot, uint32_t flags, do
 
 // contentShapeContainsPoint for the analytic shapes
 bool shapeContains(uint32_t shape, Point p, double x, double y, double w, double h) {
+  if (!(w > 0 && h > 0)) return false;
   switch (shape) {
     case kShapeCircle:
       return std::hypot(p.x - (x + w / 2), p.y - (y + h / 2)) <= std::fmin(w, h) / 2;
@@ -142,12 +144,13 @@ bool textContainsTouch(Point p, double width, double height) {
   return false;
 }
 
-bool drawsTextAt(int slot, double px, double py, bool samplesTouch) {
+bool drawsTextAt(int slot, double px, double py, bool samplesTouch, int depth = 0) {
+  if (depth >= 512) return false;
   const double extent = samplesTouch ? kTouchExtent : 0;
   for (int child = ints(slot)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling]) {
     const uint32_t flags = get(child).flags;
     if ((flags & kView) && peach_style_store::visualDisplay(child) == 2) {
-      if (drawsTextAt(child, px, py, samplesTouch)) return true;
+      if (drawsTextAt(child, px, py, samplesTouch, depth + 1)) return true;
       continue;
     }
     const double* d = doubles(child);
@@ -160,7 +163,7 @@ bool drawsTextAt(int slot, double px, double py, bool samplesTouch) {
         (!samplesTouch || textContainsTouch({px - x, py - y}, width, height)))
       return true;
     if ((flags & kView) && (flags & (kSwiftUIFrame | kSwiftUILayout)) &&
-        drawsTextAt(child, px - x, py - y, samplesTouch))
+        drawsTextAt(child, px - x, py - y, samplesTouch, depth + 1))
       return true;
   }
   return false;
@@ -326,6 +329,12 @@ bool visit(Walk& walk, int slot, double px, double py, double parentX, double pa
   const double w = d[kWidth], h = d[kHeight];
   const Point local =
       inverseTransform(walk.host, walk.query.presenting, slot, flags, px, py, x, y);
+  // a compiled view can reject its entire subtree, even when a drawn subview covers the point.
+  if (flags & kUIKitHitTest) {
+    std::array point{local.x - x, local.y - y};
+    if (peach_uikit::input(peach_core_scene::sceneSlots().handle(slot), peach_uikit::Input::hitTest,
+                           0, std::as_writable_bytes(std::span(point))) == 0) return false;
+  }
   const uint32_t shape = (flags >> kShapeShift) & kShapeMask;
   bool inBounds;
   if (shape == kShapeNone) {
@@ -376,7 +385,7 @@ bool visit(Walk& walk, int slot, double px, double py, double parentX, double pa
 
   const double zoom = d[kZoomScale];
   const double childX = x - d[kScrollX], childY = y - d[kScrollY];
-  const bool zoomed = zoom != 0 && zoom != 1;
+  const bool zoomed = std::isfinite(zoom) && zoom > 0 && zoom != 1;
   const double childPX = zoomed ? (local.x - childX) / zoom + childX : local.x;
   const double childPY = zoomed ? (local.y - childY) / zoom + childY : local.y;
   if (visibleChildren && childHit(walk, slot, childPX, childPY, childX, childY, cssNone, out)) return true;
@@ -434,6 +443,7 @@ void setLocalTouchPhases(peach_node handle, uint32_t phases) {
   auto& table = peach_core_scene::sceneSlots();
   if (table.resolve(handle) < 0) return;
   auto* node = table.record(handle);
+  if (!node) return;
   if (!node->hit && phases) node->hit = std::make_unique<Record>();
   if (node->hit) node->hit->localTouchPhases = phases & kPressTouchPhases;
 }

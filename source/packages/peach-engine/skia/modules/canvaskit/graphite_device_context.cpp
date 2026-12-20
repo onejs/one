@@ -1773,20 +1773,25 @@ int encodePresentBatch(int mask, int visibleMask, double epochMs,
         const auto& bb = gFrameDevice->frameBackings[b];
         return ba.browserTree && bb.browserTree && ba.width == bb.width && ba.height == bb.height;
     };
+    constexpr uint32_t kHiddenSurface = 16u;
     const bool appTwoActive =
-            app2Idx >= 0 && (wantsPageArr[app2Idx] || (treeFlagsArr[app2Idx] & 16u) == 0u);
+            app2Idx >= 0 && (wantsPageArr[app2Idx] || !(treeFlagsArr[app2Idx] & kHiddenSurface));
     const bool keepUnifiedOverlay =
             gFrameDevice->unifiedOnOverlay &&
             (dirtyUnifiedCount >= 2 ||
              (dirtyUnifiedCount == 1 && gFrameDevice->unifiedQuietFrames < 3));
+    // a shared home backdrop must outlive the foreground app canvas.
+    const bool sharedHome = app1Idx >= 0 && (treeFlagsArr[app1Idx] & 8u);
     const bool overlayCanUnify =
             !appTwoActive && overlayIdx >= 0 && gFrameDevice->frameBackings[overlayIdx].browserTree &&
             (homeIdx < 0 || sameDimsAndTree(overlayIdx, homeIdx)) &&
             (app1Idx < 0 || sameDimsAndTree(overlayIdx, app1Idx)) &&
-            ((dirtyUnifiedCount >= 2 && wantsPageArr[overlayIdx]) || keepUnifiedOverlay);
+            ((dirtyUnifiedCount >= 2 && (wantsPageArr[overlayIdx] || sharedHome)) ||
+             keepUnifiedOverlay);
     const bool appCanUnify =
-            !overlayCanUnify && !appTwoActive && !gFrameDevice->unifiedOnOverlay &&
+            !overlayCanUnify && !sharedHome && !appTwoActive && !gFrameDevice->unifiedOnOverlay &&
             homeIdx >= 0 && app1Idx >= 0 && wantsPageArr[homeIdx] && wantsPageArr[app1Idx] &&
+            !(treeFlagsArr[app1Idx] & kHiddenSurface) &&
             !(overlayIdx >= 0 && wantsPageArr[overlayIdx]) && sameDimsAndTree(app1Idx, homeIdx);
 
     wgpu::CommandEncoder encoder;
@@ -1826,21 +1831,26 @@ int encodePresentBatch(int mask, int visibleMask, double epochMs,
             if (drew > 0) hasBase = true;
             if (dirty) presentedMask |= (1 << idx);
         }
-        if (overlayCanUnify) {
-            gFrameDevice->unifiedOnOverlay = true;
-            gFrameDevice->unifiedQuietFrames =
-                    dirtyUnifiedCount >= 2 ? 0 : gFrameDevice->unifiedQuietFrames + 1;
-            gFrameDevice->unifiedTargetTree = targetBacking.browserTree;
-            gFrameDevice->unifiedCoveredTrees[0] =
-                    homeIdx >= 0 ? gFrameDevice->frameBackings[homeIdx].browserTree : 0;
-            gFrameDevice->unifiedCoveredTrees[1] =
-                    app1Idx >= 0 ? gFrameDevice->frameBackings[app1Idx].browserTree : 0;
-            gFrameDevice->coveredTree = 0;
-        } else {
-            gFrameDevice->unifiedTargetTree = targetBacking.browserTree;
-            gFrameDevice->coveredTree = gFrameDevice->frameBackings[homeIdx].browserTree;
-        }
+        gFrameDevice->unifiedOnOverlay = overlayCanUnify;
+        gFrameDevice->unifiedQuietFrames =
+                dirtyUnifiedCount >= 2 ? 0 : gFrameDevice->unifiedQuietFrames + 1;
+        gFrameDevice->unifiedTargetTree = targetBacking.browserTree;
+        gFrameDevice->unifiedCoveredTrees[0] =
+                homeIdx >= 0 ? gFrameDevice->frameBackings[homeIdx].browserTree : 0;
+        gFrameDevice->unifiedCoveredTrees[1] =
+                overlayCanUnify && app1Idx >= 0 ? gFrameDevice->frameBackings[app1Idx].browserTree : 0;
+        gFrameDevice->coveredTree = 0;
         copied = 1;
+        // seed home before the browser can expose it by clearing the app canvas.
+        if (appCanUnify && (peach_browser_tree_flags(targetBacking.browserTree,
+                targetBacking.width, targetBacking.height) & kHiddenSurface)) {
+            const auto& home = gFrameDevice->frameBackings[homeIdx];
+            auto underlay = wgpu::Texture::Acquire(peach_webgpu_canvas_texture(home.canvasContext));
+            if (!underlay) return -1;
+            if (peach_browser_tree_compose_surface(home.browserTree, encoder.Get(), underlay.Get(),
+                                                   epochMs, 0, 1) < 0) return -2;
+            ++copied;
+        }
         // mark any offscreen dirty surfaces as presented in their own backing
         for (int index = 0; index < kMax; ++index) {
             const int bit = 1 << index;
@@ -1852,7 +1862,8 @@ int encodePresentBatch(int mask, int visibleMask, double epochMs,
         return finishAndReturn();
     }
 
-    const bool exitingUnified = gFrameDevice->unifiedOnOverlay;
+    // the target also contains home's pixels until it presents its own tree again.
+    const bool exitingUnified = gFrameDevice->unifiedTargetTree != 0;
     int covered = 0;
     for (int index = 0; index < kMax; ++index) {
         const auto& backing = gFrameDevice->frameBackings[index];
@@ -1872,7 +1883,7 @@ int encodePresentBatch(int mask, int visibleMask, double epochMs,
         }
         const bool unifiedReveal =
                 exitingUnified &&
-                ((index == overlayIdx) ||
+                ((gFrameDevice->unifiedOnOverlay && index == overlayIdx) ||
                  (backing.browserTree &&
                   (backing.browserTree == gFrameDevice->unifiedTargetTree ||
                    backing.browserTree == gFrameDevice->unifiedCoveredTrees[0] ||
@@ -1926,9 +1937,6 @@ int encodePresentBatch(int mask, int visibleMask, double epochMs,
         }
         if (backing.browserTree && backing.browserTree == gFrameDevice->coveredTree) {
             gFrameDevice->coveredTree = 0;
-            if (!gFrameDevice->unifiedOnOverlay) {
-                gFrameDevice->unifiedTargetTree = 0;
-            }
         }
         ++copied;
         if (painted || composes) {

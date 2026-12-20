@@ -24,7 +24,11 @@ int textParent(SelectionHost& host, int slot) {
 }
 
 int paragraphRoot(SelectionHost& host, int slot) {
-  while (host.textSpan(slot)) slot = textParent(host, slot);
+  size_t steps = 0;
+  while (slot >= 0 && host.textSpan(slot) && steps < 4096) {
+    slot = textParent(host, slot);
+    ++steps;
+  }
   return slot;
 }
 
@@ -142,16 +146,21 @@ std::pair<size_t, size_t> word(std::string_view source, size_t byte) {
   UBreakIterator* iterator = ubrk_open(UBRK_WORD, nullptr,
       reinterpret_cast<const UChar*>(units.data()), units.size(), &status);
   if (iterator) {
-    const auto unit = std::min(peach::utf16(source.substr(0, byte)).size(), units.size() - 1);
-    const int end = ubrk_following(iterator, unit);
-    const auto kind = ubrk_getRuleStatus(iterator);
-    const int start = ubrk_previous(iterator);
-    ubrk_close(iterator);
-    if (U_SUCCESS(status) && start >= 0 && end >= 0 && kind != UBRK_WORD_NONE)
-      return {peach::utf8(std::u16string_view(units).substr(0, start)).size(),
-              peach::utf8(std::u16string_view(units).substr(0, end)).size()};
+    if (!units.empty()) {
+      const auto unit = std::min(peach::utf16(source.substr(0, std::min(byte, source.size()))).size(), units.size() - 1);
+      const int end = ubrk_following(iterator, unit);
+      const auto kind = ubrk_getRuleStatus(iterator);
+      const int start = ubrk_previous(iterator);
+      ubrk_close(iterator);
+      if (U_SUCCESS(status) && start >= 0 && end >= 0 && kind != UBRK_WORD_NONE)
+        return {peach::utf8(std::u16string_view(units).substr(0, start)).size(),
+                peach::utf8(std::u16string_view(units).substr(0, end)).size()};
+    } else {
+      ubrk_close(iterator);
+    }
   }
 #endif
+  if (offsets.size() < 2) return {0, source.size()};
   auto end = std::upper_bound(offsets.begin(), offsets.end(), byte);
   if (end == offsets.end()) --end;
   return {*std::prev(end), *end};
@@ -197,9 +206,10 @@ size_t recordCaret(SelectionHost& host, int root, const peach_text_record& recor
   const double cy = std::clamp(py, box.y + 0.001, box.y + std::max(0.001, box.height - 0.001)) - insets[0];
   const auto hit = host.paragraphHit(root, record, std::max(0.0, size[kWidth] - insets[1] - insets[3]),
       std::max(0.0, size[kHeight] - insets[0] - insets[2]), cx, cy);
-  if (hit == SIZE_MAX) return SIZE_MAX;
+  if (hit == SIZE_MAX || offsets.empty()) return SIZE_MAX;
   const auto end = std::upper_bound(offsets.begin(), offsets.end(), hit);
   if (end == offsets.end()) return offsets.back();
+  if (end == offsets.begin()) return offsets.front();
   const size_t start = *std::prev(end);
   const auto glyph = rects(host, root, start, *end);
   if (glyph.empty()) return start;
@@ -298,10 +308,13 @@ bool samePoint(peach_text_point a, peach_text_point b) {
 
 peach_rect handleRect(SelectionHost& host, peach_text_point point, bool trailing) {
   auto stem = caretRect(host, point, trailing);
+  if (stem.height <= 0) return {};
+  const int slot = host.resolve(point.node);
+  if (slot < 0) return {};
   const double x = stem.x, y = stem.y + stem.height / 2;
   const auto& device = host.device();
   if (x < 0 || x > device.width || y < 0 || y > device.height) return {};
-  for (int at = textParent(host, host.resolve(point.node)); at >= 0; at = textParent(host, at)) {
+  for (int at = textParent(host, slot); at >= 0; at = textParent(host, at)) {
     if (!(host.integers(at)[kFlags] & kOverflowClip)) continue;
     const auto clip = host.bounds(at);
     if (x < clip.x || x > clip.x + clip.width || y < clip.y || y > clip.y + clip.height) return {};
@@ -373,6 +386,7 @@ constexpr double kAutoscrollFrame = 1000.0 / 60;
 // scrolls each scroll container around slot toward a point past its edge, faster the
 // farther past, as AppKit and chromium scroll under a held selection drag
 bool autoscroll(SelectionHost& host, int slot, double x, double y, double elapsed) {
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(elapsed) || elapsed <= 0) return false;
   bool moved = false;
   for (int at = host.parent(slot); at >= 0; at = host.parent(at)) {
     if (host.userScrolls(at)) {
@@ -574,13 +588,16 @@ TextPointer peach_core_impl::textSelectionPointer(SelectionHost& host, peach_poi
       const bool last = (visible & 2) && hitHandle(end);
       if (first || last) {
         const int a = host.resolve(selection.anchor.node), b = host.resolve(selection.focus.node);
-        const bool backward = before(host, b, selection.focus.offset, a, selection.anchor.offset);
-        const auto moving = first == backward ? selection.focus : selection.anchor;
-        const auto fixed = first == backward ? selection.anchor : selection.focus;
-        selection.press = TextSelection::Press{moving, fixed,
-          host.handle(columnOf(host, host.resolve(moving.node))),
-          point.pointer, 1, point.x, point.y, time, true, true, true, true};
-        return TextPointer::Consume;
+        if (a >= 0 && b >= 0) {
+          const bool backward = before(host, b, selection.focus.offset, a, selection.anchor.offset);
+          const auto moving = first == backward ? selection.focus : selection.anchor;
+          const auto fixed = first == backward ? selection.anchor : selection.focus;
+          const int movingSlot = first == backward ? b : a;
+          selection.press = TextSelection::Press{moving, fixed,
+            host.handle(columnOf(host, movingSlot)),
+            point.pointer, 1, point.x, point.y, time, true, true, true, true};
+          return TextPointer::Consume;
+        }
       }
     }
     auto caret = peach_text_point{};
@@ -666,12 +683,12 @@ double peach_core_impl::textSelectionNextFrame(const TextSelection& selection) {
 }
 
 void peach_core_impl::textSelectionFrame(SelectionHost& host, double time) {
-  if (time < textSelectionNextFrame(host.selection)) return;
+  if (!host.selection.press || !(time >= textSelectionNextFrame(host.selection))) return;
   auto& selection = host.selection;
   auto& press = *selection.press;
   if (press.dragging) {
     const int focus = host.resolve(selection.focus.node);
-    const double elapsed = std::min(time - press.scrollAt + kAutoscrollFrame, 50.0);
+    const double elapsed = std::clamp(time - press.scrollAt + kAutoscrollFrame, 0.0, 50.0);
     if (focus < 0 || !autoscroll(host, focus, press.lastX, press.lastY, elapsed)) {
       press.scrollAt = std::numeric_limits<double>::infinity();
       return;
@@ -698,7 +715,8 @@ void peach_core_impl::textSelectionFrame(SelectionHost& host, double time) {
 
 bool peach_core_impl::textSelectionKey(SelectionHost& host, const peach_key_event& key) {
   auto& selection = host.selection;
-  const std::string_view name(key.key, key.key_len);
+  if (!key.key && key.key_len) return false;
+  const std::string_view name(key.key ? key.key : "", key.key_len);
   if (name == "Escape" && selection.anchor.node) {
     selection.handles = false;
     textSelectionSet(host, {}, {});

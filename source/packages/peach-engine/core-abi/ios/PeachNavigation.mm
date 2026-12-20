@@ -840,9 +840,7 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
   if (!_controller.parentViewController) {
     UIViewController* parent = PeachContainingController(container);
     NSAssert(parent, @"navigation requires a containing view controller");
-    [parent addChildViewController:_controller];
-    [container addSubview:_controller.view];
-    [_controller didMoveToParentViewController:parent];
+    PeachAttachController(parent, _controller, container, false);
     _controller.interactivePopGestureRecognizer.delegate = self;
     if (@available(iOS 26.0, *)) {
       UIGestureRecognizer* contentPop = _controller.interactiveContentPopGestureRecognizer;
@@ -1865,9 +1863,7 @@ static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem*
     [contentPop removeTarget:self action:@selector(contentPopChanged:)];
   }
   if (_presented.count) [_controller dismissViewControllerAnimated:NO completion:nil];
-  [_controller willMoveToParentViewController:nil];
-  [_controller.view removeFromSuperview];
-  [_controller removeFromParentViewController];
+  PeachDetachController(_controller);
   _changed = nil;
   _emit = nil;
 }

@@ -1,10 +1,15 @@
 #include "wire_contract.h"
+#include <cmath>
 #include <cstring>
 namespace peach::services {
 bool metalSourceEntries(const Value& value) {
   if (value.kind != PEACH_SERVICE_OBJECT) return false;
-  for (const auto& entry : value.get("entries").items) {
+  const auto& entries = value.get("entries");
+  if (entries.kind != PEACH_SERVICE_ARRAY) return false;
+  for (const auto& entry : entries.items) {
+    if (entry.kind != PEACH_SERVICE_OBJECT || entry.get("path").kind != PEACH_SERVICE_TEXT) return false;
     const auto& path = entry.get("path").text;
+    if (path.size() % sizeof(char16_t) != 0) return false;
     const auto& source = entry.get("source");
     const size_t size = path.size()/sizeof(char16_t);
     const auto unit = [&](size_t index) { char16_t value; std::memcpy(&value,path.data()+index*sizeof(value),sizeof(value)); return value; };
@@ -30,13 +35,20 @@ WireResult metalSourcePack(WireContract contract, const Value& value) {
   const auto fail = [](std::string suffix) { return WireResult{Value(std::move(suffix)),nullptr,true}; };
   if (contract == WireContract::MetalSourceMetadata) {
     const auto& sources = value.get("sources");
-    if (!metalSourceEntries(sources) || sources.get("entries").items.size() > value.get("limit").number)
+    const double limit = value.get("limit").number;
+    if (!metalSourceEntries(sources) || !std::isfinite(limit) || limit < 0 ||
+        sources.get("entries").items.size() > limit)
       return {{},"Metal source metadata is malformed or exceeds its file cap"};
     return {Value::null()};
   }
   if (contract == WireContract::MetalSourceResponse) {
-    if (!value.get("ok").truthy()) return fail(" fetch failed: " + std::to_string(static_cast<int>(value.get("status").number)));
-    if (!value.get("hasBody").truthy() || value.get("length").number > value.get("limit").number)
+    if (!value.get("ok").truthy()) {
+      const double status = value.get("status").number;
+      return fail(" fetch failed: " + std::to_string(std::isfinite(status) ? static_cast<int>(status) : 0));
+    }
+    const double length = value.get("length").number;
+    const double limit = value.get("limit").number;
+    if (!value.get("hasBody").truthy() || !std::isfinite(length) || length < 0 || !std::isfinite(limit) || length > limit)
       return fail(" exceeds 2 MiB or has no body");
     return {Value::null()};
   }

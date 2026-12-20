@@ -206,13 +206,21 @@ SkSurface* contourTarget(SkSurface* parent, int width, int height) {
 sk_sp<SkShader> contourShader(SkSurface* parent, sk_sp<SkShader> source, const SkRect& bounds,
                               double density, double dpr, const double* ink,
                               const double* paper, const float* tint) {
+    const auto effect = contourEffect();
+    if (!parent || !source || !effect || !bounds.isFinite() || !std::isfinite(density) ||
+        !(density > 0) || !std::isfinite(dpr) || !(dpr > 0))
+        return nullptr;
     const double sigma = 0.65 * dpr;
     const double radius = std::ceil(4 * sigma);
     const double originX = bounds.left() - radius / density;
     const double originY = bounds.top() - radius / density;
-    const int width = static_cast<int>(std::ceil((bounds.right() - bounds.left()) * density) + 2 * radius);
-    const int height = static_cast<int>(std::ceil((bounds.bottom() - bounds.top()) * density) + 2 * radius);
-    if (width < 1 || height < 1 || !parent) return nullptr;
+    const double rawWidth = std::ceil((bounds.right() - bounds.left()) * density) + 2 * radius;
+    const double rawHeight = std::ceil((bounds.bottom() - bounds.top()) * density) + 2 * radius;
+    if (!std::isfinite(rawWidth) || !std::isfinite(rawHeight) || rawWidth < 1 || rawHeight < 1 ||
+        rawWidth > 16384 || rawHeight > 16384)
+        return nullptr;
+    const int width = static_cast<int>(rawWidth);
+    const int height = static_cast<int>(rawHeight);
     sk_sp<SkShader> children[3] = {source};
     const double scales[2] = {1, 1.6};
     for (int i = 0; i < 2; ++i) {
@@ -250,8 +258,8 @@ sk_sp<SkShader> contourShader(SkSurface* parent, sk_sp<SkShader> source, const S
     const SkMatrix local = SkMatrix::MakeAll(float(1 / density), 0, float(originX),
                                              0, float(1 / density), float(originY), 0, 0, 1);
     SkRuntimeEffect::ChildPtr childPtrs[3] = {children[0], children[1], children[2]};
-    return contourEffect()->makeShader(SkData::MakeWithCopy(uniforms, sizeof(uniforms)),
-                                       SkSpan(childPtrs, 3), &local);
+    return effect->makeShader(SkData::MakeWithCopy(uniforms, sizeof(uniforms)),
+                              SkSpan(childPtrs, 3), &local);
 }
 
 struct ContentsCenterAxis {
@@ -261,12 +269,14 @@ struct ContentsCenterAxis {
 
 ContentsCenterAxis contentsCenterAxis(double extent, double origin, double length,
                                      double start, double end, double sourceScale) {
+    const double scale = std::isfinite(sourceScale) && sourceScale > 0 ? sourceScale : 1.0;
     const double first = std::clamp(origin * extent, 0.0, extent);
     const double second = std::clamp((origin + length) * extent, 0.0, extent);
-    const double leading = first / sourceScale;
-    const double trailing = (extent - second) / sourceScale;
+    const double leading = first / scale;
+    const double trailing = (extent - second) / scale;
     const double fixed = leading + trailing;
-    const double ratio = fixed > end - start ? (end - start) / fixed : 1;
+    const double span = std::max(0.0, end - start);
+    const double ratio = fixed > span && fixed > 0 ? span / fixed : 1.0;
     return {{0, first, second, extent},
             {start, start + leading * ratio, end - trailing * ratio, end}};
 }
@@ -353,21 +363,29 @@ void drawPictureContours(SkCanvas* canvas, SkSurface* surface, const SkPicture& 
 }
 
 sk_sp<SkShader> tiledImageShader(SkImage* image, SkSize size, const SkRect& tile, SkPoint origin) {
+    if (!image || !std::isfinite(size.width()) || !std::isfinite(size.height()) ||
+        size.isEmpty() || !tile.isFinite() || tile.isEmpty())
+        return nullptr;
     SkPictureRecorder recorder;
     const auto bounds = SkRect::MakeSize(size);
-    recorder.beginRecording(bounds)->drawImageRect(image, bounds, SkSamplingOptions(SkFilterMode::kLinear));
+    SkCanvas* canvas = recorder.beginRecording(bounds);
+    if (!canvas) return nullptr;
+    canvas->drawImageRect(image, bounds, SkSamplingOptions(SkFilterMode::kLinear));
+    auto picture = recorder.finishRecordingAsPicture();
+    if (!picture) return nullptr;
     const auto matrix = SkMatrix::Translate(origin.x(), origin.y());
-    return recorder.finishRecordingAsPicture()->makeShader(
+    return picture->makeShader(
         SkTileMode::kRepeat, SkTileMode::kRepeat, SkFilterMode::kLinear, &matrix, &tile);
 }
 
 int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
          SkImage* const patches[9], double x, double y, double w, double h,
          const double* radii, double* out) {
-    if (!image) return kSampleNone;
+    if (!canvas || !in || !image || image->width() <= 0 || image->height() <= 0) return kSampleNone;
     const int flags = static_cast<int>(in[kFlags]);
     const bool rn = flags & kRN, pointScale = flags & kPointScale, blurred = flags & kBlurred;
-    const double sourceScale = in[kSourceScale];
+    const double sourceScale = std::isfinite(in[kSourceScale]) && in[kSourceScale] > 0
+                                       ? in[kSourceScale] : 1.0;
     const int mode = static_cast<int>(in[kMode]);
     const double* slices = in + kSlices;
     const bool contentsCenter = flags & kContentsCenter;
@@ -474,7 +492,7 @@ int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
     const bool simpleRectDraw = !wireframe && !cappedRepeat && !(contentsCenter && !blurred) &&
                                 !(mode == kStretch && rn && hasCaps) && mode != kRepeat;
     const bool squareClip =
-            radii[0] <= 0 && radii[1] <= 0 && radii[2] <= 0 && radii[3] <= 0;
+            !radii || (radii[0] <= 0 && radii[1] <= 0 && radii[2] <= 0 && radii[3] <= 0);
     bool needsClip = true;
     if (simpleRectDraw && squareClip &&
         dst[0] >= float(x) && dst[1] >= float(y) &&
@@ -502,7 +520,8 @@ int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
             canvas->save();
             saved = true;
         }
-        peach_box_clip(canvas, x, y, w, h, radii[0], radii[1], radii[2], radii[3], in[kShape]);
+        peach_box_clip(canvas, x, y, w, h, radii ? radii[0] : 0, radii ? radii[1] : 0,
+                       radii ? radii[2] : 0, radii ? radii[3] : 0, in[kShape]);
     }
     int sampling = kSampleNone;
     const bool croppedRepeat = mode == kRepeat && !cappedRepeat &&
@@ -522,7 +541,7 @@ int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
                     SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone), &local);
             sampling = kSampleRepeat;
             bounds = SkRect::MakeXYWH(float(x), float(y), float(w), float(h));
-        } else {
+        } else if (src[2] > src[0] && src[3] > src[1]) {
             const double scaleX = double(dst[2] - dst[0]) / double(src[2] - src[0]);
             const double scaleY = double(dst[3] - dst[1]) / double(src[3] - src[1]);
             const SkMatrix local = SkMatrix::MakeAll(
@@ -577,8 +596,9 @@ int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
                     auto shader = patch->makeShader(SkTileMode::kClamp, SkTileMode::kClamp, linear);
                     const float size[2] = {float(patch->width()), float(patch->height())};
                     SkRuntimeEffect::ChildPtr child[1] = {shader};
-                    paint.setShader(clampedTileEffect()->makeShader(
-                            SkData::MakeWithCopy(size, sizeof(size)), SkSpan(child, 1)));
+                    if (auto effect = clampedTileEffect())
+                        paint.setShader(effect->makeShader(
+                                SkData::MakeWithCopy(size, sizeof(size)), SkSpan(child, 1)));
                     paint.setStyle(SkPaint::kFill_Style);
                     paint.setAntiAlias(false);
                 } else {
@@ -617,17 +637,19 @@ int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
         sampling = kSampleRepeat;
     } else if (sampling == kSampleNone && mode == kRepeat && !cappedRepeat) {
         const auto filter = in[kSampling] == double(kSampleNearest) ? kSampleNearest : kSampleLinear;
-        paint.setShader(image->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat,
-                samplingOptions(filter)));
-        paint.setStyle(SkPaint::kFill_Style);
-        // the shader tiles in image pixels; scale them to the tile's points
         const double tileScaleX = placeW / imgW, tileScaleY = placeH / imgH;
-        canvas->translate(float(x), float(y));
-        canvas->scale(float(tileScaleX), float(tileScaleY));
-        dst[0] = dst[1] = 0;
-        dst[2] = float(w / tileScaleX);
-        dst[3] = float(h / tileScaleY);
-        canvas->drawRect(SkRect::MakeLTRB(dst[0], dst[1], dst[2], dst[3]), paint);
+        if (tileScaleX > 0 && tileScaleY > 0) {
+            paint.setShader(image->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat,
+                    samplingOptions(filter)));
+            paint.setStyle(SkPaint::kFill_Style);
+            // the shader tiles in image pixels; scale them to the tile's points
+            canvas->translate(float(x), float(y));
+            canvas->scale(float(tileScaleX), float(tileScaleY));
+            dst[0] = dst[1] = 0;
+            dst[2] = float(w / tileScaleX);
+            dst[3] = float(h / tileScaleY);
+            canvas->drawRect(SkRect::MakeLTRB(dst[0], dst[1], dst[2], dst[3]), paint);
+        }
         sampling = kSampleRepeat;
     } else if (sampling == kSampleNone) {
         sample[8] = in[kSampling];
@@ -652,7 +674,7 @@ int draw(SkCanvas* canvas, SkSurface* surface, const double* in, SkImage* image,
 
 void drawPreplacedUnclipped(SkCanvas* canvas, const double* in, SkImage* image,
                             double x, double y, const double placed[10]) {
-    if (!image) return;
+    if (!canvas || !in || !image || image->width() <= 0 || image->height() <= 0) return;
     const float src[4] = {float(placed[0]), float(placed[1]), float(placed[2]), float(placed[3])};
     const double placeW = placed[8], placeH = placed[9];
     const double dx = x + placed[4] + placed[5], dy = y + placed[6] + placed[7];
@@ -864,12 +886,14 @@ sk_sp<const SkData> tryIndexedRaster(const SkPixmap& pm, size_t maxBytes) {
 }
 
 sk_sp<const SkData> rasterImage(SkImage* image, bool pack) {
+    if (!image || image->width() <= 0 || image->height() <= 0) return SkData::MakeEmpty();
     const auto space = image->refColorSpace();
     const auto encodedSpace = space ? space->serialize() : nullptr;
     const size_t spaceSize = encodedSpace ? encodedSpace->size() : 0;
     const auto info = SkImageInfo::Make(image->width(), image->height(), kRGBA_8888_SkColorType, image->alphaType(), space);
     const size_t row = info.minRowBytes();
     const size_t pixelBytes = info.computeByteSize(row);
+    if (!pixelBytes || pixelBytes == SIZE_MAX) return SkData::MakeEmpty();
     const size_t prefixBytes = 12 + spaceSize;
     const uint32_t size[3] = {static_cast<uint32_t>(info.width()), static_cast<uint32_t>(info.height()),
         static_cast<uint32_t>(spaceSize) | (static_cast<uint32_t>(info.alphaType()) << 30)};

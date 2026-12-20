@@ -112,7 +112,7 @@ double zIndexOf(int slot) {
     double value = z.kind == kUndefined || z.kind == kObject || z.kind == kOpaqueArray
                        ? policyNumber(slot, peach_scene::kZIndex)
                        : z.numericValue();
-    return std::isnan(value) ? 0 : value;
+    return std::isfinite(value) ? value : 0;
 }
 
 // preserve the native host registry's later, measurable host preference
@@ -139,7 +139,8 @@ bool childPresentsOverApp(int portal) {
 bool presentsOverApp(int portal) {
     if (!policyTrue(prop(portal, "presentsOverApp")) && !childPresentsOverApp(portal))
         return false;
-    for (int parent = parentOf(portal); parent >= 0; parent = parentOf(parent))
+    for (int parent = parentOf(portal), steps = 0; parent >= 0 && steps < 512;
+         parent = parentOf(parent), ++steps)
         if (isPortalView(parent) && policyTrue(prop(parent, "nativeWindow"))) return false;
     return true;
 }
@@ -212,12 +213,16 @@ double planRevision = 0;
 std::vector<double> output;
 
 int rootOf(int slot) {
-    while (parentOf(slot) >= 0) slot = parentOf(slot);
+    for (int steps = 0; steps < 512; ++steps) {
+        const int parent = parentOf(slot);
+        if (parent < 0) break;
+        slot = parent;
+    }
     return slot;
 }
 
 void collect(int root, RootPlan& plan) {
-    if (livePortalSlotCount == 0) return;
+    if (livePortalSlotCount == 0 || root < 0) return;
     const int32_t* ints = peach_scene::scene_integers;
     if (!ints) return;
     const PaintNodeFacts* facts = paintNodeFacts.data();
@@ -227,9 +232,11 @@ void collect(int root, RootPlan& plan) {
     static std::vector<int> stack;
     stack.clear();
     stack.push_back(root);
-    while (!stack.empty()) {
+    const size_t maxVisits = std::max<size_t>(factsSize * 2, 4096);
+    for (size_t visits = 0; !stack.empty() && visits < maxVisits; ++visits) {
         const int slot = stack.back();
         stack.pop_back();
+        if (slot < 0) continue;
         const int32_t* row = ints + slot * peach_scene::kI32Stride;
         // a node released inside an open topology batch keeps its sibling links
         // until the batch commits, but its tag clears at once
@@ -245,8 +252,9 @@ void collect(int root, RootPlan& plan) {
             }
         }
         const size_t base = stack.size();
-        for (int child = row[kFirstChild]; child >= 0;
-             child = ints[child * peach_scene::kI32Stride + kNextSibling]) {
+        for (int child = row[kFirstChild], sibs = 0;
+             child >= 0 && sibs < static_cast<int>(maxVisits);
+             child = ints[child * peach_scene::kI32Stride + kNextSibling], ++sibs) {
             if (ints[child * peach_scene::kI32Stride + peach_scene::kTextRole] !=
                 peach_scene::kTextFragment)
                 stack.push_back(child);

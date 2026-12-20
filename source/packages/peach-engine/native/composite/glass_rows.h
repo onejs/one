@@ -78,6 +78,7 @@ class GlassRows {
     void trim() {
         for (Slot& slot : slots_) releaseSlot(slot);
         slots_.clear();
+        glass_.trim();
     }
 
     // the scratch target of material `ordinal`, which a translucent glass draws into over a copy

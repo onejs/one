@@ -131,7 +131,7 @@ bool beforeLayout();
 bool afterLayoutPass();
 bool hasDirtyMeasuredHost();
 bool layoutMeasuredHosts();
-void finishLayoutPass(std::span<const peach_node> frames);
+bool finishLayoutPass(std::span<const peach_node> frames);
 
 void setError(const char* message);
 size_t lastError(char* buffer, size_t cap);

@@ -4600,7 +4600,8 @@ bool hasAuthoredMeasureText(int32_t slot) {
   if (nodeFacts(slot).kind != paintField("text"))
     return record->children.empty() && (peach_scene::textSize(slot) != 0 ||
         ((nodeFacts(slot).flags & kNodeTextInput) &&
-         peach_core_scene::sceneDevice().personality == PEACH_PERSONALITY_IOS));
+         peach_core_scene::sceneDevice().personality == PEACH_PERSONALITY_IOS &&
+         table->placeholderChild(slot) < 0));
   if (!peach_core_scene::collectedSceneText(slot).empty()) return true;
   const int parent = table->resolve(record->parent);
   return parent >= 0 && (nodeProps(parent).get("_isTextInput").truthy() ||

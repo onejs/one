@@ -97,6 +97,7 @@ class LiveFrames {
   double apply(int op, const std::string& channel, double value);
   std::vector<std::string> hold(bool held);
   std::vector<std::string> motions() const;
+  size_t channel_epoch() const { return channel_epoch_; }
   size_t active() const { return active_.size(); }
   bool active(const std::string& channel) const { return active_index_.count(channel) != 0; }
   double publishes() const { return publishes_; }
@@ -110,6 +111,7 @@ class LiveFrames {
   };
   static bool gpu_scene(const std::string& channel);
   std::unordered_map<std::string, Channel> pending_;
+  size_t channel_epoch_ = 0;
   std::list<std::string> active_;
   std::unordered_map<std::string, std::list<std::string>::iterator> active_index_;
   std::vector<std::pair<std::string, double>> animating_;

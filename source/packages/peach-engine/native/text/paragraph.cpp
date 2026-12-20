@@ -196,7 +196,7 @@ struct Reader {
             if (record) record->variations.push_back({std::string(axis.c_str(), axis.size()), value});
             if (axis.size() == 4) coordinates.push_back({SkSetFourByteTag(axis[0], axis[1], axis[2], axis[3]), value});
         }
-        if (variations) {
+        if (!coordinates.empty()) {
             SkFontArguments::VariationPosition position{coordinates.data(), static_cast<int>(coordinates.size())};
             style.setFontArguments(SkFontArguments().setVariationDesignPosition(position));
         }

@@ -243,7 +243,7 @@ export const StackHostContext = /* @__PURE__ */ createContext<
   | ComponentType<
       ScreenSet & {
         dismissTo(key: string, completedNatively: boolean): void
-        stagedCard?: { screen: ScreenEntry; active: boolean }
+        stagedCard?: ScreenEntry
         onNativeHandle?: NativeHandleCallback<UINavigationController>
       }
     >
@@ -780,9 +780,31 @@ function useStackHost(
     [partition, navigation],
   )
 
+  const [staged, setStaged] = useState(navigation.getStagedCard)
+  useLayoutEffect(() => {
+    if (process.env.VXRN_PLATFORM !== 'ios' || scope?.depth !== 0) return
+    return navigation.subscribeStagedCard(() => {
+      startTransition(() => setStaged(navigation.getStagedCard()))
+    })
+  }, [navigation, scope?.depth])
+  const stagedCard = useMemo(() => {
+    if (!layout || scope?.depth !== 0 || !staged || staged.source !== entry) return
+    const frame = stackFrames(state, layout, staged.entry)[0]
+    return frame && buildScreen(frame, false)
+  }, [layout, scope?.depth, staged, entry, state, buildScreen])
+  // prepare the card in the navigator that will adopt its push.
+  const tabCard =
+    stagedCard &&
+    partition?.activeTab &&
+    partition.tabsFrameIndex === partition.rootFrames.length - 1 &&
+    !staysInParentStack(stagedCard.element.props.entry, stagedCard.name)
+      ? stagedCard
+      : undefined
+
   const parentTabStackValue = useMemo<ParentTabStack | undefined>(() => {
     if (!adoptionEnabled) return undefined
     return {
+      stagedCard: tabCard,
       tabsLayoutFile: registeredTabs?.layout.file,
       activeTab: partition?.activeTab,
       tabActiveEntry: partition?.tabActiveEntry ?? emptyEntryMap,
@@ -793,6 +815,7 @@ function useStackHost(
     }
   }, [
     adoptionEnabled,
+    tabCard,
     registeredTabs?.layout.file,
     partition?.activeTab,
     partition?.tabActiveEntry,
@@ -823,22 +846,6 @@ function useStackHost(
     [awaitingTabsProbe, value, adopted?.value, nestedCombined],
   )
   const activeFrames = partition?.rootFrames ?? frames
-  const [staged, setStaged] = useState(navigation.getStagedCard)
-  useLayoutEffect(() => {
-    if (process.env.VXRN_PLATFORM !== 'ios' || scope?.depth !== 0) return
-    return navigation.subscribeStagedCard(() => {
-      startTransition(() => setStaged(navigation.getStagedCard()))
-    })
-  }, [navigation, scope?.depth])
-  const stagedFrame =
-    layout && scope?.depth === 0 && staged
-      ? stackFrames(state, layout, staged.entry)[0]
-      : undefined
-  const stagedScreen =
-    stagedFrame &&
-    !effectiveValue?.screens.some((screen) => screen.key === String(stagedFrame.key))
-      ? buildScreen(stagedFrame, false)
-      : undefined
   return {
     Host,
     effectiveValue,
@@ -846,10 +853,11 @@ function useStackHost(
     parentTabStackValue,
     nestedTabStack: ownsNestedTabStack ? nestedTabStack : undefined,
     listenerScreens: adopted?.allScreens ?? value?.screens,
-    stagedCard:
-      stagedScreen && staged
-        ? { screen: stagedScreen, active: staged.active }
-        : undefined,
+    stagedCard: ownsNestedTabStack
+      ? nestedTabStack.stagedCard
+      : tabCard
+        ? undefined
+        : stagedCard,
   }
 }
 

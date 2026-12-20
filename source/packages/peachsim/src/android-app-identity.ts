@@ -145,7 +145,15 @@ export function nativeAppIdentityFromAndroidManifest(
           const name = label.slice('@string/'.length)
           // no device resource configuration travels with this build metadata.
           // a qualified override makes a default label insufficient evidence.
-          if (qualified.some((element) => element.attributes.name === name)) break
+          if (
+            qualified.some(
+              (element) =>
+                (element.name === 'string' ||
+                  (element.name === 'item' && element.attributes.type === 'string')) &&
+                element.attributes.name === name,
+            )
+          )
+            break
           const matches = root.children.filter(
             (element) =>
               (element.name === 'string' ||

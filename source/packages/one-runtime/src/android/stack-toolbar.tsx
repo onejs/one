@@ -1,11 +1,33 @@
 import { useLayoutEffect, useRef, type ComponentProps } from 'react'
 import { useWindowSize } from '../../../one-v3/src/platform/windowSize'
-import { dispatchHeaderSearch } from '../../../one-v3/src/router/uikitStackTypes'
+import {
+  dispatchHeaderSearch,
+  type MenuEntry,
+} from '../../../one-v3/src/router/uikitStackTypes'
 import { ContainerKind, ContainerRecord } from '../ios/container-record'
 import { NativeContainer } from '../ios/native-container'
+import { showAndroidMenu } from './menu'
 import type { UIKitStack } from '../ios/uikit-stack'
+import type { PeachInstance } from '../web/react-client'
 
 export const androidToolbarHeight = 56
+
+async function showToolbarMenu(node: number, entries: MenuEntry[]) {
+  const rows: object[] = []
+  const actions = new Map<string, () => void>()
+  function append(items: MenuEntry[], parentId?: string) {
+    for (const item of items) {
+      const id = String(rows.length)
+      const type = item.type === 'submenu' && item.inline ? 'controlGroup' : item.type
+      rows.push({ ...item, type, title: item.label, parentId, id })
+      if (item.type === 'submenu') append(item.items, id)
+      else actions.set(id, item.onClick)
+    }
+  }
+  append(entries)
+  const selection = await showAndroidMenu(node, rows, 0x800005) // Gravity.END
+  if (selection) actions.get(selection.id)?.()
+}
 
 export function AndroidStackToolbar({
   options,
@@ -17,6 +39,7 @@ export function AndroidStackToolbar({
   onBack?: () => void
 }) {
   useWindowSize()
+  const anchor = useRef<PeachInstance>(null)
   const controller = useRef<{ send(spec: object): void }>(null)
   const title =
     (typeof options.headerTitle === 'string' ? options.headerTitle : options.title) ??
@@ -30,10 +53,13 @@ export function AndroidStackToolbar({
   const search = options.headerSearchBarOptions
   const placeholder = search?.placeholder
   const backLabel = options.headerBackTitle ?? 'Back'
-  const actions =
-    options
-      .unstable_headerRightItems?.({ canGoBack: !!onBack, tintColor: 'currentColor' })
-      .flatMap((item) => (item.type === 'button' && item.label ? [item] : [])) ?? []
+  const context = { canGoBack: !!onBack, tintColor: 'currentColor' }
+  const actions = [
+    ...(options.unstable_headerLeftItems?.(context) ?? []),
+    ...(options.unstable_headerRightItems?.(context) ?? []),
+  ]
+    .filter((item) => item.type === 'menu' || item.type === 'button')
+    .filter((item) => item.type === 'menu' || item.label)
   useLayoutEffect(() => {
     const record = new ContainerRecord(ContainerKind.androidToolbar)
       .string(title)
@@ -43,18 +69,22 @@ export function AndroidStackToolbar({
       .string(search ? (placeholder ?? 'Search') : undefined)
       .count(actions.length)
     for (const action of actions)
-      record.string(action.label).flag(action.disabled).string(action['aria-label'])
+      record
+        .string(action.label || '⋮')
+        .flag(action.disabled)
+        .string(action['aria-label'])
     controller.current?.send(record)
   })
   return (
     <NativeContainer
+      ref={anchor}
       kind="androidToolbar"
       controller={controller}
       style={{
         height: androidToolbarHeight + safeArea.top,
         flexShrink: 0,
         ...(options.headerTransparent
-          ? { position: 'absolute', top: 0, left: 0, right: 0 }
+          ? { position: 'absolute', top: 0, left: 0, width: '100%', zIndex: 1 }
           : null),
         backgroundColor: typeof background === 'string' ? background : undefined,
       }}
@@ -64,7 +94,11 @@ export function AndroidStackToolbar({
           return
         }
         if (event === 'action') {
-          if (typeof payload.index === 'number') actions[payload.index]?.onClick()
+          if (typeof payload.index !== 'number') return
+          const action = actions[payload.index]
+          if (action?.type === 'button') action.onClick()
+          else if (action?.type === 'menu' && anchor.current)
+            void showToolbarMenu(anchor.current.node, action.menu.items)
           return
         }
         dispatchHeaderSearch(search, event, payload.text)

@@ -186,7 +186,7 @@ void ScrollGesture::begin(double x, double y, double time) {
 bool ScrollGesture::move(double x, double y, double time, double now, bool yield_at_edge) {
   if (!active_) return false;
   if (axis_flipped_) (props_.horizontal ? x : y) *= -1;
-  PanState pan{start_x_, start_y_, slop_x_, slop_y_, last_x_, last_y_, drag_, lock_};
+  PanState pan{start_x_, start_y_, slop_x_, slop_y_, last_x_, last_y_, drag_ || translation_.waiting(), lock_};
   const PanConfig config{props_.horizontal, false, props_.horizontal, !props_.horizontal,
                          props_.directional_lock_enabled,
                          (!allows_overscroll_ && personality_.rubber_band() && !has_refresh()) ||
@@ -202,7 +202,6 @@ bool ScrollGesture::move(double x, double y, double time, double now, bool yield
   if (!move.handled) return false;
   x = move.x;
   y = move.y;
-  drag_ = true;
 
   const double dt = std::fmax(1, time - last_time_);
   const double pointerDelta = props_.horizontal ? x - last_x_ : y - last_y_;
@@ -213,6 +212,8 @@ bool ScrollGesture::move(double x, double y, double time, double now, bool yield
   last_drag_update_ = now;
 
   const double scroll_delta = translation_.step(personality_, pointerDelta, move.slop, move.began);
+  if (translation_.waiting()) return true;
+  drag_ = true;
   if (!allows_overscroll_ && tracks_pull())
     refresh_.pull(offset_ <= geometry_.min ? scroll_delta : 0, scroll_delta);
   const DragStep next = advance_drag(virtual_offset_, scroll_delta,

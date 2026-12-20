@@ -75,7 +75,19 @@ CGFloat PeachConcentricCornerRadius(UIView* container) {
   UIResponder* responder = self;
   while (responder && ![responder isKindOfClass:UIViewController.class]) responder = responder.nextResponder;
   UIView* parent = static_cast<UIViewController*>(responder).view ?: self.window;
-  const CGRect frame = [self convertRect:self.bounds toView:parent];
+  // the layout frame, without ancestor transforms: a bar item's appear scale fed
+  // back into its layout left the settled view sized by a mid-animation frame.
+  CGPoint origin = CGPointZero;
+  for (UIView* view = self; view != parent; view = view.superview) {
+    const CGPoint anchor = view.layer.anchorPoint;
+    origin.x += view.center.x - view.bounds.size.width * anchor.x;
+    origin.y += view.center.y - view.bounds.size.height * anchor.y;
+    if (view.superview != parent) {
+      origin.x -= view.superview.bounds.origin.x;
+      origin.y -= view.superview.bounds.origin.y;
+    }
+  }
+  const CGRect frame = {origin, self.bounds.size};
   const UIEdgeInsets insets = self.safeAreaInsets;
   const CGFloat threshold = 1 / self.window.screen.scale;
   if (_sent && self.window == _lastWindow && CGRectEqualToRect(frame, _frame) &&

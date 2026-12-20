@@ -42,6 +42,7 @@ struct Text {
 
     std::vector<para::LineMetrics> lines() const {
         if (rich) return rich->lines();
+        if (!ordinary) return {};
         std::vector<para::LineMetrics> result;
         ordinary->getLineMetrics(result);
         return result;
@@ -53,23 +54,25 @@ struct Text {
                 result.push_back({box.left, box.top, box.right, box.bottom});
             return result;
         }
+        if (!ordinary) return result;
         for (const auto& box :
                 ordinary->getRectsForRange(start, end, height, para::RectWidthStyle::kTight))
             result.push_back({box.rect.left(), box.rect.top(), box.rect.right(), box.rect.bottom()});
         return result;
     }
     void draw(SkCanvas* canvas, double scale) const {
+        if (!canvas) return;
         if (rich) rich->draw(canvas, 0, 0, scale);
-        else ordinary->paint(canvas, 0, 0, static_cast<float>(scale));
+        else if (ordinary) ordinary->paint(canvas, 0, 0, static_cast<float>(scale));
     }
     std::vector<ShapedLine> shaped() const {
         std::vector<ShapedLine> result;
         if (!rich) {
-            shape(*ordinary, 0, 0, result);
+            if (ordinary) shape(*ordinary, 0, 0, result);
             return result;
         }
         for (const auto& fragment : rich->fragments())
-            shape(*fragment.paragraph, fragment.x, fragment.y, result);
+            if (fragment.paragraph) shape(*fragment.paragraph, fragment.x, fragment.y, result);
         return result;
     }
 
@@ -91,7 +94,7 @@ struct Text {
                 minAscent = maxDescent = baseline = 0;
                 result.emplace_back();
             }
-            if (!info->count) return;
+            if (!info->count || !info->glyphs || !info->positions) return;
             ShapedRun run{SkFont(info->font.refTypeface(), info->font.getSize()),
                           {info->glyphs, info->glyphs + info->count}, {}};
             run.positions.reserve(info->count + 1);
@@ -159,6 +162,7 @@ SkRect ltrb(double left, double top, double right, double bottom) {
 // a pixel
 void drawSolid(SkCanvas* canvas, const Text& text, const Overlay& overlay, const double* run,
                const std::vector<ShapedLine>& lines) {
+    if (!canvas || !std::isfinite(overlay.rasterScale) || !(overlay.rasterScale > 0)) return;
     const bool textKit = static_cast<int>(run[kKind]) == kTextKitUnderline;
     const int decoration = static_cast<int>(run[kLine]);
     const double scale = overlay.rasterScale, pixel = 1 / scale, lead = 0.5 * pixel;
@@ -259,6 +263,9 @@ void drawSolid(SkCanvas* canvas, const Text& text, const Overlay& overlay, const
 // one-point strokes separated by one point; skparagraph's decoration geometry
 // and dash period differ at the same font size.
 void drawDecorations(SkCanvas* canvas, const Text& text, const Overlay& overlay) {
+    if (!canvas || !overlay.runs || overlay.count <= 0 ||
+        !std::isfinite(overlay.rasterScale) || !(overlay.rasterScale > 0))
+        return;
     const double scale = overlay.rasterScale, pixel = 1 / scale;
     std::vector<para::LineMetrics> lineMetrics;
     std::vector<ShapedLine> shaped;
@@ -277,7 +284,8 @@ void drawDecorations(SkCanvas* canvas, const Text& text, const Overlay& overlay)
         measured = true;
         const bool dashed = kind == kDashed;
         const int decoration = static_cast<int>(run[kLine]);
-        const double thickness = std::max(run[kFontSize] / 12, 1.5);
+        const double fontSize = std::isfinite(run[kFontSize]) && run[kFontSize] > 0 ? run[kFontSize] : 0.0;
+        const double thickness = std::max(fontSize / 12, 1.5);
         SkPaint paint;
         paint.setAntiAlias(true);
         paint.setColor4f(color(run + kColor));
@@ -329,6 +337,7 @@ void drawDecorations(SkCanvas* canvas, const Text& text, const Overlay& overlay)
 // strokes it at 0.5pt, open where it wraps. textkit draws it under the glyphs;
 // the overlay comes after them, so the glyphs it covers paint again on top.
 void drawCodeBackgrounds(SkCanvas* canvas, const Text& text, const Overlay& overlay) {
+    if (!canvas || !overlay.runs || overlay.count <= 0 || !std::isfinite(overlay.snapBias)) return;
     const auto lines = text.shaped();
     std::vector<SkRRect> covered;
     SkPaint paint;

@@ -246,9 +246,25 @@ export function fileHash(path: string): string | null {
   if (identity === null) return null
   const known = hashedFiles.get(path)
   if (known?.identity === identity) return known.hash
-  const hash = contentHash(readFileSync(path))
-  if (fileIdentity(path) === identity) rememberFileHash(path, identity, hash)
+  return hashReadFile(path, identity, readFileSync(path))
+}
+
+function hashReadFile(path: string, identity: string, bytes: Uint8Array): string {
+  if (fileIdentity(path) !== identity) return contentHash(bytes)
+  const known = hashedFiles.get(path)
+  if (known?.identity === identity) return known.hash
+  const hash = contentHash(bytes)
+  rememberFileHash(path, identity, hash)
   return hash
+}
+
+// a concurrent cache publish can replace a file between verification and use.
+export function readVerifiedBuildOutput(path: string, expected: string): Buffer | null {
+  loadFileHashCache()
+  const identity = fileIdentity(path)
+  if (identity === null) return null
+  const bytes = readFileSync(path)
+  return hashReadFile(path, identity, bytes) === expected ? bytes : null
 }
 
 const pendingFileHashes = new Map<string, { identity: string; hash: Promise<string> }>()
@@ -261,11 +277,7 @@ export async function fileHashAsync(path: string): Promise<string | null> {
   if (known?.identity === identity) return known.hash
   const pending = pendingFileHashes.get(path)
   if (pending?.identity === identity) return pending.hash
-  const hash = readFile(path).then((contents) => {
-    const hash = contentHash(contents)
-    if (fileIdentity(path) === identity) rememberFileHash(path, identity, hash)
-    return hash
-  })
+  const hash = readFile(path).then((contents) => hashReadFile(path, identity, contents))
   pendingFileHashes.set(path, { identity, hash })
   try {
     return await hash

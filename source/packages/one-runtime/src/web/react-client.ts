@@ -2237,7 +2237,6 @@ type Container = {
   nativeCSS?: {
     dirtySheets?: Set<PeachInstance>
     registeredSheets?: readonly NativeStylesheet[]
-    refreshing?: boolean
     releaseStylesheets?: () => void
     sheets: Map<
       PeachInstance | string,
@@ -3986,14 +3985,7 @@ function refreshStylesheets(container: Container) {
   if (!native) return
   // styles created during render join the same core commit as their elements.
   const previousSheets = native.registeredSheets
-  if (previousSheets || container.stylesheetDirty) {
-    native.refreshing = true
-    try {
-      flushNativeStylesheetUpdates()
-    } finally {
-      native.refreshing = false
-    }
-  }
+  if (previousSheets || container.stylesheetDirty) flushNativeStylesheetUpdates()
   const registeredSheets = getNativeStylesheets()
   const registryChanged =
     previousSheets !== undefined && previousSheets !== registeredSheets
@@ -5206,11 +5198,15 @@ function nativeSibling(
   }
 }
 
-function remove(container: Container, parent: Parent, child: PeachInstance) {
+function remove(
+  container: Container,
+  parent: Parent,
+  child: PeachInstance,
+  index = parent.children.indexOf(child),
+) {
   markChildrenChanged(container, parent)
   container.dirtyContainerHosts.delete(child)
   invalidatePreparedTree(parent)
-  const index = parent.children.indexOf(child)
   recordChildListMutation(parent, child, index, 'remove')
   parent.children.splice(index, 1)
   if (parent instanceof PeachInstance) notifyHostChildren(parent)
@@ -5828,6 +5824,16 @@ const reactHost = {
   removeChild(parent: PeachInstance, child: PeachInstance) {
     remove(parent.container, parent, child)
   },
+  // from the end, so each child is found and spliced off without shifting the rest
+  removeChildren(parent: PeachInstance, children: readonly PeachInstance[]) {
+    for (let i = children.length - 1; i >= 0; i--)
+      remove(
+        parent.container,
+        parent,
+        children[i]!,
+        parent.children.lastIndexOf(children[i]!),
+      )
+  },
   appendChildToContainer(container: Container, child: PeachInstance) {
     place(container, container.root, child, null)
   },
@@ -6157,6 +6163,7 @@ function createOneRenderer() {
       appendChild: reactHost.appendChild,
       insertBefore: reactHost.insertBefore,
       removeChild: reactHost.removeChild,
+      removeChildren: reactHost.removeChildren,
       appendChildToContainer: reactHost.appendChildToContainer,
       insertInContainerBefore: reactHost.insertInContainerBefore,
       removeChildFromContainer: reactHost.removeChildFromContainer,
@@ -6404,7 +6411,6 @@ function attachNativeStylesheetSync(container: Container) {
       container.committing ||
       container.coreCommitting ||
       container.unmounting ||
-      native.refreshing ||
       !native.registeredSheets ||
       native.registeredSheets === getNativeStylesheets()
     )

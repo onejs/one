@@ -1,6 +1,7 @@
 import { missingNativeBuild } from '../nativeError'
 import { validateCallback } from '../validateCallback'
 import type {
+  PurchaseFinishOptions,
   PurchaseProduct,
   PurchaseResult,
   PurchaseTransaction,
@@ -25,8 +26,10 @@ export const Purchases = Object.freeze({
     Promise.reject(missingNativeBuild('Purchases.getCurrentEntitlements')),
   getUnfinishedTransactions: (): Promise<PurchaseTransaction[]> =>
     Promise.reject(missingNativeBuild('Purchases.getUnfinishedTransactions')),
-  finishTransaction: (_transactionId: string): Promise<void> =>
-    Promise.reject(missingNativeBuild('Purchases.finishTransaction')),
+  finishTransaction: (
+    _transactionId: string,
+    _options?: PurchaseFinishOptions,
+  ): Promise<void> => Promise.reject(missingNativeBuild('Purchases.finishTransaction')),
   addTransactionListener: (onUpdate: (update: PurchaseUpdate) => void): (() => void) => {
     validateCallback(onUpdate, 'Purchases.addTransactionListener requires a function')
     return () => {}

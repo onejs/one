@@ -64,7 +64,8 @@ export async function runTests(
       const built = await Bun.build({
         entrypoints: [resolve(root, file)],
         outdir,
-        naming: { entry: `${index}.mjs` },
+        // css the test reaches is emitted beside the entry, so each output takes its own extension
+        naming: { entry: `${index}.[ext]` },
         target: 'bun',
         sourcemap: 'inline',
         plugins: [
@@ -86,7 +87,11 @@ export async function runTests(
         ],
       })
       if (!built.success) throw new AggregateError(built.logs, `Unable to load ${file}`)
-      await import(pathToFileURL(built.outputs[0].path).href)
+      const entry = built.outputs.find(
+        (output) => output.kind === 'entry-point' && output.path.endsWith('.js'),
+      )
+      if (!entry) throw new Error(`Unable to load ${file}: the build emitted no script`)
+      await import(pathToFileURL(entry.path).href)
       if (!registration.tests.length) throw new Error(`No tests declared in ${file}`)
       for (const { name, run, targets } of registration.tests) {
         if (targets && !targets.includes(target)) continue

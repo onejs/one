@@ -74,7 +74,9 @@ peach_status NestedScrolling::dispatch(const peach_nested_scroll_event& request,
     if (closing_) return PEACH_E_STATE;
     if (current) { result.handled = 1; return PEACH_OK; }
     peach_node child = request.target;
-    for (peach_node parent = host.parent(child); parent; child = parent, parent = host.parent(parent)) {
+    int steps = 0;
+    for (peach_node parent = host.parent(child); parent && steps < 512;
+         child = parent, parent = host.parent(parent), ++steps) {
       auto event = event_for(PEACH_NESTED_START, request.target, parent, child, request.input_type, request.axes);
       peach_nested_scroll_result reply{};
       host.invoke(event, reply);
@@ -111,8 +113,9 @@ peach_status NestedScrolling::dispatch(const peach_nested_scroll_event& request,
   } else {
     result.handled = request.phase == PEACH_NESTED_SCROLL || result.consumed_x != 0 || result.consumed_y != 0;
     const Point after = host.origin(request.target);
-    result.offset_x = after.x - before.x;
-    result.offset_y = after.y - before.y;
+    const double ox = after.x - before.x, oy = after.y - before.y;
+    result.offset_x = std::isfinite(ox) ? ox : 0;
+    result.offset_y = std::isfinite(oy) ? oy : 0;
   }
   return PEACH_OK;
 }

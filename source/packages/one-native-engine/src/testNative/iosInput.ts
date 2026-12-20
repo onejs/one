@@ -1,11 +1,25 @@
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
+import { installVerifiedTarball, nativeReleaseOrigin } from '../verifiedDownload'
 import { xcodeUiEnv } from '../xcodeUiEnv'
 import { record } from './transport'
 import type { TouchSample } from '../../../one-v3/src/testing/types'
 
-export async function iosTestInput(axe: string, device: string) {
-  const child = Bun.spawn([axe, 'one-test-input', '--udid', device], {
+// One's AXe archive from scripts/build-one-axe.ts, the only AXe with one-test-input
+const oneAxe = 'e47d6d9e5fb8902ebfdf3a4f1f18e77000af0ce9fdeacc0974a6c6f5affe86cc'
+
+export async function iosTestInput(device: string) {
+  const directory = join(process.env.ONE_HOME ?? join(homedir(), '.one'), 'axe', oneAxe)
+  await installVerifiedTarball({
+    url: `${nativeReleaseOrigin()}/archives/${oneAxe}.tgz`,
+    digest: { algorithm: 'sha256', encoding: 'hex', value: oneAxe },
+    destDir: directory,
+    installedMarker: 'axe',
+    label: "One's AXe",
+  })
+  const child = Bun.spawn([join(directory, 'axe'), 'one-test-input', '--udid', device], {
     stdin: 'pipe',
     stdout: 'pipe',
     stderr: 'inherit',
@@ -33,10 +47,7 @@ export async function iosTestInput(axe: string, device: string) {
           }, 30_000)
         }),
       ])
-      if (line.done)
-        throw new Error(
-          'The iOS test input session exited. Use the AXe build with One test input.',
-        )
+      if (line.done) throw new Error('The iOS test input session exited')
       const reply: unknown = JSON.parse(line.value)
       if (!record(reply)) throw new Error('Invalid iOS test input response')
       if (typeof reply.error === 'string') throw new Error(reply.error)

@@ -23,7 +23,7 @@ import {
 import { oneNativeSources } from '../../../one-native-engine/src/serviceGraph'
 import { hashTree, storedModule } from '../build/store'
 import { androidControlSources, stageAndroidControlSources } from './control-sources'
-import { androidServicesGradle } from './nitro-packages'
+import { androidServicesGradle, servicesGradleVersion } from './nitro-packages'
 import { androidSdk } from './sdk'
 import type { AndroidModuleInputs } from '../../../one-native-engine/src/androidModuleInputs'
 
@@ -57,7 +57,7 @@ function registrySource(sources: KotlinSource[], standalone: boolean) {
       ? [
           'package dev.onejs.one.app',
           '',
-          'import android.content.Context',
+          'import androidx.fragment.app.FragmentActivity',
           'import dev.onejs.one.source.OneNativeSourceEvents',
           'import java.util.function.BiConsumer',
           'import kotlinx.coroutines.CancellationException',
@@ -78,19 +78,21 @@ function registrySource(sources: KotlinSource[], standalone: boolean) {
     '',
     '@Keep',
     standalone
-      ? 'class OneAppNativeSources(context: Context, private val emitter: BiConsumer<String, String>) {'
+      ? 'class OneAppNativeSources(private val activity: FragmentActivity, private val emitter: BiConsumer<String, String>) {'
       : 'object OneAppNativeSources : OneAppNativeSourceRegistry {',
     '    private val main by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }',
     '    private val dispatchers = HashMap<String, OneNativeSourceDispatch>()',
     ...(standalone
       ? [
           '    init {',
-          '        OneAppContext.applicationContext = context',
+          '        OneAppContext.applicationContext = activity.applicationContext',
+          '        OneAppContext.currentActivity = activity',
           '        OneNativeSourceEvents.sink.set(emitter)',
           '    }',
           '',
           '    fun close() {',
           '        OneNativeSourceEvents.sink.compareAndSet(emitter, null)',
+          '        if (OneAppContext.currentActivity === activity) OneAppContext.currentActivity = null',
           '        main.cancel()',
           '    }',
         ]
@@ -177,9 +179,8 @@ export async function buildAndroidKotlinSources({
   appModules?: AndroidModuleInputs
   // the prebuilt runtime carries no registry class: each app compiles its own
   omitRegistry?: boolean
-  // compile only the app's sources against the prebuilt runtime's archives,
-  // in this work directory instead of the shared module store
-  installed?: { compileOnly: readonly string[]; work: string }
+  // compile only the app's sources against the prebuilt runtime's archives
+  installed?: { compileOnly: readonly string[] }
 }) {
   if (sources.length === 0 && !appModules) throw new Error('no Kotlin sources to compile')
   if (installed && !appModules)
@@ -250,7 +251,14 @@ export async function buildAndroidKotlinSources({
       registrySource(compiled, appModules !== undefined),
     )
   const hash = createHash('sha256').update(
-    JSON.stringify([sdk, ndk, reactNative, appModules?.maven]),
+    JSON.stringify([
+      sdk,
+      ndk,
+      servicesGradleVersion,
+      reactNative,
+      appModules?.maven,
+      !!installed,
+    ]),
   )
   hashTree(hash, template)
   for (const path of [
@@ -259,15 +267,15 @@ export async function buildAndroidKotlinSources({
     join(services, 'gradle.properties'),
     ...interfaces.map(({ path }) => path),
     ...(appModules?.archives ?? []),
-    ...(appModules ? androidControlSources : []),
+    ...(installed?.compileOnly ?? (appModules ? androidControlSources : [])),
   ]) {
     hash.update(path).update('\0').update(readFileSync(path))
   }
   for (const file of authored)
     hash.update(relative(root, file)).update('\0').update(readFileSync(file))
   for (const [file, source] of generated) hash.update(file).update('\0').update(source)
-  const gradle = await androidServicesGradle()
   const buildInto = async (cache: string) => {
+    const gradle = await androidServicesGradle()
     const project = mkdtempSync(join(cache, 'gradle-'))
     try {
       copyFileSync(join(template, 'settings.gradle'), join(project, 'settings.gradle'))
@@ -342,39 +350,29 @@ export async function buildAndroidKotlinSources({
         : join(library, 'build/outputs/aar')
       const files = readdirSync(artifacts).sort()
       for (const file of files) renameSync(join(artifacts, file), join(cache, file))
-      return { files }
+      return { files: files.map((file) => join(cache, file)) }
     } finally {
       rmSync(project, { force: true, recursive: true })
     }
   }
-  const built = installed
-    ? await (async () => {
-        const directory = join(installed.work, 'app-kotlin-output')
-        rmSync(directory, { force: true, recursive: true })
-        mkdirSync(directory, { recursive: true })
-        return { directory, ...(await buildInto(directory)) }
-      })()
-    : await storedModule(
-        'android-native-sources',
-        hash.digest('hex'),
-        ['files'],
-        buildInto,
-      )
   const directory = join(
     inputs,
     appModules ? androidModuleArchiveDirectory : 'one-native-sources',
   )
+  rmSync(directory, { recursive: true, force: true })
   mkdirSync(directory, { recursive: true })
-  const files = new Set(built.files)
-  for (const file of readdirSync(directory)) {
-    if (!files.has(file)) rmSync(join(directory, file))
-  }
-  for (const file of files) {
-    copyFileSync(
-      join(built.directory, file),
-      join(directory, file),
-      constants.COPYFILE_FICLONE,
+  // a pinned Maven dependency can still select a changing transitive version
+  if (installed && appModules?.maven.length) {
+    await buildInto(directory)
+  } else {
+    const { files } = await storedModule(
+      'android-native-sources',
+      hash.digest('hex'),
+      ['files'],
+      buildInto,
     )
+    for (const file of files)
+      copyFileSync(file, join(directory, basename(file)), constants.COPYFILE_FICLONE)
   }
   return { archive: join(directory, archiveName), sources: compiled }
 }

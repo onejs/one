@@ -20,8 +20,10 @@ using namespace peach_scene;
 const int32_t* ints(int slot) { return scene_integers + slot * kI32Stride; }
 const double* doubles(int slot) { return scene_doubles + slot * kF64Stride; }
 
-bool point_in_slot(int slot, double& x, double& y) {
-  return point_in_parent(slot, x, y) &&
+bool point_in_parent_depth(int slot, double& x, double& y, int depth);
+
+bool point_in_slot(int slot, double& x, double& y, int depth = 0) {
+  return point_in_parent_depth(slot, x, y, depth) &&
     unprojectBoxPoint(slot, x, y);
 }
 
@@ -31,15 +33,14 @@ void include(std::vector<int>& tags, int tag) {
   if (std::find(tags.begin(), tags.end(), tag) == tags.end()) tags.push_back(tag);
 }
 
-}  // namespace
-
-bool point_in_parent(int slot, double& x, double& y) {
+bool point_in_parent_depth(int slot, double& x, double& y, int depth) {
+  if (depth >= 512) return false;
   const int projected = peach_paint::cssPaintParent(slot);
   const int parent = projected >= 0 ? projected : ints(slot)[kParent];
   if (parent < 0) return true;
   // a portal over the app sits in window coordinates, as the hit test places it
   if (!(peach_portals::overAppPortal(parent) ? unprojectBoxPoint(parent, x, y)
-                                             : point_in_slot(parent, x, y)))
+                                             : point_in_slot(parent, x, y, depth + 1)))
     return false;
   const auto* d = doubles(parent);
   x += d[kScrollX];
@@ -50,6 +51,12 @@ bool point_in_parent(int slot, double& x, double& y) {
     y -= place.y;
   }
   return true;
+}
+
+}  // namespace
+
+bool point_in_parent(int slot, double& x, double& y) {
+  return point_in_parent_depth(slot, x, y, 0);
 }
 
 double content_extent(int slot, bool horizontal) {
@@ -85,6 +92,7 @@ bool encode_scroll_props(const peach_scroll_props& props, std::vector<uint8_t>& 
 }
 
 scroll::ScrollProps decode_scroll_props(const uint8_t* bytes, size_t length) {
+  if (!bytes || length < sizeof(peach_scroll_props)) return {};
   peach_scroll_props head;
   std::memcpy(&head, bytes, sizeof head);
   scroll::ScrollProps props;
@@ -335,7 +343,7 @@ bool PointerArena::allows_scroll_pan(int slot, uint8_t direction, bool can_scrol
     // UIKit a button under the finger never stops the scroll view's bounce.
     return std::ranges::none_of(recognizers_on(contact.path), [&](int tag) {
       const gesture::Config* config = recognizers_.config(tag);
-      return config->enabled && config->kind != gesture::Kind::kTap &&
+      return config && config->enabled && config->kind != gesture::Kind::kTap &&
           config->kind != gesture::Kind::kLongPress && !simultaneous_with_scroll(tag, slot);
     });
   });
@@ -386,6 +394,7 @@ void PointerArena::reset() {
   timed_.clear();
   advancing_timed_interrupted_ = true;
   props_.clear();
+  pending_content_offsets_.clear();
   nested_.clear();
   graphs_.reset();
   attached_.clear();
@@ -403,7 +412,7 @@ void PointerArena::reset() {
 PointerArena::Hit PointerArena::hit_path(int root, int hit, double x, double y) const {
   Hit out;
   int projected = -1;
-  for (int slot = hit; slot >= 0; slot = ints(slot)[kParent]) {
+  for (int slot = hit, steps = 0; slot >= 0 && steps < 512; slot = ints(slot)[kParent], ++steps) {
     out.path.push_back(slot);
     if (slot == projected) projected = -1;
     if (projected < 0) {

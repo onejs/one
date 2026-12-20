@@ -39,10 +39,11 @@ WireResult metalShaderContract(WireContract contract, const Value& arguments) {
   if (contract == WireContract::MetalEntrySelection) {
     const auto& check = arguments.get("argumentCount");
     if (check.defined()) {
-      const auto expected = arguments.get("expected").number;
-      if (arguments.get("usage").text == "shape" && check.number < expected)
+      const auto& expectedValue = arguments.get("expected");
+      if (arguments.get("usage").text == "shape" &&
+          (!finite(check) || !finite(expectedValue) || check.number < expectedValue.number))
         return {record({{"code", 2.0},
-            {"message", metalStitchFailure(arguments.get("name").text, check.number, expected)}})};
+            {"message", metalStitchFailure(arguments.get("name").text, check.number, expectedValue.number)}})};
       return {Value::null()};
     }
     const auto& sources = arguments.get("sources").items;
@@ -67,11 +68,18 @@ WireResult metalShaderContract(WireContract contract, const Value& arguments) {
     return valid ? WireResult{Value::null()} : WireResult{{}, "Metal compute workgroup dimensions must be positive signed 32-bit integers", false, true};
   }
   if (contract == WireContract::MetalCompilerSource) {
-    const auto& source = arguments.get("source").text;
+    const auto& sourceValue = arguments.get("source");
+    const auto& limitValue = arguments.get("limit");
+    const auto& sourceLengthValue = arguments.get("sourceLength");
+    if (!text(sourceValue) || !finite(limitValue) || limitValue.number < 0 ||
+        !finite(sourceLengthValue) || sourceLengthValue.number < 0 ||
+        sourceValue.text.size() % sizeof(char16_t) != 0)
+      return {{}, "Metal source exceeds 2 MiB or is not valid Unicode"};
+    const auto& source = sourceValue.text;
     const auto size = source.size() / sizeof(char16_t);
-    const auto limit = arguments.get("limit").number;
+    const auto limit = limitValue.number;
     const auto unit = [&](size_t index) { char16_t value; std::memcpy(&value, source.data() + index * sizeof(char16_t), sizeof(value)); return value; };
-    if (arguments.get("sourceLength").number > limit) return {{}, "Metal source exceeds 2 MiB or contains an embedded NUL"};
+    if (sourceLengthValue.number > limit) return {{}, "Metal source exceeds 2 MiB or contains an embedded NUL"};
     for (size_t i = 0; i < size; ++i) if (!unit(i)) return {{}, "Metal source exceeds 2 MiB or contains an embedded NUL"};
     size_t bytes = 0;
     for (size_t i = 0; i < size; ++i) {

@@ -83,7 +83,8 @@ Resolved resolve(const Input& input) {
 
 bool uikitEnded(double stiffness, double damping, double displacement, double velocity,
                 double epsilon) {
-  return std::hypot(displacement, (damping / stiffness) * velocity) < epsilon;
+  const double scaledVelocity = stiffness != 0 ? (damping / stiffness) * velocity : 0.0;
+  return std::hypot(displacement, scaledVelocity) < epsilon;
 }
 
 bool atRest(const Resolved& spring, double to, double position, double velocity) {
@@ -91,7 +92,8 @@ bool atRest(const Resolved& spring, double to, double position, double velocity)
     // animationkit scalars use their nominal epsilon, independent of view
     // bounds
     const double displacement = to - position;
-    const double scaledVelocity = (spring.damping / spring.stiffness) * velocity;
+    const double scaledVelocity =
+        spring.stiffness != 0 ? (spring.damping / spring.stiffness) * velocity : 0.0;
     return displacement * displacement + scaledVelocity * scaledVelocity <=
            spring.animationKitScalarEpsilon * spring.animationKitScalarEpsilon;
   }
@@ -191,6 +193,11 @@ double formSheetSettleEnd(double anchor, double from, double to, double stiffnes
                           double damping, double velocity, double restDistance,
                           double restSpeed) {
 #pragma STDC FP_CONTRACT OFF
+  if (!std::isfinite(anchor) || !std::isfinite(from) || !std::isfinite(to) ||
+      !std::isfinite(stiffness) || stiffness <= 0 || !std::isfinite(damping) || damping <= 0 ||
+      !std::isfinite(velocity) || !std::isfinite(restDistance) || restDistance <= 0 ||
+      !std::isfinite(restSpeed) || restSpeed <= 0)
+    return __builtin_nan("");
   const double offset = from - to;
   const auto settledAt = [&](double epochMs) {
     const auto sampled = formSheetSpring(offset, velocity, epochMs - anchor, stiffness, damping);
@@ -222,8 +229,10 @@ double formSheetSettleEnd(double anchor, double from, double to, double stiffnes
     if (critical) {
       const double extremum = (b - decay * a) / (decay * b);
       tail = std::max(1.0, std::isfinite(extremum) ? extremum + 1 : 1);
-      while ((std::fabs(a) + std::fabs(b) * tail) * std::exp(-decay * tail) > threshold)
+      while (std::isfinite(tail) &&
+             (std::fabs(a) + std::fabs(b) * tail) * std::exp(-decay * tail) > threshold)
         tail *= 2;
+      if (!std::isfinite(tail)) return __builtin_nan("");
       if (extremum > 0 && extremum < tail) pieces.push_back(extremum);
     } else {
       const double log = std::log(std::hypot(a, b) / threshold) / decay;

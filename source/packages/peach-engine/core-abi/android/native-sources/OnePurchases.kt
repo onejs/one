@@ -34,7 +34,7 @@ class OnePurchases(activity: Activity, active: BooleanSupplier, private val emit
                     }
                     "getCurrentEntitlements" -> JSONArray(billing.getCurrentEntitlements().map { it.json() })
                     "getUnfinishedTransactions" -> JSONArray(billing.getUnfinishedTransactions().map { it.json() })
-                    "finishTransaction" -> billing.finishTransaction(options.getString("transactionId"))
+                    "finishTransaction" -> billing.finishTransaction(options.getString("transactionId"), options.optBoolean("consume"))
                     "sync" -> billing.sync()
                     "showManageSubscriptions" -> billing.showManageSubscriptions()
                     "listen" -> {

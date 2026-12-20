@@ -132,7 +132,8 @@ struct Baselines { double first = NAN; double last = NAN; };
 constexpr int kCacheEntries = 8;
 
 struct ListMargins {
-  uint8_t section = 16;
+  uint8_t sectionLeading = 16;
+  uint8_t sectionTrailing = 16;
   uint8_t row = 16;
   bool operator==(const ListMargins&) const = default;
 };

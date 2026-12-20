@@ -339,16 +339,16 @@ export function runNativeProgram(root: string, args: string[], failure: string) 
   if (!result.success) {
     const stderr = result.stderr.toString()
     const lines = [...stderr.split('\n'), ...output.split('\n')]
+    // a failed command or a tool's exit code only wraps the output that explains it
+    const wrapper = (line: string) =>
+      /^(?:error|Error): (?:Command failed:|.* exited (?:\d+|null)$)/.test(line)
     const diagnostic =
       lines.find(
-        (line) =>
-          !/^(?:error|Error): Command failed:/.test(line) &&
-          /^(?:error: |[^ ]+:\d+(?::\d+)?: error: )/.test(line),
+        (line) => !wrapper(line) && /^(?:error: |[^ ]+:\d+(?::\d+)?: error: )/.test(line),
       ) ??
       lines.find(
         (line) =>
-          !/^(?:error|Error): Command failed:/.test(line) &&
-          /^(?:[A-Z][A-Za-z0-9_]*Error|E[A-Z]{2,}): /.test(line),
+          !wrapper(line) && /^(?:[A-Z][A-Za-z0-9_]*Error|E[A-Z]{2,}): /.test(line),
       )
     if (diagnostic) throw new Error(diagnostic.trim().replace(/^error: /, ''))
 

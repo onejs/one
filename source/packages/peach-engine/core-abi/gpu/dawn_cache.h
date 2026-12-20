@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -31,13 +32,15 @@ namespace peach::gpu {
 // again. an in-memory layer + background directory index avoids repeated main-thread open/write
 // syscalls on probes, misses, and stores; entries unread for two weeks are pruned once per run.
 struct DawnCacheState {
-  static constexpr size_t kMaxEntries = 256;
+  // shader packs and Dawn pipeline caches easily exceed 256 small (~10 KB) blobs while staying well under 16 MB
+  static constexpr size_t kMaxEntries = 4096;
   static constexpr size_t kMaxTotalBytes = 32 * 1024 * 1024;
   static constexpr size_t kMaxPreloadBytes = 16 * 1024 * 1024;
   static constexpr size_t kMaxEntryBytes = 4 * 1024 * 1024;
 
   std::mutex lock;
   std::unordered_map<std::string, std::vector<std::byte>> entries;
+  std::deque<std::string> order;
   std::unordered_set<std::string> knownFiles;
   std::unordered_set<std::string> touched;
   size_t totalBytes = 0;
@@ -139,13 +142,19 @@ inline void dawnCacheInsertMemory(DawnCacheState& state, const std::string& hex,
     existing->second = std::move(bytes);
     return;
   }
-  if (state.entries.size() >= DawnCacheState::kMaxEntries ||
-      state.totalBytes + bytes.size() > DawnCacheState::kMaxTotalBytes) {
-    state.entries.clear();
-    state.totalBytes = 0;
+  while (!state.order.empty() &&
+         (state.entries.size() >= DawnCacheState::kMaxEntries ||
+          state.totalBytes + bytes.size() > DawnCacheState::kMaxTotalBytes)) {
+    const std::string oldest = std::move(state.order.front());
+    state.order.pop_front();
+    if (const auto it = state.entries.find(oldest); it != state.entries.end()) {
+      state.totalBytes -= it->second.size();
+      state.entries.erase(it);
+    }
   }
   state.totalBytes += bytes.size();
   state.entries.emplace(hex, std::move(bytes));
+  state.order.push_back(hex);
 }
 
 inline size_t loadDawnCache(std::span<const std::byte> key, std::span<std::byte> value) {
@@ -259,14 +268,21 @@ inline void attachDawnCache(wgpu::DeviceDescriptor& desc, wgpu::DawnCacheDeviceD
 #else
 #include "dawn_disk_cache.h"
 
+#include <cstdlib>
+
 namespace peach::gpu {
 inline void attachDawnCache(wgpu::DeviceDescriptor& desc, wgpu::DawnCacheDeviceDescriptor& cache) {
   static auto* const disk = [] {
-    const char* xdg = std::getenv("XDG_CACHE_HOME");
-    const char* home = std::getenv("HOME");
-    const std::string base = xdg && *xdg ? xdg : home && *home ? std::string(home) + "/.cache" : "/tmp";
-    mkdir(base.c_str(), 0700);
-    return new DawnDiskCache(base + "/one-dawn");
+    std::error_code ignored;
+    const auto set = [](const char* name) {
+      const char* value = std::getenv(name);
+      return value && *value ? value : nullptr;
+    };
+    const std::filesystem::path base = set("XDG_CACHE_HOME") ? set("XDG_CACHE_HOME")
+      : set("LOCALAPPDATA") ? set("LOCALAPPDATA")
+      : set("HOME") ? std::filesystem::path(set("HOME")) / ".cache"
+      : std::filesystem::temp_directory_path(ignored);
+    return new DawnDiskCache(base / "one-dawn");
   }();
   disk->connect(cache);
   cache.nextInChain = desc.nextInChain;

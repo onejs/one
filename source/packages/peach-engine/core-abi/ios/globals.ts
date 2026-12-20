@@ -3,6 +3,10 @@ import type { NativeConsoleLevel } from '@one/native-engine/types'
 
 declare global {
   function __peachCall(op: 'exception', reason: unknown): void
+  // the DOM globals install it when a root starts
+  var __oneReportRejection:
+    | ((promise: Promise<unknown>, reason: unknown) => boolean)
+    | undefined
 }
 
 const call = globalThis.__peachCall
@@ -192,6 +196,7 @@ Object.assign(globalThis, {
     reload: () => call('reload'),
     error: (message: string) => call('error', message),
     status: (text?: string) => call('devStatus', text ?? ''),
+    clearError: () => call('clearError'),
     connectConsole(socket: WebSocket) {
       consoleSocket = socket
       for (const payload of pendingConsole) socket.send(payload)
@@ -219,4 +224,6 @@ Object.assign(globalThis, {
   ),
 })
 
-process.on('unhandledRejection', (reason) => call('exception', reason))
+process.on('unhandledRejection', (reason, promise) => {
+  if (!globalThis.__oneReportRejection?.(promise, reason)) call('exception', reason)
+})

@@ -271,7 +271,6 @@ function linkedBindings({ billing, review, camera, video }: AndroidLinked) {
 // PeachActivity binds the app's Kotlin modules through this class
 export const androidAppNativeSources = (linked: AndroidLinked) => `package dev.peach.core;
 
-import android.content.Context;
 import dev.onejs.one.app.OneAppNativeSourceReply;
 import dev.onejs.one.app.OneAppNativeSources;
 import java.util.function.BiConsumer;
@@ -280,8 +279,8 @@ import org.json.JSONException;
 
 final class PeachAppNativeSources {
 ${linkedBindings(linked)}
-  static PeachActivity.NativeSources attach(Context context, BiConsumer<String, String> emit) {
-    OneAppNativeSources registry = new OneAppNativeSources(context, emit);
+  static PeachActivity.NativeSources attach(PeachActivity activity, BiConsumer<String, String> emit) {
+    OneAppNativeSources registry = new OneAppNativeSources(activity, emit);
     return new PeachActivity.NativeSources() {
       @Override public void call(String payload, BiConsumer<String, String> reply) {
         try {
@@ -308,7 +307,7 @@ ${linkedBindings(linked)}
 export const androidNoNativeSources = (linked: AndroidLinked) => `package dev.peach.core;
 final class PeachAppNativeSources {
 ${linkedBindings(linked)}
-  static PeachActivity.NativeSources attach(android.content.Context context,
+  static PeachActivity.NativeSources attach(PeachActivity activity,
       java.util.function.BiConsumer<String, String> emit) {
     return null;
   }
@@ -331,6 +330,7 @@ export async function packageAndroidHost({
   archives,
   excludeNativeLibraries,
   development,
+  nativeSymbols,
 }: {
   manifest: OneNativeApp
   root: string
@@ -347,6 +347,7 @@ export async function packageAndroidHost({
   archives: string[]
   excludeNativeLibraries?: string[]
   development?: boolean
+  nativeSymbols?: string
 }) {
   mkdirSync(dirname(output), { recursive: true })
   const staging = mkdtempSync(join(dirname(output), '.android-app-'))
@@ -378,6 +379,7 @@ export async function packageAndroidHost({
       archives,
       excludeNativeLibraries,
       development,
+      nativeSymbols,
     })
   } finally {
     rmSync(staging, { recursive: true, force: true })

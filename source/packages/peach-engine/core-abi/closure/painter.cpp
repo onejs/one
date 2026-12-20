@@ -238,7 +238,7 @@ struct InlineSource final : peach_inline::Source {
   struct InlineFamilies {
     uint64_t generation = 0;
     uint32_t atom = 0;
-    uint32_t personality = 0;
+    peach_personality personality = PEACH_PERSONALITY_NONE;
     peach_inline::FontFamilies names;
   };
   std::array<InlineFamilies, 16> resolvedInlineFamilies;

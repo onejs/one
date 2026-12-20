@@ -745,6 +745,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                                             iosInlineText ? walk.dpr : 0);
                     if (slot >= 0) {
                         pictures[slot].contentsOnly = true;
+                        pictures[slot].inlineTextRaster = drawn.get() != picture.get();
                         pictures[slot].leafRevision = hasLocalContent ? 0 : saved.revision;
                         pictures[slot].localContent = hasLocalContent;
                     }
@@ -997,6 +998,7 @@ extern "C" void peach_scene_set_picture(int slot, double picture,
     PictureRecord& record = pictures[slot];
     record.live = true;
     record.contentsOnly = false;
+    record.inlineTextRaster = false;
     record.leafRevision = 0;
     record.localContent = false;
     leafSize(slot, record.boxWidth, record.boxHeight);

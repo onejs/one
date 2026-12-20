@@ -2,6 +2,10 @@
 #include "../../native/core/containers/context_menu_record.h"
 #include "../../native/core/containers/native_menu_record.h"
 
+UIMenuOptions PeachMenuOptions(bool singleSelection, bool displayAsPalette, bool displayInline, bool destructive);
+UIMenuElementAttributes PeachMenuAttributes(bool disabled, bool destructive, bool hidden, bool keepsMenuPresented);
+UIMenuElementSize PeachMenuPreferredSize(uint8_t size);
+
 // a record's UIMenu tree (menu_record.h). fire hears an action's path of child
 // indexes and its identifier; image resolves each element's image. deferred
 // children build when the menu first opens

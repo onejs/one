@@ -20,7 +20,7 @@ void store(DomListens& records, int slot, const DomListen& record) {
 bool domListenApply(DomListens& records, int slot, uint32_t flags, const uint8_t* bytes,
     size_t length) {
   DomListen record;
-  if (length != sizeof record) return false;
+  if (!bytes || length != sizeof record) return false;
   std::memcpy(&record, bytes, sizeof record);
   record.flags = flags;
   const uint32_t own = domOwnListen(records, slot);

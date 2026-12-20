@@ -138,17 +138,21 @@ int PanContacts::move(double id, bool repeated, bool ignores_stationary, const d
   for (size_t i = 0; i < count; i++) {
     for (auto& contact : contacts_) {
       if (contact.id != changes[i * 3]) continue;
-      const double ex = changes[i * 3 + 1] - contact.x;
-      const double ey = changes[i * 3 + 2] - contact.y;
+      const double nx = changes[i * 3 + 1], ny = changes[i * 3 + 2];
+      if (!std::isfinite(nx) || !std::isfinite(ny)) break;
+      const double ex = nx - contact.x;
+      const double ey = ny - contact.y;
       contact.magnitude = ex * ex + ey * ey;
       if (contact.moving) { dx += ex; dy += ey; }
-      contact.x = changes[i * 3 + 1];
-      contact.y = changes[i * 3 + 2];
+      contact.x = nx;
+      contact.y = ny;
       break;
     }
   }
-  x_ += dx / previously_moving;
-  y_ += dy / previously_moving;
+  if (previously_moving > 0) {
+    x_ += dx / previously_moving;
+    y_ += dy / previously_moving;
+  }
   if (contacts_.size() > 1 && ignores_stationary) {
     double max = 0;
     for (const auto& contact : contacts_) max = jmax(max, contact.magnitude);
@@ -171,7 +175,9 @@ bool ScrollTransportRecords::adopt(const double* chain, size_t count, bool cance
   shift = 0;
   auto snapshot = canceled ? std::move(cancel_chain) : std::optional<std::vector<double>>{};
   if (canceled) cancel_chain.reset();
-  if (absolute || count != order.size() || (canceled && (!snapshot || snapshot->size() != count * 3))) return false;
+  if ((count > 0 && !chain) || absolute || count != order.size() ||
+      (canceled && (!snapshot || snapshot->size() != count * 3)))
+    return false;
   for (size_t i = 0; i < count; i++) {
     if (chain[i * 3] != transport[order[i]].node) return false;
     if (canceled && chain[i * 3] != (*snapshot)[i * 3]) return false;

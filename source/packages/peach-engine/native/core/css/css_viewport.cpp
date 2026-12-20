@@ -52,7 +52,8 @@ Records backgroundEntries(const ComputedStyle* style, bool canvas) {
     if (entry) {
       const auto entries = std::span(style->group(StyleGroup::Paint).entries);
       const size_t count = peach_style_store::styleSpan(entry, entries.data() + entries.size() - entry);
-      result.insert(result.end(), entry, entry + count);
+      if (count > 0) result.insert(result.end(), entry, entry + count);
+      else result.push_back({field, PEACH_STYLE_UNSET, {}});
     } else {
       result.push_back({field, PEACH_STYLE_UNSET, {}});
     }
@@ -91,7 +92,9 @@ void CssViewport::update(CssHost& host, const StyleDocument& document, int viewp
   if (!html && !html_) return;
   const Element* body = nullptr;
   if (html && html->computed) {
-    for (auto* child = document.elementAt(html->first); child; child = document.elementAt(child->next)) {
+    size_t steps = 0;
+    for (auto* child = document.elementAt(html->first); child && steps < 65536;
+         child = document.elementAt(child->next), ++steps) {
       if (document.atoms().text(child->tag) != "body") continue;
       body = child;
       break;
@@ -160,7 +163,7 @@ void CssViewport::update(CssHost& host, const StyleDocument& document, int viewp
 void CssViewport::positionBackground(CssHost& host) const {
   if (viewport_ < 0) return;
   std::optional<peach_style_store::BackgroundCanvas> area;
-  if (hasImage_) {
+  if (hasImage_ && html_.slot >= 0) {
     using namespace peach_scene;
     const auto* bounds = host.doubles(html_.slot);
     area.emplace();

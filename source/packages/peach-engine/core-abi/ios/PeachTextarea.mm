@@ -109,6 +109,7 @@ typedef BOOL (^PeachComposition)(NSString*, BOOL);
 @property(nonatomic) peach_core* core;
 @property(nonatomic) peach_node node;
 @property(nonatomic) BOOL pullsKeyboardWhenTextFits;
+@property(nonatomic, strong) NSTextContainer* sizingContainer;
 @end
 @implementation PeachTextareaView
 PEACH_MARKED_TEXT_METHODS
@@ -179,36 +180,39 @@ static NSMutableArray<PeachTextareaView*>* PeachTextareaViewPool() {
   return pool;
 }
 
-static CGSize PeachMeasureTextareaContent(NSTextStorage* source, NSDictionary* typing,
-                                          UIFont* font, CGFloat width) {
-  static NSTextStorage* storage = nil;
-  static NSLayoutManager* layout = nil;
-  static NSTextContainer* container = nil;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    storage = [NSTextStorage new];
-    layout = [NSLayoutManager new];
-    container = [[NSTextContainer alloc] initWithSize:CGSizeMake(0, CGFLOAT_MAX)];
-    container.lineFragmentPadding = 0;
-    [layout addTextContainer:container];
-    [storage addLayoutManager:layout];
-  });
-  const CGFloat containerWidth = isfinite(width) && width > 0 ? width : CGFLOAT_MAX;
-  container.size = CGSizeMake(containerWidth, CGFLOAT_MAX);
-  const BOOL hasText = source.length > 0;
-  if (hasText) {
-    [storage setAttributedString:source];
+static NSTextContainer* PeachSizingContainer(NSTextStorage* storage) {
+  NSLayoutManager* layout = [NSLayoutManager new];
+  NSTextContainer* container = [[NSTextContainer alloc] initWithSize:CGSizeMake(0, CGFLOAT_MAX)];
+  container.lineFragmentPadding = 0;
+  [layout addTextContainer:container];
+  [storage addLayoutManager:layout];
+  return container;
+}
+
+static CGSize PeachMeasureTextareaContent(PeachTextareaView* view, CGFloat width) {
+  NSTextContainer* container;
+  NSTextStorage* source = view.textStorage;
+  if (source.length) {
+    // a second layout manager shares the editor's incremental edits without asking the keyboard for layout.
+    if (!view.sizingContainer) view.sizingContainer = PeachSizingContainer(source);
+    container = view.sizingContainer;
   } else {
-    NSDictionary* attrs = typing.count ? typing : (font ? @{NSFontAttributeName: font} : @{});
-    [storage setAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:attrs]];
+    static NSTextStorage* blank = [NSTextStorage new];
+    static NSTextContainer* empty = PeachSizingContainer(blank);
+    NSDictionary* typing = view.typingAttributes;
+    NSDictionary* attrs = typing.count ? typing : (view.font ? @{NSFontAttributeName: view.font} : @{});
+    [blank setAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:attrs]];
+    container = empty;
   }
+  const CGFloat containerWidth = isfinite(width) && width > 0 ? width : CGFLOAT_MAX;
+  if (container.size.width != containerWidth) container.size = CGSizeMake(containerWidth, CGFLOAT_MAX);
+  NSLayoutManager* layout = container.layoutManager;
   [layout ensureLayoutForTextContainer:container];
   CGRect used = [layout usedRectForTextContainer:container];
-  if (hasText && [source.string hasSuffix:@"\n"]) {
+  if ([source.string hasSuffix:@"\n"]) {
     const CGRect extra = layout.extraLineFragmentRect;
     if (!CGRectIsEmpty(extra)) used = CGRectUnion(used, extra);
   }
-  [storage deleteCharactersInRange:NSMakeRange(0, storage.length)];
   return CGSizeMake(ceil(used.size.width), ceil(used.size.height));
 }
 
@@ -555,7 +559,7 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
   if (_measurementChanged) {
     if (_view && _fitValid && !firstSpec && !fontChanged && !placeholderChanged && !lineHeightChanged &&
         UIEdgeInsetsEqualToEdgeInsets(_fitInset, _view.textContainerInset)) {
-      CGSize content = PeachMeasureTextareaContent(_view.textStorage, _view.typingAttributes, _view.font, _fitWidth);
+      CGSize content = PeachMeasureTextareaContent(_view, _fitWidth);
       if (!_view.textStorage.length && _placeholder.text.length) {
         const CGSize placeholder = [self placeholderFitForWidth:_fitWidth];
         content.width = MAX(content.width, placeholder.width);
@@ -614,7 +618,7 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
   if (_fitValid && _fitWidth == width && UIEdgeInsetsEqualToEdgeInsets(_fitInset, inset))
     return _fitSize;
   // measure with headless text kit so sizing never touches UITextInputController or selection.
-  CGSize content = PeachMeasureTextareaContent(_view.textStorage, _view.typingAttributes, _view.font, width);
+  CGSize content = PeachMeasureTextareaContent(_view, width);
   if (!_view.textStorage.length && _placeholder.text.length) {
     const CGSize placeholder = [self placeholderFitForWidth:width];
     content.width = MAX(content.width, placeholder.width);
@@ -773,32 +777,21 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
   }
 }
 
-- (void)textViewDidBeginEditing:(UITextView*)view {
-  if (_pendingSelectionApply) {
-    _pendingSelectionApply = NO;
-    const BOOL wasConfiguring = _configuring;
-    _configuring = YES;
-    [self applySelectionStart:_pendingSelectionStart end:_pendingSelectionEnd deferKeyboardSync:NO];
-    _configuring = wasConfiguring;
-  }
-  [self focusChanged:YES];
-}
+- (void)textViewDidBeginEditing:(UITextView*)view { [self focusChanged:YES]; }
 - (void)textViewDidEndEditing:(UITextView*)view { [self focusChanged:NO]; }
-- (void)textFieldDidBeginEditing:(UITextField*)view {
-  if (_pendingSelectionApply) {
-    _pendingSelectionApply = NO;
-    const BOOL wasConfiguring = _configuring;
-    _configuring = YES;
-    [self applySelectionStart:_pendingSelectionStart end:_pendingSelectionEnd deferKeyboardSync:NO];
-    _configuring = wasConfiguring;
-  }
-  [self focusChanged:YES];
-}
+- (void)textFieldDidBeginEditing:(UITextField*)view { [self focusChanged:YES]; }
 - (void)textFieldDidEndEditing:(UITextField*)view { [self focusChanged:NO]; }
 
 - (void)focusChanged:(BOOL)focused {
   _focusOnAttach = NO;
   if (focused) {
+    if (_pendingSelectionApply) {
+      _pendingSelectionApply = NO;
+      const BOOL wasConfiguring = _configuring;
+      _configuring = YES;
+      [self applySelectionStart:_pendingSelectionStart end:_pendingSelectionEnd deferKeyboardSync:_view != nil];
+      _configuring = wasConfiguring;
+    }
     const CGFloat padding = _editor.inputView || _editor.inputAccessoryView || !_spec
       ? 0 : _spec->keyboardDismissOffset.value_or(0);
     [_keyboard focus:_editor dismissPadding:padding];

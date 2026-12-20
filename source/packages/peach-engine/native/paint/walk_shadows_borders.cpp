@@ -428,13 +428,13 @@ sk_sp<SkImageFilter> contentShadowFilter(int slot, double& reach) {
 void clipOverflowBox(SkCanvas* canvas, int slot, double x, double y, double w, double h,
                      const double* radii, double shape, const double* widths, int axis);
 
-// a canvas rim's outer shadows, composited once into one mask in the box's own
-// space: an artboard draws one image under its hole where it drew each
-// layer's nine pieces, and every artboard of a size shares it
+// artboards that differ only in the length of a straight edge share the
+// compact shadow mask. only the mesh stretches to the full artboard.
 struct RimShadowImage {
     std::vector<double> key;
     sk_sp<SkShader> mask;
-    sk_sp<SkVertices> vertices;
+    std::vector<sk_sp<SkVertices>> meshes;
+    size_t bytes;
 };
 static std::vector<RimShadowImage> rimShadowImages;
 
@@ -530,8 +530,6 @@ static bool drawRimShadowImage(SkCanvas* canvas, int slot,
     std::vector<Layer> layers;
     const double shadowOpacity = doubles(slot)[kShadowOpacity];
     const bool opaqueFill = floats(slot)[kFill + 3] == 1;
-    std::vector<double> key = {w, h, shadowOpacity, opaqueFill ? 1.0 : 0.0, cssBox ? 1.0 : 0.0,
-                               radii[0], radii[1], radii[2], radii[3]};
     const float* rgb = nullptr;
     SkRect bounds = SkRect::MakeEmpty();
     for (const ShadowOp& op : shadows[slot]) {
@@ -567,9 +565,6 @@ static bool drawRimShadowImage(SkCanvas* canvas, int slot,
         const auto reach = static_cast<float>(3 * op.sigma + 2);
         const SkRect local = layer.rect.makeOffset(static_cast<float>(-x), static_cast<float>(-y));
         bounds.join(local.makeOutset(reach, reach));
-        key.insert(key.end(), {local.left(), local.top(), local.width(), local.height(),
-                               layer.radii[0], layer.radii[1], layer.radii[2], layer.radii[3],
-                               layer.shape, op.sigma, op.color[3]});
         layers.push_back(layer);
     }
     if (!rgb) return false;
@@ -596,6 +591,19 @@ static bool drawRimShadowImage(SkCanvas* canvas, int slot,
     const int maskW = static_cast<int>(bounds.width()) - shrinkX;
     const int maskH = static_cast<int>(bounds.height()) - shrinkY;
     if (maskW <= 0 || maskH <= 0 || 1.0 * maskW * maskH > 4096.0 * 1024) return false;
+    const auto center = SkIRect::MakeXYWH(shrinkX ? cx : 0, shrinkY ? cy : 0,
+                                          shrinkX ? 2 : maskW, shrinkY ? 2 : maskH);
+    std::vector<double> key;
+    key.reserve(7 + layers.size() * 11);
+    key.insert(key.end(), {shadowOpacity, bounds.left(), bounds.top(), double(maskW), double(maskH),
+                           shrinkX ? double(cx) : -1, shrinkY ? double(cy) : -1});
+    for (const Layer& layer : layers) {
+        const auto& rect = layer.rect;
+        key.insert(key.end(), {rect.left() - float(x), rect.top() - float(y),
+                               rect.width() - shrinkX, rect.height() - shrinkY,
+                               layer.radii[0], layer.radii[1], layer.radii[2], layer.radii[3],
+                               layer.shape, layer.op->sigma, layer.op->color[3]});
+    }
     auto cached = std::find_if(rimShadowImages.begin(), rimShadowImages.end(),
                                [&](const RimShadowImage& entry) { return entry.key == key; });
     if (cached == rimShadowImages.end()) {
@@ -618,19 +626,37 @@ static bool drawRimShadowImage(SkCanvas* canvas, int slot,
                     layer.rect.height() - shrinkY, layer.radii[0], layer.radii[1],
                     layer.radii[2], layer.radii[3], composite);
         }
-        const auto center = SkIRect::MakeXYWH(shrinkX ? cx : 0, shrinkY ? cy : 0,
-                                              shrinkX ? 2 : maskW, shrinkY ? 2 : maskH);
-        auto vertices = rimShadowVertices(bounds, center, maskW, maskH);
-        if (!vertices) return false;
         bitmap.setImmutable();
         auto image = padRimMask(bitmap, center);
         if (!image) return false;
         auto shader = image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
                                         SkSamplingOptions(SkFilterMode::kLinear));
         if (!shader) return false;
-        if (rimShadowImages.size() >= kRimShadowImages) rimShadowImages.pop_back();
-        cached = rimShadowImages.insert(rimShadowImages.begin(),
-                                       {std::move(key), std::move(shader), std::move(vertices)});
+        // a mixed board revisits the same sizes in order each frame. budget the
+        // padded a8 images by area so compact masks can stay resident together.
+        constexpr size_t budget = 8 << 20;
+        const size_t bytes = static_cast<size_t>(image->width()) * image->height();
+        size_t used = bytes;
+        for (const auto& entry : rimShadowImages) used += entry.bytes;
+        while (!rimShadowImages.empty() &&
+               (rimShadowImages.size() >= kRimShadowImages || used > budget)) {
+            used -= rimShadowImages.back().bytes;
+            rimShadowImages.pop_back();
+        }
+        rimShadowImages.insert(rimShadowImages.begin(),
+                               {std::move(key), std::move(shader), {}, bytes});
+    } else {
+        std::rotate(rimShadowImages.begin(), cached, cached + 1);
+    }
+    auto& image = rimShadowImages.front();
+    auto& meshes = image.meshes;
+    auto mesh = std::find_if(meshes.begin(), meshes.end(),
+                             [&](const auto& item) { return item->bounds() == bounds; });
+    if (mesh == meshes.end()) {
+        auto vertices = rimShadowVertices(bounds, center, maskW, maskH);
+        if (!vertices) return false;
+        if (meshes.size() >= kRimShadowImages) meshes.pop_back();
+        mesh = meshes.insert(meshes.begin(), std::move(vertices));
     }
     SkAutoCanvasRestore restore(canvas, true);
     if (cssBox) {
@@ -643,9 +669,9 @@ static bool drawRimShadowImage(SkCanvas* canvas, int slot,
     }
     SkPaint paint;
     paint.setColor4f({rgb[0], rgb[1], rgb[2], static_cast<float>(opacity)}, nullptr);
-    paint.setShader(cached->mask);
+    paint.setShader(image.mask);
     canvas->translate(static_cast<float>(x), static_cast<float>(y));
-    canvas->drawVertices(cached->vertices, SkBlendMode::kSrcOver, paint);
+    canvas->drawVertices(*mesh, SkBlendMode::kSrcOver, paint);
     return true;
 }
 
@@ -845,10 +871,18 @@ void paintShadows(SkCanvas* canvas, int damageId, int slot, int kind, double x, 
             continue;
         }
         if (kind == kShadowInset) {
+            const float insetAlpha = static_cast<float>(op.color[3] * doubles(slot)[kShadowOpacity]);
+            if (op.sigma > 0 &&
+                peach_box_cached_inset_shadow(canvas, op.color[0], op.color[1], op.color[2],
+                                              insetAlpha, op.sigma, shape, x, y, w, h, radii[0],
+                                              radii[1], radii[2], radii[3],
+                                              doubles(slot) + kBorderWidths, op.offsetX,
+                                              op.offsetY, op.spread, motionMs >= 0 ? 1 : 0)) {
+                continue;
+            }
             peach_box_shadow_inset(canvas, op.color[0], op.color[1], op.color[2],
-                                   static_cast<float>(op.color[3] * doubles(slot)[kShadowOpacity]),
-                                   op.blur.get(), shape, x, y, w, h, radii[0], radii[1],
-                                   radii[2], radii[3], doubles(slot) + kBorderWidths,
+                                   insetAlpha, op.blur.get(), shape, x, y, w, h, radii[0],
+                                   radii[1], radii[2], radii[3], doubles(slot) + kBorderWidths,
                                    op.offsetX, op.offsetY, op.spread,
                                    op.radii[0]);
             continue;
@@ -863,7 +897,7 @@ void paintShadows(SkCanvas* canvas, int damageId, int slot, int kind, double x, 
                 ? shadowMotionDivisor(slot, ints(slot)[kTag], sw, sh, shadowRadii, op.sigma,
                                       motionMs)
                 : 0;
-        if (op.sigma > 0 && (cachedRimShadow || (shape >= 0 && (motion > 0 || op.sigma > 8)))) {
+        if (op.sigma > 0 && (cachedRimShadow || shape >= 0)) {
             const double sx = x + op.offsetX - op.spread;
             const double sy = y + op.offsetY - op.spread;
             // during motion keep the coarse 9-patch blur mask around 2.5 texels sigma so

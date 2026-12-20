@@ -190,9 +190,14 @@ bool draw(SkCanvas* canvas, SkImage* image, double x, double y, double w, double
 
 bool peach::stretch::paint(SkCanvas* canvas, SkSurface* parent, double x, double y, double w, double h, double dpr,
                            double ox, double oy, const std::function<void(SkCanvas*)>& children) {
-  if (!parent || w <= 0 || h <= 0 || (ox == 0 && oy == 0) || !effect()) return false;
-  const int width = static_cast<int>(std::max(1.0, std::floor(w * dpr + 0.5)));
-  const int height = static_cast<int>(std::max(1.0, std::floor(h * dpr + 0.5)));
+  if (!canvas || !parent || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h) ||
+      !std::isfinite(dpr) || !std::isfinite(ox) || !std::isfinite(oy) ||
+      w <= 0 || h <= 0 || dpr <= 0 || (ox == 0 && oy == 0) || !effect()) return false;
+  const double scaledW = std::floor(w * dpr + 0.5);
+  const double scaledH = std::floor(h * dpr + 0.5);
+  if (!std::isfinite(scaledW) || !std::isfinite(scaledH) || scaledW > 16384.0 || scaledH > 16384.0) return false;
+  const int width = static_cast<int>(std::max(1.0, scaledW));
+  const int height = static_cast<int>(std::max(1.0, scaledH));
   sk_sp<SkSurface> surface = parent->makeSurface(SkImageInfo::Make(
       width, height, parent->imageInfo().colorType(), kPremul_SkAlphaType, SkColorSpace::MakeSRGB()));
   if (!surface) return false;

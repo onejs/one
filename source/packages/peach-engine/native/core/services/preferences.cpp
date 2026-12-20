@@ -49,12 +49,14 @@ bool validSettings(const Value& specifiers, uint32_t depth) {
   return is(specifiers, PEACH_SERVICE_ARRAY) && std::all_of(specifiers.items.begin(), specifiers.items.end(), [&](const auto& item) { return valid(item, depth); });
 }
 
-Value cloneSettings(const Value& specifiers, const Value& values) {
+namespace {
+Value cloneSettingsAt(const Value& specifiers, const Value& values, uint32_t depth) {
   auto result = Value::array();
+  if (depth > 8) return result;
   for (const auto& specifier : specifiers.items) {
     auto copy = specifier;
     const auto& type = specifier.get("type").text;
-    if (type == "child-pane") copy.set("specifiers", cloneSettings(specifier.get("specifiers"), values));
+    if (type == "child-pane") copy.set("specifiers", cloneSettingsAt(specifier.get("specifiers"), values, depth + 1));
     else if (type != "group") {
       const auto& candidate = values.get(specifier.get("key").text);
       bool use = false;
@@ -70,32 +72,35 @@ Value cloneSettings(const Value& specifiers, const Value& values) {
   return result;
 }
 
-Value collectSettings(const Value& specifiers, bool defaults, Value values) {
+Value collectSettingsAt(const Value& specifiers, bool defaults, Value values, uint32_t depth) {
+  if (depth > 8) return values;
   for (const auto& specifier : specifiers.items) {
     const auto& type = specifier.get("type").text;
-    if (type == "child-pane") values = collectSettings(specifier.get("specifiers"), defaults, std::move(values));
+    if (type == "child-pane") values = collectSettingsAt(specifier.get("specifiers"), defaults, std::move(values), depth + 1);
     else if (type != "group") values.set(specifier.get("key").text, specifier.get(defaults ? "defaultValue" : "currentValue"));
   }
   return values;
 }
 
-const Value* findSetting(const Value& specifiers, const std::string& key) {
+const Value* findSettingAt(const Value& specifiers, const std::string& key, uint32_t depth) {
+  if (depth > 8) return nullptr;
   for (const auto& specifier : specifiers.items) {
     const auto& type = specifier.get("type").text;
-    if (type == "child-pane") { if (auto nested = findSetting(specifier.get("specifiers"), key)) return nested; }
+    if (type == "child-pane") { if (auto nested = findSettingAt(specifier.get("specifiers"), key, depth + 1)) return nested; }
     else if (type != "group" && specifier.get("key").text == key) return &specifier;
   }
   return nullptr;
 }
 
-Reply updateSetting(const Value& specifiers, const std::string& key, const Value& value) {
+Reply updateSettingAt(const Value& specifiers, const std::string& key, const Value& value, uint32_t depth) {
   auto result = Value::array();
+  if (depth > 8) return {record({{"specifiers", std::move(result)}, {"updated", false}}), {}};
   bool updated = false;
   for (const auto& specifier : specifiers.items) {
     auto copy = specifier;
     const auto& type = specifier.get("type").text;
     if (type == "child-pane") {
-      auto child = updateSetting(specifier.get("specifiers"), key, value);
+      auto child = updateSettingAt(specifier.get("specifiers"), key, value, depth + 1);
       if (child.error) return child;
       updated = updated || child.value.get("updated").truthy();
       copy.set("specifiers", child.value.get("specifiers"));
@@ -114,13 +119,31 @@ Reply updateSetting(const Value& specifiers, const std::string& key, const Value
   }
   return {record({{"specifiers", std::move(result)}, {"updated", updated}}), {}};
 }
+}  // namespace
+
+Value cloneSettings(const Value& specifiers, const Value& values) {
+  return cloneSettingsAt(specifiers, values, 0);
+}
+
+Value collectSettings(const Value& specifiers, bool defaults, Value values) {
+  return collectSettingsAt(specifiers, defaults, std::move(values), 0);
+}
+
+const Value* findSetting(const Value& specifiers, const std::string& key) {
+  return findSettingAt(specifiers, key, 0);
+}
+
+Reply updateSetting(const Value& specifiers, const std::string& key, const Value& value) {
+  return updateSettingAt(specifiers, key, value, 0);
+}
 
 Value storedSettings(const Value& specifiers, const ReadPreference& read, const Convert& convert) {
   auto values = Value::object();
   for (const auto& key : collectSettings(specifiers).keys) {
     const auto specifier = findSetting(specifiers, key);
+    if (!specifier) continue;
     const auto value = read("rn-default-preference:standard:" + key);
-    if (value.kind == PEACH_SERVICE_NULL) continue;
+    if (value.kind != PEACH_SERVICE_TEXT) continue;
     const auto parsed = parseSetting(*specifier, value, convert);
     if (parsed.defined()) values.set(key, parsed);
   }

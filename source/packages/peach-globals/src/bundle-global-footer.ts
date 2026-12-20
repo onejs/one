@@ -4,6 +4,22 @@
 // encodings share serialization, replacement and parsing below. module path
 // identity is read by the guest router and must remain an executable last line.
 
+export const PEACH_CONFIGURED_FILES_HOOK = '__peachInstallConfiguredFiles'
+
+// the installer occupies the start of the first line. the guest can
+// contain its own factories and installers on subsequent lines.
+export function stripConfiguredBundlePrefix(source: string): string {
+  if (!source.startsWith('(function(){')) return source
+  const newline = source.indexOf('\n')
+  const first = newline < 0 ? source : source.slice(0, newline)
+  const hook = first.indexOf(
+    'globalThis[' + JSON.stringify(PEACH_CONFIGURED_FILES_HOOK) + ']',
+  )
+  if (hook < 0) return source
+  const end = /install\(loaded\);?\}\)\(\);/.exec(first.slice(hook))
+  return end ? source.slice(hook + end.index + end[0].length) : source
+}
+
 // footer writers append assignments or comments ahead of module path identity.
 // walking that block from the end finds a footer, or proves it absent, without
 // reading the whole bundle. returns the newline before the footer, or -1.

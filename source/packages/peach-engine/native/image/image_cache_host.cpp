@@ -455,11 +455,17 @@ bool bind_device_frame_slot(int id, int slot, bool drop_on_change, std::string* 
   return true;
 }
 
-const peach_paint::PaintValue& select_authored_image(const peach_paint::PaintValue& source,
-    double width, double height, double scale) {
+const peach_paint::PaintValue& select_authored_image(int slot, double scale, bool rtl = false) {
   using namespace peach_paint;
+  const auto& source = authored_image_source(slot);
   if (source.kind != kArray) return source;
   if (source.elements.size() == 1) return source.elements.front();
+  const auto* frame = peach_core_txn::sceneNodeTable()->doubles(slot);
+  double padding[4];
+  peach_style_store::layoutStyleEdges(slot, false, rtl, padding);
+  const auto border = peach_style_store::borderBox(slot, false);
+  const double width = frame[peach_scene::kWidth] - padding[0] - padding[2] - border.widths[1] - border.widths[3];
+  const double height = frame[peach_scene::kHeight] - padding[1] - padding[3] - border.widths[0] - border.widths[2];
   const PaintValue* best = nullptr;
   const PaintValue* fallback = nullptr;
   const bool hasTarget = width > 0 && height > 0 && scale > 0 &&
@@ -885,9 +891,7 @@ bool peach_image::bindRemoteSceneImage(int slot, int id) {
       bindCachedRemoteImage(id, std::string(oldKey));
     return true;
   }
-  const auto* frame = peach_core_txn::sceneNodeTable()->doubles(slot);
-  const auto& source = select_authored_image(authored_image_source(slot),
-      frame[peach_scene::kWidth], frame[peach_scene::kHeight], image_render_dpr);
+  const auto& source = select_authored_image(slot, image_render_dpr);
   const auto* uri = image_source_uri(source);
   const auto imageUri = uri ? std::string_view(*uri) : rawKey;
   if (!isRemoteImageUri(imageUri)) return false;
@@ -1030,6 +1034,13 @@ void* peach_image::bind_imported_live_frame(int cacheId, std::string_view uri) {
   }
   found->second->drawn = true;
   return found->second->held->image;
+}
+
+std::string peach_image::imageRequestUri(int slot) {
+  const auto& source = select_authored_image(slot, peach_core_scene::sceneDevice().scale);
+  if (const auto* uri = image_source_uri(source); uri && !uri->empty()) return *uri;
+  const auto key = peach_image_record::read(slot).loadUri();
+  return key.starts_with("live:") ? std::string{} : std::string(key);
 }
 
 void peach_image::queue_node(int slot) {
@@ -1309,15 +1320,10 @@ EMSCRIPTEN_KEEPALIVE int peach_image_load_paint(int tag, int slot, int flags) {
     if (!(flags & 32)) cache().node_draw(id, recording, false);
     return 0;
   }
-  // skip the load upcall for slots that have neither an authored source nor a
-  // cold imported image key (surfaces and guest bitmaps bind through their own channels)
+  // skip the load upcall without an authored source or a cold imported URI.
   if (slot >= 0 && !has_authored_image_source(authored_image_source(slot)) &&
-      !cache().held_image(id) && !cache().load_state(id).started) {
-    const auto rec = peach_image_record::read(slot);
-    if (!rec.length || rec.surface() ||
-        rec.key().starts_with(peach_image_record::kGuestBitmapPrefix))
-      return 0;
-  }
+      !cache().held_image(id) && !cache().load_state(id).started &&
+      peach_image_record::read(slot).loadUri().empty()) return 0;
 #ifdef PEACH_GUEST
   return 0;
 #else
@@ -1497,16 +1503,7 @@ EMSCRIPTEN_KEEPALIVE const uint8_t* peach_image_load_plan(int id, int slot, int 
       return peach::value::result(out);
     }
   }
-  const auto& authored = authored_image_source(slot);
-  double content_width = width, content_height = height;
-  if (authored.kind == kArray && authored.elements.size() > 1) {
-    double padding[4];
-    peach_style_store::layoutStyleEdges(slot, false, rtl, padding);
-    const auto border = peach_style_store::borderBox(slot, false);
-    content_width -= padding[0] + padding[2] + border.widths[1] + border.widths[3];
-    content_height -= padding[1] + padding[3] + border.widths[0] + border.widths[2];
-  }
-  const auto& source = select_authored_image(authored, content_width, content_height, render_scale);
+  const auto& source = select_authored_image(slot, render_scale, rtl);
   const auto& header_values = source.get("headers").elements;
   if (!header_values.empty()) {
     auto headers = Value::object();
@@ -1516,14 +1513,9 @@ EMSCRIPTEN_KEEPALIVE const uint8_t* peach_image_load_plan(int id, int slot, int 
   if (const auto* uri = image_source_uri(source)) out.set("uri", *uri);
   else if (source.kind == kNumber) out.set("asset", source.number);
   else if (slot >= 0) {
-    const auto rec = peach_image_record::read(slot);
-    if (rec.length) {
-      const auto key = rec.key();
-      if (!key.empty() && !rec.surface() &&
-          !key.starts_with(peach_image_record::kGuestBitmapPrefix)) {
-        out.set("uri", std::string(key));
-        out.set("imported", true);
-      }
+    if (const auto uri = peach_image_record::read(slot).loadUri(); !uri.empty()) {
+      out.set("uri", std::string(uri));
+      out.set("imported", true);
     }
   }
   return peach::value::result(out);

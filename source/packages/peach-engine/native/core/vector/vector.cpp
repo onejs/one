@@ -149,7 +149,8 @@ bool peach_vector::valid(const uint8_t* bytes, size_t length, bool allowSource) 
       validSvgNodes(v + kSvgSourceHeader, words.size() - kSvgSourceHeader, 0);
 }
 peach_vector::ViewBox peach_vector::viewport(const double* h, double width, double height) {
-  if (!h[3] || !h[4]) return {0, 0, 1, 1};
+  if (!h || !std::isfinite(h[3]) || !std::isfinite(h[4]) || h[3] <= 0 || h[4] <= 0)
+    return {0, 0, 1, 1};
   double sx = width / h[3], sy = height / h[4];
   if (!h[5]) return {-h[1] * sx, -h[2] * sy, sx, sy};
   sx = sy = h[6] ? std::max(sx, sy) : std::min(sx, sy);
@@ -158,16 +159,19 @@ peach_vector::ViewBox peach_vector::viewport(const double* h, double width, doub
     (height - h[4] * sy) * (align / 3) / 2 - h[2] * sy, sx, sy};
 }
 peach_vector::ViewBox peach_vector::maskBox(const double* a, const ViewBox& target) {
+  if (!a) return {};
   if (a[1] == kUserRegion) return {a[3], a[4], std::max(0.0, a[5]), std::max(0.0, a[6])};
   return {target.x + a[3] * target.width, target.y + a[4] * target.height,
           std::max(0.0, a[5] * target.width), std::max(0.0, a[6] * target.height)};
 }
 peach_vector::ViewBox peach_vector::imageBox(const double* a, double width, double height) {
+  if (!a) return {};
   const double box[] = {1, 0, 0, width, height, a[4], a[5], 0};
   const auto frame = viewport(box, a[2], a[3]);
   return {a[0] + frame.x, a[1] + frame.y, width * frame.width, height * frame.height};
 }
 void peach_vector::unpackBytes(const double* words, std::span<uint8_t> bytes) {
+  if (!words || bytes.empty()) return;
   for (size_t i = 0; i < bytes.size(); ++i)
     bytes[i] = uint32_t(words[i / 4]) >> ((i % 4) * 8);
 }

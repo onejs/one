@@ -69,7 +69,9 @@ one build --target android --outdir ./build-android
 one build --target android-x86_64 --outdir ./build-android-x86
 ```
 
-The installed CLI downloads the release's prebuilt Android runtime for the target. It compiles app-authored Kotlin modules, Compose views and `.kt` routes against that runtime with Gradle, which it downloads on first use. Firebase push, the on-device language model and Google Maps require building the app and its Android host together from source.
+The installed CLI downloads the prebuilt Android runtime for your target. It packages a basic app without Gradle. One downloads Gradle on first use to compile your Kotlin modules, Compose views and `.kt` routes or build imported Nitro packages.
+
+The prebuilt runtime supports Firebase Cloud Messaging, Gemini Nano, Google Maps and Play Integrity. One downloads the libraries for the services you enable from Google’s Maven repository and Maven Central, verifies them and caches them. These services alone do not require Gradle. These four services are unavailable with `native.reactNative: true`.
 
 Without a signing key the build writes `./build-android/android/app.apk` (or `./build-android/android-x86_64/app.apk`), signed with Android's shared debug key (`~/.android/debug.keystore`, created if missing), so `one dev`, `one build` and Android Studio builds of the app replace each other on a device. Set `ONE_SERVER_URL` to your HTTPS origin when you build so loaders and API calls reach your server.
 
@@ -87,6 +89,8 @@ one build --target android --signing-key ./upload.jks --version 1.4.0 --build-nu
 | `ONE_ANDROID_KEYSTORE_PASSWORD` | The keystore password (required with `--signing-key`) |
 | `ONE_ANDROID_KEY_ALIAS` | The key to sign with, when the keystore holds more than one |
 | `ONE_ANDROID_KEY_PASSWORD` | The key password, when it differs from the keystore password |
+
+Every release build also writes what crash reporters need to symbolicate its crashes. `mapping.txt` is R8's map of the Kotlin and Java code, and `native-debug-symbols.zip` holds the unstripped native libraries. Upload both to Play Console or your crash reporter for each build. `app.aab` already carries them as bundle metadata, so Play Console reads them from the bundle itself.
 
 `--version` sets `versionName` and `--build-number` sets `versionCode`, overriding `app.version` and `native.app.android.versionCode`. Google Play needs a higher `versionCode` for every upload. Upload `app.aab` in the Play Console with Play App Signing, which re-signs the installed app with Google's app signing key, so list that key's SHA-256 fingerprint (Play Console, App integrity) in `assetlinks.json` for App Links and passkeys. Native libraries stay uncompressed and 16 KB aligned in both files.
 

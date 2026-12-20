@@ -40,6 +40,24 @@ bool PeachWebGPUReadHandle(JSContextRef, JSValueRef, WGPUQuerySet*);
 bool PeachWebGPUReadHandle(JSContextRef, JSValueRef, WGPUSampler*);
 bool PeachWebGPUReadHandle(JSContextRef, JSValueRef, WGPUTexture*);
 bool PeachWebGPUReadHandle(JSContextRef, JSValueRef, WGPUTextureView*);
+JSValueRef PeachWebGPUCallCreateCommandEncoder(JSContextRef, JSValueRef device, JSValueRef desc, JSValueRef* exc);
+JSValueRef PeachWebGPUCallBeginRenderPass(JSContextRef, JSValueRef encoder, JSValueRef desc, JSValueRef* exc);
+JSValueRef PeachWebGPUCallBeginComputePass(JSContextRef, JSValueRef encoder, JSValueRef desc, JSValueRef* exc);
+JSValueRef PeachWebGPUCallEncoderFinish(JSContextRef, JSValueRef encoder, JSValueRef* exc);
+JSValueRef PeachWebGPUCallCreateTextureView(JSContextRef, JSValueRef texture, JSValueRef desc, JSValueRef* exc);
+JSValueRef PeachWebGPUCallCreateTexture(JSContextRef, JSValueRef device, JSValueRef desc, JSValueRef* exc);
+JSValueRef PeachWebGPUCallCreateBuffer(JSContextRef, JSValueRef device, JSValueRef desc, JSValueRef* exc);
+JSValueRef PeachWebGPUCallCreateBindGroup(JSContextRef, JSValueRef device, JSValueRef desc, JSValueRef* exc);
+JSValueRef PeachWebGPUCallCreateSampler(JSContextRef, JSValueRef device, JSValueRef desc, JSValueRef* exc);
+void PeachWebGPUCallDestroyBuffer(JSContextRef, JSValueRef buffer, JSValueRef* exc);
+void PeachWebGPUCallDestroyTexture(JSContextRef, JSValueRef texture, JSValueRef* exc);
+void PeachWebGPUCallCopyTextureToTexture(JSContextRef, JSValueRef encoder, JSValueRef src, JSValueRef dst, JSValueRef size, JSValueRef* exc);
+void PeachWebGPUCallCopyBufferToTexture(JSContextRef, JSValueRef encoder, JSValueRef src, JSValueRef dst, JSValueRef size, JSValueRef* exc);
+void PeachWebGPUCallCopyTextureToBuffer(JSContextRef, JSValueRef encoder, JSValueRef src, JSValueRef dst, JSValueRef size, JSValueRef* exc);
+void PeachWebGPUCallWriteTexture(JSContextRef, JSValueRef queue, JSValueRef dst, JSValueRef data, JSValueRef layout, JSValueRef size, JSValueRef* exc);
+void PeachWebGPUCallExecuteBundles(JSContextRef, JSValueRef pass, JSValueRef bundles, JSValueRef* exc);
+void PeachWebGPUCallSetBlendConstant(JSContextRef, JSValueRef pass, JSValueRef color, JSValueRef* exc);
+JSValueRef PeachWebGPUCallBundleFinish(JSContextRef, JSValueRef bundleEncoder, JSValueRef desc, JSValueRef* exc);
 #ifndef __APPLE__
 // wraps native RGBA8 pixels as an ImageBitmap-shaped object without copying bytes into JS
 JSObjectRef PeachWebGPUMakePixelBitmap(JSContextRef ctx, uint32_t width, uint32_t height,

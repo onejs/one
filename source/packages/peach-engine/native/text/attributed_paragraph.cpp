@@ -14,10 +14,11 @@ void addText(para::ParagraphBuilder& builder, const std::u16string& text) {
   std::string bytes;
   for (size_t at = 0; at < text.size(); ++at) {
     uint32_t code = text[at];
-    // preserve the existing emscripten string encoding at each run boundary.
-    if (code >= 0xd800 && code <= 0xdfff) {
-      const auto next = ++at < text.size() ? text[at] : 0;
-      code = 0x10000 + ((code & 0x3ff) << 10) + (next & 0x3ff);
+    if (code >= 0xd800 && code <= 0xdbff && at + 1 < text.size() &&
+        text[at + 1] >= 0xdc00 && text[at + 1] <= 0xdfff) {
+      code = 0x10000 + ((code & 0x3ff) << 10) + (text[++at] & 0x3ff);
+    } else if (code >= 0xd800 && code <= 0xdfff) {
+      code = 0xfffd;
     }
     if (code < 0x80) bytes += static_cast<char>(code);
     else if (code < 0x800) {
@@ -70,6 +71,7 @@ std::shared_ptr<para::Paragraph> AttributedParagraph::build(uint32_t start, uint
   if (attributes.align >= 0) style.setTextAlign(static_cast<para::TextAlign>(attributes.align));
   if (unwrapped) style.setTextAlign(para::TextAlign::kLeft);
   auto builder = para::ParagraphBuilder::make(style, collection_, SkUnicodes::ICU::Make());
+  if (!builder) return nullptr;
   bool ellipsisAdded = false;
   for (auto at = first; at != runs_.end() && at->start < end; ++at) {
     const auto& run = *at;
@@ -88,7 +90,19 @@ std::shared_ptr<para::Paragraph> AttributedParagraph::build(uint32_t start, uint
 
 std::pair<std::shared_ptr<para::Paragraph>, TextCut> AttributedParagraph::truncate(
     uint32_t start, uint32_t end, double width, const ParagraphAttributes& style) const {
+  if (start >= end) {
+    TextCut cut{start, start};
+    auto paragraph = build(start, start, style, 1, cut);
+    if (paragraph) paragraph->layout(width);
+    return {std::move(paragraph), cut};
+  }
   auto boundaries = boundaries_(text_.substr(start, end - start));
+  if (boundaries.empty()) {
+    TextCut cut{start, end};
+    auto paragraph = build(start, end, style, 1, cut);
+    if (paragraph) paragraph->layout(width);
+    return {std::move(paragraph), cut};
+  }
   for (auto& boundary : boundaries) boundary += start;
   const auto count = static_cast<int64_t>(boundaries.size() - 1);
   std::shared_ptr<para::Paragraph> best;
@@ -103,6 +117,7 @@ std::pair<std::shared_ptr<para::Paragraph>, TextCut> AttributedParagraph::trunca
     while (cut.start > start && textWhitespace(text_[cut.start - 1])) --cut.start;
     if (ellipsize_ != "tail") while (cut.end < end && textWhitespace(text_[cut.end])) ++cut.end;
     auto paragraph = build(start, end, style, 1, cut);
+    if (!paragraph) return {nullptr, cut};
     paragraph->layout(width);
     if (!paragraph->didExceedMaxLines() && paragraph->getLongestLine() <= width) {
       best = std::move(paragraph); bestCut = cut; low = keep + 1;
@@ -111,7 +126,7 @@ std::pair<std::shared_ptr<para::Paragraph>, TextCut> AttributedParagraph::trunca
   if (best) return {std::move(best), bestCut};
   TextCut cut{start, end};
   auto paragraph = build(start, end, style, 1, cut);
-  paragraph->layout(width);
+  if (paragraph) paragraph->layout(width);
   return {std::move(paragraph), cut};
 }
 
@@ -121,13 +136,17 @@ uint32_t AttributedParagraph::sourceOffset(const AttributedFragment& fragment, u
       offset + fragment.cut->end - fragment.cut->start - 1;
 }
 uint32_t AttributedParagraph::localOffset(const AttributedFragment& fragment, uint32_t source) const {
+  if (source <= fragment.start) return 0;
   if (!fragment.cut || source <= fragment.cut->start) return source - fragment.start;
   return std::max<int64_t>(fragment.cut->start + 1,
       int64_t(source) - fragment.cut->end + fragment.cut->start + 1) - fragment.start;
 }
-uint32_t AttributedParagraph::byteOffset(uint32_t utf16) const { return byteOffsets_[utf16]; }
+uint32_t AttributedParagraph::byteOffset(uint32_t utf16) const {
+  return byteOffsets_[std::min<size_t>(utf16, byteOffsets_.size() - 1)];
+}
 
 void AttributedParagraph::layout(double width) {
+  if (std::isnan(width) || width < 0) width = 0;
   clear(); width_ = width; height_ = 0; exceeded_ = false; intrinsicWidth_ = 0; lines_.clear();
   const double limit = style_.getMaxLines() == SIZE_MAX ? INFINITY : style_.getMaxLines();
   uint32_t start = 0;
@@ -154,6 +173,7 @@ void AttributedParagraph::layout(double width) {
       const uint32_t buildEnd = !planned ? end : plannedIndex < plannedEnds.size() ? plannedEnds[plannedIndex] : end;
       auto paragraph = build(fragmentStart, buildEnd, attributes,
           planned ? 1 : std::isfinite(remaining) ? static_cast<size_t>(remaining) : SIZE_MAX, {}, unwrapped);
+      if (!paragraph) return;
       paragraph->layout(unwrapped ? kUnwrappedWidth : available);
       if (unwrapped) {
         auto align = attributes.align >= 0 ? static_cast<para::TextAlign>(attributes.align) : style_.getTextAlign();
@@ -179,10 +199,12 @@ void AttributedParagraph::layout(double width) {
           plannedIndex = 0;
         }
         paragraph = build(fragmentStart, plannedIndex < plannedEnds.size() ? plannedEnds[plannedIndex] : end, attributes, count);
+        if (!paragraph) return;
         paragraph->layout(available);
       }
       if (ellipsize_ != "clip" && remaining == 1 && paragraph->didExceedMaxLines()) {
         auto result = truncate(fragmentStart, end, available, attributes);
+        if (!result.first) return;
         paragraph = std::move(result.first); cut = result.second; truncated = true;
       }
       const double extra = paragraph->lineNumber() <= 1 ? std::max(0.0, attributes.minimumHeight - paragraph->getHeight()) : 0;
@@ -216,7 +238,7 @@ void AttributedParagraph::layout(double width) {
       height_ += fragment.height;
       fragments_.push_back(std::move(fragment));
       exceeded_ = exceeded_ || truncated || (fragmentEnd == end && paragraph->didExceedMaxLines());
-      if (exceeded_) return;
+      if (exceeded_ || (fragmentStart < end && fragmentEnd <= fragmentStart)) return;
       fragmentStart = fragmentEnd; first = false;
     } while (fragmentStart < end);
     if (!boundary) break;
@@ -226,34 +248,40 @@ void AttributedParagraph::layout(double width) {
 
 void AttributedParagraph::clear() { fragments_.clear(); decorations_.clear(); }
 void AttributedParagraph::draw(SkCanvas* canvas, double x, double y, double scale) {
-  for (const auto& fragment : fragments_) fragment.paragraph->paint(canvas, x + fragment.x, y + fragment.y, scale);
+  if (!canvas) return;
+  for (const auto& fragment : fragments_)
+    if (fragment.paragraph) fragment.paragraph->paint(canvas, x + fragment.x, y + fragment.y, scale);
 }
 double AttributedParagraph::longestLine() const {
   double width = 0;
-  for (const auto& fragment : fragments_) width = std::max(width, fragment.x + fragment.paragraph->getLongestLine());
+  for (const auto& fragment : fragments_)
+    if (fragment.paragraph) width = std::max(width, fragment.x + fragment.paragraph->getLongestLine());
   return width;
 }
 double AttributedParagraph::minIntrinsicWidth() const {
   double width = 0;
-  for (const auto& fragment : fragments_) width = std::max(width, fragment.x + fragment.paragraph->getMinIntrinsicWidth());
+  for (const auto& fragment : fragments_)
+    if (fragment.paragraph) width = std::max(width, fragment.x + fragment.paragraph->getMinIntrinsicWidth());
   return width;
 }
 double AttributedParagraph::alphabeticBaseline() const {
-  return fragments_.empty() ? 0 : fragments_.front().y + fragments_.front().paragraph->getAlphabeticBaseline();
+  return fragments_.empty() || !fragments_.front().paragraph ? 0 : fragments_.front().y + fragments_.front().paragraph->getAlphabeticBaseline();
 }
 double AttributedParagraph::ideographicBaseline() const {
-  return fragments_.empty() ? 0 : fragments_.front().y + fragments_.front().paragraph->getIdeographicBaseline();
+  return fragments_.empty() || !fragments_.front().paragraph ? 0 : fragments_.front().y + fragments_.front().paragraph->getIdeographicBaseline();
 }
 paragraph::PositionWithAffinity AttributedParagraph::position(double x, double y) const {
+  if (fragments_.empty()) return {0, para::Affinity::kDownstream};
   const auto found = std::find_if(fragments_.begin(), fragments_.end(), [&](const auto& f) { return y < f.top + f.height; });
   const auto& fragment = found == fragments_.end() ? fragments_.back() : *found;
+  if (!fragment.paragraph) return {0, para::Affinity::kDownstream};
   auto position = fragment.paragraph->getGlyphPositionAtCoordinate(x - fragment.x, y - fragment.y);
   position.position = std::min(fragment.end, sourceOffset(fragment, position.position));
   return position;
 }
 paragraph::SkRange<size_t> AttributedParagraph::wordBoundary(uint32_t offset) const {
   const auto found = std::find_if(fragments_.begin(), fragments_.end(), [&](const auto& f) { return offset >= f.start && offset <= f.end; });
-  if (found == fragments_.end()) return {offset, offset};
+  if (found == fragments_.end() || !found->paragraph) return {offset, offset};
   const auto range = found->paragraph->getWordBoundary(localOffset(*found, offset));
   return {sourceOffset(*found, range.start), sourceOffset(*found, range.end)};
 }
@@ -261,7 +289,7 @@ std::vector<AttributedRect> AttributedParagraph::rects(uint32_t start, uint32_t 
     para::RectHeightStyle height, para::RectWidthStyle width) const {
   std::vector<AttributedRect> out;
   for (const auto& f : fragments_) {
-    if (end <= f.start || start >= f.hardEnd) continue;
+    if (!f.paragraph || end <= f.start || start >= f.hardEnd) continue;
     const TextCut ranges[] = {{std::max(f.start, start), std::min(f.cut ? f.cut->start : f.end, end)},
         {std::max(f.cut ? f.cut->end : f.end, start), std::min(f.end, end)}};
     for (const auto range : ranges) if (range.start < range.end) {
@@ -280,11 +308,14 @@ std::vector<AttributedRect> AttributedParagraph::rects(uint32_t start, uint32_t 
 }
 std::vector<AttributedRect> AttributedParagraph::placeholders() const {
   std::vector<AttributedRect> out;
-  for (const auto& f : fragments_) for (const auto& box : f.paragraph->getRectsForPlaceholders())
-    out.push_back({box.rect.left() + f.x, box.rect.top() + f.y, box.rect.right() + f.x, box.rect.bottom() + f.y, box.direction});
+  for (const auto& f : fragments_)
+    if (f.paragraph)
+      for (const auto& box : f.paragraph->getRectsForPlaceholders())
+        out.push_back({box.rect.left() + f.x, box.rect.top() + f.y, box.rect.right() + f.x, box.rect.bottom() + f.y, box.direction});
   return out;
 }
 std::optional<CaretGeometry> AttributedParagraph::caret(uint32_t offset, double scale, int align, bool rtl) const {
+  if (!std::isfinite(scale) || scale <= 0) return {};
   auto found = std::find_if(lines_.begin(), lines_.end(), [&](const auto& line) { return line.fStartIndex == offset; });
   if (found == lines_.end()) found = std::find_if(lines_.begin(), lines_.end(),
       [&](const auto& line) { return line.fStartIndex <= offset && offset <= line.fEndIncludingNewline; });

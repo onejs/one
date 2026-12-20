@@ -30,10 +30,17 @@ export function androidToolchainIdentity(): string {
     ? java
     : (process.env.PATH ?? '')
         .split(path.delimiter)
+        .filter(Boolean)
         .map((directory) => path.join(directory, java))
-        .find((file) => fs.existsSync(file))
+        .find((file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile())
   const sdk = androidSdkRoot(process.env)
-  const real = (file: string | undefined) =>
-    file && fs.existsSync(file) ? fs.realpathSync(file) : null
+  const real = (file: string | undefined) => {
+    if (!file) return null
+    try {
+      return fs.realpathSync(file)
+    } catch {
+      return null
+    }
+  }
   return JSON.stringify([real(javaPath), real(sdk)])
 }

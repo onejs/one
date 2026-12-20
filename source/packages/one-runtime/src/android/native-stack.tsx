@@ -1,4 +1,5 @@
 import {
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -7,6 +8,7 @@ import {
 } from 'react'
 import { useWindowSize } from '../../../one-v3/src/platform/windowSize'
 import { HostInactiveBoundary } from '../../../one-v3/src/router/inactive'
+import { SafeAreaInsetsContext } from '../../../one-v3/src/router/safeArea'
 import { containerListeners } from '../ios/container-events'
 import { HeaderHeightContext, HeaderShownContext } from '../ios/stack-header-contexts'
 import { NativeView } from '../native/view'
@@ -50,7 +52,8 @@ export function AndroidStack({
   const stack = useRef<PeachInstance>(null)
   const panels = useRef(new Map<string, PeachInstance>())
   useWindowSize()
-  const { safeArea } = __peachCall('deviceMetrics')
+  const safeArea =
+    useContext(SafeAreaInsetsContext) ?? __peachCall('deviceMetrics').safeArea
   const previous = screens[screens.indexOf(focused) - 1]
   const sheet = focused.options.presentation === 'formSheet' && previous
   const visible = sheet ? previous : focused
@@ -117,6 +120,9 @@ export function AndroidStack({
         const retained = shown || screen === behind || screen === leaving
         const back = screen === leaving ? undefined : all[index - 1]
         const headerShown = screen.options.headerShown === true
+        const insetSides =
+          screen.options.safeAreaAdjustment !== 'disabled' &&
+          (safeArea.left > 0 || safeArea.right > 0)
         const toolbar = headerShown && (
           <AndroidStackToolbar
             name={screen.name}
@@ -143,8 +149,8 @@ export function AndroidStack({
                 position: 'absolute',
                 top: 0,
                 bottom: 0,
-                left: 0,
-                right: 0,
+                left: insetSides ? safeArea.left : 0,
+                right: insetSides ? safeArea.right : 0,
                 opacity: retained ? 1 : 0,
               }}
             >
@@ -153,7 +159,11 @@ export function AndroidStack({
                 <HeaderHeightContext
                   value={headerShown ? androidToolbarHeight + safeArea.top : undefined}
                 >
-                  {screen.element}
+                  <SafeAreaInsetsContext
+                    value={insetSides ? { ...safeArea, left: 0, right: 0 } : safeArea}
+                  >
+                    {screen.element}
+                  </SafeAreaInsetsContext>
                 </HeaderHeightContext>
               </HeaderShownContext>
               {screen.options.headerTransparent ? toolbar : null}

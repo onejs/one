@@ -285,9 +285,7 @@ static void PeachDetachMovedControllers(UIView* view, UIViewController* destinat
       continue;
     }
     if (!controller.parentViewController || controller.parentViewController == destination) continue;
-    [controller willMoveToParentViewController:nil];
-    [child removeFromSuperview];
-    [controller removeFromParentViewController];
+    PeachDetachController(controller);
   }
 }
 
@@ -1096,6 +1094,15 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
     _imageAccessibilityElements[key] = element;
   }
   return element;
+}
+
+- (id)accessibilityElementAt:(CGPoint)point {
+  PeachInputView* root = static_cast<PeachInputView*>(_root);
+  const auto origin = root.coreOrigin;
+  UIView* view = [self hitViewForNode:peach_mount_hit_test(_core, _surface, point.x + origin.x, point.y + origin.y)];
+  for (; view && view != root; view = view.superview)
+    if (view.isAccessibilityElement) return view;
+  return nil;
 }
 
 - (NSArray*)mountedAccessibilityElements {

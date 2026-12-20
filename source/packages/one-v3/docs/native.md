@@ -287,6 +287,19 @@ export async function rankMatches(items: { id: string; text: string }[], query: 
 
 Parameters and return values must be serializable (`structuredClone`), and the body may reference only local variables, parameters, worker globals (`fetch`, `crypto`, `URL`, `TextEncoder`, etc.), and static imports from worker-safe modules. See [Background Computation](native/background-computation.md) for the full compiler rules and concurrency patterns with `startTransition`.
 
+## Uncaught errors
+
+On iOS and Android, an error a handler, timer or promise leaves uncaught reaches `globalThis` as it does in a browser. Errors arrive as an `error` event, an `ErrorEvent` whose `error` holds what was thrown. Unhandled rejections arrive as an `unhandledrejection` event, a `PromiseRejectionEvent` with `promise` and `reason`. So `globalThis.addEventListener('error', …)` reports crashes from every platform, and crash reporters that listen for these events work unchanged. Calling `preventDefault()` keeps the error out of the device log.
+
+```ts
+globalThis.addEventListener('error', (event) => {
+  if (event instanceof ErrorEvent) report(event.error)
+})
+globalThis.addEventListener('unhandledrejection', (event) => {
+  report((event as PromiseRejectionEvent).reason)
+})
+```
+
 ## Over-the-air updates
 
 Publish signed updates for iOS release builds from your static host or CDN. One matches the runtime version and bundle ID, verifies the signed manifest and downloads the asset for the installed binary. Pass the binary’s module contract to keep unchanged modules compiled. Native changes require a new binary and runtime version. See the [Over-the-air updates guide](guides-ota-updates.md) and the [Updates API reference](native/updates.md).

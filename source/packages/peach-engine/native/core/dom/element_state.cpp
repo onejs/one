@@ -26,16 +26,24 @@ bool equalsLower(std::string_view value, std::string_view lowercase) {
   return true;
 }
 
+bool oneOfLower(std::string_view value, std::initializer_list<std::string_view> options) {
+  for (const auto option : options)
+    if (equalsLower(value, option)) return true;
+  return false;
+}
+
+bool isSpace(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+
 // Number.parseInt(text, 10) as the host config read tabindex, 0 when not finite
 int32_t parseTabIndex(std::string_view text) {
   size_t at = 0;
-  while (at < text.size() && (text[at] == ' ' || (text[at] >= '\t' && text[at] <= '\r'))) ++at;
+  while (at < text.size() && isSpace(text[at])) ++at;
   bool negative = false;
   if (at < text.size() && (text[at] == '+' || text[at] == '-')) negative = text[at++] == '-';
   int64_t value = 0;
   size_t digits = 0;
   for (; at < text.size() && text[at] >= '0' && text[at] <= '9'; ++at, ++digits)
-    value = value < INT32_MAX ? value * 10 + (text[at] - '0') : value;
+    value = value <= INT32_MAX ? value * 10 + (text[at] - '0') : value;
   if (!digits) return 0;
   if (negative) value = -value;
   return int32_t(value > INT32_MAX ? INT32_MAX : value < INT32_MIN ? INT32_MIN : value);
@@ -44,19 +52,22 @@ int32_t parseTabIndex(std::string_view text) {
 // a role whose element a phone tap activates without taking focus
 bool controlRole(const std::optional<std::string_view>& roles) {
   for (size_t at = 0; roles && at < roles->size();) {
-    const size_t end = std::min(roles->find(' ', at), roles->size());
-    if (oneOf(roles->substr(at, end - at),
+    while (at < roles->size() && isSpace((*roles)[at])) ++at;
+    size_t end = at;
+    while (end < roles->size() && !isSpace((*roles)[end])) ++end;
+    if (end > at && oneOfLower(roles->substr(at, end - at),
               {"button", "link", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "switch",
                "checkbox", "radio", "option", "slider"}))
       return true;
-    at = end + 1;
+    at = end;
   }
   return false;
 }
 
 // react writes true as an empty attribute
 bool editable(const std::optional<std::string_view>& value) {
-  return value && (value->empty() || *value == "true");
+  return value && (value->empty() || equalsLower(*value, "true") ||
+                   equalsLower(*value, "plaintext-only"));
 }
 
 }  // namespace
@@ -74,14 +85,14 @@ DomElementState domElementState(const DomElementFacts& facts) {
   // outside inert content
   const bool focusable = !(tag == "input" && type && equalsLower(*type, "hidden")) &&
       (tabIndex || oneOf(tag, {"button", "input", "select", "textarea", "summary"}) || link ||
-       editable(contentEditable) || contentEditable == "plaintext-only");
+       editable(contentEditable));
   uint32_t flags = focusable ? PEACH_FOCUS_FOCUSABLE : 0;
   if (facts.hasAttribute("inert") || facts.hasAttribute("hidden")) flags |= PEACH_FOCUS_INERT;
   // an element taking typed input shows focus whatever the modality
   if (tag == "textarea" ||
-      (tag == "input" && !oneOf(type.value_or("text"), {"checkbox", "radio", "button", "submit",
-                                                        "reset", "image", "file", "color",
-                                                        "range", "hidden"})) ||
+      (tag == "input" && !oneOfLower(type.value_or("text"), {"checkbox", "radio", "button", "submit",
+                                                             "reset", "image", "file", "color",
+                                                             "range", "hidden"})) ||
       (tag != "input" && editable(contentEditable)))
     flags |= PEACH_FOCUS_TYPED;
   if (facts.listen.other & kListenKeys) flags |= PEACH_FOCUS_KEYS;

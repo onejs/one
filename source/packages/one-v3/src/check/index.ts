@@ -116,7 +116,7 @@ async function readTypeDiagnostics(root: string, target: Target | 'all') {
       Buffer.from(stdout).toString() + Buffer.from(stderr).toString()
     ).trim()
     let last: Diagnostic | undefined
-    for (const output of outputText.split('\n')) {
+    for (const output of outputText.split(/\r?\n/)) {
       const match = /^(?:(.+)\((\d+),(\d+)\): )?error (TS\d+): (.+)$/.exec(output)
       if (!match) {
         // indented lines elaborate the error above, such as why each overload failed

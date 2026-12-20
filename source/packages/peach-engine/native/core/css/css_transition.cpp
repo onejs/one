@@ -65,10 +65,12 @@ bool isColor(uint32_t field) {
 
 Color mixColors(const double* first, const double* last, double progress) {
   const auto alpha = std::lerp(first[3], last[3], progress);
+  if (!std::isfinite(alpha) || alpha <= 0) return Color{0, 0, 0, 0};
   Color color{0, 0, 0, std::clamp(alpha, 0.0, 1.0)};
-  if (alpha != 0)
-    for (size_t i = 0; i < 3; ++i)
-      color[i] = std::clamp(std::lerp(first[i] * first[3], last[i] * last[3], progress) / alpha, 0.0, 1.0);
+  for (size_t i = 0; i < 3; ++i) {
+    const double channel = std::lerp(first[i] * first[3], last[i] * last[3], progress) / alpha;
+    color[i] = std::isfinite(channel) ? std::clamp(channel, 0.0, 1.0) : 0.0;
+  }
   return color;
 }
 
@@ -185,7 +187,8 @@ double CssTransitions::Window::progress(double time) const {
 }
 
 void CssTransitions::Window::shorten(double time, const Window& previous) {
-  factor = std::clamp(std::abs(previous.progress(time) * previous.factor + (1 - previous.factor)), 0.0, 1.0);
+  const double raw = std::abs(previous.progress(time) * previous.factor + (1 - previous.factor));
+  factor = std::isfinite(raw) ? std::clamp(raw, 0.0, 1.0) : 1.0;
   timing.duration *= factor;
   if (timing.delay < 0) timing.delay *= factor;
   anchor = time + timing.delay;
@@ -193,7 +196,7 @@ void CssTransitions::Window::shorten(double time, const Window& previous) {
 
 peach_style_entry CssTransitions::Tween::sample(double time) const {
   const auto pos = window.progress(time);
-  if (!window.active(time)) return settled.front();
+  if (!window.active(time)) return settled.empty() ? target : settled.front();
   if (discreteVisibility(from.field)) {
     if (hidesBoxOrContents(from) && !hidesBoxOrContents(target)) return time >= window.anchor ? target : from;
     if (hidesBoxOrContents(target) && !hidesBoxOrContents(from)) return from;

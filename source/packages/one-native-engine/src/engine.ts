@@ -1623,6 +1623,21 @@ globalThis.__oneConnectReactDevTools = () => {
         }
       }
       const updated = [...staged.values()]
+      // the retry after a failed edit recollects the whole graph; the client still runs
+      // the last applied revision, so it needs only what differs from it
+      const sent = failedUpdate
+        ? updated.filter((module) => {
+            const previous = modules.get(module.id)
+            return (
+              !previous ||
+              previous.code !== module.code ||
+              !sameList(
+                Object.values(previous.dependencies),
+                Object.values(module.dependencies),
+              )
+            )
+          })
+        : updated
       const graphChanged = updated.some((module) => {
         const previous = modules.get(module.id)
         return (
@@ -1664,11 +1679,11 @@ globalThis.__oneConnectReactDevTools = () => {
       const bundle = serialize(
         'update',
         `globalThis.__oneNative.apply(${JSON.stringify(revision)},[\n`,
-        updated.filter(({ id }) => modules.has(id)),
+        sent.filter(({ id }) => modules.has(id)),
         `],${JSON.stringify(removed)});\n`,
       )
       if (!closed) {
-        if (options.rebuildSwiftHost && updated.some(({ id }) => id.endsWith('.swift')))
+        if (options.rebuildSwiftHost && sent.some(({ id }) => id.endsWith('.swift')))
           await options.rebuildSwiftHost()
         else options.onUpdate?.({ type: 'update', bundle })
       }

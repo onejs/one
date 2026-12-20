@@ -157,6 +157,8 @@ export function createNativeDevRoutes(
 ) {
   const clients = new Set<NativeClient>()
   const compileErrors = new Map<Set<NativeClient>, string>()
+  // clients that joined from an older revision during a compile error reload once it clears
+  const staleClients = new Set<NativeClient>()
   const url = options.serverUrl
   // each platform generates its own entry and owns its route revisions and hot socket.
   const previews = { ios: preview('ios'), android: preview('android') }
@@ -209,13 +211,15 @@ export function createNativeDevRoutes(
       if (compileErrors.get(targets) === update.message) return
       compileErrors.set(targets, update.message)
       console.error(update.message)
-    } else if (update.type !== 'building' && compileErrors.delete(targets)) {
-      update = { type: 'reload' }
+    } else if (update.type !== 'building') {
+      compileErrors.delete(targets)
     }
     const data = JSON.stringify(
       update.type === 'update' ? { type: 'update', code: update.bundle.code } : update,
     )
-    for (const client of targets) client.send(data)
+    const resolved = update.type === 'update' || update.type === 'reload'
+    for (const client of targets)
+      client.send(resolved && staleClients.delete(client) ? '{"type":"reload"}' : data)
   }
   const noStore = { 'cache-control': 'no-store' }
   const assets = new Map<string, Blob>()
@@ -410,9 +414,11 @@ module.exports = url.href;`,
             if (client.readyState !== WebSocket.OPEN) return
             const targets = preview ? preview.targets : clients
             const message = compileErrors.get(targets)
-            if (message !== undefined)
+            const stale = data.epoch !== epoch || data.sequence !== String(sequence)
+            if (message !== undefined) {
               client.send(JSON.stringify({ type: 'error', message }))
-            else if (data.epoch !== epoch || data.sequence !== String(sequence)) {
+              if (stale) staleClients.add(client)
+            } else if (stale) {
               client.send('{"type":"reload"}')
               return
             }
@@ -422,6 +428,7 @@ module.exports = url.href;`,
       },
       close(client: NativeClient) {
         for (const targets of clientGroups) targets.delete(client)
+        staleClients.delete(client)
       },
       message(client: NativeClient, data: string | Buffer) {
         if (typeof data !== 'string') return

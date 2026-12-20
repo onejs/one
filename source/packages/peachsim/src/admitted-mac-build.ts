@@ -78,3 +78,8 @@ export function admittedCores(fallbackCap = 16): number {
   if (Number.isInteger(granted) && granted > 0) return Math.min(granted, host)
   return Math.min(fallbackCap, host)
 }
+
+export function binaryenJobs(cores = admittedCores(availableParallelism())): number {
+  const requested = Number(process.env.BINARYEN_CORES)
+  return Number.isInteger(requested) && requested > 0 ? Math.min(cores, requested) : cores
+}

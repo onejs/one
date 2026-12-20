@@ -153,7 +153,8 @@ final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
     }
     bounds.offset(-screen[0], -screen[1]);
     info.setBoundsInParent(bounds);
-    info.setVisibleToUser(host.isShown() && !bounds.isEmpty());
+    // an element clipped to nothing, such as a visually hidden input, stays reachable as on the page
+    info.setVisibleToUser(host.isShown());
     return info;
   }
 

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <string>
 
 #include "../pointer_lane.h"
 #include "include/core/SkColor.h"
@@ -45,6 +46,7 @@ int readCssFilter(std::string_view source, double* output) {
   int opCount = 0;
   while (!source.empty() && opCount < kMaxOps) {
     const auto open = source.find('(');
+    if (open == std::string_view::npos) break;
     const auto type = source.substr(0, open);
     if (type == "url") {
       size_t end = open + 1;
@@ -61,15 +63,16 @@ int readCssFilter(std::string_view source, double* output) {
     if (close == std::string_view::npos) break;
     const auto code = std::find_if(std::begin(codes), std::end(codes),
         [&](const auto& pair) { return pair.first == type; });
-    const char* argument = source.data() + open + 1;
-    const char* limit = source.data() + close;
+    const std::string argCopy(source.substr(open + 1, close - open - 1));
+    const char* argument = argCopy.c_str();
+    const char* limit = argument + argCopy.size();
     char* end = nullptr;
     const double amount = std::strtod(argument, &end);
     if (end > limit) break;
     const std::string_view unit(end, limit - end);
     source.remove_prefix(close + 1);
     if (source.starts_with(' ')) source.remove_prefix(1);
-    if (code == std::end(codes) || !std::isfinite(amount)) continue;
+    if (!output || code == std::end(codes) || !std::isfinite(amount)) continue;
     double* op = output + opCount * kStride;
     std::fill_n(op, kStride, 0);
     op[0] = code->second;
@@ -108,14 +111,25 @@ int readCssFilter(std::string_view source, double* output) {
 }
 
 bool colorMatrix(const double* op, float out[20]) {
+    if (!op || !out || !std::isfinite(op[0])) return false;
+    const int code = static_cast<int>(op[0]);
     const double n = op[1];
-    switch (static_cast<int>(op[0])) {
+    if (code != kMatrix && code != kMultiply && !std::isfinite(n)) return false;
+    switch (code) {
         case kMatrix:
-            for (int i = 0; i < 20; i++) out[i] = static_cast<float>(op[1 + i]);
+            for (int i = 0; i < 20; i++) {
+                if (!std::isfinite(op[1 + i])) return false;
+                out[i] = static_cast<float>(op[1 + i]);
+            }
             return true;
         case kBrightness: scaled(out, n, n, n, 1); return true;
         case kOpacity: scaled(out, 1, 1, 1, n); return true;
-        case kMultiply: scaled(out, op[1], op[2], op[3], op[4]); return true;
+        case kMultiply:
+            if (!std::isfinite(op[1]) || !std::isfinite(op[2]) || !std::isfinite(op[3]) ||
+                !std::isfinite(op[4]))
+                return false;
+            scaled(out, op[1], op[2], op[3], op[4]);
+            return true;
         case kContrast:
             scaled(out, n, n, n, 1);
             out[4] = out[9] = out[14] = static_cast<float>((1 - n) * 0.5);
@@ -163,6 +177,7 @@ bool colorMatrix(const double* op, float out[20]) {
 }
 
 sk_sp<SkColorFilter> canvasColorFilter(const double* op) {
+  if (!op || !std::isfinite(op[0])) return nullptr;
   switch (static_cast<int>(op[0])) {
     case kGamma:
       return op[1] == 1 ? SkColorFilters::SRGBToLinearGamma() : SkColorFilters::LinearToSRGBGamma();
@@ -225,11 +240,13 @@ std::optional<DeviceBlurTransform> deviceBlurTransform(const SkMatrix& transform
 
 sk_sp<SkImageFilter> filter(const double* op, sk_sp<SkImageFilter> input, float sx, float sy,
                             double laneSigma, bool backdrop) {
+    if (!op || !std::isfinite(op[0])) return input;
     switch (static_cast<int>(op[0])) {
         case kBlur: {
             // a filter blur's length is the gaussian's standard deviation
             const double sigma = op[1] < 0 ? laneSigma : op[1];
-            if (!std::isfinite(sigma) || sigma <= 0) return input;
+            if (!std::isfinite(sigma) || sigma <= 0 || !std::isfinite(sx) || !std::isfinite(sy) ||
+                sx < 0 || sy < 0) return input;
             const float s = static_cast<float>(sigma);
             sk_sp<SkImageFilter> blurred =
                     SkImageFilters::Blur(s * sx, s * sy, SkTileMode::kDecal, std::move(input));
@@ -243,17 +260,23 @@ sk_sp<SkImageFilter> filter(const double* op, sk_sp<SkImageFilter> input, float 
             return normalize ? SkImageFilters::ColorFilter(normalize, std::move(blurred)) : blurred;
         }
         case kOpaqueBlur: {
-            if (!(op[1] > 0)) return input;
+            if (!std::isfinite(op[1]) || !(op[1] > 0)) return input;
             const float s = static_cast<float>(op[1]);
             return SkImageFilters::Blur(s, s, SkTileMode::kClamp, std::move(input));
         }
         case kDropShadow: {
+            if (!std::isfinite(op[1]) || !std::isfinite(op[2]) || !std::isfinite(op[3]) ||
+                !std::isfinite(op[4]) || !std::isfinite(op[5]) || !std::isfinite(op[6]) ||
+                !std::isfinite(op[7]))
+                return input;
             // the blur radius takes box-shadow's sigma, half of it
             const float sigma = op[3] > 0 ? static_cast<float>(op[3] / 2) : 0;
             const SkColor4f color{static_cast<float>(op[4]), static_cast<float>(op[5]),
                                   static_cast<float>(op[6]), static_cast<float>(op[7])};
             const float x = static_cast<float>(op[1]), y = static_cast<float>(op[2]);
-            const auto options = static_cast<unsigned>(op[kDropShadowOptions]);
+            const double rawOptions = op[kDropShadowOptions];
+            const auto options =
+                std::isfinite(rawOptions) && rawOptions >= 0 ? static_cast<unsigned>(rawOptions) : 0u;
             const auto flags = options & 0xffff;
             const bool inner = op[kDropShadowInset] != 0;
             if (inner || flags) {
@@ -311,7 +334,7 @@ sk_sp<SkImageFilter> filter(const double* op, sk_sp<SkImageFilter> input, float 
             if (op[1] == 0) return input;
             sk_sp<SkShader> shader;
             if (SkImage* image = peach::lanePointer<SkImage>(op[2])) {
-                const double scale = op[3] > 0 ? 1 / op[3] : 1;
+                const double scale = std::isfinite(op[3]) && op[3] > 0 ? 1 / op[3] : 1;
                 const SkMatrix local = SkMatrix::MakeAll(
                         static_cast<float>(scale), 0, static_cast<float>(op[4] + op[6]), 0,
                         static_cast<float>(scale), static_cast<float>(op[5] + op[7]), 0, 0, 1);

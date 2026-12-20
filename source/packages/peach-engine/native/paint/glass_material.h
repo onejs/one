@@ -1700,9 +1700,7 @@ public:
         std::erase_if(pyramids_, [parent](const FramePyramid& entry) {
             return reinterpret_cast<uintptr_t>(entry.parent) == parent;
         });
-        std::erase_if(fields_, [parent](const FrameField& entry) {
-            return reinterpret_cast<uintptr_t>(entry.parent) == parent;
-        });
+        fields_.dispose(parent);
         levels_.dispose(parent);
         motion_.dispose(parent);
     }
@@ -1747,6 +1745,7 @@ public:
         const auto paramAt = [&](int offset, int component = 0) {
             return static_cast<double>(static_cast<float>(values[offset - kHead + component]));
         };
+        const int slot = static_cast<int>(in[kInMotionSlot]);
         sk_sp<SkShader> bodyField;
         if (sampledField) {
             if (paramAt(off.groupCount) != 2 || paramAt(off.groupSpacing) != 0)
@@ -1779,27 +1778,22 @@ public:
             generated[16] = dpr;
             generated[17] = -1;
             const float sigma = static_cast<float>(radius * dpr);
-            const FrameField::Key fieldKey = {static_cast<float>(left), static_cast<float>(top),
-                                              fieldW, fieldH, sigma, generated};
-            auto foundField = std::find_if(fields_.begin(), fields_.end(),
-                                           [&](const FrameField& entry) {
-                                               return entry.parent == parent && entry.key == fieldKey;
-                                           });
-            if (foundField != fields_.end()) {
-                bodyField = foundField->shader;
-            } else {
-                bodyField = SdfField::shader(parent, fieldW, fieldH, generated.data(), left, top,
-                                             sigma, dpr, SkTileMode::kDecal);
-                if (!bodyField) return false;
-                if (fields_.size() >= 8) fields_.erase(fields_.begin());
-                fields_.push_back({parent, fieldKey, bodyField});
-            }
+            bodyField = fields_.get(parent, slot,
+                    {static_cast<float>(left), static_cast<float>(top), fieldW, fieldH,
+                     sigma, generated, dpr, SkTileMode::kDecal});
+            if (!bodyField) return false;
         }
-        const int slot = static_cast<int>(in[kInMotionSlot]);
         double divisor = 1;
+        const bool hasFullResRetained = backdrop && retained && *retained &&
+                (*retained)->key.image == backdrop->uniqueID() &&
+                (*retained)->key.width == w0 && (*retained)->key.height == h0 &&
+                (*retained)->key.capture[0] == in[kInCapture] &&
+                (*retained)->key.capture[1] == in[kInCapture + 1] &&
+                (*retained)->key.capture[2] == in[kInCapture + 2] &&
+                (*retained)->key.capture[3] == in[kInCapture + 3];
         // a changing union needs the native capture density: reducing each
         // member independently gives the shared field different blur samples.
-        if (slot >= 0 && in[kInGrouped] == 0) {
+        if (slot >= 0 && in[kInGrouped] == 0 && !hasFullResRetained) {
             const double* lanes = peach_scene::scene_doubles + slot * peach_scene::kF64Stride;
             const double cx = paramAt(off.center, 0), cy = paramAt(off.center, 1);
             const double hx = paramAt(off.halfSize, 0), hy = paramAt(off.halfSize, 1);
@@ -2125,20 +2119,8 @@ private:
         peach_glass::GlassPyramidKey key;
         Pyramid pyramid;
     };
-    struct FrameField {
-        struct Key {
-            float left, top;
-            int width, height;
-            float sigma;
-            std::array<float, 18> generated;
-            bool operator==(const Key&) const = default;
-        };
-        SkSurface* parent;
-        Key key;
-        sk_sp<SkShader> shader;
-    };
     std::vector<FramePyramid> pyramids_;
-    std::vector<FrameField> fields_;
+    SdfFieldCache fields_;
     std::vector<double> reducedBuf_;
     std::vector<double> materialBuf_;
     LevelBackdrops levels_;

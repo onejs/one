@@ -2,6 +2,7 @@
 #define PEACH_COMPOSITE_LAYER_TREE_H_
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -232,6 +233,13 @@ struct LayerModel {
 
 class LayerTree {
  public:
+  static constexpr auto defaults = [] {
+    std::array<double, kLayerFields> model{};
+    model[kOpacity] = model[kScale] = 1;
+    for (int k = 0; k < 4; k++) model[kMatrix + k * 5] = 1;
+    return model;
+  }();
+
   LayerTree() { create(kFrameLayer, kBackingLayer); parent(kFrameLayer, kRootLayer, 0); }
 #ifndef PEACH_NO_REANIMATED
   ~LayerTree() { animations_.retain(animationInputs_,{}); }
@@ -691,9 +699,9 @@ class LayerTree {
     return 0;
   }
 
-  static bool settable(int field) { return field > kKind && field < kBindingCount; }
-
  public:
+  static bool settable(double field) { return whole(field, kKind + 1, kBindingCount); }
+
   // whether apply would take the transaction, without applying it
   static bool wellFormed(const double* ops, size_t length, double layerLimit = 4294967296.0) {
     for (size_t at = 0; at < length;) {
@@ -733,13 +741,11 @@ class LayerTree {
             if (!std::isfinite(o[k])) return false;
           break;
         case kOpSet:
-          if (!layerId(o[0]) || !whole(o[1], 0, kLayerFields) || !settable(static_cast<int>(o[1])) ||
-              !std::isfinite(o[2]))
+          if (!layerId(o[0]) || !settable(o[1]) || !std::isfinite(o[2]))
             return false;
           break;
         case kOpSetRange:
-          if (!layerId(o[0]) || !whole(o[1], 0, kLayerFields) || !settable(static_cast<int>(o[1])) ||
-              !settable(static_cast<int>(o[1] + o[2] - 1)))
+          if (!layerId(o[0]) || !settable(o[1]) || !settable(o[1] + o[2] - 1))
             return false;
           for (size_t k = 0; k < static_cast<size_t>(o[2]); k++)
             if (!std::isfinite(o[3 + k])) return false;
@@ -765,7 +771,7 @@ class LayerTree {
           break;
         }
         case kOpBind:
-          if (!layerId(o[0]) || !whole(o[1], 0, kLayerFields) || !settable(static_cast<int>(o[1])) ||
+          if (!layerId(o[0]) || !settable(o[1]) ||
               !layerId(o[2]) || !whole(o[3], 0, 1 << 16) || !std::isfinite(o[4]))
             return false;
           break;
@@ -966,9 +972,7 @@ class LayerTree {
     if (id == kRootLayer || layers_.count(id)) return false;
     TreeLayer& l = layers_[id];
     l.kind = kind;
-    l.model[kOpacity] = 1;
-    l.model[kScale] = 1;
-    for (int k = 0; k < 4; k++) l.model[kMatrix + k * 5] = 1;
+    std::copy(defaults.begin(), defaults.end(), l.model);
     if (kind == kMaterialLayer) l.model[kTexture] = id;
     return true;
   }

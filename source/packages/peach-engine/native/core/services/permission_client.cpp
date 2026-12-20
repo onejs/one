@@ -4,7 +4,12 @@ std::optional<std::string> ClientListeners::publish(const Value& value) {
   uint64_t last = 0;
   for (;;) {
     ClientNotify notify; uint64_t sequence = 0;
-    for (const auto& [key, entry] : entries_) if (entry.sequence > last) { notify = entry.notify; sequence = entry.sequence; break; }
+    for (const auto& [key, entry] : entries_) {
+      if (entry.sequence > last && (!notify || entry.sequence < sequence)) {
+        notify = entry.notify;
+        sequence = entry.sequence;
+      }
+    }
     if (!notify) return {};
     auto error = notify(value); if (error) return error;
     last = sequence;
@@ -76,7 +81,12 @@ std::shared_ptr<ClientSubscription> PermissionClient::subscribeApp(std::string a
   auto found = apps_.get(app); auto group = found ? *found : std::make_shared<ClientListeners>();
   if (!found) apps_.set(app, group);
   group->add(identity, std::move(notify)); auto self = shared_from_this();
-  return std::make_shared<ClientSubscription>(ClientSubscription{[self, app, group, identity] { group->erase(identity); if (group->empty()) self->apps_.erase(app); }});
+  return std::make_shared<ClientSubscription>(ClientSubscription{[self, app, group, identity] {
+    group->erase(identity);
+    if (group->empty()) {
+      if (auto live = self->apps_.get(app); live && *live == group) self->apps_.erase(app);
+    }
+  }});
 }
 std::pair<std::shared_ptr<ClientSubscription>, std::optional<std::string>> PermissionClient::subscribeCatalog(uint64_t identity, ClientNotify notify) {
   auto self = shared_from_this(); auto subscribed = std::make_shared<bool>(true);

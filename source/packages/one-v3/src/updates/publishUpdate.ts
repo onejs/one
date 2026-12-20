@@ -69,6 +69,7 @@ export async function publishUpdate({
       code: string,
       modules: { code: string; asset: OneUpdatesManifest['launchAsset'] } | undefined,
       resources: { data: Buffer; asset: OneUpdatesManifest['launchAsset'] }[],
+      maps: Record<string, string>,
     ) => {
       const bytes = Buffer.from(JSON.stringify(manifest))
       const manifestHash = createHash('sha256').update(bytes).digest('base64url')
@@ -90,7 +91,15 @@ export async function publishUpdate({
         await rm(destination, { recursive: true, force: true })
         throw error
       }
-      return manifest
+      // the source maps stay beside the update, not in what the update host serves
+      const sourceMaps = join(`${destination}.sourcemaps`, manifest.id)
+      await mkdir(sourceMaps, { recursive: true })
+      await Promise.all(
+        Object.entries(maps).map(([name, map]) =>
+          writeFile(join(sourceMaps, `${name}.map`), map),
+        ),
+      )
+      return { ...manifest, sourceMaps }
     }
     if (target === 'android') {
       if (contract) throw new Error('--contract applies to iOS module updates')
@@ -130,6 +139,7 @@ export async function publishUpdate({
         release.code,
         undefined,
         [],
+        { 'app.js': release.map },
       )
     }
     const { entry, options, routerRoot, moduleUpdates } = await generateIOSApp(
@@ -183,7 +193,7 @@ export async function publishUpdate({
     const code = release.code
     // a binary with the installed contract runs only the changed modules as
     // source; any other binary on this runtime runs the whole-app source
-    let modules: { contract: string; code: string } | undefined
+    let modules: { contract: string; code: string; map: string } | undefined
     if (installed && update) {
       const source = await buildCoreModuleSource(input, update.embeddedModule)
       const imports = update.order
@@ -191,7 +201,9 @@ export async function publishUpdate({
         .map((key) => [key, source.imports[key]])
       modules = {
         contract: installed.hash,
+        // the wrapper shares only the bundle prefix's first line, so the source map still holds
         code: `({imports:${JSON.stringify(imports)},load:${source.code}\n})`,
+        map: source.map,
       }
       console.log(
         `module update: ${update.sourceModules} modules as source, ${update.compiledModules} compiled`,
@@ -230,6 +242,7 @@ export async function publishUpdate({
       code,
       modules && moduleAsset && { code: modules.code, asset: moduleAsset },
       resources,
+      { 'app.js': release.map, ...(modules && { 'modules.js': modules.map }) },
     )
   } finally {
     await rm(work, { recursive: true, force: true })

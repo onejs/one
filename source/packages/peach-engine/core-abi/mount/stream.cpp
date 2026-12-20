@@ -7,6 +7,7 @@
 #include "../peach_core_layers.h"
 #include "../peach_core_closure.h"
 #include "../peach_core_accessibility.h"
+#include "../accessibility/accessibility.h"
 #include "../peach_core_focus.h"
 #include "../text/text_record.h"
 #include "../paint/polyline.h"
@@ -1955,14 +1956,14 @@ static peach_damage::Damage androidAccessibilityBounds(peach_core* core, int slo
       right = width;
       bottom = height;
     } else {
-      // View.getBoundsOnScreen clips to each parent before applying its matrix.
+      // View.getBoundsOnScreen clips to each parent before applying its matrix; a box clipped
+      // away collapses onto the parent's edge and keeps its node, as a page view does
       const float sx = pixel(d[kScrollX]), sy = pixel(d[kScrollY]);
-      left = std::max(0.f, left - sx);
-      top = std::max(0.f, top - sy);
-      right = std::min(width, right - sx);
-      bottom = std::min(height, bottom - sy);
+      left = std::clamp(left - sx, 0.f, width);
+      top = std::clamp(top - sy, 0.f, height);
+      right = std::clamp(right - sx, left, width);
+      bottom = std::clamp(bottom - sy, top, height);
     }
-    if (!(right > left && bottom > top)) return peach_damage::kNoDamage;
     if (current == scope) break;
     if (i[kFlags] & kTransform) {
       const auto* m = d + peach_scene::kMatrix;
@@ -1999,23 +2000,32 @@ extern "C" peach_status peach_layers_accessibility(peach_core* core, peach_surfa
   const int container = slotOf(core, core->active->container);
   const peach_damage::Damage viewport{0, 0, core->active->device.width,
       core->active->device.height, false, false};
+  const auto childOf = [&](int slot) { return core->table->integers(slot)[kFirstChild]; };
+  const auto nextOf = [&](int slot) { return core->table->integers(slot)[kNextSibling]; };
+  // the tree follows the document, not what was painted: a clipped, culled or see-through
+  // element keeps its node, as it does in a browser's tree
   const auto walk = [&](auto&& self, int slot, peach_node parent) -> void {
+    if (size_t(slot) >= stream.peerStates.size() || !live(core, slot)) return;
     const auto handle = core->table->handle(slot);
-    const auto& entry = stream.entries[slot];
     const bool nativePeer = stream.peerStates[slot].mounted.reasons != 0;
     const bool scopeRoot = slot == first && (!root || nativePeer || stream.peerStates[slot].mounted.draws_content);
-    if (!scopeRoot && (!entry.emitted || entry.node != handle || nativePeer)) return;
-    const auto* geometry = core->table->doubles(slot);
-    if (geometry[peach_scene::kOpacity] <= 0) return;
+    if (!scopeRoot && nativePeer) return;
+    const auto& cold = core->cold[slot];
+    constexpr auto display = peach_core_style::k_display;
+    if (cold.hiddenByParent ||
+        (cold.layout().unit[display] && cold.layout().value[display] == PEACH_ENUM_display_none)) return;
     peach_accessibility_record record{};
     if (peach_accessibility_read(core, handle, &record) != PEACH_OK ||
         (record.flags & PEACH_ACCESSIBILITY_HIDDEN)) return;
-    const auto kind = core->table->slot(slot).kind;
+    const auto own = core->table->slot(slot).kind;
+    const bool runs = accessibilityTextRuns(core, slot);
+    const auto kind = runs ? PEACH_NODE_TEXT : own;
     const bool exposed = !scopeRoot && !(record.flags & PEACH_ACCESSIBILITY_EXCLUDED) &&
         (kind == PEACH_NODE_TEXT || record.container || record.role || record.label.len ||
          record.action_count || record.semantic_role.len ||
          (record.flags & (PEACH_ACCESSIBILITY_ELEMENT | PEACH_ACCESSIBILITY_GROUP)));
     if (exposed) {
+      const auto* geometry = core->table->doubles(slot);
       const auto* fields = core->table->integers(slot);
       const bool presented = fields[kFlags] & kPresentedBox;
       const auto& device = core->active->device;
@@ -2031,7 +2041,11 @@ extern "C" peach_status peach_layers_accessibility(peach_core* core, peach_surfa
         parent = handle;
       }
     }
-    for (int child : entry.children) self(self, child, parent);
+    // a text node's children are its spans, read with its text; only the inline views it places stand apart
+    if (own == PEACH_NODE_TEXT)
+      for (int child : stream.entries[slot].children) self(self, child, parent);
+    else if (!runs)
+      for (int child = childOf(slot); child >= 0; child = nextOf(child)) self(self, child, parent);
   };
   walk(walk, first, PEACH_NODE_NONE);
   return PEACH_OK;

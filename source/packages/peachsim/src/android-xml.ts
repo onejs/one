@@ -24,18 +24,31 @@ const ATTRIBUTE = /([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
 
 export function decodeXmlText(value: string, file: string): string {
   return value.replace(/&(#x[0-9a-fA-F]+|#\d+|\w+);/g, (_match, entity: string) => {
-    if (entity.startsWith('#x'))
-      return String.fromCodePoint(Number.parseInt(entity.slice(2), 16))
-    if (entity.startsWith('#'))
-      return String.fromCodePoint(Number.parseInt(entity.slice(1), 10))
-    const character = ENTITIES[entity]
-    if (character === undefined) throw new Error(`${file}: unknown entity &${entity};`)
-    return character
+    if (entity.startsWith('#x')) {
+      const code = Number.parseInt(entity.slice(2), 16)
+      if (!(code >= 1 && code <= 0x10ffff) || (code >= 0xd800 && code <= 0xdfff))
+        throw new Error(`${file}: invalid character reference &${entity};`)
+      return String.fromCodePoint(code)
+    }
+    if (entity.startsWith('#')) {
+      const code = Number.parseInt(entity.slice(1), 10)
+      if (!(code >= 1 && code <= 0x10ffff) || (code >= 0xd800 && code <= 0xdfff))
+        throw new Error(`${file}: invalid character reference &${entity};`)
+      return String.fromCodePoint(code)
+    }
+    if (!Object.hasOwn(ENTITIES, entity))
+      throw new Error(`${file}: unknown entity &${entity};`)
+    return ENTITIES[entity]!
   })
 }
 
 export function parseXml(body: string, file: string): XmlElement {
-  const root: XmlElement = { name: '#document', attributes: {}, children: [], text: '' }
+  const root: XmlElement = {
+    name: '#document',
+    attributes: Object.create(null),
+    children: [],
+    text: '',
+  }
   const stack = [root]
   let index = 0
   while (index < body.length) {
@@ -59,12 +72,14 @@ export function parseXml(body: string, file: string): XmlElement {
     const [, closing, name, rawAttributes, selfClosing] = match
     if (!name) continue
     if (closing) {
+      if (selfClosing || rawAttributes?.trim())
+        throw new Error(`${file}: malformed closing tag </${name}>`)
       const element = stack.pop()
       if (element?.name !== name)
         throw new Error(`${file}: </${name}> closes <${element?.name}>`)
       continue
     }
-    const attributes: Record<string, string> = {}
+    const attributes: Record<string, string> = Object.create(null)
     for (const [, key, double, single] of (rawAttributes ?? '').matchAll(ATTRIBUTE))
       if (key) attributes[key] = decodeXmlText(double ?? single ?? '', file)
     const element: XmlElement = { name, attributes, children: [], text: '' }

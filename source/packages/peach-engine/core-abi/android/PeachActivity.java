@@ -646,7 +646,7 @@ public class PeachActivity extends PeachActivityBase {
     synthesis = new PeachSpeechSynthesis(this, this::emitNativeSourceEvent);
     audio = new PeachAudio(this, this::emitNativeSourceEvent);
     languageModel = new PeachLanguageModel();
-    nativeSources = PeachAppNativeSources.attach(getApplicationContext(), this::emitNativeSourceEvent);
+    nativeSources = PeachAppNativeSources.attach(this, this::emitNativeSourceEvent);
     imageLoader = new PeachImageLoader(this, this::deliverImageRequest);
     mount = new PeachMount(root, images::get, imageLoader, this::takeNativeTouch,
         this::canStartNativeInput,

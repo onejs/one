@@ -30,9 +30,11 @@ bool dependencies(int slot, std::vector<double>& inputs);
 // the paint prefix sampled by a glass crop, excluding the glass's own output.
 // without `prove` it answers whether the crop is provable and leaves the
 // prefix unread
+bool withinDamage(const peach_damage::Damage& crop);
 bool captureDependencies(int slot, const peach_damage::Damage& crop,
                          std::vector<double>& inputs, bool prove = true,
-                         bool allowOwnMaterial = false, bool includeOwn = false, bool useCompositedGlass = false);
+                         bool allowOwnMaterial = false, bool includeOwn = false,
+                         bool useCompositedGlass = false, bool allowOutsideDamage = false);
 // a draw that can change without a scene write invalidates its paint prefix.
 void invalidate(int slot, bool native = false);
 double currentOutputVersion();

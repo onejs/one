@@ -47,13 +47,19 @@ std::u16string text;
 std::vector<double> options(30), output;
 int status = 0;
 const int32_t* integers() { return reinterpret_cast<const int32_t*>(peach_scene_slots_lanes(1)); }
-int lane(int slot, int field) { return integers()[slot * peach_scene::kI32Stride + field]; }
+int lane(int slot, int field) {
+  const auto* ints = integers();
+  return (!ints || slot < 0) ? -1 : ints[slot * peach_scene::kI32Stride + field];
+}
 void appendText(int slot) {
+  if (slot < 0) return;
   text += peach::utf16(peach_scene::text(slot));
 }
 void collect(int slot, int depth, std::vector<Range>* ranges) {
-  for (int child = lane(slot, peach_scene::kFirstChild); child >= 0;
-       child = lane(child, peach_scene::kNextSibling)) {
+  if (slot < 0 || depth > 128) return;
+  int steps = 0;
+  for (int child = lane(slot, peach_scene::kFirstChild); child >= 0 && steps < 4096;
+       child = lane(child, peach_scene::kNextSibling), ++steps) {
     const int role = lane(child, peach_scene::kTextRole);
     if (role == peach_scene::kTextFragment) appendText(child);
     else if (role == peach_scene::kTextSpan) {
@@ -94,9 +100,10 @@ const double* prepare(uint64_t node) {
     }
   }
 #endif
-  if (!record) { status = 2; output = {0}; return nullptr; }
+  if (!record || slot < 0) { status = 2; output = {0}; return nullptr; }
   const int parent = lane(slot, peach_scene::kParent);
   const auto* d = reinterpret_cast<const double*>(peach_scene_slots_lanes(2));
+  if (!d) { status = 2; output = {0}; return nullptr; }
   const auto value = [d](int at, int field) { return at < 0 ? 0.0 : d[at * peach_scene::kF64Stride + field]; };
   const auto& facts = peach_paint::nodeFacts(slot);
   const int fieldOwner = peach_text_input::textFieldOwner(slot);
@@ -134,6 +141,8 @@ struct Paragraph {
   }
   std::vector<Rect> rects(int start, int end) const {
     if (!pointer) return {};
+    start = std::max(0, start);
+    end = std::max(start, end);
     std::vector<Rect> result;
     const auto metrics = options[0] ? lines() : std::vector<para::LineMetrics>{};
     size_t index = 0;
@@ -183,6 +192,7 @@ void handles(const Paragraph& paragraph, int start, int end) {
   }
 }
 int hitHandle(double x, double y) {
+  if (output.size() < 6 || !std::isfinite(x) || !std::isfinite(y)) return 0;
   auto distance = [&](int at, double up) {
     if (!output[at]) return -1.0;
     const double dx = x - output[at + 1], dy = y - output[at + 2];
@@ -243,7 +253,8 @@ void caret(const Paragraph& paragraph, int pos, bool nativeTextView) {
   }
   if (options[9]) x = emptyX;
   const bool empty = text.empty() || options[9];
-  if ((options[8] ? !empty : empty) && options[7] && std::isfinite(options[10])) {
+  if ((options[8] ? !empty : empty) && options[7] && std::isfinite(options[10]) &&
+      options[11] > 0 && std::isfinite(options[11])) {
     top = -1;
     height = std::ceil((options[10] + 5.0 / 3) * options[11] - 1e-6) / options[11];
   }
@@ -252,16 +263,18 @@ void caret(const Paragraph& paragraph, int pos, bool nativeTextView) {
       top = c->top; height = c->height; if (c->x) x = *c->x;
     }
   }
-  if (nativeTextView && !empty && !paragraph.attributed) {
+  if (nativeTextView && !empty && !paragraph.attributed && paragraph.pointer) {
     auto* shaped = paragraph.ordinary();
-    const size_t offset = std::min<size_t>(pos, text.size() - 1);
-    const bool extraLine = pos >= text.size() && text.back() == u'\n';
+    const size_t offset = std::min<size_t>(static_cast<size_t>(std::max(0, pos)), text.size() - 1);
+    const bool extraLine = pos >= static_cast<int>(text.size()) && text.back() == u'\n';
     para::LineMetrics line;
     if (shaped->getLineMetricsAt(shaped->getLineNumberAtUTF16Offset(offset), &line)) {
       const double lineTop = line.fBaseline - line.fAscent + (extraLine ? line.fHeight : 0);
       const auto scale = options[11];
-      top = std::round(lineTop * scale) / scale - 1;
-      height = peach_text::textViewCaretHeight(line.fHeight, scale);
+      if (scale > 0 && std::isfinite(scale)) {
+        top = std::round(lineTop * scale) / scale - 1;
+        height = peach_text::textViewCaretHeight(line.fHeight, scale);
+      }
     }
   }
   // the caret is centered in text space but clipped at the text view's edge.
@@ -272,7 +285,8 @@ bool word(int start, int end) {
   bool ascii = false;
   for (int at = start; at < end;) {
     UChar32 cp = text[at++];
-    if (cp >= 0xd800 && cp <= 0xdbff && at < end) cp = 0x10000 + ((cp - 0xd800) << 10) + text[at++] - 0xdc00;
+    if (cp >= 0xd800 && cp <= 0xdbff && at < end && text[at] >= 0xdc00 && text[at] <= 0xdfff)
+      cp = 0x10000 + ((cp - 0xd800) << 10) + text[at++] - 0xdc00;
     if (u_hasBinaryProperty(cp, UCHAR_EMOJI_PRESENTATION) || cp == 0xfe0f || cp == 0x200d || cp == 0x20e3 ||
         (cp >= 0x1f3fb && cp <= 0x1f3ff) || (cp >= 0x1f1e6 && cp <= 0x1f1ff)) return false;
     ascii |= (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || (cp >= '0' && cp <= '9') || cp == '_';
@@ -281,13 +295,13 @@ bool word(int start, int end) {
 }
 }
 extern "C" {
-EMSCRIPTEN_KEEPALIVE char16_t* peach_selection_text_buffer(int size) { text.resize(size); return text.data(); }
+EMSCRIPTEN_KEEPALIVE char16_t* peach_selection_text_buffer(int size) { text.resize(static_cast<size_t>(std::max(0, size))); return text.data(); }
 EMSCRIPTEN_KEEPALIVE const char16_t* peach_selection_collect(int slot) { text.clear(); collect(slot, 0, nullptr); return text.data(); }
 EMSCRIPTEN_KEEPALIVE int peach_selection_text_length() { return text.size(); }
 EMSCRIPTEN_KEEPALIVE int peach_selection_status() { return status; }
 EMSCRIPTEN_KEEPALIVE int peach_selection_host(int slot) {
   int host = -1;
-  while (slot >= 0 && lane(slot, peach_scene::kTextRole) == peach_scene::kTextSpan) {
+  for (int steps = 0; slot >= 0 && steps < 4096 && lane(slot, peach_scene::kTextRole) == peach_scene::kTextSpan; ++steps) {
     host = slot; slot = lane(slot, peach_scene::kParent);
   }
   return host;
@@ -299,6 +313,7 @@ EMSCRIPTEN_KEEPALIVE const double* peach_selection_word(int index) {
   if (positions.size() < 2) { output = {0, 0}; return output.data(); }
   index = std::max(0, std::min(static_cast<int>(text.size()) - 1, index));
   int at = std::upper_bound(positions.begin(), positions.end(), index) - positions.begin() - 1;
+  at = std::clamp(at, 0, static_cast<int>(positions.size()) - 2);
   int first = at, last = at;
   if (word(positions[at], positions[at + 1])) {
     while (first > 0 && word(positions[first - 1], positions[first])) --first;
@@ -329,15 +344,20 @@ EMSCRIPTEN_KEEPALIVE const double* peach_selection_query(uint64_t node,
   if (operation == 0) rectOutput(paragraph.rects(std::min(start, end), std::max(start, end)));
   else if (operation == 1 || operation == 2) rectOutput(paragraph.graphemeRects(start, operation == 2));
   else if (operation == 3) {
-    if (!paragraph.pointer) { output = {0}; return output.data(); }
+    if (!paragraph.pointer || !std::isfinite(x) || !std::isfinite(y)) { output = {0}; return output.data(); }
     const int pos = paragraph.attributed ? paragraph.record()->position(x, y).position : paragraph.ordinary()->getGlyphPositionAtCoordinate(x, y).position;
     const auto [first, last] = grapheme(pos);
     const auto rects = paragraph.rects(first, last);
     output = {static_cast<double>(pos <= first || pos >= last ? pos : rects.empty() || x < rects.front().x + rects.front().width / 2 ? first : last)};
   } else if (operation == 4 || operation == 5) {
     const auto& facts = peach_paint::nodeFacts(static_cast<uint32_t>(node));
-    start = std::isfinite(facts.selectionStart) ? facts.selectionStart : -1;
-    end = std::isfinite(facts.selectionEnd) ? facts.selectionEnd : -1;
+    const auto clampIndex = [](double value) {
+      return std::isfinite(value)
+          ? static_cast<int>(std::clamp(value, -1.0, static_cast<double>(std::numeric_limits<int>::max())))
+          : -1;
+    };
+    start = clampIndex(facts.selectionStart);
+    end = clampIndex(facts.selectionEnd);
     handles(paragraph, start, end);
     if (operation == 5) output = {static_cast<double>(hitHandle(x, y))};
   } else if (operation == 6) {

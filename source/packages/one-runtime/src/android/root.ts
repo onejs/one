@@ -2,6 +2,7 @@ import { attachCommandFocus } from '../../../one-v3/src/commands/runtime'
 import { createNativeCore } from '../core/ios/native-core'
 import { withNativeStylesheets } from '../one/native-stylesheets'
 import { Personality } from '../web/coreContract'
+import { dispatchUncaught, dispatchUnhandledRejection } from '../web/dom-events'
 import { installDOMVirtualKeyboard } from '../web/dom-virtual-keyboard'
 import { installDOMGlobals } from '../web/dom-window'
 import { createRoot } from '../web/react-client'
@@ -73,9 +74,14 @@ for (const [method, priority] of [
   console[method] = (...values: unknown[]) =>
     __peachCall('log', consoleText(values), priority)
 console.error = (...values: unknown[]) => __peachCall('error', consoleText(values))
-// bun prints what a timer, microtask or promise leaves uncaught to stderr, which logcat never reads
-process.on('uncaughtException', (error) => console.error(error))
-process.on('unhandledRejection', (reason) => console.error(reason))
+// bun prints what a timer, microtask or promise leaves uncaught to stderr, which logcat never
+// reads, so it reaches the window's listeners and then logcat
+process.on('uncaughtException', (error) => {
+  if (!dispatchUncaught(error)) console.error(error)
+})
+process.on('unhandledRejection', (reason, promise) => {
+  if (!dispatchUnhandledRejection(promise, reason)) console.error(reason)
+})
 
 export function startAndroidRoot(app: ReactNode, plain = false) {
   const core = Object.assign(createNativeCore('android', plain), {

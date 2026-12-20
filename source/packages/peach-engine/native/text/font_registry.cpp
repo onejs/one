@@ -19,8 +19,8 @@ const std::pair<const char*, const char*> kDesigns[] = {
   {"ui-rounded", "SF Pro Rounded"}, {"ui-monospace", "SF Mono"},
 };
 double requestedWeight(double weight, bool android) {
+  if (!std::isfinite(weight)) return android ? 400 : 0;
   if (android) return weight;
-  if (!std::isfinite(weight)) return 0;
   constexpr double weights[][2] = {{100,-0.8},{200,-0.6},{300,-0.4},{500,0.23},{600,0.3},{700,0.4},{800,0.56},{900,0.62}};
   for (const auto& entry : weights) if (weight == entry[0]) return entry[1];
   return 0;
@@ -131,6 +131,11 @@ FontRegistry::Families* FontRegistry::createWidgetFamilies() {
   return families;
 }
 void FontRegistry::dropWidgetFamilies(Families* families) {
+  if (!families) return;
+  if (families_ == families) {
+    families_ = &baseFamilies_;
+    publishGenerations();
+  }
   if (cacheFamilies_ == families) clearLookupCache();
   widgetFamilies_.erase(families);
   delete families;
@@ -206,9 +211,11 @@ void FontRegistry::registerAppFace(const std::vector<std::string>& aliases, Regi
     auto& faces = families_->appFaces[alias];
     const auto found = std::find_if(faces.begin(), faces.end(), [&](const auto& other) { return other.family == face.family; });
     if (found == faces.end()) faces.push_back(face); else *found = face;
-    std::stable_sort(faces.begin(), faces.end(), [&](const auto& a, const auto& b) {
-      return compareNames_(a.family, b.family) < 0;
-    });
+    if (compareNames_) {
+      std::stable_sort(faces.begin(), faces.end(), [&](const auto& a, const auto& b) {
+        return compareNames_(a.family, b.family) < 0;
+      });
+    }
   }
 }
 void FontRegistry::unregisterAppFace(const std::string& alias, const std::string& name, bool keepFamily) {
@@ -482,7 +489,8 @@ std::optional<std::vector<FontVariation>> FontRegistry::variations(const std::st
       if (named < 0 || !named_.contains(androidFaces_[named].postScript)) {
         double base, width;
         const bool alias = robotoAlias(family,base,width);
-        out = {{"wght",alias ? std::min(1000.0,base + (weight >= 700 ? 300 : 0)) : weight},{"ital",italic ? 1.0 : 0.0}};
+        const double safeWeight = std::isfinite(weight) ? weight : 400.0;
+        out = {{"wght",alias ? std::min(1000.0,base + (safeWeight >= 700 ? 300 : 0)) : safeWeight},{"ital",italic ? 1.0 : 0.0}};
         if (alias && width == 75) out->push_back({"wdth",width});
       }
     }
@@ -495,7 +503,10 @@ std::optional<std::vector<FontVariation>> FontRegistry::variations(const std::st
         out.emplace();
         for (const auto& axis : selected->axes) {
           const double requested = axis.axis == "wght" ? weight : axis.axis == "opsz" ? size : axis.def;
-          out->push_back({axis.axis,std::isfinite(requested) ? std::clamp(requested,axis.min,axis.max) : axis.def});
+          const double lo = std::min(axis.min, axis.max), hi = std::max(axis.min, axis.max);
+          out->push_back({axis.axis, std::isfinite(requested) && std::isfinite(lo) && std::isfinite(hi)
+                                         ? std::clamp(requested, lo, hi)
+                                         : axis.def});
         }
       }
     }
@@ -505,13 +516,14 @@ std::optional<std::vector<FontVariation>> FontRegistry::variations(const std::st
   return !out && axes.empty() ? std::nullopt : std::optional(std::move(axes));
 }
 double FontRegistry::letterSpacing(std::optional<double> spacing, double size, const std::string& family, double weight, std::optional<double> namedWeight, bool android) const {
-  if (android) return spacing.value_or(0);
+  const bool validSpacing = spacing.has_value() && std::isfinite(*spacing);
+  if (android) return validSpacing ? *spacing : 0;
   const auto key = canonical(family,android);
   const int named = key == kKeycap ? namedFace(key,namedWeight,std::nullopt,false) : -1;
   const bool keycap = named >= 0 && named_.contains(iosFaces_[named].postScript);
-  if (!system(family,android) && !keycap) return spacing.value_or(0);
+  if (!system(family,android) && !keycap) return validSpacing ? *spacing : 0;
   const double tracking = typography.tracking(size,weight,key,keycap);
-  return spacing ? tracking + *spacing : tracking;
+  return validSpacing ? tracking + *spacing : tracking;
 }
 double FontRegistry::tightening(double size, const std::string& family, bool android) const {
   if (android || !system(family,android)) return 0;
@@ -542,9 +554,10 @@ void AppFontLoadState::forget(const std::string& family, const std::vector<doubl
 }
 void AppFontLoadState::accept(const std::string& hash) { hashes_.insert(hash); }
 bool AppFontLoadState::mapsSymbol(const std::string& family, double codePoint) const {
+  if (std::isnan(codePoint)) return false;
   const auto found = symbols_.find(family);
   if (found == symbols_.end()) return false;
-  for (const auto& ranges : found->second) for (size_t at = 0; at < ranges.size(); at += 2) {
+  for (const auto& ranges : found->second) for (size_t at = 0; at + 1 < ranges.size(); at += 2) {
     if (codePoint < ranges[at]) break;
     if (codePoint <= ranges[at+1]) return true;
   }
@@ -605,8 +618,10 @@ double AppFontLoadState::beginRegistration(std::u16string key) {
 void AppFontLoadState::finishRegistration(uint32_t id, bool success) {
   const auto pending = pendingRegistrations_.find(id);
   if (pending == pendingRegistrations_.end()) return;
-  if (success) registrations_.at(pending->second).complete = true;
-  else registrations_.erase(pending->second);
+  if (success) {
+    if (auto entry = registrations_.find(pending->second); entry != registrations_.end())
+      entry->second.complete = true;
+  } else registrations_.erase(pending->second);
   pendingRegistrations_.erase(pending);
 }
 void AppFontLoadState::reset() {
@@ -616,7 +631,7 @@ void AppFontLoadState::reset() {
   registrations_.clear();
    hashes_.clear();seen_.clear();families_.clear();origins_.clear();symbols_.clear();appNames_.clear();systemNames_.clear();hasWire=false; }
 bool fontFileSignature(const uint8_t* bytes, size_t length) {
-  if (length < 4) return false;
+  if (!bytes || length < 4) return false;
   const uint32_t signature = uint32_t(bytes[0]) << 24 | uint32_t(bytes[1]) << 16 | uint32_t(bytes[2]) << 8 | uint32_t(bytes[3]);
   switch (signature) {
     case 0x00010000: case 0x4f54544f: case 0x74727565: case 0x74797031: case 0x74746366: case 0x774f4646: case 0x774f4632: return true;

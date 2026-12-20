@@ -314,7 +314,7 @@ export declare const platformServices: {
         purchase: (_productId: string, _appAccountToken?: string) => Promise<import("./purchases/contracts.js").PurchaseResult>;
         getCurrentEntitlements: () => Promise<import("./purchases/contracts.js").PurchaseTransaction[]>;
         getUnfinishedTransactions: () => Promise<import("./purchases/contracts.js").PurchaseTransaction[]>;
-        finishTransaction: (_transactionId: string) => Promise<void>;
+        finishTransaction: (_transactionId: string, _options?: import("./purchases/contracts.js").PurchaseFinishOptions) => Promise<void>;
         addTransactionListener: (onUpdate: (update: import("./purchases/contracts.js").PurchaseUpdate) => void) => (() => void);
         sync: () => Promise<void>;
         showManageSubscriptions: () => Promise<void>;

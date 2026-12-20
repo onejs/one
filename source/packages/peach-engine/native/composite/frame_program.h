@@ -365,10 +365,22 @@ class FrameProgram {
   // drops the bind group of a view its owner is about to release. emdawnwebgpu's bind group holds
   // the javascript view, not the handle, so a freed handle's address can name the next view made
   void forget(WGPUTextureView view) {
-    const auto found = bound_.find(view);
-    if (found == bound_.end()) return;
-    procs_.bindGroupRelease(found->second.group);
-    bound_.erase(found);
+    for (auto it = bound_.begin(); it != bound_.end();) {
+      if (it->first.texture == view || it->first.ink == view) {
+        procs_.bindGroupRelease(it->second.group);
+        it = bound_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    for (auto it = matrixBound_.begin(); it != matrixBound_.end();) {
+      if (it->first.texture == view || it->first.ink == view) {
+        procs_.bindGroupRelease(it->second.group);
+        it = matrixBound_.erase(it);
+      } else {
+        ++it;
+      }
+    }
   }
   void warmGlass(bool all = true) {
     warmPipelines();
@@ -468,7 +480,8 @@ class FrameProgram {
     }
     if (!staging_.empty()) procs_.queueWriteBuffer(queue_, uniforms_, 0, staging_.data(), staging_.size());
 
-    // merge consecutive plain draw passes that share the same target and scissor
+    // merge consecutive plain draw passes that share the same target, switching scissor inline
+    // inside one render pass to avoid TBDR tile store/reload breaks across clipped subtrees
     size_t outOps = 0;
     for (size_t i = 0; i < ops_.size(); ++i) {
       Op& op = ops_[i];
@@ -479,8 +492,7 @@ class FrameProgram {
         Op& prev = ops_[outOps - 1];
         const bool prevPlain = prev.material < 0 && !prev.seed && prev.displacement < 0 &&
                                prev.colorMatrix < 0 && !prev.blur && !prev.mask && !prev.recipe;
-        if (prevPlain && prev.target == op.target &&
-            std::memcmp(prev.scissor, op.scissor, sizeof(prev.scissor)) == 0) {
+        if (prevPlain && prev.target == op.target) {
           prev.draws.insert(prev.draws.end(), op.draws.begin(), op.draws.end());
           continue;
         }
@@ -541,13 +553,27 @@ class FrameProgram {
       passDesc.colorAttachmentCount = 1;
       passDesc.colorAttachments = &attachment;
       WGPURenderPassEncoder pass = procs_.commandEncoderBeginRenderPass(encoder, &passDesc);
-      procs_.renderPassEncoderSetScissorRect(pass, op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]);
-      if (draws) procs_.renderPassEncoderSetPipeline(pass, pipeline);
+      uint32_t activeScissor[4] = {op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]};
+      bool scissorSet = false;
+      if (!draws) {
+        procs_.renderPassEncoderSetScissorRect(pass, activeScissor[0], activeScissor[1], activeScissor[2],
+                                               activeScissor[3]);
+        scissorSet = true;
+      } else {
+        procs_.renderPassEncoderSetPipeline(pass, pipeline);
+      }
       for (const Draw& draw : op.draws) {
-        const auto group = draw.ink ? createBindGroup(draw.texture, draw.ink) : bindGroup(draw.texture);
+        const uint32_t* sc = draw.hasScissor ? draw.scissor : op.scissor;
+        if (sc[2] == 0 || sc[3] == 0) continue;
+        if (!scissorSet || std::memcmp(activeScissor, sc, sizeof(activeScissor)) != 0) {
+          std::memcpy(activeScissor, sc, sizeof(activeScissor));
+          procs_.renderPassEncoderSetScissorRect(pass, activeScissor[0], activeScissor[1], activeScissor[2],
+                                                 activeScissor[3]);
+          scissorSet = true;
+        }
+        const auto group = bindGroup(draw.texture, draw.ink ? draw.ink : draw.texture);
         procs_.renderPassEncoderSetBindGroup(pass, 0, group, 1, &draw.offset);
         procs_.renderPassEncoderDraw(pass, op.blur || op.recipe ? 3 : 4, 1, 0, 0);
-        if (draw.ink) procs_.bindGroupRelease(group);
       }
       procs_.renderPassEncoderEnd(pass);
       procs_.renderPassEncoderRelease(pass);
@@ -608,6 +634,15 @@ class FrameProgram {
         it = bound_.erase(it);
       }
     }
+    for (auto it = matrixBound_.begin(); it != matrixBound_.end();) {
+      if (it->second.used) {
+        it->second.used = false;
+        ++it;
+      } else {
+        procs_.bindGroupRelease(it->second.group);
+        it = matrixBound_.erase(it);
+      }
+    }
     // an offscreen no group drew into for a while goes; its bind group went with the encode it
     // last drew in
     for (auto it = pool_.begin(); it != pool_.end();) {
@@ -630,6 +665,8 @@ class FrameProgram {
     uint32_t offset;
     WGPUTextureView texture;
     WGPUTextureView ink = nullptr;
+    uint32_t scissor[4] = {0, 0, 0, 0};
+    bool hasScissor = false;
   };
   // a render pass: its target, whether it clears it, its scissor and its draws, or a material
   // row's glass (materialOps_[material]) drawn into its target
@@ -738,6 +775,17 @@ class FrameProgram {
         material(current, at, target, scissor);
       } else if (kind == kGroupLayer) {
         const double effect = layer.fields[kTexture];
+        if (effect == kBlurGroup && layer.fields[kEffectParams] <= 0.0 &&
+            layer.fields[kOpacity] == 1.0 && layer.fields[kShadowSigma] == 0.0 &&
+            layer.fields[kShadowColor + 3] == 0.0 && layer.fields[kRecolor + 10] <= 0.0 &&
+            (!whole_[at] || !target.reads || target.reads == target.view)) {
+          ++at;
+          const bool passClear = current.clear && current.draws.empty();
+          if (passClear) current.clear = false;
+          else flush();
+          build(layers, textures, at, end, target, passClear, scissor);
+          continue;
+        }
         if (effect == kPlainGroup && (!whole_[at] || !target.reads || target.reads == target.view)) {
           Layer plainQuad = layer;
           if (plainQuad.fields[kEffectParams + 2] > 0 && plainQuad.fields[kEffectParams + 3] > 0) {
@@ -1011,7 +1059,8 @@ class FrameProgram {
     for (int k = 0; k < 4; k++) u.color[k] = static_cast<float>(f[kShadowColor + k]);
     if (f[kShadowSigma] > 0 || f[kShadowColor + 3] > 0) {
       u.shadow = 1;
-      op.draws.push_back({stage(&u, sizeof(u)), texture});
+      op.draws.push_back({stage(&u, sizeof(u)), texture, nullptr,
+                          {op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]}, true});
       u.shadow = 0;
     }
     WGPUTextureView ink = nullptr;
@@ -1031,7 +1080,8 @@ class FrameProgram {
         ink = crop.view;
       }
     }
-    op.draws.push_back({stage(&u, sizeof(u)), texture, ink});
+    op.draws.push_back({stage(&u, sizeof(u)), texture, ink,
+                        {op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]}, true});
   }
 
   // `rect` (left, top, right, bottom) grows `region` to cover it
@@ -1494,6 +1544,7 @@ class FrameProgram {
       const uint32_t needWidth = std::max(offscreenWidth_, op.scissor[0] + op.scissor[2]);
       const uint32_t needHeight = std::max(offscreenHeight_, op.scissor[1] + op.scissor[3]);
       if (under_.texture && (underWidth_ < needWidth || underHeight_ < needHeight)) {
+        forget(under_.view);
         procs_.textureViewRelease(under_.view);
         procs_.textureRelease(under_.texture);
         under_ = {};
@@ -1518,20 +1569,7 @@ class FrameProgram {
       procs_.commandEncoderCopyTextureToTexture(encoder, &source, &destination, &extent);
       underView = under_.view;
     }
-    WGPUBindGroupEntry entries[3] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
-                                     WGPU_BIND_GROUP_ENTRY_INIT};
-    entries[0].binding = 0;
-    entries[0].buffer = uniforms_;
-    entries[0].size = 80;
-    entries[1].binding = 1;
-    entries[1].textureView = c.coverage;
-    entries[2].binding = 2;
-    entries[2].textureView = underView;
-    WGPUBindGroupDescriptor groupDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-    groupDesc.layout = cache_->matrixLayout;
-    groupDesc.entryCount = 3;
-    groupDesc.entries = entries;
-    WGPUBindGroup group = procs_.deviceCreateBindGroup(device_, &groupDesc);
+    WGPUBindGroup group = matrixBindGroup(c.coverage, underView);
     WGPURenderPassColorAttachment attachment = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
     attachment.view = op.target;
     attachment.loadOp = op.clear ? WGPULoadOp_Clear : WGPULoadOp_Load;
@@ -1547,7 +1585,6 @@ class FrameProgram {
     procs_.renderPassEncoderDraw(pass, 3, 1, 0, 0);
     procs_.renderPassEncoderEnd(pass);
     procs_.renderPassEncoderRelease(pass);
-    procs_.bindGroupRelease(group);
   }
 
   // a displacement group: what is drawn so far, then its content warped through the group's
@@ -1729,11 +1766,23 @@ class FrameProgram {
             static_cast<uint32_t>(b - t)};
   }
 
+  struct BindKey {
+    WGPUTextureView texture;
+    WGPUTextureView ink;
+    bool operator==(const BindKey&) const = default;
+  };
+  struct BindKeyHash {
+    size_t operator()(const BindKey& k) const noexcept {
+      return std::hash<uintptr_t>{}(reinterpret_cast<uintptr_t>(k.texture)) ^
+             (std::hash<uintptr_t>{}(reinterpret_cast<uintptr_t>(k.ink)) * 0x9e3779b97f4a7c15ULL);
+    }
+  };
+
   // a texture's quad bind group, kept while encodes keep drawing it
-  WGPUBindGroup bindGroup(WGPUTextureView texture) {
-    Bound& bound = bound_[texture];
+  WGPUBindGroup bindGroup(WGPUTextureView texture, WGPUTextureView ink) {
+    Bound& bound = bound_[{texture, ink}];
     bound.used = true;
-    if (!bound.group) bound.group = createBindGroup(texture, texture);
+    if (!bound.group) bound.group = createBindGroup(texture, ink);
     return bound.group;
   }
 
@@ -1757,9 +1806,31 @@ class FrameProgram {
     return procs_.deviceCreateBindGroup(device_, &groupDesc);
   }
 
+  WGPUBindGroup matrixBindGroup(WGPUTextureView coverage, WGPUTextureView under) {
+    Bound& entry = matrixBound_[{coverage, under}];
+    entry.used = true;
+    if (entry.group) return entry.group;
+    WGPUBindGroupEntry entries[3] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
+                                     WGPU_BIND_GROUP_ENTRY_INIT};
+    entries[0].binding = 0;
+    entries[0].buffer = uniforms_;
+    entries[0].size = 80;
+    entries[1].binding = 1;
+    entries[1].textureView = coverage;
+    entries[2].binding = 2;
+    entries[2].textureView = under;
+    WGPUBindGroupDescriptor groupDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    groupDesc.layout = cache_->matrixLayout;
+    groupDesc.entryCount = 3;
+    groupDesc.entries = entries;
+    return entry.group = procs_.deviceCreateBindGroup(device_, &groupDesc);
+  }
+
   void releaseBound() {
     for (const auto& [_, bound] : bound_) procs_.bindGroupRelease(bound.group);
     bound_.clear();
+    for (const auto& [_, bound] : matrixBound_) procs_.bindGroupRelease(bound.group);
+    matrixBound_.clear();
   }
 
   Offscreen createOffscreen(uint32_t width, uint32_t height) {
@@ -1813,7 +1884,8 @@ class FrameProgram {
   uint64_t capacity_ = 0;
   std::vector<uint8_t> staging_;
   std::vector<Op> ops_;
-  std::unordered_map<WGPUTextureView, Bound> bound_;
+  std::unordered_map<BindKey, Bound, BindKeyHash> bound_;
+  std::unordered_map<BindKey, Bound, BindKeyHash> matrixBound_;
   // group offscreens by size, each drawn by one group at a time
   std::vector<Pooled> pool_;
   static constexpr uint32_t kPoolBucket = 64;

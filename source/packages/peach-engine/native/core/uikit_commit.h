@@ -80,7 +80,7 @@ struct RepeatAnimation {
 struct EventSlot { uint32_t root, handler; };
 struct PressEvents { EventSlot action; uint32_t pressIn, pressOut; };
 struct LongPressSlot { EventSlot event; double delayMs, maximumDistance; };
-enum class InputTargetKind : uint32_t { clear, touch, scroll };
+enum class InputTargetKind : uint32_t { clear, touch, scroll, hitTest };
 struct InputTarget { uint32_t root; InputTargetKind kind; };
 enum class OnePlacementRole : uint32_t { hostView = 1, contentView, fabricChild };
 struct OnePlacement {
@@ -130,7 +130,7 @@ struct PanSample {
 enum class Input : uint32_t {
   touch, pan, beginDrag, scroll, endDrag, rest, zoom, editor, momentumBegin, scrollToTop, action,
   scrollPhaseChange, accessibilityEnabled, devicePose, keyboardPresentation = 14,
-  flushTouchMoves = 17, geometryChanges, scrollTarget,
+  flushTouchMoves = 17, geometryChanges, scrollTarget, hitTest,
 };
 static_assert(static_cast<uint32_t>(Input::action) == 10);
 static_assert(static_cast<uint32_t>(Input::accessibilityEnabled) == 12);

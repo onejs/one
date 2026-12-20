@@ -321,11 +321,7 @@ export async function iosTarget(config: NativeOptions) {
         let sample: ReturnType<NonNullable<typeof performance>> | undefined
         const stopSampling = performance && (() => (sample ??= performance()))
         const touch = async (samples: readonly TouchSample[]) => {
-          if (!input) {
-            const axeBinary = Bun.which('axe')
-            if (!axeBinary) throw new Error('The iOS target requires AXe on PATH')
-            input = await iosTestInput(axeBinary, device)
-          }
+          input ??= await iosTestInput(device)
           const counts = await app.connection.request('inputCounts')
           if (
             !Array.isArray(counts) ||

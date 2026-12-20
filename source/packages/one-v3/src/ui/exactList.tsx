@@ -156,23 +156,22 @@ export function ExactList<T>({
   const requestRef = useRef<PendingScroll | null>(null)
   const viewportHeightRef = useRef(0)
   const [viewportHeight, setViewportHeight] = useState(0)
-  const [width, setWidth] = useState(0)
-  const [viewportWidth, setViewportWidth] = useState(0)
+  const [active, setActive] = useState(false)
   const liveLayout = useRef({
-    width: 0,
-    viewportWidth: 0,
-    settledWidth: 0,
-    settledViewportWidth: 0,
+    width: -1,
+    viewportWidth: -1,
+    settledWidth: -1,
+    settledViewportWidth: -1,
   })
   const resizeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [fontRevision, setFontRevision] = useState(0)
+  const [layoutRevision, setLayoutRevision] = useState(0)
   useLayoutEffect(
-    () => platform.observeFonts(() => setFontRevision((revision) => revision + 1)),
+    () => platform.observeFonts(() => setLayoutRevision((revision) => revision + 1)),
     [platform],
   )
   const layout = useMemo(
-    () => ({ width, viewportWidth, fontRevision, renderItem }),
-    [width, viewportWidth, fontRevision, renderItem],
+    () => ({ layoutRevision, renderItem }),
+    [layoutRevision, renderItem],
   )
   const keys = useMemo(() => items.map(itemKey), [items, itemKey])
   const [membership, setMembership] = useState(() => ({
@@ -233,7 +232,7 @@ export function ExactList<T>({
     samples,
     heights,
     currentProgress,
-    width > 0 || viewportWidth > 0,
+    active,
     viewportHeight,
     request,
     request ? platform.seekBatch : catchupBatch,
@@ -343,11 +342,15 @@ export function ExactList<T>({
     const cur = liveLayout.current
     if (cur.width === cur.settledWidth && cur.viewportWidth === cur.settledViewportWidth)
       return
+    // the first measurement describes the rows already mounted at that width.
+    const resized =
+      (cur.settledWidth >= 0 && cur.width !== cur.settledWidth) ||
+      (cur.settledViewportWidth >= 0 && cur.viewportWidth !== cur.settledViewportWidth)
     cur.settledWidth = cur.width
     cur.settledViewportWidth = cur.viewportWidth
     const apply = () => {
-      setWidth(cur.width)
-      setViewportWidth(cur.viewportWidth)
+      setActive(cur.width > 0 || cur.viewportWidth > 0)
+      if (resized) setLayoutRevision((revision) => revision + 1)
     }
     if (transition) startTransition(apply)
     else apply()
@@ -366,8 +369,8 @@ export function ExactList<T>({
       }
       if (!changed) return
       const initial =
-        (nextWidth !== null && cur.settledWidth === 0) ||
-        (nextViewportWidth !== null && cur.settledViewportWidth === 0)
+        (nextWidth !== null && cur.settledWidth <= 0) ||
+        (nextViewportWidth !== null && cur.settledViewportWidth <= 0)
       if (initial || requestRef.current) {
         commitWidthNow(false)
         return

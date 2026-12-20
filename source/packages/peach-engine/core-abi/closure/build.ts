@@ -1108,7 +1108,11 @@ async function drainCompileQueue() {
     mode,
     compiler,
     version: version.stdout.split('\n')[0] ?? version.stdout,
-    skia: react && nativeTree ? { source: skia, libraries } : undefined,
+    skia:
+      nativeTree &&
+      (react || (mode === 'native' && simulatorEngine && !process.env.PEACH_CLOSURE_LIBS))
+        ? { source: skia, libraries }
+        : undefined,
     portablePrefixes: objectPortablePrefixes,
     run: runSlot,
   })

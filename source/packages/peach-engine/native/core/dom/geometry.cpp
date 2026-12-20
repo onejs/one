@@ -143,7 +143,8 @@ peach_intersection measure(GeometryHost& host, const IntersectionObservation& ob
   out.intersection = rect;
   out.intersecting = 1;
   const double area = out.bounds.width * out.bounds.height;
-  out.ratio = area > 0 ? rect.width * rect.height / area : 1;
+  const double rawRatio = area > 0 ? rect.width * rect.height / area : 1.0;
+  out.ratio = std::isfinite(rawRatio) ? std::clamp(rawRatio, 0.0, 1.0) : 0.0;
   return out;
 }
 
@@ -167,7 +168,8 @@ peach_rect peach_core_impl::projectNodeBox(const DomTree& tree, int slot, peach_
   const int container = tree.container();
   bool transformed = false;
   double ox = 0.0, oy = 0.0;
-  for (int at = slot; at >= 0 && at != container && at != stop;) {
+  size_t steps = 0;
+  for (int at = slot; at >= 0 && at != container && at != stop && steps < 4096; ++steps) {
     const auto* d = tree.doubles(at);
     const int flags = tree.integers(at)[kFlags];
     const bool presentation = ignorePresentation && (flags & kPresentationLayerTransform);
@@ -272,7 +274,9 @@ size_t peach_core_impl::nodeScrollIntoView(GeometryHost& host, int slot, peach_s
     element.height += margin[0] + margin[2];
   }
   size_t count = 0;
-  for (int at = scrollIntoViewParent(host, slot); at >= 0; at = scrollIntoViewParent(host, at)) {
+  size_t steps = 0;
+  for (int at = scrollIntoViewParent(host, slot); at >= 0 && steps < 4096;
+       at = scrollIntoViewParent(host, at), ++steps) {
     if (!host.isScrollContainer(at)) continue;
     const auto* d = host.doubles(at);
     const auto* border = d + kBorderWidths;
@@ -291,13 +295,13 @@ size_t peach_core_impl::nodeScrollIntoView(GeometryHost& host, int slot, peach_s
     const auto [right, bottom] = host.scrollableOverflowEnd(at);
     const double maxX = std::max(0.0, right - d[kWidth] + border[1]);
     const double maxY = std::max(0.0, bottom - d[kHeight] + border[2]);
-    const double x = std::clamp(alignedOffset(inline_align, d[kScrollX], element.x,
-                                              element.x + element.width, portLeft, portRight),
-                                0.0, maxX);
-    const double y = std::clamp(alignedOffset(block, d[kScrollY], element.y,
-                                              element.y + element.height, portTop, portBottom),
-                                0.0, maxY);
-    if (count < cap) out[count] = {host.handle(at), x, y};
+    const double rawX = alignedOffset(inline_align, d[kScrollX], element.x,
+                                      element.x + element.width, portLeft, portRight);
+    const double rawY = alignedOffset(block, d[kScrollY], element.y,
+                                      element.y + element.height, portTop, portBottom);
+    const double x = std::isfinite(rawX) ? std::clamp(rawX, 0.0, maxX) : 0.0;
+    const double y = std::isfinite(rawY) ? std::clamp(rawY, 0.0, maxY) : 0.0;
+    if (out && count < cap) out[count] = {host.handle(at), x, y};
     ++count;
     element.x -= x - d[kScrollX];
     element.y -= y - d[kScrollY];
@@ -316,12 +320,17 @@ static peach_rect contentBox(int slot, const double* d) {
 peach_resize_box peach_core_impl::nodeResizeBox(const DomTree& host, int slot) {
   if (!nodeRendered(host, slot)) return {};
   const auto* d = host.doubles(slot);
+  const auto finite = [](double value) { return std::isfinite(value) ? value : 0.0; };
   const auto border = localBox(slot, d);
   auto content = contentBox(slot, d);
-  content.x -= d[kBorderWidths + 3];
-  content.y -= d[kBorderWidths];
-  const double scale = host.device().scale;
-  return {content, border.width, border.height, std::round(content.width * scale),
+  content.x = finite(content.x - d[kBorderWidths + 3]);
+  content.y = finite(content.y - d[kBorderWidths]);
+  content.width = finite(content.width);
+  content.height = finite(content.height);
+  const double borderWidth = finite(border.width);
+  const double borderHeight = finite(border.height);
+  const double scale = finite(host.device().scale);
+  return {content, borderWidth, borderHeight, std::round(content.width * scale),
           std::round(content.height * scale)};
 }
 
@@ -359,6 +368,7 @@ std::vector<peach_node> peach_core_impl::changedResizeTargets(const DomTree& hos
 }
 
 void peach_core_impl::nodeReadGeometry(GeometryHost& host, int slot, peach_element_geometry* out) {
+  if (!out) return;
   *out = {};
   if (!nodeRendered(host, slot)) return;
   const auto* d = host.doubles(slot);
@@ -393,7 +403,12 @@ void peach_core_impl::nodeReadGeometry(GeometryHost& host, int slot, peach_eleme
 
 bool peach_core_impl::intersectionsUpdate(GeometryHost& host) {
   if (!host.intersections || host.inTransaction()) return false;
-  bool queued = false;
+  struct PendingNotification {
+    uint32_t id;
+    peach_node target;
+    peach_intersection measured;
+  };
+  std::vector<PendingNotification> pending;
   for (auto& observation : host.intersections->observations) {
     auto measured = measure(host, observation);
     const auto& thresholds = observation.thresholds;
@@ -408,10 +423,11 @@ bool peach_core_impl::intersectionsUpdate(GeometryHost& host) {
     if (index == observation.index) continue;
     observation.index = index;
     observation.reported = measured;
-    host.intersectionChanged(observation.id, observation.target, measured);
-    queued = true;
+    pending.push_back({observation.id, observation.target, measured});
   }
-  return queued;
+  for (const auto& item : pending)
+    host.intersectionChanged(item.id, item.target, item.measured);
+  return !pending.empty();
 }
 
 peach_status peach_core_impl::observeIntersection(GeometryHost& host, uint32_t id,

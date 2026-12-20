@@ -375,6 +375,7 @@ void valuesAbandoned(ValuesHost& host) {
 namespace {
 void removeScrollValueOwner(Values& values, const ValueSlot& value, uint32_t index) {
   auto owner = values.scrollValueOwners.find(value.scroll);
+  if (owner == values.scrollValueOwners.end()) return;
   std::erase(owner->second, index);
   if (owner->second.empty()) values.scrollValueOwners.erase(owner);
 }
@@ -417,6 +418,7 @@ bool valuesAcceptGesture(ValuesHost& host, peach_value id) {
   return value && !value->platform && value->data.kind == PEACH_VALUE_NUMBER;
 }
 void valuesGestureSet(ValuesHost& host, peach_value id, double scalar) {
+  if (!std::isfinite(scalar)) return;
   auto* value = slot(host, id);
   if (!value || value->kernel) return;
   Data data; data.number[0] = scalar;
@@ -605,6 +607,7 @@ peach_status valuesPlatformSet(ValuesHost& host, peach_platform_value first, std
                                bool resample) {
   resetDependentQueue(host.values);
   for (size_t index = 0; index < scalars.size(); ++index) {
+    if (!std::isfinite(scalars[index])) return PEACH_E_INVALID;
     peach_value id = 0;
     const auto status = valuePlatform(host, static_cast<peach_platform_value>(first + index), &id);
     if (status != PEACH_OK) return status;
@@ -882,7 +885,8 @@ peach_status valueRelease(ValuesHost& host, peach_value id) {
   std::erase(host.values.timeKernels, index); std::erase(host.values.dirtyKernels, index);
   std::erase(host.values.scrollKernels, index);
   detachScrollValue(host.values, *value, index);
-  for (auto input : value->inputs) std::erase(slot(host, input)->dependents, id);
+  for (auto input : value->inputs)
+    if (auto* source = slot(host, input)) std::erase(source->dependents, id);
   host.forgetDirtyValue(index);
   const auto generation = value->generation;
   *value = Slot{};
@@ -1131,7 +1135,8 @@ peach_status valueSource(ValuesHost& host, peach_value id, const peach_kernel* k
     }
   }
   value->kernel = std::move(compiled);
-  for (auto input : value->inputs) std::erase(slot(host, input)->dependents, id);
+  for (auto input : value->inputs)
+    if (auto* source = slot(host, input)) std::erase(source->dependents, id);
   value->inputs.clear();
   if (kernel) {
     value->outputCount = outputCount;

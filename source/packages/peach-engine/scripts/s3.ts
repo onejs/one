@@ -1,9 +1,14 @@
 // minimal S3v4-signed upload for R2 — no external deps
 import { createHash, createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { brotliDecompressSync, gunzipSync } from 'node:zlib'
+import { promisify } from 'node:util'
+import { brotliDecompressSync, gunzip, gunzipSync } from 'node:zlib'
+
+const gunzipAsync = promisify(gunzip)
 
 export const BUILDER_ARCHIVE_BUCKET = 'soot-cf-demo-files'
 
@@ -419,6 +424,153 @@ export async function readR2Object(
   return (await readR2ObjectWithMetadata(key, timeoutMs, bucket))?.bytes ?? null
 }
 
+const PARALLEL_R2_MIN_BYTES = 32 * 1024 * 1024
+const PARALLEL_R2_CHUNK_BYTES = 16 * 1024 * 1024
+const PARALLEL_R2_CONCURRENCY = 8
+
+// raw byte-range GET over node:https/http so neither Bun nor Node auto-decompresses
+// partial gzip slices (Node 24 undici fetch auto-gunzips 206 responses).
+function fetchRawR2Range(
+  endpointUrl: URL,
+  path: string,
+  key: string,
+  start: number,
+  end: number,
+  etag: string | null,
+  stallMs: number,
+): Promise<Buffer> {
+  const expected = end - start + 1
+  const requester = endpointUrl.protocol === 'http:' ? httpRequest : httpsRequest
+  return new Promise((resolve, reject) => {
+    const extra: Record<string, string> = { range: `bytes=${start}-${end}` }
+    if (etag) extra['if-match'] = etag
+    const headers = signR2Request('GET', path, '', '', extra)
+    let settled = false
+    let received = 0
+    const finish = (error: Error | null, buffer?: Buffer) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (error) reject(error)
+      else resolve(buffer!)
+    }
+    const req = requester(
+      {
+        hostname: endpointUrl.hostname,
+        port: endpointUrl.port || undefined,
+        path,
+        method: 'GET',
+        headers,
+      },
+      (res) => {
+        const status = res.statusCode ?? 0
+        if (status !== 206) {
+          res.resume()
+          finish(new Error(`R2 range download for ${key} returned HTTP ${status}`))
+          return
+        }
+        const chunks: Buffer[] = []
+        res.on('data', (chunk: Buffer) => {
+          clearTimeout(timer)
+          timer = setTimeout(onStall, stallMs)
+          received += chunk.length
+          chunks.push(chunk)
+        })
+        res.on('end', () => {
+          if (received !== expected) {
+            finish(
+              new Error(
+                `R2 range download for ${key} truncated (${received}/${expected} bytes)`,
+              ),
+            )
+            return
+          }
+          finish(null, Buffer.concat(chunks, received))
+        })
+        res.on('error', (error) => finish(error))
+      },
+    )
+    const onStall = () => {
+      const error = new Error(
+        `R2 range download for ${key} stalled for ${stallMs}ms (${received}/${expected} bytes)`,
+      )
+      req.destroy(error)
+      finish(error)
+    }
+    let timer = setTimeout(onStall, stallMs)
+    req.on('error', (error) => finish(error))
+    req.end()
+  })
+}
+
+export async function readR2ObjectParallel(
+  key: string,
+  timeoutMs = 180_000,
+  bucket?: string,
+): Promise<Buffer | null> {
+  const head = await headR2Object(key, Math.min(timeoutMs, 30_000), bucket)
+  if (!head) return null
+  const contentLength = head.contentLength
+  const encoding = head.contentEncoding?.toLowerCase() ?? null
+  if (
+    !contentLength ||
+    contentLength < PARALLEL_R2_MIN_BYTES ||
+    head.acceptRanges !== 'bytes' ||
+    (encoding !== null && encoding !== 'gzip')
+  ) {
+    return readR2Object(key, timeoutMs, bucket)
+  }
+
+  const config = requireR2Config()
+  const endpointUrl = new URL(config.endpoint)
+  const path = `/${bucket ?? config.bucket}/${encodeKeyPath(key)}`
+  const stallMs = Math.min(timeoutMs, 25_000)
+  const ranges: [number, number][] = []
+  for (let start = 0; start < contentLength; start += PARALLEL_R2_CHUNK_BYTES) {
+    ranges.push([start, Math.min(contentLength - 1, start + PARALLEL_R2_CHUNK_BYTES - 1)])
+  }
+  const parts: Buffer[] = new Array(ranges.length)
+  let next = 0
+  let firstError: unknown
+  const workers = Array.from(
+    { length: Math.min(PARALLEL_R2_CONCURRENCY, ranges.length) },
+    async () => {
+      while (next < ranges.length && firstError === undefined) {
+        const index = next++
+        const [start, end] = ranges[index]!
+        try {
+          for (let attempt = 0; ; attempt++) {
+            try {
+              parts[index] = await fetchRawR2Range(
+                endpointUrl,
+                path,
+                key,
+                start,
+                end,
+                head.etag,
+                stallMs,
+              )
+              break
+            } catch (error) {
+              if (attempt === r2Attempts - 1) throw error
+              await new Promise((r) => setTimeout(r, r2BackoffMs(attempt)))
+            }
+          }
+        } catch (error) {
+          if (firstError === undefined) firstError = error
+        }
+      }
+    },
+  )
+  await Promise.all(workers)
+  if (firstError !== undefined) {
+    // if the object changed mid-download (412) or range failed, fall back cleanly to full GET.
+    return readR2Object(key, timeoutMs, bucket)
+  }
+  const raw = Buffer.concat(parts, contentLength)
+  return encoding === 'gzip' ? gunzipAsync(raw) : raw
+}
+
 export function headR2Object(key: string, timeoutMs = 5000, bucket?: string) {
   return requestR2Object('HEAD', key, timeoutMs, bucket)
 }
@@ -444,6 +596,8 @@ async function requestR2Object(
   bytes: Buffer
   lastModified: string | null
   contentEncoding: string | null
+  contentLength?: number | null
+  acceptRanges?: string | null
   etag: string | null
 } | null> {
   const config = requireR2Config()
@@ -492,10 +646,14 @@ async function requestR2Object(
           received += chunk.value.byteLength
           chunks.push(Buffer.from(chunk.value))
         }
+        const lengthHeader = response.headers.get('content-length')
+        const parsedLength = lengthHeader ? Number(lengthHeader) : Number.NaN
         return {
           bytes: Buffer.concat(chunks, received),
           lastModified: response.headers.get('last-modified'),
           contentEncoding: response.headers.get('content-encoding'),
+          contentLength: Number.isFinite(parsedLength) ? parsedLength : null,
+          acceptRanges: response.headers.get('accept-ranges'),
           etag: response.headers.get('etag')?.replace(/^W\//, '') ?? null,
         }
       }

@@ -124,7 +124,8 @@ final class HybridOnePurchases: HybridOnePurchasesSpec {
     return promise
   }
 
-  func finishTransaction(transactionId: String) throws -> Promise<Void> {
+  // StoreKit already knows which products are consumable, so consume has nothing to add
+  func finishTransaction(transactionId: String, consume: Bool?) throws -> Promise<Void> {
     let promise = Promise<Void>()
     guard let id = UInt64(transactionId) else {
       promise.reject(withError: Self.error("E_PURCHASE_INPUT", "Purchases.finishTransaction: transaction id must be a uint64 string"))

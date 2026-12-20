@@ -46,6 +46,9 @@ type Attachment = {
   nativeWriters: number
   owned: boolean
   inputs: Map<Value<unknown>, Attachment>
+  // what this slot last received. a derived value's published copy goes stale
+  // while nothing reads it, so a slot made after that is compared with its own value.
+  sent?: unknown
 }
 type StyleData = { record: readonly StyleEntry[] }
 let collecting: Set<Value<unknown>> | null = null
@@ -1086,6 +1089,7 @@ export class Value<T> {
             nativeWriters: 0,
             owned: !this.existing,
             inputs,
+            sent: this.current,
           }
           if (inputs.size)
             backend.inputs(
@@ -1198,19 +1202,21 @@ export class Value<T> {
     const before = this.published
     if (this.compute) this.get()
     this.dirty = false
-    if (this.compute && Object.is(before, this.current)) return
+    const moved = !Object.is(before, this.current)
     this.published = this.current
     const write = this.nativeWrite
     this.nativeWrite = false
-    const encoded = encode(this.current)
+    let encoded: ReturnType<typeof encode> | undefined
     for (const attachment of this.attachments.values()) {
       if (
         !attachment.owned ||
         this.animation ||
         this.expr ||
-        (attachment.nativeWriters && !write)
+        (attachment.nativeWriters && !write) ||
+        (this.compute && Object.is(attachment.sent, this.current))
       )
         continue
+      encoded ??= encode(this.current)
       // opaque slots (kind 3) only track JS dependency graphs in core, and native
       // value slots reject kind transitions with PEACH_E_SCHEMA (status 4), e.g. a
       // variable-length number[] crossing length 4 (RGBA tuple shape).
@@ -1218,8 +1224,9 @@ export class Value<T> {
       let list = records.get(attachment.backend)
       if (!list) records.set(attachment.backend, (list = []))
       list.push(valueRecord(attachment.id, encoded))
+      attachment.sent = this.current
     }
-    if (this.listeners.size) changed.add(this)
+    if (this.listeners.size && (moved || !this.compute)) changed.add(this)
   }
   collectKernelDependents(into: Set<Value<unknown>>): void {
     for (const dependent of this.kernelDependents) {

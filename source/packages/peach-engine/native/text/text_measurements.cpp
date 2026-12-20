@@ -68,7 +68,7 @@ double TextWidthCache::measure(const std::u16string& style, const std::u16string
   const auto before = misses();
   const auto width = shape(text);
   if (misses() != before) return width;
-  if (widths_.size() >= 8192) for (size_t i = 0; i < 4096; ++i) {
+  if (widths_.size() >= 8192) for (size_t i = 0; i < 4096 && !order_.empty(); ++i) {
     widths_.erase(order_.front()); order_.pop_front();
   }
   widths_.emplace(key, width); order_.push_back(key);
@@ -79,8 +79,7 @@ std::u16string headCandidate(const std::u16string& suffix, const std::u16string&
 std::u16string middleCandidate(const std::u16string& text, int start, int end, const std::u16string& token) {
   const auto prefix = trimEnd(text.substr(0, std::min<size_t>(text.size(), std::max(0, start))));
   if (end <= 0) return prefix + token;
-  int64_t offset = static_cast<int64_t>(text.size()) - end;
-  if (offset < 0) offset = std::max<int64_t>(0, text.size() + offset);
+  const size_t offset = static_cast<size_t>(std::max<int64_t>(0, static_cast<int64_t>(text.size()) - end));
   const auto suffix = trimStart(text.substr(offset));
   return prefix + token + suffix;
 }
@@ -98,9 +97,10 @@ TailTruncation truncateTail(const std::u16string& text, double maximum, const Te
     return value == text && untruncated ? *untruncated : value.empty() ? 0 : shape(value);
   };
   const auto full = measure(text);
-  if (full <= maximum) return {true, full, {}};
+  if (!std::isfinite(maximum) || !std::isfinite(full) || full <= maximum) return {true, full, {}};
   const auto token = measure(u"\u2026");
   const auto parts = segment(text);
+  if (parts.empty()) return {true, full, {}};
   const auto prefixOf = [&](size_t count) { return trimEnd(join(parts, count)); };
   std::map<size_t, TailTruncation> exacts;
   const auto exact = [&](size_t count) {
@@ -119,9 +119,10 @@ TailTruncation truncateTail(const std::u16string& text, double maximum, const Te
   int64_t low = 1, high = static_cast<int64_t>(parts.size()) - 1;
   size_t count = 0;
   const double target = maximum - token;
-  if (full > 0 && target > 0 && high - low > 4) {
+  if (std::isfinite(full) && std::isfinite(target) && full > 0 && target > 0 && high - low > 4) {
+    const double ratio = std::clamp(target / full, 0.0, 1.0);
     const int64_t est = std::clamp<int64_t>(
-        static_cast<int64_t>(std::llround(static_cast<double>(parts.size()) * (target / full))),
+        static_cast<int64_t>(std::llround(static_cast<double>(parts.size()) * ratio)),
         low, high);
     if (measure(prefixOf(static_cast<size_t>(est))) + token <= maximum) {
       count = static_cast<size_t>(est);
@@ -160,11 +161,11 @@ TailTruncation truncateTail(const std::u16string& text, double maximum, const Te
 std::u16string ellipsizeText(const std::u16string& text, double maximum, const std::string& mode,
     bool even, const TextWidth& shape, std::optional<double> untruncated, size_t hint,
     bool knownOverflow) {
-  if (mode == "clip") return text;
+  if (text.empty() || mode == "clip" || !std::isfinite(maximum)) return text;
   double full = 0;
   if (!knownOverflow) {
     full = untruncated ? *untruncated : shape(text);
-    if (full <= maximum) return text;
+    if (!std::isfinite(full) || full <= maximum) return text;
   } else if (untruncated) {
     full = *untruncated;
   }
@@ -181,9 +182,10 @@ std::u16string ellipsizeText(const std::u16string& text, double maximum, const s
   };
   if (mode == "head") {
     size_t low = 0, high = count, best = count;
-    if (full > 0 && maximum > 0 && high > 6) {
+    if (std::isfinite(full) && std::isfinite(maximum) && full > 0 && maximum > 0 && high > 6) {
+      const double ratio = std::clamp(maximum / full, 0.0, 1.0);
       const size_t keep = std::clamp<size_t>(
-          static_cast<size_t>(std::llround(static_cast<double>(count) * (maximum / full))),
+          static_cast<size_t>(std::llround(static_cast<double>(count) * ratio)),
           1, count - 1);
       const size_t est = count - keep;
       if (shape(headCandidate(text.substr(cut(est)), u"\u2026")) <= maximum) {
@@ -225,7 +227,8 @@ std::u16string ellipsizeText(const std::u16string& text, double maximum, const s
     const auto start = middleKeepStart(static_cast<int>(middle), even);
     const auto end = static_cast<int>(middle) - start;
     const size_t prefixEnd = cut(static_cast<size_t>(start));
-    const size_t suffixStart = cut(count - static_cast<size_t>(std::max(0, end)));
+    const size_t tailKeep = static_cast<size_t>(std::max(0, end));
+    const size_t suffixStart = cut(tailKeep <= count ? count - tailKeep : 0);
     return middleCandidate(text, static_cast<int>(prefixEnd),
                            static_cast<int>(text.size() - suffixStart), u"\u2026");
   };
@@ -240,9 +243,10 @@ std::u16string ellipsizeText(const std::u16string& text, double maximum, const s
       const size_t idx = it == boundaries.begin() ? 0 : static_cast<size_t>(it - boundaries.begin() - 1);
       est = std::clamp<int64_t>(static_cast<int64_t>(idx), 1, high - 1);
     }
-  } else if (full > 0 && maximum > 0 && high > 6) {
+  } else if (std::isfinite(full) && std::isfinite(maximum) && full > 0 && maximum > 0 && high > 6) {
+    const double ratio = std::clamp(maximum / full, 0.0, 1.0);
     est = std::clamp<int64_t>(
-        static_cast<int64_t>(std::llround(static_cast<double>(count) * (maximum / full))),
+        static_cast<int64_t>(std::llround(static_cast<double>(count) * ratio)),
         1, high - 1);
   }
   if (est >= low && est <= high && high - low > 4) {
@@ -283,22 +287,26 @@ std::u16string ellipsizeText(const std::u16string& text, double maximum, const s
   const auto start = middleKeepStart(static_cast<int>(best), even);
   const auto end = static_cast<int>(best) - start;
   const size_t prefixEnd = cut(static_cast<size_t>(start));
-  const size_t suffixStart = cut(count - static_cast<size_t>(std::max(0, end)));
+  const size_t tailKeep = static_cast<size_t>(std::max(0, end));
+  const size_t suffixStart = cut(tailKeep <= count ? count - tailKeep : 0);
   return middleCandidate(text, static_cast<int>(prefixEnd),
                          static_cast<int>(text.size() - suffixStart), u"\u2026");
 }
 double tighteningSpacingAt(const std::vector<std::u16string>& segments, size_t index, double tracking, double reduction) {
   const auto space = [&](size_t at) { return at < segments.size() && whitespace(segments[at]); };
-  if (index + 1 == segments.size() || (!space(index) && space(index + 1))) return 0;
+  if (segments.empty() || index + 1 >= segments.size() || (!space(index) && space(index + 1))) return 0;
   if (space(index)) return -reduction + tracking / 2;
   if (!space(index + 1) && space(index + 2)) return tracking * 1.5;
   return tracking;
 }
 TextTightening tightenText(const std::vector<std::u16string>& segments, double overflow, double limit) {
+  if (!std::isfinite(overflow) || !std::isfinite(limit) || overflow <= 0 || limit <= 0)
+    return {0, 0, 0};
   const double spaces = std::count_if(segments.begin(), segments.end(), whitespace);
   const double reduction = spaces > 0 ? std::min(limit, overflow / spaces) : 0;
   const double gaps = std::max(0.0, segments.size() - spaces - 1);
-  const double tracking = gaps > 0 ? -std::min(limit, (overflow - reduction * spaces) / gaps) : 0;
+  const double remainingOverflow = std::max(0.0, overflow - reduction * spaces);
+  const double tracking = gaps > 0 ? -std::min(limit, remainingOverflow / gaps) : 0;
   return {tracking, reduction, tighteningSpacingAt(segments, 0, tracking, reduction)};
 }
 }

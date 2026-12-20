@@ -13,9 +13,7 @@ class SdfDisplacementDraw {
 public:
     static void clearCache() { fieldCache().clear(); }
     static void disposeCache(SkSurface* parent) {
-        std::erase_if(fieldCache(), [parent](const CachedField& entry) {
-            return entry.parent == parent;
-        });
+        fieldCache().dispose(reinterpret_cast<uintptr_t>(parent));
     }
 
     SdfDisplacementDraw(SkSurface* parent, double width, double height, double dpr,
@@ -51,7 +49,7 @@ public:
         return canvas;
     }
 
-    bool draw(SkCanvas* canvas, const float* values) {
+    bool draw(SkCanvas* canvas, int slot, const float* values) {
         content_->getCanvas()->restore();
         float first[8], second[8];
         shape(values, first);
@@ -64,21 +62,8 @@ public:
         const auto compositor = sampledSdfWarpEffect();
         if (!compositor) return false;
         const float sigma = std::max(0.0f, values[12]) * dpr_;
-        const CachedField::Key key = {left_, top_, fieldW_, fieldH_, sigma, generated};
-        auto& cache = fieldCache();
-        sk_sp<SkShader> map;
-        auto found = std::find_if(cache.begin(), cache.end(), [&](const CachedField& entry) {
-            return entry.parent == parent_ && entry.key == key;
-        });
-        if (found != cache.end()) {
-            map = found->map;
-        } else {
-            map = SdfField::shader(parent_, fieldW_, fieldH_, generated.data(), left_, top_,
-                                   sigma, 1, SkTileMode::kClamp);
-            if (!map) return false;
-            if (cache.size() >= 8) cache.erase(cache.begin());
-            cache.push_back({parent_, key, map});
-        }
+        auto map = fieldCache().get(parent_, slot,
+                {left_, top_, fieldW_, fieldH_, sigma, generated, 1, SkTileMode::kClamp});
         SkPaint paint;
         const auto bounds = SkRect::MakeIWH(content_->width(), content_->height());
         auto source = peach_surface_snapshot::take(std::move(content_));
@@ -113,20 +98,8 @@ public:
     }
 
 private:
-    struct CachedField {
-        struct Key {
-            float left, top;
-            int width, height;
-            float sigma;
-            std::array<float, 18> generated;
-            bool operator==(const Key&) const = default;
-        };
-        SkSurface* parent;
-        Key key;
-        sk_sp<SkShader> map;
-    };
-    static std::vector<CachedField>& fieldCache() {
-        static std::vector<CachedField> cache;
+    static SdfFieldCache& fieldCache() {
+        static SdfFieldCache cache;
         return cache;
     }
     void shape(const float* input, float* output) const {

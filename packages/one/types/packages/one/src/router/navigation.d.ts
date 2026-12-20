@@ -107,7 +107,6 @@ export declare class Navigation {
     getStagedCard: () => {
         entry: Entry;
         source: Entry;
-        active: boolean;
         ready: boolean;
     } | undefined;
     subscribeStagedCard: (listener: () => void) => () => void;

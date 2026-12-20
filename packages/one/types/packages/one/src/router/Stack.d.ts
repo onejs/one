@@ -83,10 +83,7 @@ export declare function NavigatorScreenListeners({ screens }: {
 }): (import("react").JSX.Element | null)[];
 export declare const StackHostContext: import("react").Context<ComponentType<ScreenSet & {
     dismissTo(key: string, completedNatively: boolean): void;
-    stagedCard?: {
-        screen: ScreenEntry;
-        active: boolean;
-    };
+    stagedCard?: ScreenEntry;
     onNativeHandle?: NativeHandleCallback<UINavigationController>;
 }> | undefined>;
 export declare function layoutChildren(children: ReactNode, aliases?: ReadonlyMap<string, string>): {

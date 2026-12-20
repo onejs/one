@@ -17,7 +17,7 @@ import {
   androidModuleArchiveDirectory,
   buildAndroidKotlinSources,
 } from './native-sources'
-import { androidServiceLibraries } from './service-inputs'
+import { resolveAndroidServices } from './service-inputs'
 
 const args = process.argv.slice(2)
 const unsigned = args.includes('--unsigned')
@@ -111,7 +111,7 @@ if (peachActivity) {
   if (!oneActivity) archives.push(...(await androidEffectArchives()))
   if (oneActivity) archives.push(...(await androidCredentialArchives(false)))
   // a service library may need one an unlinked feature leaves out
-  const libraries = await androidServiceLibraries(
+  const { libraries } = await resolveAndroidServices(
     androidLinkedServices
       .filter((service) => linked[service.name])
       .map((service) => service.library),

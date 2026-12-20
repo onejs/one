@@ -50,11 +50,22 @@ function sameSource(a: string | Uint8Array | undefined, b: string | Uint8Array) 
   return typeof b === 'string' ? a === b : a instanceof Uint8Array && sameRecord(a, b)
 }
 
+let hostUpdatePending = false
+function notifyHosts() {
+  hostUpdatePending = false
+  for (const listener of hostListeners) listener()
+}
+
 function emit() {
   snapshot = [...stylesheets.values()]
     .flat()
     .sort((a, b) => (a.bucket ?? -1) - (b.bucket ?? -1))
-  for (const listener of hostListeners) listener()
+  // commits read the snapshot directly. let a module graph register all its sheets
+  // before asking idle hosts to restyle the mounted tree.
+  if (hostListeners.size && !hostUpdatePending) {
+    hostUpdatePending = true
+    queueMicrotask(notifyHosts)
+  }
   for (const listener of listeners) listener()
 }
 
