@@ -135,19 +135,19 @@ jobs:
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\one-bun" | Out-Null
           & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C "$env:RUNNER_TEMP\one-bun"
 
-      - name: Probe oxc workers sharing one Wasm module
+      - name: Bundle the starter with oxc on the main thread
         timeout-minutes: 12
         run: |
           $bun = "$env:RUNNER_TEMP\one-bun\bun.exe"
-          function probe($name, [string[]]$arguments) {
-            $out = "$env:RUNNER_TEMP\$name.log"
-            $p = Start-Process -FilePath $bun -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err"
-            if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; Write-Host "PROBE $name HUNG" } else { Write-Host "PROBE $name exit $($p.ExitCode)" }
-            Get-Content $out -Tail 12; Get-Content "$out.err" -Tail 6
-          }
-          probe own @('../.github/wasm-workers.ts', 'own')
-          probe shared @('../.github/wasm-workers.ts', 'shared')
-          probe serial @('-e', "require('node:os').availableParallelism = () => 1; await import('./packages/peach-engine/core-abi/windows/bundle.ts')", '--', '--project', 'examples/one-v3-starter', '--routes', 'routes', '--out', "$env:RUNNER_TEMP/starter-serial")
+          $file = 'packages/one-bundler/src/oxcWorker.ts'
+          (Get-Content $file -Raw).Replace("const limit = Math.min(4, availableParallelism() - 1)", "const limit = process.platform === 'win32' ? 0 : Math.min(4, availableParallelism() - 1)") | Set-Content $file -NoNewline
+          Select-String -Path $file -Pattern 'const limit'
+          $out = "$env:RUNNER_TEMP\serial.log"
+          $p = Start-Process -FilePath $bun -ArgumentList @('packages/peach-engine/core-abi/windows/bundle.ts', '--project', 'examples/one-v3-starter', '--routes', 'routes', '--out', "$env:RUNNER_TEMP\starter-serial") -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err"
+          if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id -Force; Write-Host "PROBE serial HUNG" } else { Write-Host "PROBE serial exit $($p.ExitCode)" }
+          Get-Content $out -Tail 15; Get-Content "$out.err" -Tail 15
+          Get-ChildItem -Recurse "$env:RUNNER_TEMP\starter-serial" -ErrorAction SilentlyContinue | Select-Object -First 15 | ForEach-Object { "$($_.Length) $($_.FullName)" }
+          git checkout -- $file
           exit 0
 
       - name: Probe the resolver
