@@ -149,20 +149,16 @@ jobs:
             if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; Write-Host "PROBE $name HUNG" } else { Write-Host "PROBE $name exit $($p.ExitCode)" }
             Get-Content $out -Tail 3; Get-Content "$out.err" | Select-String -Pattern 'panic|rror' | Select-Object -First 2
           }
-          Invoke-WebRequest https://github.com/oven-sh/bun/releases/download/canary/bun-windows-x64.zip -OutFile "$env:RUNNER_TEMP\canary.zip"
-          Expand-Archive "$env:RUNNER_TEMP\canary.zip" "$env:RUNNER_TEMP\canary"
-          $canary = (Get-ChildItem -Recurse "$env:RUNNER_TEMP\canary" -Filter bun.exe | Select-Object -First 1).FullName
-          & $canary --revision
-          & $pinned --revision
-          Invoke-WebRequest https://github.com/oven-sh/bun/releases/download/canary/bun-windows-x64-baseline.zip -OutFile "$env:RUNNER_TEMP\canary-baseline.zip"
-          Expand-Archive "$env:RUNNER_TEMP\canary-baseline.zip" "$env:RUNNER_TEMP\canary-baseline"
-          $baseline = (Get-ChildItem -Recurse "$env:RUNNER_TEMP\canary-baseline" -Filter bun.exe | Select-Object -First 1).FullName
-          Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name
+          $bins = @{}
+          foreach ($tag in 'bun-v1.4.5', 'bun-v1.5.0') {
+            Invoke-WebRequest "https://github.com/oven-sh/bun/releases/download/$tag/bun-windows-x64.zip" -OutFile "$env:RUNNER_TEMP\$tag.zip"
+            Expand-Archive "$env:RUNNER_TEMP\$tag.zip" "$env:RUNNER_TEMP\$tag"
+            $bins[$tag] = (Get-ChildItem -Recurse "$env:RUNNER_TEMP\$tag" -Filter bun.exe | Select-Object -First 1).FullName
+            & $bins[$tag] --revision
+          }
           foreach ($round in 1, 2) {
             probe "pinned-raw-$round" $pinned @('../.github/wasm-loop.ts', 'raw', $raw)
-            probe "canary-raw-$round" $canary @('../.github/wasm-loop.ts', 'raw', $raw)
-            probe "canary-baseline-raw-$round" $baseline @('../.github/wasm-loop.ts', 'raw', $raw)
-            probe "stock-raw-$round" $stock @('../.github/wasm-loop.ts', 'raw', $raw)
+            foreach ($tag in 'bun-v1.4.5', 'bun-v1.5.0') { probe "$tag-raw-$round" $bins[$tag] @('../.github/wasm-loop.ts', 'raw', $raw) }
           }
           exit 0
 
