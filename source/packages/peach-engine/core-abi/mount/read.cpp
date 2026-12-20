@@ -24,7 +24,7 @@ using namespace peach_core_impl;
 using namespace peach_scene;
 
 namespace {
-peach_mount_node readNode(peach_core* core, int slot, int parent) {
+peach_mount_node readNode(peach_core* core, int slot, int parent, bool hit) {
   const auto* i = core->table->integers(slot);
   const auto* d = core->table->doubles(slot);
   const auto& cold = core->cold[slot];
@@ -56,15 +56,15 @@ peach_mount_node readNode(peach_core* core, int slot, int parent) {
   node.scroll_x = d[kScrollX];
   node.scroll_y = d[kScrollY];
   node.clips = (i[kPaintBits] & kPaintClip) != 0;
-  node.hit = hitStyle(core, slot).mount;
+  if (hit) node.hit = hitStyle(core, slot).mount;
   node.interface_style = mountInterfaceStyle(core, slot, parent);
   node.text = cold.text.data();
   node.text_len = cold.text.size();
   return node;
 }
 void visitNode(peach_core* core, int slot, int parent, peach_mount_visit visit,
-               void* user, bool drawnScopes) {
-  auto node = readNode(core, slot, parent);
+               void* user, bool drawnScopes, bool hit) {
+  auto node = readNode(core, slot, parent, hit);
   const auto* i = core->table->integers(slot);
   const auto* d = core->table->doubles(slot);
   if (i[kFlags] & kTransform) {
@@ -102,11 +102,11 @@ void visitNode(peach_core* core, int slot, int parent, peach_mount_visit visit,
       siblings.push_back(sibling);
     std::stable_sort(siblings.begin(), siblings.end(),
         [&](int a, int b) { return zIndex(a) < zIndex(b); });
-    for (const int sibling : siblings) visitNode(core, sibling, slot, visit, user, drawnScopes);
+    for (const int sibling : siblings) visitNode(core, sibling, slot, visit, user, drawnScopes, hit);
     return;
   }
   for (int child = first; child >= 0; child = nextSibling(child))
-    visitNode(core, child, slot, visit, user, drawnScopes);
+    visitNode(core, child, slot, visit, user, drawnScopes, hit);
 }
 }
 
@@ -139,19 +139,19 @@ extern "C" peach_status peach_mount_next_frame(peach_core* core, peach_surface s
 }
 
 peach_status peach_core_impl::readMount(peach_core* core, peach_surface surface,
-    peach_mount_visit visit, void* user, bool drawnScopes) {
+    peach_mount_visit visit, void* user, bool drawnScopes, bool hit) {
   const SurfaceScope scope(core, surface);
   if (!scope || !visit) return PEACH_E_INVALID;
   if (core->active->transaction) return PEACH_E_STATE;
   settleLayout(core);
   if (core->active->root)
-    visitNode(core, slotOf(core, core->active->root), -1, visit, user, drawnScopes);
+    visitNode(core, slotOf(core, core->active->root), -1, visit, user, drawnScopes, hit);
   return PEACH_OK;
 }
 
 extern "C" peach_status peach_mount_read(peach_core* core, peach_surface surface,
                                          peach_mount_visit visit, void* user) {
-  return readMount(core, surface, visit, user, false);
+  return readMount(core, surface, visit, user, false, true);
 }
 
 extern "C" peach_node peach_mount_scroll_at(peach_core* core, peach_surface surface, double x, double y,
@@ -215,7 +215,7 @@ extern "C" peach_status peach_layers_node(peach_core* core, uint32_t layer, peac
   settleLayout(core);
   const int parent = layerParent(core, slot);
   const int mountParent = parent >= 0 && core->table->handle(parent) == core->active->container ? -1 : parent;
-  *out = readNode(core, slot, mountParent);
+  *out = readNode(core, slot, mountParent, true);
   const auto p = peach_paint::projectedPlacement(slot);
   out->frame.x += p.x;
   out->frame.y += p.y;

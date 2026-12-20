@@ -331,6 +331,7 @@ int material(const Record& r, const Environment& env, Writer& out, double corner
   input[48] = r.get(Field::BodyOpacity, 1);
   input[49] = r.get(Field::InteractionGlow, 0);
   input[peach_glass_input::kUIKitCoveredFlattening] = r.get(Field::CoveredFlattening, 0);
+  input[peach_glass_input::kUIKitDisableShadow] = Shadow{r.at(Field::Shadow)}.opacity(dark) == 0;
   const bool darkTint = dark && r.has(Field::MaterialTintDarkOpacity);
   const Field matrix = darkTint ? Field::MaterialTintDark : Field::MaterialTint;
   const Field matrixOpacity = darkTint ? Field::MaterialTintDarkOpacity : Field::MaterialTintOpacity;

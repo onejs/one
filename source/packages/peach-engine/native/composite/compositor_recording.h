@@ -75,7 +75,7 @@ void peach_rec_profile_record_native_tick(uint64_t frameNumber, double intervalM
                                           std::vector<std::string> presentedSurfaceIds,
                                           double canvaskitFlushes, double scrollSlotApplies,
                                           uint32_t demandBefore, uint32_t demandAfter, bool didPaint,
-                                          bool motionPending, uint32_t appProgress,
+                                          bool motionPending, bool idleAnimationTick, uint32_t appProgress,
                                           const std::array<double, 15>& scrollSlotHolds,
                                           double scrollSlotY, int gpuOutstanding,
                                           int frameStatus, int needsJsAt);

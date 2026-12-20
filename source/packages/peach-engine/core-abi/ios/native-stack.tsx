@@ -71,7 +71,7 @@ export function NativeStackView({
   descriptors,
   navigation,
 }: ComponentProps<typeof UpstreamStackView>) {
-  const { colors, fonts } = useTheme()
+  const { colors, fonts, dark } = useTheme()
   const screens = useMemo(
     () =>
       Object.fromEntries(
@@ -98,7 +98,12 @@ export function NativeStackView({
     <ReactNativeUIKitStack
       state={state}
       descriptors={screens}
-      appearance={{ colors, fonts, foreground: Color.foreground }}
+      appearance={{
+        colors,
+        fonts,
+        foreground: Color.foreground,
+        userInterfaceStyle: dark ? 'dark' : 'light',
+      }}
       chrome={chrome}
       dismiss={(count) =>
         navigation.dispatch({ ...StackActions.pop(count), target: state.key })

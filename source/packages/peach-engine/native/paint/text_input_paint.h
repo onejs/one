@@ -15,6 +15,11 @@ bool isField(int slot);
 int textFieldOwner(int paragraph);
 // a childless node of another kind that holds its own string paints it as a text leaf
 bool ownsString(int slot);
+struct ClearButton {
+  double font = 0, centerX = 0, centerY = 0, left = 0;
+  void (*paint)(SkCanvas*, double, double, double) = nullptr;
+};
+inline ClearButton (*clearButton)(int slot) = nullptr;
 // an android field's underline, between its background and its border
 void paintUnderline(SkCanvas* canvas, int slot, double x, double y, double w, double h,
                     double opacity);

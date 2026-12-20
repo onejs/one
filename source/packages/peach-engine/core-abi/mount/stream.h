@@ -43,6 +43,7 @@ void scrollNodeValues(peach_core* core, int slot, double node, std::vector<doubl
 void layersDestroy(peach_core* core);
 bool layersDrawsContent(peach_core* core, peach_node node);
 bool layersDrawsNode(peach_core* core, peach_node node);
+// hit fills each record's PEACH_MOUNT_HIT bits; a host that hit tests through the core leaves them 0
 peach_status readMount(peach_core* core, peach_surface surface, peach_mount_visit visit,
-    void* user, bool drawnScopes);
+    void* user, bool drawnScopes, bool hit);
 }

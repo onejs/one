@@ -276,6 +276,7 @@ struct Surface {
   peach_core_impl::Focus focus;
   bool hostScroll = false;
   bool hostCssScroll = false;
+  std::function<void(peach_node, double, double)> requestScroll;
   std::unordered_set<int32_t> inputPagers;
   void* inputPageHost = nullptr;
   bool (*readInputPage)(void*, peach_node, double&, double&) = nullptr;
@@ -333,6 +334,8 @@ struct peach_core {
   peach_nested_scroll_handler nestedHandler = nullptr;
   void* nestedUser = nullptr;
   peach::recognizers::CoreState recognizers;
+  // asked when geometry is read: where uikit placed a node a native container hosts (DomTree::hostPlacement)
+  std::function<bool(peach_node, double&, double&)> hostPlacement;
   peach_motion_presenter motionPresenter = nullptr;
   void* motionPresenterUser = nullptr;
   peach_property_motion_presenter propertyMotionPresenter = nullptr;

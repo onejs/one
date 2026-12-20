@@ -597,6 +597,7 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
   void (^_changed)(NSString*, NSString*, BOOL);
   PeachContainerEmit _emit;
   std::vector<StackRoute> _specRoutes;
+  UIUserInterfaceStyle _barStyle;
   BOOL _dirty;
   NSMutableArray<PeachRouteController*>* _presented;
   NSArray<PeachRouteController*>* _modals;
@@ -637,6 +638,8 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
     return;
   }
   _specRoutes = std::move(spec->routes);
+  _barStyle = spec->userInterfaceStyle == "dark" ? UIUserInterfaceStyleDark
+      : spec->userInterfaceStyle == "light" ? UIUserInterfaceStyleLight : UIUserInterfaceStyleUnspecified;
   _emit = emit;
   _changed = ^(NSString* key, NSString* event, BOOL closing) { emit(event, @{@"key": key, @"closing": @(closing)}); };
   _dirty = YES;
@@ -1399,7 +1402,7 @@ static const char kPeachAppliedHeaderAppearanceKey = 0;
 static const char kPeachAppliedBarTintKey = 0;
 
 static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem* item,
-                                  UINavigationController* navigation) {
+                                  UINavigationController* navigation, UIUserInterfaceStyle barStyle) {
   UINavigationBar* bar = navigation.navigationBar;
   // UINavigationBar.tintColor never returns nil; track authored tint to skip redundant tree walks.
   UIColor* nextTint = PeachRecordColor(route->colors.tint);
@@ -1411,6 +1414,7 @@ static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem*
   }
   const StackHeader header = PeachResolveStackHeader(route->cssCore, route->routeNode, route->header);
   const BOOL nativeDefaults = header.nativeDefaults;
+  if (bar.overrideUserInterfaceStyle != barStyle) bar.overrideUserInterfaceStyle = barStyle;
   if ([bar isKindOfClass:PeachNavigationBar.class]) {
     const BOOL hasBackground = route->colors.backgroundExplicit;
     const BOOL transparent = header.transparent.value_or(false) ||
@@ -1520,7 +1524,7 @@ static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem*
     UINavigationController* nav = route.modalNavigation ?: route.navigationController ?: _controller;
     if (nav && !route.headerHidden) {
       UINavigationItem* item = (route.contentController ?: route).navigationItem;
-      applyHeaderAppearance(route, item, nav);
+      applyHeaderAppearance(route, item, nav, _barStyle);
     }
   }
 }
@@ -1567,7 +1571,7 @@ static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem*
       route.headerScrollView = scroll;
     }
   }
-  if (!route.headerHidden) applyHeaderAppearance(route, item, navigation);
+  if (!route.headerHidden) applyHeaderAppearance(route, item, navigation, _barStyle);
   if (navigation.navigationBarHidden != route.headerHidden)
     [navigation setNavigationBarHidden:route.headerHidden animated:animated];
   const BOOL toolbarVisible = PeachToolbarVisible(screen);

@@ -261,7 +261,7 @@ async function packRuntime(
     )
     const pigz = Bun.which('pigz')
     if (pigz) {
-      const pigzArgs = ['-9']
+      const pigzArgs = ['-6']
       const cores = Number(process.env.TM_EXEC_CPU_CORES)
       if (Number.isInteger(cores) && cores > 0) pigzArgs.push('-p', String(cores))
       await new Promise<void>((resolveArchive, rejectArchive) => {
@@ -875,8 +875,10 @@ async function assembleCompilerPackage(
               ? 'ts'
               : 'js',
       jsx: 'automatic',
-      // sdk reachability reads the framework's forwarded callback names.
-      minify: !path.startsWith(frameworkSourceRoot),
+      // sdk reachability reads the framework's forwarded callback names. syntax minifying
+      // folds super() into a comma expression, where bun's class field lowering for react
+      // native apps (useDefineForClassFields off) initializes fields before super().
+      minifyIdentifiers: !path.startsWith(frameworkSourceRoot),
       minifyWhitespace: true,
       sourcemap: false,
       legalComments: isEngineSourcePath(sourcePath) ? 'none' : 'inline',

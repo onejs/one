@@ -937,19 +937,19 @@ void gaussianBlurMask(uint8_t* texels, int width, int height, double sigma) {
         sum += k == 0 ? weights[k] : 2 * weights[k];
     }
     weights[0] += 16384 - sum;
-    std::vector<uint8_t> line(std::max(width, height));
+    // zero padding keeps off-mask taps transparent without branching in the kernel.
     auto pass = [&](int count, int length, int step, int stride) {
+        std::vector<uint8_t> padded(length + 2 * radius);
+        auto* line = padded.data() + radius;
         for (int i = 0; i < count; i++) {
             uint8_t* base = texels + static_cast<size_t>(i) * stride;
+            for (int p = 0; p < length; p++) line[p] = base[static_cast<size_t>(p) * step];
             for (int p = 0; p < length; p++) {
-                int acc = weights[0] * base[static_cast<size_t>(p) * step];
-                for (int k = 1; k <= radius; k++) {
-                    if (p - k >= 0) acc += weights[k] * base[static_cast<size_t>(p - k) * step];
-                    if (p + k < length) acc += weights[k] * base[static_cast<size_t>(p + k) * step];
-                }
-                line[p] = static_cast<uint8_t>((acc + 8192) >> 14);
+                int acc = weights[0] * line[p];
+                for (int k = 1; k <= radius; k++)
+                    acc += weights[k] * (line[p - k] + line[p + k]);
+                base[static_cast<size_t>(p) * step] = static_cast<uint8_t>((acc + 8192) >> 14);
             }
-            for (int p = 0; p < length; p++) base[static_cast<size_t>(p) * step] = line[p];
         }
     };
     pass(height, width, 1, width);
@@ -1977,28 +1977,30 @@ EMSCRIPTEN_KEEPALIVE int peach_box_border(
             }
             return 0;
         }
-        // the same upstream method disables AA for joined colored quads.
-        paint.setAntiAlias(false);
-        const double top = widths[0] / dpr, right = widths[1] / dpr;
-        const double bottom = widths[2] / dpr, left = widths[3] / dpr;
-        const Point corners[4] = {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};
-        const Point inner[4] = {{x + left, y + top}, {x + w - right, y + top},
-                                 {x + w - right, y + h - bottom}, {x + left, y + h - bottom}};
-        int paths = 0;
-        for (int i = 0; i < 4; ++i) {
-            if (widths[i] <= 0 || sides[i].a == 0) continue;
-            const int next = (i + 1) % 4;
-            SkPathBuilder quad;
-            quad.moveTo(pt(corners[i].x, corners[i].y));
-            quad.lineTo(pt(inner[i].x, inner[i].y));
-            quad.lineTo(pt(inner[next].x, inner[next].y));
-            quad.lineTo(pt(corners[next].x, corners[next].y));
-            quad.close();
-            setColor(paint, sides[i].r, sides[i].g, sides[i].b, sides[i].a);
-            canvas->drawPath(quad.detach(), paint);
-            ++paths;
+        if (style == kSolid) {
+            // the same upstream method disables AA for joined colored quads.
+            paint.setAntiAlias(false);
+            const double top = widths[0] / dpr, right = widths[1] / dpr;
+            const double bottom = widths[2] / dpr, left = widths[3] / dpr;
+            const Point corners[4] = {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};
+            const Point inner[4] = {{x + left, y + top}, {x + w - right, y + top},
+                                     {x + w - right, y + h - bottom}, {x + left, y + h - bottom}};
+            int paths = 0;
+            for (int i = 0; i < 4; ++i) {
+                if (widths[i] <= 0 || sides[i].a == 0) continue;
+                const int next = (i + 1) % 4;
+                SkPathBuilder quad;
+                quad.moveTo(pt(corners[i].x, corners[i].y));
+                quad.lineTo(pt(inner[i].x, inner[i].y));
+                quad.lineTo(pt(inner[next].x, inner[next].y));
+                quad.lineTo(pt(corners[next].x, corners[next].y));
+                quad.close();
+                setColor(paint, sides[i].r, sides[i].g, sides[i].b, sides[i].a);
+                canvas->drawPath(quad.detach(), paint);
+                ++paths;
+            }
+            return paths;
         }
-        return paths;
     }
     const bool allWidthsEqual =
             topW > 0 && topW == bottomW && topW == leftW && topW == rightW;
@@ -2057,18 +2059,18 @@ EMSCRIPTEN_KEEPALIVE int peach_box_border(
         paint.setAntiAlias(squircle >= 0 || !isRectCorners(radii));
         applyStrokePattern(paint, strokeW, style);
         const double inset = strokeW / 2;
+        const Radii strokeRadii = clampRadii(w - strokeW, h - strokeW,
+                                             {std::max(0.0, radii.tl - inset),
+                                              std::max(0.0, radii.tr - inset),
+                                              std::max(0.0, radii.br - inset),
+                                              std::max(0.0, radii.bl - inset)});
         if (squircle >= 0) {
-            canvas->drawPath(squirclePath(x + inset, y + inset, w - strokeW, h - strokeW,
-                                          clampRadii(w - strokeW, h - strokeW,
-                                                     {std::max(0.0, tl - inset),
-                                                      std::max(0.0, tr - inset),
-                                                      std::max(0.0, br - inset),
-                                                      std::max(0.0, bl - inset)}),
-                                          squircle),
-                             paint);
+            canvas->drawPath(
+                squirclePath(x + inset, y + inset, w - strokeW, h - strokeW, strokeRadii, squircle),
+                paint);
             return 1;
         }
-        return drawBox(canvas, paint, x + inset, y + inset, w - strokeW, h - strokeW, radii,
+        return drawBox(canvas, paint, x + inset, y + inset, w - strokeW, h - strokeW, strokeRadii,
                        squircle);
     }
     if (perSideFill) {

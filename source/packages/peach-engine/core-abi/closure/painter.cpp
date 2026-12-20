@@ -76,6 +76,7 @@
 #include "../../native/text/paragraph_shaper.h"
 #include "include/ports/SkFontMgr_android_ndk.h"
 #include "include/ports/SkFontScanner_FreeType.h"
+#include <future>
 #endif
 #if defined(SK_BUILD_FOR_IOS) || defined(SK_BUILD_FOR_MAC)
 #include "include/ports/SkFontMgr_mac_ct.h"
@@ -719,8 +720,20 @@ namespace peach_core_impl {
 #if defined(__ANDROID__)
 static peach_text::ShapeAndPlaceParagraph shapeAndPlaceSkia;
 
+namespace {
+const std::shared_future<sk_sp<SkFontMgr>>& androidFontsScan() {
+  static const auto scan = std::async(std::launch::async, [] {
+    return SkFontMgr_New_AndroidNDK(true, SkFontScanner_Make_FreeType());
+  }).share();
+  return scan;
+}
+}  // namespace
+
+void prepareAndroidFonts() { androidFontsScan(); }
+sk_sp<SkFontMgr> androidFonts() { return androidFontsScan().get(); }
+
 void painterUseAndroidFonts(peach_core* core) {
-  core->painter->platformFonts = SkFontMgr_New_AndroidNDK(true, SkFontScanner_Make_FreeType());
+  core->painter->platformFonts = androidFonts();
   core->painter->shapeAndPlace = shapeAndPlaceSkia;
   updateFonts(core);
 }

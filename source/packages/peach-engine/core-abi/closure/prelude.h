@@ -19,11 +19,3 @@ static inline int sk_asan_address_is_poisoned(void const volatile*) { return 0; 
 #define YG_EXPORT
 #endif
 
-// this target is a local executable, with no hosted origin or licensing surface.
-#define PEACH_SITE_GATE_H_
-namespace peach_site {
-inline float unit() { return 1; }
-inline int open(const char*, size_t) { return 1; }
-inline void constrainLayout(float&, float&) {}
-inline double frameScale(double dpr) { return dpr; }
-}

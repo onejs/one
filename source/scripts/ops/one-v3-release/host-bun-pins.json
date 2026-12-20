@@ -5,6 +5,12 @@
     "archive": "30f2c355a34a1b93c806260c120df32b65e24c103f7fdee703e290d8d24e5bcf",
     "binary": "7c1ddf0220476e5551dc76183930cbb9d008c0f6ff9b114100e88d606f462718"
   },
+  "bun-darwin-x64": {
+    "directory": "darwin-x64-release",
+    "fork": "4b28a22ba21422dc2c3d6e2174be0e4fb9cd6d33",
+    "archive": "47a8b36027439c423745a9c0a84c7705d443184f4776b14c9ff8266ebb20a8d3",
+    "binary": "1bf0f44bc1e92a2270e8c8483bd427d77a1edf6ee05a9e2be6206577f181c225"
+  },
   "bun-linux-x64": {
     "directory": "linux-release",
     "fork": "111dfb8c68fbf7a07556c89f9f367dcf81238851",

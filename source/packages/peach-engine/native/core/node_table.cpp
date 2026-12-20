@@ -2,6 +2,7 @@
 #include "one_surface.h"
 #include "tenant_counters.h"
 #include "node_kinds.h"
+#include "node_paint_state.h"
 #include "scene_slots.h"
 #include "scene_import.h"
 #include "scene_publish.h"
@@ -223,12 +224,7 @@ std::unique_ptr<NodeRecord> readRecord(SnapshotReader& in) {
   }
   record->values = in.value<decltype(record->values)>();
   record->extendedValuesDirty = true;
-  if (!std::isnan(record->values[kSelectionStart]) || !std::isnan(record->values[kSelectionEnd]) ||
-      record->values[kSelectionHandlesHidden] != 0 || !std::isnan(record->values[kTextFontScale]) ||
-      !std::isnan(record->values[kAccessibilityTextScale]) ||
-      !std::isnan(record->values[kAccessibilityBoldText])) {
-    anyPaintStateWrittenRef() = true;
-  }
+  if (peach_node_paint_state::hasAny(*record)) anyPaintStateWrittenRef() = true;
   if (!std::isnan(record->values[kSharedLayoutSlot])) anySharedLayoutSlotWrittenRef() = true;
   record->scalarBits = in.value<uint32_t>();
   if (in.value<bool>()) {

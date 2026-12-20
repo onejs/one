@@ -202,7 +202,7 @@ static void paintHandles(SkCanvas* canvas, double x, double y,
       canvas->clipRect(SkRect::MakeLTRB(x, y, x + p[17], y + p[18]), SkClipOp::kIntersect, false);
     }
     knob.setColor4f({static_cast<float>(r), static_cast<float>(g), static_cast<float>(b),
-                     static_cast<float>(a)});
+                     tinted ? 1.0f : static_cast<float>(a)});
     stem.setColor4f(knob.getColor4f());
     canvas->drawLine(hx, y + p[10] + inset, hx, y + p[10] + p[12] - inset, stem);
     if (p[13]) drawKnob(x + p[14], y + p[15]);
@@ -288,7 +288,8 @@ void prepareSelection(int slot, const double* paragraph, double* out) {
   const std::string family = t[kTOutHasFontFamily]
       ? std::string(reinterpret_cast<const char*>(peach_text_family_ptr(slot)), t[kTOutFontFamilyLen]) : "";
   const bool swift = policyTrue(policyStyle(slot, "_swiftUIText"));
-  const bool field = policyTrue(policyStyle(slot, "_fieldLine"));
+  const bool field = (fieldOwner == slot && !props.get("multiline").truthy()) ||
+      policyTrue(policyStyle(slot, "_fieldLine"));
   const bool readonly = ios && swift;
   const auto& registry = fontRegistry();
   const double fontSize = t[kTOutFontSize];

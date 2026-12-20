@@ -461,10 +461,15 @@ const peach_paint::PaintValue& select_authored_image(const peach_paint::PaintVal
   if (source.kind != kArray) return source;
   if (source.elements.size() == 1) return source.elements.front();
   const PaintValue* best = nullptr;
-  const double target = width * height * scale * scale;
+  const PaintValue* fallback = nullptr;
+  const bool hasTarget = width > 0 && height > 0 && scale > 0 &&
+      std::isfinite(width) && std::isfinite(height) && std::isfinite(scale);
+  const double target = hasTarget ? width * height * scale * scale : 0;
   double error = INFINITY;
   for (const auto& candidate : source.elements) {
     if (candidate.kind != kObject) continue;
+    if (!fallback) fallback = &candidate;
+    if (!hasTarget) continue;
     const auto& w = candidate.get("width");
     const auto& h = candidate.get("height");
     const auto& density = candidate.get("scale");
@@ -477,7 +482,7 @@ const peach_paint::PaintValue& select_authored_image(const peach_paint::PaintVal
     if (fit < error) { error = fit; best = &candidate; }
   }
   static const PaintValue empty;
-  return best ? *best : empty;
+  return best ? *best : fallback ? *fallback : empty;
 }
 
 struct WebViewFrameKey {
@@ -1316,6 +1321,9 @@ EMSCRIPTEN_KEEPALIVE int peach_image_load_paint(int tag, int slot, int flags) {
 #ifdef PEACH_GUEST
   return 0;
 #else
+  // a cold image has no cache key for node_draw to stamp. the paint already
+  // reached it, even if a moving viewport still clips its layout frame.
+  if ((flags & 8) && !recording && cache().in_paint()) cache().node_mark(id, -1);
   return host_bound();
 #endif
 }

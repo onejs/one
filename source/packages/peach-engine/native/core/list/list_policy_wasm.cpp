@@ -192,6 +192,7 @@ void browserSample(BrowserList* list, bool frame) {
         (range.first == list->plan[1] && range.end == list->plan[2])) return;
     list->plan[1] = range.first;
     list->plan[2] = range.end;
+    list->plan[3] = 0;
   } else {
     const auto& rows = plan.rows ? *plan.rows : plan.urgent;
     list->plan = {list->revision, range.first, range.end, uint32_t(urgent), uint32_t(rows.size())};
@@ -361,17 +362,16 @@ EMSCRIPTEN_KEEPALIVE void peach_list_viewability_reset(Viewability* state) {
 EMSCRIPTEN_KEEPALIVE int peach_list_viewability_compute(peach::list::Policy* policy, double offset,
     double viewport, int area, double threshold, int first, int last) {
   std::vector<int> indices;
-  if (last < policy->count()) {
-    bool seen = false;
-    for (int index = std::max(0, first); index <= last; ++index) {
-      const double top = std::floor(policy->offset(index) - offset);
-      const double bottom = std::floor(top + policy->length(index));
-      if (top < viewport && bottom > 0) {
-        seen = true;
-        if (peach::list::viewable(policy->offset(index), policy->length(index), offset, viewport, area != 0, threshold))
-          indices.push_back(index);
-      } else if (seen) break;
-    }
+  const int end = std::min(last, policy->count() - 1);
+  bool seen = false;
+  for (int index = std::max(0, first); index <= end; ++index) {
+    const double top = std::floor(policy->offset(index) - offset);
+    const double bottom = std::floor(top + policy->length(index));
+    if (top < viewport && bottom > 0) {
+      seen = true;
+      if (peach::list::viewable(policy->offset(index), policy->length(index), offset, viewport, area != 0, threshold))
+        indices.push_back(index);
+    } else if (seen) break;
   }
   auto* out = result(1 + indices.size());
   *out++ = indices.size();

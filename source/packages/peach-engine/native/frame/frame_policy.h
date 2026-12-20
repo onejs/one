@@ -147,7 +147,11 @@ public:
     return (after(expected, now) + 1) * 2 + removed;
   }
   bool yield(double now) const {
-    return now >= deadline || (!heap.empty() && heap.front().id != current);
+    if (now >= deadline) return true;
+    const Task running{current, expires, priority, false};
+    for (const auto& task : heap)
+      if (task.live && task.id != current && precedes(task, running)) return true;
+    return false;
   }
   int level() const { return priority; }
 };

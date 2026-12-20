@@ -396,6 +396,25 @@ PaintValue resolveScalarOrNested(
       }
       return makeStringPaint(var->utf8(), slot);
     }
+    if (fieldHash == paintField("boxShadow")) {
+      PaintValue shadowObj;
+      shadowObj.kind = kObject;
+      shadowObj.slot = slot;
+      for (const auto& f : value.fields) {
+        const std::string innerName = peach::utf8(f.key);
+        const uint32_t innerHash = f.fieldHash ? f.fieldHash : paintField(innerName.c_str());
+        bool innerDyn = false;
+        PaintValue innerVal = resolveScalarOrNested(
+            f.value, innerName, innerHash, innerHash == paintField("color"), slot, innerDyn,
+            outIsAnimated, animatedHandles, animatedFields, depth + 1);
+        PaintValue keyStr;
+        keyStr.kind = kString;
+        keyStr.text = innerName;
+        shadowObj.elements.push_back(std::move(keyStr));
+        shadowObj.members.emplace(innerHash, std::move(innerVal));
+      }
+      return shadowObj;
+    }
     return value.toPaintValue(slot, depth + 1);
   }
 

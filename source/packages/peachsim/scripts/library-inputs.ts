@@ -23,6 +23,7 @@ import {
   dirname,
   isAbsolute,
   join,
+  parse,
   relative,
   resolve,
   sep,
@@ -419,10 +420,9 @@ function directoryInventory(
   const dependencyRoot = basename(path) === 'node_modules'
   const siblings = readdirSync(path, { withFileTypes: true })
   const sourceStem = (name: string) =>
-    name
-      .normalize('NFC')
+    parse(name)
+      .name.normalize('NFC')
       .toLowerCase()
-      .replace(/\.[^.]+$/, '')
       .replace(/\.(?:ios|android|native|web)$/, '')
   // a workspace package reached through its node_modules link is the same
   // directory as the package itself, so it takes the package's inventory rules.
@@ -460,10 +460,6 @@ function directoryInventory(
             // the files actually imported are fingerprinted by content.
             (repositoryPath === 'packages/peach-compat/src/generated' &&
               (entry.isFile() || entry.isDirectory())) ||
-            // the native producer writes this C++ header into its checkout.
-            (repositoryPath === 'packages/peach-engine/scripts' &&
-              entry.isFile() &&
-              entry.name === 'site-seed.h') ||
             // content-named cli companions accumulate differently per checkout;
             // the one a build loads is recorded as an input by content.
             (repositoryPath === 'public/sootsim/node' &&

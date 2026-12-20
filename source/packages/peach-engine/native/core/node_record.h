@@ -197,6 +197,7 @@ struct NodeRecord {
   uint32_t scalarBits = 0;
   int8_t retainedBase = -1;
   bool extendedValuesDirty = false;
+  bool fabricPlacedRemotely = false;
   uint8_t surfaceChangeFlags = 0;
   uint8_t geometryRecent = 0;
   uint8_t styleFamilyReady = 0, styleFamilyPresent = 0, styleFamilySampled = 0;
@@ -263,6 +264,7 @@ struct NodeRecord {
     textChildren = 0;
     scalarBits = 0;
     retainedBase = -1;
+    fabricPlacedRemotely = false;
     surfaceChangeFlags = 0;
     geometryRecent = 0;
     styleFamilyReady = 0;
@@ -429,7 +431,7 @@ struct NodeRecord {
         break;
       case RecordStorage::text: return false;
     }
-    if ((column >= kSelectionStart && column <= kSelectionHandlesHidden) ||
+    if ((column >= kSelectionStart && column <= kSelectionTrailingHandleClipped) ||
         (column >= kTextFontScale && column <= kAccessibilityBoldText)) {
       anyPaintStateWrittenRef() = true;
     } else if (column == kSharedLayoutSlot) {

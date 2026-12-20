@@ -37,6 +37,7 @@ const LISTEN = 2048
 const STATE = 4096
 const RESIDENT_CLASS = 8192
 const TEXT_REFERENCE = 0xfffffffe
+const SHARED_TEXT_MIN_LENGTH = 48
 
 const svgAttributes = Object.fromEntries(
   'clipPath clipRule fillRule stopColor stopOpacity strokeLinecap strokeLinejoin strokeMiterlimit strokeWidth strokeDasharray strokeDashoffset fillOpacity strokeOpacity maskType transformOrigin'
@@ -172,7 +173,7 @@ export class CssRecords {
     this.align()
     // resource URLs may already be encoded in an attribute, but commands need an aligned offset.
     const text = typeof bytes === 'string'
-    if (text && bytes.length >= 256 && this.strings.size) {
+    if (text && bytes.length >= SHARED_TEXT_MIN_LENGTH && this.strings.size) {
       const previous = this.strings.get(bytes)
       if (previous) return this.copyText(previous)
     }
@@ -214,7 +215,8 @@ export class CssRecords {
       this.word(0xffffffff)
       return
     }
-    const previous = value.length >= 256 ? this.strings.get(value) : undefined
+    const share = value.length >= SHARED_TEXT_MIN_LENGTH
+    const previous = share ? this.strings.get(value) : undefined
     if (previous) {
       if ((this.sharedText ??= this.core?.extension('css-commit-text-v1') === 1)) {
         this.word(TEXT_REFERENCE)
@@ -231,7 +233,7 @@ export class CssRecords {
     const length = writeUtf8(value, this.bytes, start)
     this.view.setUint32(lengthAt, length, true)
     this.offset = start + length
-    if (value.length >= 256) this.strings.set(value, { start, length })
+    if (share) this.strings.set(value, { start, length })
   }
 
   svgPlacement(reference: number, parent: number, order: number) {

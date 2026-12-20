@@ -101,7 +101,7 @@ bool holdsPortal(int32_t slot);
 bool measureDetached(int32_t slot);
 bool layoutRasterRoot(uint64_t root, double width, double height, double scale,
                       const peach_text::TextMeasureEnvironment& environment);
-void layoutMeasuredHost(uint64_t host, double width, double height);
+bool layoutMeasuredHost(uint64_t host, double width, double height);
 #if !defined(PEACH_GUEST) && !defined(PEACH_STANDALONE_CORE)
 void layoutImportedHost(uint64_t host, const peach_device& device, double fontManager, int textFlags);
 void layoutImportedUIKitHosts(uint64_t window);
@@ -182,6 +182,11 @@ const peach_block::InlineRect* replacedContent(int32_t slot);
 bool inBlockFlow(int32_t slot);
 bool inlineElided(int32_t slot);
 bool establishesBlockFlow(int32_t slot);
+// a css box that starts its own lines: a block-level box or a flex or grid item, unlike
+// an inline-level box, whose content stays in its parent's lines
+bool blockLevel(int32_t slot);
+// a css inline-level box: inline, inline-block, inline-grid or inline-table outside a flex or grid
+bool inlineLevel(int32_t slot);
 bool stopsTextDecoration(int32_t slot);
 // an inline box or text run's rectangles on each line, relative to its frame
 const std::vector<peach_block::InlineRect>* inlineFragments(int32_t slot);

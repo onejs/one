@@ -61,9 +61,6 @@ export function installedXcodeDeveloperDir(build: string) {
 export const pinnedOracleDeveloperDir = () =>
   installedXcodeDeveloperDir(PINNED_ORACLE_BUILD)
 
-// the same lookup for a shell on another mac
-export const PINNED_ORACLE_DEVELOPER_DIR_SHELL = `"$(dirname "$(grep -l '<string>${PINNED_ORACLE_BUILD}</string>' /Applications/Xcode*.app/Contents/version.plist | head -1)")/Developer"`
-
 // a linux peach leg runs no xcode
 export function selectPinnedOracleXcode() {
   if (process.platform === 'darwin')

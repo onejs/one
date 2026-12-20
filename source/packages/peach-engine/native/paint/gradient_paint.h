@@ -450,7 +450,10 @@ struct Background {
       canvas->save(); clip(nullptr);
       SkPaint paint;
       paint.setAntiAlias(false);
-      const int steps = std::max(48, std::min(256, int(std::ceil((vertical ? h : w) * 2))));
+      const double extent = vertical ? h : w;
+      const int steps = std::isfinite(extent)
+          ? int(std::clamp(std::ceil(extent * 2.0), 48.0, 256.0))
+          : 48;
       const double start = vertical ? s.startY : s.startX;
       const double denom = (vertical ? s.endY : s.endX) - start;
       for (int i = 0; i < steps; ++i) {

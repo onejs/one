@@ -1395,7 +1395,11 @@ int inputHit(void* user, int root, double x, double y) {
 }
 // the scroll gesture measures points per millisecond
 void inputScrolled(void* user, int slot, double x, double y, double vx, double vy, double time, peach_scroll_source source) {
-  scrolled(static_cast<peach_core*>(user), slot, x, y, vx * 1000, vy * 1000, time, source);
+  auto* core = static_cast<peach_core*>(user);
+  scrolled(core, slot, x, y, vx * 1000, vy * 1000, time, source);
+  // native scroll views own their offset between mounts, including during selection autoscroll
+  if (core->active->requestScroll && core->table->slot(slot).kind == PEACH_NODE_SCROLL)
+    core->active->requestScroll(handleOf(core, slot), x, y);
 }
 void inputTouched(void* user, int slot, peach_touch_phase phase, uint32_t pointer, double x, double y,
     double localX, double localY, double time) {

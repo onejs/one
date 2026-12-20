@@ -455,7 +455,7 @@ UIKitPack packUIKit(const double* v, double x, double y, double w, double h, con
               : sidebar ? 1.0
                         : 0.0,
               sidebar ? 0.0 : 8.0, (shadowRadius * kept > 0 ? (1.0 / (shadowRadius * kept)) : 1e30),
-              (keyboard || sidebar || clear ? 0.0
+              (keyboard || sidebar || clear || v[kUIKitDisableShadow] ? 0.0
                                             : (0.04 + ((dark ? 0.56 : 0.36) * t)) * appearance * kept),
               0.0, 0.0, 0.0, ((clear ? 0.1 : 0.3) * appearance)});
         if (keyboard || clear)

@@ -67,8 +67,14 @@ export function admittedMacBuilderSlot(
 
 // core count granted by the active window or agent-shell budget, capped by host parallelism.
 export function admittedCores(fallbackCap = 16): number {
-  const granted = windowAdmission()?.cores ?? Number(process.env.TM_EXEC_CPU_CORES)
+  const admission = windowAdmission()
   const host = Math.max(1, availableParallelism())
+  if (admission) {
+    if (Number.isInteger(admission.cores) && admission.cores! > 0)
+      return Math.min(admission.cores!, host)
+    return Math.min(fallbackCap, host)
+  }
+  const granted = Number(process.env.TM_EXEC_CPU_CORES)
   if (Number.isInteger(granted) && granted > 0) return Math.min(granted, host)
   return Math.min(fallbackCap, host)
 }

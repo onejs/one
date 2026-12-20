@@ -198,6 +198,12 @@ peach_rect peach_core_impl::projectNodeBox(const DomTree& tree, int slot, peach_
       ox += d[kTranslateX];
       oy += d[kTranslateY];
     }
+    // a native container's cell places this box, so the host's frame ends the walk
+    if (double hostX, hostY; stop < 0 && tree.hostPlacement(at, hostX, hostY)) {
+      ox += hostX;
+      oy += hostY;
+      break;
+    }
     ox += d[flags & kPresentedBox ? kPresentedX : kX];
     oy += d[flags & kPresentedBox ? kPresentedY : kY];
     const int projected = peach_paint::cssPaintParent(at);

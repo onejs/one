@@ -198,6 +198,7 @@ void addCover(const Walk& walk, int slot, double childX, double childY) {
 // draws in, in its own points; -1 when it samples further than its programs
 // bound, and -2 when it reads no backdrop
 double readerReach(int slot) {
+    if (doubles(slot)[kOpacity] <= 0) return -2;
     const int bits = ints(slot)[kPaintBits];
     if (bits & (kPaintBlendLayer | kPaintMixBlend | kPaintMaskSamplesBackdrop |
                 kPaintMaskSeedsBackdrop)) return -1;

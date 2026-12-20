@@ -129,6 +129,8 @@ bool listOverflowAnchor(int slot);
 double listProgress(int slot, uint64_t value);
 bool beforeLayout();
 bool afterLayoutPass();
+bool hasDirtyMeasuredHost();
+bool layoutMeasuredHosts();
 void finishLayoutPass(std::span<const peach_node> frames);
 
 void setError(const char* message);

@@ -1406,10 +1406,11 @@ class Layout {
       double width = s.replaced ? replaced.width : widthLength(node, s, s.width, extraX, cbWidth, cbHeight, availableWidth);
       double height = s.replaced ? replaced.height : contentLength(s.height, s.contentBox, extraY, cbHeight);
       const bool hasRatio = !s.replaced && s.aspectRatio > 0;
+      const bool hasInsetHeight = verticalInsets && std::isfinite(cbHeight);
       const bool ratioWidth = hasRatio && std::isnan(width) &&
-          (!std::isnan(height) || (!horizontalInsets && verticalInsets));
+          (!std::isnan(height) || (!horizontalInsets && hasInsetHeight));
       const bool ratioHeight = hasRatio && std::isnan(height) && !ratioWidth;
-      if (std::isnan(height) && verticalInsets && !ratioHeight)
+      if (std::isnan(height) && hasInsetHeight && !ratioHeight)
         height = std::max(0.0, cbHeight - topInset - bottomInset - orZero(mt) - orZero(mb) - extraY);
       if (ratioWidth) width = widthFromRatio(s, p, b, clampHeight(s, p, b, cbHeight, height));
       const bool atomic = s.display == kAtomic || s.inlineAtomic;

@@ -221,6 +221,7 @@ struct NativeFrameObservation {
   uint32_t before;
   uint32_t after;
   bool painted;
+  bool idleAnimationTick;
   // peach_frame_app_progress as the frame began, and the retained scroll slot holds in it
   uint32_t appProgress;
   std::array<double, 15> scrollSlotHolds;
@@ -423,6 +424,7 @@ Value sampleToValue(const FramePhaseSample& s) {
     o.set("demandBefore", static_cast<double>(s.nativeObservation->before));
     o.set("demandAfter", static_cast<double>(s.nativeObservation->after));
     o.set("painted", s.nativeObservation->painted);
+    if (s.nativeObservation->idleAnimationTick) o.set("idleAnimationTick", true);
     o.set("appProgress", static_cast<double>(s.nativeObservation->appProgress));
     auto holds = Value::array();
     for (double held : s.nativeObservation->scrollSlotHolds) holds.items.push_back(held);
@@ -1408,7 +1410,7 @@ void peach_rec_profile_record_native_tick(
     double timeOriginMs, double presentedAtMs, double appTreeUpdates, double paints,
     double presentedSurfaces, int deferred, std::vector<std::string> presentedSurfaceIds,
     double canvaskitFlushes, double scrollSlotApplies,
-    uint32_t demandBefore, uint32_t demandAfter, bool didPaint, bool motionPending,
+    uint32_t demandBefore, uint32_t demandAfter, bool didPaint, bool motionPending, bool idleAnimationTick,
     uint32_t appProgress, const std::array<double, 15>& scrollSlotHolds, double scrollSlotY,
     int gpuOutstanding, int frameStatus, int needsJsAt) {
   auto& p = profileState();
@@ -1454,7 +1456,9 @@ void peach_rec_profile_record_native_tick(
   sample.frameToken = static_cast<double>(frameNumber);
   sample.nativeFrame = true;
   sample.nativeObservation =
-      NativeFrameObservation{demandBefore, demandAfter, didPaint, appProgress, scrollSlotHolds,
+      NativeFrameObservation{demandBefore, demandAfter, didPaint,
+                             idleAnimationTick && !inputDelta && !scrollSlotApplies && !paints && !flushes,
+                             appProgress, scrollSlotHolds,
                              scrollSlotApplies > 0.0 ? scrollSlotY : NAN, gpuOutstanding,
                              frameStatus, needsJsAt};
   sample.rafMs = rafMs;

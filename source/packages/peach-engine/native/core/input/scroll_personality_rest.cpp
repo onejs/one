@@ -49,15 +49,24 @@ double refresh_trigger_threshold(const ScrollPersonality& scroll, double viewpor
 }
 
 double overscaled_zoom(const ScrollPersonality& scroll, double raw_scale, double min_scale, double max_scale) {
+  if (!std::isfinite(min_scale) || min_scale <= 0) min_scale = 1;
+  if (!std::isfinite(max_scale) || max_scale < min_scale) max_scale = min_scale;
+  if (!std::isfinite(raw_scale) || raw_scale <= 0) return min_scale;
   if (scroll.android()) {
     return raw_scale < min_scale ? min_scale - ios_rubber_band(min_scale - raw_scale, min_scale * 0.5)
                                  : max_scale + ios_rubber_band(raw_scale - max_scale, max_scale * 0.5);
   }
-  return raw_scale < min_scale ? min_scale / (2 - raw_scale / min_scale) : max_scale * (2 - max_scale / raw_scale);
+  if (raw_scale < min_scale) {
+    const double denom = 2 - raw_scale / min_scale;
+    return denom > 0 ? min_scale / denom : min_scale;
+  }
+  return max_scale * (2 - max_scale / raw_scale);
 }
 
 double zoom_animation_duration_ms(const ScrollPersonality& scroll, double start_scale, double target_scale) {
   if (scroll.android()) return 300;
+  if (!(std::isfinite(start_scale) && start_scale > 0 && std::isfinite(target_scale) && target_scale > 0))
+    return 100;
   const double seconds = jmin(0.4, 0.1 + 0.3 * std::fabs(std::log(target_scale) - std::log(start_scale)));
   return static_cast<double>(static_cast<float>(seconds)) * 1000;
 }

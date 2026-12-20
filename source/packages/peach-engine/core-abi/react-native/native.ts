@@ -57,6 +57,8 @@ const direct: Record<string, () => unknown> = {
   DeviceEventEmitter: () => require('./native-events').DeviceEventEmitter,
   NativeModules: () => require('./native-registry').NativeModules,
   Networking: () => def(require('react-native/Libraries/Network/RCTNetworking')),
+  AssetRegistry: () =>
+    require('react-native/src/private/assets/AssetRegistry').AssetRegistry,
   LayoutAnimation: () =>
     def(require('react-native/Libraries/LayoutAnimation/LayoutAnimation')),
   Modal: () => def(require('react-native/Libraries/Modal/Modal')),

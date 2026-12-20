@@ -21,6 +21,12 @@
 #include <algorithm>
 #include <vector>
 #include <os/signpost.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include <memory>
+#include <string>
 #import "../apple/PeachUpdates.h"
 #ifndef PEACH_MAC_INITIAL_CONTENT_SIZE
 #define PEACH_MAC_INITIAL_CONTENT_SIZE NSMakeSize(960, 720)
@@ -604,6 +610,96 @@ static char kPendingHandoffsKey;
   return map;
 }
 @end
+
+// ONE_TEST_INPUT=<socket path> lets a test drive a window of this app without focusing it.
+// each line acts in one window, in top-left points, and answers `ok` or `error <reason>`:
+// `down|drag|up <window> <x> <y> [clicks]` hands the view under the press the mouse event
+// appkit would send it, `scroll <window> <x> <y> <dy> [dx]` a pixel wheel event, and
+// `action <window> <selector>` (copy:, selectAll:) goes up the window's responder chain
+static __weak NSView* testPressView;
+
+static NSString* runTestInput(NSString* line) {
+  NSArray<NSString*>* parts = [line componentsSeparatedByString:@" "];
+  if (parts.count < 3) return @"error usage";
+  NSWindow* window = [NSApp windowWithWindowNumber:parts[1].integerValue];
+  if (!window) return @"error no window";
+  NSString* verb = parts[0];
+  if ([verb isEqualToString:@"action"])
+    return [window.firstResponder tryToPerform:NSSelectorFromString(parts[2]) with:nil] ? @"ok" : @"error unhandled";
+  if (parts.count < 4) return @"error usage";
+  NSView* frame = window.contentView.superview ?: window.contentView;
+  const NSPoint point = NSMakePoint(parts[2].doubleValue, NSHeight(window.frame) - parts[3].doubleValue);
+  if ([verb isEqualToString:@"scroll"]) {
+    if (parts.count < 5) return @"error usage";
+    CGEventRef wheel = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitPixel, 2,
+        int32_t(parts[4].intValue), int32_t(parts.count > 5 ? parts[5].intValue : 0));
+    NSEvent* event = [NSEvent eventWithCGEvent:wheel];
+    CFRelease(wheel);
+    NSView* view = [frame hitTest:point];
+    if (!view) return @"error no view";
+    [view scrollWheel:event];
+    return @"ok";
+  }
+  const NSDictionary<NSString*, NSNumber*>* types = @{
+    @"down": @(NSEventTypeLeftMouseDown), @"drag": @(NSEventTypeLeftMouseDragged), @"up": @(NSEventTypeLeftMouseUp)};
+  NSNumber* type = types[verb];
+  if (!type) return @"error usage";
+  NSEvent* event = [NSEvent mouseEventWithType:(NSEventType)type.unsignedIntegerValue location:point
+      modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+      context:nil eventNumber:0 clickCount:parts.count > 4 ? parts[4].integerValue : 1
+      pressure:[verb isEqualToString:@"up"] ? 0 : 1];
+  if ([verb isEqualToString:@"down"]) testPressView = [frame hitTest:point];
+  NSView* view = testPressView;
+  if (!view) return @"error no press";
+  if ([verb isEqualToString:@"down"]) [view mouseDown:event];
+  else if ([verb isEqualToString:@"drag"]) [view mouseDragged:event];
+  else {
+    testPressView = nil;
+    [view mouseUp:event];
+  }
+  return @"ok";
+}
+
+static void startTestInput() {
+  const char* path = std::getenv("ONE_TEST_INPUT");
+  sockaddr_un address{};
+  if (!path || !*path || std::strlen(path) >= sizeof address.sun_path) return;
+  address.sun_family = AF_UNIX;
+  std::strcpy(address.sun_path, path);
+  // a stale socket from an earlier run, never another file at that path
+  struct stat existing{};
+  if (lstat(path, &existing) == 0 && S_ISSOCK(existing.st_mode)) unlink(path);
+  const int server = socket(AF_UNIX, SOCK_STREAM, 0);
+  if (server < 0 || bind(server, reinterpret_cast<sockaddr*>(&address), sizeof address) || listen(server, 4)) {
+    std::fprintf(stderr, "ONE_TEST_INPUT: cannot listen at %s\n", path);
+    if (server >= 0) close(server);
+    return;
+  }
+  static dispatch_source_t accepts;
+  accepts = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, server, 0, dispatch_get_main_queue());
+  dispatch_source_set_event_handler(accepts, ^{
+    const int client = accept(server, nullptr, nullptr);
+    if (client < 0) return;
+    auto pending = std::make_shared<std::string>();
+    __block dispatch_source_t reads = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, client, 0, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(reads, ^{
+      char chunk[4096];
+      const ssize_t count = read(client, chunk, sizeof chunk);
+      if (count <= 0) return dispatch_source_cancel(reads);
+      pending->append(chunk, size_t(count));
+      for (size_t end; (end = pending->find('\n')) != std::string::npos; pending->erase(0, end + 1)) {
+        const std::string reply = std::string(runTestInput(@(pending->substr(0, end).c_str())).UTF8String) + "\n";
+        if (write(client, reply.data(), reply.size()) < 0) return dispatch_source_cancel(reads);
+      }
+    });
+    dispatch_source_set_cancel_handler(reads, ^{
+      close(client);
+      reads = nil;
+    });
+    dispatch_resume(reads);
+  });
+  dispatch_resume(accepts);
+}
 
 @interface PeachMacApp : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation>
 @end
@@ -1337,6 +1433,7 @@ static char kPendingHandoffsKey;
   else if ([testAppearance isEqualToString:@"dark"])
     NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
   peachAppleStartUpdates();
+  startTestInput();
   [self startHost];
   [self scheduleDefaultMenus];
 }

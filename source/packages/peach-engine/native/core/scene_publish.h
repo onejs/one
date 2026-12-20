@@ -228,6 +228,7 @@ class ScenePublisher {
     uint64_t bitmap = 0, stacking = 0, hit = 0, scrollPosition = 0;
     uint64_t pictureVariants = 0, scroll = 0, modelScroll = 0, paintState = 0;
     uint64_t layoutPlacement = 0, controllerLayout = 0, guestView = 0, sharedLayout = 0;
+    uint64_t controllerAccessibility = 0;
     // the pixels per point its picture's shared images were sized for, 0 for none
     double pictureDensity = 0;
     // the width its guest bitmap was packed at, 0 for none

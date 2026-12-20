@@ -187,8 +187,13 @@ std::optional<double> timelineProgress(CssHost& host, int slot, const AnimationT
   if (host.integers(slot)[kFlags] & kDisplayContents) return {};
 
   double origin = 0;
-  for (int at = slot; at != source; at = parent(at))
+  int at = slot;
+  for (; at >= 0 && at != source; at = parent(at)) {
     origin += host.doubles(at)[kX + axis];
+    const int p = parent(at);
+    if (p >= 0 && p != source) origin -= host.doubles(p)[kScrollX + axis];
+  }
+  if (at < 0) return {};
   const int leading = horizontal ? 3 : 0, trailing = horizontal ? 1 : 2;
   const auto* border = viewport + kBorderWidths;
   const double port = viewport[kWidth + axis] - border[leading] - border[trailing];

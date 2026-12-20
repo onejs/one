@@ -94,6 +94,7 @@ export interface StackAppearance {
   fonts: { regular: { fontWeight: string }; bold: { fontWeight: string } }
   foreground(background: ColorValue): unknown
   largeTitleClassName?: string
+  userInterfaceStyle?: 'light' | 'dark'
 }
 
 type HeaderMetrics = {
@@ -693,7 +694,8 @@ export function UIKitStack({
   onGestureCancel,
   onDetentChange,
 }: Props) {
-  const { colors, fonts, foreground, largeTitleClassName } = appearance
+  const { colors, fonts, foreground, largeTitleClassName, userInterfaceStyle } =
+    appearance
   const { processColor, resolveImage } = useContext(BarAppearanceContext)
   const [zoomRevision, setZoomRevision] = useState(0)
   const [zoom] = useState(() => {
@@ -1310,7 +1312,10 @@ export function UIKitStack({
       })
     headerActions.current = actions
     container.current!.send(
-      new ContainerRecord(ContainerKind.stack).write(STACK, { routes: stackRoutes }),
+      new ContainerRecord(ContainerKind.stack).write(STACK, {
+        routes: stackRoutes,
+        userInterfaceStyle,
+      }),
     )
   }, [
     state,
@@ -1322,6 +1327,7 @@ export function UIKitStack({
     colors,
     fonts,
     largeTitleClassName,
+    userInterfaceStyle,
     frames,
     frameRevision,
     headers,

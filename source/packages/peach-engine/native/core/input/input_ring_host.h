@@ -18,7 +18,6 @@ inline constexpr int kStatusWokeTenantScroll = 2;
 inline constexpr int kStatusNeedsShellEffects = 4;
 inline constexpr int kStatusNeedsShellScrollFrame = 8;
 inline constexpr int kStatusForwardedDiscrete = 16;
-inline constexpr int kStatusTenantPointerIdle = 32;
 inline constexpr int kStatusNeedsSurfaceBind = 64;
 inline constexpr int kStatusRetryOnInboxSpace = 128;
 inline constexpr int kStatusOverflowAcks = 1024;
@@ -36,6 +35,7 @@ struct OverflowRecord {
 // drain shared-memory ring and spill-ordered overflow records for `handle`;
 // returns a bitmask of kStatus* flags.
 int drain(int handle, double now_ms, bool sample_mouse = false);
+void wake_pointer_commit();
 
 // enqueue a spill record fenced at the ring's current port_applied cursor.
 bool enqueue_overflow(int handle, int kind, double ack, const double* payload, size_t words);

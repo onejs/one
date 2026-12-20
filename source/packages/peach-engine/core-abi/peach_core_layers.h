@@ -51,7 +51,8 @@ typedef struct peach_layer_accessibility_revision {
 } peach_layer_accessibility_revision;
 typedef void (*peach_layers_accessibility_visit)(void* user, const peach_layer_accessibility_node* node);
 // visit a drawn scope's virtual elements in traversal order after a layer read.
-// bounds are clipped to the surface in layout units. real peer subtrees keep
+// bounds are in layout units, on android within the scope root's visible box and
+// elsewhere clipped to the surface. real peer subtrees keep
 // their own accessibility. a real peer root visits its drawn children.
 // an unchanged revision invokes no callback.
 peach_status peach_layers_accessibility(peach_core* core, peach_surface surface, peach_node root,

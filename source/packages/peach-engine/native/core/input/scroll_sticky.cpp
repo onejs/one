@@ -28,9 +28,9 @@ double sticky_translation(bool inverted, double scroll, double y, double height,
     const double start = y + height - viewport;
     if (start <= 0 || scroll <= start) return hidden;
     const double travel = scroll - start;
-    if (!has_next) return travel + hidden;
+    // ScrollViewStickyHeader only adds a stop beyond the bottom-edge stick point.
     const double collision = next_y - height - viewport;
-    return (collision > start ? minimum(travel, collision - start) : travel) + hidden;
+    return (has_next && collision > start ? minimum(travel, collision - start) : travel) + hidden;
   }
   const double travel = scroll - y;
   if (travel <= 0) return hidden;

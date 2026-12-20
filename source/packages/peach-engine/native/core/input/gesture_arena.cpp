@@ -2309,7 +2309,10 @@ void Arena::uikit_two_touch(Recognizer& r, const PointerEvent& event, Phase phas
       }
       r.start_distance += (r.start_distance > distance ? -kIosPinchSpan : kIosPinchSpan) / r.initial_scale;
     } else {
-      const float degrees = 5 + 5 * std::sqrt(std::min(std::fabs(distance - r.anchor_distance) / r.anchor_distance, 1.0));
+      const double ratio = r.anchor_distance > 0
+          ? std::min(std::fabs(distance - r.anchor_distance) / r.anchor_distance, 1.0)
+          : 1.0;
+      const float degrees = 5 + 5 * std::sqrt(ratio);
       const float hysteresis = degrees * static_cast<float>(std::numbers::pi / 180);
       if (std::fabs(r.initial_angle - angle) <= hysteresis) return;
       r.initial_angle += r.initial_angle > angle ? -hysteresis : hysteresis;
@@ -2323,7 +2326,7 @@ void Arena::uikit_two_touch(Recognizer& r, const PointerEvent& event, Phase phas
   r.focal_x = fx;
   r.focal_y = fy;
   if (pinch) {
-    if (dominant == 2) r.last_scale = distance / r.start_distance;
+    if (dominant == 2 && r.start_distance > 0) r.last_scale = distance / r.start_distance;
     else { r.start_distance = distance / r.last_scale; r.two_velocity = 0; }
     if (dt > 0) r.last_dt = dt;
     else if (dt == 0) dt = r.last_dt;

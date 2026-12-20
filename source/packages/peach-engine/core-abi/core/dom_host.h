@@ -32,6 +32,9 @@ class ClosureDomHost : public Host {
     return core_->cold[slot].layout();
   }
   bool isScrollContainer(int slot) const override { return peach_core_impl::isScrollContainer(core_, slot); }
+  bool hostPlacement(int slot, double& x, double& y) const override {
+    return core_->hostPlacement && core_->hostPlacement(handle(slot), x, y);
+  }
   bool inTransaction() const override { return core_->active->transaction != nullptr; }
   void requestFrame() override {
     const auto& services = core_->services;

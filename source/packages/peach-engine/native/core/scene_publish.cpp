@@ -728,6 +728,15 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
                        controllerLayout != nullptr))
         records.add(PEACH_SCENE_CONTROLLER_LAYOUT, handle, controllerLayout, layoutBytes);
     }
+    // the local UI worker answers accessibility queries for the guest.
+    if (emitGuestView && !source.publishImported) {
+      std::span<const uint8_t> ax;
+      if (node->controllerAppearance) ax = node->controllerAppearance->accessibility;
+      if ((!ax.empty() || (!create && entry.hasCold && coldEntries_[slot].controllerAccessibility)) &&
+          sendOptional(coldAt(slot).controllerAccessibility,
+                       ax.empty() ? 0 : hashPresent(ax.data(), ax.size()), !ax.empty()))
+        records.add(PEACH_SCENE_CONTROLLER_ACCESSIBILITY, handle, ax.data(), ax.size());
+    }
     // the compositor has no UIKit adoption table. send both ends of the
     // stacking relation on the view that actually paints the children.
     auto stackingHost = node->stacking.host;

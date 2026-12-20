@@ -1091,12 +1091,6 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_host_frame() {
     hosts.beginFrame();
 }
 
-// the site check (site_gate.h), called once a module loads with the license
-// a custom build carries; 1 when this page renders
-extern "C" EMSCRIPTEN_KEEPALIVE int peach_site_open(const char* license, int length) {
-    return peach_site::open(license, static_cast<size_t>(length));
-}
-
 
 // a retired node's host goes with it
 extern "C" void peach_host_retire(int slot) {

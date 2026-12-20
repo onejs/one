@@ -172,7 +172,7 @@ function compileReactNativeFlow(source: string, path: string): string {
   return code
 }
 
-function isLocalBuildCurrent(): boolean {
+export function isReactNativePressabilityCurrent(): boolean {
   try {
     const previous: unknown = JSON.parse(readFileSync(stamp, 'utf8'))
     if (
@@ -199,7 +199,7 @@ function isLocalBuildCurrent(): boolean {
 }
 
 export async function buildReactNativePressability(readOnly = false): Promise<void> {
-  if (isLocalBuildCurrent()) return
+  if (isReactNativePressabilityCurrent()) return
   if (readOnly) {
     process.exitCode = 3
     return
@@ -240,7 +240,7 @@ export async function buildReactNativePressability(readOnly = false): Promise<vo
         const stampTmp = `${stamp}.${randomUUID()}.tmp`
         writeFileSync(stampTmp, relocatedStamp)
         renameSync(stampTmp, stamp)
-        if (isLocalBuildCurrent()) {
+        if (isReactNativePressabilityCurrent()) {
           const now = new Date()
           try {
             utimesSync(hostFile, now, now)

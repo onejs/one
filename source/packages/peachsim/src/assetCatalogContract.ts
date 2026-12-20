@@ -1,6 +1,7 @@
 // the asset data exchanged by project hosts and the private renderer.
 export const SF_SYMBOL_METRICS_CATALOG_FILE = 'metrics-dict.bin.gz'
 export const SWIFT_RESOURCE_PATH = '/__peach/swift-res/'
+export const BUNDLE_CATALOG = 'Assets.peach.json'
 
 // flat rasters share a format list. catalog vectors are enumerated separately.
 export const RASTER_EXTENSIONS: ReadonlySet<string> = new Set([
@@ -26,6 +27,7 @@ export interface SwiftImageSource {
   appearance?: 'light' | 'dark'
   renderingMode?: 'template' | 'original'
   pixelSize?: { width: number; height: number }
+  startup?: boolean
 }
 
 // the scale variants stay available until the runtime knows its device.
@@ -55,9 +57,36 @@ export function isSwiftImageVariants(value: unknown): value is SwiftImageVariant
           image.appearance === 'dark') &&
         (image.renderingMode === undefined ||
           image.renderingMode === 'template' ||
-          image.renderingMode === 'original'),
+          image.renderingMode === 'original') &&
+        (image.startup === undefined || typeof image.startup === 'boolean'),
     )
   )
+}
+
+// marks catalog image variants read during a recorded cold boot so the host
+// prefetches them in parallel at boot instead of serially on first copy.
+// marks every scale variant of each matched appearance so 2x and 3x devices
+// share one recording.
+export function markStartupCatalogImages(
+  resources: SwiftImageResources | undefined,
+  urls: ReadonlySet<string>,
+): SwiftImageResources | undefined {
+  if (!resources) return resources
+  const out: SwiftImageResources = {}
+  for (const [bundle, table] of Object.entries(resources)) {
+    const nextTable: Record<string, SwiftImageVariants> = {}
+    for (const [name, variants] of Object.entries(table)) {
+      const matchedAppearances = new Set<SwiftImageSource['appearance']>()
+      for (const variant of variants) {
+        if (urls.has(variant.uri)) matchedAppearances.add(variant.appearance)
+      }
+      nextTable[name] = variants.map(({ startup: _prev, ...rest }) =>
+        matchedAppearances.has(rest.appearance) ? { ...rest, startup: true } : rest,
+      )
+    }
+    out[bundle] = nextTable
+  }
+  return out
 }
 
 export function scaledImageSource(

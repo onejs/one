@@ -283,10 +283,11 @@ void advanceRefreshPaint(double now, const peach::scroll::ChromeDamage& damage) 
         const peach_damage::Damage previous{b[0], b[1], b[2], b[3], false, b[2] <= b[0] || b[3] <= b[1]};
         auto next = peach_damage::kNoDamage;
         const double* d = peach_scene::scene_doubles + slot * peach_scene::kF64Stride;
-        renderRefresh(nullptr, slot, 0, 0, d[peach_scene::kWidth], d[peach_scene::kHeight], frame, &next);
+        const bool active = renderRefresh(
+            nullptr, slot, 0, 0, d[peach_scene::kWidth], d[peach_scene::kHeight], frame, &next);
         damage(slot, peach_damage::join(previous, next));
         const auto& facts = nodeFacts(slot);
-        if (!(facts.flags & kNodeRefreshHolding) && !(facts.refreshPull > 0)) {
+        if (!active && !(facts.flags & kNodeRefreshHolding) && !(facts.refreshPull > 0)) {
             it = refreshPaintBoxes.erase(it);
         } else {
             it->second = {next.left, next.top, next.right, next.bottom};

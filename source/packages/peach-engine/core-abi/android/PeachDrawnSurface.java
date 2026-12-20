@@ -11,7 +11,6 @@ import java.util.function.LongFunction;
 
 final class PeachDrawnSurface extends TextureView implements TextureView.SurfaceTextureListener {
   private final PeachActivity activity;
-  private final View surfaceRoot;
   private final long core;
   private final int surface;
   private final long node;
@@ -21,11 +20,10 @@ final class PeachDrawnSurface extends TextureView implements TextureView.Surface
   private SurfaceTexture targetTexture;
   private Surface target;
 
-  PeachDrawnSurface(PeachActivity activity, View surfaceRoot, long core, int surface, long node,
+  PeachDrawnSurface(PeachActivity activity, long core, int surface, long node,
                     LongFunction<View> realPeer) {
     super(activity);
     this.activity = activity;
-    this.surfaceRoot = surfaceRoot;
     this.core = core;
     this.surface = surface;
     this.node = node;
@@ -69,7 +67,7 @@ final class PeachDrawnSurface extends TextureView implements TextureView.Surface
 
   private PeachDrawnAccessibility accessibility() {
     if (accessibility == null)
-      accessibility = new PeachDrawnAccessibility(this, surfaceRoot, core, surface, node, realPeer);
+      accessibility = new PeachDrawnAccessibility(this, core, surface, node, realPeer);
     return accessibility;
   }
 

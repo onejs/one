@@ -1,14 +1,15 @@
 import { ContainerKind, ContainerRecord } from '@one/runtime/ios/container-record'
 import { NativeContainer } from '@one/runtime/ios/native-container'
 import { findNodeHandle } from '@one/runtime/native/tags'
-import { View, type ViewProps } from '@one/runtime/react-native/View'
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef } from 'react'
+import type { ViewProps } from '@one/runtime/react-native/View'
+import type { PeachInstance } from '@one/runtime/web/react-client'
 
 export function androidManagedView(name: string, attributes: Record<string, unknown>) {
   const keys = Object.keys(attributes)
   return forwardRef<unknown, ViewProps>(function AndroidManagedView(props, ref) {
     const controller = useRef<{ send(spec: object): void }>(null)
-    const host = useRef<unknown>(null)
+    const host = useRef<PeachInstance>(null)
     useImperativeHandle(ref, () => host.current)
     useLayoutEffect(() => {
       const tag = findNodeHandle(host.current)
@@ -34,19 +35,18 @@ export function androidManagedView(name: string, attributes: Record<string, unkn
           .string(JSON.stringify(values)),
       )
     })
+    // the host hands children to a view group manager, which may show them in its own window
     return (
-      <View {...props} ref={host}>
-        <NativeContainer
-          controller={controller}
-          kind="androidKotlinSource"
-          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
-          onEvent={({ event, payload }) => {
-            const listener: unknown = Reflect.get(props, event.replace(/^top/, 'on'))
-            if (typeof listener === 'function') listener({ nativeEvent: payload })
-          }}
-        />
-        {props.children}
-      </View>
+      <NativeContainer
+        {...props}
+        ref={host}
+        controller={controller}
+        kind="androidKotlinSource"
+        onEvent={({ event, payload }) => {
+          const listener: unknown = Reflect.get(props, event.replace(/^top/, 'on'))
+          if (typeof listener === 'function') listener({ nativeEvent: payload })
+        }}
+      />
     )
   })
 }

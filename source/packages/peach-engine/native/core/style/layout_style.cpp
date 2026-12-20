@@ -331,8 +331,11 @@ void setSwiftKey(SwiftStyle& s, const peach_style_entry* item, size_t span) {
     s.tracks = true;
     const peach_style_entry* track = item + 1;
     const peach_style_entry* end = item + span;
-    for (size_t index = 0; index < static_cast<size_t>(entry.value[0]); ++index) {
+    const size_t count = entry.value[0] > 0 && std::isfinite(entry.value[0])
+        ? static_cast<size_t>(entry.value[0]) : 0;
+    for (size_t index = 0; index < count && track < end; ++index) {
       const size_t next = styleSpan(track, static_cast<size_t>(end - track), 2);
+      if (!next) break;
       setTrack(s, *track);
       track += next;
     }
@@ -345,8 +348,11 @@ void setSwift(SwiftStyle& s, const peach_style_entry* entry, size_t length) {
   s.present = true;
   const peach_style_entry* item = entry + 1;
   const peach_style_entry* end = entry + length;
-  for (size_t index = 0; index < static_cast<size_t>(entry->value[0]); ++index) {
+  const size_t count = entry->value[0] > 0 && std::isfinite(entry->value[0])
+      ? static_cast<size_t>(entry->value[0]) : 0;
+  for (size_t index = 0; index < count && item < end; ++index) {
     const size_t span = styleSpan(item, static_cast<size_t>(end - item), 1);
+    if (!span) break;
     setSwiftKey(s, item, span);
     item += span;
   }
@@ -376,7 +382,9 @@ bool layoutStyleValid(const peach_style_entry* at, size_t length) {
     if (entry.unit == PEACH_STYLE_UNSET) return length == 1;
     if (entry.unit != PEACH_STYLE_LIST) return false;
     const auto* end = at + length;
-    for (auto* item = at + 1; item < end; item += styleSpan<false>(item, end - item, 1)) {
+    for (auto* item = at + 1; item < end;) {
+      const size_t span = styleSpan(item, static_cast<size_t>(end - item), 1);
+      if (!span) return false;
       if (item->field == field("aspectRatio")) {
         const double ratio = swiftNumber(*item);
         if (!std::isfinite(ratio) || ratio <= 0 ||
@@ -390,6 +398,7 @@ bool layoutStyleValid(const peach_style_entry* at, size_t length) {
         const double edges = swiftNumber(*item);
         if (item->unit != PEACH_STYLE_NUMBER || (edges != 2 && edges != 8 && edges != 10)) return false;
       }
+      item += span;
     }
     return true;
   }
@@ -703,7 +712,8 @@ extern "C" int peach_layout_sample_commit(int slot, const double* input) {
     auto raw = readPaintValue(input, slot);
     auto resolved = flags & 8 ? readPaintValue(input, slot) : PaintValue{};
     const auto& pair = values.emplace_back(std::move(raw), std::move(resolved));
-    const auto family = layoutAdoptionFamily(key, paintStrings[name]);
+    const std::string_view nameText = name < paintStrings.size() ? std::string_view(paintStrings[name]) : std::string_view{};
+    const auto family = layoutAdoptionFamily(key, nameText);
     samples.push_back({key, family, bool(flags & 1), bool(flags & 2), bool(flags & 4),
                        &pair.first, flags & 8 ? &pair.second : &pair.first});
   }

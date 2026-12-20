@@ -19,7 +19,7 @@ public final class PeachOneActivity extends PeachReactActivity {
     return oneViews;
   }
 
-  @Override protected PeachMount.KotlinSourceView createKotlinSourceView(Context context, Runnable takeTouch,
+  @Override protected PeachMount.KotlinSourceView createKotlinSourceView(Context context, long node, Runnable takeTouch,
       BiConsumer<String, String> events) {
     return oneViews().createKotlinSource(context, takeTouch, events);
   }

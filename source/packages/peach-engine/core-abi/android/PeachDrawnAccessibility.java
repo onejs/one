@@ -42,7 +42,6 @@ final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
   }
 
   private final View host;
-  private final View surfaceView;
   private final LongFunction<View> realPeer;
   private final AccessibilityManager manager;
   private final long core;
@@ -58,10 +57,9 @@ final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
   private int focused = NONE;
   private int hovered = NONE;
 
-  PeachDrawnAccessibility(View host, View surfaceView, long core, int surface, long scope,
+  PeachDrawnAccessibility(View host, long core, int surface, long scope,
                           LongFunction<View> realPeer) {
     this.host = host;
-    this.surfaceView = surfaceView;
     this.core = core;
     this.surface = surface;
     this.scope = scope;
@@ -72,7 +70,7 @@ final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
   private void update() {
     long[] rows = read(core, surface, scope, revision);
     if (rows == null) return;
-    float density = surfaceView.getResources().getDisplayMetrics().density;
+    float density = host.getResources().getDisplayMetrics().density;
     LongSparseArray<Node> previous = handles.clone();
     handles.clear();
     ids.clear();
@@ -146,11 +144,10 @@ final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
     info.addAction(focused == node.id ? AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS
         : AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);
     Rect bounds = new Rect(node.bounds);
-    surfaceView.getLocationOnScreen(screen);
+    host.getLocationOnScreen(screen);
     bounds.offset(screen[0], screen[1]);
     info.setBoundsInScreen(bounds);
-    if (parent == null) host.getLocationOnScreen(screen);
-    else {
+    if (parent != null) {
       screen[0] += parent.bounds.left;
       screen[1] += parent.bounds.top;
     }
@@ -217,7 +214,7 @@ final class PeachDrawnAccessibility extends AccessibilityNodeProvider {
     update();
     int id = NONE;
     if (event.getActionMasked() != MotionEvent.ACTION_HOVER_EXIT) {
-      surfaceView.getLocationOnScreen(screen);
+      host.getLocationOnScreen(screen);
       int x = (int) event.getRawX() - screen[0], y = (int) event.getRawY() - screen[1];
       for (int at = paintOrder.size() - 1; at >= 0; --at) {
         Node node = paintOrder.get(at);

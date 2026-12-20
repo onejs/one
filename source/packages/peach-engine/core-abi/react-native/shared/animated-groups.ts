@@ -5,7 +5,7 @@ export type CompositeAnimation = {
   start(callback?: AnimatedEndCallback, isLooping?: boolean): void
   stop(): void
   reset(): void
-  _startNativeLoop?(iterations?: number): void
+  _startNativeLoop?(iterations?: number, callback?: AnimatedEndCallback): void
   _isUsingNativeDriver?(): boolean
 }
 

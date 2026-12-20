@@ -36,6 +36,8 @@ struct Spring {
 };
 
 Spring advance_spring(double distance, double velocity, double dt_seconds) {
+  if (!std::isfinite(distance) || !std::isfinite(velocity) || !std::isfinite(dt_seconds))
+    return {0, 0, true};
   if (std::fabs(distance) < kLinearVelocityTakeOverThreshold && std::fabs(velocity) < 0.05)
     return {0, 0, true};
   const double omega_n = kNaturalFrequency;
@@ -69,7 +71,8 @@ Edge edge_for(bool horizontal, bool end) {
 
 bool create_pull(bool horizontal, double signed_pull, double viewport_size, double now, State& out) {
   const double pull = std::fabs(signed_pull);
-  if (pull <= 0.5 || viewport_size <= 0) return false;
+  if (!(std::isfinite(pull) && pull > 0.5 && std::isfinite(viewport_size) && viewport_size > 0))
+    return false;
   const bool at_start = signed_pull < 0;
   const double signed_distance = (at_start ? 1 : -1) * jmin(1, pull / viewport_size);
   const double damped = damp_stretch_vector(signed_distance);
@@ -105,7 +108,7 @@ void begin_release(State& state, double now) {
 }
 
 bool advance_release(State& state, double dt_seconds, double now) {
-  if (!state.releasing) return false;
+  if (!state.releasing || !std::isfinite(dt_seconds)) return false;
   const double dt = jmax(0, jmin(0.05, dt_seconds));
   bool active_x = false, active_y = false;
   if (state.raw_x != 0 || state.spring_velocity_x != 0) {

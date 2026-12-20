@@ -148,7 +148,7 @@ void visit(void* user, const peach_mount_node* node) {
   put(drawnWidth); put(drawnHeight); put(textRevision); put(textPaintRevision); put(vectorRevision);
   auto& entry = nodes[handle];
   const bool changed = entry.pass == 0 || entry.record != record;
-  entry.record = record;
+  if (changed) entry.record = record;
   entry.pass = mount.published.pass;
   entry.nextChild = 0;
   if (mount.partial && !changed && !drawn && !mount.forced.contains(handle) &&
@@ -250,7 +250,7 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
   }
   Mount mount{env, view, node, instance, accessibility != JNI_FALSE, drawnScopes != JNI_FALSE,
       published, partial, forced};
-  const auto result = peach_core_impl::readMount(instance, surfaceId, visit, &mount, mount.drawnScopes);
+  const auto result = peach_core_impl::readMount(instance, surfaceId, visit, &mount, mount.drawnScopes, false);
   if (result != PEACH_OK || env->ExceptionCheck()) {
     published.nodes.clear();
     return result == PEACH_OK ? PEACH_E_HOST : result;

@@ -1,5 +1,14 @@
 import { constants } from 'node:fs'
-import { access, chmod, mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
+import {
+  access,
+  appendFile,
+  chmod,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rename,
+  rm,
+} from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { nativeReleaseOrigin } from '../../../packages/one-native-engine/src/verifiedDownload'
@@ -32,7 +41,7 @@ export const standaloneTargets = [
 ] as const
 export type StandaloneTarget = (typeof standaloneTargets)[number]
 export const engineBuilds = hostPins satisfies Record<
-  StandaloneTarget,
+  StandaloneTarget | 'bun-darwin-x64',
   BunHostPin & { directory: string }
 >
 
@@ -50,7 +59,7 @@ export function linuxOneBunTarget(platform: string) {
   throw new Error('Unsupported One builder platform ' + platform)
 }
 
-export async function releaseBun(target: StandaloneTarget) {
+export async function releaseBun(target: keyof typeof engineBuilds) {
   const pin = engineBuilds[target]
   const work = process.env.BUN_ENGINE_WORK
   if (!work) return fetchBunHost(pin)
@@ -127,4 +136,10 @@ export async function enterOneBun() {
   }
 }
 
-if (import.meta.main) console.log(await releaseBun(hostStandaloneTarget()))
+if (import.meta.main) {
+  const intel = process.argv[2] === 'bun-darwin-x64'
+  const binary = await releaseBun(intel ? 'bun-darwin-x64' : hostStandaloneTarget())
+  if (intel && process.env.GITHUB_PATH)
+    await appendFile(process.env.GITHUB_PATH, dirname(binary) + '\n')
+  console.log(binary)
+}

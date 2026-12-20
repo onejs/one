@@ -53,7 +53,7 @@ inline void poseMaterial(const GlassMaterial& material, const double* fields, do
 template <class Procs>
 class GlassRows {
  public:
-    void warm() { glass_.warm(); }
+    void warm(bool all = true) { glass_.warm(all); }
 
     GlassRows(const Procs& procs, WGPUDevice device, WGPUTextureFormat format)
         : procs_(procs), device_(device), format_(format), glass_(procs, device, format) {
@@ -94,6 +94,8 @@ class GlassRows {
         }
         return slot.layerView;
     }
+
+    WGPUTexture layerTexture(size_t ordinal) const { return slots_[ordinal].layer; }
 
     // the pixels (left, top, right, bottom) of its `width` by `height` source a variable blur posed
     // by `fields` copies; false when it copies none

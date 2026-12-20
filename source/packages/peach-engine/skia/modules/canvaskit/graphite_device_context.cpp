@@ -946,6 +946,18 @@ struct GraphiteDeviceContext {
         return loaded;
     }
 
+    skgpu::UniqueKey pipelineKey(const uint8_t* bytes, size_t size,
+                                skgpu::graphite::RenderPassDesc* pass) {
+        auto* shared = context->priv().sharedContext();
+        skgpu::graphite::GraphicsPipelineDesc pipeline;
+        auto data = SkData::MakeWithoutCopy(bytes, size);
+        if (!skgpu::graphite::DataToPipelineDesc(shared->caps(), shared->shaderCodeDictionary(),
+                                                data.get(), &pipeline, pass)) {
+            return {};
+        }
+        return shared->caps()->makeGraphicsPipelineKey(pipeline, *pass);
+    }
+
     // a zero-count draw reaches WebKit's lazy Metal pipeline state creation
     // without rasterizing. the records select the exact cached Dawn pipelines
     // created by precompilePipelines, never a shader descriptor rebuilt in JS.
@@ -974,18 +986,10 @@ struct GraphiteDeviceContext {
             if (!size || static_cast<size_t>(end - cursor) < size) {
                 return -1;
             }
-            sk_sp<SkData> data = SkData::MakeWithCopy(cursor, size);
-            cursor += size;
-            skgpu::graphite::GraphicsPipelineDesc pipelineDesc;
             skgpu::graphite::RenderPassDesc passDesc;
-            if (!skgpu::graphite::DataToPipelineDesc(shared->caps(),
-                                                    shared->shaderCodeDictionary(),
-                                                    data.get(),
-                                                    &pipelineDesc,
-                                                    &passDesc)) {
-                return -1;
-            }
-            auto key = shared->caps()->makeGraphicsPipelineKey(pipelineDesc, passDesc);
+            auto key = this->pipelineKey(cursor, size, &passDesc);
+            if (!key.isValid()) return -1;
+            cursor += size;
             auto pipeline = shared->globalCache()->findGraphicsPipeline(
                     key, skgpu::graphite::PipelineCreationFlags::kForPrecompilation);
             if (!pipeline || pipeline->isAsyncCompilationPending() ||
@@ -2121,6 +2125,26 @@ static GraphiteDeviceContext* makeGraphiteDeviceContext(
     return deviceContext.release();
 }
 
+// a captured pass includes load and store ops. only dawn knows which ones
+// affect pipeline compatibility (e.g. loading a multisample resolve).
+std::string peachGraphitePipelineKey(const uint8_t* bytes, size_t size) {
+    if (gFrameDevice && gFrameDevice->context) {
+        skgpu::graphite::RenderPassDesc pass;
+        auto key = gFrameDevice->pipelineKey(bytes, size, &pass);
+        if (key.isValid()) {
+            return {reinterpret_cast<const char*>(key.data()), key.dataSize()};
+        }
+    }
+    // invalid descriptors must reach precompile and be rejected individually.
+    return std::string(1, '\0').append(reinterpret_cast<const char*>(bytes), size);
+}
+
+std::string peachGraphiteDrawnKey(size_t index) {
+    if (!gFrameDevice || index >= gFrameDevice->capturedPipelines.size()) return {};
+    const auto& data = gFrameDevice->capturedPipelines[index];
+    return peachGraphitePipelineKey(data->bytes(), data->size());
+}
+
 extern "C" {
 
 EMSCRIPTEN_KEEPALIVE GraphiteDeviceContext* peach_ck_graphite_make_device_context(
@@ -2487,7 +2511,7 @@ int peach_graphite_warm_bytes(const uint8_t* data, size_t length) {
 int peach_graphite_pipelines_pending() {
     if (!gFrameDevice) return 0;
     gFrameDevice->checkAsyncWorkCompletion();
-    return gFrameDevice->hasPendingPipelineCompiles() ? 1 : 0;
+    return static_cast<int>(gFrameDevice->counters.asyncPipelineCompilesPending);
 }
 
 // a surface marked before the frame's snap compiles missing pipelines asynchronously and

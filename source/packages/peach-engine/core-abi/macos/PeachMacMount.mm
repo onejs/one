@@ -1475,6 +1475,14 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
       _containers[key] || _splits[key] || _presentations[key] || _tables[key]);
 }
 - (NSView*)view:(peach_node)node { return findObj(_viewIndex, node); }
+- (BOOL)tableRow:(peach_node)node origin:(NSPoint*)origin {
+  NSView* row = [self view:node];
+  NSView* cell = row.superview;
+  if (![cell isKindOfClass:PeachMacTableCell.class] || ((PeachMacTableCell*)cell).node != node ||
+      !cell.window || cell.window != _root.window) return NO;
+  *origin = [cell convertPoint:row.frame.origin toView:_root];
+  return YES;
+}
 - (NSView*)videoView:(NSNumber*)key {
 #if PEACH_NATIVE_VIDEO
   return _videos[key].view;

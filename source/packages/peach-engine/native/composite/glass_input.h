@@ -16,6 +16,7 @@ namespace peach_glass_input {
 constexpr std::array kUIKitInkFields = {19, 20, 35, 36, 37, 38};
 constexpr int kUIKitHasInk = 39;
 constexpr int kUIKitCoveredFlattening = 50;
+constexpr int kUIKitDisableShadow = 51;
 
 constexpr int kInCapture = 0;
 constexpr int kInLevel0Size = 4;

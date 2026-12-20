@@ -27,6 +27,9 @@ class DomTree {
   virtual std::string_view text(int slot) const = 0;
   virtual const peach_core_style::Authored& authoredLayout(int slot) const = 0;
   virtual bool isScrollContainer(int slot) const = 0;
+  // where a native view host drew the slot's border box origin in surface coordinates, its own
+  // transform excluded; false when the core's layout places it
+  virtual bool hostPlacement(int, double&, double&) const { return false; }
   virtual bool inTransaction() const = 0;
   virtual void requestFrame() = 0;
   virtual void settleLayout() = 0;

@@ -999,8 +999,9 @@ bool measured(Lists& lists, Host& host) {
       const double extent = peach_layout::listRowExtent(row, horizontal,
           table.doubles(row)[horizontal ? kWidth : kHeight]);
       const double previous = list.extent[index];
+      bool ownsResize = false;
       if (binding.transition) {
-        const bool ownsResize = binding.ownResize && canAnchor &&
+        ownsResize = binding.ownResize && canAnchor &&
             lists.frame - binding.transition->frame <= 2;
         if (previous >= 0 && extent != previous &&
             (!binding.ownResize || ownsResize)) {
@@ -1020,7 +1021,7 @@ bool measured(Lists& lists, Host& host) {
       }
       if (extent == previous) continue;
       if (index < anchor && !(previous >= 0)) measuredUnmeasuredAbove = true;
-      if (binding.ownResize && list.motion) list.resizeDrivers[binding.key] = {};
+      if (binding.ownResize && !ownsResize && list.motion) list.resizeDrivers[binding.key] = {};
       list.extent[index] = extent;
       list.sums.set(index, extent);
       measuredChange |= extent != (previous == kAwaitingRow ? 0 : std::isnan(previous) ? oldEstimate : previous);

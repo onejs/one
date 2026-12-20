@@ -134,7 +134,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_paint_subtree_damage(int slot, int
         // paintExtent applies the target's own transform.
         absolutePosition(target, false, x, y);
         const auto* d = doubles(target);
-        emit(target,keep && target == slot,paintExtent(target,x,y,d[kWidth],d[kHeight],true,true));
+        const bool presented = (ints(target)[kFlags] & kPresentedBox) != 0;
+        emit(target,keep && target == slot,paintExtent(target,x,y,
+            d[presented ? kPresentedWidth : kWidth],
+            d[presented ? kPresentedHeight : kHeight],true,true));
     }
     for (int portal : peach_portals::subtreePortals(target)) {
         const auto* d = doubles(portal);

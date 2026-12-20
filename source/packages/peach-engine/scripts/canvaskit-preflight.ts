@@ -361,7 +361,10 @@ function preflight() {
         const produced: Record<string, unknown> = produceCanvasKitManifest(root, variant)
         if (measurement) {
           // the authenticated baseline was built by its own recipes; the candidate validates its current recipes separately.
-          for (const field of Object.keys(recipePins)) {
+          const recipes = Object.keys(manifest).filter((field) =>
+            field.endsWith('RecipeSha256'),
+          )
+          for (const field of new Set([...Object.keys(recipePins), ...recipes])) {
             if (field in manifest) produced[field] = manifest[field]
             else delete produced[field]
           }

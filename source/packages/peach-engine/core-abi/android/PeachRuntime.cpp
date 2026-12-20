@@ -248,7 +248,7 @@ struct Runtime {
   std::unique_ptr<peach::android::Drawing> drawing;
   jmethodID configureDrawing = nullptr, invalidateDrawing = nullptr;
 #endif
-  jmethodID initialURL = nullptr, handleIntent = nullptr, setBackEnabled = nullptr, finish = nullptr, commandRole = nullptr;
+  jmethodID initialURL = nullptr, handleIntent = nullptr, setBackEnabled = nullptr, defaultBack = nullptr, commandRole = nullptr;
   jmethodID setCommandKeysEnabled = nullptr;
   jmethodID copySelection = nullptr;
   jmethodID materialColor = nullptr;
@@ -2271,8 +2271,8 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     if (reason) env->DeleteLocalRef(reason);
     return value;
   }
-  if (op == "exitApp" && activity) {
-    env->CallVoidMethod(activity, finish);
+  if (op == "defaultBack" && activity) {
+    env->CallVoidMethod(activity, defaultBack);
     return result;
   }
   if (op == "showShare" && activity) {
@@ -2753,6 +2753,11 @@ extern "C" __attribute__((visibility("default"))) void peach_android_set_nitro(
   nitroHooks = hooks;
 }
 
+extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM*, void*) {
+  peach_core_impl::prepareAndroidFonts();
+  return JNI_VERSION_1_6;
+}
+
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     JNIEnv* env, jobject activity, jfloat width, jfloat height, jfloat windowHeight, jfloat density,
     jfloat top, jfloat right, jfloat bottom, jfloat left, jboolean dark, jfloat fontScale,
@@ -2809,7 +2814,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.requestNotificationPermission = env->GetMethodID(type, "requestNotificationPermission", "()Z");
     runtime.notificationsPushEnabled = env->GetMethodID(type, "notificationsPushEnabled", "()Z");
     runtime.setBackEnabled = env->GetMethodID(type, "setBackEnabled", "(ZZ)V");
-    runtime.finish = env->GetMethodID(type, "finish", "()V");
+    runtime.defaultBack = env->GetMethodID(type, "defaultBack", "()V");
     runtime.commandRole = env->GetMethodID(type, "commandRole", "(Ljava/lang/String;Z)Z");
     runtime.setCommandKeysEnabled = env->GetMethodID(type, "setCommandKeysEnabled", "(Z)V");
     runtime.copySelection = env->GetMethodID(type, "copySelection", "(Ljava/lang/String;)V");

@@ -272,7 +272,7 @@ MomentumStep advanceIosPaging(const MomentumState& current, double dtMs, const M
     position += velocity;
   }
   double offset = round_to_ios_pixel(position, config.pixel_scale);
-  if (offset != settle->target && offset == start && velocity < kIosPagingNudgeSpeed) {
+  if (offset != settle->target && offset == start && std::fabs(velocity) < kIosPagingNudgeSpeed) {
     offset = round_to_ios_pixel(offset + (distance < 0 ? -1 : 1) / config.pixel_scale, config.pixel_scale);
   }
   const bool crossed = settle->direction > 0   ? start <= settle->target && offset > settle->target

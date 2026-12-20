@@ -66,13 +66,14 @@ export async function createApp({
       action?.()
       return action !== undefined
     })
+    // every back press goes through react native's BackHandler, which returns unhandled ones to the
+    // activity; the predictive animation only plays when this router will handle it
     const updateBack = () =>
       setAndroidBackHandler(
-        systemBack(navigation)
-          ? (phase) => {
-              if (phase === 3) DeviceEventEmitter.emit('hardwareBackPress')
-            }
-          : null,
+        (phase) => {
+          if (phase === 3) DeviceEventEmitter.emit('hardwareBackPress')
+        },
+        systemBack(navigation) !== undefined,
       )
     const unsubscribe = navigation.subscribe(updateBack)
     updateBack()

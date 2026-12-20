@@ -219,8 +219,11 @@ struct Walk {
 
 // fabric can mount the children of a layout-only view without mounting its box.
 bool hasPointerBox(int slot, uint32_t flags) {
-  return !(flags & kView) || peach_paint::nativePlacementParent(slot) >= 0 ||
-         peach_node_stacking::formsView(peach_core_scene::sceneSlots().handle(slot));
+  if (!(flags & kView) || peach_paint::nativePlacementParent(slot) >= 0) return true;
+  auto& table = peach_core_scene::sceneSlots();
+  const auto handle = table.handle(slot);
+  const auto* record = table.record(handle);
+  return (record && record->fabricPlacedRemotely) || peach_node_stacking::formsView(handle);
 }
 
 uint32_t pointerEvents(int slot, int styled) {
@@ -1024,7 +1027,12 @@ Result surface(Host& host, int root, const Query& query) {
 
 // a view drawn only where a native owner mounts it hits there once mounted
 bool hiddenRecord(int slot, uint32_t flags) {
-  return (flags & kHidden) || ((flags & kDrawnByParent) && peach_paint::nativePlacementParent(slot) < 0);
+  if (flags & kHidden) return true;
+  if (!(flags & kDrawnByParent)) return false;
+  if (peach_paint::nativePlacementParent(slot) >= 0) return false;
+  auto& table = peach_core_scene::sceneSlots();
+  const auto* record = table.record(table.handle(slot));
+  return !record || !record->fabricPlacedRemotely;
 }
 
 }  // namespace peach::hit

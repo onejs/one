@@ -16,7 +16,7 @@ constexpr const char* kEmoji = "SootSimEmojiMetrics";
 constexpr const char* kKeycap = ".SFCompact-LightG3";
 const std::pair<const char*, const char*> kDesigns[] = {
   {"system-ui", kSystem}, {"ui-sans-serif", kSystem}, {"ui-serif", ".NewYork"},
-  {"new york", ".NewYork"}, {"ui-rounded", "SF Pro Rounded"}, {"ui-monospace", "SF Mono"},
+  {"ui-rounded", "SF Pro Rounded"}, {"ui-monospace", "SF Mono"},
 };
 double requestedWeight(double weight, bool android) {
   if (android) return weight;

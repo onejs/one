@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import {
   copyFile,
   cp,
@@ -87,6 +87,20 @@ export async function buildApp(options: BuildAppOptions) {
   const server = resolve(options.outdir, 'server')
   const publicRoot = resolve(root, options.publicDir ?? 'public')
   checkAssetsDirectory(publicRoot, assets)
+  // files left from an earlier build would deploy with this one; a static export
+  // already builds into a fresh staging folder
+  if (!staticExport) {
+    const out = resolve(options.outdir)
+    const toRoot = relative(existsSync(out) ? realpathSync(out) : out, root)
+    if (
+      toRoot === '' ||
+      (toRoot !== '..' && !toRoot.startsWith(`..${sep}`) && !isAbsolute(toRoot))
+    )
+      throw new Error('the build output folder must not contain the project')
+    await Promise.all(
+      [assets, server].map((path) => rm(path, { recursive: true, force: true })),
+    )
+  }
   const common = {
     root,
     projectRoutes: await loadProjectRoutes(root, oneOptions, options.routerRoot),

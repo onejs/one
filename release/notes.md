@@ -1,13 +1,18 @@
 ## What's changed
 
-### Features
-
-- Window a list the caller renders with createListWindow (onejs/one#1489)
-- Attach a gesture plan to an element without React (onejs/one#1489)
-- Read a web renderer module and web compiler plugins from one.config.ts (onejs/one#1489)
-
 ### Fixes
 
-- Exempt a secret scan finding that contains a safePatterns string (onejs/one#1541)
+- Measure picker bar heights with the published UIKit SDK
+- Hand every Android back press to React Native's BackHandler
+- Keep packed engine sources' super() calls ahead of class fields
+- Start a tooltip hover at the first pointer move, not pointerenter
+- Start each build from empty output folders
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.14.1...v3.15.0
+### Performance
+
+- Play web skin cues without loading the full audio player
+- Load browser gesture handlers with the first enabled plan
+- Reuse validated iOS host objects across builds
+- Skip title shaping for fixed-width segmented pickers
+
+**Full changelog**: https://github.com/onejs/one/compare/v3.15.0...v3.15.1

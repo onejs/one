@@ -815,7 +815,8 @@ static double sampleCssKeyframes(const double* p, double epochMs, bool* settled,
   while (left + kCssKeyframeStride < last && directed >= left[kCssKeyframeStride])
     left += kCssKeyframeStride;
   const double* right = left + kCssKeyframeStride;
-  const double local = (directed - left[0]) / (right[0] - left[0]);
+  const double span = right[0] - left[0];
+  const double local = span > 0 ? (directed - left[0]) / span : (directed < left[0] ? 0 : 1);
   const double eased = left[2] == kCssLinearStops
     ? sampleLinearEasing({p + size_t(left[3]), size_t(left[4])}, local, beforeFlag)
     : left[2] == -1 ? stepProgress(local, left[3], left[4], left[5], beforeFlag)

@@ -342,6 +342,7 @@ bool PointerArena::allows_scroll_pan(int slot, uint8_t direction, bool can_scrol
 }
 
 void PointerArena::stop_scroll(int slot) {
+  if (slot == advancing_timed_slot_) advancing_timed_interrupted_ = true;
   if (!gestures_.erase(slot)) return;
   animating_.erase(slot);
   timed_.erase(slot);
@@ -350,6 +351,7 @@ void PointerArena::stop_scroll(int slot) {
 }
 
 void PointerArena::retire(int slot) {
+  if (slot == advancing_timed_slot_) advancing_timed_interrupted_ = true;
   if (!pending_content_offsets_.empty()) pending_content_offsets_.erase(slot);
   if (!nested_.empty()) stop_nested(slot);
   if (!gestures_.empty() || !animating_.empty() || !timed_.empty() || !chain_.empty() ||
@@ -382,6 +384,7 @@ void PointerArena::reset() {
   gestures_.clear();
   animating_.clear();
   timed_.clear();
+  advancing_timed_interrupted_ = true;
   props_.clear();
   nested_.clear();
   graphs_.reset();
@@ -589,6 +592,7 @@ void PointerArena::end_timed(int slot, double time) {
 constexpr double kTimedScrollMs = 300;
 
 void PointerArena::animate_scroll(int slot, double x, double y) {
+  if (slot == advancing_timed_slot_) advancing_timed_interrupted_ = true;
   configure(slot);
   auto& motion = gesture(slot);
   motion.scroll_to(motion.offset(), false);
@@ -600,6 +604,9 @@ void PointerArena::animate_scroll(int slot, double x, double y) {
 }
 
 void PointerArena::scroll_to(int slot, double x, double y, bool allow_overflow, double time) {
+  const bool own_timed_step = advancing_timed_step_ && slot == advancing_timed_slot_;
+  advancing_timed_step_ = false;
+  if (!own_timed_step && slot == advancing_timed_slot_) advancing_timed_interrupted_ = true;
   end_timed(slot, time);
   configure(slot);
   const bool horizontal = props(slot).horizontal;
@@ -1333,9 +1340,18 @@ peach_status PointerArena::frame(double now) {
       return scroll::sample_timed_scroll(from, to, kTimedScrollMs, elapsed, scroll::TimedCurve::ios_set_content_offset);
     };
     timed_.erase(slot);
+    advancing_timed_slot_ = slot;
+    advancing_timed_interrupted_ = false;
+    advancing_timed_step_ = true;
     scroll_to(slot, at(scroll.from_x, scroll.x), at(scroll.from_y, scroll.y), false, now);
-    if (elapsed < kTimedScrollMs) timed_[slot] = scroll;
-    else if (host_.scroll_animation_ended) host_.scroll_animation_ended(host_.user, slot, now);
+    const bool interrupted = advancing_timed_interrupted_;
+    advancing_timed_slot_ = -1;
+    advancing_timed_interrupted_ = false;
+    advancing_timed_step_ = false;
+    if (!interrupted) {
+      if (elapsed < kTimedScrollMs) timed_[slot] = scroll;
+      else if (host_.scroll_animation_ended) host_.scroll_animation_ended(host_.user, slot, now);
+    }
   }
   for (auto it = animating_.begin(); it != animating_.end();) {
     const int slot = *it;

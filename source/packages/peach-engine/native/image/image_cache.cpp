@@ -587,10 +587,21 @@ void ImageCache::picture_begin() { picture_recordings_.emplace_back(); }
 void ImageCache::picture_end(int host) {
   auto keys = std::move(picture_recordings_.back());
   picture_recordings_.pop_back();
-  if (!host || keys.empty()) return;
+  if (!host) return;
+  if (keys.empty()) {
+    picture_release(host);
+    return;
+  }
   if (recording_picture())
     picture_recordings_.back().insert(keys.begin(), keys.end());
   for (const int key : keys) ++keys_[key].picture_refs;
+  const auto existing = pictures_.find(host);
+  if (existing != pictures_.end()) {
+    for (const int key : existing->second.keys) {
+      --keys_[key].picture_refs;
+      maybe_free(key);
+    }
+  }
   pictures_.insert_or_assign(host, Picture{std::move(keys)});
 }
 

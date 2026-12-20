@@ -60,7 +60,7 @@ bool before(SelectionHost& host, int left, size_t leftOffset, int right, size_t 
 int selectionBlock(SelectionHost& host, int paragraph) {
   if (!peach_layout::inBlockFlow(paragraph)) return paragraph;
   for (int at = textParent(host, paragraph); at >= 0; at = textParent(host, at))
-    if (peach_layout::establishesBlockFlow(at) || peach_layout::isCssFlexContainer(at)) return at;
+    if (peach_layout::blockLevel(at) || peach_layout::isCssFlexContainer(at)) return at;
   return paragraph;
 }
 
@@ -234,11 +234,12 @@ int columnOf(SelectionHost& host, int slot) {
   const int surface = host.root();
   for (int at = slot, parent = textParent(host, at); parent >= 0 && at != surface;
        at = parent, parent = textParent(host, at)) {
-    if (host.kind(at) == PEACH_NODE_TEXT) continue;
+    // inline boxes side by side on a line, like a code line's tokens, are not columns
+    if (host.kind(at) == PEACH_NODE_TEXT || peach_layout::inlineLevel(at)) continue;
     const auto box = host.bounds(at);
     for (int sibling = host.firstChild(parent); sibling >= 0;
          sibling = host.nextSibling(sibling)) {
-      if (sibling == at || host.kind(sibling) == PEACH_NODE_TEXT) continue;
+      if (sibling == at || host.kind(sibling) == PEACH_NODE_TEXT || peach_layout::inlineLevel(sibling)) continue;
       const auto other = host.bounds(sibling);
       if (box.width <= 0 || other.width <= 0 || other.height <= 0 || box.height <= 0) continue;
       if ((box.x + box.width <= other.x + 0.01 || other.x + other.width <= box.x + 0.01) &&
@@ -251,13 +252,15 @@ int columnOf(SelectionHost& host, int slot) {
 
 int nearestParagraph(SelectionHost& host, int scope, double x, double y) {
   int nearest = -1;
-  double best = INFINITY;
+  // the nearest line first, then the nearest text on it, as browsers resolve a point beside text
+  std::pair best{INFINITY, INFINITY};
   for (int at = scope; at >= 0; at = nextNode(host, at, scope)) {
     if (host.kind(at) != PEACH_NODE_TEXT || host.textSpan(at) ||
         !paragraphLength(host, at) || textSelectionLevel(host, at) != 2) continue;
     const auto box = host.bounds(at);
     if (box.width <= 0 || box.height <= 0) continue;
-    const double delta = distance(box, x, y);
+    const std::pair delta{std::abs(y - std::clamp(y, box.y, box.y + box.height)),
+                          std::abs(x - std::clamp(x, box.x, box.x + box.width))};
     if (delta < best) {
       best = delta;
       nearest = at;
@@ -372,7 +375,7 @@ constexpr double kAutoscrollFrame = 1000.0 / 60;
 bool autoscroll(SelectionHost& host, int slot, double x, double y, double elapsed) {
   bool moved = false;
   for (int at = host.parent(slot); at >= 0; at = host.parent(at)) {
-    if (host.isScrollContainer(at)) {
+    if (host.userScrolls(at)) {
       const auto box = host.bounds(at);
       const double past[2] = {x - std::clamp(x, box.x, box.x + box.width),
                               y - std::clamp(y, box.y, box.y + box.height)};

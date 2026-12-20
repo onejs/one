@@ -333,8 +333,9 @@ void absolutePosition(int slot, bool self, double& outX, double& outY,
     const int flags = i[kFlags];
     const int placed = peach_paint::nativePlacementParent(at);
     // a native placement supplies both the parent and the fabric child's origin.
-    const double left = placed < 0 ? d[kX] : 0;
-    const double top = placed < 0 ? d[kY] : 0;
+    const bool presented = !ignorePresentation && (flags & kPresentedBox) != 0;
+    const double left = placed < 0 ? d[presented ? kPresentedX : kX] : 0;
+    const double top = placed < 0 ? d[presented ? kPresentedY : kY] : 0;
     if (at != slot && (flags & kPortalView)) {
       x += left + d[kTranslateX];
       y += top + d[kTranslateY];

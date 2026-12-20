@@ -845,6 +845,43 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
 }
 
 - (UIView*)viewForNode:(peach_node)node { return _mounted[node].view; }
+// a container's cell moves this view with uikit's layout and scrolling, which the core never sees
+- (BOOL)hostPlacement:(peach_node)node x:(double*)x y:(double*)y {
+  const auto& entry = _mounted[node];
+  if (!entry.row && (_placementOwners.empty() || !_placementOwners.contains(node))) return NO;
+  UIView* view = entry.row ? [self viewForTableRow:node] : entry.view;
+  // an elided row's cell holds its one child, which sits at its own frame inside the row
+  CGPoint offset = CGPointZero;
+  if (entry.row && entry.elided) {
+    LayerModel row;
+    peach_mount_node child;
+    if (!_tree.model(peach_layers_id(node), row) || row.children->size() != 1 ||
+        peach_layers_node(_core, row.children->front(), &child) != PEACH_OK)
+      return NO;
+    offset = CGPointMake(child.frame.x, child.frame.y);
+  }
+  UIView* space = view.superview;
+  if (!space || !_root.window) return NO;
+  const CGRect bounds = view.bounds;
+  const CGPoint anchor = view.layer.anchorPoint;
+  CGPoint origin = CGPointMake(view.center.x - bounds.size.width * anchor.x - offset.x,
+                               view.center.y - bounds.size.height * anchor.y - offset.y);
+  // a drawn row's cell shows its drawing while the live row waits on a shelf at the drawing's frame
+  if (!view.window) {
+    for (UIView* ancestor = space; ancestor; ancestor = ancestor.superview) {
+      if (PeachDrawnRowView* drawn = PeachDrawnRowForShelf(ancestor)) {
+        origin = [space convertPoint:origin toView:ancestor];
+        space = drawn;
+        break;
+      }
+    }
+  }
+  if (space.window != _root.window) return NO;
+  origin = [space convertPoint:origin toView:_root];
+  *x = origin.x;
+  *y = origin.y;
+  return YES;
+}
 - (double)contentRevision:(peach_node)node {
   const int slot = peach_core_impl::slotOf(_core, node);
   CALayer* layer = _mounted[node].view.layer;
@@ -1236,6 +1273,7 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   const bool changed = _core != core;
   if (changed) _accessibilityLifetime = core ? [NSObject new] : nil;
   if (changed && _core) {
+    _core->hostPlacement = nullptr;
     peach_closure_motion_presenter(_core, nullptr, nullptr);
     peach_closure_property_motion_presenter(_core, nullptr, nullptr);
     [_gpu stopWorlds];
@@ -1258,6 +1296,13 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   }
   _core = core;
   if (changed && core) {
+    __weak PeachMount* weakSelf = self;
+    // uikit answers only on main; a read elsewhere keeps the core's own placement
+    core->hostPlacement = [weakSelf](peach_node node, double& x, double& y) {
+      if (!NSThread.isMainThread) return false;
+      PeachMount* mount = weakSelf;
+      return mount && [mount hostPlacement:node x:&x y:&y];
+    };
     peach_closure_motion_presenter(core, [](void* user, peach_node node, const peach_kernel* kernel, uint32_t output) {
       auto* mount = (__bridge PeachMount*)user;
       return int([mount motion:node property:PEACH_MOTION_TRANSLATE_Y kernel:kernel outputs:&output count:1]);

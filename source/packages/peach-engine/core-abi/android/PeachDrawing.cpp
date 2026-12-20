@@ -1,9 +1,9 @@
 #include "PeachDrawing.h"
 #include "../drawing/DrawingAPI.h"
 #include "../native/JscApiLock.h"
+#include "../closure/android-text.h"
 #include "include/core/SkStream.h"
-#include "include/ports/SkFontMgr_android_ndk.h"
-#include "include/ports/SkFontScanner_FreeType.h"
+#include "include/core/SkFontMgr.h"
 #include <android/bitmap.h>
 #include <android/log.h>
 
@@ -30,7 +30,7 @@ class DrawingContext final : public drawing::PlatformContext {
   DrawingContext(JscRuntime& runtime, const Drawing::Post& post, double density)
     : PlatformContext(std::make_shared<DrawingInvoker>(runtime, post), density),
       runtime_(runtime), post_(post),
-      fonts_(SkFontMgr_New_AndroidNDK(true, SkFontScanner_Make_FreeType())) {}
+      fonts_(peach_core_impl::androidFonts()) {}
 
   void runOnMainThread(std::function<void()> call) override { post_(std::move(call)); }
 

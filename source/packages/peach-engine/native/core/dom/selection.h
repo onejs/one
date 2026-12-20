@@ -60,6 +60,8 @@ class SelectionHost : public DomTree {
   virtual bool copyText(std::string_view) = 0;
   // a programmatic scroll of a scroll container, clamped to its range
   virtual void scrollTo(int slot, double x, double y) = 0;
+  // a scroll container the person can scroll, which a held selection drag may scroll too
+  virtual bool userScrolls(int slot) = 0;
 };
 
 enum class TextPointer { Pass, Consume, Cancel };

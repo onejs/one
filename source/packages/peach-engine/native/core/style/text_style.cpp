@@ -48,6 +48,9 @@ constexpr peach_style_entry emptyTextStyle[] = {
   {field("textShadowColor"), PEACH_STYLE_UNSET, {}},
   {field("textShadowOffset"), PEACH_STYLE_UNSET, {}},
   {field("includeFontPadding"), PEACH_STYLE_UNSET, {}},
+  {PEACH_FIELD_wordBreak, PEACH_STYLE_UNSET, {}},
+  {PEACH_FIELD_overflowWrap, PEACH_STYLE_UNSET, {}},
+  {field("_minimumScaleFactor"), PEACH_STYLE_UNSET, {}},
 };
 
 TextRecord g_scratch;
@@ -415,6 +418,7 @@ bool peach_style_store::stageTextStyle(int slot, const peach_paint::PaintStyleFa
     if (!key.value.defined()) continue;
     const auto* entry = std::find_if(std::begin(emptyTextStyle), std::end(emptyTextStyle),
         [&](const auto& field) { return field.field == key.field; });
+    if (entry == std::end(emptyTextStyle)) continue;
     values[entry - std::begin(emptyTextStyle)] = &key.value;
     present = true;
   }
@@ -464,7 +468,8 @@ bool peach_style_store::stageTextStyle(int slot, const peach_paint::PaintStyleFa
       entry.unit = PEACH_STYLE_ARGB;
       entry.value[0] = peach_style_policy::unsignedColor(value.number);
     } else if ((value.kind == kNumber && (scalar || id == field("numberOfLines") ||
-                 id == field("_hyphenationFactor")) && std::isfinite(value.number)) ||
+                 id == field("_hyphenationFactor") || id == field("_minimumScaleFactor")) &&
+                std::isfinite(value.number)) ||
         (value.kind == kBoolean && id == field("includeFontPadding"))) {
       entry.unit = PEACH_STYLE_NUMBER;
       entry.value[0] = value.number;

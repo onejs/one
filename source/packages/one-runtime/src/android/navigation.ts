@@ -128,12 +128,15 @@ __peachCall('setLinkHandler', (url) => {
   emitDeviceEvent('url', { url })
 })
 
-export function setAndroidBackHandler(callback: BackHandler | null) {
+// predictive back animates the route away under the gesture; a handler without it only hears the commit
+export function setAndroidBackHandler(callback: BackHandler | null, predictive = true) {
   routeBack = callback
+  routePredictive = predictive
   updateBackHandler()
 }
 
 let routeBack: BackHandler | null = null
+let routePredictive = true
 let installedBack: BackHandler | null = null
 const overlayBack = new Set<() => void>()
 const dismissOverlay: BackHandler = (phase) => {
@@ -144,7 +147,7 @@ function updateBackHandler() {
   const callback = overlayBack.size ? dismissOverlay : routeBack
   if (callback === installedBack) return
   installedBack = callback
-  __peachCall('setBackHandler', callback, callback !== dismissOverlay)
+  __peachCall('setBackHandler', callback, callback !== dismissOverlay && routePredictive)
 }
 
 export function addAndroidBackHandler(handler: () => void) {

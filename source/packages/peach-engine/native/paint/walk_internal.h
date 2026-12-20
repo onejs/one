@@ -186,7 +186,6 @@ extern "C" double* peach_scene_bookkeeping_clock();
 #include "src/core/SkPicturePriv.h"
 #include "src/shaders/SkShaderBase.h"
 
-#include "../site_gate.h"
 
 #include "../core/host_import.h"
 #include "../core/host_now.h"
@@ -1195,7 +1194,8 @@ extern uint64_t hostedPortalsVersion;
 
 void elevationReach(int slot, double elevation, double scale, double lightX, double lightZ,
                     double radius, double& horizontal, double& vertical);
-void effectOutsets(int slot, double w, double h, bool clips, bool elevation, double out[4]);
+void effectOutsets(int slot, double w, double h, bool clips, bool elevation, double out[4],
+                   bool includeFilter = true);
 
 constexpr int kMaterialRecipe = 11;
 constexpr int kMaterialMirror = 1;
@@ -1526,10 +1526,12 @@ const double* extentLayoutMatrix(int slot);
 InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
                            double x, double y, double w, double h, bool skipPortalViews,
                            bool subtree, bool transform, bool includeChildren,
-                           double ancestors = NAN);
+                           double ancestors = NAN, bool applyFilter = true,
+                           bool skipPromoted = false);
 InkExtent computePaintExtent(int slot, double x, double y, double w, double h,
                              bool skipPortalViews, bool subtree, bool transform = true,
-                             bool includeChildren = true, double ancestors = NAN);
+                             bool includeChildren = true, double ancestors = NAN,
+                             bool applyFilter = true, bool skipPromoted = false);
 InkExtent paintExtent(int slot, double x, double y, double w, double h,
                       bool skipPortalViews, bool subtree, double ancestors = NAN);
 int layerBounds(const Walk& walk, int slot, double x, double y, double w, double h,

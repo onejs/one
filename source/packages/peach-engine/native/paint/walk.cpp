@@ -343,7 +343,8 @@ std::vector<int32_t> order;
 // and outline, with the parameters a presented animation moves. `clips` is
 // its overflow clip, which a legacy shadow on the node's own layer stays
 // inside
-void effectOutsets(int slot, double w, double h, bool clips, bool elevation, double out[4]) {
+void effectOutsets(int slot, double w, double h, bool clips, bool elevation, double out[4],
+                   bool includeFilter) {
     using namespace peach_style_store;
     const int tag = ints(slot)[kTag];
     const auto& moved = peach_animated_reach::table();
@@ -388,10 +389,12 @@ void effectOutsets(int slot, double w, double h, bool clips, bool elevation, dou
         reach.expand(horizontal, vertical, horizontal, vertical);
     }
     const EffectRecord& effect = effectRecord(slot);
-    reach.expand(effect.filter[0], effect.filter[1], effect.filter[2], effect.filter[3]);
-    if (const FilterRecord* filter = filterRecord(slot)) {
-        const double blur = filterReach(*filter, slot);
-        reach.expand(blur, blur, blur, blur);
+    if (includeFilter) {
+        reach.expand(effect.filter[0], effect.filter[1], effect.filter[2], effect.filter[3]);
+        if (const FilterRecord* filter = filterRecord(slot)) {
+            const double blur = filterReach(*filter, slot);
+            reach.expand(blur, blur, blur, blur);
+        }
     }
     const double backdrop =
             moved.value(slot, tag, peach_animated_reach::kBackdropFilter, backdropSigma(slot));
@@ -6332,21 +6335,6 @@ int peach_paint_walk(
             record.d[1] = counts.callbackMs;
         }
     } traceScope(slot, flags);
-    // identity on a page that may render, which skia skips (site_gate.h). the
-    // composite tiers reset the matrix to blit device pixels, so the walk also
-    // clips to its own device bounds times the factor: an unchanged clip there,
-    // an empty one on a refused page
-    const float site = peach_site::unit();
-    canvas->scale(site, site);
-    if (!(flags & kWalkRecording)) {
-        const SkIRect device = canvas->getDeviceClipBounds();
-        const SkM44 matrix = canvas->getLocalToDevice();
-        canvas->resetMatrix();
-        canvas->clipRect(SkRect::MakeLTRB(device.fLeft * site, device.fTop * site,
-                                          device.fRight * site, device.fBottom * site),
-                         SkClipOp::kIntersect, false);
-        canvas->setMatrix(matrix);
-    }
     peach_classic_layout::sampleAll(frameMs);
     const int level = flags & (kWalkMaskedLevel | kWalkStretchLevel);
     const Clip damage = {damageLeft, damageTop, damageRight, damageBottom};
@@ -6791,11 +6779,15 @@ bool g_retirePaintExtras = true;
 void retirePaintAdmissionBatch(bool begin) {
     g_retirePaintExtras = !begin || peach_backdrop_membership_has_any() ||
                           peach_activity_indicator::hasAnyPaint() || !filters.empty() ||
+                          !materials.empty() || !inks.empty() || !glassEdges.empty() ||
+                          !fadingEdges.empty() || !slotBlenders.empty() ||
+                          !slotBackdropMatrix.empty() || !androidRipples.empty() ||
+                          !androidSwitches.empty() || !inlineFragments.empty() ||
                           !variableBlurs.empty() || peach_glass_morph_frame::hasAny();
 }
 void retirePaintAdmission(int slot) {
     dropPaintAdmission(slot);
-    if (!g_retirePaintExtras) return;
+    if (slot < 0 || !g_retirePaintExtras) return;
     peach_backdrop_membership(slot, true);
     peach_activity_indicator::retirePaint(slot);
     if (auto* filter = filterRecord(slot)) {
@@ -6804,6 +6796,24 @@ void retirePaintAdmission(int slot) {
     }
     if (!variableBlurs.empty()) variableBlurs.erase(slot);
     clearMaterialRecord(slot);
+    if (slot < static_cast<int>(inks.size()) &&
+        (inks[slot].glass >= 0 || inks[slot].label != 0)) {
+        peach_scene_set_ink(slot, -1, 0, 0);
+    }
+    if (slot < static_cast<int>(glassEdges.size()) && glassEdges[slot].set)
+        glassEdges[slot] = {};
+    if (slot < static_cast<int>(fadingEdges.size()) && fadingEdges[slot].edges)
+        fadingEdges[slot] = {};
+    if (slot < static_cast<int>(slotBlenders.size()) && slotBlenders[slot])
+        slotBlenders[slot].reset();
+    if (slot < static_cast<int>(slotBackdropMatrix.size()) && slotBackdropMatrix[slot])
+        slotBackdropMatrix[slot] = false;
+    if (slot < static_cast<int>(androidRipples.size()) && androidRipples[slot].set)
+        androidRipples[slot] = {};
+    if (slot < static_cast<int>(androidSwitches.size()) && androidSwitches[slot].set)
+        androidSwitches[slot] = {};
+    if (slot < static_cast<int>(inlineFragments.size()) && !inlineFragments[slot].empty())
+        inlineFragments[slot].clear();
     peach_glass_morph_frame::retire(slot);
 }
 bool hasAnyPaintAdmission() {

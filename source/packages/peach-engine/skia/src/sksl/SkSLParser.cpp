@@ -67,6 +67,7 @@
 #include <climits>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -1796,13 +1797,15 @@ std::unique_ptr<Expression> Parser::expressionOrPoison(Position pos,
 
 bool Parser::operatorRight(Parser::AutoDepth& depth,
                            Operator::Kind op,
-                           BinaryParseFn rightFn,
+                           OperatorPrecedence precedence,
                            std::unique_ptr<Expression>& expr) {
     this->nextToken();
     if (!depth.increase()) {
         return false;
     }
-    std::unique_ptr<Expression> right = (this->*rightFn)();
+    std::unique_ptr<Expression> right = precedence == OperatorPrecedence::kAssignment
+            ? this->assignmentExpression()
+            : this->binaryExpression(precedence);
     if (!right) {
         return false;
     }
@@ -1822,8 +1825,8 @@ std::unique_ptr<Expression> Parser::expression() {
         return nullptr;
     }
     while (this->peek().fKind == Token::Kind::TK_COMMA) {
-        if (!this->operatorRight(depth, Operator::Kind::COMMA, &Parser::assignmentExpression,
-                                 result)) {
+        if (!this->operatorRight(depth, Operator::Kind::COMMA,
+                                 OperatorPrecedence::kAssignment, result)) {
             return nullptr;
         }
     }
@@ -1863,16 +1866,16 @@ std::unique_ptr<Expression> Parser::assignmentExpression() {
             case Token::Kind::TK_BITWISEOREQ:  op = Operator::Kind::BITWISEOREQ;  break;
             default:                           return result;
         }
-        if (!this->operatorRight(depth, op, &Parser::assignmentExpression, result)) {
+        if (!this->operatorRight(depth, op, OperatorPrecedence::kAssignment, result)) {
             return nullptr;
         }
     }
 }
 
-/* logicalOrExpression ('?' expression ':' assignmentExpression)? */
+/* binaryExpression ('?' expression ':' assignmentExpression)? */
 std::unique_ptr<Expression> Parser::ternaryExpression() {
     AutoDepth depth(this);
-    std::unique_ptr<Expression> base = this->logicalOrExpression();
+    std::unique_ptr<Expression> base = this->binaryExpression(OperatorPrecedence::kTernary);
     if (!base) {
         return nullptr;
     }
@@ -1900,203 +1903,52 @@ std::unique_ptr<Expression> Parser::ternaryExpression() {
                                                                     std::move(falseExpr)));
 }
 
-/* logicalXorExpression (LOGICALOR logicalXorExpression)* */
-std::unique_ptr<Expression> Parser::logicalOrExpression() {
-    AutoDepth depth(this);
-    std::unique_ptr<Expression> result = this->logicalXorExpression();
-    if (!result) {
-        return nullptr;
-    }
-    while (this->peek().fKind == Token::Kind::TK_LOGICALOR) {
-        if (!this->operatorRight(depth, Operator::Kind::LOGICALOR, &Parser::logicalXorExpression,
-                                 result)) {
-            return nullptr;
-        }
-    }
-    return result;
-}
-
-/* logicalAndExpression (LOGICALXOR logicalAndExpression)* */
-std::unique_ptr<Expression> Parser::logicalXorExpression() {
-    AutoDepth depth(this);
-    std::unique_ptr<Expression> result = this->logicalAndExpression();
-    if (!result) {
-        return nullptr;
-    }
-    while (this->peek().fKind == Token::Kind::TK_LOGICALXOR) {
-        if (!this->operatorRight(depth, Operator::Kind::LOGICALXOR, &Parser::logicalAndExpression,
-                                 result)) {
-            return nullptr;
-        }
-    }
-    return result;
-}
-
-/* bitwiseOrExpression (LOGICALAND bitwiseOrExpression)* */
-std::unique_ptr<Expression> Parser::logicalAndExpression() {
-    AutoDepth depth(this);
-    std::unique_ptr<Expression> result = this->bitwiseOrExpression();
-    if (!result) {
-        return nullptr;
-    }
-    while (this->peek().fKind == Token::Kind::TK_LOGICALAND) {
-        if (!this->operatorRight(depth, Operator::Kind::LOGICALAND, &Parser::bitwiseOrExpression,
-                                 result)) {
-            return nullptr;
-        }
-    }
-    return result;
-}
-
-/* bitwiseXorExpression (BITWISEOR bitwiseXorExpression)* */
-std::unique_ptr<Expression> Parser::bitwiseOrExpression() {
-    AutoDepth depth(this);
-    std::unique_ptr<Expression> result = this->bitwiseXorExpression();
-    if (!result) {
-        return nullptr;
-    }
-    while (this->peek().fKind == Token::Kind::TK_BITWISEOR) {
-        if (!this->operatorRight(depth, Operator::Kind::BITWISEOR, &Parser::bitwiseXorExpression,
-                                 result)) {
-            return nullptr;
-        }
-    }
-    return result;
-}
-
-/* bitwiseAndExpression (BITWISEXOR bitwiseAndExpression)* */
-std::unique_ptr<Expression> Parser::bitwiseXorExpression() {
-    AutoDepth depth(this);
-    std::unique_ptr<Expression> result = this->bitwiseAndExpression();
-    if (!result) {
-        return nullptr;
-    }
-    while (this->peek().fKind == Token::Kind::TK_BITWISEXOR) {
-        if (!this->operatorRight(depth, Operator::Kind::BITWISEXOR, &Parser::bitwiseAndExpression,
-                                 result)) {
-            return nullptr;
-        }
-    }
-    return result;
-}
-
-/* equalityExpression (BITWISEAND equalityExpression)* */
-std::unique_ptr<Expression> Parser::bitwiseAndExpression() {
-    AutoDepth depth(this);
-    std::unique_ptr<Expression> result = this->equalityExpression();
-    if (!result) {
-        return nullptr;
-    }
-    while (this->peek().fKind == Token::Kind::TK_BITWISEAND) {
-        if (!this->operatorRight(depth, Operator::Kind::BITWISEAND, &Parser::equalityExpression,
-                                 result)) {
-            return nullptr;
-        }
-    }
-    return result;
-}
-
-/* relationalExpression ((EQEQ | NEQ) relationalExpression)* */
-std::unique_ptr<Expression> Parser::equalityExpression() {
-    AutoDepth depth(this);
-    std::unique_ptr<Expression> result = this->relationalExpression();
-    if (!result) {
-        return nullptr;
-    }
-    for (;;) {
-        Operator::Kind op;
-        switch (this->peek().fKind) {
-            case Token::Kind::TK_EQEQ: op = Operator::Kind::EQEQ; break;
-            case Token::Kind::TK_NEQ:  op = Operator::Kind::NEQ;  break;
-            default:                   return result;
-        }
-        if (!this->operatorRight(depth, op, &Parser::relationalExpression, result)) {
-            return nullptr;
-        }
+static std::optional<Operator> parse_binary_token(Token::Kind kind) {
+    switch (kind) {
+        case Token::Kind::TK_LOGICALOR:  return Operator::Kind::LOGICALOR;
+        case Token::Kind::TK_LOGICALXOR: return Operator::Kind::LOGICALXOR;
+        case Token::Kind::TK_LOGICALAND: return Operator::Kind::LOGICALAND;
+        case Token::Kind::TK_BITWISEOR:  return Operator::Kind::BITWISEOR;
+        case Token::Kind::TK_BITWISEXOR: return Operator::Kind::BITWISEXOR;
+        case Token::Kind::TK_BITWISEAND: return Operator::Kind::BITWISEAND;
+        case Token::Kind::TK_EQEQ:       return Operator::Kind::EQEQ;
+        case Token::Kind::TK_NEQ:        return Operator::Kind::NEQ;
+        case Token::Kind::TK_LT:         return Operator::Kind::LT;
+        case Token::Kind::TK_GT:         return Operator::Kind::GT;
+        case Token::Kind::TK_LTEQ:       return Operator::Kind::LTEQ;
+        case Token::Kind::TK_GTEQ:       return Operator::Kind::GTEQ;
+        case Token::Kind::TK_SHL:        return Operator::Kind::SHL;
+        case Token::Kind::TK_SHR:        return Operator::Kind::SHR;
+        case Token::Kind::TK_PLUS:       return Operator::Kind::PLUS;
+        case Token::Kind::TK_MINUS:      return Operator::Kind::MINUS;
+        case Token::Kind::TK_STAR:       return Operator::Kind::STAR;
+        case Token::Kind::TK_SLASH:      return Operator::Kind::SLASH;
+        case Token::Kind::TK_PERCENT:    return Operator::Kind::PERCENT;
+        default:                         return std::nullopt;
     }
 }
 
-/* shiftExpression ((LT | GT | LTEQ | GTEQ) shiftExpression)* */
-std::unique_ptr<Expression> Parser::relationalExpression() {
-    AutoDepth depth(this);
-    std::unique_ptr<Expression> result = this->shiftExpression();
-    if (!result) {
-        return nullptr;
-    }
-    for (;;) {
-        Operator::Kind op;
-        switch (this->peek().fKind) {
-            case Token::Kind::TK_LT:   op = Operator::Kind::LT;   break;
-            case Token::Kind::TK_GT:   op = Operator::Kind::GT;   break;
-            case Token::Kind::TK_LTEQ: op = Operator::Kind::LTEQ; break;
-            case Token::Kind::TK_GTEQ: op = Operator::Kind::GTEQ; break;
-            default:                   return result;
-        }
-        if (!this->operatorRight(depth, op, &Parser::shiftExpression, result)) {
-            return nullptr;
-        }
-    }
-}
-
-/* additiveExpression ((SHL | SHR) additiveExpression)* */
-std::unique_ptr<Expression> Parser::shiftExpression() {
-    AutoDepth depth(this);
-    std::unique_ptr<Expression> result = this->additiveExpression();
-    if (!result) {
-        return nullptr;
-    }
-    for (;;) {
-        Operator::Kind op;
-        switch (this->peek().fKind) {
-            case Token::Kind::TK_SHL: op = Operator::Kind::SHL; break;
-            case Token::Kind::TK_SHR: op = Operator::Kind::SHR; break;
-            default:                  return result;
-        }
-        if (!this->operatorRight(depth, op, &Parser::additiveExpression, result)) {
-            return nullptr;
-        }
-    }
-}
-
-/* multiplicativeExpression ((PLUS | MINUS) multiplicativeExpression)* */
-std::unique_ptr<Expression> Parser::additiveExpression() {
-    AutoDepth depth(this);
-    std::unique_ptr<Expression> result = this->multiplicativeExpression();
-    if (!result) {
-        return nullptr;
-    }
-    for (;;) {
-        Operator::Kind op;
-        switch (this->peek().fKind) {
-            case Token::Kind::TK_PLUS:  op = Operator::Kind::PLUS;  break;
-            case Token::Kind::TK_MINUS: op = Operator::Kind::MINUS; break;
-            default:                    return result;
-        }
-        if (!this->operatorRight(depth, op, &Parser::multiplicativeExpression, result)) {
-            return nullptr;
-        }
-    }
-}
-
-/* unaryExpression ((STAR | SLASH | PERCENT) unaryExpression)* */
-std::unique_ptr<Expression> Parser::multiplicativeExpression() {
-    AutoDepth depth(this);
+std::unique_ptr<Expression> Parser::binaryExpression(OperatorPrecedence limit) {
     std::unique_ptr<Expression> result = this->unaryExpression();
     if (!result) {
         return nullptr;
     }
-    for (;;) {
-        Operator::Kind op;
-        switch (this->peek().fKind) {
-            case Token::Kind::TK_STAR:    op = Operator::Kind::STAR;    break;
-            case Token::Kind::TK_SLASH:   op = Operator::Kind::SLASH;   break;
-            case Token::Kind::TK_PERCENT: op = Operator::Kind::PERCENT; break;
-            default:                      return result;
+    auto op = parse_binary_token(this->peek().fKind);
+    while (op) {
+        const OperatorPrecedence precedence = op->getBinaryPrecedence();
+        if (precedence >= limit) {
+            break;
         }
-        if (!this->operatorRight(depth, op, &Parser::unaryExpression, result)) {
-            return nullptr;
-        }
+        // each left-associative chain has its own depth budget, nested under looser operators.
+        AutoDepth depth(this);
+        do {
+            if (!this->operatorRight(depth, op->kind(), precedence, result)) {
+                return nullptr;
+            }
+            op = parse_binary_token(this->peek().fKind);
+        } while (op && op->getBinaryPrecedence() == precedence);
     }
+    return result;
 }
 
 /* postfixExpression | (PLUS | MINUS | NOT | PLUSPLUS | MINUSMINUS) unaryExpression */
@@ -2366,6 +2218,22 @@ bool Parser::floatLiteral(SKSL_FLOAT* dest) {
         return false;
     }
     std::string_view s = this->text(t);
+    // a non-exponent float token contains a dot. with at most seven digits both
+    // integers fit exactly in a float, so only the final division rounds.
+    if (s.size() <= 8 && s.find_first_of("eE") == std::string_view::npos) {
+        int digits = 0;
+        int scale = 0;
+        for (char c : s) {
+            if (c == '.') {
+                scale = 1;
+            } else {
+                digits = digits * 10 + (c - '0');
+                scale *= 10;
+            }
+        }
+        *dest = static_cast<SKSL_FLOAT>(digits) / scale;
+        return true;
+    }
     if (!SkSL::stod(s, dest)) {
         this->error(t, "floating-point value is too large: " + std::string(s));
         return false;

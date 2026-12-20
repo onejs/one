@@ -700,16 +700,18 @@ peach_style_store::SlotRecords<RetainedExtent> retainedExtents[4][4];
 
 InkExtent computePaintExtent(int slot, double x, double y, double w, double h,
                              bool skipPortalViews, bool subtree, bool transform,
-                             bool includeChildren, double ancestors) {
+                             bool includeChildren, double ancestors, bool applyFilter,
+                             bool skipPromoted) {
     if (std::isnan(ancestors)) ancestors = ancestorGeneration(slot);
     return placePaintExtent(intrinsicPaintExtent(slot, w, h, subtree, ancestors), slot, x, y, w, h,
-                            skipPortalViews, subtree, transform, includeChildren, ancestors);
+                            skipPortalViews, subtree, transform, includeChildren, ancestors,
+                            applyFilter, skipPromoted);
 }
 
 InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
                            double x, double y, double w, double h, bool skipPortalViews,
                            bool subtree, bool transform, bool includeChildren,
-                           double ancestors) {
+                           double ancestors, bool applyFilter, bool skipPromoted) {
     const int flags = record.flags;
     const bool ancDep = (flags & kPaintExtentAncestors) != 0;
     const auto unknownExtent = [&](bool posDep = false, bool childAncDep = false) {
@@ -744,10 +746,11 @@ InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
     if (parameters[13] != 0) {
         double left = parameters[8], top = parameters[9];
         double right = parameters[10], bottom = parameters[11];
-        if (peach_style_store::effectRecord(slot).glass || !peach_core_scene::controllerGlass(slot).empty() ||
+        if ((!applyFilter && (flags & kPaintExtentFilter)) ||
+            peach_style_store::effectRecord(slot).glass || !peach_core_scene::controllerGlass(slot).empty() ||
             glassPrograms.has(slot)) {
             double live[4];
-            effectOutsets(slot, w, h, (ints(slot)[kPaintBits] & kPaintClip) != 0, false, live);
+            effectOutsets(slot, w, h, (flags & kPaintExtentClips) != 0, false, live, applyFilter);
             left = live[0]; top = live[1]; right = live[2]; bottom = live[3];
         }
         if (parameters[14] != 0) {
@@ -815,11 +818,16 @@ InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
         for (int child = ints(slot)[kFirstChild]; child >= 0;
              child = ints(child)[kNextSibling]) {
             if (skipPortalViews && (ints(child)[kFlags] & kPortalView)) continue;
+            if (skipPromoted && (peach_paint::nodeFacts(child).flags & peach_paint::kNodePromoted)) continue;
             if ((ints(child)[kFlags] & kHoisted) && peach_paint::nativePlacementParent(child) >= 0) continue;
             const double* d = doubles(child);
-            const InkExtent ce = paintExtent(child, childX + d[kX], childY + d[kY],
-                                             d[kWidth], d[kHeight], skipPortalViews, true,
-                                             childAncestors);
+            const InkExtent ce = skipPromoted
+                ? computePaintExtent(child, childX + d[kX], childY + d[kY],
+                                     d[kWidth], d[kHeight], skipPortalViews, true, true, true,
+                                     childAncestors, true, true)
+                : paintExtent(child, childX + d[kX], childY + d[kY],
+                              d[kWidth], d[kHeight], skipPortalViews, true,
+                              childAncestors);
             if (!ce.known) {
                 return unknownExtent(extent.positionDependent || ce.positionDependent,
                                      extent.ancestorDependent || ce.ancestorDependent);
@@ -854,14 +862,15 @@ InkExtent placePaintExtent(const IntrinsicPaintExtent& record, int slot,
         }
     }
     if (extent.left > extent.right) {
-        if (!(flags & (kPaintExtentFilter | kPaintExtentTransform))) return extent;
+        if (!((applyFilter && (flags & kPaintExtentFilter)) ||
+              (transform && (flags & kPaintExtentTransform)))) return extent;
         InkExtent empty;
         empty.positionDependent = extent.positionDependent;
         empty.keep = extent.keep;
         empty.ancestorDependent = extent.ancestorDependent;
         return empty;
     }
-    if (flags & kPaintExtentFilter) {
+    if (applyFilter && (flags & kPaintExtentFilter)) {
         extent.left -= filterOutset[0];
         extent.top -= filterOutset[1];
         extent.right += filterOutset[2];
@@ -1102,7 +1111,8 @@ PaintExtent subtreePaintExtent(int slot, double version, bool android, double an
 extern "C" EMSCRIPTEN_KEEPALIVE int peach_scene_paint_extent(
         int slot, double x, double y, double w, double h, int skipPortalViews, int subtree) {
     const InkExtent extent = (subtree & 2)
-        ? computePaintExtent(slot, x, y, w, h, skipPortalViews != 0, (subtree & 1) != 0, false)
+        ? computePaintExtent(slot, x, y, w, h, skipPortalViews != 0, (subtree & 1) != 0, false,
+                             true, NAN, (subtree & 4) == 0, (subtree & 8) != 0)
         : paintExtent(slot, x, y, w, h, skipPortalViews != 0, subtree != 0);
     paintExtentOutput[0] = extent.left;
     paintExtentOutput[1] = extent.top;

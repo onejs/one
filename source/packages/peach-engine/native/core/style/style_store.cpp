@@ -204,7 +204,6 @@ DerivedStyleRecords* intern(int slot, AuthoredStyle* record, const StyleValue& v
   } else if (record && record->references == 1 && hasNextGeneration(record->id)) {
     value.assign(record->entries);
     record->id += kGenerationStep;
-    record->hasSlotEffects = false;
     if (record->bucket == kPrivate) {
       record->hash = value.hash;
       insertStyle(*record, bucket);

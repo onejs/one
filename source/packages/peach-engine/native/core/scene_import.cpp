@@ -475,6 +475,7 @@ int32_t validateRecord(const peach_scene_record& head, Record& record,
     case PEACH_SCENE_PAINT_PROPS:
     case PEACH_SCENE_PAINT_STYLE:
     case PEACH_SCENE_GLASS_PROGRAM:
+    case PEACH_SCENE_CONTROLLER_ACCESSIBILITY:
     case PEACH_SCENE_SCROLL_POSITION: {
       if (record.length % sizeof(double) || !validate) return SceneImports::kValidateInvalid;
       const int32_t res = validate(user, head.type, record.bytes, record.length, canSkipFreshFull);
@@ -983,12 +984,11 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
           break;
         }
         case PEACH_SCENE_PAINT_STATE: {
-          if (record.length == sizeof(peach_node_paint_state::Record)) {
-            peach_node_paint_state::Record paintState;
-            std::memcpy(paintState.data(), record.bytes, sizeof paintState);
-            if (peach_node_paint_state::groups(paintState) == 0)
-              skipRecord = true;
-          }
+          peach_node_paint_state::Record paintState;
+          if (!peach_node_paint_state::decode(record.bytes, record.length, paintState))
+            return fail(PEACH_E_SCHEMA, index, head.type, "invalid record payload");
+          skipRecord = peach_node_paint_state::groups(paintState) == 0;
+          fastValidated = true;
           break;
         }
         case PEACH_SCENE_PAINT_STYLE: {
@@ -1124,7 +1124,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
       }
     } else if (skipNonVisual &&
                (head.type == PEACH_SCENE_HIT || head.type == PEACH_SCENE_LAYOUT_PLACEMENT ||
-                head.type == PEACH_SCENE_GUEST_VIEW)) {
+                head.type == PEACH_SCENE_CONTROLLER_ACCESSIBILITY || head.type == PEACH_SCENE_GUEST_VIEW)) {
       if (head.flags || !head.node || !(head.node >> 32))
         return fail(PEACH_E_SCHEMA, index, head.type, "invalid record payload");
       bool keepGuest = false;

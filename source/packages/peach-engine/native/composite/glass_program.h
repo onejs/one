@@ -10,8 +10,10 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "glass_input.h"
@@ -41,10 +43,8 @@ struct UniformLayout {
 UniformLayout parseUniforms(const std::string& declarations);
 
 enum class GlassEffect { kMaterial, kTint, kHighlight, kGlow, kCapture, kDownsample, kUnion, kKernel, kWarp, kVariableBlur };
-// one continuous shape, a glassEffectID union, a union whose distance a sampled field holds, or
-// one shape whose corners differ
-enum class GlassShape { kSingle, kGroup, kSampled, kCorners };
-constexpr int kGlassShapes = 4;
+enum class GlassShape { kSingle, kGroup };
+constexpr int kGlassShapes = 2;
 constexpr int kGlassEffects = 10;
 
 struct GlassSource {
@@ -120,7 +120,7 @@ template <class Procs>
 class GlassProgram {
  public:
     GlassProgram(const Procs& procs, WGPUDevice device, WGPUTextureFormat target)
-        : procs_(procs), device_(device), target_(target) {
+        : procs_(procs), device_(device), target_(target), cache_(sharedFor(procs, device)) {
         procs_.deviceAddRef(device_);
         queue_ = procs_.deviceGetQueue(device_);
     }
@@ -128,8 +128,6 @@ class GlassProgram {
     ~GlassProgram() {
         clearBindGroups();
         for (WGPUBindGroup group : groups_) procs_.bindGroupRelease(group);
-        for (auto& [key, pipeline] : pipelines_) procs_.renderPipelineRelease(pipeline);
-        for (auto& [key, module] : modules_) procs_.shaderModuleRelease(module);
         for (Field& field : fields_) releaseField(field);
         if (scratchView_) procs_.textureViewRelease(scratchView_);
         if (scratch_) procs_.textureRelease(scratch_);
@@ -138,9 +136,8 @@ class GlassProgram {
         if (dummyView_) procs_.textureViewRelease(dummyView_);
         if (dummy_) procs_.textureRelease(dummy_);
         if (sampler_) procs_.samplerRelease(sampler_);
-        if (pipelineLayout_) procs_.pipelineLayoutRelease(pipelineLayout_);
-        if (layout_) procs_.bindGroupLayoutRelease(layout_);
         for (WGPUBuffer chunk : chunks_) procs_.bufferRelease(chunk);
+        cache_.reset();
         procs_.queueRelease(queue_);
         procs_.deviceRelease(device_);
     }
@@ -190,10 +187,8 @@ class GlassProgram {
         const int w0 = static_cast<int>(in[kInLevel0Size]);
         const int h0 = static_cast<int>(in[kInLevel0Size + 1]);
         if (w0 <= 0 || h0 <= 0) return false;
-        const GlassShape shape = in[kInGrouped] == 2   ? GlassShape::kSampled
-                                 : in[kInGrouped] != 0 ? GlassShape::kGroup
-                                 : in[kInShapeCorners] != 0 ? GlassShape::kCorners
-                                                       : GlassShape::kSingle;
+        const GlassShape shape = in[kInGrouped] != 0 ? GlassShape::kGroup : GlassShape::kSingle;
+        const int expand = shape == GlassShape::kSingle && !in[kInShapeCorners] ? 4 : 0;
         int counts[5];
         int total = 0;
         for (int i = 0; i < 5; i++) total += counts[i] = static_cast<int>(in[kInCounts + i]);
@@ -203,16 +198,31 @@ class GlassProgram {
         const double* values = in + kInValues;
         const UniformLayout& material = layout(GlassEffect::kMaterial, shape);
         constexpr int kHead = kMaxLevels * 4 + 1;
-        if (counts[0] + kHead != material.floats) return false;
+        if (counts[0] + kHead + expand != material.floats) return false;
+        // skia omits cornerRadii when all four are equal. the gpu uses one layout.
+        const auto pack = [&](const UniformLayout& layout, const double* src, int head) {
+            std::vector<double> dst;
+            dst.reserve(layout.floats);
+            dst.resize(head);
+            if (expand) {
+                const int corners = layout.offsetOf("cornerRadii") - head;
+                dst.insert(dst.end(), src, src + corners);
+                dst.insert(dst.end(), 4, src[layout.offsetOf("radius") - head]);
+                src += corners;
+            }
+            dst.insert(dst.end(), src, src + (layout.floats - dst.size()));
+            return dst;
+        };
+        auto uniforms = pack(material, values, kHead);
         const auto parameter = [&](const char* name, int component = 0) {
-            return static_cast<double>(static_cast<float>(values[material.offsetOf(name) - kHead + component]));
+            return static_cast<double>(static_cast<float>(uniforms[material.offsetOf(name) + component]));
         };
 
         open(encoder);
         bool drawn = false;
         do {
             const Field* field = nullptr;
-            if (shape == GlassShape::kSampled) {
+            if (in[kInGrouped] == 2) {
                 if (parameter("groupCount") != 2 || parameter("groupSpacing") != 0) break;
                 field = sampledField(in, parameter);
                 if (!field) break;
@@ -244,14 +254,13 @@ class GlassProgram {
 
             // the lod clamp of the glass's own capture, whose chain halves to a texel, and its
             // uv over the shared pyramid's padded level0
-            std::vector<double> uniforms(pyramid->rects, pyramid->rects + kMaxLevels * 4);
+            std::copy_n(pyramid->rects, kMaxLevels * 4, uniforms.begin());
             int chain = 1;
             for (int w = w0, h = h0; chain < kMaxLevels && (w > 1 || h > 1); chain++) {
                 w = std::max(1, w / 2);
                 h = std::max(1, h / 2);
             }
-            uniforms.push_back(chain);
-            uniforms.insert(uniforms.end(), values, values + counts[0]);
+            uniforms[kHead - 1] = chain;
             double* uvA = uniforms.data() + material.offsetOf("uvA");
             double* uvB = uniforms.data() + material.offsetOf("uvB");
             const double sx = static_cast<double>(w0) / pyramid->width;
@@ -278,15 +287,14 @@ class GlassProgram {
                  static_cast<int>(uniforms.size()), pyramid->level0View, pyramid->atlasView,
                  field ? field->view : nullptr, clip, false);
 
-            values = in + kInValues + counts[0];
-            const auto layer = [&](GlassEffect effect, const double* shader, int shaderCount,
-                                   const double* blender, int blenderCount) {
+            values += counts[0];
+            const auto layer = [&](GlassEffect effect, const double* shader, int shaderCount, int blenderCount) {
                 const UniformLayout& l = layout(effect, shape);
-                if (l.offsetOf("m") != shaderCount || shaderCount + blenderCount != l.floats) return false;
+                if (l.offsetOf("m") != shaderCount + expand || shaderCount + expand + blenderCount != l.floats)
+                    return false;
                 int area[4];
                 if (!deviceClip(glass, in + kInLayerRect, width, height, area)) return true;
-                std::vector<double> all(shader, shader + shaderCount);
-                all.insert(all.end(), blender, blender + blenderCount);
+                auto all = pack(l, shader, 0);
                 GlassGeometry lg = geometry(glass, in + kInLayerRect, width, height);
                 fieldGeometry(field, lg);
                 lg.dstOrigin[0] = static_cast<float>(area[0]);
@@ -297,15 +305,15 @@ class GlassProgram {
                 return true;
             };
             if (in[kInTint] != 0 &&
-                !layer(GlassEffect::kTint, values, counts[1], values + counts[1], counts[2]))
+                !layer(GlassEffect::kTint, values, counts[1], counts[2]))
                 break;
             values += counts[1] + counts[2];
             if (counts[3] != 0 &&
-                !layer(GlassEffect::kHighlight, values, counts[3], values + counts[3], counts[4]))
+                !layer(GlassEffect::kHighlight, values, counts[3], counts[4]))
                 break;
             if (glowCount != 0) {
                 const double* glow = in + kInValues + total + outerCount;
-                if (!layer(GlassEffect::kGlow, glow, glowCount, glow + glowCount, 18)) break;
+                if (!layer(GlassEffect::kGlow, glow, glowCount, 18)) break;
             }
             drawn = true;
         } while (false);
@@ -497,7 +505,7 @@ class GlassProgram {
     }
 
     GlassSource& source(GlassEffect effect, GlassShape shape) {
-        auto& value = sources_[static_cast<int>(effect)][static_cast<int>(shape)];
+        auto& value = cache_->sources[static_cast<int>(effect)][static_cast<int>(shape)];
         if (value.wgsl.empty()) value = glassSource(effect, shape);
         return value;
     }
@@ -521,11 +529,11 @@ class GlassProgram {
         WGPUBindGroupLayoutDescriptor layoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
         layoutDesc.entryCount = 5;
         layoutDesc.entries = entries;
-        layout_ = procs_.deviceCreateBindGroupLayout(device_, &layoutDesc);
+        cache_->layout = procs_.deviceCreateBindGroupLayout(device_, &layoutDesc);
         WGPUPipelineLayoutDescriptor pipelineLayoutDesc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
         pipelineLayoutDesc.bindGroupLayoutCount = 1;
-        pipelineLayoutDesc.bindGroupLayouts = &layout_;
-        pipelineLayout_ = procs_.deviceCreatePipelineLayout(device_, &pipelineLayoutDesc);
+        pipelineLayoutDesc.bindGroupLayouts = &cache_->layout;
+        cache_->pipelineLayout = procs_.deviceCreatePipelineLayout(device_, &pipelineLayoutDesc);
     }
 
     void prepareSampler() {
@@ -543,8 +551,8 @@ class GlassProgram {
     // builds the pipeline's descriptor and hands it to `make`, which creates it now or on dawn's workers
     template <class Make>
     void describe(GlassEffect effect, GlassShape shape, WGPUTextureFormat format, Blend blend, Make make) {
-        if (!pipelineLayout_) prepareLayout();
-        WGPUShaderModule& module = modules_[static_cast<int>(effect) * kGlassShapes + static_cast<int>(shape)];
+        if (!cache_->pipelineLayout) prepareLayout();
+        WGPUShaderModule& module = cache_->modules[static_cast<int>(effect) * kGlassShapes + static_cast<int>(shape)];
         if (!module) {
             WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
             wgsl.code = {source(effect, shape).wgsl.c_str(), WGPU_STRLEN};
@@ -564,7 +572,8 @@ class GlassProgram {
         fragment.targetCount = 1;
         fragment.targets = &color;
         WGPURenderPipelineDescriptor desc = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
-        desc.layout = pipelineLayout_;
+        desc.label = {"peach-glass", WGPU_STRLEN};
+        desc.layout = cache_->pipelineLayout;
         desc.vertex.module = module;
         desc.vertex.entryPoint = {"vertexMain", WGPU_STRLEN};
         desc.primitive.topology = WGPUPrimitiveTopology_TriangleStrip;
@@ -574,33 +583,90 @@ class GlassProgram {
 
     WGPURenderPipeline pipeline(GlassEffect effect, GlassShape shape, WGPUTextureFormat format, Blend blend) {
         const uint64_t key = pipelineKey(effect, shape, format, blend);
-        auto found = pipelines_.find(key);
-        if (found != pipelines_.end()) return found->second;
+        {
+            std::lock_guard<std::mutex> lock(cache_->mu);
+            auto found = cache_->pipelines.find(key);
+            if (found != cache_->pipelines.end()) return found->second;
+        }
+        WGPURenderPipeline made = nullptr;
         describe(effect, shape, format, blend, [&](const WGPURenderPipelineDescriptor& desc) {
-            pipelines_[key] = procs_.deviceCreateRenderPipeline(device_, &desc);
+            made = procs_.deviceCreateRenderPipeline(device_, &desc);
         });
-        return pipelines_[key];
+        std::lock_guard<std::mutex> lock(cache_->mu);
+        auto [it, inserted] = cache_->pipelines.emplace(key, made);
+        if (!inserted && made) procs_.renderPipelineRelease(made);
+        return it->second;
     }
 
  public:
-    void warm() {
+    void warm(bool all = true) {
         for (GlassEffect effect : {GlassEffect::kCapture, GlassEffect::kDownsample})
             request(effect, GlassShape::kSingle, WGPUTextureFormat_RGBA8Unorm, Blend::kReplace);
-        request(GlassEffect::kMaterial, GlassShape::kSingle, target_, Blend::kSourceOver);
-        request(GlassEffect::kHighlight, GlassShape::kSingle, target_, Blend::kReplace);
+        request(GlassEffect::kVariableBlur, GlassShape::kSingle, target_, Blend::kSourceOver);
+        if (!all) {
+            request(GlassEffect::kMaterial, GlassShape::kSingle, target_, Blend::kSourceOver);
+            request(GlassEffect::kHighlight, GlassShape::kSingle, target_, Blend::kReplace);
+            return;
+        }
+        for (GlassShape shape : {GlassShape::kSingle, GlassShape::kGroup}) {
+            request(GlassEffect::kMaterial, shape, target_, Blend::kSourceOver);
+            request(GlassEffect::kHighlight, shape, target_, Blend::kReplace);
+            request(GlassEffect::kTint, shape, target_, Blend::kReplace);
+        }
+        request(GlassEffect::kGlow, GlassShape::kSingle, target_, Blend::kReplace);
+        request(GlassEffect::kWarp, GlassShape::kSingle, target_, Blend::kSourceOver);
+        for (GlassEffect effect : {GlassEffect::kUnion, GlassEffect::kKernel})
+            request(effect, GlassShape::kSingle, WGPUTextureFormat_RGBA16Float, Blend::kReplace);
     }
 
  private:
+    struct SharedCache {
+        Procs procs;
+        WGPUDevice device;
+        std::mutex mu;
+        WGPUBindGroupLayout layout = nullptr;
+        WGPUPipelineLayout pipelineLayout = nullptr;
+        GlassSource sources[kGlassEffects][kGlassShapes];
+        std::map<int, WGPUShaderModule> modules;
+        std::map<uint64_t, WGPURenderPipeline> pipelines;
+        std::unordered_set<uint64_t> requested;
+
+        SharedCache(const Procs& procs, WGPUDevice device) : procs(procs), device(device) {
+            procs.deviceAddRef(device);
+        }
+        ~SharedCache() {
+            for (auto& [key, pipeline] : pipelines) procs.renderPipelineRelease(pipeline);
+            for (auto& [key, module] : modules) procs.shaderModuleRelease(module);
+            if (pipelineLayout) procs.pipelineLayoutRelease(pipelineLayout);
+            if (layout) procs.bindGroupLayoutRelease(layout);
+            procs.deviceRelease(device);
+        }
+    };
+
+    static std::shared_ptr<SharedCache> sharedFor(const Procs& procs, WGPUDevice device) {
+        static std::mutex mu;
+        static std::unordered_map<WGPUDevice, std::weak_ptr<SharedCache>> byDevice;
+        std::lock_guard<std::mutex> lock(mu);
+        if (auto it = byDevice.find(device); it != byDevice.end()) {
+            if (auto existing = it->second.lock()) return existing;
+        }
+        auto created = std::make_shared<SharedCache>(procs, device);
+        byDevice[device] = created;
+        return created;
+    }
+
     struct Pending {
-        GlassProgram* self;
         uint64_t key;
-        std::weak_ptr<int> alive;
-        const Procs* procs;
+        std::weak_ptr<SharedCache> cache;
+        Procs procs;
     };
 
     void request(GlassEffect effect, GlassShape shape, WGPUTextureFormat format, Blend blend) {
         const uint64_t key = pipelineKey(effect, shape, format, blend);
-        if (pipelines_.count(key)) return;
+        {
+            std::lock_guard<std::mutex> lock(cache_->mu);
+            if (cache_->pipelines.count(key) || !cache_->requested.insert(key).second) return;
+        }
         describe(effect, shape, format, blend, [&](const WGPURenderPipelineDescriptor& desc) {
             WGPUCreateRenderPipelineAsyncCallbackInfo callback = WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
             callback.mode = WGPUCallbackMode_AllowSpontaneous;
@@ -608,13 +674,16 @@ class GlassProgram {
                                    void* data, void*) {
                 std::unique_ptr<Pending> pending(static_cast<Pending*>(data));
                 if (status != WGPUCreatePipelineAsyncStatus_Success) return;
-                if (auto alive = pending->alive.lock(); alive && !pending->self->pipelines_.count(pending->key)) {
-                    pending->self->pipelines_[pending->key] = made;
-                } else {
-                    pending->procs->renderPipelineRelease(made);
+                if (auto cache = pending->cache.lock()) {
+                    std::lock_guard<std::mutex> lock(cache->mu);
+                    if (!cache->pipelines.count(pending->key)) {
+                        cache->pipelines[pending->key] = made;
+                        return;
+                    }
                 }
+                pending->procs.renderPipelineRelease(made);
             };
-            callback.userdata1 = new Pending{this, key, alive_, &procs_};
+            callback.userdata1 = new Pending{key, cache_, procs_};
             procs_.deviceCreateRenderPipelineAsync(device_, &desc, callback);
         });
     }
@@ -661,7 +730,7 @@ class GlassProgram {
             entries[3].textureView = viewC;
             entries[4].sampler = sampler_;
             WGPUBindGroupDescriptor groupDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-            groupDesc.layout = layout_;
+            groupDesc.layout = cache_->layout;
             groupDesc.entryCount = 5;
             groupDesc.entries = entries;
             return procs_.deviceCreateBindGroup(device_, &groupDesc);
@@ -1118,16 +1187,10 @@ class GlassProgram {
     const Procs& procs_;
     WGPUDevice device_;
     WGPUTextureFormat target_;
-    WGPUBindGroupLayout layout_ = nullptr;
-    WGPUPipelineLayout pipelineLayout_ = nullptr;
+    std::shared_ptr<SharedCache> cache_;
     WGPUSampler sampler_ = nullptr;
     WGPUTexture dummy_ = nullptr;
     WGPUTextureView dummyView_ = nullptr;
-    GlassSource sources_[kGlassEffects][kGlassShapes];
-    std::map<int, WGPUShaderModule> modules_;
-    std::map<uint64_t, WGPURenderPipeline> pipelines_;
-    // pending warm compiles read it to know the program still holds their cache
-    std::shared_ptr<int> alive_ = std::make_shared<int>(0);
     std::vector<Field> fields_;
     WGPUTexture scratch_ = nullptr;
     WGPUTextureView scratchView_ = nullptr;

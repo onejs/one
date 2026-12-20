@@ -1268,6 +1268,7 @@ export function createTidekeep({
       mixChannel(day.mist[1], dark.mist[1], dusk),
       mixChannel(day.mist[2], dark.mist[2], dusk),
     )
+    fog.density = mixChannel(0.06, 0.22, dusk)
     // eyes adjust: the night opens up a little, so lamplight blooms
     world.entity(lookVolume).get(Exposure).ev100 = 10.6 - dusk * 0.8
     world.entity(lookVolume).get(Ambient).intensity = 3_200 * (1 - dusk * 0.74)

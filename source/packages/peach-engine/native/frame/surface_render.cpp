@@ -49,7 +49,6 @@
 #include "../scene_bounds.h"
 #include "../scene_geometry.h"
 #include "../scene_table.h"
-#include "../site_gate.h"
 #include "../paint/zoom_source.h"
 #include "../text/font_registry.h"
 #include "zoom_overlay.h"
@@ -129,7 +128,6 @@ const double* peach_text_input_overlay_state(int operation, int allowed);
 int peach_text_input_loupe_flags(int handle);
 void peach_text_input_loupe(SkCanvas*, SkSurface*, double dpr, int handle, double now);
 bool peach_paint_has_client_animations();
-void peach_layout_set_frame_text(int surface, double fontManager, double flags);
 #ifdef __EMSCRIPTEN__
 const double* peach_ck_surface_flush(SkSurface* surface, bool presentPixels);
 #endif
@@ -321,13 +319,7 @@ SurfaceRendered renderSurface(const SurfaceRender& frame) {
                     frame.glassEpoch);
   rendered[kOutGlassInvalidations] = peach_glass_cache_frame(frame.glassSurface, dpr, damageId);
   const int entrySave = canvas->save();
-  // a device clip outlives the matrix resets of the composite tiers: the whole
-  // surface on a page that may render, nothing on a refused one (site_gate.h)
-  const double site = peach_site::unit();
-  canvas->clipRect(SkRect::MakeWH(frame.physicalWidth * site, frame.physicalHeight * site),
-                   SkClipOp::kIntersect, false);
-  const double pointScale = peach_site::frameScale(dpr);
-  canvas->scale(pointScale, pointScale);
+  canvas->scale(dpr, dpr);
   if (split) canvas->save();
   const SkColor4f clearColor{frame.clear[0], frame.clear[1], frame.clear[2],
                              window && window->opaque ? 1.0f : frame.clear[3]};

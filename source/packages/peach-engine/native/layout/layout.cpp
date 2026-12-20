@@ -1,4 +1,5 @@
 #include "../text/paragraph_dimensions.h"
+#include "../text/text_measure.h"
 #ifndef PEACH_NO_CSS_CASCADE
 #include "../core/style/cascade/value_math.h"
 #include "authored_layout.h"
@@ -14,7 +15,6 @@
 // the record, unit, kind and readback layouts are mirrored by
 // src/engine/native-layout.ts; change both in one commit.
 
-#include "../site_gate.h"
 #include "../jobs.h"
 #include "../core/hot_ops.h"
 #include "../core/host_import.h"
@@ -64,6 +64,7 @@
 #include "../fatal.h"
 #include "../scene_table.h"
 #include "../text/metric_policy.h"
+#include "../text/text_measure.h"
 
 namespace peach_swift_height {
 double fittedYogaHeight(peach_node node, double pixel);
@@ -5124,6 +5125,21 @@ bool inlineElided(int32_t slot) {
 
 bool establishesBlockFlow(int32_t slot) { return holdsNode(slot) && gBlock[slot]; }
 
+bool blockLevel(int32_t slot) {
+  if (!holdsNode(slot)) return false;
+  // a flex or grid item is blockified, whatever its own display
+  if (const YGNodeRef owner = YGNodeGetOwner(gNodes[slot])) {
+    const int32_t parent = slotOf(owner);
+    if (parent >= 0 && (isCssFlexContainer(parent) || (holdsNode(parent) && gridDisplay(gBlock[parent]))))
+      return true;
+  }
+  const uint8_t block = gBlock[slot];
+  return block && block != kDisplayInline && block != kDisplayInlineBlock &&
+      block != peach_grid::kDisplayInlineGrid && tableRole(block) != peach_block::kInlineTable;
+}
+
+bool inlineLevel(int32_t slot) { return holdsNode(slot) && gBlock[slot] && !blockLevel(slot); }
+
 void inlineContentChanged(int32_t slot, bool textOnly) {
   if (slot >= 0 && slot < static_cast<int32_t>(gNodes.size()) && gNodes[slot]) {
     gInlineRevisions[slot] = ++gNextInlineRevision;
@@ -5539,6 +5555,9 @@ void peach_layout_node_free(int32_t slot) {
   gMarginBoxObservers.erase(slot);
   gOutsideMarkers.erase(slot);
   gSingleLinePlaceholders.erase(slot);
+  gCssLengthCalculations.erase(slot);
+  gTextMetadata.erase(slot);
+  if (gInlineEngine) gInlineEngine->retire(slot);
   peach_layout::releaseParagraph(slot);
   peach_layout::releasePreparedParagraph(slot);
   if (YGNodeRef owner = YGNodeGetOwner(node)) {
@@ -6400,8 +6419,8 @@ void peach_layout_detach(int32_t parentSlot, int32_t childSlot) {
   YGNodeRef child = nodeAt(childSlot, "detach (child)");
   if (!parent || !child) return;
   if (YGNodeGetOwner(child) == parent) {
+    mutateInsideBoundary(parent, [&] { YGNodeRemoveChild(parent, child); }, true);
     moveLayoutRoots(child, parent, nullptr);
-    YGNodeRemoveChild(parent, child);
     invalidateSplitHeight(parent);
     updateBlockRoots(childSlot);
     resetFlexTextSlot(childSlot);
@@ -6608,7 +6627,6 @@ void peach_layout_calculate(int32_t rootSlot, float width, float height, int dir
   gHostMeasureFailed = false;
   YGNodeRef root = nodeAt(rootSlot, "calculate");
   if (!root) return;
-  peach_site::constrainLayout(width, height);
   YGNodeStyleSetWidth(root, width);
   YGNodeStyleSetHeight(root, height);
   calculateWithRoots(root, width, height, static_cast<YGDirection>(direction));
@@ -7374,11 +7392,11 @@ bool peach_layout::bindYogaStyle(int slot, double scale, bool force, bool native
           (text && hasInlineAttachments(slot) ? 64 : 0) | (rests ? 128 : 0));
   if (measured) {
     const auto& strategy = props.get("lineBreakStrategyIOS");
-    const bool pushOut = strategy.kind == kString && (strategy.text == "standard" || strategy.text == "push-out");
     const double lines =
         peach_style_store::textLineLimit(slot, props.get("numberOfLines").floatValue());
     const auto& fits = props.get("adjustsFontSizeToFit");
     const bool exactFit = fits.kind == kBoolean && fits.truthy();
+    const bool pushOut = peach_text::pushOutLines(strategy.text, label, lines);
     const bool widest = (paper || swift) && !exactFit && (!pushOut || lines == 1);
     const auto& minScale = layoutStyleValue(slot, "_minimumScaleFactor");
     const bool hasMinScale = minScale.kind == kNumber || minScale.kind == kBoundScalar;

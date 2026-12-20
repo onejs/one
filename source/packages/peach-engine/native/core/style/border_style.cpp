@@ -120,9 +120,10 @@ bool stageBorderStyle(int slot, const peach_paint::PaintStyleFacts& style, unsig
     const auto color = value.kind == kNumber ? peach_style_policy::rgba(value.number) :
         value.kind == kString ? peach_style_policy::cssColor(value.text) : peach_style_policy::Value{};
     auto& entry = entries.back();
-    entry.unit = PEACH_STYLE_NUMBER;
-    if (color.kind == PEACH_SERVICE_ARRAY)
+    if (color.kind == PEACH_SERVICE_ARRAY) {
+      entry.unit = PEACH_STYLE_NUMBER;
       for (unsigned channel = 0; channel < 4; ++channel) entry.value[channel] = color.items[channel].number;
+    }
   }
   return peach_core_scene::stageStyleFamily(slot, entries.data(), entries.size() * sizeof(peach_style_entry),
       family | (present ? authoredPresence | (sampleFlags & 1 ? sampled : 0) : 0)) == PEACH_OK;
@@ -514,6 +515,14 @@ void retireBorderPresentation(int slot) {
 void yogaBorderWidths(int slot, double widths[5]) {
   std::copy_n(recordForRead(slot).yogaWidths, 5, widths);
 }
+namespace {
+int logicalCorner(size_t i, bool rtl) {
+  static constexpr int ltr[4] = {5, 6, 8, 7};
+  static constexpr int mirrored[4] = {6, 5, 7, 8};
+  return rtl ? mirrored[i] : ltr[i];
+}
+}
+
 std::optional<CornerRadii> cssCornerRadii(int slot, double width, double height, bool allowScalar) {
   const auto& record = recordForRead(slot);
   CornerRadii result;
@@ -521,7 +530,7 @@ std::optional<CornerRadii> cssCornerRadii(int slot, double width, double height,
     if (!allowScalar) return {};
     double smallest = std::numeric_limits<double>::infinity(), largest = 0;
     for (size_t i = 0; i < result.size(); ++i) {
-      const auto radius = resolveRadius(record.radii, i + TopLeft);
+      const auto radius = resolveRadius(record.radii, i + TopLeft, logicalCorner(i, record.rtl));
       smallest = std::min(smallest, radius);
       largest = std::max(largest, radius);
       result[i] = {radius, radius};
@@ -530,14 +539,21 @@ std::optional<CornerRadii> cssCornerRadii(int slot, double width, double height,
   } else {
     for (size_t i = 0; i < result.size(); ++i) {
       const size_t corner = i + TopLeft;
+      const int logical = logicalCorner(i, record.rtl);
       const auto& radius = (*record.cssRadii)[corner];
-      if (!radius && std::isfinite(record.radii[corner])) {
-        result[i] = {record.radii[corner], record.radii[corner]};
-        continue;
+      if (!radius) {
+        if (std::isfinite(record.radii[corner])) {
+          result[i] = {record.radii[corner], record.radii[corner]};
+          continue;
+        }
+        if (std::isfinite(record.radii[logical])) {
+          result[i] = {record.radii[logical], record.radii[logical]};
+          continue;
+        }
       }
       const auto& lengths = radius ? radius : (*record.cssRadii)[AllCorners];
       if (!lengths) {
-        const auto scalar = resolveRadius(record.radii, corner);
+        const auto scalar = resolveRadius(record.radii, corner, logical);
         result[i] = {scalar, scalar};
         continue;
       }

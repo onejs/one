@@ -403,6 +403,16 @@ id foundationValue(JSContextRef context, JSValueRef value) {
       }];
     };
     if (peach_core_create(&services, &_core) != PEACH_OK) return nil;
+    _core->hostPlacement = [core = _core](peach_node node, double& x, double& y) {
+      if (!NSThread.isMainThread) return false;
+      PeachMacRuntime* owner = (__bridge PeachMacRuntime*)core->services.user;
+      PeachMacRuntime* window = [owner windowForSurface:core->active->surface];
+      NSPoint origin;
+      if (![window.mount tableRow:node origin:&origin]) return false;
+      x = origin.x;
+      y = origin.y;
+      return true;
+    };
     peach_css_set_dom_capabilities(_core, PEACH_DOM_NATIVE_CHECKBOX);
     peach::core_calls::attach(_core, {
       (__bridge void*)self,
@@ -1465,10 +1475,15 @@ id foundationValue(JSContextRef context, JSValueRef value) {
   if ([op isEqualToString:@"createSurface"]) {
     status = _surface ? PEACH_E_STATE : peach_surface_create(_core, &_device, &_surface);
     if (status == PEACH_OK) status = peach_scroll_host(_core, _surface, PEACH_SCROLL_HOST_PLATFORM);
-    if (const peach_core_impl::SurfaceScope created(_core, _surface); status == PEACH_OK && created)
+    if (const peach_core_impl::SurfaceScope created(_core, _surface); status == PEACH_OK && created) {
+      __weak PeachMacMount* mount = _mount;
+      _core->active->requestScroll = [mount](peach_node node, double x, double y) {
+        [mount scroll:node command:0 offset:NSMakePoint(x, y) animated:NO];
+      };
       status = peach_focus_set_native_handler(_core, +[](void* user, peach_node node, uint32_t focused) {
         [((__bridge PeachMacRuntime*)user).mount textInputCommand:node name:focused ? @"focus" : @"blur" args:@[]];
       }, (__bridge void*)self);
+    }
     result = @(_surface);
   } else if ([op isEqualToString:@"setDevice"]) { [self resize]; }
   else if ([op isEqualToString:@"resourceData"]) {

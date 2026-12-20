@@ -85,6 +85,7 @@
     "./remote-stream/canvas-display-contract": "./src/remote-stream/canvas-display-contract.ts",
     "./remote-stream/remoteEngineParam": "./src/remote-stream/remoteEngineParam.ts",
     "./remote-stream/cloud-display": "./src/remote-stream/cloud-display.ts",
+    "./remote-stream/browser-display-host": "./src/remote-stream/browser-display-host.ts",
     "./remote-stream/scene-recording": "./src/remote-stream/scene-recording.ts",
     "./remote-stream/scene-recording-evidence": "./src/remote-stream/scene-recording-evidence.ts",
     "./remote-stream/video-stream": "./src/remote-stream/video-stream.ts",

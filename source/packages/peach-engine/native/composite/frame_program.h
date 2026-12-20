@@ -9,6 +9,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -343,7 +345,11 @@ template <class Procs>
 class FrameProgram {
  public:
   FrameProgram(const Procs& procs, WGPUDevice device, WGPUTextureFormat target)
-      : procs_(procs), device_(device), glass_(procs, device, target), format_(target) {
+      : procs_(procs),
+        device_(device),
+        glass_(procs, device, target),
+        cache_(sharedFor(procs, device, target)),
+        format_(target) {
     procs_.deviceAddRef(device_);
     queue_ = procs_.deviceGetQueue(device_);
   }
@@ -352,13 +358,7 @@ class FrameProgram {
     releaseOffscreens();
     releaseBound();
     if (uniforms_) procs_.bufferRelease(uniforms_);
-    if (colorMatrixPipeline_) procs_.renderPipelineRelease(colorMatrixPipeline_);
-    if (matrixLayout_) procs_.bindGroupLayoutRelease(matrixLayout_);
-    for (auto pipeline : quadPipelines_) {
-      if (pipeline) procs_.renderPipelineRelease(pipeline);
-    }
-    if (sampler_) procs_.samplerRelease(sampler_);
-    if (layout_) procs_.bindGroupLayoutRelease(layout_);
+    cache_.reset();
     procs_.queueRelease(queue_);
     procs_.deviceRelease(device_);
   }
@@ -370,7 +370,10 @@ class FrameProgram {
     procs_.bindGroupRelease(found->second.group);
     bound_.erase(found);
   }
-  void warmGlass() { glass_.warm(); }
+  void warmGlass(bool all = true) {
+    warmPipelines();
+    glass_.warm(all);
+  }
 
   // lets go of the offscreens, bind groups and glass captures, which the next encode makes again
   void trim() {
@@ -495,7 +498,7 @@ class FrameProgram {
                       m.material->capture ? m.reads : m.area);
         if (m.ink.texture) {
           WGPUTexelCopyTextureInfo source = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-          source.texture = m.target;
+          source.texture = m.layered ? glass_.layerTexture(m.ordinal) : m.target;
           source.origin = {m.ink.x, m.ink.y, 0};
           WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
           destination.texture = m.ink.texture;
@@ -1135,7 +1138,7 @@ class FrameProgram {
       sample(into.readsSeed, {crop[0], crop[1], crop[2], crop[3]});
     }
     const auto ink = inkRows_.find(found->first);
-    if (ink != inkRows_.end() && !m.layered && m.material->values[peach_glass_input::kUIKitHasInk] == 1) {
+    if (ink != inkRows_.end() && m.material->values[peach_glass_input::kUIKitHasInk] == 1) {
       const uint32_t w = m.area[2] - m.area[0], h = m.area[3] - m.area[1];
       m.ink = take(w, h, m.area[0], m.area[1]);
       ink->second = m.ordinal;
@@ -1203,9 +1206,64 @@ class FrameProgram {
       {WGPUBlendOperation_Add, WGPUBlendFactor_Zero, WGPUBlendFactor_SrcAlpha},
       {WGPUBlendOperation_Add, WGPUBlendFactor_Zero, WGPUBlendFactor_SrcAlpha}};
 
-  WGPURenderPipeline makePipeline(WGPUBindGroupLayout layout, const char* shader,
-                                  WGPUPrimitiveTopology topology = WGPUPrimitiveTopology_TriangleList,
-                                  const WGPUBlendState* blend = nullptr) {
+  struct SharedCache {
+    Procs procs;
+    WGPUDevice device;
+    WGPUTextureFormat format;
+    std::mutex mu;
+    WGPUBindGroupLayout layout = nullptr;
+    WGPUSampler sampler = nullptr;
+    WGPUBindGroupLayout matrixLayout = nullptr;
+    std::array<WGPURenderPipeline, 4> quadPipelines{};
+    std::array<bool, 4> quadRequested{};
+    WGPURenderPipeline colorMatrixPipeline = nullptr;
+    bool colorMatrixRequested = false;
+
+    SharedCache(const Procs& procs, WGPUDevice device, WGPUTextureFormat format)
+        : procs(procs), device(device), format(format) {
+      procs.deviceAddRef(device);
+    }
+    ~SharedCache() {
+      if (colorMatrixPipeline) procs.renderPipelineRelease(colorMatrixPipeline);
+      if (matrixLayout) procs.bindGroupLayoutRelease(matrixLayout);
+      for (auto pipeline : quadPipelines) {
+        if (pipeline) procs.renderPipelineRelease(pipeline);
+      }
+      if (sampler) procs.samplerRelease(sampler);
+      if (layout) procs.bindGroupLayoutRelease(layout);
+      procs.deviceRelease(device);
+    }
+  };
+
+  struct CacheKey {
+    WGPUDevice device;
+    WGPUTextureFormat format;
+    bool operator==(const CacheKey&) const = default;
+  };
+  struct CacheKeyHash {
+    size_t operator()(const CacheKey& k) const noexcept {
+      return std::hash<uintptr_t>{}(reinterpret_cast<uintptr_t>(k.device)) ^
+             (static_cast<size_t>(k.format) * 0x9e3779b97f4a7c15ULL);
+    }
+  };
+
+  static std::shared_ptr<SharedCache> sharedFor(const Procs& procs, WGPUDevice device,
+                                                WGPUTextureFormat format) {
+    static std::mutex mu;
+    static std::unordered_map<CacheKey, std::weak_ptr<SharedCache>, CacheKeyHash> byKey;
+    std::lock_guard<std::mutex> lock(mu);
+    const CacheKey key{device, format};
+    if (auto it = byKey.find(key); it != byKey.end()) {
+      if (auto existing = it->second.lock()) return existing;
+    }
+    auto created = std::make_shared<SharedCache>(procs, device, format);
+    byKey[key] = created;
+    return created;
+  }
+
+  template <class Make>
+  void describePipeline(WGPUBindGroupLayout layout, const char* shader,
+                        WGPUPrimitiveTopology topology, const WGPUBlendState* blend, Make make) {
     WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
     wgsl.code = {shader, WGPU_STRLEN};
     WGPUShaderModuleDescriptor moduleDesc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
@@ -1225,18 +1283,29 @@ class FrameProgram {
     fragment.targetCount = 1;
     fragment.targets = &color;
     WGPURenderPipelineDescriptor desc = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+    desc.label = {"peach-frame", WGPU_STRLEN};
     desc.layout = pipelineLayout;
     desc.vertex.module = module;
     desc.vertex.entryPoint = {"vertexMain", WGPU_STRLEN};
     desc.primitive.topology = topology;
     desc.fragment = &fragment;
-    const auto pipeline = procs_.deviceCreateRenderPipeline(device_, &desc);
+    make(desc);
     procs_.pipelineLayoutRelease(pipelineLayout);
     procs_.shaderModuleRelease(module);
+  }
+
+  WGPURenderPipeline makePipeline(WGPUBindGroupLayout layout, const char* shader,
+                                  WGPUPrimitiveTopology topology = WGPUPrimitiveTopology_TriangleList,
+                                  const WGPUBlendState* blend = nullptr) {
+    WGPURenderPipeline pipeline = nullptr;
+    describePipeline(layout, shader, topology, blend, [&](const WGPURenderPipelineDescriptor& desc) {
+      pipeline = procs_.deviceCreateRenderPipeline(device_, &desc);
+    });
     return pipeline;
   }
 
   void prepareQuadLayout() {
+    if (cache_->layout) return;
     WGPUBindGroupLayoutEntry entries[4] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
                                            WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
                                            WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
@@ -1258,34 +1327,42 @@ class FrameProgram {
     WGPUBindGroupLayoutDescriptor layoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
     layoutDesc.entryCount = 4;
     layoutDesc.entries = entries;
-    layout_ = procs_.deviceCreateBindGroupLayout(device_, &layoutDesc);
+    cache_->layout = procs_.deviceCreateBindGroupLayout(device_, &layoutDesc);
 
     WGPUSamplerDescriptor samplerDesc = WGPU_SAMPLER_DESCRIPTOR_INIT;
     samplerDesc.magFilter = WGPUFilterMode_Linear;
     samplerDesc.minFilter = WGPUFilterMode_Linear;
-    sampler_ = procs_.deviceCreateSampler(device_, &samplerDesc);
+    cache_->sampler = procs_.deviceCreateSampler(device_, &samplerDesc);
   }
 
+  struct QuadProgram {
+    const char* shader;
+    WGPUPrimitiveTopology topology;
+    const WGPUBlendState* blend;
+  };
+  static constexpr std::array<QuadProgram, 4> kQuadPrograms{{
+      {kFrameShader, WGPUPrimitiveTopology_TriangleStrip, &kSourceOver},
+      {kFrameShader, WGPUPrimitiveTopology_TriangleStrip, &kKeepByAlpha},
+      {kBlurShader, WGPUPrimitiveTopology_TriangleList, nullptr},
+      {kMaterialShader, WGPUPrimitiveTopology_TriangleList, nullptr},
+  }};
+
   WGPURenderPipeline quadPipeline(QuadKind kind) {
-    struct Program {
-      const char* shader;
-      WGPUPrimitiveTopology topology;
-      const WGPUBlendState* blend;
-    };
-    static constexpr std::array<Program, 4> programs{{
-        {kFrameShader, WGPUPrimitiveTopology_TriangleStrip, &kSourceOver},
-        {kFrameShader, WGPUPrimitiveTopology_TriangleStrip, &kKeepByAlpha},
-        {kBlurShader, WGPUPrimitiveTopology_TriangleList, nullptr},
-        {kMaterialShader, WGPUPrimitiveTopology_TriangleList, nullptr},
-    }};
     const size_t index = static_cast<size_t>(kind);
-    auto& pipeline = quadPipelines_[index];
-    if (!pipeline) {
-      if (!layout_) prepareQuadLayout();
-      const auto& program = programs[index];
-      pipeline = makePipeline(layout_, program.shader, program.topology, program.blend);
+    {
+      std::lock_guard<std::mutex> lock(cache_->mu);
+      if (cache_->quadPipelines[index]) return cache_->quadPipelines[index];
     }
-    return pipeline;
+    prepareQuadLayout();
+    const auto& program = kQuadPrograms[index];
+    WGPURenderPipeline made = makePipeline(cache_->layout, program.shader, program.topology, program.blend);
+    std::lock_guard<std::mutex> lock(cache_->mu);
+    if (!cache_->quadPipelines[index]) {
+      cache_->quadPipelines[index] = made;
+    } else if (made) {
+      procs_.renderPipelineRelease(made);
+    }
+    return cache_->quadPipelines[index];
   }
 
   WGPURenderPipeline drawPipeline(const Op& op) {
@@ -1295,7 +1372,8 @@ class FrameProgram {
     return quadPipeline(QuadKind::plain);
   }
 
-  void makeColorMatrixPipeline() {
+  void prepareColorMatrixLayout() {
+    if (cache_->matrixLayout) return;
     WGPUBindGroupLayoutEntry matrixEntries[3] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
                                                  WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
                                                  WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT};
@@ -1313,14 +1391,103 @@ class FrameProgram {
     WGPUBindGroupLayoutDescriptor layoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
     layoutDesc.entryCount = 3;
     layoutDesc.entries = matrixEntries;
-    matrixLayout_ = procs_.deviceCreateBindGroupLayout(device_, &layoutDesc);
-    colorMatrixPipeline_ = makePipeline(matrixLayout_, kColorMatrixShader);
+    cache_->matrixLayout = procs_.deviceCreateBindGroupLayout(device_, &layoutDesc);
+  }
+
+  WGPURenderPipeline colorMatrixPipeline() {
+    {
+      std::lock_guard<std::mutex> lock(cache_->mu);
+      if (cache_->colorMatrixPipeline) return cache_->colorMatrixPipeline;
+    }
+    prepareColorMatrixLayout();
+    WGPURenderPipeline made = makePipeline(cache_->matrixLayout, kColorMatrixShader);
+    std::lock_guard<std::mutex> lock(cache_->mu);
+    if (!cache_->colorMatrixPipeline) {
+      cache_->colorMatrixPipeline = made;
+    } else if (made) {
+      procs_.renderPipelineRelease(made);
+    }
+    return cache_->colorMatrixPipeline;
+  }
+
+  struct PendingPipeline {
+    std::weak_ptr<SharedCache> cache;
+    Procs procs;
+    int quadIndex;  // 0..3 for quadPipelines, -1 for colorMatrixPipeline
+  };
+
+  void warmPipelines() {
+    prepareQuadLayout();
+    for (size_t i = 0; i < kQuadPrograms.size(); ++i) {
+      {
+        std::lock_guard<std::mutex> lock(cache_->mu);
+        if (cache_->quadPipelines[i] || cache_->quadRequested[i]) continue;
+        cache_->quadRequested[i] = true;
+      }
+      const auto& program = kQuadPrograms[i];
+      describePipeline(cache_->layout, program.shader, program.topology, program.blend,
+                       [&](const WGPURenderPipelineDescriptor& desc) {
+                         WGPUCreateRenderPipelineAsyncCallbackInfo cb =
+                             WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
+                         cb.mode = WGPUCallbackMode_AllowSpontaneous;
+                         cb.callback = [](WGPUCreatePipelineAsyncStatus status,
+                                          WGPURenderPipeline made, WGPUStringView, void* data,
+                                          void*) {
+                           std::unique_ptr<PendingPipeline> p(static_cast<PendingPipeline*>(data));
+                           if (status != WGPUCreatePipelineAsyncStatus_Success) return;
+                           if (auto c = p->cache.lock()) {
+                             std::lock_guard<std::mutex> lock(c->mu);
+                             auto& slot = c->quadPipelines[static_cast<size_t>(p->quadIndex)];
+                             if (!slot) {
+                               slot = made;
+                               return;
+                             }
+                           }
+                           p->procs.renderPipelineRelease(made);
+                         };
+                         cb.userdata1 = new PendingPipeline{cache_, procs_, static_cast<int>(i)};
+                         procs_.deviceCreateRenderPipelineAsync(device_, &desc, cb);
+                       });
+    }
+    bool needMatrix = false;
+    {
+      std::lock_guard<std::mutex> lock(cache_->mu);
+      if (!cache_->colorMatrixPipeline && !cache_->colorMatrixRequested) {
+        cache_->colorMatrixRequested = true;
+        needMatrix = true;
+      }
+    }
+    if (needMatrix) {
+      prepareColorMatrixLayout();
+      describePipeline(cache_->matrixLayout, kColorMatrixShader, WGPUPrimitiveTopology_TriangleList,
+                       nullptr, [&](const WGPURenderPipelineDescriptor& desc) {
+                         WGPUCreateRenderPipelineAsyncCallbackInfo cb =
+                             WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
+                         cb.mode = WGPUCallbackMode_AllowSpontaneous;
+                         cb.callback = [](WGPUCreatePipelineAsyncStatus status,
+                                          WGPURenderPipeline made, WGPUStringView, void* data,
+                                          void*) {
+                           std::unique_ptr<PendingPipeline> p(static_cast<PendingPipeline*>(data));
+                           if (status != WGPUCreatePipelineAsyncStatus_Success) return;
+                           if (auto c = p->cache.lock()) {
+                             std::lock_guard<std::mutex> lock(c->mu);
+                             if (!c->colorMatrixPipeline) {
+                               c->colorMatrixPipeline = made;
+                               return;
+                             }
+                           }
+                           p->procs.renderPipelineRelease(made);
+                         };
+                         cb.userdata1 = new PendingPipeline{cache_, procs_, -1};
+                         procs_.deviceCreateRenderPipelineAsync(device_, &desc, cb);
+                       });
+    }
   }
 
   // copies what is under a color matrix group out of its target, then recolors it in place
   void recolor(WGPUCommandEncoder encoder, const Op& op, const ColorMatrixOp& c) {
     if (op.scissor[2] == 0 || op.scissor[3] == 0) return;
-    if (!colorMatrixPipeline_) makeColorMatrixPipeline();
+    const auto cmPipeline = colorMatrixPipeline();
     WGPUTextureView underView = c.sourceView;
     if (!underView) {
       // a surface larger than the frame recolors past the frame's edge
@@ -1361,7 +1528,7 @@ class FrameProgram {
     entries[2].binding = 2;
     entries[2].textureView = underView;
     WGPUBindGroupDescriptor groupDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-    groupDesc.layout = matrixLayout_;
+    groupDesc.layout = cache_->matrixLayout;
     groupDesc.entryCount = 3;
     groupDesc.entries = entries;
     WGPUBindGroup group = procs_.deviceCreateBindGroup(device_, &groupDesc);
@@ -1375,7 +1542,7 @@ class FrameProgram {
     passDesc.colorAttachments = &attachment;
     WGPURenderPassEncoder pass = procs_.commandEncoderBeginRenderPass(encoder, &passDesc);
     procs_.renderPassEncoderSetScissorRect(pass, op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]);
-    procs_.renderPassEncoderSetPipeline(pass, colorMatrixPipeline_);
+    procs_.renderPassEncoderSetPipeline(pass, cmPipeline);
     procs_.renderPassEncoderSetBindGroup(pass, 0, group, 1, &c.uniforms);
     procs_.renderPassEncoderDraw(pass, 3, 1, 0, 0);
     procs_.renderPassEncoderEnd(pass);
@@ -1580,11 +1747,11 @@ class FrameProgram {
     entries[1].binding = 1;
     entries[1].textureView = texture;
     entries[2].binding = 2;
-    entries[2].sampler = sampler_;
+    entries[2].sampler = cache_->sampler;
     entries[3].binding = 3;
     entries[3].textureView = ink;
     WGPUBindGroupDescriptor groupDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-    groupDesc.layout = layout_;
+    groupDesc.layout = cache_->layout;
     groupDesc.entryCount = 4;
     groupDesc.entries = entries;
     return procs_.deviceCreateBindGroup(device_, &groupDesc);
@@ -1624,6 +1791,7 @@ class FrameProgram {
   const Procs& procs_;
   WGPUDevice device_;
   GlassRows<Procs> glass_;
+  std::shared_ptr<SharedCache> cache_;
   // this encode's material rows and what they read
   std::vector<MaterialOp> materialOps_;
   std::unordered_map<uint32_t, size_t> inkRows_;
@@ -1637,15 +1805,10 @@ class FrameProgram {
   WGPUTextureView root_ = nullptr;
   WGPUTexture rootTexture_ = nullptr;
   WGPUQueue queue_ = nullptr;
-  std::array<WGPURenderPipeline, 4> quadPipelines_{};
-  WGPURenderPipeline colorMatrixPipeline_ = nullptr;
-  WGPUBindGroupLayout matrixLayout_ = nullptr;
   // what is under a color matrix group, copied out of its target
   Offscreen under_;
   std::vector<ColorMatrixOp> colorMatrixOps_;
   WGPUTextureFormat format_ = WGPUTextureFormat_Undefined;
-  WGPUBindGroupLayout layout_ = nullptr;
-  WGPUSampler sampler_ = nullptr;
   WGPUBuffer uniforms_ = nullptr;
   uint64_t capacity_ = 0;
   std::vector<uint8_t> staging_;

@@ -504,8 +504,13 @@ void parseTransformCssString(TransformRecord& rec, std::string_view str) {
       }
     } else if (key == "translate" || key == "translate3d") {
       std::vector<ParsedLength> values = parseRegexLengths(args);
-      if (values.size() == 1) values.push_back(ParsedLength{0.0, false});
-      if (values.size() != 2) {
+      if (key == "translate") {
+        if (values.size() == 1) values.push_back(ParsedLength{0.0, false});
+        if (values.size() != 2) {
+          resetTransformPart(rec);
+          return;
+        }
+      } else if (values.size() != 3) {
         resetTransformPart(rec);
         return;
       }

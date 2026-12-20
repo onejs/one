@@ -246,6 +246,9 @@ class PointerArena {
   std::set<int> animating_;
   struct TimedScroll { double from_x, from_y, x, y, start; };
   std::map<int, TimedScroll> timed_;
+  int advancing_timed_slot_ = -1;
+  bool advancing_timed_interrupted_ = false;
+  bool advancing_timed_step_ = false;
   void end_timed(int slot, double time);
   std::unordered_map<int, scroll::ScrollProps> props_;
   std::set<int> pending_content_offsets_;

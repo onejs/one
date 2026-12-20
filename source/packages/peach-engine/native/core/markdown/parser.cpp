@@ -438,12 +438,17 @@ std::string repairTail(std::string_view source) {
       size_t end = start;
       if (start < source.size() && (source[start] == '`' || source[start] == '~'))
         while (end < source.size() && source[end] == source[start]) ++end;
-      if (end - start >= 3 && (!fence || (fence == source[start] && end - start >= fenceLength))) {
-        fenceLength = end - start;
-        fence = fence ? 0 : source[start];
+      if (end - start >= 3) {
         const auto newline = source.find('\n', end);
-        at = newline == std::string_view::npos ? source.size() : newline + 1;
-        continue;
+        const auto rest = source.substr(end, newline == std::string_view::npos ? newline : newline - end);
+        const bool closesFence = fence && fence == source[start] && end - start >= fenceLength && trim(rest).empty();
+        const bool opensFence = !fence && (source[start] != '`' || rest.find('`') == std::string_view::npos);
+        if (closesFence || opensFence) {
+          fenceLength = end - start;
+          fence = fence ? 0 : source[start];
+          at = newline == std::string_view::npos ? source.size() : newline + 1;
+          continue;
+        }
       }
     }
     if (fence) { ++at; continue; }

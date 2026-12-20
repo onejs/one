@@ -6,6 +6,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempDisposableSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -107,6 +108,7 @@ import {
   ensureNativeIncludeLink,
   nativeSkiaAndroidNdk,
   nativeSkiaArguments,
+  nativeSkiaInputPrefixes,
   nativeSkiaLibraries,
   nativeSkiaTree,
   prepareNativeSkiaSource,
@@ -1111,7 +1113,7 @@ async function drainCompileQueue() {
     run: runSlot,
   })
   const host =
-    compiled && plainIOS && !sanitize && nativeTree
+    (compiled || devURL) && plainIOS && !sanitize && nativeTree
       ? compileQueue.filter(([source]) => source.startsWith(dirname(here) + sep))
       : []
   let fleet
@@ -1127,10 +1129,22 @@ async function drainCompileQueue() {
       .update(JSON.stringify(sources))
       .digest('hex')
       .slice(0, 16)
-    fleet = iosFleetObjects(output, 'host-' + mode, key)
+    fleet = iosFleetObjects(output, 'host-' + mode + (devURL ? '-dev' : '-compiled'), key)
   }
-  // a fleet hit still goes through the compiler's local flags and header checks.
+  // a different pin can seed matching objects, never the link list. the compiler
+  // checks each candidate against this tree's flags, source and headers below.
   const restored = await fleet?.restore()
+  if (fleet && !restored) {
+    using seed = mkdtempDisposableSync(join(output, '.host-'))
+    if (await fleet.restoreSibling(seed.path)) {
+      for (const [, object] of host) {
+        const candidate = join(seed.path, basename(object))
+        if (!existsSync(candidate)) continue
+        for (const suffix of ['', '.d', '.inputs'])
+          renameSync(candidate + suffix, object + suffix)
+      }
+    }
+  }
   let next = 0
   let built = 0
   const worker = async () => {
@@ -1620,7 +1634,13 @@ if (react) {
         '-Wl,-S,-x',
       ]),
     )
-  objectPortablePrefixes.push([services.directory, '<services>'])
+  objectPortablePrefixes.push(
+    [services.directory, '<services>'],
+    [hostProjectRoot, '<app>'],
+    [resolve(engine, '../..'), '<bun-engine>'],
+    ...nativeSkiaInputPrefixes({ source: skia, libraries }),
+    [homedir(), '<home>'],
+  )
   runtimeServiceInputs = services.serviceLinkInputs
   runtimeGroupInputs = services.groupLinkInputs
   if (runtimeOut || linksPhysics) {
@@ -1898,22 +1918,27 @@ if (react) {
     swiftPackages.length > 0,
   )
   const appSwiftInputs = [...services.headers, ...appPackages.inputs]
-  for (const artifacts of swiftPackages) {
-    const module = iosShell!.iosSwiftPackageModule(
-      artifacts,
-      intentPackages,
-      generatedSwift,
-    )
-    const object = await swiftModule(
-      toolchain,
-      output,
-      module.framework,
-      module.sources,
-      [...appSwiftFlags, ...module.flags],
-      [...appSwiftInputs, ...module.inputs],
-    )
-    const linkFlags = deferredAppSwiftPackages.get(artifacts.packageId)
-    module.compiled(Boolean(linkFlags))
+  const packageObjects = await Promise.all(
+    swiftPackages.map(async (artifacts) => {
+      const module = iosShell!.iosSwiftPackageModule(
+        artifacts,
+        intentPackages,
+        generatedSwift,
+      )
+      const object = await swiftModule(
+        toolchain,
+        output,
+        module.framework,
+        module.sources,
+        [...appSwiftFlags, ...module.flags],
+        [...appSwiftInputs, ...module.inputs],
+      )
+      const linkFlags = deferredAppSwiftPackages.get(artifacts.packageId)
+      module.compiled(Boolean(linkFlags))
+      return { object, module, linkFlags }
+    }),
+  )
+  for (const { object, module, linkFlags } of packageObjects) {
     if (linkFlags)
       deferredNative.push(() =>
         linkDeferredAppleFramework(toolchain, output, module.framework, [

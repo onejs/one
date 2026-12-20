@@ -1934,7 +1934,8 @@ extern "C" peach_status peach_layers_read(peach_core* core, peach_surface surfac
   return PEACH_OK;
 }
 
-static peach_damage::Damage androidAccessibilityBounds(peach_core* core, int slot, int container, double pixelScale) {
+// bounds within scope's visible box, as the host view that draws scope sits there
+static peach_damage::Damage androidAccessibilityBounds(peach_core* core, int slot, int scope, int container, double pixelScale) {
   const auto pixel = [pixelScale](double value) {
     return static_cast<float>(std::floor(value * pixelScale + 0.5));
   };
@@ -1962,6 +1963,7 @@ static peach_damage::Damage androidAccessibilityBounds(peach_core* core, int slo
       bottom = std::min(height, bottom - sy);
     }
     if (!(right > left && bottom > top)) return peach_damage::kNoDamage;
+    if (current == scope) break;
     if (i[kFlags] & kTransform) {
       const auto* m = d + peach_scene::kMatrix;
       // Android uses setAnimationMatrix for other transforms, which View.getMatrix excludes.
@@ -2017,11 +2019,11 @@ extern "C" peach_status peach_layers_accessibility(peach_core* core, peach_surfa
       const auto* fields = core->table->integers(slot);
       const bool presented = fields[kFlags] & kPresentedBox;
       const auto& device = core->active->device;
-      const auto visual = device.personality == PEACH_PERSONALITY_ANDROID
-          ? androidAccessibilityBounds(core, slot, container, device.scale)
-          : peach_scene::visualDamage(slot, 0, 0, geometry[presented ? kPresentedWidth : peach_scene::kWidth],
-              geometry[presented ? kPresentedHeight : peach_scene::kHeight]);
-      const auto bounds = LayerStream::intersect(viewport, visual);
+      const auto bounds = device.personality == PEACH_PERSONALITY_ANDROID
+          ? androidAccessibilityBounds(core, slot, first, container, device.scale)
+          : LayerStream::intersect(viewport, peach_scene::visualDamage(slot, 0, 0,
+              geometry[presented ? kPresentedWidth : peach_scene::kWidth],
+              geometry[presented ? kPresentedHeight : peach_scene::kHeight]));
       if (!bounds.none) {
         const peach_layer_accessibility_node node{handle, parent,
             {bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top}, kind};

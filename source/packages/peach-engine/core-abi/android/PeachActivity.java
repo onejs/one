@@ -1981,6 +1981,11 @@ public class PeachActivity extends PeachActivityBase {
     else super.onBackPressed();
   }
 
+  @SuppressWarnings("unused") // called by the native runtime when javascript leaves a back press to the activity
+  private void defaultBack() {
+    super.onBackPressed();
+  }
+
   private String localAuthenticationStatus() {
     if (Build.VERSION.SDK_INT < 30 ||
         checkSelfPermission(android.Manifest.permission.USE_BIOMETRIC) != PackageManager.PERMISSION_GRANTED) {
@@ -2254,7 +2259,7 @@ public class PeachActivity extends PeachActivityBase {
     return null;
   }
 
-  protected PeachMount.KotlinSourceView createKotlinSourceView(Context context, Runnable takeTouch,
+  protected PeachMount.KotlinSourceView createKotlinSourceView(Context context, long node, Runnable takeTouch,
       java.util.function.BiConsumer<String, String> events) {
     return new PeachKotlinSourceView(context, takeTouch, events);
   }

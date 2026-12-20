@@ -160,9 +160,10 @@ bool stageVisualStyle(int slot, const peach_paint::PaintStyleFacts& style, unsig
       if (sampleFlags || dynamicColor) continue;
       const auto color = value.kind == kNumber ? peach_style_policy::rgba(value.number) :
           value.kind == kString ? peach_style_policy::cssColor(value.text) : Value{};
-      entry.unit = PEACH_STYLE_NUMBER;
-      if (color.kind == PEACH_SERVICE_ARRAY)
+      if (color.kind == PEACH_SERVICE_ARRAY) {
+        entry.unit = PEACH_STYLE_NUMBER;
         for (unsigned channel = 0; channel < 4; ++channel) entry.value[channel] = color.items[channel].number;
+      }
     } else if (entry.field == field("outlineWidth") || entry.field == field("outlineOffset")) {
       const auto length = peach_style_policy::scalar(value.kind == kNumber ? Value(value.number) :
           value.kind == kString ? Value(value.text) : Value{}, 1);

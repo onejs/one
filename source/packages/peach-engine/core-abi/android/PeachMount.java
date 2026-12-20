@@ -319,6 +319,15 @@ public final class PeachMount {
     KotlinSourceView(Context context) { super(context); }
     abstract void configure(KotlinSourceProps props);
     abstract void dispose();
+    // the frame layout that holds react children over the native view
+    FrameLayout childContainer() { return null; }
+    // a view group places react children itself, sometimes in another window
+    boolean placesChildren() { return false; }
+    void placeChild(View child, int index) {}
+    void layoutChild(View child, int left, int top, int width, int height) {}
+    void removeChild(View child) {}
+    // lays out children whose subtree asked for layout after the view group stopped the request
+    void finishChildren() {}
   }
 
   static final class KotlinSourceProps {
@@ -501,6 +510,7 @@ public final class PeachMount {
     PeachText.Paragraph paragraph;
     ComposeView composeParent;
     PeachPager pagerParent;
+    KotlinSourceView foreignParent;
     PeachDrawnSurface drawn;
 
     Node(View view, FrameLayout children) {
@@ -799,6 +809,12 @@ public final class PeachMount {
       if (node == null) continue;
       layoutEffectChildren(node.children);
       if (node.effect != null) node.effect.mounted.run();
+    }
+    if (status != MOUNT_UNCHANGED) {
+      for (int i = 0; i < kotlinSourceProps.size(); i++) {
+        Node node = nodes.get(kotlinSourceProps.keyAt(i));
+        if (node != null && node.view instanceof KotlinSourceView) ((KotlinSourceView) node.view).finishChildren();
+      }
     }
     for (int i = 0; i < pagerProps.size(); i++) {
       long handle = pagerProps.keyAt(i);
@@ -1175,10 +1191,10 @@ public final class PeachMount {
         }
         KotlinSourceProps kotlinSource = kotlinSourceProps.get(handle);
         if (kotlinSource != null) {
-          KotlinSourceView view = activity.createKotlinSourceView(context, takeNativeTouch,
+          KotlinSourceView view = activity.createKotlinSourceView(context, handle, takeNativeTouch,
               (event, payload) -> containerEvents.send(handle, event, payload));
           view.configure(kotlinSource);
-          return new Node(view, null);
+          return new Node(view, view.childContainer());
         }
         EffectProps effect = effects.get(handle);
         if (effect != null) {
@@ -2049,7 +2065,10 @@ public final class PeachMount {
     });
     if (node.seek != null) node.seek.stop(false);
     node.pagerParent = null;
-    if (node.composeParent != null) {
+    if (node.foreignParent != null) {
+      node.foreignParent.removeChild(node.view);
+      node.foreignParent = null;
+    } else if (node.composeParent != null) {
       node.composeParent.remove((ComposeView) node.view);
       node.composeParent = null;
     } else if (node.view.getParent() instanceof ViewGroup) {
@@ -2096,8 +2115,10 @@ public final class PeachMount {
         ? (ComposeView) parent.view : null;
     PeachPager pagerParent = parent != null && parent.view instanceof PeachPager
         ? (PeachPager) parent.view : null;
+    KotlinSourceView foreignParent = parent != null && parent.view instanceof KotlinSourceView
+        && ((KotlinSourceView) parent.view).placesChildren() ? (KotlinSourceView) parent.view : null;
     FrameLayout container = parent == null ? root : parent.children;
-    if (container == null && composeParent == null && pagerParent == null) {
+    if (container == null && composeParent == null && pagerParent == null && foreignParent == null) {
       if (partialPublish && nodes.get(handle) != null) needsFullPublish = true;
       return;
     }
@@ -2221,8 +2242,12 @@ public final class PeachMount {
       if (node.pagerParent != pagerParent) detach(node);
       pagerParent.placePage(view);
       node.pagerParent = pagerParent;
+    } else if (foreignParent != null) {
+      if (node.foreignParent != foreignParent) detach(node);
+      foreignParent.placeChild(view, index);
+      node.foreignParent = foreignParent;
     } else {
-      if (node.composeParent != null || node.pagerParent != null) detach(node);
+      if (node.composeParent != null || node.pagerParent != null || node.foreignParent != null) detach(node);
       ViewGroup previous = (ViewGroup) view.getParent();
       if (previous != container || container.getChildAt(index) != view) {
         if (previous != null) previous.removeView(view);
@@ -2238,8 +2263,10 @@ public final class PeachMount {
       left = 0;
       top = 0;
     }
-    FrameLayout.LayoutParams frame = (FrameLayout.LayoutParams) view.getLayoutParams();
-    if (frame == null || frame.width != pixelWidth || frame.height != pixelHeight
+    FrameLayout.LayoutParams frame = foreignParent == null ? (FrameLayout.LayoutParams) view.getLayoutParams() : null;
+    if (foreignParent != null) {
+      foreignParent.layoutChild(view, left, top, pixelWidth, pixelHeight);
+    } else if (frame == null || frame.width != pixelWidth || frame.height != pixelHeight
         || frame.leftMargin != left || frame.topMargin != top) {
       boolean move = frame != null && frame.width == pixelWidth && frame.height == pixelHeight
           && view.getClass() == FrameLayout.class
@@ -2422,7 +2449,7 @@ public final class PeachMount {
       return;
     }
     if (node.drawn == null) {
-      node.drawn = new PeachDrawnSurface((PeachActivity) root.getContext(), root, core,
+      node.drawn = new PeachDrawnSurface((PeachActivity) root.getContext(), core,
           publishedSurface, node.handle, this::view);
       node.children.addView(node.drawn, new FrameLayout.LayoutParams(width, height));
     } else {

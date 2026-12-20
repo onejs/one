@@ -125,9 +125,10 @@ public class PeachReactActivity extends PeachActivity implements PermissionAware
     for (ViewManager<?, ?> manager : managers) reactContext.views.register(manager);
   }
 
-  @Override protected PeachMount.KotlinSourceView createKotlinSourceView(Context context,
+  @Override protected PeachMount.KotlinSourceView createKotlinSourceView(Context context, long node,
       Runnable takeTouch, java.util.function.BiConsumer<String, String> events) {
-    return reactContext.views.host(new ThemedReactContext(reactContext, context, null, 1), takeTouch, events);
+    return reactContext.views.host(new ThemedReactContext(reactContext, context, null, 1), takeTouch, events,
+        event -> dispatchCoreTouch(event, node, () -> false));
   }
 
   protected static void attachReactRuntime(long pointer, RuntimeExecutor executor,

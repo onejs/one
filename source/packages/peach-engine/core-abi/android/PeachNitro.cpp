@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <vector>
 #ifdef PEACH_ANDROID_REACT_MODULES
+#include <fbjni/fbjni.h>
 #include "AndroidCallInvoker.h"
 #include <ReactCommon/CallInvokerHolder.h>
 #include <ReactCommon/NativeMethodCallInvokerHolder.h>
@@ -50,14 +51,23 @@ class Dispatcher final : public margelo::nitro::Dispatcher {
       std::lock_guard lock(self.mutex_);
       ready.swap(self.queue_);
     }
-    for (auto& callback : ready) {
-      try {
-        peach::JscApiLock lock(self.context_);
-        callback();
-      } catch (const std::exception& error) {
-        __android_log_write(ANDROID_LOG_ERROR, "One", error.what());
+    auto runReady = [&] {
+      for (auto& callback : ready) {
+        try {
+          peach::JscApiLock lock(self.context_);
+          callback();
+        } catch (const std::exception& error) {
+          __android_log_write(ANDROID_LOG_ERROR, "One", error.what());
+        }
       }
-    }
+    };
+#ifdef PEACH_ANDROID_REACT_MODULES
+    // a looper callback has no app frame on the stack, so jni class lookups in
+    // native module callbacks would only see the boot class loader.
+    facebook::jni::ThreadScope::WithClassLoader(runReady);
+#else
+    runReady();
+#endif
     self.wake_();
     return 1;
   }

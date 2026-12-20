@@ -58,6 +58,12 @@ class ClosureSelectionHost final : public ClosureDomHost<SelectionHost> {
     return true;
   }
   void scrollTo(int slot, double x, double y) override { peach_core_scroll_to(core_, handle(slot), x, y, 0); }
+  // overflow: hidden scrolls only from script, as chromium leaves it out of selection autoscroll
+  bool userScrolls(int slot) override {
+    if (core_->table->slot(slot).kind == PEACH_NODE_SCROLL) return true;
+    const auto* css = cssScrollFor(core_, slot);
+    return css && css->userAxes;
+  }
 };
 }  // namespace
 

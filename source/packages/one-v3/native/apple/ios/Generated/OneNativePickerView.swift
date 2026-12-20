@@ -108,6 +108,9 @@ private final class PickerModel: ObservableObject {
   private var directButton: UIButton?
   private var appliedMenu: DirectPickerMenu?
   private var directSegmented: UISegmentedControl?
+  #if arch(wasm32) || arch(wasm64)
+  private var segmentHeights: (layout: CGFloat, render: CGFloat) = (0, 0)
+  #endif
   private var appliedSegmented: DirectPickerSelection?
   private var directWheel: PickerWheel?
   private var lastHeight: CGFloat?
@@ -266,6 +269,10 @@ private final class PickerModel: ObservableObject {
       let optionsChanged = appliedSegmented?.options != next.options
       if optionsChanged {
         control.removeAllSegments()
+        #if arch(wasm32) || arch(wasm64)
+        // measure the bar heights before inserting titles so UIKit skips text shaping.
+        segmentHeights = (control.intrinsicContentSize.height, control.sizeThatFits(.zero).height)
+        #endif
         for (index, option) in next.options.enumerated() {
           control.insertSegment(withTitle: option.title, at: index, animated: false)
         }
@@ -353,10 +360,13 @@ private final class PickerModel: ObservableObject {
     if let directSegmentedModel = directSelection(style: "segmented") {
       // match SwiftUI's segmented Picker: layout reports intrinsicContentSize.height (31pt)
       // while the UISegmentedControl itself renders at sizeThatFits(.zero).height (32pt).
-      let intrinsic = segmentedControl(for: directSegmentedModel).intrinsicContentSize
-      let width = size.width > 0 && size.width.isFinite && size.width < .greatestFiniteMagnitude
-        ? size.width : intrinsic.width
-      return CGSize(width: width, height: intrinsic.height)
+      let control = segmentedControl(for: directSegmentedModel)
+      guard size.width > 0 && size.width < .greatestFiniteMagnitude else { return control.intrinsicContentSize }
+      #if arch(wasm32) || arch(wasm64)
+      return CGSize(width: size.width, height: segmentHeights.layout)
+      #else
+      return CGSize(width: size.width, height: control.intrinsicContentSize.height)
+      #endif
     }
     if directSelection(style: "wheel") != nil {
       let intrinsic = wheelControl().intrinsicContentSize
@@ -448,8 +458,13 @@ private final class PickerModel: ObservableObject {
       removeButton()
       removeWheel()
       let control = segmentedControl(for: directSegmentedModel)
+      #if arch(wasm32) || arch(wasm64)
+      let (layoutHeight, minimumHeight) = segmentHeights
+      #else
       let layoutHeight = control.intrinsicContentSize.height
-      let renderHeight = max(bounds.height, control.sizeThatFits(.zero).height)
+      let minimumHeight = control.sizeThatFits(.zero).height
+      #endif
+      let renderHeight = max(bounds.height, minimumHeight)
       controller?.detach()
       controller = nil
       if control.superview == nil {
