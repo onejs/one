@@ -135,24 +135,27 @@ jobs:
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\one-bun" | Out-Null
           & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C "$env:RUNNER_TEMP\one-bun"
 
-      - name: Bundle the starter under Wasm compiler variants
-        timeout-minutes: 20
+      - name: Compile oxc's Wasm repeatedly from each byte source
+        timeout-minutes: 15
         run: |
           $pinned = "$env:RUNNER_TEMP\one-bun\bun.exe"
           $stock = (Get-Command bun).Source
-          function probe($name, $exe, $flags) {
-            foreach ($pair in ($flags -split ';' | Where-Object { $_ })) { $k, $v = $pair -split '='; Set-Item "env:$k" $v }
+          $raw = "$env:RUNNER_TEMP\oxc.wasm"
+          & $pinned -e "require('node:fs').writeFileSync(process.argv[1], require('node:zlib').brotliDecompressSync(require('node:fs').readFileSync('packages/one-bundler/vendor/oxc/oxc.wasm.br')))" $raw
+          Write-Host "raw $((Get-Item $raw).Length)"
+          function probe($name, $exe, [string[]]$arguments) {
             $out = "$env:RUNNER_TEMP\$name.log"
-            $p = Start-Process -FilePath $exe -ArgumentList @('packages/peach-engine/core-abi/windows/bundle.ts', '--project', 'examples/one-v3-starter', '--routes', 'routes', '--out', "$env:RUNNER_TEMP\starter-$name") -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err"
-            if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force; Write-Host "PROBE $name HUNG" } else { Write-Host "PROBE $name exit $($p.ExitCode)" }
-            Get-Content $out -Tail 4; Get-Content "$out.err" | Select-String -Pattern 'panic|rror' | Select-Object -First 3
-            foreach ($pair in ($flags -split ';' | Where-Object { $_ })) { $k, $v = $pair -split '='; Remove-Item "env:$k" }
+            $p = Start-Process -FilePath $exe -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err"
+            if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; Write-Host "PROBE $name HUNG" } else { Write-Host "PROBE $name exit $($p.ExitCode)" }
+            Get-Content $out -Tail 3; Get-Content "$out.err" | Select-String -Pattern 'panic|rror' | Select-Object -First 2
           }
-          probe simdon $pinned 'BUN_JSC_useWasmSIMD=1'
-          probe simdoff $pinned 'BUN_JSC_useWasmSIMD=0'
-          probe nobbqsimd $pinned 'BUN_JSC_useBBQJIT=0'
-          & $pinned -e "const b=Uint8Array.from([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,22,1,20,0,253,12,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,11]); console.log('simd valid', WebAssembly.validate(b)); const m=new WebAssembly.Module(b); console.log('simd module ok')" 2>&1 | Select-Object -Last 3
-          Write-Host "PROBE tinysimd exit $LASTEXITCODE"
+          foreach ($round in 1, 2) {
+            probe "pinned-br-$round" $pinned @('../.github/wasm-loop.ts', 'br')
+            probe "pinned-copy-$round" $pinned @('../.github/wasm-loop.ts', 'copy')
+            probe "pinned-raw-$round" $pinned @('../.github/wasm-loop.ts', 'raw', $raw)
+            probe "stock-br-$round" $stock @('../.github/wasm-loop.ts', 'br')
+            probe "stock-raw-$round" $stock @('../.github/wasm-loop.ts', 'raw', $raw)
+          }
           exit 0
 
       - name: Probe the resolver
