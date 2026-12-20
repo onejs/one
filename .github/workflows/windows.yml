@@ -135,18 +135,16 @@ jobs:
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\one-bun" | Out-Null
           & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C "$env:RUNNER_TEMP\one-bun"
 
-      - name: Probe the Wasm crash
+      - name: Probe the oxc Wasm bytes
+        timeout-minutes: 5
         run: |
           $bun = "$env:RUNNER_TEMP\one-bun\bun.exe"
-          $wasm = & $bun -e "const m=require('node:module'); const seen=new Set(); const orig=WebAssembly.Module; console.log(typeof orig)" 2>&1
-          foreach ($flags in @('', 'BUN_JSC_useConcurrentJIT=0', 'BUN_JSC_useWasmIPInt=0', 'BUN_JSC_useBBQJIT=0', 'BUN_JSC_useOMGJIT=0', 'BUN_JSC_useWasmIPInt=0;BUN_JSC_useBBQJIT=0', 'BUN_JSC_numberOfWasmCompilerThreads=1')) {
-            foreach ($pair in ($flags -split ';' | Where-Object { $_ })) { $k, $v = $pair -split '='; Set-Item "env:$k" $v }
-            & $bun packages/peach-engine/core-abi/windows/bundle.ts --project examples/one-v3-starter --routes routes --out "$env:RUNNER_TEMP/starter-probe" 2>&1 | Select-String -Pattern 'panic|Segmentation|error|Error' | Select-Object -First 2
-            Write-Host "PROBE [$flags] exit $LASTEXITCODE"
-            foreach ($pair in ($flags -split ';' | Where-Object { $_ })) { $k, $v = $pair -split '='; Remove-Item "env:$k" }
-          }
-          $env:BUN_JSC_useConcurrentJIT = $null
-          & $bun -e "const o=WebAssembly.Module; globalThis.WebAssembly.Module=function(b){console.log('wasm module', b.byteLength, new Error().stack.split('\n').slice(1,4).join(' | ')); return new o(b)}; await import('./packages/peach-engine/core-abi/windows/bundle.ts')" -- --project examples/one-v3-starter --routes routes --out "$env:RUNNER_TEMP/starter-who" 2>&1 | Select-String -Pattern 'wasm module' | Select-Object -First 4
+          $code = "const { readFileSync } = require('node:fs'); const { brotliDecompressSync } = require('node:zlib'); const { createHash } = require('node:crypto'); const raw = readFileSync('packages/one-bundler/vendor/oxc/oxc.wasm.br'); const wasm = brotliDecompressSync(raw); const h = (b) => createHash('sha256').update(b).digest('hex').slice(0, 16); console.log('br', raw.length, h(raw), 'wasm', wasm.length, h(wasm), 'valid', WebAssembly.validate(wasm)); new WebAssembly.Module(wasm); console.log('module ok')"
+          & $bun -e $code 2>&1 | Select-Object -Last 4
+          Write-Host "PROBE pinned exit $LASTEXITCODE"
+          & bun -e $code 2>&1 | Select-Object -Last 4
+          Write-Host "PROBE stock exit $LASTEXITCODE"
+          git -C .. ls-files --eol source/packages/one-bundler/vendor/oxc/oxc.wasm.br
           exit 0
 
       - name: Probe the resolver
