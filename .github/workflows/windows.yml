@@ -135,16 +135,14 @@ jobs:
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\one-bun" | Out-Null
           & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C "$env:RUNNER_TEMP\one-bun"
 
-      - name: Probe the oxc Wasm bytes
-        timeout-minutes: 5
+      - name: Probe oxc workers sharing one Wasm module
+        timeout-minutes: 8
         run: |
           $bun = "$env:RUNNER_TEMP\one-bun\bun.exe"
-          $code = "const { readFileSync } = require('node:fs'); const { brotliDecompressSync } = require('node:zlib'); const { createHash } = require('node:crypto'); const raw = readFileSync('packages/one-bundler/vendor/oxc/oxc.wasm.br'); const wasm = brotliDecompressSync(raw); const h = (b) => createHash('sha256').update(b).digest('hex').slice(0, 16); console.log('br', raw.length, h(raw), 'wasm', wasm.length, h(wasm), 'valid', WebAssembly.validate(wasm)); new WebAssembly.Module(wasm); console.log('module ok')"
-          & $bun -e $code 2>&1 | Select-Object -Last 4
-          Write-Host "PROBE pinned exit $LASTEXITCODE"
-          & bun -e $code 2>&1 | Select-Object -Last 4
-          Write-Host "PROBE stock exit $LASTEXITCODE"
-          git -C .. ls-files --eol source/packages/one-bundler/vendor/oxc/oxc.wasm.br
+          & $bun ../.github/wasm-workers.ts 2>&1 | Select-Object -Last 5
+          Write-Host "PROBE workers exit $LASTEXITCODE"
+          & $bun -e "require('node:os').availableParallelism = () => 1; await import('./packages/peach-engine/core-abi/windows/bundle.ts')" -- --project examples/one-v3-starter --routes routes --out "$env:RUNNER_TEMP/starter-serial" 2>&1 | Select-Object -Last 4
+          Write-Host "PROBE serial-oxc bundle exit $LASTEXITCODE"
           exit 0
 
       - name: Probe the resolver
