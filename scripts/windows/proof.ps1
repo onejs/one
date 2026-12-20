@@ -1,0 +1,233 @@
+param(
+  [Parameter(Mandatory)][string]$HostDirectory,
+  [Parameter(Mandatory)][string]$Output,
+  [Parameter(Mandatory)][ValidateSet('starter', 'team-machine', 'winui')][string]$App,
+  [Parameter(Mandatory)][string]$Bundle
+)
+$ErrorActionPreference = 'Stop'
+New-Item -ItemType Directory -Force $Output | Out-Null
+$failures = [Collections.Generic.List[string]]::new()
+
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public static class Desktop {
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+  public static extern IntPtr FindWindowW(IntPtr cls, string title);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extraInfo);
+  delegate bool EnumWindowsCallback(IntPtr hwnd, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsCallback callback, IntPtr data);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out Rect rect, int size);
+
+  public static Rect Bounds(IntPtr hwnd) {
+    Rect rect;
+    Marshal.ThrowExceptionForHR(DwmGetWindowAttribute(hwnd, 9, out rect, Marshal.SizeOf(typeof(Rect))));
+    return rect;
+  }
+
+  public static List<IntPtr> VisibleWindows(uint pid) {
+    var windows = new List<IntPtr>();
+    EnumWindows((hwnd, data) => {
+      uint owner;
+      GetWindowThreadProcessId(hwnd, out owner);
+      if (owner == pid && IsWindowVisible(hwnd)) windows.Add(hwnd);
+      return true;
+    }, IntPtr.Zero);
+    return windows;
+  }
+
+  public static void Click(int x, int y) {
+    if (!SetCursorPos(x, y)) throw new InvalidOperationException("Could not position the runner cursor");
+    mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+    mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+  }
+}
+'@
+[Desktop]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null
+
+function Save-Window($Window, $Name) {
+  [Desktop]::DwmFlush() | Out-Null
+  $bounds = [Desktop]::Bounds($Window)
+  $bitmap = New-Object Drawing.Bitmap ($bounds.Right - $bounds.Left), ($bounds.Bottom - $bounds.Top)
+  $graphics = [Drawing.Graphics]::FromImage($bitmap)
+  try {
+    $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $bitmap.Size)
+    $bitmap.Save((Join-Path $Output "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
+  } finally {
+    $graphics.Dispose()
+    $bitmap.Dispose()
+  }
+}
+
+function Find-Element($Window, $Name, $Type) {
+  $root = [Windows.Automation.AutomationElement]::FromHandle($Window)
+  $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty, $Name)
+  if ($Type) {
+    $byType = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, $Type)
+    $condition = [Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@($condition, $byType))
+  }
+  $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
+function Wait-For($Process, $Description, [scriptblock]$Read) {
+  Write-Host "Checking for $Description"
+  $deadline = [DateTime]::UtcNow.AddSeconds(30)
+  do {
+    if ($Process.HasExited) { throw "One exited $($Process.ExitCode) before $Description" }
+    $result = & $Read
+    if ($result) { return $result }
+    Start-Sleep -Milliseconds 100
+  } while ([DateTime]::UtcNow -lt $deadline)
+  throw "Timed out waiting for $Description"
+}
+
+function Measure-App($Name, $Title, $Bundle, [scriptblock]$Exercise) {
+  $stdout = Join-Path $Output "$Name-stdout.log"
+  $stderr = Join-Path $Output "$Name-stderr.log"
+  $bun = Join-Path $HostDirectory 'one-windows-host.exe'
+  $process = Start-Process $bun -WorkingDirectory $HostDirectory -ArgumentList @("`"$Title`"", '--software', '--app', "`"$Bundle`"") -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+  $window = [IntPtr]::Zero
+  try {
+    $null = $process.Handle
+    Wait-For $process 'a presented Graphite frame' {
+      Select-String -Quiet -SimpleMatch 'One presented its first Graphite frame' -Path $stdout
+    } | Out-Null
+    $window = Wait-For $process "the $Title desktop window" {
+      $handle = [Desktop]::FindWindowW([IntPtr]::Zero, $Title)
+      if ($handle -ne [IntPtr]::Zero) {
+        [uint32]$owner = 0
+        [Desktop]::GetWindowThreadProcessId($handle, [ref]$owner) | Out-Null
+        if ($owner -eq $process.Id) { return $handle }
+      }
+    }
+    if (-not [Desktop]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 0, 0, 0x0005)) {
+      throw 'Could not place the window on the runner desktop'
+    }
+    & $Exercise $process $window
+    Write-Host "Closing the $Title window"
+    if (-not [Desktop]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) -or
+        -not $process.WaitForExit(10000) -or $process.ExitCode -ne 0) {
+      throw 'One did not stop cleanly when its window closed'
+    }
+  } catch {
+    $failures.Add("$Name failed. $($_.Exception.Message)")
+    if ($window -ne [IntPtr]::Zero -and -not $process.HasExited) {
+      try { Save-Window $window "$Name-failure" }
+      catch { $failures.Add("$Name failure capture failed. $($_.Exception.Message)") }
+    }
+  } finally {
+    if (-not $process.HasExited) { Stop-Process -Id $process.Id }
+    Get-Content $stdout
+    Get-Content $stderr
+  }
+}
+
+function Measure-Control($Name, [scriptblock]$Exercise) {
+  try { & $Exercise }
+  catch { $failures.Add("WinUI $Name failed. $($_.Exception.Message)") }
+}
+
+function Assert-ControlBounds($Element, $MinimumHeight) {
+  $bounds = $Element.Current.BoundingRectangle
+  if ($Element.Current.IsOffscreen -or $bounds.IsEmpty -or $bounds.Height -lt $MinimumHeight) {
+    throw "The native control is clipped ($bounds)"
+  }
+}
+
+if ($App -eq 'starter') {
+  Measure-App 'starter' 'One Starter' $Bundle {
+    param($process, $window)
+    $button = Wait-For $process 'the starter counter in UI Automation' { Find-Element $window 'Count 0' }
+    Save-Window $window 'starter'
+    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-For $process 'the incremented counter in UI Automation' { Find-Element $window 'Count 1' } | Out-Null
+    Save-Window $window 'starter-incremented'
+  }
+}
+
+if ($App -eq 'team-machine') {
+  $env:VITE_TM_FIXTURE_ONLY = '1'
+  $env:ONE_PUBLIC_TM_DEMO = '1'
+  Measure-App 'team-machine' 'Team Machine Fixture' $Bundle {
+    param($process, $window)
+    Wait-For $process 'the Team Machine fixture navigation' { Find-Element $window 'Feed' } | Out-Null
+    Save-Window $window 'team-machine'
+  }
+}
+
+if ($App -eq 'winui') {
+  Measure-App 'winui' 'One WinUI Controls' $Bundle {
+    param($process, $window)
+
+    Measure-Control 'button' {
+      $button = Wait-For $process 'the WinUI button' { Find-Element $window 'Increment' }
+      Assert-ControlBounds $button 20
+      $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+      Wait-For $process 'the WinUI click in the DOM' { Find-Element $window 'Count 1' } | Out-Null
+    }
+
+    Measure-Control 'fixed size button' {
+      $button = Wait-For $process 'the fixed size WinUI button' { Find-Element $window 'Fixed size increment' }
+      $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+      Wait-For $process 'the fixed size WinUI click in the DOM' { Find-Element $window 'Fixed button pressed' } | Out-Null
+      Assert-ControlBounds $button 32
+    }
+
+    Measure-Control 'toggle' {
+      $toggle = Wait-For $process 'the WinUI toggle' { Find-Element $window 'Live updates' }
+      $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+      Wait-For $process 'the WinUI toggle in the DOM' { Find-Element $window 'Updates enabled' } | Out-Null
+      Assert-ControlBounds $toggle 20
+    }
+
+    Measure-Control 'text input' {
+      $editor = Wait-For $process 'the WinUI text field' { Find-Element $window 'Message' ([Windows.Automation.ControlType]::Edit) }
+      $text = [string][char]0x3042 + [char]0x5b57
+      $value = $editor.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+      $value.SetValue($text)
+      if ($value.Current.Value -cne $text) { throw 'WinUI did not store the Unicode value' }
+      Wait-For $process 'the WinUI text edit in the DOM' { Find-Element $window "Entered ${text}" } | Out-Null
+      Assert-ControlBounds $editor 32
+    }
+
+    Measure-Control 'scroll' {
+      $scroll = Wait-For $process 'the WinUI scroll view' { Find-Element $window 'Entries' }
+      $scroll.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern).SetScrollPercent(-1, 100)
+      Wait-For $process 'the WinUI scroll in the DOM' { Find-Element $window 'Entries scrolled' } | Out-Null
+      Assert-ControlBounds $scroll 92
+    }
+
+    Measure-Control 'menu' {
+      $menu = Wait-For $process 'the WinUI menu' { Find-Element $window 'Sort order' }
+      Assert-ControlBounds $menu 20
+      $bounds = $menu.Current.BoundingRectangle
+      [Desktop]::Click(($bounds.X + $bounds.Width / 2), ($bounds.Y + $bounds.Height / 2))
+      $item = Wait-For $process 'the open WinUI menu item' {
+        foreach ($owner in [Desktop]::VisibleWindows($process.Id)) {
+          $candidate = Find-Element $owner 'Oldest' ([Windows.Automation.ControlType]::MenuItem)
+          if ($candidate -and -not $candidate.Current.IsOffscreen) { return $candidate }
+        }
+      }
+      Save-Window $window 'winui-menu'
+      $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+      Wait-For $process 'the WinUI menu selection in the DOM' { Find-Element $window 'Order Oldest' } | Out-Null
+    }
+
+    Save-Window $window 'winui'
+  }
+}
+
+if ($failures.Count -gt 0) { throw ($failures -join [Environment]::NewLine) }
