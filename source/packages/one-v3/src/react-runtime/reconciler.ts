@@ -1834,6 +1834,8 @@ class RuntimeRoot<I, C, H> {
     let hostType =
       parent.tag === Host && typeof parent.type === 'string' ? parent.type : null
     let lastPlacedIndex = 0
+    let moved = false
+    const placementStart = pass.placements?.length ?? 0
     for (let position = 0; position < length; position++) {
       const input: unknown = values ? values[position] : children
       if (input == null || typeof input === 'boolean' || input === '') continue
@@ -1920,6 +1922,7 @@ class RuntimeRoot<I, C, H> {
         } else {
           const oldIndex = previous.index
           if (oldIndex < lastPlacedIndex) {
+            moved = true
             if (fiber.tag !== Portal) {
               fiber.flags |= Placement
               ;(pass.placements ??= []).push(fiber)
@@ -1933,6 +1936,7 @@ class RuntimeRoot<I, C, H> {
       else parent.child = fiber
       last = fiber
     }
+    if (moved) minimizeMoves(pass.placements!, parent, placementStart)
     if (keyed) {
       for (const deleted of keyed.values()) pass.deleted.push(deleted)
     } else for (; nextOld; nextOld = nextOld.sibling) pass.deleted.push(nextOld)
@@ -2117,13 +2121,27 @@ class RuntimeRoot<I, C, H> {
         }
       }
     }
+    // a host element that lost every child takes them out in one host call
+    let emptied: Map<I, I[]> | null = null
+    if (pass.retiredParents)
+      for (const { alternate: parent } of pass.retiredParents)
+        if (parent?.tag === Host && parent.child === null && parent.instance !== null)
+          (emptied ??= new Map()).set(parent.instance, [])
     for (let index = 0; index < pass.deleted.length; index++) {
       const deleted = pass.deleted[index]!
       const parent = deleted.hostParent
       const canRemove =
         parent !== null && (parent.tag !== Host || parent.instance !== null)
-      this.#commitDeletion(deleted, parent, canRemove)
+      this.#commitDeletion(
+        deleted,
+        parent,
+        canRemove,
+        parent?.instance != null ? emptied?.get(parent.instance) : undefined,
+      )
     }
+    if (emptied)
+      for (const [parent, children] of emptied)
+        if (children.length) this.host.removeChildren(parent, children)
 
     const layout: Fiber<I, C, H>[] = []
     // commit runs once per pass, mostly before v8 optimizes it, where indexed loops allocate no iterators.
@@ -2619,6 +2637,7 @@ class RuntimeRoot<I, C, H> {
     fiber: Fiber<I, C, H>,
     hostParent: Fiber<I, C, H> | null,
     removeHost: boolean,
+    removed?: I[],
   ) {
     if (fiber.owner !== leafOwner) {
       fiber.owner.mounted = false
@@ -2643,7 +2662,8 @@ class RuntimeRoot<I, C, H> {
       childRemove = true
     } else if (fiber.tag === Host || fiber.tag === Text) {
       if (removeHost && fiber.instance !== null && hostParent !== null) {
-        if (hostParent.instance !== null)
+        if (removed) removed.push(fiber.instance)
+        else if (hostParent.instance !== null)
           host.removeChild(hostParent.instance, fiber.instance)
         else host.removeChildFromContainer(hostParent.container, fiber.instance)
       }
@@ -2663,8 +2683,9 @@ class RuntimeRoot<I, C, H> {
           this.#cleanupEffect(fiber, hook)
       }
     }
+    const childRemoved = childRemove && fiber.tag !== Portal ? removed : undefined
     for (let child = fiber.child; child; child = child.sibling)
-      this.#commitDeletion(child, childParent, childRemove)
+      this.#commitDeletion(child, childParent, childRemove, childRemoved)
   }
 
   #hostSibling(fiber: Fiber<I, C, H>, hostParent: Fiber<I, C, H>): I | null {
@@ -2701,6 +2722,49 @@ class RuntimeRoot<I, C, H> {
     for (let child = node.child; child; child = child.sibling)
       this.#insertPlacement(child, hostParent, anchor)
   }
+}
+
+// lastPlacedIndex moves every row after one that moved forward; keep the longest run of
+// rows still in their old order and move only the others
+function minimizeMoves<I, C, H>(
+  placements: Fiber<I, C, H>[],
+  parent: Fiber<I, C, H>,
+  start: number,
+) {
+  const previous: number[] = []
+  for (let fiber = parent.child; fiber; fiber = fiber.sibling)
+    if (fiber.alternate && fiber.tag !== Portal) previous.push(fiber.alternate.index)
+  const kept = longestIncreasing(previous)
+  placements.length = start
+  let index = 0
+  for (let fiber = parent.child; fiber; fiber = fiber.sibling) {
+    if (fiber.tag === Portal) continue
+    if (fiber.alternate && kept[index++]) fiber.flags &= ~Placement
+    else {
+      fiber.flags |= Placement
+      placements.push(fiber)
+    }
+  }
+}
+
+function longestIncreasing(values: readonly number[]): Uint8Array {
+  const tails: number[] = []
+  const before = new Int32Array(values.length)
+  for (let i = 0; i < values.length; i++) {
+    let low = 0
+    let high = tails.length
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (values[tails[middle]!]! < values[i]!) low = middle + 1
+      else high = middle
+    }
+    before[i] = low > 0 ? tails[low - 1]! : -1
+    tails[low] = i
+  }
+  const kept = new Uint8Array(values.length)
+  for (let i = tails.length ? tails[tails.length - 1]! : -1; i >= 0; i = before[i]!)
+    kept[i] = 1
+  return kept
 }
 
 function firstStableHost<I, C, H>(node: Fiber<I, C, H>): I | null {

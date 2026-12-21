@@ -7,6 +7,7 @@
 #include "../text/text_record.h"
 #include "../../native/core/accessibility/accessibility_record.h"
 #include "../../native/core/dom/accessibility.h"
+#include "../../native/scene_table.h"
 #include <algorithm>
 #include <cstring>
 
@@ -19,7 +20,7 @@ class ClosureAccessibilityHost final : public ClosureDomHost<AccessibilityHost> 
   explicit ClosureAccessibilityHost(peach_core* core) : ClosureDomHost(core) {}
 
   peach_core* core() const override { return core_; }
-  const std::vector<uint8_t>& accessibility(int slot) const override { return core_->cold[slot].accessibility; }
+  const std::vector<uint8_t>& accessibility(int slot) const override { return core_->cold[slot].accessibility(); }
   bool paragraph(int slot, std::string_view& text) const override {
     const auto* record = textRecord(core_, slot);
     if (!record) return false;
@@ -42,10 +43,11 @@ int resolve(peach_core* core, peach_node node) {
 }  // namespace
 
 void peach_core_impl::accessibilityApply(peach_core* core, int slot, const uint8_t* bytes, size_t length) {
-  auto& node = core->cold[slot];
-  if (node.accessibility.size() == length && std::equal(node.accessibility.begin(), node.accessibility.end(), bytes)) return;
-  node.accessibility.assign(bytes, bytes + length);
-  ++node.accessibilityRevision;
+  const auto& cur = core->cold[slot].accessibility();
+  if (cur.size() == length && std::equal(cur.begin(), cur.end(), bytes)) return;
+  auto& rare = core->cold[slot].ensureRare();
+  rare.accessibility.assign(bytes, bytes + length);
+  ++rare.accessibilityRevision;
   layersChanged(core, slot);
 }
 extern "C" peach_status peach_txn_set_accessibility(peach_txn* txn, peach_node node, const void* record, size_t len) {
@@ -156,4 +158,17 @@ extern "C" peach_interaction_source peach_interaction_target(peach_core* core, p
   if (slot < 0) return PEACH_INTERACTION_SOURCE_NONE;
   const ClosureAccessibilityHost host(core);
   return interactionTarget(host, core->interactionTags, slot, out, cap, len);
+}
+
+bool peach_core_impl::accessibilityTextRuns(peach_core* core, int slot) {
+  auto& table = *core->table;
+  if (table.slot(slot).kind == PEACH_NODE_TEXT) return false;
+  const auto next = [&](int at) { return table.integers(at)[peach_scene::kNextSibling]; };
+  const int first = table.integers(slot)[peach_scene::kFirstChild];
+  if (first < 0 || next(first) < 0) return false;
+  for (int child = first; child >= 0; child = next(child))
+    if (table.slot(child).kind != PEACH_NODE_TEXT) return false;
+  peach_accessibility_record record{};
+  return peach_accessibility_read(core, table.handle(slot), &record) == PEACH_OK && !record.role &&
+      !record.label.len && !record.action_count;
 }

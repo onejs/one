@@ -80,6 +80,7 @@ import {
 import { TabsHostContext } from './tabsHostContext'
 import {
   NestedTabStackContext,
+  ParentTabStackContext,
   TabStackAdoptionEnabledContext,
   type NestedTabStack,
 } from './tabStackAdoption'
@@ -90,6 +91,10 @@ import type { PeachInstance } from '@one/runtime/web/react-client'
 import type { ContextType } from 'react'
 
 const ColorSchemeContext = createContext<'light' | 'dark'>('light')
+
+// projected screens give a block wrapper no intrinsic height. use the viewport
+// when the wrapper is auto-sized and cap it at the available pane height.
+const navigatorStyle = { flex: 1, height: '100vh', maxHeight: '100%' }
 
 const chrome: StackChrome = {
   height: HeaderHeightContext,
@@ -228,27 +233,15 @@ function UIKitStackHost({
     foreground: (background) => foreground(normalizeColor(background)),
     largeTitleClassName: skin?.roles.get('page.title')?.className,
   }
-  const stagedScreen = stagedCard?.active ? stagedCard.screen : undefined
-  const top = screens[screens.length - 1]
-  const [prepared, setPrepared] = useState(stagedScreen)
-  const entering = prepared?.key === top.key ? prepared : undefined
-  if (
-    !entering &&
-    (stagedScreen?.key !== prepared?.key || stagedScreen?.href !== prepared?.href)
-  )
-    setPrepared(stagedScreen)
-  const displayed = entering ? [...screens.slice(0, -1), entering] : screens
-  const displayedRoot = displayed[0]
   const rootScreen =
-    tabHeader && displayedRoot.options.headerShown === false
-      ? withTabRootHeader(displayedRoot, tabHeader)
-      : displayedRoot
+    tabHeader && root.options.headerShown === false
+      ? withTabRootHeader(root, tabHeader)
+      : root
   const descriptors = Object.fromEntries(
-    (stagedCard ? [...displayed, stagedCard.screen] : displayed).map((entry, index) => {
+    (stagedCard ? [...screens, stagedCard] : screens).map((entry, index) => {
       const screen = index === 0 ? rootScreen : entry
       const { header, ...options } = screen.options
       const { onNativeHandle: onScreenHandle } = screen
-      const dormant = index === screens.length && stagedCard?.active === false
       return [
         routes[index]?.key ?? screen.key,
         {
@@ -258,21 +251,19 @@ function UIKitStackHost({
           hasNestedLayout:
             screen.element.props.depth < screen.element.props.chain.length - 1,
           canGoBack: () => index > 0,
-          render: () => (dormant ? null : screen.element),
-          renderNativeHandle:
-            !dormant && onScreenHandle
-              ? () => <ScreenNativeHandle callback={onScreenHandle} />
-              : undefined,
-          renderHeader:
-            !dormant && header
-              ? () => (
-                  <StackRouteHeader
-                    render={header}
-                    screen={screen}
-                    previous={index === 1 ? rootScreen : screens[index - 1]}
-                  />
-                )
-              : undefined,
+          render: () => screen.element,
+          renderNativeHandle: onScreenHandle
+            ? () => <ScreenNativeHandle callback={onScreenHandle} />
+            : undefined,
+          renderHeader: header
+            ? () => (
+                <StackRouteHeader
+                  render={header}
+                  screen={screen}
+                  previous={index === 1 ? rootScreen : screens[index - 1]}
+                />
+              )
+            : undefined,
           wrapHeader: (children: React.ReactNode) =>
             cloneElement(screen.element, { children }),
         },
@@ -282,6 +273,7 @@ function UIKitStackHost({
   return (
     <UIKitStack
       host={host}
+      style={navigatorStyle}
       state={{ routes, index: routes.length - 1 }}
       descriptors={descriptors}
       appearance={appearance}
@@ -292,8 +284,6 @@ function UIKitStackHost({
         )
       }
       onTransition={(type, key, closing) => {
-        if (type === 'transitionEnd' && !closing && key === entering?.key)
-          startTransition(() => setPrepared(undefined))
         navigation.emitRouteEvent(eventKey(key), { type, data: { closing } })
       }}
       onGestureCancel={(key) =>
@@ -349,7 +339,9 @@ function AutoTabStack({
   adoptedScreens,
   dismissAdopted,
   rootElement,
+  stagedCard,
 }: {
+  stagedCard?: ScreenEntry
   screen: ScreenEntry
   rootOptions: ScreenOptions
   adoptedScreens: readonly ScreenEntry[]
@@ -373,6 +365,7 @@ function AutoTabStack({
   return (
     <UIKitStackHost
       screens={screens}
+      stagedCard={stagedCard}
       focused={screens.at(-1)!}
       dismissTo={dismissAdopted}
     />
@@ -406,12 +399,18 @@ function TabStack({
     getOverride,
     getOverride,
   )
+  const parent = useContext(ParentTabStackContext)
+  const stagedCard =
+    parent && parent.tabsLayoutFile === tabsLayoutFile && parent.activeTab === screen.name
+      ? parent.stagedCard
+      : undefined
   const tabLayoutFile = chain[depth]?.file ?? ''
   const value = useMemo(() => {
     const rootOptions = autoTabRootOptions(screen.options, override)
     const dismiss: NestedTabStack['dismissAdopted'] = (targetKey, completedNatively) =>
       dismissAdopted?.(screen.name, targetKey, completedNatively)
     return {
+      stagedCard,
       tabName: screen.name,
       tabDepth: depth,
       tabLayoutFile,
@@ -422,13 +421,14 @@ function TabStack({
         <AutoTabStack
           screen={screen}
           rootOptions={rootOptions}
+          stagedCard={stagedCard}
           adoptedScreens={adoptedScreens}
           dismissAdopted={dismiss}
           rootElement={outlet}
         />
       ),
     } satisfies NestedTabStack
-  }, [screen, depth, tabLayoutFile, override, adoptedScreens, dismissAdopted])
+  }, [screen, depth, tabLayoutFile, override, adoptedScreens, dismissAdopted, stagedCard])
   if (depth >= chain.length - 1) return value.wrapSlot(screen.element)
   return (
     <NestedTabStackContext value={value}>
@@ -725,7 +725,7 @@ function UIKitTabsHost({
         if (!screen) throw new Error(`compactTabNames names no visible tab: ${name}`)
         return screen.key
       })}
-      style={{ flex: 1 }}
+      style={navigatorStyle}
       navStateRequest={{
         selectedScreenKey: requestedTab ?? focused.key,
         baseProvenance: 0,
@@ -852,6 +852,7 @@ function UIKitSplitHost({
     return (
       <UIKitStackHost
         screens={compact}
+        stagedCard={ownsTab ? nested.stagedCard : undefined}
         focused={compact.at(-1)!}
         dismissTo={(key, completedNatively) => {
           if (adopted.length) nested?.dismissAdopted(key, completedNatively)
@@ -876,7 +877,7 @@ function UIKitSplitHost({
   return (
     <RNSSplitHost
       key={content ? 'three-column' : 'two-column'}
-      style={{ flex: 1 }}
+      style={navigatorStyle}
       preferredSplitBehavior="tile"
       preferredDisplayMode={mode}
       primaryBackgroundStyle="sidebar"

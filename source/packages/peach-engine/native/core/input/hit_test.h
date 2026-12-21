@@ -28,6 +28,7 @@ constexpr uint32_t kPointerMask = 3;
 constexpr uint32_t kHidden = 1u << 2;
 // css pointer-events:none permits descendants whose own css overrides it.
 constexpr uint32_t kCssPointerNone = 1u << 3;
+constexpr uint32_t kUIKitHitTest = 1u << 4;
 // a press, responder, raw touch or gesture handler prop (hasResponderProps)
 constexpr uint32_t kResponder = 1u << 5;
 // a display: contents wrapper that claims the hit for its children

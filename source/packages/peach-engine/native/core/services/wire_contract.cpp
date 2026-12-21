@@ -5,6 +5,7 @@
 namespace peach::services {
 namespace {
 bool cascadeAssetUrl(const Value& request) {
+  if (request.kind != PEACH_SERVICE_ARRAY || request.items.size() < 5) return false;
   const auto& protocol = request[0u].text;
   if (protocol != "http:" && protocol != "https:") return false;
   const std::string_view path = request[1u].text;
@@ -36,7 +37,9 @@ Value copy(const Value& value, std::initializer_list<const char*> names) {
 WireResult rect(const Value& value) {
   if (!value.defined()) return {Value::null()};
   if (value.kind != PEACH_SERVICE_ARRAY || value.items.size() != 4 ||
-      !std::all_of(value.items.begin(), value.items.end(), [](const Value& item) { return item.kind == PEACH_SERVICE_NUMBER; }))
+      !std::all_of(value.items.begin(), value.items.end(), [](const Value& item) {
+        return item.kind == PEACH_SERVICE_NUMBER && std::isfinite(item.number);
+      }))
     return {{}, "Kotlin scene returned an invalid rect"};
   return {value};
 }

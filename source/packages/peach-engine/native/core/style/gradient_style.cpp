@@ -141,6 +141,7 @@ struct GradientStop {
 struct ResolvedStop {
   float rgba[4]{0, 0, 0, 0};
   double t = 0.0;
+  bool operator==(const ResolvedStop&) const = default;
 };
 
 enum class HueArc { None, Shorter, Longer, Increasing, Decreasing };
@@ -849,6 +850,7 @@ void mixOklab(const double a[4], const double b[4], double f, float outRgba[4]) 
 }
 
 std::vector<ResolvedStop> samplePerceptualStops(const std::vector<ResolvedStop>& stops) {
+  ++perceptualRamps;
   constexpr int sampleCount = 256;
   std::vector<std::array<double, 4>> perceptual(stops.size());
   for (size_t i = 0; i < stops.size(); ++i) toOklab(stops[i].rgba, false, perceptual[i].data());
@@ -966,8 +968,8 @@ void repeatStops(std::vector<ResolvedStop>& stops, double end) {
   stops = std::move(tiled);
 }
 
-void resolveLayerStops(const GradientLayer& layer, bool dark, std::vector<ResolvedStop>& out,
-                       double length = 1) {
+void resolveStopPositions(const GradientLayer& layer, bool dark, std::vector<ResolvedStop>& out,
+                          double length) {
   out.clear();
   size_t n = layer.rawStops.size();
   if (n == 0) return;
@@ -1038,7 +1040,10 @@ void resolveLayerStops(const GradientLayer& layer, bool dark, std::vector<Resolv
     }
     i = next;
   }
+}
 
+void interpolateStops(const GradientLayer& layer, std::vector<ResolvedStop>& out) {
+  size_t n = out.size();
   const bool swiftPerceptual = layer.interpolation == kGradInterpSwiftUIPerceptual;
   if (swiftPerceptual) {
     out = samplePerceptualStops(out);
@@ -1048,6 +1053,7 @@ void resolveLayerStops(const GradientLayer& layer, bool dark, std::vector<Resolv
   const bool oklab = layer.interpolation == kGradInterpOklab || swiftPerceptual;
   if (polar || oklab || layer.hasHints) {
     std::vector<ResolvedStop> sub;
+    sub.reserve(n);
     sub.push_back(out[0]);
     for (size_t k = 0; k + 1 < n;) {
       const auto& from = out[k++];
@@ -1149,6 +1155,36 @@ void resolveLayerStops(const GradientLayer& layer, bool dark, std::vector<Resolv
       sub.push_back(to);
     }
     out = std::move(sub);
+  }
+}
+
+void resolveLayerStops(const GradientLayer& layer, bool dark, std::vector<ResolvedStop>& out,
+                       double length = 1) {
+  resolveStopPositions(layer, dark, out, length);
+  if (out.size() < 2) return;
+
+  // match after scheme and length resolution, before sweep rotation and tiling.
+  if (layer.interpolation == kGradInterpSwiftUIPerceptual && !layer.hasHints &&
+      layer.hueArc == HueArc::None && out.size() <= 16) {
+    struct Ramp {
+      std::vector<ResolvedStop> stops, colors;
+    };
+    static thread_local std::array<Ramp, 16> ramps;
+    static thread_local size_t next = 0;
+    const auto found = std::find_if(ramps.begin(), ramps.end(),
+                                    [&](const Ramp& ramp) { return ramp.stops == out; });
+    if (found != ramps.end()) {
+      out = found->colors;
+    } else {
+      auto stops = out;
+      interpolateStops(layer, out);
+      if (out.size() <= 512) {
+        ramps[next] = {std::move(stops), out};
+        next = (next + 1) % ramps.size();
+      }
+    }
+  } else {
+    interpolateStops(layer, out);
   }
 
   if (layer.type == kGradSweep && layer.hasCssAngle) {

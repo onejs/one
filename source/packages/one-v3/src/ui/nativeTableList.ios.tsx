@@ -1,5 +1,6 @@
 import { ContainerKind, ContainerRecord } from '@one/runtime/ios/container-record'
 import { isValue } from '@one/runtime/value/client'
+import { CustomEvent } from '@one/runtime/web/dom-events'
 import {
   Box,
   ListRow,
@@ -443,7 +444,7 @@ export function NativeTableList<T>({
   }, [scrollOffsetY])
 
   const itemKeys = useMemo(
-    () => items.map((item, index) => itemKey(item, index)),
+    () => items.map((item, index) => String(itemKey(item, index))),
     [items, itemKey],
   )
   const itemSelectable = useMemo(() => {
@@ -595,6 +596,12 @@ export function NativeTableList<T>({
   const handleEvent = useCallback(
     ({ event, payload }: NativeContainerEvent) => {
       const cur = latestRef.current
+      if (event === 'highlight') {
+        containerRef.current?.dispatchEvent(
+          new CustomEvent('one:table-highlight', { bubbles: true, detail: payload }),
+        )
+        return
+      }
       if (event === 'select') {
         const index = Number(payload.index)
         if (Number.isInteger(index) && index >= 0 && index < cur.items.length) {

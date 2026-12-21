@@ -43,7 +43,7 @@ import {
 } from './prepare-bun-engine'
 import { androidABI, androidHostKey, writeAndroidRuntime } from './runtime'
 import { androidSdk } from './sdk'
-import { androidServiceLibraries } from './service-inputs'
+import { resolveAndroidServices } from './service-inputs'
 
 const repo = resolve(import.meta.dirname, '../../../..')
 const { positionals, values } = parseArgs({
@@ -256,13 +256,14 @@ hostClasses({ ...unlinked, video: true }, runtimeArchives, [
   ...serviceClasses('unlinked'),
   { file: classes, classes: /^/ },
 ])
-// the linked classes compile against the libraries an app's build resolves to link them
+const { libraries, serviceLock } = await resolveAndroidServices(
+  androidLinkedServices.map((service) => service.library),
+  runtimeArchives,
+  !reactNative,
+)
 hostClasses(
   { ...unlinked, push: true, languageModel: true, maps: true, integrity: true },
-  await androidServiceLibraries(
-    androidLinkedServices.map((service) => service.library),
-    runtimeArchives,
-  ),
+  libraries,
   serviceClasses('linked'),
 )
 
@@ -290,6 +291,7 @@ console.log(
     hosts,
     classes,
     services,
+    serviceLock,
     archives: runtimeArchives,
     nitro,
     features: [...features, 'bundledAssets', ...(reactNative ? ['reactNative'] : [])],

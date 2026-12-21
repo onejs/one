@@ -10,7 +10,7 @@ import {
   rm,
 } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { nativeReleaseOrigin } from '../../../packages/one-native-engine/src/verifiedDownload'
 import {
   hasVerifiedFile,
@@ -41,9 +41,21 @@ export const standaloneTargets = [
 ] as const
 export type StandaloneTarget = (typeof standaloneTargets)[number]
 export const engineBuilds = hostPins satisfies Record<
-  StandaloneTarget | 'bun-darwin-x64',
+  StandaloneTarget | 'bun-darwin-x64' | 'bun-windows-x64',
   BunHostPin & { directory: string }
 >
+const bunName = process.platform === 'win32' ? 'bun.exe' : 'bun'
+
+// the pinned Bun that runs One here; windows has one, though not yet a standalone One
+function hostBunTarget() {
+  const platform = process.platform === 'win32' ? 'windows' : process.platform
+  const target = Object.keys(engineBuilds).find(
+    (value): value is keyof typeof engineBuilds =>
+      value === `bun-${platform}-${process.arch}`,
+  )
+  if (!target) throw new Error(`One has no pinned Bun for ${platform} ${process.arch}`)
+  return target
+}
 
 export function hostStandaloneTarget() {
   const target = standaloneTargets.find(
@@ -75,7 +87,7 @@ export async function releaseBun(target: keyof typeof engineBuilds) {
 export async function fetchBunHost(pin: BunHostPin) {
   // the engine build workspace is disposable while a running host still spawns children.
   const cache = join(homedir(), '.cache/one/bun-engine/hosts', pin.archive)
-  const executable = join(cache, 'bun')
+  const executable = join(cache, bunName)
   if (await hasVerifiedFile(executable, pin.binary)) return executable
   return withRuntimeInstallLock(cache, async () => {
     if (await hasVerifiedFile(executable, pin.binary)) return executable
@@ -100,7 +112,7 @@ export async function fetchBunHost(pin: BunHostPin) {
     const staging = await mkdtemp(cache + '-')
     try {
       await new Bun.Archive(Bun.gunzipSync(new Uint8Array(archive))).extract(staging)
-      const candidate = join(staging, 'bun')
+      const candidate = join(staging, bunName)
       if (!(await hasVerifiedFile(candidate, pin.binary)))
         throw new Error(`Invalid Bun host executable in ${pin.archive}`)
       await chmod(candidate, 0o755)
@@ -114,26 +126,30 @@ export async function fetchBunHost(pin: BunHostPin) {
 }
 
 export async function enterOneBun() {
-  const target = hostStandaloneTarget()
+  const target = hostBunTarget()
   const running = await realpath(process.execPath)
   const binary =
     !process.env.BUN_ENGINE_WORK &&
-    basename(running) === 'bun' &&
+    basename(running) === bunName &&
     (await hasVerifiedFile(running, engineBuilds[target].binary))
       ? running
       : await realpath(await releaseBun(target))
   const directory = dirname(binary)
   const rest = (process.env.PATH ?? '')
-    .split(':')
+    .split(delimiter)
     .filter((entry) => entry && entry !== directory)
-  process.env.PATH = [directory, ...rest].join(':')
-  if (running !== binary) {
-    process.execve!(
-      binary,
-      [binary, ...process.execArgv, ...process.argv.slice(1)],
-      process.env,
-    )
+  process.env.PATH = [directory, ...rest].join(delimiter)
+  if (running === binary) return
+  const argv = [binary, ...process.execArgv, ...process.argv.slice(1)]
+  // windows cannot replace a process image, so the pinned Bun runs as a child
+  if (process.platform === 'win32') {
+    const child = Bun.spawnSync(argv, {
+      stdio: ['inherit', 'inherit', 'inherit'],
+      env: process.env,
+    })
+    process.exit(child.exitCode ?? 1)
   }
+  process.execve!(binary, argv, process.env)
 }
 
 if (import.meta.main) {

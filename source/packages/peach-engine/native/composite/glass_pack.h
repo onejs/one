@@ -66,6 +66,7 @@ struct UIKitFrame {
     // to the surface, and how far past the group box the material paints
     double gx = 0, gy = 0, gw = 0, gh = 0;
     double X0 = 0, Y0 = 0, X1 = 0, Y1 = 0;
+    double f = 1;
     int left = 0, top = 0, right = 0, bottom = 0;
     double extent = 0;
     // everything the glass paints: its shadow extent around the group box joined with its layers'
@@ -269,14 +270,16 @@ UIKitPack packUIKit(const double* v, double x, double y, double w, double h, con
     frame.gy = gy;
     frame.gw = gw;
     frame.gh = gh;
-    const double X0 = frame.X0 = std::floor(capture[0] / f) * f;
-    const double Y0 = frame.Y0 = std::floor(capture[1] / f) * f;
-    const double X1 = frame.X1 = std::ceil(capture[2] / f) * f;
-    const double Y1 = frame.Y1 = std::ceil(capture[3] / f) * f;
-    const int left = frame.left = std::max(0.0, X0), top = frame.top = std::max(0.0, Y0);
-    frame.right = std::min(static_cast<double>(surfaceWidth), X1);
-    frame.bottom = std::min(static_cast<double>(surfaceHeight), Y1);
-    if (frame.right <= left || frame.bottom <= top) return UIKitPack::kNone;
+    frame.f = f;
+    frame.X0 = std::floor(capture[0] / f) * f;
+    frame.Y0 = std::floor(capture[1] / f) * f;
+    frame.X1 = std::ceil(capture[2] / f) * f;
+    frame.Y1 = std::ceil(capture[3] / f) * f;
+    frame.left = static_cast<int>(std::max(0.0, frame.X0));
+    frame.top = static_cast<int>(std::max(0.0, frame.Y0));
+    frame.right = static_cast<int>(std::min(static_cast<double>(surfaceWidth), frame.X1));
+    frame.bottom = static_cast<int>(std::min(static_cast<double>(surfaceHeight), frame.Y1));
+    if (frame.right <= frame.left || frame.bottom <= frame.top) return UIKitPack::kNone;
     // the material paints its shadow extent and the layers their outset
     const double extent = frame.extent = std::max({margin, 8 + 3 * shadowRadius, 16.0});
     const double arrowLeft = v[8] < 0 ? v[10] : 0, arrowRight = v[8] > 0 ? v[10] : 0;
@@ -286,8 +289,10 @@ UIKitPack packUIKit(const double* v, double x, double y, double w, double h, con
     frame.painted[2] = std::max(gx + gw + extent, x + w + 12 + arrowRight);
     frame.painted[3] = std::max(gy + gh + extent, y + h + 12 + arrowBottom);
     // a thumb reads its own capture, never a level's
-    const UIKitBackdrop chosen = backdrop(static_cast<const UIKitFrame&>(frame), !thumb);
+    const UIKitBackdrop chosen = backdrop(frame, !thumb);
     if (chosen == UIKitBackdrop::kNone) return UIKitPack::kNone;
+    const double X0 = frame.X0, Y0 = frame.Y0, X1 = frame.X1, Y1 = frame.Y1;
+    const int left = frame.left, top = frame.top;
     const bool level = chosen == UIKitBackdrop::kLevel;
     const double k = scale * 1.6 * surfaceDpr, px = 1 / dpr;
     const double hx = w / 2, hy = h / 2, r = std::min({v[4], hx, hy});
@@ -478,8 +483,10 @@ UIKitPack packUIKit(const double* v, double x, double y, double w, double h, con
         append(shape);
         emit({dark ? 0.0 : -0.5333333333333333});
         tintBlend = next;
+        // neutral color burn floors negative channels before blending. keep color dodge extended.
+        const bool burn = v[26] < 0 && v[26] == v[30] && v[30] == v[34];
         emit({v[23], v[27], v[31], v[24], v[28], v[32], v[25], v[29], v[33], v[26], v[30], v[34], 0, 0, 0,
-              v[52] * appearance, 0, 1.2});
+              v[52] * appearance, 0, burn ? 1.0 : 0.0});
     }
     const auto highlightStart = next;
     auto highlightBlend = next;

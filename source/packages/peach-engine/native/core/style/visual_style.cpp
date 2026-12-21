@@ -237,9 +237,11 @@ void visualStyleSet(DerivedStyleRecords* styles, const peach_style_entry& entry)
       return;
     case field("backfaceVisibility"): r.backfaceVisibility = ordinal == 1 ? 1 : 0; return;
     case field("userInterfaceStyle"): r.userInterfaceStyle = ordinal + 1; return;
-    case field("outlineWidth"):
-      r.outlineWidth = std::max(0.0, styleScalar(entry, 1));
+    case field("outlineWidth"): {
+      const double width = styleScalar(entry, 1);
+      r.outlineWidth = std::isfinite(width) && width > 0 ? width : 0.0;
       return;
+    }
     case field("outlineOffset"): {
       const double offset = styleScalar(entry, 1);
       r.outlineOffset = std::isfinite(offset) ? offset : 0.0;
@@ -301,7 +303,7 @@ void visualDamageOutsets(int slot, DamageOutsets& outsets) {
   const auto& visual = recordForRead(slot);
   if (visual.outlineWidth <= 0) return;
   const double radius = std::max(0.0, visual.outlineOffset + visual.outlineWidth);
-  outsets.expand(radius, radius, radius, radius);
+  if (std::isfinite(radius)) outsets.expand(radius, radius, radius, radius);
 }
 
 }  // namespace peach_style_store

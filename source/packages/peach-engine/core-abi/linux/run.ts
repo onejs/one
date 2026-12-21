@@ -58,6 +58,7 @@ type HostEvent =
   | [node: string, name: TextEventName, value: Record<string, unknown>, window: string]
   | [node: string, name: 'switchChange', value: boolean]
   | [node: string, name: 'iframeLoad', value?: undefined]
+  | [node: string, name: 'webView', value: [event: string, payload: string]]
   | [node: string, name: 'linuxCommand', id: string]
   | [
       id: string,
@@ -777,6 +778,8 @@ function hostEvent(...event: HostEvent) {
     } else if (name === 'iframeLoad') {
       const id = Number(node)
       globalThis.peachContainerEvent(handleLow(id), handleHigh(id), 'load', '{}')
+    } else if (name === 'webView') {
+      globalThis.peachWebViewEvent?.(node, value[0], value[1])
     } else if (name === 'linuxCommand') {
       globalThis.peachRunCommand?.(value, node)
     } else if (name === 'linuxWindowCloseRequested') {

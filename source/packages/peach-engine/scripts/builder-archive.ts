@@ -34,7 +34,7 @@ const run = promisify(execFile)
 const archiveSuffix = '.tar.gz'
 type BuilderPlatform = 'macos' | 'android' | 'linux'
 
-function gzipCompressProgram(): string {
+export function gzipCompressProgram(level: 1 | 6 = 1, maxThreads = 8): string {
   const pathEnv = process.env.PATH ?? ''
   const candidates = [
     ...(pathEnv ? pathEnv.split(delimiter).map((dir: string) => join(dir, 'pigz')) : []),
@@ -43,16 +43,16 @@ function gzipCompressProgram(): string {
     '/usr/bin/pigz',
   ]
   const pigz = candidates.find((candidate: string) => candidate && existsSync(candidate))
-  if (!pigz) return 'gzip -1'
-  const admitted = Number(process.env.TM_EXEC_CPU_CORES)
+  if (!pigz) return `gzip -${level}`
+  const admitted = Number(process.env.TM_EXEC_CPU_CORES ?? process.env.JOBS)
   const threads = Math.min(
-    8,
+    maxThreads,
     Math.max(
       1,
       Number.isInteger(admitted) && admitted > 0 ? admitted : availableParallelism(),
     ),
   )
-  return `${pigz} -1 -p ${threads}`
+  return `${pigz} -${level} -p ${threads}`
 }
 
 function archivePrefix(component: string, platform: BuilderPlatform) {

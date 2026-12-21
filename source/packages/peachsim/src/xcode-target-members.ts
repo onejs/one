@@ -288,17 +288,19 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
           !include(file)
         )
           continue
-        const type = isDict(group.explicitFileTypes)
-          ? str(group.explicitFileTypes[relative])
-          : undefined
+        const type =
+          isDict(group.explicitFileTypes) &&
+          Object.hasOwn(group.explicitFileTypes, relative)
+            ? str(group.explicitFileTypes[relative])
+            : undefined
         if (file.endsWith('.swift') || file.endsWith('.intentdefinition')) {
           if (!relative.split('/').some((segment) => BUNDLE_DIR.test(segment)))
             visit(file, 'source', undefined, undefined, type)
-        } else if (/\.(h|hh|hpp|hxx|pch)$/.test(file)) {
+        } else if (/\.(h|hh|hpp|hxx|pch)$/i.test(file)) {
           if (relative.split('/').some((segment) => BUNDLE_DIR.test(segment)))
             visit(file, 'resource')
           else visit(file, 'header', undefined, published.get(relative))
-        } else if (/\.(m|mm|c|cc|cpp|cxx|metal)$/.test(file)) {
+        } else if (/\.(m|mm|c|cc|cpp|cxx|metal)$/i.test(file)) {
           visit(file, 'source', undefined, undefined, type)
         } else visit(file, 'resource')
       }

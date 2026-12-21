@@ -123,7 +123,10 @@ bool WindowSchedule::step(const Policy& policy, double offset, double viewport, 
 
 Window Policy::constrain(Window previous, double adjustment) const {
   if (count() == 0) return {};
-  const int shift = std::isnan(adjustment) ? 0 : static_cast<int>(adjustment);
+  const int shift =
+      std::isfinite(adjustment) && adjustment >= -1e9 && adjustment <= 1e9
+          ? static_cast<int>(adjustment)
+          : 0;
   const int first = std::clamp(previous.first + shift, 0, std::max(0, count() - 1 - static_cast<int>(config.batch)));
   return {first, std::max(first, std::min(count() - 1, previous.last + shift))};
 }
@@ -145,7 +148,8 @@ void Policy::render_regions(Window rendered, double initial_index, bool has_layo
     if (rendered.last >= rendered.first)
       ranges.push_back({std::clamp(rendered.first, 0, count() - 1), std::clamp(rendered.last, 0, count() - 1)});
     int closest = -1;
-    for (int i = 0; i < sticky_count; ++i) {
+    const int safeSticky = sticky ? std::max(0, sticky_count) : 0;
+    for (int i = 0; i < safeSticky; ++i) {
       const double index = sticky[i] - (header ? 1 : 0);
       if (std::isfinite(index) && std::floor(index) == index && index >= 0 && index < rendered.first)
         closest = std::max(closest, static_cast<int>(index));
@@ -165,7 +169,8 @@ void Policy::render_regions(Window rendered, double initial_index, bool has_layo
   }
   if (next < count()) regions.push_back({{next, count() - 1}, true, 0});
   std::vector<int> indices;
-  for (int i = 0; i < sticky_count; ++i)
+  const int safeStickyCount = sticky ? std::max(0, sticky_count) : 0;
+  for (int i = 0; i < safeStickyCount; ++i)
     if (std::isfinite(sticky[i]) && std::floor(sticky[i]) == sticky[i] && sticky[i] >= 0 && sticky[i] < count() + (header ? 1 : 0))
       indices.push_back(static_cast<int>(sticky[i]));
   std::sort(indices.begin(), indices.end());
@@ -190,7 +195,7 @@ void Policy::render_regions(Window rendered, double initial_index, bool has_layo
 }
 
 bool Policy::end_reached(double value, double viewport, double threshold, Window rendered, int pending) {
-  if (count() == 0 || viewport <= 0 || pending > 0) return false;
+  if (!edge || count() == 0 || viewport <= 0 || pending > 0) return false;
   const double distance = total - value - viewport;
   if (!(distance <= viewport * threshold + 0.001)) { edge->sent_end_length = -1; return false; }
   if (rendered.last != count() - 1 || edge->sent_end_length == total) return false;
@@ -202,7 +207,9 @@ bool viewable(double offset, double length, double scroll, double viewport, bool
   const double top = std::floor(offset - scroll), bottom = std::floor(top + length);
   if (!(top < viewport && bottom > 0)) return false;
   if (top >= 0 && bottom <= viewport && bottom > top) return true;
+  const double denom = area ? viewport : length;
+  if (!std::isfinite(denom) || denom <= 0) return false;
   const double pixels = std::max(0.0, std::min(bottom, viewport) - std::max(top, 0.0));
-  return 100 * (area ? pixels / viewport : pixels / length) >= threshold;
+  return 100 * (pixels / denom) >= threshold;
 }
 }

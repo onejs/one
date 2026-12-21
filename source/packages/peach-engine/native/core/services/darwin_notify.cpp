@@ -59,13 +59,24 @@ WireResult darwinNotify(WireContract contract, const Value& value) {
     clients[id].id = id;
     return {Value(static_cast<double>(id))};
   }
-  const int id = static_cast<int>(value.get("client").number);
+  const auto& clientValue = value.get("client");
+  if (clientValue.kind != PEACH_SERVICE_NUMBER || !std::isfinite(clientValue.number) ||
+      clientValue.number < 0 || clientValue.number > 2147483647.0 ||
+      std::trunc(clientValue.number) != clientValue.number) {
+    if (contract == WireContract::DarwinClose) return {Value::null()};
+    return {{}, "invalid Darwin notification client"};
+  }
+  const int id = static_cast<int>(clientValue.number);
   if (contract == WireContract::DarwinClose) { clients.release(id); return {Value::null()}; }
   auto* live = clients.get(id);
   if (!live) return {{}, "Darwin notification process has exited"};
   auto& client = *live;
-  const double token = value.get("token").number;
-  if (contract == WireContract::DarwinRegistered) return {Value(client.registrations.count(token) != 0)};
+  const auto& tokenValue = value.get("token");
+  const double token = tokenValue.number;
+  if (contract == WireContract::DarwinRegistered) {
+    if (tokenValue.kind != PEACH_SERVICE_NUMBER || !std::isfinite(token)) return {Value(false)};
+    return {Value(client.registrations.count(token) != 0)};
+  }
   auto reply = status(0);
   auto deliveries = Value::array();
   const auto& type = value.get("type").text;

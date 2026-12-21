@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { frameworkFile } from '@one/bundler/framework-files'
+import { CORE_STUBS } from '@peach/globals/guest-modules/stub-tiers'
 import { insertPackageVersionsFooter } from '@peach/globals/package-versions'
 import { insertNativeAppIdentityFooter } from 'peachsim/native-app-identity'
 import { generateAndroidApp, generateIOSApp } from '../../one-v3/src/build/iosApp'
@@ -226,7 +227,7 @@ registerHostedPeachTenant({
         specifier === 'react/jsx-runtime' ||
         specifier === 'react-native' ||
         specifier === 'peach-kit/ui' ||
-        specifier.startsWith('react-native/Libraries/')
+        (specifier.startsWith('react-native/Libraries/') && CORE_STUBS.has(specifier))
       ) {
         hostModules.add(specifier)
         return { kind: 'virtual', id: HOST_PREFIX + specifier }

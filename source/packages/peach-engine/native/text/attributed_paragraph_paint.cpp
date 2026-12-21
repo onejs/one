@@ -5,6 +5,7 @@
 #include "include/core/SkPaint.h"
 #include "include/core/SkRRect.h"
 #include <algorithm>
+#include <cmath>
 
 namespace peach_text {
 void paragraphRangeRects(skia::textlayout::Paragraph* paragraph,
@@ -30,13 +31,14 @@ void paragraphRangeRects(skia::textlayout::Paragraph* paragraph,
 
 void paintTextFade(SkCanvas* canvas, double x, double y, skia::textlayout::Paragraph* paragraph,
                    peach_text::AttributedParagraph* attributed, std::span<const peach_text::WordFadeSpan> ink) {
+  if (!canvas) return;
   SkPaint mask;
   mask.setBlendMode(SkBlendMode::kDstIn);
   std::vector<SkRect> boxes;
   for (const auto& span : ink) {
     boxes.clear();
     paragraphRangeRects(paragraph, attributed, span.start, span.end, boxes);
-    mask.setAlphaf(span.alpha);
+    mask.setAlphaf(std::isfinite(span.alpha) ? std::clamp(static_cast<float>(span.alpha), 0.0f, 1.0f) : 0.0f);
     for (const auto& box : boxes) canvas->drawRect(box.makeOffset(x, y), mask);
   }
 }
@@ -55,6 +57,7 @@ std::shared_ptr<paragraph::Paragraph> AttributedParagraph::markerProgram(
 }
 
 void AttributedParagraph::drawDecorations(SkCanvas* canvas, double x, double y, double scale) const {
+  if (!canvas) return;
   SkPaint paint;
   paint.setAntiAlias(true);
   for (size_t index = 0; index < fragments_.size(); ++index) {
@@ -72,9 +75,11 @@ void AttributedParagraph::drawDecorations(SkCanvas* canvas, double x, double y, 
       bottom = next.top + next.height;
       ++index;
     }
-    paint.setColor4f(style.backgroundColor);
-    canvas->drawRRect(SkRRect::MakeRectXY(rect(x, y + fragment.top,
-        width_, bottom - fragment.top), style.radius, style.radius), paint);
+    if (std::isfinite(width_) && width_ > 0) {
+      paint.setColor4f(style.backgroundColor);
+      canvas->drawRRect(SkRRect::MakeRectXY(rect(x, y + fragment.top,
+          width_, bottom - fragment.top), style.radius, style.radius), paint);
+    }
   }
   for (const auto& fragment : fragments_) {
     if (fragment.style.style >= decorations_.size()) continue;
@@ -83,7 +88,7 @@ void AttributedParagraph::drawDecorations(SkCanvas* canvas, double x, double y, 
       paint.setColor4f(style.quoteColor);
       canvas->drawRect(rect(x, y + fragment.top, style.quoteWidth, fragment.height), paint);
     }
-    if (!fragment.first || !style.markerKind) continue;
+    if (!fragment.first || !style.markerKind || !fragment.paragraph) continue;
     std::vector<paragraph::LineMetrics> lines;
     fragment.paragraph->getLineMetrics(lines);
     const double baseline = lines.empty() ? fragment.paragraph->getAlphabeticBaseline() : lines[0].fBaseline;
@@ -92,15 +97,17 @@ void AttributedParagraph::drawDecorations(SkCanvas* canvas, double x, double y, 
     const double height = std::min(lineHeight, style.referenceHeight);
     const double centerY = y + fragment.y + baseline - ascent + lineHeight - height / 2;
     const double indent = fragment.style.firstIndent;
-    if (style.markerKind == 1) {
+    if (style.markerKind == 1 && std::isfinite(style.size) && style.size > 0) {
       paint.setColor4f(style.markerColor);
       canvas->drawCircle(x + indent - style.gap - style.size / 2, centerY, style.size / 2, paint);
-    } else if (style.markerKind == 2 && style.image) {
+    } else if (style.markerKind == 2 && style.image && style.image->width() > 0 && style.image->height() > 0) {
       const double size = std::min(style.size, height);
-      paint.setColor(SK_ColorWHITE);
-      canvas->drawImageRect(style.image, SkRect::MakeWH(style.image->width(), style.image->height()),
-          rect(x + indent - style.gap - size, centerY - size / 2, size, size),
-          SkSamplingOptions(), &paint, SkCanvas::kStrict_SrcRectConstraint);
+      if (std::isfinite(size) && size > 0) {
+        paint.setColor(SK_ColorWHITE);
+        canvas->drawImageRect(style.image, SkRect::MakeWH(style.image->width(), style.image->height()),
+            rect(x + indent - style.gap - size, centerY - size / 2, size, size),
+            SkSamplingOptions(), &paint, SkCanvas::kStrict_SrcRectConstraint);
+      }
     } else if (style.markerKind == 3 && style.marker) {
       style.marker->paint(canvas, x + indent - style.gap - style.marker->getLongestLine() / 2,
           y + fragment.y + baseline - style.marker->getAlphabeticBaseline(), scale);
@@ -111,6 +118,7 @@ void AttributedParagraph::drawDecorations(SkCanvas* canvas, double x, double y, 
 SkRect AttributedParagraph::inkBounds() const {
   SkRect ink = SkRect::MakeEmpty();
   for (const auto& fragment : fragments_) {
+    if (!fragment.paragraph) continue;
     SkRect local = SkRect::MakeEmpty();
     std::vector<paragraph::LineMetrics> lines;
     fragment.paragraph->getLineMetrics(lines);
@@ -125,7 +133,7 @@ SkRect AttributedParagraph::inkBounds() const {
       }
     }
     fragment.paragraph->visit([&](int, const paragraph::Paragraph::VisitorInfo* run) {
-      if (!run) return;
+      if (!run || run->count <= 0 || !run->glyphs || !run->positions) return;
       std::vector<SkRect> bounds(run->count);
       run->font.getBounds({run->glyphs, bounds.size()}, bounds, nullptr);
       for (int index = 0; index < run->count; ++index)

@@ -4,7 +4,8 @@ namespace peach::input {
 
 std::vector<Responder::Node> Responder::path(Node node, Host& host) const {
   std::vector<Node> result;
-  for (; node; node = host.parent(node)) result.push_back(node);
+  for (int steps = 0; node && steps < 512; node = host.parent(node), ++steps)
+    result.push_back(node);
   return result;
 }
 
@@ -48,12 +49,13 @@ Responder::Node Responder::negotiate(Node target, Phase phase, Host& host) {
   if (!candidate || candidate == current_) return current_;
 
   // react fabric calls grant before asking the held responder to terminate.
+  const Node previous = current_;
   host.invoke(candidate, Action::kGrant, phase);
-  if (current_ && !(host.invoke(current_, Action::kTerminationRequest, phase) & kTrue)) {
+  if (previous && !(host.invoke(previous, Action::kTerminationRequest, phase) & kTrue)) {
     host.invoke(candidate, Action::kReject, phase);
     return current_;
   }
-  if (current_) host.invoke(current_, Action::kTerminate, phase);
+  if (previous) host.invoke(previous, Action::kTerminate, phase);
   current_ = candidate;
   return current_;
 }

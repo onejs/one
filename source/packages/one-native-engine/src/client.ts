@@ -85,6 +85,7 @@ export function connectNativeDevServer(
     pendingHot.length = 0
   }
   let refreshing: ReturnType<typeof setTimeout> | undefined
+  let compileFailed = false
   socket.onmessage = (event) => {
     try {
       const message: unknown = JSON.parse(String(event.data))
@@ -138,6 +139,7 @@ export function connectNativeDevServer(
         'message' in message &&
         typeof message.message === 'string'
       ) {
+        compileFailed = true
         host.error(message.message)
       } else if (
         message.type === 'update' &&
@@ -154,7 +156,11 @@ export function connectNativeDevServer(
           throw new Error(`invalid ${platform} HMR result`)
         }
         if (result.type === 'reload') host.reload()
-        else if (platform === 'web') emitHot('vite:afterUpdate')
+        else {
+          if (compileFailed) host.clearError?.()
+          compileFailed = false
+          if (platform === 'web') emitHot('vite:afterUpdate')
+        }
       } else {
         throw new Error(`invalid ${platform} HMR payload`)
       }

@@ -61,7 +61,7 @@ Set `measurement="exact"` and omit `estimatedRowHeight` to lay out the loaded ro
 | Prop | Type | Description |
 | --- | --- | --- |
 | `items` | `readonly T[]` | Ordered array of items to virtualize. |
-| `itemKey` | `(item: T, index: number) => string` | Stable unique key per item. |
+| `itemKey` | `(item: T, index: number) => string \| number` | Stable unique key per item. Numeric keys skip string allocation on large lists. |
 | `renderItem` | `(item: T, index: number) => ReactNode` | Renders one row. |
 | `estimatedRowHeight` | `number` | Initial height used for an unmeasured row in the default mode. |
 | `measurement` | `"exact"` | Measure all loaded rows and build scroll geometry from their measured sizes. |

@@ -106,6 +106,12 @@ static BOOL hasRegisteredAppMenu;
   NSArray* elements = mount.rootView == self ? [mount mountedAccessibilityElements] : nil;
   return elements ?: PeachAccessibilityChildren(self);
 }
+// uikit's default walks the elements in document order, so an overlay lost to the content under it
+- (id)accessibilityHitTest:(CGPoint)point withEvent:(UIEvent*)event API_AVAILABLE(ios(18.0)) {
+  PeachMount* mount = self.runtime.mount;
+  id hit = mount.rootView == self ? [mount accessibilityElementAt:point] : nil;
+  return hit ?: [super accessibilityHitTest:point withEvent:event];
+}
 - (void)didMoveToWindow {
   [super didMoveToWindow];
   if (hasRegisteredAppMenu && self.window.rootViewController.viewIfLoaded == self && wantsCommandMenu(self.window))
@@ -1385,6 +1391,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
   __weak PeachReactViewController* weakSelf = self;
   _runtime.onReload = ^{ [weakSelf reload]; };
   _runtime.onDevStatus = ^(NSString* text) { [weakSelf showDevStatus:text]; };
+  _runtime.onDevErrorCleared = ^{ [weakSelf dismissDevError]; };
   _runtime.onDevMenu = ^{ [weakSelf openDevMenu]; };
   _runtime.onDevMenuEnabled = ^(BOOL enabled) { [weakSelf setDevMenuEnabled:enabled]; };
   _runtime.onWake = ^{ [weakSelf requestFrame]; };

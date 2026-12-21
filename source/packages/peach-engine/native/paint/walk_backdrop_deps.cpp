@@ -1521,9 +1521,18 @@ bool captureSubtree(int slot, const CaptureCrop& crop, DepHasher& out,
     return true;
 }
 
+bool withinDamage(const peach_damage::Damage& crop) {
+    if (!retainedWalk || crop.full || crop.none) return false;
+    const Walk& walk = *retainedWalk;
+    if (!walk.damage) return true;
+    return walk.damage->left <= crop.left && walk.damage->top <= crop.top &&
+           walk.damage->right >= crop.right && walk.damage->bottom >= crop.bottom;
+}
+
 bool captureDependencies(int slot, const peach_damage::Damage& crop,
                          std::vector<double>& inputs, bool prove,
-                         bool allowOwnMaterial, bool includeOwn, bool useCompositedGlass) {
+                         bool allowOwnMaterial, bool includeOwn, bool useCompositedGlass,
+                         bool allowOutsideDamage) {
     struct CompositeSource {
         bool previous;
         explicit CompositeSource(bool value) : previous(activeCaptureCompositedGlass) {
@@ -1540,8 +1549,9 @@ bool captureDependencies(int slot, const peach_damage::Damage& crop,
     if (portalWalk && frameWalkedRoots.empty()) return false;
     // partial repaint pixels outside damage can still contain this glass's
     // previous output. only a freshly replayed crop proves its source.
-    if (walk.damage && (walk.damage->left > crop.left || walk.damage->top > crop.top ||
-                        walk.damage->right < crop.right || walk.damage->bottom < crop.bottom))
+    if (!allowOutsideDamage && walk.damage &&
+        (walk.damage->left > crop.left || walk.damage->top > crop.top ||
+         walk.damage->right < crop.right || walk.damage->bottom < crop.bottom))
         return false;
     // pre-glass shadows are source pixels. retain their actual sampled
     // parameters while excluding the glass body and its descendants.

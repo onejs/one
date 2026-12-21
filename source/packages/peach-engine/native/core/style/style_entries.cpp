@@ -39,7 +39,10 @@ int styleOrdinal(std::string_view value, std::span<const std::string_view> membe
 
 int styleOrdinal(const peach_style_entry& entry, std::span<const std::string_view> members) {
   if (entry.unit == PEACH_STYLE_TEXT) return styleOrdinal(styleText(entry), members);
-  return entry.unit == PEACH_STYLE_NUMBER ? static_cast<int>(entry.value[0]) : -1;
+  if (entry.unit != PEACH_STYLE_NUMBER) return -1;
+  const double v = entry.value[0];
+  if (!std::isfinite(v) || v < 0 || v >= static_cast<double>(members.size())) return -1;
+  return static_cast<int>(v);
 }
 
 bool isStyleColorSource(const peach_style_entry& entry) {
@@ -63,7 +66,8 @@ bool isStyleColor(const peach_style_entry& entry, bool supportsContrast) {
 
 void readStyleColorSource(const peach_style_entry& entry, float rgba[4]) {
   if (entry.unit == PEACH_STYLE_TEXT && parseStyleColor(styleText(entry), rgba)) return;
-  if (entry.unit == PEACH_STYLE_ARGB) {
+  if (entry.unit == PEACH_STYLE_ARGB && std::isfinite(entry.value[0]) &&
+      entry.value[0] >= 0 && entry.value[0] <= UINT32_MAX) {
     const auto argb = uint32_t(entry.value[0]);
     rgba[0] = float(double((argb >> 16) & 255) / 255);
     rgba[1] = float(double((argb >> 8) & 255) / 255);
@@ -151,6 +155,7 @@ size_t validEntryHash(const peach_style_entry& entry, size_t position) {
 
 // a field several families read (writingDirection, color) reaches each
 bool styleRecordValid(const peach_style_entry* entries, size_t count, bool guestLayer) {
+  if (count > 0 && !entries) return false;
   ValidStyleCacheEntry* cached = nullptr;
   size_t cacheHash = 0;
   if (!guestLayer && count > 0 && count <= 64) {
@@ -226,6 +231,7 @@ void (*slotEffectSetter(uint32_t id))(int, const peach_style_entry*, size_t) {
 }  // namespace
 
 void StylePatch::applyEntries(int slot, const peach_style_entry* entries, size_t count, StylePatch* prepared) {
+  if (count > 0 && !entries) return;
   const auto before = prepared ? authoredStyleId(slot) : 0;
   if (prepared && prepared->bind(slot, before)) {
     for (const auto& op : prepared->writes_) op.set(slot, entries + op.offset, op.count);
@@ -244,6 +250,7 @@ void StylePatch::applyEntries(int slot, const peach_style_entry* entries, size_t
   for (size_t index = 0; index < count;) {
     const peach_style_entry& entry = entries[index];
     const size_t length = styleSpan<false>(&entry, count - index);
+    if (!length || length > count - index) break;
     if (Setter set = slotEffectSetter(entry.field)) {
       slotEffects = true;
       set(slot, &entry, length);
@@ -272,8 +279,10 @@ void applyStyleEntries(int slot, const peach_style_entry* entries, size_t count)
 bool isSlotEffectStyleField(uint32_t id) { return slotEffectSetter(id) != nullptr; }
 
 void applyStyleSlotEffects(int slot, const peach_style_entry* entries, size_t count) {
+  if (count > 0 && !entries) return;
   for (size_t index = 0; index < count;) {
     const size_t length = styleSpan<false>(&entries[index], count - index);
+    if (!length || length > count - index) break;
     if (const auto set = slotEffectSetter(entries[index].field)) set(slot, &entries[index], length);
     index += length;
   }

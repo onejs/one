@@ -15,6 +15,15 @@ import {
   type Fields,
 } from './one-swift-control-source'
 
+// the direct host calls these classes from Objective-C, outside the Swift dependency graph
+export const hostControlSwiftSources = {
+  'PeachAlertPresentation.swift': 'PeachSystemDialogView',
+  'PeachLeafMeasure.swift': 'PeachLeafMeasure',
+  'PeachMenuRecord.swift': 'PeachMenuRecord',
+  'PeachPopoverPresentation.swift': 'PeachPopoverController',
+  'PeachZoomTransition.swift': 'PeachZoomTransition',
+}
+
 // controls the core hosts through its own UIKit or container code
 const handwritten = new Set([
   'OneNativeMenu',

@@ -295,7 +295,7 @@ void Arena::remove(int tag) {
   }
   cleanup(*r);
   if (r->timers) std::erase(armed_timers_, r);
-  order_.erase(std::find(order_.begin(), order_.end(), r));
+  std::erase(order_, r);
   recognizers_->by_tag.erase(tag);
   for (auto& [pointer, tags] : hovers_) std::erase(tags, tag);
 }
@@ -331,7 +331,7 @@ double Arena::transform_velocity(int tag) const {
 
 void Arena::set_pinch_scale(int tag, double scale) {
   Recognizer* r = find(tag);
-  if (!r) return;
+  if (!r || !std::isfinite(scale) || scale <= 0) return;
   if (r->anchored) r->start_distance = r->last_scale * r->start_distance / scale;
   r->initial_scale = r->last_scale = scale;
 }
@@ -343,18 +343,18 @@ double Arena::rotation(int tag) const {
 
 void Arena::set_rotation(int tag, double value) {
   Recognizer* r = find(tag);
-  if (!r) return;
+  if (!r || !std::isfinite(value)) return;
   r->rotation = value;
-  r->initial_angle = value + r->last_angle;
-  r->rotation_count = 0;
-  while (r->initial_angle > std::numbers::pi) {
-    r->initial_angle -= 2 * std::numbers::pi;
-    ++r->rotation_count;
-  }
-  while (r->initial_angle < -std::numbers::pi) {
-    r->initial_angle += 2 * std::numbers::pi;
-    --r->rotation_count;
-  }
+  const double raw = value + r->last_angle;
+  if (!std::isfinite(raw)) return;
+  constexpr double kTwoPi = 2 * std::numbers::pi;
+  const double turns = std::round(raw / kTwoPi);
+  r->initial_angle = raw - turns * kTwoPi;
+  r->rotation_count =
+      turns >= static_cast<double>(std::numeric_limits<int>::min()) &&
+              turns <= static_cast<double>(std::numeric_limits<int>::max())
+          ? static_cast<int>(turns)
+          : 0;
 }
 
 PanValues Arena::pan_values(int tag) const {

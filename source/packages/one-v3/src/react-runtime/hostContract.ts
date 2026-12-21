@@ -48,6 +48,8 @@ export interface MutationHost<Instance, Container, Context> {
   appendChild(parent: Instance, instance: Instance): void
   insertBefore(parent: Instance, instance: Instance, before: Instance): void
   removeChild(parent: Instance, instance: Instance): void
+  // every child React placed in parent, in order, once a commit leaves it none
+  removeChildren(parent: Instance, children: readonly Instance[]): void
   appendChildToContainer(container: Container, instance: Instance): void
   insertInContainerBefore(
     container: Container,

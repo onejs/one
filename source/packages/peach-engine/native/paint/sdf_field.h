@@ -308,5 +308,52 @@ public:
     }
 
 };
+
+class SdfFieldCache {
+public:
+    struct Key {
+        float left, top;
+        int width, height;
+        float sigma;
+        std::array<float, 18> generated;
+        double unit;
+        SkTileMode tile;
+        bool operator==(const Key&) const = default;
+    };
+
+    void clear() { entries_.clear(); }
+    void dispose(uintptr_t parent) {
+        std::erase_if(entries_, [parent](const Entry& entry) {
+            return reinterpret_cast<uintptr_t>(entry.parent) == parent;
+        });
+    }
+
+    sk_sp<SkShader> get(SkSurface* parent, int slot, const Key& key) {
+        for (const auto& entry : entries_) {
+            if (entry.parent == parent && entry.key == key) return entry.shader;
+        }
+        // release the previous contour before graphite allocates the next animation frame.
+        if (slot >= 0) {
+            std::erase_if(entries_, [parent, slot](const Entry& entry) {
+                return entry.parent == parent && entry.slot == slot;
+            });
+        }
+        auto shader = SdfField::shader(parent, key.width, key.height, key.generated.data(),
+                                       key.left, key.top, key.sigma, key.unit, key.tile);
+        if (!shader) return nullptr;
+        if (entries_.size() >= 8) entries_.erase(entries_.begin());
+        entries_.push_back({parent, slot, key, shader});
+        return shader;
+    }
+
+private:
+    struct Entry {
+        SkSurface* parent;
+        int slot;
+        Key key;
+        sk_sp<SkShader> shader;
+    };
+    std::vector<Entry> entries_;
+};
 }
 #endif

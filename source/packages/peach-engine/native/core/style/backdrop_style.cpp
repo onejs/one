@@ -148,7 +148,8 @@ bool backdropStyleValid(const peach_style_entry& entry) {
   if (entry.field != kFilter)
     return entry.value[0] == 0 || entry.value[0] == 1;
   const double kind = entry.value[1];
-  return kind == 0 || kind == 1 || kind == -1 || kind == 2;
+  if (kind == 0) return std::isfinite(entry.value[0]);
+  return kind == 1 || kind == -1 || kind == 2;
 }
 
 void backdropStyleSet(int slot, const peach_style_entry& entry) {
@@ -182,7 +183,8 @@ void backdropStyleSet(int slot, const peach_style_entry& entry) {
       break;
     case kPlus:
       r.plus = !unset;
-      r.plusColors = unset ? 0 : static_cast<int>(styleNumbers(entry)[0]);
+      r.plusColors = unset || !std::isfinite(styleNumbers(entry)[0])
+          ? 0 : static_cast<int>(styleNumbers(entry)[0]);
       if (!unset) std::copy_n(styleNumbers(entry) + 1, 16, r.vibrancyColors.begin());
       break;
   }
@@ -237,9 +239,10 @@ bool backdropSubtreeReads(int slot) {
   };
   if (memo(slot).revision == revision) return subtrees[slot].reads;
   std::vector<std::pair<int, bool>> pending{{slot, false}};
-  while (!pending.empty()) {
+  const size_t maxSteps = std::max<size_t>(records.size() * 4, 4096);
+  for (size_t steps = 0; !pending.empty() && steps < maxSteps; ++steps) {
     const auto [current, expanded] = pending.back();
-    if (memo(current).revision == revision) {
+    if (current < 0 || memo(current).revision == revision) {
       pending.pop_back();
       continue;
     }
@@ -252,14 +255,14 @@ bool backdropSubtreeReads(int slot) {
     }
     if (!expanded) {
       pending.back().second = true;
-      for (int child = first; child >= 0;
-           child = scene_integers[child * kI32Stride + kNextSibling])
+      for (int child = first, sibs = 0; child >= 0 && sibs < static_cast<int>(maxSteps);
+           child = scene_integers[child * kI32Stride + kNextSibling], ++sibs)
         if (memo(child).revision != revision) pending.emplace_back(child, false);
       continue;
     }
     bool contains = false;
-    for (int child = first; child >= 0;
-         child = scene_integers[child * kI32Stride + kNextSibling])
+    for (int child = first, sibs = 0; child >= 0 && sibs < static_cast<int>(maxSteps);
+         child = scene_integers[child * kI32Stride + kNextSibling], ++sibs)
       contains |= memo(child).reads;
     markStyleRecordSlot(current, kStyleFamilyBackdrop);
     memo(current) = {revision, contains};

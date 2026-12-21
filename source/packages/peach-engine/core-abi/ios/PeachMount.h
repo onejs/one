@@ -110,6 +110,8 @@ typedef NS_ENUM(NSInteger, PeachScrollCommand) {
             changed:(void (^)(NSDictionary*))changed;
 - (void)applyTextFades;
 - (nullable NSArray*)mountedAccessibilityElements;
+// the accessibility element a touch at a root point would reach, topmost first as touches are
+- (nullable id)accessibilityElementAt:(CGPoint)point;
 - (void)accessibilityEvent:(peach_node)node name:(NSString*)name;
 - (NSDictionary<NSString*, NSNumber*>*)statistics;
 - (NSDictionary<NSString*, NSNumber*>*)geometryForNode:(peach_node)node;

@@ -102,6 +102,16 @@ public final class OneNativeUIKitHostView: UIView, OneNativeComposable {
     }
   }
 
+  // OneSDKRuntime compiles this file without OneNativeHostingController.swift.
+  private var parentController: UIViewController? {
+    var responder: UIResponder? = next
+    while let current = responder {
+      if let controller = current as? UIViewController { return controller }
+      responder = current.next
+    }
+    return nil
+  }
+
   private func mount(_ view: UIView) {
     view.translatesAutoresizingMaskIntoConstraints = true
     view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -118,15 +128,6 @@ public final class OneNativeUIKitHostView: UIView, OneNativeComposable {
     } else {
       view.removeFromSuperview()
     }
-  }
-
-  private var parentController: UIViewController? {
-    var responder: UIResponder? = next
-    while let current = responder {
-      if let controller = current as? UIViewController { return controller }
-      responder = current.next
-    }
-    return nil
   }
 
   public override func didMoveToWindow() {

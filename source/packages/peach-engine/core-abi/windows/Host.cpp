@@ -35,6 +35,7 @@
 #include "../core/PeachCoreOp.h"
 #include "../native/NapiCoreValue.h"
 #include "../native/NapiDomSvg.h"
+#include "../../native/core/containers/desktop_record.h"
 #include "../peach_core_closure.h"
 #include "../peach_core_css.h"
 #include "../peach_core_dom_route.h"
@@ -871,8 +872,23 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
       host->controls().configure(node, to_hstring(call.string(2)), JsonObject::Parse(to_hstring(call.string(3))));
       const auto size = host->controls().measure(node);
       return array(env, {number(env, size.Width), number(env, size.Height)});
-    } else if (op == "removeWindowsControl") {
+    } else if (op == "removeWindowsControl" || op == "webViewRelease") {
       host->controls().remove(node);
+    } else if (op == "webView") {
+      host->controls().configure(node, L"webView", JsonObject::Parse(to_hstring(call.string(2))));
+    } else if (op == "webViewCommand") {
+      host->controls().command(node, call.string(2), JsonArray::Parse(to_hstring(call.string(3))));
+    } else if (op == "container") {
+      const auto bytes = call.array<uint8_t>(3, napi_uint8_array);
+      auto reader = peach_container::Reader::open({bytes.data(), bytes.size()});
+      const auto iframe = reader ? peach_container::readIFrame(*reader) : std::nullopt;
+      if (!iframe) throw std::invalid_argument("invalid Windows container record");
+      JsonObject source, frame;
+      source.SetNamedValue(L"html", JsonValue::CreateStringValue(to_hstring(std::string(iframe->html))));
+      frame.SetNamedValue(L"source", source);
+      frame.SetNamedValue(L"frame", JsonValue::CreateBooleanValue(true));
+      frame.SetNamedValue(L"label", JsonValue::CreateStringValue(to_hstring(std::string(iframe->title))));
+      host->controls().configure(node, L"webView", frame);
     } else if (op == "animateScroll") {
       check(peach_core_animate_scroll(host->core(), node, call.num(2), call.num(3)), "animate scroll");
     } else if (op == "scrollTo" || op == "scrollToEnd") {

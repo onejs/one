@@ -171,7 +171,9 @@ bool sampler(const Value& v) {
 bool unique(const Value& v) {
   std::bitset<static_cast<size_t>(kMetalTextureSlots)> slots;
   for (const auto& item : v.items) {
-    const auto slot = static_cast<size_t>(item.get("index").number);
+    const auto& indexValue = item.get("index");
+    if (!nonnegative(indexValue) || indexValue.number >= kMetalTextureSlots) return false;
+    const auto slot = static_cast<size_t>(indexValue.number);
     if (slots.test(slot)) return false;
     slots.set(slot);
   }
@@ -720,7 +722,7 @@ bool operation(const Value& v) {
       if (buffers.kind != PEACH_SERVICE_ARRAY || buffers.items.size() > 65536) return false;
       for (size_t i = 0; i < buffers.items.size(); ++i) {
         const auto& entry = buffers.items[i];
-        if (!object(entry) || entry.get("index").number != i) return false;
+        if (!object(entry) || !nonnegative(entry.get("index")) || entry.get("index").number != i) return false;
         if (entry.has("privateBuffer")) {
           if (!positive(entry.get("privateBuffer")) || entry.has("bytes") || entry.has("zeroFill")) return false;
           continue;

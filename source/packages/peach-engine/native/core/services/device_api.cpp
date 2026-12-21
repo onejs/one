@@ -10,20 +10,32 @@ struct peach_worker_storage { WorkerStorage value; };
 struct peach_storage_sync { StorageSync value; };
 namespace {
 struct TimerJob;
-using TimerJobs = std::unordered_map<uint64_t, std::unique_ptr<TimerJob>>;
-struct TimerJob { std::function<void()> call; std::weak_ptr<TimerJobs> owner; uint64_t id = 0; };
+struct TimerTable {
+  uint64_t nextKey = 0;
+  std::unordered_map<uint64_t, std::unique_ptr<TimerJob>> byKey;
+  std::unordered_map<uint64_t, uint64_t> timerToKey;
+};
+struct TimerJob { std::function<void()> call; std::weak_ptr<TimerTable> owner; uint64_t key = 0; uint64_t timer = 0; bool hasTimer = false; };
 void timerFired(void* context) {
   auto* raw = static_cast<TimerJob*>(context);
+  if (!raw) return;
   auto owner = raw->owner.lock();
-  auto job = std::move(owner->at(raw->id));
-  owner->erase(raw->id);
-  job->call();
+  if (!owner) return;
+  auto it = owner->byKey.find(raw->key);
+  if (it == owner->byKey.end()) return;
+  auto job = std::move(it->second);
+  owner->byKey.erase(it);
+  if (job && job->hasTimer) {
+    if (auto mapIt = owner->timerToKey.find(job->timer); mapIt != owner->timerToKey.end() && mapIt->second == job->key)
+      owner->timerToKey.erase(mapIt);
+  }
+  if (job && job->call) job->call();
 }
 Value envelope(Reply reply) { auto value = record({{"value", std::move(reply.value)}}); if (reply.error) value.set("error", *reply.error); return value; }
 Reply owned(Value* input) { auto result = std::unique_ptr<Value>(input); if (!result) return {}; const auto& error = result->get("error"); return {result->get("value"), error.defined() ? std::optional<std::string>(error.text) : std::nullopt}; }
 std::optional<std::string> notify(peach_service_listener listener, void* user, const Value& value) { auto error = listener(user, &value); return error.data ? std::optional<std::string>(std::string(error.data, error.len)) : std::nullopt; }
 template<class T> void deliver(std::shared_ptr<T> owner, const Future& future, void* user, peach_service_reply reply) { future.observe([owner, user, reply](const Reply& result) { reply(user, &result.value, result.error ? result.error->data() : nullptr, result.error ? result.error->size() : 0); }); }
-void complete(void* context, const Value* value, const char* error, size_t len) { auto result = std::unique_ptr<Future>(static_cast<Future*>(context)); result->settle({value ? *value : Value(), error ? std::optional<std::string>(std::string(error, len)) : std::nullopt}); }
+void complete(void* context, const Value* value, const char* error, size_t len) { auto result = std::unique_ptr<Future>(static_cast<Future*>(context)); if (result) result->settle({value ? *value : Value(), error ? std::optional<std::string>(std::string(error, len)) : std::nullopt}); }
 }
 extern "C" peach_clipboard* peach_clipboard_create(const peach_clipboard_host* host, const char* source, size_t len) {
   if (!host || !host->scheduler.schedule || !host->primitive || !host->request || (!source && len)) return nullptr;
@@ -38,12 +50,32 @@ extern "C" void peach_clipboard_sync_text(peach_clipboard* clipboard, const char
 extern "C" void peach_clipboard_changed(peach_clipboard* clipboard, const char* id, size_t len, const Value* types) { if (clipboard && types && (id || !len)) clipboard->value->changed(id ? std::string(id, len) : std::string(), *types); }
 extern "C" void peach_clipboard_subscribe(peach_clipboard* clipboard, uint64_t identity, void* user, peach_service_listener listener) { if (clipboard && listener) clipboard->value->subscribe(identity, [user, listener](const Value& value) { return notify(listener, user, value); }); }
 extern "C" void peach_clipboard_unsubscribe(peach_clipboard* clipboard, uint64_t identity) { if (clipboard) clipboard->value->unsubscribe(identity); }
-extern "C" Value* peach_pasteboard_parse_url(const char* text, size_t len) { auto value = pasteboardURL(text ? std::string(text, len) : std::string()); return new Value(value ? Value(*value) : Value::null()); }
+extern "C" Value* peach_pasteboard_parse_url(const char* text, size_t len) { if (!text && len) return new Value(Value::null()); auto value = pasteboardURL(text ? std::string(text, len) : std::string()); return new Value(value ? Value(*value) : Value::null()); }
 extern "C" peach_geolocation* peach_geolocation_create(const peach_geolocation_host* host) {
   if (!host || !host->scheduler.schedule || !host->arm || !host->cancel) return nullptr;
   const auto io = *host;
-  auto jobs = std::make_shared<TimerJobs>();
-  LocationHost adapter{io.scheduler, [io, jobs](double ms, std::function<void()> callback) { auto job = std::make_unique<TimerJob>(TimerJob{std::move(callback), jobs}); const auto timer = io.arm(io.user, ms, timerFired, job.get()); job->id = timer; (*jobs)[timer] = std::move(job); return timer; }, [io, jobs](uint64_t timer) { io.cancel(io.user, timer); jobs->erase(timer); }};
+  auto jobs = std::make_shared<TimerTable>();
+  LocationHost adapter{io.scheduler,
+      [io, jobs](double ms, std::function<void()> callback) {
+        const uint64_t key = ++jobs->nextKey;
+        auto job = std::make_unique<TimerJob>(TimerJob{std::move(callback), jobs, key, 0, false});
+        auto* raw = job.get();
+        jobs->byKey.emplace(key, std::move(job));
+        const auto timer = io.arm(io.user, ms, timerFired, raw);
+        if (auto it = jobs->byKey.find(key); it != jobs->byKey.end()) {
+          it->second->timer = timer;
+          it->second->hasTimer = true;
+          jobs->timerToKey[timer] = key;
+        }
+        return timer;
+      },
+      [io, jobs](uint64_t timer) {
+        io.cancel(io.user, timer);
+        if (auto mapIt = jobs->timerToKey.find(timer); mapIt != jobs->timerToKey.end()) {
+          jobs->byKey.erase(mapIt->second);
+          jobs->timerToKey.erase(mapIt);
+        }
+      }};
   return new peach_geolocation{std::make_shared<Geolocation>(std::move(adapter))};
 }
 extern "C" void peach_geolocation_destroy(peach_geolocation* location) { delete location; }

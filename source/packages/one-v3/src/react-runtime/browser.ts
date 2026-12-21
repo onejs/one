@@ -435,6 +435,10 @@ const host: MutationHost<DOMNode, DOMContainer, DOMHostContext> = {
   removeChild: (parent, child) => {
     parent.removeChild(child)
   },
+  removeChildren(parent, children) {
+    if (parent.childNodes.length === children.length) parent.textContent = ''
+    else for (const child of children) parent.removeChild(child)
+  },
   appendChildToContainer(container, child) {
     if (container instanceof Document && child === container.documentElement) return
     containerParent(container).appendChild(child)

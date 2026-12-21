@@ -1,5 +1,6 @@
 #include "node_author.h"
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
@@ -29,9 +30,12 @@ uint32_t allocate() {
   const uint32_t at=free.back(); free.pop_back(); return at;
 }
 uint32_t replace(uint32_t root,const std::vector<uint32_t>& values) {
-  if (!root) { root=allocate(); edges[root]={}; }
+  if (!root || root >= edges.size()) { root=allocate(); edges[root]={}; }
   std::unordered_map<uint32_t,std::vector<uint32_t>> previous;
-  for (uint32_t at=edges[root].value;at;at=edges[at].next) previous[edges[at].value].push_back(at);
+  const size_t limit = edges.size();
+  size_t steps = 0;
+  for (uint32_t at=edges[root].value;at && at<edges.size() && steps<limit;at=edges[at].next,++steps)
+    previous[edges[at].value].push_back(at);
   uint32_t first=0,last=0;
   for (uint32_t value : values) {
     uint32_t at;
@@ -47,8 +51,14 @@ uint32_t replace(uint32_t root,const std::vector<uint32_t>& values) {
   publish(); return root;
 }
 void release(uint32_t root) {
-  if (!root) return;
-  for (uint32_t at=edges[root].value;at;) { const uint32_t next=edges[at].next; free.push_back(at); at=next; }
+  if (!root || root >= edges.size()) return;
+  const size_t limit = edges.size();
+  size_t steps = 0;
+  for (uint32_t at=edges[root].value;at && at<edges.size() && steps<limit;++steps) {
+    const uint32_t next=edges[at].next;
+    free.push_back(at);
+    at=next;
+  }
   free.push_back(root);
 }
 }
@@ -58,7 +68,10 @@ double* row(peach_node node) {
   return rows.data()+at;
 }
 void list(peach_node node,int column,const std::vector<uint32_t>& values) {
-  const auto root = static_cast<uint32_t>(row(node)[column]);
+  if (column < 0 || column >= kStride) return;
+  const double rawRoot = row(node)[column];
+  const uint32_t root = (std::isfinite(rawRoot) && rawRoot > 0 && rawRoot < edges.size())
+      ? static_cast<uint32_t>(rawRoot) : 0u;
   if (values.empty()) {
     release(root);
     row(node)[column] = 0;
@@ -83,8 +96,10 @@ void drop(peach_node node) {
   const size_t at = static_cast<uint32_t>(node) * kStride;
   if (at + kStride > rows.size()) return;
   double* valuesRow = rows.data() + at;
-  if (valuesRow[kDriveInputs]) release(static_cast<uint32_t>(valuesRow[kDriveInputs]));
-  if (valuesRow[kRoots]) release(static_cast<uint32_t>(valuesRow[kRoots]));
+  if (std::isfinite(valuesRow[kDriveInputs]) && valuesRow[kDriveInputs] > 0 && valuesRow[kDriveInputs] < edges.size())
+    release(static_cast<uint32_t>(valuesRow[kDriveInputs]));
+  if (std::isfinite(valuesRow[kRoots]) && valuesRow[kRoots] > 0 && valuesRow[kRoots] < edges.size())
+    release(static_cast<uint32_t>(valuesRow[kRoots]));
   std::fill_n(valuesRow, kStride, 0);
 }
 bool hasAny() { return !rows.empty(); }

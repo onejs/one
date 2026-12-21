@@ -68,7 +68,7 @@ function parseOpenStep(text: string, strings: boolean): PlistValue {
       else if (next === 'r') out += '\r'
       else if (next === 'U') {
         const hex = text.slice(i, i + 4)
-        if (strings && !/^[0-9a-f]{4}$/i.test(hex)) fail('incomplete Unicode escape')
+        if (!/^[0-9a-f]{4}$/i.test(hex)) fail('incomplete Unicode escape')
         out += String.fromCharCode(parseInt(hex, 16))
         i += 4
       } else if (strings && /^[0-7]$/.test(next)) {
@@ -134,7 +134,11 @@ function parseOpenStep(text: string, strings: boolean): PlistValue {
     }
     return string()
   }
-  if (text.startsWith('// !$*UTF8*$!')) i = text.indexOf('\n') + 1
+  if (text.startsWith('\uFEFF')) i = 1
+  if (text.startsWith('// !$*UTF8*$!', i)) {
+    const nl = text.indexOf('\n', i)
+    i = nl < 0 ? text.length : nl + 1
+  }
   skip()
   const root = strings ? dictionary(text[i] === '{') : value()
   skip()

@@ -2,6 +2,7 @@ import type { FileDirectories } from '../platform/file-system/contracts'
 import type { OneSDKHandle } from '../platform/sdk/handle'
 import type { OneSDKValue, SDKNative } from '../platform/sdk/wireContract'
 import type { OneAdaptive } from '../platform/specs/OneAdaptive.nitro'
+import type { OneFileSystem } from '../platform/specs/OneFileSystem.nitro'
 import type { OneHaptics } from '../platform/specs/OneHaptics.nitro'
 import type { OneNotifications } from '../platform/specs/OneNotifications.nitro'
 import type { OneScreenCapture } from '../platform/specs/OneScreenCapture.nitro'
@@ -104,6 +105,11 @@ export function headlessIOSServices(
     Object.values(directories).map((path) => path.replace(/\/$/, '')),
   )
   const files = new Map<string, string>()
+  const writeText: OneFileSystem['writeText'] = (uri, text, encoding, append) => {
+    const content =
+      encoding === 'base64' ? Buffer.from(text, 'base64').toString('utf8') : text
+    files.set(uri, append ? (files.get(uri) ?? '') + content : content)
+  }
   const fileSystem = {
     name: 'OneFileSystem',
     getDirectories: () => directories,
@@ -120,11 +126,8 @@ export function headlessIOSServices(
       return content
     },
     readTextAsync: async (uri: string) => fileSystem.readText(uri),
-    writeText(uri: string, text: string, encoding: 'utf8' | 'base64', append: boolean) {
-      const content =
-        encoding === 'base64' ? Buffer.from(text, 'base64').toString('utf8') : text
-      files.set(uri, append ? (files.get(uri) ?? '') + content : content)
-    },
+    writeText,
+    writeTextAsync: async (...args: Parameters<typeof writeText>) => writeText(...args),
     deleteEntry(uri: string) {
       files.delete(uri)
       folders.delete(uri.replace(/\/$/, ''))

@@ -24,6 +24,7 @@ struct PeachTableWindowReport;
 @property(nonatomic, copy) void (^onReload)();
 // a development status line, such as a rebuild in progress; empty hides it
 @property(nonatomic, copy) void (^onDevStatus)(NSString* text);
+@property(nonatomic, copy) void (^onDevErrorCleared)();
 @property(nonatomic, copy) void (^onDevMenu)();
 @property(nonatomic, copy) void (^onDevMenuEnabled)(BOOL enabled);
 @property(nonatomic, copy) void (^onWake)();

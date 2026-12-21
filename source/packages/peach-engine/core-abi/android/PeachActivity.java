@@ -141,7 +141,6 @@ public class PeachActivity extends PeachActivityBase {
       COMMAND_KEYS.put(code, "f" + (code - KeyEvent.KEYCODE_F1 + 1));
   }
 
-  private final SparseArray<PeachImageLoader.Picture> images = new SparseArray<>();
   private final WeakHashMap<InputDevice, SparseIntArray> physicalKeys = new WeakHashMap<>();
   private boolean commandKeysEnabled;
   private CancellationSignal localAuthentication;
@@ -646,9 +645,9 @@ public class PeachActivity extends PeachActivityBase {
     synthesis = new PeachSpeechSynthesis(this, this::emitNativeSourceEvent);
     audio = new PeachAudio(this, this::emitNativeSourceEvent);
     languageModel = new PeachLanguageModel();
-    nativeSources = PeachAppNativeSources.attach(getApplicationContext(), this::emitNativeSourceEvent);
+    nativeSources = PeachAppNativeSources.attach(this, this::emitNativeSourceEvent);
     imageLoader = new PeachImageLoader(this, this::deliverImageRequest);
-    mount = new PeachMount(root, images::get, imageLoader, this::takeNativeTouch,
+    mount = new PeachMount(root, host.images::get, imageLoader, this::takeNativeTouch,
         this::canStartNativeInput,
         this::takeNativeTouch, this::scrollMoved,
         (node, name, payload) -> root.post(() -> {
@@ -984,7 +983,7 @@ public class PeachActivity extends PeachActivityBase {
       if (!imageReady(resource, width, height, load == null ? null : load.encoded)) return;
       // the core decodes what android cannot, an svg, and draws it for the views
       PeachImageLoader.Picture image = decoded != null || load == null ? decoded : mount.svgPicture(resource);
-      if (image != null) images.put(resource, image);
+      if (image != null) host.images.put(resource, image);
       requestFrame();
     });
   }

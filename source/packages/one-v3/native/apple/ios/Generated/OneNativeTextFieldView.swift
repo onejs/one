@@ -267,6 +267,7 @@ final class OneNativeTextInputHost: NSObject, UITextFieldDelegate {
       control.autocorrectionType = style.traits.autocorrection ?? (secure ? .no : .default)
       control.autocapitalizationType = style.traits.capitalization ?? (secure ? .none : .sentences)
       control.keyboardType = style.traits.keyboard
+      control.textContentType = style.traits.contentType
       control.returnKeyType = style.traits.returnKey
       control.isEnabled = style.isEnabled
       if control.isFirstResponder { control.reloadInputViews() }
@@ -352,6 +353,7 @@ final class OneNativeTextInputHost: NSObject, UITextFieldDelegate {
 struct DirectTextInputTraits {
   private(set) var autocorrection: UITextAutocorrectionType?
   private(set) var capitalization: UITextAutocapitalizationType?
+  private(set) var contentType: UITextContentType?
   private(set) var keyboard: UIKeyboardType = .default
   private(set) var returnKey: UIReturnKeyType = .default
 
@@ -365,6 +367,9 @@ struct DirectTextInputTraits {
     case ("textInputAutocapitalization", "words"), ("autocapitalization", "words"): capitalization = .words
     case ("textInputAutocapitalization", "sentences"), ("autocapitalization", "sentences"): capitalization = .sentences
     case ("textInputAutocapitalization", "characters"), ("autocapitalization", "allCharacters"): capitalization = .allCharacters
+    case ("textContentType", "null"): contentType = nil
+    case ("textContentType", let value):
+      if let type = OneNativeStyle.resolveTextContentType(value) { contentType = type }
     case ("keyboardType", let value):
       guard let type = OneNativeStyle.resolveKeyboardType(value) else { return false }
       keyboard = type

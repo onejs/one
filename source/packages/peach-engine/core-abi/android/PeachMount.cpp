@@ -4,6 +4,7 @@
 #include "../peach_core_mount.h"
 #include "../peach_core_vector.h"
 #include "../closure/android-text.h"
+#include "../accessibility/accessibility.h"
 #include "../core/core.h"
 #include "../mount/stream.h"
 #include "../style/outline_style.h"
@@ -100,6 +101,13 @@ void visit(void* user, const peach_mount_node* node) {
   if (mount.accessibility) peach_accessibility_read(mount.core, node->node, &semantic);
   if (semantic.role || semantic.label.len || semantic.action_count)
     semantic.flags |= PEACH_ACCESSIBILITY_ELEMENT;
+  // an element written as text runs alone is one node, and its runs none
+  if (mount.accessibility && peach_core_impl::accessibilityTextRuns(mount.core, slot))
+    semantic.flags |= PEACH_ACCESSIBILITY_ELEMENT;
+  else if (const int element = mount.core->table->integers(slot)[peach_scene::kParent];
+      mount.accessibility && node->kind == PEACH_NODE_TEXT && element >= 0 &&
+      peach_core_impl::accessibilityTextRuns(mount.core, element))
+    semantic.flags |= PEACH_ACCESSIBILITY_EXCLUDED;
   const auto& frame = node->frame;
   const auto& place = image.place;
   const auto weight = node->font_weight > 0 ? static_cast<jint>(node->font_weight) : 400;
@@ -423,7 +431,12 @@ extern "C" JNIEXPORT jobject JNICALL Java_dev_peach_core_PeachAccessibility_read
     env->DeleteLocalRef(bytes);
   };
   std::string label;
-  if (record.relation_count[PEACH_ACCESSIBILITY_LABELLED_BY] ||
+  const int slot = peach_core_impl::slotOf(core, node);
+  if (slot >= 0 && peach_core_impl::accessibilityTextRuns(core, slot)) {
+    label.resize(peach_accessibility_text(core, node, nullptr, 0));
+    peach_accessibility_text(core, node, label.data(), label.size());
+    record.label = {label.data(), label.size()};
+  } else if (record.relation_count[PEACH_ACCESSIBILITY_LABELLED_BY] ||
       record.html_label == PEACH_ACCESSIBILITY_HTML_LABELABLE ||
       record.html_label == PEACH_ACCESSIBILITY_HTML_FIELDSET ||
       (!record.label.len && (record.flags & PEACH_ACCESSIBILITY_ELEMENT))) {

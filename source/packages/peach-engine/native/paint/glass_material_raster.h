@@ -871,18 +871,9 @@ inline bool drawVariableBlurRaster(SkCanvas* canvas, SkSurface* parent,
     const SkMatrix total = canvas->getTotalMatrix();
     if (!total.isScaleTranslate() || !(total.getScaleX() > 0.0f) || !(total.getScaleY() > 0.0f))
         return false;
-    SkIRect devGlobalBounds;
-    SkPixmap canvasPm;
-    if (canvas->peekPixels(&canvasPm)) {
-        devGlobalBounds = SkIRect::MakeWH(canvasPm.width(), canvasPm.height());
-    } else {
-        const SkDevice* dev = SkCanvasPriv::TopDevice(canvas);
-        if (!dev || !dev->deviceToGlobal().asM33().isTranslate()) return false;
-        const SkMatrix devToGlobal = dev->deviceToGlobal().asM33();
-        const int devOffX = static_cast<int>(std::lround(devToGlobal.getTranslateX()));
-        const int devOffY = static_cast<int>(std::lround(devToGlobal.getTranslateY()));
-        devGlobalBounds = SkIRect::MakeXYWH(devOffX, devOffY, dev->width(), dev->height());
-    }
+    const SkDevice* dev = SkCanvasPriv::TopDevice(canvas);
+    if (!dev || !dev->isPixelAlignedToGlobal()) return false;
+    const SkIRect devGlobalBounds = dev->getGlobalBounds();
 
     SkPixmap l0Pm, atPm, maskPm;
     if (!peekRgba8(pyramid.level0.get(), l0Pm) || !peekRgba8(pyramid.atlas.get(), atPm) ||
@@ -1263,26 +1254,10 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
     const SkMatrix total = canvas->getTotalMatrix();
     if (!total.isScaleTranslate() || !(total.getScaleX() > 0.0f) || !(total.getScaleY() > 0.0f))
         return false;
+    // canvas peek reads the root, while tint and highlights blend with the current layer.
     SkDevice* dev = SkCanvasPriv::TopDevice(canvas);
-    int devOffX = 0, devOffY = 0;
-    SkIRect devGlobalBounds;
-    bool useCanvasPeek = false;
-    {
-        SkPixmap basePm;
-        if (canvas->peekPixels(&basePm)) {
-            useCanvasPeek = true;
-            devGlobalBounds = SkIRect::MakeWH(basePm.width(), basePm.height());
-        } else {
-            if (!dev || !dev->deviceToGlobal().asM33().isTranslate()) return false;
-            const SkMatrix devToGlobal = dev->deviceToGlobal().asM33();
-            devOffX = static_cast<int>(std::lround(devToGlobal.getTranslateX()));
-            devOffY = static_cast<int>(std::lround(devToGlobal.getTranslateY()));
-            devGlobalBounds = SkIRect::MakeXYWH(devOffX, devOffY, dev->width(), dev->height());
-        }
-    }
-    auto peekDst = [&](SkPixmap& pm) -> bool {
-        return useCanvasPeek ? canvas->peekPixels(&pm) : (dev && dev->peekPixels(&pm));
-    };
+    if (!dev || !dev->isPixelAlignedToGlobal()) return false;
+    const SkIRect devGlobalBounds = dev->getGlobalBounds();
 
     SkPixmap l0Pm, atPm, bgPm;
     if (!peekRgba8(args.level0, l0Pm) || !peekRgba8(args.atlas, atPm)) return false;
@@ -1294,7 +1269,7 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
         // verify target supports raster peek BEFORE mutating the canvas so we never partial-draw on fallback
         SkPixmap checkPm;
         PixmapView checkView;
-        if (!peekDst(checkPm) || !checkView.init(checkPm)) return false;
+        if (!dev->peekPixels(&checkPm) || !checkView.init(checkPm)) return false;
     }
 
     if (args.fuse) {
@@ -1783,9 +1758,9 @@ inline bool drawGlassMaterialRaster(SkCanvas* canvas, SkSurface* parent, const G
             return true;
         SkPixmap topPm;
         PixmapView topView;
-        if (!peekDst(topPm) || !topView.init(topPm)) return false;
-        const int offX = devOffX;
-        const int offY = devOffY;
+        if (!dev->peekPixels(&topPm) || !topView.init(topPm)) return false;
+        const int offX = devGlobalBounds.left();
+        const int offY = devGlobalBounds.top();
         const SkIRect devLay = layBounds.makeOffset(-offX, -offY);
         if (devLay.left() < 0 || devLay.top() < 0 || devLay.right() > topView.width ||
             devLay.bottom() > topView.height)

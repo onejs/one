@@ -377,6 +377,7 @@ double fn_zero(void*, const double*, int) { return 0.0; }
   X(peach_backings_surface_pointer, PEACH_HOST_PHASE_FRAME, fn_peach_backings_surface_pointer) \
   X(peach_font_locale_compare, PEACH_HOST_PHASE_FRAME, fn_peach_font_locale_compare) \
   X(peach_host_now, PEACH_HOST_PHASE_FRAME, fn_peach_host_now)                       \
+  X(peach_keyboard_transition, PEACH_HOST_PHASE_TOUCH, fn_zero)                     \
   X(peach_language_font_fetch, PEACH_HOST_PHASE_FRAME, fn_peach_language_font_fetch) \
   X(peach_rotation_dirty, PEACH_HOST_PHASE_FRAME, fn_zero)                           \
   X(peach_rotation_layout, PEACH_HOST_PHASE_FRAME, fn_peach_rotation_layout)         \

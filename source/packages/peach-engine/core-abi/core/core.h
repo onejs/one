@@ -88,6 +88,15 @@ struct LayoutScrollAnchor {
 };
 enum class CssTextPaint : uint8_t { None, Tint, Face, Decoration };
 enum class CssInterfaceStyle : uint8_t { Inherit, Light, Dark, SystemLight, SystemDark };
+// rare per-node data kept out-of-line so plain nodes stay compact
+struct ColdRare {
+  std::vector<uint8_t> vector;
+  uint64_t vectorRevision = 0;
+  std::vector<uint8_t> accessibility;
+  uint64_t accessibilityRevision = 0;
+  std::vector<peach_style_entry> authoredStyle;
+  std::vector<Motion> motions;
+};
 // per-node data the scene lanes do not hold
 struct Cold {
   uint32_t observe = 0;
@@ -100,12 +109,7 @@ struct Cold {
   uint64_t inlineTextRevision = 0;
   uint64_t inlineInkRevision = 0;
   CssTextPaint cssTextPaint = CssTextPaint::None;
-  std::vector<uint8_t> vector;
-  uint64_t vectorRevision = 0;
-  std::vector<uint8_t> accessibility;
-  uint64_t accessibilityRevision = 0;
-  std::vector<peach_style_entry> authoredStyle;
-  std::vector<Motion> motions;
+  std::unique_ptr<ColdRare> rare;
   double localPaintRevision = 0;
   bool hasTransform = false;
   peach_layout::InlineTransformChildren inlineTransformChildren{};
@@ -125,6 +129,30 @@ struct Cold {
 #endif
   // its text or face changed since the last commit
   bool inlineDirty = false;
+
+  ColdRare& ensureRare() {
+    if (!rare) rare = std::make_unique<ColdRare>();
+    return *rare;
+  }
+  const std::vector<uint8_t>& vector() const {
+    static const std::vector<uint8_t> kEmpty;
+    return rare ? rare->vector : kEmpty;
+  }
+  uint64_t vectorRevision() const { return rare ? rare->vectorRevision : 0; }
+  const std::vector<uint8_t>& accessibility() const {
+    static const std::vector<uint8_t> kEmpty;
+    return rare ? rare->accessibility : kEmpty;
+  }
+  uint64_t accessibilityRevision() const { return rare ? rare->accessibilityRevision : 0; }
+  const std::vector<peach_style_entry>& authoredStyle() const {
+    static const std::vector<peach_style_entry> kEmpty;
+    return rare ? rare->authoredStyle : kEmpty;
+  }
+  const std::vector<Motion>& motions() const {
+    static const std::vector<Motion> kEmpty;
+    return rare ? rare->motions : kEmpty;
+  }
+  bool hasMotions() const { return rare && !rare->motions.empty(); }
 };
 struct Painter;
 // the resources extension (native/core/resources.h)

@@ -1954,7 +1954,9 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
               record.type == PEACH_SCENE_ONE_TRANSFORM) continue;
           auto& edit = packetNodes_[record.nodeIndex];
           if (!incrementalFull && classifyLayerMotion && edit.old &&
-              (record.type == PEACH_SCENE_LANES || record.type == PEACH_SCENE_STYLE)) {
+              (record.type == PEACH_SCENE_LANES || record.type == PEACH_SCENE_STYLE ||
+               record.type == PEACH_SCENE_SCROLL_POSITION || record.type == PEACH_SCENE_SCROLL ||
+               record.type == PEACH_SCENE_SCROLL_PAINT || record.type == PEACH_SCENE_PAINT_PROPS)) {
             const int slot = table_.resolve(edit.old);
             if (slot >= 0) {
               const int kind = classifyLayerMotion(user, slot, record.type, record.bytes, record.length);

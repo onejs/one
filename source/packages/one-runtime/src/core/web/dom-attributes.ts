@@ -305,6 +305,17 @@ export abstract class ElementAttributes extends ElementGeometry {
     this.toggleAttribute('inert', Boolean(value))
   }
 
+  // HTMLElement enumerated reflection
+  get dir() {
+    if (!this.dom) return undefined
+    const value = this.getAttribute('dir')?.toLowerCase()
+    return value === 'ltr' || value === 'rtl' || value === 'auto' ? value : ''
+  }
+
+  set dir(value: string | undefined) {
+    this.setAttribute('dir', String(value))
+  }
+
   // HTMLAnchorElement and HTMLAreaElement reflection
   get href() {
     return this.anchor ? reflectURL(this.getAttribute('href')) : undefined

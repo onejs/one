@@ -106,10 +106,6 @@ const browserWindow = new Set([
   'top',
 ])
 const replacements = new Map([
-  [
-    'iframe',
-    'Use iOS.WebView or Android.WebView in a native file, and <iframe> in a web file.',
-  ],
   ['object', 'Use <img> for an image or put embedded web content in a browser file.'],
   ['embed', 'Use <video> for video, or keep the embed in a browser file.'],
   ['audio', 'Use One Audio for native playback and <audio> in a browser file.'],

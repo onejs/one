@@ -959,6 +959,17 @@ struct Runtime {
   }
 
   void reportException(JSValueRef error) {
+    // the window's error listeners hear it first, as in a browser; one that cancels it keeps it out of logcat
+    const auto global = JSContextGetGlobalObject(context);
+    const auto report = get(context, global, "__oneReportError");
+    if (JSValueIsObject(context, report)) {
+      const auto function = JSValueToObject(context, report, nullptr);
+      JSValueRef thrown = nullptr;
+      if (function && JSObjectIsFunction(context, function)) {
+        const auto handled = JSObjectCallAsFunction(context, function, global, 1, &error, &thrown);
+        if (!thrown && handled && JSValueToBoolean(context, handled)) return;
+      }
+    }
     logLines(ANDROID_LOG_ERROR, string(context, error));
     if (!JSValueIsObject(context, error)) return;
     const auto stack = get(context, JSValueToObject(context, error, nullptr), "stack");
@@ -2924,6 +2935,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
       return;
     }
   } else {
+    // the root a headless runtime deferred reads initialURL itself when it starts
+    const bool rootDeferred = runtime.headless;
     // a runtime a background job started opens its window: the root it deferred starts now
     if (runtime.headless) {
       runtime.headless = false;
@@ -2955,6 +2968,15 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
       }
     }
     if (runtime.nitro) nitroHooks->window(width, height);
+    // the app outlived its last activity, so the link that opened this one arrives as onNewIntent's do
+    if (activityChanged && !rootDeferred) {
+      if (const auto url = static_cast<jstring>(env->CallObjectMethod(activity, runtime.initialURL))) {
+        const JSValueRef value = jsString(env, runtime.context, url);
+        env->DeleteLocalRef(url);
+        runtime.invoke(runtime.linkCallback, 1, &value);
+        host::loopRuntimeTurn(runtime.loop.get());
+      }
+    }
   }
   if (!runtime.registerRuntimeTasks())
     env->ThrowNew(env->FindClass("java/lang/IllegalStateException"),
@@ -3239,7 +3261,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_deliverK
   const auto name = string(context, jsString(env, context, key));
   const auto location = string(context, jsString(env, context, code));
   const peach_key_event event{action == 0 ? PEACH_KEY_DOWN : PEACH_KEY_UP,
-      static_cast<uint32_t>(modifiers), repeat, composing, name.data(), name.size(),
+      static_cast<uint32_t>(modifiers) | PEACH_KEY_HOST_TEXT, repeat, composing, name.data(), name.size(),
       location.data(), location.size(), static_cast<double>(time)};
   uint32_t handled = 0;
   runtime.focusRan = false;

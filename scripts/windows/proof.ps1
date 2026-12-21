@@ -1,7 +1,7 @@
 param(
   [Parameter(Mandatory)][string]$HostDirectory,
   [Parameter(Mandatory)][string]$Output,
-  [Parameter(Mandatory)][ValidateSet('starter', 'team-machine', 'winui')][string]$App,
+  [Parameter(Mandatory)][ValidateSet('starter', 'team-machine', 'winui', 'webview')][string]$App,
   [Parameter(Mandatory)][string]$Bundle
 )
 $ErrorActionPreference = 'Stop'
@@ -144,6 +144,14 @@ function Assert-ControlBounds($Element, $MinimumHeight) {
   $bounds = $Element.Current.BoundingRectangle
   if ($Element.Current.IsOffscreen -or $bounds.IsEmpty -or $bounds.Height -lt $MinimumHeight) {
     throw "The native control is clipped ($bounds)"
+  }
+}
+
+if ($App -eq 'webview') {
+  Measure-App 'webview' 'One WebView' $Bundle {
+    param($process, $window)
+    Start-Sleep -Seconds 20
+    Save-Window $window 'webview'
   }
 }
 

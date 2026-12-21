@@ -43,17 +43,17 @@ function summarizeDoc(
   markdown: string,
   slug: string,
 ): { title: string; summary: string } {
-  const front = /^---\n([\s\S]*?)\n---\n/.exec(markdown)
+  const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(markdown)
   const field = (key: string) =>
     front?.[1]
-      .split('\n')
+      .split(/\r?\n/)
       .find((line) => line.startsWith(`${key}:`))
       ?.slice(key.length + 1)
       .trim()
       .replace(/^"(.*)"$/, '$1')
   const lines = markdown
     .slice(front?.[0].length ?? 0)
-    .split('\n')
+    .split(/\r?\n/)
     .map((line) => line.trim())
   const heading = lines.find((line) => line.startsWith('# '))
   const title = field('title') ?? (heading ? heading.slice(2).trim() : slug)

@@ -1,26 +1,32 @@
 {
   "bun-darwin-arm64": {
     "directory": "darwin-release",
-    "fork": "193f9c832a949f70ae918f1e9cf53309ea7f4671",
-    "archive": "30f2c355a34a1b93c806260c120df32b65e24c103f7fdee703e290d8d24e5bcf",
-    "binary": "7c1ddf0220476e5551dc76183930cbb9d008c0f6ff9b114100e88d606f462718"
+    "fork": "77b34b82e478c8723c13798040ad853e68d10c36",
+    "archive": "0d3b4b14f2f32418401818fd8309d5408d518b6f2324be56253deb02ad8f0e1c",
+    "binary": "d03314799d4c844a15f2a0e674098a0dd63efa85908966ada4b8a3ba7efe36c1"
   },
   "bun-darwin-x64": {
     "directory": "darwin-x64-release",
-    "fork": "4b28a22ba21422dc2c3d6e2174be0e4fb9cd6d33",
-    "archive": "47a8b36027439c423745a9c0a84c7705d443184f4776b14c9ff8266ebb20a8d3",
-    "binary": "1bf0f44bc1e92a2270e8c8483bd427d77a1edf6ee05a9e2be6206577f181c225"
+    "fork": "77b34b82e478c8723c13798040ad853e68d10c36",
+    "archive": "4c498109ba48b5f66e4ea0d6ab99d7c61847238554aaa6687dd35562f99917cd",
+    "binary": "6291e9c17c23453ffbaa5151b653e749d2625d9541287488abeb4c3d95cf1d89"
   },
   "bun-linux-x64": {
     "directory": "linux-release",
-    "fork": "111dfb8c68fbf7a07556c89f9f367dcf81238851",
-    "archive": "34e3f6aceaa81a459f0d99fe2a5510a30747248feefabcfe5c2e84df479d1817",
-    "binary": "e2604731916b73bddd3bb1ddf526641e8cecdc64aeeacdf869d1cfbc3026c7fe"
+    "fork": "77b34b82e478c8723c13798040ad853e68d10c36",
+    "archive": "8d63ccb8ddb886a999991f1662d6d199ba12ecab494d8c99e42e65e8109cd55c",
+    "binary": "07d35bea7c7f90d37b24923181e246ee6965696e7761fb6f01a946085eddabbe"
   },
   "bun-linux-arm64": {
     "directory": "linux-arm64-release",
-    "fork": "111dfb8c68fbf7a07556c89f9f367dcf81238851",
-    "archive": "5f4d400371c427c277724ee6ef282d40b1f1e8468a708b39c23b46a866b3e3a0",
-    "binary": "1a9ef4157231891ff4b5c333804c3e5a03df65768839be171119fa1e75e631ff"
+    "fork": "77b34b82e478c8723c13798040ad853e68d10c36",
+    "archive": "1cacde68a912c2890c06e88ed98052c68457e30cbed3e8dc5344f35a51267308",
+    "binary": "5ba54297280b995c1193967a98e1d867c7ba55b741cfe0ae3f9b2473dbbf66a0"
+  },
+  "bun-windows-x64": {
+    "directory": "windows-release",
+    "fork": "77b34b82e478c8723c13798040ad853e68d10c36",
+    "archive": "52a4acaeb27a2d1bbcf7a46c66e529499e3637b3afff9844ac409ada15e7e38d",
+    "binary": "b2a6ec838d2c694b4731e4e4fcc6f34c521245995e8e6c3ebaa5f937dc8ab5be"
   }
 }

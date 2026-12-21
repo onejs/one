@@ -125,7 +125,6 @@
       "default": "./native/linux/gir/modules/*.mjs"
     },
     "./linux-runtime": "./src/platform/sdk/linuxRuntime.ts",
-    "./ios/web-view": "./src/platform/WebView.ios.tsx",
     "./router": "./src/router/index.ts",
     "./routes": "./src/routes.ts",
     "./web": "./src/web.ts",

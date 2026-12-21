@@ -895,6 +895,11 @@ int drawRoundedPerSideBorderStroke(SkCanvas* canvas, double x, double y, double 
 struct ShadowMaskKey {
     double w, h, tl, tr, br, bl, sigma, squircle;
     double pointScale;
+    double strokeWidth = 0;
+    double strokeInset = 0;
+    double ytl = -1, ytr = -1, ybr = -1, ybl = -1;
+    bool inverted = false;
+    uint32_t premulRgba = 0;  // non-zero (high bit set) => premultiplied RGBA_8888 mask
     bool operator==(const ShadowMaskKey&) const = default;
 };
 
@@ -903,7 +908,11 @@ struct ShadowCoverage {
     sk_sp<SkImage> caster;
 
     size_t bytes() const {
-        return static_cast<size_t>(image->width()) * image->height() * (caster && caster != image ? 2 : 1);
+        const size_t bpp = image && image->colorType() == kAlpha_8_SkColorType ? 1 : 4;
+        return static_cast<size_t>(image->width()) * image->height() * bpp +
+               (caster && caster != image
+                        ? static_cast<size_t>(caster->width()) * caster->height()
+                        : 0);
     }
 };
 
@@ -937,18 +946,32 @@ void gaussianBlurMask(uint8_t* texels, int width, int height, double sigma) {
         sum += k == 0 ? weights[k] : 2 * weights[k];
     }
     weights[0] += 16384 - sum;
-    // zero padding keeps off-mask taps transparent without branching in the kernel.
+    // box masks have long flat runs. convolve only the changes in coverage,
+    // then integrate the blurred differences before rounding each pass.
     auto pass = [&](int count, int length, int step, int stride) {
-        std::vector<uint8_t> padded(length + 2 * radius);
-        auto* line = padded.data() + radius;
+        std::vector<int> padded(length + 2 * radius + 1);
+        int* changes = padded.data() + radius;
         for (int i = 0; i < count; i++) {
             uint8_t* base = texels + static_cast<size_t>(i) * stride;
-            for (int p = 0; p < length; p++) line[p] = base[static_cast<size_t>(p) * step];
+            std::fill(padded.begin(), padded.end(), 0);
+            int previous = 0;
+            for (int p = 0; p <= length; p++) {
+                const int value = p < length ? base[static_cast<size_t>(p) * step] : 0;
+                const int delta = value - previous;
+                if (!delta) continue;
+                previous = value;
+                changes[p] += delta * weights[0];
+                for (int k = 1; k <= radius; k++) {
+                    const int tap = delta * weights[k];
+                    changes[p - k] += tap;
+                    changes[p + k] += tap;
+                }
+            }
+            int acc = 8192;
+            for (int p = -radius; p < 0; p++) acc += changes[p];
             for (int p = 0; p < length; p++) {
-                int acc = weights[0] * line[p];
-                for (int k = 1; k <= radius; k++)
-                    acc += weights[k] * (line[p - k] + line[p + k]);
-                base[static_cast<size_t>(p) * step] = static_cast<uint8_t>((acc + 8192) >> 14);
+                acc += changes[p];
+                base[static_cast<size_t>(p) * step] = static_cast<uint8_t>(acc >> 14);
             }
         }
     };
@@ -1016,6 +1039,9 @@ SkPath shadowOutline(double x, double y, double w, double h, const Radii& radii)
     return outline.close().detach();
 }
 
+SkPath roundedRing(double x, double y, double w, double h, const Radii& radii, double squircle,
+                   double width, double inset);
+
 ShadowCoverage shadowMask(const ShadowMaskKey& key, double pad) {
     for (size_t i = 0; i < gShadowMasks.size(); i++) {
         if (gShadowMasks[i].key == key) {
@@ -1060,15 +1086,68 @@ ShadowCoverage shadowMask(const ShadowMaskKey& key, double pad) {
         if (!surface) return {};
         SkPaint paint;
         paint.setAntiAlias(true);
-        if (key.squircle < 0 && !isRectCorners(radii)) {
+        if (key.strokeWidth > 0 && key.strokeInset < 0) {
+            paint.setStyle(SkPaint::kStroke_Style);
+            paint.setStrokeWidth(static_cast<float>(key.strokeWidth));
+            if (key.squircle < 0 && key.ytl >= 0) {
+                const SkVector corners[4] = {
+                    {static_cast<float>(key.tl), static_cast<float>(key.ytl)},
+                    {static_cast<float>(key.tr), static_cast<float>(key.ytr)},
+                    {static_cast<float>(key.br), static_cast<float>(key.ybr)},
+                    {static_cast<float>(key.bl), static_cast<float>(key.ybl)},
+                };
+                SkRRect rr;
+                rr.setRectRadii(xywh(pad, pad, key.w, key.h), corners);
+                surface->getCanvas()->drawRRect(rr, paint);
+            } else {
+                drawBox(surface->getCanvas(), paint, pad, pad, key.w, key.h, radii, key.squircle);
+            }
+        } else if (key.strokeWidth > 0) {
+            const double inset = key.strokeInset > 0 ? key.strokeInset : key.strokeWidth;
+            surface->getCanvas()->drawPath(
+                    roundedRing(pad, pad, key.w, key.h, radii, key.squircle, key.strokeWidth,
+                                inset),
+                    paint);
+        } else if (key.squircle < 0 && key.ytl >= 0) {
+            const SkVector corners[4] = {
+                {static_cast<float>(key.tl), static_cast<float>(key.ytl)},
+                {static_cast<float>(key.tr), static_cast<float>(key.ytr)},
+                {static_cast<float>(key.br), static_cast<float>(key.ybr)},
+                {static_cast<float>(key.bl), static_cast<float>(key.ybl)},
+            };
+            SkRRect rr;
+            rr.setRectRadii(xywh(pad, pad, key.w, key.h), corners);
+            surface->getCanvas()->drawRRect(rr, paint);
+        } else if (key.squircle < 0 && !isRectCorners(radii)) {
             surface->getCanvas()->drawPath(shadowOutline(pad, pad, key.w, key.h, radii), paint);
         } else {
             drawBox(surface->getCanvas(), paint, pad, pad, key.w, key.h, radii, key.squircle);
         }
     }
     if (key.sigma > 0) gaussianBlurMask(texels.data(), width, height, key.sigma);
-    coverage.image = key.sigma == 0 && coverage.caster ? coverage.caster
-        : SkImages::RasterFromPixmapCopy(SkPixmap(info, texels.data(), width));
+    if (key.inverted) {
+        for (uint8_t& t : texels) t = static_cast<uint8_t>(255 - t);
+    }
+    if (key.premulRgba != 0) {
+        const uint32_t cr = (key.premulRgba >> 16) & 0xffu;
+        const uint32_t cg = (key.premulRgba >> 8) & 0xffu;
+        const uint32_t cb = key.premulRgba & 0xffu;
+        std::vector<uint8_t> rgba(static_cast<size_t>(width) * height * 4);
+        for (size_t i = 0; i < texels.size(); ++i) {
+            const uint32_t a = texels[i];
+            rgba[i * 4 + 0] = static_cast<uint8_t>((cr * a + 127) / 255);
+            rgba[i * 4 + 1] = static_cast<uint8_t>((cg * a + 127) / 255);
+            rgba[i * 4 + 2] = static_cast<uint8_t>((cb * a + 127) / 255);
+            rgba[i * 4 + 3] = static_cast<uint8_t>(a);
+        }
+        const auto rgbaInfo = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
+                                                kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
+        coverage.image = SkImages::RasterFromPixmapCopy(
+                SkPixmap(rgbaInfo, rgba.data(), static_cast<size_t>(width) * 4));
+    } else {
+        coverage.image = key.sigma == 0 && coverage.caster ? coverage.caster
+            : SkImages::RasterFromPixmapCopy(SkPixmap(info, texels.data(), width));
+    }
     if (!coverage.image) return {};
     if (key.pointScale > 1) {
         auto points = SkSurfaces::Raster(coverage.caster->imageInfo());
@@ -1136,9 +1215,19 @@ struct BorderImage {
 };
 
 // images by recency, most recent first, within a byte budget
-constexpr size_t kBorderImageBudget = 32 << 20;
+constexpr size_t kDefaultBorderImageBudget = 32 << 20;
+size_t gBorderImageBudget = kDefaultBorderImageBudget;
 std::vector<BorderImage> gBorderImages;
 size_t gBorderImageBytes = 0;
+
+extern "C" void peach_box_set_border_image_budget(size_t bytes) {
+    gBorderImageBudget = bytes ? bytes : kDefaultBorderImageBudget;
+    while (gBorderImageBytes > gBorderImageBudget && gBorderImages.size() > 1) {
+        const SkImage* last = gBorderImages.back().image.get();
+        gBorderImageBytes -= static_cast<size_t>(last->width()) * last->height();
+        gBorderImages.pop_back();
+    }
+}
 
 sk_sp<SkImage> borderImage(const BorderImageKey& key) {
     for (size_t i = 0; i < gBorderImages.size(); i++) {
@@ -1165,7 +1254,7 @@ sk_sp<SkImage> borderImage(const BorderImageKey& key) {
     sk_sp<SkImage> image = surface->makeImageSnapshot();
     gBorderImages.insert(gBorderImages.begin(), {key, image});
     gBorderImageBytes += static_cast<size_t>(width) * height;
-    while (gBorderImageBytes > kBorderImageBudget && gBorderImages.size() > 1) {
+    while (gBorderImageBytes > gBorderImageBudget && gBorderImages.size() > 1) {
         const SkImage* last = gBorderImages.back().image.get();
         gBorderImageBytes -= static_cast<size_t>(last->width()) * last->height();
         gBorderImages.pop_back();
@@ -1431,40 +1520,112 @@ static void compositeShadowPatch(const SkPixmap& dst, const SkPixmap& mask, floa
         const int i = static_cast<int>(std::floor(t));
         return Sample{std::clamp(i - 1, 0, size - 1), std::clamp(i, 0, size - 1), t - i};
     };
-    std::vector<Sample> columns(bounds.width());
-    for (int i = 0; i < bounds.width(); ++i)
-        columns[i] = tap(bounds.left() + i, inverse.getScaleX(), inverse.getTranslateX(),
-                         mask.width());
+    using Bytes = uint8_t __attribute__((vector_size(4)));
+    using Wide = int32_t __attribute__((vector_size(16)));
+    using Weights = float __attribute__((vector_size(16)));
+    struct Columns {
+        int lo[4], hi[4];
+        Weights frac, left[2], right[2];
+    };
+    const int width = bounds.width();
+    std::vector<Columns> columns((width + 3) / 4);
+    for (int i = 0; i < width; ++i) {
+        const auto col = tap(bounds.left() + i, inverse.getScaleX(), inverse.getTranslateX(),
+                             mask.width());
+        auto& group = columns[i / 4];
+        group.lo[i % 4] = col.lo;
+        group.hi[i % 4] = col.hi;
+        group.frac[i % 4] = col.frac;
+    }
+    // adjacent rows occupy opposite slots. reuse their unweighted taps as the
+    // compact layer scales up without changing the order of the four products.
     constexpr float unit = 1.0f / 255;
+    int loaded[] = {-1, -1};
+    const auto prepare = [&](int row) {
+        const int slot = row % 2;
+        if (loaded[slot] == row) return slot;
+        loaded[slot] = row;
+        const auto* p = mask.addr8(0, row);
+        const auto gather = [&](const int* x) {
+            const Bytes texels = {p[x[0]], p[x[1]], p[x[2]], p[x[3]]};
+            return unit * __builtin_convertvector(texels, Weights);
+        };
+        for (auto& col : columns) {
+            col.left[slot] = gather(col.lo);
+            col.right[slot] = gather(col.hi);
+        }
+        return slot;
+    };
+    const int full = width & ~3;
     for (int y = bounds.top(); y < bounds.bottom(); ++y) {
         const auto row = tap(y, inverse.getScaleY(), inverse.getTranslateY(), mask.height());
-        const auto* top = mask.addr8(0, row.lo);
-        const auto* bottom = mask.addr8(0, row.hi);
+        const int top = prepare(row.lo), bottom = prepare(row.hi);
         const float y0 = 1 - row.frac, y1 = row.frac;
         auto* out = dst.writable_addr8(bounds.left(), y);
-        for (int i = 0; i < bounds.width(); ++i) {
-            const auto& col = columns[i];
-            const float x0 = 1 - col.frac, x1 = col.frac;
-            const float coverage = x0 * y0 * (unit * top[col.lo]) +
-                                   x1 * y0 * (unit * top[col.hi]) +
-                                   x0 * y1 * (unit * bottom[col.lo]) +
-                                   x1 * y1 * (unit * bottom[col.hi]);
-            const float src = alpha * coverage;
-            out[i] = static_cast<uint8_t>((src + (unit * out[i]) * (1 - src)) * 255 + 0.5f);
+        uint8_t tail[4]{};
+        std::memcpy(tail, out + full, width - full);
+        for (int i = 0; i < width; i += 4) {
+            const auto& col = columns[i / 4];
+            const auto x0 = 1.0f - col.frac, x1 = col.frac;
+            const auto coverage = x0 * y0 * col.left[top] + x1 * y0 * col.right[top] +
+                                  x0 * y1 * col.left[bottom] + x1 * y1 * col.right[bottom];
+            const auto src = alpha * coverage;
+            auto* dst4 = i < full ? out + i : tail;
+            Bytes pixels;
+            std::memcpy(&pixels, dst4, sizeof(pixels));
+            const auto prior = unit * __builtin_convertvector(pixels, Weights);
+            const auto over = src + prior * (1.0f - src);
+            // narrow after conversion so wasm can truncate all four lanes together.
+            const auto rounded = __builtin_convertvector(over * 255.0f + 0.5f, Wide);
+            pixels = __builtin_convertvector(rounded, Bytes);
+            std::memcpy(dst4, &pixels, sizeof(pixels));
         }
+        std::memcpy(out + full, tail, width - full);
     }
 }
 
 static void drawShadowMask9Patch(SkCanvas* canvas, float r, float g, float b, float a,
                                  double squircle, double sigma, double x, double y, double w,
                                  double h, const Radii& radii, double offsetX, double offsetY,
-                                 int motion, const SkPixmap* composite = nullptr, double pointScale = 0) {
+                                 int motion, const SkPixmap* composite = nullptr, double pointScale = 0,
+                                 double strokeWidth = 0, bool inverted = false,
+                                 SkRect* outBounds = nullptr, double strokeInset = 0,
+                                 const Radii* radiiY = nullptr) {
     if (w <= 0 || h <= 0) return;
-    const Radii clamped = clampRadii(w, h, radii);
-    const Radii shape = motion ? clampRadii(w, h, {std::round(clamped.tl), std::round(clamped.tr),
-                                                   std::round(clamped.br), std::round(clamped.bl)})
-                               : clamped;
-    const double pad = sigma > 0 ? std::ceil(3 * sigma) + 1 : 1;
+    const bool elliptical = squircle < 0 && radiiY != nullptr;
+    auto clampAxis = [](double length, double a0, double b0) {
+        const double sum = a0 + b0;
+        const double s = sum > 0 ? std::min(length / sum, 1.0) : 0.0;
+        return std::pair<double, double>{std::max(0.0, a0 * s), std::max(0.0, b0 * s)};
+    };
+    Radii shape{};
+    Radii shapeY{-1, -1, -1, -1};
+    if (elliptical) {
+        const auto [xtl, xtr] = clampAxis(w, radii.tl, radii.tr);
+        const auto [xbl, xbr] = clampAxis(w, radii.bl, radii.br);
+        const auto [ytl, ybl] = clampAxis(h, radiiY->tl, radiiY->bl);
+        const auto [ytr, ybr] = clampAxis(h, radiiY->tr, radiiY->br);
+        shape = motion ? Radii{std::round(xtl), std::round(xtr), std::round(xbr), std::round(xbl)}
+                       : Radii{xtl, xtr, xbr, xbl};
+        shapeY = motion ? Radii{std::round(ytl), std::round(ytr), std::round(ybr), std::round(ybl)}
+                        : Radii{ytl, ytr, ybr, ybl};
+        if (motion) {
+            const auto [cxtl, cxtr] = clampAxis(w, shape.tl, shape.tr);
+            const auto [cxbl, cxbr] = clampAxis(w, shape.bl, shape.br);
+            const auto [cytl, cybl] = clampAxis(h, shapeY.tl, shapeY.bl);
+            const auto [cytr, cybr] = clampAxis(h, shapeY.tr, shapeY.br);
+            shape = {cxtl, cxtr, cxbr, cxbl};
+            shapeY = {cytl, cytr, cybr, cybl};
+        }
+    } else {
+        const Radii clamped = clampRadii(w, h, radii);
+        shape = motion ? clampRadii(w, h, {std::round(clamped.tl), std::round(clamped.tr),
+                                           std::round(clamped.br), std::round(clamped.bl)})
+                       : clamped;
+    }
+    const double strokeOutset = strokeWidth > 0 && strokeInset < 0 ? strokeWidth * 0.5 : 0;
+    const double pad = sigma > 0 ? std::ceil(3 * sigma + strokeOutset) + 1
+                                 : std::ceil(strokeOutset) + 1;
     // how far a corner's curve reaches along its edges, and how far past it a
     // texel still sees the curve through the blur and its antialiased texel
     const double zone = squircle >= 0 ? kZone : 1;
@@ -1478,18 +1639,31 @@ static void drawShadowMask9Patch(SkCanvas* canvas, float r, float g, float b, fl
         int cut, stretch;
         double fraction;
     };
+    const double strokeEdge = strokeInset < 0 ? strokeOutset : std::max(strokeWidth, strokeInset);
     auto band = [&](double len, double lo, double hi) {
-        const int cut = static_cast<int>(std::ceil(pad + lo * zone + reach)) + 1;
-        const int stretch = static_cast<int>(std::floor(pad + len - hi * zone - reach)) - cut - 1;
+        const double loEdge = std::max(lo * zone, strokeEdge);
+        const double hiEdge = std::max(hi * zone, strokeEdge);
+        const int cut = static_cast<int>(std::ceil(pad + loEdge + reach)) + 1;
+        const int stretch = static_cast<int>(std::floor(pad + len - hiEdge - reach)) - cut - 1;
         if (stretch <= 0) return Band{cut, 0, motion ? len - std::floor(len) : 0};
         const double core = len - stretch;
         return Band{cut, stretch, motion ? core - std::floor(core) : 0};
     };
+    const Radii& yRadii = elliptical ? shapeY : shape;
     const Band bx = band(w, std::max(shape.tl, shape.bl), std::max(shape.tr, shape.br));
-    const Band by = band(h, std::max(shape.tl, shape.tr), std::max(shape.bl, shape.br));
+    const Band by = band(h, std::max(yRadii.tl, yRadii.tr), std::max(yRadii.bl, yRadii.br));
+    const bool useRgba = !composite && strokeWidth > 0 && strokeInset >= 0 && a >= 1.0f;
+    const uint32_t premulRgba = useRgba
+            ? (0x80000000u |
+               (static_cast<uint32_t>(std::lround(std::clamp(r, 0.0f, 1.0f) * 255.0f)) << 16) |
+               (static_cast<uint32_t>(std::lround(std::clamp(g, 0.0f, 1.0f) * 255.0f)) << 8) |
+               static_cast<uint32_t>(std::lround(std::clamp(b, 0.0f, 1.0f) * 255.0f)))
+            : 0u;
     const auto [mask, caster] =
             shadowMask({w - bx.stretch - bx.fraction, h - by.stretch - by.fraction, shape.tl,
-                        shape.tr, shape.br, shape.bl, sigma, squircle, pointScale},
+                        shape.tr, shape.br, shape.bl, sigma, squircle, pointScale, strokeWidth,
+                        strokeInset, shapeY.tl, shapeY.tr, shapeY.br, shapeY.bl, inverted,
+                        premulRgba},
                        pad);
     if (!mask) return;
     // an axis's source spans, and each span's drawn length
@@ -1515,15 +1689,22 @@ static void drawShadowMask9Patch(SkCanvas* canvas, float r, float g, float b, fl
     const int nx = spans(bx, mask->width() / scale, srcX, dstW);
     const int ny = spans(by, mask->height() / scale, srcY, dstH);
     SkPaint paint;
-    setColor(paint, r, g, b, a);
+    if (!useRgba) setColor(paint, r, g, b, a);
     // the fast constraint samples each span's neighbours in the small mask,
     // which hold the band's own values, so the pieces meet exactly as one
     // full mask would draw
     SkPixmap texels;
     if (composite && !mask->peekPixels(&texels)) return;
     double top = y + offsetY - pad;
+    const double startLeft = x + offsetX - pad;
+    const double startTop = top;
+    double totalW = 0;
+    for (int i = 0; i < nx; i++) totalW += dstW[i];
+    double totalH = 0;
+    for (int j = 0; j < ny; j++) totalH += dstH[j];
+    if (outBounds) *outBounds = xywh(startLeft, startTop, totalW, totalH);
     for (int j = 0; j < ny; j++) {
-        double left = x + offsetX - pad;
+        double left = startLeft;
         for (int i = 0; i < nx; i++) {
             const auto src = SkRect::MakeLTRB(srcX[i] * scale, srcY[j] * scale,
                                               srcX[i + 1] * scale, srcY[j + 1] * scale);
@@ -1605,6 +1786,142 @@ void peach_box_cached_outer_shadow(
     drawShadowMask9Patch(canvas, r, g, b, a, squircle, sigma, sx * grid, sy * grid, sw * grid,
                          sh * grid, {stl * grid, str * grid, sbr * grid, sbl * grid},
                          0, 0, motion, composite);
+    if (grid != 1.0) canvas->restore();
+}
+
+void peach_box_cached_outer_shadow_elliptical(
+        SkCanvas* canvas, float r, float g, float b, float a, double sigma,
+        double sx, double sy, double sw, double sh,
+        double rxtl, double rxtr, double rxbr, double rxbl,
+        double rytl, double rytr, double rybr, double rybl, int motion, double strokeWidth) {
+    if (sw <= 0 || sh <= 0) return;
+    double grid = 1.0;
+    const double limit = sigma > 8 ? 8 : sigma > 4 ? 4 : 2;
+    while (sigma > limit) {
+        grid /= 2;
+        sigma /= 2;
+    }
+    if (static_cast<double>(static_cast<float>(sigma)) <= 0.6) sigma = 0;
+    if (grid != 1.0) {
+        canvas->save();
+        canvas->scale(static_cast<float>(1 / grid), static_cast<float>(1 / grid));
+    }
+    const Radii rx{rxtl * grid, rxtr * grid, rxbr * grid, rxbl * grid};
+    const Radii ry{rytl * grid, rytr * grid, rybr * grid, rybl * grid};
+    const double swGrid = strokeWidth > 0 ? strokeWidth * grid : 0;
+    const double inset = strokeWidth > 0 ? -1.0 : 0.0;
+    drawShadowMask9Patch(canvas, r, g, b, a, -1, sigma, sx * grid, sy * grid, sw * grid,
+                         sh * grid, rx, 0, 0, motion, nullptr, 0, swGrid, false, nullptr, inset,
+                         &ry);
+    if (grid != 1.0) canvas->restore();
+}
+
+int peach_box_cached_inset_shadow(SkCanvas* canvas, float r, float g, float b, float a,
+                                  double sigma, double squircle, double x, double y, double w,
+                                  double h, double tl, double tr, double br, double bl,
+                                  const double* widths, double offsetX, double offsetY,
+                                  double spread, int motion) {
+    if (!(sigma > 0)) return 0;
+    const Radii outer = clampRadii(w, h, {tl, tr, br, bl});
+    const auto paddingCorner = [](double radius, double width, double height) -> Corner {
+        return {std::max(0.0, radius - width), std::max(0.0, radius - height)};
+    };
+    const Corners corners = {
+        paddingCorner(outer.tl, widths[3], widths[0]),
+        paddingCorner(outer.tr, widths[1], widths[0]),
+        paddingCorner(outer.br, widths[1], widths[2]),
+        paddingCorner(outer.bl, widths[3], widths[2]),
+    };
+    if (corners.tl.width != corners.tl.height || corners.tr.width != corners.tr.height ||
+        corners.br.width != corners.br.height || corners.bl.width != corners.bl.height) {
+        return 0;
+    }
+    x += widths[3];
+    y += widths[0];
+    w -= widths[3] + widths[1];
+    h -= widths[0] + widths[2];
+    if (!(w > 0 && h > 0)) return 1;
+    canvas->save();
+    if (squircle >= 0) {
+        clipBox(canvas, x, y, w, h,
+                {corners.tl.width, corners.tr.width, corners.br.width, corners.bl.width},
+                squircle, SkClipOp::kIntersect, false);
+    } else {
+        canvas->clipRRect(ellipticalRRect(x, y, w, h, corners), SkClipOp::kIntersect, true);
+    }
+    const double innerX = x + offsetX + spread;
+    const double innerY = y + offsetY + spread;
+    const double innerW = std::max(0.0, w - spread * 2);
+    const double innerH = std::max(0.0, h - spread * 2);
+    SkPaint solid;
+    setColor(solid, r, g, b, a);
+    if (!(innerW > 0 && innerH > 0)) {
+        canvas->drawRect(xywh(x, y, w, h), solid);
+        canvas->restore();
+        return 1;
+    }
+    const Radii innerRadii = {
+        peach_box::spreadRadius(corners.tl.width, -spread),
+        peach_box::spreadRadius(corners.tr.width, -spread),
+        peach_box::spreadRadius(corners.br.width, -spread),
+        peach_box::spreadRadius(corners.bl.width, -spread),
+    };
+    double grid = 1.0;
+    const double limit = sigma > 8 ? 8 : 4;
+    while (sigma > limit) {
+        grid /= 2;
+        sigma /= 2;
+    }
+    SkRect maskBounds = SkRect::MakeEmpty();
+    if (grid != 1.0) {
+        canvas->save();
+        canvas->scale(static_cast<float>(1 / grid), static_cast<float>(1 / grid));
+    }
+    // inner hole matches peach_box_shadow_inset's ellipticalRRect (circular rrect, squircle = -1)
+    drawShadowMask9Patch(canvas, r, g, b, a, -1, sigma, innerX * grid, innerY * grid,
+                         innerW * grid, innerH * grid,
+                         {innerRadii.tl * grid, innerRadii.tr * grid, innerRadii.br * grid,
+                          innerRadii.bl * grid},
+                         0, 0, motion, nullptr, 0, 0, true, &maskBounds);
+    if (grid != 1.0) canvas->restore();
+    const double ml = maskBounds.left() / grid;
+    const double mt = maskBounds.top() / grid;
+    const double mr = maskBounds.right() / grid;
+    const double mb = maskBounds.bottom() / grid;
+    const double yTop = std::clamp(mt, y, y + h);
+    const double yBot = std::clamp(mb, yTop, y + h);
+    const double xLeft = std::clamp(ml, x, x + w);
+    const double xRight = std::clamp(mr, xLeft, x + w);
+    if (yTop > y) canvas->drawRect(ltrb(x, y, x + w, yTop), solid);
+    if (y + h > yBot) canvas->drawRect(ltrb(x, yBot, x + w, y + h), solid);
+    if (yBot > yTop) {
+        if (xLeft > x) canvas->drawRect(ltrb(x, yTop, xLeft, yBot), solid);
+        if (x + w > xRight) canvas->drawRect(ltrb(xRight, yTop, x + w, yBot), solid);
+    }
+    canvas->restore();
+    return 1;
+}
+
+void peach_box_cached_blurred_border(SkCanvas* canvas, float r, float g, float b, float a,
+                                     double sigma, double squircle, double borderWidth,
+                                     double x, double y, double w, double h,
+                                     double tl, double tr, double br, double bl, int motion,
+                                     int borderImage, double dpr) {
+    if (!(w > 0 && h > 0 && borderWidth > 0 && sigma > 0)) return;
+    const double inset = borderImage ? roundBorderInsetToPixel(borderWidth, dpr) : borderWidth;
+    double grid = 1.0;
+    const double limit = sigma > 8 ? 8 : 4;
+    while (sigma > limit) {
+        grid /= 2;
+        sigma /= 2;
+    }
+    if (grid != 1.0) {
+        canvas->save();
+        canvas->scale(static_cast<float>(1 / grid), static_cast<float>(1 / grid));
+    }
+    drawShadowMask9Patch(canvas, r, g, b, a, squircle, sigma, x * grid, y * grid, w * grid,
+                         h * grid, {tl * grid, tr * grid, br * grid, bl * grid}, 0, 0, motion,
+                         nullptr, 0, borderWidth * grid, false, nullptr, inset * grid);
     if (grid != 1.0) canvas->restore();
 }
 

@@ -67,7 +67,7 @@ namespace margelo::nitro::one {
       virtual std::shared_ptr<Promise<PurchaseResult>> purchase(const std::string& productId, const std::optional<std::string>& appAccountToken) = 0;
       virtual std::shared_ptr<Promise<std::vector<PurchaseTransaction>>> getCurrentEntitlements() = 0;
       virtual std::shared_ptr<Promise<std::vector<PurchaseTransaction>>> getUnfinishedTransactions() = 0;
-      virtual std::shared_ptr<Promise<void>> finishTransaction(const std::string& transactionId) = 0;
+      virtual std::shared_ptr<Promise<void>> finishTransaction(const std::string& transactionId, std::optional<bool> consume) = 0;
       virtual std::function<void()> addTransactionListener(const std::function<void(const PurchaseUpdate& /* update */)>& onUpdate) = 0;
       virtual std::shared_ptr<Promise<void>> sync() = 0;
       virtual std::shared_ptr<Promise<void>> showManageSubscriptions() = 0;

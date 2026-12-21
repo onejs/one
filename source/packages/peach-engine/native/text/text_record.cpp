@@ -109,7 +109,8 @@ peach_text_run run(TextRecords& records, const Attributes& a, peach_node node, u
   return r;
 }
 
-void flatten(TextRecords& records, const TextSlots& slots, int slot, const Attributes& inherited, bool span, Record& record) {
+void flatten(TextRecords& records, const TextSlots& slots, int slot, const Attributes& inherited, bool span, Record& record, int depth = 0) {
+  if (depth > 128) return;
   const auto attributes = slots.attributes(slot, inherited, span);
   const auto text = slots.text(slot);
   if (!text.empty()) {
@@ -117,8 +118,9 @@ void flatten(TextRecords& records, const TextSlots& slots, int slot, const Attri
     record.text += text;
     record.runs.push_back(run(records, attributes, slots.handle(slot), start, static_cast<uint32_t>(record.text.size())));
   }
-  for (int child = slots.firstChild(slot); child >= 0; child = slots.nextSibling(child)) {
-    if (slots.isText(child)) { flatten(records, slots, child, attributes, true, record); continue; }
+  int steps = 0;
+  for (int child = slots.firstChild(slot); child >= 0 && steps < 4096; child = slots.nextSibling(child), ++steps) {
+    if (slots.isText(child)) { flatten(records, slots, child, attributes, true, record, depth + 1); continue; }
     const auto start = static_cast<uint32_t>(record.text.size());
     record.text += "\xEF\xBF\xBC";
     auto attachment = run(records, attributes, slots.handle(child), start, start + 3);
@@ -143,7 +145,7 @@ peach_font TextRecords::intern(const Attributes& a) {
   const FontKey key{a.family, a.weight, a.italic, a.fontSize, a.variant, a.variation};
   if (const auto found = m.fontIds.find(key); found != m.fontIds.end()) return found->second;
   auto& font = m.fonts.emplace_back();
-  if (a.variation) font.axes = fontVariationAxes(m.atoms[a.variation]);
+  if (a.variation && a.variation < m.atoms.size()) font.axes = fontVariationAxes(m.atoms[a.variation]);
   for (uint32_t bit = 1; bit < 26; ++bit)
     if (a.variant & (1u << bit)) font.features.push_back({variantTag(bit), 1});
   font.descriptor = {a.family, a.weight, a.italic, a.fontSize, a.variant,
@@ -162,6 +164,7 @@ uint32_t TextRecords::atom(std::string_view text) {
   return id;
 }
 TextChange TextRecords::update(const TextSlots& slots, int slot, const peach_paragraph_props& props, bool dirty) {
+  if (slot < 0) return TextChange::same;
   if (records.size() <= static_cast<size_t>(slot)) records.resize(static_cast<size_t>(slot) + 1);
   auto& record = records[slot];
   if (!dirty && record.built) return TextChange::same;
@@ -187,9 +190,9 @@ TextChange TextRecords::update(const TextSlots& slots, int slot, const peach_par
   return metrics ? TextChange::metrics : TextChange::paint;
 }
 const peach_text_record* TextRecords::read(int slot) const {
-  return static_cast<size_t>(slot) < records.size() && records[slot].built ? &records[slot].view : nullptr;
+  return slot >= 0 && static_cast<size_t>(slot) < records.size() && records[slot].built ? &records[slot].view : nullptr;
 }
 void TextRecords::retire(int slot) {
-  if (static_cast<size_t>(slot) < records.size()) records[slot] = Record{};
+  if (slot >= 0 && static_cast<size_t>(slot) < records.size()) records[slot] = Record{};
 }
 }

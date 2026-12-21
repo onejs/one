@@ -13,6 +13,7 @@ import com.android.billingclient.api.BillingClient.ProductType
 import com.android.billingclient.api.BillingClientStateListener
 import com.android.billingclient.api.BillingFlowParams
 import com.android.billingclient.api.BillingResult
+import com.android.billingclient.api.ConsumeParams
 import com.android.billingclient.api.PendingPurchasesParams
 import com.android.billingclient.api.ProductDetails
 import com.android.billingclient.api.Purchase
@@ -173,19 +174,30 @@ class PlayBilling(
     suspend fun getUnfinishedTransactions() =
         transactions("getUnfinishedTransactions") { !it.isAcknowledged }
 
-    suspend fun finishTransaction(transactionId: String) {
+    // consuming frees a one-time product to be bought again; Play also consumes a purchase
+    // an earlier finish only acknowledged, so a consumable bought before is never stuck
+    suspend fun finishTransaction(transactionId: String, consume: Boolean) {
         if (transactionId.isBlank()) {
             throw problem("E_PURCHASE_INPUT", "finishTransaction", "transaction id must be a Play purchase token")
         }
         finishing.withLock {
             val operation = "finishTransaction"
             val owned = queryOwned(operation, "E_PURCHASE_FAILED").firstOrNull {
-                it.purchase.purchaseToken == transactionId && !it.purchase.isAcknowledged
+                it.purchase.purchaseToken == transactionId && (!it.purchase.isAcknowledged ||
+                    (consume && it.type == "nonConsumable"))
             } ?: throw problem("E_PURCHASE_NOT_UNFINISHED", operation, "no unfinished transaction with that id")
+            if (consume && owned.type != "nonConsumable") {
+                throw problem("E_PURCHASE_INPUT", operation, "only a one-time product can be consumed")
+            }
             verify(owned.purchase, operation)
-            val params = AcknowledgePurchaseParams.newBuilder().setPurchaseToken(transactionId).build()
             val result = suspendCancellableCoroutine { continuation ->
-                client.acknowledgePurchase(params) { continuation.resume(it) }
+                if (consume) {
+                    val params = ConsumeParams.newBuilder().setPurchaseToken(transactionId).build()
+                    client.consumeAsync(params) { result, _ -> continuation.resume(result) }
+                } else {
+                    val params = AcknowledgePurchaseParams.newBuilder().setPurchaseToken(transactionId).build()
+                    client.acknowledgePurchase(params) { continuation.resume(it) }
+                }
             }
             requireOk(result, "E_PURCHASE_FAILED", operation)
         }

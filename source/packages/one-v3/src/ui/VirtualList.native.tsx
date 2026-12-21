@@ -345,7 +345,7 @@ function ScrollVirtualList<T>({
       const contentNode = renderItem(item, index)
       if (!onSelectItem) return contentNode
       const selectable = isItemSelectable ? isItemSelectable(item, index) : true
-      const selected = selectedKey != null && selectedKey === itemKey(item, index)
+      const selected = selectedKey != null && selectedKey === String(itemKey(item, index))
       return (
         <div
           data-selected={selected ? '' : undefined}
@@ -362,7 +362,7 @@ function ScrollVirtualList<T>({
     () =>
       macTable
         ? items.map((item, index) => ({
-            key: itemKey(item, index),
+            key: String(itemKey(item, index)),
             selectable: isItemSelectable?.(item, index) ?? true,
           }))
         : undefined,
@@ -431,7 +431,7 @@ function ScrollVirtualList<T>({
                         index < items.length
                       ) {
                         const item = items[index]!
-                        if (itemKey(item, index) === key) {
+                        if (String(itemKey(item, index)) === key) {
                           runWithDiscreteEventPriority(() => onSelectItem?.(item, index))
                           flushSyncWork()
                         }

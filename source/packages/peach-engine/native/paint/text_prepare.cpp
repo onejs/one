@@ -87,11 +87,13 @@ hb_face_t* harfBuzzFace(const SkTypeface& typeface) {
 ShapedEmoji shapeEmoji(const SkTypeface& typeface, std::u16string_view text, double size, bool ios) {
     ShapedEmoji out;
     auto* face = harfBuzzFace(typeface);
-    if (!face || text.empty()) return out;
+    if (!face || text.empty() || !std::isfinite(size) || !(size > 0)) return out;
+    const unsigned upem = hb_face_get_upem(face);
+    if (!upem) return out;
     auto* font = hb_font_create(face);
     hb_ot_font_set_funcs(font);
-    const double unit = size / (double(hb_face_get_upem(face)) * 64);
-    hb_font_set_scale(font, int(hb_face_get_upem(face)) * 64, int(hb_face_get_upem(face)) * 64);
+    const double unit = size / (double(upem) * 64);
+    hb_font_set_scale(font, int(upem) * 64, int(upem) * 64);
     if (ios) {
         // the full-cell face locates the artwork independently of typographic line spacing.
         hb_codepoint_t reference;
@@ -123,6 +125,8 @@ ShapedEmoji shapeEmoji(const SkTypeface& typeface, std::u16string_view text, dou
 
 sk_sp<SkImage> rasterizeIosEmoji(sk_sp<SkTypeface> face, std::u16string_view text, double size,
                                   double dpr, bool system, bool bitmap, double& origin, double& baseline) {
+    if (!face || !std::isfinite(size) || !(size > 0) || !std::isfinite(dpr) || !(dpr > 0))
+        return nullptr;
     std::u16string drawable(text);
     std::erase(drawable, u'\ufe0e');
     std::erase(drawable, u'\ufe0f');
@@ -273,9 +277,12 @@ sk_sp<SkImage> rasterizeBundledEmoji(const BrowserEmojiCache& cache, std::u16str
         auto paragraph = buildProgram(cache.flagsCollection, program.data(), program.size());
         if (!paragraph) return nullptr;
         paragraph->layout(kNoLineBreakLayoutWidth);
-        const int w = int(std::ceil(paragraph->getMaxIntrinsicWidth() * dpr)) + 2;
-        const int h = int(std::ceil(paragraph->getHeight() * dpr)) + 2;
-        if (w < 1 || w > 4096 || h < 1 || h > 4096) return nullptr;
+        const double rawW = std::ceil(paragraph->getMaxIntrinsicWidth() * dpr) + 2;
+        const double rawH = std::ceil(paragraph->getHeight() * dpr) + 2;
+        if (!std::isfinite(rawW) || !std::isfinite(rawH) || rawW < 1 || rawW > 4096 || rawH < 1 || rawH > 4096)
+            return nullptr;
+        const int w = static_cast<int>(rawW);
+        const int h = static_cast<int>(rawH);
         auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(w, h));
         if (!surface) return nullptr;
         const double originX = 1.0 / dpr;
@@ -319,9 +326,12 @@ sk_sp<SkImage> rasterizeBundledEmoji(const BrowserEmojiCache& cache, std::u16str
     }
     const double originX = (1.0 - std::floor(left * dpr)) / dpr;
     const double baseline = (1.0 - std::floor(top * dpr)) / dpr;
-    const int surfW = int(std::ceil((originX + right) * dpr)) + 1;
-    const int surfH = int(std::ceil((baseline + bottom) * dpr)) + 1;
-    if (surfW < 1 || surfW > 4096 || surfH < 1 || surfH > 4096) return nullptr;
+    const double rawW = std::ceil((originX + right) * dpr) + 1;
+    const double rawH = std::ceil((baseline + bottom) * dpr) + 1;
+    if (!std::isfinite(rawW) || !std::isfinite(rawH) || rawW < 1 || rawW > 4096 || rawH < 1 || rawH > 4096)
+        return nullptr;
+    const int surfW = static_cast<int>(rawW);
+    const int surfH = static_cast<int>(rawH);
     auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(surfW, surfH));
     if (!surface) return nullptr;
     SkPaint paint;
@@ -345,8 +355,9 @@ sk_sp<SkImage> rasterizeHostIosEmoji(std::u16string_view text, double size, doub
     if (!(size > 0) || !std::isfinite(size) || !(dpr > 0) || !std::isfinite(dpr) || text.empty())
         return nullptr;
     const double cellSize = iosEmojiMetrics(size, false).ascent;
-    const int cellPixels = int(std::round(cellSize * dpr));
-    if (cellPixels < 1 || cellPixels > 4096) return nullptr;
+    const double scaledCell = std::round(cellSize * dpr);
+    if (!std::isfinite(scaledCell) || scaledCell < 1 || scaledCell > 4096) return nullptr;
+    const int cellPixels = static_cast<int>(scaledCell);
     // ios color emoji ships 40, 64, 96 and 160 ppem sbix strikes.
     const int strike = cellPixels <= 40 ? 40 : cellPixels <= 64 ? 64 : cellPixels <= 96 ? 96 : 160;
     const size_t byteCount = size_t(strike) * size_t(strike) * 4;
@@ -374,7 +385,14 @@ bool resolveBrowserEmoji(int slot, const double* emojiReq, double dpr, double* r
                          sk_sp<SkImage>& imageOut) {
     const double size = emojiReq[2];
     const bool system = emojiReq[3] != 0;
-    const std::u16string_view text(peach::lanePointer<char16_t>(emojiReq[4]), size_t(emojiReq[5]));
+    const auto* ptr = peach::lanePointer<char16_t>(emojiReq[4]);
+    const size_t len = std::isfinite(emojiReq[5]) && emojiReq[5] > 0 && emojiReq[5] <= 256
+        ? static_cast<size_t>(emojiReq[5]) : 0;
+    if (!ptr || !len) {
+        imageOut.reset();
+        return true;
+    }
+    const std::u16string_view text(ptr, len);
     auto& cache = browserEmojiCache();
     auto held = std::find_if(cache.entries.begin(), cache.entries.end(), [&](const auto& entry) {
         return entry.size == size && entry.dpr == dpr && entry.system == system &&

@@ -26,7 +26,22 @@ namespace {
   F(webkit_user_script_new_for_world) \
   F(webkit_user_content_manager_add_script) \
   F(webkit_user_script_unref) \
-  F(webkit_web_view_load_html)
+  F(webkit_web_view_load_html) \
+  F(webkit_web_view_load_uri) \
+  F(webkit_user_script_new) \
+  F(webkit_user_content_manager_remove_all_scripts) \
+  F(webkit_web_view_get_uri) \
+  F(webkit_web_view_get_title) \
+  F(webkit_web_view_can_go_back) \
+  F(webkit_web_view_can_go_forward) \
+  F(webkit_web_view_go_back) \
+  F(webkit_web_view_go_forward) \
+  F(webkit_web_view_reload) \
+  F(webkit_web_view_evaluate_javascript) \
+  F(webkit_web_view_get_main_resource) \
+  F(webkit_web_resource_get_response) \
+  F(webkit_uri_response_get_status_code) \
+  F(jsc_value_to_string)
 
 struct WebKit {
 #define WEBKIT_MEMBER(name) decltype(&::name) name;
@@ -56,6 +71,23 @@ const WebKit* webKit() {
   return loaded.get();
 }
 #undef PEACH_WEBKIT_API
+
+std::string json(std::string_view text) {
+  std::string out = "\"";
+  for (const unsigned char c : text) {
+    if (c == '"' || c == '\\') out += {'\\', char(c)};
+    else if (c < 0x20) {
+      char escape[7];
+      std::snprintf(escape, sizeof escape, "\\u%04x", c);
+      out += escape;
+    } else out += char(c);
+  }
+  return out + "\"";
+}
+
+constexpr const char* webViewBridge =
+    "window.oneWebView = { postMessage: data =>"
+    " window.webkit.messageHandlers.oneWebView.postMessage(String(data)) };";
 
 int utf16Offset(const std::string& text, int characters) {
   int units = 0;
@@ -523,7 +555,7 @@ void Controls::setDropEnabled(peach_node node, bool enabled) {
 }
 
 struct Controls::IFrame {
-  IFrame(Controls& owner, const WebKit& api, peach_node node, bool software)
+  IFrame(Controls& owner, const WebKit& api, peach_node node, bool software, bool page)
       : owner(owner), api(api), node(node), clip(GTK_OVERLAY(gtk_overlay_new())),
         view(reinterpret_cast<WebKitWebView*>(api.webkit_web_view_new())),
         manager(api.webkit_web_view_get_user_content_manager(view)) {
@@ -541,6 +573,10 @@ struct Controls::IFrame {
     }), this);
     const GdkRGBA clear{0, 0, 0, 0};
     api.webkit_web_view_set_background_color(view, &clear);
+    if (page) {
+      watchPage();
+      return;
+    }
     // the frame document cannot post lifecycle events to the host world
     g_signal_connect(manager, "script-message-received::oneFrameLoad", G_CALLBACK(+[](
         WebKitUserContentManager*, JSCValue*, IFrame* self) {
@@ -558,7 +594,70 @@ struct Controls::IFrame {
     api.webkit_user_script_unref(script);
   }
 
+  void watchPage() {
+    g_signal_connect(manager, "script-message-received::oneWebView", G_CALLBACK(+[](
+        WebKitUserContentManager*, JSCValue* value, IFrame* self) {
+      char* data = self->api.jsc_value_to_string(value);
+      self->emit("onMessage", "{\"data\":" + json(data ? data : "") + "}");
+      g_free(data);
+    }), this);
+    api.webkit_user_content_manager_register_script_message_handler(manager, "oneWebView", nullptr);
+    g_signal_connect(view, "load-changed", G_CALLBACK(+[](
+        WebKitWebView*, WebKitLoadEvent event, IFrame* self) {
+      if (event == WEBKIT_LOAD_STARTED) self->emit("onLoadingStart", self->navigation());
+      else if (event == WEBKIT_LOAD_COMMITTED) {
+        auto* resource = self->api.webkit_web_view_get_main_resource(self->view);
+        auto* response = resource ? self->api.webkit_web_resource_get_response(resource) : nullptr;
+        const auto status = response ? self->api.webkit_uri_response_get_status_code(response) : 0;
+        if (status >= 400) self->emit("onHttpError", "{\"statusCode\":" + std::to_string(status) + "}");
+      } else if (event == WEBKIT_LOAD_FINISHED) self->emit("onLoadingFinish", self->navigation());
+    }), this);
+    g_signal_connect(view, "load-failed", G_CALLBACK(+[](
+        WebKitWebView*, WebKitLoadEvent, char*, GError* error, IFrame* self) -> gboolean {
+      self->emit("onLoadingError", "{\"description\":" + json(error ? error->message : "") + "}");
+      return FALSE;
+    }), this);
+    g_signal_connect(view, "web-process-terminated", G_CALLBACK(+[](
+        WebKitWebView*, WebKitWebProcessTerminationReason, IFrame* self) {
+      self->emit("onContentProcessDidTerminate", "{}");
+    }), this);
+  }
+
+  std::string navigation() const {
+    const char* uri = api.webkit_web_view_get_uri(view);
+    const char* title = api.webkit_web_view_get_title(view);
+    return "{\"url\":" + json(uri ? uri : "") + ",\"title\":" + json(title ? title : "") +
+        ",\"canGoBack\":" + (api.webkit_web_view_can_go_back(view) ? "true" : "false") +
+        ",\"canGoForward\":" + (api.webkit_web_view_can_go_forward(view) ? "true" : "false") + "}";
+  }
+
+  void emit(const char* event, std::string payload) {
+    if (owner.webViewEvent) owner.webViewEvent(node, event, std::move(payload));
+  }
+
+  void load(Controls::WebPage next) {
+    if (next.script != page.script || !scripted) {
+      api.webkit_user_content_manager_remove_all_scripts(manager);
+      addScript(webViewBridge, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START);
+      if (!next.script.empty()) addScript(next.script.c_str(), WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END);
+      scripted = true;
+    }
+    const bool reload = next.uri != page.uri || next.html != page.html || next.base != page.base;
+    page = std::move(next);
+    if (!reload) return;
+    if (page.uri.empty())
+      api.webkit_web_view_load_html(view, page.html.c_str(), page.base.empty() ? nullptr : page.base.c_str());
+    else api.webkit_web_view_load_uri(view, page.uri.c_str());
+  }
+
+  void addScript(const char* source, WebKitUserScriptInjectionTime time) {
+    auto* script = api.webkit_user_script_new(source, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, time, nullptr, nullptr);
+    api.webkit_user_content_manager_add_script(manager, script);
+    api.webkit_user_script_unref(script);
+  }
+
   ~IFrame() {
+    g_signal_handlers_disconnect_by_data(view, this);
     g_signal_handlers_disconnect_by_data(manager, this);
     g_signal_handlers_disconnect_by_data(clip, this);
     gtk_fixed_remove(owner.layer_, GTK_WIDGET(clip));
@@ -589,6 +688,8 @@ struct Controls::IFrame {
   WebKitUserContentManager* manager;
   GdkRectangle viewport{};
   std::string document;
+  Controls::WebPage page;
+  bool scripted = false;
   bool placed = false;
 };
 
@@ -752,6 +853,22 @@ void Controls::iframe(peach_node node, const std::string& html, const std::strin
   pendingIFrames_.insert_or_assign(node, IFrameSpec{html, title, software});
 }
 
+void Controls::webView(peach_node node, WebPage page, bool software) {
+  pendingIFrames_.insert_or_assign(node, IFrameSpec{{}, {}, software, std::move(page)});
+}
+
+void Controls::webViewCommand(peach_node node, std::string_view command, const std::string& argument) {
+  const auto entry = iframes_.find(node);
+  if (entry == iframes_.end()) return;
+  auto& frame = *entry->second;
+  if (command == "goBack") frame.api.webkit_web_view_go_back(frame.view);
+  else if (command == "goForward") frame.api.webkit_web_view_go_forward(frame.view);
+  else if (command == "reload") frame.api.webkit_web_view_reload(frame.view);
+  else if (command == "injectJavaScript")
+    frame.api.webkit_web_view_evaluate_javascript(frame.view, argument.c_str(), -1, nullptr, nullptr,
+        nullptr, nullptr, nullptr);
+}
+
 void Controls::removeIFrame(peach_node node) {
   pendingIFrames_.erase(node);
   iframes_.erase(node);
@@ -771,7 +888,11 @@ void Controls::layout(peach_core* core, peach_surface surface, peach_node dialog
     const auto* api = webKit();
     if (!api) continue;
     auto& frame = iframes_[node];
-    if (!frame) frame = std::make_unique<IFrame>(*this, *api, node, spec.software);
+    if (!frame) frame = std::make_unique<IFrame>(*this, *api, node, spec.software, !!spec.page);
+    if (spec.page) {
+      frame->load(std::move(*spec.page));
+      continue;
+    }
     gtk_accessible_update_property(GTK_ACCESSIBLE(frame->view), GTK_ACCESSIBLE_PROPERTY_LABEL,
         spec.title.c_str(), -1);
     if (frame->document == spec.html) continue;

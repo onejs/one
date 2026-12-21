@@ -463,11 +463,19 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
     entry.seen = entry.reached = serial;
     const auto kind = slotMeta.kind;
     const auto& paintFacts = factsBase[slot];
+    auto projection = peach_paint::cssPaintProjection(slot);
+    const bool awaitingPlacement = projection.containing == slot && projection.host >= 0 &&
+        !table_.within(table_.handle(projection.host), request.root);
+    if (awaitingPlacement) {
+      // UIKit may attach the placement view in a later commit than its Fabric child.
+      projection = {};
+      table_.markWire(handle, ++table_.clocks[2], false, false);
+    }
     uint32_t hostFlags =
         (paintFacts.coreAnimationLayer ? kNodeHostCoreAnimationLayer : 0u) |
         (node->flags & kRotationUsesArrivingFrame ? kNodeHostRotationUsesArrivingFrame : 0u) |
         (node->flags & kReactAuthoredRecord ? kNodeHostReactAuthored : 0u) |
-        (node->flags & kFabricDrawnByParent ? kNodeHostFabricDrawnByParent : 0u) |
+        (awaitingPlacement || (node->flags & kFabricDrawnByParent) ? kNodeHostFabricDrawnByParent : 0u) |
         ((node->values[kHidden] || node->values[kClippedSubview]) ? kNodeHostIntrinsicHidden : 0u);
     double fabricTextEpsilon = 0;
     if (node->scalarBits) {
@@ -977,7 +985,6 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
       // the css paint projection the realm laying the box out chose, which a walk
       // over the imported tree reads in place of laying it out again
       if (hasCssPaintParents || opt.cssPaintParent) {
-        const auto projection = peach_paint::cssPaintProjection(slot);
         const peach_scene_css_paint_parent_record css{
             projection.host >= 0 ? table_.handle(projection.host) : PEACH_NODE_NONE,
             projection.host >= 0 && projection.containing >= 0 ? table_.handle(projection.containing)

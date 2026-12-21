@@ -899,10 +899,12 @@ void positionCssSticky(peach_core* core, int changedScroll) {
     const auto* containing = core->table->doubles(sticky.containing);
     double insets[4]{};
     peach_layout::contentInsets(sticky.containing, insets, nullptr);
+    double port[4]{};
+    peach_layout::contentInsets(scroll, port, nullptr);
     double delta[2]{};
     for (int axis = 0; axis < 2; ++axis) {
-      const double leading = viewport[kBorderWidths + (axis ? 0 : 3)];
-      const double trailing = viewport[kBorderWidths + (axis ? 2 : 1)];
+      const double leading = port[axis ? 0 : 3];
+      const double trailing = port[axis ? 2 : 1];
       const double extent = std::max(0.0, viewport[kWidth + axis] - leading - trailing);
       const auto inset = [&](int side) {
         const double value = sticky.inset[side];

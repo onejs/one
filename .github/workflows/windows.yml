@@ -80,8 +80,8 @@ jobs:
       - name: Fetch One's host Bun
         run: |
           $archive = "$env:RUNNER_TEMP\bun-windows-x64.tgz"
-          Invoke-WebRequest https://github.com/onejs/bun-engine/releases/download/host-windows-x64-490ba60/bun-windows-x64.tgz -OutFile $archive
-          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne '73C810B0291A67F819B5004BDAB018735538C8DD7C958577172C8B652B8EB847') { throw 'host Bun archive digest mismatch' }
+          Invoke-WebRequest https://r2.peachsim.com/one-native/archives/52a4acaeb27a2d1bbcf7a46c66e529499e3637b3afff9844ac409ada15e7e38d.tgz -OutFile $archive
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne '52A4ACAEB27A2D1BBCF7A46C66E529499E3637B3AFFF9844AC409ADA15E7E38D') { throw 'host Bun archive digest mismatch' }
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\one-bun" | Out-Null
           & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C "$env:RUNNER_TEMP\one-bun"
           & "$env:RUNNER_TEMP\one-bun\bun.exe" --revision
@@ -94,6 +94,19 @@ jobs:
         timeout-minutes: 3
         run: ../scripts/windows/proof.ps1 -HostDirectory "$env:RUNNER_TEMP/one-windows/host" -Output "$env:RUNNER_TEMP/one-windows-proof" -App starter -Bundle "$env:RUNNER_TEMP/one-windows-starter/app.js"
 
+      - name: Bundle the WebView page
+        if: always()
+        run: |
+          Copy-Item -Recurse examples/one-v3-starter "$env:RUNNER_TEMP/webview-app"
+          Copy-Item ../.github/webview-page.tsx "$env:RUNNER_TEMP/webview-app/routes/index.tsx"
+          & "$env:RUNNER_TEMP\one-bun\bun.exe" packages/peach-engine/core-abi/windows/bundle.ts --project "$env:RUNNER_TEMP/webview-app" --routes routes --out "$env:RUNNER_TEMP/one-windows-webview"
+
+      - name: Show the WebView page
+        if: always()
+        shell: powershell
+        timeout-minutes: 3
+        run: ../scripts/windows/proof.ps1 -HostDirectory "$env:RUNNER_TEMP/one-windows/host" -Output "$env:RUNNER_TEMP/one-windows-proof" -App webview -Bundle "$env:RUNNER_TEMP/one-windows-webview/app.js"
+
       - name: Keep the captures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -101,72 +114,3 @@ jobs:
           name: windows-proof
           path: ${{ runner.temp }}/one-windows-proof
           if-no-files-found: ignore
-
-  bun-probe:
-    runs-on: windows-2025
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: source
-        shell: pwsh
-    env:
-      GIT_CONFIG_COUNT: '1'
-      GIT_CONFIG_KEY_0: core.longpaths
-      GIT_CONFIG_VALUE_0: 'true'
-    steps:
-      - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          persist-credentials: false
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: 'package.json'
-
-      - name: Install
-        run: bun install --ignore-scripts --filter '@one-v3/framework' --filter '@one/native-engine'
-
-      - name: Fetch One's host Bun
-        run: |
-          $archive = "$env:RUNNER_TEMP\bun-windows-x64.tgz"
-          Invoke-WebRequest https://github.com/onejs/bun-engine/releases/download/host-windows-x64-490ba60/bun-windows-x64.tgz -OutFile $archive
-          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne '73C810B0291A67F819B5004BDAB018735538C8DD7C958577172C8B652B8EB847') { throw 'host Bun archive digest mismatch' }
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\one-bun" | Out-Null
-          & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C "$env:RUNNER_TEMP\one-bun"
-
-      - name: Compile oxc's Wasm repeatedly from each byte source
-        timeout-minutes: 15
-        run: |
-          $pinned = "$env:RUNNER_TEMP\one-bun\bun.exe"
-          $stock = (Get-Command bun).Source
-          $raw = "$env:RUNNER_TEMP\oxc.wasm"
-          & $pinned -e "require('node:fs').writeFileSync(process.argv[1], require('node:zlib').brotliDecompressSync(require('node:fs').readFileSync('packages/one-bundler/vendor/oxc/oxc.wasm.br')))" $raw
-          Write-Host "raw $((Get-Item $raw).Length)"
-          function probe($name, $exe, [string[]]$arguments) {
-            $out = "$env:RUNNER_TEMP\$name.log"
-            $p = Start-Process -FilePath $exe -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err"
-            if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; Write-Host "PROBE $name HUNG" } else { Write-Host "PROBE $name exit $($p.ExitCode)" }
-            Get-Content $out -Tail 3; Get-Content "$out.err" | Select-String -Pattern 'panic|rror' | Select-Object -First 2
-          }
-          $bins = @{}
-          foreach ($tag in 'bun-v1.4.5', 'bun-v1.5.0') {
-            Invoke-WebRequest "https://github.com/oven-sh/bun/releases/download/$tag/bun-windows-x64.zip" -OutFile "$env:RUNNER_TEMP\$tag.zip"
-            Expand-Archive "$env:RUNNER_TEMP\$tag.zip" "$env:RUNNER_TEMP\$tag"
-            $bins[$tag] = (Get-ChildItem -Recurse "$env:RUNNER_TEMP\$tag" -Filter bun.exe | Select-Object -First 1).FullName
-            & $bins[$tag] --revision
-          }
-          foreach ($round in 1, 2) {
-            probe "pinned-raw-$round" $pinned @('../.github/wasm-loop.ts', 'raw', $raw)
-            foreach ($tag in 'bun-v1.4.5', 'bun-v1.5.0') { probe "$tag-raw-$round" $bins[$tag] @('../.github/wasm-loop.ts', 'raw', $raw) }
-          }
-          exit 0
-
-      - name: Probe the resolver
-        run: |
-          $bun = "$env:RUNNER_TEMP\one-bun\bun.exe"
-          foreach ($name in 'package','relative','absoluteBackslash','absoluteForward','absoluteFromCwd','alias','aliasForward','missing') {
-            & $bun ../.github/windows-probe.ts $name 2>&1 | Select-String -Pattern '->|threw|panic|Segmentation' | Select-Object -First 3
-            Write-Host "PROBE $name exit $LASTEXITCODE"
-          }
-          exit 0

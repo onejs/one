@@ -127,6 +127,7 @@ export interface SheetConfiguration {
 }
 
 interface Props {
+  style?: OneViewStyle
   host?: Ref<PeachInstance>
   state: { routes: readonly { key: string; name: string }[]; index: number }
   descriptors: Record<string, Descriptor>
@@ -684,6 +685,7 @@ function Route({
 }
 
 export function UIKitStack({
+  style = { flex: 1 },
   host,
   state,
   descriptors,
@@ -743,13 +745,18 @@ export function UIKitStack({
   })
   const [screens, setScreens] = useState({
     source: descriptors,
+    routes: state.routes,
     retained: descriptors,
   })
-  if (screens.source !== descriptors)
-    setScreens({
-      source: descriptors,
-      retained: { ...screens.retained, ...descriptors },
-    })
+  if (screens.source !== descriptors) {
+    const retained = { ...screens.retained, ...descriptors }
+    // canceled preparations never joined the stack, so uikit won't retire them.
+    for (const key in screens.source) {
+      if (!(key in descriptors) && !screens.routes.some((route) => route.key === key))
+        delete retained[key]
+    }
+    setScreens({ source: descriptors, routes: state.routes, retained })
+  }
   const previousRouteOrderRef = useRef<{ top: string; buried: Set<string> }>({
     top: state.routes[state.index].key,
     buried: new Set(state.routes.slice(0, state.index).map((route) => route.key)),
@@ -1415,7 +1422,7 @@ export function UIKitStack({
       ref={host}
       controller={container}
       kind="stack"
-      style={{ flex: 1 }}
+      style={style}
       onEvent={onEvent}
     >
       {Object.entries(descriptors).map(([key, descriptor]) => {

@@ -133,7 +133,10 @@ namespace {
 
 constexpr int kColorCount = 7;
 
-int alphaByte(float alpha) { return static_cast<int>(std::lround(alpha * 255.0f)); }
+int alphaByte(float alpha) {
+  if (!std::isfinite(alpha)) return 0;
+  return static_cast<int>(std::lround(std::clamp(alpha, 0.0f, 1.0f) * 255.0f));
+}
 
 struct AuthoredColor {
   struct Channels {
@@ -407,12 +410,18 @@ bool borderStyleOwns(uint32_t f) {
 }
 
 bool borderStyleValid(const peach_style_entry* entries, size_t count) {
+  if (!entries || !count) return false;
   const peach_style_entry& entry = *entries;
   // a null path (1), or a path's x, y, width, height and corner radius
-  if (entry.field == field("_coreAnimationShadowPath"))
-    return entry.unit == PEACH_STYLE_UNSET ||
-           (entry.unit == PEACH_STYLE_NUMBER && entry.value[0] == 1 && count == 1) ||
-           (entry.unit == PEACH_STYLE_NUMBERS && entry.value[0] == 5);
+  if (entry.field == field("_coreAnimationShadowPath")) {
+    if (entry.unit == PEACH_STYLE_UNSET) return count == 1;
+    if (entry.unit == PEACH_STYLE_NUMBER) return entry.value[0] == 1 && count == 1;
+    if (entry.unit != PEACH_STYLE_NUMBERS || entry.value[0] != 5 || count < 2) return false;
+    const double* nums = styleNumbers(entry);
+    for (int i = 0; i < 5; ++i)
+      if (!std::isfinite(nums[i])) return false;
+    return true;
+  }
   if (entry.unit == PEACH_STYLE_UNSET) return count == 1;
   if (entry.field == field("_cssCornerShapes"))
     return count == 1 && entry.unit == PEACH_STYLE_NUMBER && std::ranges::all_of(entry.value,
@@ -487,7 +496,7 @@ void borderStyleSet(DerivedStyleRecords* styles, const peach_style_entry& entry)
       return;
     default: break;
   }
-  r.colors[colorIndex(entry.field)].assign(entry);
+  if (const int idx = colorIndex(entry.field); idx >= 0) r.colors[idx].assign(entry);
 }
 
 bool cssHasCornerGeometry(int slot) {
@@ -496,6 +505,7 @@ bool cssHasCornerGeometry(int slot) {
 }
 
 void borderStyleResolve(DerivedStyleRecords* styles) {
+  if (styles && !styles->border) return;
   resolveRecord(styles ? *styles->border : g_scratch);
 }
 
@@ -562,7 +572,9 @@ std::optional<CornerRadii> cssCornerRadii(int slot, double width, double height,
       result[i] = x > 0 && y > 0 ? CornerRadius{x, y} : CornerRadius{};
     }
   }
-  const auto fit = [](double extent, double sum) { return sum > extent ? extent / sum : 1.0; };
+  const auto fit = [](double extent, double sum) {
+    return extent <= 0 ? 0.0 : sum > extent ? extent / sum : 1.0;
+  };
   const double scale = std::min({
     fit(width, result[0].width + result[1].width),
     fit(width, result[3].width + result[2].width),

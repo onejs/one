@@ -224,7 +224,9 @@ void boxShadow(Writer& out, const Record& r, double x, double y, double w, doubl
 }
 
 int contourCount(const Record& r) {
-  return static_cast<int>(orZero(r(Field::Contour)));
+  const double count = orZero(r(Field::Contour));
+  if (!std::isfinite(count) || count <= 0) return 0;
+  return std::min(static_cast<int>(count), kMergeContours);
 }
 Shadow contourAt(const Record& r, int index) {
   return {r.at(Field::Contour) + 1 + index * kContourWidth};

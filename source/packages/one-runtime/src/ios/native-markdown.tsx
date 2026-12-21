@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useImperativeHandle,
+  useInsertionEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -516,7 +517,7 @@ export const NativeMarkdown: ForwardRefExoticComponent<Props & RefAttributes<unk
       latest.current = props
     }, [props])
     useImperativeHandle(forwarded, () => nativeRef(ref.current!))
-    useLayoutEffect(() => {
+    const update = useCallback(() => {
       const parent = ref.current!.node
       const previous = presentation.current
       const taskToggle = props.enableTaskListItemToggle !== false
@@ -712,27 +713,47 @@ export const NativeMarkdown: ForwardRefExoticComponent<Props & RefAttributes<unk
       props.html,
       window,
       core,
+      controls,
     ])
+    // a paused activity disconnects layout effects but keeps the native host.
+    const mounted = useRef<{ update: () => void; dispose: () => void } | null>(null)
+    const html = !!props.html
+    useInsertionEffect(
+      () => () => {
+        mounted.current?.dispose()
+        mounted.current = null
+      },
+      [html],
+    )
     useLayoutEffect(() => {
+      if (mounted.current?.update === update) return
+      update()
+      if (mounted.current) {
+        mounted.current.update = update
+        return
+      }
       const host = ref.current!
       const node = host.node
       const content = { release: releaseMarkdown, deferred: false }
       host.nativeContent = content
       markdownHosts.set(host, controls)
       host.container.nativeTapTarget = markdownTapTarget
-      return () => {
-        markdownHosts.delete(host)
-        rangeListener.current?.dispose()
-        rangeListener.current = null
-        for (const dispose of subscriptions.current.values())
-          for (const unsubscribe of dispose) unsubscribe()
-        subscriptions.current.clear()
-        presentation.current = null
-        host.nativeContent = undefined
-        if (!content.deferred) content.release(node)
+      mounted.current = {
+        update,
+        dispose() {
+          markdownHosts.delete(host)
+          rangeListener.current?.dispose()
+          rangeListener.current = null
+          for (const dispose of subscriptions.current.values())
+            for (const unsubscribe of dispose) unsubscribe()
+          subscriptions.current.clear()
+          presentation.current = null
+          host.nativeContent = undefined
+          if (!content.deferred) content.release(node)
+        },
       }
-    }, [])
-    if (props.html) return <div ref={attachElement} className="one-markdown-text" />
+    }, [update])
+    if (html) return <div ref={attachElement} className="one-markdown-text" />
     return (
       <Box
         ref={ref}

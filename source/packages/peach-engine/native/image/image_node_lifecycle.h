@@ -8,6 +8,7 @@
 
 namespace peach_image {
 int cache_node_id(int slot, int tag);
+std::string imageRequestUri(int slot);
 void queue_node(int slot);
 bool hasIndependentImageLifetime(const std::string& key);
 void* bind_imported_live_frame(int cacheId, std::string_view uri);

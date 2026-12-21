@@ -12,6 +12,7 @@
 #import "../apple/PeachDrawing.h"
 #endif
 #import "PeachMount.h"
+#import "PeachNavigation.h"
 #import "PeachTableList.h"
 #include <array>
 #include <os/log.h>
@@ -841,7 +842,24 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   [self report:[NSString stringWithFormat:@"%@: %s (%u)", message, error, status]];
 }
 
+// the window's error listeners hear it first, as in a browser; one that cancels it keeps it out of the log
 - (void)reportException:(JSValueRef)exception {
+  JSStringRef reporterKey = JSStringCreateWithUTF8CString("__oneReportError");
+  JSObjectRef global = JSContextGetGlobalObject(_context);
+  JSValueRef reporter = JSObjectGetProperty(_context, global, reporterKey, nullptr);
+  JSStringRelease(reporterKey);
+  if (reporter && JSValueIsObject(_context, reporter)) {
+    JSObjectRef function = JSValueToObject(_context, reporter, nullptr);
+    JSValueRef thrown = nullptr;
+    if (function && JSObjectIsFunction(_context, function)) {
+      JSValueRef handled = JSObjectCallAsFunction(_context, function, global, 1, &exception, &thrown);
+      if (!thrown && handled && JSValueToBoolean(_context, handled)) return;
+    }
+  }
+  [self logException:exception];
+}
+
+- (void)logException:(JSValueRef)exception {
   PeachDiagnosticEvent(PeachDiagnosticKind::JavaScriptError, 1);
   JSValueProtect(_context, exception);
   const auto description = string(_context, exception);
@@ -851,16 +869,6 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
     JSValueRef value = JSObjectGetProperty(_context, JSValueToObject(_context, exception, nullptr), key, nullptr);
     JSStringRelease(key);
     if (value && JSValueIsString(_context, value)) stack = string(_context, value);
-  }
-  JSStringRef handlerKey = JSStringCreateWithUTF8CString("__peachReportException");
-  JSObjectRef global = JSContextGetGlobalObject(_context);
-  JSValueRef handler = JSObjectGetProperty(_context, global, handlerKey, nullptr);
-  JSStringRelease(handlerKey);
-  if (handler && JSValueIsObject(_context, handler)) {
-    JSObjectRef function = JSValueToObject(_context, handler, nullptr);
-    if (JSObjectIsFunction(_context, function)) {
-      JSObjectCallAsFunction(_context, function, global, 1, &exception, nullptr);
-    }
   }
   JSValueUnprotect(_context, exception);
   std::string message = description.empty() ? "JavaScript exception" : description;
@@ -1502,12 +1510,16 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
     PeachDiagnosticEvent(PeachDiagnosticKind::JavaScriptError, 2);
     [self report:[NSString stringWithUTF8String:string(context, args[1]).c_str()]];
   }
+  else if (op == "clearError") {
+    if (self.onDevErrorCleared) self.onDevErrorCleared();
+  }
   else if (op == "devStatus") {
     if (count == 2 && self.onDevStatus)
       self.onDevStatus([NSString stringWithUTF8String:string(context, args[1]).c_str()]);
   }
+  // an unhandled rejection the window's listeners left uncancelled
   else if (op == "exception") {
-    [self reportException:args[1]];
+    [self logException:args[1]];
   }
   else if (op == "socketOpen") {
     if (count != 3) return result;
@@ -1716,6 +1728,10 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   else if (op == "containerCommand") {
     NSString* name = [NSString stringWithUTF8String:string(context, args[2]).c_str()];
     [self.mount containerCommand:node(1) name:name payload:record(context, args[3])];
+  }
+  else if (op == "documentDirection" && count == 2) {
+    PeachSetDocumentDirection(self.mount.rootView.window.windowScene,
+                              [NSString stringWithUTF8String:string(context, args[1]).c_str()]);
   }
   else if (op == "keyboardDismiss") {
     [_keyboard dismiss];

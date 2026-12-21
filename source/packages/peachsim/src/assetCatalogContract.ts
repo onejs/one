@@ -28,6 +28,7 @@ export interface SwiftImageSource {
   renderingMode?: 'template' | 'original'
   pixelSize?: { width: number; height: number }
   startup?: boolean
+  interaction?: boolean
 }
 
 // the scale variants stay available until the runtime knows its device.
@@ -58,30 +59,35 @@ export function isSwiftImageVariants(value: unknown): value is SwiftImageVariant
         (image.renderingMode === undefined ||
           image.renderingMode === 'template' ||
           image.renderingMode === 'original') &&
-        (image.startup === undefined || typeof image.startup === 'boolean'),
+        (image.startup === undefined || typeof image.startup === 'boolean') &&
+        (image.interaction === undefined || typeof image.interaction === 'boolean'),
     )
   )
 }
 
-// marks catalog image variants read during a recorded cold boot so the host
-// prefetches them in parallel at boot instead of serially on first copy.
-// marks every scale variant of each matched appearance so 2x and 3x devices
-// share one recording.
+// a recording applies to every scale of the same appearance. first paint wins
+// when a later interaction also uses a startup image.
 export function markStartupCatalogImages(
   resources: SwiftImageResources | undefined,
   urls: ReadonlySet<string>,
+  interactions: ReadonlySet<string>,
 ): SwiftImageResources | undefined {
   if (!resources) return resources
   const out: SwiftImageResources = {}
   for (const [bundle, table] of Object.entries(resources)) {
     const nextTable: Record<string, SwiftImageVariants> = {}
     for (const [name, variants] of Object.entries(table)) {
-      const matchedAppearances = new Set<SwiftImageSource['appearance']>()
+      const phases = new Map<SwiftImageSource['appearance'], 'startup' | 'interaction'>()
       for (const variant of variants) {
-        if (urls.has(variant.uri)) matchedAppearances.add(variant.appearance)
+        if (urls.has(variant.uri)) phases.set(variant.appearance, 'startup')
+        else if (!phases.has(variant.appearance) && interactions.has(variant.uri))
+          phases.set(variant.appearance, 'interaction')
       }
-      nextTable[name] = variants.map(({ startup: _prev, ...rest }) =>
-        matchedAppearances.has(rest.appearance) ? { ...rest, startup: true } : rest,
+      nextTable[name] = variants.map(
+        ({ startup: _startup, interaction: _interaction, ...source }) => {
+          const phase = phases.get(source.appearance)
+          return phase ? { ...source, [phase]: true } : source
+        },
       )
     }
     out[bundle] = nextTable

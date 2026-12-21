@@ -3,6 +3,7 @@
 #include "text_measure.h"
 #include <string>
 #include <string_view>
+#include <vector>
 #ifdef PEACH_GUEST
 #include <mutex>
 #endif
@@ -19,13 +20,21 @@ struct TextMeasureEnvironment {
   bool synchronous = false;
 };
 
+struct DetachedTextRun {
+  std::string_view text;
+  std::vector<peach_style_entry> style;
+  double width = 0, height = 0, drop = 0;
+};
+peach_status configureScratchRuns(std::span<const DetachedTextRun> runs, std::u16string& text);
+
 TextMeasureEnvironment frameMeasureEnvironment(int surface, double fontManager, int flags);
 TextMeasureEnvironment detachedMeasureEnvironment();
 peach_status measureDetachedText(const TextMeasureEnvironment&, std::span<uint8_t> request);
 peach_status measureDetachedText(const TextMeasureEnvironment&, std::span<const uint8_t> style,
     std::string_view text, double width, double height, int lines, double leading, double ascent,
     bool reportLines, TextMeasureResultPtr& result, bool includeInk = false,
-    const double* scratchOptions = nullptr, bool allowFontScaling = true);
+    const double* scratchOptions = nullptr, bool allowFontScaling = true,
+    std::span<const DetachedTextRun> runs = {});
 double measureDetachedTextWidth(const TextMeasureEnvironment&, std::span<const peach_style_entry>,
                                 std::string_view text);
 peach_status measureSceneParagraph(peach_node, TextMeasureEnvironment, double width, int lines,

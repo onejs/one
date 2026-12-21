@@ -88,24 +88,28 @@ Give the outermost Compose view a `style` with a finite size, and use `composeSt
 
 ## Web views
 
-To keep a browser-based editor or reader in a native screen, bundle its HTML,
-scripts and styles together. Give the view a height or let it fill a flex
-container. Use a platform file for each host.
+`WebView` from `one/ui` shows a page in a native screen. Give it a height or let it fill a flex container.
 
-| | iOS | Android |
-| --- | --- | --- |
-| Component | [`iOS.WebView`](native/ios-media.md#webview) from `one/ios` | `Android.WebView` from `one/android` |
-| Local document | `html={html}` | `source={{ html }}` |
-| Remote page | `url={url}` | `source={{ uri: url }}` |
-| Receive a string | `onMessage` | `onMessage` |
-| Send to the page | Set `command="postMessage"` and `commandValue`, then increment `commandRevision` | Call `ref.current.evaluateJavaScript(source)` |
+```tsx
+import { WebView, type WebViewHandle } from 'one/ui'
 
-The page sends a string with `window.ReactNativeWebView.postMessage(data)`.
-On Android the bridge arrives after page load. Put the page's first send in
-`injectedJavaScript`, which runs after the bridge is installed. If the page
-listens for its own messages too, ignore the port transfer event
-(`event.ports.length > 0`). On iOS a `postMessage` command reaches the
-page's `window` as a `message` event.
+const page = useRef<WebViewHandle>(null)
 
-Keep the document source stable when sending new data. Replacing the HTML
-reloads the page and discards its selection and scroll position.
+<WebView source="https://example.com" style={{ flex: 1 }} />
+<WebView
+  ref={page}
+  source={{ html, baseUrl: 'https://example.com' }}
+  onMessage={(data) => console.log(data)}
+  onLoadEnd={() => page.current?.postMessage('ready')}
+/>
+```
+
+`source` is a page's URL, or a document with the origin its relative links resolve against. `script` runs in every page when its document finishes loading. The page sends a string with `window.oneWebView.postMessage(data)`, and `ref.current.postMessage(data)` reaches the page's `window` as a `message` event. The ref also has `goBack()`, `goForward()`, `reload()` and `evaluate(script)`. Events are `onLoadStart`, `onLoadEnd`, `onNavigate`, `onError`, `onHttpError`, `onMessage` and `onProcessTerminate`.
+
+On the web, `WebView` renders an `<iframe>`, where `script`, `onMessage` and `evaluate` reach only an `html` document, which shares the app's origin. On macOS, Linux and Windows a link the page opens stays in the view.
+
+Keep the document source stable when sending new data. Replacing the HTML reloads the page and discards its selection and scroll position.
+
+An `<iframe>` with `src` or `srcDoc` works on the web, iOS, Android, macOS, Linux and Windows, and fires `onLoad` when its page loads. Use `WebView` when the app and the page talk to each other.
+
+For SwiftUI's own web view features, use the generated [`iOS.WebView`](native/ios-media.md#webview).

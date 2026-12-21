@@ -78,8 +78,21 @@ struct SvgSourceNode {
   Words words;
   const Element* element;
 
-  Words payload() const { return words.subspan(peach_vector::kSvgNodeHeader, size_t(words[21])); }
-  Words children() const { return words.subspan(peach_vector::kSvgNodeHeader + size_t(words[21])); }
+  size_t payloadCount() const {
+    if (words.size() < peach_vector::kSvgNodeHeader) return 0;
+    const double raw = words[21];
+    if (!std::isfinite(raw) || raw <= 0) return 0;
+    const size_t maxCount = words.size() - peach_vector::kSvgNodeHeader;
+    return raw >= double(maxCount) ? maxCount : size_t(raw);
+  }
+  Words payload() const {
+    if (words.size() < peach_vector::kSvgNodeHeader) return {};
+    return words.subspan(peach_vector::kSvgNodeHeader, payloadCount());
+  }
+  Words children() const {
+    if (words.size() < peach_vector::kSvgNodeHeader) return {};
+    return words.subspan(peach_vector::kSvgNodeHeader + payloadCount());
+  }
 };
 
 class SvgRenderer : private peach_vector::DrawingCommands {
@@ -88,11 +101,15 @@ class SvgRenderer : private peach_vector::DrawingCommands {
               Words source, std::vector<double>& output,
               const std::unordered_map<int, LengthPair>* dashOffsets = nullptr)
       : DrawingCommands(output), document(document), references(references), source(source), dashOffsets(dashOffsets),
-        viewport{source[1], source[2], source[3] ? source[3] : source[8], source[4] ? source[4] : source[9]} {
-    collect(source.subspan(peach_vector::kSvgSourceHeader));
+        viewport(source.size() >= peach_vector::kSvgSourceHeader
+            ? ViewBox{source[1], source[2], source[3] ? source[3] : source[8], source[4] ? source[4] : source[9]}
+            : ViewBox{}) {
+    if (source.size() >= peach_vector::kSvgSourceHeader)
+      collect(source.subspan(peach_vector::kSvgSourceHeader));
   }
 
   void render(const Element* root) {
+    if (source.size() < peach_vector::kSvgSourceHeader) return;
     output.assign(source.begin(), source.begin() + 8);
     output[0] = 1;
     const auto* style = root ? root->computed.get() : nullptr;
@@ -120,8 +137,12 @@ class SvgRenderer : private peach_vector::DrawingCommands {
   std::unordered_set<const double*> active;
 
   template <typename Function> void visit(Words nodes, Function&& function) {
-    while (!nodes.empty()) {
-      const size_t size = size_t(nodes[0]);
+    while (nodes.size() >= peach_vector::kSvgNodeHeader) {
+      const double rawSize = nodes[0];
+      if (!std::isfinite(rawSize) || rawSize < double(peach_vector::kSvgNodeHeader) ||
+          rawSize > double(nodes.size()))
+        break;
+      const size_t size = size_t(rawSize);
       const auto ref = references.find(uint32_t(nodes[1]));
       if (ref != references.end()) {
         const auto* element = document.element(ref->second);
@@ -496,27 +517,33 @@ void SvgRenderer::collectClips(std::unordered_map<std::string, std::string>& cli
     for (const auto v : def.words.subspan(2, 6)) matrixText(text, v);
     std::vector<Matrix> matrices{{1, 0, 0, 1, 0, 0}};
     std::string path;
-    for (Words words = output; !words.empty();) {
+    for (Words words = output; words.size() >= 2;) {
       const int op = int(words[0]);
-      const auto args = words.subspan(2, size_t(words[1]));
+      const double rawArgCount = words[1];
+      if (!std::isfinite(rawArgCount) || rawArgCount < 0 || rawArgCount > double(words.size() - 2))
+        break;
+      const auto args = words.subspan(2, size_t(rawArgCount));
       words = words.subspan(2 + args.size());
       const auto& matrix = matrices.back();
       if (op == PEACH_VECTOR_SAVE) {
+        if (args.size() < 7) break;
         const auto [a, b, c, d, e, f] = matrix;
         matrices.push_back({a * args[1] + c * args[2], b * args[1] + d * args[2],
                             a * args[3] + c * args[4], b * args[3] + d * args[4],
                             a * args[5] + c * args[6] + e, b * args[5] + d * args[6] + f});
-      } else if (op == PEACH_VECTOR_RESTORE) matrices.pop_back();
-      else if (op == PEACH_VECTOR_MASK) {
+      } else if (op == PEACH_VECTOR_RESTORE) {
+        if (matrices.size() > 1) matrices.pop_back();
+      } else if (op == PEACH_VECTOR_MASK) {
         text.clear();
         break;
       } else if (op == PEACH_VECTOR_BEGIN) path.clear();
       else if (op == PEACH_VECTOR_FILL) {
+        if (args.empty()) break;
         text += args[0] ? "\n1" : "\n0";
         text += path;
       } else if (op >= PEACH_VECTOR_MOVE && op <= PEACH_VECTOR_CLOSE) {
         matrixText(path, op - PEACH_VECTOR_MOVE);
-        for (size_t i = 0; i < args.size(); i += 2) {
+        for (size_t i = 0; i + 1 < args.size(); i += 2) {
           matrixText(path, matrix[0] * args[i] + matrix[2] * args[i + 1] + matrix[4]);
           matrixText(path, matrix[1] * args[i] + matrix[3] * args[i + 1] + matrix[5]);
         }
@@ -552,6 +579,7 @@ void CssVectors::place(uint32_t reference, uint32_t parent, uint32_t order) {
 
 void CssVectors::removeChild(uint32_t reference, const Place& placement) {
   const auto siblings = children_.find(placement.parent);
+  if (siblings == children_.end()) return;
   siblings->second.erase({placement.order, reference});
   if (siblings->second.empty()) children_.erase(siblings);
   dirtyParents_.insert(placement.parent);
@@ -565,7 +593,9 @@ void CssVectors::bindChildren(StyleDocument& document) {
     if (node == references_.end()) continue;
     linked.clear();
     if (const auto children = children_.find(parent); children != children_.end())
-      for (const auto& [order, reference] : children->second) linked.push_back(references_.at(reference));
+      for (const auto& [order, reference] : children->second)
+        if (const auto child = references_.find(reference); child != references_.end())
+          linked.push_back(child->second);
     document.children(node->second, linked, false);
   }
   dirtyParents_.clear();
@@ -617,7 +647,9 @@ void CssVectors::setAnimatedDashOffset(int slot, const std::optional<LengthPair>
   } else if (!dashOffsets_.erase(slot)) return;
 
   auto reference = node->second;
-  for (auto parent = places_.find(reference); parent != places_.end(); parent = places_.find(reference))
+  size_t steps = 0;
+  for (auto parent = places_.find(reference); parent != places_.end() && steps < places_.size();
+       parent = places_.find(reference), ++steps)
     reference = parent->second.parent;
   if (const auto root = references_.find(reference); root != references_.end() && records_.contains(root->second.slot))
     dirty_.insert(root->second.slot);
@@ -664,7 +696,9 @@ void CssVectors::apply(CssHost& host, const StyleDocument& document, bool& layou
   resolveClips(host, document, layout, transform);
   std::vector<double> resolved;
   for (const int slot : dirty_) {
-    const auto& words = records_.at(slot);
+    const auto found = records_.find(slot);
+    if (found == records_.end()) continue;
+    const auto& words = found->second;
     resolved.clear();
     if (!words.empty()) {
       const auto* root = document.elementAt(slot);

@@ -111,15 +111,20 @@ peach_text::RunPersonality menuPersonality() {
   return {platform.android, !platform.android, !platform.android, platform.scale};
 }
 std::u16string codePoint(uint32_t point) {
-  if (!point) return {};
+  if (!point || point > 0x10ffff) return {};
   if (point <= 0xffff) return {static_cast<char16_t>(point)};
   point -= 0x10000;
   return {static_cast<char16_t>(0xd800 + (point >> 10)), static_cast<char16_t>(0xdc00 + (point & 1023))};
 }
 void drawMenuText(SkCanvas* canvas, const Command& command, bool dark, double* labelRect) {
-  const auto& item = items[command.item];
+  if (!canvas || !std::isfinite(command.item) || command.item < 0) return;
+  const size_t itemIndex = static_cast<size_t>(command.item);
+  if (itemIndex >= items.size()) return;
+  const auto& item = items[itemIndex];
   if (command.text == 2 && (!std::isfinite(item.submenu) || item.submenu == 0)) return;
-  const auto point = [](double value) { return std::isfinite(value) ? static_cast<uint32_t>(value) : 0; };
+  const auto point = [](double value) -> uint32_t {
+    return std::isfinite(value) && value >= 0 && value <= 0x10ffff ? static_cast<uint32_t>(value) : 0;
+  };
   const auto text = command.text == 0 ? item.label : command.text == 2 ? codePoint(point(item.submenu))
       : item.hasImage() ? codePoint(point(item.symbol)) : item.label;
   const auto run = menuStyle(command.style, dark);
@@ -135,14 +140,16 @@ void drawMenuText(SkCanvas* canvas, const Command& command, bool dark, double* l
   peach_text::addTextWithFallbackRuns(writer, runs);
   const auto& bytes = writer.finish();
   auto paragraph = peach_text::buildProgram(peach_text::fontCollection(), bytes.data(), bytes.size());
+  if (!paragraph) return;
   paragraph->layout(command.box.width);
   std::vector<skia::textlayout::LineMetrics> lines;
   paragraph->getLineMetrics(lines);
   const double baseline = lines.empty() ? 0 : lines[0].fBaseline;
-  const double height = std::ceil(paragraph->getHeight() * menuDpr) / menuDpr;
+  const double dpr = std::isfinite(menuDpr) && menuDpr > 0 ? menuDpr : 1.0;
+  const double height = std::ceil(paragraph->getHeight() * dpr) / dpr;
   const double top = command.box.y + (command.box.height - height) / 2;
   const double x = command.align == 1 ? command.box.x : command.box.x - run.base.letterSpacing / 2;
-  const double y = top + std::floor(baseline * menuDpr + 0.5) / menuDpr - baseline;
+  const double y = top + std::floor(baseline * dpr + 0.5) / dpr - baseline;
   paragraph->paint(canvas, x, y);
   if (command.text == 0) {
     labelRect[0] = 1;
@@ -200,9 +207,21 @@ void publishMenuItems() {
 
 void setMenu(int count) {
   clearMenu();
+  if (count < 0 || input.size() < 11 + static_cast<size_t>(count) * 8) return;
   items.reserve(count);
-  const auto* units = reinterpret_cast<const char16_t*>(input.data()) + (11 + count * 8) * 4;
-  const auto read = [&](size_t length) {
+  const auto* units = reinterpret_cast<const char16_t*>(input.data()) + (11 + static_cast<size_t>(count) * 8) * 4;
+  const auto* unitsEnd = reinterpret_cast<const char16_t*>(input.data() + input.size());
+  bool truncated = false;
+  const auto read = [&](double rawLength) -> std::u16string {
+    if (!std::isfinite(rawLength) || rawLength < 0) {
+      truncated = true;
+      return {};
+    }
+    const size_t length = static_cast<size_t>(rawLength);
+    if (units > unitsEnd || length > static_cast<size_t>(unitsEnd - units)) {
+      truncated = true;
+      return {};
+    }
     std::u16string value(units, length);
     units += length;
     return value;
@@ -211,14 +230,20 @@ void setMenu(int count) {
     const double* row = input.data() + 11 + i * 8;
     auto action = read(row[5]), label = read(row[6]);
     std::optional<std::u16string> image;
-    if (row[7] >= 0) image = read(row[7]);
+    if (std::isfinite(row[7]) && row[7] >= 0) image = read(row[7]);
+    if (truncated) {
+      clearMenu();
+      return;
+    }
     items.push_back({std::move(action), std::move(label), std::move(image),
                      row[0], row[1], row[2], row[3], row[4]});
   }
   for (const auto& item : items) menuText += item.label;
   for (const auto& item : items) {
-    if (std::isfinite(item.symbol)) menuText += codePoint(item.symbol);
-    if (std::isfinite(item.submenu)) menuText += codePoint(item.submenu);
+    if (std::isfinite(item.symbol) && item.symbol >= 0 && item.symbol <= 0x10ffff)
+      menuText += codePoint(static_cast<uint32_t>(item.symbol));
+    if (std::isfinite(item.submenu) && item.submenu >= 0 && item.submenu <= 0x10ffff)
+      menuText += codePoint(static_cast<uint32_t>(item.submenu));
   }
   peach_text::requestTextResources(menuText);
   overlay[0] = ++menuId;
@@ -240,7 +265,8 @@ bool publishRects(const double* rect, const double* rows, int count) {
 extern "C" {
 EMSCRIPTEN_KEEPALIVE const double* peach_text_input_overlay_state(int operation, int allowed) {
   if (operation == 1) {
-    const int count = input[10];
+    const int count = input.size() > 10 && std::isfinite(input[10]) && input[10] > 0
+        ? static_cast<int>(input[10]) : 0;
     if (count) {
       setMenu(count);
       overlay[23] = 1;
@@ -250,8 +276,9 @@ EMSCRIPTEN_KEEPALIVE const double* peach_text_input_overlay_state(int operation,
   } else if (operation == 2) {
     overlay[23] = clearMenu() ? 2 : 0;
   } else if (operation == 3) {
-    if (!overlay[0]) return nullptr;
-    const int count = input[5];
+    if (!overlay[0] || input.size() < 6 || !std::isfinite(input[5]) || input[5] < 0) return nullptr;
+    const int count = static_cast<int>(input[5]);
+    if (input.size() < 6 + static_cast<size_t>(count) * 9) return nullptr;
     const bool changed = publishRects(input.data(), input.data() + 6, count);
     if (changed) {
       hasBar = input[0] != 0;
@@ -263,6 +290,7 @@ EMSCRIPTEN_KEEPALIVE const double* peach_text_input_overlay_state(int operation,
       }
     }
   } else if (operation == 4) {
+    if (input.size() < 4) return nullptr;
     std::copy_n(input.data(), 4, overlay + 16);
     if (peach_core_scene::sceneDevice().personality != PEACH_PERSONALITY_IOS) return nullptr;
   } else if (operation == 5 && (!allowed || !overlay[0])) {
@@ -374,11 +402,12 @@ void drawMenuSymbols(SkCanvas* canvas, bool dark) {
 }
 
 int drawMenu(const double* input) {
-  if (!overlay[0]) return 0;
+  if (!overlay[0] || !input) return 0;
   auto* canvas = peach::lanePointer<SkCanvas>(input[0]);
   auto* surface = peach::lanePointer<SkSurface>(input[1]);
+  if (!canvas || !surface) return 0;
   peach_text::setFontCollection(sk_ref_sp(peach::lanePointer<skia::textlayout::FontCollection>(input[2])));
-  menuDpr = input[3];
+  menuDpr = std::isfinite(input[3]) && input[3] > 0 ? input[3] : 1.0;
   const bool dark = input[5] != 0, panel = overlay[6] != 0;
   const double* anchor = overlay + (panel ? 7 : 1);
   layoutMenu(panel, overlay[5], {anchor[0], anchor[1], anchor[2], anchor[3]},
@@ -406,9 +435,13 @@ int drawMenu(const double* input) {
       canvas->drawCircle(box.x + box.width / 2, box.y + box.height / 2, box.width / 2, paint);
     }
   }
-  for (const auto& command : commands)
-    if (command.kind == 3)
-      drawMenuText(canvas, command, dark, rows.data() + static_cast<int>(command.item) * 9 + 4);
+  for (const auto& command : commands) {
+    if (command.kind == 3 && std::isfinite(command.item) && command.item >= 0) {
+      const size_t itemIndex = static_cast<size_t>(command.item);
+      if (itemIndex < hitRects.size())
+        drawMenuText(canvas, command, dark, rows.data() + itemIndex * 9 + 4);
+    }
+  }
   drawMenuSymbols(canvas, dark);
   const double rect[] = {1, bar.x, bar.y, bar.width, bar.height};
   const bool changed = publishRects(rect, rows.data(), hitRects.size());
@@ -523,7 +556,8 @@ int hitEditMenu(double x, double y) {
                device.width, device.height, device.safe_top > 0 ? device.safe_top : 20);
   }
   if (!hasBar) return -1;
-  for (size_t i = 0; i < hitRects.size(); ++i) {
+  const size_t hitCount = std::min(hitRects.size(), items.size());
+  for (size_t i = 0; i < hitCount; ++i) {
     if (!inside(hitRects[i], x, y)) continue;
     if (items[i].action == u"cut") return int(EditMenuAction::cut);
     if (items[i].action == u"copy") return int(EditMenuAction::copy);
@@ -548,10 +582,11 @@ std::vector<double> peach_text_edit_menu_pack(int slot) {
 }
 
 void peach_text_edit_menu_adopt(int slot, const uint8_t* bytes, size_t length) {
-  if (length == 6 * sizeof(double)) {
+  if (bytes && length == 6 * sizeof(double)) {
     std::array<double, 6> packed{};
     std::memcpy(packed.data(), bytes, sizeof packed);
-    const uint32_t mask = static_cast<uint32_t>(packed[5]);
+    const uint32_t mask = std::isfinite(packed[5]) && packed[5] >= 0
+        ? static_cast<uint32_t>(packed[5]) : 0u;
     if (!mask) {
       if (adoptedMenuSlot == slot) {
         clearMenu();
@@ -590,12 +625,12 @@ void addEditMenuDamage(int root, int damageId, double width, double height) {
   if (editor && overlay[0]) {
     auto& scene = peach_core_scene::sceneSlots();
     auto ancestor = editor;
-    while (ancestor && scene.resolve(ancestor) != root) {
+    for (int steps = 0; ancestor && scene.resolve(ancestor) != root && steps < 512; ++steps) {
       const auto* rec = scene.record(ancestor);
-      if (!rec) { ancestor = PEACH_NODE_NONE; break; }
+      if (!rec || rec->parent == ancestor) { ancestor = PEACH_NODE_NONE; break; }
       ancestor = rec->parent;
     }
-    if (ancestor) {
+    if (ancestor && scene.resolve(ancestor) == root) {
       if (hasBar) {
         bounds.join(SkRect::MakeXYWH(bar.x, bar.y, bar.width, bar.height).makeOutset(24, 24));
       } else {
@@ -621,12 +656,12 @@ void drawEditMenu(SkCanvas* canvas, SkSurface* surface, int root, double dpr, do
   }
   auto& scene = peach_core_scene::sceneSlots();
   auto ancestor = editor;
-  while (ancestor && scene.resolve(ancestor) != root) {
+  for (int steps = 0; ancestor && scene.resolve(ancestor) != root && steps < 512; ++steps) {
     const auto* rec = scene.record(ancestor);
-    if (!rec) { ancestor = PEACH_NODE_NONE; break; }
+    if (!rec || rec->parent == ancestor) { ancestor = PEACH_NODE_NONE; break; }
     ancestor = rec->parent;
   }
-  if (!ancestor) {
+  if (!ancestor || scene.resolve(ancestor) != root) {
     if (lastDrawnMenuRoot == root) {
       lastDrawnMenuRoot = -1;
       lastDrawnMenuBar = SkRect::MakeEmpty();
@@ -664,7 +699,8 @@ EMSCRIPTEN_KEEPALIVE int peach_text_input_loupe_flags(int handle) {
 void peach_text_input_loupe(SkCanvas* canvas, SkSurface* surface,
     double dpr, int handle, double now) {
   auto* loupe = loupes.get(handle);
-  if (!loupe) return;
+  if (!loupe || !canvas || !surface || !std::isfinite(dpr) || dpr <= 0 ||
+      !std::isfinite(loupe->x) || !std::isfinite(loupe->y) || !std::isfinite(now)) return;
   constexpr double halfWidth = 57.5, halfHeight = 42.5, zoom = 1.25;
   const double x = std::clamp(loupe->x, halfWidth + 8,
                               std::max(halfWidth + 8, surface->width() / dpr - 16 - halfWidth));

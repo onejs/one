@@ -242,6 +242,26 @@ bool retainedStatic(const Walk& walk, int slot, double pathGen) {
     if (!compiling.retainedLive) record.analyticPicture = recorder.finishRecordingAsPicture();
 }
 
+static bool drawsDirectlyOnGpu(const Walk& walk, const RetainedPaint& record) {
+    if (!(walk.flags & kWalkGpuBacked) || record.slot < 0) return false;
+    const int32_t* si = ints(record.slot);
+    if (si[kTag] != record.key[0]) return false;
+    const int child = si[kFirstChild], bits = si[kPaintBits];
+    if (child < 0) {
+        if (record.kind == kKindImage) return !(bits & kPaintShadow);
+        return record.kind == kKindBox && record.nodes == 1 &&
+               !(bits & (kPaintShadow | kPaintBorder | kPaintOutline));
+    }
+    // a transparent box around a rasterized label already draws one filtered image.
+    if (record.kind != kKindBox || record.nodes != 2 ||
+        child >= static_cast<int>(pictures.size()) || !pictures[child].inlineTextRaster)
+        return false;
+    const int32_t* leaf = ints(child);
+    constexpr int plain = kPaintCaRounded | kPaintSizeFree | kPaintLayer;
+    return leaf[kPaintKind] == kKindPicture && leaf[kNextSibling] < 0 && leaf[kFirstChild] < 0 &&
+           !((bits | leaf[kPaintBits]) & ~plain);
+}
+
 void drawRetained(Walk& walk, SkCanvas* canvas, RetainedPaint& record, bool account,
                   double dx, double dy, double dtx, double dty) {
     if (!walk.retaining && record.hasProgram() && record.hasCullBounds && !scrollRaster &&
@@ -337,22 +357,8 @@ void drawRetained(Walk& walk, SkCanvas* canvas, RetainedPaint& record, bool acco
     // canvas, as core animation composites sublayers apart from a backing
     // store: rastered offscreen, their hosts would settle under that matrix
     const bool liveDraw = !walk.retaining && !scrollRaster && !(walk.flags & kWalkRecording);
-    bool directGpuLeaf = false;
-    if ((walk.flags & kWalkGpuBacked) && record.slot >= 0) {
-        const int32_t* si = ints(record.slot);
-        if (si[kTag] == record.key[0] && si[kFirstChild] < 0) {
-            const int bits = si[kPaintBits];
-            // a single gpu-textured image or plain fill quad draws directly in the active pass
-            // without allocating an offscreen BackingStore render pass and texture copy
-            if (record.kind == kKindImage && !(bits & kPaintShadow))
-                directGpuLeaf = true;
-            else if (record.kind == kKindBox && record.nodes == 1 &&
-                     !(bits & (kPaintShadow | kPaintBorder | kPaintOutline)))
-                directGpuLeaf = true;
-        }
-    }
-    const bool motion = liveDraw && !directGpuLeaf && (walk.flags & kWalkAppMotion) &&
-                        !record.live &&
+    const bool motion = liveDraw && (walk.flags & kWalkAppMotion) && !record.live &&
+                        !drawsDirectlyOnGpu(walk, record) &&
                         ((moved && record.motionFrames >= 2) ||
                          backingInMotion(walk, record.picture));
     if (motion && !matrix.hasPerspective()) {
@@ -1533,7 +1539,7 @@ struct OverviewCache {
         SkRect srcRect = SkRect::MakeEmpty();
         SkRect dstRect = SkRect::MakeEmpty();
         double rasterScale = 0;
-        uint64_t subOverlayHash = 0;
+        uint64_t key = 0;
         uint32_t runIdx = 0;
         double bytes = 0;
         double capturedMs = -1e9;
@@ -1974,6 +1980,26 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
         }
     };
 
+    // a cell or full-board snapshot can extend beyond the display in either axis.
+    // cull in the offscreen surface's coordinates, independent of display damage.
+    const auto rasterize = [&](SkCanvas* canvas, auto draw) {
+        const auto size = canvas->getBaseLayerSize();
+        auto* outer = std::exchange(walk.canvas, canvas);
+        const auto right = std::exchange(walk.viewRight, size.width() / dpr);
+        const auto bottom = std::exchange(walk.viewBottom, size.height() / dpr);
+        const auto damage = std::exchange(walk.damage, nullptr);
+        const bool scissored = std::exchange(walk.scissored, false);
+        const bool collect = std::exchange(walk.collect, false);
+        peach_recorded::PooledProgramCanvas program(canvas);
+        draw(*program.canvas);
+        walk.collect = collect;
+        walk.scissored = scissored;
+        walk.damage = damage;
+        walk.viewBottom = bottom;
+        walk.viewRight = right;
+        walk.canvas = outer;
+    };
+
     constexpr int kOverviewMotionMaxCells = 1;
     int rasterizedCells = 0;
     bool usedFallback = false;
@@ -2161,34 +2187,23 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                                     static_cast<float>(kOverviewApronPx - cellTopPx));
                             cellCanvas->scale(static_cast<float>(rasterScale),
                                               static_cast<float>(rasterScale));
-                            SkCanvas* savedCanvas = walk.canvas;
-                            const bool savedScissored = walk.scissored;
-                            const bool savedCollect = walk.collect;
-                            const bool savedOverview = overviewRasterizing;
-                            walk.canvas = cellCanvas;
-                            walk.scissored = false;
-                            walk.collect = false;
                             overviewRasterizing = true;
-                            {
-                                peach_recorded::PooledProgramCanvas cellPc(cellCanvas);
+                            rasterize(cellCanvas, [&](auto& cellPc) {
                                 for (uint32_t itemIdx : cache.cellItemScratch) {
                                     const OverviewItem& item = cache.items[itemIdx];
                                     const auto& child = record.directChildren[itemIdx];
                                     if (item.subOverlayCount > 0) {
                                         drawOverviewStaticItem(walk, child.get(), cellCanvas,
-                                                               *cellPc.canvas,
+                                                               cellPc,
                                                                cache.subOverlayScratch,
                                                                item.subOverlayStart,
                                                                item.subOverlayCount);
-                                    } else if (!child->dispatchDirect(cellCanvas, *cellPc.canvas)) {
+                                    } else if (!child->dispatchDirect(cellCanvas, cellPc)) {
                                         child->draw(cellCanvas);
                                     }
                                 }
-                            }
-                            overviewRasterizing = savedOverview;
-                            walk.collect = savedCollect;
-                            walk.scissored = savedScissored;
-                            walk.canvas = savedCanvas;
+                            });
+                            overviewRasterizing = false;
                             sk_sp<SkImage> img = peach_surface_snapshot::take(std::move(surface));
                             if (img) {
                                 const double actualBytes = std::max(
@@ -2286,8 +2301,13 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                 visibleSubBounds.join(ov.bounds);
             }
             auto& snap = cache.liveSnapshot;
-            const bool snapMatchesBoard = snap.image &&
-                    snap.subOverlayHash == cache.boardSubOverlayHash;
+            // only the live snapshot depends on channels appearing or disappearing.
+            // individual video frames keep reusing the same snapshot during motion.
+            uint64_t snapshotKey = cache.boardSubOverlayHash;
+#ifndef PEACH_STANDALONE_CORE
+            snapshotKey = overviewFnvMix(snapshotKey, peach_image::live_frames().channel_epoch());
+#endif
+            const bool snapMatchesBoard = snap.image && snap.key == snapshotKey;
             // Warm the full-board live sub-overlay snapshot while idle at Fit/overview
             // (only for the full board when runs == 1, never overwriting with a partial run).
             if (!inMotion && cache.runs.size() == 1 && visibleSubCount >= 48 &&
@@ -2318,31 +2338,21 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                             snapCanvas->scale(static_cast<float>(snapScale),
                                               static_cast<float>(snapScale));
                             snapCanvas->translate(-run.bounds.left(), -run.bounds.top());
-                            SkCanvas* savedCanvas = walk.canvas;
-                            const bool savedScissored = walk.scissored;
-                            const bool savedCollect = walk.collect;
-                            walk.canvas = snapCanvas;
-                            walk.scissored = false;
-                            walk.collect = false;
-                            {
-                                peach_recorded::PooledProgramCanvas snapPc(snapCanvas);
+                            rasterize(snapCanvas, [&](auto& snapPc) {
                                 for (uint32_t o = run.subOverlayStart; o < run.subOverlayEnd; ++o) {
                                     const auto& ov = cache.subOverlayScratch[o];
                                     peach_recorded::ProgramCanvas::TranslateScope ts(
-                                            *snapPc.canvas, ov.ox, ov.oy);
+                                            snapPc, ov.ox, ov.oy);
                                     const double savedTx = walk.retainedTx;
                                     const double savedTy = walk.retainedTy;
                                     walk.retainedTx += ov.ox + ov.dtx;
                                     walk.retainedTy += ov.oy + ov.dty;
-                                    if (!ov.drawable->dispatchDirect(snapCanvas, *snapPc.canvas))
+                                    if (!ov.drawable->dispatchDirect(snapCanvas, snapPc))
                                         ov.drawable->draw(snapCanvas);
                                     walk.retainedTx = savedTx;
                                     walk.retainedTy = savedTy;
                                 }
-                            }
-                            walk.collect = savedCollect;
-                            walk.scissored = savedScissored;
-                            walk.canvas = savedCanvas;
+                            });
                             sk_sp<SkImage> snapImg =
                                     peach_surface_snapshot::take(std::move(snapSurf));
                             if (snapImg) {
@@ -2356,7 +2366,7 @@ bool drawDirectChildrenOverview(Walk& walk, SkCanvas* target, peach_recorded::Pr
                                         static_cast<float>(snapW / snapScale),
                                         static_cast<float>(snapH / snapScale));
                                 snap.rasterScale = snapScale;
-                                snap.subOverlayHash = cache.boardSubOverlayHash;
+                                snap.key = snapshotKey;
                                 snap.runIdx = runIdx;
                                 snap.bytes = actualBytes;
                                 snap.capturedMs = walk.frameMs;

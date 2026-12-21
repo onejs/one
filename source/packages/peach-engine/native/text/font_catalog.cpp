@@ -69,6 +69,7 @@ constexpr double kRequested[] = {-0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62
 
 // CoreText's weight trait for an OS/2 weight class or wght coordinate
 double coreTextWeight(double weight) {
+  if (!std::isfinite(weight)) return 0;
   static constexpr double kStops[][2] = {{100, -0.6}, {200, -0.4}, {300, -0.23}, {400, 0}, {500, 0.2},
       {600, 0.3}, {700, 0.4}, {800, 0.6}, {900, 0.8}, {1000, 1}};
   if (weight <= kStops[0][0]) return kStops[0][1];
@@ -117,14 +118,15 @@ bool FontCatalog::add(sk_sp<SkTypeface> typeface, std::string_view family) {
     const uint16_t axesOffset = u16(&fvar[4]), axisCount = u16(&fvar[8]), axisSize = u16(&fvar[10]);
     const uint16_t instanceCount = u16(&fvar[12]), instanceSize = u16(&fvar[14]);
     const auto fixed = [&](size_t at) { return static_cast<float>(static_cast<int32_t>(u32(&fvar[at])) / 65536.0); };
-    for (uint16_t i = 0; i < axisCount; ++i) {
+    for (uint16_t i = 0; axisSize >= 20 && i < axisCount; ++i) {
       const size_t at = axesOffset + size_t(i) * axisSize;
       if (at + 20 > fvar.size()) break;
       face.axes.push_back({u32(&fvar[at]), fixed(at + 4), fixed(at + 8), fixed(at + 12)});
     }
     const size_t instances = axesOffset + size_t(axisCount) * axisSize;
-    const bool named = instanceSize >= axisCount * 4 + 6;
-    for (uint16_t i = 0; face.axes.size() == axisCount && i < instanceCount; ++i) {
+    const size_t minInstanceSize = 4 + size_t(axisCount) * 4;
+    const bool named = instanceSize >= minInstanceSize + 2;
+    for (uint16_t i = 0; face.axes.size() == axisCount && instanceSize >= minInstanceSize && i < instanceCount; ++i) {
       const size_t at = instances + size_t(i) * instanceSize;
       if (at + instanceSize > fvar.size()) break;
       Candidate candidate;
@@ -159,7 +161,8 @@ bool FontCatalog::add(sk_sp<SkTypeface> typeface, std::string_view family) {
 
 const FontCatalog::Face* FontCatalog::systemFace() const {
   for (const auto& face : faces_)
-    if (face.family == "SF Pro" && !face.candidates.front().italic) return &face;
+    if (face.family == "SF Pro" && !face.candidates.empty() && !face.candidates.front().italic)
+      return &face;
   return faces_.empty() ? nullptr : &faces_.front();
 }
 
@@ -182,7 +185,7 @@ FontSelection FontCatalog::select(std::string_view family, int weight, bool ital
   if (family.empty() || family == "System" || folded == "system-ui") wanted = system->family;
   // the system face ships smcp, tnum and pnum in its companion, same outlines and cmap
   // (scripts/build/sf-pro-font.py --extras)
-  if (wanted == "SF Pro")
+  if (wanted == "SF Pro" && features)
     for (size_t f = 0; f < featureCount; ++f)
       if (features[f] == SkSetFourByteTag('s', 'm', 'c', 'p') || features[f] == SkSetFourByteTag('t', 'n', 'u', 'm') ||
           features[f] == SkSetFourByteTag('p', 'n', 'u', 'm')) {
@@ -205,7 +208,9 @@ FontSelection FontCatalog::select(std::string_view family, int weight, bool ital
         break;
       }
   if (faces.empty()) faces = members(system->family);
-  const double requested = kRequested[std::clamp((weight + 50) / 100 - 1, 0, 8)];
+  if (faces.empty()) return selection;
+  const int clampedWeight = std::clamp(weight, 100, 900);
+  const double requested = kRequested[std::clamp((clampedWeight + 50) / 100 - 1, 0, 8)];
   const Face* chosen = nullptr;
   const Candidate* best = nullptr;
   double closest = INFINITY;
@@ -220,13 +225,14 @@ FontSelection FontCatalog::select(std::string_view family, int weight, bool ital
     }
   if (!best) {
     chosen = faces.front();
+    if (chosen->candidates.empty()) return selection;
     best = &chosen->candidates.front();
   }
   selection.alias = chosen->alias;
   selection.sfPro = chosen->family == "SF Pro" || chosen->family == "SF Pro Variant";
   selection.italic = best->italic;
   selection.weight = weight;
-  for (size_t a = 0; a < best->coordinates.size(); ++a)
+  for (size_t a = 0; a < best->coordinates.size() && a < chosen->axes.size(); ++a)
     selection.coordinates.push_back({chosen->axes[a].tag, best->coordinates[a]});
   auto set = [&](uint32_t tag, float value) {
     for (auto& coordinate : selection.coordinates)
@@ -237,9 +243,18 @@ FontSelection FontCatalog::select(std::string_view family, int weight, bool ital
     selection.coordinates.push_back({tag, value});
   };
   // CoreText's automatic optical size follows the point size within the axis
-  for (const auto& axis : chosen->axes)
-    if (axis.tag == kOpsz) set(kOpsz, std::clamp(static_cast<float>(size), axis.min, axis.max));
-  for (size_t i = 0; i < axisCount; ++i) set(axes[i].tag, static_cast<float>(axes[i].value));
+  if (std::isfinite(size)) {
+    for (const auto& axis : chosen->axes) {
+      if (axis.tag == kOpsz) {
+        const float lo = std::min(axis.min, axis.max), hi = std::max(axis.min, axis.max);
+        set(kOpsz, std::clamp(static_cast<float>(size), lo, hi));
+      }
+    }
+  }
+  if (axes) {
+    for (size_t i = 0; i < axisCount; ++i)
+      if (std::isfinite(axes[i].value)) set(axes[i].tag, static_cast<float>(axes[i].value));
+  }
   return selection;
 }
 

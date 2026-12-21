@@ -16,7 +16,9 @@ double stiffnessForDuration(double x0, const Config& c, double v0) {
     const double x = (x0 + (v0 + x0 * w) * t) * std::exp(-w * t);
     const double v = (x0 + (v0 + x0 * w) * t) * std::exp(-w * t) * -w +
                      (v0 + x0 * w) * std::exp(-w * t);
-    return energy(x, v, stiffness, c.mass) / energy(x0, v0, stiffness, c.mass) - c.energyThreshold;
+    const double e0 = energy(x0, v0, stiffness, c.mass);
+    if (e0 <= 0) return -c.energyThreshold;
+    return energy(x, v, stiffness, c.mass) / e0 - c.energyThreshold;
   };
   double min = std::numeric_limits<double>::epsilon(), max = 8000;
   const double direction = fraction(max) >= fraction(min) ? 1 : -1;
@@ -77,7 +79,7 @@ void Animation::start(double value, double now, std::shared_ptr<Animation> old, 
     if (twice) {
       zeta = old->zeta; omega0 = old->omega0; omega1 = old->omega1;
     } else {
-      if (config.useDuration) config.stiffness = stiffnessForDuration(x0, config, velocity);
+      if (!skip && config.useDuration) config.stiffness = stiffnessForDuration(x0, config, velocity);
       zeta = skip ? 0 : config.useDuration ? config.dampingRatio :
           config.damping / (2 * std::sqrt(config.stiffness * config.mass));
       omega0 = skip ? 0 : std::sqrt(config.stiffness / config.mass);
@@ -106,12 +108,14 @@ void Animation::start(double value, double now, std::shared_ptr<Animation> old, 
     while (index + 1 < children.size() && children[index]->config.reduceMotion) ++index;
     children[index]->start(value, now, old ? old : children.back());
   } else if (config.kind == Repeat) {
+    if (children.empty()) { finished = true; return; }
     startValue = value;
     reps = 0;
     if (config.reduceMotion && config.reverse && (config.repetitions <= 0 || std::fmod(config.repetitions, 2) == 0)) finished = true;
     else children[0]->start(value, now, old, config.reduceMotion);
   } else if (config.kind == Clamp) {
-    const auto before = old && old->config.kind == Clamp ? old->children[0] : nullptr;
+    if (children.empty()) { finished = true; return; }
+    const auto before = old && old->config.kind == Clamp && !old->children.empty() ? old->children[0] : nullptr;
     children[0]->start(before && before->current ? before->current : value, now, before);
   }
 }
@@ -133,7 +137,7 @@ bool Animation::frame(double now) {
     const double dt = std::min(std::max(now - lastTimestamp, 0.), 64.);
     lastTimestamp = now;
     const double t = dt / 1000, v0 = velocity, x0 = current - c.to;
-    if (zeta < 1) {
+    if (zeta < 1 && omega1 > 0) {
       const double sin1 = std::sin(omega1 * t), cos1 = std::cos(omega1 * t);
       const double envelope = std::exp(-zeta * omega0 * t);
       const double frag = envelope * (sin1 * ((v0 + zeta * omega0 * x0) / omega1) + x0 * cos1);
@@ -168,6 +172,7 @@ bool Animation::frame(double now) {
       finished = std::abs(v) < 1;
     }
   } else if (c.kind == Delay) {
+    if (children.empty()) return finished = true;
     if (now - startTimestamp >= c.delay || c.reduceMotion) {
       if (!started) { children[0]->start(current, now, previous, c.reduceMotion); previous.reset(); started = true; }
       finished = children[0]->frame(now);
@@ -178,6 +183,7 @@ bool Animation::frame(double now) {
       if (done) previous.reset();
     }
   } else if (c.kind == Sequence) {
+    if (index >= children.size()) return finished = true;
     const auto& child = children[index];
     const bool done = child->frame(now);
     current = child->current;
@@ -188,6 +194,7 @@ bool Animation::frame(double now) {
       else finished = true;
     }
   } else if (c.kind == Repeat) {
+    if (children.empty()) return finished = true;
     const auto& child = children[0];
     const bool done = child->frame(now);
     current = child->current;
@@ -199,6 +206,7 @@ bool Animation::frame(double now) {
       child->start(from, now, child->previous);
     }
   } else if (c.kind == Clamp) {
+    if (children.empty()) return finished = true;
     finished = children[0]->frame(now);
     const double value = children[0]->current;
     current = c.maximum < value ? c.maximum : c.minimum > value ? c.minimum : value;

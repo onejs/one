@@ -288,6 +288,7 @@ class Tree {
  public:
   virtual ~Tree() = default;
   virtual bool placing() const = 0;
+  virtual bool skipInMeasure(int32_t) const { return false; }
   virtual bool rightToLeft(int32_t node) = 0;
   virtual int32_t childCount(int32_t node) = 0;
   virtual int32_t child(int32_t node, int32_t index) = 0;

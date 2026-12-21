@@ -58,6 +58,17 @@ int peach_box_shadow(SkCanvas* canvas, float r, float g, float b, float a, SkMas
 void peach_box_clip_padding(SkCanvas* canvas, double x, double y, double w, double h,
                             double tl, double tr, double br, double bl, double squircle,
                             double topBW, double rightBW, double bottomBW, double leftBW);
+void peach_box_clip_difference(SkCanvas* canvas, double x, double y, double w, double h,
+                               double tl, double tr, double br, double bl, double squircle);
+void peach_box_cached_outer_shadow(SkCanvas* canvas, float r, float g, float b, float a,
+                                   double squircle, double sigma, double sx, double sy, double sw,
+                                   double sh, double stl, double str, double sbr, double sbl,
+                                   const SkPixmap* composite, int motion, double divisor);
+void peach_box_cached_outer_shadow_elliptical(SkCanvas* canvas, float r, float g, float b, float a,
+                                              double sigma, double sx, double sy, double sw,
+                                              double sh, double rxtl, double rxtr, double rxbr,
+                                              double rxbl, double rytl, double rytr, double rybr,
+                                              double rybl, int motion, double strokeWidth = 0);
 }
 
 namespace peach_glass {
@@ -385,7 +396,7 @@ inline SkRRect rrectRadii(double x, double y, double w, double h, const double r
 // the geometric mean of the two scales with the shape stretched to match, so
 // the blur stays uniform
 inline void drawShadow(SkCanvas* canvas, double x, double y, double w, double h,
-                       const double* v, double squircle) {
+                       const double* v, double squircle, int motion = 0) {
     const double* radius = v;
     const double offsetY = v[6];
     const double spreadX = v[7];
@@ -400,6 +411,16 @@ inline void drawShadow(SkCanvas* canvas, double x, double y, double w, double h,
         double r[4];
         for (int i = 0; i < 4; i++)
             r[i] = jsMax(0, jsMin(jsMin(shadowW, shadowH) / 2, radius[i] + jsMax(spreadX, spreadY)));
+        if (v[5] > 0) {
+            canvas->save();
+            peach_box_clip_difference(canvas, x, y, w, h, radius[0], radius[1], radius[2],
+                                      radius[3], squircle);
+            peach_box_cached_outer_shadow(canvas, 0, 0, 0, static_cast<float>(v[4]), squircle,
+                                          v[5], x - spreadX, y + offsetY - spreadY, shadowW,
+                                          shadowH, r[0], r[1], r[2], r[3], nullptr, motion, 0);
+            canvas->restore();
+            return;
+        }
         const sk_sp<SkMaskFilter> blur =
                 SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, static_cast<float>(v[5]), true);
         peach_box_shadow(canvas, 0, 0, 0, static_cast<float>(v[4]), blur.get(), 1, squircle, 1,
@@ -448,9 +469,16 @@ inline void drawShadow(SkCanvas* canvas, double x, double y, double w, double h,
             rx[i] = jsMax(0, jsMin(shadowW / 2, (radius[i] + spreadX) * kx));
             ry[i] = jsMax(0, jsMin(shadowH / 2, (radius[i] + spreadY) * ky));
         }
-        canvas->drawRRect(rrectRadii((x - spreadX) * kx, (y + offsetY - spreadY) * ky, shadowW,
-                                     shadowH, rx, ry),
-                          paint);
+        if (v[5] > 0 && (v[9] == 0 || (kx == 1 && ky == 1))) {
+            peach_box_cached_outer_shadow_elliptical(
+                    canvas, 0, 0, 0, static_cast<float>(v[4]), v[5], (x - spreadX) * kx,
+                    (y + offsetY - spreadY) * ky, shadowW, shadowH, rx[0], rx[1], rx[2], rx[3],
+                    ry[0], ry[1], ry[2], ry[3], motion, v[9]);
+        } else {
+            canvas->drawRRect(rrectRadii((x - spreadX) * kx, (y + offsetY - spreadY) * ky, shadowW,
+                                         shadowH, rx, ry),
+                              paint);
+        }
     }
     canvas->restore();
 }
@@ -2972,6 +3000,39 @@ public:
         return found != owner->second.entries.end() && found->second.snapshot != snapshot;
     }
 
+    // a padded backdrop entry covering a slightly moving/stretching glass on the same texel grid
+    bool paddedRect(double surface, const std::string& key, int64_t tag, double f,
+                    double x0, double y0, double x1, double y1,
+                    double& outX0, double& outY0, double& outX1, double& outY1) const {
+        auto owner = surfaces_.find(surface);
+        if (owner == surfaces_.end()) return false;
+        auto found = owner->second.entries.find(key);
+        if (found == owner->second.entries.end()) return false;
+        const Entry& entry = found->second;
+        if (entry.ownerTag != tag || entry.padF != f || !(entry.padF > 0)) return false;
+        if (entry.padX0 > x0 || entry.padY0 > y0 || entry.padX1 < x1 || entry.padY1 < y1)
+            return false;
+        outX0 = entry.padX0;
+        outY0 = entry.padY0;
+        outX1 = entry.padX1;
+        outY1 = entry.padY1;
+        return true;
+    }
+
+    void setPaddedRect(double surface, const std::string& key, double f,
+                       double x0, double y0, double x1, double y1) {
+        auto owner = surfaces_.find(surface);
+        if (owner == surfaces_.end()) return;
+        auto found = owner->second.entries.find(key);
+        if (found == owner->second.entries.end()) return;
+        Entry& entry = found->second;
+        entry.padF = f;
+        entry.padX0 = x0;
+        entry.padY0 = y0;
+        entry.padX1 = x1;
+        entry.padY1 = y1;
+    }
+
     // an entry no damage reached since its image was proven, which replays
     // without reading its source again
     bool clean(double surface, const std::string& key, const std::string& snapshot,
@@ -3202,6 +3263,11 @@ private:
         int cropY = 0;
         int cropW = 0;
         int cropH = 0;
+        double padX0 = 0;
+        double padY0 = 0;
+        double padX1 = 0;
+        double padY1 = 0;
+        double padF = 0;
         bool portal = false;
         bool layered = false;
         uint64_t used = 0;

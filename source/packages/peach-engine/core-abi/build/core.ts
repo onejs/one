@@ -53,7 +53,8 @@ export async function coreModule(input: {
   compiler: string
   identity: [compilerVersion: string, skiaKey: string, sdkSettings: string]
   skia?: NativeSkiaInputs
-  portablePrefixes?: readonly [string, string][]
+  builderHome: string
+  sdkPath: string
   requests: { source: string; label: string; args: string[] }[]
   run: (command: string, args: string[]) => Promise<void>
 }) {
@@ -75,13 +76,11 @@ export async function coreModule(input: {
     if (realRepo !== repo) placed = replacePathPrefix(placed, realRepo, root)
     return placed
   }
-  const neutralize = (text: string) => {
-    let value = place(text, '<out>', '<repo>')
-    for (const [from, to] of input.portablePrefixes ?? []) {
-      value = replacePathPrefix(value, from, to)
-    }
-    return value
-  }
+  const normalizeSdk = (text: string) => replacePathPrefix(text, input.sdkPath, '<sdk>')
+  const neutralize = (text: string) =>
+    normalizeSdk(
+      replacePathPrefix(place(text, '<out>', '<repo>'), input.builderHome, '<builders>'),
+    )
   const neutral = new Map(
     input.requests.map((request) => [
       request.label,
@@ -190,8 +189,8 @@ export async function coreModule(input: {
       function saveReceipt(label: string) {
         const object = join(directory, label + '.o')
         const stamp = receipt(directory, label, Boolean(skia))
-        if (skia)
-          writeFileSync(object + '.d', normalizeSkia(readFileSync(object + '.d', 'utf8')))
+        const depfile = object + '.d'
+        writeFileSync(depfile, normalizeSdk(normalizeSkia(readFileSync(depfile, 'utf8'))))
         if (stamp) writeFileSync(object + '.inputs', stamp)
       }
       const candidates = previousSiblings.slice(0, 8)

@@ -141,6 +141,67 @@ class ZoomTransitionsAlignmentViewRepository {
   }
 }
 
+@objcMembers public final class PeachZoomMarker: NSObject {
+  @objc(sourceViewForIdentifier:)
+  public static func sourceView(forIdentifier identifier: String) -> UIView? {
+    OneZoomManager.shared.sourceRepository.getSource(identifier: identifier)?.view
+  }
+
+  private let detectsAlignment: Bool
+  private weak var view: UIView?
+  fileprivate private(set) var identifier = ""
+  private var alignment: CGRect?
+  private var animateAspectRatioChange = false
+
+  public init(detectsAlignment: Bool) {
+    self.detectsAlignment = detectsAlignment
+  }
+
+  @objc(configureWithIdentifier:alignment:animateAspectRatioChange:)
+  public func configure(identifier nextIdentifier: String, alignment: NSValue?, animateAspectRatioChange: Bool) {
+    if detectsAlignment && !identifier.isEmpty && identifier != nextIdentifier { return }
+    if identifier != nextIdentifier { unregister() }
+    identifier = nextIdentifier
+    self.alignment = alignment?.cgRectValue
+    self.animateAspectRatioChange = animateAspectRatioChange
+    register()
+  }
+
+  public func setContent(_ child: UIView?) {
+    guard child !== view else { return }
+    unregister()
+    view = child
+    register()
+  }
+
+  private func register() {
+    guard let view, !identifier.isEmpty else { return }
+    let manager = OneZoomManager.shared
+    if detectsAlignment {
+      manager.alignmentViewRepository.addIfNotExists(identifier: identifier, alignmentView: view)
+    } else {
+      let repository = manager.sourceRepository
+      if let current = repository.getSource(identifier: identifier), current.view === view {
+        current.alignment = alignment
+        current.animateAspectRatioChange = animateAspectRatioChange
+      } else {
+        repository.registerSource(identifier: identifier, source: SourceInfo(
+          view: view, alignment: alignment, animateAspectRatioChange: animateAspectRatioChange))
+      }
+    }
+  }
+
+  private func unregister() {
+    guard let view, !identifier.isEmpty else { return }
+    let manager = OneZoomManager.shared
+    if detectsAlignment {
+      manager.alignmentViewRepository.removeIfSame(identifier: identifier, alignmentView: view)
+    } else {
+      manager.sourceRepository.unregisterSource(identifier: identifier, view: view)
+    }
+  }
+}
+
 // MARK: - swiftui sources
 
 // uikit zooms from a view, so a swiftui matchedTransitionSource also stands as the
@@ -171,32 +232,22 @@ private struct OneRouterZoomSource: ViewModifier {
 private struct OneZoomSourceMarker: UIViewRepresentable {
   let identifier: String
 
-  final class Coordinator {
-    var identifier = ""
-  }
-
-  func makeCoordinator() -> Coordinator { Coordinator() }
+  func makeCoordinator() -> PeachZoomMarker { PeachZoomMarker(detectsAlignment: false) }
 
   func makeUIView(context: Context) -> UIView {
     let view = UIView()
     view.isUserInteractionEnabled = false
+    context.coordinator.setContent(view)
     return view
   }
 
   func updateUIView(_ view: UIView, context: Context) {
-    let coordinator = context.coordinator
-    guard coordinator.identifier != identifier else { return }
-    let repository = OneZoomManager.shared.sourceRepository
-    repository.unregisterSource(identifier: coordinator.identifier, view: view)
-    coordinator.identifier = identifier
-    repository.registerSource(
-      identifier: identifier,
-      source: SourceInfo(view: view, alignment: nil, animateAspectRatioChange: false))
+    guard context.coordinator.identifier != identifier else { return }
+    context.coordinator.configure(identifier: identifier, alignment: nil, animateAspectRatioChange: false)
   }
 
-  static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
-    OneZoomManager.shared.sourceRepository.unregisterSource(
-      identifier: coordinator.identifier, view: view)
+  static func dismantleUIView(_ view: UIView, coordinator: PeachZoomMarker) {
+    coordinator.setContent(nil)
   }
 }
 

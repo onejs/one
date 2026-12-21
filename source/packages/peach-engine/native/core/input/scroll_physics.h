@@ -239,6 +239,8 @@ class PanTranslation {
     held_ = false;
     gated_ = gated;
   }
+  // keep sampling velocity after slop, but defer begin-drag until the window releases the pan.
+  bool waiting() const { return held_; }
   double step(const ScrollPersonality& scroll, double pointer_delta, double slop, bool began);
 
  private:

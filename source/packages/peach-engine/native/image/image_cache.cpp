@@ -853,7 +853,7 @@ std::vector<int> ImageCache::take_detached() {
 }
 
 bool ImageCache::over() const {
-  return count() > kMaxEntries || bytes_ > kPixelBudget;
+  return count() > kMaxEntries || bytes_ > pixel_budget_;
 }
 
 bool ImageCache::reached_holder(int id, bool with_image, uint32_t token) {
@@ -1044,7 +1044,7 @@ int ImageCache::evict_step(const std::function<bool(int)>& visible) {
     case 4: {
       const int id = job_list_[job_at_++];
       job_phase_ = 3;
-      if (bytes_ > kPixelBudget && keys_[id].in_pending) return emit(kOpDropPending, id);
+      if (bytes_ > pixel_budget_ && keys_[id].in_pending) return emit(kOpDropPending, id);
       return evict_step(visible);
     }
   }

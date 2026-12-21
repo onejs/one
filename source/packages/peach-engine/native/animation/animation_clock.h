@@ -132,6 +132,7 @@ void bindDisplayClockMemory(DisplayClockMemory memory);
 bool boundFrameSnapshot(uint64_t& frame_number, double& display_time_ms);
 void setHeadlessHostClock(bool active);
 bool headlessHostClock();
+bool zeroMotion();
 void setLockstepClock(bool active, double epoch_ms);
 void setSteppedFrameClock(bool stepped, double host_ms);
 
@@ -154,6 +155,7 @@ inline double presentationTime(double epoch) {
 void awaitCoalescedInput(bool (*has_input)(void*), void* ctx);
 void awaitUiInput(uint64_t frameNumber);
 void releaseUiInput(uint64_t frameNumber);
+void signalProducerProgress();
 double frameTimeOriginMs(double host_origin_ms);
 double pageEventFrameTimeMs(double page_time_ms, double page_origin_ms);
 double inputEventTimeMs();

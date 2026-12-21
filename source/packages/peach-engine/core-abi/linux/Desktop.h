@@ -99,6 +99,7 @@ class Desktop {
   }
   bool configureShader(peach_node node, const char* source, double size);
   void configureIFrame(peach_node node, const std::string& html, const std::string& title);
+  void configureWebView(peach_node node, Controls::WebPage page);
   void skinRipple(const char* source, double duration);
   void shaderUniforms(peach_node node, std::span<const uint8_t> data);
   void canvasFrame(peach_node node, uint32_t width, uint32_t height, uint32_t stride,
@@ -145,6 +146,7 @@ class Desktop {
   Controls controls;
 
  private:
+  bool softwareDevice();
   bool mount();
   void queueWindowUpdate();
   void updateWindow();

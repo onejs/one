@@ -305,6 +305,16 @@ void peach_box_cached_outer_shadow(SkCanvas* canvas, float r, float g, float b, 
                                    double sh, double stl, double str, double sbr, double sbl,
                                    const SkPixmap* composite = nullptr, int motion = 0,
                                    double divisor = 0);
+int peach_box_cached_inset_shadow(SkCanvas* canvas, float r, float g, float b, float a,
+                                  double sigma, double squircle, double x, double y, double w,
+                                  double h, double tl, double tr, double br, double bl,
+                                  const double* widths, double offsetX, double offsetY,
+                                  double spread, int motion = 0);
+void peach_box_cached_blurred_border(SkCanvas* canvas, float r, float g, float b, float a,
+                                     double sigma, double squircle, double borderWidth,
+                                     double x, double y, double w, double h,
+                                     double tl, double tr, double br, double bl, int motion = 0,
+                                     int borderImage = 0, double dpr = 1);
 void peach_box_outline(SkCanvas* canvas, float r, float g, float b, float a, double x, double y,
                        double w, double h, double width, double offset, double tl, double tr,
                        double br, double bl, double squircle, int style);
@@ -960,6 +970,7 @@ struct PictureRecord {
     double wireRevision = -1, ckVersion = -1, deviceScale = -1, paintWidth = -1, paintHeight = -1;
     bool live = false;
     bool contentsOnly = false;
+    bool inlineTextRaster = false;
     double boxWidth = 0, boxHeight = 0;
     sk_sp<SkPicture> picture;
     double fontGeneration = -1;
@@ -1386,12 +1397,6 @@ struct ExtentParameterKey {
     }
 };
 // the newest own generation among a node's ancestors
-struct AncestorGenEntry {
-    uint64_t epoch = 0;
-    double clock = -1;
-    double value = 0;
-};
-extern std::vector<AncestorGenEntry> ancestorGenCache;
 double ancestorGeneration(int slot);
 ExtentParameterKey extentParameterKey(int slot, double w, double h,
                                       const ExtentParameterKey& previous,
@@ -1567,6 +1572,9 @@ struct CssBlendBackdrop {
     ~CssBlendBackdrop() { cssBlendBackdrop = enclosing; }
 };
 void eraseBackdropStreaksForPrefix(const std::string& prefix);
+bool canFuseBlendedBackdropBlur(const Walk& walk, int slot);
+bool paintBlendedBackdropBlur(Walk& walk, int slot, double x, double y, double w, double h,
+                              const double* radii, double shape, bool antialias, bool caRounded);
 void paintMaterial(Walk& walk, int slot, double x, double y, double w, double h,
                    FilterRecord* foreground = nullptr);
 uint32_t paintUIMaterial(SkCanvas* canvas, SkSurface* surface, int damageId, double dpr,
@@ -2190,8 +2198,8 @@ peach_glass::Key glassKey(const Walk& walk, int slot, double x, double y, double
 sk_sp<SkImageFilter> contentShadowFilter(int slot, double& reach);
 constexpr double kLittleGlowReach = 4;
 const SkGradient& littleGlowProfile();
-// canvas rim shadow masks kept, one per artboard size (walk_shadows_borders.cpp)
-constexpr size_t kRimShadowImages = 8;
+// bound the overview warm list and lookups even for tiny rim masks.
+constexpr size_t kRimShadowImages = 64;
 void paintShadows(SkCanvas* canvas, int damageId, int slot, int kind, double x, double y, double w,
                   double h, const double* radii, double opacity, double rootScale,
                   double motionMs = -1, bool glass = false);
@@ -2557,6 +2565,11 @@ bool coversClip(const Walk& walk, int slot, double x, double y, double pathGen);
 bool holdsProjection(int slot);
 int findRetainedKey(const Walk& walk, int slot, double parentX, double parentY, double pathGen,
                     double key[kRetainedKeys]);
+inline SkRect picturePaintBounds(int slot, const SkRect& cull, double w, double h) {
+    if (!cull.isEmpty() && peach_style_store::visualResizeMode(slot) == PEACH_ENUM_resizeMode_stretch)
+        return SkRect::MakeWH(w, h);
+    return cull;
+}
 bool paintLeaf(Walk& walk, int slot, int kind, double x, double y, double w, double h);
 void clearHostOverflowClipMemo();
 sk_sp<SkRuntimeEffect> uikitGlassEffect(int index);

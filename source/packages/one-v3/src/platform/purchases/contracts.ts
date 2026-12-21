@@ -5,6 +5,12 @@ export type PurchaseProductType =
   | 'autoRenewable'
   | 'other'
 
+// Play has no consumable flag, so on Android the app says which purchases to consume;
+// StoreKit knows each product's type and ignores it
+export interface PurchaseFinishOptions {
+  consume?: boolean
+}
+
 export interface PurchaseProduct {
   id: string
   type: PurchaseProductType

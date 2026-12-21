@@ -65,3 +65,10 @@ export type {
   VirtualListProps,
 } from './virtualListTypes'
 export type { ElementProps } from './parts'
+export { WebView } from '../platform/WebView'
+export type {
+  WebViewHandle,
+  WebViewNavigation,
+  WebViewProps,
+  WebViewSource,
+} from '../platform/webViewTypes'

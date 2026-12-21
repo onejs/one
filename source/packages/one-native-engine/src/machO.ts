@@ -57,23 +57,33 @@ export function nativeRuntimeTemplate(source: Buffer): Buffer {
   return binary
 }
 
-export function extractCompiledProgram(binary: Buffer): Buffer {
+// bun splits a payload that holds compiled code into back-to-back data, code and data segments
+export function compiledProgramRange(binary: Buffer) {
+  let range: { address: number; offset: number; size: number } | undefined
   for (const { type, offset, size } of commands(binary)) {
     if (type !== 0x19) continue
     if (size < 72) throw new Error('Mach-O segment is truncated')
     if (!name(binary, offset + 8, offset + 24).startsWith('__BUN')) continue
-    const count = binary.readUInt32LE(offset + 64)
-    if (72 + count * 80 > size)
-      throw new Error('Mach-O sections exceed their segment command')
-    for (let section = 0; section < count; section++) {
-      const at = offset + 72 + 80 * section
-      if (!name(binary, at, at + 16).startsWith('__bun')) continue
-      const length = binary.readBigUInt64LE(at + 40)
-      const start = binary.readUInt32LE(at + 48)
-      if (BigInt(start) + length > BigInt(binary.length))
-        throw new Error('Bun program exceeds the image')
-      return Buffer.from(binary.subarray(start, start + Number(length)))
-    }
+    if (binary.readUInt32LE(offset + 64) !== 1 || size < 152)
+      throw new Error('Bun payload segment needs one section')
+    const address = Number(binary.readBigUInt64LE(offset + 104))
+    const length = Number(binary.readBigUInt64LE(offset + 112))
+    const start = binary.readUInt32LE(offset + 120)
+    if (!range) range = { address, offset: start, size: length }
+    else if (
+      start !== range.offset + range.size ||
+      address !== range.address + range.size
+    )
+      throw new Error('Bun payload parts are not contiguous')
+    else range.size += length
   }
-  throw new Error('Mach-O image has no Bun compiled program')
+  if (!range) throw new Error('Mach-O image has no Bun compiled program')
+  if (range.offset + range.size > binary.length)
+    throw new Error('Bun program exceeds the image')
+  return range
+}
+
+export function extractCompiledProgram(binary: Buffer): Buffer {
+  const { offset, size } = compiledProgramRange(binary)
+  return Buffer.from(binary.subarray(offset, offset + size))
 }

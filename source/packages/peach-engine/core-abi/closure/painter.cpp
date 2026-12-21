@@ -967,9 +967,22 @@ extern "C" void peach_scene_child_order_changed(int slot);
 
 void painterStackingParent(int slot, int previous, int parent) {
   auto& members = peach_paint::cssStackingMembers;
-  if (previous >= 0) std::erase(members[previous], slot);
+  static std::vector<uint32_t> memberPos;
+  if (previous >= 0 && size_t(slot) < memberPos.size()) {
+    if (const uint32_t entry = memberPos[slot]; entry != 0) {
+      auto& list = members[previous];
+      const size_t idx = entry - 1;
+      const int last = list.back();
+      list[idx] = last;
+      memberPos[last] = entry;
+      list.pop_back();
+      memberPos[slot] = 0;
+    }
+  }
   if (parent >= 0) {
     if (size_t(parent) >= members.size()) members.resize(size_t(parent) + 1);
+    if (size_t(slot) >= memberPos.size()) memberPos.resize(size_t(slot) + 1);
+    memberPos[slot] = static_cast<uint32_t>(members[parent].size() + 1);
     members[parent].push_back(slot);
   }
   if (previous >= 0) peach_scene_child_order_changed(previous);
@@ -2984,11 +2997,13 @@ peach_status painterFrame(peach_core* core, double time) {
     auto& built = core->painter->vectors[slot];
     const double width = geometry[peach_scene::kWidth], height = geometry[peach_scene::kHeight];
     const bool viewportClip = core->table->integers(slot)[peach_scene::kOverflowClipAxis] == peach_scene::ClipBoth;
-    if (built.revision != content.vectorRevision || built.width != width || built.height != height ||
+    const auto vecRev = content.vectorRevision();
+    if (built.revision != vecRev || built.width != width || built.height != height ||
         built.viewportClip != viewportClip) {
-      const auto picture = peachVectorPicture(content.vector.data(), content.vector.size(), width, height, viewportClip);
+      const auto& vec = content.vector();
+      const auto picture = peachVectorPicture(vec.data(), vec.size(), width, height, viewportClip);
       peach_scene_set_picture_contents(slot, peach::pointerLane(picture.get()));
-      built = {content.vectorRevision, width, height, viewportClip};
+      built = {vecRev, width, height, viewportClip};
     }
     core->table->integers(slot)[peach_scene::kPaintKind] = peach_scene::kKindPicture;
   }
@@ -3653,7 +3668,7 @@ bool transparentMountWrapper(peach_core* core, int slot) {
 }
 bool mountHasTransform(peach_core* core, int slot) {
   if (core->table->integers(slot)[peach_scene::kFlags] & peach_scene::kTransform) return true;
-  for (const auto& motion : core->cold[slot].motions)
+  for (const auto& motion : core->cold[slot].motions())
     if (motion.property <= PEACH_MOTION_ROTATE_Z) return true;
   return false;
 }

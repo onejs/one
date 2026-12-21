@@ -460,6 +460,22 @@ struct GraphiteImageCacheKeyHash {
     }
 };
 
+struct PixelSurfaceSlotKey {
+    uint64_t scope = 0;
+    uint32_t slot = 0;
+    bool mipmapped = false;
+
+    bool operator==(const PixelSurfaceSlotKey&) const = default;
+};
+
+struct PixelSurfaceSlotKeyHash {
+    size_t operator()(const PixelSurfaceSlotKey& key) const {
+        const size_t h1 = std::hash<uint64_t>{}(key.scope);
+        const size_t h2 = (static_cast<size_t>(key.slot) << 1) | static_cast<size_t>(key.mipmapped);
+        return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2));
+    }
+};
+
 class GraphiteImageProvider final : public skgpu::graphite::ImageProvider {
 public:
     explicit GraphiteImageProvider(GraphiteStatsCounters* counters) : fCounters(counters) {}
@@ -498,6 +514,16 @@ public:
         }
 
         ++fCounters->imageCacheUploads;
+        // each shared pixel surface slot holds one live revision at a time;
+        // drop any superseded revision immediately so recycled slots never pin old GPU textures.
+        if (key.source.scope) {
+            const PixelSurfaceSlotKey slotKey{key.source.scope, key.source.slot, key.mipmapped};
+            if (auto prev = fLatestSlotKey.find(slotKey);
+                prev != fLatestSlotKey.end() && prev->second != key) {
+                this->eraseKey(prev->second);
+            }
+            fLatestSlotKey[slotKey] = key;
+        }
         fImages.emplace(key, textureImage);
         fLru.push_front(key);
         fLruPos[key] = fLru.begin();
@@ -521,6 +547,7 @@ public:
         fImageBytes.clear();
         fLru.clear();
         fLruPos.clear();
+        fLatestSlotKey.clear();
         fCounters->imageCacheBytes = 0;
         fCounters->imageCacheEntries = 0;
     }
@@ -528,20 +555,32 @@ public:
 private:
     static constexpr size_t kMaxEntries = 1024;
 
+    void eraseKey(const GraphiteImageCacheKey& oldKey) {
+        if (auto pos = fLruPos.find(oldKey); pos != fLruPos.end()) {
+            fLru.erase(pos->second);
+            fLruPos.erase(pos);
+        }
+        if (auto bytes = fImageBytes.find(oldKey); bytes != fImageBytes.end()) {
+            fCounters->imageCacheBytes -= bytes->second;
+            fImageBytes.erase(bytes);
+        }
+        if (fImages.erase(oldKey) != 0) {
+            ++fCounters->imageCacheEvictions;
+        }
+        if (oldKey.source.scope) {
+            const PixelSurfaceSlotKey slotKey{oldKey.source.scope, oldKey.source.slot, oldKey.mipmapped};
+            if (auto it = fLatestSlotKey.find(slotKey);
+                it != fLatestSlotKey.end() && it->second == oldKey) {
+                fLatestSlotKey.erase(it);
+            }
+        }
+    }
+
     void trim() {
-        while (!fLru.empty() &&
+        while (fLru.size() > 1 &&
                (fLru.size() > kMaxEntries || fCounters->imageCacheBytes > fMaxBytes)) {
             const GraphiteImageCacheKey oldKey = fLru.back();
-            fLru.pop_back();
-            fLruPos.erase(oldKey);
-            const auto bytes = fImageBytes.find(oldKey);
-            if (bytes != fImageBytes.end()) {
-                fCounters->imageCacheBytes -= bytes->second;
-                fImageBytes.erase(bytes);
-            }
-            if (fImages.erase(oldKey) != 0) {
-                ++fCounters->imageCacheEvictions;
-            }
+            this->eraseKey(oldKey);
         }
         fCounters->imageCacheEntries = fImages.size();
     }
@@ -560,6 +599,8 @@ private:
     std::unordered_map<GraphiteImageCacheKey, std::list<GraphiteImageCacheKey>::iterator,
                        GraphiteImageCacheKeyHash>
             fLruPos;
+    std::unordered_map<PixelSurfaceSlotKey, GraphiteImageCacheKey, PixelSurfaceSlotKeyHash>
+            fLatestSlotKey;
 };
 
 static void appendJsonString(std::string& out, std::string_view text) {
@@ -625,11 +666,15 @@ static void appendResidencyPoolJson(
 // the device context the native frame (peach/frame/frame.cpp) submits through
 struct GraphiteDeviceContext;
 static GraphiteDeviceContext* gFrameDevice = nullptr;
+static bool gConstrainedMemory = false;
 
 struct GraphiteDeviceContext {
     static constexpr size_t kDefaultDeviceBudget = 256 * (1 << 20);
     static constexpr size_t kContextBudgetNumerator = 1;
     static constexpr size_t kBudgetDenominator = 2;
+    static constexpr size_t kConstrainedContextBudgetCap = 32 * (1 << 20);
+    static constexpr size_t kConstrainedRecorderBudgetCap = 48 * (1 << 20);
+    static constexpr size_t kConstrainedImageProviderCap = 32 * (1 << 20);
     wgpu::Device device;
     wgpu::Queue queue;
     std::unique_ptr<skgpu::graphite::Context> context;
@@ -638,6 +683,8 @@ struct GraphiteDeviceContext {
     GraphiteStatsCounters counters;
     GraphiteProfileMaxima profileMaxima;
     bool reuseGlassFields = false;
+    bool constrainedMemory = false;
+    size_t lastTotalBudgetBytes = kDefaultDeviceBudget;
     bool profileMeasurementActive = false;
     bool destroyed = false;
     bool recordingInFlight = false;
@@ -698,6 +745,21 @@ struct GraphiteDeviceContext {
 
     static size_t recorderBudgetFor(size_t totalBytes) {
         return totalBytes - contextBudgetFor(totalBytes);
+    }
+
+    static size_t effectiveContextBudgetFor(size_t totalBytes, bool constrained) {
+        const size_t base = contextBudgetFor(totalBytes);
+        return constrained ? std::min(base, kConstrainedContextBudgetCap) : base;
+    }
+
+    static size_t effectiveRecorderBudgetFor(size_t totalBytes, bool constrained) {
+        const size_t base = recorderBudgetFor(totalBytes);
+        return constrained ? std::min(base, kConstrainedRecorderBudgetCap) : base;
+    }
+
+    static size_t effectiveImageProviderBudgetFor(size_t totalBytes, bool constrained) {
+        const size_t base = recorderBudgetFor(totalBytes);
+        return constrained ? std::min(base, kConstrainedImageProviderCap) : base;
     }
 
     ~GraphiteDeviceContext() { this->destroy(); }
@@ -1441,11 +1503,13 @@ struct GraphiteDeviceContext {
     }
 
     void setMaxBudgetedBytes(size_t bytes) {
+        lastTotalBudgetBytes = bytes;
         if (!destroyed && context && recorder) {
-            context->setMaxBudgetedBytes(contextBudgetFor(bytes));
-            recorder->setMaxBudgetedBytes(recorderBudgetFor(bytes));
+            context->setMaxBudgetedBytes(effectiveContextBudgetFor(bytes, constrainedMemory));
+            recorder->setMaxBudgetedBytes(effectiveRecorderBudgetFor(bytes, constrainedMemory));
             if (imageProvider) {
-                imageProvider->setMaxBytes(recorderBudgetFor(bytes));
+                imageProvider->setMaxBytes(
+                        effectiveImageProviderBudgetFor(bytes, constrainedMemory));
             }
         }
     }
@@ -1773,20 +1837,25 @@ int encodePresentBatch(int mask, int visibleMask, double epochMs,
         const auto& bb = gFrameDevice->frameBackings[b];
         return ba.browserTree && bb.browserTree && ba.width == bb.width && ba.height == bb.height;
     };
+    constexpr uint32_t kHiddenSurface = 16u;
     const bool appTwoActive =
-            app2Idx >= 0 && (wantsPageArr[app2Idx] || (treeFlagsArr[app2Idx] & 16u) == 0u);
+            app2Idx >= 0 && (wantsPageArr[app2Idx] || !(treeFlagsArr[app2Idx] & kHiddenSurface));
     const bool keepUnifiedOverlay =
             gFrameDevice->unifiedOnOverlay &&
             (dirtyUnifiedCount >= 2 ||
              (dirtyUnifiedCount == 1 && gFrameDevice->unifiedQuietFrames < 3));
+    // a shared home backdrop must outlive the foreground app canvas.
+    const bool sharedHome = app1Idx >= 0 && (treeFlagsArr[app1Idx] & 8u);
     const bool overlayCanUnify =
             !appTwoActive && overlayIdx >= 0 && gFrameDevice->frameBackings[overlayIdx].browserTree &&
             (homeIdx < 0 || sameDimsAndTree(overlayIdx, homeIdx)) &&
             (app1Idx < 0 || sameDimsAndTree(overlayIdx, app1Idx)) &&
-            ((dirtyUnifiedCount >= 2 && wantsPageArr[overlayIdx]) || keepUnifiedOverlay);
+            ((dirtyUnifiedCount >= 2 && (wantsPageArr[overlayIdx] || sharedHome)) ||
+             keepUnifiedOverlay);
     const bool appCanUnify =
-            !overlayCanUnify && !appTwoActive && !gFrameDevice->unifiedOnOverlay &&
+            !overlayCanUnify && !sharedHome && !appTwoActive && !gFrameDevice->unifiedOnOverlay &&
             homeIdx >= 0 && app1Idx >= 0 && wantsPageArr[homeIdx] && wantsPageArr[app1Idx] &&
+            !(treeFlagsArr[app1Idx] & kHiddenSurface) &&
             !(overlayIdx >= 0 && wantsPageArr[overlayIdx]) && sameDimsAndTree(app1Idx, homeIdx);
 
     wgpu::CommandEncoder encoder;
@@ -1826,21 +1895,26 @@ int encodePresentBatch(int mask, int visibleMask, double epochMs,
             if (drew > 0) hasBase = true;
             if (dirty) presentedMask |= (1 << idx);
         }
-        if (overlayCanUnify) {
-            gFrameDevice->unifiedOnOverlay = true;
-            gFrameDevice->unifiedQuietFrames =
-                    dirtyUnifiedCount >= 2 ? 0 : gFrameDevice->unifiedQuietFrames + 1;
-            gFrameDevice->unifiedTargetTree = targetBacking.browserTree;
-            gFrameDevice->unifiedCoveredTrees[0] =
-                    homeIdx >= 0 ? gFrameDevice->frameBackings[homeIdx].browserTree : 0;
-            gFrameDevice->unifiedCoveredTrees[1] =
-                    app1Idx >= 0 ? gFrameDevice->frameBackings[app1Idx].browserTree : 0;
-            gFrameDevice->coveredTree = 0;
-        } else {
-            gFrameDevice->unifiedTargetTree = targetBacking.browserTree;
-            gFrameDevice->coveredTree = gFrameDevice->frameBackings[homeIdx].browserTree;
-        }
+        gFrameDevice->unifiedOnOverlay = overlayCanUnify;
+        gFrameDevice->unifiedQuietFrames =
+                dirtyUnifiedCount >= 2 ? 0 : gFrameDevice->unifiedQuietFrames + 1;
+        gFrameDevice->unifiedTargetTree = targetBacking.browserTree;
+        gFrameDevice->unifiedCoveredTrees[0] =
+                homeIdx >= 0 ? gFrameDevice->frameBackings[homeIdx].browserTree : 0;
+        gFrameDevice->unifiedCoveredTrees[1] =
+                overlayCanUnify && app1Idx >= 0 ? gFrameDevice->frameBackings[app1Idx].browserTree : 0;
+        gFrameDevice->coveredTree = 0;
         copied = 1;
+        // seed home before the browser can expose it by clearing the app canvas.
+        if (appCanUnify && (peach_browser_tree_flags(targetBacking.browserTree,
+                targetBacking.width, targetBacking.height) & kHiddenSurface)) {
+            const auto& home = gFrameDevice->frameBackings[homeIdx];
+            auto underlay = wgpu::Texture::Acquire(peach_webgpu_canvas_texture(home.canvasContext));
+            if (!underlay) return -1;
+            if (peach_browser_tree_compose_surface(home.browserTree, encoder.Get(), underlay.Get(),
+                                                   epochMs, 0, 1) < 0) return -2;
+            ++copied;
+        }
         // mark any offscreen dirty surfaces as presented in their own backing
         for (int index = 0; index < kMax; ++index) {
             const int bit = 1 << index;
@@ -1852,7 +1926,8 @@ int encodePresentBatch(int mask, int visibleMask, double epochMs,
         return finishAndReturn();
     }
 
-    const bool exitingUnified = gFrameDevice->unifiedOnOverlay;
+    // the target also contains home's pixels until it presents its own tree again.
+    const bool exitingUnified = gFrameDevice->unifiedTargetTree != 0;
     int covered = 0;
     for (int index = 0; index < kMax; ++index) {
         const auto& backing = gFrameDevice->frameBackings[index];
@@ -1872,7 +1947,7 @@ int encodePresentBatch(int mask, int visibleMask, double epochMs,
         }
         const bool unifiedReveal =
                 exitingUnified &&
-                ((index == overlayIdx) ||
+                ((gFrameDevice->unifiedOnOverlay && index == overlayIdx) ||
                  (backing.browserTree &&
                   (backing.browserTree == gFrameDevice->unifiedTargetTree ||
                    backing.browserTree == gFrameDevice->unifiedCoveredTrees[0] ||
@@ -1926,9 +2001,6 @@ int encodePresentBatch(int mask, int visibleMask, double epochMs,
         }
         if (backing.browserTree && backing.browserTree == gFrameDevice->coveredTree) {
             gFrameDevice->coveredTree = 0;
-            if (!gFrameDevice->unifiedOnOverlay) {
-                gFrameDevice->unifiedTargetTree = 0;
-            }
         }
         ++copied;
         if (painted || composes) {
@@ -2065,9 +2137,10 @@ static GraphiteDeviceContext* makeGraphiteDeviceContext(
     backendContext.fInstrumentationContext = deviceContext.get();
     backendContext.fInstrumentationCallback = graphiteDawnInstrumentationCallback;
 
+    deviceContext->constrainedMemory = gConstrainedMemory;
     skgpu::graphite::ContextOptions contextOptions;
-    contextOptions.fGpuBudgetInBytes = GraphiteDeviceContext::contextBudgetFor(
-            GraphiteDeviceContext::kDefaultDeviceBudget);
+    contextOptions.fGpuBudgetInBytes = GraphiteDeviceContext::effectiveContextBudgetFor(
+            GraphiteDeviceContext::kDefaultDeviceBudget, deviceContext->constrainedMemory);
     contextOptions.fRequireOrderedRecordings = true;
     // browser webgpu has no partial resolve or transient attachments, so graphite's
     // default 4x msaa for paths and aa clips costs every surface a full-size
@@ -2087,16 +2160,18 @@ static GraphiteDeviceContext* makeGraphiteDeviceContext(
     deviceContext->imageProvider = sk_sp<GraphiteImageProvider>(
             new GraphiteImageProvider(&deviceContext->counters));
     skgpu::graphite::RecorderOptions recorderOptions;
-    recorderOptions.fGpuBudgetInBytes = GraphiteDeviceContext::recorderBudgetFor(
-            GraphiteDeviceContext::kDefaultDeviceBudget);
+    recorderOptions.fGpuBudgetInBytes = GraphiteDeviceContext::effectiveRecorderBudgetFor(
+            GraphiteDeviceContext::kDefaultDeviceBudget, deviceContext->constrainedMemory);
     recorderOptions.fRequireOrderedRecordings = true;
     recorderOptions.fImageProvider = deviceContext->imageProvider;
     deviceContext->recorder = deviceContext->context->makeRecorder(recorderOptions);
     if (!deviceContext->recorder) {
         return nullptr;
     }
-    deviceContext->imageProvider->setMaxBytes(GraphiteDeviceContext::recorderBudgetFor(
-            GraphiteDeviceContext::kDefaultDeviceBudget));
+    deviceContext->imageProvider->setMaxBytes(
+            GraphiteDeviceContext::effectiveImageProviderBudgetFor(
+                    GraphiteDeviceContext::kDefaultDeviceBudget,
+                    deviceContext->constrainedMemory));
     gFrameDevice = deviceContext.get();
     peach_pixel_surface::makeImage = [](const peach_pixel_surface::Pin& pin) -> SkImage* {
         if (!gFrameDevice || gFrameDevice->isDeviceLost()) return nullptr;
@@ -2115,10 +2190,20 @@ static GraphiteDeviceContext* makeGraphiteDeviceContext(
             const auto texture = gFrameDevice->device.CreateTexture(&descriptor);
             if (!texture ||
                 !pin.upload(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(texture.Get())))) {
+                if (texture) texture.Destroy();
                 return nullptr;
             }
-            return gFrameDevice->makeImageFromTexture(texture.Get(), int(descriptor.format),
-                pixels.width, pixels.height, (pixels.flags & peach_pixel_surface::kOpaque) != 0, nullptr, nullptr,
+            WGPUTexture raw = texture.Get();
+            wgpuTextureAddRef(raw);
+            return gFrameDevice->makeImageFromTexture(raw, int(descriptor.format),
+                pixels.width, pixels.height, (pixels.flags & peach_pixel_surface::kOpaque) != 0,
+                [](void* ctx) {
+                    WGPUTexture tex = static_cast<WGPUTexture>(ctx);
+                    if (!tex) return;
+                    wgpuTextureDestroy(tex);
+                    wgpuTextureRelease(tex);
+                },
+                raw,
                 (pixels.flags & peach_pixel_surface::kDisplayP3) != 0);
         }).release();
     };
@@ -2411,14 +2496,20 @@ void peach_graphite_set_cache_budget(size_t bytes) {
     if (gFrameDevice) gFrameDevice->setMaxBudgetedBytes(bytes);
 }
 
+void peach_graphite_set_constrained_memory(int constrained) {
+    gConstrainedMemory = constrained != 0;
+    if (gFrameDevice) {
+        gFrameDevice->constrainedMemory = gConstrainedMemory;
+        gFrameDevice->setMaxBudgetedBytes(gFrameDevice->lastTotalBudgetBytes);
+    }
+}
+
 void peach_graphite_enforce_cache_budget() {
     if (!gFrameDevice || gFrameDevice->destroyed || !gFrameDevice->context ||
         !gFrameDevice->recorder) {
         return;
     }
-    const size_t maxBytes = gFrameDevice->context->maxBudgetedBytes() +
-                            gFrameDevice->recorder->maxBudgetedBytes();
-    gFrameDevice->setMaxBudgetedBytes(maxBytes);
+    gFrameDevice->setMaxBudgetedBytes(gFrameDevice->lastTotalBudgetBytes);
 }
 
 void peach_graphite_perform_deferred_cleanup(int ageMs) {

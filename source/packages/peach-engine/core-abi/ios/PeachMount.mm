@@ -285,9 +285,7 @@ static void PeachDetachMovedControllers(UIView* view, UIViewController* destinat
       continue;
     }
     if (!controller.parentViewController || controller.parentViewController == destination) continue;
-    [controller willMoveToParentViewController:nil];
-    [child removeFromSuperview];
-    [controller removeFromParentViewController];
+    PeachDetachController(controller);
   }
 }
 
@@ -1096,6 +1094,15 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
     _imageAccessibilityElements[key] = element;
   }
   return element;
+}
+
+- (id)accessibilityElementAt:(CGPoint)point {
+  PeachInputView* root = static_cast<PeachInputView*>(_root);
+  const auto origin = root.coreOrigin;
+  UIView* view = [self hitViewForNode:peach_mount_hit_test(_core, _surface, point.x + origin.x, point.y + origin.y)];
+  for (; view && view != root; view = view.superview)
+    if (view.isAccessibilityElement) return view;
+  return nil;
 }
 
 - (NSArray*)mountedAccessibilityElements {
@@ -2112,6 +2119,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
 #endif
 #if ONE_GROUP_WEB
       @"oneDOM": PeachDOMHost.class,
+      @"iframe": PeachIFrame.class,
 #endif
       @"pager": PeachPager.class};
     NSAssert(kinds[kind], @"container kind %@ has no UIKit host", kind);
@@ -2512,7 +2520,7 @@ static bool inlineInkTranslation(const LayerModel& model, CATransform3D mounted,
   if (peach_layers_node(_core, layer, &node) != PEACH_OK ||
       node.node != entry.handle || node.kind != PEACH_NODE_TEXT) return NO;
   const int slot = int((layer - 2) / 2);
-  if (!_core->cold[slot].accessibility.empty() || peach_paint::projectedPlacement(slot).clips) return NO;
+  if (!_core->cold[slot].accessibility().empty() || peach_paint::projectedPlacement(slot).clips) return NO;
   if ([_inputs holds:node.node] || _attachments.contains(node.node) ||
       _containers.contains(node.node) || PeachHasDictNode(_safeAreas, node.node) ||
       _portalNames.contains(node.node) || PeachFindNodeObject(_placementOwners, node.node).count ||
@@ -2560,7 +2568,7 @@ static bool inlineInkTranslation(const LayerModel& model, CATransform3D mounted,
       if (!peach_core_impl::live(_core, slot) || _core->table->slot(slot).kind != PEACH_NODE_BOX ||
           !peach_layout::usesCssLayout(slot) || peach_paint::cssPaintEffects(slot)) break;
       const auto node = _core->table->handle(slot);
-      if (!_core->cold[slot].accessibility.empty() || _mounted[node].view || _containers.contains(node) ||
+      if (!_core->cold[slot].accessibility().empty() || _mounted[node].view || _containers.contains(node) ||
           PeachHasDictNode(_safeAreas, node) || PeachHasDictNode(_motions, node) ||
           _portalNames.contains(node) || _gestureNodeSet.contains(node) ||
           _attachments.contains(node) || PeachFindNodeObject(_placementOwners, node).count) break;
@@ -2634,7 +2642,7 @@ static bool inlineInkTranslation(const LayerModel& model, CATransform3D mounted,
       if (!peach_core_impl::live(_core, slot) || _core->table->slot(slot).kind != PEACH_NODE_BOX ||
           !peach_layout::usesCssLayout(slot) || peach_paint::cssPaintEffects(slot)) break;
       const auto node = _core->table->handle(slot);
-      if (!_core->cold[slot].accessibility.empty() || _mounted[node].view || _containers.contains(node) ||
+      if (!_core->cold[slot].accessibility().empty() || _mounted[node].view || _containers.contains(node) ||
           PeachHasDictNode(_safeAreas, node) || PeachHasDictNode(_motions, node) ||
           _portalNames.contains(node) || _gestureNodeSet.contains(node) ||
           _attachments.contains(node) || PeachFindNodeObject(_placementOwners, node).count) break;
@@ -3280,7 +3288,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   peach_accessibility_record accessibility{};
   const int slot = (layer - 2) / 2;
   const BOOL hasChildren = model.children->size() > (model.kind == kGroupLayer ? 1 : 0);
-  const auto revision = _core->cold[slot].accessibilityRevision;
+  const auto revision = _core->cold[slot].accessibilityRevision();
   const bool readsAccessibility = entry.accessibilityRevision != revision || entry.relatedAccessibility;
   if (readsAccessibility) {
     peach_accessibility_read(_core, node->node, &accessibility);
@@ -4127,7 +4135,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   const auto bindingIndex = uint32_t(node);
   const auto* values = _core->values;
   if (_attachments.contains(node) || _gestureNodeSet.contains(node) ||
-      _safeAreaConsumerNodes.contains(node) || !_core->cold[slot].motions.empty() ||
+      _safeAreaConsumerNodes.contains(node) || _core->cold[slot].hasMotions() ||
       (values && bindingIndex < values->bindings.size() && !values->bindings[bindingIndex].empty()) ||
       PeachHasDictNode(_motions, node) || _portalNames.contains(node) ||
       PeachFindNodeObject(_placementOwners, node).count) return;
@@ -4148,7 +4156,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         PeachTextHasLinks(_core, record)) return;
   }
   const bool ownsAccessibilityGroup = !box || _core->table->integers(slot)[peach_scene::kFirstChild] >= 0;
-  if (entry.accessibilityRevision != _core->cold[slot].accessibilityRevision) {
+  if (entry.accessibilityRevision != _core->cold[slot].accessibilityRevision()) {
     peach_accessibility_record accessibility{};
     peach_accessibility_read(_core, node, &accessibility);
     if (PeachNeedsAccessibilityView(accessibility, passiveLeaf) ||

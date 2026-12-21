@@ -124,7 +124,8 @@ inline int currentPolicyBits() {
 
 inline uint64_t hashTransformOps(const double* d, int opCount) {
   uint64_t h = 14695981039346656037ull;
-  const int count = std::min(opCount, peach_scene::kMaxTransformOps) * peach_scene::kTransformOpStride;
+  const int count =
+      std::clamp(opCount, 0, peach_scene::kMaxTransformOps) * peach_scene::kTransformOpStride;
   for (int idx = 0; idx < count; ++idx) {
     uint64_t bits = 0;
     const double v = d[peach_scene::kTransformOps + idx];
@@ -235,7 +236,8 @@ void recordQuadChainDeps(std::vector<SynthGeomDep>& deps, int slot, bool& cachea
   if (!cacheable || slot < 0) return;
   if (!recordGeomDep(deps, slot, false, false, cacheable)) return;
   if (peach_scene::geometryInts(slot)[peach_scene::kFlags] & peach_scene::kPortalView) return;
-  for (int at = peach_scene::geometryInts(slot)[peach_scene::kParent]; at >= 0;) {
+  for (int at = peach_scene::geometryInts(slot)[peach_scene::kParent], steps = 0;
+       at >= 0 && steps < 512; ++steps) {
     const int32_t flags = peach_scene::geometryInts(at)[peach_scene::kFlags];
     const bool portal = (flags & peach_scene::kPortalView) != 0;
     if (!recordGeomDep(deps, at, !portal, false, cacheable)) return;

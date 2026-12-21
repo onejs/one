@@ -89,7 +89,8 @@ std::pair<double, double> androidTrim(double progress, double circumference) {
     }
     return values;
   }();
-  const double position = std::clamp(progress, 0.0, 1.0) * (samples.size() - 1);
+  const double clampedProgress = std::isfinite(progress) ? std::clamp(progress, 0.0, 1.0) : 0.0;
+  const double position = clampedProgress * (samples.size() - 1);
   const size_t lower = std::min(size_t(position), samples.size() - 2);
   const auto [aLength, aOffset] = samples[lower];
   const auto [bLength, bOffset] = samples[lower + 1];
@@ -119,8 +120,9 @@ std::map<int, Paint> paints;
 std::set<int> animated;
 
 int sampleFrame(const Paint& paint, double now) {
-  if (!std::isfinite(paint.start)) return paint.heldFrame;
+  if (!std::isfinite(paint.start) || !std::isfinite(now)) return paint.heldFrame;
   const double elapsed = now * paint.rate + paint.origin - paint.start;
+  if (!std::isfinite(elapsed)) return paint.heldFrame;
   const int frames = int(std::fmod(elapsed, kRevolution) / kPetalInterval);
   return (paint.heldFrame + frames + kPetalFrameCount) % kPetalFrameCount;
 }
@@ -129,7 +131,7 @@ bool visibleUnder(int slot, int root) {
   using namespace peach_scene;
   auto& table = peach_core_scene::sceneSlots();
   bool reached = root < 0;
-  for (int at = slot; at >= 0; at = table.integers(at)[kParent]) {
+  for (int at = slot, steps = 0; at >= 0 && steps < 512; at = table.integers(at)[kParent], ++steps) {
     if ((peach_paint::nodeFacts(at).flags & (peach_paint::kNodeHidden | peach_paint::kNodeDetached)) ||
         peach_style_store::visualDisplay(at) == 1 || table.doubles(at)[kOpacity] <= 0)
       return false;
@@ -144,6 +146,7 @@ bool visibleUnder(int slot, int root) {
 }  // namespace
 
 void setPaint(int slot, const peach_paint::PaintValue& style) {
+  if (slot < 0) return;
   const auto handle = peach_core_scene::sceneSlots().handle(slot);
   const double dim = style.get("size").numericValue();
   const double light = style.get("light").numericValue(), dark = style.get("dark").numericValue();
@@ -164,8 +167,10 @@ void setPaint(int slot, const peach_paint::PaintValue& style) {
   paint.hides = style.get("hides").truthy();
   paint.centers = style.get("centers").truthy();
   const bool animating = style.get("animating").truthy();
-  const double rate = style.get("rate").defined() ? style.get("rate").numericValue() : 1;
-  const double origin = style.get("origin").defined() ? style.get("origin").numericValue() : 0;
+  const double rawRate = style.get("rate").defined() ? style.get("rate").numericValue() : 1;
+  const double rawOrigin = style.get("origin").defined() ? style.get("origin").numericValue() : 0;
+  const double rate = std::isfinite(rawRate) ? rawRate : 1;
+  const double origin = std::isfinite(rawOrigin) ? rawOrigin : 0;
   const bool animatingChanged = paint.animating != animating || paint.rate != rate || paint.origin != origin;
   paint.rate = rate;
   paint.origin = origin;
@@ -204,7 +209,8 @@ bool activePaintIn(int root) {
   if (root < 0) return false;
   auto& slots = peach_core_scene::sceneSlots();
   return std::any_of(animated.begin(), animated.end(), [&](int slot) {
-    return slots.handle(slot) == paints.at(slot).handle && visibleUnder(slot, root);
+    const auto found = paints.find(slot);
+    return found != paints.end() && slots.handle(slot) == found->second.handle && visibleUnder(slot, root);
   });
 }
 
@@ -213,8 +219,9 @@ bool hasAnimatedIn(int root) {
   using namespace peach_scene;
   auto& table = peach_core_scene::sceneSlots();
   return std::any_of(animated.begin(), animated.end(), [&](int slot) {
-    if (table.handle(slot) != paints.at(slot).handle) return false;
-    for (int at = slot; at >= 0; at = table.integers(at)[kParent]) {
+    const auto found = paints.find(slot);
+    if (found == paints.end() || table.handle(slot) != found->second.handle) return false;
+    for (int at = slot, steps = 0; at >= 0 && steps < 512; at = table.integers(at)[kParent], ++steps) {
       if (at == root) return true;
     }
     return false;
@@ -241,9 +248,15 @@ void collectAnimatedUnder(int root, std::vector<int>& out) {
 }
 
 void advancePaint(double now, const std::function<void(int)>& repaint) {
-  for (auto it = animated.begin(); it != animated.end();) {
-    const int slot = *it++;
-    const auto& paint = paints.at(slot);
+  const std::vector<int> snapshot(animated.begin(), animated.end());
+  for (const int slot : snapshot) {
+    if (!animated.count(slot)) continue;
+    const auto found = paints.find(slot);
+    if (found == paints.end()) {
+      retirePaint(slot);
+      continue;
+    }
+    const auto& paint = found->second;
     if (peach_core_scene::sceneSlots().handle(slot) != paint.handle) {
       retirePaint(slot);
       continue;
@@ -258,8 +271,12 @@ void advancePaint(double now, const std::function<void(int)>& repaint) {
 
 void drawPaint(int slot, SkCanvas* canvas, double x, double y, double width, double height,
                double now, bool dark) {
-  auto& paint = paints.at(slot);
-  if (paint.android && !std::isfinite(paint.start)) paint.start = now;
+  if (!canvas) return;
+  const auto found = paints.find(slot);
+  if (found == paints.end()) return;
+  auto& paint = found->second;
+  const double safeNow = std::isfinite(now) ? now : 0.0;
+  if (paint.android && !std::isfinite(paint.start)) paint.start = safeNow;
   // a React Native host's UIActivityIndicatorView centers its wheel on whole points
   if (paint.centers) {
     x += std::floor((width - paint.dim) / 2);
@@ -274,7 +291,8 @@ void drawPaint(int slot, SkCanvas* canvas, double x, double y, double width, dou
   const float centerY = float(y) + size / 2;
   if (paint.android) {
     const float radius = size * 0.375f;
-    const double elapsed = std::max(0.0, now - paint.start);
+    if (!(radius > 0)) return;
+    const double elapsed = std::max(0.0, safeNow - paint.start);
     const double trim = std::fmod(elapsed, kMaterialTrim) / kMaterialTrim;
     const double turn = std::fmod(elapsed, kMaterialRotation) / kMaterialRotation;
     const auto [length, offset] = androidTrim(trim, 2 * M_PI * radius);
@@ -289,7 +307,7 @@ void drawPaint(int slot, SkCanvas* canvas, double x, double y, double width, dou
   }
 
   const auto geometry = petal(size);
-  const int current = sampleFrame(paint, now);
+  const int current = sampleFrame(paint, safeNow);
   paint.presentedFrame = current;
   const float wheelX = float(x + geometry.wheelDim / 2);
   const float wheelY = float(y + geometry.wheelDim / 2);

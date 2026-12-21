@@ -33,6 +33,13 @@ struct View : peach_leaf_record::View {
     return {reinterpret_cast<const char*>(bytes) + kLaneBytes,
             static_cast<size_t>(lanes()[kKeyLength])};
   }
+  std::string_view loadUri() const {
+    if (!length) return {};
+    const auto uri = key();
+    // guest surfaces and compositor snapshots bind pixels locally.
+    if (uri == kPresentedPanel || uri.starts_with(kGuestBitmapPrefix) || surface()) return {};
+    return uri;
+  }
   std::span<const uint8_t> raster() const {
     if (lanes()[kKeyLength] > 0) return {};
     return {bytes + kLaneBytes, static_cast<size_t>(-lanes()[kKeyLength])};

@@ -203,16 +203,21 @@ export async function withR2SingleFlight<T>({
 
       let preemptedBy: R2Lease | undefined
       const updateOwnedLease = async (action: 'renew' | 'release') => {
-        const current = await readLease()
-        if (current.owner?.id !== lease.id) {
-          if (current.owner) preemptedBy = current.owner
-          return
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const current = await readLease()
+          if (current.owner?.id !== lease.id) {
+            if (current.owner) preemptedBy = current.owner
+            return
+          }
+          // reading the owner can take several heartbeat intervals under build load.
+          const next = action === 'renew' ? { ...lease, heartbeatAtMs: Date.now() } : null
+          if (await replaceLease(next, current.etag)) return next?.heartbeatAtMs
+          const latest = await readLease()
+          if (latest.owner?.id !== lease.id) {
+            if (latest.owner) preemptedBy = latest.owner
+            return
+          }
         }
-        // reading the owner can take several heartbeat intervals under build load.
-        const next = action === 'renew' ? { ...lease, heartbeatAtMs: Date.now() } : null
-        if (await replaceLease(next, current.etag)) return next?.heartbeatAtMs
-        const latest = await readLease()
-        if (latest.owner && latest.owner.id !== lease.id) preemptedBy = latest.owner
       }
       const controller = new AbortController()
       const buildSignal = signal
@@ -226,18 +231,25 @@ export async function withR2SingleFlight<T>({
               : `lost the R2 lease for ${label} during its build`,
           ),
         )
-      // stop the compiler before another requester can take an expired claim.
-      const expiry = (heartbeatAtMs: number) =>
-        setTimeout(
-          lostLease,
-          Math.max(0, heartbeatAtMs + ttlMs - heartbeatMs - Date.now()),
-        )
-      let expires = expiry(now)
+      // stop the compiler before another requester can take an expired claim,
+      // checking R2 once at expiry so a stalled event loop renews an uncontested
+      // lease or discovers a new owner to wait on.
+      let expires: ReturnType<typeof setTimeout>
       let heartbeatPending: Promise<void> | undefined
-      const timer = setInterval(() => {
-        if (controller.signal.aborted || heartbeatPending) return
+      const armHardExpiry = (ms: number) => {
+        clearTimeout(expires)
+        expires = setTimeout(lostLease, Math.max(0, ms))
+      }
+      const renew = (onExpired: boolean) => {
+        if (controller.signal.aborted) return
+        if (heartbeatPending) {
+          if (onExpired) armHardExpiry(heartbeatMs)
+          return
+        }
+        if (onExpired) armHardExpiry(heartbeatMs)
         heartbeatPending = updateOwnedLease('renew')
           .then((heartbeatAtMs) => {
+            if (controller.signal.aborted) return
             if (heartbeatAtMs !== undefined) {
               clearTimeout(expires)
               expires = expiry(heartbeatAtMs)
@@ -246,11 +258,19 @@ export async function withR2SingleFlight<T>({
           .catch((error: unknown) => {
             const message = error instanceof Error ? error.message : String(error)
             console.error(`[shared-cache] lease heartbeat warning (${label}): ${message}`)
+            if (onExpired) lostLease()
           })
           .finally(() => {
             heartbeatPending = undefined
           })
-      }, heartbeatMs)
+      }
+      const expiry = (heartbeatAtMs: number) =>
+        setTimeout(
+          () => renew(true),
+          Math.max(0, heartbeatAtMs + ttlMs - heartbeatMs - Date.now()),
+        )
+      expires = expiry(now)
+      const timer = setInterval(() => renew(false), heartbeatMs)
       try {
         const hitBeforeBuild = await checkReady()
         if (hitBeforeBuild !== undefined) return hitBeforeBuild
@@ -260,6 +280,7 @@ export async function withR2SingleFlight<T>({
         try {
           result = await build(buildSignal)
         } catch (error: unknown) {
+          signal?.throwIfAborted()
           // report delivery can fail after a producer has published the artifact.
           const published = await checkReady()
           if (published !== undefined) return published

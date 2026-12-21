@@ -3,7 +3,7 @@ import UIKit
 @MainActor
 final class OneNativePresentation {
   private(set) var controller: UIViewController?
-  private var transitioning = false
+  private(set) var transitioning = false
   private var scheduled = false
   private weak var awaitedTransition: UIViewController?
   var onUpdate: (() -> Void)?
@@ -18,10 +18,14 @@ final class OneNativePresentation {
     }
   }
 
-  func present(from source: UIView, makeController: () -> UIViewController) {
+  func present(
+    from source: UIView, fromRoot: Bool = true, makeController: (UIViewController) -> UIViewController
+  ) {
     guard controller == nil, !transitioning, let window = source.window,
       var presenter = source.oneNativeContainingController else { return }
-    while let parent = presenter.parent { presenter = parent }
+    if fromRoot {
+      while let parent = presenter.parent { presenter = parent }
+    }
     while let next = presenter.presentedViewController {
       if next.isBeingDismissed { return waitForTransition(on: next) }
       presenter = next
@@ -31,7 +35,7 @@ final class OneNativePresentation {
     }
     guard presenter.viewIfLoaded?.window === window else { return }
 
-    let next = makeController()
+    let next = makeController(presenter)
     controller = next
     transitioning = true
     presenter.present(next, animated: true) { [weak self] in
@@ -44,26 +48,26 @@ final class OneNativePresentation {
     }
   }
 
-  func dismiss() {
-    guard !transitioning, let current = controller else { return }
-    if current.isBeingDismissed { return waitForTransition(on: current) }
+  @discardableResult
+  func dismiss(completion: (() -> Void)? = nil) -> Bool {
+    guard !transitioning, let current = controller else { return false }
+    if current.isBeingDismissed {
+      waitForTransition(on: current)
+      return false
+    }
     guard let presenter = current.presentingViewController else {
       controller = nil
-      return
+      completion?()
+      return false
     }
     transitioning = true
     presenter.dismiss(animated: true) { [weak self] in
       guard let self, self.controller === current else { return }
       self.controller = nil
       self.transitioning = false
+      completion?()
       self.onUpdate?()
     }
-  }
-
-  @discardableResult
-  func didDismiss(_ dismissed: UIViewController) -> Bool {
-    guard controller === dismissed, !transitioning else { return false }
-    controller = nil
     return true
   }
 

@@ -56,31 +56,59 @@ struct DrawingBuffer;
 
 enum class K { GPU, Adapter, Device, Queue, Buffer, Texture, TextureView, Sampler, BindGroup, BindGroupLayout, PipelineLayout, ShaderModule, RenderPipeline, ComputePipeline, CommandEncoder, CommandBuffer, RenderPassEncoder, ComputePass, RenderBundleEncoder, RenderBundle, QuerySet, Canvas, COUNT };
 
+// per-type wrappers keep hot per-frame handles (views, encoders, passes, bind groups) at 16 bytes
+// with one handle destructor, instead of carrying canvas/device std::functions on every wrapper.
 struct Obj {
   K kind;
-  wgpu::Adapter adapter; wgpu::Device device; wgpu::Queue queue; wgpu::Buffer buffer; wgpu::Texture texture;
-  wgpu::TextureView view; wgpu::Sampler sampler; wgpu::BindGroup bindGroup; wgpu::BindGroupLayout bgl;
-  wgpu::PipelineLayout pipelineLayout; wgpu::ShaderModule shader; wgpu::RenderPipeline renderPipeline;
-  wgpu::ComputePipeline computePipeline; wgpu::CommandEncoder encoder; wgpu::CommandBuffer commandBuffer;
-  wgpu::RenderPassEncoder renderPass; wgpu::ComputePassEncoder computePass; wgpu::QuerySet querySet;
-  wgpu::RenderBundleEncoder renderBundleEncoder; wgpu::RenderBundle renderBundle;
-  // device extras
-  JSObjectRef listeners = nullptr; PeachWebGPUPost post;
+  explicit Obj(K k) : kind(k) {}
+};
+template <class T> struct HandleObj : Obj {
+  T handle;
+  explicit HandleObj(K k, T h = {}) : Obj(k), handle(std::move(h)) {}
+};
+struct DeviceObj : Obj {
+  wgpu::Device device;
+  JSObjectRef listeners = nullptr;
+  PeachWebGPUPost post;
   bool borrowed = false;
   std::atomic<unsigned> pendingPipelines{0};
-  // texture extras
-  uint32_t width = 0, height = 0, depth = 1, mips = 1, samples = 1; uint64_t usage = 0;
+  DeviceObj() : Obj(K::Device) {}
+};
+struct QueueObj : Obj {
+  wgpu::Queue queue;
+  wgpu::Device device;
+  QueueObj(wgpu::Queue q, wgpu::Device d) : Obj(K::Queue), queue(std::move(q)), device(std::move(d)) {}
+};
+struct BufferObj : Obj {
+  wgpu::Buffer buffer;
+  uint64_t size = 0, usage = 0;
+  int mapState = 0;  // 0 unmapped 1 pending 2 mapped
+  BufferObj() : Obj(K::Buffer) {}
+};
+struct TextureObj : Obj {
+  wgpu::Texture texture;
+  uint32_t width = 0, height = 0, depth = 1, mips = 1, samples = 1;
+  uint64_t usage = 0;
   // a canvas drawing buffer in an IOSurface (canvasSurfaceTexture); null for an ordinary texture
   std::shared_ptr<DrawingBuffer> drawing;
-  wgpu::TextureFormat format = wgpu::TextureFormat::Undefined; wgpu::TextureDimension dim = wgpu::TextureDimension::e2D;
-  // buffer extras
-  uint64_t size = 0; int mapState = 0;  // 0 unmapped 1 pending 2 mapped
-  // canvas extras
-  wgpu::Surface surface; JSObjectRef current = nullptr; bool configured = false;
+  wgpu::TextureFormat format = wgpu::TextureFormat::Undefined;
+  wgpu::TextureDimension dim = wgpu::TextureDimension::e2D;
+  bool borrowed = false;
+  TextureObj() : Obj(K::Texture) {}
+};
+struct CanvasObj : Obj {
+  wgpu::Device device;
+  wgpu::Surface surface;
+  JSObjectRef current = nullptr;
+  bool configured = false;
 #ifdef __APPLE__
   CAMetalLayer* layer = nil;
 #endif
-  wgpu::SurfaceConfiguration config{}; uint32_t configuredWidth = 0, configuredHeight = 0;
+  wgpu::SurfaceConfiguration config{};
+  uint32_t configuredWidth = 0, configuredHeight = 0;
+  uint32_t width = 0, height = 0;
+  uint64_t usage = 0;
+  wgpu::TextureFormat format = wgpu::TextureFormat::Undefined;
   std::function<WGPUTexture(bool)> acquire;
   std::function<bool()> present;
   std::function<void(WGPUDevice, WGPUTexture, bool)> presentHTML;
@@ -88,11 +116,13 @@ struct Obj {
   std::function<bool(uint32_t*, uint32_t*)> dimensions;
   PeachWebGPUTask requestFrame;
   bool pendingLayerFrame = false, presentableLayerFrame = false;
+  CanvasObj() : Obj(K::Canvas) {}
 };
+static_assert(sizeof(HandleObj<wgpu::TextureView>) == 16, "hot WebGPU handle wrappers must stay 16 bytes");
 
 // canvases holding an unpresented texture; the host presents them at the end of each task
-thread_local std::vector<Obj*> gPendingPresent;
-thread_local std::vector<std::pair<JSObjectRef, Obj*>> gPendingLayerPresent;
+thread_local std::vector<CanvasObj*> gPendingPresent;
+thread_local std::vector<std::pair<JSObjectRef, CanvasObj*>> gPendingLayerPresent;
 // device wrappers and their listener arrays, protected until the realm closes: dawn's error callback holds
 // the device's Obj, which must outlive every handle that keeps the dawn device alive
 thread_local std::vector<JSObjectRef> gDevices;
@@ -125,16 +155,117 @@ JSStringRef S(const char* s) {
   cache[s] = r;
   return r;
 }
-JSValueRef U(JSContextRef c) { return JSValueMakeUndefined(c); }
-bool undef(JSContextRef c, JSValueRef v) { return !v || JSValueIsUndefined(c, v) || JSValueIsNull(c, v); }
+thread_local uint64_t gKeyEpoch = 1;
+thread_local std::vector<JSValueRef> gProtectedKeys;
+thread_local JSValueRef gUndef = nullptr;
+thread_local JSValueRef gNull = nullptr;
+struct ActiveHandleSlot {
+  JSObjectRef obj = nullptr;
+  void* handle = nullptr;
+};
+template <class H, size_t N = 64> struct HandleCache {
+  static_assert((N & (N - 1)) == 0, "HandleCache size must be power of two");
+  JSValueRef vals[N] = {};
+  H handles[N] = {};
+  static inline size_t slotOf(JSValueRef v) {
+    return (reinterpret_cast<uintptr_t>(v) >> 4) & (N - 1);
+  }
+  bool lookup(JSValueRef v, H* out) const {
+    const size_t i = slotOf(v);
+    if (vals[i] == v) { *out = handles[i]; return true; }
+    return false;
+  }
+  void insert(JSGlobalContextRef ctx, JSValueRef v, H h) {
+    if (!ctx || !v || !h) return;
+    const size_t i = slotOf(v);
+    if (vals[i] == v) { handles[i] = h; return; }
+    if (vals[i]) JSValueUnprotect(ctx, vals[i]);
+    JSValueProtect(ctx, v);
+    vals[i] = v;
+    handles[i] = h;
+  }
+  void clear(JSGlobalContextRef ctx) {
+    for (size_t i = 0; i < N; ++i) {
+      if (vals[i]) {
+        JSValueUnprotect(ctx, vals[i]);
+        vals[i] = nullptr;
+        handles[i] = {};
+      }
+    }
+  }
+};
+thread_local JSObjectRef gCachedDeviceVal = nullptr;
+thread_local WGPUDevice gCachedDeviceHandle = nullptr;
+thread_local JSObjectRef gCachedQueueVal = nullptr;
+thread_local WGPUQueue gCachedQueueHandle = nullptr;
+thread_local ActiveHandleSlot gActiveEnc;
+thread_local ActiveHandleSlot gActivePass;
+thread_local HandleCache<WGPUBuffer, 64> gBufferCache;
+thread_local HandleCache<WGPUBindGroup, 64> gBindGroupCache;
+thread_local HandleCache<WGPURenderPipeline, 64> gPipelineCache;
+inline void setActiveSlot(JSGlobalContextRef ctx, ActiveHandleSlot& slot, JSObjectRef obj, void* handle) {
+  if (slot.obj == obj) { slot.handle = handle; return; }
+  if (slot.obj && ctx) JSValueUnprotect(ctx, slot.obj);
+  slot.obj = obj;
+  slot.handle = handle;
+  if (obj && ctx) JSValueProtect(ctx, obj);
+}
+inline void clearActiveSlot(JSGlobalContextRef ctx, ActiveHandleSlot& slot) {
+  if (slot.obj && ctx) JSValueUnprotect(ctx, slot.obj);
+  slot.obj = nullptr;
+  slot.handle = nullptr;
+}
+inline void initContextConsts(JSGlobalContextRef ctx) {
+  gUndef = JSValueMakeUndefined(ctx);
+  gNull = JSValueMakeNull(ctx);
+}
+inline bool isNullish(JSValueRef v) {
+  return !v || (gUndef && (v == gUndef || v == gNull));
+}
+inline JSValueRef internKey(JSContextRef c, const char* lit, uint64_t& epoch, JSValueRef& slot) {
+  if (epoch == gKeyEpoch && slot) return slot;
+  JSValueRef v = JSValueMakeString(c, S(lit));
+  if (G) {
+    JSValueProtect(G, v);
+    gProtectedKeys.push_back(v);
+    slot = v;
+    epoch = gKeyEpoch;
+  }
+  return v;
+}
+#define KSTR(lit) ([&]() -> JSValueRef { \
+  static thread_local uint64_t e = 0; \
+  static thread_local JSValueRef v = nullptr; \
+  return internKey(c, lit, e, v); \
+}())
+JSValueRef U(JSContextRef c) { return gUndef ? gUndef : JSValueMakeUndefined(c); }
+bool undef(JSContextRef c, JSValueRef v) {
+  if (isNullish(v)) return true;
+  JSType t = JSValueGetType(c, v);
+  return t == kJSTypeUndefined || t == kJSTypeNull;
+}
+inline JSValueRef getObj(JSContextRef c, JSObjectRef o, JSValueRef k) {
+  return JSObjectGetPropertyForKey(c, o, k, nullptr);
+}
 JSValueRef get(JSContextRef c, JSValueRef o, const char* k) {
-  if (undef(c, o) || !JSValueIsObject(c, o)) return U(c);
+  if (isNullish(o) || !JSValueIsObject(c, o)) return U(c);
   return JSObjectGetProperty(c, (JSObjectRef)o, S(k), nullptr);
 }
 JSValueRef at(JSContextRef c, JSValueRef o, unsigned i) { return JSObjectGetPropertyAtIndex(c, (JSObjectRef)o, i, nullptr); }
-unsigned len(JSContextRef c, JSValueRef o) { return undef(c, o) ? 0 : (unsigned)JSValueToNumber(c, get(c, o, "length"), nullptr); }
-double num(JSContextRef c, JSValueRef v, double d = 0) { return undef(c, v) ? d : JSValueToNumber(c, v, nullptr); }
-bool boolean(JSContextRef c, JSValueRef v, bool d = false) { return undef(c, v) ? d : JSValueToBoolean(c, v); }
+unsigned len(JSContextRef c, JSValueRef o) {
+  if (isNullish(o) || !JSValueIsObject(c, o)) return 0;
+  return (unsigned)JSValueToNumber(c, getObj(c, (JSObjectRef)o, KSTR("length")), nullptr);
+}
+double num(JSContextRef c, JSValueRef v, double d = 0) {
+  if (isNullish(v)) return d;
+  JSType t = JSValueGetType(c, v);
+  return (t == kJSTypeUndefined || t == kJSTypeNull) ? d : JSValueToNumber(c, v, nullptr);
+}
+bool boolean(JSContextRef c, JSValueRef v, bool d = false) {
+  if (isNullish(v)) return d;
+  JSType t = JSValueGetType(c, v);
+  return (t == kJSTypeUndefined || t == kJSTypeNull) ? d : JSValueToBoolean(c, v);
+}
 std::string str(JSContextRef c, JSValueRef v) {
   if (undef(c, v)) return {};
   JSStringRef s = JSValueToStringCopy(c, v, nullptr);
@@ -151,8 +282,46 @@ JSValueRef jstr(JSContextRef c, const std::string& s) {
   return v;
 }
 Obj* P(JSContextRef c, JSValueRef v) {
-  if (undef(c, v) || !JSValueIsObject(c, v)) return nullptr;
+  if (isNullish(v) || !JSValueIsObject(c, v)) return nullptr;
   return (Obj*)JSObjectGetPrivate((JSObjectRef)v);
+}
+template <class T> constexpr K kindOf() {
+  if constexpr (std::is_same_v<T, DeviceObj>) return K::Device;
+  else if constexpr (std::is_same_v<T, QueueObj>) return K::Queue;
+  else if constexpr (std::is_same_v<T, BufferObj>) return K::Buffer;
+  else if constexpr (std::is_same_v<T, TextureObj>) return K::Texture;
+  else if constexpr (std::is_same_v<T, CanvasObj>) return K::Canvas;
+  else if constexpr (std::is_same_v<T, wgpu::Adapter>) return K::Adapter;
+  else if constexpr (std::is_same_v<T, wgpu::TextureView>) return K::TextureView;
+  else if constexpr (std::is_same_v<T, wgpu::Sampler>) return K::Sampler;
+  else if constexpr (std::is_same_v<T, wgpu::BindGroup>) return K::BindGroup;
+  else if constexpr (std::is_same_v<T, wgpu::BindGroupLayout>) return K::BindGroupLayout;
+  else if constexpr (std::is_same_v<T, wgpu::PipelineLayout>) return K::PipelineLayout;
+  else if constexpr (std::is_same_v<T, wgpu::ShaderModule>) return K::ShaderModule;
+  else if constexpr (std::is_same_v<T, wgpu::RenderPipeline>) return K::RenderPipeline;
+  else if constexpr (std::is_same_v<T, wgpu::ComputePipeline>) return K::ComputePipeline;
+  else if constexpr (std::is_same_v<T, wgpu::CommandEncoder>) return K::CommandEncoder;
+  else if constexpr (std::is_same_v<T, wgpu::CommandBuffer>) return K::CommandBuffer;
+  else if constexpr (std::is_same_v<T, wgpu::RenderPassEncoder>) return K::RenderPassEncoder;
+  else if constexpr (std::is_same_v<T, wgpu::ComputePassEncoder>) return K::ComputePass;
+  else if constexpr (std::is_same_v<T, wgpu::RenderBundleEncoder>) return K::RenderBundleEncoder;
+  else if constexpr (std::is_same_v<T, wgpu::RenderBundle>) return K::RenderBundle;
+  else if constexpr (std::is_same_v<T, wgpu::QuerySet>) return K::QuerySet;
+}
+template <class T> T* asObj(JSContextRef c, JSValueRef v) {
+  Obj* o = P(c, v);
+  return o && o->kind == kindOf<T>() ? static_cast<T*>(o) : nullptr;
+}
+template <class T> T& handleOf(Obj* o) { return static_cast<HandleObj<T>*>(o)->handle; }
+template <class T> T handleVal(JSContextRef c, JSValueRef v) {
+  Obj* o = P(c, v);
+  return o && o->kind == kindOf<T>() ? static_cast<HandleObj<T>*>(o)->handle : T{};
+}
+template <class T> JSObjectRef wrapHandle(JSContextRef c, K k, T h) {
+  auto* o = new HandleObj<T>(k, std::move(h));
+  JSObjectRef obj = JSObjectMake(c, gClasses[(int)k], o);
+  if (gClassProtos[(int)k]) JSObjectSetPrototype(c, obj, gClassProtos[(int)k]);
+  return obj;
 }
 JSObjectRef wrap(JSContextRef c, Obj* o) {
   JSObjectRef obj = JSObjectMake(c, gClasses[(int)o->kind], o);
@@ -179,7 +348,7 @@ template <class E, size_t N> struct EnumMap {
       JSStringRelease(s);
       const size_t len = written > 0 ? written - 1 : 0;
       for (const auto& [k, e] : entries) {
-        if (std::strncmp(buf, k, len) == 0 && k[len] == '\0') return e;
+        if (buf[0] == k[0] && std::strncmp(buf, k, len) == 0 && k[len] == '\0') return e;
       }
       logGPU("webgpu: unknown enum %s", buf);
       return d;
@@ -243,6 +412,106 @@ constexpr auto kVertex = makeEnumMap<VF>({{"uint8x2", VF::Uint8x2}, {"uint8x4", 
 constexpr auto kStep = makeEnumMap<wgpu::VertexStepMode>({{"vertex", wgpu::VertexStepMode::Vertex}, {"instance", wgpu::VertexStepMode::Instance}});
 constexpr auto kLoad = makeEnumMap<wgpu::LoadOp>({{"clear", wgpu::LoadOp::Clear}, {"load", wgpu::LoadOp::Load}});
 constexpr auto kStore = makeEnumMap<wgpu::StoreOp>({{"store", wgpu::StoreOp::Store}, {"discard", wgpu::StoreOp::Discard}});
+// direct_webgpu.cpp reuses permanent JS string values from its enum table; caching protected
+// pointers avoids JSLock + string comparison on every render pass, view, and texture copy
+template <class E, size_t Slots = 4> struct FastEnumCache {
+  uint64_t epoch = 0;
+  size_t count = 0;
+  JSValueRef vals[Slots] = {};
+  E results[Slots] = {};
+  template <size_t N>
+  E lookup(JSContextRef c, JSValueRef v, const EnumMap<E, N>& map, E d) {
+    if (isNullish(v)) return d;
+    if (epoch != gKeyEpoch) { epoch = gKeyEpoch; count = 0; }
+    for (size_t i = 0; i < count; ++i)
+      if (vals[i] == v) return results[i];
+    E out = map(c, v, d);
+    if (G && count < Slots && JSValueGetType(c, v) == kJSTypeString) {
+      JSValueProtect(G, v);
+      gProtectedKeys.push_back(v);
+      vals[count] = v;
+      results[count] = out;
+      ++count;
+    }
+    return out;
+  }
+};
+wgpu::LoadOp fastLoadOp(JSContextRef c, JSValueRef v, wgpu::LoadOp d) {
+  static thread_local FastEnumCache<wgpu::LoadOp, 4> cache;
+  return cache.lookup(c, v, kLoad, d);
+}
+wgpu::StoreOp fastStoreOp(JSContextRef c, JSValueRef v, wgpu::StoreOp d) {
+  static thread_local FastEnumCache<wgpu::StoreOp, 4> cache;
+  return cache.lookup(c, v, kStore, d);
+}
+wgpu::TextureAspect fastAspect(JSContextRef c, JSValueRef v, wgpu::TextureAspect d) {
+  static thread_local FastEnumCache<wgpu::TextureAspect, 4> cache;
+  return cache.lookup(c, v, kAspect, d);
+}
+wgpu::TextureViewDimension fastViewDim(JSContextRef c, JSValueRef v, wgpu::TextureViewDimension d) {
+  static thread_local FastEnumCache<wgpu::TextureViewDimension, 4> cache;
+  return cache.lookup(c, v, kViewDim, d);
+}
+wgpu::TextureFormat fastFormat(JSContextRef c, JSValueRef v, wgpu::TextureFormat d) {
+  static thread_local FastEnumCache<wgpu::TextureFormat, 8> cache;
+  return cache.lookup(c, v, kFormat, d);
+}
+wgpu::TextureDimension fastTexDim(JSContextRef c, JSValueRef v, wgpu::TextureDimension d) {
+  static thread_local FastEnumCache<wgpu::TextureDimension, 4> cache;
+  return cache.lookup(c, v, kTexDim, d);
+}
+wgpu::IndexFormat fastIndexFormat(JSContextRef c, JSValueRef v, wgpu::IndexFormat d) {
+  static thread_local FastEnumCache<wgpu::IndexFormat, 4> cache;
+  return cache.lookup(c, v, kIndex, d);
+}
+wgpu::VertexFormat fastVertexFormat(JSContextRef c, JSValueRef v, wgpu::VertexFormat d) {
+  static thread_local FastEnumCache<wgpu::VertexFormat, 16> cache;
+  return cache.lookup(c, v, kVertex, d);
+}
+wgpu::VertexStepMode fastStepMode(JSContextRef c, JSValueRef v, wgpu::VertexStepMode d) {
+  static thread_local FastEnumCache<wgpu::VertexStepMode, 4> cache;
+  return cache.lookup(c, v, kStep, d);
+}
+wgpu::PrimitiveTopology fastTopology(JSContextRef c, JSValueRef v, wgpu::PrimitiveTopology d) {
+  static thread_local FastEnumCache<wgpu::PrimitiveTopology, 6> cache;
+  return cache.lookup(c, v, kTopology, d);
+}
+wgpu::FrontFace fastFrontFace(JSContextRef c, JSValueRef v, wgpu::FrontFace d) {
+  static thread_local FastEnumCache<wgpu::FrontFace, 4> cache;
+  return cache.lookup(c, v, kFront, d);
+}
+wgpu::CullMode fastCullMode(JSContextRef c, JSValueRef v, wgpu::CullMode d) {
+  static thread_local FastEnumCache<wgpu::CullMode, 4> cache;
+  return cache.lookup(c, v, kCull, d);
+}
+wgpu::CompareFunction fastCompare(JSContextRef c, JSValueRef v, wgpu::CompareFunction d) {
+  static thread_local FastEnumCache<wgpu::CompareFunction, 8> cache;
+  return cache.lookup(c, v, kCompare, d);
+}
+wgpu::StencilOperation fastStencil(JSContextRef c, JSValueRef v, wgpu::StencilOperation d) {
+  static thread_local FastEnumCache<wgpu::StencilOperation, 8> cache;
+  return cache.lookup(c, v, kStencil, d);
+}
+wgpu::BlendOperation fastBlendOp(JSContextRef c, JSValueRef v, wgpu::BlendOperation d) {
+  static thread_local FastEnumCache<wgpu::BlendOperation, 6> cache;
+  return cache.lookup(c, v, kBlendOp, d);
+}
+wgpu::BlendFactor fastBlendFactor(JSContextRef c, JSValueRef v, wgpu::BlendFactor d) {
+  static thread_local FastEnumCache<wgpu::BlendFactor, 16> cache;
+  return cache.lookup(c, v, kBlendFactor, d);
+}
+wgpu::AddressMode fastAddress(JSContextRef c, JSValueRef v, wgpu::AddressMode d) {
+  static thread_local FastEnumCache<wgpu::AddressMode, 4> cache;
+  return cache.lookup(c, v, kAddress, d);
+}
+wgpu::FilterMode fastFilter(JSContextRef c, JSValueRef v, wgpu::FilterMode d) {
+  static thread_local FastEnumCache<wgpu::FilterMode, 4> cache;
+  return cache.lookup(c, v, kFilter, d);
+}
+wgpu::MipmapFilterMode fastMipFilter(JSContextRef c, JSValueRef v, wgpu::MipmapFilterMode d) {
+  static thread_local FastEnumCache<wgpu::MipmapFilterMode, 4> cache;
+  return cache.lookup(c, v, kMipFilter, d);
+}
 constexpr auto kBufBind = makeEnumMap<wgpu::BufferBindingType>({{"uniform", wgpu::BufferBindingType::Uniform}, {"storage", wgpu::BufferBindingType::Storage}, {"read-only-storage", wgpu::BufferBindingType::ReadOnlyStorage}});
 constexpr auto kSampBind = makeEnumMap<wgpu::SamplerBindingType>({{"filtering", wgpu::SamplerBindingType::Filtering}, {"non-filtering", wgpu::SamplerBindingType::NonFiltering}, {"comparison", wgpu::SamplerBindingType::Comparison}});
 constexpr auto kSampleType = makeEnumMap<wgpu::TextureSampleType>({{"float", wgpu::TextureSampleType::Float}, {"unfilterable-float", wgpu::TextureSampleType::UnfilterableFloat}, {"depth", wgpu::TextureSampleType::Depth}, {"sint", wgpu::TextureSampleType::Sint}, {"uint", wgpu::TextureSampleType::Uint}});
@@ -250,6 +519,22 @@ constexpr auto kStorageAccess = makeEnumMap<wgpu::StorageTextureAccess>({{"write
 constexpr auto kQuery = makeEnumMap<wgpu::QueryType>({{"occlusion", wgpu::QueryType::Occlusion}, {"timestamp", wgpu::QueryType::Timestamp}});
 constexpr auto kErrorFilter = makeEnumMap<wgpu::ErrorFilter>({{"validation", wgpu::ErrorFilter::Validation}, {"out-of-memory", wgpu::ErrorFilter::OutOfMemory}, {"internal", wgpu::ErrorFilter::Internal}});
 constexpr auto kAlpha = makeEnumMap<wgpu::CompositeAlphaMode>({{"opaque", wgpu::CompositeAlphaMode::Opaque}, {"premultiplied", wgpu::CompositeAlphaMode::Premultiplied}});
+wgpu::BufferBindingType fastBufBind(JSContextRef c, JSValueRef v, wgpu::BufferBindingType d) {
+  static thread_local FastEnumCache<wgpu::BufferBindingType, 4> cache;
+  return cache.lookup(c, v, kBufBind, d);
+}
+wgpu::SamplerBindingType fastSampBind(JSContextRef c, JSValueRef v, wgpu::SamplerBindingType d) {
+  static thread_local FastEnumCache<wgpu::SamplerBindingType, 4> cache;
+  return cache.lookup(c, v, kSampBind, d);
+}
+wgpu::TextureSampleType fastSampleType(JSContextRef c, JSValueRef v, wgpu::TextureSampleType d) {
+  static thread_local FastEnumCache<wgpu::TextureSampleType, 6> cache;
+  return cache.lookup(c, v, kSampleType, d);
+}
+wgpu::StorageTextureAccess fastStorageAccess(JSContextRef c, JSValueRef v, wgpu::StorageTextureAccess d) {
+  static thread_local FastEnumCache<wgpu::StorageTextureAccess, 4> cache;
+  return cache.lookup(c, v, kStorageAccess, d);
+}
 
 // ---------- promises ----------
 // settled in a task the future's completion posts; a closed realm runs none, and its close frees what
@@ -275,60 +560,69 @@ JSValueRef errorValue(const std::string& m) { JSValueRef msg = jstr(G, m); retur
 #define FN(name) JSValueRef name(JSContextRef c, JSObjectRef, JSObjectRef self, size_t argc, const JSValueRef argv[], JSValueRef* exc)
 #define ARG(i) ((i) < argc ? argv[i] : JSValueMakeUndefined(c))
 #define SELF ((Obj*)JSObjectGetPrivate(self))
-
-Obj* make(K k) { Obj* o = new Obj(); o->kind = k; return o; }
+#define SELF_AS(T) ((T*)JSObjectGetPrivate(self))
+#define SELF_H(T) (((HandleObj<T>*)JSObjectGetPrivate(self))->handle)
 
 // ---------- shared descriptor readers ----------
 wgpu::Extent3D extent(JSContextRef c, JSValueRef v) {
   wgpu::Extent3D e{};
+  if (!v || !JSValueIsObject(c, v)) return e;
+  JSObjectRef o = (JSObjectRef)v;
   if (JSValueIsArray(c, v)) {
-    unsigned n = len(c, v);
+    unsigned n = (unsigned)JSValueToNumber(c, getObj(c, o, KSTR("length")), nullptr);
     e.width = (uint32_t)num(c, at(c, v, 0));
     e.height = n > 1 ? (uint32_t)num(c, at(c, v, 1)) : 1;
     e.depthOrArrayLayers = n > 2 ? (uint32_t)num(c, at(c, v, 2)) : 1;
   } else {
-    e.width = (uint32_t)num(c, get(c, v, "width"));
-    e.height = (uint32_t)num(c, get(c, v, "height"), 1);
-    e.depthOrArrayLayers = (uint32_t)num(c, get(c, v, "depthOrArrayLayers"), 1);
+    e.width = (uint32_t)num(c, getObj(c, o, KSTR("width")));
+    e.height = (uint32_t)num(c, getObj(c, o, KSTR("height")), 1);
+    e.depthOrArrayLayers = (uint32_t)num(c, getObj(c, o, KSTR("depthOrArrayLayers")), 1);
   }
   return e;
 }
 wgpu::Origin3D origin(JSContextRef c, JSValueRef v) {
   wgpu::Origin3D o{};
-  if (undef(c, v)) return o;
+  if (!v || !JSValueIsObject(c, v)) return o;
+  JSObjectRef obj = (JSObjectRef)v;
   if (JSValueIsArray(c, v)) {
-    unsigned n = len(c, v);
+    unsigned n = (unsigned)JSValueToNumber(c, getObj(c, obj, KSTR("length")), nullptr);
     o.x = n > 0 ? (uint32_t)num(c, at(c, v, 0)) : 0; o.y = n > 1 ? (uint32_t)num(c, at(c, v, 1)) : 0; o.z = n > 2 ? (uint32_t)num(c, at(c, v, 2)) : 0;
   } else {
-    o.x = (uint32_t)num(c, get(c, v, "x")); o.y = (uint32_t)num(c, get(c, v, "y")); o.z = (uint32_t)num(c, get(c, v, "z"));
+    o.x = (uint32_t)num(c, getObj(c, obj, KSTR("x"))); o.y = (uint32_t)num(c, getObj(c, obj, KSTR("y"))); o.z = (uint32_t)num(c, getObj(c, obj, KSTR("z")));
   }
   return o;
 }
 wgpu::Color color(JSContextRef c, JSValueRef v) {
-  if (undef(c, v)) return {0, 0, 0, 0};
+  if (!v || !JSValueIsObject(c, v)) return {0, 0, 0, 0};
   if (JSValueIsArray(c, v)) return {num(c, at(c, v, 0)), num(c, at(c, v, 1)), num(c, at(c, v, 2)), num(c, at(c, v, 3))};
-  return {num(c, get(c, v, "r")), num(c, get(c, v, "g")), num(c, get(c, v, "b")), num(c, get(c, v, "a"))};
+  JSObjectRef o = (JSObjectRef)v;
+  return {num(c, getObj(c, o, KSTR("r"))), num(c, getObj(c, o, KSTR("g"))), num(c, getObj(c, o, KSTR("b"))), num(c, getObj(c, o, KSTR("a")))};
 }
 wgpu::TexelCopyTextureInfo texCopy(JSContextRef c, JSValueRef v) {
   wgpu::TexelCopyTextureInfo t{};
-  t.texture = P(c, get(c, v, "texture"))->texture;
-  t.mipLevel = (uint32_t)num(c, get(c, v, "mipLevel"));
-  t.origin = origin(c, get(c, v, "origin"));
-  t.aspect = kAspect(c, get(c, v, "aspect"), wgpu::TextureAspect::All);
+  if (isNullish(v) || !JSValueIsObject(c, v)) return t;
+  JSObjectRef o = (JSObjectRef)v;
+  t.texture = asObj<TextureObj>(c, getObj(c, o, KSTR("texture")))->texture;
+  t.mipLevel = (uint32_t)num(c, getObj(c, o, KSTR("mipLevel")));
+  t.origin = origin(c, getObj(c, o, KSTR("origin")));
+  t.aspect = fastAspect(c, getObj(c, o, KSTR("aspect")), wgpu::TextureAspect::All);
   return t;
 }
 wgpu::TexelCopyBufferLayout bufLayout(JSContextRef c, JSValueRef v) {
   wgpu::TexelCopyBufferLayout l{};
-  l.offset = (uint64_t)num(c, get(c, v, "offset"));
-  JSValueRef bpr = get(c, v, "bytesPerRow"), rpi = get(c, v, "rowsPerImage");
-  l.bytesPerRow = undef(c, bpr) ? wgpu::kCopyStrideUndefined : (uint32_t)num(c, bpr);
-  l.rowsPerImage = undef(c, rpi) ? wgpu::kCopyStrideUndefined : (uint32_t)num(c, rpi);
+  if (!v || !JSValueIsObject(c, v)) return l;
+  JSObjectRef o = (JSObjectRef)v;
+  l.offset = (uint64_t)num(c, getObj(c, o, KSTR("offset")));
+  JSValueRef bpr = getObj(c, o, KSTR("bytesPerRow")), rpi = getObj(c, o, KSTR("rowsPerImage"));
+  l.bytesPerRow = undef(c, bpr) ? wgpu::kCopyStrideUndefined : (uint32_t)JSValueToNumber(c, bpr, nullptr);
+  l.rowsPerImage = undef(c, rpi) ? wgpu::kCopyStrideUndefined : (uint32_t)JSValueToNumber(c, rpi, nullptr);
   return l;
 }
 wgpu::TexelCopyBufferInfo bufCopy(JSContextRef c, JSValueRef v) {
   wgpu::TexelCopyBufferInfo b{};
+  if (!v || !JSValueIsObject(c, v)) return b;
   b.layout = bufLayout(c, v);
-  b.buffer = P(c, get(c, v, "buffer"))->buffer;
+  b.buffer = asObj<BufferObj>(c, getObj(c, (JSObjectRef)v, KSTR("buffer")))->buffer;
   return b;
 }
 // bytes view of an ArrayBuffer or ArrayBufferView
@@ -384,8 +678,7 @@ constexpr wgpu::FeatureName kSurfaceFeatures[] = {wgpu::FeatureName::SharedTextu
   wgpu::FeatureName::SharedFenceMTLSharedEvent, wgpu::FeatureName::DawnMultiPlanarFormats};
 
 JSObjectRef adapterValue(const wgpu::Adapter& adapter) {
-  Obj* o = make(K::Adapter); o->adapter = adapter;
-  JSObjectRef a = wrap(G, o);
+  JSObjectRef a = wrapHandle(G, K::Adapter, adapter);
   std::vector<std::string> names;
   for (auto& [n, f] : kFeatures) if (adapter.HasFeature(f)) names.push_back(n);
   set(G, a, "features", featuresObject(G, names));
@@ -425,7 +718,7 @@ FN(gpuRequestAdapter) {
 }
 FN(gpuPreferredFormat) { return jstr(c, "bgra8unorm"); }
 
-void dispatchUncaptured(Obj* dev, const std::string& message) {
+void dispatchUncaptured(DeviceObj* dev, const std::string& message) {
   if (!dev || !dev->listeners) { logGPU("webgpu uncaptured error: %s", message.c_str()); return; }
   unsigned n = len(G, dev->listeners);
   if (!n) logGPU("webgpu uncaptured error: %s", message.c_str());
@@ -437,13 +730,22 @@ void dispatchUncaptured(Obj* dev, const std::string& message) {
   for (unsigned i = 0; i < n; i++) JSObjectCallAsFunction(G, (JSObjectRef)at(G, dev->listeners, i), nullptr, 1, &arg, nullptr);
 }
 
-JSObjectRef wrapDevice(JSContextRef c, Obj* dev, const wgpu::Device& device) {
+JSObjectRef wrapDevice(JSContextRef c, DeviceObj* dev, const wgpu::Device& device) {
   dev->device = device;
   JSObjectRef o = wrap(c, dev);
   dev->listeners = JSObjectMakeArray(c, 0, nullptr, nullptr);
+  wgpu::Queue q = device.GetQueue();
+  JSObjectRef qObj = wrap(c, new QueueObj(q, device));
   for (JSObjectRef held : {o, dev->listeners}) { JSValueProtect(c, held); gDevices.push_back(held); }
-  Obj* q = make(K::Queue); q->queue = device.GetQueue(); q->device = device;
-  set(c, o, "queue", wrap(c, q));
+  if (G) {
+    JSValueProtect(G, qObj);
+    gProtectedKeys.push_back(qObj);
+    gCachedDeviceVal = o;
+    gCachedDeviceHandle = device.Get();
+    gCachedQueueVal = qObj;
+    gCachedQueueHandle = q.Get();
+  }
+  set(c, o, "queue", qObj);
   set(c, o, "lost", JSObjectMakeDeferredPromise(c, nullptr, nullptr, nullptr));
   std::vector<std::string> names;
   for (auto& [n, f] : kFeatures) if (device.HasFeature(f)) names.push_back(n);
@@ -455,7 +757,7 @@ JSObjectRef wrapDevice(JSContextRef c, Obj* dev, const wgpu::Device& device) {
 
 JSObjectRef sharedDeviceObject() {
   if (!gSharedDeviceObject) {
-    Obj* dev = make(K::Device);
+    auto* dev = new DeviceObj();
     dev->borrowed = true;
     gSharedDeviceObject = wrapDevice(G, dev, gSharedDevice);
     JSValueProtect(G, gSharedDeviceObject);
@@ -464,7 +766,7 @@ JSObjectRef sharedDeviceObject() {
 }
 
 FN(adapterRequestDevice) {
-  Obj* a = SELF;
+  wgpu::Adapter adapter = SELF_H(wgpu::Adapter);
   Deferred* d; JSObjectRef p = makePromise(c, &d);
   if (gSharedDevice) {
     gPost([d] { settle(d, true, sharedDeviceObject()); });
@@ -477,12 +779,12 @@ FN(adapterRequestDevice) {
     for (auto& [k, f] : kFeatures) if (n == k) feats.push_back(f);
   }
   // world compositor threads draw on the app's WebGPU device alongside JS queue writes
-  if (a->adapter.HasFeature(wgpu::FeatureName::ImplicitDeviceSynchronization))
+  if (adapter.HasFeature(wgpu::FeatureName::ImplicitDeviceSynchronization))
     feats.push_back(wgpu::FeatureName::ImplicitDeviceSynchronization);
-  if (std::all_of(std::begin(kSurfaceFeatures), std::end(kSurfaceFeatures), [&](wgpu::FeatureName f) { return a->adapter.HasFeature(f); }))
+  if (std::all_of(std::begin(kSurfaceFeatures), std::end(kSurfaceFeatures), [&](wgpu::FeatureName f) { return adapter.HasFeature(f); }))
     feats.insert(feats.end(), std::begin(kSurfaceFeatures), std::end(kSurfaceFeatures));
   // the device object exists before the callback so the error callback can reach its listeners
-  Obj* dev = make(K::Device);
+  auto* dev = new DeviceObj();
   wgpu::DeviceDescriptor desc{};
   // measurement switch only: PEACH_DAWN_SKIP_VALIDATION=1 shows how much of submit is dawn validation
   static const char* skip[] = {"skip_validation"};
@@ -493,14 +795,13 @@ FN(adapterRequestDevice) {
   desc.requiredFeatureCount = feats.size(); desc.requiredFeatures = feats.data();
   dev->post = gPost;
   // queued as a task, as a browser fires uncapturederror: dawn may report from a thread finishing gpu work
-  desc.SetUncapturedErrorCallback([](const wgpu::Device&, wgpu::ErrorType, wgpu::StringView m, Obj* dev) {
+  desc.SetUncapturedErrorCallback([](const wgpu::Device&, wgpu::ErrorType, wgpu::StringView m, DeviceObj* dev) {
     std::string message(m.data, m.length);
     dev->post([dev, message = std::move(message)] { dispatchUncaptured(dev, message); });
   }, dev);
   desc.SetDeviceLostCallback(wgpu::CallbackMode::AllowSpontaneous, [](const wgpu::Device&, wgpu::DeviceLostReason r, wgpu::StringView m) {
     if (r != wgpu::DeviceLostReason::Destroyed && r != wgpu::DeviceLostReason::CallbackCancelled) logGPU("webgpu device lost: %.*s", (int)m.length, m.data);
   });
-  wgpu::Adapter adapter = a->adapter;
   adapter.RequestDevice(&desc, wgpu::CallbackMode::AllowSpontaneous, [d, dev, adapter, post = gPost](wgpu::RequestDeviceStatus status, wgpu::Device device, wgpu::StringView m) {
     post([d, dev, status, device, msg = std::string(m.data, m.length)] {
     if (status != wgpu::RequestDeviceStatus::Success) { delete dev; settle(d, false, errorValue(msg)); return; }
@@ -510,25 +811,27 @@ FN(adapterRequestDevice) {
 }
 
 FN(deviceAddEventListener) {
+  auto* dev = SELF_AS(DeviceObj);
   if (str(c, ARG(0)) == "uncapturederror") {
     JSValueRef fn = ARG(1);
-    JSObjectRef push = (JSObjectRef)get(c, SELF->listeners, "push");
-    JSObjectCallAsFunction(c, push, SELF->listeners, 1, &fn, nullptr);
+    JSObjectRef push = (JSObjectRef)get(c, dev->listeners, "push");
+    JSObjectCallAsFunction(c, push, dev->listeners, 1, &fn, nullptr);
   }
   return U(c);
 }
 FN(deviceRemoveEventListener) {
+  auto* dev = SELF_AS(DeviceObj);
   if (str(c, ARG(0)) == "uncapturederror") {
-    unsigned n = len(c, SELF->listeners);
-    for (unsigned i = 0; i < n; i++) if (JSValueIsStrictEqual(c, at(c, SELF->listeners, i), ARG(1))) {
+    unsigned n = len(c, dev->listeners);
+    for (unsigned i = 0; i < n; i++) if (JSValueIsStrictEqual(c, at(c, dev->listeners, i), ARG(1))) {
       JSValueRef args[] = {JSValueMakeNumber(c, i), JSValueMakeNumber(c, 1)};
-      JSObjectCallAsFunction(c, (JSObjectRef)get(c, SELF->listeners, "splice"), SELF->listeners, 2, args, nullptr);
+      JSObjectCallAsFunction(c, (JSObjectRef)get(c, dev->listeners, "splice"), dev->listeners, 2, args, nullptr);
       break;
     }
   }
   return U(c);
 }
-void destroyDevice(Obj& device) {
+void destroyDevice(DeviceObj& device) {
   if (device.borrowed) return;
   // dawn destroys under the device mutex, but an async pipeline needs that same
   // mutex to finish. let the workers finish before entering Destroy.
@@ -537,11 +840,11 @@ void destroyDevice(Obj& device) {
   device.device.Destroy();
 }
 
-FN(deviceDestroy) { destroyDevice(*SELF); return U(c); }
-FN(devicePushErrorScope) { SELF->device.PushErrorScope(kErrorFilter(c, ARG(0), wgpu::ErrorFilter::Validation)); return U(c); }
+FN(deviceDestroy) { destroyDevice(*SELF_AS(DeviceObj)); return U(c); }
+FN(devicePushErrorScope) { SELF_AS(DeviceObj)->device.PushErrorScope(kErrorFilter(c, ARG(0), wgpu::ErrorFilter::Validation)); return U(c); }
 FN(devicePopErrorScope) {
   Deferred* d; JSObjectRef p = makePromise(c, &d);
-  SELF->device.PopErrorScope(wgpu::CallbackMode::AllowSpontaneous, [d, post = gPost](wgpu::PopErrorScopeStatus s, wgpu::ErrorType type, wgpu::StringView m) {
+  SELF_AS(DeviceObj)->device.PopErrorScope(wgpu::CallbackMode::AllowSpontaneous, [d, post = gPost](wgpu::PopErrorScopeStatus s, wgpu::ErrorType type, wgpu::StringView m) {
     post([d, s, type, msg = std::string(m.data, m.length)] {
     if (s != wgpu::PopErrorScopeStatus::Success) { settle(d, false, errorValue("popErrorScope failed")); return; }
     if (type == wgpu::ErrorType::NoError) { settle(d, true, JSValueMakeNull(G)); return; }
@@ -555,7 +858,7 @@ FN(devicePopErrorScope) {
 }
 FN(shaderGetCompilationInfo) {
   Deferred* d; JSObjectRef p = makePromise(c, &d);
-  SELF->shader.GetCompilationInfo(wgpu::CallbackMode::AllowSpontaneous, [d, post = gPost](wgpu::CompilationInfoRequestStatus s, const wgpu::CompilationInfo* info) {
+  SELF_H(wgpu::ShaderModule).GetCompilationInfo(wgpu::CallbackMode::AllowSpontaneous, [d, post = gPost](wgpu::CompilationInfoRequestStatus s, const wgpu::CompilationInfo* info) {
     struct Msg { std::string text, type; uint64_t line, pos; };
     std::vector<Msg> items;
     if (s == wgpu::CompilationInfoRequestStatus::Success && info) {
@@ -588,32 +891,38 @@ FN(shaderGetCompilationInfo) {
 FN(deviceCreateBuffer) {
   JSValueRef d = ARG(0);
   wgpu::BufferDescriptor desc{};
-  desc.size = (uint64_t)num(c, get(c, d, "size"));
-  desc.usage = (wgpu::BufferUsage)(uint64_t)num(c, get(c, d, "usage"));
-  desc.mappedAtCreation = boolean(c, get(c, d, "mappedAtCreation"));
-  Obj* o = make(K::Buffer);
-  o->buffer = SELF->device.CreateBuffer(&desc);
+  if (d && JSValueIsObject(c, d)) {
+    JSObjectRef o = (JSObjectRef)d;
+    desc.size = (uint64_t)num(c, getObj(c, o, KSTR("size")));
+    desc.usage = (wgpu::BufferUsage)(uint64_t)num(c, getObj(c, o, KSTR("usage")));
+    desc.mappedAtCreation = boolean(c, getObj(c, o, KSTR("mappedAtCreation")));
+  }
+  auto* o = new BufferObj();
+  o->buffer = SELF_AS(DeviceObj)->device.CreateBuffer(&desc);
   o->size = desc.size; o->usage = (uint64_t)desc.usage; o->mapState = desc.mappedAtCreation ? 2 : 0;
   return wrap(c, o);
 }
 FN(deviceCreateTexture) {
   JSValueRef d = ARG(0);
   wgpu::TextureDescriptor desc{};
-  desc.size = extent(c, get(c, d, "size"));
-  desc.format = kFormat(c, get(c, d, "format"), TF::RGBA8Unorm);
-  desc.usage = (wgpu::TextureUsage)(uint64_t)num(c, get(c, d, "usage"));
-  desc.dimension = kTexDim(c, get(c, d, "dimension"), wgpu::TextureDimension::e2D);
-  desc.mipLevelCount = (uint32_t)num(c, get(c, d, "mipLevelCount"), 1);
-  desc.sampleCount = (uint32_t)num(c, get(c, d, "sampleCount"), 1);
   TF stackVF[4];
   std::vector<TF> heapVF;
-  JSValueRef vf = get(c, d, "viewFormats");
-  const unsigned vfCount = undef(c, vf) ? 0 : len(c, vf);
-  TF* viewFormats = vfCount <= 4 ? stackVF : (heapVF.resize(vfCount), heapVF.data());
-  for (unsigned i = 0; i < vfCount; i++) viewFormats[i] = kFormat(c, at(c, vf, i), TF::RGBA8Unorm);
-  desc.viewFormatCount = vfCount; desc.viewFormats = vfCount ? viewFormats : nullptr;
-  Obj* o = make(K::Texture);
-  o->texture = SELF->device.CreateTexture(&desc);
+  if (d && JSValueIsObject(c, d)) {
+    JSObjectRef o = (JSObjectRef)d;
+    desc.size = extent(c, getObj(c, o, KSTR("size")));
+    desc.format = fastFormat(c, getObj(c, o, KSTR("format")), TF::RGBA8Unorm);
+    desc.usage = (wgpu::TextureUsage)(uint64_t)num(c, getObj(c, o, KSTR("usage")));
+    desc.dimension = fastTexDim(c, getObj(c, o, KSTR("dimension")), wgpu::TextureDimension::e2D);
+    desc.mipLevelCount = (uint32_t)num(c, getObj(c, o, KSTR("mipLevelCount")), 1);
+    desc.sampleCount = (uint32_t)num(c, getObj(c, o, KSTR("sampleCount")), 1);
+    JSValueRef vf = getObj(c, o, KSTR("viewFormats"));
+    const unsigned vfCount = len(c, vf);
+    TF* viewFormats = vfCount <= 4 ? stackVF : (heapVF.resize(vfCount), heapVF.data());
+    for (unsigned i = 0; i < vfCount; i++) viewFormats[i] = fastFormat(c, at(c, vf, i), TF::RGBA8Unorm);
+    desc.viewFormatCount = vfCount; desc.viewFormats = vfCount ? viewFormats : nullptr;
+  }
+  auto* o = new TextureObj();
+  o->texture = SELF_AS(DeviceObj)->device.CreateTexture(&desc);
   o->width = desc.size.width; o->height = desc.size.height; o->depth = desc.size.depthOrArrayLayers;
   o->format = desc.format; o->usage = (uint64_t)desc.usage; o->mips = desc.mipLevelCount; o->samples = desc.sampleCount; o->dim = desc.dimension;
   return wrap(c, o);
@@ -621,99 +930,116 @@ FN(deviceCreateTexture) {
 FN(deviceCreateSampler) {
   JSValueRef d = ARG(0);
   wgpu::SamplerDescriptor desc{};
-  desc.addressModeU = kAddress(c, get(c, d, "addressModeU"), wgpu::AddressMode::ClampToEdge);
-  desc.addressModeV = kAddress(c, get(c, d, "addressModeV"), wgpu::AddressMode::ClampToEdge);
-  desc.addressModeW = kAddress(c, get(c, d, "addressModeW"), wgpu::AddressMode::ClampToEdge);
-  desc.magFilter = kFilter(c, get(c, d, "magFilter"), wgpu::FilterMode::Nearest);
-  desc.minFilter = kFilter(c, get(c, d, "minFilter"), wgpu::FilterMode::Nearest);
-  desc.mipmapFilter = kMipFilter(c, get(c, d, "mipmapFilter"), wgpu::MipmapFilterMode::Nearest);
-  desc.lodMinClamp = (float)num(c, get(c, d, "lodMinClamp"), 0);
-  desc.lodMaxClamp = (float)num(c, get(c, d, "lodMaxClamp"), 32);
-  desc.compare = kCompare(c, get(c, d, "compare"), wgpu::CompareFunction::Undefined);
-  desc.maxAnisotropy = (uint16_t)num(c, get(c, d, "maxAnisotropy"), 1);
-  Obj* o = make(K::Sampler);
-  o->sampler = SELF->device.CreateSampler(&desc);
-  return wrap(c, o);
+  if (d && JSValueIsObject(c, d)) {
+    JSObjectRef o = (JSObjectRef)d;
+    desc.addressModeU = fastAddress(c, getObj(c, o, KSTR("addressModeU")), wgpu::AddressMode::ClampToEdge);
+    desc.addressModeV = fastAddress(c, getObj(c, o, KSTR("addressModeV")), wgpu::AddressMode::ClampToEdge);
+    desc.addressModeW = fastAddress(c, getObj(c, o, KSTR("addressModeW")), wgpu::AddressMode::ClampToEdge);
+    desc.magFilter = fastFilter(c, getObj(c, o, KSTR("magFilter")), wgpu::FilterMode::Nearest);
+    desc.minFilter = fastFilter(c, getObj(c, o, KSTR("minFilter")), wgpu::FilterMode::Nearest);
+    desc.mipmapFilter = fastMipFilter(c, getObj(c, o, KSTR("mipmapFilter")), wgpu::MipmapFilterMode::Nearest);
+    desc.lodMinClamp = (float)num(c, getObj(c, o, KSTR("lodMinClamp")), 0);
+    desc.lodMaxClamp = (float)num(c, getObj(c, o, KSTR("lodMaxClamp")), 32);
+    desc.compare = fastCompare(c, getObj(c, o, KSTR("compare")), wgpu::CompareFunction::Undefined);
+    desc.maxAnisotropy = (uint16_t)num(c, getObj(c, o, KSTR("maxAnisotropy")), 1);
+  }
+  return wrapHandle(c, K::Sampler, SELF_AS(DeviceObj)->device.CreateSampler(&desc));
 }
 FN(deviceCreateBindGroupLayout) {
-  JSValueRef d = ARG(0), es = get(c, d, "entries");
-  std::vector<wgpu::BindGroupLayoutEntry> entries(len(c, es));
-  for (unsigned i = 0; i < entries.size(); i++) {
+  JSValueRef d = ARG(0);
+  if (!d || !JSValueIsObject(c, d)) return U(c);
+  JSValueRef es = getObj(c, (JSObjectRef)d, KSTR("entries"));
+  const unsigned entryCount = len(c, es);
+  wgpu::BindGroupLayoutEntry stackEntries[8];
+  std::vector<wgpu::BindGroupLayoutEntry> heapEntries;
+  wgpu::BindGroupLayoutEntry* entries = entryCount <= 8 ? stackEntries : (heapEntries.resize(entryCount), heapEntries.data());
+  for (unsigned i = 0; i < entryCount; i++) {
     JSValueRef e = at(c, es, i);
+    if (!e || !JSValueIsObject(c, e)) continue;
+    JSObjectRef eo = (JSObjectRef)e;
     auto& x = entries[i];
-    x.binding = (uint32_t)num(c, get(c, e, "binding"));
-    x.visibility = (wgpu::ShaderStage)(uint64_t)num(c, get(c, e, "visibility"));
-    JSValueRef b = get(c, e, "buffer"), s = get(c, e, "sampler"), t = get(c, e, "texture"), st = get(c, e, "storageTexture");
-    if (!undef(c, b)) {
-      x.buffer.type = kBufBind(c, get(c, b, "type"), wgpu::BufferBindingType::Uniform);
-      x.buffer.hasDynamicOffset = boolean(c, get(c, b, "hasDynamicOffset"));
-      x.buffer.minBindingSize = (uint64_t)num(c, get(c, b, "minBindingSize"));
+    x.binding = (uint32_t)num(c, getObj(c, eo, KSTR("binding")));
+    x.visibility = (wgpu::ShaderStage)(uint64_t)num(c, getObj(c, eo, KSTR("visibility")));
+    JSValueRef b = getObj(c, eo, KSTR("buffer")), s = getObj(c, eo, KSTR("sampler")), t = getObj(c, eo, KSTR("texture")), st = getObj(c, eo, KSTR("storageTexture"));
+    if (!isNullish(b) && JSValueIsObject(c, b)) {
+      JSObjectRef bo = (JSObjectRef)b;
+      x.buffer.type = fastBufBind(c, getObj(c, bo, KSTR("type")), wgpu::BufferBindingType::Uniform);
+      x.buffer.hasDynamicOffset = boolean(c, getObj(c, bo, KSTR("hasDynamicOffset")));
+      x.buffer.minBindingSize = (uint64_t)num(c, getObj(c, bo, KSTR("minBindingSize")));
     }
-    if (!undef(c, s)) x.sampler.type = kSampBind(c, get(c, s, "type"), wgpu::SamplerBindingType::Filtering);
-    if (!undef(c, t)) {
-      x.texture.sampleType = kSampleType(c, get(c, t, "sampleType"), wgpu::TextureSampleType::Float);
-      x.texture.viewDimension = kViewDim(c, get(c, t, "viewDimension"), wgpu::TextureViewDimension::e2D);
-      x.texture.multisampled = boolean(c, get(c, t, "multisampled"));
+    if (!isNullish(s) && JSValueIsObject(c, s))
+      x.sampler.type = fastSampBind(c, getObj(c, (JSObjectRef)s, KSTR("type")), wgpu::SamplerBindingType::Filtering);
+    if (!isNullish(t) && JSValueIsObject(c, t)) {
+      JSObjectRef to = (JSObjectRef)t;
+      x.texture.sampleType = fastSampleType(c, getObj(c, to, KSTR("sampleType")), wgpu::TextureSampleType::Float);
+      x.texture.viewDimension = fastViewDim(c, getObj(c, to, KSTR("viewDimension")), wgpu::TextureViewDimension::e2D);
+      x.texture.multisampled = boolean(c, getObj(c, to, KSTR("multisampled")));
     }
-    if (!undef(c, st)) {
-      x.storageTexture.access = kStorageAccess(c, get(c, st, "access"), wgpu::StorageTextureAccess::WriteOnly);
-      x.storageTexture.format = kFormat(c, get(c, st, "format"), TF::RGBA8Unorm);
-      x.storageTexture.viewDimension = kViewDim(c, get(c, st, "viewDimension"), wgpu::TextureViewDimension::e2D);
+    if (!isNullish(st) && JSValueIsObject(c, st)) {
+      JSObjectRef sto = (JSObjectRef)st;
+      x.storageTexture.access = fastStorageAccess(c, getObj(c, sto, KSTR("access")), wgpu::StorageTextureAccess::WriteOnly);
+      x.storageTexture.format = fastFormat(c, getObj(c, sto, KSTR("format")), TF::RGBA8Unorm);
+      x.storageTexture.viewDimension = fastViewDim(c, getObj(c, sto, KSTR("viewDimension")), wgpu::TextureViewDimension::e2D);
     }
   }
   wgpu::BindGroupLayoutDescriptor desc{};
-  desc.entryCount = entries.size(); desc.entries = entries.data();
-  Obj* o = make(K::BindGroupLayout);
-  o->bgl = SELF->device.CreateBindGroupLayout(&desc);
-  return wrap(c, o);
+  desc.entryCount = entryCount; desc.entries = entries;
+  return wrapHandle(c, K::BindGroupLayout, SELF_AS(DeviceObj)->device.CreateBindGroupLayout(&desc));
 }
 FN(deviceCreatePipelineLayout) {
-  JSValueRef ls = get(c, ARG(0), "bindGroupLayouts");
-  std::vector<wgpu::BindGroupLayout> bgls(len(c, ls));
-  for (unsigned i = 0; i < bgls.size(); i++) { Obj* b = P(c, at(c, ls, i)); if (b) bgls[i] = b->bgl; }
+  JSValueRef d = ARG(0);
+  if (!d || !JSValueIsObject(c, d)) return U(c);
+  JSValueRef ls = getObj(c, (JSObjectRef)d, KSTR("bindGroupLayouts"));
+  const unsigned n = len(c, ls);
+  wgpu::BindGroupLayout stackBgls[4];
+  std::vector<wgpu::BindGroupLayout> heapBgls;
+  wgpu::BindGroupLayout* bgls = n <= 4 ? stackBgls : (heapBgls.resize(n), heapBgls.data());
+  for (unsigned i = 0; i < n; i++) { Obj* b = P(c, at(c, ls, i)); if (b) bgls[i] = handleOf<wgpu::BindGroupLayout>(b); }
   wgpu::PipelineLayoutDescriptor desc{};
-  desc.bindGroupLayoutCount = bgls.size(); desc.bindGroupLayouts = bgls.data();
-  Obj* o = make(K::PipelineLayout);
-  o->pipelineLayout = SELF->device.CreatePipelineLayout(&desc);
-  return wrap(c, o);
+  desc.bindGroupLayoutCount = n; desc.bindGroupLayouts = bgls;
+  return wrapHandle(c, K::PipelineLayout, SELF_AS(DeviceObj)->device.CreatePipelineLayout(&desc));
 }
 FN(deviceCreateBindGroup) {
-  JSValueRef d = ARG(0), es = get(c, d, "entries");
+  JSValueRef d = ARG(0);
+  if (!d || !JSValueIsObject(c, d)) return U(c);
+  JSObjectRef dObj = (JSObjectRef)d;
+  JSValueRef es = getObj(c, dObj, KSTR("entries"));
   const unsigned entryCount = len(c, es);
   wgpu::BindGroupEntry stackEntries[8];
   std::vector<wgpu::BindGroupEntry> heapEntries;
   wgpu::BindGroupEntry* entries = entryCount <= 8 ? stackEntries : (heapEntries.resize(entryCount), heapEntries.data());
   for (unsigned i = 0; i < entryCount; i++) {
-    JSValueRef e = at(c, es, i), r = get(c, e, "resource");
+    JSValueRef e = at(c, es, i);
+    if (!e || !JSValueIsObject(c, e)) continue;
+    JSObjectRef eObj = (JSObjectRef)e;
+    JSValueRef r = getObj(c, eObj, KSTR("resource"));
     auto& x = entries[i];
-    x.binding = (uint32_t)num(c, get(c, e, "binding"));
+    x.binding = (uint32_t)num(c, getObj(c, eObj, KSTR("binding")));
     Obj* ro = P(c, r);
-    if (ro && ro->kind == K::Sampler) x.sampler = ro->sampler;
-    else if (ro && ro->kind == K::TextureView) x.textureView = ro->view;
-    else if (ro && ro->kind == K::Buffer) { x.buffer = ro->buffer; x.size = wgpu::kWholeSize; }
-    else {
-      x.buffer = P(c, get(c, r, "buffer"))->buffer;
-      x.offset = (uint64_t)num(c, get(c, r, "offset"));
-      JSValueRef sz = get(c, r, "size");
-      x.size = undef(c, sz) ? wgpu::kWholeSize : (uint64_t)num(c, sz);
+    if (ro && ro->kind == K::Sampler) x.sampler = handleOf<wgpu::Sampler>(ro);
+    else if (ro && ro->kind == K::TextureView) x.textureView = handleOf<wgpu::TextureView>(ro);
+    else if (ro && ro->kind == K::Buffer) { x.buffer = static_cast<BufferObj*>(ro)->buffer; x.size = wgpu::kWholeSize; }
+    else if (r && JSValueIsObject(c, r)) {
+      JSObjectRef rObj = (JSObjectRef)r;
+      x.buffer = asObj<BufferObj>(c, getObj(c, rObj, KSTR("buffer")))->buffer;
+      x.offset = (uint64_t)num(c, getObj(c, rObj, KSTR("offset")));
+      JSValueRef sz = getObj(c, rObj, KSTR("size"));
+      x.size = undef(c, sz) ? wgpu::kWholeSize : (uint64_t)JSValueToNumber(c, sz, nullptr);
     }
   }
   wgpu::BindGroupDescriptor desc{};
-  desc.layout = P(c, get(c, d, "layout"))->bgl;
+  desc.layout = handleVal<wgpu::BindGroupLayout>(c, getObj(c, dObj, KSTR("layout")));
   desc.entryCount = entryCount; desc.entries = entries;
-  Obj* o = make(K::BindGroup);
-  o->bindGroup = SELF->device.CreateBindGroup(&desc);
-  return wrap(c, o);
+  return wrapHandle(c, K::BindGroup, SELF_AS(DeviceObj)->device.CreateBindGroup(&desc));
 }
 FN(deviceCreateShaderModule) {
-  std::string code = str(c, get(c, ARG(0), "code"));
+  JSValueRef d = ARG(0);
+  std::string code = (d && JSValueIsObject(c, d)) ? str(c, getObj(c, (JSObjectRef)d, KSTR("code"))) : std::string();
   wgpu::ShaderSourceWGSL wgsl{};
   wgsl.code = sv(code);
   wgpu::ShaderModuleDescriptor desc{};
   desc.nextInChain = &wgsl;
-  Obj* o = make(K::ShaderModule);
-  o->shader = SELF->device.CreateShaderModule(&desc);
-  return wrap(c, o);
+  return wrapHandle(c, K::ShaderModule, SELF_AS(DeviceObj)->device.CreateShaderModule(&desc));
 }
 
 // pipeline descriptors keep their strings and arrays alive in an arena for the call
@@ -722,10 +1048,12 @@ struct Arena { std::deque<std::string> strs; std::deque<std::vector<wgpu::Consta
   wgpu::DepthStencilState ds{}; wgpu::FragmentState fs{}; };
 
 void stage(JSContextRef c, JSValueRef v, Arena& A, wgpu::ShaderModule& module, wgpu::StringView& entry, size_t& constCount, const wgpu::ConstantEntry*& consts) {
-  module = P(c, get(c, v, "module"))->shader;
-  JSValueRef ep = get(c, v, "entryPoint");
+  if (isNullish(v) || !JSValueIsObject(c, v)) return;
+  JSObjectRef vo = (JSObjectRef)v;
+  module = handleVal<wgpu::ShaderModule>(c, getObj(c, vo, KSTR("module")));
+  JSValueRef ep = getObj(c, vo, KSTR("entryPoint"));
   if (!undef(c, ep)) { A.strs.push_back(str(c, ep)); entry = sv(A.strs.back()); }
-  JSValueRef cs = get(c, v, "constants");
+  JSValueRef cs = getObj(c, vo, KSTR("constants"));
   if (!undef(c, cs)) {
     JSPropertyNameArrayRef names = JSObjectCopyPropertyNames(c, (JSObjectRef)cs);
     size_t n = JSPropertyNameArrayGetCount(names);
@@ -744,81 +1072,113 @@ void stage(JSContextRef c, JSValueRef v, Arena& A, wgpu::ShaderModule& module, w
 
 wgpu::RenderPipelineDescriptor renderPipelineDesc(JSContextRef c, JSValueRef d, Arena& A) {
   wgpu::RenderPipelineDescriptor desc{};
-  JSValueRef layout = get(c, d, "layout");
-  if (JSValueIsObject(c, layout)) desc.layout = P(c, layout)->pipelineLayout;
-  JSValueRef vx = get(c, d, "vertex");
+  if (isNullish(d) || !JSValueIsObject(c, d)) return desc;
+  JSObjectRef dObj = (JSObjectRef)d;
+  JSValueRef layout = getObj(c, dObj, KSTR("layout"));
+  if (!isNullish(layout) && JSValueIsObject(c, layout)) desc.layout = handleVal<wgpu::PipelineLayout>(c, layout);
+  JSValueRef vx = getObj(c, dObj, KSTR("vertex"));
   stage(c, vx, A, desc.vertex.module, desc.vertex.entryPoint, desc.vertex.constantCount, desc.vertex.constants);
-  JSValueRef vbs = get(c, vx, "buffers");
-  A.buffers.resize(len(c, vbs));
-  for (unsigned i = 0; i < A.buffers.size(); i++) {
-    JSValueRef b = at(c, vbs, i);
-    auto& vb = A.buffers[i];
-    if (undef(c, b)) { vb.stepMode = wgpu::VertexStepMode::Undefined; continue; }
-    vb.arrayStride = (uint64_t)num(c, get(c, b, "arrayStride"));
-    vb.stepMode = kStep(c, get(c, b, "stepMode"), wgpu::VertexStepMode::Vertex);
-    JSValueRef as = get(c, b, "attributes");
-    A.attrs.emplace_back(len(c, as));
-    for (unsigned j = 0; j < A.attrs.back().size(); j++) {
-      JSValueRef a = at(c, as, j);
-      auto& at_ = A.attrs.back()[j];
-      at_.format = kVertex(c, get(c, a, "format"), VF::Float32);
-      at_.offset = (uint64_t)num(c, get(c, a, "offset"));
-      at_.shaderLocation = (uint32_t)num(c, get(c, a, "shaderLocation"));
+  if (!isNullish(vx) && JSValueIsObject(c, vx)) {
+    JSValueRef vbs = getObj(c, (JSObjectRef)vx, KSTR("buffers"));
+    A.buffers.resize(len(c, vbs));
+    for (unsigned i = 0; i < A.buffers.size(); i++) {
+      JSValueRef b = at(c, vbs, i);
+      auto& vb = A.buffers[i];
+      if (isNullish(b) || !JSValueIsObject(c, b)) { vb.stepMode = wgpu::VertexStepMode::Undefined; continue; }
+      JSObjectRef bo = (JSObjectRef)b;
+      vb.arrayStride = (uint64_t)num(c, getObj(c, bo, KSTR("arrayStride")));
+      vb.stepMode = fastStepMode(c, getObj(c, bo, KSTR("stepMode")), wgpu::VertexStepMode::Vertex);
+      JSValueRef as = getObj(c, bo, KSTR("attributes"));
+      A.attrs.emplace_back(len(c, as));
+      for (unsigned j = 0; j < A.attrs.back().size(); j++) {
+        JSValueRef a = at(c, as, j);
+        if (isNullish(a) || !JSValueIsObject(c, a)) continue;
+        JSObjectRef ao = (JSObjectRef)a;
+        auto& at_ = A.attrs.back()[j];
+        at_.format = fastVertexFormat(c, getObj(c, ao, KSTR("format")), VF::Float32);
+        at_.offset = (uint64_t)num(c, getObj(c, ao, KSTR("offset")));
+        at_.shaderLocation = (uint32_t)num(c, getObj(c, ao, KSTR("shaderLocation")));
+      }
+      vb.attributeCount = A.attrs.back().size(); vb.attributes = A.attrs.back().data();
     }
-    vb.attributeCount = A.attrs.back().size(); vb.attributes = A.attrs.back().data();
+    desc.vertex.bufferCount = A.buffers.size(); desc.vertex.buffers = A.buffers.data();
   }
-  desc.vertex.bufferCount = A.buffers.size(); desc.vertex.buffers = A.buffers.data();
-  JSValueRef pr = get(c, d, "primitive");
-  desc.primitive.topology = kTopology(c, get(c, pr, "topology"), wgpu::PrimitiveTopology::TriangleList);
-  desc.primitive.stripIndexFormat = kIndex(c, get(c, pr, "stripIndexFormat"), wgpu::IndexFormat::Undefined);
-  desc.primitive.frontFace = kFront(c, get(c, pr, "frontFace"), wgpu::FrontFace::CCW);
-  desc.primitive.cullMode = kCull(c, get(c, pr, "cullMode"), wgpu::CullMode::None);
-  desc.primitive.unclippedDepth = boolean(c, get(c, pr, "unclippedDepth"));
-  JSValueRef ds = get(c, d, "depthStencil");
-  if (!undef(c, ds)) {
+  JSValueRef pr = getObj(c, dObj, KSTR("primitive"));
+  if (!isNullish(pr) && JSValueIsObject(c, pr)) {
+    JSObjectRef po = (JSObjectRef)pr;
+    desc.primitive.topology = fastTopology(c, getObj(c, po, KSTR("topology")), wgpu::PrimitiveTopology::TriangleList);
+    desc.primitive.stripIndexFormat = fastIndexFormat(c, getObj(c, po, KSTR("stripIndexFormat")), wgpu::IndexFormat::Undefined);
+    desc.primitive.frontFace = fastFrontFace(c, getObj(c, po, KSTR("frontFace")), wgpu::FrontFace::CCW);
+    desc.primitive.cullMode = fastCullMode(c, getObj(c, po, KSTR("cullMode")), wgpu::CullMode::None);
+    desc.primitive.unclippedDepth = boolean(c, getObj(c, po, KSTR("unclippedDepth")));
+  }
+  JSValueRef ds = getObj(c, dObj, KSTR("depthStencil"));
+  if (!isNullish(ds) && JSValueIsObject(c, ds)) {
+    JSObjectRef dso = (JSObjectRef)ds;
     auto& s = A.ds;
-    s.format = kFormat(c, get(c, ds, "format"), TF::Depth24PlusStencil8);
-    JSValueRef dwe = get(c, ds, "depthWriteEnabled");
+    s.format = fastFormat(c, getObj(c, dso, KSTR("format")), TF::Depth24PlusStencil8);
+    JSValueRef dwe = getObj(c, dso, KSTR("depthWriteEnabled"));
     s.depthWriteEnabled = undef(c, dwe) ? wgpu::OptionalBool::Undefined : (JSValueToBoolean(c, dwe) ? wgpu::OptionalBool::True : wgpu::OptionalBool::False);
-    s.depthCompare = kCompare(c, get(c, ds, "depthCompare"), wgpu::CompareFunction::Undefined);
+    s.depthCompare = fastCompare(c, getObj(c, dso, KSTR("depthCompare")), wgpu::CompareFunction::Undefined);
     auto face = [&](JSValueRef f, wgpu::StencilFaceState& out) {
-      out.compare = kCompare(c, get(c, f, "compare"), wgpu::CompareFunction::Always);
-      out.failOp = kStencil(c, get(c, f, "failOp"), wgpu::StencilOperation::Keep);
-      out.depthFailOp = kStencil(c, get(c, f, "depthFailOp"), wgpu::StencilOperation::Keep);
-      out.passOp = kStencil(c, get(c, f, "passOp"), wgpu::StencilOperation::Keep);
+      if (isNullish(f) || !JSValueIsObject(c, f)) {
+        out.compare = wgpu::CompareFunction::Always;
+        out.failOp = wgpu::StencilOperation::Keep;
+        out.depthFailOp = wgpu::StencilOperation::Keep;
+        out.passOp = wgpu::StencilOperation::Keep;
+        return;
+      }
+      JSObjectRef fo = (JSObjectRef)f;
+      out.compare = fastCompare(c, getObj(c, fo, KSTR("compare")), wgpu::CompareFunction::Always);
+      out.failOp = fastStencil(c, getObj(c, fo, KSTR("failOp")), wgpu::StencilOperation::Keep);
+      out.depthFailOp = fastStencil(c, getObj(c, fo, KSTR("depthFailOp")), wgpu::StencilOperation::Keep);
+      out.passOp = fastStencil(c, getObj(c, fo, KSTR("passOp")), wgpu::StencilOperation::Keep);
     };
-    face(get(c, ds, "stencilFront"), s.stencilFront); face(get(c, ds, "stencilBack"), s.stencilBack);
-    s.stencilReadMask = (uint32_t)num(c, get(c, ds, "stencilReadMask"), 0xFFFFFFFF);
-    s.stencilWriteMask = (uint32_t)num(c, get(c, ds, "stencilWriteMask"), 0xFFFFFFFF);
-    s.depthBias = (int32_t)num(c, get(c, ds, "depthBias"));
-    s.depthBiasSlopeScale = (float)num(c, get(c, ds, "depthBiasSlopeScale"));
-    s.depthBiasClamp = (float)num(c, get(c, ds, "depthBiasClamp"));
+    face(getObj(c, dso, KSTR("stencilFront")), s.stencilFront); face(getObj(c, dso, KSTR("stencilBack")), s.stencilBack);
+    s.stencilReadMask = (uint32_t)num(c, getObj(c, dso, KSTR("stencilReadMask")), 0xFFFFFFFF);
+    s.stencilWriteMask = (uint32_t)num(c, getObj(c, dso, KSTR("stencilWriteMask")), 0xFFFFFFFF);
+    s.depthBias = (int32_t)num(c, getObj(c, dso, KSTR("depthBias")));
+    s.depthBiasSlopeScale = (float)num(c, getObj(c, dso, KSTR("depthBiasSlopeScale")));
+    s.depthBiasClamp = (float)num(c, getObj(c, dso, KSTR("depthBiasClamp")));
     desc.depthStencil = &A.ds;
   }
-  JSValueRef ms = get(c, d, "multisample");
-  desc.multisample.count = (uint32_t)num(c, get(c, ms, "count"), 1);
-  desc.multisample.mask = (uint32_t)num(c, get(c, ms, "mask"), 0xFFFFFFFF);
-  desc.multisample.alphaToCoverageEnabled = boolean(c, get(c, ms, "alphaToCoverageEnabled"));
-  JSValueRef fr = get(c, d, "fragment");
-  if (!undef(c, fr)) {
+  JSValueRef ms = getObj(c, dObj, KSTR("multisample"));
+  if (!isNullish(ms) && JSValueIsObject(c, ms)) {
+    JSObjectRef mso = (JSObjectRef)ms;
+    desc.multisample.count = (uint32_t)num(c, getObj(c, mso, KSTR("count")), 1);
+    desc.multisample.mask = (uint32_t)num(c, getObj(c, mso, KSTR("mask")), 0xFFFFFFFF);
+    desc.multisample.alphaToCoverageEnabled = boolean(c, getObj(c, mso, KSTR("alphaToCoverageEnabled")));
+  }
+  JSValueRef fr = getObj(c, dObj, KSTR("fragment"));
+  if (!isNullish(fr) && JSValueIsObject(c, fr)) {
+    JSObjectRef fro = (JSObjectRef)fr;
     stage(c, fr, A, A.fs.module, A.fs.entryPoint, A.fs.constantCount, A.fs.constants);
-    JSValueRef ts = get(c, fr, "targets");
+    JSValueRef ts = getObj(c, fro, KSTR("targets"));
     A.targets.resize(len(c, ts));
     for (unsigned i = 0; i < A.targets.size(); i++) {
       JSValueRef t = at(c, ts, i);
       auto& ct = A.targets[i];
-      if (undef(c, t)) { ct.format = TF::Undefined; continue; }
-      ct.format = kFormat(c, get(c, t, "format"), TF::BGRA8Unorm);
-      ct.writeMask = (wgpu::ColorWriteMask)(uint64_t)num(c, get(c, t, "writeMask"), 0xF);
-      JSValueRef bl = get(c, t, "blend");
-      if (!undef(c, bl)) {
+      if (isNullish(t) || !JSValueIsObject(c, t)) { ct.format = TF::Undefined; continue; }
+      JSObjectRef to = (JSObjectRef)t;
+      ct.format = fastFormat(c, getObj(c, to, KSTR("format")), TF::BGRA8Unorm);
+      ct.writeMask = (wgpu::ColorWriteMask)(uint64_t)num(c, getObj(c, to, KSTR("writeMask")), 0xF);
+      JSValueRef bl = getObj(c, to, KSTR("blend"));
+      if (!isNullish(bl) && JSValueIsObject(c, bl)) {
+        JSObjectRef blo = (JSObjectRef)bl;
         A.blends.emplace_back();
         auto comp = [&](JSValueRef v, wgpu::BlendComponent& out) {
-          out.operation = kBlendOp(c, get(c, v, "operation"), wgpu::BlendOperation::Add);
-          out.srcFactor = kBlendFactor(c, get(c, v, "srcFactor"), wgpu::BlendFactor::One);
-          out.dstFactor = kBlendFactor(c, get(c, v, "dstFactor"), wgpu::BlendFactor::Zero);
+          if (isNullish(v) || !JSValueIsObject(c, v)) {
+            out.operation = wgpu::BlendOperation::Add;
+            out.srcFactor = wgpu::BlendFactor::One;
+            out.dstFactor = wgpu::BlendFactor::Zero;
+            return;
+          }
+          JSObjectRef vo = (JSObjectRef)v;
+          out.operation = fastBlendOp(c, getObj(c, vo, KSTR("operation")), wgpu::BlendOperation::Add);
+          out.srcFactor = fastBlendFactor(c, getObj(c, vo, KSTR("srcFactor")), wgpu::BlendFactor::One);
+          out.dstFactor = fastBlendFactor(c, getObj(c, vo, KSTR("dstFactor")), wgpu::BlendFactor::Zero);
         };
-        comp(get(c, bl, "color"), A.blends.back().color); comp(get(c, bl, "alpha"), A.blends.back().alpha);
+        comp(getObj(c, blo, KSTR("color")), A.blends.back().color); comp(getObj(c, blo, KSTR("alpha")), A.blends.back().alpha);
         ct.blend = &A.blends.back();
       }
     }
@@ -829,13 +1189,11 @@ wgpu::RenderPipelineDescriptor renderPipelineDesc(JSContextRef c, JSValueRef d, 
 }
 FN(deviceCreateRenderPipeline) {
   Arena A; auto desc = renderPipelineDesc(c, ARG(0), A);
-  Obj* o = make(K::RenderPipeline);
-  o->renderPipeline = SELF->device.CreateRenderPipeline(&desc);
-  return wrap(c, o);
+  return wrapHandle(c, K::RenderPipeline, SELF_AS(DeviceObj)->device.CreateRenderPipeline(&desc));
 }
 // dawn compiles on its worker threads and completes spontaneously; the promise settles in a task on the realm, and a
 // failure rejects with the GPUPipelineError reason a browser gives
-template <typename Pipeline> auto pipelineSettled(Obj* device, Deferred* d) {
+template <typename Pipeline> auto pipelineSettled(DeviceObj* device, Deferred* d) {
   auto* pending = device->borrowed ? nullptr : &device->pendingPipelines;
   if (pending) ++*pending;
   return [d, pending, post = gPost](wgpu::CreatePipelineAsyncStatus s, Pipeline pipeline, wgpu::StringView m) {
@@ -845,10 +1203,8 @@ template <typename Pipeline> auto pipelineSettled(Obj* device, Deferred* d) {
         set(G, (JSObjectRef)e, "reason", jstr(G, s == wgpu::CreatePipelineAsyncStatus::ValidationError ? "validation" : "internal"));
         settle(d, false, e); return;
       }
-      Obj* o;
-      if constexpr (std::is_same_v<Pipeline, wgpu::RenderPipeline>) { o = make(K::RenderPipeline); o->renderPipeline = pipeline; }
-      else { o = make(K::ComputePipeline); o->computePipeline = pipeline; }
-      settle(d, true, wrap(G, o));
+      if constexpr (std::is_same_v<Pipeline, wgpu::RenderPipeline>) settle(d, true, wrapHandle(G, K::RenderPipeline, pipeline));
+      else settle(d, true, wrapHandle(G, K::ComputePipeline, pipeline));
     });
     if (pending && --*pending == 0) pending->notify_one();
   };
@@ -856,32 +1212,34 @@ template <typename Pipeline> auto pipelineSettled(Obj* device, Deferred* d) {
 FN(deviceCreateRenderPipelineAsync) {
   Arena A; auto desc = renderPipelineDesc(c, ARG(0), A);
   Deferred* d; JSObjectRef p = makePromise(c, &d);
-  SELF->device.CreateRenderPipelineAsync(&desc, wgpu::CallbackMode::AllowSpontaneous, pipelineSettled<wgpu::RenderPipeline>(SELF, d));
+  auto* dev = SELF_AS(DeviceObj);
+  dev->device.CreateRenderPipelineAsync(&desc, wgpu::CallbackMode::AllowSpontaneous, pipelineSettled<wgpu::RenderPipeline>(dev, d));
   return p;
 }
 wgpu::ComputePipelineDescriptor computePipelineDesc(JSContextRef c, JSValueRef d, Arena& A) {
   wgpu::ComputePipelineDescriptor desc{};
   JSValueRef layout = get(c, d, "layout");
-  if (JSValueIsObject(c, layout)) desc.layout = P(c, layout)->pipelineLayout;
+  if (JSValueIsObject(c, layout)) desc.layout = handleVal<wgpu::PipelineLayout>(c, layout);
   stage(c, get(c, d, "compute"), A, desc.compute.module, desc.compute.entryPoint, desc.compute.constantCount, desc.compute.constants);
   return desc;
 }
 FN(deviceCreateComputePipeline) {
   Arena A; auto desc = computePipelineDesc(c, ARG(0), A);
-  Obj* o = make(K::ComputePipeline);
-  o->computePipeline = SELF->device.CreateComputePipeline(&desc);
-  return wrap(c, o);
+  return wrapHandle(c, K::ComputePipeline, SELF_AS(DeviceObj)->device.CreateComputePipeline(&desc));
 }
 FN(deviceCreateComputePipelineAsync) {
   Arena A; auto desc = computePipelineDesc(c, ARG(0), A);
   Deferred* d; JSObjectRef p = makePromise(c, &d);
-  SELF->device.CreateComputePipelineAsync(&desc, wgpu::CallbackMode::AllowSpontaneous, pipelineSettled<wgpu::ComputePipeline>(SELF, d));
+  auto* dev = SELF_AS(DeviceObj);
+  dev->device.CreateComputePipelineAsync(&desc, wgpu::CallbackMode::AllowSpontaneous, pipelineSettled<wgpu::ComputePipeline>(dev, d));
   return p;
 }
 FN(deviceCreateCommandEncoder) {
-  Obj* o = make(K::CommandEncoder);
-  o->encoder = SELF->device.CreateCommandEncoder();
-  return wrap(c, o);
+  wgpu::CommandEncoder enc = SELF_AS(DeviceObj)->device.CreateCommandEncoder();
+  WGPUCommandEncoder raw = enc.Get();
+  JSObjectRef obj = wrapHandle(c, K::CommandEncoder, std::move(enc));
+  setActiveSlot(G, gActiveEnc, obj, raw);
+  return obj;
 }
 FN(deviceCreateRenderBundleEncoder) {
   JSValueRef d = ARG(0), formats = get(c, d, "colorFormats");
@@ -896,23 +1254,20 @@ FN(deviceCreateRenderBundleEncoder) {
   desc.sampleCount = (uint32_t)num(c, get(c, d, "sampleCount"), 1);
   desc.depthReadOnly = boolean(c, get(c, d, "depthReadOnly"));
   desc.stencilReadOnly = boolean(c, get(c, d, "stencilReadOnly"));
-  Obj* o = make(K::RenderBundleEncoder);
-  o->renderBundleEncoder = SELF->device.CreateRenderBundleEncoder(&desc);
-  return wrap(c, o);
+  return wrapHandle(c, K::RenderBundleEncoder, SELF_AS(DeviceObj)->device.CreateRenderBundleEncoder(&desc));
 }
 FN(deviceCreateQuerySet) {
   wgpu::QuerySetDescriptor desc{};
   desc.type = kQuery(c, get(c, ARG(0), "type"), wgpu::QueryType::Timestamp);
   desc.count = (uint32_t)num(c, get(c, ARG(0), "count"));
-  Obj* o = make(K::QuerySet);
-  o->querySet = SELF->device.CreateQuerySet(&desc);
-  return wrap(c, o);
+  return wrapHandle(c, K::QuerySet, SELF_AS(DeviceObj)->device.CreateQuerySet(&desc));
 }
 FN(pipelineGetBindGroupLayout) {
-  Obj* o = make(K::BindGroupLayout);
   uint32_t i = (uint32_t)num(c, ARG(0));
-  o->bgl = SELF->kind == K::RenderPipeline ? SELF->renderPipeline.GetBindGroupLayout(i) : SELF->computePipeline.GetBindGroupLayout(i);
-  return wrap(c, o);
+  wgpu::BindGroupLayout bgl = SELF->kind == K::RenderPipeline
+      ? SELF_H(wgpu::RenderPipeline).GetBindGroupLayout(i)
+      : SELF_H(wgpu::ComputePipeline).GetBindGroupLayout(i);
+  return wrapHandle(c, K::BindGroupLayout, bgl);
 }
 
 // ---------- queue ----------
@@ -920,8 +1275,8 @@ FN(queueSubmit) {
   JSValueRef arr = ARG(0);
   unsigned n = len(c, arr);
   wgpu::CommandBuffer cbs[64];
-  for (unsigned i = 0; i < n && i < 64; i++) cbs[i] = P(c, at(c, arr, i))->commandBuffer;
-  SELF->queue.Submit(n, cbs);
+  for (unsigned i = 0; i < n && i < 64; i++) cbs[i] = handleVal<wgpu::CommandBuffer>(c, at(c, arr, i));
+  SELF_AS(QueueObj)->queue.Submit(n, cbs);
   return U(c);
 }
 FN(queueWriteBuffer) {
@@ -929,7 +1284,7 @@ FN(queueWriteBuffer) {
   uint8_t* data = bytesOf(c, ARG(2), &bytes, &elem);
   uint64_t off = (uint64_t)num(c, ARG(3)) * elem;
   uint64_t size = undef(c, ARG(4)) ? bytes - off : (uint64_t)num(c, ARG(4)) * elem;
-  SELF->queue.WriteBuffer(P(c, ARG(0))->buffer, (uint64_t)num(c, ARG(1)), data + off, size);
+  SELF_AS(QueueObj)->queue.WriteBuffer(asObj<BufferObj>(c, ARG(0))->buffer, (uint64_t)num(c, ARG(1)), data + off, size);
   return U(c);
 }
 FN(queueWriteTexture) {
@@ -938,7 +1293,7 @@ FN(queueWriteTexture) {
   wgpu::TexelCopyTextureInfo dst = texCopy(c, ARG(0));
   wgpu::TexelCopyBufferLayout layout = bufLayout(c, ARG(2));
   wgpu::Extent3D size = extent(c, ARG(3));
-  SELF->queue.WriteTexture(&dst, data, bytes, &layout, &size);
+  SELF_AS(QueueObj)->queue.WriteTexture(&dst, data, bytes, &layout, &size);
   return U(c);
 }
 #ifdef __APPLE__
@@ -1079,13 +1434,14 @@ constexpr double kShareExpirySeconds = 10;
 FN(nCanvasSurfacePool) { return JSObjectMake(c, poolClass(), new SurfacePool()); }
 // canvasSurfaceTexture(device, width, height, format, usage, pool): the canvas's next drawing buffer
 FN(nCanvasSurfaceTexture) {
-  Obj* dev = P(c, ARG(0));
+  Obj* devBase = P(c, ARG(0));
   uint32_t width = (uint32_t)num(c, ARG(1)), height = (uint32_t)num(c, ARG(2));
   TF format = kFormat(c, ARG(3), TF::Undefined);
   wgpu::TextureUsage usage = (wgpu::TextureUsage)(uint64_t)num(c, ARG(4));
   if (!JSValueIsObjectOfClass(c, ARG(5), poolClass())) return throwErr(c, exc, "canvasSurfaceTexture: no surface pool");
   SurfacePool* pool = (SurfacePool*)JSObjectGetPrivate((JSObjectRef)ARG(5));
-  if (!dev || dev->kind != K::Device) return throwErr(c, exc, "canvasSurfaceTexture: no device");
+  if (!devBase || devBase->kind != K::Device) return throwErr(c, exc, "canvasSurfaceTexture: no device");
+  auto* dev = static_cast<DeviceObj*>(devBase);
   // the formats a webgpu canvas configures, as the IOSurface formats dawn imports them from
   OSType pixelFormat = format == TF::BGRA8Unorm ? kCVPixelFormatType_32BGRA
     : format == TF::RGBA8Unorm ? kCVPixelFormatType_32RGBA
@@ -1119,7 +1475,7 @@ FN(nCanvasSurfaceTexture) {
     texture.Destroy();
     return throwErr(c, exc, "canvasSurfaceTexture: the canvas surface could not be drawn into");
   }
-  Obj* o = make(K::Texture);
+  auto* o = new TextureObj();
   o->texture = texture;
   o->drawing = std::make_shared<DrawingBuffer>(entry->memory, texture, entry->surface);
   o->width = width; o->height = height; o->format = format; o->usage = (uint64_t)usage;
@@ -1134,7 +1490,8 @@ FN(nCanvasSurfaceTexture) {
 }
 // canvasSurfaceFrame(texture, opaque): ends the drawing buffer's access and returns its frame
 FN(nCanvasSurfaceFrame) {
-  Obj* t = P(c, ARG(0));
+  Obj* tb = P(c, ARG(0));
+  auto* t = tb && tb->kind == K::Texture ? static_cast<TextureObj*>(tb) : nullptr;
   if (!t || !t->drawing) return throwErr(c, exc, "canvasSurfaceFrame: not a canvas surface texture");
   std::shared_ptr<DrawingBuffer> drawing = std::move(t->drawing);
   SurfaceFences fences;
@@ -1241,6 +1598,7 @@ static void writeExternalPixels(wgpu::Queue& queue, const uint8_t* data, uint32_
 // the host's ImageBitmap carries decoded rgba8 premultiplied rows in __pixels, or a native frame in
 // __surface (IOSurface on Apple, native pixel buffer on Android)
 FN(queueCopyExternalImageToTexture) {
+  auto* q = SELF_AS(QueueObj);
   JSValueRef src = ARG(0), dstDesc = ARG(1);
   JSValueRef bitmap = get(c, src, "source");
   JSValueRef surfaceVal = get(c, bitmap, "__surface");
@@ -1249,7 +1607,7 @@ FN(queueCopyExternalImageToTexture) {
     FrameRef frame = frameOf(c, surfaceVal);
     if (!frame) return throwErr(c, exc, "copyExternalImageToTexture: ImageBitmap is closed");
     std::string error;
-    wgpu::Texture texture = importSurface(SELF->device, frame->surface, frame->fences, ^{ (void)frame; }, &error);
+    wgpu::Texture texture = importSurface(q->device, frame->surface, frame->fences, ^{ (void)frame; }, &error);
     if (!texture) return throwErr(c, exc, "copyExternalImageToTexture: " + error);
     wgpu::TexelCopyTextureInfo from{};
     from.texture = texture;
@@ -1266,12 +1624,12 @@ FN(queueCopyExternalImageToTexture) {
     if (!options.flipY && to.texture && texture.GetFormat() == to.texture.GetFormat() &&
         options.srcAlphaMode == options.dstAlphaMode &&
         (to.texture.GetUsage() & wgpu::TextureUsage::CopyDst)) {
-      wgpu::CommandEncoder encoder = SELF->device.CreateCommandEncoder();
+      wgpu::CommandEncoder encoder = q->device.CreateCommandEncoder();
       encoder.CopyTextureToTexture(&from, &to, &size);
       wgpu::CommandBuffer cmd = encoder.Finish();
-      SELF->queue.Submit(1, &cmd);
+      q->queue.Submit(1, &cmd);
     } else {
-      SELF->queue.CopyTextureForBrowser(&from, &to, &size, &options);
+      q->queue.CopyTextureForBrowser(&from, &to, &size, &options);
     }
     // CopyTextureForBrowser submits immediately, so end the temporary access now and let its fence retain frame
     SurfaceAccess access = std::move(gSurfaceAccesses.back());
@@ -1284,9 +1642,9 @@ FN(queueCopyExternalImageToTexture) {
     auto* nb = (NativeBitmap*)JSObjectGetPrivate((JSObjectRef)surfaceVal);
     if (!nb || nb->rgba.empty()) return throwErr(c, exc, "copyExternalImageToTexture: ImageBitmap is closed");
     wgpu::TexelCopyTextureInfo dst = texCopy(c, dstDesc);
-    Obj* tex = P(c, get(c, dstDesc, "texture"));
+    auto* tex = asObj<TextureObj>(c, get(c, dstDesc, "texture"));
     bool bgra = tex->format == TF::BGRA8Unorm || tex->format == TF::BGRA8UnormSrgb;
-    writeExternalPixels(SELF->queue, nb->rgba.data(), nb->width, nb->height,
+    writeExternalPixels(q->queue, nb->rgba.data(), nb->width, nb->height,
       origin(c, get(c, src, "origin")), boolean(c, get(c, src, "flipY")), nb->opaque,
       dst, bgra, boolean(c, get(c, dstDesc, "premultipliedAlpha")), extent(c, ARG(2)));
     return U(c);
@@ -1299,16 +1657,16 @@ FN(queueCopyExternalImageToTexture) {
   uint32_t srcW = (uint32_t)num(c, get(c, bitmap, "width"));
   uint32_t srcH = srcW ? (uint32_t)(bytes / 4 / srcW) : 0;
   wgpu::TexelCopyTextureInfo dst = texCopy(c, dstDesc);
-  Obj* tex = P(c, get(c, dstDesc, "texture"));
+  auto* tex = asObj<TextureObj>(c, get(c, dstDesc, "texture"));
   bool bgra = tex->format == TF::BGRA8Unorm || tex->format == TF::BGRA8UnormSrgb;
-  writeExternalPixels(SELF->queue, data, srcW, srcH,
+  writeExternalPixels(q->queue, data, srcW, srcH,
     origin(c, get(c, src, "origin")), boolean(c, get(c, src, "flipY")), false,
     dst, bgra, boolean(c, get(c, dstDesc, "premultipliedAlpha")), extent(c, ARG(2)));
   return U(c);
 }
 FN(queueOnSubmittedWorkDone) {
   Deferred* d; JSObjectRef p = makePromise(c, &d);
-  SELF->queue.OnSubmittedWorkDone(wgpu::CallbackMode::AllowSpontaneous,
+  SELF_AS(QueueObj)->queue.OnSubmittedWorkDone(wgpu::CallbackMode::AllowSpontaneous,
       [d, post = gPost](wgpu::QueueWorkDoneStatus status, wgpu::StringView message) {
     post([d, status, error = std::string(message.data ? message.data : "", message.length)] {
       const bool ok = status == wgpu::QueueWorkDoneStatus::Success;
@@ -1320,7 +1678,7 @@ FN(queueOnSubmittedWorkDone) {
 
 // ---------- buffer ----------
 FN(bufferMapAsync) {
-  Obj* b = SELF;
+  auto* b = SELF_AS(BufferObj);
   Deferred* d; JSObjectRef p = makePromise(c, &d);
   uint64_t off = (uint64_t)num(c, ARG(1));
   size_t size = undef(c, ARG(2)) ? (size_t)(b->size - off) : (size_t)num(c, ARG(2));
@@ -1335,7 +1693,7 @@ FN(bufferMapAsync) {
   return p;
 }
 FN(bufferGetMappedRange) {
-  Obj* b = SELF;
+  auto* b = SELF_AS(BufferObj);
   uint64_t off = (uint64_t)num(c, ARG(0));
   size_t size = undef(c, ARG(1)) ? (size_t)(b->size - off) : (size_t)num(c, ARG(1));
   void* ptr = b->buffer.GetMappedRange(off, size);
@@ -1344,36 +1702,36 @@ FN(bufferGetMappedRange) {
   // the view is valid until unmap; the glue copies out of it before calling unmap
   return JSObjectMakeArrayBufferWithBytesNoCopy(c, ptr, size, nullptr, nullptr, nullptr);
 }
-FN(bufferUnmap) { SELF->buffer.Unmap(); SELF->mapState = 0; return U(c); }
-FN(bufferDestroy) { SELF->buffer.Destroy(); return U(c); }
-JSValueRef bufferSize(JSContextRef c, JSObjectRef self, JSStringRef, JSValueRef*) { return JSValueMakeNumber(c, (double)SELF->size); }
-JSValueRef bufferUsage(JSContextRef c, JSObjectRef self, JSStringRef, JSValueRef*) { return JSValueMakeNumber(c, (double)SELF->usage); }
-JSValueRef bufferMapState(JSContextRef c, JSObjectRef self, JSStringRef, JSValueRef*) { return jstr(c, SELF->mapState == 2 ? "mapped" : SELF->mapState == 1 ? "pending" : "unmapped"); }
+FN(bufferUnmap) { auto* b = SELF_AS(BufferObj); b->buffer.Unmap(); b->mapState = 0; return U(c); }
+FN(bufferDestroy) { SELF_AS(BufferObj)->buffer.Destroy(); return U(c); }
+JSValueRef bufferSize(JSContextRef c, JSObjectRef self, JSStringRef, JSValueRef*) { return JSValueMakeNumber(c, (double)SELF_AS(BufferObj)->size); }
+JSValueRef bufferUsage(JSContextRef c, JSObjectRef self, JSStringRef, JSValueRef*) { return JSValueMakeNumber(c, (double)SELF_AS(BufferObj)->usage); }
+JSValueRef bufferMapState(JSContextRef c, JSObjectRef self, JSStringRef, JSValueRef*) { auto s = SELF_AS(BufferObj)->mapState; return jstr(c, s == 2 ? "mapped" : s == 1 ? "pending" : "unmapped"); }
 
 // ---------- texture ----------
 FN(textureCreateView) {
   JSValueRef d = ARG(0);
-  Obj* o = make(K::TextureView);
-  if (undef(c, d)) { o->view = SELF->texture.CreateView(); return wrap(c, o); }
+  auto* tex = SELF_AS(TextureObj);
+  if (isNullish(d) || !JSValueIsObject(c, d)) return wrapHandle(c, K::TextureView, tex->texture.CreateView());
+  JSObjectRef o = (JSObjectRef)d;
   wgpu::TextureViewDescriptor desc{};
-  desc.format = kFormat(c, get(c, d, "format"), TF::Undefined);
-  desc.dimension = kViewDim(c, get(c, d, "dimension"), wgpu::TextureViewDimension::Undefined);
-  desc.aspect = kAspect(c, get(c, d, "aspect"), wgpu::TextureAspect::All);
-  desc.usage = wgpu::TextureUsage((uint64_t)num(c, get(c, d, "usage")));
-  desc.baseMipLevel = (uint32_t)num(c, get(c, d, "baseMipLevel"));
-  desc.mipLevelCount = (uint32_t)num(c, get(c, d, "mipLevelCount"), wgpu::kMipLevelCountUndefined);
-  desc.baseArrayLayer = (uint32_t)num(c, get(c, d, "baseArrayLayer"));
-  desc.arrayLayerCount = (uint32_t)num(c, get(c, d, "arrayLayerCount"), wgpu::kArrayLayerCountUndefined);
-  o->view = SELF->texture.CreateView(&desc);
-  return wrap(c, o);
+  desc.format = fastFormat(c, getObj(c, o, KSTR("format")), TF::Undefined);
+  desc.dimension = fastViewDim(c, getObj(c, o, KSTR("dimension")), wgpu::TextureViewDimension::Undefined);
+  desc.aspect = fastAspect(c, getObj(c, o, KSTR("aspect")), wgpu::TextureAspect::All);
+  desc.usage = wgpu::TextureUsage((uint64_t)num(c, getObj(c, o, KSTR("usage"))));
+  desc.baseMipLevel = (uint32_t)num(c, getObj(c, o, KSTR("baseMipLevel")));
+  desc.mipLevelCount = (uint32_t)num(c, getObj(c, o, KSTR("mipLevelCount")), wgpu::kMipLevelCountUndefined);
+  desc.baseArrayLayer = (uint32_t)num(c, getObj(c, o, KSTR("baseArrayLayer")));
+  desc.arrayLayerCount = (uint32_t)num(c, getObj(c, o, KSTR("arrayLayerCount")), wgpu::kArrayLayerCountUndefined);
+  return wrapHandle(c, K::TextureView, tex->texture.CreateView(&desc));
 }
 FN(textureDestroy) {
-  Obj* t = SELF;
+  auto* t = SELF_AS(TextureObj);
   if (t->drawing) t->drawing.reset();
   if (!t->borrowed) t->texture.Destroy();
   return U(c);
 }
-#define TEXGET(name, expr) JSValueRef name(JSContextRef c, JSObjectRef self, JSStringRef, JSValueRef*) { Obj* t = SELF; return expr; }
+#define TEXGET(name, expr) JSValueRef name(JSContextRef c, JSObjectRef self, JSStringRef, JSValueRef*) { auto* t = SELF_AS(TextureObj); return expr; }
 TEXGET(texWidth, JSValueMakeNumber(c, t->width))
 TEXGET(texHeight, JSValueMakeNumber(c, t->height))
 TEXGET(texDepth, JSValueMakeNumber(c, t->depth))
@@ -1385,7 +1743,10 @@ TEXGET(texDimension, jstr(c, kTexDim.name(t->dim)))
 
 // ---------- command encoder ----------
 FN(encoderBeginRenderPass) {
-  JSValueRef d = ARG(0), cas = get(c, d, "colorAttachments");
+  JSValueRef d = ARG(0);
+  if (!d || !JSValueIsObject(c, d)) return U(c);
+  JSObjectRef dObj = (JSObjectRef)d;
+  JSValueRef cas = getObj(c, dObj, KSTR("colorAttachments"));
   const unsigned colorCount = len(c, cas);
   wgpu::RenderPassColorAttachment stackColors[4];
   std::vector<wgpu::RenderPassColorAttachment> heapColors;
@@ -1393,91 +1754,93 @@ FN(encoderBeginRenderPass) {
   for (unsigned i = 0; i < colorCount; i++) {
     JSValueRef a = at(c, cas, i);
     auto& x = colors[i];
-    if (undef(c, a)) continue;
-    x.view = P(c, get(c, a, "view"))->view;
-    Obj* rt = P(c, get(c, a, "resolveTarget"));
-    if (rt) x.resolveTarget = rt->view;
-    JSValueRef slice = get(c, a, "depthSlice");
-    x.depthSlice = undef(c, slice) ? wgpu::kDepthSliceUndefined : (uint32_t)num(c, slice);
-    x.loadOp = kLoad(c, get(c, a, "loadOp"), wgpu::LoadOp::Load);
-    x.storeOp = kStore(c, get(c, a, "storeOp"), wgpu::StoreOp::Store);
-    if (x.loadOp == wgpu::LoadOp::Clear) x.clearValue = color(c, get(c, a, "clearValue"));
+    if (!a || !JSValueIsObject(c, a)) continue;
+    JSObjectRef aObj = (JSObjectRef)a;
+    x.view = handleVal<wgpu::TextureView>(c, getObj(c, aObj, KSTR("view")));
+    Obj* rt = P(c, getObj(c, aObj, KSTR("resolveTarget")));
+    if (rt) x.resolveTarget = handleOf<wgpu::TextureView>(rt);
+    JSValueRef slice = getObj(c, aObj, KSTR("depthSlice"));
+    x.depthSlice = undef(c, slice) ? wgpu::kDepthSliceUndefined : (uint32_t)JSValueToNumber(c, slice, nullptr);
+    x.loadOp = fastLoadOp(c, getObj(c, aObj, KSTR("loadOp")), wgpu::LoadOp::Load);
+    x.storeOp = fastStoreOp(c, getObj(c, aObj, KSTR("storeOp")), wgpu::StoreOp::Store);
+    if (x.loadOp == wgpu::LoadOp::Clear) x.clearValue = color(c, getObj(c, aObj, KSTR("clearValue")));
   }
   wgpu::RenderPassDescriptor desc{};
   desc.colorAttachmentCount = colorCount; desc.colorAttachments = colors;
   wgpu::RenderPassDepthStencilAttachment dsa{};
-  JSValueRef ds = get(c, d, "depthStencilAttachment");
-  if (!undef(c, ds)) {
-    dsa.view = P(c, get(c, ds, "view"))->view;
-    dsa.depthLoadOp = kLoad(c, get(c, ds, "depthLoadOp"), wgpu::LoadOp::Undefined);
-    dsa.depthStoreOp = kStore(c, get(c, ds, "depthStoreOp"), wgpu::StoreOp::Undefined);
-    dsa.depthClearValue = (float)num(c, get(c, ds, "depthClearValue"), NAN);
-    dsa.depthReadOnly = boolean(c, get(c, ds, "depthReadOnly"));
-    dsa.stencilLoadOp = kLoad(c, get(c, ds, "stencilLoadOp"), wgpu::LoadOp::Undefined);
-    dsa.stencilStoreOp = kStore(c, get(c, ds, "stencilStoreOp"), wgpu::StoreOp::Undefined);
-    dsa.stencilClearValue = (uint32_t)num(c, get(c, ds, "stencilClearValue"));
-    dsa.stencilReadOnly = boolean(c, get(c, ds, "stencilReadOnly"));
+  JSValueRef ds = getObj(c, dObj, KSTR("depthStencilAttachment"));
+  if (!isNullish(ds) && JSValueIsObject(c, ds)) {
+    JSObjectRef dsObj = (JSObjectRef)ds;
+    dsa.view = handleVal<wgpu::TextureView>(c, getObj(c, dsObj, KSTR("view")));
+    dsa.depthLoadOp = fastLoadOp(c, getObj(c, dsObj, KSTR("depthLoadOp")), wgpu::LoadOp::Undefined);
+    dsa.depthStoreOp = fastStoreOp(c, getObj(c, dsObj, KSTR("depthStoreOp")), wgpu::StoreOp::Undefined);
+    dsa.depthClearValue = (float)num(c, getObj(c, dsObj, KSTR("depthClearValue")), NAN);
+    dsa.depthReadOnly = boolean(c, getObj(c, dsObj, KSTR("depthReadOnly")));
+    dsa.stencilLoadOp = fastLoadOp(c, getObj(c, dsObj, KSTR("stencilLoadOp")), wgpu::LoadOp::Undefined);
+    dsa.stencilStoreOp = fastStoreOp(c, getObj(c, dsObj, KSTR("stencilStoreOp")), wgpu::StoreOp::Undefined);
+    dsa.stencilClearValue = (uint32_t)num(c, getObj(c, dsObj, KSTR("stencilClearValue")));
+    dsa.stencilReadOnly = boolean(c, getObj(c, dsObj, KSTR("stencilReadOnly")));
     desc.depthStencilAttachment = &dsa;
   }
   wgpu::PassTimestampWrites tw{};
-  JSValueRef tws = get(c, d, "timestampWrites");
-  if (!undef(c, tws)) {
-    tw.querySet = P(c, get(c, tws, "querySet"))->querySet;
-    tw.beginningOfPassWriteIndex = (uint32_t)num(c, get(c, tws, "beginningOfPassWriteIndex"), wgpu::kQuerySetIndexUndefined);
-    tw.endOfPassWriteIndex = (uint32_t)num(c, get(c, tws, "endOfPassWriteIndex"), wgpu::kQuerySetIndexUndefined);
+  JSValueRef tws = getObj(c, dObj, KSTR("timestampWrites"));
+  if (!isNullish(tws) && JSValueIsObject(c, tws)) {
+    JSObjectRef twObj = (JSObjectRef)tws;
+    tw.querySet = handleVal<wgpu::QuerySet>(c, getObj(c, twObj, KSTR("querySet")));
+    tw.beginningOfPassWriteIndex = (uint32_t)num(c, getObj(c, twObj, KSTR("beginningOfPassWriteIndex")), wgpu::kQuerySetIndexUndefined);
+    tw.endOfPassWriteIndex = (uint32_t)num(c, getObj(c, twObj, KSTR("endOfPassWriteIndex")), wgpu::kQuerySetIndexUndefined);
     desc.timestampWrites = &tw;
   }
-  Obj* oq = P(c, get(c, d, "occlusionQuerySet"));
-  if (oq) desc.occlusionQuerySet = oq->querySet;
-  Obj* o = make(K::RenderPassEncoder);
-  o->renderPass = SELF->encoder.BeginRenderPass(&desc);
-  return wrap(c, o);
+  Obj* oq = P(c, getObj(c, dObj, KSTR("occlusionQuerySet")));
+  if (oq) desc.occlusionQuerySet = handleOf<wgpu::QuerySet>(oq);
+  wgpu::RenderPassEncoder pass = SELF_H(wgpu::CommandEncoder).BeginRenderPass(&desc);
+  WGPURenderPassEncoder raw = pass.Get();
+  JSObjectRef obj = wrapHandle(c, K::RenderPassEncoder, std::move(pass));
+  setActiveSlot(G, gActivePass, obj, raw);
+  return obj;
 }
 FN(encoderBeginComputePass) {
-  Obj* o = make(K::ComputePass);
-  o->computePass = SELF->encoder.BeginComputePass();
-  return wrap(c, o);
+  return wrapHandle(c, K::ComputePass, SELF_H(wgpu::CommandEncoder).BeginComputePass());
 }
 FN(encoderCopyBufferToBuffer) {
-  SELF->encoder.CopyBufferToBuffer(P(c, ARG(0))->buffer, (uint64_t)num(c, ARG(1)), P(c, ARG(2))->buffer, (uint64_t)num(c, ARG(3)), (uint64_t)num(c, ARG(4)));
+  SELF_H(wgpu::CommandEncoder).CopyBufferToBuffer(asObj<BufferObj>(c, ARG(0))->buffer, (uint64_t)num(c, ARG(1)), asObj<BufferObj>(c, ARG(2))->buffer, (uint64_t)num(c, ARG(3)), (uint64_t)num(c, ARG(4)));
   return U(c);
 }
 FN(encoderCopyBufferToTexture) {
   auto src = bufCopy(c, ARG(0)); auto dst = texCopy(c, ARG(1)); auto size = extent(c, ARG(2));
-  SELF->encoder.CopyBufferToTexture(&src, &dst, &size);
+  SELF_H(wgpu::CommandEncoder).CopyBufferToTexture(&src, &dst, &size);
   return U(c);
 }
 FN(encoderCopyTextureToBuffer) {
   auto src = texCopy(c, ARG(0)); auto dst = bufCopy(c, ARG(1)); auto size = extent(c, ARG(2));
-  SELF->encoder.CopyTextureToBuffer(&src, &dst, &size);
+  SELF_H(wgpu::CommandEncoder).CopyTextureToBuffer(&src, &dst, &size);
   return U(c);
 }
 FN(encoderCopyTextureToTexture) {
   auto src = texCopy(c, ARG(0)); auto dst = texCopy(c, ARG(1)); auto size = extent(c, ARG(2));
-  SELF->encoder.CopyTextureToTexture(&src, &dst, &size);
+  SELF_H(wgpu::CommandEncoder).CopyTextureToTexture(&src, &dst, &size);
   return U(c);
 }
 FN(encoderClearBuffer) {
   uint64_t off = (uint64_t)num(c, ARG(1));
-  SELF->encoder.ClearBuffer(P(c, ARG(0))->buffer, off, undef(c, ARG(2)) ? wgpu::kWholeSize : (uint64_t)num(c, ARG(2)));
+  SELF_H(wgpu::CommandEncoder).ClearBuffer(asObj<BufferObj>(c, ARG(0))->buffer, off, undef(c, ARG(2)) ? wgpu::kWholeSize : (uint64_t)num(c, ARG(2)));
   return U(c);
 }
 FN(encoderResolveQuerySet) {
-  SELF->encoder.ResolveQuerySet(P(c, ARG(0))->querySet, (uint32_t)num(c, ARG(1)), (uint32_t)num(c, ARG(2)), P(c, ARG(3))->buffer, (uint64_t)num(c, ARG(4)));
+  SELF_H(wgpu::CommandEncoder).ResolveQuerySet(handleVal<wgpu::QuerySet>(c, ARG(0)), (uint32_t)num(c, ARG(1)), (uint32_t)num(c, ARG(2)), asObj<BufferObj>(c, ARG(3))->buffer, (uint64_t)num(c, ARG(4)));
   return U(c);
 }
 FN(encoderFinish) {
-  Obj* o = make(K::CommandBuffer);
-  o->commandBuffer = SELF->encoder.Finish();
-  return wrap(c, o);
+  if (self == gActiveEnc.obj) clearActiveSlot(G, gActiveEnc);
+  return wrapHandle(c, K::CommandBuffer, SELF_H(wgpu::CommandEncoder).Finish());
 }
 
 // ---------- passes ----------
 FN(passSetPipeline) {
   Obj* p = P(c, ARG(0));
-  if (SELF->kind == K::RenderPassEncoder) SELF->renderPass.SetPipeline(p->renderPipeline);
-  else if (SELF->kind == K::RenderBundleEncoder) SELF->renderBundleEncoder.SetPipeline(p->renderPipeline);
-  else SELF->computePass.SetPipeline(p->computePipeline);
+  if (SELF->kind == K::RenderPassEncoder) SELF_H(wgpu::RenderPassEncoder).SetPipeline(handleOf<wgpu::RenderPipeline>(p));
+  else if (SELF->kind == K::RenderBundleEncoder) SELF_H(wgpu::RenderBundleEncoder).SetPipeline(handleOf<wgpu::RenderPipeline>(p));
+  else SELF_H(wgpu::ComputePassEncoder).SetPipeline(handleOf<wgpu::ComputePipeline>(p));
   return U(c);
 }
 FN(passSetBindGroup) {
@@ -1493,15 +1856,15 @@ FN(passSetBindGroup) {
       for (size_t i = 0; i < n && i < 16; i++) offs[i] = base[start + i];
     }
   }
-  wgpu::BindGroup bg = g ? g->bindGroup : nullptr;
-  if (SELF->kind == K::RenderPassEncoder) SELF->renderPass.SetBindGroup(idx, bg, n, offs);
-  else if (SELF->kind == K::RenderBundleEncoder) SELF->renderBundleEncoder.SetBindGroup(idx, bg, n, offs);
-  else SELF->computePass.SetBindGroup(idx, bg, n, offs);
+  wgpu::BindGroup bg = g ? handleOf<wgpu::BindGroup>(g) : nullptr;
+  if (SELF->kind == K::RenderPassEncoder) SELF_H(wgpu::RenderPassEncoder).SetBindGroup(idx, bg, n, offs);
+  else if (SELF->kind == K::RenderBundleEncoder) SELF_H(wgpu::RenderBundleEncoder).SetBindGroup(idx, bg, n, offs);
+  else SELF_H(wgpu::ComputePassEncoder).SetBindGroup(idx, bg, n, offs);
   return U(c);
 }
 template <K kind> auto& renderCommands(Obj* o) {
-  if constexpr (kind == K::RenderBundleEncoder) return o->renderBundleEncoder;
-  else return o->renderPass;
+  if constexpr (kind == K::RenderBundleEncoder) return handleOf<wgpu::RenderBundleEncoder>(o);
+  else return handleOf<wgpu::RenderPassEncoder>(o);
 }
 FN(passExecuteBundles) {
   JSValueRef input = ARG(0);
@@ -1510,54 +1873,52 @@ FN(passExecuteBundles) {
     JSValueRef bundle = at(c, input, i);
     if (!JSValueIsObjectOfClass(c, bundle, gClasses[(int)K::RenderBundle]))
       return throwErr(c, exc, "executeBundles requires render bundles");
-    bundles[i] = P(c, bundle)->renderBundle;
+    bundles[i] = handleVal<wgpu::RenderBundle>(c, bundle);
   }
-  SELF->renderPass.ExecuteBundles(bundles.size(), bundles.data());
+  SELF_H(wgpu::RenderPassEncoder).ExecuteBundles(bundles.size(), bundles.data());
   return U(c);
 }
 FN(renderBundleFinish) {
   wgpu::RenderBundleDescriptor desc{};
   const std::string label = str(c, get(c, ARG(0), "label"));
   desc.label = sv(label);
-  Obj* o = make(K::RenderBundle);
-  o->renderBundle = SELF->renderBundleEncoder.Finish(&desc);
-  return wrap(c, o);
+  return wrapHandle(c, K::RenderBundle, SELF_H(wgpu::RenderBundleEncoder).Finish(&desc));
 }
 template <K kind> FN(passSetVertexBuffer) {
-  Obj* b = P(c, ARG(1));
+  auto* b = asObj<BufferObj>(c, ARG(1));
   renderCommands<kind>(SELF).SetVertexBuffer((uint32_t)num(c, ARG(0)), b ? b->buffer : nullptr, (uint64_t)num(c, ARG(2)), undef(c, ARG(3)) ? wgpu::kWholeSize : (uint64_t)num(c, ARG(3)));
   return U(c);
 }
 template <K kind> FN(passSetIndexBuffer) {
-  renderCommands<kind>(SELF).SetIndexBuffer(P(c, ARG(0))->buffer, kIndex(c, ARG(1), wgpu::IndexFormat::Uint16), (uint64_t)num(c, ARG(2)), undef(c, ARG(3)) ? wgpu::kWholeSize : (uint64_t)num(c, ARG(3)));
+  renderCommands<kind>(SELF).SetIndexBuffer(asObj<BufferObj>(c, ARG(0))->buffer, fastIndexFormat(c, ARG(1), wgpu::IndexFormat::Uint16), (uint64_t)num(c, ARG(2)), undef(c, ARG(3)) ? wgpu::kWholeSize : (uint64_t)num(c, ARG(3)));
   return U(c);
 }
 template <K kind> FN(passDraw) { renderCommands<kind>(SELF).Draw((uint32_t)num(c, ARG(0)), (uint32_t)num(c, ARG(1), 1), (uint32_t)num(c, ARG(2)), (uint32_t)num(c, ARG(3))); return U(c); }
 template <K kind> FN(passDrawIndexed) { renderCommands<kind>(SELF).DrawIndexed((uint32_t)num(c, ARG(0)), (uint32_t)num(c, ARG(1), 1), (uint32_t)num(c, ARG(2)), (int32_t)num(c, ARG(3)), (uint32_t)num(c, ARG(4))); return U(c); }
-template <K kind> FN(passDrawIndirect) { renderCommands<kind>(SELF).DrawIndirect(P(c, ARG(0))->buffer, (uint64_t)num(c, ARG(1))); return U(c); }
-template <K kind> FN(passDrawIndexedIndirect) { renderCommands<kind>(SELF).DrawIndexedIndirect(P(c, ARG(0))->buffer, (uint64_t)num(c, ARG(1))); return U(c); }
-FN(passSetViewport) { SELF->renderPass.SetViewport(num(c, ARG(0)), num(c, ARG(1)), num(c, ARG(2)), num(c, ARG(3)), num(c, ARG(4)), num(c, ARG(5), 1)); return U(c); }
-FN(passSetScissorRect) { SELF->renderPass.SetScissorRect((uint32_t)num(c, ARG(0)), (uint32_t)num(c, ARG(1)), (uint32_t)num(c, ARG(2)), (uint32_t)num(c, ARG(3))); return U(c); }
-FN(passSetBlendConstant) { wgpu::Color col = color(c, ARG(0)); SELF->renderPass.SetBlendConstant(&col); return U(c); }
-FN(passSetStencilReference) { SELF->renderPass.SetStencilReference((uint32_t)num(c, ARG(0))); return U(c); }
-FN(passEnd) { if (SELF->kind == K::RenderPassEncoder) SELF->renderPass.End(); else SELF->computePass.End(); return U(c); }
-FN(passDispatch) { SELF->computePass.DispatchWorkgroups((uint32_t)num(c, ARG(0)), (uint32_t)num(c, ARG(1), 1), (uint32_t)num(c, ARG(2), 1)); return U(c); }
-FN(passDispatchIndirect) { SELF->computePass.DispatchWorkgroupsIndirect(P(c, ARG(0))->buffer, (uint64_t)num(c, ARG(1))); return U(c); }
+template <K kind> FN(passDrawIndirect) { renderCommands<kind>(SELF).DrawIndirect(asObj<BufferObj>(c, ARG(0))->buffer, (uint64_t)num(c, ARG(1))); return U(c); }
+template <K kind> FN(passDrawIndexedIndirect) { renderCommands<kind>(SELF).DrawIndexedIndirect(asObj<BufferObj>(c, ARG(0))->buffer, (uint64_t)num(c, ARG(1))); return U(c); }
+FN(passSetViewport) { SELF_H(wgpu::RenderPassEncoder).SetViewport(num(c, ARG(0)), num(c, ARG(1)), num(c, ARG(2)), num(c, ARG(3)), num(c, ARG(4)), num(c, ARG(5), 1)); return U(c); }
+FN(passSetScissorRect) { SELF_H(wgpu::RenderPassEncoder).SetScissorRect((uint32_t)num(c, ARG(0)), (uint32_t)num(c, ARG(1)), (uint32_t)num(c, ARG(2)), (uint32_t)num(c, ARG(3))); return U(c); }
+FN(passSetBlendConstant) { wgpu::Color col = color(c, ARG(0)); SELF_H(wgpu::RenderPassEncoder).SetBlendConstant(&col); return U(c); }
+FN(passSetStencilReference) { SELF_H(wgpu::RenderPassEncoder).SetStencilReference((uint32_t)num(c, ARG(0))); return U(c); }
+FN(passEnd) { if (SELF->kind == K::RenderPassEncoder) SELF_H(wgpu::RenderPassEncoder).End(); else SELF_H(wgpu::ComputePassEncoder).End(); return U(c); }
+FN(passDispatch) { SELF_H(wgpu::ComputePassEncoder).DispatchWorkgroups((uint32_t)num(c, ARG(0)), (uint32_t)num(c, ARG(1), 1), (uint32_t)num(c, ARG(2), 1)); return U(c); }
+FN(passDispatchIndirect) { SELF_H(wgpu::ComputePassEncoder).DispatchWorkgroupsIndirect(asObj<BufferObj>(c, ARG(0))->buffer, (uint64_t)num(c, ARG(1))); return U(c); }
 FN(noop) { return U(c); }
 
 // ---------- canvas context ----------
-void expireCanvasTexture(JSContextRef c, JSObjectRef context, Obj* canvas) {
-  if (canvas->current && canvas->clearHTML) P(c, canvas->current)->texture.Destroy();
+void expireCanvasTexture(JSContextRef c, JSObjectRef context, CanvasObj* canvas) {
+  if (canvas->current && canvas->clearHTML) asObj<TextureObj>(c, canvas->current)->texture.Destroy();
   canvas->current = nullptr;
-  set(c, context, "__peachLayerFrame", U(c));
+  JSObjectSetPropertyForKey(c, context, KSTR("__peachLayerFrame"), U(c), kJSPropertyAttributeNone, nullptr);
 }
 FN(canvasConfigure) {
-  Obj* cv = SELF;
+  auto* cv = SELF_AS(CanvasObj);
   JSValueRef d = ARG(0);
   JSValueRef device = get(c, d, "device");
   if (!JSValueIsObjectOfClass(c, device, gClasses[(int)K::Device]))
     return throwErr(c, exc, "configure requires a GPUDevice");
-  Obj* dev = P(c, device);
+  auto* dev = asObj<DeviceObj>(c, device);
   if (cv->acquire && dev->device.Get() != cv->device.Get())
     return throwErr(c, exc, "layer context requires the host's device");
   wgpu::SurfaceConfiguration& cfg = cv->config;
@@ -1581,12 +1942,12 @@ FN(canvasConfigure) {
   return U(c);
 }
 FN(canvasGetCurrentTexture) {
-  Obj* cv = SELF;
+  auto* cv = SELF_AS(CanvasObj);
   uint32_t width = 0, height = 0;
   if (cv->dimensions && !cv->dimensions(&width, &height))
     return throwErr(c, exc, "layer is detached");
   if (cv->current) {
-    const auto* current = P(c, cv->current);
+    const auto* current = asObj<TextureObj>(c, cv->current);
     if (!cv->dimensions || (current->width == width && current->height == height)) return cv->current;
     expireCanvasTexture(c, self, cv);
   }
@@ -1605,7 +1966,7 @@ FN(canvasGetCurrentTexture) {
       texture = wgpu::Texture(cv->acquire(cv->config.alphaMode == wgpu::CompositeAlphaMode::Opaque));
     }
     if (!texture) return throwErr(c, exc, "layer has no texture");
-    Obj* t = make(K::Texture);
+    auto* t = new TextureObj();
     t->texture = texture;
     t->width = empty ? width : texture.GetWidth();
     t->height = empty ? height : texture.GetHeight();
@@ -1614,7 +1975,7 @@ FN(canvasGetCurrentTexture) {
     t->borrowed = cv->acquire && !empty;
     cv->presentableLayerFrame = !empty;
     cv->current = wrap(c, t);
-    set(c, self, "__peachLayerFrame", cv->current);
+    JSObjectSetPropertyForKey(c, self, KSTR("__peachLayerFrame"), cv->current, kJSPropertyAttributeNone, nullptr);
     if (cv->requestFrame && !cv->pendingLayerFrame) {
       cv->pendingLayerFrame = true;
       JSValueProtect(c, self);
@@ -1632,14 +1993,14 @@ FN(canvasGetCurrentTexture) {
   wgpu::SurfaceTexture st{};
   cv->surface.GetCurrentTexture(&st);
   if (!st.texture) return throwErr(c, exc, "surface has no texture");
-  Obj* t = make(K::Texture);
+  auto* t = new TextureObj();
   t->texture = st.texture; t->width = cv->config.width; t->height = cv->config.height; t->format = cv->format; t->usage = cv->usage;
   cv->current = wrap(c, t); JSValueProtect(c, cv->current);
   gPendingPresent.push_back(cv);
   return cv->current;
 }
 FN(canvasUnconfigure) {
-  Obj* cv = SELF;
+  auto* cv = SELF_AS(CanvasObj);
   if (cv->acquire || cv->presentHTML) {
     expireCanvasTexture(c, self, cv);
     if (cv->clearHTML) cv->clearHTML();
@@ -1650,10 +2011,10 @@ FN(canvasUnconfigure) {
   return U(c);
 }
 FN(canvasPresentLayer) {
-  Obj* cv = SELF;
+  auto* cv = SELF_AS(CanvasObj);
   if (!cv->current) return throwErr(c, exc, "layer has no acquired frame");
   cv->current = nullptr;
-  set(c, self, "__peachLayerFrame", U(c));
+  JSObjectSetPropertyForKey(c, self, KSTR("__peachLayerFrame"), U(c), kJSPropertyAttributeNone, nullptr);
   if (!cv->present()) return throwErr(c, exc, "layer could not present its frame");
   return U(c);
 }
@@ -1692,7 +2053,35 @@ void endSurfaceAccesses() {
 
 // ---------- class table ----------
 JSValueRef unused(JSContextRef c, JSObjectRef, JSStringRef, JSValueRef*) { return JSValueMakeUndefined(c); }
-void finalize(JSObjectRef o) { delete (Obj*)JSObjectGetPrivate(o); }
+void finalize(JSObjectRef o) {
+  Obj* obj = (Obj*)JSObjectGetPrivate(o);
+  if (!obj) return;
+  switch (obj->kind) {
+    case K::GPU: delete obj; break;
+    case K::Adapter: delete static_cast<HandleObj<wgpu::Adapter>*>(obj); break;
+    case K::Device: delete static_cast<DeviceObj*>(obj); break;
+    case K::Queue: delete static_cast<QueueObj*>(obj); break;
+    case K::Buffer: delete static_cast<BufferObj*>(obj); break;
+    case K::Texture: delete static_cast<TextureObj*>(obj); break;
+    case K::TextureView: delete static_cast<HandleObj<wgpu::TextureView>*>(obj); break;
+    case K::Sampler: delete static_cast<HandleObj<wgpu::Sampler>*>(obj); break;
+    case K::BindGroup: delete static_cast<HandleObj<wgpu::BindGroup>*>(obj); break;
+    case K::BindGroupLayout: delete static_cast<HandleObj<wgpu::BindGroupLayout>*>(obj); break;
+    case K::PipelineLayout: delete static_cast<HandleObj<wgpu::PipelineLayout>*>(obj); break;
+    case K::ShaderModule: delete static_cast<HandleObj<wgpu::ShaderModule>*>(obj); break;
+    case K::RenderPipeline: delete static_cast<HandleObj<wgpu::RenderPipeline>*>(obj); break;
+    case K::ComputePipeline: delete static_cast<HandleObj<wgpu::ComputePipeline>*>(obj); break;
+    case K::CommandEncoder: delete static_cast<HandleObj<wgpu::CommandEncoder>*>(obj); break;
+    case K::CommandBuffer: delete static_cast<HandleObj<wgpu::CommandBuffer>*>(obj); break;
+    case K::RenderPassEncoder: delete static_cast<HandleObj<wgpu::RenderPassEncoder>*>(obj); break;
+    case K::ComputePass: delete static_cast<HandleObj<wgpu::ComputePassEncoder>*>(obj); break;
+    case K::RenderBundleEncoder: delete static_cast<HandleObj<wgpu::RenderBundleEncoder>*>(obj); break;
+    case K::RenderBundle: delete static_cast<HandleObj<wgpu::RenderBundle>*>(obj); break;
+    case K::QuerySet: delete static_cast<HandleObj<wgpu::QuerySet>*>(obj); break;
+    case K::Canvas: delete static_cast<CanvasObj*>(obj); break;
+    case K::COUNT: delete obj; break;
+  }
+}
 
 void makeClass(K k, const char* name, std::vector<JSStaticFunction> fns, std::vector<JSStaticValue> vals = {}) {
   auto* f = new std::vector<JSStaticFunction>(std::move(fns)); f->push_back({nullptr, nullptr, 0});
@@ -1804,6 +2193,7 @@ static void installWebGpuPrototypes(JSGlobalContextRef ctx) {
 
 JSObjectRef PeachWebGPUInstall(JSGlobalContextRef ctx, void (^post)(void (^task)(void))) {
   G = ctx;
+  initContextConsts(ctx);
   gPost = PeachWebGPUBlockPost(post);
   // dawn_platform.cpp: async pipeline compiles run at user-initiated priority, as chrome runs them
   dawn::native::DawnInstanceDescriptor dawnDesc{};
@@ -1816,8 +2206,7 @@ JSObjectRef PeachWebGPUInstall(JSGlobalContextRef ctx, void (^post)(void (^task)
   gInstance = wgpu::CreateInstance(&idesc);
   makeClasses();
   installWebGpuPrototypes(ctx);
-  Obj* gpu = make(K::GPU);
-  return wrap(ctx, gpu);
+  return wrap(ctx, new Obj(K::GPU));
 }
 #endif
 
@@ -1854,6 +2243,7 @@ static void installHostGlobals(JSGlobalContextRef ctx) {
 JSObjectRef PeachWebGPUInstallHost(JSGlobalContextRef ctx, WGPUInstance instance, PeachWebGPUPost post,
     std::function<void(WGPUDevice)> beforeDeviceDestroy, WGPUDevice shared) {
   G = ctx;
+  initContextConsts(ctx);
   gPost = std::move(post);
   gBeforeDeviceDestroy = std::move(beforeDeviceDestroy);
   gSharedDevice = wgpu::Device(shared);
@@ -1861,55 +2251,249 @@ JSObjectRef PeachWebGPUInstallHost(JSGlobalContextRef ctx, WGPUInstance instance
   gInstance = shared ? gSharedDevice.GetAdapter().GetInstance() : wgpu::Instance(instance);
   makeClasses();
   installHostGlobals(ctx);
-  return wrap(ctx, make(K::GPU));
+  return wrap(ctx, new Obj(K::GPU));
 }
 
 JSObjectRef PeachWebGPUWrapHostDevice(JSGlobalContextRef ctx, WGPUDevice raw, PeachWebGPUPost post) {
   const wgpu::Device device(raw);
   G = ctx;
+  initContextConsts(ctx);
   gPost = std::move(post);
   gInstance = device.GetAdapter().GetInstance();
   makeClasses();
   installHostGlobals(ctx);
-  Obj* dev = make(K::Device);
+  auto* dev = new DeviceObj();
   dev->borrowed = true;
   return wrapDevice(ctx, dev, device);
 }
 
-#define PEACH_GPU_HANDLE_NAMED(wgpuKind, enumKind, member) \
+#define PEACH_GPU_HANDLE_STRUCT(wgpuKind, enumKind, objType, member) \
 bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPU##wgpuKind* out) { \
   const auto klass = gClasses[int(K::enumKind)]; \
-  if (!klass || !value || !JSValueIsObjectOfClass(context, value, klass)) return false; \
-  auto* object = static_cast<Obj*>(JSObjectGetPrivate((JSObjectRef)value)); \
+  if (!klass || isNullish(value) || !JSValueIsObjectOfClass(context, value, klass)) return false; \
+  auto* object = static_cast<objType*>(JSObjectGetPrivate((JSObjectRef)value)); \
   if (!object) return false; \
   *out = object->member.Get(); \
   return *out; \
 }
-#define PEACH_GPU_HANDLE(kind, member) PEACH_GPU_HANDLE_NAMED(kind, kind, member)
-PEACH_GPU_HANDLE(Device, device)
-PEACH_GPU_HANDLE(Queue, queue)
-PEACH_GPU_HANDLE(Buffer, buffer)
-PEACH_GPU_HANDLE(BindGroup, bindGroup)
-PEACH_GPU_HANDLE(BindGroupLayout, bgl)
-PEACH_GPU_HANDLE(RenderPipeline, renderPipeline)
-PEACH_GPU_HANDLE(RenderPassEncoder, renderPass)
-PEACH_GPU_HANDLE(ComputePipeline, computePipeline)
-PEACH_GPU_HANDLE_NAMED(ComputePassEncoder, ComputePass, computePass)
-PEACH_GPU_HANDLE(CommandEncoder, encoder)
-PEACH_GPU_HANDLE(CommandBuffer, commandBuffer)
-PEACH_GPU_HANDLE(RenderBundleEncoder, renderBundleEncoder)
-PEACH_GPU_HANDLE(RenderBundle, renderBundle)
-PEACH_GPU_HANDLE(QuerySet, querySet)
-PEACH_GPU_HANDLE(Sampler, sampler)
-PEACH_GPU_HANDLE(Texture, texture)
-PEACH_GPU_HANDLE(TextureView, view)
-#undef PEACH_GPU_HANDLE
-#undef PEACH_GPU_HANDLE_NAMED
+#define PEACH_GPU_HANDLE_WRAP(wgpuKind, enumKind) \
+  PEACH_GPU_HANDLE_STRUCT(wgpuKind, enumKind, HandleObj<wgpu::wgpuKind>, handle)
+bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPUDevice* out) {
+  if (value && value == gCachedDeviceVal && gCachedDeviceHandle) { *out = gCachedDeviceHandle; return true; }
+  const auto klass = gClasses[int(K::Device)];
+  if (!klass || isNullish(value) || !JSValueIsObjectOfClass(context, value, klass)) return false;
+  auto* object = static_cast<DeviceObj*>(JSObjectGetPrivate((JSObjectRef)value));
+  if (!object) return false;
+  *out = object->device.Get();
+  return *out;
+}
+bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPUQueue* out) {
+  if (value && value == gCachedQueueVal && gCachedQueueHandle) { *out = gCachedQueueHandle; return true; }
+  const auto klass = gClasses[int(K::Queue)];
+  if (!klass || isNullish(value) || !JSValueIsObjectOfClass(context, value, klass)) return false;
+  auto* object = static_cast<QueueObj*>(JSObjectGetPrivate((JSObjectRef)value));
+  if (!object) return false;
+  *out = object->queue.Get();
+  return *out;
+}
+bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPUBuffer* out) {
+  if (isNullish(value)) return false;
+  if (gBufferCache.lookup(value, out)) return true;
+  const auto klass = gClasses[int(K::Buffer)];
+  if (!klass || !JSValueIsObjectOfClass(context, value, klass)) return false;
+  auto* object = static_cast<BufferObj*>(JSObjectGetPrivate((JSObjectRef)value));
+  if (!object) return false;
+  *out = object->buffer.Get();
+  if (*out) gBufferCache.insert(G, value, *out);
+  return *out;
+}
+bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPUBindGroup* out) {
+  if (isNullish(value)) return false;
+  if (gBindGroupCache.lookup(value, out)) return true;
+  const auto klass = gClasses[int(K::BindGroup)];
+  if (!klass || !JSValueIsObjectOfClass(context, value, klass)) return false;
+  auto* object = static_cast<HandleObj<wgpu::BindGroup>*>(JSObjectGetPrivate((JSObjectRef)value));
+  if (!object) return false;
+  *out = object->handle.Get();
+  if (*out) gBindGroupCache.insert(G, value, *out);
+  return *out;
+}
+PEACH_GPU_HANDLE_WRAP(BindGroupLayout, BindGroupLayout)
+bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPURenderPipeline* out) {
+  if (isNullish(value)) return false;
+  if (gPipelineCache.lookup(value, out)) return true;
+  const auto klass = gClasses[int(K::RenderPipeline)];
+  if (!klass || !JSValueIsObjectOfClass(context, value, klass)) return false;
+  auto* object = static_cast<HandleObj<wgpu::RenderPipeline>*>(JSObjectGetPrivate((JSObjectRef)value));
+  if (!object) return false;
+  *out = object->handle.Get();
+  if (*out) gPipelineCache.insert(G, value, *out);
+  return *out;
+}
+bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPURenderPassEncoder* out) {
+  if (value && value == gActivePass.obj && gActivePass.handle) {
+    *out = static_cast<WGPURenderPassEncoder>(gActivePass.handle);
+    return true;
+  }
+  const auto klass = gClasses[int(K::RenderPassEncoder)];
+  if (!klass || isNullish(value) || !JSValueIsObjectOfClass(context, value, klass)) return false;
+  auto* object = static_cast<HandleObj<wgpu::RenderPassEncoder>*>(JSObjectGetPrivate((JSObjectRef)value));
+  if (!object) return false;
+  *out = object->handle.Get();
+  return *out;
+}
+PEACH_GPU_HANDLE_WRAP(ComputePipeline, ComputePipeline)
+PEACH_GPU_HANDLE_WRAP(ComputePassEncoder, ComputePass)
+bool PeachWebGPUReadHandle(JSContextRef context, JSValueRef value, WGPUCommandEncoder* out) {
+  if (value && value == gActiveEnc.obj && gActiveEnc.handle) {
+    *out = static_cast<WGPUCommandEncoder>(gActiveEnc.handle);
+    return true;
+  }
+  const auto klass = gClasses[int(K::CommandEncoder)];
+  if (!klass || isNullish(value) || !JSValueIsObjectOfClass(context, value, klass)) return false;
+  auto* object = static_cast<HandleObj<wgpu::CommandEncoder>*>(JSObjectGetPrivate((JSObjectRef)value));
+  if (!object) return false;
+  *out = object->handle.Get();
+  return *out;
+}
+PEACH_GPU_HANDLE_WRAP(CommandBuffer, CommandBuffer)
+PEACH_GPU_HANDLE_WRAP(RenderBundleEncoder, RenderBundleEncoder)
+PEACH_GPU_HANDLE_WRAP(RenderBundle, RenderBundle)
+PEACH_GPU_HANDLE_WRAP(QuerySet, QuerySet)
+PEACH_GPU_HANDLE_WRAP(Sampler, Sampler)
+PEACH_GPU_HANDLE_STRUCT(Texture, Texture, TextureObj, texture)
+PEACH_GPU_HANDLE_WRAP(TextureView, TextureView)
+#undef PEACH_GPU_HANDLE_WRAP
+#undef PEACH_GPU_HANDLE_STRUCT
+
+static JSValueRef callChecked(JSContextRef c, K kind, JSValueRef selfVal, size_t argc, const JSValueRef* argv,
+                              JSObjectCallAsFunctionCallback fn, JSValueRef* exc) {
+  bool hit = (kind == K::Device && selfVal == gCachedDeviceVal && gCachedDeviceVal) ||
+             (kind == K::Queue && selfVal == gCachedQueueVal && gCachedQueueVal) ||
+             (kind == K::CommandEncoder && selfVal == gActiveEnc.obj && gActiveEnc.obj) ||
+             (kind == K::RenderPassEncoder && selfVal == gActivePass.obj && gActivePass.obj);
+  if (!hit && kind == K::Buffer) {
+    WGPUBuffer h = nullptr;
+    hit = gBufferCache.lookup(selfVal, &h);
+  } else if (!hit && kind == K::RenderPipeline) {
+    WGPURenderPipeline h = nullptr;
+    hit = gPipelineCache.lookup(selfVal, &h);
+  }
+  if (!hit) {
+    const auto klass = gClasses[int(kind)];
+    if (!klass || isNullish(selfVal) || !JSValueIsObjectOfClass(c, selfVal, klass))
+      return throwErr(c, exc, "invalid WebGPU handle");
+  }
+  return fn(c, nullptr, (JSObjectRef)selfVal, argc, argv, exc);
+}
+
+JSValueRef PeachWebGPUCallCreateCommandEncoder(JSContextRef c, JSValueRef device, JSValueRef desc, JSValueRef* exc) {
+  return callChecked(c, K::Device, device, 1, &desc, deviceCreateCommandEncoder, exc);
+}
+JSValueRef PeachWebGPUCallBeginRenderPass(JSContextRef c, JSValueRef encoder, JSValueRef desc, JSValueRef* exc) {
+  return callChecked(c, K::CommandEncoder, encoder, 1, &desc, encoderBeginRenderPass, exc);
+}
+JSValueRef PeachWebGPUCallBeginComputePass(JSContextRef c, JSValueRef encoder, JSValueRef desc, JSValueRef* exc) {
+  return callChecked(c, K::CommandEncoder, encoder, 1, &desc, encoderBeginComputePass, exc);
+}
+JSValueRef PeachWebGPUCallEncoderFinish(JSContextRef c, JSValueRef encoder, JSValueRef* exc) {
+  return callChecked(c, K::CommandEncoder, encoder, 0, nullptr, encoderFinish, exc);
+}
+JSValueRef PeachWebGPUCallCreateTextureView(JSContextRef c, JSValueRef texture, JSValueRef desc, JSValueRef* exc) {
+  return callChecked(c, K::Texture, texture, 1, &desc, textureCreateView, exc);
+}
+JSValueRef PeachWebGPUCallCreateTexture(JSContextRef c, JSValueRef device, JSValueRef desc, JSValueRef* exc) {
+  return callChecked(c, K::Device, device, 1, &desc, deviceCreateTexture, exc);
+}
+JSValueRef PeachWebGPUCallCreateBuffer(JSContextRef c, JSValueRef device, JSValueRef desc, JSValueRef* exc) {
+  return callChecked(c, K::Device, device, 1, &desc, deviceCreateBuffer, exc);
+}
+JSValueRef PeachWebGPUCallCreateBindGroup(JSContextRef c, JSValueRef device, JSValueRef desc, JSValueRef* exc) {
+  return callChecked(c, K::Device, device, 1, &desc, deviceCreateBindGroup, exc);
+}
+JSValueRef PeachWebGPUCallCreateSampler(JSContextRef c, JSValueRef device, JSValueRef desc, JSValueRef* exc) {
+  return callChecked(c, K::Device, device, 1, &desc, deviceCreateSampler, exc);
+}
+void PeachWebGPUCallDestroyBuffer(JSContextRef c, JSValueRef buffer, JSValueRef* exc) {
+  callChecked(c, K::Buffer, buffer, 0, nullptr, bufferDestroy, exc);
+}
+void PeachWebGPUCallDestroyTexture(JSContextRef c, JSValueRef texture, JSValueRef* exc) {
+  callChecked(c, K::Texture, texture, 0, nullptr, textureDestroy, exc);
+}
+void PeachWebGPUCallCopyTextureToTexture(JSContextRef c, JSValueRef encoder, JSValueRef src, JSValueRef dst, JSValueRef size, JSValueRef* exc) {
+  JSValueRef argv[3] = {src, dst, size};
+  callChecked(c, K::CommandEncoder, encoder, 3, argv, encoderCopyTextureToTexture, exc);
+}
+void PeachWebGPUCallCopyBufferToTexture(JSContextRef c, JSValueRef encoder, JSValueRef src, JSValueRef dst, JSValueRef size, JSValueRef* exc) {
+  JSValueRef argv[3] = {src, dst, size};
+  callChecked(c, K::CommandEncoder, encoder, 3, argv, encoderCopyBufferToTexture, exc);
+}
+void PeachWebGPUCallCopyTextureToBuffer(JSContextRef c, JSValueRef encoder, JSValueRef src, JSValueRef dst, JSValueRef size, JSValueRef* exc) {
+  JSValueRef argv[3] = {src, dst, size};
+  callChecked(c, K::CommandEncoder, encoder, 3, argv, encoderCopyTextureToBuffer, exc);
+}
+void PeachWebGPUCallWriteTexture(JSContextRef c, JSValueRef queue, JSValueRef dst, JSValueRef data, JSValueRef layout, JSValueRef size, JSValueRef* exc) {
+  JSValueRef argv[4] = {dst, data, layout, size};
+  callChecked(c, K::Queue, queue, 4, argv, queueWriteTexture, exc);
+}
+void PeachWebGPUCallExecuteBundles(JSContextRef c, JSValueRef pass, JSValueRef bundles, JSValueRef* exc) {
+  callChecked(c, K::RenderPassEncoder, pass, 1, &bundles, passExecuteBundles, exc);
+}
+void PeachWebGPUCallSetBlendConstant(JSContextRef c, JSValueRef pass, JSValueRef colorVal, JSValueRef* exc) {
+  callChecked(c, K::RenderPassEncoder, pass, 1, &colorVal, passSetBlendConstant, exc);
+}
+JSValueRef PeachWebGPUCallBundleFinish(JSContextRef c, JSValueRef bundleEncoder, JSValueRef desc, JSValueRef* exc) {
+  return callChecked(c, K::RenderBundleEncoder, bundleEncoder, 1, &desc, renderBundleFinish, exc);
+}
+JSValueRef PeachWebGPUCallOnSubmittedWorkDone(JSContextRef c, JSValueRef queue, JSValueRef* exc) {
+  return callChecked(c, K::Queue, queue, 0, nullptr, queueOnSubmittedWorkDone, exc);
+}
+JSValueRef PeachWebGPUCallPipelineBindGroupLayout(JSContextRef c, JSValueRef pipeline, double index, JSValueRef* exc) {
+  JSValueRef idx = JSValueMakeNumber(c, index);
+  return callChecked(c, K::RenderPipeline, pipeline, 1, &idx, pipelineGetBindGroupLayout, exc);
+}
+JSValueRef PeachWebGPUCallComputePipelineBindGroupLayout(JSContextRef c, JSValueRef pipeline, double index, JSValueRef* exc) {
+  JSValueRef idx = JSValueMakeNumber(c, index);
+  return callChecked(c, K::ComputePipeline, pipeline, 1, &idx, pipelineGetBindGroupLayout, exc);
+}
+void PeachWebGPUCallUnmapBuffer(JSContextRef c, JSValueRef buffer, JSValueRef* exc) {
+  callChecked(c, K::Buffer, buffer, 0, nullptr, bufferUnmap, exc);
+}
+JSValueRef PeachWebGPUCallGetMappedRange(JSContextRef c, JSValueRef buffer, double offset, double size, JSValueRef* exc) {
+  JSValueRef argv[2] = {JSValueMakeNumber(c, offset), JSValueMakeNumber(c, size)};
+  return callChecked(c, K::Buffer, buffer, 2, argv, bufferGetMappedRange, exc);
+}
+JSValueRef PeachWebGPUCallMapBuffer(JSContextRef c, JSValueRef buffer, double mode, double offset, bool hasSize, double size, JSValueRef* exc) {
+  JSValueRef argv[3] = {JSValueMakeNumber(c, mode), JSValueMakeNumber(c, offset), hasSize ? JSValueMakeNumber(c, size) : U(c)};
+  return callChecked(c, K::Buffer, buffer, hasSize ? 3 : 2, argv, bufferMapAsync, exc);
+}
+void PeachWebGPUCallCopyExternalImageToTexture(JSContextRef c, JSValueRef queue, JSValueRef src, JSValueRef dst, JSValueRef size, JSValueRef* exc) {
+  JSValueRef argv[3] = {src, dst, size};
+  callChecked(c, K::Queue, queue, 3, argv, queueCopyExternalImageToTexture, exc);
+}
+JSValueRef PeachWebGPUCallCreateRenderBundleEncoder(JSContextRef c, JSValueRef device, JSValueRef desc, JSValueRef* exc) {
+  return callChecked(c, K::Device, device, 1, &desc, deviceCreateRenderBundleEncoder, exc);
+}
+JSValueRef PeachWebGPUCallCreateComputePipeline(JSContextRef c, JSValueRef device, JSValueRef desc, JSValueRef* exc) {
+  return callChecked(c, K::Device, device, 1, &desc, deviceCreateComputePipeline, exc);
+}
+JSValueRef PeachWebGPUCallCreateQuerySet(JSContextRef c, JSValueRef device, JSValueRef desc, JSValueRef* exc) {
+  return callChecked(c, K::Device, device, 1, &desc, deviceCreateQuerySet, exc);
+}
+void PeachWebGPUCallPushErrorScope(JSContextRef c, JSValueRef device, JSValueRef filter, JSValueRef* exc) {
+  callChecked(c, K::Device, device, 1, &filter, devicePushErrorScope, exc);
+}
+JSValueRef PeachWebGPUCallPopErrorScope(JSContextRef c, JSValueRef device, JSValueRef* exc) {
+  return callChecked(c, K::Device, device, 0, nullptr, devicePopErrorScope, exc);
+}
+JSValueRef PeachWebGPUCallGetCompilationInfo(JSContextRef c, JSValueRef shader, JSValueRef* exc) {
+  return callChecked(c, K::ShaderModule, shader, 0, nullptr, shaderGetCompilationInfo, exc);
+}
 
 JSObjectRef PeachWebGPUMakeHTMLCanvasContext(JSGlobalContextRef ctx,
     std::function<bool(uint32_t*, uint32_t*)> dimensions, PeachWebGPUTask requestFrame,
     std::function<void(WGPUDevice, WGPUTexture, bool)> present, PeachWebGPUTask clear) {
-  Obj* cv = make(K::Canvas);
+  auto* cv = new CanvasObj();
   cv->dimensions = std::move(dimensions);
   cv->requestFrame = std::move(requestFrame);
   cv->presentHTML = std::move(present);
@@ -1920,7 +2504,7 @@ JSObjectRef PeachWebGPUMakeHTMLCanvasContext(JSGlobalContextRef ctx,
 void PeachWebGPUResetHTMLCanvasContext(JSContextRef ctx, JSObjectRef context) {
   const auto canvasClass = gClasses[(int)K::Canvas];
   if (!canvasClass || !JSValueIsObjectOfClass(ctx, context, canvasClass)) return;
-  Obj* canvas = P(ctx, context);
+  auto* canvas = asObj<CanvasObj>(ctx, context);
   if (!canvas->clearHTML) return;
   expireCanvasTexture(ctx, context, canvas);
   canvas->clearHTML();
@@ -1929,9 +2513,9 @@ void PeachWebGPUResetHTMLCanvasContext(JSContextRef ctx, JSObjectRef context) {
 JSObjectRef PeachWebGPUMakeLayerContext(JSGlobalContextRef ctx, JSObjectRef device,
     std::function<WGPUTexture(bool)> acquire, std::function<bool()> present,
     std::function<bool(uint32_t*, uint32_t*)> dimensions, PeachWebGPUTask requestFrame) {
-  Obj* cv = make(K::Canvas);
+  auto* cv = new CanvasObj();
   if (!device) device = sharedDeviceObject();
-  cv->device = P(ctx, device)->device;
+  cv->device = asObj<DeviceObj>(ctx, device)->device;
   cv->acquire = acquire;
   cv->present = present;
   cv->dimensions = dimensions;
@@ -1951,7 +2535,7 @@ void PeachWebGPUPresentLayerFrames(JSGlobalContextRef ctx) {
     if (canvas->current) {
       if (canvas->presentableLayerFrame) {
         if (canvas->presentHTML) {
-          auto texture = P(ctx, canvas->current)->texture;
+          auto texture = asObj<TextureObj>(ctx, canvas->current)->texture;
           canvas->presentHTML(canvas->device.Get(), texture.Get(),
             canvas->config.alphaMode == wgpu::CompositeAlphaMode::Opaque);
         } else {
@@ -1966,7 +2550,7 @@ void PeachWebGPUPresentLayerFrames(JSGlobalContextRef ctx) {
 
 #ifdef __APPLE__
 JSObjectRef PeachWebGPUMakeCanvasContext(JSGlobalContextRef ctx, CAMetalLayer* layer, uint32_t width, uint32_t height) {
-  Obj* cv = make(K::Canvas);
+  auto* cv = new CanvasObj();
   wgpu::SurfaceSourceMetalLayer src{};
   src.layer = (__bridge void*)layer;
   wgpu::SurfaceDescriptor sd{};
@@ -1977,12 +2561,12 @@ JSObjectRef PeachWebGPUMakeCanvasContext(JSGlobalContextRef ctx, CAMetalLayer* l
 }
 
 void PeachWebGPUResizeCanvasContext(JSObjectRef canvas, uint32_t width, uint32_t height) {
-  Obj* cv = (Obj*)JSObjectGetPrivate(canvas);
+  auto* cv = (CanvasObj*)JSObjectGetPrivate(canvas);
   cv->width = width; cv->height = height;
 }
 
 void PeachWebGPUPresentAll(JSGlobalContextRef ctx, void (^(^presenting)(CAMetalLayer* layer))(void)) {
-  for (Obj* cv : gPendingPresent) {
+  for (CanvasObj* cv : gPendingPresent) {
     if (!cv->current) continue;
     void (^written)(void) = presenting(cv->layer);
     cv->config.device.GetQueue().OnSubmittedWorkDone(wgpu::CallbackMode::AllowSpontaneous, [written](wgpu::QueueWorkDoneStatus, wgpu::StringView) { written(); });
@@ -2000,9 +2584,9 @@ JSValueRef PeachWebGPUImportIOSurface(JSContextRef c, JSValueRef device, IOSurfa
   }
   // the producer hands over a written frame: the cpu wrote it, so no producer fence
   std::string error;
-  wgpu::Texture texture = importSurface(P(c, device)->device, surface, {}, completed, &error);
+  wgpu::Texture texture = importSurface(asObj<DeviceObj>(c, device)->device, surface, {}, completed, &error);
   if (!texture) return throwErr(c, exc, error);
-  Obj* o = make(K::Texture);
+  auto* o = new TextureObj();
   o->texture = texture;
   o->width = texture.GetWidth(); o->height = texture.GetHeight(); o->format = texture.GetFormat(); o->usage = (uint64_t)texture.GetUsage();
   return wrap(c, o);
@@ -2018,9 +2602,18 @@ void PeachWebGPUInstallSurfaceFrames(JSContextRef c, JSObjectRef native) {
   def("surfaceAdopt", nSurfaceAdopt); def("surfaceRelease", nSurfaceRelease); def("surfacePixels", nSurfacePixels);
 }
 
+thread_local double gLastProcessEvents = 0;
+
 void PeachWebGPUProcessEvents() {
-  endSurfaceAccesses();
-  gInstance.ProcessEvents();
+  if (!gSurfaceAccesses.empty()) endSurfaceAccesses();
+  if (!gInstance) return;
+  // every callback here is AllowSpontaneous; ProcessEvents only pumps Dawn Tick/cleanup, so
+  // run immediately when presenting a frame and at most once per 120Hz frame otherwise
+  const double now = CACurrentMediaTime();
+  if (!gPendingPresent.empty() || !gPendingLayerPresent.empty() || now - gLastProcessEvents >= 0.008) {
+    gLastProcessEvents = now;
+    gInstance.ProcessEvents();
+  }
 }
 
 JSObjectRef PeachWebGPUMakeSurfaceBitmap(JSContextRef c, IOSurfaceRef surface,
@@ -2073,8 +2666,8 @@ JSObjectRef PeachWebGPUMakePixelBitmap(JSContextRef c, uint32_t width, uint32_t 
 #endif
 
 JSValueRef PeachWebGPUReadTexture(JSContextRef c, JSObjectRef, JSObjectRef, size_t argc, const JSValueRef argv[], JSValueRef* exc) {
-  Obj* dev = P(c, ARG(0));
-  Obj* tex = P(c, ARG(1));
+  auto* dev = asObj<DeviceObj>(c, ARG(0));
+  auto* tex = asObj<TextureObj>(c, ARG(1));
   uint32_t w = tex->width, h = tex->height, bytesPerRow = (w * 4 + 255) / 256 * 256;
   wgpu::BufferDescriptor bd{};
   bd.size = (uint64_t)bytesPerRow * h; bd.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead;
@@ -2107,19 +2700,20 @@ JSValueRef PeachWebGPUReadTexture(JSContextRef c, JSObjectRef, JSObjectRef, size
 
 void PeachWebGPUReduceMemory() {
   for (JSObjectRef held : gDevices)
-    if (Obj* o = (Obj*)JSObjectGetPrivate(held); o && o->kind == K::Device) dawn::native::ReduceMemoryUsage(o->device.Get());
+    if (Obj* o = (Obj*)JSObjectGetPrivate(held); o && o->kind == K::Device)
+      dawn::native::ReduceMemoryUsage(static_cast<DeviceObj*>(o)->device.Get());
 }
 
 void PeachWebGPUClose(JSGlobalContextRef ctx) {
   // a closing realm's devices finish their gpu work and complete every callback still in flight
   // before this returns, so no dawn thread posts to the realm afterwards
   for (JSObjectRef held : gDevices)
-    if (Obj* o = (Obj*)JSObjectGetPrivate(held); o && o->kind == K::Device) destroyDevice(*o);
+    if (Obj* o = (Obj*)JSObjectGetPrivate(held); o && o->kind == K::Device) destroyDevice(*static_cast<DeviceObj*>(o));
   // destroyed devices are idle, so the fences of imports still in flight are already reached
 #ifdef __APPLE__
   endSurfaceAccesses();
 #endif
-  for (Obj* canvas : gPendingPresent) {
+  for (CanvasObj* canvas : gPendingPresent) {
     if (canvas->current) JSValueUnprotect(ctx, canvas->current);
     canvas->current = nullptr;
   }
@@ -2139,6 +2733,23 @@ void PeachWebGPUClose(JSGlobalContextRef ctx) {
     if (proto) JSValueUnprotect(ctx, proto);
     proto = nullptr;
   }
+  clearActiveSlot(ctx, gActiveEnc);
+  clearActiveSlot(ctx, gActivePass);
+  gBufferCache.clear(ctx);
+  gBindGroupCache.clear(ctx);
+  gPipelineCache.clear(ctx);
+  gCachedDeviceVal = nullptr;
+  gCachedDeviceHandle = nullptr;
+  gCachedQueueVal = nullptr;
+  gCachedQueueHandle = nullptr;
+  for (JSValueRef k : gProtectedKeys) JSValueUnprotect(ctx, k);
+  gProtectedKeys.clear();
+  ++gKeyEpoch;
+  gUndef = nullptr;
+  gNull = nullptr;
+#ifdef __APPLE__
+  gLastProcessEvents = 0;
+#endif
   for (Deferred* d : gUnsettled) { JSValueUnprotect(ctx, d->resolve); JSValueUnprotect(ctx, d->reject); delete d; }
   gUnsettled.clear();
   gPost = {};

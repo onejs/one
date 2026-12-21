@@ -128,7 +128,12 @@ class GlassProgram {
     ~GlassProgram() {
         clearBindGroups();
         for (WGPUBindGroup group : groups_) procs_.bindGroupRelease(group);
-        for (Field& field : fields_) releaseField(field);
+        fields_.clear();
+        for (PooledField& entry : fieldPool_) {
+            procs_.textureViewRelease(entry.view);
+            procs_.textureRelease(entry.texture);
+        }
+        fieldPool_.clear();
         if (scratchView_) procs_.textureViewRelease(scratchView_);
         if (scratch_) procs_.textureRelease(scratch_);
         if (boxView_) procs_.textureViewRelease(boxView_);
@@ -162,13 +167,57 @@ class GlassProgram {
                 ++it;
             }
         }
+        for (auto it = fieldPool_.begin(); it != fieldPool_.end();) {
+            if (it->busy || it->used) {
+                it->used = false;
+                it->idle = 0;
+                ++it;
+            } else if (++it->idle >= kFieldPoolIdle) {
+                forgetBindGroups(it->view);
+                procs_.textureViewRelease(it->view);
+                procs_.textureRelease(it->texture);
+                it = fieldPool_.erase(it);
+            } else {
+                ++it;
+            }
+        }
     }
 
     // what a backdrop's pyramids hold goes with it
     void release(GlassBackdrop& backdrop) {
-        clearBindGroups();
         for (GlassBackdrop::Pyramid& pyramid : backdrop.pyramids) releasePyramid(pyramid);
         backdrop.pyramids.clear();
+    }
+
+    // releases cached SDF fields, field pool textures, and scratch copies on memory pressure or resize
+    void trim() {
+        fields_.clear();
+        for (PooledField& entry : fieldPool_) {
+            forgetBindGroups(entry.view);
+            procs_.textureViewRelease(entry.view);
+            procs_.textureRelease(entry.texture);
+        }
+        fieldPool_.clear();
+        if (scratchView_) {
+            forgetBindGroups(scratchView_);
+            procs_.textureViewRelease(scratchView_);
+            scratchView_ = nullptr;
+        }
+        if (scratch_) {
+            procs_.textureRelease(scratch_);
+            scratch_ = nullptr;
+        }
+        scratchW_ = scratchH_ = 0;
+        if (boxView_) {
+            forgetBindGroups(boxView_);
+            procs_.textureViewRelease(boxView_);
+            boxView_ = nullptr;
+        }
+        if (box_) {
+            procs_.textureRelease(box_);
+            box_ = nullptr;
+        }
+        boxW_ = boxH_ = 0;
     }
 
     // the uniform layout of `effect` for `shape`, where the packer reads its offsets
@@ -823,7 +872,7 @@ class GlassProgram {
     WGPUTextureView contentBox(WGPUTexture from, int x, int y, uint32_t w, uint32_t h, uint32_t fromW,
                                uint32_t fromH) {
         if (!box_ || boxW_ != w || boxH_ != h) {
-            clearBindGroups();
+            forgetBindGroups(boxView_);
             if (boxView_) procs_.textureViewRelease(boxView_);
             if (box_) procs_.textureRelease(box_);
             box_ = texture(w, h, target_, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst |
@@ -866,7 +915,7 @@ class GlassProgram {
     WGPUTextureView copyDestination(WGPUTexture target, const int* area) {
         const uint32_t w = area[2] - area[0], h = area[3] - area[1];
         if (!scratch_ || scratchW_ < w || scratchH_ < h) {
-            clearBindGroups();
+            forgetBindGroups(scratchView_);
             if (scratchView_) procs_.textureViewRelease(scratchView_);
             if (scratch_) procs_.textureRelease(scratch_);
             scratchW_ = std::max(scratchW_, w);
@@ -940,7 +989,8 @@ class GlassProgram {
         const int atlasH = std::max(1, p.height >> 1);
         p.atlasWidth = atlasW;
         p.atlasHeight = atlasH;
-        if (!p.level0) {
+        const bool atlasNew = !p.level0;
+        if (atlasNew) {
             p.level0 = target(p.width, p.height, WGPUTextureFormat_RGBA8Unorm);
             p.level0View = procs_.textureCreateView(p.level0, nullptr);
             p.atlas = target(atlasW, atlasH, WGPUTextureFormat_RGBA8Unorm);
@@ -960,17 +1010,21 @@ class GlassProgram {
         // backdrop.view belongs to the caller for this encode only, so keep its bind group ephemeral
         draw(p.level0View, GlassEffect::kCapture, GlassShape::kSingle, WGPUTextureFormat_RGBA8Unorm, Blend::kReplace, g,
              capture, 4, backdrop.view, nullptr, nullptr, nullptr, false, false);
-        WGPURenderPassColorAttachment attachment = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
-        attachment.view = p.atlasView;
-        attachment.loadOp = WGPULoadOp_Clear;
-        attachment.storeOp = WGPUStoreOp_Store;
-        attachment.clearValue = {0, 0, 0, 0};
-        WGPURenderPassDescriptor clearDesc = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
-        clearDesc.colorAttachmentCount = 1;
-        clearDesc.colorAttachments = &attachment;
-        WGPURenderPassEncoder cleared = procs_.commandEncoderBeginRenderPass(encoder_, &clearDesc);
-        procs_.renderPassEncoderEnd(cleared);
-        procs_.renderPassEncoderRelease(cleared);
+        // p.rects are fixed for this pyramid's lifetime, so the unused bottom half of p.atlas only
+        // needs zeroing once on allocation; depth == 2 covers the entire atlas in one pass.
+        if (atlasNew && p.depth > 2) {
+            WGPURenderPassColorAttachment attachment = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+            attachment.view = p.atlasView;
+            attachment.loadOp = WGPULoadOp_Clear;
+            attachment.storeOp = WGPUStoreOp_Store;
+            attachment.clearValue = {0, 0, 0, 0};
+            WGPURenderPassDescriptor clearDesc = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+            clearDesc.colorAttachmentCount = 1;
+            clearDesc.colorAttachments = &attachment;
+            WGPURenderPassEncoder cleared = procs_.commandEncoderBeginRenderPass(encoder_, &clearDesc);
+            procs_.renderPassEncoderEnd(cleared);
+            procs_.renderPassEncoderRelease(cleared);
+        }
 
         WGPUTextureView prevView = p.level0View;
         for (int i = 1; i < p.depth; i++) {
@@ -988,7 +1042,7 @@ class GlassProgram {
                 ag.invA[0] = dg.invA[0];
                 ag.invA[1] = dg.invA[1];
                 draw(p.atlasView, GlassEffect::kDownsample, GlassShape::kSingle, WGPUTextureFormat_RGBA8Unorm,
-                     Blend::kReplace, ag, sizes, 4, prevView, nullptr, nullptr, nullptr, false);
+                     Blend::kReplace, ag, sizes, 4, prevView, nullptr, nullptr, nullptr, p.depth == 2);
                 break;
             }
             WGPUTexture level = p.levels[i - 1];
@@ -1008,7 +1062,9 @@ class GlassProgram {
     }
 
     void releasePyramid(GlassBackdrop::Pyramid& p) {
-        clearBindGroups();
+        forgetBindGroups(p.level0View);
+        forgetBindGroups(p.atlasView);
+        for (WGPUTextureView view : p.levelViews) forgetBindGroups(view);
         if (p.level0View) procs_.textureViewRelease(p.level0View);
         if (p.atlasView) procs_.textureViewRelease(p.atlasView);
         for (WGPUTextureView view : p.levelViews) procs_.textureViewRelease(view);
@@ -1074,8 +1130,7 @@ class GlassProgram {
 
         Field made;
         made.key = key;
-        WGPUTexture input = target(fieldW, fieldH, WGPUTextureFormat_RGBA16Float);
-        WGPUTextureView inputView = procs_.textureCreateView(input, nullptr);
+        auto [input, inputView] = takeFieldTexture(fieldW, fieldH);
         GlassGeometry ug = whole(fieldW, fieldH, fieldW, fieldH);
         ug.rect[0] = static_cast<float>(left);
         ug.rect[1] = static_cast<float>(top);
@@ -1099,8 +1154,7 @@ class GlassProgram {
                 const int inW = width, inH = height;
                 if (axis == 0) width = (width + factor - 1) / factor;
                 else height = (height + factor - 1) / factor;
-                WGPUTexture out = target(width, height, WGPUTextureFormat_RGBA16Float);
-                WGPUTextureView outView = procs_.textureCreateView(out, nullptr);
+                auto [out, outView] = takeFieldTexture(width, height);
                 double uniforms[28] = {axis == 0 ? static_cast<double>(factor) : 1,
                                        axis == 1 ? static_cast<double>(factor) : 1,
                                        kernel.downsample ? 1.0 : 0.0, 0};
@@ -1111,7 +1165,6 @@ class GlassProgram {
                 kg.invA[1] = 1.0f / inH;
                 draw(outView, GlassEffect::kKernel, GlassShape::kSingle, WGPUTextureFormat_RGBA16Float,
                      Blend::kReplace, kg, uniforms, 28, inputView, nullptr, nullptr, nullptr, false, false);
-                procs_.textureViewRelease(inputView);
                 stages.push_back(input);
                 input = out;
                 inputView = outView;
@@ -1128,8 +1181,7 @@ class GlassProgram {
             }
             for (int axis = 0; axis < 2; axis++) stage(fieldNarrowKernel(static_cast<float>(variance), axis), axis, 1);
         }
-        // the encoder holds the intermediate stages until it is submitted
-        for (WGPUTexture stage : stages) procs_.textureRelease(stage);
+        for (WGPUTexture stage : stages) releaseFieldTexture(stage);
         made.texture = input;
         made.view = inputView;
         made.width = width;
@@ -1147,12 +1199,47 @@ class GlassProgram {
         return &fields_.back();
     }
 
+    std::pair<WGPUTexture, WGPUTextureView> takeFieldTexture(int w, int h) {
+        for (PooledField& entry : fieldPool_) {
+            if (!entry.busy && entry.width == w && entry.height == h) {
+                entry.busy = true;
+                entry.used = true;
+                entry.idle = 0;
+                return {entry.texture, entry.view};
+            }
+        }
+        WGPUTexture tex = target(static_cast<uint32_t>(w), static_cast<uint32_t>(h), WGPUTextureFormat_RGBA16Float);
+        WGPUTextureView view = procs_.textureCreateView(tex, nullptr);
+        fieldPool_.push_back({tex, view, w, h, true, true, 0});
+        return {tex, view};
+    }
+
+    void releaseFieldTexture(WGPUTexture tex) {
+        if (!tex) return;
+        for (PooledField& entry : fieldPool_) {
+            if (entry.texture == tex) {
+                entry.busy = false;
+                return;
+            }
+        }
+    }
+
     void releaseField(Field& field) {
-        clearBindGroups();
-        if (field.view) procs_.textureViewRelease(field.view);
-        if (field.texture) procs_.textureRelease(field.texture);
+        releaseFieldTexture(field.texture);
         field.view = nullptr;
         field.texture = nullptr;
+    }
+
+    void forgetBindGroups(WGPUTextureView view) {
+        if (!view) return;
+        for (auto it = bindGroups_.begin(); it != bindGroups_.end();) {
+            if (it->first.a == view || it->first.b == view || it->first.c == view) {
+                procs_.bindGroupRelease(it->second.group);
+                it = bindGroups_.erase(it);
+            } else {
+                ++it;
+            }
+        }
     }
 
     void clearBindGroups() {
@@ -1184,6 +1271,15 @@ class GlassProgram {
         bool used = false;
     };
 
+    struct PooledField {
+        WGPUTexture texture = nullptr;
+        WGPUTextureView view = nullptr;
+        int width = 0, height = 0;
+        bool busy = false, used = false;
+        int idle = 0;
+    };
+    static constexpr int kFieldPoolIdle = 60;
+
     const Procs& procs_;
     WGPUDevice device_;
     WGPUTextureFormat target_;
@@ -1192,6 +1288,7 @@ class GlassProgram {
     WGPUTexture dummy_ = nullptr;
     WGPUTextureView dummyView_ = nullptr;
     std::vector<Field> fields_;
+    std::vector<PooledField> fieldPool_;
     WGPUTexture scratch_ = nullptr;
     WGPUTextureView scratchView_ = nullptr;
     uint32_t scratchW_ = 0, scratchH_ = 0;

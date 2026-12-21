@@ -139,6 +139,7 @@ function tabsSpec(
     tint: color(host.tabBarTintColor, processColor),
     background: color(host.nativeContainerBackgroundColor, processColor),
     colorScheme: host.colorScheme,
+    layoutDirection: host.layoutDirection,
     minimize: host.tabBarMinimizeBehavior,
     mode: host.tabBarControllerMode,
     sidebarPlacement: host.tabBarSidebarPreferredPlacement,

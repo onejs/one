@@ -745,6 +745,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                                             iosInlineText ? walk.dpr : 0);
                     if (slot >= 0) {
                         pictures[slot].contentsOnly = true;
+                        pictures[slot].inlineTextRaster = drawn.get() != picture.get();
                         pictures[slot].leafRevision = hasLocalContent ? 0 : saved.revision;
                         pictures[slot].localContent = hasLocalContent;
                     }
@@ -875,8 +876,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
         textLayer = &layer;
     } else if (ink && kind == kKindPicture && pictures[slot].picture &&
                pictures[slot].fontGeneration >= 0) {
-        layer = pictures[slot]
-                        .picture->cullRect()
+        layer = picturePaintBounds(slot, pictures[slot].picture->cullRect(), w, h)
                         .makeOffset(static_cast<float>(x), static_cast<float>(y))
                         .makeOutset(1, 1);
         textLayer = &layer;
@@ -910,13 +910,11 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
             record.painter(record.owner, canvas, x, y);
         } else if (picture) {
             const auto cull = picture->cullRect();
-            const bool stretch = !cull.isEmpty() && peach_style_store::visualResizeMode(slot) ==
-                PEACH_ENUM_resizeMode_stretch;
-            const auto local = stretch ? SkRect::MakeWH(w, h) : cull;
+            const auto local = picturePaintBounds(slot, cull, w, h);
             addInk(walk, local.makeOffset(static_cast<float>(x), static_cast<float>(y)));
             canvas->save();
             canvas->translate(static_cast<float>(x), static_cast<float>(y));
-            if (stretch) canvas->concat(SkMatrix::RectToRect(cull, local));
+            if (local != cull) canvas->concat(SkMatrix::RectToRect(cull, local));
             peach_replay::observe(canvas, slot, "direct-picture", picture);
             if (wireframe) {
                 peach_image_paint::drawPictureContours(canvas, peach_wireframe::state().surface,
@@ -997,6 +995,7 @@ extern "C" void peach_scene_set_picture(int slot, double picture,
     PictureRecord& record = pictures[slot];
     record.live = true;
     record.contentsOnly = false;
+    record.inlineTextRaster = false;
     record.leafRevision = 0;
     record.localContent = false;
     leafSize(slot, record.boxWidth, record.boxHeight);
@@ -1189,7 +1188,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_walk_drain_painted_images(int base) {
 // ends a frame surface's image paint: drains what it drew, then releases the
 // images it no longer draws and runs any eviction that is owed
 extern "C" void peach_walk_finish_image_paint(bool full, bool rtl) {
-    if (paintedImages.empty() && !full && !peach_image::image_cache().needs_evict()) return;
+    if (paintedImages.empty() && !full && !peach_image::image_cache().needs_evict() &&
+        !peach_image_paint_lifecycle(4, 0, false)) return;
     peach_image_paint_lifecycle(1, 0, full);
     drainPaintedImages(0, 24 | (rtl ? 4 : 0));
     peach_image_paint_lifecycle(3, 0, false);

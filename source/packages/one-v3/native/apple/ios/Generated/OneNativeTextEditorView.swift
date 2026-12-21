@@ -175,6 +175,7 @@ import UIKit
       control.autocorrectionType = style.traits.autocorrection ?? .default
       control.autocapitalizationType = style.traits.capitalization ?? .sentences
       control.keyboardType = style.traits.keyboard
+      control.textContentType = style.traits.contentType
       control.returnKeyType = style.traits.returnKey
       if control.isFirstResponder { control.reloadInputViews() }
     }

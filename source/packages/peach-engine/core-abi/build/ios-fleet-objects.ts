@@ -7,6 +7,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { gzipCompressProgram } from '../../scripts/builder-archive'
 import {
   listR2Objects,
   loadBuilderR2Credentials,
@@ -74,7 +75,8 @@ export function iosFleetObjects(directory: string, module: string, inputs: strin
         const archive = join(stage.path, 'objects.tar.gz')
         writeFileSync(join(stage.path, originFile), directory)
         execFileSync('tar', [
-          '-czf',
+          `--use-compress-program=${gzipCompressProgram(6, 3)}`,
+          '-cf',
           archive,
           '-C',
           directory,

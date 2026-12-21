@@ -24,6 +24,7 @@ class TouchState;
 struct TouchFrame {
   struct Contact {
     int id;
+    int bank_index;
     int32_t target;
     double x, y, local_x, local_y, time;
   };
@@ -41,16 +42,16 @@ class TouchState : public std::enable_shared_from_this<TouchState> {
                     bool mirrored, bool shift, double time, std::span<const double> group);
   void clear();
   void locate_changed();
-  void snapshot(std::vector<double>& out) const;
   TouchFrame frame(bool active_only = false);
-  const std::map<int, TouchRecord>& records() const { return records_; }
+  const std::vector<TouchRecord>& records() const { return records_; }
   const std::vector<int>& active() const { return active_; }
 
  private:
+  int active_index(int id) const;
   void update(int id, double x, double y, peach_node target, double time, bool start);
   void end(int id);
   void mirror(double x, double y, peach_node target, double time, bool shift, bool start);
-  std::map<int, TouchRecord> records_;
+  std::vector<TouchRecord> records_;
   std::vector<int> active_, changed_;
   gesture::Touch center_;
   double recent_ = 0;

@@ -1380,7 +1380,7 @@ bool walkDisplaced(Walk& walk, int slot, double x, double y, double w, double h,
     glassPrograms.popCaptureSpace();
     float uniforms[13];
     for (int i = 0; i < 13; ++i) uniforms[i] = static_cast<float>(v[i]);
-    scope.draw(walk.canvas, uniforms);
+    scope.draw(walk.canvas, slot, uniforms);
     return true;
 }
 
@@ -1956,6 +1956,33 @@ void peach::scroll::advanceChrome(double now, double frameMs, const ChromeDamage
     peach_activity_indicator::advancePaint(frameMs, [&](int slot) { damage(slot, peach_damage::kFullDamage); });
 }
 
+
+bool peach_scroll_has_fading_edges(int slot) {
+    return slot >= 0 && slot < static_cast<int>(fadingEdges.size()) && fadingEdges[slot].edges != 0;
+}
+
+bool peach_scroll_paint_visual_changed(int slot, const peach_scene_scroll_paint_record& paint) {
+    const bool hadIndicator = slot >= 0 && slot < static_cast<int>(scrollIndicators.size()) &&
+        scrollIndicators[slot].drawnAlpha > 0;
+    if (hadIndicator != (paint.alpha > 0)) return true;
+    if (paint.alpha > 0 && !peach::scroll::indicatorPromoted(slot)) {
+        const auto& s = scrollIndicators[slot];
+        if (s.horizontal != bool(paint.flags & PEACH_SCROLL_INDICATOR_HORIZONTAL) ||
+            s.white != bool(paint.flags & PEACH_SCROLL_INDICATOR_WHITE) ||
+            s.rtl != bool(paint.flags & PEACH_SCROLL_INDICATOR_RTL) ||
+            s.drawnPos != paint.pos || s.drawnLength != paint.length ||
+            s.drawnAlpha != paint.alpha || s.thickness != paint.thickness ||
+            s.margin != paint.margin || s.radius != paint.radius)
+            return true;
+    }
+    const bool nextHoriz = bool(paint.flags & PEACH_SCROLL_FADING_HORIZONTAL);
+    const int nextEdges = static_cast<int>(paint.fadingEdges);
+    if (slot >= 0 && slot < static_cast<int>(fadingEdges.size())) {
+        const auto& f = fadingEdges[slot];
+        return f.edges != nextEdges || f.horizontal != nextHoriz || f.length != paint.fadingLength;
+    }
+    return nextEdges != 0;
+}
 
 bool peach_scroll_paint_adopt(int slot, const peach_scene_scroll_paint_record& paint) {
     bool visChanged = false;

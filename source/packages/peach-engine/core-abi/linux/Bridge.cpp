@@ -132,6 +132,15 @@ napi_value property(napi_env env, napi_value object, const char* name) {
   return result;
 }
 
+napi_value parseJSON(napi_env env, napi_value text) {
+  napi_value global, json, parse, result = nullptr;
+  napi_get_global(env, &global);
+  napi_get_named_property(env, global, "JSON", &json);
+  napi_get_named_property(env, json, "parse", &parse);
+  napi_call_function(env, json, parse, 1, &text, &result);
+  return result;
+}
+
 std::vector<napi_value> elements(napi_env env, napi_value array) {
   uint32_t length = 0;
   if (!array || napi_get_array_length(env, array, &length) != napi_ok) return {};
@@ -847,8 +856,21 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
         dimension(spec->width), dimension(spec->height), spec->manual});
   } else if (op == "clearPresentation") {
     host.desktop().clearPresentation(node);
-  } else if (op == "linuxIFrameRelease") {
+  } else if (op == "linuxIFrameRelease" || op == "webViewRelease") {
     host.desktop().controls.removeIFrame(node);
+  } else if (op == "webView" && call.size == 3) {
+    const auto spec = parseJSON(env, call.args[2]);
+    const auto source = property(env, spec, "source");
+    host.desktop().configureWebView(node, {
+        optionalText(env, property(env, source, "uri")).value_or(""),
+        optionalText(env, property(env, source, "html")).value_or(""),
+        optionalText(env, property(env, source, "baseUrl")).value_or(""),
+        optionalText(env, property(env, spec, "injectedJavaScript")).value_or("")});
+  } else if (op == "webViewCommand" && call.size == 4) {
+    napi_value script = nullptr;
+    napi_get_element(env, parseJSON(env, call.args[3]), 0, &script);
+    host.desktop().controls.webViewCommand(node, call.string(2),
+        optionalText(env, script).value_or(""));
   } else if (op == "virtualView") {
     const int renderState = call.num(3);
     auto [entry, added] = host.virtualViews.try_emplace(node,
@@ -1189,6 +1211,14 @@ void bindWindow(Host::Window& window) {
   window.desktop.controls.iframeLoaded = [&host](peach_node node) {
     const auto env = host.env;
     host.emit(host.onEvent, {handle(env, node), text(env, "iframeLoad")});
+  };
+  window.desktop.controls.webViewEvent = [&host](peach_node node, const char* event, std::string payload) {
+    const auto env = host.env;
+    napi_value detail;
+    napi_create_array_with_length(env, 2, &detail);
+    napi_set_element(env, detail, 0, text(env, event));
+    napi_set_element(env, detail, 1, text(env, payload));
+    host.emit(host.onEvent, {handle(env, node), text(env, "webView"), detail});
   };
   window.desktop.windowChanged = [&host, &window](const peach_device& device) {
     const auto state = readWindowState(window.desktop.window());

@@ -29,8 +29,11 @@ export function canvasKitBuilderInputProbe(engine: string, variant: string): str
     .update(deps)
     .digest('hex')
   return `builders_home="$HOME"
-case "$builders_home" in */.agy-profiles/*) [ -d "$builders_home/builders" ] || builders_home="\${builders_home%/.agy-profiles/*}" ;; esac
-skia="$builders_home/builders/skia"
+case "$builders_home" in
+  */.agy-profiles/*) [ -d "\${builders_home%/.agy-profiles/*}/builders" ] && builders_home="\${builders_home%/.agy-profiles/*}" ;;
+  */.gemini/agy-*) [ -d "\${builders_home%/.gemini/agy-*}/builders" ] && builders_home="\${builders_home%/.gemini/agy-*}" ;;
+esac
+skia="$(cd "$builders_home/builders/skia" 2>/dev/null && pwd -P || printf '%s' "$builders_home/builders/skia")"
 if [ "$(git -C "$skia" rev-parse HEAD 2>/dev/null)" != "${skiaUpstreamRevision}" ] ||
    [ "$(git -C "$skia/third_party/externals/emsdk" rev-parse HEAD 2>/dev/null)" != "${emsdkRevision}" ]; then
   echo 'Skia inputs unavailable: provision upstream ${skiaUpstreamRevision} and emsdk ${emsdkRevision} at builders/skia' >&2

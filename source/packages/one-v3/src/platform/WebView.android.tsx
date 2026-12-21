@@ -8,6 +8,8 @@ import { PeachInstance } from '@one/runtime/web/react-client'
 import { useImperativeHandle, useLayoutEffect, useRef } from 'react'
 import {
   dispatchWebViewEvent,
+  nativeWebViewSource,
+  postMessageScript,
   webViewEventOptions,
   type WebViewProps,
 } from './webViewTypes'
@@ -25,10 +27,10 @@ declare global {
 
 export function WebView({
   source,
+  script,
   style,
   testID,
   ref,
-  injectedJavaScript,
   ...callbacks
 }: WebViewProps) {
   const host = useRef<HTMLDivElement>(null)
@@ -47,11 +49,13 @@ export function WebView({
           JSON.stringify(args),
         )
     }
+    const evaluate = (code: string) => command('injectJavaScript', [code])
     return {
       goBack: () => command('goBack'),
       goForward: () => command('goForward'),
       reload: () => command('reload'),
-      evaluateJavaScript: (source) => command('injectJavaScript', [source]),
+      evaluate,
+      postMessage: (data) => evaluate(postMessageScript(data)),
     }
   }, [])
   useLayoutEffect(() => {
@@ -70,7 +74,10 @@ export function WebView({
     let events = 0
     for (const [index, name] of webViewEvents.entries())
       if (Reflect.get(options, name) === true) events |= 1 << index
-    const spec = webViewRecord({ source, injectedJavaScript, ...options }, events).bytes()
+    const spec = webViewRecord(
+      { source: nativeWebViewSource(source), injectedJavaScript: script, ...options },
+      events,
+    ).bytes()
     const { node } = host.current
     if (sent.current?.node === node && sameRecord(spec, sent.current.bytes)) return
     sent.current = { node, bytes: spec }

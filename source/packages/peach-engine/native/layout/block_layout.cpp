@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <span>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -364,6 +366,7 @@ class Layout {
     const int32_t count = tree_.childCount(node);
     for (int32_t index = 0; index < count; ++index) {
       const int32_t child = tree_.child(node, index);
+      if (tree_.skipInMeasure(child)) continue;
       const Style& s = tree_.style(child);
       if (s.display == kNone) {
         tree_.place(child, 0, 0, 0, 0);
@@ -453,11 +456,11 @@ class Layout {
         Margin before = margin;
         before.add(laid.top);
         double y = atTop && collapseTop ? cursor : cursor + before.value();
-        const bool hadClearance = std::find(cleared_.begin(), cleared_.end(), child) != cleared_.end();
+        const bool hadClearance = !cleared_.empty() && cleared_.contains(child);
         if (y < floor || hadClearance ||
             (laid.through && s.clear && (inlineSplit ? cursor : 0) + before.value() < floor) ||
             (atTop && collapseTop && s.clear && y == floor)) {
-          if (!hadClearance) cleared_.push_back(child);
+          if (!hadClearance) cleared_.insert(child);
           y = std::max(y, floor);
         }
         return y;
@@ -466,25 +469,32 @@ class Layout {
       const double lastTop = floats.lastTop;
       FloatSpace estimate;
       const bool isolated = !startsContext(s);
-      const auto found = std::find_if(estimates_.begin(), estimates_.end(), [&](const Estimate& e) {
-        return e.node == child && e.width == width &&
-            (e.height == height || std::isnan(e.height) && std::isnan(height));
-      });
-      const bool cached = isolated && found != estimates_.end();
+      const bool trackEstimate = isolated && (count > 0 || estimateDepth_ > 0);
+      bool cached = false;
+      if (trackEstimate && !estimates_.empty()) {
+        if (const auto found = estimates_.find(child); found != estimates_.end() &&
+            found->second.width == width &&
+            (found->second.height == height || (std::isnan(found->second.height) && std::isnan(height)))) {
+          out.laid = found->second.laid;
+          cached = true;
+        }
+      }
       const bool needsFirstBaseline = firstBaseline && std::isnan(*firstBaseline);
-      if (cached) out.laid = found->laid;
       if (isolated && !cached) {
         std::swap(floats, estimate);
         origin_ = {};
         clearFloor_ = -INFINITY;
       }
-      if (!cached)
+      if (!cached) {
+        if (trackEstimate) ++estimateDepth_;
         out.laid = layoutChild(child, s, width, height, out.inner, NAN, needsFirstBaseline, needsLastBaseline);
+        if (trackEstimate) --estimateDepth_;
+      }
       if (isolated && !cached) {
         std::swap(floats, estimate);
         origin_ = parent;
         clearFloor_ = parentFloor;
-        estimates_.push_back({child, width, height, out.laid});
+        if (trackEstimate) estimates_.insert_or_assign(child, Estimate{width, height, out.laid});
       }
       out.x = left + horizontalMargin(s, m, width, out.laid.width, rtl);
       double y = position(out.laid);
@@ -542,12 +552,11 @@ class Layout {
               out.x + parent.x + out.laid.width <= room.right)) break;
           y = room.bottom - parent.y - top;
           extent = 1.0 / 64;
-          if (std::find(cleared_.begin(), cleared_.end(), child) == cleared_.end())
-            cleared_.push_back(child);
+          cleared_.insert(child);
         }
       }
       const Laid& laid = out.laid;
-      const bool clearance = std::find(cleared_.begin(), cleared_.end(), child) != cleared_.end();
+      const bool clearance = !cleared_.empty() && cleared_.contains(child);
       Margin before = margin;
       before.add(laid.top);
       if (clearance) {
@@ -725,7 +734,7 @@ class Layout {
             splitClearance = false;
           }
           stack(run.splits[index].node, tree_.style(run.splits[index].node), block, true);
-          const bool clearance = std::find(cleared_.begin(), cleared_.end(), run.splits[index].node) != cleared_.end();
+          const bool clearance = !cleared_.empty() && cleared_.contains(run.splits[index].node);
           splitClearance |= clearance;
           // a cleared anonymous wrapper has nonnegative height; its end margin may escape
           if (splitClearance && (index + 1 == run.splits.size() || run.splits[index + 1].at != to)) {
@@ -1361,6 +1370,10 @@ class Layout {
 
   void resolvePending(std::vector<Pending>& pending, double left, double top, double width,
                       double height, bool rtl) {
+    if (!tree_.placing()) {
+      pending.clear();
+      return;
+    }
     for (const Pending& entry : pending) placeAbsolute(entry, width, height, left, top, rtl);
     pending.clear();
   }
@@ -1644,9 +1657,10 @@ class Layout {
   FloatSpace floats_;
   Origin origin_;
   double clearFloor_ = -INFINITY;
-  struct Estimate { int32_t node; double width, height; Laid laid; };
-  std::vector<Estimate> estimates_;
-  std::vector<int32_t> cleared_;
+  struct Estimate { double width, height; Laid laid; };
+  std::unordered_map<int32_t, Estimate> estimates_;
+  std::unordered_set<int32_t> cleared_;
+  int estimateDepth_ = 0;
 };
 
 struct Layout::TableGrid {

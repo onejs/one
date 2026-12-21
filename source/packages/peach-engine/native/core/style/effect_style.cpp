@@ -28,13 +28,15 @@ bool authoredMetal = false;
 using namespace peach_composite::metal_effect;
 
 bool validMetalPrograms(const peach_style_entry* entry, size_t count) {
-  if (entry->unit != PEACH_STYLE_LIST || entry->value[0] > peach_filter_ops::kMaxOps) return false;
+  if (!entry || !count || entry->unit != PEACH_STYLE_LIST || entry->value[0] > peach_filter_ops::kMaxOps) return false;
   for (size_t at = 1; at < count;) {
     const auto& stage = entry[at];
     if (stage.unit != PEACH_STYLE_LIST || stage.value[0] < 1 ||
         stage.value[1] < 0 || stage.value[1] >= peach_filter_ops::kMaxOps ||
         std::floor(stage.value[1]) != stage.value[1]) return false;
-    const size_t end = at + styleSpan<false>(&stage, count - at);
+    const size_t stageSpan = styleSpan<false>(&stage, count - at);
+    if (stageSpan < 2 || stageSpan > count - at) return false;
+    const size_t end = at + stageSpan;
     const auto& function = entry[++at];
     if (function.unit != PEACH_STYLE_TEXT || function.value[1] < 0 || function.value[1] > 3 ||
         std::floor(function.value[1]) != function.value[1] ||
@@ -43,12 +45,16 @@ bool validMetalPrograms(const peach_style_entry* entry, size_t count) {
     const double library = function.value[3];
     if (function.value[2] ? (library != 1 && library != 4) : std::fmod(library, 3) != 0)
       return false;
-    at += styleSpan<false>(&function, end - at);
+    const size_t fnSpan = styleSpan<false>(&function, end - at);
+    if (!fnSpan || fnSpan > end - at) return false;
+    at += fnSpan;
     for (size_t i = 0; i < library; ++i) {
       if (at >= end || entry[at].unit != PEACH_STYLE_TEXT) return false;
-      at += styleSpan<false>(entry + at, end - at);
+      const size_t span = styleSpan<false>(entry + at, end - at);
+      if (!span || span > end - at) return false;
+      at += span;
     }
-    for (; at < end; at += styleSpan<false>(entry + at, end - at)) {
+    while (at < end) {
       const auto& argument = entry[at];
       const auto kind = argument.field;
       const double length = argument.value[0];
@@ -61,6 +67,9 @@ bool validMetalPrograms(const peach_style_entry* entry, size_t count) {
         if ((kind <= kRecordFloat4 && length != kind + 1) || (kind == kRecordColor && length != 8) ||
             (kind == kRecordColorArray && std::fmod(length, 8) != 0)) return false;
       }
+      const size_t span = styleSpan<false>(entry + at, end - at);
+      if (!span || span > end - at) return false;
+      at += span;
     }
   }
   return true;
@@ -68,17 +77,22 @@ bool validMetalPrograms(const peach_style_entry* entry, size_t count) {
 
 void readMetalPrograms(EffectRecord& record, const peach_style_entry* entry, size_t count) {
   record.metalPrograms.clear();
+  if (!entry || count < 2) return;
   for (size_t at = 1; at < count;) {
     const auto& stage = entry[at];
-    const size_t end = at + styleSpan<false>(&stage, count - at);
+    const size_t stageSpan = styleSpan<false>(&stage, count - at);
+    if (stageSpan < 2 || stageSpan > count - at) break;
+    const size_t end = at + stageSpan;
     const auto& function = entry[++at];
     auto& program = record.metalPrograms[static_cast<int>(stage.value[1])];
     program.usage = static_cast<int>(function.value[1]);
     program.library.compiled = function.value[2] != 0;
-    const size_t libraryFields = function.value[3];
+    const size_t libraryFields = function.value[3] > 0 ? static_cast<size_t>(function.value[3]) : 0;
     auto text = [&] {
+      if (at >= end) return std::string{};
       const auto& field = entry[at];
-      at += styleSpan<false>(&field, end - at);
+      const size_t span = styleSpan<false>(&field, end - at);
+      at = (!span || span > end - at) ? end : at + span;
       return std::string(styleText(field));
     };
     program.function = text();
@@ -93,8 +107,10 @@ void readMetalPrograms(EffectRecord& record, const peach_style_entry* entry, siz
     }
     while (at < end) {
       const auto& field = entry[at];
+      const size_t span = styleSpan<false>(&field, end - at);
+      if (!span || span > end - at) break;
       auto& argument = program.arguments.emplace_back(MetalArgument{field.field});
-      const size_t length = field.value[0];
+      const size_t length = field.value[0] > 0 ? static_cast<size_t>(field.value[0]) : 0;
       switch (field.field) {
         case kRecordTexture:
         case kRecordSymbol:
@@ -121,7 +137,7 @@ void readMetalPrograms(EffectRecord& record, const peach_style_entry* entry, siz
         default:
           argument.values.assign(styleNumbers(field), styleNumbers(field) + length);
       }
-      at += styleSpan<false>(&field, end - at);
+      at += span;
     }
   }
 }
@@ -348,17 +364,18 @@ bool effectStyleOwns(uint32_t f) {
 }
 
 bool effectStyleValid(const peach_style_entry* entry, size_t count) {
+  if (!entry || !count) return false;
   if (entry->unit == PEACH_STYLE_UNSET) return count == 1;
   const double length = entry->value[0];
   switch (entry->field) {
     case field("_peachMetalPrograms"): return validMetalPrograms(entry, count);
     case field("_filter"): {
       using namespace peach_filter_ops;
-      if (entry->unit != PEACH_STYLE_NUMBERS || length > kMaxOps * kStyleStride ||
-          std::fmod(length, kStyleStride) != 0)
+      if (entry->unit != PEACH_STYLE_NUMBERS || !std::isfinite(length) || length < 0 ||
+          length > kMaxOps * kStyleStride || std::fmod(length, kStyleStride) != 0)
         return false;
       const double* numbers = styleNumbers(*entry);
-      for (size_t at = 0; at < length; at += kStyleStride) {
+      for (size_t at = 0; at < static_cast<size_t>(length); at += kStyleStride) {
         const double code = numbers[at];
         if (!(code >= static_cast<int>(kBlur) && code < static_cast<int>(kCodeCount) &&
               std::floor(code) == code))
@@ -369,16 +386,19 @@ bool effectStyleValid(const peach_style_entry* entry, size_t count) {
     case field("_liquidGlass"):
       return entry->unit == PEACH_STYLE_NUMBERS && length == kGlassWidth;
     case field("_liquidGlassRect"):
-      return entry->unit == PEACH_STYLE_NUMBERS && length >= kRectHead &&
+      return entry->unit == PEACH_STYLE_NUMBERS && std::isfinite(length) && length >= kRectHead &&
              std::fmod(length - kRectHead, 4.0) == 0;
     default: return entry->unit == PEACH_STYLE_NUMBER && count == 1;
   }
 }
 
 void effectStyleSet(int slot, const peach_style_entry* entry, size_t count) {
+  if (!entry || !count) return;
   EffectRecord& r = recordFor(slot);
   const bool unset = entry->unit == PEACH_STYLE_UNSET;
-  const size_t length = unset ? 0 : static_cast<size_t>(entry->value[0]);
+  const size_t length =
+      unset || !std::isfinite(entry->value[0]) || entry->value[0] <= 0
+          ? 0 : static_cast<size_t>(entry->value[0]);
   const double* numbers = unset ? nullptr : styleNumbers(*entry);
   switch (entry->field) {
     case field("_peachMetalPrograms"):
@@ -386,7 +406,8 @@ void effectStyleSet(int slot, const peach_style_entry* entry, size_t count) {
       return;
     case field("_filter"): {
       using namespace peach_filter_ops;
-      r.filterOps.resize(length / kStyleStride);
+      const size_t opCount = std::min<size_t>(length / kStyleStride, kMaxOps);
+      r.filterOps.resize(opCount);
       DamageOutsets reach;
       for (size_t index = 0; index < r.filterOps.size(); ++index) {
         const double* op = numbers + index * kStyleStride;
@@ -408,13 +429,13 @@ void effectStyleSet(int slot, const peach_style_entry* entry, size_t count) {
     case field("_liquidGlass"):
       r.glass = !unset;
       r.glassPadding = unset ? 0 : numbers[0];
-      r.glassMaterial = unset ? -1 : static_cast<int>(numbers[1]);
+      r.glassMaterial = unset || !std::isfinite(numbers[1]) ? -1 : static_cast<int>(numbers[1]);
       r.glassIntensity = unset ? 1 : numbers[2];
       return;
     case field("_liquidGlassRect"):
       r.glassRect = !unset;
       r.members.clear();
-      if (unset) return;
+      if (unset || length < kRectHead) return;
       for (int i = 0; i < 4; i++) r.rect[i] = numbers[i];
       r.mergeSpacing = numbers[4];
       r.members.assign(numbers + kRectHead, numbers + length);

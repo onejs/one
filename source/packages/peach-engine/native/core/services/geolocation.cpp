@@ -3,19 +3,23 @@ namespace peach::services {
 Reply Geolocation::set(Value fix) {
   custom_ = std::move(fix);
   const auto resolved = custom_;
+  auto pending = std::move(pending_);
+  pending_.clear();
+  for (const auto& [key, item] : pending) { host_.cancel(item.timer); item.future.settle({resolved, {}}); }
   uint64_t last = 0;
   for (;;) {
     const Notify* next = nullptr;
     uint64_t id = 0;
-    for (const auto& [key, notify] : watchers_) { const auto candidate = std::stoull(key); if (candidate > last) { next = &notify; id = candidate; break; } }
+    for (const auto& [key, notify] : watchers_) {
+      const auto candidate = std::stoull(key);
+      if (candidate > last && (!next || candidate < id)) { next = &notify; id = candidate; }
+    }
     if (!next) break;
     auto notify = *next;
     const auto error = notify(resolved);
     if (error) return {{}, error};
     last = id;
   }
-  for (const auto& [key, pending] : pending_) { host_.cancel(pending.timer); pending.future.settle({resolved, {}}); }
-  pending_.clear();
   return {status(), {}};
 }
 Future Geolocation::current() {

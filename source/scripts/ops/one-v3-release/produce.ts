@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process'
 import {
+  appendFileSync,
   constants,
   copyFileSync,
   existsSync,
@@ -558,12 +559,53 @@ if (import.meta.main) {
     options: {
       store: { type: 'boolean' },
       'check-stored': { type: 'boolean' },
+      'plan-missing': { type: 'boolean' },
+      apple: { type: 'boolean' },
       android: { type: 'boolean' },
       'warm-apple': { type: 'string' },
       'windows-slice': { type: 'string' },
     },
   })
   const [output] = positionals
+  if (values['plan-missing'] && (values.apple || values.android)) {
+    const store = openReleaseStore(releaseStorePrefix)
+    const outputFile = process.env.GITHUB_OUTPUT
+    if (values.apple) {
+      const checks: Array<{ name: string; key: string }> = [
+        ...appleSlices.map((slice) => ({ name: slice.name, key: appleIndexKey(slice) })),
+        { name: 'stage', key: `stage/${stageRuntimeKey()}.json` },
+      ]
+      const results = await Promise.all(
+        checks.map(async ({ name, key }) => ({
+          name,
+          stored: Boolean(await store.read(key)),
+        })),
+      )
+      const missing = results.filter((r) => !r.stored).map((r) => r.name)
+      const encoded = JSON.stringify(missing)
+      if (outputFile) {
+        appendFileSync(
+          outputFile,
+          `missing=${encoded}\nhas-missing=${missing.length > 0 ? 'true' : 'false'}\n`,
+        )
+      }
+      console.log(encoded)
+      process.exit(0)
+    }
+    const present = await Promise.all(
+      androidTargets.flatMap((target) =>
+        [false, true].map(async (reactNative) => {
+          const variant = reactNative ? '-react-native' : ''
+          const key = `runtimes/${target}${variant}/${androidRuntimeFingerprint(target, undefined, reactNative)}.json`
+          return Boolean(await store.read(key))
+        }),
+      ),
+    )
+    const needed = !present.every(Boolean)
+    if (outputFile) appendFileSync(outputFile, `needed=${needed ? 'true' : 'false'}\n`)
+    console.log(JSON.stringify({ needed }))
+    process.exit(0)
+  }
   if (values['check-stored']) {
     const store = openReleaseStore(releaseStorePrefix)
     if (values.android) {

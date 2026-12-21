@@ -383,9 +383,11 @@ private final class OneNativeSheetController: OneNativePresentationContentContro
     } else if let vc = presentedController {
       let revision = presentedRevision
       let animated = !suppressesPresentationAnimation
-      if vc.presentingViewController != nil {
+      // asked of the presenter, a dismissal also takes down whatever the sheet presents;
+      // asked of the sheet, it would dismiss only that child and leave the sheet up
+      if let presenter = vc.presentingViewController {
         isTransitioning = true
-        vc.dismiss(animated: animated) { [weak self] in
+        presenter.dismiss(animated: animated) { [weak self] in
           guard let self else { return }
           self.isTransitioning = false
           if self.presentedController === vc {
@@ -657,9 +659,7 @@ private final class OneNativeSheetController: OneNativePresentationContentContro
     if let vc = presentedController {
       presentedController = nil
       vc.setContent(nil, onLayout: nil)
-      if vc.presentingViewController != nil {
-        vc.dismiss(animated: false)
-      }
+      vc.presentingViewController?.dismiss(animated: false)
     }
     isTransitioning = false
     presentedRevision = nil

@@ -70,6 +70,8 @@ export interface NativeDevHost {
   error: (message: string) => void
   // shows a development status such as a rebuild in progress; no text hides it
   status?: (text?: string) => void
+  // hides the compile error once a corrected update applies in place
+  clearError?: () => void
   evaluateChunk?: (code: string) => Promise<void>
   connectConsole?: (socket: WebSocket) => void
   onConnect?: (disconnect: () => void) => void
