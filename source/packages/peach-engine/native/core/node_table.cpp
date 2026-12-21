@@ -696,13 +696,10 @@ double Table::ancestorFrameRevision(peach_node node) {
   return revision;
 }
 
-bool Table::canInsert(peach_node parent, peach_node child) {
-  for (peach_node ancestor = parent; ancestor;) {
-    if (ancestor == child) return false;
-    NodeRecord* entry = record(ancestor);
-    ancestor = entry ? entry->parent : PEACH_NODE_NONE;
-  }
-  return true;
+bool Table::within(peach_node node, peach_node ancestor) {
+  for (; const auto* entry = record(node); node = entry->parent)
+    if (node == ancestor) return true;
+  return false;
 }
 
 int Table::editChildren(peach_node parent, peach_node child, peach_node before, int op) {

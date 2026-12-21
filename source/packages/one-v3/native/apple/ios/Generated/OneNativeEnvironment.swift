@@ -33,11 +33,10 @@ final class OneNativeEnvironmentModel: ObservableObject {
   }
 }
 
-struct OneNativeEnvironment<Content: View>: View {
+struct OneNativeEnvironment: ViewModifier {
   @ObservedObject var model: OneNativeEnvironmentModel
-  let content: Content
 
-  var body: some View {
+  func body(content: Content) -> some View {
     content
       .oneNativeColorScheme(model.colorScheme)
       .oneNativeDynamicTypeSize(model.dynamicTypeSize)

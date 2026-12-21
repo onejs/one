@@ -1,6 +1,7 @@
 #include "shadow_style.h"
 #include "peach_core_closure_fields.h"
 #include "../../native/scene_table.h"
+#include "../../native/core/style/slot_records.h"
 #include "../../native/core/style/style_entries.h"
 
 #include <cmath>
@@ -22,14 +23,14 @@ struct ShadowAuthored {
 }  // namespace
 
 struct peach_core_impl::ShadowStyles {
-  std::vector<ShadowAuthored> authored;
+  peach_style_store::SlotRecords<ShadowAuthored> authored;
 };
 
 namespace {
 ShadowAuthored& authoredAt(ShadowStyles* styles, peach_core* core, int slot) {
   auto& authored = styles->authored;
-  if (slot >= static_cast<int>(authored.size())) authored.resize(capacity(core));
-  return authored[slot];
+  if (static_cast<size_t>(slot) >= authored.size()) authored.resize(static_cast<size_t>(capacity(core)));
+  return authored.write(static_cast<size_t>(slot));
 }
 }  // namespace
 
@@ -102,17 +103,19 @@ bool peach_core_impl::shadowStyle(ShadowStyles* styles, peach_core* core, int sl
   return true;
 }
 
-bool peach_core_impl::shadowStyleLegacy(ShadowStyles* styles, peach_core* core, int slot,
+bool peach_core_impl::shadowStyleLegacy(ShadowStyles* styles, peach_core*, int slot,
     LegacyShadow& shadow) {
-  const ShadowAuthored& a = authoredAt(styles, core, slot);
-  const float alpha = a.color[3] * static_cast<float>(a.opacity);
+  const auto* a = styles && slot >= 0 ? styles->authored.find(static_cast<size_t>(slot)) : nullptr;
+  if (!a) return false;
+  const float alpha = a->color[3] * static_cast<float>(a->opacity);
   if (alpha <= 0) return false;
-  shadow = {{a.color[0], a.color[1], a.color[2], alpha}, a.offsetX, a.offsetY, a.radius};
+  shadow = {{a->color[0], a->color[1], a->color[2], alpha}, a->offsetX, a->offsetY, a->radius};
   return true;
 }
 
-double peach_core_impl::shadowStyleElevation(ShadowStyles* styles, peach_core* core, int slot) {
-  return authoredAt(styles, core, slot).elevation;
+double peach_core_impl::shadowStyleElevation(ShadowStyles* styles, peach_core*, int slot) {
+  const auto* a = styles && slot >= 0 ? styles->authored.find(static_cast<size_t>(slot)) : nullptr;
+  return a ? a->elevation : 0;
 }
 
 bool peach_core_impl::boxShadowStyleValid(const peach_style_entry& entry, size_t count) {
@@ -142,12 +145,12 @@ void peach_core_impl::boxShadowStyle(ShadowStyles* styles, peach_core* core, int
   shadowStyle(styles, core, slot, refresh);
 }
 
-const std::vector<BoxShadowItem>& peach_core_impl::shadowStyleBoxes(ShadowStyles* styles, peach_core* core, int slot) {
-  return authoredAt(styles, core, slot).boxes;
+const std::vector<BoxShadowItem>& peach_core_impl::shadowStyleBoxes(ShadowStyles* styles, peach_core*, int slot) {
+  static const std::vector<BoxShadowItem> kEmpty;
+  const auto* a = styles && slot >= 0 ? styles->authored.find(static_cast<size_t>(slot)) : nullptr;
+  return a ? a->boxes : kEmpty;
 }
 
 void peach_core_impl::shadowStyleRetire(ShadowStyles* styles, int slot) {
-  if (styles && slot >= 0 && slot < static_cast<int>(styles->authored.size())) {
-    styles->authored[slot] = ShadowAuthored{};
-  }
+  if (styles && slot >= 0) styles->authored.reset(static_cast<size_t>(slot));
 }

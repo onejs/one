@@ -97,6 +97,10 @@ class ImageCache {
   // small previews and multi-tile boards can reach a low entry limit well before the byte budget.
   static constexpr int kMaxEntries = 4096;
   static constexpr double kPixelBudget = 192.0 * 1024 * 1024;
+  static constexpr double kConstrainedPixelBudget = 24.0 * 1024 * 1024;
+
+  double pixel_budget() const { return pixel_budget_; }
+  void set_pixel_budget(double bytes) { pixel_budget_ = bytes > 0 ? bytes : kPixelBudget; }
 
   // a node's view of the cache, by node id
   int node_hold(int node, const std::string& key, bool cached, bool has_image);
@@ -339,6 +343,7 @@ class ImageCache {
   std::unordered_map<int, uint64_t> full_serial_;
   std::vector<int> detached_;
   double bytes_ = 0;
+  double pixel_budget_ = kPixelBudget;
   uint64_t touch_serial_ = 0;
   uint32_t token_serial_ = 0;
   double load_token_serial_ = 0;

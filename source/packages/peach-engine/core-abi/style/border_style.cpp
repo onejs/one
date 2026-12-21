@@ -3,6 +3,7 @@
 #include "peach_core_closure_fields.h"
 #include "../../native/scene_table.h"
 #include "../../native/core/style/border_values.h"
+#include "../../native/core/style/slot_records.h"
 #include "../../native/layout/layout.h"
 
 #include <algorithm>
@@ -68,14 +69,12 @@ void resolve(peach_core* core, int slot, const BorderAuthored& a) {
 }  // namespace
 
 struct peach_core_impl::BorderStyles {
-  std::vector<BorderAuthored> authored;
+  peach_style_store::SlotPool<BorderAuthored> authored;
 };
 
 namespace {
-BorderAuthored& authoredAt(BorderStyles* styles, peach_core* core, int slot) {
-  auto& authored = styles->authored;
-  if (slot >= static_cast<int>(authored.size())) authored.resize(capacity(core), blank());
-  return authored[slot];
+BorderAuthored& authoredAt(BorderStyles* styles, peach_core*, int slot) {
+  return styles->authored.write(slot, blank);
 }
 }  // namespace
 
@@ -125,19 +124,31 @@ bool peach_core_impl::borderStyle(BorderStyles* styles, peach_core* core, int sl
 
 void peach_core_impl::borderStyleDirection(BorderStyles* styles, peach_core* core, int slot,
     bool rightToLeft) {
+  if (auto* existing = styles->authored.find(slot)) {
+    if (existing->rightToLeft == rightToLeft) return;
+    existing->rightToLeft = rightToLeft;
+    resolve(core, slot, *existing);
+    return;
+  }
+  if (!rightToLeft) return;
   BorderAuthored& a = authoredAt(styles, core, slot);
-  if (a.rightToLeft == rightToLeft) return;
-  a.rightToLeft = rightToLeft;
+  a.rightToLeft = true;
   resolve(core, slot, a);
 }
 
 void peach_core_impl::borderStyleImage(BorderStyles* styles, peach_core* core, int slot, bool image) {
+  if (auto* existing = styles->authored.find(slot)) {
+    if (existing->image == image) return;
+    existing->image = image;
+    resolve(core, slot, *existing);
+    return;
+  }
+  if (!image) return;
   BorderAuthored& a = authoredAt(styles, core, slot);
-  if (a.image == image) return;
-  a.image = image;
+  a.image = true;
   resolve(core, slot, a);
 }
 
 void peach_core_impl::borderStyleRetire(BorderStyles* styles, int slot) {
-  if (slot < static_cast<int>(styles->authored.size())) styles->authored[slot] = blank();
+  styles->authored.erase(slot);
 }

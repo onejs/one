@@ -1,4 +1,5 @@
 #include "walk_internal.h"
+#include "src/core/SkResourceCache.h"
 
 #include <tuple>
 
@@ -698,10 +699,13 @@ void invalidateExtentParameters(int slot) {
     }
 }
 
-// the publisher read past its own node: its subtree (text runs, a field's
-// selection, svg shapes, a mirror) or its ancestors (a glass container). a
-
-std::vector<AncestorGenEntry> ancestorGenCache;
+struct AncestorGenEntry {
+    uint64_t epoch = 0;
+    double clock = -1;
+    double value = 0;
+};
+static std::vector<AncestorGenEntry> ancestorGenCache;
+static std::vector<int> ancestorGenPath;
 
 double ancestorGeneration(int slot) {
     const int parent = ints(slot)[kParent];
@@ -714,14 +718,26 @@ double ancestorGeneration(int slot) {
     }
     const double* clock = peach_scene_bookkeeping_clock();
     const double clock0 = clock ? clock[0] : -1;
-    if (static_cast<size_t>(slot) < ancestorGenCache.size()) {
-        const AncestorGenEntry& cached = ancestorGenCache[slot];
-        if (cached.epoch == walkEpoch && cached.clock == clock0) return cached.value;
+    // the paint walk may already be deep on a WebKit worker stack.
+    double value = 0;
+    for (int at = slot; ints(at)[kParent] >= 0; at = ints(at)[kParent]) {
+        if (static_cast<size_t>(at) >= ancestorGenCache.size()) {
+            ancestorGenCache.resize(static_cast<size_t>(at) + 1);
+        } else {
+            const auto& cached = ancestorGenCache[at];
+            if (cached.epoch == walkEpoch && cached.clock == clock0) {
+                value = cached.value;
+                break;
+            }
+        }
+        ancestorGenPath.push_back(at);
     }
-    const double value = std::max(ancestorGeneration(parent), doubles(parent)[kSelfGen]);
-    if (ancestorGenCache.size() <= static_cast<size_t>(slot))
-        ancestorGenCache.resize(static_cast<size_t>(slot) + 1);
-    ancestorGenCache[slot] = {walkEpoch, clock0, value};
+    while (!ancestorGenPath.empty()) {
+        const int at = ancestorGenPath.back();
+        ancestorGenPath.pop_back();
+        value = std::max(value, doubles(ints(at)[kParent])[kSelfGen]);
+        ancestorGenCache[at] = {walkEpoch, clock0, value};
+    }
     return value;
 }
 
@@ -1502,7 +1518,17 @@ bool foldableBackdropOpacity(const Walk& walk, int slot, double pathGen) {
 }
 
 // the bytes every motion image, overview cell and scroll strip together may hold
-double motionMaxBytes = 256.0 * 1024 * 1024;
+constexpr double kDefaultMotionMaxBytes = 256.0 * 1024 * 1024;
+constexpr double kConstrainedMotionMaxBytes = 24.0 * 1024 * 1024;
+double motionMaxBytes = kDefaultMotionMaxBytes;
+
+extern "C" void peach_box_set_border_image_budget(size_t bytes);
+
+extern "C" void peach_paint_set_constrained_memory(int constrained) {
+    motionMaxBytes = constrained ? kConstrainedMotionMaxBytes : kDefaultMotionMaxBytes;
+    peach_box_set_border_image_budget(constrained ? (4u << 20) : (32u << 20));
+    SkResourceCache::SetTotalByteLimit(constrained ? (12u << 20) : (32u << 20));
+}
 
 
 
@@ -4182,15 +4208,21 @@ void replay(Walk& walk, int slot, double x, double y, double childX, double chil
 std::vector<std::unique_ptr<RetainedChildOrder>> retainedChildOrders;
 
 const std::vector<int32_t>& resolveChildOrder(int parent) {
+    static const std::vector<int32_t> kEmptyChildren;
+    const int32_t* i = ints(parent);
+    const int orderFlags = i[kFlags] & kHoistHost;
+    if (i[kFirstChild] < 0 && !orderFlags) {
+        if (static_cast<size_t>(parent) < retainedChildOrders.size())
+            retainedChildOrders[parent].reset();
+        return kEmptyChildren;
+    }
     if (static_cast<size_t>(parent) >= retainedChildOrders.size())
         retainedChildOrders.resize(static_cast<size_t>(parent) + 1);
     auto& retained = retainedChildOrders[parent];
     if (!retained) retained = std::make_unique<RetainedChildOrder>();
     RetainedChildOrder& record = *retained;
-    const int32_t* i = ints(parent);
     const uint64_t revision = parent < static_cast<int>(retainedOrderRevisions.size())
                                       ? retainedOrderRevisions[parent] : 0;
-    const int orderFlags = i[kFlags] & kHoistHost;
     bool changed = false;
     if (record.tag != i[kTag] || record.revision != revision || record.flags != orderFlags) {
         if (retainedWalk && retainedWalk->retainedStats) retainedWalk->retainedStats[0]++;
@@ -6230,9 +6262,13 @@ extern "C" bool peach_paint_ios_text_mask() {
     return paintPersonality == 1;
 }
 
+extern "C" __attribute__((weak)) void peach_set_constrained_memory(int);
+
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_paint_device(const double* device) {
     peach_paint_set_device(device[0], device[1], device[2], device[3], device + 4);
-    paintInterfaceOrientation = static_cast<int>(device[8]);
+    const int packed = static_cast<int>(device[8]);
+    paintInterfaceOrientation = packed & 15;
+    if (peach_set_constrained_memory) peach_set_constrained_memory((packed & 16) != 0 ? 1 : 0);
 }
 
 // paint a node's children at (childX, childY) as the renderer's child loop

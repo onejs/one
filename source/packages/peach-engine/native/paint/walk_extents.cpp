@@ -228,7 +228,7 @@ bool svgRootExtent(InkExtent& extent, int slot, double w, double h) {
 #if PEACH_LOCAL_PICTURE_CONTENTS
     if (slot >= 0 && slot < static_cast<int>(localPictureContents.size()) &&
         localPictureContents[slot].picture) {
-        const auto& bounds = localPictureContents[slot].picture->cullRect();
+        const auto bounds = picturePaintBounds(slot, localPictureContents[slot].picture->cullRect(), w, h);
         if (bounds.isFinite() && !bounds.isEmpty())
             extent.join({true, bounds.left(), bounds.top(), bounds.right(), bounds.bottom()});
         return true;
@@ -249,7 +249,7 @@ bool svgRootExtent(InkExtent& extent, int slot, double w, double h) {
             SkMemoryStream stream(saved.bytes + sizeof header, header.bytes);
             SkPictInfo info;
             if (!SkPicture_StreamIsSKP(&stream, &info) || !info.fCullRect.isFinite()) return false;
-            const auto& bounds = info.fCullRect;
+            const auto bounds = picturePaintBounds(slot, info.fCullRect, w, h);
             if (!bounds.isEmpty())
                 extent.join({true, bounds.left(), bounds.top(), bounds.right(), bounds.bottom()});
             return true;

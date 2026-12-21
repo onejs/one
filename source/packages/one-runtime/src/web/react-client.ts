@@ -130,6 +130,7 @@ import {
   bindText,
   bindStyleValue,
   batchBindings,
+  flushValues,
   styleBindingField,
   isValue,
   isStyleBinding,
@@ -1880,17 +1881,12 @@ function configureDOMInput(instance: PeachInstance) {
     () => dispatchDOMValue(instance),
     (focused) => nativeFieldFocus(instance, focused),
     () => {
-      const previous = priority
-      priority = DiscreteEventPriority
-      try {
+      runDiscreteSync(() => {
         dispatchDOMEvent(
           domEvent('select', instance, undefined, false),
           (props, capture) => (capture ? props.onSelectCapture : props.onSelect),
         )
-      } finally {
-        priority = previous
-        flushSyncWork()
-      }
+      })
     },
     () => {
       const key = {
@@ -1904,19 +1900,14 @@ function configureDOMInput(instance: PeachInstance) {
         isComposing: false,
       }
       const { container, node } = instance
-      const previous = priority
-      priority = DiscreteEventPriority
-      try {
+      runDiscreteSync(() => {
         if (
           !dispatchKey(container, node, { ...key, type: 'keydown' }) &&
           instance.dom?.tag === 'input'
         )
           submitFromField(instance)
         dispatchKey(container, node, { ...key, type: 'keyup' })
-      } finally {
-        priority = previous
-        flushSyncWork()
-      }
+      })
     },
     (items) => {
       const event = asDOMEvent(
@@ -1930,14 +1921,9 @@ function configureDOMInput(instance: PeachInstance) {
         instance,
       )
       event.isTrusted = true
-      const previous = priority
-      priority = DiscreteEventPriority
-      try {
+      runDiscreteSync(() => {
         dispatchDOMEvent(event)
-      } finally {
-        priority = previous
-        flushSyncWork()
-      }
+      })
       return event.defaultPrevented
     },
   )
@@ -2059,9 +2045,7 @@ function attachFocusClient(container: Container) {
         instance,
       )
       event.isTrusted = true
-      const previous = priority
-      priority = DiscreteEventPriority
-      try {
+      runDiscreteSync(() => {
         dispatchDOMEvent(event)
         if (!before)
           runWithInput(() =>
@@ -2070,10 +2054,7 @@ function attachFocusClient(container: Container) {
               ...ancestors(instance).filter((node) => node.dom),
             ]),
           )
-      } finally {
-        priority = previous
-        flushSyncWork()
-      }
+      })
       // a synchronous commit may have already reconciled the native field.
       if (
         reconcileEdit &&
@@ -2098,15 +2079,10 @@ function attachFocusClient(container: Container) {
     close(target) {
       const instance = container.nodes.get(target)
       if (!instance) return
-      const previous = priority
-      priority = DiscreteEventPriority
-      try {
+      runDiscreteSync(() => {
         if (instance.presentation?.kind === 'popover') instance.hidePopover()
         else instance.requestClose()
-      } finally {
-        priority = previous
-        flushSyncWork()
-      }
+      })
     },
   })
 }
@@ -2948,32 +2924,22 @@ function commitDetails(instance: PeachInstance) {
       )
         return
       state.acknowledged = count
-      const previous = priority
-      priority = DiscreteEventPriority
-      try {
+      runDiscreteSync(() => {
         const target = detailsSummary(instance)
         if (!target || !dispatchDOMClick(target).defaultPrevented)
           setDetailsOpen(instance, open, false)
         container.domControls.add(instance)
         flushCoreCommit(container)
-      } finally {
-        priority = previous
-        flushSyncWork()
-      }
+      })
     },
   )
 }
 
 function dispatchDOMValue(instance: PeachInstance) {
-  const previous = priority
-  priority = DiscreteEventPriority
-  try {
+  runDiscreteSync(() => {
     for (const type of ['input', 'change'] as const)
       dispatchDOMEvent(domEvent(type, instance, undefined, false))
-  } finally {
-    priority = previous
-    flushSyncWork()
-  }
+  })
 }
 
 function dispatchPresentationEvent(
@@ -3206,9 +3172,7 @@ function commitPresentation(instance: PeachInstance) {
       )
         return
       state.acknowledged = count
-      const previous = priority
-      priority = DiscreteEventPriority
-      try {
+      runDiscreteSync(() => {
         if (
           state.open &&
           (state.kind === 'popover' ||
@@ -3222,24 +3186,16 @@ function commitPresentation(instance: PeachInstance) {
           if (state.kind === 'popover') queueDOMToggle(instance, state, true)
           else queueDialogClose(instance)
         } else commitPresentation(instance)
-      } finally {
-        priority = previous
-        flushSyncWork()
-      }
+      })
     },
     (revision) => {
       if (instance.presentation !== state || !state.open || revision !== state.revision)
         return false
-      const previous = priority
-      priority = DiscreteEventPriority
-      try {
+      return runDiscreteSync(() => {
         const approved = !dispatchPresentationEvent(instance, 'cancel').defaultPrevented
         state.approvedDismissal = approved ? revision : undefined
         return approved
-      } finally {
-        priority = previous
-        flushSyncWork()
-      }
+      })
     },
   )
 }
@@ -3383,16 +3339,11 @@ function submitFromField(field: PeachInstance) {
     )
       submitter = control
   }
-  const previous = priority
-  priority = DiscreteEventPriority
-  try {
+  runDiscreteSync(() => {
     if (submitter) {
       if (!domDisabled(submitter)) dispatchDOMClick(submitter)
     } else if (implicitBlockers === 1) submitForm(form, null)
-  } finally {
-    priority = previous
-    flushSyncWork()
-  }
+  })
 }
 
 // the reset event, then each control of the form back to its default
@@ -5543,9 +5494,19 @@ export function runWithDiscreteEventPriority<T>(callback: () => T, input = true)
   const previous = priority
   priority = DiscreteEventPriority
   try {
-    return input && oneRenderer ? runWithInput(callback) : callback()
+    const result = input && oneRenderer ? runWithInput(callback) : callback()
+    if (previous === NoEventPriority) flushValues()
+    return result
   } finally {
     priority = previous
+  }
+}
+
+function runDiscreteSync<T>(callback: () => T): T {
+  try {
+    return runWithDiscreteEventPriority(callback, false)
+  } finally {
+    flushSyncWork()
   }
 }
 

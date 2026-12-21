@@ -205,6 +205,8 @@ static NSArray<NSString*>* extractDroppablePaths(NSPasteboard* pasteboard) {
     [self focusDrawingSelection];
   }
   if (_runtime.wake) _runtime.wake();
+  if ([NSApp.delegate respondsToSelector:@selector(noteUserInput)])
+    [NSApp.delegate performSelector:@selector(noteUserInput)];
 }
 - (void)mouseDown:(NSEvent*)event {
   NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
@@ -223,7 +225,11 @@ static NSArray<NSString*>* extractDroppablePaths(NSPasteboard* pasteboard) {
   [self pointer:event phase:PEACH_POINTER_DOWN];
 }
 - (void)mouseDragged:(NSEvent*)event { [self pointer:event phase:PEACH_POINTER_MOVE]; }
-- (void)mouseUp:(NSEvent*)event { [self pointer:event phase:PEACH_POINTER_UP]; }
+- (void)mouseUp:(NSEvent*)event {
+  [self pointer:event phase:PEACH_POINTER_UP];
+  if ([NSApp.delegate respondsToSelector:@selector(flushClickFrame)])
+    [NSApp.delegate performSelector:@selector(flushClickFrame)];
+}
 - (void)hover:(NSEvent*)event phase:(peach_hover_phase)phase {
   // an inactive window's tracking area delivers mouseMoved with a nil window and screen coordinates
   NSPoint inWindow = event.window == self.window
@@ -234,7 +240,11 @@ static NSArray<NSString*>* extractDroppablePaths(NSPasteboard* pasteboard) {
   peach_input_hover(_runtime.core, _runtime.surface, phase, 1,
       point.x + _coreOrigin.x, point.y + _coreOrigin.y, event.timestamp * 1000);
   PeachMacPointerOverText(peach_input_hover_text(_runtime.core, _runtime.surface));
-  if (peach_core_pending_events(_runtime.core) > pendingBefore && _runtime.wake) _runtime.wake();
+  if (peach_core_pending_events(_runtime.core) > pendingBefore && _runtime.wake) {
+    _runtime.wake();
+    if ([NSApp.delegate respondsToSelector:@selector(flushInputFrame)])
+      [NSApp.delegate performSelector:@selector(flushInputFrame)];
+  }
 }
 - (void)mouseEntered:(NSEvent*)event { [self hover:event phase:PEACH_HOVER_MOVE]; }
 - (void)mouseMoved:(NSEvent*)event { [self hover:event phase:PEACH_HOVER_MOVE]; }
@@ -719,6 +729,10 @@ static void startTestInput() {
   std::atomic<bool> _frameQueued;
   BOOL _frameArmed;
   BOOL _linked;
+  BOOL _immediateFrameQueued;
+  double _lastFrameTime;
+  double _lastInputFlush;
+  double _lastUserInputTime;
   NSArray<NSMenuItem*>* _defaultMenus;
   NSMutableArray<NSMenuItem*>* _desktopMenus;
   BOOL _running;
@@ -1504,6 +1518,7 @@ static bool readMacFrameDeadline(double* nowSec, double* targetSec, double* inte
     if (owner->_displayLink != display || display.paused) return;
     owner->_linked = YES;
     const double began = CACurrentMediaTime();
+    owner->_lastFrameTime = began;
     peach::host::loopFrame(owner->_loop, timestamp * 1000, refreshIntervalMs);
     const double elapsedMs = (CACurrentMediaTime() - began) * 1000;
     // display time, refresh interval, main-thread work for the frame (ms)
@@ -1513,6 +1528,44 @@ static bool readMacFrameDeadline(double* nowSec, double* targetSec, double* inte
     }
   });
   CFRunLoopWakeUp(main);
+}
+- (void)noteUserInput {
+  _lastUserInputTime = CACurrentMediaTime();
+}
+- (void)scheduleImmediateFrame {
+  if (_immediateFrameQueued || !_running || !_linked || !_frameArmed || testFrameLog() != nullptr) return;
+  _immediateFrameQueued = YES;
+  __weak PeachMacApp* weak = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    PeachMacApp* owner = weak;
+    if (!owner) return;
+    owner->_immediateFrameQueued = NO;
+    if (!owner->_running || !owner->_frameArmed) return;
+    const double now = CACurrentMediaTime();
+    owner->_lastFrameTime = now;
+    const double intervalSec = latestMacFrameIntervalSec.load(std::memory_order_relaxed);
+    const double refreshMs = (intervalSec > 0.004 && intervalSec < 0.05) ? intervalSec * 1000.0 : 0.0;
+    peach::host::loopFrame(owner->_loop, now * 1000.0, refreshMs);
+    // flush CoreAnimation immediately for recent user input; let timer/animation wakes coalesce with vsync
+    if (now - owner->_lastUserInputTime < 0.05) [CATransaction flush];
+  });
+}
+- (void)flushClickFrame {
+  const double now = CACurrentMediaTime();
+  _lastUserInputTime = now;
+  if (!_running || !_linked || !_frameArmed || testFrameLog() != nullptr ||
+      _immediateFrameQueued || _frameQueued.load(std::memory_order_relaxed)) return;
+  _lastInputFlush = now;
+  [self scheduleImmediateFrame];
+}
+- (void)flushInputFrame {
+  const double now = CACurrentMediaTime();
+  _lastUserInputTime = now;
+  if (!_running || !_linked || !_frameArmed || testFrameLog() != nullptr ||
+      _immediateFrameQueued || _frameQueued.load(std::memory_order_relaxed)) return;
+  if (now - _lastInputFlush < 0.002) return;
+  _lastInputFlush = now;
+  [self scheduleImmediateFrame];
 }
 - (peach::host::LoopHost)loopHost {
   peach::host::LoopHost host;
@@ -1524,8 +1577,18 @@ static bool readMacFrameDeadline(double* nowSec, double* targetSec, double* inte
     const bool armed = !std::isnan(delayMs);
     PeachMacApp* app = (__bridge PeachMacApp*)user;
     dispatch_block_t arm = ^{
+      const BOOL wasArmed = app->_frameArmed;
       app->_frameArmed = armed;
       if (app->_displayLink) app->_displayLink.paused = !armed;
+      // when waking from idle, run a coalesced frame on this runloop turn rather than
+      // waiting a full vsync for the paused display link to resume.
+      if (armed && !wasArmed && delayMs == 0 && app->_linked && testFrameLog() == nullptr &&
+          !app->_immediateFrameQueued && !app->_frameQueued.load(std::memory_order_relaxed)) {
+        const double now = CACurrentMediaTime();
+        const double interval = latestMacFrameIntervalSec.load(std::memory_order_relaxed);
+        const double minGap = (interval > 0.004 && interval < 0.05) ? interval * 0.5 : 0.008;
+        if (now - app->_lastFrameTime >= minGap) [app scheduleImmediateFrame];
+      }
     };
     if (NSThread.isMainThread) arm();
     else dispatch_async(dispatch_get_main_queue(), arm);

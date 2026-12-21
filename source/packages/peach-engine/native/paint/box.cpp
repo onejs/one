@@ -1215,9 +1215,19 @@ struct BorderImage {
 };
 
 // images by recency, most recent first, within a byte budget
-constexpr size_t kBorderImageBudget = 32 << 20;
+constexpr size_t kDefaultBorderImageBudget = 32 << 20;
+size_t gBorderImageBudget = kDefaultBorderImageBudget;
 std::vector<BorderImage> gBorderImages;
 size_t gBorderImageBytes = 0;
+
+extern "C" void peach_box_set_border_image_budget(size_t bytes) {
+    gBorderImageBudget = bytes ? bytes : kDefaultBorderImageBudget;
+    while (gBorderImageBytes > gBorderImageBudget && gBorderImages.size() > 1) {
+        const SkImage* last = gBorderImages.back().image.get();
+        gBorderImageBytes -= static_cast<size_t>(last->width()) * last->height();
+        gBorderImages.pop_back();
+    }
+}
 
 sk_sp<SkImage> borderImage(const BorderImageKey& key) {
     for (size_t i = 0; i < gBorderImages.size(); i++) {
@@ -1244,7 +1254,7 @@ sk_sp<SkImage> borderImage(const BorderImageKey& key) {
     sk_sp<SkImage> image = surface->makeImageSnapshot();
     gBorderImages.insert(gBorderImages.begin(), {key, image});
     gBorderImageBytes += static_cast<size_t>(width) * height;
-    while (gBorderImageBytes > kBorderImageBudget && gBorderImages.size() > 1) {
+    while (gBorderImageBytes > gBorderImageBudget && gBorderImages.size() > 1) {
         const SkImage* last = gBorderImages.back().image.get();
         gBorderImageBytes -= static_cast<size_t>(last->width()) * last->height();
         gBorderImages.pop_back();

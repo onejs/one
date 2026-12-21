@@ -27,6 +27,7 @@
 #include "../../native/core/style/color_parse.h"
 #include "../../native/core/style/style_entries.h"
 #include "../../native/core/style/style_snapshot.h"
+#include "../../native/core/style/slot_records.h"
 #include "../../native/core/style/style_store.h"
 #include "../../native/core/scene_slots.h"
 #include "../../native/core/txn.h"
@@ -1166,7 +1167,7 @@ void applyPayload(void* user, int slot, const Payload& payload, const uint8_t* b
 #ifndef PEACH_NO_CSS_CASCADE
     if (cssStyleVector(core, slot, {bytes, payload.length})) return;
 #endif
-    auto& content = core->cold[slot];
+    auto& content = core->cold[slot].ensureRare();
     if (payload.length) content.vector.assign(bytes, bytes + payload.length);
     else content.vector.clear();
     ++content.vectorRevision;
@@ -1283,19 +1284,103 @@ bool hitSlopContains(peach_core* core, int slot, double x, double y) {
   }
   return false;
 }
+struct HitBounds {
+  double left = 0, top = 0, right = 0, bottom = 0;
+  double boundsGen = -1, subGen = -1;
+  size_t pagerCount = 0;
+  int32_t tag = -1;
+  bool bounded = false;
+};
+std::unordered_map<const peach_core*, peach_style_store::SlotRecords<HitBounds>> gHitBounds;
+
+void invalidateHitBounds(peach_core* core, int slot) {
+  const auto found = gHitBounds.find(core);
+  if (found == gHitBounds.end()) return;
+  auto& records = found->second;
+  for (int at = slot; at >= 0; at = ints(core, at)[kParent]) {
+    if (auto* hb = records.find(static_cast<size_t>(at))) hb->tag = -1;
+  }
+}
+
+const HitBounds& subtreeHitBounds(peach_core* core, peach_style_store::SlotRecords<HitBounds>& records, int slot) {
+  const auto* i = ints(core, slot);
+  const auto* d = lanes(core, slot);
+  if (static_cast<size_t>(slot) >= records.size()) records.resize(static_cast<size_t>(capacity(core)));
+  auto& hb = records.write(static_cast<size_t>(slot));
+  const size_t pagers = core->active->inputPagers.size();
+  if (hb.tag == i[kTag] && hb.boundsGen == d[kBoundsGen] && hb.subGen == d[kSubGen] &&
+      hb.pagerCount == pagers)
+    return hb;
+  hb.tag = i[kTag];
+  hb.boundsGen = d[kBoundsGen];
+  hb.subGen = d[kSubGen];
+  hb.pagerCount = pagers;
+  const int32_t flags = i[kFlags];
+  constexpr int32_t kUnbounded = kTransform | kPresentedBox | kTransformStyle | kDisplayContents |
+      kHoistHost | kPortalView | kStickyHeader;
+  const bool span = i[kPaintKind] == kKindSkip && textShaper(core);
+  if (span || (flags & kUnbounded) || transformStylePreservesDepth(core, slot) ||
+      (pagers && (core->active->inputPagers.contains(slot) || inputPagerPage(core, slot)))) {
+    hb.bounded = false;
+    return hb;
+  }
+  double l = 0, t = 0, r = d[kWidth], b = d[kHeight];
+  if (const auto* slop = inputHitSlop(core, slot)) {
+    l = std::min(l, -slop[3]);
+    t = std::min(t, -slop[0]);
+    r = std::max(r, d[kWidth] + slop[1]);
+    b = std::max(b, d[kHeight] + slop[2]);
+  }
+  const bool clipsAll = (flags & kOverflowClip) && i[kOverflowClipAxis] == 0;
+  if (!clipsAll) {
+    const double sx = d[kScrollX], sy = d[kScrollY];
+    for (int child = i[kFirstChild]; child >= 0; child = ints(core, child)[kNextSibling]) {
+      if (peach_paint::cssPaintParent(child) >= 0) continue;
+      const auto& ch = subtreeHitBounds(core, records, child);
+      if (!ch.bounded) {
+        hb.bounded = false;
+        return hb;
+      }
+      const auto* cd = lanes(core, child);
+      const double ox = cd[kX] + cd[kTranslateX] - sx;
+      const double oy = cd[kY] + cd[kTranslateY] - sy;
+      l = std::min(l, ox + ch.left);
+      t = std::min(t, oy + ch.top);
+      r = std::max(r, ox + ch.right);
+      b = std::max(b, oy + ch.bottom);
+    }
+  }
+  hb.left = l;
+  hb.top = t;
+  hb.right = r;
+  hb.bottom = b;
+  hb.bounded = true;
+  return hb;
+}
+
 // the deepest node under the point, topmost child first, through each
 // ancestor's transform and scroll offset; a clipping node hides children
 // outside its box. a nested Text has no box of its own: the root's text layout
 // finds it, as Fabric targets the span's event emitter
-HitResult hitWalk(peach_core* core, int slot, double x, double y, const HitProjection* parent = nullptr,
+HitResult hitWalk(peach_core* core, peach_style_store::SlotRecords<HitBounds>& hitBounds, int slot,
+                  double x, double y, const HitProjection* parent = nullptr,
                   double offsetX = 0, double offsetY = 0) {
-  const auto style = hitStyle(core, slot).input;
-  if (style.hidden || transformStyleSingular(core, slot) || transformStyleHidesBackface(core, slot)) return {};
   const auto* i = ints(core, slot);
   const auto* d = lanes(core, slot);
+  const int32_t flags = i[kFlags];
   const bool span = i[kPaintKind] == kKindSkip && textShaper(core);
+  if (!parent && !span && !(flags & (kTransform | kPresentedBox | kTransformStyle | kDisplayContents))) {
+    const double lx = x - d[kX] - d[kTranslateX];
+    const double ly = y - d[kY] - d[kTranslateY];
+    if (lx < 0 || ly < 0 || lx >= d[kWidth] || ly >= d[kHeight]) {
+      const auto& hb = subtreeHitBounds(core, hitBounds, slot);
+      if (hb.bounded && (lx < hb.left || ly < hb.top || lx >= hb.right || ly >= hb.bottom)) return {};
+    }
+  }
+  const auto style = hitStyle(core, slot).input;
+  if (style.hidden || transformStyleSingular(core, slot) || transformStyleHidesBackface(core, slot)) return {};
   const bool preserve = transformStylePreservesDepth(core, slot) ||
-      (parent && (i[kFlags] & kDisplayContents));
+      (parent && (flags & kDisplayContents));
   HitProjection projection;
   double depth = 0;
   bool onPlane;
@@ -1305,14 +1390,19 @@ HitResult hitWalk(peach_core* core, int slot, double x, double y, const HitProje
     onPlane = transformStyleDepthHit(core, slot, parent ? &parent->matrix : nullptr,
         offsetX, offsetY, projection.matrix, x, y, depth);
   } else {
-    onPlane = span || unprojectBoxPoint(d, i[kFlags], x, y);
+    onPlane = span || unprojectBoxPoint(d, flags, x, y);
   }
   if (!onPlane && !preserve) return {};
   if (onPlane && !span && !painterClipContains(slot, d, x, y)) return {};
   const bool inside = onPlane && !span && x >= 0 && y >= 0 && x < d[kWidth] && y < d[kHeight];
-  const bool pagerViewport = core->active->inputPagers.contains(slot);
-  if (!inside && (pagerViewport || inputPagerPage(core, slot))) return {};
-  const bool clips = !span && (i[kFlags] & kOverflowClip);
+  const bool hasPagers = !core->active->inputPagers.empty();
+  const bool pagerViewport = hasPagers && core->active->inputPagers.contains(slot);
+  if (!inside && (pagerViewport || (hasPagers && inputPagerPage(core, slot)))) return {};
+  if (!preserve && !inside && onPlane && !span) {
+    const auto& hb = subtreeHitBounds(core, hitBounds, slot);
+    if (hb.bounded && (x < hb.left || y < hb.top || x >= hb.right || y >= hb.bottom)) return {};
+  }
+  const bool clips = !span && (flags & kOverflowClip);
   const int clipAxis = i[kOverflowClipAxis];
   bool visibleChildren = true;
   if (clips) {
@@ -1329,13 +1419,19 @@ HitResult hitWalk(peach_core* core, int slot, double x, double y, const HitProje
   const auto hitAt = [&](int child, double originX, double originY) {
     if (pagerViewport && !inputPageOffset(core, child, originX, originY)) return HitResult{};
     const double shiftX = originX - d[kScrollX], shiftY = originY - d[kScrollY];
-    return hitWalk(core, child, x - shiftX, y - shiftY, preserve ? &projection : nullptr,
+    return hitWalk(core, hitBounds, child, x - shiftX, y - shiftY, preserve ? &projection : nullptr,
         preserve ? shiftX : 0, preserve ? shiftY : 0);
   };
-  if (style.children && visibleChildren && (i[kFlags] & kHoistHost)) {
+  if (style.children && visibleChildren && (flags & kHoistHost)) {
     std::vector<int32_t> scratch;
     const auto children = painterChildOrder(core, slot, scratch);
     for (auto at = children.rbegin(); at != children.rend(); ++at) {
+      const auto p = peach_paint::projectedPlacement(*at);
+      const double localX = x + d[kScrollX], localY = y + d[kScrollY];
+      if (p.clips && (!onPlane || localX < p.left || localY < p.top || localX >= p.right || localY >= p.bottom))
+        continue;
+      const auto hit = hitAt(*at, p.x, p.y);
+      if (hit.slot < 0) continue;
       bool childrenAllowed = true;
       for (int ancestor = ints(core, *at)[kParent]; ancestor >= 0 && ancestor != slot && childrenAllowed;
            ancestor = ints(core, ancestor)[kParent]) {
@@ -1343,12 +1439,6 @@ HitResult hitWalk(peach_core* core, int slot, double x, double y, const HitProje
         childrenAllowed = !ancestorStyle.hidden && ancestorStyle.children;
       }
       if (!childrenAllowed) continue;
-      const auto p = peach_paint::projectedPlacement(*at);
-      const double localX = x + d[kScrollX], localY = y + d[kScrollY];
-      if (p.clips && (!onPlane || localX < p.left || localY < p.top || localX >= p.right || localY >= p.bottom))
-        continue;
-      const auto hit = hitAt(*at, p.x, p.y);
-      if (hit.slot < 0) continue;
       if (!preserve) return {hit.slot, depth};
       if (took.slot < 0 || hit.depth > took.depth + depthEpsilon) took = hit;
     }
@@ -1385,6 +1475,13 @@ HitResult hitWalk(peach_core* core, int slot, double x, double y, const HitProje
   const int target = textTarget(core, slot, x, y);
   return {target >= 0 ? target : slot, depth};
 }
+HitResult hitWalk(peach_core* core, int slot, double x, double y) {
+  auto& hitBounds = gHitBounds[core];
+  const size_t cap = static_cast<size_t>(capacity(core));
+  if (hitBounds.size() < cap) hitBounds.resize(cap);
+  return hitWalk(core, hitBounds, slot, x, y);
+}
+
 int inputHit(void* user, int root, double x, double y) {
   if (!peach::input::point_in_parent(root, x, y)) return -1;
   auto* core = static_cast<peach_core*>(user);
@@ -2075,6 +2172,7 @@ extern "C" peach_status peach_leaf_invalidate(peach_core* core, peach_node node)
 }
 extern "C" void peach_core_destroy(peach_core* core) {
   if (!core || core != owner) return;
+  gHitBounds.erase(core);
   peach_layout_set_host_measure(nullptr, nullptr);
   while (!core->surfaces.empty()) peach_surface_destroy(core, core->surfaces.begin()->first);
   core->table.reset();
@@ -2303,7 +2401,7 @@ static peach_status setStyle(peach_txn* txn, peach_node node, const uint8_t* rec
   }
   if (snapshot) {
     const auto pending = txn->styleSnapshots.find(node);
-    const auto& previous = pending == txn->styleSnapshots.end() ? txn->core->cold[slot].authoredStyle : pending->second;
+    const auto& previous = pending == txn->styleSnapshots.end() ? txn->core->cold[slot].authoredStyle() : pending->second;
     if (peach_style_store::matchesStyleSnapshot(previous, record, len)) return PEACH_OK;
     std::vector<peach_style_entry> next(len / sizeof(peach_style_entry));
     if (len) std::memcpy(next.data(), record, len);
@@ -2449,8 +2547,10 @@ extern "C" peach_status peach_txn_commit(peach_txn* txn) {
     layersDetachForRetirement(core, root);
   }
   for (auto& [node, entries] : txn->styleSnapshots)
-    if (const int slot = slotOf(core, node); slot >= 0)
-      core->cold[slot].authoredStyle = std::move(entries);
+    if (const int slot = slotOf(core, node); slot >= 0) {
+      if (!entries.empty() || core->cold[slot].rare)
+        core->cold[slot].ensureRare().authoredStyle = std::move(entries);
+    }
 #ifndef PEACH_NO_CSS_CASCADE
   {
     const CorePhaseScope cssPhase(core, CorePhase::Css);
@@ -3916,7 +4016,9 @@ class ClosureCssHost final : public ClosureDomHost<CssHost> {
     ++core_->active->mountAppearanceGeneration;
     layersAppearanceChanged(core_, slot);
   }
-  void hitSlopChanged(int, const std::array<double, 4>&) override {}
+  void hitSlopChanged(int slot, const std::array<double, 4>&) override {
+    invalidateHitBounds(core_, slot);
+  }
   void textFieldMetricsChanged(int slot) override {
     peach_layout_mark_dirty(slot);
     markLayoutPaint(core_, slot);
@@ -3945,14 +4047,15 @@ class ClosureCssHost final : public ClosureDomHost<CssHost> {
                      const uint32_t* outputs, uint32_t count) override {
     const auto presenter = core_->propertyMotionPresenter;
     // a value motion owns the node's layer animations.
-    if (!presenter || (kernel && !core_->cold[slot].motions.empty())) return false;
+    if (!presenter || (kernel && core_->cold[slot].hasMotions())) return false;
     return presenter(core_->propertyMotionPresenterUser, handle(slot), property, kernel, outputs, count);
   }
   void setVector(int slot, std::span<const double> resolved) override {
-    auto& content = core_->cold[slot];
+    const auto& cur = core_->cold[slot].vector();
     const size_t bytes = resolved.size_bytes();
-    if (content.vector.size() == bytes && (!bytes || std::memcmp(content.vector.data(), resolved.data(), bytes) == 0))
+    if (cur.size() == bytes && (!bytes || std::memcmp(cur.data(), resolved.data(), bytes) == 0))
       return;
+    auto& content = core_->cold[slot].ensureRare();
     content.vector.resize(bytes);
     if (bytes) std::memcpy(content.vector.data(), resolved.data(), bytes);
     ++content.vectorRevision;

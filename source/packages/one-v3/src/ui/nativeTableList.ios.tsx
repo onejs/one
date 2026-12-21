@@ -444,7 +444,7 @@ export function NativeTableList<T>({
   }, [scrollOffsetY])
 
   const itemKeys = useMemo(
-    () => items.map((item, index) => itemKey(item, index)),
+    () => items.map((item, index) => String(itemKey(item, index))),
     [items, itemKey],
   )
   const itemSelectable = useMemo(() => {

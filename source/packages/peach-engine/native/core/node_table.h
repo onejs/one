@@ -240,7 +240,7 @@ class Table {
   void setParent(peach_node node, peach_node parent);
   std::vector<peach_node> orphanedNodes();
   double ancestorFrameRevision(peach_node node);
-  bool canInsert(peach_node parent, peach_node child);
+  bool within(peach_node node, peach_node ancestor);
   int editChildren(peach_node parent, peach_node child, peach_node before, int op);
   std::array<double, 12> clocks{0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0};
   double treeChangedAt = -INFINITY;

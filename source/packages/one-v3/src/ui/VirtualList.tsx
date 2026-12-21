@@ -319,7 +319,10 @@ function BrowserList<T>({
   const footerRef = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const [revision, resized] = useReducer((value: number) => value + 1, 0)
-  const itemKeys = useMemo(() => items.map(itemKey), [items, itemKey])
+  const itemKeys = useMemo(
+    () => items.map((item, index) => String(itemKey(item, index))),
+    [items, itemKey],
+  )
   const [previousModel, setModel] = useState<ListModel>(() => ({
     keys: itemKeys,
     revision: 0,

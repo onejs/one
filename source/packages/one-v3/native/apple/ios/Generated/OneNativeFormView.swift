@@ -13,16 +13,17 @@ private struct FormContent: View {
   @ObservedObject var model: FormModel
   @ObservedObject var children: OneNativeChildren
   @ObservedObject var style: OneNativeContainerStyle
-  @ObservedObject var environment: OneNativeEnvironmentModel
+  let environment: OneNativeEnvironmentModel
   let standalone: Bool
 
   var body: some View {
-    OneNativeEnvironment(model: environment, content: Form(content: {
+    Form(content: {
       ForEach(children.items) { child in child.content }
     })
     .oneNativeAccessibility(model.accessibility, containsChildren: true)
     .oneNativeSlotScrollTracking()
-    .oneNativeContainerStyle(style))
+    .oneNativeContainerStyle(style)
+    .modifier(OneNativeEnvironment(model: environment))
     .oneNativeMeasureScrollContent(standalone && model.sizing == "content", model.onHeight)
   }
 }

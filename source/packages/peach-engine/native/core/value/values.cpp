@@ -1201,12 +1201,12 @@ peach_status valueBindMotion(ValuesHost& host, peach_node node, peach_motion_pro
   auto* value = slot(host, id);
   if (!value) return PEACH_E_STALE_HANDLE;
   if (current(*value).kind != PEACH_VALUE_NUMBER || (value->kernel && value->outputCount != motionOutputs(property))) return PEACH_E_SCHEMA;
-  if (!host.motions(host.resolve(node))) return PEACH_E_STALE_HANDLE;
+  if (host.resolve(node) < 0) return PEACH_E_STALE_HANDLE;
   const auto status = bind(host, node, motionField | uint32_t(property), 0, id);
   if (status != PEACH_OK) return status;
   Motion motion; motion.value = id; motion.property = property;
   present(host, node, motion);
-  auto* motions = host.motions(host.resolve(node));
+  auto* motions = host.motions(host.resolve(node), true);
   if (!motions) return PEACH_E_STALE_HANDLE;
   motions->push_back(motion);
   return PEACH_OK;
@@ -1256,7 +1256,7 @@ peach_status valueLegacyMotion(ValuesHost& host, peach_node node, peach_node scr
     peach_motion_property property, const peach_kernel* kernel, const uint32_t* outputs, uint32_t count, bool legacy) {
   if (!kernel || !outputs || property < PEACH_MOTION_TRANSLATE_X || property > PEACH_MOTION_SHADOW_COLOR ||
       count != (property >= PEACH_MOTION_BACKGROUND_COLOR ? 4u : 1u) || host.inTransaction()) return PEACH_E_INVALID;
-  if (!host.motions(host.resolve(node)) || (scroll && host.resolve(scroll) < 0)) return PEACH_E_STALE_HANDLE;
+  if (host.resolve(node) < 0 || (scroll && host.resolve(scroll) < 0)) return PEACH_E_STALE_HANDLE;
   if (scroll && host.kind(host.resolve(scroll)) != PEACH_NODE_SCROLL) return PEACH_E_INVALID;
   peach_value_data initial{}; peach_value id = 0;
   auto status = valueCreate(host, &initial, &id);
@@ -1269,7 +1269,7 @@ peach_status valueLegacyMotion(ValuesHost& host, peach_node node, peach_node scr
     if (status == PEACH_OK) {
       Motion motion; motion.value = id; motion.owned = true; motion.property = property; motion.scroll = scroll; motion.horizontal = horizontal; motion.legacy = legacy;
       present(host, node, motion);
-      if (auto* motions = host.motions(host.resolve(node))) {
+      if (auto* motions = host.motions(host.resolve(node), true)) {
         motions->push_back(motion);
         return valueFlush(host);
       }
@@ -1282,15 +1282,18 @@ peach_status valueLegacyMotion(ValuesHost& host, peach_node node, peach_node scr
 peach_status valueCancelMotion(ValuesHost& host, peach_node node, peach_motion_property property) {
   if (property < PEACH_MOTION_TRANSLATE_X || property > PEACH_MOTION_SHADOW_COLOR) return PEACH_E_INVALID;
   if (host.inTransaction()) return PEACH_E_STATE;
-  auto* motions = host.motions(host.resolve(node));
-  if (!motions) return PEACH_E_STALE_HANDLE;
-  auto found = std::find_if(motions->begin(), motions->end(), [property](const Motion& motion) { return motion.property == property; });
-  if (found != motions->end()) {
-    const auto status = sample(host, found->value, now(host), ++host.values.visit);
-    if (status != PEACH_OK) return status;
-    const auto flushed = valueFlush(host);
-    if (flushed != PEACH_OK) return flushed;
-    valueUnbind(host, node, motionField | uint32_t(property), false);
+  const int target = host.resolve(node);
+  if (target < 0) return PEACH_E_STALE_HANDLE;
+  auto* motions = host.motions(target);
+  if (motions) {
+    auto found = std::find_if(motions->begin(), motions->end(), [property](const Motion& motion) { return motion.property == property; });
+    if (found != motions->end()) {
+      const auto status = sample(host, found->value, now(host), ++host.values.visit);
+      if (status != PEACH_OK) return status;
+      const auto flushed = valueFlush(host);
+      if (flushed != PEACH_OK) return flushed;
+      valueUnbind(host, node, motionField | uint32_t(property), false);
+    }
   }
   host.wake(host.activeSurface());
   return PEACH_OK;

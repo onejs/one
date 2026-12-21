@@ -71,7 +71,7 @@ void present(peach_core* core, int slot, double originX, double originY) {
     text.font_size = cold.fontSize;
     items.push_back(text);
   }
-  if (core->table->slot(slot).kind == PEACH_NODE_VECTOR && !core->cold[slot].vector.empty()) items.push_back(item(PEACH_LIGHT_VECTOR));
+  if (core->table->slot(slot).kind == PEACH_NODE_VECTOR && !core->cold[slot].vector().empty()) items.push_back(item(PEACH_LIGHT_VECTOR));
   if (polylineRead(core, slot).count) items.push_back(item(PEACH_LIGHT_POLYLINE));
   ImageDraw draw;
   if (imageDraw(core, slot, draw)) {

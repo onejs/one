@@ -20,7 +20,7 @@ class ClosureAccessibilityHost final : public ClosureDomHost<AccessibilityHost> 
   explicit ClosureAccessibilityHost(peach_core* core) : ClosureDomHost(core) {}
 
   peach_core* core() const override { return core_; }
-  const std::vector<uint8_t>& accessibility(int slot) const override { return core_->cold[slot].accessibility; }
+  const std::vector<uint8_t>& accessibility(int slot) const override { return core_->cold[slot].accessibility(); }
   bool paragraph(int slot, std::string_view& text) const override {
     const auto* record = textRecord(core_, slot);
     if (!record) return false;
@@ -43,10 +43,11 @@ int resolve(peach_core* core, peach_node node) {
 }  // namespace
 
 void peach_core_impl::accessibilityApply(peach_core* core, int slot, const uint8_t* bytes, size_t length) {
-  auto& node = core->cold[slot];
-  if (node.accessibility.size() == length && std::equal(node.accessibility.begin(), node.accessibility.end(), bytes)) return;
-  node.accessibility.assign(bytes, bytes + length);
-  ++node.accessibilityRevision;
+  const auto& cur = core->cold[slot].accessibility();
+  if (cur.size() == length && std::equal(cur.begin(), cur.end(), bytes)) return;
+  auto& rare = core->cold[slot].ensureRare();
+  rare.accessibility.assign(bytes, bytes + length);
+  ++rare.accessibilityRevision;
   layersChanged(core, slot);
 }
 extern "C" peach_status peach_txn_set_accessibility(peach_txn* txn, peach_node node, const void* record, size_t len) {

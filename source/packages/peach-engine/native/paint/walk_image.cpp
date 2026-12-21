@@ -876,8 +876,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
         textLayer = &layer;
     } else if (ink && kind == kKindPicture && pictures[slot].picture &&
                pictures[slot].fontGeneration >= 0) {
-        layer = pictures[slot]
-                        .picture->cullRect()
+        layer = picturePaintBounds(slot, pictures[slot].picture->cullRect(), w, h)
                         .makeOffset(static_cast<float>(x), static_cast<float>(y))
                         .makeOutset(1, 1);
         textLayer = &layer;
@@ -911,13 +910,11 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
             record.painter(record.owner, canvas, x, y);
         } else if (picture) {
             const auto cull = picture->cullRect();
-            const bool stretch = !cull.isEmpty() && peach_style_store::visualResizeMode(slot) ==
-                PEACH_ENUM_resizeMode_stretch;
-            const auto local = stretch ? SkRect::MakeWH(w, h) : cull;
+            const auto local = picturePaintBounds(slot, cull, w, h);
             addInk(walk, local.makeOffset(static_cast<float>(x), static_cast<float>(y)));
             canvas->save();
             canvas->translate(static_cast<float>(x), static_cast<float>(y));
-            if (stretch) canvas->concat(SkMatrix::RectToRect(cull, local));
+            if (local != cull) canvas->concat(SkMatrix::RectToRect(cull, local));
             peach_replay::observe(canvas, slot, "direct-picture", picture);
             if (wireframe) {
                 peach_image_paint::drawPictureContours(canvas, peach_wireframe::state().surface,

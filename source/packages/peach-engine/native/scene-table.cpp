@@ -31,8 +31,20 @@ extern "C" int peach_scene_flags_write(int slot, int kind, int value, int on);
 
 namespace peach_paint {
 namespace {
+std::vector<uint32_t> cssStackingMemberPos;
+
 void leaveCssHost(int32_t slot, int32_t host) {
-    std::erase(cssStackingMembers[host], slot);
+    if (static_cast<size_t>(slot) < cssStackingMemberPos.size()) {
+        if (const uint32_t entry = cssStackingMemberPos[slot]; entry != 0) {
+            auto& list = cssStackingMembers[host];
+            const size_t idx = entry - 1;
+            const int32_t last = list.back();
+            list[idx] = last;
+            cssStackingMemberPos[last] = entry;
+            list.pop_back();
+            cssStackingMemberPos[slot] = 0;
+        }
+    }
     syncHoistFlags(host);
     peach_scene_child_order_changed(host);
 }
@@ -51,6 +63,8 @@ bool setCssPaintParent(int32_t slot, CssPaintParent next) {
     if (next.host >= 0) {
         const auto size = static_cast<size_t>(next.host) + 1;
         if (cssStackingMembers.size() < size) cssStackingMembers.resize(size);
+        if (cssStackingMemberPos.size() <= static_cast<size_t>(slot)) cssStackingMemberPos.resize(static_cast<size_t>(slot) + 1);
+        cssStackingMemberPos[slot] = static_cast<uint32_t>(cssStackingMembers[next.host].size() + 1);
         cssStackingMembers[next.host].push_back(slot);
         syncHoistFlags(next.host);
         peach_scene_child_order_changed(next.host);
@@ -67,6 +81,7 @@ void retireCssPaintParent(int32_t slot) {
     const auto members = std::move(cssStackingMembers[slot]);
     cssStackingMembers[slot].clear();
     for (const int32_t member : members) {
+        if (static_cast<size_t>(member) < cssStackingMemberPos.size()) cssStackingMemberPos[member] = 0;
         cssPaintParents[member] = {};
         syncHoistFlags(member);
         peach_scene_child_order_changed(peach_scene::scene_integers[member * peach_scene::kI32Stride + peach_scene::kParent]);

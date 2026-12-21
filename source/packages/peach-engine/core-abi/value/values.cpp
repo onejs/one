@@ -53,8 +53,11 @@ class ClosureValuesHost final : public ClosureDomHost<ValuesHost> {
     return status;
   }
   int capacity() const override { return peach_core_impl::capacity(core_); }
-  std::vector<Motion>* motions(int slot) override {
-    return slot >= 0 && size_t(slot) < core_->cold.size() ? &core_->cold[slot].motions : nullptr;
+  std::vector<Motion>* motions(int slot, bool create = false) override {
+    if (slot < 0 || size_t(slot) >= core_->cold.size()) return nullptr;
+    auto& cold = core_->cold[slot];
+    if (!cold.rare) return create ? &cold.ensureRare().motions : nullptr;
+    return &cold.rare->motions;
   }
   bool presents(bool legacy) const override {
     return legacy ? core_->motionPresenter != nullptr : core_->propertyMotionPresenter != nullptr;

@@ -1522,8 +1522,6 @@ if (core) {
     .filter(Boolean)
     .join('-')
   const compilerVersion = version.stdout.split('\n')[0] ?? version.stdout
-  const portablePrefixes: [string, string][] = [[builderHome, '<builders>']]
-  if (sdkPath) portablePrefixes.push([sdkPath, '<sdk>'])
   const stored = await coreModule({
     repo,
     output,
@@ -1541,7 +1539,8 @@ if (core) {
       readFileSync(join(sdkPath, 'SDKSettings.json'), 'utf8'),
     ],
     skia: nativeTree ? { source: skia, libraries } : undefined,
-    portablePrefixes,
+    builderHome,
+    sdkPath,
     requests,
     run: runSlot,
   })

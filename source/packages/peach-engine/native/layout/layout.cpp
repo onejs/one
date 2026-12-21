@@ -32,6 +32,7 @@
 #include "atomic_flex.h"
 #include "layout_tree.h"
 #include "../core/input/text_input_runtime.h"
+#include "../core/style/slot_records.h"
 #include "../core/style/text_style.h"
 #include "../core/style/visual_style.h"
 #include "../core/style/peach_core_closure_fields.h"
@@ -1549,6 +1550,8 @@ void queueRoot(int32_t slot, int32_t depth, RootKind kind) {
 void updateBlockDelegate(int32_t slot);
 
 std::vector<int32_t> gDirtyFlexTextContainers;
+std::vector<uint8_t> gFlexTextQueued;
+std::unordered_set<int32_t> gFlexTextContainers;
 void markFlexTextContainerDirty(int32_t slot);
 void resetFlexTextSlot(int32_t slot);
 void syncDirtyFlexTextContainers();
@@ -1792,8 +1795,32 @@ struct SwiftNode {
   int32_t absHostSlot = -1;
   double absHostW = NAN;
   double absHostH = NAN;
+  SwiftNode() { peach_swift::defaultParams(params); }
 };
-std::vector<SwiftNode> gSwift;
+struct SwiftTable {
+  peach_style_store::SlotRecords<SwiftNode> records;
+  static const SwiftNode& empty() {
+    static const SwiftNode kEmpty{};
+    return kEmpty;
+  }
+  size_t size() const { return records.size(); }
+  void resize(size_t count) { records.resize(count); }
+  void erase(int32_t slot) {
+    if (slot >= 0) records.reset(static_cast<size_t>(slot));
+  }
+  const SwiftNode* find(int32_t slot) const {
+    return slot >= 0 ? records.find(static_cast<size_t>(slot)) : nullptr;
+  }
+  SwiftNode* find(int32_t slot) {
+    return slot >= 0 ? records.find(static_cast<size_t>(slot)) : nullptr;
+  }
+  const SwiftNode& read(int32_t slot) const {
+    const auto* node = find(slot);
+    return node ? *node : empty();
+  }
+  SwiftNode& write(int32_t slot) { return records.write(static_cast<size_t>(slot)); }
+};
+SwiftTable gSwift;
 float gSwiftInput[peach_swift::kParamCount];
 std::vector<peach_swift::GridTrack> gSwiftTracksInput;
 std::unordered_set<int32_t> gSwiftNodes;
@@ -1812,8 +1839,9 @@ std::unordered_map<int32_t, peach_swift::Insets> gSwiftRootInsets;
 YGNodeRef rowOwner(YGNodeRef node) {
   YGNodeRef owner = YGNodeGetOwner(node);
   while (owner && YGNodeStyleGetDisplay(owner) == YGDisplayContents) owner = YGNodeGetOwner(owner);
-  return owner && gSwift[slotOf(owner)].kind == peach_swift::kHost &&
-      gSwift[slotOf(owner)].params[peach_swift::kHostRowScale] > 0 ? owner : nullptr;
+  const auto* state = owner ? gSwift.find(slotOf(owner)) : nullptr;
+  return state && state->kind == peach_swift::kHost &&
+      state->params[peach_swift::kHostRowScale] > 0 ? owner : nullptr;
 }
 
 // whether a leaf takes its proposal's width, which the kit's flex emulation of
@@ -1825,7 +1853,7 @@ bool fillsWidth(YGNodeRef node) {
   if (minimum.unit == YGUnitPercent && minimum.value == 100) return true;
   if (YGNodeStyleGetAlignSelf(node) != YGAlignStretch) return false;
   for (YGNodeRef parent = YGNodeGetOwner(node); parent != nullptr; parent = YGNodeGetOwner(parent)) {
-    const uint8_t kind = gSwift[slotOf(parent)].kind;
+    const uint8_t kind = gSwift.read(slotOf(parent)).kind;
     if (kind != peach_swift::kZStack)
       return kind != peach_swift::kHStack && kind != peach_swift::kGridRow;
   }
@@ -1853,7 +1881,7 @@ bool fillsHeight(YGNodeRef node) {
   if (facebook::yoga::resolveRef(node)->resolveFlexGrow() > 0) return true;
   if (YGNodeStyleGetAlignSelf(node) != YGAlignStretch) return false;
   for (YGNodeRef parent = YGNodeGetOwner(node); parent != nullptr; parent = YGNodeGetOwner(parent)) {
-    const uint8_t kind = gSwift[slotOf(parent)].kind;
+    const uint8_t kind = gSwift.read(slotOf(parent)).kind;
     if (kind != peach_swift::kZStack)
       return kind == peach_swift::kHStack || kind == peach_swift::kGridRow;
   }
@@ -1949,20 +1977,21 @@ class YogaSwiftTree final : public peach_swift::Tree {
     return {device.width, device.scale, device.safe_left, device.safe_right, inOpenDuoSheet};
   }
   uint8_t kind(int32_t slot) override {
-    const uint8_t kind = gSwift[slot].kind;
+    const uint8_t kind = gSwift.read(slot).kind;
     return kind == peach_swift::kNone ? peach_swift::kLeaf : kind;
   }
-  const float* params(int32_t slot) override { return gSwift[slot].params; }
-  peach_swift::Size fixedFrame(int32_t slot) override { return gSwift[slot].frame; }
-  const peach_swift::Padding& padding(int32_t slot) override { return gSwift[slot].padding; }
+  const float* params(int32_t slot) override { return gSwift.read(slot).params; }
+  peach_swift::Size fixedFrame(int32_t slot) override { return gSwift.read(slot).frame; }
+  const peach_swift::Padding& padding(int32_t slot) override { return gSwift.read(slot).padding; }
   const peach_swift::GridTrack* gridTracks(int32_t slot, int32_t& count) override {
-    count = static_cast<int32_t>(gSwift[slot].tracks.size());
-    return gSwift[slot].tracks.data();
+    const auto& tracks = gSwift.read(slot).tracks;
+    count = static_cast<int32_t>(tracks.size());
+    return tracks.data();
   }
-  void gridTrackCount(int32_t slot, int32_t count) override { gSwift[slot].trackCount = count; }
+  void gridTrackCount(int32_t slot, int32_t count) override { gSwift.write(slot).trackCount = count; }
   // the candidates swiftui leaves out stay mounted for measuring but never draw or take a touch
   void selectChild(int32_t slot, int32_t index) override {
-    gSwift[slot].selection = index;
+    gSwift.write(slot).selection = index;
     for (int32_t at = 0, candidate = 0, count = childCount(slot); at < count; ++at) {
       const int32_t node = child(slot, at);
       if (kind(node) == peach_swift::kBackground) continue;
@@ -1977,7 +2006,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
   double gridAvailable(int32_t slot, bool horizontal, double available, bool placing) override {
     const YGNodeRef owner = YGNodeGetOwner(gNodes[slot]);
     // a swift layout parent has already inset its proposal.
-    if (!owner || gSwift[slotOf(owner)].kind != peach_swift::kNone) return available;
+    if (!owner || gSwift.read(slotOf(owner)).kind != peach_swift::kNone) return available;
     if (placing) return horizontal ? YGNodeLayoutGetHeight(owner) : YGNodeLayoutGetWidth(owner);
     const YGEdge a = horizontal ? YGEdgeTop : YGEdgeLeft;
     const YGEdge b = horizontal ? YGEdgeBottom : YGEdgeRight;
@@ -1988,11 +2017,12 @@ class YogaSwiftTree final : public peach_swift::Tree {
   int32_t child(int32_t slot, int32_t index) override { return lists(slot).flow[index]; }
   peach_swift::Size measureLeaf(int32_t slot, peach_swift::Proposal proposal) override {
     YGNodeRef node = gNodes[slot];
-    if (isText(slot) && gSwift[slot].params[peach_swift::kSpaceKind] == 1)
+    const float spaceKind = gSwift.read(slot).params[peach_swift::kSpaceKind];
+    if (isText(slot) && spaceKind == 1)
       return swiftText(slot, proposal);
     // fixed symbol frames keep double precision through swiftui layout so list
     // rows ceil to the same device pixel as iOS
-    if (gSwift[slot].params[peach_swift::kSpaceKind] == 2 && !rowOwner(node)) {
+    if (spaceKind == 2 && !rowOwner(node)) {
       const auto& facts = peach_paint::styleFacts(slot);
       const auto* width = facts.key(peach_paint::paintField("sfSymbolWidth"));
       const auto* height = facts.key(peach_paint::paintField("sfSymbolHeight"));
@@ -2069,7 +2099,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
     return result;
   }
   peach_swift::TextSpacing hostTextSpacing(int32_t slot, bool bottom) override {
-    const auto& spacing = gSwift[slot].textSpacing;
+    const auto& spacing = gSwift.read(slot).textSpacing;
     if (!std::isnan(bottom ? spacing.bottom : spacing.top)) return spacing;
     const auto hasPad = [](YGNodeRef node, YGEdge edge) {
       const YGValue v = YGNodeStyleGetPadding(node, edge);
@@ -2103,7 +2133,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
     }
     return {};
   }
-  peach_swift::Cache& cache(int32_t slot) override { return gSwift[slot].cache; }
+  peach_swift::Cache& cache(int32_t slot) override { return gSwift.write(slot).cache; }
   double placementScale(int32_t slot) override {
     return gBindings[slot].rules ? 0 : gBindings[slot].scale;
   }
@@ -2113,11 +2143,11 @@ class YogaSwiftTree final : public peach_swift::Tree {
     if (!node || node->isDirty() || node->getLayout().zeroedForDisplayNone) return false;
     const auto& absChildren = lists(slot).absolute;
     if (absChildren.empty()) return true;
-    const auto& placed = gSwift[slot].cache.placed;
+    const auto& placed = gSwift.read(slot).cache.placed;
     if (!placed.valid) return false;
     for (const int32_t absolute : absChildren) {
       auto* abs = facebook::yoga::resolveRef(gNodes[absolute]);
-      const auto& absState = gSwift[absolute];
+      const auto& absState = gSwift.read(absolute);
       if (!abs || abs->isDirty() || abs->getLayout().zeroedForDisplayNone ||
           absState.absHostSlot != slot ||
           absState.absHostW != placed.size.width || absState.absHostH != placed.size.height) {
@@ -2145,7 +2175,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
     }
     if (peach_swift::hostLaysOutChildren(kind(slot))) {
       const auto sameNum = [](double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); };
-      auto& placed = gSwift[slot].cache.placed;
+      auto& placed = gSwift.write(slot).cache.placed;
       if (canSkipCleanPlacement(slot) && placed.valid &&
           sameNum(placed.size.width, size.width) && sameNum(placed.size.height, size.height) &&
           sameNum(placed.proposal.width, proposal.width) && sameNum(placed.proposal.height, proposal.height)) {
@@ -2178,7 +2208,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
     for (const int32_t absolute : lists(slot).absolute) {
       YGNodeRef absNode = gNodes[absolute];
       auto* child = facebook::yoga::resolveRef(absNode);
-      auto& absState = gSwift[absolute];
+      auto& absState = gSwift.write(absolute);
       if (!gSwiftTextPlacements && !child->isDirty() &&
           !child->getLayout().zeroedForDisplayNone &&
           absState.absHostSlot == slot &&
@@ -2225,7 +2255,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
     child->setOwner(root);
     root->setDirty(true);
     YGNodeCalculateLayout(rowRoot_, yogaLength(proposal.width), height, YGDirectionLTR);
-    const double scale = gSwift[slotOf(row)].params[peach_swift::kHostRowScale];
+    const double scale = gSwift.read(slotOf(row)).params[peach_swift::kHostRowScale];
     const double pixel = 1 / scale;
     const double fitted = peach_swift_height::fittedYogaHeight(
         peach_core_txn::sceneNodeTable()->handle(slotOf(node)), pixel) +
@@ -2337,7 +2367,7 @@ bool hasMatchedRNContentHeight(int32_t slot) {
     const auto childSlot = slotOf(child);
     if (YGNodeStyleGetDisplay(child) == YGDisplayNone ||
         YGNodeStyleGetPositionType(child) == YGPositionTypeAbsolute ||
-        gSwift[childSlot].kind == peach_swift::kHost)
+        gSwift.read(childSlot).kind == peach_swift::kHost)
       continue;
     if (layoutStyleFlag(childSlot, field("_swiftUIRNHostMatchesVertical")) ||
         hasMatchedRNContentHeight(childSlot))
@@ -2350,15 +2380,16 @@ YGSize swiftMeasure(int32_t slot, float width, YGMeasureMode widthMode, float he
                     YGMeasureMode heightMode) {
   YogaSwiftTree tree;
   // a size-matched rn host is a yoga-measured child of the expo shadow tree
-  if (gSwift[slot].kind == peach_swift::kHost) {
-    const float matching = gSwift[slot].params[peach_swift::kHostMatchContents];
+  const auto& swift = gSwift.read(slot);
+  if (swift.kind == peach_swift::kHost) {
+    const float matching = swift.params[peach_swift::kHostMatchContents];
     const bool one = std::isnan(matching);
     const int axes = one ? 0 : static_cast<int>(matching);
     const double hostWidth = widthMode == YGMeasureModeUndefined ? 0 : width;
     peach_swift::Size size = peach_swift::sizeThatFits(tree, slot,
         {axes & 1 ? NAN : hostWidth,
          one || (axes & 2) ? NAN : yogaProposal(height, heightMode)});
-    const double rowScale = gSwift[slot].params[peach_swift::kHostRowScale];
+    const double rowScale = swift.params[peach_swift::kHostRowScale];
     if (rowScale > 0) {
       const double pixel = 1 / rowScale;
       size.height = pixel * std::ceil(size.height / pixel);
@@ -2378,10 +2409,13 @@ YGSize swiftMeasure(int32_t slot, float width, YGMeasureMode widthMode, float he
 void clearSwiftCaches(const std::vector<facebook::yoga::Node*>& children) {
   for (facebook::yoga::Node* child : children) {
     if (!child->isDirty() && !child->getLayout().zeroedForDisplayNone) continue;
-    auto& state = gSwift[slotOf(child)];
-    state.cache.clear();
-    state.absHostSlot = -1;
-    if (!peach_swift::hostLaysOutChildren(state.kind)) {
+    uint8_t kind = peach_swift::kNone;
+    if (auto* state = gSwift.find(slotOf(child))) {
+      state->cache.clear();
+      state->absHostSlot = -1;
+      kind = state->kind;
+    }
+    if (!peach_swift::hostLaysOutChildren(kind)) {
       clearSwiftCaches(child->getChildren());
     }
   }
@@ -2472,10 +2506,14 @@ std::unordered_set<int32_t> gOutsideMarkers;
 std::unordered_set<int32_t> gSingleLinePlaceholders;
 uint32_t gBlockStamp = 0;
 uint32_t gActiveBlockStyleStamp = 0;
+void releaseLargeBlockCache();
 struct BlockStyleScope {
   explicit BlockStyleScope(bool reuse = true)
       : previous(std::exchange(gActiveBlockStyleStamp, reuse ? ++gBlockStamp : 0)) {}
-  ~BlockStyleScope() { gActiveBlockStyleStamp = previous; }
+  ~BlockStyleScope() {
+    gActiveBlockStyleStamp = previous;
+    if (!previous) releaseLargeBlockCache();
+  }
   uint32_t previous;
 };
 uint64_t gBlockPass = 0;
@@ -2509,6 +2547,13 @@ struct BlockCache {
   size_t nextWidth = 0, nextSize = 0, nextGrid = 0;
 };
 std::vector<std::unique_ptr<BlockCache>> gBlockCache;
+std::atomic<uint32_t> gBlockCacheCount{0};
+
+void releaseLargeBlockCache() {
+  if (gBlockCacheCount.load(std::memory_order_relaxed) <= 256) return;
+  for (auto& entry : gBlockCache) entry.reset();
+  gBlockCacheCount.store(0, std::memory_order_relaxed);
+}
 
 struct BlockLeafProbe {
   float width, height;
@@ -2571,7 +2616,10 @@ bool canScopeTextBlock(YGNodeConstRef ref) {
 
 BlockCache& blockCache(int32_t slot) {
   auto& entry = gBlockCache[slot];
-  if (!entry) entry = std::make_unique<BlockCache>();
+  if (!entry) {
+    entry = std::make_unique<BlockCache>();
+    gBlockCacheCount.fetch_add(1, std::memory_order_relaxed);
+  }
   if (entry->pass != gBlockPass) {
     entry->pass = gBlockPass;
     entry->widths.clear();
@@ -2636,6 +2684,12 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
  public:
   explicit YogaBlockTree(bool placing) : placing_(placing), stamp_(gActiveBlockStyleStamp ? gActiveBlockStyleStamp : ++gBlockStamp) {}
   bool placing() const override { return placing_; }
+  bool skipInMeasure(int32_t slot) const override {
+    if (placing_) return false;
+    const YGNodeRef node = gNodes[slot];
+    return YGNodeStyleGetPositionType(node) == YGPositionTypeAbsolute &&
+        YGNodeStyleGetDisplay(node) != YGDisplayContents;
+  }
   bool rightToLeft(int32_t slot) override { return peach_layout::rightToLeft(slot); }
   int32_t childCount(int32_t slot) override {
     return static_cast<int32_t>(sourceChildren(slot).size());
@@ -2864,8 +2918,9 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
     const auto previous = gAbsolutePlacements.find(slot);
     if (previous == gAbsolutePlacements.end()) return false;
     const auto node = gNodes[slot];
+    const uint8_t dirtyFlags = kFresh | kForced | (peach_layout::isCssFlexContainer(slot) ? kPendingReadback : 0);
     if (retainsAbsolutePlacement(slot) &&
-        !(gFlags[slot] & (kFresh | kForced)) && !YGNodeIsDirty(node) &&
+        !(gFlags[slot] & dirtyFlags) && !YGNodeIsDirty(node) &&
         previous->second.parent == YGNodeGetOwner(node) &&
         previous->second.frame == absoluteFrame(node) &&
         previous->second.rtl == rightToLeft(slot) && previous->second.inputs == inputs) return true;
@@ -3004,7 +3059,8 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
     if (!gSwiftNodes.empty()) return false;
 #endif
     return placing_ && (gFlags[slot] & kCssLayout) &&
-        (gBlock[slot] == kDisplayBlock || gReplacedSizes.contains(slot)) &&
+        (gBlock[slot] == kDisplayBlock || gReplacedSizes.contains(slot) ||
+         (peach_layout::isCssFlexContainer(slot) && !YGNodeHasMeasureFunc(gNodes[slot]))) &&
         gViewportFixed.empty() && gPortals.empty();
   }
 
@@ -3691,9 +3747,23 @@ bool hasFlexTextChild(YGNodeRef parent) {
 }
 
 void pushDirtyFlexTextContainer(int32_t container) {
-  for (int32_t s : gDirtyFlexTextContainers)
-    if (s == container) return;
+  if (container < 0 || static_cast<size_t>(container) >= gFlexTextQueued.size() || gFlexTextQueued[container]) return;
+  gFlexTextQueued[container] = 1;
   gDirtyFlexTextContainers.push_back(container);
+}
+
+void noteFlexTextContainerFor(YGNodeRef node) {
+  auto* at = node;
+  while (at && YGNodeStyleGetDisplay(at) == YGDisplayContents) at = YGNodeGetOwner(at);
+  if (at) gFlexTextContainers.insert(slotOf(at));
+}
+
+bool nodeHasFlexTextState(YGNodeRef node) {
+  const auto display = YGNodeStyleGetDisplay(node);
+  if (display == YGDisplayNone) return false;
+  if (display == YGDisplayContents) return hasFlexTextChild(node);
+  const auto* yoga = facebook::yoga::resolveRef(node);
+  return yoga->isOmittedFromLayout() || yoga->externalLayout() == flexTextExternalLayout();
 }
 
 void collectFlexTextRunWalk(YGNodeRef parent, int32_t rep, std::vector<peach_block::InlineItem>& items,
@@ -3855,6 +3925,9 @@ bool setFlexTextState(int32_t slot, bool omitted, const facebook::yoga::Node::Ex
     changed = true;
   }
   if (changed) yoga->markDirtyAndPropagate();
+  if (yoga->isOmittedFromLayout() || yoga->externalLayout() == flexTextExternalLayout()) {
+    if (auto* flow = blockFlowOwner(gNodes[slot])) gFlexTextContainers.insert(slotOf(flow));
+  }
   return changed;
 }
 
@@ -3875,7 +3948,7 @@ void markFlexTextContainerDirty(int32_t slot) {
   while (at && YGNodeStyleGetDisplay(at) == YGDisplayContents) at = YGNodeGetOwner(at);
   if (!at) return;
   const int32_t container = slotOf(at);
-  if (peach_layout::isCssFlexContainer(container) || hasFlexTextChild(at))
+  if (peach_layout::isCssFlexContainer(container) || gFlexTextContainers.contains(container))
     pushDirtyFlexTextContainer(container);
 }
 
@@ -3902,6 +3975,7 @@ void syncFlexTextContainer(int32_t container) {
   if (!peach_layout::holdsNode(container) || !gInlineEngine) return;
   if (!peach_layout::isCssFlexContainer(container)) {
     resetFlexTextChildren(gNodes[container]);
+    gFlexTextContainers.erase(container);
     return;
   }
   std::vector<int32_t> members;
@@ -3939,6 +4013,7 @@ void syncFlexTextContainer(int32_t container) {
     }
     start = stop;
   }
+  if (runEnds.empty()) gFlexTextContainers.erase(container);
   if (containerDirty) facebook::yoga::resolveRef(gNodes[container])->markDirtyAndPropagate();
 }
 
@@ -3946,7 +4021,12 @@ void syncDirtyFlexTextContainers() {
   if (gDirtyFlexTextContainers.empty()) return;
   std::vector<int32_t> pending;
   pending.swap(gDirtyFlexTextContainers);
-  for (int32_t container : pending) syncFlexTextContainer(container);
+  for (int32_t container : pending) {
+    if (container < 0 || static_cast<size_t>(container) >= gFlexTextQueued.size() || !gFlexTextQueued[container])
+      continue;
+    gFlexTextQueued[container] = 0;
+    syncFlexTextContainer(container);
+  }
 }
 
 YGSize measureBlockNode(YGNodeConstRef node, float width, YGMeasureMode widthMode,
@@ -3989,7 +4069,7 @@ void updateBlockDelegate(int32_t slot) {
         (peach_paint::nodeFacts(slot).flags & peach_paint::kNodeTextInput)) &&
       !(css && gReplacedSizes.contains(slot));
 #ifndef PEACH_NO_SWIFT_LAYOUT
-  enabled = enabled && gSwift[slot].kind == peach_swift::kNone;
+  enabled = enabled && gSwift.read(slot).kind == peach_swift::kNone;
 #endif
   const auto* next = enabled ? (css ? &cssBlock : &block) : nullptr;
   if (node->externalLayout() != next) {
@@ -4014,14 +4094,14 @@ void hideSwiftRoots(YGNodeRef root, bool keepRoot) {
     const int32_t slot = slotOf(node);
     if (!gLayoutRoots[slot].count || YGNodeStyleGetDisplay(node) == YGDisplayNone) continue;
     const auto* owner = YGNodeGetOwner(node);
-    if ((depth || !keepRoot) && gSwift[slot].kind != peach_swift::kNone &&
-        (!owner || gSwift[slotOf(owner)].kind == peach_swift::kNone ||
-         peach_swift::hostLaysOutChildren(gSwift[slotOf(owner)].kind))) {
+    auto* state = gSwift.find(slot);
+    const uint8_t ownerKind = owner ? gSwift.read(slotOf(owner)).kind : peach_swift::kNone;
+    if ((depth || !keepRoot) && state && state->kind != peach_swift::kNone &&
+        (ownerKind == peach_swift::kNone || peach_swift::hostLaysOutChildren(ownerKind))) {
       auto* yoga = facebook::yoga::resolveRef(node);
-      auto& state = gSwift[slot];
       if (yoga->isDirty() || yoga->getLayout().zeroedForDisplayNone) {
-        state.cache.clear();
-        if (!peach_swift::hostLaysOutChildren(state.kind)) clearSwiftCaches(yoga->getChildren());
+        state->cache.clear();
+        if (!peach_swift::hostLaysOutChildren(state->kind)) clearSwiftCaches(yoga->getChildren());
         gPlaced[slot] = {};
       }
       gHiddenIndex[slot] = static_cast<int32_t>(gHidden.size());
@@ -4054,31 +4134,33 @@ peach_swift::Insets swiftRootInsets(int32_t slot) {
 
 int32_t swiftWindowRoot(int32_t slot) {
   // a hosted scene keeps its window under a stable, full-size zstack.
-  if (gSwift[slot].kind == peach_swift::kZStack) {
+  if (gSwift.read(slot).kind == peach_swift::kZStack) {
     const auto& children = sourceChildren(slot);
     if (children.size() == 1) slot = slotOf(children.front());
   }
-  return gSwift[slot].kind == peach_swift::kWindowRoot ? slot : -1;
+  return gSwift.read(slot).kind == peach_swift::kWindowRoot ? slot : -1;
 }
 
 bool isSwiftKeyboardRoot(int32_t slot) {
   if (slot < 0 || slot >= int32_t(gSwift.size())) return false;
-  const auto kind = gSwift[slot].kind;
+  const auto& swift = gSwift.read(slot);
+  const auto kind = swift.kind;
   if (kind != peach_swift::kHost && swiftWindowRoot(slot) < 0 &&
-      kind != peach_swift::kUIKitHosting && gSwift[slot].params[peach_swift::kBoundsProposal] != 1)
+      kind != peach_swift::kUIKitHosting && swift.params[peach_swift::kBoundsProposal] != 1)
     return false;
   YGNodeRef node = gNodes[slot];
   YGNodeRef owner = node ? YGNodeGetOwner(node) : nullptr;
-  return !owner || gSwift[slotOf(owner)].kind == 0;
+  return !owner || gSwift.read(slotOf(owner)).kind == 0;
 }
 
 double swiftKeyboardInset(int32_t slot, double height) {
   if (height <= 0 || !isSwiftKeyboardRoot(slot)) return 0;
   auto fn = peach_layout::controllerHooks().swiftKeyboardInset;
   if (!fn) return 0;
-  if (gSwift[slot].kind == peach_swift::kUIKitHosting) {
+  const auto& swift = gSwift.read(slot);
+  if (swift.kind == peach_swift::kUIKitHosting) {
     // a hosting controller owns its safe area even when a sibling contains the editor.
-    const auto ignored = gSwift[slot].params[peach_swift::kIgnoresSafeAreaRegions];
+    const auto ignored = swift.params[peach_swift::kIgnoresSafeAreaRegions];
     if (std::isfinite(ignored) && (static_cast<int>(ignored) & 2)) return 0;
     return fn(slot, height, nullptr);
   }
@@ -4263,7 +4345,7 @@ void placeRoots() {
     placed = {.width = width, .height = height, .unboundedHeight = unboundedHeight,
               .keyboardInset = keyboardInset};
     {
-      if (peach_swift::hostLaysOutChildren(gSwift[slot].kind)) {
+      if (peach_swift::hostLaysOutChildren(gSwift.read(slot).kind)) {
         shapes.push_back(slot);
         continue;
       }
@@ -4507,7 +4589,7 @@ void calculateWithRoots(YGNodeRef root, float width, float height, YGDirection d
     if (origin.swiftParent >= 0 && YGNodeStyleGetPositionType(node) != YGPositionTypeAbsolute) {
       const auto parent = YGNodeGetOwner(node);
       if (parent && slotOf(parent) == origin.swiftParent) {
-        const auto kind = gSwift[origin.swiftParent].kind;
+        const auto kind = gSwift.read(origin.swiftParent).kind;
         // yoga cannot rewrite children placed by a retained swift layout.
         if (kind != peach_swift::kNone && !peach_swift::hostLaysOutChildren(kind)) {
           ++index;
@@ -5276,7 +5358,7 @@ void restoreSwiftLayoutOrigin(int32_t slot, double* origin) {
   if (!holdsNode(slot)) return;
   for (auto node = gNodes[slot]; node; node = YGNodeGetOwner(node)) {
     const int at = slotOf(node);
-    if (at < 0 || static_cast<size_t>(at) >= gSwift.size() || gSwift[at].kind == peach_swift::kNone) break;
+    if (at < 0 || static_cast<size_t>(at) >= gSwift.size() || gSwift.read(at).kind == peach_swift::kNone) break;
     const double scale = gBindings[at].scale;
     if (scale <= 0) continue;
     const auto* mounted = frameOf(at);
@@ -5521,6 +5603,7 @@ void peach_layout_node_new(int32_t slot, float pointScaleFactor, int measured) {
     gLayoutRoots.resize(slot + 1);
     gHiddenIndex.resize(slot + 1, -1);
     gBlockQueued.resize(slot + 1);
+    gFlexTextQueued.resize(slot + 1, 0);
     gFlowFlags.resize(slot + 1, 0);
     gPlaced.resize(slot + 1);
     gBlockCache.resize(slot + 1);
@@ -5540,8 +5623,7 @@ void peach_layout_node_new(int32_t slot, float pointScaleFactor, int measured) {
   gTextMeasures[slot] = TextMeasure{};
   gFlags[slot] = kFresh | kPendingReadback;
 #ifndef PEACH_NO_SWIFT_LAYOUT
-  gSwift[slot] = SwiftNode{};
-  peach_swift::defaultParams(gSwift[slot].params);
+  gSwift.erase(slot);
 #endif
 }
 
@@ -5598,14 +5680,8 @@ void peach_layout_node_free(int32_t slot) {
   gInitialLetterTextStarts.erase(slot);
   gCollapsedTableBorders.erase(slot);
   if constexpr (peach_block::kInlineLayout) gInlineFragments.erase(slot);
-  for (size_t i = 0; i < gDirtyFlexTextContainers.size();) {
-    if (gDirtyFlexTextContainers[i] == slot) {
-      gDirtyFlexTextContainers[i] = gDirtyFlexTextContainers.back();
-      gDirtyFlexTextContainers.pop_back();
-    } else {
-      ++i;
-    }
-  }
+  gFlexTextQueued[slot] = 0;
+  gFlexTextContainers.erase(slot);
   gFlowFlags[slot] = 0;
   gPlaced[slot] = {};
 #ifndef PEACH_NO_SWIFT_LAYOUT
@@ -5613,8 +5689,7 @@ void peach_layout_node_free(int32_t slot) {
   gSwiftMatches.erase(slot);
   gMatchSources.erase(slot);
   gSwiftRootInsets.erase(slot);
-  gSwift[slot].kind = peach_swift::kNone;
-  gSwift[slot].inputs = {};
+  gSwift.erase(slot);
 #endif
   gNodes[slot] = nullptr;
   --gYogaNodeCount;
@@ -5813,11 +5888,11 @@ static const peach_paint::PaintValue& layoutStyleValue(int32_t slot, const char*
 
 #ifndef PEACH_NO_SWIFT_LAYOUT
 EMSCRIPTEN_KEEPALIVE int32_t peach_layout_swift_grid_count(int32_t slot) {
-  return slot >= 0 && static_cast<size_t>(slot) < gSwift.size() && gNodes[slot] ? gSwift[slot].trackCount : 0;
+  return slot >= 0 && static_cast<size_t>(slot) < gSwift.size() && gNodes[slot] ? gSwift.read(slot).trackCount : 0;
 }
 
 EMSCRIPTEN_KEEPALIVE int32_t peach_layout_swift_selection(int32_t slot) {
-  return slot >= 0 && static_cast<size_t>(slot) < gSwift.size() && gNodes[slot] ? gSwift[slot].selection : -1;
+  return slot >= 0 && static_cast<size_t>(slot) < gSwift.size() && gNodes[slot] ? gSwift.read(slot).selection : -1;
 }
 
 // gives the node the swiftui kind its retained style sets (layout_style.h
@@ -5831,7 +5906,7 @@ static bool applySwift(int32_t slot, YGNodeRef node, const EncodedInputs& inputs
   if (style.hostRow) gSwiftInput[33] = static_cast<float>(inputs.scale);
   if (inputs.baselines & 1) gSwiftInput[31] = static_cast<float>(inputs.symbol[0]);
   if (inputs.baselines & 2) gSwiftInput[32] = static_cast<float>(inputs.symbol[1]);
-  SwiftNode& swift = gSwift[slot];
+  SwiftNode& swift = gSwift.write(slot);
   if (style.tracks) {
     if (style.badTrack) {
       snprintf(gFailure, sizeof gFailure, "lazy grid alignment %s is not laid out yet", style.badAlignment.c_str());
@@ -5909,7 +5984,7 @@ static bool applyInputs(int32_t slot, YGNodeRef node) {
   using peach_paint::kNull;
   using peach_paint::kString;
   using peach_paint::kUndefined;
-  EncodedInputs& inputs = gSwift[slot].inputs;
+  EncodedInputs& inputs = gSwift.write(slot).inputs;
   inputs.staged = false;
   const auto& axis = layoutStyleValue(slot, "_swiftUIAlignmentAxis");
   const int alignmentAxis =
@@ -6001,7 +6076,7 @@ static int bindInputs(int32_t slot, int parent, double styleEpoch, double scale,
       (atTop.truthy() ? 32 : 0) | (props.get("sfSymbolName").kind == kString ? 64 : 0) |
       (node.kind == paintField("text") ? 128 : 0) | ((policy & 1) ? kBindStretchWidth : 0) |
       ((policy & 4) ? kBindFilled : 0));
-  EncodedInputs& last = gSwift[slot].inputs;
+  EncodedInputs& last = gSwift.write(slot).inputs;
   bool same = last.encoded && !(facts & 16) && last.styleEpoch == styleEpoch &&
       last.suppressMinHeight == (policy & 2) && last.hosted == hosted && last.baselines == baselines;
   for (int lane = 0; same && lane < kBindLanes; ++lane) same = sameValue(last.binding[lane], row[lane]);
@@ -6075,7 +6150,9 @@ static void layBinding(Binding& binding, YGNodeRef node) {
 int peach_layout_encoded(int32_t slot, int op, double width, double height) {
 #ifndef PEACH_NO_SWIFT_LAYOUT
   if (slot < 0 || static_cast<size_t>(slot) >= gNodes.size() || !gNodes[slot]) return 1;
-  EncodedInputs& inputs = gSwift[slot].inputs;
+  auto* swift = gSwift.find(slot);
+  if (!swift) return 1;
+  EncodedInputs& inputs = swift->inputs;
   if (op == 0) inputs.encoded = false;
   if (!inputs.encoded) return 1;
   if (inputs.binding[kBindWidth] == width && inputs.binding[kBindHeight] == height) return 0;
@@ -6136,7 +6213,7 @@ EMSCRIPTEN_KEEPALIVE void peach_layout_apply(int32_t slot) {
   YGNodeRef node = nodeAt(slot, "apply");
   if (!node) return;
 #ifndef PEACH_NO_SWIFT_LAYOUT
-  if (gSwift[slot].inputs.staged && !applyInputs(slot, node)) return;
+  if (const auto* swift = gSwift.find(slot); swift && swift->inputs.staged && !applyInputs(slot, node)) return;
 #endif
   Binding& binding = gBindings[slot];
   const bool retained = binding.retainFrame;
@@ -6237,6 +6314,9 @@ EMSCRIPTEN_KEEPALIVE void peach_layout_apply(int32_t slot) {
     markReadbackPath(owner);
   }
   if (changesBlockFlow || changesContents) updateBlockRoots(slot, true);
+  if (changesContents && YGNodeStyleGetDisplay(node) == YGDisplayContents && gFlexTextContainers.erase(slot)) {
+    if (auto* parent = blockFlowOwner(node)) gFlexTextContainers.insert(slotOf(parent));
+  }
   markFlexTextContainerDirty(slot);
   if (const auto* parent = blockFlowOwner(node)) markFlexTextContainerDirty(slotOf(parent));
   if (wasHidden && !hidden) {
@@ -6300,6 +6380,7 @@ void peach_layout_attach(int32_t parentSlot, int32_t childSlot, uint32_t index) 
   if (owner != parent) moveLayoutRoots(child, nullptr, parent);
   updateBlockRoots(childSlot);
   if (owner && owner != parent) markFlexTextContainerDirty(slotOf(owner));
+  if (nodeHasFlexTextState(child)) noteFlexTextContainerFor(parent);
   markFlexTextContainerDirty(parentSlot);
   invalidateSplitHeight(parent);
   ++gSplitShape;
@@ -6375,6 +6456,7 @@ uint32_t peach_layout_sync_children(int32_t parentSlot) {
     for (auto* child : added) {
       moveLayoutRoots(child, nullptr, parent);
       updateBlockRoots(slotOf(child));
+      if (nodeHasFlexTextState(child)) noteFlexTextContainerFor(parent);
     }
     for (int32_t removed : gRemovedChildren) resetFlexTextSlot(removed);
     markFlexTextContainerDirty(parentSlot);
@@ -6684,7 +6766,7 @@ EMSCRIPTEN_KEEPALIVE void peach_layout_run(uint64_t rootHandle, float width, flo
   }
   const auto swift = [](int32_t slot) {
 #ifndef PEACH_NO_SWIFT_LAYOUT
-    return gSwift[slot].kind != peach_swift::kNone;
+    return gSwift.read(slot).kind != peach_swift::kNone;
 #else
     return false;
 #endif
@@ -6870,7 +6952,7 @@ static uint32_t readback(int32_t rootSlot, int keepOrigin, std::vector<peach_lay
     return false;
 #else
     using namespace peach_swift;
-    const uint8_t kind = gSwift[slot].kind;
+    const uint8_t kind = gSwift.read(slot).kind;
     return kind == kHStack || kind == kVStack || kind == kZStack || kind == kGrid || kind == kGridRow ||
         kind == kViewThatFits || kind == kFitCandidate || kind == kCustom || kind == kGeometryReader;
 #endif

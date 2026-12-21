@@ -961,7 +961,7 @@ int peach_image::installRemoteSceneImage(const std::string& key, const uint8_t* 
   const auto nodes = cache().holders(key);
   cacheRemoteSceneImage(key, *image);
   if (rebindRemoteSceneHolders(key, nodes)) peach_frame_request(peach::animation::kDemandPaint);
-  if (cache().bytes() > 2 * peach_image::ImageCache::kPixelBudget) trimRemoteSceneImages(key);
+  if (cache().bytes() > 2 * cache().pixel_budget()) trimRemoteSceneImages(key);
   return onTexture ? 2 : 1;
 }
 

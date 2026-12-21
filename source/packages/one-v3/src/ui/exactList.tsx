@@ -173,7 +173,10 @@ export function ExactList<T>({
     () => ({ layoutRevision, renderItem }),
     [layoutRevision, renderItem],
   )
-  const keys = useMemo(() => items.map(itemKey), [items, itemKey])
+  const keys = useMemo(
+    () => items.map((item, index) => String(itemKey(item, index))),
+    [items, itemKey],
+  )
   const [membership, setMembership] = useState(() => ({
     keys,
     current: new Set(keys),
@@ -266,7 +269,7 @@ export function ExactList<T>({
   const render = useCallback(
     (item: T, index: number) => (
       <SampledRow
-        sample={{ key: itemKey(item, index), item, index, layout }}
+        sample={{ key: String(itemKey(item, index)), item, index, layout }}
         render={renderItem}
         commit={commit}
       />

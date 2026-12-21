@@ -1397,12 +1397,6 @@ struct ExtentParameterKey {
     }
 };
 // the newest own generation among a node's ancestors
-struct AncestorGenEntry {
-    uint64_t epoch = 0;
-    double clock = -1;
-    double value = 0;
-};
-extern std::vector<AncestorGenEntry> ancestorGenCache;
 double ancestorGeneration(int slot);
 ExtentParameterKey extentParameterKey(int slot, double w, double h,
                                       const ExtentParameterKey& previous,
@@ -2571,6 +2565,11 @@ bool coversClip(const Walk& walk, int slot, double x, double y, double pathGen);
 bool holdsProjection(int slot);
 int findRetainedKey(const Walk& walk, int slot, double parentX, double parentY, double pathGen,
                     double key[kRetainedKeys]);
+inline SkRect picturePaintBounds(int slot, const SkRect& cull, double w, double h) {
+    if (!cull.isEmpty() && peach_style_store::visualResizeMode(slot) == PEACH_ENUM_resizeMode_stretch)
+        return SkRect::MakeWH(w, h);
+    return cull;
+}
 bool paintLeaf(Walk& walk, int slot, int kind, double x, double y, double w, double h);
 void clearHostOverflowClipMemo();
 sk_sp<SkRuntimeEffect> uikitGlassEffect(int index);

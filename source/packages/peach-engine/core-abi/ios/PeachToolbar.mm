@@ -6,6 +6,7 @@
 #import "PeachMenu.h"
 #import <objc/runtime.h>
 #include <algorithm>
+#include <utility>
 #include "One-Swift.h"
 #include "../../native/core/containers/toolbar_record.h"
 
@@ -61,7 +62,7 @@ static UIFont* toolbarFont(const peach_container::BarFont& font, CGFloat default
 @interface PeachToolbarEntry () <PeachToolbarParent>
 @property(nonatomic, weak) id<PeachToolbarParent> parent;
 - (UIMenuElement*)element;
-- (UIBarButtonItem*)barButtonItem:(UIViewController*)controller;
+- (UIBarButtonItem*)barButtonItem:(UIViewController*)controller changed:(BOOL*)changed;
 @end
 
 @implementation PeachToolbarEntry {
@@ -72,6 +73,8 @@ static UIFont* toolbarFont(const peach_container::BarFont& font, CGFloat default
   NSArray<PeachToolbarEntry*>* _children;
   UIView* _customView;
   PeachProjectedInputView* _customHost;
+  __weak UIViewController* _owner;
+  __weak UIBarButtonItem* _button;
 }
 - (instancetype)initWithKind:(NSString*)kind {
   if ((self = [super init])) { _kind = kind; _nodes = [NSMutableArray array]; _children = @[]; }
@@ -80,7 +83,10 @@ static UIFont* toolbarFont(const peach_container::BarFont& font, CGFloat default
 - (void)configureRecord:(NSData*)record emit:(PeachContainerEmit)emit {
   auto spec = peach_container::readToolbarEntry({static_cast<const uint8_t*>(record.bytes), record.length});
   if (!spec) [NSException raise:NSInvalidArgumentException format:@"invalid toolbar entry record"];
-  _spec = std::move(*spec);
+  // selection changes the state of a button already on the bar.
+  auto previous = std::exchange(_spec, std::move(*spec));
+  previous.selected = _spec.selected;
+  if (previous != _spec) _button = nil;
   _emit = emit;
   [self.parent entryChanged];
 }
@@ -89,6 +95,7 @@ static UIFont* toolbarFont(const peach_container::BarFont& font, CGFloat default
   if ([_kind isEqual:@"toolbarItem"]) {
     UIView* customView = _nodes.count ? [views viewForNode:_nodes.firstObject.unsignedLongLongValue] : nil;
     if (customView != _customView) {
+      _button = nil;
       [_customView removeFromSuperview];
       _customView = customView;
     }
@@ -112,9 +119,10 @@ static UIFont* toolbarFont(const peach_container::BarFont& font, CGFloat default
   [_customView removeFromSuperview];
   _customView = nil;
   _customHost = nil;
+  _button = nil;
   _emit = nil;
 }
-- (void)entryChanged { [self.parent entryChanged]; }
+- (void)entryChanged { _button = nil; [self.parent entryChanged]; }
 - (void)selected { if (_emit) _emit(@"selected", @{}); }
 - (UIImage*)image:(const std::optional<peach_container::BarImage>&)image {
   if (!image) return nil;
@@ -142,8 +150,16 @@ static UIFont* toolbarFont(const peach_container::BarFont& font, CGFloat default
   __weak PeachToolbarEntry* weakSelf = self;
   return [record makeActionWithAttributes:attributes state:state handler:^{ [weakSelf selected]; }];
 }
-- (UIBarButtonItem*)barButtonItem:(UIViewController*)controller {
+- (UIBarButtonItem*)barButtonItem:(UIViewController*)controller changed:(BOOL*)changed {
   if (_spec.hidden) return nil;
+  if (UIBarButtonItem* current = _button; current && _owner == controller) {
+    if (current.selected != _spec.selected) {
+      current.selected = _spec.selected;
+      *changed = YES;
+    }
+    return current;
+  }
+  *changed = YES;
   using Type = ToolbarEntry::Type;
   const Type type = _spec.type;
   UIBarButtonItem* item;
@@ -203,6 +219,10 @@ static UIFont* toolbarFont(const peach_container::BarFont& font, CGFloat default
     if (UIColor* color = PeachRecordColor(style->color)) attributes[NSForegroundColorAttributeName] = color;
     if (style->font.any()) attributes[NSFontAttributeName] = toolbarFont(style->font, UIFont.buttonFontSize);
     [item setTitleTextAttributes:attributes forState:UIControlStateNormal];
+  }
+  if (!_customView && type != Type::searchBar && [_kind isEqual:@"toolbarItem"]) {
+    _owner = controller;
+    _button = item;
   }
   return item;
 }
@@ -276,9 +296,11 @@ static UIFont* toolbarFont(const peach_container::BarFont& font, CGFloat default
   if (!controller) return;
   const BOOL animated = _spec.animated.value_or(true);
   NSMutableArray* items = [NSMutableArray array];
+  BOOL changed = NO;
   for (PeachToolbarEntry* entry in _entries)
-    if (UIBarButtonItem* item = [entry barButtonItem:controller]) [items addObject:item];
-  [controller setToolbarItems:items animated:animated];
+    if (UIBarButtonItem* item = [entry barButtonItem:controller changed:&changed]) [items addObject:item];
+  if (changed || ![items isEqualToArray:controller.toolbarItems])
+    [controller setToolbarItems:items animated:animated];
   const BOOL visible = !_spec.hidden;
   PeachToolbarAttachment* attachment = objc_getAssociatedObject(controller, &toolbarAttachment);
   if (!attachment) {

@@ -456,6 +456,62 @@ wgpu::TextureFormat fastFormat(JSContextRef c, JSValueRef v, wgpu::TextureFormat
   static thread_local FastEnumCache<wgpu::TextureFormat, 8> cache;
   return cache.lookup(c, v, kFormat, d);
 }
+wgpu::TextureDimension fastTexDim(JSContextRef c, JSValueRef v, wgpu::TextureDimension d) {
+  static thread_local FastEnumCache<wgpu::TextureDimension, 4> cache;
+  return cache.lookup(c, v, kTexDim, d);
+}
+wgpu::IndexFormat fastIndexFormat(JSContextRef c, JSValueRef v, wgpu::IndexFormat d) {
+  static thread_local FastEnumCache<wgpu::IndexFormat, 4> cache;
+  return cache.lookup(c, v, kIndex, d);
+}
+wgpu::VertexFormat fastVertexFormat(JSContextRef c, JSValueRef v, wgpu::VertexFormat d) {
+  static thread_local FastEnumCache<wgpu::VertexFormat, 16> cache;
+  return cache.lookup(c, v, kVertex, d);
+}
+wgpu::VertexStepMode fastStepMode(JSContextRef c, JSValueRef v, wgpu::VertexStepMode d) {
+  static thread_local FastEnumCache<wgpu::VertexStepMode, 4> cache;
+  return cache.lookup(c, v, kStep, d);
+}
+wgpu::PrimitiveTopology fastTopology(JSContextRef c, JSValueRef v, wgpu::PrimitiveTopology d) {
+  static thread_local FastEnumCache<wgpu::PrimitiveTopology, 6> cache;
+  return cache.lookup(c, v, kTopology, d);
+}
+wgpu::FrontFace fastFrontFace(JSContextRef c, JSValueRef v, wgpu::FrontFace d) {
+  static thread_local FastEnumCache<wgpu::FrontFace, 4> cache;
+  return cache.lookup(c, v, kFront, d);
+}
+wgpu::CullMode fastCullMode(JSContextRef c, JSValueRef v, wgpu::CullMode d) {
+  static thread_local FastEnumCache<wgpu::CullMode, 4> cache;
+  return cache.lookup(c, v, kCull, d);
+}
+wgpu::CompareFunction fastCompare(JSContextRef c, JSValueRef v, wgpu::CompareFunction d) {
+  static thread_local FastEnumCache<wgpu::CompareFunction, 8> cache;
+  return cache.lookup(c, v, kCompare, d);
+}
+wgpu::StencilOperation fastStencil(JSContextRef c, JSValueRef v, wgpu::StencilOperation d) {
+  static thread_local FastEnumCache<wgpu::StencilOperation, 8> cache;
+  return cache.lookup(c, v, kStencil, d);
+}
+wgpu::BlendOperation fastBlendOp(JSContextRef c, JSValueRef v, wgpu::BlendOperation d) {
+  static thread_local FastEnumCache<wgpu::BlendOperation, 6> cache;
+  return cache.lookup(c, v, kBlendOp, d);
+}
+wgpu::BlendFactor fastBlendFactor(JSContextRef c, JSValueRef v, wgpu::BlendFactor d) {
+  static thread_local FastEnumCache<wgpu::BlendFactor, 16> cache;
+  return cache.lookup(c, v, kBlendFactor, d);
+}
+wgpu::AddressMode fastAddress(JSContextRef c, JSValueRef v, wgpu::AddressMode d) {
+  static thread_local FastEnumCache<wgpu::AddressMode, 4> cache;
+  return cache.lookup(c, v, kAddress, d);
+}
+wgpu::FilterMode fastFilter(JSContextRef c, JSValueRef v, wgpu::FilterMode d) {
+  static thread_local FastEnumCache<wgpu::FilterMode, 4> cache;
+  return cache.lookup(c, v, kFilter, d);
+}
+wgpu::MipmapFilterMode fastMipFilter(JSContextRef c, JSValueRef v, wgpu::MipmapFilterMode d) {
+  static thread_local FastEnumCache<wgpu::MipmapFilterMode, 4> cache;
+  return cache.lookup(c, v, kMipFilter, d);
+}
 constexpr auto kBufBind = makeEnumMap<wgpu::BufferBindingType>({{"uniform", wgpu::BufferBindingType::Uniform}, {"storage", wgpu::BufferBindingType::Storage}, {"read-only-storage", wgpu::BufferBindingType::ReadOnlyStorage}});
 constexpr auto kSampBind = makeEnumMap<wgpu::SamplerBindingType>({{"filtering", wgpu::SamplerBindingType::Filtering}, {"non-filtering", wgpu::SamplerBindingType::NonFiltering}, {"comparison", wgpu::SamplerBindingType::Comparison}});
 constexpr auto kSampleType = makeEnumMap<wgpu::TextureSampleType>({{"float", wgpu::TextureSampleType::Float}, {"unfilterable-float", wgpu::TextureSampleType::UnfilterableFloat}, {"depth", wgpu::TextureSampleType::Depth}, {"sint", wgpu::TextureSampleType::Sint}, {"uint", wgpu::TextureSampleType::Uint}});
@@ -463,6 +519,22 @@ constexpr auto kStorageAccess = makeEnumMap<wgpu::StorageTextureAccess>({{"write
 constexpr auto kQuery = makeEnumMap<wgpu::QueryType>({{"occlusion", wgpu::QueryType::Occlusion}, {"timestamp", wgpu::QueryType::Timestamp}});
 constexpr auto kErrorFilter = makeEnumMap<wgpu::ErrorFilter>({{"validation", wgpu::ErrorFilter::Validation}, {"out-of-memory", wgpu::ErrorFilter::OutOfMemory}, {"internal", wgpu::ErrorFilter::Internal}});
 constexpr auto kAlpha = makeEnumMap<wgpu::CompositeAlphaMode>({{"opaque", wgpu::CompositeAlphaMode::Opaque}, {"premultiplied", wgpu::CompositeAlphaMode::Premultiplied}});
+wgpu::BufferBindingType fastBufBind(JSContextRef c, JSValueRef v, wgpu::BufferBindingType d) {
+  static thread_local FastEnumCache<wgpu::BufferBindingType, 4> cache;
+  return cache.lookup(c, v, kBufBind, d);
+}
+wgpu::SamplerBindingType fastSampBind(JSContextRef c, JSValueRef v, wgpu::SamplerBindingType d) {
+  static thread_local FastEnumCache<wgpu::SamplerBindingType, 4> cache;
+  return cache.lookup(c, v, kSampBind, d);
+}
+wgpu::TextureSampleType fastSampleType(JSContextRef c, JSValueRef v, wgpu::TextureSampleType d) {
+  static thread_local FastEnumCache<wgpu::TextureSampleType, 6> cache;
+  return cache.lookup(c, v, kSampleType, d);
+}
+wgpu::StorageTextureAccess fastStorageAccess(JSContextRef c, JSValueRef v, wgpu::StorageTextureAccess d) {
+  static thread_local FastEnumCache<wgpu::StorageTextureAccess, 4> cache;
+  return cache.lookup(c, v, kStorageAccess, d);
+}
 
 // ---------- promises ----------
 // settled in a task the future's completion posts; a closed realm runs none, and its close frees what
@@ -548,8 +620,9 @@ wgpu::TexelCopyBufferLayout bufLayout(JSContextRef c, JSValueRef v) {
 }
 wgpu::TexelCopyBufferInfo bufCopy(JSContextRef c, JSValueRef v) {
   wgpu::TexelCopyBufferInfo b{};
+  if (!v || !JSValueIsObject(c, v)) return b;
   b.layout = bufLayout(c, v);
-  b.buffer = asObj<BufferObj>(c, get(c, v, "buffer"))->buffer;
+  b.buffer = asObj<BufferObj>(c, getObj(c, (JSObjectRef)v, KSTR("buffer")))->buffer;
   return b;
 }
 // bytes view of an ArrayBuffer or ArrayBufferView
@@ -837,15 +910,15 @@ FN(deviceCreateTexture) {
   if (d && JSValueIsObject(c, d)) {
     JSObjectRef o = (JSObjectRef)d;
     desc.size = extent(c, getObj(c, o, KSTR("size")));
-    desc.format = kFormat(c, getObj(c, o, KSTR("format")), TF::RGBA8Unorm);
+    desc.format = fastFormat(c, getObj(c, o, KSTR("format")), TF::RGBA8Unorm);
     desc.usage = (wgpu::TextureUsage)(uint64_t)num(c, getObj(c, o, KSTR("usage")));
-    desc.dimension = kTexDim(c, getObj(c, o, KSTR("dimension")), wgpu::TextureDimension::e2D);
+    desc.dimension = fastTexDim(c, getObj(c, o, KSTR("dimension")), wgpu::TextureDimension::e2D);
     desc.mipLevelCount = (uint32_t)num(c, getObj(c, o, KSTR("mipLevelCount")), 1);
     desc.sampleCount = (uint32_t)num(c, getObj(c, o, KSTR("sampleCount")), 1);
     JSValueRef vf = getObj(c, o, KSTR("viewFormats"));
     const unsigned vfCount = len(c, vf);
     TF* viewFormats = vfCount <= 4 ? stackVF : (heapVF.resize(vfCount), heapVF.data());
-    for (unsigned i = 0; i < vfCount; i++) viewFormats[i] = kFormat(c, at(c, vf, i), TF::RGBA8Unorm);
+    for (unsigned i = 0; i < vfCount; i++) viewFormats[i] = fastFormat(c, at(c, vf, i), TF::RGBA8Unorm);
     desc.viewFormatCount = vfCount; desc.viewFormats = vfCount ? viewFormats : nullptr;
   }
   auto* o = new TextureObj();
@@ -859,55 +932,71 @@ FN(deviceCreateSampler) {
   wgpu::SamplerDescriptor desc{};
   if (d && JSValueIsObject(c, d)) {
     JSObjectRef o = (JSObjectRef)d;
-    desc.addressModeU = kAddress(c, getObj(c, o, KSTR("addressModeU")), wgpu::AddressMode::ClampToEdge);
-    desc.addressModeV = kAddress(c, getObj(c, o, KSTR("addressModeV")), wgpu::AddressMode::ClampToEdge);
-    desc.addressModeW = kAddress(c, getObj(c, o, KSTR("addressModeW")), wgpu::AddressMode::ClampToEdge);
-    desc.magFilter = kFilter(c, getObj(c, o, KSTR("magFilter")), wgpu::FilterMode::Nearest);
-    desc.minFilter = kFilter(c, getObj(c, o, KSTR("minFilter")), wgpu::FilterMode::Nearest);
-    desc.mipmapFilter = kMipFilter(c, getObj(c, o, KSTR("mipmapFilter")), wgpu::MipmapFilterMode::Nearest);
+    desc.addressModeU = fastAddress(c, getObj(c, o, KSTR("addressModeU")), wgpu::AddressMode::ClampToEdge);
+    desc.addressModeV = fastAddress(c, getObj(c, o, KSTR("addressModeV")), wgpu::AddressMode::ClampToEdge);
+    desc.addressModeW = fastAddress(c, getObj(c, o, KSTR("addressModeW")), wgpu::AddressMode::ClampToEdge);
+    desc.magFilter = fastFilter(c, getObj(c, o, KSTR("magFilter")), wgpu::FilterMode::Nearest);
+    desc.minFilter = fastFilter(c, getObj(c, o, KSTR("minFilter")), wgpu::FilterMode::Nearest);
+    desc.mipmapFilter = fastMipFilter(c, getObj(c, o, KSTR("mipmapFilter")), wgpu::MipmapFilterMode::Nearest);
     desc.lodMinClamp = (float)num(c, getObj(c, o, KSTR("lodMinClamp")), 0);
     desc.lodMaxClamp = (float)num(c, getObj(c, o, KSTR("lodMaxClamp")), 32);
-    desc.compare = kCompare(c, getObj(c, o, KSTR("compare")), wgpu::CompareFunction::Undefined);
+    desc.compare = fastCompare(c, getObj(c, o, KSTR("compare")), wgpu::CompareFunction::Undefined);
     desc.maxAnisotropy = (uint16_t)num(c, getObj(c, o, KSTR("maxAnisotropy")), 1);
   }
   return wrapHandle(c, K::Sampler, SELF_AS(DeviceObj)->device.CreateSampler(&desc));
 }
 FN(deviceCreateBindGroupLayout) {
-  JSValueRef d = ARG(0), es = get(c, d, "entries");
-  std::vector<wgpu::BindGroupLayoutEntry> entries(len(c, es));
-  for (unsigned i = 0; i < entries.size(); i++) {
+  JSValueRef d = ARG(0);
+  if (!d || !JSValueIsObject(c, d)) return U(c);
+  JSValueRef es = getObj(c, (JSObjectRef)d, KSTR("entries"));
+  const unsigned entryCount = len(c, es);
+  wgpu::BindGroupLayoutEntry stackEntries[8];
+  std::vector<wgpu::BindGroupLayoutEntry> heapEntries;
+  wgpu::BindGroupLayoutEntry* entries = entryCount <= 8 ? stackEntries : (heapEntries.resize(entryCount), heapEntries.data());
+  for (unsigned i = 0; i < entryCount; i++) {
     JSValueRef e = at(c, es, i);
+    if (!e || !JSValueIsObject(c, e)) continue;
+    JSObjectRef eo = (JSObjectRef)e;
     auto& x = entries[i];
-    x.binding = (uint32_t)num(c, get(c, e, "binding"));
-    x.visibility = (wgpu::ShaderStage)(uint64_t)num(c, get(c, e, "visibility"));
-    JSValueRef b = get(c, e, "buffer"), s = get(c, e, "sampler"), t = get(c, e, "texture"), st = get(c, e, "storageTexture");
-    if (!undef(c, b)) {
-      x.buffer.type = kBufBind(c, get(c, b, "type"), wgpu::BufferBindingType::Uniform);
-      x.buffer.hasDynamicOffset = boolean(c, get(c, b, "hasDynamicOffset"));
-      x.buffer.minBindingSize = (uint64_t)num(c, get(c, b, "minBindingSize"));
+    x.binding = (uint32_t)num(c, getObj(c, eo, KSTR("binding")));
+    x.visibility = (wgpu::ShaderStage)(uint64_t)num(c, getObj(c, eo, KSTR("visibility")));
+    JSValueRef b = getObj(c, eo, KSTR("buffer")), s = getObj(c, eo, KSTR("sampler")), t = getObj(c, eo, KSTR("texture")), st = getObj(c, eo, KSTR("storageTexture"));
+    if (!isNullish(b) && JSValueIsObject(c, b)) {
+      JSObjectRef bo = (JSObjectRef)b;
+      x.buffer.type = fastBufBind(c, getObj(c, bo, KSTR("type")), wgpu::BufferBindingType::Uniform);
+      x.buffer.hasDynamicOffset = boolean(c, getObj(c, bo, KSTR("hasDynamicOffset")));
+      x.buffer.minBindingSize = (uint64_t)num(c, getObj(c, bo, KSTR("minBindingSize")));
     }
-    if (!undef(c, s)) x.sampler.type = kSampBind(c, get(c, s, "type"), wgpu::SamplerBindingType::Filtering);
-    if (!undef(c, t)) {
-      x.texture.sampleType = kSampleType(c, get(c, t, "sampleType"), wgpu::TextureSampleType::Float);
-      x.texture.viewDimension = kViewDim(c, get(c, t, "viewDimension"), wgpu::TextureViewDimension::e2D);
-      x.texture.multisampled = boolean(c, get(c, t, "multisampled"));
+    if (!isNullish(s) && JSValueIsObject(c, s))
+      x.sampler.type = fastSampBind(c, getObj(c, (JSObjectRef)s, KSTR("type")), wgpu::SamplerBindingType::Filtering);
+    if (!isNullish(t) && JSValueIsObject(c, t)) {
+      JSObjectRef to = (JSObjectRef)t;
+      x.texture.sampleType = fastSampleType(c, getObj(c, to, KSTR("sampleType")), wgpu::TextureSampleType::Float);
+      x.texture.viewDimension = fastViewDim(c, getObj(c, to, KSTR("viewDimension")), wgpu::TextureViewDimension::e2D);
+      x.texture.multisampled = boolean(c, getObj(c, to, KSTR("multisampled")));
     }
-    if (!undef(c, st)) {
-      x.storageTexture.access = kStorageAccess(c, get(c, st, "access"), wgpu::StorageTextureAccess::WriteOnly);
-      x.storageTexture.format = kFormat(c, get(c, st, "format"), TF::RGBA8Unorm);
-      x.storageTexture.viewDimension = kViewDim(c, get(c, st, "viewDimension"), wgpu::TextureViewDimension::e2D);
+    if (!isNullish(st) && JSValueIsObject(c, st)) {
+      JSObjectRef sto = (JSObjectRef)st;
+      x.storageTexture.access = fastStorageAccess(c, getObj(c, sto, KSTR("access")), wgpu::StorageTextureAccess::WriteOnly);
+      x.storageTexture.format = fastFormat(c, getObj(c, sto, KSTR("format")), TF::RGBA8Unorm);
+      x.storageTexture.viewDimension = fastViewDim(c, getObj(c, sto, KSTR("viewDimension")), wgpu::TextureViewDimension::e2D);
     }
   }
   wgpu::BindGroupLayoutDescriptor desc{};
-  desc.entryCount = entries.size(); desc.entries = entries.data();
+  desc.entryCount = entryCount; desc.entries = entries;
   return wrapHandle(c, K::BindGroupLayout, SELF_AS(DeviceObj)->device.CreateBindGroupLayout(&desc));
 }
 FN(deviceCreatePipelineLayout) {
-  JSValueRef ls = get(c, ARG(0), "bindGroupLayouts");
-  std::vector<wgpu::BindGroupLayout> bgls(len(c, ls));
-  for (unsigned i = 0; i < bgls.size(); i++) { Obj* b = P(c, at(c, ls, i)); if (b) bgls[i] = handleOf<wgpu::BindGroupLayout>(b); }
+  JSValueRef d = ARG(0);
+  if (!d || !JSValueIsObject(c, d)) return U(c);
+  JSValueRef ls = getObj(c, (JSObjectRef)d, KSTR("bindGroupLayouts"));
+  const unsigned n = len(c, ls);
+  wgpu::BindGroupLayout stackBgls[4];
+  std::vector<wgpu::BindGroupLayout> heapBgls;
+  wgpu::BindGroupLayout* bgls = n <= 4 ? stackBgls : (heapBgls.resize(n), heapBgls.data());
+  for (unsigned i = 0; i < n; i++) { Obj* b = P(c, at(c, ls, i)); if (b) bgls[i] = handleOf<wgpu::BindGroupLayout>(b); }
   wgpu::PipelineLayoutDescriptor desc{};
-  desc.bindGroupLayoutCount = bgls.size(); desc.bindGroupLayouts = bgls.data();
+  desc.bindGroupLayoutCount = n; desc.bindGroupLayouts = bgls;
   return wrapHandle(c, K::PipelineLayout, SELF_AS(DeviceObj)->device.CreatePipelineLayout(&desc));
 }
 FN(deviceCreateBindGroup) {
@@ -944,7 +1033,8 @@ FN(deviceCreateBindGroup) {
   return wrapHandle(c, K::BindGroup, SELF_AS(DeviceObj)->device.CreateBindGroup(&desc));
 }
 FN(deviceCreateShaderModule) {
-  std::string code = str(c, get(c, ARG(0), "code"));
+  JSValueRef d = ARG(0);
+  std::string code = (d && JSValueIsObject(c, d)) ? str(c, getObj(c, (JSObjectRef)d, KSTR("code"))) : std::string();
   wgpu::ShaderSourceWGSL wgsl{};
   wgsl.code = sv(code);
   wgpu::ShaderModuleDescriptor desc{};
@@ -958,10 +1048,12 @@ struct Arena { std::deque<std::string> strs; std::deque<std::vector<wgpu::Consta
   wgpu::DepthStencilState ds{}; wgpu::FragmentState fs{}; };
 
 void stage(JSContextRef c, JSValueRef v, Arena& A, wgpu::ShaderModule& module, wgpu::StringView& entry, size_t& constCount, const wgpu::ConstantEntry*& consts) {
-  module = handleVal<wgpu::ShaderModule>(c, get(c, v, "module"));
-  JSValueRef ep = get(c, v, "entryPoint");
+  if (isNullish(v) || !JSValueIsObject(c, v)) return;
+  JSObjectRef vo = (JSObjectRef)v;
+  module = handleVal<wgpu::ShaderModule>(c, getObj(c, vo, KSTR("module")));
+  JSValueRef ep = getObj(c, vo, KSTR("entryPoint"));
   if (!undef(c, ep)) { A.strs.push_back(str(c, ep)); entry = sv(A.strs.back()); }
-  JSValueRef cs = get(c, v, "constants");
+  JSValueRef cs = getObj(c, vo, KSTR("constants"));
   if (!undef(c, cs)) {
     JSPropertyNameArrayRef names = JSObjectCopyPropertyNames(c, (JSObjectRef)cs);
     size_t n = JSPropertyNameArrayGetCount(names);
@@ -980,81 +1072,113 @@ void stage(JSContextRef c, JSValueRef v, Arena& A, wgpu::ShaderModule& module, w
 
 wgpu::RenderPipelineDescriptor renderPipelineDesc(JSContextRef c, JSValueRef d, Arena& A) {
   wgpu::RenderPipelineDescriptor desc{};
-  JSValueRef layout = get(c, d, "layout");
-  if (JSValueIsObject(c, layout)) desc.layout = handleVal<wgpu::PipelineLayout>(c, layout);
-  JSValueRef vx = get(c, d, "vertex");
+  if (isNullish(d) || !JSValueIsObject(c, d)) return desc;
+  JSObjectRef dObj = (JSObjectRef)d;
+  JSValueRef layout = getObj(c, dObj, KSTR("layout"));
+  if (!isNullish(layout) && JSValueIsObject(c, layout)) desc.layout = handleVal<wgpu::PipelineLayout>(c, layout);
+  JSValueRef vx = getObj(c, dObj, KSTR("vertex"));
   stage(c, vx, A, desc.vertex.module, desc.vertex.entryPoint, desc.vertex.constantCount, desc.vertex.constants);
-  JSValueRef vbs = get(c, vx, "buffers");
-  A.buffers.resize(len(c, vbs));
-  for (unsigned i = 0; i < A.buffers.size(); i++) {
-    JSValueRef b = at(c, vbs, i);
-    auto& vb = A.buffers[i];
-    if (undef(c, b)) { vb.stepMode = wgpu::VertexStepMode::Undefined; continue; }
-    vb.arrayStride = (uint64_t)num(c, get(c, b, "arrayStride"));
-    vb.stepMode = kStep(c, get(c, b, "stepMode"), wgpu::VertexStepMode::Vertex);
-    JSValueRef as = get(c, b, "attributes");
-    A.attrs.emplace_back(len(c, as));
-    for (unsigned j = 0; j < A.attrs.back().size(); j++) {
-      JSValueRef a = at(c, as, j);
-      auto& at_ = A.attrs.back()[j];
-      at_.format = kVertex(c, get(c, a, "format"), VF::Float32);
-      at_.offset = (uint64_t)num(c, get(c, a, "offset"));
-      at_.shaderLocation = (uint32_t)num(c, get(c, a, "shaderLocation"));
+  if (!isNullish(vx) && JSValueIsObject(c, vx)) {
+    JSValueRef vbs = getObj(c, (JSObjectRef)vx, KSTR("buffers"));
+    A.buffers.resize(len(c, vbs));
+    for (unsigned i = 0; i < A.buffers.size(); i++) {
+      JSValueRef b = at(c, vbs, i);
+      auto& vb = A.buffers[i];
+      if (isNullish(b) || !JSValueIsObject(c, b)) { vb.stepMode = wgpu::VertexStepMode::Undefined; continue; }
+      JSObjectRef bo = (JSObjectRef)b;
+      vb.arrayStride = (uint64_t)num(c, getObj(c, bo, KSTR("arrayStride")));
+      vb.stepMode = fastStepMode(c, getObj(c, bo, KSTR("stepMode")), wgpu::VertexStepMode::Vertex);
+      JSValueRef as = getObj(c, bo, KSTR("attributes"));
+      A.attrs.emplace_back(len(c, as));
+      for (unsigned j = 0; j < A.attrs.back().size(); j++) {
+        JSValueRef a = at(c, as, j);
+        if (isNullish(a) || !JSValueIsObject(c, a)) continue;
+        JSObjectRef ao = (JSObjectRef)a;
+        auto& at_ = A.attrs.back()[j];
+        at_.format = fastVertexFormat(c, getObj(c, ao, KSTR("format")), VF::Float32);
+        at_.offset = (uint64_t)num(c, getObj(c, ao, KSTR("offset")));
+        at_.shaderLocation = (uint32_t)num(c, getObj(c, ao, KSTR("shaderLocation")));
+      }
+      vb.attributeCount = A.attrs.back().size(); vb.attributes = A.attrs.back().data();
     }
-    vb.attributeCount = A.attrs.back().size(); vb.attributes = A.attrs.back().data();
+    desc.vertex.bufferCount = A.buffers.size(); desc.vertex.buffers = A.buffers.data();
   }
-  desc.vertex.bufferCount = A.buffers.size(); desc.vertex.buffers = A.buffers.data();
-  JSValueRef pr = get(c, d, "primitive");
-  desc.primitive.topology = kTopology(c, get(c, pr, "topology"), wgpu::PrimitiveTopology::TriangleList);
-  desc.primitive.stripIndexFormat = kIndex(c, get(c, pr, "stripIndexFormat"), wgpu::IndexFormat::Undefined);
-  desc.primitive.frontFace = kFront(c, get(c, pr, "frontFace"), wgpu::FrontFace::CCW);
-  desc.primitive.cullMode = kCull(c, get(c, pr, "cullMode"), wgpu::CullMode::None);
-  desc.primitive.unclippedDepth = boolean(c, get(c, pr, "unclippedDepth"));
-  JSValueRef ds = get(c, d, "depthStencil");
-  if (!undef(c, ds)) {
+  JSValueRef pr = getObj(c, dObj, KSTR("primitive"));
+  if (!isNullish(pr) && JSValueIsObject(c, pr)) {
+    JSObjectRef po = (JSObjectRef)pr;
+    desc.primitive.topology = fastTopology(c, getObj(c, po, KSTR("topology")), wgpu::PrimitiveTopology::TriangleList);
+    desc.primitive.stripIndexFormat = fastIndexFormat(c, getObj(c, po, KSTR("stripIndexFormat")), wgpu::IndexFormat::Undefined);
+    desc.primitive.frontFace = fastFrontFace(c, getObj(c, po, KSTR("frontFace")), wgpu::FrontFace::CCW);
+    desc.primitive.cullMode = fastCullMode(c, getObj(c, po, KSTR("cullMode")), wgpu::CullMode::None);
+    desc.primitive.unclippedDepth = boolean(c, getObj(c, po, KSTR("unclippedDepth")));
+  }
+  JSValueRef ds = getObj(c, dObj, KSTR("depthStencil"));
+  if (!isNullish(ds) && JSValueIsObject(c, ds)) {
+    JSObjectRef dso = (JSObjectRef)ds;
     auto& s = A.ds;
-    s.format = kFormat(c, get(c, ds, "format"), TF::Depth24PlusStencil8);
-    JSValueRef dwe = get(c, ds, "depthWriteEnabled");
+    s.format = fastFormat(c, getObj(c, dso, KSTR("format")), TF::Depth24PlusStencil8);
+    JSValueRef dwe = getObj(c, dso, KSTR("depthWriteEnabled"));
     s.depthWriteEnabled = undef(c, dwe) ? wgpu::OptionalBool::Undefined : (JSValueToBoolean(c, dwe) ? wgpu::OptionalBool::True : wgpu::OptionalBool::False);
-    s.depthCompare = kCompare(c, get(c, ds, "depthCompare"), wgpu::CompareFunction::Undefined);
+    s.depthCompare = fastCompare(c, getObj(c, dso, KSTR("depthCompare")), wgpu::CompareFunction::Undefined);
     auto face = [&](JSValueRef f, wgpu::StencilFaceState& out) {
-      out.compare = kCompare(c, get(c, f, "compare"), wgpu::CompareFunction::Always);
-      out.failOp = kStencil(c, get(c, f, "failOp"), wgpu::StencilOperation::Keep);
-      out.depthFailOp = kStencil(c, get(c, f, "depthFailOp"), wgpu::StencilOperation::Keep);
-      out.passOp = kStencil(c, get(c, f, "passOp"), wgpu::StencilOperation::Keep);
+      if (isNullish(f) || !JSValueIsObject(c, f)) {
+        out.compare = wgpu::CompareFunction::Always;
+        out.failOp = wgpu::StencilOperation::Keep;
+        out.depthFailOp = wgpu::StencilOperation::Keep;
+        out.passOp = wgpu::StencilOperation::Keep;
+        return;
+      }
+      JSObjectRef fo = (JSObjectRef)f;
+      out.compare = fastCompare(c, getObj(c, fo, KSTR("compare")), wgpu::CompareFunction::Always);
+      out.failOp = fastStencil(c, getObj(c, fo, KSTR("failOp")), wgpu::StencilOperation::Keep);
+      out.depthFailOp = fastStencil(c, getObj(c, fo, KSTR("depthFailOp")), wgpu::StencilOperation::Keep);
+      out.passOp = fastStencil(c, getObj(c, fo, KSTR("passOp")), wgpu::StencilOperation::Keep);
     };
-    face(get(c, ds, "stencilFront"), s.stencilFront); face(get(c, ds, "stencilBack"), s.stencilBack);
-    s.stencilReadMask = (uint32_t)num(c, get(c, ds, "stencilReadMask"), 0xFFFFFFFF);
-    s.stencilWriteMask = (uint32_t)num(c, get(c, ds, "stencilWriteMask"), 0xFFFFFFFF);
-    s.depthBias = (int32_t)num(c, get(c, ds, "depthBias"));
-    s.depthBiasSlopeScale = (float)num(c, get(c, ds, "depthBiasSlopeScale"));
-    s.depthBiasClamp = (float)num(c, get(c, ds, "depthBiasClamp"));
+    face(getObj(c, dso, KSTR("stencilFront")), s.stencilFront); face(getObj(c, dso, KSTR("stencilBack")), s.stencilBack);
+    s.stencilReadMask = (uint32_t)num(c, getObj(c, dso, KSTR("stencilReadMask")), 0xFFFFFFFF);
+    s.stencilWriteMask = (uint32_t)num(c, getObj(c, dso, KSTR("stencilWriteMask")), 0xFFFFFFFF);
+    s.depthBias = (int32_t)num(c, getObj(c, dso, KSTR("depthBias")));
+    s.depthBiasSlopeScale = (float)num(c, getObj(c, dso, KSTR("depthBiasSlopeScale")));
+    s.depthBiasClamp = (float)num(c, getObj(c, dso, KSTR("depthBiasClamp")));
     desc.depthStencil = &A.ds;
   }
-  JSValueRef ms = get(c, d, "multisample");
-  desc.multisample.count = (uint32_t)num(c, get(c, ms, "count"), 1);
-  desc.multisample.mask = (uint32_t)num(c, get(c, ms, "mask"), 0xFFFFFFFF);
-  desc.multisample.alphaToCoverageEnabled = boolean(c, get(c, ms, "alphaToCoverageEnabled"));
-  JSValueRef fr = get(c, d, "fragment");
-  if (!undef(c, fr)) {
+  JSValueRef ms = getObj(c, dObj, KSTR("multisample"));
+  if (!isNullish(ms) && JSValueIsObject(c, ms)) {
+    JSObjectRef mso = (JSObjectRef)ms;
+    desc.multisample.count = (uint32_t)num(c, getObj(c, mso, KSTR("count")), 1);
+    desc.multisample.mask = (uint32_t)num(c, getObj(c, mso, KSTR("mask")), 0xFFFFFFFF);
+    desc.multisample.alphaToCoverageEnabled = boolean(c, getObj(c, mso, KSTR("alphaToCoverageEnabled")));
+  }
+  JSValueRef fr = getObj(c, dObj, KSTR("fragment"));
+  if (!isNullish(fr) && JSValueIsObject(c, fr)) {
+    JSObjectRef fro = (JSObjectRef)fr;
     stage(c, fr, A, A.fs.module, A.fs.entryPoint, A.fs.constantCount, A.fs.constants);
-    JSValueRef ts = get(c, fr, "targets");
+    JSValueRef ts = getObj(c, fro, KSTR("targets"));
     A.targets.resize(len(c, ts));
     for (unsigned i = 0; i < A.targets.size(); i++) {
       JSValueRef t = at(c, ts, i);
       auto& ct = A.targets[i];
-      if (undef(c, t)) { ct.format = TF::Undefined; continue; }
-      ct.format = kFormat(c, get(c, t, "format"), TF::BGRA8Unorm);
-      ct.writeMask = (wgpu::ColorWriteMask)(uint64_t)num(c, get(c, t, "writeMask"), 0xF);
-      JSValueRef bl = get(c, t, "blend");
-      if (!undef(c, bl)) {
+      if (isNullish(t) || !JSValueIsObject(c, t)) { ct.format = TF::Undefined; continue; }
+      JSObjectRef to = (JSObjectRef)t;
+      ct.format = fastFormat(c, getObj(c, to, KSTR("format")), TF::BGRA8Unorm);
+      ct.writeMask = (wgpu::ColorWriteMask)(uint64_t)num(c, getObj(c, to, KSTR("writeMask")), 0xF);
+      JSValueRef bl = getObj(c, to, KSTR("blend"));
+      if (!isNullish(bl) && JSValueIsObject(c, bl)) {
+        JSObjectRef blo = (JSObjectRef)bl;
         A.blends.emplace_back();
         auto comp = [&](JSValueRef v, wgpu::BlendComponent& out) {
-          out.operation = kBlendOp(c, get(c, v, "operation"), wgpu::BlendOperation::Add);
-          out.srcFactor = kBlendFactor(c, get(c, v, "srcFactor"), wgpu::BlendFactor::One);
-          out.dstFactor = kBlendFactor(c, get(c, v, "dstFactor"), wgpu::BlendFactor::Zero);
+          if (isNullish(v) || !JSValueIsObject(c, v)) {
+            out.operation = wgpu::BlendOperation::Add;
+            out.srcFactor = wgpu::BlendFactor::One;
+            out.dstFactor = wgpu::BlendFactor::Zero;
+            return;
+          }
+          JSObjectRef vo = (JSObjectRef)v;
+          out.operation = fastBlendOp(c, getObj(c, vo, KSTR("operation")), wgpu::BlendOperation::Add);
+          out.srcFactor = fastBlendFactor(c, getObj(c, vo, KSTR("srcFactor")), wgpu::BlendFactor::One);
+          out.dstFactor = fastBlendFactor(c, getObj(c, vo, KSTR("dstFactor")), wgpu::BlendFactor::Zero);
         };
-        comp(get(c, bl, "color"), A.blends.back().color); comp(get(c, bl, "alpha"), A.blends.back().alpha);
+        comp(getObj(c, blo, KSTR("color")), A.blends.back().color); comp(getObj(c, blo, KSTR("alpha")), A.blends.back().alpha);
         ct.blend = &A.blends.back();
       }
     }
@@ -1766,7 +1890,7 @@ template <K kind> FN(passSetVertexBuffer) {
   return U(c);
 }
 template <K kind> FN(passSetIndexBuffer) {
-  renderCommands<kind>(SELF).SetIndexBuffer(asObj<BufferObj>(c, ARG(0))->buffer, kIndex(c, ARG(1), wgpu::IndexFormat::Uint16), (uint64_t)num(c, ARG(2)), undef(c, ARG(3)) ? wgpu::kWholeSize : (uint64_t)num(c, ARG(3)));
+  renderCommands<kind>(SELF).SetIndexBuffer(asObj<BufferObj>(c, ARG(0))->buffer, fastIndexFormat(c, ARG(1), wgpu::IndexFormat::Uint16), (uint64_t)num(c, ARG(2)), undef(c, ARG(3)) ? wgpu::kWholeSize : (uint64_t)num(c, ARG(3)));
   return U(c);
 }
 template <K kind> FN(passDraw) { renderCommands<kind>(SELF).Draw((uint32_t)num(c, ARG(0)), (uint32_t)num(c, ARG(1), 1), (uint32_t)num(c, ARG(2)), (uint32_t)num(c, ARG(3))); return U(c); }
@@ -1786,7 +1910,7 @@ FN(noop) { return U(c); }
 void expireCanvasTexture(JSContextRef c, JSObjectRef context, CanvasObj* canvas) {
   if (canvas->current && canvas->clearHTML) asObj<TextureObj>(c, canvas->current)->texture.Destroy();
   canvas->current = nullptr;
-  set(c, context, "__peachLayerFrame", U(c));
+  JSObjectSetPropertyForKey(c, context, KSTR("__peachLayerFrame"), U(c), kJSPropertyAttributeNone, nullptr);
 }
 FN(canvasConfigure) {
   auto* cv = SELF_AS(CanvasObj);
@@ -1851,7 +1975,7 @@ FN(canvasGetCurrentTexture) {
     t->borrowed = cv->acquire && !empty;
     cv->presentableLayerFrame = !empty;
     cv->current = wrap(c, t);
-    set(c, self, "__peachLayerFrame", cv->current);
+    JSObjectSetPropertyForKey(c, self, KSTR("__peachLayerFrame"), cv->current, kJSPropertyAttributeNone, nullptr);
     if (cv->requestFrame && !cv->pendingLayerFrame) {
       cv->pendingLayerFrame = true;
       JSValueProtect(c, self);
@@ -1890,7 +2014,7 @@ FN(canvasPresentLayer) {
   auto* cv = SELF_AS(CanvasObj);
   if (!cv->current) return throwErr(c, exc, "layer has no acquired frame");
   cv->current = nullptr;
-  set(c, self, "__peachLayerFrame", U(c));
+  JSObjectSetPropertyForKey(c, self, KSTR("__peachLayerFrame"), U(c), kJSPropertyAttributeNone, nullptr);
   if (!cv->present()) return throwErr(c, exc, "layer could not present its frame");
   return U(c);
 }
@@ -2244,8 +2368,18 @@ PEACH_GPU_HANDLE_WRAP(TextureView, TextureView)
 
 static JSValueRef callChecked(JSContextRef c, K kind, JSValueRef selfVal, size_t argc, const JSValueRef* argv,
                               JSObjectCallAsFunctionCallback fn, JSValueRef* exc) {
-  if (!((kind == K::Device && selfVal == gCachedDeviceVal && gCachedDeviceVal) ||
-        (kind == K::CommandEncoder && selfVal == gActiveEnc.obj && gActiveEnc.obj))) {
+  bool hit = (kind == K::Device && selfVal == gCachedDeviceVal && gCachedDeviceVal) ||
+             (kind == K::Queue && selfVal == gCachedQueueVal && gCachedQueueVal) ||
+             (kind == K::CommandEncoder && selfVal == gActiveEnc.obj && gActiveEnc.obj) ||
+             (kind == K::RenderPassEncoder && selfVal == gActivePass.obj && gActivePass.obj);
+  if (!hit && kind == K::Buffer) {
+    WGPUBuffer h = nullptr;
+    hit = gBufferCache.lookup(selfVal, &h);
+  } else if (!hit && kind == K::RenderPipeline) {
+    WGPURenderPipeline h = nullptr;
+    hit = gPipelineCache.lookup(selfVal, &h);
+  }
+  if (!hit) {
     const auto klass = gClasses[int(kind)];
     if (!klass || isNullish(selfVal) || !JSValueIsObjectOfClass(c, selfVal, klass))
       return throwErr(c, exc, "invalid WebGPU handle");
@@ -2310,6 +2444,50 @@ void PeachWebGPUCallSetBlendConstant(JSContextRef c, JSValueRef pass, JSValueRef
 }
 JSValueRef PeachWebGPUCallBundleFinish(JSContextRef c, JSValueRef bundleEncoder, JSValueRef desc, JSValueRef* exc) {
   return callChecked(c, K::RenderBundleEncoder, bundleEncoder, 1, &desc, renderBundleFinish, exc);
+}
+JSValueRef PeachWebGPUCallOnSubmittedWorkDone(JSContextRef c, JSValueRef queue, JSValueRef* exc) {
+  return callChecked(c, K::Queue, queue, 0, nullptr, queueOnSubmittedWorkDone, exc);
+}
+JSValueRef PeachWebGPUCallPipelineBindGroupLayout(JSContextRef c, JSValueRef pipeline, double index, JSValueRef* exc) {
+  JSValueRef idx = JSValueMakeNumber(c, index);
+  return callChecked(c, K::RenderPipeline, pipeline, 1, &idx, pipelineGetBindGroupLayout, exc);
+}
+JSValueRef PeachWebGPUCallComputePipelineBindGroupLayout(JSContextRef c, JSValueRef pipeline, double index, JSValueRef* exc) {
+  JSValueRef idx = JSValueMakeNumber(c, index);
+  return callChecked(c, K::ComputePipeline, pipeline, 1, &idx, pipelineGetBindGroupLayout, exc);
+}
+void PeachWebGPUCallUnmapBuffer(JSContextRef c, JSValueRef buffer, JSValueRef* exc) {
+  callChecked(c, K::Buffer, buffer, 0, nullptr, bufferUnmap, exc);
+}
+JSValueRef PeachWebGPUCallGetMappedRange(JSContextRef c, JSValueRef buffer, double offset, double size, JSValueRef* exc) {
+  JSValueRef argv[2] = {JSValueMakeNumber(c, offset), JSValueMakeNumber(c, size)};
+  return callChecked(c, K::Buffer, buffer, 2, argv, bufferGetMappedRange, exc);
+}
+JSValueRef PeachWebGPUCallMapBuffer(JSContextRef c, JSValueRef buffer, double mode, double offset, bool hasSize, double size, JSValueRef* exc) {
+  JSValueRef argv[3] = {JSValueMakeNumber(c, mode), JSValueMakeNumber(c, offset), hasSize ? JSValueMakeNumber(c, size) : U(c)};
+  return callChecked(c, K::Buffer, buffer, hasSize ? 3 : 2, argv, bufferMapAsync, exc);
+}
+void PeachWebGPUCallCopyExternalImageToTexture(JSContextRef c, JSValueRef queue, JSValueRef src, JSValueRef dst, JSValueRef size, JSValueRef* exc) {
+  JSValueRef argv[3] = {src, dst, size};
+  callChecked(c, K::Queue, queue, 3, argv, queueCopyExternalImageToTexture, exc);
+}
+JSValueRef PeachWebGPUCallCreateRenderBundleEncoder(JSContextRef c, JSValueRef device, JSValueRef desc, JSValueRef* exc) {
+  return callChecked(c, K::Device, device, 1, &desc, deviceCreateRenderBundleEncoder, exc);
+}
+JSValueRef PeachWebGPUCallCreateComputePipeline(JSContextRef c, JSValueRef device, JSValueRef desc, JSValueRef* exc) {
+  return callChecked(c, K::Device, device, 1, &desc, deviceCreateComputePipeline, exc);
+}
+JSValueRef PeachWebGPUCallCreateQuerySet(JSContextRef c, JSValueRef device, JSValueRef desc, JSValueRef* exc) {
+  return callChecked(c, K::Device, device, 1, &desc, deviceCreateQuerySet, exc);
+}
+void PeachWebGPUCallPushErrorScope(JSContextRef c, JSValueRef device, JSValueRef filter, JSValueRef* exc) {
+  callChecked(c, K::Device, device, 1, &filter, devicePushErrorScope, exc);
+}
+JSValueRef PeachWebGPUCallPopErrorScope(JSContextRef c, JSValueRef device, JSValueRef* exc) {
+  return callChecked(c, K::Device, device, 0, nullptr, devicePopErrorScope, exc);
+}
+JSValueRef PeachWebGPUCallGetCompilationInfo(JSContextRef c, JSValueRef shader, JSValueRef* exc) {
+  return callChecked(c, K::ShaderModule, shader, 0, nullptr, shaderGetCompilationInfo, exc);
 }
 
 JSObjectRef PeachWebGPUMakeHTMLCanvasContext(JSGlobalContextRef ctx,

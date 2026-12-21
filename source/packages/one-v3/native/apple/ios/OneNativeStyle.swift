@@ -3409,6 +3409,67 @@ extension OneNativeStyle {
     }
   }
 
+  static func resolveTextContentType(_ value: String) -> UITextContentType? {
+    switch value {
+    case "URL": return .URL
+    case "addressCity": return .addressCity
+    case "addressCityAndState": return .addressCityAndState
+    case "addressState": return .addressState
+    case "birthdate": return .birthdate
+    case "birthdateDay": return .birthdateDay
+    case "birthdateMonth": return .birthdateMonth
+    case "birthdateYear": return .birthdateYear
+    case "countryName": return .countryName
+    case "creditCardExpiration": return .creditCardExpiration
+    case "creditCardExpirationMonth": return .creditCardExpirationMonth
+    case "creditCardExpirationYear": return .creditCardExpirationYear
+    case "creditCardFamilyName": return .creditCardFamilyName
+    case "creditCardGivenName": return .creditCardGivenName
+    case "creditCardMiddleName": return .creditCardMiddleName
+    case "creditCardName": return .creditCardName
+    case "creditCardNumber": return .creditCardNumber
+    case "creditCardSecurityCode": return .creditCardSecurityCode
+    case "creditCardType": return .creditCardType
+    case "dateTime": return .dateTime
+    case "emailAddress": return .emailAddress
+    case "familyName": return .familyName
+    case "flightNumber": return .flightNumber
+    case "fullStreetAddress": return .fullStreetAddress
+    case "givenName": return .givenName
+    case "jobTitle": return .jobTitle
+    case "location": return .location
+    case "middleName": return .middleName
+    case "name": return .name
+    case "namePrefix": return .namePrefix
+    case "nameSuffix": return .nameSuffix
+    case "newPassword": return .newPassword
+    case "nickname": return .nickname
+    case "oneTimeCode": return .oneTimeCode
+    case "organizationName": return .organizationName
+    case "password": return .password
+    case "postalCode": return .postalCode
+    case "shipmentTrackingNumber": return .shipmentTrackingNumber
+    case "streetAddressLine1": return .streetAddressLine1
+    case "streetAddressLine2": return .streetAddressLine2
+    case "sublocality": return .sublocality
+    case "telephoneNumber": return .telephoneNumber
+    case "username": return .username
+    case "cellularEID": if #available(iOS 17.4, *) { return .cellularEID }
+    case "cellularIMEI": if #available(iOS 17.4, *) { return .cellularIMEI }
+    case "cellularIMEI1", "cellularIMEI2", "cellularNAL":
+#if ONE_IOS_27_SDK
+      if #available(iOS 27, *) {
+        if value == "cellularIMEI1" { return .cellularIMEI1 }
+        if value == "cellularIMEI2" { return .cellularIMEI2 }
+        return .cellularNAL
+      }
+#endif
+      break
+    default: preconditionFailure("invalid textContentType: \(value)")
+    }
+    return nil
+  }
+
   static func resolveSDKColor(_ value: String, modifier: String) -> Color? {
     switch value {
       case "null": return nil
@@ -11513,75 +11574,12 @@ self
   }
 
   @OneNativeErasedView fileprivate func oneNativeSDKTextContentType(_ value: String, emit: @escaping (String, String) -> Void) -> AnyView {
-    switch value {
-      case "null": self.textContentType(nil as UIKit.UITextContentType?)
-      case "URL": self.textContentType(UIKit.UITextContentType.URL as UIKit.UITextContentType?)
-      case "addressCity": self.textContentType(UIKit.UITextContentType.addressCity as UIKit.UITextContentType?)
-      case "addressCityAndState": self.textContentType(UIKit.UITextContentType.addressCityAndState as UIKit.UITextContentType?)
-      case "addressState": self.textContentType(UIKit.UITextContentType.addressState as UIKit.UITextContentType?)
-      case "birthdate": self.textContentType(UIKit.UITextContentType.birthdate as UIKit.UITextContentType?)
-      case "birthdateDay": self.textContentType(UIKit.UITextContentType.birthdateDay as UIKit.UITextContentType?)
-      case "birthdateMonth": self.textContentType(UIKit.UITextContentType.birthdateMonth as UIKit.UITextContentType?)
-      case "birthdateYear": self.textContentType(UIKit.UITextContentType.birthdateYear as UIKit.UITextContentType?)
-      case "cellularEID": if #available(iOS 17.4, *) { self.textContentType(UIKit.UITextContentType.cellularEID as UIKit.UITextContentType?) } else { self }
-      case "cellularIMEI": if #available(iOS 17.4, *) { self.textContentType(UIKit.UITextContentType.cellularIMEI as UIKit.UITextContentType?) } else { self }
-      case "cellularIMEI1":
-#if ONE_IOS_27_SDK
-if #available(iOS 27, *) { self.textContentType(UIKit.UITextContentType.cellularIMEI1 as UIKit.UITextContentType?) } else { self }
-#else
-self
-#endif
-
-      case "cellularIMEI2":
-#if ONE_IOS_27_SDK
-if #available(iOS 27, *) { self.textContentType(UIKit.UITextContentType.cellularIMEI2 as UIKit.UITextContentType?) } else { self }
-#else
-self
-#endif
-
-      case "cellularNAL":
-#if ONE_IOS_27_SDK
-if #available(iOS 27, *) { self.textContentType(UIKit.UITextContentType.cellularNAL as UIKit.UITextContentType?) } else { self }
-#else
-self
-#endif
-
-      case "countryName": self.textContentType(UIKit.UITextContentType.countryName as UIKit.UITextContentType?)
-      case "creditCardExpiration": self.textContentType(UIKit.UITextContentType.creditCardExpiration as UIKit.UITextContentType?)
-      case "creditCardExpirationMonth": self.textContentType(UIKit.UITextContentType.creditCardExpirationMonth as UIKit.UITextContentType?)
-      case "creditCardExpirationYear": self.textContentType(UIKit.UITextContentType.creditCardExpirationYear as UIKit.UITextContentType?)
-      case "creditCardFamilyName": self.textContentType(UIKit.UITextContentType.creditCardFamilyName as UIKit.UITextContentType?)
-      case "creditCardGivenName": self.textContentType(UIKit.UITextContentType.creditCardGivenName as UIKit.UITextContentType?)
-      case "creditCardMiddleName": self.textContentType(UIKit.UITextContentType.creditCardMiddleName as UIKit.UITextContentType?)
-      case "creditCardName": self.textContentType(UIKit.UITextContentType.creditCardName as UIKit.UITextContentType?)
-      case "creditCardNumber": self.textContentType(UIKit.UITextContentType.creditCardNumber as UIKit.UITextContentType?)
-      case "creditCardSecurityCode": self.textContentType(UIKit.UITextContentType.creditCardSecurityCode as UIKit.UITextContentType?)
-      case "creditCardType": self.textContentType(UIKit.UITextContentType.creditCardType as UIKit.UITextContentType?)
-      case "dateTime": self.textContentType(UIKit.UITextContentType.dateTime as UIKit.UITextContentType?)
-      case "emailAddress": self.textContentType(UIKit.UITextContentType.emailAddress as UIKit.UITextContentType?)
-      case "familyName": self.textContentType(UIKit.UITextContentType.familyName as UIKit.UITextContentType?)
-      case "flightNumber": self.textContentType(UIKit.UITextContentType.flightNumber as UIKit.UITextContentType?)
-      case "fullStreetAddress": self.textContentType(UIKit.UITextContentType.fullStreetAddress as UIKit.UITextContentType?)
-      case "givenName": self.textContentType(UIKit.UITextContentType.givenName as UIKit.UITextContentType?)
-      case "jobTitle": self.textContentType(UIKit.UITextContentType.jobTitle as UIKit.UITextContentType?)
-      case "location": self.textContentType(UIKit.UITextContentType.location as UIKit.UITextContentType?)
-      case "middleName": self.textContentType(UIKit.UITextContentType.middleName as UIKit.UITextContentType?)
-      case "name": self.textContentType(UIKit.UITextContentType.name as UIKit.UITextContentType?)
-      case "namePrefix": self.textContentType(UIKit.UITextContentType.namePrefix as UIKit.UITextContentType?)
-      case "nameSuffix": self.textContentType(UIKit.UITextContentType.nameSuffix as UIKit.UITextContentType?)
-      case "newPassword": self.textContentType(UIKit.UITextContentType.newPassword as UIKit.UITextContentType?)
-      case "nickname": self.textContentType(UIKit.UITextContentType.nickname as UIKit.UITextContentType?)
-      case "oneTimeCode": self.textContentType(UIKit.UITextContentType.oneTimeCode as UIKit.UITextContentType?)
-      case "organizationName": self.textContentType(UIKit.UITextContentType.organizationName as UIKit.UITextContentType?)
-      case "password": self.textContentType(UIKit.UITextContentType.password as UIKit.UITextContentType?)
-      case "postalCode": self.textContentType(UIKit.UITextContentType.postalCode as UIKit.UITextContentType?)
-      case "shipmentTrackingNumber": self.textContentType(UIKit.UITextContentType.shipmentTrackingNumber as UIKit.UITextContentType?)
-      case "streetAddressLine1": self.textContentType(UIKit.UITextContentType.streetAddressLine1 as UIKit.UITextContentType?)
-      case "streetAddressLine2": self.textContentType(UIKit.UITextContentType.streetAddressLine2 as UIKit.UITextContentType?)
-      case "sublocality": self.textContentType(UIKit.UITextContentType.sublocality as UIKit.UITextContentType?)
-      case "telephoneNumber": self.textContentType(UIKit.UITextContentType.telephoneNumber as UIKit.UITextContentType?)
-      case "username": self.textContentType(UIKit.UITextContentType.username as UIKit.UITextContentType?)
-    default: let _ = preconditionFailure("invalid textContentType: \(value)")
+    if value == "null" {
+      self.textContentType(nil as UITextContentType?)
+    } else if let type = OneNativeStyle.resolveTextContentType(value) {
+      self.textContentType(type)
+    } else {
+      self
     }
   }
 

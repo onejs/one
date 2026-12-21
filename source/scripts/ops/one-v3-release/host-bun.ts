@@ -50,7 +50,8 @@ const bunName = process.platform === 'win32' ? 'bun.exe' : 'bun'
 function hostBunTarget() {
   const platform = process.platform === 'win32' ? 'windows' : process.platform
   const target = Object.keys(engineBuilds).find(
-    (value): value is keyof typeof engineBuilds => value === `bun-${platform}-${process.arch}`,
+    (value): value is keyof typeof engineBuilds =>
+      value === `bun-${platform}-${process.arch}`,
   )
   if (!target) throw new Error(`One has no pinned Bun for ${platform} ${process.arch}`)
   return target
@@ -142,7 +143,10 @@ export async function enterOneBun() {
   const argv = [binary, ...process.execArgv, ...process.argv.slice(1)]
   // windows cannot replace a process image, so the pinned Bun runs as a child
   if (process.platform === 'win32') {
-    const child = Bun.spawnSync(argv, { stdio: ['inherit', 'inherit', 'inherit'], env: process.env })
+    const child = Bun.spawnSync(argv, {
+      stdio: ['inherit', 'inherit', 'inherit'],
+      env: process.env,
+    })
     process.exit(child.exitCode ?? 1)
   }
   process.execve!(binary, argv, process.env)

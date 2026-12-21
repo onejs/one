@@ -58,6 +58,19 @@ void PeachWebGPUCallWriteTexture(JSContextRef, JSValueRef queue, JSValueRef dst,
 void PeachWebGPUCallExecuteBundles(JSContextRef, JSValueRef pass, JSValueRef bundles, JSValueRef* exc);
 void PeachWebGPUCallSetBlendConstant(JSContextRef, JSValueRef pass, JSValueRef color, JSValueRef* exc);
 JSValueRef PeachWebGPUCallBundleFinish(JSContextRef, JSValueRef bundleEncoder, JSValueRef desc, JSValueRef* exc);
+JSValueRef PeachWebGPUCallOnSubmittedWorkDone(JSContextRef, JSValueRef queue, JSValueRef* exc);
+JSValueRef PeachWebGPUCallPipelineBindGroupLayout(JSContextRef, JSValueRef pipeline, double index, JSValueRef* exc);
+JSValueRef PeachWebGPUCallComputePipelineBindGroupLayout(JSContextRef, JSValueRef pipeline, double index, JSValueRef* exc);
+void PeachWebGPUCallUnmapBuffer(JSContextRef, JSValueRef buffer, JSValueRef* exc);
+JSValueRef PeachWebGPUCallGetMappedRange(JSContextRef, JSValueRef buffer, double offset, double size, JSValueRef* exc);
+JSValueRef PeachWebGPUCallMapBuffer(JSContextRef, JSValueRef buffer, double mode, double offset, bool hasSize, double size, JSValueRef* exc);
+void PeachWebGPUCallCopyExternalImageToTexture(JSContextRef, JSValueRef queue, JSValueRef src, JSValueRef dst, JSValueRef size, JSValueRef* exc);
+JSValueRef PeachWebGPUCallCreateRenderBundleEncoder(JSContextRef, JSValueRef device, JSValueRef desc, JSValueRef* exc);
+JSValueRef PeachWebGPUCallCreateComputePipeline(JSContextRef, JSValueRef device, JSValueRef desc, JSValueRef* exc);
+JSValueRef PeachWebGPUCallCreateQuerySet(JSContextRef, JSValueRef device, JSValueRef desc, JSValueRef* exc);
+void PeachWebGPUCallPushErrorScope(JSContextRef, JSValueRef device, JSValueRef filter, JSValueRef* exc);
+JSValueRef PeachWebGPUCallPopErrorScope(JSContextRef, JSValueRef device, JSValueRef* exc);
+JSValueRef PeachWebGPUCallGetCompilationInfo(JSContextRef, JSValueRef shader, JSValueRef* exc);
 #ifndef __APPLE__
 // wraps native RGBA8 pixels as an ImageBitmap-shaped object without copying bytes into JS
 JSObjectRef PeachWebGPUMakePixelBitmap(JSContextRef ctx, uint32_t width, uint32_t height,

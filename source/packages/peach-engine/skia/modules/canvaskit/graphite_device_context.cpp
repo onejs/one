@@ -460,6 +460,22 @@ struct GraphiteImageCacheKeyHash {
     }
 };
 
+struct PixelSurfaceSlotKey {
+    uint64_t scope = 0;
+    uint32_t slot = 0;
+    bool mipmapped = false;
+
+    bool operator==(const PixelSurfaceSlotKey&) const = default;
+};
+
+struct PixelSurfaceSlotKeyHash {
+    size_t operator()(const PixelSurfaceSlotKey& key) const {
+        const size_t h1 = std::hash<uint64_t>{}(key.scope);
+        const size_t h2 = (static_cast<size_t>(key.slot) << 1) | static_cast<size_t>(key.mipmapped);
+        return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2));
+    }
+};
+
 class GraphiteImageProvider final : public skgpu::graphite::ImageProvider {
 public:
     explicit GraphiteImageProvider(GraphiteStatsCounters* counters) : fCounters(counters) {}
@@ -498,6 +514,16 @@ public:
         }
 
         ++fCounters->imageCacheUploads;
+        // each shared pixel surface slot holds one live revision at a time;
+        // drop any superseded revision immediately so recycled slots never pin old GPU textures.
+        if (key.source.scope) {
+            const PixelSurfaceSlotKey slotKey{key.source.scope, key.source.slot, key.mipmapped};
+            if (auto prev = fLatestSlotKey.find(slotKey);
+                prev != fLatestSlotKey.end() && prev->second != key) {
+                this->eraseKey(prev->second);
+            }
+            fLatestSlotKey[slotKey] = key;
+        }
         fImages.emplace(key, textureImage);
         fLru.push_front(key);
         fLruPos[key] = fLru.begin();
@@ -521,6 +547,7 @@ public:
         fImageBytes.clear();
         fLru.clear();
         fLruPos.clear();
+        fLatestSlotKey.clear();
         fCounters->imageCacheBytes = 0;
         fCounters->imageCacheEntries = 0;
     }
@@ -528,20 +555,32 @@ public:
 private:
     static constexpr size_t kMaxEntries = 1024;
 
+    void eraseKey(const GraphiteImageCacheKey& oldKey) {
+        if (auto pos = fLruPos.find(oldKey); pos != fLruPos.end()) {
+            fLru.erase(pos->second);
+            fLruPos.erase(pos);
+        }
+        if (auto bytes = fImageBytes.find(oldKey); bytes != fImageBytes.end()) {
+            fCounters->imageCacheBytes -= bytes->second;
+            fImageBytes.erase(bytes);
+        }
+        if (fImages.erase(oldKey) != 0) {
+            ++fCounters->imageCacheEvictions;
+        }
+        if (oldKey.source.scope) {
+            const PixelSurfaceSlotKey slotKey{oldKey.source.scope, oldKey.source.slot, oldKey.mipmapped};
+            if (auto it = fLatestSlotKey.find(slotKey);
+                it != fLatestSlotKey.end() && it->second == oldKey) {
+                fLatestSlotKey.erase(it);
+            }
+        }
+    }
+
     void trim() {
         while (!fLru.empty() &&
                (fLru.size() > kMaxEntries || fCounters->imageCacheBytes > fMaxBytes)) {
             const GraphiteImageCacheKey oldKey = fLru.back();
-            fLru.pop_back();
-            fLruPos.erase(oldKey);
-            const auto bytes = fImageBytes.find(oldKey);
-            if (bytes != fImageBytes.end()) {
-                fCounters->imageCacheBytes -= bytes->second;
-                fImageBytes.erase(bytes);
-            }
-            if (fImages.erase(oldKey) != 0) {
-                ++fCounters->imageCacheEvictions;
-            }
+            this->eraseKey(oldKey);
         }
         fCounters->imageCacheEntries = fImages.size();
     }
@@ -560,6 +599,8 @@ private:
     std::unordered_map<GraphiteImageCacheKey, std::list<GraphiteImageCacheKey>::iterator,
                        GraphiteImageCacheKeyHash>
             fLruPos;
+    std::unordered_map<PixelSurfaceSlotKey, GraphiteImageCacheKey, PixelSurfaceSlotKeyHash>
+            fLatestSlotKey;
 };
 
 static void appendJsonString(std::string& out, std::string_view text) {
@@ -625,11 +666,14 @@ static void appendResidencyPoolJson(
 // the device context the native frame (peach/frame/frame.cpp) submits through
 struct GraphiteDeviceContext;
 static GraphiteDeviceContext* gFrameDevice = nullptr;
+static bool gConstrainedMemory = false;
 
 struct GraphiteDeviceContext {
     static constexpr size_t kDefaultDeviceBudget = 256 * (1 << 20);
     static constexpr size_t kContextBudgetNumerator = 1;
     static constexpr size_t kBudgetDenominator = 2;
+    static constexpr size_t kConstrainedContextBudgetCap = 64 * (1 << 20);
+    static constexpr size_t kConstrainedImageProviderCap = 48 * (1 << 20);
     wgpu::Device device;
     wgpu::Queue queue;
     std::unique_ptr<skgpu::graphite::Context> context;
@@ -638,6 +682,8 @@ struct GraphiteDeviceContext {
     GraphiteStatsCounters counters;
     GraphiteProfileMaxima profileMaxima;
     bool reuseGlassFields = false;
+    bool constrainedMemory = false;
+    size_t lastTotalBudgetBytes = kDefaultDeviceBudget;
     bool profileMeasurementActive = false;
     bool destroyed = false;
     bool recordingInFlight = false;
@@ -698,6 +744,16 @@ struct GraphiteDeviceContext {
 
     static size_t recorderBudgetFor(size_t totalBytes) {
         return totalBytes - contextBudgetFor(totalBytes);
+    }
+
+    static size_t effectiveContextBudgetFor(size_t totalBytes, bool constrained) {
+        const size_t base = contextBudgetFor(totalBytes);
+        return constrained ? std::min(base, kConstrainedContextBudgetCap) : base;
+    }
+
+    static size_t effectiveImageProviderBudgetFor(size_t totalBytes, bool constrained) {
+        const size_t base = recorderBudgetFor(totalBytes);
+        return constrained ? std::min(base, kConstrainedImageProviderCap) : base;
     }
 
     ~GraphiteDeviceContext() { this->destroy(); }
@@ -1441,11 +1497,13 @@ struct GraphiteDeviceContext {
     }
 
     void setMaxBudgetedBytes(size_t bytes) {
+        lastTotalBudgetBytes = bytes;
         if (!destroyed && context && recorder) {
-            context->setMaxBudgetedBytes(contextBudgetFor(bytes));
+            context->setMaxBudgetedBytes(effectiveContextBudgetFor(bytes, constrainedMemory));
             recorder->setMaxBudgetedBytes(recorderBudgetFor(bytes));
             if (imageProvider) {
-                imageProvider->setMaxBytes(recorderBudgetFor(bytes));
+                imageProvider->setMaxBytes(
+                        effectiveImageProviderBudgetFor(bytes, constrainedMemory));
             }
         }
     }
@@ -2073,9 +2131,10 @@ static GraphiteDeviceContext* makeGraphiteDeviceContext(
     backendContext.fInstrumentationContext = deviceContext.get();
     backendContext.fInstrumentationCallback = graphiteDawnInstrumentationCallback;
 
+    deviceContext->constrainedMemory = gConstrainedMemory;
     skgpu::graphite::ContextOptions contextOptions;
-    contextOptions.fGpuBudgetInBytes = GraphiteDeviceContext::contextBudgetFor(
-            GraphiteDeviceContext::kDefaultDeviceBudget);
+    contextOptions.fGpuBudgetInBytes = GraphiteDeviceContext::effectiveContextBudgetFor(
+            GraphiteDeviceContext::kDefaultDeviceBudget, deviceContext->constrainedMemory);
     contextOptions.fRequireOrderedRecordings = true;
     // browser webgpu has no partial resolve or transient attachments, so graphite's
     // default 4x msaa for paths and aa clips costs every surface a full-size
@@ -2103,8 +2162,10 @@ static GraphiteDeviceContext* makeGraphiteDeviceContext(
     if (!deviceContext->recorder) {
         return nullptr;
     }
-    deviceContext->imageProvider->setMaxBytes(GraphiteDeviceContext::recorderBudgetFor(
-            GraphiteDeviceContext::kDefaultDeviceBudget));
+    deviceContext->imageProvider->setMaxBytes(
+            GraphiteDeviceContext::effectiveImageProviderBudgetFor(
+                    GraphiteDeviceContext::kDefaultDeviceBudget,
+                    deviceContext->constrainedMemory));
     gFrameDevice = deviceContext.get();
     peach_pixel_surface::makeImage = [](const peach_pixel_surface::Pin& pin) -> SkImage* {
         if (!gFrameDevice || gFrameDevice->isDeviceLost()) return nullptr;
@@ -2419,14 +2480,20 @@ void peach_graphite_set_cache_budget(size_t bytes) {
     if (gFrameDevice) gFrameDevice->setMaxBudgetedBytes(bytes);
 }
 
+void peach_graphite_set_constrained_memory(int constrained) {
+    gConstrainedMemory = constrained != 0;
+    if (gFrameDevice) {
+        gFrameDevice->constrainedMemory = gConstrainedMemory;
+        gFrameDevice->setMaxBudgetedBytes(gFrameDevice->lastTotalBudgetBytes);
+    }
+}
+
 void peach_graphite_enforce_cache_budget() {
     if (!gFrameDevice || gFrameDevice->destroyed || !gFrameDevice->context ||
         !gFrameDevice->recorder) {
         return;
     }
-    const size_t maxBytes = gFrameDevice->context->maxBudgetedBytes() +
-                            gFrameDevice->recorder->maxBudgetedBytes();
-    gFrameDevice->setMaxBudgetedBytes(maxBytes);
+    gFrameDevice->setMaxBudgetedBytes(gFrameDevice->lastTotalBudgetBytes);
 }
 
 void peach_graphite_perform_deferred_cleanup(int ageMs) {
