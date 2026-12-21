@@ -16,6 +16,8 @@ export default function Index() {
         dom={{ style: { height: 160 } }}
       />
       {width > 0 && <div style={{ background: '#00ff00', height: 120 }} />}
+      <Probe label="fixed" onReady={async () => {}} dom={{ style: { height: 100, width: 320 } }} />
+      <div style={{ background: '#ffff00', height: 40 }} />
     </main>
   )
 }
