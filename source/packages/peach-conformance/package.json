@@ -1,16 +1,6 @@
 {
   "name": "@peach/conformance",
-  "version": "0.0.1",
   "private": true,
-  "exports": {
-    ".": "./src/index.ts",
-    "./app": "./src/ConformanceApp.tsx",
-    "./root": "./src/ConformanceRoot.tsx",
-    "./selected-entry": "./src/selected-entry.tsx",
-    "./selected-case": "./src/selected-case.ts",
-    "./cases": "./src/cases/index.ts",
-    "./cases/catalog": "./src/cases/catalog.cjs",
-    "./cases/*": "./src/cases/*.tsx",
-    "./package.json": "./package.json"
-  }
+  "exports": {},
+  "imports": {}
 }

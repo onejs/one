@@ -100,7 +100,7 @@ static WKContentWorld* iframeWorld() { return [WKContentWorld worldWithName:@"On
     WKUserContentController* content = _web.configuration.userContentController;
     [content addScriptMessageHandler:self contentWorld:iframeWorld() name:@"oneFrameLoad"];
     [content addUserScript:[[WKUserScript alloc] initWithSource:
-      @"document.addEventListener('load', event => {"
+      @"addEventListener('load', event => {"
        "if (event.isTrusted && event.target instanceof HTMLIFrameElement)"
        "window.webkit.messageHandlers.oneFrameLoad.postMessage(null);"
        "}, true);"

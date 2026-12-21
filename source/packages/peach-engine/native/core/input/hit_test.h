@@ -253,6 +253,7 @@ int content_touch_holder(int slot);
 // their recognizers, so a pan below the holder that is not a control owns it
 // from the down; anything else resolves from the holder
 GestureTarget held_gesture_target(int content, int holder);
+bool scroll_has_competing_pan(int slot);
 
 // what a touch landing on `slot` presses, each walking up to a portal view:
 // the nearest press of priority 2 or more, else the nearest lower one; the

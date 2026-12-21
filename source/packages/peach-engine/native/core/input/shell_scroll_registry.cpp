@@ -54,6 +54,7 @@ double imported_scroll_rows(std::string_view surface, std::vector<double>& rows)
         (enabled ? 16 : 0) | (b[2] ? 64 : 0) | (b[47] ? 128 : 0) | (b[48] ? 256 : 0) |
         (b[49] ? 512 : 0) | (b[50] ? 1024 : 0) | (b[15] ? 2048 : 0) | (b[16] ? 4096 : 0) |
         (b[17] ? 8192 : 0) | (b[20] ? 16384 : 0) | (bounces ? 32768 : 0) |
+        (peach::hit::scroll_has_competing_pan(slot) ? 65536 : 0) |
         (b[12] && maxZoom > minZoom ? 0 : 131072) | 262144;
     const int snaps = int(b[kScrollSnapCount]);
     const std::string id = std::to_string(int(base));

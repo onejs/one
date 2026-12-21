@@ -87,18 +87,6 @@ import type { PlatformConstants } from '../../native/hostCallContract'
 import type { AppleAppState } from '../../one/apple-lifecycle.ios'
 import type { AnyHybridObject } from 'react-native-nitro-modules'
 
-type ContainerSpec = Parameters<typeof observeNativeContainer>[1]
-
-function observeAndSendContainer(
-  node: PeachNode,
-  spec: ContainerSpec,
-  previous?: ContainerSpec,
-) {
-  observeNativeContainer(node, spec)
-  if (!sameContainerSpec(spec, previous))
-    sendNativeContainer(node, spec.kind, containerSpecPayload(spec, previous))
-}
-
 type EncodedEvent<E extends PeachEvent> = E extends { type: 5 }
   ? Omit<E, 'node' | 'recognizer'> & { node: string; recognizer: string }
   : Omit<E, 'node'> & { node: string }
@@ -557,7 +545,15 @@ export function createNativeCore(
         releaseNativeContainer(node)
       },
       iframeContainer: androidIFrameContainer,
-      observeNativeContainer: observeAndSendContainer,
+      observeNativeContainer(
+        node: PeachNode,
+        spec: Parameters<typeof observeNativeContainer>[1],
+        previous?: Parameters<typeof observeNativeContainer>[1],
+      ) {
+        observeNativeContainer(node, spec)
+        if (!sameContainerSpec(spec, previous))
+          sendNativeContainer(node, spec.kind, containerSpecPayload(spec, previous))
+      },
       releaseNativeContainer,
     }),
     ...((desktop || platform === 'macos') && {
@@ -571,7 +567,15 @@ export function createNativeCore(
     }),
     ...(platform === 'windows' && {
       iframeContainer,
-      observeNativeContainer: observeAndSendContainer,
+      observeNativeContainer(
+        node: PeachNode,
+        spec: Parameters<typeof observeNativeContainer>[1],
+        previous?: Parameters<typeof observeNativeContainer>[1],
+      ) {
+        observeNativeContainer(node, spec)
+        if (!sameContainerSpec(spec, previous))
+          sendNativeContainer(node, spec.kind, containerSpecPayload(spec, previous))
+      },
       releaseNativeContainer(node: PeachNode) {
         releaseNativeContainer(node)
         __peachCall('removeWindowsControl', node)
@@ -581,7 +585,15 @@ export function createNativeCore(
       configurePresentation: configureDesktopPresentation,
       clearPresentation: clearDesktopPresentation,
       iframeContainer,
-      observeNativeContainer: observeAndSendContainer,
+      observeNativeContainer(
+        node: PeachNode,
+        spec: Parameters<typeof observeNativeContainer>[1],
+        previous?: Parameters<typeof observeNativeContainer>[1],
+      ) {
+        observeNativeContainer(node, spec)
+        if (!sameContainerSpec(spec, previous))
+          sendNativeContainer(node, spec.kind, containerSpecPayload(spec, previous))
+      },
       releaseNativeContainer(node: PeachNode) {
         releaseNativeContainer(node)
         __peachCall(platform === 'linux' ? 'linuxIFrameRelease' : 'webViewRelease', node)

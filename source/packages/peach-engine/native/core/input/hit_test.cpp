@@ -891,6 +891,34 @@ GestureTarget held_gesture_target(int content, int holder) {
   return gesture_target(holder);
 }
 
+bool scroll_has_competing_pan(int slot) {
+  const GestureTarget own = gesture_target(slot);
+  if (own.kind == kPanGesture || own.kind == kDeferredPan) return true;
+  auto& table = peach_core_scene::sceneSlots();
+  if (slot < 0 || size_t(slot) >= table.capacity()) return false;
+  const peach_node root = table.handle(slot);
+  const auto* rootRec = table.record(root);
+  if (!rootRec) return false;
+  std::vector<peach_node> stack(rootRec->children.begin(), rootRec->children.end());
+  while (!stack.empty()) {
+    const peach_node node = stack.back();
+    stack.pop_back();
+    const auto* rec = table.record(node);
+    if (!rec || (rec->flags & peach_core_scene::kFragmentRecord)) continue;
+    const int childSlot = table.resolve(node);
+    if (childSlot < 0) continue;
+    const Record& r = get(childSlot);
+    if (r.flags & kPortalView) continue;
+    if (r.gesture & (kGesturePan | kGestureNativeControlPan)) {
+      const GestureTarget target = gesture_target(childSlot);
+      if ((target.kind == kPanGesture || target.kind == kDeferredPan) && target.slot != slot)
+        return true;
+    }
+    stack.insert(stack.end(), rec->children.begin(), rec->children.end());
+  }
+  return false;
+}
+
 double deferred_pan_start(int pan, int scroll, double dx, double dy, double step_dy, double offset_y,
                           double floor) {
   constexpr double kSlop = 12, kHysteresis = 10;

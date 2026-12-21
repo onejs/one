@@ -512,9 +512,6 @@ Object.assign(globalThis, {
       case 'linuxTerminalConfigure':
       case 'linuxTerminalFeed':
       case 'linuxIFrameRelease':
-      case 'webView':
-      case 'webViewCommand':
-      case 'webViewRelease':
       case 'linuxAudio':
       case 'normalizeBarColor':
       case 'markdown':

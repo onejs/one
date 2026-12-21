@@ -72,20 +72,6 @@ function isLocalOwnerDead(owner: R2Lease): boolean {
   }
 }
 
-// a lease names a live producer until its heartbeat ages past its ttl.
-export async function r2LeaseHeld(
-  leaseKey: string,
-  bucket = 'soot-cf-demo-files',
-): Promise<boolean> {
-  loadBuilderR2Credentials()
-  const object = await readR2ObjectWithMetadata(leaseKey, 10_000, bucket)
-  if (!object) return false
-  const body: unknown = JSON.parse(object.bytes.toString('utf8'))
-  if (body === null) return false
-  const owner = parseR2Lease(body)
-  return Date.now() - owner.heartbeatAtMs <= owner.ttlMs && !isLocalOwnerDead(owner)
-}
-
 export async function withR2SingleFlight<T>({
   bucket = 'soot-cf-demo-files',
   leaseKey,

@@ -265,12 +265,9 @@ exports.jsxDEV = (type, props, key, isStaticChildren) =>
   (isStaticChildren ? runtime.jsxs : runtime.jsx)(type, props, key)`,
           }
         const key = id.slice(HOST_PREFIX.length)
-        const registry = key.startsWith('react-native/Libraries/')
-          ? '__sootsim_config_package_modules'
-          : '__onePeachHostModules'
         return {
           loader: 'js',
-          contents: `const mod = globalThis.${registry}?.[${JSON.stringify(key)}];
+          contents: `const mod = globalThis.__onePeachHostModules?.[${JSON.stringify(key)}];
 if (!mod) throw new Error('Missing Peach host module: ' + ${JSON.stringify(key)});
 module.exports = mod;`,
         }

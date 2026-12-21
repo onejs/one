@@ -461,6 +461,12 @@ bool ImageCache::node_set_queued(int node_id, bool queued) {
   return node.has_image || node.key || node.request || node.failed || node.deferred_token;
 }
 
+std::vector<int> ImageCache::queued_nodes() const {
+  std::vector<int> ids;
+  for (const auto& [token, id] : queued_) ids.push_back(id);
+  return ids;
+}
+
 std::optional<std::pair<uint64_t, int>> ImageCache::queued_next(uint64_t after) const {
   const auto next = queued_.upper_bound(after);
   if (next == queued_.end()) return std::nullopt;

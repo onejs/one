@@ -3,8 +3,7 @@ import type { NativeConsoleLevel } from '@one/native-engine/types'
 
 declare global {
   function __peachCall(op: 'exception', reason: unknown): void
-  // the DOM globals install these when a root starts
-  var __oneReportError: ((error: unknown) => boolean) | undefined
+  // the DOM globals install it when a root starts
   var __oneReportRejection:
     | ((promise: Promise<unknown>, reason: unknown) => boolean)
     | undefined
@@ -225,10 +224,6 @@ Object.assign(globalThis, {
   ),
 })
 
-// what a timer or microtask leaves uncaught reaches bun, not the host, which reports only what it calls
-process.on('uncaughtException', (error) => {
-  if (!globalThis.__oneReportError?.(error)) call('exception', error)
-})
 process.on('unhandledRejection', (reason, promise) => {
   if (!globalThis.__oneReportRejection?.(promise, reason)) call('exception', reason)
 })

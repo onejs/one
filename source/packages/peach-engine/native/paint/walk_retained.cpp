@@ -1035,8 +1035,10 @@ inline bool overviewSlotImage(const Walk& walk, int slot, int tag, double recW, 
     outRev = 0;
     outActiveLive = false;
 #ifndef PEACH_STANDALONE_CORE
-    if (const auto* entry = liveImages.find(slot);
-        entry && entry->tag == tag && entry->output != LiveImageCache::Output::Other) {
+    const bool hasLive = slot >= 0 && slot < static_cast<int>(liveImages.size()) &&
+            liveImages[slot].tag == tag &&
+            liveImages[slot].output != LiveImageCache::Output::Other;
+    if (hasLive) {
         // live tile screens always draw as sub-overlays on top of baked static
         // overview cells so tiles waking, swapping, or settling never split runs
         // or churn subOverlayHash
@@ -1052,8 +1054,7 @@ inline bool overviewSlotImage(const Walk& walk, int slot, int tag, double recW, 
                          peach_image_paint::kLive) != 0;
     if (isLive) {
 #ifndef PEACH_STANDALONE_CORE
-        if (!peach_core_scene::sceneReplayed(slot) && !peach_core_scene::sceneImported(slot))
-            return false;
+        if (!peach_core_scene::sceneReplayed(slot)) return false;
         refreshReplayedLiveImage(slot, *mutableRec, walk.frameMs);
         outActiveLive = true;
         return false;

@@ -105,66 +105,6 @@ export function splitBundleFooterBlock(source: string): {
   return { code: source.slice(0, blockStart), footers: source.slice(blockStart) }
 }
 
-function bytesMatchAscii(bytes: Uint8Array, offset: number, ascii: string): boolean {
-  if (offset < 0 || offset + ascii.length > bytes.byteLength) return false
-  for (let i = 0; i < ascii.length; i++) {
-    if (bytes[offset + i] !== ascii.charCodeAt(i)) return false
-  }
-  return true
-}
-
-function isFooterBlockLineBytes(bytes: Uint8Array, line: number, end: number): boolean {
-  return (
-    line === end ||
-    bytesMatchAscii(bytes, line, 'globalThis.') ||
-    bytesMatchAscii(bytes, line, '//')
-  )
-}
-
-// byte-level equivalent of stripHostBundleFooters + getFooterIndex so constrained
-// hosts can decode the executable body once without allocating a full unstripped string.
-export function splitHostFooterBytes(
-  bytes: Uint8Array,
-  hostOnlyPrefixes: readonly string[],
-): { bodyEnd: number; footerBlockStart: number } {
-  let end = bytes.byteLength
-  while (end > 0) {
-    const b = bytes[end - 1]!
-    if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) end--
-    else break
-  }
-  let pos = end
-  const findPrevNewline = (from: number) => {
-    for (let i = from - 1; i >= 0; i--) {
-      if (bytes[i] === 0x0a) return i
-    }
-    return -1
-  }
-  const lastNl = findPrevNewline(pos)
-  if (lastNl >= 0 && bytesMatchAscii(bytes, lastNl + 1, '//# sourceMappingURL=')) {
-    pos = lastNl
-  }
-  let stripped = false
-  for (;;) {
-    const nl = findPrevNewline(pos)
-    if (nl < 0) break
-    const lineStart = nl + 1
-    if (!hostOnlyPrefixes.some((prefix) => bytesMatchAscii(bytes, lineStart, prefix)))
-      break
-    pos = nl
-    stripped = true
-  }
-  const bodyEnd = stripped ? pos : bytes.byteLength
-  let footerBlockStart = pos
-  while (footerBlockStart > 0) {
-    const nl = findPrevNewline(footerBlockStart)
-    if (nl < 0) break
-    if (!isFooterBlockLineBytes(bytes, nl + 1, footerBlockStart)) break
-    footerBlockStart = nl
-  }
-  return { bodyEnd, footerBlockStart }
-}
-
 function readFooter(
   source: string,
   prefix: string,

@@ -1,5 +1,4 @@
 import { oxcErrorText, parseSync, Visitor, type Program, type Span } from './oxc'
-import { SourceEdits } from './sourceEdits'
 import type { LoadedModule } from './types'
 
 export const scannedModuleInputs = new WeakMap<
@@ -16,8 +15,7 @@ export function scanSource(program: Program, web: boolean) {
   const importRanges: Span[] = []
   const requireRanges: Span[] = []
   const unboundCalls = new Set<number>()
-  const topLevelAwaits: TopLevelAwait[] = []
-  let topLevelForAwait = false
+  let topLevelAwait = false
   const imported = new Set<string>()
   if (web) {
     for (const statement of program.body) {
@@ -39,16 +37,11 @@ export function scanSource(program: Program, web: boolean) {
     'FunctionExpression:exit': exit,
     ArrowFunctionExpression: enter,
     'ArrowFunctionExpression:exit': exit,
-    AwaitExpression(node) {
-      if (!asyncDepth)
-        topLevelAwaits.push({
-          start: node.start,
-          argument: node.argument.start,
-          end: node.end,
-        })
+    AwaitExpression() {
+      if (!asyncDepth) topLevelAwait = true
     },
     ForOfStatement(node) {
-      if (node.await && !asyncDepth) topLevelForAwait = true
+      if (node.await && !asyncDepth) topLevelAwait = true
     },
     ImportDeclaration(node) {
       importRanges.push({ start: node.start, end: node.end })
@@ -99,49 +92,7 @@ export function scanSource(program: Program, web: boolean) {
         imports.push({ path: node.source.value, kind: 'dynamic-import' })
     },
   }).visit(program)
-  return {
-    imports,
-    importRanges,
-    requireRanges,
-    unboundCalls,
-    topLevelAwait: topLevelForAwait || topLevelAwaits.length > 0,
-    topLevelAwaits,
-    topLevelForAwait,
-  }
-}
-
-type TopLevelAwait = Span & { argument: number }
-export const TOP_LEVEL_AWAIT_CALL = '__oneTopLevelAwait'
-
-// bun 1.5 refuses top-level await in cjs output, which the engine runs in an
-// async factory: bun compiles each await as a call that restoreTopLevelAwaits
-// turns back into the await
-export function hideTopLevelAwaits(
-  id: string,
-  source: string,
-  { topLevelAwaits, topLevelForAwait }: ReturnType<typeof scanSource>,
-): SourceEdits | undefined {
-  if (topLevelForAwait)
-    throw new Error(`${id}: a top-level for await cannot compile to a native module`)
-  if (!topLevelAwaits.length) return
-  const edits = new SourceEdits(source)
-  for (const { start, argument, end } of topLevelAwaits) {
-    edits.overwrite(start, argument, `${TOP_LEVEL_AWAIT_CALL}(`)
-    edits.appendLeft(end, ')')
-  }
-  return edits
-}
-
-export function restoreTopLevelAwaits(path: string, code: string, edits: SourceEdits) {
-  const parsed = parseSync(path, code)
-  if (parsed.errors.length) throw new Error(oxcErrorText(code, parsed.errors))
-  new Visitor({
-    CallExpression({ callee, start, end }) {
-      if (callee.type !== 'Identifier' || callee.name !== TOP_LEVEL_AWAIT_CALL) return
-      edits.overwrite(start, callee.end, '(await')
-      edits.appendLeft(end, ')')
-    },
-  }).visit(parsed.program)
+  return { imports, importRanges, requireRanges, unboundCalls, topLevelAwait }
 }
 
 export function scanModuleInput(path: string, code: string, web: boolean) {

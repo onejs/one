@@ -161,6 +161,8 @@ bool enqueue_refresh(int slot, peach_node node, RefreshKind kind, double time_ms
 void enqueue_shell_scroll_effects(int owner, double time_ms);
 void enqueue_scroll_control_reply(int owner, int surface, int pointer, double node,
                                   double generation, uint32_t reply_kind, double time_ms);
+void enqueue_abandon_scroll(int owner, int surface, int pointer, double node, double generation,
+                            double time_ms);
 void enqueue_gesture_seam(peach_node node, uint32_t channel, double time_ms,
                           std::span<const uint8_t> payload);
 void enqueue_shell_region(uint8_t region_code, uint8_t phase, double pointer_id, double x,

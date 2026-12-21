@@ -299,7 +299,6 @@ export class CssRecords {
     facts: ElementFacts,
     svg: boolean,
     listen: [number, number, number],
-    fresh: boolean,
   ) {
     const countAt = this.reserve(4)
     let count = 0
@@ -325,13 +324,7 @@ export class CssRecords {
       this.text(svg ? (svgAttributes[name] ?? name) : name === 'htmlFor' ? 'for' : name)
       this.text(text)
     }
-    // a new element has no attributes or listeners to clear.
-    if (fresh && !count) this.offset = countAt
-    else this.view.setUint32(countAt, count, true)
-    const flags = count || !fresh ? ATTRIBUTES : 0
-    if (!fresh || listen[0] || listen[1] || listen[2]) return flags | LISTEN
-    this.listen = NO_REACT_LISTEN
-    return flags
+    this.view.setUint32(countAt, count, true)
   }
 
   // what only the host knows about an element (element_state.h)
@@ -414,7 +407,8 @@ export class CssRecords {
     // the core compares the full list with the attributes it holds
     const listen: [number, number, number] = [0, 0, 0]
     if (!prior || !sameAttributes(next, prior)) {
-      flags |= this.attributes(next, svgReference !== undefined, listen, fresh && !prior)
+      flags |= ATTRIBUTES
+      this.attributes(next, svgReference !== undefined, listen)
     }
     if (
       next.inlineStyle !== prior?.inlineStyle ||
@@ -430,7 +424,8 @@ export class CssRecords {
         }
       } else this.declarations(next.style ?? {})
     }
-    if (flags & LISTEN) {
+    if (flags & ATTRIBUTES) {
+      flags |= LISTEN
       this.word(listen[0])
       this.word(listen[1])
       this.word(listen[2])

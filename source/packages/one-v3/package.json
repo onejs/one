@@ -171,8 +171,7 @@
     "@one/native-engine": "workspace:*",
     "@one/route-manifest": "workspace:*",
     "@peach/globals": "workspace:*",
-    "peach-engine": "workspace:*",
-    "peach-kit": "workspace:*"
+    "peach-engine": "workspace:*"
   },
   "devDependencies": {
     "@types/react": "catalog:",

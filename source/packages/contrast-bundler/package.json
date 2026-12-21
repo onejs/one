@@ -1,61 +1,9 @@
 {
   "name": "contrast-bundler",
-  "version": "0.1.0",
-  "description": "browser-native React Native bundler: real metro-resolver over a virtual fs, sucrase, metro __d/__r output",
-  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
-  "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts",
-    "./worker": "./src/worker.ts",
-    "./compile/*": "./compile/*.ts",
-    "./metro-cloud-artifact": "./src/metroCloudArtifact.ts",
-    "./posix-path": "./src/posixPath.ts",
-    "./host-modules": "./src/hostModules.ts",
-    "./output-revision": "./src/outputRevision.ts",
-    "./package-artifact": "./src/packageArtifact.ts",
-    "./artifact-client": "./src/artifactClient.ts",
-    "./worklets": "./src/worklets.ts",
-    "./hash": "./src/hash.ts",
-    "./build-sequence": "./src/buildSequence.ts",
-    "./one-framework": "./src/oneFramework.ts",
-    "./package.json": "./package.json"
+    "./one-framework": "./src/oneFramework.ts"
   },
-  "scripts": {
-    "build": "bun scripts/build.ts",
-    "generate:runtime": "bun scripts/generate-runtime-source.ts",
-    "proof:rn-core": "bun scripts/rn-core-boot-proof.ts",
-    "proof:project": "bun scripts/project-artifact-proof.ts",
-    "proof:dependency-add": "bun scripts/dependency-add-proof.ts",
-    "proof:fleet": "bun scripts/fleet-proof.ts",
-    "compile": "bun compile/store.ts"
-  },
-  "dependencies": {
-    "@one/runtime": "workspace:*",
-    "@babel/core": "catalog:",
-    "@babel/plugin-transform-async-generator-functions": "7.29.7",
-    "@babel/plugin-transform-block-scoping": "7.29.7",
-    "@babel/plugin-transform-class-static-block": "catalog:",
-    "@babel/plugin-transform-export-namespace-from": "catalog:",
-    "@babel/plugin-transform-react-jsx": "7.29.7",
-    "@jridgewell/gen-mapping": "^0.3.13",
-    "@jridgewell/trace-mapping": "^0.3.31",
-    "@one/bundler": "workspace:*",
-    "@one/native-engine": "workspace:*",
-    "@peach/compat": "workspace:*",
-    "@peach/globals": "workspace:*",
-    "@react-native/babel-preset": "catalog:",
-    "metro-resolver": "0.84.4",
-    "metro-runtime": "0.84.4",
-    "peachsim": "workspace:*",
-    "react-native-reanimated": "catalog:",
-    "react-native-worklets": "catalog:",
-    "sucrase": "3.35.1",
-    "terser": "^5.49.0"
-  },
-  "devDependencies": {
-    "@types/babel__core": "catalog:",
-    "color": "catalog:"
-  }
+  "imports": {}
 }

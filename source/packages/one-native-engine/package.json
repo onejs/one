@@ -37,7 +37,6 @@
     "@peach/globals": "workspace:*",
     "css-tree": "3.2.1",
     "react-refresh": "0.14.2",
-    "@contrast/runtime-delivery": "workspace:*",
     "peach-engine": "workspace:*",
     "peachsim": "workspace:*"
   },

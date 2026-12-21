@@ -16,9 +16,7 @@ export function hostWebView(openExternal?: (url: string) => void) {
     source,
     script,
     style,
-    inset,
-    swipeNavigation,
-    id,
+    testID,
     ref,
     ...callbacks
   }: WebViewProps) {
@@ -28,9 +26,6 @@ export function hostWebView(openExternal?: (url: string) => void) {
       {
         source: nativeWebViewSource(source),
         injectedJavaScript: script,
-        contentInset: inset,
-        scrollIndicatorInsets: inset,
-        allowsBackForwardNavigationGestures: swipeNavigation,
         ...webViewEventOptions(callbacks),
         onOpenExternalLink: !!openExternal,
       },
@@ -60,7 +55,7 @@ export function hostWebView(openExternal?: (url: string) => void) {
       <NativeLeaf
         ref={host}
         cssStyle={style}
-        accessibility={id ? { identifier: id } : undefined}
+        accessibility={testID ? { identifier: testID } : undefined}
       />
     )
   }

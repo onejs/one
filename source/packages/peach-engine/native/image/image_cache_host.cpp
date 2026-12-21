@@ -213,8 +213,11 @@ int has_queued_node_in_root(int root) {
   const int count = *cache().queued_count_address();
   if (!count) return 0;
   if (root < 0) return count;
-  for (const auto& [_, id] : cache().queued_nodes())
-    if (queued_node_in_root(id, root)) return 1;
+  uint64_t cursor = 0;
+  while (const auto next = cache().queued_next(cursor)) {
+    cursor = next->first;
+    if (queued_node_in_root(next->second, root)) return 1;
+  }
   return 0;
 }
 
@@ -369,7 +372,10 @@ bool image_load_in_flight(int root) {
   auto* table = peach_core_txn::sceneNodeTable();
   if (!table || root == -1) return false;
   const auto ancestor = root < 0 ? PEACH_NODE_NONE : table->handle(root);
-  for (const auto& [_, id] : cache().queued_nodes()) {
+  uint64_t cursor = 0;
+  while (const auto next = cache().queued_next(cursor)) {
+    const auto [order, id] = *next;
+    cursor = order;
     const int slot = cache_node_slot(id);
     if (slot < 0) continue;
     const auto& load = cache().load_state(id);
@@ -1993,9 +1999,6 @@ bool publishNativeLiveImage(std::string_view channel, SkImage* image,
       peach_scene_drop_leaf(slot);
       peach_scene_dirty(slot, 1, 0);
     }
-#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
-    peach_image_invalidate_retained(slot);
-#endif
     if (damage) damage(context, slot);
   }
   return true;
