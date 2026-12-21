@@ -466,14 +466,14 @@ void releaseScrollBackings(uintptr_t target) {
 // the opaque color a plain box fills its whole box with, as the strip's
 // background: content scrolled over a uniform fill shows the same pixels
 // wherever it moves
-bool opaqueBackground(int slot, SkColor4f& color) {
+bool opaqueBackground(int slot, SkColor4f& color, double inset) {
     const int32_t* i = ints(slot);
     const double* d = doubles(slot);
     const int bits = i[kPaintBits];
     const float* fill = floats(slot) + kFill;
     if ((i[kPaintKind] != kKindBox && i[kPaintKind] != kKindHost) || !(bits & kPaintFill) ||
         fill[3] < 1 || d[kOpacity] != 1 ||
-        d[kRadii] != 0 || d[kRadii + 1] != 0 || d[kRadii + 2] != 0 || d[kRadii + 3] != 0 ||
+        !std::all_of(d + kRadii, d + kRadii + 4, [inset](double r) { return r >= 0 && r <= inset; }) ||
         (bits & (kPaintGradient | kPaintGlass | kPaintMaterial | kPaintBlendLayer |
                  kPaintFillBlend | kPaintMixBlend | kPaintViewMask | kPaintMaskSamplesBackdrop |
                  kPaintMaskSeedsBackdrop)))

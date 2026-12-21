@@ -147,10 +147,12 @@ inline bool displayLinkPaused = false;
 struct DisplayFrame { double published, timestamp; };
 inline std::vector<DisplayFrame> displayFrames;
 inline double presentationTime(double epoch) {
-  if (displayFrames.empty() || epoch > displayFrames.back().published) return epoch;
+  if (displayFrames.empty() || epoch > displayFrames.back().published + 1e-3) return epoch;
   const auto next = std::upper_bound(displayFrames.begin(), displayFrames.end(), epoch,
-      [](double time, const DisplayFrame& frame) { return time < frame.published; });
-  return next == displayFrames.begin() ? epoch : (next - 1)->timestamp;
+      [](double time, const DisplayFrame& frame) { return time + 1e-3 < frame.published; });
+  return next == displayFrames.begin()
+      ? std::min(epoch, displayFrames.front().timestamp)
+      : (next - 1)->timestamp;
 }
 void awaitCoalescedInput(bool (*has_input)(void*), void* ctx);
 void awaitUiInput(uint64_t frameNumber);

@@ -142,7 +142,7 @@ class ImageCache {
   bool node_set_queued(int node, bool queued);
   uint64_t queue_serial() const { return queue_serial_; }
   int* queued_count_address() { return &queued_count_; }
-  std::vector<int> queued_nodes() const;
+  const auto& queued_nodes() const { return queued_; }
   std::optional<std::pair<uint64_t, int>> queued_next(uint64_t after) const;
   void node_defer(int node);
   bool node_deferred(int node) const;

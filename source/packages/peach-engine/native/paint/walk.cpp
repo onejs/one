@@ -6878,9 +6878,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_scene_drop_leaf(int slot) {
     if (slot < static_cast<int>(texts.size()) && texts[slot]) texts[slot].reset();
     if (slot < static_cast<int>(images.size()) && images[slot]) images[slot].reset();
 #ifndef PEACH_STANDALONE_CORE
-    if (slot < static_cast<int>(liveImages.size()) &&
-        (liveImages[slot].tag >= 0 || liveImages[slot].output != LiveImageCache::Output::Other))
-        liveImages[slot] = LiveImageCache{};
+    liveImages.erase(slot);
 #endif
     if (slot < static_cast<int>(pictures.size())) {
         auto& p = pictures[slot];

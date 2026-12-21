@@ -1,14 +1,5 @@
 import { constants } from 'node:fs'
-import {
-  access,
-  appendFile,
-  chmod,
-  mkdir,
-  mkdtemp,
-  realpath,
-  rename,
-  rm,
-} from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { nativeReleaseOrigin } from '../../../packages/one-native-engine/src/verifiedDownload'
@@ -155,7 +146,5 @@ export async function enterOneBun() {
 if (import.meta.main) {
   const intel = process.argv[2] === 'bun-darwin-x64'
   const binary = await releaseBun(intel ? 'bun-darwin-x64' : hostStandaloneTarget())
-  if (intel && process.env.GITHUB_PATH)
-    await appendFile(process.env.GITHUB_PATH, dirname(binary) + '\n')
   console.log(binary)
 }
