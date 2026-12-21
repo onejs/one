@@ -18,6 +18,8 @@
 #include "include/utils/SkNWayCanvas.h"
 #include "include/core/SkPictureRecorder.h"
 #include "include/core/SkStream.h"
+
+extern "C" int peach_is_constrained_memory();
 #include "include/core/SkTypeface.h"
 #include "src/core/SkChecksum.h"
 #include "src/core/SkFontDescriptor.h"
@@ -568,7 +570,8 @@ struct ImportedParagraphCache {
             lru.splice(lru.begin(), lru, it->second);
             return;
         }
-        while (lru.size() >= kMaxEntries) {
+        const size_t maxEntries = peach_is_constrained_memory() ? 128 : kMaxEntries;
+        while (lru.size() >= maxEntries) {
             index.erase(lru.back().first);
             lru.pop_back();
         }

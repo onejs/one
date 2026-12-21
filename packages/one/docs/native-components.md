@@ -88,24 +88,101 @@ Give the outermost Compose view a `style` with a finite size, and use `composeSt
 
 ## Web views
 
-To keep a browser-based editor or reader in a native screen, bundle its HTML,
-scripts and styles together. Give the view a height or let it fill a flex
-container. Use a platform file for each host.
+`WebView` from `one/ui` shows a page in a native screen. Give it a height or let it fill a flex container.
 
-| | iOS | Android |
-| --- | --- | --- |
-| Component | [`iOS.WebView`](native/ios-media.md#webview) from `one/ios` | `Android.WebView` from `one/android` |
-| Local document | `html={html}` | `source={{ html }}` |
-| Remote page | `url={url}` | `source={{ uri: url }}` |
-| Receive a string | `onMessage` | `onMessage` |
-| Send to the page | Set `command="postMessage"` and `commandValue`, then increment `commandRevision` | Call `ref.current.evaluateJavaScript(source)` |
+```tsx
+import { useRef } from 'react'
+import { WebView, type WebViewHandle } from 'one/ui'
 
-The page sends a string with `window.ReactNativeWebView.postMessage(data)`.
-On Android the bridge arrives after page load. Put the page's first send in
-`injectedJavaScript`, which runs after the bridge is installed. If the page
-listens for its own messages too, ignore the port transfer event
-(`event.ports.length > 0`). On iOS a `postMessage` command reaches the
-page's `window` as a `message` event.
+export function Site() {
+  return <WebView source="https://example.com" style={{ flex: 1 }} />
+}
 
-Keep the document source stable when sending new data. Replacing the HTML
-reloads the page and discards its selection and scroll position.
+export function Widget({ html }: { html: string }) {
+  const page = useRef<WebViewHandle>(null)
+  return (
+    <WebView
+      ref={page}
+      source={{ html, baseUrl: 'https://example.com' }}
+      onMessage={(data) => console.log(data)}
+      onLoadEnd={() => page.current?.postMessage('ready')}
+    />
+  )
+}
+```
+
+`source` is a page's URL, or a document with the origin its relative links resolve against. `script` runs in every page when its document finishes loading. The page sends a string with `window.oneWebView.postMessage(data)`, and `ref.current.postMessage(data)` reaches the page's `window` as a `message` event. The ref also has `goBack()`, `goForward()`, `reload()` and `evaluate(script)`. Events are `onLoadStart`, `onLoadEnd`, `onNavigate`, `onError`, `onHttpError`, `onMessage`, `onProcessTerminate` and `onScroll`.
+
+`onScroll` reports the page's scroll offset in points on iOS and Android, and for an `html` document on the web. `inset` gives the page space to scroll under, such as a translucent header, on iOS. `swipeNavigation` turns on edge swipes for back and forward on iOS and macOS.
+
+On the web, `WebView` renders an `<iframe>`, where `script`, `onMessage` and `evaluate` reach only an `html` document, which shares the app's origin. On macOS, Linux and Windows a link the page opens stays in the view.
+
+Keep the document source stable when sending new data. Replacing the HTML reloads the page and discards its selection and scroll position.
+
+An `<iframe>` with `src` or `srcDoc` works on the web, iOS, Android, macOS, Linux and Windows, and fires `onLoad` when its page loads. Use `WebView` when the app and the page talk to each other.
+
+For SwiftUI's own web view features, use the generated [`iOS.WebView`](native/ios-media.md#webview).
+
+## DOM components
+
+Put `'use dom'` at the top of a file to run its default export in a web view on native, with the full browser DOM: canvas libraries, `contentEditable`, and packages written for React DOM. On the web it renders like any component. It works on iOS, Android, macOS, Linux and Windows.
+
+```tsx fileName=components/Chart.tsx
+'use dom'
+import { useState, type Ref } from 'react'
+import { useDOMImperativeHandle, type DOMProps } from 'one/dom'
+
+export default function Chart({
+  points,
+  onSelect,
+  ref,
+}: {
+  points: number[]
+  onSelect: (index: number) => Promise<void>
+  dom?: DOMProps
+  ref?: Ref<{ reset(): Promise<void> }>
+}) {
+  const [selected, setSelected] = useState(-1)
+  useDOMImperativeHandle(ref, () => ({ reset: async () => setSelected(-1) }), [])
+  return (
+    <ul>
+      {points.map((point, index) => (
+        <li
+          key={index}
+          style={{ fontWeight: index === selected ? 700 : 400 }}
+          onClick={() => {
+            setSelected(index)
+            void onSelect(index)
+          }}
+        >
+          {point}
+        </li>
+      ))}
+    </ul>
+  )
+}
+```
+
+```tsx fileName=routes/stats.tsx
+import { useRef } from 'react'
+import Chart from '../components/Chart'
+
+export default function Stats() {
+  const chart = useRef<{ reset(): Promise<void> }>(null)
+  return (
+    <main>
+      <Chart
+        ref={chart}
+        points={[3, 8, 5]}
+        onSelect={async (index) => console.log('selected', index)}
+        dom={{ matchContents: true }}
+      />
+      <button onClick={() => chart.current?.reset()}>Reset</button>
+    </main>
+  )
+}
+```
+
+The file exports one default component, plus types. Its props cross to the page as JSON values, and a function prop becomes an async action the page calls. `useDOMImperativeHandle` gives the app's ref async methods that run in the page. `dom` holds the native options: `style`, `scrollEnabled`, `matchContents` (size the view to the page's height), `onLoad` and `onError`. The component fills its container's width.
+
+A release build embeds each component's page, scripts and styles in the app, so it loads offline. In development the dev server serves it and rebuilds it on each load. Keep `'use dom'` files out of `routes/`.

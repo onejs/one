@@ -534,6 +534,12 @@ type DOMProps = VideoProps &
     disabled?: boolean
     href?: string
     src?: string
+    // an iframe's document, sandbox, permissions policy and referrer policy
+    srcDoc?: string
+    sandbox?: string
+    allow?: string
+    referrerPolicy?: string
+    title?: string
     poster?: string
     alt?: string
     width?: number | string

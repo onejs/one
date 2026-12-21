@@ -1471,9 +1471,17 @@ ShapedRun ShaperHarfBuzz::shape(char const * const utf8,
 
     // Populate the hb_buffer directly with utf8 cluster indexes.
     const char* utf8Current = utf8Start;
+    const auto lineBreak = [](hb_codepoint_t u) { return u == '\r' || u == '\n'; };
+    bool hasBreak = false;
     while (utf8Current < utf8End) {
         unsigned int cluster = utf8Current - utf8;
         hb_codepoint_t u = utf8_next(&utf8Current, utf8End);
+        // core text kerns the preceding glyph against a space for CR and LF,
+        // but the break itself has zero advance.
+        if (lineBreak(u) && SkFontPriv::IosTextMetrics(run.fFont)) {
+            u = ' ';
+            hasBreak = true;
+        }
         hb_buffer_add(buffer, u, cluster);
     }
 
@@ -1575,6 +1583,9 @@ ShapedRun ShaperHarfBuzz::shape(char const * const utf8,
         glyph.fOffset.fY = pos[i].y_offset * SkScalarFromHBPosY;
         glyph.fAdvance.fX = pos[i].x_advance * SkScalarFromHBPosX + trackingAdvance;
         glyph.fAdvance.fY = pos[i].y_advance * SkScalarFromHBPosY;
+        if (hasBreak && lineBreak(utf8[glyph.fCluster])) {
+            glyph.fAdvance = {0, 0};
+        }
 
         glyph.fHasVisual = !glyphBounds[i].isEmpty(); //!font->currentTypeface()->glyphBoundsAreZero(glyph.fID);
 #if SK_HB_VERSION_CHECK(1, 5, 0)

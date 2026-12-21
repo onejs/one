@@ -10,7 +10,7 @@
     "typecheck": "one check"
   },
   "dependencies": {
-    "one": "3.18.1",
+    "one": "3.19.0",
     "typegpu": "0.12.7"
   },
   "devDependencies": {

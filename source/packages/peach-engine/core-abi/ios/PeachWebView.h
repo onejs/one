@@ -18,12 +18,12 @@
 - (void)configure:(NSDictionary*)props;
 - (void)command:(NSString*)command arguments:(NSArray*)arguments;
 - (void)close;
+- (void)configureIFrame:(NSString*)html title:(NSString*)title;
 + (void)policy:(NSInteger)identifier allowed:(BOOL)allowed;
 #if TARGET_OS_OSX
 @property(nonatomic, readonly) WKWebView* nativeWebView;
 - (instancetype)initWithConfiguration:(WKWebViewConfiguration*)configuration;
 - (void)setScrollEnabled:(BOOL)enabled;
 - (WKNavigation*)loadSource:(NSDictionary*)source;
-- (void)configureIFrame:(NSString*)html title:(NSString*)title;
 #endif
 @end

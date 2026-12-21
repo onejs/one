@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { installDOMStorage } from '@one/runtime/core/web/dom-storage'
+import { handleHigh, handleLow } from '@one/runtime/core/web/handle'
 import { opCode } from '@one/runtime/core/web/op-code'
 import { Personality } from '@one/runtime/web/coreContract'
 import type { NativeCoreOperate, NativeResult } from '@one/runtime/core/ios/native-core'
@@ -115,8 +116,14 @@ host.onEvent((node, name, payload) => {
     return
   }
   queueMicrotask(() => {
+    if (name === 'iframeLoad') {
+      const id = Number(node)
+      globalThis.peachContainerEvent(handleLow(id), handleHigh(id), 'load', '{}')
+      return
+    }
     globalThis.peachTextInputEvent?.(node, name, payload)
     globalThis.peachWindowsControlEvent?.(Number(node), name, payload)
+    globalThis.peachWebViewEvent?.(node, name, payload)
   })
 })
 console.log(`One core ABI ${abi >>> 16}.${abi & 0xffff}, Bun ${Bun.version}`)

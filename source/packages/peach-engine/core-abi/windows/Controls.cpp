@@ -10,6 +10,7 @@
 #include <winrt/Microsoft.UI.Input.h>
 #include <winrt/Microsoft.UI.Xaml.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
+#include <winrt/Microsoft.Web.WebView2.Core.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
 
 #include "Controls.h"
@@ -129,7 +130,102 @@ Controls::Element Controls::create(peach_node node, Control& control) {
     menu.HorizontalAlignment(HorizontalAlignment::Stretch);
     return menu;
   }
+  if (control.kind == L"webView") return WebView2();
   throw std::invalid_argument("unknown WinUI control");
+}
+
+namespace {
+using CoreWebView = winrt::Microsoft::Web::WebView2::Core::CoreWebView2;
+
+constexpr wchar_t webViewBridge[] =
+    L"window.oneWebView = { postMessage: data => window.chrome.webview.postMessage(String(data)) };";
+
+Windows::Data::Json::JsonObject navigation(const CoreWebView& web) {
+  Windows::Data::Json::JsonObject state;
+  state.SetNamedValue(L"url", Windows::Data::Json::JsonValue::CreateStringValue(web.Source()));
+  state.SetNamedValue(L"title", Windows::Data::Json::JsonValue::CreateStringValue(web.DocumentTitle()));
+  state.SetNamedValue(L"canGoBack", Windows::Data::Json::JsonValue::CreateBooleanValue(web.CanGoBack()));
+  state.SetNamedValue(L"canGoForward", Windows::Data::Json::JsonValue::CreateBooleanValue(web.CanGoForward()));
+  return state;
+}
+}  // namespace
+
+// a WebView (its webView events) or an iframe (frame: one iframeLoad per load)
+void Controls::startWebView(peach_node node, Control& control) {
+  const auto view = control.element.as<WebView2>();
+  view.DefaultBackgroundColor(Windows::UI::Color{0, 0, 0, 0});
+  view.CoreWebView2Initialized([this, node](const WebView2& view, const auto& args) {
+    const auto found = controls_.find(node);
+    if (args.Exception() || found == controls_.end()) return;
+    const auto web = view.CoreWebView2();
+    const bool frame = found->second.web.GetNamedBoolean(L"frame", false);
+    if (frame) {
+      web.NavigationCompleted([this, node](const auto&, const auto& args) {
+        if (args.IsSuccess()) send(node, "iframeLoad", {});
+      });
+    } else {
+      web.WebMessageReceived([this, node](const auto&, const auto& message) {
+        JsonObject event;
+        event.SetNamedValue(L"data", JsonValue::CreateStringValue(message.TryGetWebMessageAsString()));
+        send(node, "onMessage", event);
+      });
+      web.NavigationStarting([this, node](const CoreWebView& web, const auto&) {
+        send(node, "onLoadingStart", navigation(web));
+      });
+      web.NavigationCompleted([this, node](const CoreWebView& web, const auto& args) {
+        if (!args.IsSuccess()) {
+          JsonObject event;
+          event.SetNamedValue(L"description", JsonValue::CreateStringValue(
+              L"navigation failed with WebView2 status " + to_hstring(int32_t(args.WebErrorStatus()))));
+          send(node, "onLoadingError", event);
+          return;
+        }
+        if (const auto status = args.HttpStatusCode(); status >= 400) {
+          JsonObject event;
+          event.SetNamedValue(L"statusCode", JsonValue::CreateNumberValue(status));
+          send(node, "onHttpError", event);
+        }
+        send(node, "onLoadingFinish", navigation(web));
+      });
+      web.ProcessFailed([this, node](const auto&, const auto&) {
+        send(node, "onContentProcessDidTerminate", {});
+      });
+      web.AddScriptToExecuteOnDocumentCreatedAsync(webViewBridge);
+    }
+    found->second.webReady = true;
+    showWebView(node, found->second);
+  });
+  view.EnsureCoreWebView2Async();
+}
+
+void Controls::showWebView(peach_node node, Control& control) {
+  const auto web = control.element.as<WebView2>().CoreWebView2();
+  const auto spec = control.web;
+  const auto script = spec.GetNamedString(L"injectedJavaScript", L"");
+  if (script != control.script) {
+    if (!control.scriptId.empty()) web.RemoveScriptToExecuteOnDocumentCreated(control.scriptId);
+    control.script = script;
+    control.scriptId = {};
+    // injectedJavaScript runs at document end, as on apple and android
+    if (!script.empty())
+      web.AddScriptToExecuteOnDocumentCreatedAsync(
+          L"document.readyState === 'loading' ? addEventListener('DOMContentLoaded', () => {" +
+          script + L"\n}) : (() => {" + script + L"\n})()")
+          .Completed([this, node](const auto& operation, const auto&) {
+            if (const auto found = controls_.find(node); found != controls_.end())
+              found->second.scriptId = operation.GetResults();
+          });
+  }
+  const auto source = spec.GetNamedObject(L"source", JsonObject());
+  const auto uri = source.GetNamedString(L"uri", L"");
+  const auto html = source.GetNamedString(L"html", L"");
+  const auto base = source.GetNamedString(L"baseUrl", L"");
+  // NavigateToString takes no base, so a document's relative links resolve through <base>
+  const auto shown = uri.empty() ? (base.empty() ? L"" : L"<base href=\"" + base + L"\">") + html : uri;
+  if (shown == control.shown) return;
+  control.shown = shown;
+  if (uri.empty()) web.NavigateToString(shown);
+  else web.Navigate(uri);
 }
 
 void Controls::configure(peach_node node, const hstring& kind, const JsonObject& props) {
@@ -212,6 +308,10 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
   } else if (kind == L"scroll") {
     const auto scroll = control.element.as<ScrollViewer>();
     scroll.Content().as<TextBlock>().Text(props.GetNamedString(L"text", L""));
+  } else if (kind == L"webView") {
+    control.web = props;
+    if (created) startWebView(node, control);
+    else if (control.webReady) showWebView(node, control);
   } else if (kind == L"menu") {
     const auto menu = control.element.as<DropDownButton>();
     menu.Content().as<TextBlock>().Text(label);
@@ -356,6 +456,15 @@ void Controls::command(peach_node node, std::string_view command, const Windows:
     return;
   }
   const auto found = controls_.find(node);
+  if (found != controls_.end() && found->second.kind == L"webView") {
+    if (!found->second.webReady) return;
+    const auto web = found->second.element.as<WebView2>().CoreWebView2();
+    if (command == "goBack") web.GoBack();
+    else if (command == "goForward") web.GoForward();
+    else if (command == "reload") web.Reload();
+    else if (command == "injectJavaScript" && args.Size() == 1) web.ExecuteScriptAsync(args.GetStringAt(0));
+    return;
+  }
   if (command != "setTextAndSelection" || args.Size() != 4 || found == controls_.end()) return;
   auto& control = found->second;
   const auto text = control.element.try_as<TextBox>();

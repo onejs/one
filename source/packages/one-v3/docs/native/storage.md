@@ -39,6 +39,10 @@ function DarkModeSetting() {
 Because reads are synchronous, the saved value is there on the first render,
 with no loading state and no flash of the default.
 
+On the web the store is the browser's `localStorage`, which a prerender does
+not have. Give a route that reads it while rendering a `+spa` suffix so it
+renders in the browser.
+
 ## How it works
 
 **The Apple engine.** On iOS and macOS the store is a C++ module called

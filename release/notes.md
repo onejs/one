@@ -1,13 +1,8 @@
 ## What's changed
 
-### Fixes
+### Features
 
-- Ignore per-job cgroup scopes in machine-wide chromium-admission cap
-- Report errors a timer leaves uncaught on iOS as error events (onejs/one#1566)
+- 'use dom' components on every platform through One's WebView
+- WebView and <iframe> on every platform #1568
 
-### Performance
-
-- Size Linux chromium-admission cap from CPU and cgroup memory.high
-- Omit empty attribute and listener records at mount
-
-**Full changelog**: https://github.com/onejs/one/compare/v3.18.0...v3.18.1
+**Full changelog**: https://github.com/onejs/one/compare/v3.18.1...v3.19.0

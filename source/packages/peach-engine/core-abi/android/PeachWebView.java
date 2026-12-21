@@ -287,6 +287,7 @@ final class PeachWebView extends WebView {
           + "const port = event.ports[0];"
           + "window.ReactNativeWebView = { postMessage: (data) => port.postMessage(String(data)),"
           + "injectedObjectJson: () => " + JSONObject.quote(object) + " };"
+          + "window.oneWebView = window.ReactNativeWebView;"
           + script + "\n}; window.addEventListener('message', receive);"
           + "})();", ignored -> {
             if (!closed && port == channel[0]) postWebMessage(

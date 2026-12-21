@@ -809,11 +809,20 @@ void Desktop::skinRipple(const char* source, double duration) {
   requestFrame();
 }
 
-void Desktop::configureIFrame(peach_node node, const std::string& html, const std::string& title) {
+bool Desktop::softwareDevice() {
   wgpu::AdapterInfo adapter;
   target_.device().GetAdapterInfo(&adapter);
+  return adapter.adapterType == wgpu::AdapterType::CPU;
+}
+
+void Desktop::configureIFrame(peach_node node, const std::string& html, const std::string& title) {
   // a software device has no hardware buffer to share with webkit
-  controls.iframe(node, html, title, adapter.adapterType == wgpu::AdapterType::CPU);
+  controls.iframe(node, html, title, softwareDevice());
+  requestFrame();
+}
+
+void Desktop::configureWebView(peach_node node, Controls::WebPage page) {
+  controls.webView(node, std::move(page), softwareDevice());
   requestFrame();
 }
 

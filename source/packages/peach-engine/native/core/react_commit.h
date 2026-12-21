@@ -82,7 +82,7 @@ enum HostControlKind : uint8_t {
 };
 
 // Inline value-complete wire tags inside commit records
-enum ValueTag : uint32_t {
+enum ValueTag : uint8_t {
   kValUndefined = 0,
   kValNull = 1,
   kValBoolFalse = 2,
@@ -110,19 +110,23 @@ enum AnimatedHandleFlags : uint32_t {
 
 struct CommitField;
 
+struct CommitValueExtra {
+  std::array<double, 4> srgb{0.0, 0.0, 0.0, 1.0};
+  std::vector<uint32_t> depIds;
+};
+
 int stageScratchTextStyle(const double* records, uint32_t words);
 
 struct CommitValue {
   using Field = CommitField;
   ValueTag tag = kValUndefined;
-  double number = 0.0;
+  uint8_t flags = 0;
   uint32_t id = 0;
-  uint32_t flags = 0;
-  double srgb[4]{0.0, 0.0, 0.0, 1.0};
+  double number = 0.0;
   std::u16string text;
   std::vector<CommitValue> elements;
   std::vector<CommitField> fields;
-  std::vector<uint32_t> depIds;
+  std::unique_ptr<CommitValueExtra> extra;
 
   CommitValue();
   ~CommitValue();
@@ -130,6 +134,23 @@ struct CommitValue {
   CommitValue& operator=(const CommitValue&);
   CommitValue(CommitValue&&) noexcept;
   CommitValue& operator=(CommitValue&&) noexcept;
+
+  const double* srgbData() const {
+    static constexpr double kDefault[4]{0.0, 0.0, 0.0, 1.0};
+    return extra ? extra->srgb.data() : kDefault;
+  }
+  double* ensureSrgb() {
+    if (!extra) extra = std::make_unique<CommitValueExtra>();
+    return extra->srgb.data();
+  }
+  const std::vector<uint32_t>& depIdsRef() const {
+    static const std::vector<uint32_t> kEmpty;
+    return extra ? extra->depIds : kEmpty;
+  }
+  std::vector<uint32_t>& ensureDepIds() {
+    if (!extra) extra = std::make_unique<CommitValueExtra>();
+    return extra->depIds;
+  }
 
   static CommitValue makeUndefined() { return {}; }
   static CommitValue makeNull() { CommitValue v; v.tag = kValNull; return v; }
@@ -167,16 +188,17 @@ struct CommitValue {
 };
 
 struct CommitField {
-  std::u16string key;
+  std::u16string ownedKey;
   uint32_t fieldHash = 0;
   uint32_t internedKey = 0;
   CommitValue value;
+
+  std::u16string_view keyView() const;
+  std::string keyUtf8() const;
 };
 
 inline CommitValue::CommitValue() = default;
 inline CommitValue::~CommitValue() = default;
-inline CommitValue::CommitValue(const CommitValue&) = default;
-inline CommitValue& CommitValue::operator=(const CommitValue&) = default;
 inline CommitValue::CommitValue(CommitValue&&) noexcept = default;
 inline CommitValue& CommitValue::operator=(CommitValue&&) noexcept = default;
 
@@ -188,7 +210,6 @@ struct AuthoredNodeState {
   CommitValue reactProps;
   CommitValue rawStyle;
   CommitValue drivenStyle;
-  CommitValue normalizedStyle;
   std::unordered_map<uint32_t, CommitField> fabricOverrides;
   struct ConnectedLayer {
     double owner = 0.0;
@@ -208,15 +229,18 @@ struct AuthoredNodeState {
   std::vector<uint32_t> ownedHandlerIds;
   // Style field hashes driven by animated values or connected animated layers
   std::unordered_set<uint32_t> animatedFieldHashes;
-  // Normalized style key names (parallel to PaintStyleFacts::keys) for cold style reads
-  std::unordered_map<uint32_t, std::string> styleKeyNames;
   // Shell surface ownership: 0 = other/shell, 1 = home, 2 = shell-overlay
   uint8_t surfaceKind = 0;
   uint8_t hostControlKind = 0;
   bool hasAnimatedStyle = false;
+  bool hasSeparateReactProps = false;
   uint32_t styleId = 0;
   uint64_t rootCommitRevision = 0;
   std::vector<uint32_t> ownedStyleIds;
+
+  const CommitValue& authoredReactProps() const {
+    return hasSeparateReactProps ? reactProps : props;
+  }
 };
 
 struct CommitReceipt {
@@ -254,8 +278,10 @@ struct CommitReceipt {
 // Interned key lookup shared with TS writer and rn_style_normalize.cpp
 uint32_t internedKeyCount();
 std::string_view internedKeyName(uint32_t id);
+std::u16string_view internedKeyUtf16(uint32_t id);
 uint32_t internedKeyHash(uint32_t id);
 uint32_t internedKeyId(std::string_view name);
+std::string_view lookupCustomStyleKeyName(uint32_t fieldHash);
 uint32_t fieldHashOf(std::u16string_view text);
 uint32_t fieldHashOf(std::string_view text);
 

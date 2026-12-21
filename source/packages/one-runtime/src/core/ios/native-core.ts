@@ -50,7 +50,7 @@ import {
 } from '../android/dom-input'
 import { configureAndroidPresentation } from '../android/dom-presentation'
 import { clearDesktopInput, configureDesktopInput } from '../native/desktop-input'
-import { iframeContainer } from '../native/iframe-container'
+import { androidIFrameContainer, iframeContainer } from '../native/iframe-container'
 import { packedListRecord, type PeachListPlan } from '../native/list-record'
 import { EVENT_BYTES, EVENT_CAP, readEvents } from '../web/event-record'
 import { handleOf } from '../web/handle'
@@ -86,6 +86,18 @@ import type { NativeMeasurement, SafeAreaValues } from '../../native/hostCallCon
 import type { PlatformConstants } from '../../native/hostCallContract'
 import type { AppleAppState } from '../../one/apple-lifecycle.ios'
 import type { AnyHybridObject } from 'react-native-nitro-modules'
+
+type ContainerSpec = Parameters<typeof observeNativeContainer>[1]
+
+function observeAndSendContainer(
+  node: PeachNode,
+  spec: ContainerSpec,
+  previous?: ContainerSpec,
+) {
+  observeNativeContainer(node, spec)
+  if (!sameContainerSpec(spec, previous))
+    sendNativeContainer(node, spec.kind, containerSpecPayload(spec, previous))
+}
 
 type EncodedEvent<E extends PeachEvent> = E extends { type: 5 }
   ? Omit<E, 'node' | 'recognizer'> & { node: string; recognizer: string }
@@ -544,6 +556,9 @@ export function createNativeCore(
         clearAndroidInput(node)
         releaseNativeContainer(node)
       },
+      iframeContainer: androidIFrameContainer,
+      observeNativeContainer: observeAndSendContainer,
+      releaseNativeContainer,
     }),
     ...((desktop || platform === 'macos') && {
       configureInput: configureDesktopInput,
@@ -554,19 +569,19 @@ export function createNativeCore(
       animateScroll: (node: PeachNode, x: number, y: number) =>
         __peachCall('animateScroll', node, x, y),
     }),
+    ...(platform === 'windows' && {
+      iframeContainer,
+      observeNativeContainer: observeAndSendContainer,
+      releaseNativeContainer(node: PeachNode) {
+        releaseNativeContainer(node)
+        __peachCall('removeWindowsControl', node)
+      },
+    }),
     ...((platform === 'linux' || platform === 'macos') && {
       configurePresentation: configureDesktopPresentation,
       clearPresentation: clearDesktopPresentation,
       iframeContainer,
-      observeNativeContainer(
-        node: PeachNode,
-        spec: Parameters<typeof observeNativeContainer>[1],
-        previous?: Parameters<typeof observeNativeContainer>[1],
-      ) {
-        observeNativeContainer(node, spec)
-        if (!sameContainerSpec(spec, previous))
-          sendNativeContainer(node, spec.kind, containerSpecPayload(spec, previous))
-      },
+      observeNativeContainer: observeAndSendContainer,
       releaseNativeContainer(node: PeachNode) {
         releaseNativeContainer(node)
         __peachCall(platform === 'linux' ? 'linuxIFrameRelease' : 'webViewRelease', node)
@@ -627,6 +642,7 @@ export function createNativeCore(
             configurePresentation,
             clearDOMControl: clearControl,
             clearPresentation: clearControl,
+            iframeContainer,
             queueNativeContainer,
             observeNativeContainer,
             releaseNativeContainer,
@@ -642,6 +658,7 @@ export function createNativeCore(
           | 'configurePresentation'
           | 'clearDOMControl'
           | 'clearPresentation'
+          | 'iframeContainer'
           | 'queueNativeContainer'
           | 'observeNativeContainer'
           | 'releaseNativeContainer'

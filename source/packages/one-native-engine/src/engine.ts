@@ -356,6 +356,8 @@ async function createNativeEngine(
         'process.env.ONE_SERVER_URL': JSON.stringify(options.serverUrl),
       }),
   }
+  // hosted previews use production React and reload the app on edits
+  const reactFastRefresh = dev && define['process.env.NODE_ENV'] !== '"production"'
   const compiler = options.platform === 'ios' && Bun.which(bun)
   const compilerStat = compiler ? statSync(compiler) : undefined
   const compilerKey =
@@ -859,7 +861,8 @@ async function createNativeEngine(
           target: 'browser',
           format: 'cjs',
           external,
-          ...(dev ? { reactFastRefresh: true } : { minify: true }),
+          reactFastRefresh,
+          minify: !dev,
           sourcemap: 'external',
           metafile: true,
           define,
@@ -879,7 +882,8 @@ async function createNativeEngine(
             '--target=browser',
             '--format=cjs',
             ...external.map((item) => `--external=${item}`),
-            ...(dev ? ['--react-fast-refresh'] : ['--production', '--minify']),
+            ...(reactFastRefresh ? ['--react-fast-refresh'] : []),
+            ...(!dev ? ['--production', '--minify'] : []),
             '--sourcemap=external',
             `--outdir=${output}`,
             `--metafile=${meta}`,

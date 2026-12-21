@@ -948,35 +948,50 @@ void gaussianBlurMask(uint8_t* texels, int width, int height, double sigma) {
     weights[0] += 16384 - sum;
     // box masks have long flat runs. convolve only the changes in coverage,
     // then integrate the blurred differences before rounding each pass.
-    auto pass = [&](int count, int length, int step, int stride) {
-        std::vector<int> padded(length + 2 * radius + 1);
-        int* changes = padded.data() + radius;
-        for (int i = 0; i < count; i++) {
-            uint8_t* base = texels + static_cast<size_t>(i) * stride;
-            std::fill(padded.begin(), padded.end(), 0);
-            int previous = 0;
+    auto pass = [&]<bool rows, int lanes>(int begin, int end) {
+        const int length = rows ? width : height;
+        const size_t step = rows ? 1 : width, stride = rows ? width : 1;
+        using Pixels = uint8_t __attribute__((vector_size(lanes)));
+        using Sums = int32_t __attribute__((vector_size(lanes * 4)));
+        std::vector<Sums> padded(length + 2 * radius + 1);
+        Sums* changes = padded.data() + radius;
+        for (int i = begin; i < end; i += lanes) {
+            uint8_t* base = texels + i * stride;
+            std::fill(padded.begin(), padded.end(), Sums{});
+            Pixels previous{};
             for (int p = 0; p <= length; p++) {
-                const int value = p < length ? base[static_cast<size_t>(p) * step] : 0;
-                const int delta = value - previous;
-                if (!delta) continue;
+                Pixels value{};
+                if (p < length) {
+                    for (int j = 0; j < lanes; ++j) value[j] = base[p * step + j * stride];
+                }
+                if (!std::memcmp(&value, &previous, lanes)) continue;
+                const auto delta = __builtin_convertvector(value, Sums) -
+                                   __builtin_convertvector(previous, Sums);
                 previous = value;
                 changes[p] += delta * weights[0];
                 for (int k = 1; k <= radius; k++) {
-                    const int tap = delta * weights[k];
+                    const auto tap = delta * weights[k];
                     changes[p - k] += tap;
                     changes[p + k] += tap;
                 }
             }
-            int acc = 8192;
+            Sums acc{};
+            acc += 8192;
             for (int p = -radius; p < 0; p++) acc += changes[p];
             for (int p = 0; p < length; p++) {
                 acc += changes[p];
-                base[static_cast<size_t>(p) * step] = static_cast<uint8_t>(acc >> 14);
+                const auto bytes = __builtin_convertvector(acc >> 14, Pixels);
+                for (int j = 0; j < lanes; ++j) base[p * step + j * stride] = bytes[j];
             }
         }
     };
-    pass(height, width, 1, width);
-    pass(width, height, width, 1);
+    auto blur = [&]<bool rows>(int count) {
+        const int full = count & ~3;
+        pass.operator()<rows, 4>(0, full);
+        if (full < count) pass.operator()<rows, 1>(full, count);
+    };
+    blur.operator()<true>(height);
+    blur.operator()<false>(width);
 }
 
 using peach_layer_curve::ArcPiece;
@@ -1523,9 +1538,13 @@ static void compositeShadowPatch(const SkPixmap& dst, const SkPixmap& mask, floa
     using Bytes = uint8_t __attribute__((vector_size(4)));
     using Wide = int32_t __attribute__((vector_size(16)));
     using Weights = float __attribute__((vector_size(16)));
+    struct Taps {
+        Weights left, right;
+    };
     struct Columns {
+        Taps row[2];
+        Weights frac;
         int lo[4], hi[4];
-        Weights frac, left[2], right[2];
     };
     const int width = bounds.width();
     std::vector<Columns> columns((width + 3) / 4);
@@ -1546,14 +1565,11 @@ static void compositeShadowPatch(const SkPixmap& dst, const SkPixmap& mask, floa
         if (loaded[slot] == row) return slot;
         loaded[slot] = row;
         const auto* p = mask.addr8(0, row);
-        const auto gather = [&](const int* x) {
+        const auto gather = [&](const int* x) __attribute__((always_inline)) {
             const Bytes texels = {p[x[0]], p[x[1]], p[x[2]], p[x[3]]};
             return unit * __builtin_convertvector(texels, Weights);
         };
-        for (auto& col : columns) {
-            col.left[slot] = gather(col.lo);
-            col.right[slot] = gather(col.hi);
-        }
+        for (auto& col : columns) col.row[slot] = {gather(col.lo), gather(col.hi)};
         return slot;
     };
     const int full = width & ~3;
@@ -1564,11 +1580,12 @@ static void compositeShadowPatch(const SkPixmap& dst, const SkPixmap& mask, floa
         auto* out = dst.writable_addr8(bounds.left(), y);
         uint8_t tail[4]{};
         std::memcpy(tail, out + full, width - full);
+        const auto* group = columns.data();
         for (int i = 0; i < width; i += 4) {
-            const auto& col = columns[i / 4];
+            const auto& col = *group++;
             const auto x0 = 1.0f - col.frac, x1 = col.frac;
-            const auto coverage = x0 * y0 * col.left[top] + x1 * y0 * col.right[top] +
-                                  x0 * y1 * col.left[bottom] + x1 * y1 * col.right[bottom];
+            const auto coverage = x0 * y0 * col.row[top].left + x1 * y0 * col.row[top].right +
+                                  x0 * y1 * col.row[bottom].left + x1 * y1 * col.row[bottom].right;
             const auto src = alpha * coverage;
             auto* dst4 = i < full ? out + i : tail;
             Bytes pixels;

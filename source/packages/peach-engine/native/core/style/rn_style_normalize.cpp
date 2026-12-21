@@ -127,7 +127,7 @@ void flattenStyleValue(const CommitValue& source, std::vector<FlatField>& out, u
   bool hasNestedNumeric = false;
   for (const auto& f : source.fields) {
     int64_t idx = -1;
-    if (isDecimalKey(f.key, idx) && (f.value.isObject() || f.value.isArray())) {
+    if (isDecimalKey(f.keyView(), idx) && (f.value.isObject() || f.value.isArray())) {
       hasNestedNumeric = true;
       break;
     }
@@ -135,7 +135,7 @@ void flattenStyleValue(const CommitValue& source, std::vector<FlatField>& out, u
 
   if (!hasNestedNumeric) {
     for (const auto& f : source.fields) {
-      const std::string name = peach::utf8(f.key);
+      const std::string name = f.keyUtf8();
       if (name == "__proto__") continue;
       setFlatField(out, name, f.fieldHash ? f.fieldHash : paintField(name.c_str()), f.value);
     }
@@ -146,10 +146,10 @@ void flattenStyleValue(const CommitValue& source, std::vector<FlatField>& out, u
   std::vector<std::pair<int64_t, const CommitValue*>> numericEntries;
   for (const auto& f : source.fields) {
     int64_t idx = -1;
-    if (isDecimalKey(f.key, idx)) {
+    if (isDecimalKey(f.keyView(), idx)) {
       numericEntries.emplace_back(idx, &f.value);
     } else {
-      const std::string name = peach::utf8(f.key);
+      const std::string name = f.keyUtf8();
       if (name == "__proto__") continue;
       setFlatField(out, name, f.fieldHash ? f.fieldHash : paintField(name.c_str()), f.value);
     }
@@ -291,7 +291,7 @@ PaintValue resolveScalarOrNested(
   if (value.isAnimated()) {
     outIsAnimated = true;
     if (value.id) animatedHandles.push_back(value.id);
-    for (uint32_t dep : value.depIds) {
+    for (uint32_t dep : value.depIdsRef()) {
       if (dep) animatedHandles.push_back(dep);
     }
     animatedFields.push_back(fieldHash);
@@ -357,7 +357,7 @@ PaintValue resolveScalarOrNested(
         opObj.kind = kObject;
         opObj.slot = slot;
         for (const auto& f : el.fields) {
-          const std::string innerName = peach::utf8(f.key);
+          const std::string innerName = f.keyUtf8();
           const uint32_t innerHash = f.fieldHash ? f.fieldHash : paintField(innerName.c_str());
           bool innerDyn = false;
           PaintValue innerVal = resolveScalarOrNested(
@@ -401,7 +401,7 @@ PaintValue resolveScalarOrNested(
       shadowObj.kind = kObject;
       shadowObj.slot = slot;
       for (const auto& f : value.fields) {
-        const std::string innerName = peach::utf8(f.key);
+        const std::string innerName = f.keyUtf8();
         const uint32_t innerHash = f.fieldHash ? f.fieldHash : paintField(innerName.c_str());
         bool innerDyn = false;
         PaintValue innerVal = resolveScalarOrNested(
@@ -681,8 +681,8 @@ PaintValue resolveRnColor(const CommitValue& value, std::string_view propName, i
     return normalizeColorString(value.utf8(), slot);
   }
   if (value.tag == peach_commit::kValSrgbColor) {
-    return makeStringPaint(
-        rgbaToCssString({value.srgb[0], value.srgb[1], value.srgb[2], value.srgb[3]}), slot);
+    const double* c = value.srgbData();
+    return makeStringPaint(rgbaToCssString({c[0], c[1], c[2], c[3]}), slot);
   }
   if (value.tag == peach_commit::kValPlatformColor) {
     const bool android = value.id == 1;
@@ -800,7 +800,7 @@ AuthoredRnStyle normalizeRnStyle(const CommitValue& rawStyle, int slot,
           if (dep.isAnimated()) {
             out.hasAnimatedValue = true;
             if (dep.id) out.animatedHandles.push_back(dep.id);
-            for (uint32_t d : dep.depIds) if (d) out.animatedHandles.push_back(d);
+            for (uint32_t d : dep.depIdsRef()) if (d) out.animatedHandles.push_back(d);
           } else if (dep.isNumber() && std::isfinite(dep.number) && dep.number > 0) {
             out.hasAnimatedValue = true;
             out.animatedHandles.push_back(uint32_t(dep.number));

@@ -25,6 +25,8 @@ bool resource(const Value& v) {
       (!v.get("unused").defined() || yes(v.get("unused"))) &&
       (!v.get("sampleOffsets").defined() || (v.get("kind").text == "sampler" && every(v.get("sampleOffsets"), index))) &&
       (!v.get("textureFormatBinding").defined() || (v.get("kind").text == "texture" && index(v.get("textureFormatBinding")))) &&
+      (!v.get("textureFormatIndex").defined() || (v.get("textureFormatBinding").defined() && index(v.get("textureFormatIndex")) && v.get("textureFormatIndex").number < 128)) &&
+      (!v.get("cubeFaceBinding").defined() || (v.get("kind").text == "texture" && index(v.get("cubeFaceBinding")))) &&
       (!v.get("depthBinding").defined() || (v.get("kind").text == "sampler" && index(v.get("depthBinding")))) &&
       (!v.get("minBindingSize").defined() || (v.get("kind").text == "buffer" && index(v.get("minBindingSize")))) &&
       (!v.get("depthFilterBinding").defined() || (v.get("depthBinding").defined() && index(v.get("depthFilterBinding")))) &&

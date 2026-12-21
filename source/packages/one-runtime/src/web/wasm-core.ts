@@ -135,6 +135,7 @@ export type CoreLink = {
 }
 
 const encoder = new TextEncoder()
+const MAX_CONCURRENT_DECODES = 6
 
 // PeachCore over a linked core: the host engine module links its own exports, so a One
 // surface commits into the engine scene table with no second core
@@ -142,6 +143,7 @@ export async function linkWasmCore<P extends Painter>(
   link: (env: CoreImports) => CoreLink | Promise<CoreLink>,
   painter: (abi: WasmAbi) => P,
   fetchImageBlob: FetchImageBlob = fetchBlob,
+  maxResourceLoads = MAX_CONCURRENT_DECODES,
 ): Promise<PeachCore & P & WasmHost> {
   let buffer: () => ArrayBufferLike = () => {
     throw new Error('core memory read before link')
@@ -150,7 +152,8 @@ export async function linkWasmCore<P extends Painter>(
   let html: WasmHtmlImports | undefined
   let nestedHandler: NestedScrollHandler | null = null
   let frameListener: (() => void) | null = null
-  const MAX_CONCURRENT_RESOURCE_LOADS = 6
+  let decodeSlots = MAX_CONCURRENT_DECODES
+  const waitingForDecode: Array<() => void> = []
   let activeResourceLoads = 0
   const queuedResourceLoads: Array<{ resource: number; url: string }> = []
   let coreDestroyed = false
@@ -160,11 +163,18 @@ export async function linkWasmCore<P extends Painter>(
     int('peach_resource_read', core, resource, scratch) === PeachStatus.staleHandle
   const loadResource = async (resource: number, url: string) => {
     activeResourceLoads++
+    let decoding = false
     try {
       const loaded = extension.loadImage?.(resource, url)
       if (loaded) return await loaded
       const blob = await fetchImageBlob(url)
       if (released(resource)) return
+      // a wide board can fetch ahead without holding more decoded bitmaps.
+      const wait = !decodeSlots
+      if (wait) await new Promise<void>((resume) => waitingForDecode.push(resume))
+      else decodeSlots--
+      decoding = true
+      if (wait && released(resource)) return
       if (extension.imageBytes && blob.type.split(';', 1)[0] === 'image/svg+xml') {
         const bytes = new Uint8Array(await blob.arrayBuffer())
         if (!released(resource)) extension.imageBytes(resource, bytes)
@@ -176,6 +186,11 @@ export async function linkWasmCore<P extends Painter>(
     } catch {
       if (!coreDestroyed) call('peach_web_resource', core, resource, 0, 0, 0, 0)
     } finally {
+      if (decoding && !coreDestroyed) {
+        const resume = waitingForDecode.shift()
+        if (resume) resume()
+        else decodeSlots++
+      }
       activeResourceLoads--
       while (queuedResourceLoads.length) {
         const next = queuedResourceLoads.shift()!
@@ -238,8 +253,7 @@ export async function linkWasmCore<P extends Painter>(
     peach_web_load_resource(resource: number, pointer: number, length: number) {
       if (coreDestroyed) return
       const url = decodeNativeText(bytes().subarray(pointer, pointer + length))
-      if (activeResourceLoads < MAX_CONCURRENT_RESOURCE_LOADS)
-        void loadResource(resource, url)
+      if (activeResourceLoads < maxResourceLoads) void loadResource(resource, url)
       else queuedResourceLoads.push({ resource, url })
     },
   })
@@ -680,6 +694,7 @@ export async function linkWasmCore<P extends Painter>(
     destroy() {
       coreDestroyed = true
       queuedResourceLoads.length = 0
+      for (const resume of waitingForDecode.splice(0)) resume()
       call('peach_core_destroy', core)
       for (const slot of transfer) call('free', slot.pointer)
       call('free', eventBuffer)

@@ -1124,14 +1124,21 @@ size_t read(const double* words, size_t length, Kernel& out, int inputs) {
 
 double presentationSpring(double elapsedMs, double response, double damping) {
   if (elapsedMs <= 0) return 0;
-  if (!std::isfinite(elapsedMs)) return 1;
+  if (!std::isfinite(elapsedMs) || !std::isfinite(response) || response <= 0 || !std::isfinite(damping) ||
+      damping <= 0)
+    return 1;
   const double omega = (2 * 3.14159265358979323846) / response;
+  const double stiffness = omega * omega;
+  const double dampingCoeff = 2 * damping * omega;
+  const double targetSeconds = elapsedMs / 1000;
   double value = 0;
   double velocity = 0;
   double t = 0;
-  while (t < elapsedMs / 1000) {
-    peach_spring::stepFluid(1, omega * omega, 2 * damping * omega, value, velocity);
+  constexpr int kMaxSteps = 6000;
+  for (int steps = 0; t < targetSeconds && steps < kMaxSteps; ++steps) {
+    peach_spring::stepFluid(1, stiffness, dampingCoeff, value, velocity);
     t += peach_spring::kFluidStepSeconds;
+    if (std::abs(1 - value) < 1e-9 && std::abs(velocity) < 1e-9) return 1;
   }
   return value;
 }

@@ -368,6 +368,16 @@ inline bool policyAutoRetained(int slot) {
     return policyAutoRetainedBase(slot, false) && policyUnretainedScrollAncestor(slot) && !policyTextInputSubtree(slot);
 }
 
+inline bool policyHasDirectViewInk(const PaintNodeFacts& facts, uint32_t policyBits) {
+    if ((facts.flags & (kNodeTextInput | kNodeTextContent | kNodePlaceholder |
+                        kNodeFileImage | kNodeSymbolNamed)) ||
+        facts.pictureContents || facts.imageContents ||
+        facts.webViewCapture || facts.canvasOutline)
+        return true;
+    return (policyBits &
+            (kPolicySkipFillEffect | kPolicyActivityIndicator | kPolicyGlassMaterialTint)) != 0;
+}
+
 inline bool policyNoInkChild(int slot) {
     using namespace peach_scene;
     const auto& f = nodeFacts(slot);

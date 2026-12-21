@@ -3,6 +3,7 @@
 #include "../core/text_record.h"
 #include "../core/scene_slots.h"
 extern "C" const char16_t* peach_selection_collect(int slot);
+extern "C" int peach_is_constrained_memory();
 #include "text_geometry.h"
 #include "text_input_paint.h"
 #include "text_overlay.h"
@@ -432,8 +433,10 @@ bool resolveBrowserEmoji(int slot, const double* emojiReq, double dpr, double* r
             cache.pixels += size_t(entry.image->width()) * size_t(entry.image->height());
         }
         cache.entries.push_front(std::move(entry));
-        constexpr size_t kPixelBudget = 8 * 1024 * 1024;
-        while (cache.entries.size() > 512 || (cache.pixels > kPixelBudget && cache.entries.size() > 1)) {
+        const bool constrained = peach_is_constrained_memory() != 0;
+        const size_t maxEntries = constrained ? 128 : 512;
+        const size_t pixelBudget = constrained ? 2 * 1024 * 1024 : 8 * 1024 * 1024;
+        while (cache.entries.size() > maxEntries || (cache.pixels > pixelBudget && cache.entries.size() > 1)) {
             const auto& oldest = cache.entries.back().image;
             if (oldest) cache.pixels -= size_t(oldest->width()) * size_t(oldest->height());
             cache.entries.pop_back();
