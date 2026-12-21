@@ -577,7 +577,7 @@ private:
     }
 
     void trim() {
-        while (!fLru.empty() &&
+        while (fLru.size() > 1 &&
                (fLru.size() > kMaxEntries || fCounters->imageCacheBytes > fMaxBytes)) {
             const GraphiteImageCacheKey oldKey = fLru.back();
             this->eraseKey(oldKey);
@@ -672,8 +672,9 @@ struct GraphiteDeviceContext {
     static constexpr size_t kDefaultDeviceBudget = 256 * (1 << 20);
     static constexpr size_t kContextBudgetNumerator = 1;
     static constexpr size_t kBudgetDenominator = 2;
-    static constexpr size_t kConstrainedContextBudgetCap = 64 * (1 << 20);
-    static constexpr size_t kConstrainedImageProviderCap = 48 * (1 << 20);
+    static constexpr size_t kConstrainedContextBudgetCap = 20 * (1 << 20);
+    static constexpr size_t kConstrainedRecorderBudgetCap = 24 * (1 << 20);
+    static constexpr size_t kConstrainedImageProviderCap = 16 * (1 << 20);
     wgpu::Device device;
     wgpu::Queue queue;
     std::unique_ptr<skgpu::graphite::Context> context;
@@ -749,6 +750,11 @@ struct GraphiteDeviceContext {
     static size_t effectiveContextBudgetFor(size_t totalBytes, bool constrained) {
         const size_t base = contextBudgetFor(totalBytes);
         return constrained ? std::min(base, kConstrainedContextBudgetCap) : base;
+    }
+
+    static size_t effectiveRecorderBudgetFor(size_t totalBytes, bool constrained) {
+        const size_t base = recorderBudgetFor(totalBytes);
+        return constrained ? std::min(base, kConstrainedRecorderBudgetCap) : base;
     }
 
     static size_t effectiveImageProviderBudgetFor(size_t totalBytes, bool constrained) {
@@ -1500,7 +1506,7 @@ struct GraphiteDeviceContext {
         lastTotalBudgetBytes = bytes;
         if (!destroyed && context && recorder) {
             context->setMaxBudgetedBytes(effectiveContextBudgetFor(bytes, constrainedMemory));
-            recorder->setMaxBudgetedBytes(recorderBudgetFor(bytes));
+            recorder->setMaxBudgetedBytes(effectiveRecorderBudgetFor(bytes, constrainedMemory));
             if (imageProvider) {
                 imageProvider->setMaxBytes(
                         effectiveImageProviderBudgetFor(bytes, constrainedMemory));
@@ -2154,8 +2160,8 @@ static GraphiteDeviceContext* makeGraphiteDeviceContext(
     deviceContext->imageProvider = sk_sp<GraphiteImageProvider>(
             new GraphiteImageProvider(&deviceContext->counters));
     skgpu::graphite::RecorderOptions recorderOptions;
-    recorderOptions.fGpuBudgetInBytes = GraphiteDeviceContext::recorderBudgetFor(
-            GraphiteDeviceContext::kDefaultDeviceBudget);
+    recorderOptions.fGpuBudgetInBytes = GraphiteDeviceContext::effectiveRecorderBudgetFor(
+            GraphiteDeviceContext::kDefaultDeviceBudget, deviceContext->constrainedMemory);
     recorderOptions.fRequireOrderedRecordings = true;
     recorderOptions.fImageProvider = deviceContext->imageProvider;
     deviceContext->recorder = deviceContext->context->makeRecorder(recorderOptions);
@@ -2184,10 +2190,20 @@ static GraphiteDeviceContext* makeGraphiteDeviceContext(
             const auto texture = gFrameDevice->device.CreateTexture(&descriptor);
             if (!texture ||
                 !pin.upload(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(texture.Get())))) {
+                if (texture) texture.Destroy();
                 return nullptr;
             }
-            return gFrameDevice->makeImageFromTexture(texture.Get(), int(descriptor.format),
-                pixels.width, pixels.height, (pixels.flags & peach_pixel_surface::kOpaque) != 0, nullptr, nullptr,
+            WGPUTexture raw = texture.Get();
+            wgpuTextureAddRef(raw);
+            return gFrameDevice->makeImageFromTexture(raw, int(descriptor.format),
+                pixels.width, pixels.height, (pixels.flags & peach_pixel_surface::kOpaque) != 0,
+                [](void* ctx) {
+                    WGPUTexture tex = static_cast<WGPUTexture>(ctx);
+                    if (!tex) return;
+                    wgpuTextureDestroy(tex);
+                    wgpuTextureRelease(tex);
+                },
+                raw,
                 (pixels.flags & peach_pixel_surface::kDisplayP3) != 0);
         }).release();
     };

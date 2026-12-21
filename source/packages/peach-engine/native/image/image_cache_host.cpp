@@ -277,6 +277,26 @@ void demote_cached_image(const std::string& key) {
   demote_cache_entry(key);
 }
 
+std::unordered_map<std::string, int> deferred_demote_keys;
+
+void defer_demote_cached_image(const std::string& key) {
+  if (key.empty()) return;
+  deferred_demote_keys[key] = cache().entry_paint_owner(key);
+}
+
+void flush_deferred_demotes(int finished_owner) {
+  for (auto it = deferred_demote_keys.begin(); it != deferred_demote_keys.end();) {
+    if (it->second != 0 && finished_owner != 0 && it->second != finished_owner) {
+      ++it;
+      continue;
+    }
+    std::string key = it->first;
+    it = deferred_demote_keys.erase(it);
+    if (!cache().key_active(key) && !peach_image::hasIndependentImageLifetime(key))
+      demote_cached_image(key);
+  }
+}
+
 void finish_eviction() {
 #ifdef PEACH_GUEST
   while (cache().job_next([](int) { return false; })) flush_detached_images();
@@ -327,15 +347,22 @@ bool in_detached_screen(int slot) {
 }
 
 #ifndef PEACH_GUEST
-void queue_all_images() {
+void queue_root_images(int root) {
   auto* table = peach_core_txn::sceneNodeTable();
-  if (!table || !host_loads()) return;
+  if (!table || !host_loads() || size_t(root) >= table->capacity() ||
+      !table->record(table->handle(root))) return;
   const auto image = peach_paint::paintField("image");
   std::vector<int> ordered;
-  for (size_t slot = 0; slot < table->capacity(); ++slot) {
-    const auto* row = table->record(table->handle(slot));
-    if (row && row->tag > 0 && peach_paint::nodeFacts(slot).kind == image)
-      ordered.push_back(peach_image::cache_node_id(slot, row->tag));
+  std::vector<int> pending{root};
+  while (!pending.empty()) {
+    const int slot = pending.back();
+    pending.pop_back();
+    const auto* node = table->integers(slot);
+    if (node[peach_scene::kTag] > 0 && peach_paint::nodeFacts(slot).kind == image)
+      ordered.push_back(peach_image::cache_node_id(slot, node[peach_scene::kTag]));
+    for (int child = node[peach_scene::kFirstChild]; child >= 0;
+         child = table->integers(child)[peach_scene::kNextSibling])
+      pending.push_back(child);
   }
   std::sort(ordered.begin(), ordered.end());
   for (int id : ordered) set_queued_node(id, true);
@@ -994,8 +1021,7 @@ bool peach_image::hasIndependentImageLifetime(const std::string& key) {
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
   return cache().is_prewarmed(key) || peach_image::isScopedAssetUri(key);
 #else
-  (void)key;
-  return false;
+  return cache().is_prewarmed(key);
 #endif
 }
 
@@ -1062,9 +1088,10 @@ void peach_image::release_node(int id, std::string_view replacement_key) {
   image_queued_dpr.erase(id);
 #endif
   cache().node_release(id);
-  // prewarmed and remote scene assets stay reusable within the cache budget when views recycle
+  // defer demotion until the owning surface completes its next paint so
+  // publisher handoffs and recycled views can rebind still-decoded pixels
   if (!key.empty() && !cache().key_active(key) && !hasIndependentImageLifetime(key))
-    demote_cached_image(key);
+    defer_demote_cached_image(key);
 }
 
 void peach_image::set_screen_attached(peach_node root, bool attached) {
@@ -1339,10 +1366,13 @@ EMSCRIPTEN_KEEPALIVE int peach_image_paint_lifecycle(int op, int owner, bool ful
     case 0: cache().paint_begin(owner, full); return 0;
     case 1: cache().paint_resume(full); return 0;
     case 2: return cache().in_paint();
+    case 4: return !deferred_demote_keys.empty();
     case 3: break;
     default: return 0;
   }
+  const int finished_owner = cache().paint_owner();
   if (cache().paint_end()) peach_host_release_unpainted_images();
+  flush_deferred_demotes(finished_owner);
   if (cache().needs_evict()) {
     cache().job_evict("");
 #ifndef PEACH_GUEST
@@ -1368,7 +1398,7 @@ EMSCRIPTEN_KEEPALIVE int peach_image_node_policy(int kind, int slot) {
 #ifndef PEACH_GUEST
   if (kind == 5) return native_image_reveal(slot);
   if (kind == 4) return image_load_in_flight(slot);
-  if (kind == 3) { queue_all_images(); return 0; }
+  if (kind == 3) { queue_root_images(slot); return 0; }
   auto* table = peach_core_txn::sceneNodeTable();
   if (!table || slot < 0 || size_t(slot) >= table->capacity()) return 0;
   const auto* record = table->record(table->handle(slot));

@@ -122,6 +122,13 @@ export async function oneSdkControlsInputs(
   const cacheRoot = join(homedir(), '.cache', 'one', 'sdk-controls-inputs')
   const cacheDir = join(cacheRoot, key)
   const archive = builderArchive('one-sdk-controls-inputs', key)
+  // the SDK-specific archive can outlive the portable copy Linux reads.
+  async function publishPortable(names: Iterable<string>) {
+    if (!archive || key === portableKey) return
+    const portable = builderArchive('one-sdk-controls-inputs', portableKey)
+    if (portable && !(await portable.exists()))
+      await portable.publish(cacheDir, [CONTROLS_MANIFEST, ...names])
+  }
   let cached = readCachedControlsInputs(cacheDir)
   if (!cached && archive) {
     const restored = await archive.restore(cacheDir, (dir) =>
@@ -130,6 +137,7 @@ export async function oneSdkControlsInputs(
     if (restored) cached = readCachedControlsInputs(cacheDir)
   }
   if (cached) {
+    await publishPortable(cached.files.keys())
     let reemitter:
       | Promise<NonNullable<Awaited<ReturnType<typeof oneSdkInputs>>>>
       | undefined
@@ -177,13 +185,10 @@ export async function oneSdkControlsInputs(
   } finally {
     rmSync(stage, { recursive: true, force: true })
   }
-  if (archive) {
-    const entries = [CONTROLS_MANIFEST, ...fileNames]
-    await archive.publish(cacheDir, entries)
-    // linux consumes the published sources and keys wasi corrections by their bytes.
-    const portable = builderArchive('one-sdk-controls-inputs', portableKey)
-    if (portable && !(await portable.exists())) await portable.publish(cacheDir, entries)
-  }
+  await Promise.all([
+    archive?.publish(cacheDir, [CONTROLS_MANIFEST, ...fileNames]),
+    publishPortable(fileNames),
+  ])
   return {
     files,
     modules,

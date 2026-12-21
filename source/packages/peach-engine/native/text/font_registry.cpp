@@ -56,6 +56,7 @@ FontRegistry::FontRegistry(std::function<int(const std::string&, const std::stri
   systemFamilies_ = baseFamilies_;
 }
 std::string FontRegistry::fold(const std::string& text) {
+  ++nameFolds;
   std::string out;
   out.resize(text.size());
   bool ascii = true;
@@ -95,6 +96,13 @@ void FontRegistry::setCssFamilies(std::vector<std::string> families) {
 }
 void FontRegistry::configure(std::vector<NamedFontFace> ios, std::vector<NamedFontFace> android, std::string symbols) {
   iosFaces_ = std::move(ios); androidFaces_ = std::move(android); androidSymbols_ = std::move(symbols);
+  for (bool isAndroid : {false, true}) {
+    auto& names = faceNames_[isAndroid];
+    names.clear();
+    names.reserve(namedFaces(isAndroid).size());
+    for (const auto& face : namedFaces(isAndroid))
+      names.push_back({fold(face.family), fold(face.postScript)});
+  }
   advanceGeneration(2, sharedGenerations_);
 }
 void FontRegistry::clearLookupCache() const {
@@ -344,21 +352,23 @@ bool FontRegistry::defaultSystem(const std::string& family, bool android) const 
 }
 int FontRegistry::namedFace(const std::string& family, std::optional<double> weight, std::optional<bool> italic, bool android) const {
   if (family.empty()) return -1;
-  const auto& faces = android ? androidFaces_ : iosFaces_;
-  const auto folded = fold(family);
-  const auto named = std::find_if(faces.begin(), faces.end(), [&](const auto& face) { return fold(face.postScript) == folded; });
-  const auto wanted = named != faces.end() ? named->family : android && (folded == "sans-serif-monospace" || folded == "monaco") ? "monospace" : family;
-  const auto wantedFolded = fold(wanted);
-  const double matchWeight = weight ? requestedWeight(*weight, android) : named != faces.end() ? named->weight : requestedWeight(400, android);
-  const bool matchItalic = italic.value_or(named != faces.end() && named->italic);
-  const bool slanted = std::any_of(faces.begin(), faces.end(), [&](const auto& face) { return fold(face.family) == wantedFolded && face.italic == matchItalic; });
-  int best = -1;
+  const auto& faces = namedFaces(android);
+  const auto& names = faceNames_[android];
+  const auto key = fold(family);
+  const auto found = std::ranges::find(names, key, &FaceNames::postScript);
+  const auto* named = found == names.end() ? nullptr : &faces[found - names.begin()];
+  std::string_view wanted = key;
+  if (named) wanted = found->family;
+  else if (android && (key == "sans-serif-monospace" || key == "monaco")) wanted = "monospace";
+  const double matchWeight = weight ? requestedWeight(*weight, android) : named ? named->weight : requestedWeight(400, android);
+  const bool matchItalic = italic.value_or(named && named->italic);
+  int best = -1, fallback = -1;
   for (size_t i = 0; i < faces.size(); ++i) {
-    const auto& face = faces[i];
-    if (fold(face.family) != wantedFolded || ((!android || slanted) && face.italic != matchItalic)) continue;
-    if (best < 0 || std::abs(face.weight - matchWeight) < std::abs(faces[best].weight - matchWeight)) best = i;
+    if (names[i].family != wanted) continue;
+    int& match = faces[i].italic == matchItalic ? best : fallback;
+    if (match < 0 || std::abs(faces[i].weight - matchWeight) < std::abs(faces[match].weight - matchWeight)) match = i;
   }
-  return best;
+  return best < 0 && android ? fallback : best;
 }
 const RegisteredFontFace* FontRegistry::selectedAppFace(const std::string& family, double weight, bool italic,
     std::optional<double> namedWeight, std::optional<bool> namedItalic, bool android) const {
@@ -630,13 +640,5 @@ void AppFontLoadState::reset() {
   pendingRegistrations_.clear();
   registrations_.clear();
    hashes_.clear();seen_.clear();families_.clear();origins_.clear();symbols_.clear();appNames_.clear();systemNames_.clear();hasWire=false; }
-bool fontFileSignature(const uint8_t* bytes, size_t length) {
-  if (!bytes || length < 4) return false;
-  const uint32_t signature = uint32_t(bytes[0]) << 24 | uint32_t(bytes[1]) << 16 | uint32_t(bytes[2]) << 8 | uint32_t(bytes[3]);
-  switch (signature) {
-    case 0x00010000: case 0x4f54544f: case 0x74727565: case 0x74797031: case 0x74746366: case 0x774f4646: case 0x774f4632: return true;
-    default: return false;
-  }
-}
 
 }  // namespace peach_text

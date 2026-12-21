@@ -12,6 +12,7 @@
 #import "../apple/PeachDrawing.h"
 #endif
 #import "PeachMount.h"
+#import "PeachNavigation.h"
 #import "PeachTableList.h"
 #include <array>
 #include <os/log.h>
@@ -1727,6 +1728,10 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   else if (op == "containerCommand") {
     NSString* name = [NSString stringWithUTF8String:string(context, args[2]).c_str()];
     [self.mount containerCommand:node(1) name:name payload:record(context, args[3])];
+  }
+  else if (op == "documentDirection" && count == 2) {
+    PeachSetDocumentDirection(self.mount.rootView.window.windowScene,
+                              [NSString stringWithUTF8String:string(context, args[1]).c_str()]);
   }
   else if (op == "keyboardDismiss") {
     [_keyboard dismiss];

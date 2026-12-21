@@ -49,6 +49,7 @@ int styledElement(int slot);
 bool setStyleOverride(int tag, std::span<const peach_style_entry> set, std::span<const uint32_t> cleared);
 // the url of the image a One view shows, or empty
 std::string_view imageUrl(int slot);
+bool imageLoading(int slot);
 std::optional<std::string_view> linkHref(int slot);
 // the color a One text leaf paints with, inherited through its document parents
 bool textColor(int slot, float out[4]);

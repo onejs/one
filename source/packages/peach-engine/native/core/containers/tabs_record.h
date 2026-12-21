@@ -190,6 +190,7 @@ struct Tabs {
   std::optional<std::string> prominentScreenKey;
   bool nativeDefaults = false;
   std::vector<TabScreen> screens;
+  uint8_t layoutDirection = 0;  // inherit, ltr, rtl
   bool operator==(const Tabs&) const = default;
 };
 
@@ -224,6 +225,9 @@ inline void readRecord(Reader& in, Tabs& out) {
       auto& item1 = out.screens.emplace_back();
       readRecord(in, item1);
     }
+  }
+  if (in.hasFields()) {
+    out.layoutDirection = uint8_t(uint8_t(in.number()));
   }
 }
 

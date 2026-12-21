@@ -312,6 +312,8 @@ struct FrameProfileState {
   std::vector<double> intervals;
   std::vector<double> workTimes;
   uint64_t workFrames = 0;
+  uint64_t mipPixels = 0;
+  double mipBuildMs = 0;
   std::vector<FramePhaseSample> samples;
   std::vector<NativeReceiptRecord> nativeReceipts;
   uint64_t inputMessages = 0;
@@ -743,6 +745,12 @@ Value buildRpSummary() {
 }
 
 }  // namespace
+
+void peach::composite::recordMipBuild(uint64_t pixels, double ms) {
+  auto& p = profileState();
+  p.mipPixels += pixels;
+  p.mipBuildMs += ms;
+}
 
 void peach::composite::recordScrollObservation(peach::services::Value sample) {
   auto& trace = traceState();
@@ -1528,6 +1536,8 @@ EMSCRIPTEN_KEEPALIVE void peach_rec_profile_reset(double demandEpoch, double scr
   p.intervals.clear();
   p.workTimes.clear();
   p.workFrames = 0;
+  p.mipPixels = 0;
+  p.mipBuildMs = 0;
   p.samples.clear();
   p.nativeReceipts.clear();
   p.pendingDamagedPixels = 0;
@@ -1710,6 +1720,7 @@ EMSCRIPTEN_KEEPALIVE const uint8_t* peach_rec_profile_summary(double frameSequen
   }
   cadence.set("frameSeries", std::move(series));
 
+  cadence.set("mipMsPerMegapixel", p.mipPixels ? p.mipBuildMs * 1e6 / p.mipPixels : 0.0);
   auto sched = Value::object();
   sched.set("timerArms", static_cast<double>(p.timerArms));
   sched.set("timerFires", static_cast<double>(p.timerFires));

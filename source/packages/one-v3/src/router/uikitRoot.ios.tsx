@@ -92,6 +92,10 @@ import type { ContextType } from 'react'
 
 const ColorSchemeContext = createContext<'light' | 'dark'>('light')
 
+// projected screens give a block wrapper no intrinsic height. use the viewport
+// when the wrapper is auto-sized and cap it at the available pane height.
+const navigatorStyle = { flex: 1, height: '100vh', maxHeight: '100%' }
+
 const chrome: StackChrome = {
   height: HeaderHeightContext,
   shown: HeaderShownContext,
@@ -269,6 +273,7 @@ function UIKitStackHost({
   return (
     <UIKitStack
       host={host}
+      style={navigatorStyle}
       state={{ routes, index: routes.length - 1 }}
       descriptors={descriptors}
       appearance={appearance}
@@ -720,7 +725,7 @@ function UIKitTabsHost({
         if (!screen) throw new Error(`compactTabNames names no visible tab: ${name}`)
         return screen.key
       })}
-      style={{ flex: 1 }}
+      style={navigatorStyle}
       navStateRequest={{
         selectedScreenKey: requestedTab ?? focused.key,
         baseProvenance: 0,
@@ -872,7 +877,7 @@ function UIKitSplitHost({
   return (
     <RNSSplitHost
       key={content ? 'three-column' : 'two-column'}
-      style={{ flex: 1 }}
+      style={navigatorStyle}
       preferredSplitBehavior="tile"
       preferredDisplayMode={mode}
       primaryBackgroundStyle="sidebar"

@@ -483,8 +483,10 @@ UIKitPack packUIKit(const double* v, double x, double y, double w, double h, con
         append(shape);
         emit({dark ? 0.0 : -0.5333333333333333});
         tintBlend = next;
+        // neutral color burn floors negative channels before blending. keep color dodge extended.
+        const bool burn = v[26] < 0 && v[26] == v[30] && v[30] == v[34];
         emit({v[23], v[27], v[31], v[24], v[28], v[32], v[25], v[29], v[33], v[26], v[30], v[34], 0, 0, 0,
-              v[52] * appearance, 0, 1.2});
+              v[52] * appearance, 0, burn ? 1.0 : 0.0});
     }
     const auto highlightStart = next;
     auto highlightBlend = next;

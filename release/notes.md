@@ -1,15 +1,25 @@
 ## What's changed
 
+### Features
+
+- Run One on Bun 1.5.0
+
 ### Fixes
 
-- Support async text writes in headless iOS tests
+- Compile top-level await modules under Bun 1.5
+- Keep Android's decoded images when the app is reopened after Back (onejs/one#1565)
+- Isolate Mac test launches from saved window state
+- Read Bun 1.5's split compiled-program payload
+- Let hosted iOS stacks fill their parent by default
+- Keep iOS routes visible inside block wrappers
+- IOS stack, tabs and sheets follow the document element's dir (onejs/one#1563)
 
 ### Performance
 
-- Numeric VirtualList itemKey, macOS mouseUp flush, and simplified benchmarks docs
-- Keep form environment modifiers independent of the content type
-- Reuse toolbar buttons across unchanged mounts
-- Fast numeric VirtualList keys and discrete value flush
-- Apply text content types directly to UIKit inputs
+- Retain native Markdown while a route is hidden
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.16.0...v3.17.0
+### Docs
+
+- Type-check the right-to-left localization examples
+
+**Full changelog**: https://github.com/onejs/one/compare/v3.17.0...v3.18.0

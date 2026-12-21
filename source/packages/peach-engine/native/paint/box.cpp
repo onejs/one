@@ -1521,6 +1521,7 @@ static void compositeShadowPatch(const SkPixmap& dst, const SkPixmap& mask, floa
         return Sample{std::clamp(i - 1, 0, size - 1), std::clamp(i, 0, size - 1), t - i};
     };
     using Bytes = uint8_t __attribute__((vector_size(4)));
+    using Wide = int32_t __attribute__((vector_size(16)));
     using Weights = float __attribute__((vector_size(16)));
     struct Columns {
         int lo[4], hi[4];
@@ -1574,7 +1575,9 @@ static void compositeShadowPatch(const SkPixmap& dst, const SkPixmap& mask, floa
             std::memcpy(&pixels, dst4, sizeof(pixels));
             const auto prior = unit * __builtin_convertvector(pixels, Weights);
             const auto over = src + prior * (1.0f - src);
-            pixels = __builtin_convertvector(over * 255.0f + 0.5f, Bytes);
+            // narrow after conversion so wasm can truncate all four lanes together.
+            const auto rounded = __builtin_convertvector(over * 255.0f + 0.5f, Wide);
+            pixels = __builtin_convertvector(rounded, Bytes);
             std::memcpy(dst4, &pixels, sizeof(pixels));
         }
         std::memcpy(out + full, tail, width - full);

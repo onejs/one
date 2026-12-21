@@ -519,6 +519,9 @@ export function createNativeCore(
     ...((platform === 'macos' || platform === 'ios') && {
       resizeBox: (node: PeachNode) => call('resizeBox', node),
     }),
+    ...(platform === 'ios' && {
+      documentDirection: (dir: string) => __peachCall('documentDirection', dir),
+    }),
     styleViewport: bridge?.styleViewport ?? styleViewport,
     observeStyleViewport: bridge?.observeStyleViewport ?? observeStyleViewport,
     pointerType: () =>

@@ -6,13 +6,35 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 export const read = (path: string) => readFileSync(path, 'utf8')
+// resolve the canonical ~/builders root across Antigravity profile homes
+// (~/.agy-profiles/<name> and ~/.gemini/agy-<name>) and symlinks so compiler
+// -I flags and step caches never bust when profile and standard shells share a host.
+export function resolveBuildersRoot(rawHome = homedir()): string {
+  const hostHome = rawHome.includes('/.agy-profiles/')
+    ? rawHome.split('/.agy-profiles/')[0]!
+    : rawHome.includes('/.gemini/agy-')
+      ? rawHome.split('/.gemini/agy-')[0]!
+      : rawHome
+  const preferred = join(hostHome, 'builders')
+  const candidate = existsSync(preferred) ? preferred : join(rawHome, 'builders')
+  if (existsSync(candidate)) {
+    try {
+      return realpathSync(candidate)
+    } catch {
+      return candidate
+    }
+  }
+  return candidate
+}
 export const bytes = (path: string) => readFileSync(path)
 export const sha = (data: string | Uint8Array) =>
   createHash('sha256').update(data).digest('hex')

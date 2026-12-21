@@ -6413,8 +6413,12 @@ function rootHandle(
       }
       protected attributesWritten(name: string) {
         const css = container.nativeCSS
-        if (name !== 'style' || !css) return
+        if ((name !== 'style' && name !== 'dir') || !css) return
+        // the document element's dir sets the page's direction, as a browser's does
+        const dir = html.dir === 'auto' ? '' : (html.dir ?? '')
+        if (name === 'dir') container.core.documentDirection?.(dir)
         css.documentStyle = new Map([
+          ...(dir ? [['direction', { value: dir, important: false }] as const] : []),
           ...(elementFacts(html, html.dom.props).inlineStyle ?? []),
           ...(elementFacts(body, body.dom.props).inlineStyle ?? []),
         ])

@@ -502,9 +502,11 @@ void peach_core_impl::focusPointers(FocusHost& host, peach_pointer_phase phase,
       focus.visible = false;
       showFocus(host);
     }
-    // a control never takes first responder, so the keyboard stays and its click lands
+    // a control never takes first responder, so the keyboard stays and its click lands.
+    // the walk stops below the root, where document and window listeners hang and make
+    // it pressable without making the page a control
     bool keeps = false;
-    for (int at = hit; at >= 0; at = parentOf(host, at)) {
+    for (int at = hit; at >= 0 && at != host.root(); at = parentOf(host, at)) {
       const uint32_t flags = host.focusFlags(at);
       if (flags & PEACH_FOCUS_TYPED) break;
       if ((flags & PEACH_FOCUS_PRESS_KEEPS) || host.pressable(at)) {

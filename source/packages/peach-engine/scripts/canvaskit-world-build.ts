@@ -8,7 +8,6 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { worldWasmArtifacts } from '../core-abi/world/wasmArtifacts.ts'
 import {
@@ -18,6 +17,7 @@ import {
   files,
   parallelLimit,
   recipeSha,
+  resolveBuildersRoot,
   run,
   runAsync,
   sha,
@@ -68,12 +68,7 @@ interface WorldCacheManifest {
 }
 
 function worldCacheRoot(): string {
-  const rawHome = homedir()
-  const buildersHome =
-    rawHome.includes('/.agy-profiles/') && !existsSync(join(rawHome, 'builders'))
-      ? rawHome.split('/.agy-profiles/')[0]!
-      : rawHome
-  return join(buildersHome, 'builders/canvaskit/world-wasm-cache')
+  return join(resolveBuildersRoot(), 'canvaskit/world-wasm-cache')
 }
 
 function hashDirectoryEntries(dir: string): [string, string | null][] {

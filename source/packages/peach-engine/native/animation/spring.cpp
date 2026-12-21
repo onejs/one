@@ -138,7 +138,13 @@ Sample step(const Resolved& spring, double physicsVelocity, double from, double 
 
 Sample stepThrough(const Resolved& spring, double physicsVelocity, double from, double to,
                    Clock& clock, double now) {
-  while (!std::isnan(clock.lastTime) && now - clock.lastTime > kMaxStepMs) {
+  if (!std::isfinite(now) || !std::isfinite(spring.stiffness) || spring.stiffness <= 0) {
+    return step(spring, physicsVelocity, from, to, clock, now);
+  }
+  constexpr int kMaxCatchupSteps = 1024;
+  int steps = 0;
+  while (!std::isnan(clock.lastTime) && now - clock.lastTime > kMaxStepMs &&
+         steps++ < kMaxCatchupSteps) {
     const auto sample = step(spring, physicsVelocity, from, to, clock, clock.lastTime + kMaxStepMs);
     if (sample.done) {
       clock.lastTime = now;

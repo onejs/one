@@ -29,7 +29,7 @@ const EXIT_SCAN_TIMEOUT_MS = 10_000
 const INSPECTION_TIMEOUT_MS = 10_000
 const FREEZE_GUARD_NAME = 'process-freeze-guard'
 
-type OwnedProcessOptions = Omit<SpawnOptions, 'detached' | 'shell' | 'stdio'>
+export type OwnedProcessOptions = Omit<SpawnOptions, 'detached' | 'shell' | 'stdio'>
 
 const ownedProcessGroups = new WeakSet<ChildProcess>()
 // swiftc creates separate groups for its frontends. freeze parents before

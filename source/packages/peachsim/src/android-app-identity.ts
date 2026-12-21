@@ -174,6 +174,13 @@ export function nativeAppIdentityFromAndroidManifest(
   const targetSdk = manifest.children
     .find((element) => element.name === 'uses-sdk')
     ?.attributes[`${attribute}targetSdkVersion`]?.trim()
+  // PackageParser permits cleartext by default below API 28
+  const cleartext =
+    application.attributes[`${attribute}usesCleartextTraffic`]?.trim() ?? ''
+  const usesCleartextTraffic = /^(?:true|True|TRUE)$/.test(cleartext)
+    ? true
+    : !/^(?:false|False|FALSE)$/.test(cleartext) &&
+      !(targetSdk && /^[1-9][0-9]*$/.test(targetSdk) && Number(targetSdk) >= 28)
   return {
     applicationName,
     appVersion,
@@ -190,6 +197,7 @@ export function nativeAppIdentityFromAndroidManifest(
     )
       ? { androidSupportsRtl: true as const }
       : {}),
+    ...(usesCleartextTraffic ? { androidUsesCleartextTraffic: true as const } : {}),
     ...(androidPhotoLibraryAddOnly === undefined ? {} : { androidPhotoLibraryAddOnly }),
   }
 }

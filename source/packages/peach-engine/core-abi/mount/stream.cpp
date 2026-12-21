@@ -929,9 +929,8 @@ struct peach_core_impl::LayerStream {
     anchors.erase(slot);
     if (detached && entry.record) {
       // later commits may have recycled slots from the former child order.
-      auto order = std::move(entry.record->placedChildren.order);
-      entry.record->placedChildren.hasHoles = false;
-      for (const int child : order)
+      // unplace marks each child in this order as it retires.
+      for (const int child : entry.record->placedChildren.order)
         if (child >= 0) remove(core, child, ops, true);
     }
     setEmitted(slot, false);

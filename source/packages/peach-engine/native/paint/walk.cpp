@@ -1526,6 +1526,8 @@ extern "C" void peach_box_set_border_image_budget(size_t bytes);
 
 extern "C" void peach_paint_set_constrained_memory(int constrained) {
     motionMaxBytes = constrained ? kConstrainedMotionMaxBytes : kDefaultMotionMaxBytes;
+    hosts.params.maxTotalBytes = constrained ? (24.0 * 1024.0 * 1024.0) : (128.0 * 1024.0 * 1024.0);
+    hosts.params.maxAreaPt = constrained ? (220.0 * 1024.0) : (512.0 * 1024.0);
     peach_box_set_border_image_budget(constrained ? (4u << 20) : (32u << 20));
     SkResourceCache::SetTotalByteLimit(constrained ? (12u << 20) : (32u << 20));
 }

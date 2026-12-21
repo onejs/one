@@ -130,6 +130,10 @@ function boundedHeavyCores(requestedCores: number): number {
   return Math.max(1, Math.min(Math.floor(requestedCores), maxCores))
 }
 
+function boundedHeavyMemoryMib(cores: number): number {
+  return Math.min(49152, Math.max(4096, cores * 1536))
+}
+
 export function heavyCommand(
   command: string[],
   cores = defaultHeavyCores(),
@@ -137,6 +141,7 @@ export function heavyCommand(
   if (process.env.CI === 'true' || heavyAdmission() || !teamMachineInstalled()) {
     return [command[0]!, command.slice(1)]
   }
+  const bounded = boundedHeavyCores(cores)
   return [
     'tm',
     [
@@ -145,7 +150,9 @@ export function heavyCommand(
       'heavy',
       '--wait',
       '--cores',
-      String(boundedHeavyCores(cores)),
+      String(bounded),
+      '--param',
+      `memory_mib=${boundedHeavyMemoryMib(bounded)}`,
       '--',
       ...command,
     ],
@@ -179,6 +186,8 @@ export function localHeavyCommand(
       '--wait',
       '--cores',
       String(cores),
+      '--param',
+      `memory_mib=${boundedHeavyMemoryMib(cores)}`,
       '--',
       ...command,
     ],
@@ -219,6 +228,8 @@ export function ensureHeavyCoreGrant(
       '--wait',
       '--cores',
       String(cores),
+      '--param',
+      `memory_mib=${boundedHeavyMemoryMib(cores)}`,
       '--',
       process.execPath,
       ...runtimeArgs,

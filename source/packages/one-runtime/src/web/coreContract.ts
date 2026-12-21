@@ -867,6 +867,9 @@ export interface PeachCore extends Partial<PeachHtmlGeometry> {
   // the core queued no event; a web host dispatches every frame
   requestFrame?(): void
   openLink?(href: string): void
+  // the document element's dir ('ltr', 'rtl', or '' to follow the system), which the host's
+  // native chrome follows
+  documentDirection?(dir: string): void
   domText?(
     node: PeachNode,
     command: number,

@@ -201,6 +201,7 @@ export const TABS = struct('Tabs', {
   prominentScreenKey: string(),
   nativeDefaults: flag(),
   screens: list(inline(tabScreen)),
+  layoutDirection: appended(choice(['inherit', 'ltr', 'rtl'])),
 })
 
 // react-native-screens' ios native stack as One's uikit stack drives it

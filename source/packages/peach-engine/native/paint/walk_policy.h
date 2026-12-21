@@ -185,7 +185,7 @@ extern "C" int peach_paint_host_flags(int slot, double opacity) {
         (opacity == 1 ? 0 : 32);
 }
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_paint_root_image(int slot, double ck, double dpr) {
-    if (!peach_paint::rootImageReady(slot,ck,dpr,true)) peach_image_node_policy(3, 0);
+    if (!peach_paint::rootImageReady(slot,ck,dpr,true)) peach_image_node_policy(3, slot);
 }
 extern "C" const double* peach_backdrop_policy(int op, int slot, double query, int kit, double dpr, double w, double h);
 extern "C" EMSCRIPTEN_KEEPALIVE void peach_paint_root_glass(int slot, double time, double layout, double revision, int refresh) {

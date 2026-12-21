@@ -191,6 +191,7 @@
     "./canvas-design-edits": "./src/canvas/design/design-edits.ts",
     "./preview/storage-snapshot": "./src/preview/storage-snapshot.ts",
     "./preview/storage-scope": "./src/preview/storage-scope.ts",
+    "./preview/early-gallery-bootstrap": "./src/preview/early-gallery-bootstrap.ts",
     "./preview/socket": "./src/preview/preview-socket.ts",
     "./preview/room-contract": "./src/preview/preview-room-contract.ts",
     "./preview/project-upload-contract": "./src/preview/project-upload-contract.ts",

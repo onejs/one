@@ -331,7 +331,7 @@ skia_wasm_lib("canvaskit") {
     "-sFILESYSTEM=0",
     "-sMODULARIZE",
     "-sNO_EXIT_RUNTIME=1",
-    "-sINITIAL_MEMORY=32MB",
+    "-sINITIAL_MEMORY=16MB",
     "-sSTACK_SIZE=2MB",
     "-Wl,--export=__stack_low",
     "-Wl,--export=__stack_high",

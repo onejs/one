@@ -20,18 +20,67 @@ export function stripConfiguredBundlePrefix(source: string): string {
   return end ? source.slice(hook + end.index + end[0].length) : source
 }
 
+interface FooterIndex {
+  source: string
+  blockStart: number
+  stopNewline: number
+  lines: ReadonlyArray<{ newline: number; line: number }>
+}
+
+let footerCache: FooterIndex[] = []
+let footerCacheTimer: unknown
+
+function getFooterIndex(source: string): FooterIndex {
+  for (let i = 0; i < footerCache.length; i++) {
+    if (footerCache[i]!.source === source) return footerCache[i]!
+  }
+  const lines: { newline: number; line: number }[] = []
+  let end = source.length
+  let stopNewline = -1
+  while (end > 0) {
+    const newline = source.lastIndexOf('\n', end - 1)
+    if (newline < 0) break
+    const line = newline + 1
+    if (!isFooterBlockLine(source, line, end)) {
+      stopNewline = newline
+      break
+    }
+    lines.push({ newline, line })
+    end = newline
+  }
+  const entry: FooterIndex = { source, blockStart: end, stopNewline, lines }
+  if (footerCache.length >= 2) footerCache.shift()
+  footerCache.push(entry)
+  // release strong references shortly after boot so multi-MB bundle strings can be GC'd
+  if (footerCacheTimer === undefined && typeof setTimeout === 'function') {
+    const timer: unknown = setTimeout(() => {
+      footerCache = []
+      footerCacheTimer = undefined
+    }, 500)
+    footerCacheTimer = timer
+    if (
+      timer !== null &&
+      typeof timer === 'object' &&
+      'unref' in timer &&
+      typeof timer.unref === 'function'
+    ) {
+      timer.unref()
+    }
+  }
+  return entry
+}
+
 // footer writers append assignments or comments ahead of module path identity.
 // walking that block from the end finds a footer, or proves it absent, without
 // reading the whole bundle. returns the newline before the footer, or -1.
 export function findBundleFooter(source: string, prefix: string): number {
-  let end = source.length
-  while (end > 0) {
-    const newline = source.lastIndexOf('\n', end - 1)
-    if (newline < 0) return -1
-    const line = newline + 1
-    if (source.startsWith(prefix, line)) return newline
-    if (!isFooterBlockLine(source, line, end)) return -1
-    end = newline
+  const index = getFooterIndex(source)
+  for (let i = 0; i < index.lines.length; i++) {
+    const entry = index.lines[i]!
+    if (source.startsWith(prefix, entry.line)) return entry.newline
+  }
+  if (index.stopNewline >= 0 && source.startsWith(prefix, index.stopNewline + 1)) {
+    return index.stopNewline
   }
   return -1
 }
@@ -52,13 +101,8 @@ export function splitBundleFooterBlock(source: string): {
   code: string
   footers: string
 } {
-  let end = source.length
-  while (end > 0) {
-    const newline = source.lastIndexOf('\n', end - 1)
-    if (newline < 0 || !isFooterBlockLine(source, newline + 1, end)) break
-    end = newline
-  }
-  return { code: source.slice(0, end), footers: source.slice(end) }
+  const { blockStart } = getFooterIndex(source)
+  return { code: source.slice(0, blockStart), footers: source.slice(blockStart) }
 }
 
 function readFooter(

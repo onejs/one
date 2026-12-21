@@ -100,7 +100,8 @@ void clearLiveFrame(std::string_view channel);
 bool enqueueDecodeRequest(const PendingDecodeRequest& req);
 std::vector<PendingDecodeRequest> takePendingDecodeRequests();
 int pendingDecodeRequestCount();
-int visiblePendingDecodeCount();
+uint64_t pageDecodeChecks();
+int visiblePendingDecodeCount(std::string_view surface = {});
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
 bool canDecodeEncodedOffThread();
 sk_sp<SkImage> offThreadDecodedImage(const uint8_t* bytes, size_t length, SkISize size,

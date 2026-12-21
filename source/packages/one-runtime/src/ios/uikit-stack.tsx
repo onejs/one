@@ -127,6 +127,7 @@ export interface SheetConfiguration {
 }
 
 interface Props {
+  style?: OneViewStyle
   host?: Ref<PeachInstance>
   state: { routes: readonly { key: string; name: string }[]; index: number }
   descriptors: Record<string, Descriptor>
@@ -684,6 +685,7 @@ function Route({
 }
 
 export function UIKitStack({
+  style = { flex: 1 },
   host,
   state,
   descriptors,
@@ -1420,7 +1422,7 @@ export function UIKitStack({
       ref={host}
       controller={container}
       kind="stack"
-      style={{ flex: 1 }}
+      style={style}
       onEvent={onEvent}
     >
       {Object.entries(descriptors).map(([key, descriptor]) => {

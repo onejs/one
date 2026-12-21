@@ -45,6 +45,8 @@ Every native target runs the same engine. The differences come from what each pl
 
 Keyboard insets are 0 until the app sets `navigator.virtualKeyboard.overlaysContent = true`. The web column is whatever the browser supports, which includes everything here.
 
+On the web, One writes CSS for Chrome and Edge 111, Firefox 114, Safari 16.4 and later, the browsers released since March 2023. It keeps syntax those browsers support, such as `inset`, media ranges and `oklch()`, and adds no fallbacks for older ones.
+
 ## Values
 
 | Category | Supported values and notes |

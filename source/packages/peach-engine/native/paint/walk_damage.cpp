@@ -79,14 +79,6 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_paint_subtree_damage(int slot, int
     const size_t safeCovered = coveredCount > 0
         ? std::min(static_cast<size_t>(coveredCount), paintStyleInput.size()) : 0;
     bool coveredActive = safeCovered > 0;
-    const auto isHiddenOpacity = [](int at) {
-        const auto& f = nodeFacts(at);
-        const int fl = ints(at)[kFlags];
-        return doubles(at)[kOpacity] <= 0 &&
-            !(f.flags & (kNodeLiveCapture | kNodePromoted | kNodeLayoutAnimation)) &&
-            !(fl & (kPresentedBox | kPresentationStyle | kPortalView | kPortalHost | kSourceLayerProjection));
-    };
-    bool hiddenByOpacity = isHiddenOpacity(slot);
     const auto& node = nodeFacts(slot);
     const bool anchor = node.noteScale == CanvasNoteScale::anchor;
     bool checkHoists = anchor || (ints(slot)[kFlags] & kHoistFlags);
@@ -100,7 +92,6 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_paint_subtree_damage(int slot, int
          child = parent, ++walkSteps) {
         const auto& pf = nodeFacts(parent);
         if (pf.kind == paintField("portal-view")) break;
-        hiddenByOpacity |= isHiddenOpacity(parent);
         // a mounted fabric subtree paints at its uikit host's origin.
         if (nativePlacementParent(child) >= 0) {
             target = parent;
@@ -134,26 +125,24 @@ extern "C" EMSCRIPTEN_KEEPALIVE double* peach_paint_subtree_damage(int slot, int
         }
         if (covered(parent)) return paintDamageOutput.data();
     }
-    if (!hiddenByOpacity) {
-        bool projected = false;
-        if (projectionSafe && (target != slot || anchor) && node.kind != paintField("portal-view")) {
-            if (const auto damage = projectedPaintDamage(slot, true, checkHoists)) {
-                projected = true;
-                target = slot;
-                if (!damage->none)
-                    emit(slot, keep, {true, damage->left, damage->top, damage->right, damage->bottom});
-            }
+    bool projected = false;
+    if (projectionSafe && (target != slot || anchor) && node.kind != paintField("portal-view")) {
+        if (const auto damage = projectedPaintDamage(slot, true, checkHoists)) {
+            projected = true;
+            target = slot;
+            if (!damage->none)
+                emit(slot, keep, {true, damage->left, damage->top, damage->right, damage->bottom});
         }
-        if (!projected && nodeFacts(target).kind != paintField("portal-view")) {
-            double x,y;
-            // paintExtent applies the target's own transform.
-            absolutePosition(target, false, x, y);
-            const auto* d = doubles(target);
-            const bool presented = (ints(target)[kFlags] & kPresentedBox) != 0;
-            emit(target,keep && target == slot,paintExtent(target,x,y,
-                d[presented ? kPresentedWidth : kWidth],
-                d[presented ? kPresentedHeight : kHeight],true,true));
-        }
+    }
+    if (!projected && nodeFacts(target).kind != paintField("portal-view")) {
+        double x,y;
+        // paintExtent applies the target's own transform.
+        absolutePosition(target, false, x, y);
+        const auto* d = doubles(target);
+        const bool presented = (ints(target)[kFlags] & kPresentedBox) != 0;
+        emit(target,keep && target == slot,paintExtent(target,x,y,
+            d[presented ? kPresentedWidth : kWidth],
+            d[presented ? kPresentedHeight : kHeight],true,true));
     }
     for (int portal : peach_portals::subtreePortals(target)) {
         const auto* d = doubles(portal);

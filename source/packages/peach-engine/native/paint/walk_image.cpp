@@ -1188,7 +1188,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void peach_walk_drain_painted_images(int base) {
 // ends a frame surface's image paint: drains what it drew, then releases the
 // images it no longer draws and runs any eviction that is owed
 extern "C" void peach_walk_finish_image_paint(bool full, bool rtl) {
-    if (paintedImages.empty() && !full && !peach_image::image_cache().needs_evict()) return;
+    if (paintedImages.empty() && !full && !peach_image::image_cache().needs_evict() &&
+        !peach_image_paint_lifecycle(4, 0, false)) return;
     peach_image_paint_lifecycle(1, 0, full);
     drainPaintedImages(0, 24 | (rtl ? 4 : 0));
     peach_image_paint_lifecycle(3, 0, false);

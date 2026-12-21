@@ -6,13 +6,11 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 // commit is the onejs/bun-engine commit the release is tagged at. One's darwin host Bun
-// (host-bun-pins.json) compiles programs for this runtime and is built from hostCommit
+// (host-bun-pins.json) compiles programs for this runtime, so it is built from the same commit
 export const appleRelease = {
-  version: '0.2.12-canary.upstream-main',
-  digest: 'dd16e0f8b5cfb06758c3029fdeb802e389654fac12ee511d0e0614e36e9376ea',
-  commit: '7604266c40dbdb2cd3cf0893160869a4d7ef367f',
-  // the darwin method-table fix and macos subprocess relink leave the 0.2.10 host compatible
-  hostCommit: '193f9c832a949f70ae918f1e9cf53309ea7f4671',
+  version: '0.3.0-canary.bun-1.5.0',
+  digest: 'a4add45b97d705bd82bc71214612d7c6c32bd505aea0ddddbe513c279d7f0143',
+  commit: '77b34b82e478c8723c13798040ad853e68d10c36',
 }
 
 // a desktop release's relink kit holds its objects and link response files instead of a linked host

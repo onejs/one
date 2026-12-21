@@ -583,6 +583,27 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
 
 @interface PeachNavigation () <UINavigationControllerDelegate, UIGestureRecognizerDelegate>
 @end
+static UISemanticContentAttribute documentDirection = UISemanticContentAttributeUnspecified;
+NSNotificationName const PeachDocumentDirectionChanged = @"PeachDocumentDirectionChanged";
+
+UISemanticContentAttribute PeachDocumentDirection(void) { return documentDirection; }
+
+void PeachSetDocumentDirection(UIWindowScene* scene, NSString* dir) {
+  const BOOL rtl = [dir isEqualToString:@"rtl"];
+  const UISemanticContentAttribute next = rtl ? UISemanticContentAttributeForceRightToLeft
+    : [dir isEqualToString:@"ltr"] ? UISemanticContentAttributeForceLeftToRight
+    : UISemanticContentAttributeUnspecified;
+  // reading an unset override raises, so check before clearing it
+  if (next != UISemanticContentAttributeUnspecified)
+    scene.traitOverrides.layoutDirection = rtl ? UITraitEnvironmentLayoutDirectionRightToLeft
+      : UITraitEnvironmentLayoutDirectionLeftToRight;
+  else if ([scene.traitOverrides containsTrait:UITraitLayoutDirection.class])
+    [scene.traitOverrides removeTrait:UITraitLayoutDirection.class];
+  if (next == documentDirection) return;
+  documentDirection = next;
+  [NSNotificationCenter.defaultCenter postNotificationName:PeachDocumentDirectionChanged object:nil];
+}
+
 @implementation PeachNavigation {
   UINavigationController* _controller;
   __weak id<PeachViewLookup> _views;
@@ -621,6 +642,9 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
   if (self) {
     _controller = [[UINavigationController alloc] initWithNavigationBarClass:PeachNavigationBar.class toolbarClass:nil];
     _controller.delegate = self;
+    if (PeachDocumentDirection() != UISemanticContentAttributeUnspecified) [self followDocumentDirection];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(followDocumentDirection)
+                                               name:PeachDocumentDirectionChanged object:nil];
     _routes = [NSMutableDictionary dictionary];
     _retiring = [NSMutableDictionary dictionary];
     _transitionViews = [NSMutableSet set];
@@ -629,6 +653,10 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
     _dismissingViews = [NSMutableSet set];
   }
   return self;
+}
+- (void)followDocumentDirection {
+  _controller.view.semanticContentAttribute = PeachDocumentDirection();
+  _controller.navigationBar.semanticContentAttribute = PeachDocumentDirection();
 }
 - (void)configureRecord:(NSData*)record emit:(PeachContainerEmit)emit {
   auto spec = peach_container::readStack({static_cast<const uint8_t*>(record.bytes), record.length});

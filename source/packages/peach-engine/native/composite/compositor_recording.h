@@ -9,6 +9,7 @@
 struct peach_service_value;
 
 namespace peach::composite {
+void recordMipBuild(uint64_t pixels, double ms);
 void recordScrollObservation(peach_service_value sample);
 }
 

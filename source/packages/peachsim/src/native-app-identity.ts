@@ -81,10 +81,11 @@ export interface NativeAppIdentity {
   // declarations from the selected app manifest merger output; install-time
   // SDK filtering belongs to the evaluation's device, not the bundle builder.
   androidManifestPermissions?: readonly AndroidManifestPermission[]
-  // the merged manifest's uses-sdk targetSdkVersion and application supportsRtl,
-  // which the app's compiled Kotlin modules read from its package
+  // the merged manifest's uses-sdk targetSdkVersion, application supportsRtl and
+  // usesCleartextTraffic, which the app's compiled Kotlin modules read from its package
   androidTargetSdk?: number
   androidSupportsRtl?: true
+  androidUsesCleartextTraffic?: true
   // the application meta-data one prebuild stamps for native.app.photoLibrary.addOnly.
   // carried only from the completed merger output when the value is literal true.
   androidPhotoLibraryAddOnly?: true
@@ -237,6 +238,11 @@ export function isNativeAppIdentity(value: unknown): value is NativeAppIdentity 
   )
     return false
   if (value.androidSupportsRtl !== undefined && value.androidSupportsRtl !== true)
+    return false
+  if (
+    value.androidUsesCleartextTraffic !== undefined &&
+    value.androidUsesCleartextTraffic !== true
+  )
     return false
   if (value.googleSignIn !== undefined && !isRecord(value.googleSignIn)) return false
   if (value.bundleIcons !== undefined && !isRecord(value.bundleIcons)) return false
@@ -433,6 +439,9 @@ export function readNativeAppIdentity(value: unknown): NativeAppIdentity | null 
     ...(value.androidSupportsRtl === undefined
       ? {}
       : { androidSupportsRtl: value.androidSupportsRtl }),
+    ...(value.androidUsesCleartextTraffic === undefined
+      ? {}
+      : { androidUsesCleartextTraffic: value.androidUsesCleartextTraffic }),
     ...(value.googleSignIn === undefined
       ? {}
       : { googleSignIn: structuredClone(value.googleSignIn) }),
