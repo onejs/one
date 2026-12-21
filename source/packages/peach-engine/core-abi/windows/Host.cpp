@@ -42,6 +42,7 @@
 #include "../peach_core_dom_text.h"
 #include "../peach_core_gesture.h"
 #include "../peach_core_image.h"
+#include "../peach_core_leaf.h"
 #include "Accessibility.h"
 #include "Controls.h"
 
@@ -188,6 +189,14 @@ class Host {
     };
     check(peach_core_create(&services, &core_), "create core");
     peach_css_set_dom_capabilities(core_, PEACH_DOM_OPENS_LINKS | PEACH_DOM_NATIVE_CHECKBOX);
+    // a leaf (a web view) takes its css size; without a measurer it lays out as empty text
+    const peach_leaf_measurer leaves{nullptr, [](void*, peach_node, double width, peach_measure_mode widthMode,
+        double height, peach_measure_mode heightMode, double* measuredWidth, double* measuredHeight) {
+      *measuredWidth = widthMode == PEACH_MEASURE_EXACTLY ? width : 0;
+      *measuredHeight = heightMode == PEACH_MEASURE_EXACTLY ? height : 0;
+      return PEACH_OK;
+    }};
+    check(peach_core_set_leaf_measurer(core_, &leaves), "install the leaf measurer");
     controls_.attach(compositor_, island_, root_, menuLayer, renderLink_, [this](peach_node node, std::string_view name, const auto& props) {
       emit(node, name, to_string(props.Stringify()));
     });
