@@ -13,7 +13,6 @@ type Envelope = { version: typeof DOM_PROTOCOL_VERSION; epoch: string }
 type DOMBootstrap = Envelope &
   DOMState & {
     entryId: string
-    os: 'ios' | 'android'
   }
 
 export type DOMResult =
@@ -124,11 +123,9 @@ function envelope(value: Record<string, DOMValue>): Envelope {
 
 export function parseBootstrap(value: unknown, entryId: string): DOMBootstrap {
   const data = object(serializeData(value))
-  keys(data, ['version', 'entryId', 'os', 'epoch', 'revision', 'props', 'actions'])
+  keys(data, ['version', 'entryId', 'epoch', 'revision', 'props', 'actions'])
   if (data.entryId !== entryId) fail('DOM entry identity mismatch')
-  const { os } = data
-  if (os !== 'ios' && os !== 'android') fail('Invalid DOM host platform')
-  return { ...envelope(data), entryId, os, ...state(data) }
+  return { ...envelope(data), entryId, ...state(data) }
 }
 
 export function parseMessage(raw: string): DOMMessage {

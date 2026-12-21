@@ -1,8 +1,120 @@
 {
   "name": "peachsim",
-  "private": true,
+  "version": "0.1.4062",
+  "description": "Vite and Metro plugins, testing drivers, and SDK exports for peach.",
+  "author": "Tamagui LLC",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sootbean/soot.git",
+    "directory": "packages/peachsim"
+  },
   "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
+  "bin": {
+    "peachsim": "./install.mjs"
+  },
+  "types": "./src/index.ts",
   "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "source": "./src/index.ts",
+      "default": "./dist-lib/index.cjs"
+    },
+    "./config": {
+      "types": "./src/config.ts",
+      "source": "./src/config.ts",
+      "bun": "./src/config.ts",
+      "import": "./dist-lib/config.mjs",
+      "default": "./dist-lib/config.cjs"
+    },
+    "./auth/shared-session": {
+      "source": "./src/auth/shared-session.ts",
+      "default": "./dist-lib/auth/shared-session.cjs"
+    },
+    "./swift": {
+      "types": "./src/swift.ts",
+      "source": "./src/swift.ts",
+      "default": "./dist-lib/swift.cjs"
+    },
+    "./kotlin-host": {
+      "types": "./src/kotlin-host.ts",
+      "source": "./src/kotlin-host.ts",
+      "default": "./dist-lib/kotlin-host.cjs"
+    },
+    "./swift-preview": {
+      "types": "./src/swift-preview.ts",
+      "bun": "./src/swift-preview.ts"
+    },
+    "./swift-submit": {
+      "types": "./src/swift-submit.ts",
+      "source": "./src/swift-submit.ts",
+      "bun": "./src/swift-submit.ts",
+      "import": "./dist-lib/swift-submit.mjs",
+      "default": "./dist-lib/swift-submit.cjs"
+    },
+    "./swift-svg-raster": {
+      "types": "./src/swift-svg-raster.ts",
+      "source": "./src/swift-svg-raster.ts",
+      "bun": "./src/swift-svg-raster.ts",
+      "import": "./dist-lib/swift-svg-raster.mjs",
+      "default": "./dist-lib/swift-svg-raster.cjs"
+    },
+    "./pdfium-raster": {
+      "types": "./src/pdfium-raster.ts",
+      "source": "./src/pdfium-raster.ts",
+      "bun": "./src/pdfium-raster.ts",
+      "import": "./dist-lib/pdfium-raster.mjs",
+      "default": "./dist-lib/pdfium-raster.cjs"
+    },
+    "./swift-package": {
+      "types": "./src/swift-package.ts",
+      "source": "./src/swift-package.ts",
+      "bun": "./src/swift-package.ts",
+      "import": "./dist-lib/swift-package.mjs",
+      "default": "./dist-lib/swift-package.cjs"
+    },
+    "./expo-swift-bundle": {
+      "types": "./src/expo-swift-bundle.ts",
+      "source": "./src/expo-swift-bundle.ts",
+      "default": "./dist-lib/expo-swift-bundle.cjs"
+    },
+    "./expo-swift-metadata": {
+      "types": "./src/expoSwiftContract.ts",
+      "source": "./src/expoSwiftContract.ts",
+      "bun": "./src/expoSwiftContract.ts",
+      "import": "./dist-lib/expo-swift-metadata.mjs",
+      "default": "./dist-lib/expo-swift-metadata.cjs"
+    },
+    "./swift-compile": {
+      "types": "./src/swift-compile.ts",
+      "source": "./src/swift-compile.ts",
+      "bun": "./src/swift-compile.ts",
+      "import": "./dist-lib/swift-compile.mjs",
+      "default": "./dist-lib/swift-compile.cjs"
+    },
+    "./swift-toolchain": {
+      "types": "./src/swift-toolchain.ts",
+      "source": "./src/swift-toolchain.ts",
+      "bun": "./src/swift-toolchain.ts",
+      "default": "./dist-lib/swift-toolchain.cjs"
+    },
+    "./metro-production-bundle": {
+      "types": "./src/metro-production-bundle.ts",
+      "source": "./src/metro-production-bundle.ts",
+      "bun": "./src/metro-production-bundle.ts",
+      "import": "./dist-lib/metro-production-bundle.mjs",
+      "default": "./dist-lib/metro-production-bundle.cjs"
+    },
+    "./worklet-executable": {
+      "types": "./src/worklet-executable.ts",
+      "source": "./src/worklet-executable.ts",
+      "bun": "./src/worklet-executable.ts",
+      "import": "./dist-lib/worklet-executable.mjs",
+      "default": "./dist-lib/worklet-executable.cjs"
+    },
     "./plist": {
       "types": "./src/plist.ts",
       "source": "./src/plist.ts",
@@ -10,13 +122,281 @@
       "import": "./dist-lib/plist.mjs",
       "default": "./dist-lib/plist.cjs"
     },
+    "./native-firebase-metadata": {
+      "types": "./src/native-firebase-metadata.ts",
+      "source": "./src/native-firebase-metadata.ts",
+      "bun": "./src/native-firebase-metadata.ts",
+      "import": "./dist-lib/native-firebase-metadata.mjs",
+      "default": "./dist-lib/native-firebase-metadata.cjs"
+    },
     "./native-app-identity": {
       "types": "./src/native-app-identity.ts",
       "source": "./src/native-app-identity.ts",
       "bun": "./src/native-app-identity.ts",
       "import": "./dist-lib/native-app-identity.mjs",
       "default": "./dist-lib/native-app-identity.cjs"
+    },
+    "./native-app-identity-project": {
+      "types": "./src/native-app-identity-project.ts",
+      "source": "./src/native-app-identity-project.ts",
+      "bun": "./src/native-app-identity-project.ts",
+      "import": "./dist-lib/native-app-identity-project.mjs",
+      "default": "./dist-lib/native-app-identity-project.cjs"
+    },
+    "./metro-fingerprint-registry": {
+      "types": "./src/metro-fingerprint-registry.ts",
+      "source": "./src/metro-fingerprint-registry.ts",
+      "bun": "./src/metro-fingerprint-registry.ts",
+      "import": "./dist-lib/metro-fingerprint-registry.mjs",
+      "default": "./dist-lib/metro-fingerprint-registry.cjs"
+    },
+    "./react-native-host-modules": {
+      "types": "./src/react-native-host-modules.ts",
+      "source": "./src/react-native-host-modules.ts",
+      "bun": "./src/react-native-host-modules.ts",
+      "import": "./dist-lib/react-native-host-modules.mjs",
+      "default": "./dist-lib/react-native-host-modules.cjs"
+    },
+    "./menu": {
+      "source": "./src/menu.ts",
+      "bun": "./src/menu.ts",
+      "import": "./dist-lib/menu.mjs",
+      "default": "./dist-lib/menu.cjs"
+    },
+    "./skills": {
+      "source": "./src/skills/registry.ts",
+      "default": "./dist-lib/skills.cjs"
+    },
+    "./sdk": {
+      "source": "./src/sdk.ts",
+      "bun": "./src/sdk.ts",
+      "import": "./dist-lib/sdk.mjs",
+      "default": "./dist-lib/sdk.cjs"
+    },
+    "./bridge-contract-input": {
+      "types": "./src/bridge-contract-input.ts",
+      "source": "./src/bridge-contract-input.ts",
+      "bun": "./src/bridge-contract-input.ts",
+      "import": "./dist-lib/bridge-contract-input.mjs",
+      "default": "./dist-lib/bridge-contract-input.cjs"
+    },
+    "./beta": {
+      "source": "./src/beta.ts",
+      "import": "./dist-lib/beta.mjs",
+      "default": "./dist-lib/beta.cjs"
+    },
+    "./agent-events": {
+      "source": "./src/agent-events.ts",
+      "default": "./dist-lib/agent-events.cjs"
+    },
+    "./agent-daemon-client": {
+      "source": "./src/agent-daemon-client.ts",
+      "default": "./dist-lib/agent-daemon-client.cjs"
+    },
+    "./attached-projects": {
+      "source": "./src/attached-projects.ts",
+      "default": "./dist-lib/attached-projects.cjs"
+    },
+    "./backend-origin": {
+      "types": "./src/backend-origin.ts",
+      "source": "./src/backend-origin.ts",
+      "bun": "./src/backend-origin.ts",
+      "default": "./dist-lib/backend-origin.cjs"
+    },
+    "./bridge-contract": {
+      "types": "./src/bridge-contract.ts",
+      "source": "./src/bridge-contract.ts",
+      "bun": "./src/bridge-contract.ts",
+      "import": "./dist-lib/bridge-contract.mjs",
+      "default": "./dist-lib/bridge-contract.cjs"
+    },
+    "./cloud-contract": {
+      "types": "./src/cloud-contract.ts",
+      "source": "./src/cloud-contract.ts",
+      "bun": "./src/cloud-contract.ts",
+      "import": "./dist-lib/cloud-contract.mjs",
+      "default": "./dist-lib/cloud-contract.cjs"
+    },
+    "./cloud-test-args": {
+      "types": "./src/cloud-test-args.ts",
+      "source": "./src/cloud-test-args.ts",
+      "bun": "./src/cloud-test-args.ts",
+      "import": "./dist-lib/cloud-test-args.mjs",
+      "default": "./dist-lib/cloud-test-args.cjs"
+    },
+    "./cloud": {
+      "types": "./src/cloud.ts",
+      "source": "./src/cloud.ts",
+      "bun": "./src/cloud.ts",
+      "import": "./dist-lib/cloud.mjs",
+      "default": "./dist-lib/cloud.cjs"
+    },
+    "./capture-contract": {
+      "types": "./src/capture-contract.ts",
+      "source": "./src/capture-contract.ts",
+      "bun": "./src/capture-contract.ts",
+      "import": "./dist-lib/capture-contract.mjs",
+      "default": "./dist-lib/capture-contract.cjs"
+    },
+    "./bridge-constants": {
+      "source": "./src/bridge-constants.ts",
+      "default": "./dist-lib/bridge-constants.cjs"
+    },
+    "./public-brand": {
+      "types": "./src/public-brand.ts",
+      "source": "./src/public-brand.ts",
+      "default": "./dist-lib/public-brand.cjs"
+    },
+    "./home-paths": {
+      "source": "./src/home-paths.ts",
+      "default": "./dist-lib/home-paths.cjs"
+    },
+    "./profiles": {
+      "source": "./src/profiles.ts",
+      "default": "./dist-lib/profiles.cjs"
+    },
+    "./dev-bundle-resolution": {
+      "source": "./src/dev-bundle-resolution.ts",
+      "default": "./dist-lib/dev-bundle-resolution.cjs"
+    },
+    "./host/bridge-host": {
+      "source": "./src/host/bridge-host.ts",
+      "default": "./dist-lib/host/bridge-host.cjs"
+    },
+    "./host/fetch-proxy-handler": {
+      "source": "./src/host/fetch-proxy-handler.ts",
+      "default": "./dist-lib/host/fetch-proxy-handler.cjs"
+    },
+    "./host/replacement-module-handler": {
+      "source": "./src/host/replacement-module-handler.ts",
+      "default": "./dist-lib/host/replacement-module-handler.cjs"
+    },
+    "./host/fetch-proxy-overrides": {
+      "types": "./src/host/fetch-proxy-overrides.ts",
+      "source": "./src/host/fetch-proxy-overrides.ts",
+      "import": "./dist-lib/host/fetch-proxy-overrides.mjs",
+      "default": "./dist-lib/host/fetch-proxy-overrides.cjs"
+    },
+    "./host/websocket-proxy": {
+      "source": "./src/host/websocket-proxy.ts",
+      "default": "./dist-lib/host/websocket-proxy.cjs"
+    },
+    "./scripts/dev-server-scanner": {
+      "source": "./scripts/dev-server-scanner.ts",
+      "default": "./dist-lib/scripts/dev-server-scanner.cjs"
+    },
+    "./detox": {
+      "source": "./detox/index.ts",
+      "default": "./dist-lib/detox/index.cjs"
+    },
+    "./detox/jest-preset": {
+      "default": "./dist-lib/detox/jest-preset.cjs"
+    },
+    "./cli/in-process": {
+      "types": "./cli/rnx-in-process.ts",
+      "source": "./cli/rnx-in-process.ts",
+      "bun": "./cli/rnx-in-process.ts",
+      "import": "./cli/rnx-in-process.ts",
+      "default": "./cli/rnx-in-process.ts"
+    },
+    "./vendor/prism.wasm": "./dist-lib/vendor/prism.wasm",
+    "./vendor/*": "./dist-lib/vendor/*.cjs",
+    "./package.json": "./package.json",
+    "./bundle-channel": {
+      "source": "./src/bundle-channel.mjs",
+      "default": "./dist-lib/bundle-channel.cjs"
+    },
+    "./installed-package-versions": "./src/installed-package-versions.ts",
+    "./native-bundles": "./src/native-bundles.ts",
+    "./nitro-app-providers": "./src/nitro-app-providers.ts",
+    "./nitro-bundle": "./src/nitro-bundle.ts",
+    "./nitro-compile": "./src/nitro-compile.ts",
+    "./nitro-contract": "./src/nitroContract.ts",
+    "./one-native-controls-contract": "./src/oneNativeControlsContract.ts",
+    "./one-native-controls-package": "./src/one-native-controls-package.ts",
+    "./one-sdk-contract": "./src/oneSdkContract.ts",
+    "./swift-contract": "./src/swiftContract.ts",
+    "./swift-distribution": "./src/swift-distribution.ts",
+    "./swift-entry-module": "./src/swift-entry-module.ts",
+    "./swift-host": "./src/swift-host.ts"
+  },
+  "files": [
+    "install.mjs",
+    "install.sh",
+    "dist-types/",
+    "runtime-companion.json",
+    "skills/",
+    "!**/*.test.*",
+    "!**/*.spec.*",
+    "!**/__tests__/**",
+    "!**/fixtures/**",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "bun scripts/build-cli.ts",
+    "build:cli": "bun scripts/build-cli.ts",
+    "build:cli-binary": "bun scripts/build-cli-binary.ts",
+    "build:node-tenant": "bun scripts/build-node-tenant.ts",
+    "smoke:cli-binary": "bun scripts/smoke-cli-binary.ts",
+    "publish:cli-binary": "bun scripts/publish-cli-binaries.ts",
+    "publish:linux-browser-libs": "bun scripts/linux-browser-libs.ts publish",
+    "pack:smoke": "bun scripts/pack-smoke.ts"
+  },
+  "peerDependencies": {
+    "bufferutil": "^4.0.1",
+    "playwright-core": "^1.64.1",
+    "utf-8-validate": ">=5.0.2"
+  },
+  "peerDependenciesMeta": {
+    "bufferutil": {
+      "optional": true
+    },
+    "playwright-core": {
+      "optional": true
+    },
+    "utf-8-validate": {
+      "optional": true
     }
   },
-  "imports": {}
+  "devDependencies": {
+    "@contrast/runtime-delivery": "workspace:*",
+    "@fontsource/arimo": "5.3.0",
+    "@hyzyla/pdfium": "3.0.0",
+    "@napi-rs/webcodecs": "1.4.2",
+    "@one/bundler": "workspace:*",
+    "@one/native-engine": "workspace:*",
+    "@peach/box": "workspace:*",
+    "@peach/compat": "workspace:*",
+    "@peach/globals": "workspace:*",
+    "@peculiar/x509": "1.14.3",
+    "@resvg/resvg-wasm": "2.6.2",
+    "@ruby/prism": "2.1.0",
+    "@types/semver": "7.8.0",
+    "@types/ws": "^8.5.13",
+    "acorn": "^8.16.0",
+    "fflate": "0.8.3",
+    "one": "workspace:*",
+    "oxc-parser": "^0.112.0",
+    "@one/runtime": "workspace:*",
+    "peach-engine": "workspace:*",
+    "peach-kit": "workspace:*",
+    "pixelmatch": "catalog:",
+    "playwright-core": "1.64.1",
+    "pngjs": "catalog:",
+    "rollup": "4.62.2",
+    "semver": "7.8.5",
+    "stream-json": "3.8.0",
+    "sucrase": "3.35.1",
+    "systemjs": "6.15.1",
+    "terser": "^5.49.0",
+    "typescript": "7.1.0-beta",
+    "valibot": "^1.3.1",
+    "ws": "^8.18.0",
+    "yaml": "^2.8.3",
+    "zod": "4.6.7"
+  },
+  "imports": {
+    "#peach-cli-contract/*": "./dist-types/packages/peach-engine/src/*.d.ts"
+  }
 }

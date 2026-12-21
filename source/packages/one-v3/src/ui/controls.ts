@@ -68,7 +68,9 @@ export type { ElementProps } from './parts'
 export { WebView } from '../platform/WebView'
 export type {
   WebViewHandle,
+  WebViewInset,
   WebViewNavigation,
   WebViewProps,
+  WebViewScroll,
   WebViewSource,
 } from '../platform/webViewTypes'

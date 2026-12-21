@@ -88,6 +88,7 @@ struct Rect {
 };
 
 Rect lastPaintClip(int id);
+bool presentationCovered(int id);
 sk_sp<SkImage> presentedBase(int id, SkSurface* surface);
 
 inline Rect box(double left, double top, double right, double bottom) {

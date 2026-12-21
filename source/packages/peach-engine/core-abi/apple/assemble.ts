@@ -401,7 +401,6 @@ export async function assembleInstalledAppleApp({
     artwork,
     resources: appPackages.resources,
     replaceResources: [],
-    domAssets: graph.domAssets,
     nativeAssets: graph.nativeAssets,
     deferredFrameworks,
     aot: graph.aot,

@@ -227,8 +227,16 @@ class Table {
   std::array<double, 2> scrollChildExtent(peach_node node);
   void visitRecords(void (*visit)(peach_node));
   void markWire(peach_node node, double revision, bool content, bool shape);
-  void beginWireBatch();
-  void endWireBatch();
+  class WireBatch {
+   public:
+    explicit WireBatch(Table& table);
+    ~WireBatch();
+    WireBatch(const WireBatch&) = delete;
+    WireBatch& operator=(const WireBatch&) = delete;
+
+   private:
+    Table& table_;
+  };
   double nextWireRevision();
   void markStyle(peach_node node);
   void markFrame(peach_node node, double epoch);

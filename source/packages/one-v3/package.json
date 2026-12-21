@@ -28,6 +28,7 @@
     "./data/server": "./src/data/server.ts",
     "./dom": "./src/dom/index.ts",
     "./dom/client": "./src/dom/client.tsx",
+    "./dom/native": "./src/dom/native.tsx",
     "./env": {
       "types": "./env.d.ts"
     },
@@ -170,7 +171,8 @@
     "@one/native-engine": "workspace:*",
     "@one/route-manifest": "workspace:*",
     "@peach/globals": "workspace:*",
-    "peach-engine": "workspace:*"
+    "peach-engine": "workspace:*",
+    "peach-kit": "workspace:*"
   },
   "devDependencies": {
     "@types/react": "catalog:",

@@ -660,11 +660,6 @@ export async function oneServicesModule(
         ...controls.map((source) => join(one, source + '.swift')),
         ...[...swiftPartitions.values()].flat(),
         ...(services.includes('OneCrypto') ? [join(one, 'OneCryptoKit.swift')] : []),
-        ...(hasWeb
-          ? ['OneDOMHostView.swift', 'OneDOMResourceHandler.swift'].map((source) =>
-              join(one, 'DOM', source),
-            )
-          : []),
         ...generated,
         ...hostControlsSources,
         ...(services.includes('OneSDK')

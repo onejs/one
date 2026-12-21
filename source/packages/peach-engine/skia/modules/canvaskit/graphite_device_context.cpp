@@ -672,9 +672,9 @@ struct GraphiteDeviceContext {
     static constexpr size_t kDefaultDeviceBudget = 256 * (1 << 20);
     static constexpr size_t kContextBudgetNumerator = 1;
     static constexpr size_t kBudgetDenominator = 2;
-    static constexpr size_t kConstrainedContextBudgetCap = 32 * (1 << 20);
-    static constexpr size_t kConstrainedRecorderBudgetCap = 48 * (1 << 20);
-    static constexpr size_t kConstrainedImageProviderCap = 32 * (1 << 20);
+    static constexpr size_t kConstrainedContextBudgetCap = 20 * (1 << 20);
+    static constexpr size_t kConstrainedRecorderBudgetCap = 24 * (1 << 20);
+    static constexpr size_t kConstrainedImageProviderCap = 16 * (1 << 20);
     wgpu::Device device;
     wgpu::Queue queue;
     std::unique_ptr<skgpu::graphite::Context> context;

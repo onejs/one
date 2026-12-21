@@ -38,6 +38,7 @@ export class DOMBrowserBridge {
     this.current = this.bootstrap
     this.peer = new DOMPeer(
       this.bootstrap.epoch,
+      'browser',
       (raw) => transport.postMessage(raw),
       (name) => {
         return Object.hasOwn(this.methods, name) ? this.methods[name] : undefined

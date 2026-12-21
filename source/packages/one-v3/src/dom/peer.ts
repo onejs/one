@@ -27,6 +27,8 @@ export class DOMPeer {
 
   constructor(
     readonly epoch: string,
+    // each side numbers its own calls and accepts only the other's
+    private side: 'native' | 'browser',
     private send: (raw: string) => void,
     private lookup: (name: string) => Handler | undefined,
     private onMessage: (message: DOMMessage) => void,
@@ -43,7 +45,7 @@ export class DOMPeer {
   call(name: string, args: unknown[]): Promise<DOMValue | void> {
     return new Promise((resolve, reject) => {
       if (!this.live) throw new DOMBridgeError('DOM document is disposed', 'DOM_DISPOSED')
-      const requestId = `browser:${++this.sequence}`
+      const requestId = `${this.side}:${++this.sequence}`
       const data = args.map((arg, index) =>
         serializeData(arg, 'arguments[' + index + ']'),
       )
@@ -87,9 +89,10 @@ export class DOMPeer {
       if (result.status === 'error') pending.reject(deserializeError(result.error))
       else pending.resolve(result.status === 'value' ? result.value : undefined)
     } else if (message.type === 'call') {
-      const sequence = Number(message.requestId.slice('native:'.length))
+      const caller = this.side === 'native' ? 'browser' : 'native'
+      const sequence = Number(message.requestId.slice(caller.length + 1))
       if (
-        message.requestId !== `native:${sequence}` ||
+        message.requestId !== `${caller}:${sequence}` ||
         !Number.isSafeInteger(sequence) ||
         sequence <= this.lastReceived
       ) {

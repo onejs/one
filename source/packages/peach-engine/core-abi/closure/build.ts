@@ -383,7 +383,6 @@ const nativeImports =
     : {
         aot: undefined,
         moduleContract: undefined,
-        domAssets: undefined,
         nativeAssets: undefined,
         oneServices: runtimeOut
           ? oneServices()
@@ -750,7 +749,6 @@ async function assembleCompiledIOS({
     deferredFrameworks,
     resources,
     replaceResources: posthogResources,
-    domAssets: nativeImports.domAssets,
     nativeAssets: nativeImports.nativeAssets,
     aot: nativeImports.aot,
     moduleContract: nativeImports.moduleContract,
@@ -3195,7 +3193,6 @@ if (iosShell) {
     font: react ? undefined : join(native, '../public/fonts/droid-sans-mono.ttf'),
     resources: appPackages.resources,
     replaceResources: posthogResources,
-    domAssets: nativeImports.domAssets,
     nativeAssets: nativeImports.nativeAssets,
     aot: nativeImports.aot,
     moduleContract: nativeImports.moduleContract,

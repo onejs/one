@@ -7,7 +7,6 @@ import { buildCoreAppRelease, buildCoreModuleSource } from '@one/native-engine/b
 import { jsonArray, jsonObject, jsonRecord, jsonString } from '@one/native-engine/json'
 import { generateAndroidApp, generateIOSApp } from '../build/iosApp'
 import {
-  domBuildId,
   iosModuleUpdate,
   moduleContractHash,
   type IOSModuleContract,
@@ -18,7 +17,6 @@ function isModuleContract(value: unknown): value is IOSModuleContract {
   return (
     jsonObject(value) &&
     jsonString(value.app) &&
-    (value.dom === null || jsonString(value.dom)) &&
     jsonRecord(value.define, jsonString) &&
     jsonRecord(
       value.modules,
@@ -68,7 +66,6 @@ export async function publishUpdate({
         ),
       code: string,
       modules: { code: string; asset: OneUpdatesManifest['launchAsset'] } | undefined,
-      resources: { data: Buffer; asset: OneUpdatesManifest['launchAsset'] }[],
       maps: Record<string, string>,
     ) => {
       const bytes = Buffer.from(JSON.stringify(manifest))
@@ -78,10 +75,6 @@ export async function publishUpdate({
         await mkdir(join(destination, 'assets'))
         await writeFile(join(destination, manifest.launchAsset.url), code)
         if (modules) await writeFile(join(destination, modules.asset.url), modules.code)
-        const files = new Map(resources.map(({ asset, data }) => [asset.url, data]))
-        await Promise.all(
-          [...files].map(([url, data]) => writeFile(join(destination, url), data)),
-        )
         await writeFile(
           join(destination, 'assets', `${manifestHash}.sig`),
           sign(null, bytes, key),
@@ -138,7 +131,6 @@ export async function publishUpdate({
         },
         release.code,
         undefined,
-        [],
         { 'app.js': release.map },
       )
     }
@@ -187,7 +179,6 @@ export async function publishUpdate({
         (await buildCoreAppRelease({ ...input, entry }, new Map())).aot,
         root,
         moduleUpdates,
-        await domBuildId(release.domAssets),
         installed.contract,
       )
     const code = release.code
@@ -209,22 +200,10 @@ export async function publishUpdate({
         `module update: ${update.sourceModules} modules as source, ${update.compiledModules} compiled`,
       )
     } else if (contract) {
-      console.log(
-        'the change reaches DOM components or the app root, so it updates the whole app',
-      )
+      console.log('the change reaches the app root, so it updates the whole app')
     }
     const launchAsset = sourceAsset('app.js', code)
     const moduleAsset = modules && sourceAsset('modules.js', modules.code)
-    const resources = await Promise.all(
-      [...(release.domAssets ?? [])].map(async ([name, content]) => {
-        const data = Buffer.from(await content.arrayBuffer())
-        const hash = createHash('sha256').update(data).digest('base64url')
-        return {
-          data,
-          asset: { path: `one-dom/${name}`, hash, url: `assets/${hash}.asset` },
-        }
-      }),
-    )
     return write(
       {
         id: randomUUID(),
@@ -236,12 +215,11 @@ export async function publishUpdate({
         ...(modules && moduleAsset
           ? { modules: { contract: modules.contract, asset: moduleAsset } }
           : {}),
-        assets: resources.map(({ asset }) => asset),
+        assets: [],
         metadata,
       },
       code,
       modules && moduleAsset && { code: modules.code, asset: moduleAsset },
-      resources,
       { 'app.js': release.map, ...(modules && { 'modules.js': modules.map }) },
     )
   } finally {

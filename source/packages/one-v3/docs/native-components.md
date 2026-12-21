@@ -91,20 +91,29 @@ Give the outermost Compose view a `style` with a finite size, and use `composeSt
 `WebView` from `one/ui` shows a page in a native screen. Give it a height or let it fill a flex container.
 
 ```tsx
+import { useRef } from 'react'
 import { WebView, type WebViewHandle } from 'one/ui'
 
-const page = useRef<WebViewHandle>(null)
+export function Site() {
+  return <WebView source="https://example.com" style={{ flex: 1 }} />
+}
 
-<WebView source="https://example.com" style={{ flex: 1 }} />
-<WebView
-  ref={page}
-  source={{ html, baseUrl: 'https://example.com' }}
-  onMessage={(data) => console.log(data)}
-  onLoadEnd={() => page.current?.postMessage('ready')}
-/>
+export function Widget({ html }: { html: string }) {
+  const page = useRef<WebViewHandle>(null)
+  return (
+    <WebView
+      ref={page}
+      source={{ html, baseUrl: 'https://example.com' }}
+      onMessage={(data) => console.log(data)}
+      onLoadEnd={() => page.current?.postMessage('ready')}
+    />
+  )
+}
 ```
 
-`source` is a page's URL, or a document with the origin its relative links resolve against. `script` runs in every page when its document finishes loading. The page sends a string with `window.oneWebView.postMessage(data)`, and `ref.current.postMessage(data)` reaches the page's `window` as a `message` event. The ref also has `goBack()`, `goForward()`, `reload()` and `evaluate(script)`. Events are `onLoadStart`, `onLoadEnd`, `onNavigate`, `onError`, `onHttpError`, `onMessage` and `onProcessTerminate`.
+`source` is a page's URL, or a document with the origin its relative links resolve against. `script` runs in every page when its document finishes loading. The page sends a string with `window.oneWebView.postMessage(data)`, and `ref.current.postMessage(data)` reaches the page's `window` as a `message` event. The ref also has `goBack()`, `goForward()`, `reload()` and `evaluate(script)`. Events are `onLoadStart`, `onLoadEnd`, `onNavigate`, `onError`, `onHttpError`, `onMessage`, `onProcessTerminate` and `onScroll`.
+
+`onScroll` reports the page's scroll offset in points on iOS and Android, and for an `html` document on the web. `inset` gives the page space to scroll under, such as a translucent header, on iOS. `swipeNavigation` turns on edge swipes for back and forward on iOS and macOS.
 
 On the web, `WebView` renders an `<iframe>`, where `script`, `onMessage` and `evaluate` reach only an `html` document, which shares the app's origin. On macOS, Linux and Windows a link the page opens stays in the view.
 

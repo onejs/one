@@ -74,6 +74,7 @@
 #include "webview_frame.h"
 #endif
 #include "../core/style/shadow_style.h"
+#include "../core/style/slot_records.h"
 #include "../core/style/border_style.h"
 #include "../core/style/layout_style.h"
 #include "../core/style/visual_style.h"
@@ -1704,7 +1705,7 @@ struct LiveImageCache {
     std::shared_ptr<const peach_image::DeviceFrameSlot> frameSlot;
     ImageRecord record;
 };
-extern std::vector<LiveImageCache> liveImages;
+extern peach_style_store::SlotPool<LiveImageCache> liveImages;
 extern std::vector<double> imageLastChangeMs;
 #endif
 
@@ -2263,7 +2264,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                              int fillAA, int fillCaRounded, const CoverChain& cover);
 
 // Scroll & frame table (walk_scroll_table.cpp)
-bool opaqueBackground(int slot, SkColor4f& color);
+bool opaqueBackground(int slot, SkColor4f& color, double inset = 0);
 bool tickIndicator(int slot, double now);
 void dropIndicator(int slot, bool release);
 peach_damage::Damage indicatorDamage(int slot, bool chrome);

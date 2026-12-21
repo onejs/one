@@ -49,6 +49,7 @@ enum RecordKind : int {
   kKindGestureSeam = 11,
   kKindMountedScroll = 13,
   kKindMountedTouchCancellation = 12,  // app surface, generation, pointer
+  kKindScrollVerdict = 14,  // app surface, generation, pointer, node, accepted
 };
 
 struct StylusData {

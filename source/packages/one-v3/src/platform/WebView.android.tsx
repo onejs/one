@@ -25,14 +25,7 @@ declare global {
   ): void
 }
 
-export function WebView({
-  source,
-  script,
-  style,
-  testID,
-  ref,
-  ...callbacks
-}: WebViewProps) {
+export function WebView({ source, script, style, id, ref, ...callbacks }: WebViewProps) {
   const host = useRef<HTMLDivElement>(null)
   const sent = useRef<{ node: number; bytes: Uint8Array }>(null)
   const current = useRef(callbacks)
@@ -83,5 +76,5 @@ export function WebView({
     sent.current = { node, bytes: spec }
     sendNativeContainer(node, 'androidWebView', spec)
   })
-  return <div ref={host} style={style} data-testid={testID} />
+  return <div ref={host} style={style} id={id} />
 }

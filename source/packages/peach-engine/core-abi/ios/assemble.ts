@@ -111,7 +111,6 @@ export async function finishIOSApp({
   font,
   resources: appResources,
   replaceResources,
-  domAssets,
   nativeAssets,
   aot,
   moduleContract,
@@ -141,7 +140,6 @@ export async function finishIOSApp({
   font?: string
   resources: string[]
   replaceResources: readonly string[]
-  domAssets?: Awaited<ReturnType<typeof bundleCoreApp>>['domAssets']
   nativeAssets?: Awaited<ReturnType<typeof bundleCoreApp>>['nativeAssets']
   aot?: Awaited<ReturnType<typeof bundleCoreApp>>['aot']
   moduleContract?: string
@@ -178,13 +176,6 @@ export async function finishIOSApp({
     rmSync(join(bundle, resource), { recursive: true, force: true })
   for (const resource of appResources)
     cpSync(resource, join(bundle, basename(resource)), { recursive: true })
-  const domDirectory = join(bundle, 'one-dom')
-  rmSync(domDirectory, { recursive: true, force: true })
-  for (const [name, content] of domAssets ?? []) {
-    const path = join(domDirectory, name)
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, Buffer.from(await content.arrayBuffer()))
-  }
   writeNativeAssets(bundle, nativeAssets)
   const fontFiles = iosShell.installIOSAppResources({
     app: manifest,

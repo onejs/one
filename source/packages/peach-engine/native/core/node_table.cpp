@@ -603,18 +603,15 @@ peach::scroll::ChromeState* Table::scrollChrome(peach_node node, bool create) {
   return state.get();
 }
 
-void Table::beginWireBatch() {
-  if (++wireBatchDepth_ == 1) {
-    wireBatchRevision_ = 0;
-    styleBatchEpoch_ = 0;
+Table::WireBatch::WireBatch(Table& table) : table_(table) {
+  if (++table_.wireBatchDepth_ == 1) {
+    table_.wireBatchRevision_ = 0;
+    table_.styleBatchEpoch_ = 0;
   }
 }
 
-void Table::endWireBatch() {
-  if (wireBatchDepth_ && --wireBatchDepth_ == 0) {
-    wireBatchRevision_ = 0;
-    styleBatchEpoch_ = 0;
-  }
+Table::WireBatch::~WireBatch() {
+  --table_.wireBatchDepth_;
 }
 
 double Table::nextWireRevision() {

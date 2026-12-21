@@ -9,15 +9,28 @@ export function WebView({
   source,
   script,
   style,
-  testID,
+  id,
   ref,
   onLoadEnd,
   onMessage,
+  onScroll,
 }: WebViewProps) {
   const frame = useRef<HTMLIFrameElement>(null)
+  const scrolled = useRef(onScroll)
+  useEffect(() => {
+    scrolled.current = onScroll
+  })
   useImperativeHandle(ref, () => {
-    const page = () => frame.current!.contentWindow as (Window & typeof globalThis) | null
-    const evaluate = (code: string) => void page()?.eval(code)
+    const page = () => frame.current?.contentWindow
+    // contentDocument is null for another origin, so scripts reach only an html source
+    const evaluate = (code: string) => {
+      const document = frame.current?.contentDocument
+      if (!document) return
+      const element = document.createElement('script')
+      element.text = code
+      document.documentElement.append(element)
+      element.remove()
+    }
     return {
       goBack: () => page()?.history.back(),
       goForward: () => page()?.history.forward(),
@@ -53,8 +66,15 @@ export function WebView({
       src={typeof source === 'string' ? source : undefined}
       srcDoc={document}
       style={{ border: 0, ...style }}
-      data-testid={testID}
-      onLoad={onLoadEnd}
+      id={id}
+      onLoad={() => {
+        onLoadEnd?.()
+        // each document starts without listeners; another origin's has no defaultView here
+        const page = frame.current?.contentDocument?.defaultView
+        page?.addEventListener('scroll', () =>
+          scrolled.current?.({ x: page.scrollX, y: page.scrollY }),
+        )
+      }}
     />
   )
 }

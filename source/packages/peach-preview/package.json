@@ -1,6 +1,15 @@
 {
   "name": "peach-preview",
-  "private": true,
-  "exports": {},
-  "imports": {}
+  "version": "0.0.1",
+  "description": "The preview web view with its Peach compositor drawn natively, for Contrast mobile and PeachSim",
+  "main": "index.ts",
+  "react-native": "index.native.ts",
+  "types": "index.ts",
+  "author": "Contrast",
+  "license": "MIT",
+  "dependencies": {
+    "acorn": "^8.16.0",
+    "es-module-lexer": "1.7.0",
+    "web-streams-polyfill": "^4.3.0"
+  }
 }

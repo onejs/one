@@ -584,7 +584,7 @@ struct Controls::IFrame {
     }), this);
     api.webkit_user_content_manager_register_script_message_handler(manager, "oneFrameLoad", "oneFrame");
     auto* script = api.webkit_user_script_new_for_world(
-        "addEventListener('load', event => {"
+        "document.addEventListener('load', event => {"
         "if (event.isTrusted && event.target instanceof HTMLIFrameElement)"
         "window.webkit.messageHandlers.oneFrameLoad.postMessage(null);"
         "}, true);",

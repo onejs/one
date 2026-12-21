@@ -11,7 +11,6 @@ import {
 } from '@one/native-engine'
 import {
   bindIOSModuleUpdates,
-  domBuildId,
   moduleContractHash,
   type IOSModuleUpdateBindings,
 } from '../../one-v3/src/updates/iosModuleUpdates'
@@ -187,10 +186,10 @@ export async function buildCoreAppRelease(
   input: CoreAppBundleInput & { appEntry?: string },
   nativeAssets?: Map<string, Uint8Array>,
 ) {
-  const { root, platform, routerRoot, oneOptions, dependencyRoot } = input
+  const { root, platform, routerRoot, oneOptions } = input
   const dom =
-    platform === 'ios' && routerRoot !== undefined && oneOptions
-      ? createDOMBundle(root, oneOptions, 'production', dependencyRoot)
+    routerRoot !== undefined && oneOptions
+      ? createDOMBundle(root, oneOptions, 'production')
       : undefined
   const release = await buildNativeBundle(
     coreAppBundleOptions({
@@ -201,7 +200,7 @@ export async function buildCoreAppRelease(
     }),
   )
   verifyNativeModules(oneOptions, release.aot.modules, input.appEntry)
-  return { ...release, domAssets: await dom?.build() }
+  return release
 }
 
 // bundle a production AOT module graph into one tree-shaken, minified IIFE so
@@ -262,10 +261,10 @@ export function createCoreAppDevEngine(
       'serverUrl' | 'hotPath' | 'deferredRouteUrl' | 'onUpdate' | 'define'
     >,
 ) {
-  const { root, platform, routerRoot, oneOptions, dependencyRoot } = input
+  const { root, platform, routerRoot, oneOptions } = input
   const dom =
-    platform === 'ios' && routerRoot !== undefined && oneOptions
-      ? createDOMBundle(root, oneOptions, 'development', dependencyRoot)
+    routerRoot !== undefined && oneOptions
+      ? createDOMBundle(root, oneOptions, 'development')
       : undefined
   const options = coreAppBundleOptions({
     ...input,
@@ -309,7 +308,6 @@ export async function bundleCoreApp({
   const { root, output, platform } = input
   let inputs: string[]
   let graph: NativeAotGraph | undefined
-  let domAssets: Map<string, Blob> | undefined
   let workers: ReadonlyMap<string, string> | undefined
   let moduleContract: string | undefined
   const nativeAssets =
@@ -323,12 +321,9 @@ export async function bundleCoreApp({
     const macCatalog = input.oneOptions?.alias?.macos?.one
     if (platform === 'macos' && macCatalog && !moduleUpdates)
       pruneMacPlatformCatalog(graph, macCatalog)
-    domAssets = release.domAssets
     workers = release.workerEntries
     if (moduleUpdates) {
-      const contract = JSON.stringify(
-        bindIOSModuleUpdates(graph, root, moduleUpdates, await domBuildId(domAssets)),
-      )
+      const contract = JSON.stringify(bindIOSModuleUpdates(graph, root, moduleUpdates))
       await writeFile(join(output, 'one-module-update-contract.json'), contract)
       moduleContract = moduleContractHash(contract)
     }
@@ -360,7 +355,7 @@ export async function bundleCoreApp({
       sdkUsage.diagnostics.usedInstanceMembers.includes('constructor'),
     )
   const nativeOptions = input.oneOptions?.native
-  const needsWeb = !nativeOptions || Boolean(domAssets?.size)
+  const needsWeb = !nativeOptions
   const oneLinkSet =
     graph && (platform === 'ios' || platform === 'macos' || platform === 'android')
       ? discoverOneLinkSet(
@@ -407,7 +402,6 @@ export async function bundleCoreApp({
   return {
     aot,
     moduleContract,
-    domAssets,
     nativeAssets,
     nativeModules: inputs.includes(nativeAppInput(reactNativeRegistry)),
     // the catalog is the Apple Nitro registry

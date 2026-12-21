@@ -99,6 +99,8 @@ jobs:
         run: |
           Copy-Item -Recurse examples/one-v3-starter examples/webview-app
           Copy-Item ../.github/webview-page.tsx examples/webview-app/routes/index.tsx
+          New-Item -ItemType Directory -Force examples/webview-app/components | Out-Null
+          Copy-Item ../.github/Probe.tsx examples/webview-app/components/Probe.tsx
           & "$env:RUNNER_TEMP\one-bun\bun.exe" packages/peach-engine/core-abi/windows/bundle.ts --project examples/webview-app --routes routes --out "$env:RUNNER_TEMP/one-windows-webview"
 
       - name: Show the WebView page

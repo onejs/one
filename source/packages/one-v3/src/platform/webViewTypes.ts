@@ -25,6 +25,17 @@ type WebViewEvents = {
   // the page sends with window.oneWebView.postMessage(data)
   onMessage?(data: string): void
   onProcessTerminate?(): void
+  // the page's scroll offset in points; ios, android, and an html source on the web
+  onScroll?(offset: WebViewScroll): void
+}
+
+export type WebViewScroll = { x: number; y: number }
+
+export type WebViewInset = {
+  top?: number
+  right?: number
+  bottom?: number
+  left?: number
 }
 
 // a page's url, or a document with the origin its relative links resolve against
@@ -35,7 +46,11 @@ export type WebViewProps = WebViewEvents & {
   // runs in every page at document end
   script?: string
   style?: CSSProperties
-  testID?: string
+  // space the page scrolls under, such as a translucent header; ios
+  inset?: WebViewInset
+  // edge swipes go back and forward; ios and macos
+  swipeNavigation?: boolean
+  id?: string
   ref?: Ref<WebViewHandle>
 }
 
@@ -56,6 +71,7 @@ export function webViewEventOptions(events: WebViewEvents) {
     onMessage: !!events.onMessage,
     onContentProcessDidTerminate: !!events.onProcessTerminate,
     onRenderProcessGone: !!events.onProcessTerminate,
+    onScroll: !!events.onScroll,
   }
 }
 
@@ -86,6 +102,17 @@ export function dispatchWebViewEvent(
     if (typeof payload.statusCode === 'number') props.onHttpError?.(payload.statusCode)
   } else if (event === 'onMessage') {
     if (typeof payload.data === 'string') props.onMessage?.(payload.data)
+  } else if (event === 'onScroll') {
+    const offset = payload.contentOffset
+    if (
+      typeof offset === 'object' &&
+      offset !== null &&
+      'x' in offset &&
+      'y' in offset &&
+      typeof offset.x === 'number' &&
+      typeof offset.y === 'number'
+    )
+      props.onScroll?.({ x: offset.x, y: offset.y })
   } else if (
     event === 'onRenderProcessGone' ||
     event === 'onContentProcessDidTerminate'

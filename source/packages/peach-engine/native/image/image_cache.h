@@ -97,7 +97,7 @@ class ImageCache {
   // small previews and multi-tile boards can reach a low entry limit well before the byte budget.
   static constexpr int kMaxEntries = 4096;
   static constexpr double kPixelBudget = 192.0 * 1024 * 1024;
-  static constexpr double kConstrainedPixelBudget = 24.0 * 1024 * 1024;
+  static constexpr double kConstrainedPixelBudget = 16.0 * 1024 * 1024;
 
   double pixel_budget() const { return pixel_budget_; }
   void set_pixel_budget(double bytes) { pixel_budget_ = bytes > 0 ? bytes : kPixelBudget; }
@@ -142,7 +142,7 @@ class ImageCache {
   bool node_set_queued(int node, bool queued);
   uint64_t queue_serial() const { return queue_serial_; }
   int* queued_count_address() { return &queued_count_; }
-  std::vector<int> queued_nodes() const;
+  const auto& queued_nodes() const { return queued_; }
   std::optional<std::pair<uint64_t, int>> queued_next(uint64_t after) const;
   void node_defer(int node);
   bool node_deferred(int node) const;

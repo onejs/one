@@ -30,7 +30,6 @@ final class OneUpdatesLauncher: NSObject {
     let format: String
     let launchAsset: Asset
     let modules: Modules?
-    let assets: [Asset]
   }
 
   private struct Record: Codable {
@@ -132,29 +131,6 @@ final class OneUpdatesLauncher: NSObject {
   static func currentManifestJson() -> String? { runningJson }
   @objc static func hasModuleSource() -> Bool { running.map(usesModules) ?? false }
 
-  private static let embeddedDOMAssetLocation: (selection: String, root: URL)? = {
-    guard let root = Bundle.main.resourceURL,
-      let data = try? Data(contentsOf: root.appendingPathComponent("one-dom/manifest.json")),
-      let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let buildId = manifest["buildId"] as? String, isPlainName(buildId)
-    else { return nil }
-    return ("embedded-" + buildId, root)
-  }()
-
-  static func currentDOMAssetLocation() -> (selection: String, root: URL)? {
-    guard let running, !usesModules(running) else { return embeddedDOMAssetLocation }
-    guard running.assets.contains(where: { $0.path == "one-dom/manifest.json" }) else { return nil }
-    return ("update-" + running.id, assetRoot(running.id))
-  }
-
-  private static func isPlainName(_ name: String) -> Bool {
-    !name.isEmpty && name != "." && name != ".." &&
-      name.utf8.allSatisfy {
-        (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) ||
-          $0 == 45 || $0 == 46 || $0 == 95
-      }
-  }
-
   private static func hash(_ data: Data) -> String {
     Data(SHA256.hash(data: data)).base64EncodedString()
       .replacingOccurrences(of: "+", with: "-")
@@ -176,14 +152,7 @@ final class OneUpdatesLauncher: NSObject {
       manifest.modules.map({ $0.asset.path == "modules.js" && $0.asset.isContentAddressed(suffix: "js") }) ?? true,
       UUID(uuidString: manifest.id)?.uuidString.lowercased() == manifest.id,
       dates.date(from: manifest.createdAt) != nil,
-      manifest.launchAsset.path == "app.js", manifest.launchAsset.isContentAddressed(suffix: "js"),
-      Set(manifest.assets.map(\.path)).count == manifest.assets.count,
-      manifest.assets.isEmpty || manifest.assets.contains(where: { $0.path == "one-dom/manifest.json" }),
-      manifest.assets.allSatisfy({ asset in
-        let components = asset.path.split(separator: "/", omittingEmptySubsequences: false)
-        return components.count > 1 && components.first == "one-dom" &&
-          components.allSatisfy { isPlainName(String($0)) } && asset.isContentAddressed(suffix: "asset")
-      })
+      manifest.launchAsset.path == "app.js", manifest.launchAsset.isContentAddressed(suffix: "js")
     else { throw UpdateError.manifest }
     return manifest
   }
@@ -196,10 +165,6 @@ final class OneUpdatesLauncher: NSObject {
 
   private static func bundleURL(_ id: String) -> URL {
     directory.appendingPathComponent(id + ".js")
-  }
-
-  private static func assetRoot(_ id: String) -> URL {
-    directory.appendingPathComponent(id, isDirectory: true)
   }
 
   private static func source(_ manifest: Manifest) -> String? {
@@ -271,15 +236,7 @@ final class OneUpdatesLauncher: NSObject {
         let modules = usesModules(candidate.manifest)
         // a module update launches the compiled app, which loads the source itself
         let source = modules ? nil : source(candidate.manifest)
-        guard
-          modules || source != nil,
-          modules || candidate.manifest.assets.allSatisfy({ asset in
-            guard let bytes = try? Data(
-              contentsOf: assetRoot(id).appendingPathComponent(asset.path), options: .mappedIfSafe
-            ) else { return false }
-            return hash(bytes) == asset.hash
-          })
-        else {
+        guard modules || source != nil else {
           next.failed[id] = candidate.date
           continue
         }
@@ -351,7 +308,6 @@ final class OneUpdatesLauncher: NSObject {
     try save(next)
     for id in removed {
       try? FileManager.default.removeItem(at: bundleURL(id))
-      try? FileManager.default.removeItem(at: assetRoot(id))
     }
   }
 
@@ -438,19 +394,8 @@ final class OneUpdatesLauncher: NSObject {
     else { throw UpdateError.contents }
     let files = FileManager.default
     let source = staging.appendingPathComponent("app.js")
-    let assets = staging.appendingPathComponent("assets", isDirectory: true)
     try files.createDirectory(at: staging, withIntermediateDirectories: true)
     try bytes.write(to: source)
-    var remaining = 128 * 1024 * 1024
-    // a module update uses the DOM components the binary embeds
-    for asset in moduleAsset(manifest, config) == nil ? manifest.assets : [] {
-      guard let contents = try await download(base.appendingPathComponent(asset.url), limit: remaining),
-        hash(contents) == asset.hash else { throw UpdateError.contents }
-      remaining -= contents.count
-      let target = assets.appendingPathComponent(asset.path)
-      try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-      try contents.write(to: target)
-    }
   }
 
   @concurrent
@@ -473,12 +418,8 @@ final class OneUpdatesLauncher: NSObject {
           try await stage(manifest, config, in: staging)
           guard generation == requestGeneration else { throw CancellationError() }
           let source = staging.appendingPathComponent("app.js")
-          let stagedAssets = staging.appendingPathComponent("assets", isDirectory: true)
           let file = bundleURL(manifest.id)
-          let assets = assetRoot(manifest.id)
           do {
-            if files.fileExists(atPath: assets.path) { try files.removeItem(at: assets) }
-            if files.fileExists(atPath: stagedAssets.path) { try files.moveItem(at: stagedAssets, to: assets) }
             if files.fileExists(atPath: file.path) { try files.removeItem(at: file) }
             try files.moveItem(at: source, to: file)
             var next = state
@@ -486,7 +427,6 @@ final class OneUpdatesLauncher: NSObject {
             try save(next)
           } catch {
             try? files.removeItem(at: file)
-            try? files.removeItem(at: assets)
             throw error
           }
         } catch {

@@ -7,7 +7,7 @@
 #import "PeachCamera.h"
 #endif
 #if ONE_GROUP_WEB
-#import "PeachDOMHost.h"
+#import "PeachIFrame.h"
 #endif
 #import "PeachReactViewController.h"
 #import "PeachSafeArea.h"
@@ -2118,7 +2118,6 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
       @"camera": PeachCamera.class,
 #endif
 #if ONE_GROUP_WEB
-      @"oneDOM": PeachDOMHost.class,
       @"iframe": PeachIFrame.class,
 #endif
       @"pager": PeachPager.class};

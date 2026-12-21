@@ -151,7 +151,6 @@ bool texture(const Value& v, double limit, bool registration = false) {
       : bytes.size() == base64Length(size));
 }
 bool sampler(const Value& v) {
-  const auto address = [](const Value& mode) { return oneOf(mode, {"clamp-to-edge", "repeat", "mirror-repeat"}); };
   const auto& index = v.get("index");
   const auto& anisotropy = v.get("maxAnisotropy");
   if (anisotropy.defined() && (!integer(anisotropy) || anisotropy.number < 1 || anisotropy.number > 16)) return false;
@@ -159,14 +158,30 @@ bool sampler(const Value& v) {
   const auto& maxLod = v.get("lodMaxClamp");
   const auto lower = minLod.defined() ? minLod.number : 0;
   const auto upper = maxLod.defined() ? maxLod.number : 32;
+  const auto& axes = v.get("borderAxes");
+  const auto& color = v.get("borderColor");
+  if (axes.defined() && (!positive(axes) || axes.number > 7)) return false;
+  if (color.defined() && (!axes.defined() || !nonnegative(color) || color.number > 2)) return false;
+  const bool pixel = v.has("pixel");
+  if (pixel && !isTrue(v.get("pixel"))) return false;
+  bool specialize = pixel || axes.defined();
+  unsigned bit = 1;
+  for (auto name : {"addressU", "addressV", "addressW"}) {
+    const auto& mode = v.get(name);
+    if (bit == 4 && !mode.defined()) break;
+    if (!oneOf(mode, {"clamp-to-edge", "repeat", "mirror-repeat", "mirror-clamp-to-edge"})) return false;
+    if ((pixel || (static_cast<unsigned>(axes.number) & bit)) && mode.text != "clamp-to-edge") return false;
+    specialize |= mode.text == "mirror-clamp-to-edge";
+    bit <<= 1;
+  }
+  if (specialize && (index.number >= 16 || upper != 0 || anisotropy.number > 1 || v.get("compare").number != 0 ||
+      v.get("minFilter").text != v.get("magFilter").text)) return false;
   return object(v) && integer(index) && index.number >= 0 && index.number < 31 &&
       oneOf(v.get("minFilter"), {"nearest", "linear"}) && oneOf(v.get("magFilter"), {"nearest", "linear"}) &&
       (!v.has("compare") || (nonnegative(v.get("compare")) && v.get("compare").number <= 7)) &&
       (!v.has("mipmapFilter") || oneOf(v.get("mipmapFilter"), {"nearest", "linear"})) &&
       (!minLod.defined() || number(minLod)) && (!maxLod.defined() || number(maxLod)) &&
-      lower >= 0 && lower <= upper && upper <= std::numeric_limits<float>::max() &&
-      address(v.get("addressU")) && address(v.get("addressV")) &&
-      (!v.has("addressW") || address(v.get("addressW")));
+      lower >= 0 && lower <= upper && upper <= std::numeric_limits<float>::max();
 }
 bool unique(const Value& v) {
   std::bitset<static_cast<size_t>(kMetalTextureSlots)> slots;
