@@ -27,8 +27,95 @@ export function benchmarkAnchorId(title: string) {
   )
 }
 
+const DESKTOP_CHARTS: ChartSpec[] = [
+  // Apple M2 (60 Hz Metal), zortax/gui-bench dashboard and 1M-row virtual list
+  {
+    title: 'Row hover (30 rows)',
+    rows: [
+      { name: 'One', value: 15.2, label: '15.2 ms', lead: true },
+      { name: 'Iced', value: 16.4, label: '16.4 ms' },
+      { name: 'zgui', value: 21.9, label: '21.9 ms' },
+      { name: 'Rune', value: 36.6, label: '36.6 ms' },
+      { name: 'GPUI', value: 70.1, label: '70.1 ms' },
+    ],
+  },
+  {
+    title: 'Chart toggle (30 rows)',
+    rows: [
+      { name: 'One', value: 25.0, label: '25.0 ms', lead: true },
+      { name: 'Rune', value: 34.5, label: '34.5 ms' },
+      { name: 'Iced', value: 35.2, label: '35.2 ms' },
+      { name: 'zgui', value: 40.6, label: '40.6 ms' },
+      { name: 'GPUI', value: 76.0, label: '76.0 ms' },
+    ],
+  },
+  {
+    title: 'Menu open (30 rows)',
+    rows: [
+      { name: 'One', value: 26.8, label: '26.8 ms', lead: true },
+      { name: 'Iced', value: 37.8, label: '37.8 ms' },
+      { name: 'zgui', value: 51.0, label: '51.0 ms' },
+      { name: 'Rune', value: 59.5, label: '59.5 ms' },
+      { name: 'GPUI', value: 66.8, label: '66.8 ms' },
+    ],
+  },
+  {
+    title: 'Dashboard memory (30 rows)',
+    rows: [
+      { name: 'One', value: 46.7, label: '46.7 MB', lead: true },
+      { name: 'Rune', value: 97.2, label: '97.2 MB' },
+      { name: 'GPUI', value: 112.3, label: '112.3 MB' },
+      { name: 'Iced', value: 163.6, label: '163.6 MB' },
+      { name: 'zgui', value: 309.4, label: '309.4 MB' },
+    ],
+  },
+  {
+    title: 'Chart toggle (3,000 rows)',
+    rows: [
+      { name: 'One', value: 32.5, label: '32.5 ms', lead: true },
+      { name: 'Iced', value: 38.8, label: '38.8 ms' },
+      { name: 'Rune', value: 48.0, label: '48.0 ms' },
+      { name: 'zgui', value: 69.6, label: '69.6 ms' },
+      { name: 'GPUI', value: 158.8, label: '158.8 ms' },
+    ],
+  },
+  {
+    title: '1M-row scroll CPU (60 Hz)',
+    rows: [
+      { name: 'One', value: 9.7, label: '9.7%', lead: true },
+      { name: 'GPUI', value: 10.8, label: '10.8%' },
+      { name: 'Iced', value: 13.4, label: '13.4%' },
+      { name: 'zgui', value: 32.4, label: '32.4%' },
+      { name: 'Rune', value: 32.4, label: '0.7 fps', failed: true },
+    ],
+  },
+  // macOS Markdown and 500-row live Quote Table
+  {
+    title: 'macOS Markdown (2.4 MB)',
+    rows: [
+      { name: 'One', value: 252.4, label: '252 ms', lead: true },
+      { name: 'Exact', value: 441.8, label: '442 ms' },
+      { name: 'AppKit', value: 1301.9, label: '1,302 ms' },
+    ],
+  },
+  {
+    title: 'Mac quotes 200/s CPU',
+    rows: [
+      { name: 'One', value: 31.62, label: '31.6%', lead: true },
+      { name: 'NSH', value: 85.96, label: '86.0%' },
+    ],
+  },
+  {
+    title: 'Mac quotes 1,000/s CPU',
+    rows: [
+      { name: 'One', value: 32.15, label: '32.2%', lead: true },
+      { name: 'NSH', value: 84.82, label: '84.8%' },
+    ],
+  },
+]
+
 const IOS_CHARTS: ChartSpec[] = [
-  // Row 1: Heavy list (10k messages), physical 11-inch iPad Pro 120 Hz, unbaked Dec 6
+  // Row 1: Heavy list (10k messages), physical 11-inch iPad Pro 120 Hz, unbaked
   {
     title: 'Heavy list fresh launch',
     rows: [
@@ -56,7 +143,6 @@ const IOS_CHARTS: ChartSpec[] = [
       { name: 'RN', value: 148.69, label: '148.7 MB' },
     ],
   },
-
   // Row 2: Crypto 5k (4 arms) + 10k chat scroll (3 arms), physical iPad Pro 120 Hz
   {
     title: 'Crypto 5k fresh launch',
@@ -84,13 +170,12 @@ const IOS_CHARTS: ChartSpec[] = [
       { name: 'Exact', value: 130.3, label: '130.3 ms' },
     ],
   },
-
-  // Row 3: 120 Hz heavy-list fling (physical iPad Pro, Dec 4 unbaked)
+  // Row 3: 120 Hz heavy-list fling (physical iPad Pro, unbaked)
   {
     title: '120 Hz fling FPS',
     higherWins: true,
     rows: [
-      { name: 'One', value: 119.95, label: '120.0 fps', lead: true },
+      { name: 'One', value: 120.0, label: '120.0 fps', lead: true },
       { name: 'Exact', value: 114.5, label: '114.5 fps' },
     ],
   },
@@ -108,8 +193,7 @@ const IOS_CHARTS: ChartSpec[] = [
       { name: 'Exact', value: 137.8, label: '137.8%' },
     ],
   },
-
-  // Row 4: ShopBench Everbloom storefront (4 frameworks, Dec 6)
+  // Row 4: ShopBench Everbloom storefront (4 frameworks)
   {
     title: 'ShopBench peak memory',
     rows: [
@@ -139,32 +223,7 @@ const IOS_CHARTS: ChartSpec[] = [
   },
 ]
 
-const DESKTOP_AND_ANDROID_CHARTS: ChartSpec[] = [
-  // Row 1: macOS native desktop (Markdown & 500-row Quote Table)
-  {
-    title: 'macOS Markdown (2.4 MB)',
-    rows: [
-      { name: 'One', value: 252.4, label: '252 ms', lead: true },
-      { name: 'Exact', value: 441.8, label: '442 ms' },
-      { name: 'AppKit', value: 1301.9, label: '1,302 ms' },
-    ],
-  },
-  {
-    title: 'Mac quotes 200/s CPU',
-    rows: [
-      { name: 'One', value: 31.62, label: '31.6%', lead: true },
-      { name: 'NSH', value: 85.96, label: '86.0%' },
-    ],
-  },
-  {
-    title: 'Mac quotes 1,000/s CPU',
-    rows: [
-      { name: 'One', value: 32.15, label: '32.2%', lead: true },
-      { name: 'NSH', value: 84.82, label: '84.8%' },
-    ],
-  },
-
-  // Row 2: Physical Android xplat-benchmarks Size L (#1 wins)
+const ANDROID_AND_LINUX_CHARTS: ChartSpec[] = [
   {
     title: 'Android grid dashboard (L)',
     rows: [
@@ -195,8 +254,6 @@ const DESKTOP_AND_ANDROID_CHARTS: ChartSpec[] = [
       { name: 'Lynx', value: 2772.0, label: '2,772 ms' },
     ],
   },
-
-  // Row 3: Physical Android relayout mount, 5k scroll + Linux quotes idle
   {
     title: 'Android relayout mount (L)',
     rows: [
@@ -227,7 +284,7 @@ const DESKTOP_AND_ANDROID_CHARTS: ChartSpec[] = [
 ]
 
 const WEB_AND_BROWSER_CHARTS: ChartSpec[] = [
-  // Row 1: SignalDesk 4-framework Web suite (quiet air-16, Dec 6)
+  // Row 1: SignalDesk 4-framework Web suite
   {
     title: 'Web production build',
     rows: [
@@ -254,8 +311,7 @@ const WEB_AND_BROWSER_CHARTS: ChartSpec[] = [
       { name: 'Exact', value: 2445.6, label: 'reload', failed: true },
     ],
   },
-
-  // Row 2: SignalDesk wire size & RAM + One Docs 12/12 build
+  // Row 2: SignalDesk JS/RAM + One Docs build
   {
     title: 'Web initial JS (gzip)',
     rows: [
@@ -280,36 +336,12 @@ const WEB_AND_BROWSER_CHARTS: ChartSpec[] = [
       { name: 'TanStack', value: 45.67, label: '45.7 s' },
     ],
   },
-
-  // Row 3: One Docs 12/12 sweep vs TanStack Start (Dec 4)
+  // Row 3: Docs HMR/RAM + Warm hot reload
   {
     title: 'Docs edit to screen',
     rows: [
       { name: 'One', value: 283, label: '283 ms', lead: true },
       { name: 'TanStack', value: 1441, label: '1,441 ms' },
-    ],
-  },
-  {
-    title: 'Docs JS per route',
-    rows: [
-      { name: 'One', value: 230.8, label: '231 KB', lead: true },
-      { name: 'TanStack', value: 272.0, label: '272 KB' },
-    ],
-  },
-  {
-    title: 'Docs server memory',
-    rows: [
-      { name: 'One', value: 85.0, label: '85 MiB', lead: true },
-      { name: 'TanStack', value: 244.4, label: '244 MiB' },
-    ],
-  },
-
-  // Row 4: Team Machine populated Chats + Hot reload
-  {
-    title: 'Chats edit to screen',
-    rows: [
-      { name: 'One', value: 60.2, label: '60 ms', lead: true },
-      { name: 'TanStack', value: 342.9, label: '343 ms' },
     ],
   },
   {
@@ -326,8 +358,7 @@ const WEB_AND_BROWSER_CHARTS: ChartSpec[] = [
       { name: 'Exact ref', value: 99, label: '99 ms' },
     ],
   },
-
-  // Row 5: Native CSS engine parity (WPT CSS + MotionMark 1.3 vs Safari)
+  // Row 4: Native CSS engine parity (WPT CSS + MotionMark 1.3 vs Safari)
   {
     title: 'CSS WPT app suite',
     higherWins: true,
@@ -355,7 +386,6 @@ const WEB_AND_BROWSER_CHARTS: ChartSpec[] = [
 ]
 
 const CODING_AGENT_CHARTS: ChartSpec[] = [
-  // Row 1: Cross-platform Fieldbook (Web + iOS, one codebase, 70-turn cap)
   {
     title: 'Fieldbook time (Web + iOS)',
     rows: [
@@ -380,8 +410,6 @@ const CODING_AGENT_CHARTS: ChartSpec[] = [
       { name: 'NSH', value: 2.81, label: '1/6 web', failed: true },
     ],
   },
-
-  // Row 2: Web Pokédex (54-test Playwright suite, Nov 22)
   {
     title: 'Pokédex agent build time',
     rows: [
@@ -409,8 +437,9 @@ const CODING_AGENT_CHARTS: ChartSpec[] = [
 ]
 
 const TOTAL_BENCHMARKS =
+  DESKTOP_CHARTS.length +
   IOS_CHARTS.length +
-  DESKTOP_AND_ANDROID_CHARTS.length +
+  ANDROID_AND_LINUX_CHARTS.length +
   WEB_AND_BROWSER_CHARTS.length +
   CODING_AGENT_CHARTS.length
 
@@ -540,100 +569,91 @@ function ChartCell({ chart, href }: { chart: ChartSpec; href?: string }) {
   )
 }
 
+export type BenchmarkGroup = 'desktop' | 'ios' | 'android' | 'web' | 'agents'
+
+const GROUPS: Array<{ id: BenchmarkGroup; heading: string; charts: ChartSpec[] }> = [
+  { id: 'desktop', heading: 'Desktop GUI (Apple M2, 60 Hz Metal)', charts: DESKTOP_CHARTS },
+  { id: 'ios', heading: 'Native iOS (physical iPad Pro 120 Hz and ShopBench)', charts: IOS_CHARTS },
+  { id: 'android', heading: 'Native Android (90 Hz) and Linux', charts: ANDROID_AND_LINUX_CHARTS },
+  { id: 'web', heading: 'Web and browser parity', charts: WEB_AND_BROWSER_CHARTS },
+  { id: 'agents', heading: 'Coding agents', charts: CODING_AGENT_CHARTS },
+]
+
 export function DenseBenchmarkShowcase({
   showFooterLink = true,
+  group,
 }: {
   showFooterLink?: boolean
+  group?: BenchmarkGroup
 } = {}) {
+  if (group) {
+    const selected = GROUPS.find((g) => g.id === group)
+    if (!selected) return null
+    return (
+      <div
+        className="home-grid clean-bench-grid"
+        data-bench-group={selected.id}
+        style={{ '--columns': 3, '--mobile-columns': 1, marginBlock: '12px 24px' } as React.CSSProperties}
+      >
+        {selected.charts.map((chart) => (
+          <ChartCell key={chart.title} chart={chart} />
+        ))}
+      </div>
+    )
+  }
+
   return (
     <div {...showcaseWrap} data-bench-showcase="">
-      <div {...gridBlock} data-bench-group="ios">
-        <h3 {...gridHeading}>Native iOS (physical iPad Pro 120 Hz and ShopBench)</h3>
-        <div
-          className="home-grid clean-bench-grid"
-          style={{ '--columns': 3, '--mobile-columns': 1 } as React.CSSProperties}
-        >
-          {IOS_CHARTS.map((chart) => (
-            <ChartCell key={chart.title} chart={chart} />
-          ))}
+      {GROUPS.map((g) => (
+        <div key={g.id} {...gridBlock} data-bench-group={g.id}>
+          <h3 {...gridHeading}>{g.heading}</h3>
+          <div
+            className="home-grid clean-bench-grid"
+            style={{ '--columns': 3, '--mobile-columns': 1 } as React.CSSProperties}
+          >
+            {g.charts.map((chart) => (
+              <ChartCell key={chart.title} chart={chart} />
+            ))}
+          </div>
         </div>
-      </div>
+      ))}
 
-      <div {...gridBlock} data-bench-group="desktop-android">
-        <h3 {...gridHeading}>Desktop (macOS and Linux) and native Android</h3>
-        <div
-          className="home-grid clean-bench-grid"
-          style={{ '--columns': 3, '--mobile-columns': 1 } as React.CSSProperties}
-        >
-          {DESKTOP_AND_ANDROID_CHARTS.map((chart) => (
-            <ChartCell key={chart.title} chart={chart} />
-          ))}
-        </div>
-      </div>
-
-      <div {...gridBlock} data-bench-group="web">
-        <h3 {...gridHeading}>Web and browser parity</h3>
-        <div
-          className="home-grid clean-bench-grid"
-          style={{ '--columns': 3, '--mobile-columns': 1 } as React.CSSProperties}
-        >
-          {WEB_AND_BROWSER_CHARTS.map((chart) => (
-            <ChartCell key={chart.title} chart={chart} />
-          ))}
-        </div>
-      </div>
-
-      <div {...gridBlock} data-bench-group="agents">
-        <h3 {...gridHeading}>Coding agents</h3>
-        <div
-          className="home-grid clean-bench-grid"
-          style={{ '--columns': 3, '--mobile-columns': 1 } as React.CSSProperties}
-        >
-          {CODING_AGENT_CHARTS.map((chart) => (
-            <ChartCell key={chart.title} chart={chart} />
-          ))}
-        </div>
-      </div>
-
-      <div {...footnoteWrap}>
-        <p {...footnoteText}>
-          iOS rows are unbaked signed Release builds on a physical 11-inch iPad Pro (iPadOS 26.7.3, 120 Hz, Dec 4–6, 2026) with full-resolution Frame 1 verification across both run orders. ShopBench runs the unmodified Everbloom storefront across One v3, Exact, Native Shell 0.4, and NitroUI 0.3 with zero replay misses. Desktop rows cover macOS Markdown launch (60 Hz ScreenCaptureKit), Mac 500-row Quote Table (Dec 4), and Linux GTK 4 headless Weston (Dec 6). Android rows ran on a physical Moto G Stylus 2022 (Android 12, 90 Hz, Dec 6) across xplat-benchmarks Size L (RN omitted from relayout and insert-remove bars where it exceeded 3 s and 28 s; full figures in the tables below). Web rows cover the equal-work 3-route SignalDesk suite against TanStack Start 1.169.7, Exact, and Next.js 16.5 Turbopack on Node 24 + Chromium 156, plus the One Docs 12/12 sweep and Team Machine Chats. Browser parity grades 224 WPT app CSS cases (203/224 native vs 200/224 Chromium) and all 14 MotionMark 1.3 stages vs Safari WKWebView. Coding agents ran unattended Claude Sonnet 4.6 on Nov 22.
-        </p>
-        {showFooterLink ? (
+      {showFooterLink ? (
+        <div {...footnoteWrap}>
           <div>
             <Link href="/docs/benchmarks" {...footerLink}>
               Methodology and every number →
             </Link>
           </div>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   )
 }
 
 const HOMEPAGE_BENCH_GROUPS: Array<{ title: string; charts: ChartSpec[] }> = [
   {
+    title: 'Desktop GUI (Apple M2, 60 Hz Metal)',
+    charts: [
+      DESKTOP_CHARTS[0]!, // Row hover (30 rows)
+      DESKTOP_CHARTS[3]!, // Dashboard memory (30 rows)
+      DESKTOP_CHARTS[5]!, // 1M-row scroll CPU (60 Hz)
+    ],
+  },
+  {
     title: 'Native iOS (physical iPad Pro 120 Hz)',
     charts: [
-      IOS_CHARTS[0]!, // Heavy list fresh launch (4 arms: One, Exact, UIKit, RN)
-      IOS_CHARTS[3]!, // Crypto 5k fresh launch (4 arms: One, UIKit, Exact, RN)
-      IOS_CHARTS[5]!, // 10k chat scroll p95 (3 arms: One, RN, Exact)
+      IOS_CHARTS[0]!, // Heavy list fresh launch
+      IOS_CHARTS[3]!, // Crypto 5k fresh launch
+      IOS_CHARTS[5]!, // 10k chat scroll p95
     ],
   },
   {
-    title: 'Web and native CSS engine',
+    title: 'Web, native CSS, and coding agents',
     charts: [
-      WEB_AND_BROWSER_CHARTS[0]!, // Web production build (4 arms: One, TanStack, Exact, Next.js)
-      WEB_AND_BROWSER_CHARTS[14]!, // MotionMark 14-stage mean (One vs Safari WK)
-      WEB_AND_BROWSER_CHARTS[12]!, // CSS WPT app suite (One vs Chrome)
-    ],
-  },
-  {
-    title: 'Android, ShopBench, and coding agents',
-    charts: [
-      DESKTOP_AND_ANDROID_CHARTS[3]!, // Android grid dashboard L (5 arms)
-      IOS_CHARTS[9]!, // ShopBench peak memory (4 arms: Exact, One, NSH, NitroUI)
-      CODING_AGENT_CHARTS[0]!, // Fieldbook time Web + iOS (3 arms: One, Exact, NSH)
+      WEB_AND_BROWSER_CHARTS[0]!, // Web production build
+      WEB_AND_BROWSER_CHARTS[11]!, // MotionMark 14-stage mean
+      CODING_AGENT_CHARTS[0]!, // Fieldbook time (Web + iOS)
     ],
   },
 ]
@@ -675,7 +695,7 @@ export function HomepageBenchmarkHighlights() {
 
       <div {...footnoteWrap}>
         <p {...footnoteText}>
-          Matched release runs on physical hardware and quiet hosts: unbaked 11-inch iPad Pro 120 Hz builds, macOS arm64, physical Moto G Stylus 2022 (90 Hz), Node 24 + Chromium 156 web runs, and unattended Claude Sonnet 4.6 agent runs.
+          Matched release runs on physical hardware and quiet hosts: Apple M2 desktop GUI, unbaked 11-inch iPad Pro 120 Hz builds, physical Moto G Stylus 2022 (90 Hz), Node 24 + Chromium 156 web runs, and unattended Claude Sonnet 4.6 agent runs.
         </p>
         <div>
           <Link href="/docs/benchmarks" {...footerLink}>

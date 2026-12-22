@@ -1,8 +1,9 @@
 name: Deploy website
 
 # onestack.dev production deploys to the Cloudflare Workers onestack-dev
-# worker (onestack.dev/*). every main push builds with the published One v3
-# CLI and deploys; use workflow_dispatch for a manual redeploy.
+# worker (onestack.dev/*). every site change builds with the published One v3
+# CLI and deploys. publish.ts dispatches it after each release, so the live game
+# in public/demos runs on that version.
 
 on:
   push:
@@ -59,8 +60,8 @@ jobs:
           ONE_DEPLOY: cloudflare
           ONE_SERVER_URL: https://onestack.dev
         run: |
-          bun scripts/generate-og-images.tsx
-          ~/.local/bin/one build
+          export PATH="$HOME/.local/bin:$PATH"
+          bun run build:web
 
       - name: Deploy to Cloudflare Workers
         working-directory: site
