@@ -1884,7 +1884,11 @@ function typedInput({ dom }: PeachInstance) {
 function configureDOMInput(instance: PeachInstance) {
   commitDOMInput(
     instance,
-    () => dispatchDOMValue(instance),
+    () => {
+      if (inputType(instance.dom?.props.type) === 'checkbox')
+        runDiscreteSync(() => dispatchDOMClick(instance))
+      else dispatchDOMValue(instance)
+    },
     (focused) => nativeFieldFocus(instance, focused),
     () => {
       runDiscreteSync(() => {

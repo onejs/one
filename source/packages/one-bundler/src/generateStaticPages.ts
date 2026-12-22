@@ -234,17 +234,18 @@ export async function generateStaticPages(
   if (workerEntry && count > 1) {
     const workers: Promise<void>[] = []
     const controller = new AbortController()
-    // contiguous routes reuse loaded page and layout modules in each process.
+    // neighbouring pages share loaded modules but differ widely in cost from one
+    // route to the next, so each process takes every count-th run of them.
+    const run = 16
     const entry = fileURLToPath(workerEntry)
     try {
       for (let index = 0; index < count; index++) {
-        const start = Math.ceil((index * jobs.length) / count)
-        const end = Math.ceil(((index + 1) * jobs.length) / count)
+        const batch = jobs.filter((_, job) => Math.floor(job / run) % count === index)
         let completed = false
         const disconnected = Promise.withResolvers<void>()
         const worker = Bun.spawn([bunExecutable, entry], {
           env: bunEnvironment(),
-          stdin: new Blob([JSON.stringify(jobs.slice(start, end))]),
+          stdin: new Blob([JSON.stringify(batch)]),
           stdout: 'inherit',
           stderr: 'inherit',
           signal: controller.signal,

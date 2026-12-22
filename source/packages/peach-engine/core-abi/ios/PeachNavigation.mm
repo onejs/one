@@ -18,6 +18,7 @@
 #endif
 #include "One-Swift.h"
 #include "PeachSwiftUILink.h"
+#include "../../native/core/input/touch_action.h"
 
 using peach_container::StackHeader;
 using peach_container::StackHeaderItem;
@@ -1851,7 +1852,12 @@ static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem*
   if ([route.contentView isKindOfClass:PeachInputView.class]) {
     auto* content = static_cast<PeachInputView*>(route.contentView);
     // css projection can place the touched descendant outside its gesture peer's uikit view.
-    if ((systemContentGesture || customPan) && PeachGestureOwnsDrag(content, recognizer)) return NO;
+    if (systemContentGesture || customPan) {
+      using namespace peach::input;
+      const uint8_t direction = customPan && route.verticalGesture ? touch_action::kPanUp
+          : rtl ? touch_action::kPanRight : touch_action::kPanLeft;
+      if (PeachContentOwnsPan(content, recognizer, direction)) return NO;
+    }
     // uikit can ask whether content pop may begin before a competing pan wins.
     if (!systemContentGesture) PeachCancelTouchesInView(content);
   }

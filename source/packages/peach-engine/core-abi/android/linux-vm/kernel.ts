@@ -15,8 +15,7 @@ import { availableParallelism, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { withKernelLock } from '../../../../../scripts/lib/kernel-lock'
 import { builderArchive } from '../../../scripts/builder-archive'
-import { androidBunNdk } from '../prepare-bun-engine'
-import { androidSdk } from '../sdk'
+import { androidBunNdk, androidSdk } from '../sdk'
 
 const here = import.meta.dirname
 const linux = '6.18.67'

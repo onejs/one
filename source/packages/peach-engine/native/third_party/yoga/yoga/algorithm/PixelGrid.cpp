@@ -54,8 +54,9 @@ static bool roundSubtree(
   const double nodeLeft = layout.position(PhysicalEdge::Left);
   const double nodeTop = layout.position(PhysicalEdge::Top);
 
-  const double nodeWidth = layout.dimension(Dimension::Width);
-  const double nodeHeight = layout.dimension(Dimension::Height);
+  // rounding an already rounded size again can grow it a pixel on every pass.
+  const double nodeWidth = layout.rawDimension(Dimension::Width);
+  const double nodeHeight = layout.rawDimension(Dimension::Height);
 
   const double absoluteNodeLeft = absoluteLeft + nodeLeft;
   const double absoluteNodeTop = absoluteTop + nodeTop;

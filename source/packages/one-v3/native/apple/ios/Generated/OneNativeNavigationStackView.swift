@@ -55,9 +55,7 @@ private struct OneNativeNavigationStackRoot: View {
     // react content reaches the bottom edge and docks against the keyboard itself, as a
     // react native root does
     .ignoresSafeArea([.container, .keyboard], edges: .bottom)
-    .toolbar {
-      OneNativeToolbarEntries(entries: model.toolbarEntries)
-    }
+    .oneNativeToolbar(model.toolbarEntries)
   }
 }
 

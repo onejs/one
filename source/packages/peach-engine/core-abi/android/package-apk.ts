@@ -66,7 +66,7 @@ function run(tool: string, args: string[]) {
 }
 
 // the SDK pieces a build reads, checked together so one message names everything missing
-export function sdkTools(compileSdk: number, ndk?: string) {
+export function sdkTools(compileSdk: number, ndk?: string, extra: string[] = []) {
   const sdk = androidSdk()
   const platform = `android-${compileSdk === 37 ? '37.0' : compileSdk}`
   const commandLineTools = join(sdk, 'cmdline-tools')
@@ -86,6 +86,7 @@ export function sdkTools(compileSdk: number, ndk?: string) {
       'build-tools;37.0.0',
       `platforms;${platform}`,
       ...(ndk ? [`ndk;${ndk}`] : []),
+      ...extra,
     ].filter((name) => !existsSync(join(sdk, ...name.split(';')))),
   ]
   if (!installed || missing.length)

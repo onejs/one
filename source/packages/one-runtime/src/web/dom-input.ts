@@ -35,19 +35,24 @@ const textInputTypes = [
   'number',
 ] as const
 type TextInputType = (typeof textInputTypes)[number]
+// the element paints these itself, with no native control on any platform
+const paintedInputTypes = [
+  'radio',
+  'hidden',
+  'submit',
+  'reset',
+  'button',
+  'image',
+  'file',
+] as const
+type PaintedInputType = (typeof paintedInputTypes)[number]
 export type InputType =
   | TextInputType
   | DateInputType
+  | PaintedInputType
   | 'checkbox'
-  | 'radio'
   | 'range'
-  | 'hidden'
   | 'color'
-  | 'submit'
-  | 'reset'
-  | 'button'
-  | 'image'
-  | 'file'
 type DOMInputIdentity = {
   id: string
   label: string
@@ -172,8 +177,14 @@ export function isTextInput(type: InputType): type is TextInputType {
   return textInputTypes.some((candidate) => candidate === type)
 }
 
+function isPaintedInput(type: InputType): type is PaintedInputType {
+  return paintedInputTypes.some((candidate) => candidate === type)
+}
+
 export function hasNativeDOMInput(core: PeachCore, type: InputType) {
-  return !!core.configureInput && (core.supportsInput?.(type) ?? true)
+  return (
+    !!core.configureInput && !isPaintedInput(type) && (core.supportsInput?.(type) ?? true)
+  )
 }
 
 function colorInput(value: unknown) {
@@ -339,7 +350,6 @@ export function commitDOMInput(
   const previous = inputs.get(instance)
   if (!isTextInput(type) && previous && isTextInput(previous.type))
     writeDOMText(instance, TextCommand.clear)
-  // no native radio: its circle is the element's own paint
   if (type === 'radio') {
     if (previous?.spec !== undefined) {
       core.clearDOMControl?.(instance.node)
@@ -347,14 +357,7 @@ export function commitDOMInput(
     }
     return
   }
-  if (
-    type === 'hidden' ||
-    type === 'submit' ||
-    type === 'reset' ||
-    type === 'button' ||
-    type === 'image' ||
-    type === 'file'
-  ) {
+  if (isPaintedInput(type)) {
     if (previous && previous.type !== 'hidden') {
       core.clearDOMControl?.(instance.node)
       inputs.set(instance, {
@@ -563,7 +566,8 @@ export function commitDOMInput(
         typeof next === typeof state.value &&
         next !== state.value
       ) {
-        state.value = next
+        // a checkbox flips in the click its change dispatches
+        if (type !== 'checkbox') state.value = next
         if (typeof next === 'string' && isTextInput(type))
           writeDOMText(instance, TextCommand.value, next)
         showChecked(instance)

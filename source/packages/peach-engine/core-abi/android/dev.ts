@@ -1,10 +1,11 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { loadOneOptions } from '@one/bundler/project-options'
 import { command } from '../../../one-native-engine/src/testNative/transport'
 import { androidApp, assembleInstalledAndroidApp } from './assemble'
+import { sdkTools } from './package-apk'
 import { androidABI, type AndroidRuntimeTarget } from './runtime'
-import { androidSdk } from './sdk'
+import { androidBunNdk, requireJdk } from './sdk'
 
 export function installedAndroidDevHost(
   root: string,
@@ -35,10 +36,12 @@ const bootTimeout = 180_000
 
 // the connected device or emulator, or the first emulator the SDK lists, booted
 async function androidDevice(adb: string, emulator: string, device?: string) {
-  const attached = (await command(adb, ['devices']))
+  const listed = (await command(adb, ['devices']))
     .split(/\r?\n/)
     .slice(1)
     .map((line) => line.split('\t'))
+  const locked = listed.find(([, state]) => state === 'unauthorized')
+  const attached = listed
     .filter(([, state]) => state === 'device')
     .map(([serial]) => serial)
   if (device) {
@@ -48,12 +51,27 @@ async function androidDevice(adb: string, emulator: string, device?: string) {
   if (attached.length > 1)
     throw new Error(`Choose a device with --device: ${attached.join(', ')}`)
   if (attached.length) return attached[0]
+  if (locked) throw new Error(`Unlock ${locked[0]}, allow USB debugging, and try again`)
+  if (!existsSync(emulator))
+    throw new Error(
+      'Connect a phone with USB debugging on, or install the Android Emulator and create a virtual device in Android Studio',
+    )
   const [avd] = (await command(emulator, ['-list-avds'])).split(/\r?\n/).filter(Boolean)
   if (!avd)
     throw new Error('Create an Android Virtual Device in Android Studio and try again')
   console.log(`Starting Android emulator ${avd}`)
-  Bun.spawn([emulator, '-avd', avd], { stdio: ['ignore', 'ignore', 'ignore'] }).unref()
-  await command(adb, ['wait-for-device'], undefined, undefined, bootTimeout)
+  const booting = Bun.spawn([emulator, '-avd', avd], {
+    stdio: ['ignore', 'ignore', 'ignore'],
+  })
+  booting.unref()
+  await Promise.race([
+    command(adb, ['wait-for-device'], undefined, undefined, bootTimeout),
+    booting.exited.then(() => {
+      throw new Error(
+        `Android emulator ${avd} stopped before it booted. To see why, run:\n  ${emulator} -avd ${avd}`,
+      )
+    }),
+  ])
   const [serial] = (await command(adb, ['get-serialno'])).split(/\r?\n/)
   const deadline = Date.now() + bootTimeout
   while (
@@ -78,7 +96,11 @@ export async function openAndroidDevHost({
   device?: string
   build: (target: AndroidRuntimeTarget, output: string, devURL: URL) => Promise<string>
 }) {
-  const sdk = androidSdk()
+  // name every missing piece before booting an emulator or downloading the runtime
+  requireJdk()
+  const { sdk } = sdkTools(37, process.env.ANDROID_NDK_ROOT ? undefined : androidBunNdk, [
+    'platform-tools',
+  ])
   const adb = join(sdk, 'platform-tools/adb')
   const serial = await androidDevice(adb, join(sdk, 'emulator/emulator'), device)
   const shell = (...args: string[]) => command(adb, ['-s', serial, 'shell', ...args])

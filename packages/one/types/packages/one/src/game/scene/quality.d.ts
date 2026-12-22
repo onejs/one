@@ -22,6 +22,7 @@ export type ResolvedQuality = {
     readonly dprMax: number;
     readonly renderScale: number | undefined;
     readonly pixelBudget: number;
+    readonly dynamicScale: Quality['dynamicScale'];
     readonly msaa: 1 | 4;
     readonly antialias: 'none' | 'fxaa' | 'taa';
     readonly shadowAtlas: 1024 | 2048 | 4096 | 8192;
@@ -33,11 +34,15 @@ export type ResolvedQuality = {
 };
 declare function forDevice(): Quality;
 export declare function resolveQuality(input?: Quality): ResolvedQuality;
-export declare function computeBackingSize(cssWidth: number, cssHeight: number, devicePixelRatio: number, q: ResolvedQuality): {
+export declare function computeBackingSize(cssWidth: number, cssHeight: number, devicePixelRatio: number, q: ResolvedQuality, dynamic?: number): {
     width: number;
     height: number;
     dpr: number;
     renderScale: number;
+};
+export declare function dynamicScaler({ min, max, frameMs, }: NonNullable<Quality['dynamicScale']>): {
+    readonly scale: number;
+    frame(interval: number): boolean;
 };
 export declare const quality: Readonly<{
     low: Readonly<Quality>;

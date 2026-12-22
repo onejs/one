@@ -26,6 +26,7 @@
     "./app-container-database": "./src/app-container-database.ts",
     "./browser-crypto": "./src/browser-crypto.ts",
     "./browser-event-target": "./src/browser-event-target.ts",
+    "./browser-nested-worker": "./src/browser-nested-worker.ts",
     "./browser-url": "./src/browser-url.ts",
     "./browser-object-url": "./src/browser-object-url.ts",
     "./browser-broadcast-channel": "./src/browser-broadcast-channel.ts",

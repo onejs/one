@@ -33,6 +33,8 @@ export function Blur({
           display: 'flex',
           flexDirection: 'column',
           flex: 1,
+          minWidth: 0,
+          minHeight: 0,
         }}
       >
         {children}

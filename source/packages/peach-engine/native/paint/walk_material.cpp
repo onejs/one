@@ -692,22 +692,30 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
                            const MaterialRecord& m, const VariableBlurRecord& v, bool dark, double x,
                            double y, double w, double h, const Walk* walk = nullptr) {
     if (peach_glass::effectOutsideClip(canvas, x, y, w, h)) return 0;
-    const SkMatrix total = canvas->getTotalMatrix();
-    double matrix[9];
-    for (int i = 0; i < 9; i++) matrix[i] = total.get(i);
-    Rect bounds;
-    if (!projectedBounds(matrix, x + m.insetX, y, w - 2 * m.insetX, h, bounds)) return 0;
-    double left = jsMax(0, std::floor(bounds.x));
-    double top = jsMax(0, std::floor(bounds.y));
-    double right = jsMin(surface->width(), std::ceil(bounds.x + bounds.w));
-    double bottom = jsMin(surface->height(), std::ceil(bounds.y + bounds.h));
-    if (!(right > left) || !(bottom > top)) return 0;
     // the capture and the member can animate independently. a member whose
     // group has no recording on this surface captures at its own depth, as
     // core animation's first member to draw does when no capturer rendered
     // beneath it (framework oracle: render_layers, capture_backdrop)
     const auto* capture =
             m.group.empty() ? nullptr : backdropGroupSample(surface, damageId, dpr, slot, m.group);
+    // a recording lives on the root surface; a member's own capture reads the opacity group it draws in
+    SkDevice* source = SkCanvasPriv::TopDevice(canvas);
+    // a picture recorder has no pixels of its own to read
+    const bool rootDevice = capture || !canvas->getSurface() ||
+                            peach_backdrop::persistentDevice(canvas, source);
+    const SkMatrix localToSample = rootDevice ? canvas->getTotalMatrix() : source->localToDevice();
+    const SkMatrix sampleToGlobal = rootDevice ? SkMatrix::I() : source->deviceToGlobal().asM33();
+    const int sampleWidth = rootDevice ? surface->width() : source->width();
+    const int sampleHeight = rootDevice ? surface->height() : source->height();
+    double matrix[9];
+    for (int i = 0; i < 9; i++) matrix[i] = localToSample.get(i);
+    Rect bounds;
+    if (!projectedBounds(matrix, x + m.insetX, y, w - 2 * m.insetX, h, bounds)) return 0;
+    double left = jsMax(0, std::floor(bounds.x));
+    double top = jsMax(0, std::floor(bounds.y));
+    double right = jsMin(sampleWidth, std::ceil(bounds.x + bounds.w));
+    double bottom = jsMin(sampleHeight, std::ceil(bounds.y + bounds.h));
+    if (!(right > left) || !(bottom > top)) return 0;
     sk_sp<SkImage> snapshot;
     if (capture) {
         left = capture->left;
@@ -716,7 +724,8 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
         bottom = capture->bottom;
         snapshot = capture->image;
     } else {
-        addSurfaceSample(damageId, dpr, left, top, right, bottom);
+        const SkRect global = sampleToGlobal.mapRect(SkRect::MakeLTRB(left, top, right, bottom));
+        addSurfaceSample(damageId, dpr, global.left(), global.top(), global.right(), global.bottom());
         const int l = static_cast<int>(left), t = static_cast<int>(top);
         const int cw = static_cast<int>(right - left), ch = static_cast<int>(bottom - top);
         std::string cacheKey, snapKey, streakKey;
@@ -729,7 +738,7 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
         if (walk && slot >= 0 && !v.clipInset && !walk->retaining &&
             !(walk->flags & kWalkRecording) &&
             surface == glassPrograms.surface() && !glassPrograms.capturing() &&
-            peach_backdrop::persistentDevice(canvas, SkCanvasPriv::TopDevice(canvas))) {
+            rootDevice) {
             cacheKey.reserve(16);
             cacheKey.append("vblur:");
             peach_glass::appendInt(cacheKey, slot);
@@ -761,7 +770,9 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
             }
         }
         if (!snapshot) {
-            snapshot = peach_surface_snapshot::snapshot(surface, SkIRect::MakeXYWH(l, t, cw, ch));
+            const auto pixels = SkIRect::MakeXYWH(l, t, cw, ch);
+            snapshot = rootDevice ? peach_surface_snapshot::snapshot(surface, pixels)
+                                  : peach_backdrop::snapshot(canvas, pixels);
             if (proven && !skipStore && snapshot)
                 glassBackdropCache.store(surfaceId, cacheKey, snapKey,
                                          peach::pointerLane(snapshot.get()), 1, l, t, cw, ch,
@@ -818,8 +829,10 @@ uint32_t paintVariableBlur(SkCanvas* canvas, SkSurface* surface, int damageId, d
     const auto sampleOrigin = [step = factor * divisor](double edge) {
         return edge - std::ceil(edge / step) * step;
     };
-    const double originX = sampleOrigin((paintInterfaceOrientation == 4 ? surface->width() : 0) - left);
-    const double originY = sampleOrigin((paintInterfaceOrientation == 3 ? surface->height() : 0) - top);
+    const double originX = sampleOrigin((paintInterfaceOrientation == 4 ? surface->width() : 0) - left -
+                                        sampleToGlobal.getTranslateX());
+    const double originY = sampleOrigin((paintInterfaceOrientation == 3 ? surface->height() : 0) - top -
+                                        sampleToGlobal.getTranslateY());
     const double captureWidth =
             std::pow(2, std::ceil(std::log2(jsMax(1, (right - left - originX) / factor))));
     const double captureHeight = std::pow(

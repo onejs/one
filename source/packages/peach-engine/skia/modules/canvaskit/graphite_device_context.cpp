@@ -673,7 +673,9 @@ struct GraphiteDeviceContext {
     static constexpr size_t kContextBudgetNumerator = 1;
     static constexpr size_t kBudgetDenominator = 2;
     static constexpr size_t kConstrainedContextBudgetCap = 20 * (1 << 20);
-    static constexpr size_t kConstrainedRecorderBudgetCap = 24 * (1 << 20);
+    // holds the full-screen half-float textures one glass transition draws through. below that every
+    // frame destroys and remakes them, and webkit keeps charging for the destroyed ones.
+    static constexpr size_t kConstrainedRecorderBudgetCap = 96 * (1 << 20);
     static constexpr size_t kConstrainedImageProviderCap = 16 * (1 << 20);
     wgpu::Device device;
     wgpu::Queue queue;

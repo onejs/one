@@ -225,6 +225,23 @@ export async function uploadToR2(
   contentEncoding?: string,
   timeoutMs = 300_000,
 ): Promise<string> {
+  // a native image is read by every host, so an address only its builder's bridge answers is a 404
+  if (key.startsWith('native/') && key.endsWith('.json') && !contentEncoding) {
+    const text = body.toString()
+    const local =
+      /"(?:\/__peach\/|https?:\/\/(?:[^"/]*\.)?(?:localhost|127\.0\.0\.1)[:/])[^"]*"/g
+    // ios-rn.json is a relocatable archive. its reader serves the listed assets on each host.
+    const bundled = new Set<string>()
+    if (key.startsWith('native/ios-rn/') && key.endsWith('/ios-rn.json')) {
+      const { assets } = JSON.parse(text)
+      if (Array.isArray(assets))
+        for (const asset of assets)
+          if (typeof asset?.path === 'string') bundled.add('/' + asset.path)
+    }
+    for (const [url] of text.matchAll(local))
+      if (!bundled.has(url.slice(1, -1)))
+        throw new Error(`${key} names a file on the machine that built it: ${url}`)
+  }
   const config = requireR2Config()
 
   const method = 'PUT'

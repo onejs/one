@@ -1,8 +1,7 @@
 import { existsSync } from 'node:fs'
-import { readdir, readFile, realpath } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { resolveContainedFile } from '@one/bundler/file-assets'
 import { frameworkFile } from '@one/bundler/framework-files'
 import { jsonObject } from './json'
 
@@ -71,19 +70,16 @@ function summarizeDoc(
 
 async function listDocs(docsDir: string | null): Promise<DocEntry[]> {
   if (!docsDir) return []
-  const base = await realpath(docsDir)
-  const files = (await readdir(base, { recursive: true, withFileTypes: true }))
-    .filter(
-      (entry) => entry.name.endsWith('.md') && (entry.isFile() || entry.isSymbolicLink()),
-    )
-    .map((entry) => relative(base, join(entry.parentPath, entry.name)))
+  // regular files only: a link in a project's docs cannot reach outside them, and
+  // the docs embedded in the executable have no real path to resolve
+  const files = (await readdir(docsDir, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.name.endsWith('.md') && entry.isFile())
+    .map((entry) => relative(docsDir, join(entry.parentPath, entry.name)))
     .sort((a, b) => (a === 'README.md' ? -1 : b === 'README.md' ? 1 : a.localeCompare(b)))
   const entries: DocEntry[] = []
   for (const file of files) {
     const slug = file.replace(/\.md$/, '')
-    const entry = await resolveContainedFile(base, join(base, file))
-    if (!entry) continue
-    const content = await readFile(entry.file, 'utf8')
+    const content = await readFile(join(docsDir, file), 'utf8')
     const { title, summary } = summarizeDoc(content, slug)
     entries.push({ slug, title, summary, content })
   }

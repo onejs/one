@@ -124,6 +124,8 @@ Scene.quality.low | .medium | .high | .ultra
 Scene.quality.forDevice(): Quality
 ```
 
+`dynamicScale` lowers the render resolution, down to `min`, while drawn frames take longer than `frameMs`, and raises it again up to `max` (default `1`) when there is room. It helps when the graphics card is the limit. `{ min: 0.5, frameMs: 17 }` aims for 60 frames per second.
+
 `FrameStats` reports `draws`, `instances`, `interval`, `sim`, `render`, `renderScale`, `dpr`, `backingSize`, `passes`, `shadowAtlas`, and `assets`.
 
 ## Environment and look volumes

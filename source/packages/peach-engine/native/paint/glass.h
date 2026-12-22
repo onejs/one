@@ -23,6 +23,7 @@
 #include "include/core/SkShader.h"
 #include "include/core/SkSurface.h"
 #include "include/core/SkTileMode.h"
+#include "include/effects/SkGradient.h"
 #include "include/effects/SkImageFilters.h"
 #include "include/effects/SkRuntimeEffect.h"
 #include "src/shaders/SkImageShader.h"
@@ -58,6 +59,8 @@ int peach_box_shadow(SkCanvas* canvas, float r, float g, float b, float a, SkMas
 void peach_box_clip_padding(SkCanvas* canvas, double x, double y, double w, double h,
                             double tl, double tr, double br, double bl, double squircle,
                             double topBW, double rightBW, double bottomBW, double leftBW);
+int peach_box_draw(SkCanvas* canvas, const SkPaint* paint, double x, double y, double w, double h,
+                   double tl, double tr, double br, double bl, double squircle);
 void peach_box_clip_difference(SkCanvas* canvas, double x, double y, double w, double h,
                                double tl, double tr, double br, double bl, double squircle);
 void peach_box_cached_outer_shadow(SkCanvas* canvas, float r, float g, float b, float a,
@@ -483,25 +486,38 @@ inline void drawShadow(SkCanvas* canvas, double x, double y, double w, double h,
     canvas->restore();
 }
 
-// the outer rim: a wall band and an end band, each a hairline shadow of the
-// box with its footprint punched out. v: the rim width, the wall and end
-// opacities, the corner radii and the continuous-corner shape. returns the
-// path draws it made
+// the outer rim: an even ring outside the box, faint along its ends and darkening
+// round each corner to its walls. v: the rim width, the wall and end opacities,
+// the corner radii and the continuous-corner shape. returns the path draws it made
 inline int drawRim(SkCanvas* canvas, double x, double y, double w, double h, const double* v) {
     const double width = v[0];
-    const double inset = width / 2;
     const double* radii = v + 3;
-    int draws = 0;
-    for (int axis = 0; axis < 2; axis++) {
-        const bool wall = axis == 0;
-        draws += peach_box_shadow(canvas, 0, 0, 0, static_cast<float>(wall ? v[1] : v[2]),
-                                  nullptr, 1, v[7], 1, x, y, w, h, radii[0], radii[1], radii[2],
-                                  radii[3], 1, wall ? x - width : x + inset,
-                                  wall ? y + inset : y - width,
-                                  wall ? w + 2 * width : w - 2 * inset,
-                                  wall ? h - 2 * inset : h + 2 * width, radii[0], radii[1],
-                                  radii[2], radii[3]);
+    // a continuous corner's curve runs past its radius
+    const double reach = std::min(1.3 * *std::max_element(radii, radii + 4) / h, 0.5);
+    constexpr float kTurn[] = {0, 0.03f, 0.1f, 0.24f, 0.5f, 1};
+    constexpr float kRise[] = {0, 0.29f, 0.45f, 0.61f, 0.78f, 1};
+    constexpr int kStops = std::size(kTurn);
+    std::array<SkColor4f, 2 * kStops> colors;
+    std::array<float, 2 * kStops> at;
+    for (int i = 0; i < kStops; ++i) {
+        const float alpha = static_cast<float>(v[2] + (v[1] - v[2]) * kRise[i]);
+        const float offset = static_cast<float>(kTurn[i] * reach);
+        colors[i] = colors[2 * kStops - 1 - i] = {0, 0, 0, alpha};
+        at[i] = offset;
+        at[2 * kStops - 1 - i] = 1 - offset;
     }
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    const SkGradient fade({{colors.data(), colors.size()}, {at.data(), at.size()},
+                           SkTileMode::kClamp, nullptr}, {});
+    const SkPoint ends[] = {{0, static_cast<float>(y)}, {0, static_cast<float>(y + h)}};
+    paint.setShader(SkShaders::LinearGradient(ends, fade, nullptr));
+    canvas->save();
+    peach_box_clip_difference(canvas, x, y, w, h, radii[0], radii[1], radii[2], radii[3], v[7]);
+    const int draws = peach_box_draw(canvas, &paint, x - width, y - width, w + 2 * width,
+                                     h + 2 * width, radii[0] + width, radii[1] + width,
+                                     radii[2] + width, radii[3] + width, v[7]);
+    canvas->restore();
     return draws;
 }
 

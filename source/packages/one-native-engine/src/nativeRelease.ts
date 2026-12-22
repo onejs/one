@@ -350,7 +350,13 @@ export function runNativeProgram(root: string, args: string[], failure: string) 
         (line) =>
           !wrapper(line) && /^(?:[A-Z][A-Za-z0-9_]*Error|E[A-Z]{2,}): /.test(line),
       )
-    if (diagnostic) throw new Error(diagnostic.trim().replace(/^error: /, ''))
+    if (diagnostic) {
+      // the message's own indented lines follow it, up to the stack
+      const rest = lines.slice(lines.indexOf(diagnostic) + 1)
+      const end = rest.findIndex((line) => !/^\s+(?!at )\S/.test(line))
+      const message = [diagnostic, ...(end < 0 ? rest : rest.slice(0, end))].join('\n')
+      throw new Error(message.trim().replace(/^error: /, ''))
+    }
 
     const toolOutput = [stderr.trim(), output.trim()].filter(Boolean).join('\n')
     const summary = `${failure} (exit ${result.exitCode})`

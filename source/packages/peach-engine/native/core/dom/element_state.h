@@ -36,8 +36,8 @@ inline constexpr std::string_view kDomAttributeNames[] = {
     "aria-labelledby", "aria-level", "aria-live", "aria-modal", "aria-multiselectable", "aria-orientation",
     "aria-owns", "aria-posinset", "aria-pressed", "aria-readonly", "aria-relevant", "aria-required",
     "aria-rowcount", "aria-rowindex", "aria-selected", "aria-setsize", "aria-valuemax", "aria-valuemin",
-    "aria-valuenow", "aria-valuetext", "checked", "contenteditable",
-    "data-one-id", "data-one-ignore", "data-testid", "defaultchecked", "defaultvalue", "disabled",
+    "aria-valuenow", "aria-valuetext", "contenteditable",
+    "data-one-id", "data-one-ignore", "data-testid", "defaultvalue", "disabled",
     "for", "hidden", "href", "id", "inert", "lang",
     "list", "max", "min", "multiple", "readonly", "required",
     "role", "selected", "size", "tabindex", "type", "value"};
@@ -64,6 +64,8 @@ class DomElementFacts {
   virtual bool withinAncestor(std::initializer_list<std::string_view> tags) const = 0;
   DomReactListen listen;
   DomHostFocus hostFocus = 0;
+  // a checkbox or radio's live checkedness, which its attributes only seed
+  bool checked = false;
   // the routed types the element's own listeners handle (route.h)
   uint32_t ownListen = 0;
   // the surface's peach_dom_capability flags
@@ -85,6 +87,8 @@ struct DomElementState {
   // the core's own tap and long press, as a browser turns a tap into a click
   // and a held touch into a contextmenu
   bool tap = false, hold = false;
+  // the system control drawn here turns its own tap into the click, so nothing around it taps
+  bool ownsTap = false;
   // peach_txn_set_accessibility's record, empty when the element exposes nothing
   std::vector<uint8_t> accessibility;
 };

@@ -36,13 +36,9 @@ import { androidNitroInputs } from './nitro-inputs'
 import { buildAndroidNitroPackages, linkAndroidNitroAddon } from './nitro-packages'
 import { androidKeyboardPackage } from './one-services'
 import { sdkTools } from './package-apk'
-import {
-  androidBunCompilerFiles,
-  androidBunNdk,
-  restoreAndroidBunEngine,
-} from './prepare-bun-engine'
+import { androidBunCompilerFiles, restoreAndroidBunEngine } from './prepare-bun-engine'
 import { androidABI, androidHostKey, writeAndroidRuntime } from './runtime'
-import { androidSdk } from './sdk'
+import { androidBunNdk, androidSdk } from './sdk'
 import { resolveAndroidServices } from './service-inputs'
 
 const repo = resolve(import.meta.dirname, '../../../..')

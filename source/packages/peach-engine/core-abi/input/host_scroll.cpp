@@ -117,9 +117,14 @@ double cssSnapOffset(peach_core* core, int slot, int axis, double goal, double c
   const double viewport = d[kWidth + axis];
   const double limit = std::max(0.0, scroll->content[axis] - viewport);
   if (limit == 0) return goal;
-  goal = std::clamp(goal, 0.0, limit);
+  // a right-to-left box scrolls from 0 down to -limit
+  const bool rtl = rightToLeft(core, slot);
+  const auto within = [rtl](double offset, int along, double range) {
+    return rtl && along == 0 ? std::clamp(offset, -range, 0.0) : std::clamp(offset, 0.0, range);
+  };
+  goal = within(goal, axis, limit);
   const double crossSize = d[kWidth + (1 - axis)];
-  cross = std::clamp(cross, 0.0, std::max(0.0, scroll->content[1 - axis] - crossSize));
+  cross = within(cross, 1 - axis, std::max(0.0, scroll->content[1 - axis] - crossSize));
   if (!scroll->snapAreasValid) {
     scroll->snapAreas.clear();
     collectSnapAreas(core, *scroll, slot, 0, 0);
@@ -139,11 +144,11 @@ double cssSnapOffset(peach_core* core, int slot, int axis, double goal, double c
     if (!align || area.start[1 - axis] >= crossEnd || area.end[1 - axis] <= cross) continue;
     const double first = area.start[axis] - low, last = area.end[axis] - high;
     const double position = align == 1 ? first : align == 3 ? last : (first + last) * .5;
-    const double offset = std::clamp(position, 0.0, limit);
+    const double offset = within(position, axis, limit);
     if (area.stop && (forward ? start < offset && offset < stop : stop < offset && offset < start))
       stop = offset;
-    const double target = last > first ? std::clamp(goal, std::clamp(first, 0.0, limit),
-      std::clamp(last, 0.0, limit)) : offset;
+    const double target = last > first ? std::clamp(goal, within(first, axis, limit),
+      within(last, axis, limit)) : offset;
     if (std::abs(goal - target) < distance) {
       best = target;
       distance = std::abs(goal - target);
@@ -419,6 +424,7 @@ static void scrollLayoutChanged(peach_core* core, CssScroll& state, bool demand,
     if (state.programAxes & 1) state.savedX = d[kScrollX];
     if (state.programAxes & 2) state.savedY = d[kScrollY];
     state.programAxes = 0;
+    core->active->cssPositionProjectionDirty = true;
     painterBackgroundScroll(slot, {});
     core->active->input->stop_scroll(slot);
     if (d[kScrollX] || d[kScrollY]) scrolled(core, slot, 0, 0, 0, 0, core->active->time, PEACH_SCROLL_LAYOUT);
@@ -486,6 +492,8 @@ static void scrollLayoutChanged(peach_core* core, CssScroll& state, bool demand,
                               moving ? std::max(highX, d[kScrollX]) : highX);
   const double y = std::clamp(state.savedY, moving ? std::min(0.0, d[kScrollY]) : 0.0,
                               moving ? std::max(maxY, d[kScrollY]) : maxY);
+  // positioned boxes are hosted by their scroller, which this box now is
+  if (!state.programAxes) core->active->cssPositionProjectionDirty = true;
   state.programAxes = programAxes;
   if (x != d[kScrollX] || y != d[kScrollY]) {
     core->active->input->stop_scroll(slot);

@@ -318,7 +318,7 @@ static inline void setBool(JSContextRef ctx, JSObjectRef obj, JSStringRef key, b
 - (void)cancelTouchesInView:(UIView*)view;
 - (void)noteInputTracking:(PeachGestureInput*)input;
 - (void)noteInputEnded:(PeachGestureInput*)input;
-- (BOOL)ownsDragInView:(UIView*)view competingWith:(UIGestureRecognizer*)recognizer;
+- (BOOL)ownsPan:(uint8_t)direction inView:(UIView*)view competingWith:(UIGestureRecognizer*)recognizer;
 - (void)platformState:(peach_gesture_state)state recognizer:(peach_recognizer)recognizer;
 - (PeachNativeDrag*)nativeDragForTouch:(UITouch*)touch;
 - (BOOL)view:(UIView*)view belongsToPeer:(PeachGesturePeer*)peer;
@@ -1365,7 +1365,7 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
     peer.applying = NO;
   }
 }
-- (BOOL)ownsDragInView:(UIView*)view competingWith:(UIGestureRecognizer*)recognizer {
+- (BOOL)ownsPan:(uint8_t)direction inView:(UIView*)view competingWith:(UIGestureRecognizer*)recognizer {
   PeachJSC* runtime = self.runtime;
   peach_core* core = runtime.core;
   if (!core) return NO;
@@ -1376,7 +1376,7 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
     if (touch && [_activeTouches containsObject:touch] &&
         [[_roots objectForKey:touch] isDescendantOfView:view] &&
         [touch.gestureRecognizers containsObject:recognizer] &&
-        surface->second->input->has_active_drag(uint32_t(slot + 1))) return YES;
+        surface->second->input->owns_pan(uint32_t(slot + 1), direction)) return YES;
   }
   return NO;
 }
@@ -1561,9 +1561,9 @@ void PeachHighlightControl(UIControl* control, BOOL highlighted) {
   if (runtime) [objc_getAssociatedObject(runtime, &association) highlightControl:control highlighted:highlighted];
 }
 
-BOOL PeachGestureOwnsDrag(PeachInputView* view, UIGestureRecognizer* recognizer) {
+BOOL PeachContentOwnsPan(PeachInputView* view, UIGestureRecognizer* recognizer, uint8_t direction) {
   PeachJSC* runtime = view.runtime;
-  return runtime && [objc_getAssociatedObject(runtime, &association) ownsDragInView:view competingWith:recognizer];
+  return runtime && [objc_getAssociatedObject(runtime, &association) ownsPan:direction inView:view competingWith:recognizer];
 }
 
 peach_node PeachRangeTextAtPoint(UIView* hitView, UIView* coordinateView, CGPoint point) {

@@ -381,6 +381,11 @@ private final class OneNativeSheetController: OneNativePresentationContentContro
         presentedRevision = nil
       }
     } else if let vc = presentedController {
+      // a sheet already leaving has no claim on its presenter, which would dismiss itself
+      if vc.isBeingDismissed {
+        waitForTransition(on: vc)
+        return
+      }
       let revision = presentedRevision
       let animated = !suppressesPresentationAnimation
       // asked of the presenter, a dismissal also takes down whatever the sheet presents;
@@ -659,7 +664,7 @@ private final class OneNativeSheetController: OneNativePresentationContentContro
     if let vc = presentedController {
       presentedController = nil
       vc.setContent(nil, onLayout: nil)
-      vc.presentingViewController?.dismiss(animated: false)
+      if !vc.isBeingDismissed { vc.presentingViewController?.dismiss(animated: false) }
     }
     isTransitioning = false
     presentedRevision = nil

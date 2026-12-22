@@ -46,6 +46,7 @@ struct CssScrollPresentation {
   bool showsIndicators = true;
   bool overflowAnchor = true;
   bool oneScroll = false;
+  uint8_t chainAxes = 3;
 };
 struct CssFieldMetrics { double fontSize, lineHeight; bool content; };
 

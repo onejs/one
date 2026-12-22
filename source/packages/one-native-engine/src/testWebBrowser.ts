@@ -127,6 +127,8 @@ export async function launchWebBrowser(executable: string) {
           '--no-first-run',
           '--no-default-browser-check',
           '--disable-background-networking',
+          // each page is its own window, and macos chrome stops frames in a covered one
+          '--disable-backgrounding-occluded-windows',
           '--password-store=basic',
           '--use-mock-keychain',
           '--mute-audio',

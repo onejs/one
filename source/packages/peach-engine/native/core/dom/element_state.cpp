@@ -124,11 +124,12 @@ DomElementState domElementState(const DomElementFacts& facts) {
       (link && (facts.capabilities & PEACH_DOM_OPENS_LINKS)) ||
       (tag == "input" && (equalsLower(input, "submit") || equalsLower(input, "reset") ||
                           equalsLower(input, "image") || equalsLower(input, "radio") ||
-                          (equalsLower(input, "checkbox") &&
-                           !(facts.capabilities & PEACH_DOM_NATIVE_CHECKBOX))));
+                          equalsLower(input, "checkbox")));
   const uint32_t heard = facts.listen.capture | facts.listen.bubble | facts.ownListen;
   constexpr uint32_t mouse = ((1u << (PEACH_DOM_MOUSELEAVE + 1)) - 1) & ~((1u << PEACH_DOM_MOUSEDOWN) - 1);
-  state.tap = !facts.hasAttribute("disabled") && !proxy &&
+  state.ownsTap = !proxy && tag == "input" && equalsLower(input, "checkbox") &&
+      (facts.capabilities & PEACH_DOM_NATIVE_CHECKBOX);
+  state.tap = !facts.hasAttribute("disabled") && !proxy && !state.ownsTap &&
       (tap || (heard & (mouse | 1u << PEACH_DOM_CLICK)));
   state.hold = heard & 1u << PEACH_DOM_CONTEXTMENU;
   state.accessibility = domElementAccessibility(facts, state.tap);

@@ -22,6 +22,8 @@ interface R2Lease {
   heartbeatAtMs: number
   ttlMs: number
   priority?: number
+  // the producer's build failed; requesters that waited on it share the error
+  failure?: string
 }
 
 // kept dependency-free because self-contained remote build scripts import builder-archive without node_modules
@@ -49,6 +51,9 @@ function parseR2Lease(body: unknown): R2Lease {
     (typeof rawPriority !== 'number' || !Number.isInteger(rawPriority))
   )
     throw new Error('invalid R2 lease: expected integer for priority')
+  const failure: unknown = Reflect.get(body, 'failure')
+  if (failure !== undefined && typeof failure !== 'string')
+    throw new Error('invalid R2 lease: expected string for failure')
   return {
     schema: 'r2-single-flight-v1',
     id: nonEmpty('id'),
@@ -59,6 +64,7 @@ function parseR2Lease(body: unknown): R2Lease {
     heartbeatAtMs: positiveInt('heartbeatAtMs'),
     ttlMs: positiveInt('ttlMs'),
     ...(rawPriority !== undefined ? { priority: rawPriority } : {}),
+    ...(failure !== undefined ? { failure } : {}),
   }
 }
 
@@ -83,7 +89,11 @@ export async function r2LeaseHeld(
   const body: unknown = JSON.parse(object.bytes.toString('utf8'))
   if (body === null) return false
   const owner = parseR2Lease(body)
-  return Date.now() - owner.heartbeatAtMs <= owner.ttlMs && !isLocalOwnerDead(owner)
+  return (
+    owner.failure === undefined &&
+    Date.now() - owner.heartbeatAtMs <= owner.ttlMs &&
+    !isLocalOwnerDead(owner)
+  )
 }
 
 export async function withR2SingleFlight<T>({
@@ -101,6 +111,7 @@ export async function withR2SingleFlight<T>({
   checkReady,
   build,
   signal,
+  requestedAtMs = Date.now(),
 }: {
   bucket?: string
   leaseKey: string
@@ -116,6 +127,8 @@ export async function withR2SingleFlight<T>({
   checkReady: () => Promise<T | undefined>
   build: (signal: AbortSignal) => Promise<T>
   signal?: AbortSignal
+  // a request made before a producer recorded its failure shares that failure
+  requestedAtMs?: number
 }): Promise<T> {
   signal?.throwIfAborted()
   loadBuilderR2Credentials()
@@ -178,7 +191,12 @@ export async function withR2SingleFlight<T>({
       leaveQueue(0)
       return hit
     }
-    const { etag, owner } = await readLease()
+    const { etag, owner: current } = await readLease()
+    if (current?.failure !== undefined && current.heartbeatAtMs > requestedAtMs)
+      throw new Error(
+        `${label} failed on its producer ${current.host}:${current.pid}: ${current.failure}`,
+      )
+    const owner = current?.failure === undefined ? current : undefined
     const now = Date.now()
     const ownerPriority = owner?.priority ?? 0
     const canPreempt =
@@ -216,6 +234,7 @@ export async function withR2SingleFlight<T>({
       }
 
       let preemptedBy: R2Lease | undefined
+      let failure: string | undefined
       const updateOwnedLease = async (action: 'renew' | 'release') => {
         for (let attempt = 0; attempt < 2; attempt++) {
           const current = await readLease()
@@ -224,7 +243,12 @@ export async function withR2SingleFlight<T>({
             return
           }
           // reading the owner can take several heartbeat intervals under build load.
-          const next = action === 'renew' ? { ...lease, heartbeatAtMs: Date.now() } : null
+          const next =
+            action === 'renew'
+              ? { ...lease, heartbeatAtMs: Date.now() }
+              : failure === undefined
+                ? null
+                : { ...lease, heartbeatAtMs: Date.now(), failure }
           if (await replaceLease(next, current.etag)) return next?.heartbeatAtMs
           const latest = await readLease()
           if (latest.owner?.id !== lease.id) {
@@ -304,6 +328,10 @@ export async function withR2SingleFlight<T>({
             )
             continue
           }
+          failure = (error instanceof Error ? error.message : String(error)).slice(
+            0,
+            2000,
+          )
           throw error
         }
         if (controller.signal.aborted) {

@@ -127,7 +127,7 @@ final class OneNativeTextInputHost: NSObject, UITextFieldDelegate {
 
   func attach(to view: UIView & OneNativeTextInputOwner) {
     owner = view
-    view.registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitLayoutDirection.self, OneNativeDeferredFocus.self]) {
+    view.registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitLayoutDirection.self, OneNativeDeferredFocus.self, OneNativeKeyboardToolbar.self]) {
       (view: UIView, _) in view.setNeedsLayout()
     }
   }
@@ -204,7 +204,7 @@ final class OneNativeTextInputHost: NSObject, UITextFieldDelegate {
       model.hasNativeFocus = false
       return
     }
-    if model.axis == "horizontal", let style = directStyle {
+    if let style = mountedStyle {
       if controller != nil {
         model.active = false
         controller?.detach()
@@ -227,11 +227,16 @@ final class OneNativeTextInputHost: NSObject, UITextFieldDelegate {
   }
 
   func directSizeThatFits(_ size: CGSize) -> CGSize? {
-    guard let owner, compositionParent == nil, model.axis == "horizontal", let style = directStyle else { return nil }
+    guard let owner, compositionParent == nil, let style = mountedStyle else { return nil }
     let font = style.text.font(compatibleWith: owner.traitCollection)
     let width = size.width < .greatestFiniteMagnitude ? max(0, size.width)
       : (displayText as NSString).size(withAttributes: [.font: font]).width
     return CGSize(width: width, height: fieldHeight(font))
+  }
+
+  private var mountedStyle: DirectInputStyle? {
+    guard model.axis == "horizontal", owner?.traitCollection[OneNativeKeyboardToolbar.self] != true else { return nil }
+    return directStyle
   }
 
   private var placeholder: String { model.prompt.isEmpty ? model.label : model.prompt }

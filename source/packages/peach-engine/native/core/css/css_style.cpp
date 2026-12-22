@@ -1017,6 +1017,7 @@ void deriveDomElement(CssHost& host, CssStyle& style, int slot) {
   facts.tag = tag;
   facts.capabilities = host.state.domCapabilities;
   facts.ownListen = host.domOwnListen(slot);
+  facts.checked = element->state & peach::css::Checked;
   if (const auto found = style.domFacts.find(slot); found != style.domFacts.end()) {
     facts.listen = found->second.listen;
     facts.hostFocus = found->second.hostFocus;
@@ -1507,10 +1508,20 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
     StyleHints hints;
     hints.tag = "#text";
     auto& recipes = inheritedText[parentStyle.get()];
+    int previous = -1;
     for (int child = style->nextText(parent); child >= 0; child = style->nextText(child)) {
       auto& current = style->textNodes.at(child);
       const auto& text = host.text(child);
-      hints.collapseWhitespace = flex && onlyCollapsibleWhitespace(text);
+      // css wraps neighboring text in one flex item, so only a run that is blank throughout goes
+      if (flex && (previous < 0 || host.nextSibling(previous) != child)) {
+        int word = child;
+        while (word >= 0 && onlyCollapsibleWhitespace(host.text(word))) {
+          const int next = host.nextSibling(word);
+          word = next == style->nextText(word) ? next : -1;
+        }
+        hints.collapseWhitespace = word < 0;
+      }
+      previous = child;
       hints.hidden = element->generated != GeneratedPseudo::None && text.empty();
       auto& recipe = recipes[size_t(hints.collapseWhitespace) | size_t(hints.hidden) << 1];
       if (!recipe) recipe = style->values.compute({}, hints, parentStyle, inputs);
@@ -2397,7 +2408,8 @@ peach_core_impl::CssScrollPresentation peach_core_impl::cssStyleScrollPresentati
   return {uint8_t((scroll.overscroll[0] != Overscroll::None) |
                   ((scroll.overscroll[1] != Overscroll::None) << 1)),
           scroll.scrollbarWidth != ScrollPresentation::ScrollbarWidth::None,
-          scroll.overflowAnchor, host.style->document.atoms().text(element->tag) == "#scroll"};
+          scroll.overflowAnchor, host.style->document.atoms().text(element->tag) == "#scroll",
+          uint8_t((scroll.overscroll[0] == Overscroll::Auto) | ((scroll.overscroll[1] == Overscroll::Auto) << 1))};
 }
 
 std::optional<std::array<uint32_t, 2>> peach_core_impl::cssStyleCanvasSize(CssHost& host, int slot) {
@@ -2454,7 +2466,9 @@ size_t peach_core_impl::cssComputedValue(CssHost& host, int slot, const char* na
 
 void peach_core_impl::cssSetState(CssHost& host, int slot, uint32_t set, uint32_t clear) {
   if (host.style) {
+    const auto before = cssReadState(host, slot);
     host.style->document.state(styleNode(host, slot), set, clear);
+    if ((before ^ cssReadState(host, slot)) & peach::css::Checked) deriveDomElement(host, *host.style, slot);
     host.refresh();
   }
 }

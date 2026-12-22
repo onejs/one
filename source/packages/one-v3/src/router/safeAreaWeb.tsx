@@ -172,7 +172,16 @@ export function SafeAreaView({
   }
   // a View, as in React Native mode and react-native-web: a flex column its children can fill
   return (
-    <div {...props} style={{ display: 'flex', flexDirection: 'column', ...applied }} />
+    <div
+      {...props}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        minWidth: 0,
+        minHeight: 0,
+        ...applied,
+      }}
+    />
   )
 }
 

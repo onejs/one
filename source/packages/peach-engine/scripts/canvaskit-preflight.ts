@@ -1,6 +1,6 @@
 // validate all local build inputs and shipped artifacts before remote compilation.
 import { createHash } from 'node:crypto'
-import { cpSync, mkdirSync, readFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { worldWasmArtifacts } from '../core-abi/world/wasmArtifacts.ts'
@@ -157,7 +157,9 @@ export function measurementArtifacts(
   expectedBackend?: string,
 ) {
   if (!directory) return undefined
-  const delivery = resolve(root, directory)
+  // rolldown resolves aliased measurement paths through symlinks (e.g. /tmp, ~/.scratch),
+  // so canonicalize the delivery root so tenant boot chunk checks match module ids.
+  const delivery = realpathSync(resolve(root, directory))
   const input = measurementInput(
     root,
     readFileSync(join(delivery, 'measurement-input.json')).toString('base64'),

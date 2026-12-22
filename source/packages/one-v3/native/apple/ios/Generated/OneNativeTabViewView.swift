@@ -558,9 +558,7 @@ private struct TabViewContent: View {
               .containerBackground(.clear, for: .navigation),
             page
           )
-            .toolbar {
-              OneNativeToolbarEntries(entries: model.toolbarEntries)
-            }
+            .oneNativeToolbar(model.toolbarEntries)
         }
       }
     } label: {

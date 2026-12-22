@@ -483,7 +483,7 @@ std::vector<uint8_t> domElementAccessibility(const DomElementFacts& facts, bool 
   // checked: a checkable input's property, else aria-checked
   std::optional<std::string> checked;
   if (tag == "input" && (loweredType == "checkbox" || loweredType == "radio"))
-    checked = facts.hasAttribute("checked") || facts.hasAttribute("defaultchecked") ? "true" : "false";
+    checked = facts.checked ? "true" : "false";
   else if (facts.hasAttribute("aria-checked") && in(named, kCheckable))
     checked = text(facts.attribute("aria-checked"));
   const auto expanded = facts.hasAttribute("aria-expanded") && in(named, kExpandable)

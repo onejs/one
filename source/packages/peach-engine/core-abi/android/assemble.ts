@@ -47,6 +47,7 @@ import {
   readAndroidRuntime,
   type AndroidRuntimeTarget,
 } from './runtime'
+import { requireJdk } from './sdk'
 import { androidServiceLibraries } from './service-inputs'
 
 export async function assembleInstalledAndroidApp({
@@ -83,6 +84,7 @@ export async function assembleInstalledAndroidApp({
     output,
     join(toolDirectory, 'bin/one-linux-vm'),
   )
+  requireJdk()
   const { sdk } = sdkTools(37, process.env.ANDROID_NDK_ROOT ? undefined : runtime.ndk)
   const ndk = process.env.ANDROID_NDK_ROOT || join(sdk, 'ndk', runtime.ndk)
   const strip = join(

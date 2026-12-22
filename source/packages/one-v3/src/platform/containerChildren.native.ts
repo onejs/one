@@ -37,3 +37,25 @@ export function assertOneNativeChildren(children: ReactNode, owner: string) {
       )
   }
 }
+
+const greedyContainerNames = new WeakMap<object, string>()
+
+export function markGreedyContainer(component: object, name: string): void {
+  greedyContainerNames.set(component, name)
+}
+
+// these all take the box they are given instead of reporting an ideal height,
+// so a measured parent reads zero for one and renders nothing at all.
+export function greedyContainer(children: ReactNode): string | null {
+  for (const child of Children.toArray(children)) {
+    if (!isValidElement(child)) continue
+    if (
+      typeof child.type === 'function' ||
+      (typeof child.type === 'object' && child.type !== null)
+    ) {
+      const name = greedyContainerNames.get(child.type)
+      if (name) return name
+    }
+  }
+  return null
+}

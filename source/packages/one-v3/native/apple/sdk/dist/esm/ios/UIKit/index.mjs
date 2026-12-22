@@ -69,8 +69,6 @@ export { NSDirectionalRectEdge } from "./_barrel.mjs";
 export { NSIndexPath } from "./_barrel.mjs";
 export { NSItemProvider } from "./_barrel.mjs";
 export { NSItemProvider_PreferredPresentationStyle } from "./_barrel.mjs";
-export { NSLAYOUTANCHOR_H } from "./_barrel.mjs";
-export { NSLAYOUTCONSTRAINT_H } from "./_barrel.mjs";
 export { NSLayoutAnchor } from "./_barrel.mjs";
 export { NSLayoutConstraint } from "./_barrel.mjs";
 export { NSLayoutConstraint_Attribute } from "./_barrel.mjs";

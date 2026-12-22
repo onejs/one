@@ -81,6 +81,12 @@ export class Commit {
   readonly payload: CssRecords
   private used = 0
   private streamed = 0
+  private lastContainer?: {
+    kind: string
+    offset: number
+    payload: Uint8Array
+    spec: Uint8Array
+  }
   private nodes = 0
   private recognizers = 0
   private resources = 0
@@ -324,12 +330,24 @@ export class Commit {
     this.responders.push(node)
   }
   setNativeContainer(node: PeachNode, kind: string, spec: Uint8Array) {
-    const name = utf8(kind)
     if (typeof spec === 'string') spec = utf8(spec)
-    const payload = new Uint8Array(name.length + spec.length)
-    payload.set(name)
-    payload.set(spec, name.length)
-    this.append(CommitOp.nativeContainer, node, 0, 0, 0, payload, name.length)
+    // append copies the record, so the next control can reuse its buffer even when the spec changes.
+    let record = this.lastContainer
+    if (!record || record.kind !== kind || record.spec.length !== spec.length) {
+      const name = utf8(kind)
+      const payload = new Uint8Array(name.length + spec.length)
+      payload.set(name)
+      record = { kind, payload, spec: payload.subarray(name.length), offset: -1 }
+      this.lastContainer = record
+    }
+    if (record.offset < 0 || !sameRecord(record.spec, spec)) {
+      record.spec.set(spec)
+      record.offset = this.payload.append(record.payload)
+    }
+    const { offset, payload } = record
+    const length = payload.length
+    const nameLength = length - spec.length
+    this.writeCommand(CommitOp.nativeContainer, node, 0, 0, 0, offset, length, nameLength)
   }
   resourceCreate(url: string) {
     const resource = -++this.resources
@@ -343,6 +361,7 @@ export class Commit {
     this.append(CommitOp.root, node)
   }
   commit() {
+    this.lastContainer = undefined
     if (this.responders.length) {
       const handles = BigUint64Array.from(this.responders, (node) => BigInt(node))
       this.append(CommitOp.clearResponders, 0, 0, 0, 0, new Uint8Array(handles.buffer))
@@ -365,6 +384,7 @@ export class Commit {
     this.used = 0
     this.streamed = 0
     this.payload.reset()
+    this.lastContainer = undefined
     this.nodes = 0
     this.recognizers = 0
     this.resources = 0

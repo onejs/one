@@ -46,6 +46,8 @@ PEACH_LEGACY_HOST_IMPORT(int, peach_host_rasterize_emoji,
                          (text, len, strike, dst, dstCap))
 #endif
 
+namespace peach_paint { bool paintClips(int slot); }
+
 namespace peach_text_prepare {
 namespace {
 using namespace peach_text;
@@ -488,6 +490,9 @@ std::array<double,15> geometryInputs(int slot, const ParagraphInputs& inputs, do
             : (parent >= 0 && ((nodeFacts(parent).flags & kNodeTextInput) || nodeProps(parent).get("_isTextInput").truthy())
                     ? parent : -1);
     const bool input = inputOwner >= 0;
+    // a text view's own box clips its text. a line-limited field relies on the text's clip
+    const bool textView = policyStyle(slot,"_textViewBlock").truthy();
+    const bool multiline = input && ((textView && paintClips(inputOwner)) || nodeProps(inputOwner).get("multiline").truthy());
     const int flags = (style.coreTextLine ? g::kCoreText : 0) | (style.swiftUIText ? g::kSwiftUI : 0) |
             (policyStyle(slot,"_textBackingRaster").truthy() ? g::kBacking : 0) |
             (policyStyle(slot,"_swiftUIPickerValue").truthy() ? g::kPicker : 0) |
@@ -495,8 +500,8 @@ std::array<double,15> geometryInputs(int slot, const ParagraphInputs& inputs, do
             (!inputs.text.empty() ? g::kText : 0) |
             (inputs.numberOfLines == 1 && inputs.ellipsize == Ellipsis::clip ? g::kClipLine : 0) |
             (style.fieldLine ? g::kField : 0) | (!apple ? g::kInputPadding : 0) |
-            (input && nodeProps(inputOwner).get("multiline").truthy() ? g::kMultiline : 0) |
-            (input ? g::kInput : 0) | (policyStyle(slot,"_textViewBlock").truthy() ? g::kTextView : 0) |
+            (multiline ? g::kMultiline : 0) |
+            (input ? g::kInput : 0) | (textView ? g::kTextView : 0) |
             (fits ? g::kFit : 0) | (isCompressed ? g::kCompressed : 0) |
             (inputs.clipToHostBounds ? g::kHostClip : 0) |
             (inputs.swiftPlaceholder ? g::kSwiftPlaceholder : 0) |

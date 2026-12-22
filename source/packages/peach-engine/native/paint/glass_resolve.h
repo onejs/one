@@ -132,6 +132,7 @@ namespace peach_glass_resolve {
                         "adaptiveForeground.darkMaterial.baseLevel;"                  \
                         "adaptiveForeground.darkMaterial.levelLumaSlope;"             \
                         "adaptiveForeground.darkMaterial.chromaGain", 6)              \
+  F(OuterRim, "outerRim.width;outerRim.wallOpacity/2;outerRim.endOpacity/2", 5)       \
   F(StaticBackdrop, "staticBackdrop", 1)
 
 // a shadow, contour ring, rim lighting and body curve, each a run of fields
@@ -229,7 +230,7 @@ void writeRegularGlass(double radius, double* record, peach_paint::PaintValue* p
 void writeActionSheet(double radius, bool darkAlert, double* record,
                       peach_paint::PaintValue* paintOut = nullptr, bool permission = false);
 void writeToolbarCapsule(double radius, bool prominent, const double* tint, double* record,
-                         peach_paint::PaintValue* paintOut = nullptr, int colorScheme = 0);
+                         peach_paint::PaintValue* paintOut = nullptr, int colorScheme = 0, bool enabled = true);
 peach_paint::PaintValue writeButtonGlass(double radius, bool prominent, bool enabled, bool uiKit,
     int scheme, double bodyScale, const std::array<double, 4>* tint, double* record);
 void writeSidebar(double radius, double* record);

@@ -19,6 +19,15 @@ struct SvgImage {
     bool alphaMaskSource = false;
     peach_style_store::ImageIntrinsicSize intrinsic;
 
+    // the size it takes as an image, with css's defaults for what the svg leaves out
+    SkSize size() const {
+        const double width = intrinsic.width.value_or(intrinsic.ratio > 0 && intrinsic.height
+            ? *intrinsic.height * intrinsic.ratio
+            : intrinsic.ratio > 0 ? std::min(300.0, 150 * intrinsic.ratio) : 300);
+        const double height = intrinsic.height.value_or(intrinsic.ratio > 0 ? width / intrinsic.ratio : 150);
+        return SkSize::Make(std::clamp(std::ceil(width), 1.0, 4096.0), std::clamp(std::ceil(height), 1.0, 4096.0));
+    }
+
     sk_sp<SkImage> raster(SkSize viewport, double scale) {
         constexpr double maxPixels = 4096;
         if (viewport.isEmpty() || !std::isfinite(viewport.width() + viewport.height())) return {};

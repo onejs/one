@@ -169,6 +169,7 @@ enum class SlotInteraction : uint8_t { none, rawTouch, tap, textInput };
 SlotInteraction slotInteraction(int slot);
 constexpr uint32_t inputPointerFromAux(uint32_t pointer) { return pointer + 1; }
 bool hasActiveInputDrag(peach_surface surface, uint32_t pointer);
+bool inputOwnsPan(peach_surface surface, uint32_t pointer, uint8_t direction);
 bool trackPendingInputRightwardPans(peach_surface surface, uint32_t pointer, std::vector<int>& tags);
 bool inputPansFailed(peach_surface surface, std::span<const int> tags);
 bool inputTextControlKey(std::string_view key, uint32_t modifiers);

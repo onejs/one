@@ -1252,12 +1252,13 @@ void authorAt(int slot, double x, double y) {
                           slot);
         }
         if (clip && !cornered) command(2, gx, gy, gw, gh);
-        const auto& rim = glass.get("outerRim");
-        if (present(rim) && !cornered)
+        if (!std::isnan(get(config, Field::OuterRim)) && !cornered) {
+            const int scheme = darkScheme(config, traits);
             command(5, gx, gy, gw, gh,
-                    {number(rim.get("width")), number(rim.get("wallOpacity")),
-                     number(rim.get("endOpacity")), radii[0], radii[1], radii[2], radii[3],
-                     squircle()});
+                    {get(config, Field::OuterRim), get(config, Field::OuterRim, 1 + scheme),
+                     get(config, Field::OuterRim, 3 + scheme), radii[0], radii[1], radii[2],
+                     radii[3], squircle()});
+        }
         command(12, gx, gy, gw, gh);
     }
     if (morph) {

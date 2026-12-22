@@ -6,6 +6,7 @@
 #include "../closure/android-text.h"
 #include "../accessibility/accessibility.h"
 #include "../core/core.h"
+#include "../core/css.h"
 #include "../mount/stream.h"
 #include "../style/outline_style.h"
 #include "../style/shadow_style.h"
@@ -13,7 +14,7 @@
 #include "../../native/composite/layer_types.h"
 #include "../../native/core/resources.h"
 #include "../../native/core/vector/picture.h"
-#include "../../native/paint/svg_image.h"
+#include "../paint/svg_images.h"
 #include "../../native/paint/walk_order.h"
 #include "../../native/scene_table.h"
 #include "include/core/SkCanvas.h"
@@ -39,7 +40,7 @@ constexpr jint kMountUnchanged = -1;
 // only nodes whose published record changed reached java
 constexpr jint kMountPartial = -2;
 using MountState = std::array<jlong, 8>;
-using MountRecord = std::array<uint64_t, 52>;
+using MountRecord = std::array<uint64_t, 54>;
 
 // what java last received for each node, so an unchanged node costs no jni call
 struct Published {
@@ -93,7 +94,18 @@ void visit(void* user, const peach_mount_node* node) {
     parentHandle = parent < 0 || parent == mount.core->active->container
         ? PEACH_NODE_NONE : mount.core->table->handle(parent);
   }
-  const bool horizontal = node->kind == PEACH_NODE_SCROLL && mount.core->active->input->props(slot).horizontal;
+  const int cssAxis = node->kind == PEACH_NODE_SCROLL ? -1 : peach_core_impl::hostedCssScrollAxis(mount.core, slot);
+  const auto kind = cssAxis >= 0 ? PEACH_NODE_SCROLL : node->kind;
+  const bool horizontal = cssAxis >= 0 ? cssAxis == 0
+      : node->kind == PEACH_NODE_SCROLL && mount.core->active->input->props(slot).horizontal;
+  // bits PeachMount.java names CSS_SCROLL*
+  jint cssScroll = cssAxis >= 0;
+  if (cssScroll) {
+    const auto presentation = peach_core_impl::cssStyleScrollPresentation(mount.core, slot);
+    const int axis = cssAxis == 0 ? 0 : 1;
+    cssScroll |= !presentation.showsIndicators << 1 | !(presentation.bounceAxes >> axis & 1) << 2 |
+        !(presentation.chainAxes >> axis & 1) << 3 | (cssAxis == 2) << 4;
+  }
   const bool drawn = mount.drawnScopes && peach_core_impl::layersDrawsContent(mount.core, node->node);
   peach_image_draw image{};
   if (node->kind == PEACH_NODE_IMAGE) peach_image_read(mount.core, node->node, &image);
@@ -109,14 +121,17 @@ void visit(void* user, const peach_mount_node* node) {
       peach_core_impl::accessibilityTextRuns(mount.core, element))
     semantic.flags |= PEACH_ACCESSIBILITY_EXCLUDED;
   const auto& frame = node->frame;
+  const double x = frame.x + peach_core_impl::hostedCssScrollOrigin(mount.core, parent);
+  const double scrollX = node->scroll_x + peach_core_impl::hostedCssScrollOrigin(mount.core, slot);
   const auto& place = image.place;
   const auto weight = node->font_weight > 0 ? static_cast<jint>(node->font_weight) : 400;
   const jlong inlineRevision = node->kind == PEACH_NODE_TEXT
       ? peach_core_impl::painterAndroidTextRevision(mount.core, node->node) : 0;
   const auto& outline = peach_core_impl::outlineStyleRecord(mount.core->outlineStyles, mount.core, slot);
   const auto outlineColor = outline.width > 0 ? color(outline.color) : 0;
-  const double drawnWidth = drawn ? peach_core_impl::scrollContentExtent(mount.core, slot, true) : -1.;
-  const double drawnHeight = drawn ? peach_core_impl::scrollContentExtent(mount.core, slot, false) : -1.;
+  const bool extends = drawn || cssAxis >= 0;
+  const double contentWidth = extends ? peach_core_impl::scrollContentExtent(mount.core, slot, true) : 0.;
+  const double contentHeight = extends ? peach_core_impl::scrollContentExtent(mount.core, slot, false) : 0.;
   const bool pixelated = image.resource && peach_core_impl::imagePixelated(mount.core, node->node);
   const auto handle = static_cast<jlong>(node->node);
   const auto parentKey = static_cast<jlong>(parentHandle);
@@ -143,17 +158,17 @@ void visit(void* user, const peach_mount_node* node) {
     else
       record[field++] = static_cast<uint64_t>(value);
   };
-  put(parentKey); put(index); put(node->kind); put(horizontal); put(semantic.flags);
-  put(node->interface_style); put(frame.x); put(frame.y); put(frame.width); put(frame.height);
+  put(parentKey); put(index); put(kind); put(horizontal); put(cssScroll); put(semantic.flags);
+  put(node->interface_style); put(x); put(frame.y); put(frame.width); put(frame.height);
   put(node->opacity); put(color(node->background)); put(color(node->color)); put(node->font_size);
   put(weight); put(node->clips); put(image.resource); put(pixelated); put(image.repeat);
   put(place.x); put(place.y); put(place.width); put(place.height); put(node->transform != nullptr);
   for (int i = 0; i < 9; ++i) put(node->transform ? node->transform[i] : 0.);
   put(node->background_revision); put(node->scroll_shift); put(node->scroll_anchor_threshold);
-  put(node->scroll_x); put(node->scroll_y); put(inlineRevision);
+  put(scrollX); put(node->scroll_y); put(inlineRevision);
   for (int i = 0; i < 4; ++i) put(node->corner_radii[i]);
   put(outline.width); put(outline.offset); put(outlineColor); put(outline.style);
-  put(drawnWidth); put(drawnHeight); put(textRevision); put(textPaintRevision); put(vectorRevision);
+  put(drawn); put(contentWidth); put(contentHeight); put(textRevision); put(textPaintRevision); put(vectorRevision);
   auto& entry = nodes[handle];
   const bool changed = entry.pass == 0 || entry.record != record;
   if (changed) entry.record = record;
@@ -181,18 +196,18 @@ void visit(void* user, const peach_mount_node* node) {
     std::copy_n(node->transform, 9, values);
     env->SetFloatArrayRegion(transform, 0, 9, values);
   }
-  env->CallVoidMethod(mount.view, mount.node, handle, parentKey, static_cast<jint>(node->kind),
-      static_cast<jboolean>(horizontal),
+  env->CallVoidMethod(mount.view, mount.node, handle, parentKey, static_cast<jint>(kind),
+      static_cast<jboolean>(horizontal), cssScroll,
       static_cast<jint>(semantic.flags), static_cast<jint>(node->interface_style),
-      frame.x, frame.y, frame.width, frame.height, node->opacity,
+      x, frame.y, frame.width, frame.height, node->opacity,
       color(node->background), color(node->color), node->font_size, weight,
       static_cast<jboolean>(node->clips != 0), static_cast<jint>(image.resource),
       static_cast<jboolean>(pixelated), static_cast<jboolean>(image.repeat),
       place.x, place.y, place.width, place.height, transform,
       static_cast<jlong>(node->background_revision), node->scroll_shift, node->scroll_anchor_threshold,
-      node->scroll_x, node->scroll_y, inlineRevision, radii, static_cast<jfloat>(outline.width),
+      scrollX, node->scroll_y, inlineRevision, radii, static_cast<jfloat>(outline.width),
       static_cast<jfloat>(outline.offset), outlineColor, static_cast<jint>(outline.style),
-      drawnWidth, drawnHeight, index);
+      static_cast<jboolean>(drawn), contentWidth, contentHeight, index);
   if (transform) env->DeleteLocalRef(transform);
   if (radii) env->DeleteLocalRef(radii);
 }
@@ -248,7 +263,7 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
     partial = std::equal(state.begin() + 3, state.end(), previous.begin() + 3);
   }
   const auto type = env->GetObjectClass(view);
-  const auto node = env->GetMethodID(type, "node", "(JJIZIIDDDDFIIFIZIZZDDDD[FJDDDDJ[FFFIIDDI)V");
+  const auto node = env->GetMethodID(type, "node", "(JJIZIIIDDDDFIIFIZIZZDDDD[FJDDDDJ[FFFIIZDDI)V");
   const auto removed = env->GetMethodID(type, "removed", "([J)V");
   env->DeleteLocalRef(type);
   if (!node || !removed) return PEACH_E_HOST;
@@ -356,28 +371,39 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachVector_raster(
   return rendered ? static_cast<jlong>(revision) : previous;
 }
 
-extern "C" JNIEXPORT jintArray JNICALL Java_dev_peach_core_PeachVector_imageSize(
-    JNIEnv* env, jclass, jlong handle, jint image) {
-  const auto* resource = peach_core_impl::resourceOf(reinterpret_cast<peach_core*>(handle),
-      static_cast<peach_resource>(image));
-  if (!resource || !resource->svg) return nullptr;
-  const jint size[2]{static_cast<jint>(resource->width), static_cast<jint>(resource->height)};
+// an svg parsed off the main thread, until imageReady gives it to its resource
+extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachVector_decodeSvg(
+    JNIEnv* env, jclass, jbyteArray encoded, jstring url) {
+  const auto bytes = env->GetByteArrayElements(encoded, nullptr);
+  if (!bytes) return 0;
+  const char* source = env->GetStringUTFChars(url, nullptr);
+  auto svg = source ? peach_core_impl::decodeSvg(reinterpret_cast<const uint8_t*>(bytes),
+      env->GetArrayLength(encoded), source) : nullptr;
+  if (source) env->ReleaseStringUTFChars(url, source);
+  env->ReleaseByteArrayElements(encoded, bytes, JNI_ABORT);
+  return svg ? reinterpret_cast<jlong>(new std::shared_ptr(std::move(svg))) : 0;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachVector_releaseSvg(JNIEnv*, jclass, jlong handle) {
+  delete reinterpret_cast<std::shared_ptr<peach_paint::SvgImage>*>(handle);
+}
+
+extern "C" JNIEXPORT jintArray JNICALL Java_dev_peach_core_PeachVector_svgSize(JNIEnv* env, jclass, jlong handle) {
+  const auto size = (*reinterpret_cast<std::shared_ptr<peach_paint::SvgImage>*>(handle))->size();
+  const jint values[2]{static_cast<jint>(size.width()), static_cast<jint>(size.height())};
   const auto result = env->NewIntArray(2);
-  if (result) env->SetIntArrayRegion(result, 0, 2, size);
+  if (result) env->SetIntArrayRegion(result, 0, 2, values);
   return result;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachVector_rasterImage(
-    JNIEnv* env, jclass, jlong handle, jint image, jobject bitmap) {
-  const auto* resource = peach_core_impl::resourceOf(reinterpret_cast<peach_core*>(handle),
-      static_cast<peach_resource>(image));
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachVector_rasterSvg(
+    JNIEnv* env, jclass, jlong handle, jobject bitmap) {
+  auto& svg = **reinterpret_cast<std::shared_ptr<peach_paint::SvgImage>*>(handle);
   AndroidBitmapInfo bitmapInfo{};
   void* pixels = nullptr;
-  if (!resource || !resource->svg || !(resource->width > 0) ||
-      AndroidBitmap_getInfo(env, bitmap, &bitmapInfo) != ANDROID_BITMAP_RESULT_SUCCESS ||
+  if (AndroidBitmap_getInfo(env, bitmap, &bitmapInfo) != ANDROID_BITMAP_RESULT_SUCCESS ||
       bitmapInfo.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return JNI_FALSE;
-  const auto raster = resource->svg->raster(SkSize::Make(resource->width, resource->height),
-      bitmapInfo.width / resource->width);
+  const auto raster = svg.raster(svg.size(), bitmapInfo.width / svg.size().width());
   if (!raster || AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS)
     return JNI_FALSE;
   const auto info = SkImageInfo::Make(bitmapInfo.width, bitmapInfo.height, kRGBA_8888_SkColorType,

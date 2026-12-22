@@ -223,15 +223,8 @@ extern "C" const double* peach_portal_plan(int query, int slot, double tree, dou
 
 extern "C" double peach_node_clock(int column, double delta);
 
-static bool opaqueNodeCoversRect(int slot, const peach_damage::Rect& rect, int depth = 0,
-                                 int* portalBudget = nullptr) {
+static bool nodeMayCover(int slot, int depth, bool portal) {
     using namespace peach_paint;
-    if (slot < 0 || (!portalBudget && depth > 5)) return false;
-    if (portalBudget) {
-        if (*portalBudget == 0 || peach_paint::paintNodeSkips(slot) || nativePlacementParent(slot) >= 0)
-            return false;
-        --*portalBudget;
-    }
     const auto& facts = nodeFacts(slot);
     if ((facts.flags & (kNodeHidden | kNodeDetached | kNodePromoted | kNodeLayoutAnimation |
                         kNodeMaskSlot | kNodeViewMask)) ||
@@ -243,41 +236,100 @@ static bool opaqueNodeCoversRect(int slot, const peach_damage::Rect& rect, int d
     if (peach_style_store::transformActive(slot) || (i[kFlags] & (kTransform | kTransformStyle))) {
         // a sheet keeps its slide binding after the card has come to rest.
         constexpr std::array<double, 9> identity{1, 0, 0, 0, 1, 0, 0, 0, 1};
-        if (!portalBudget || !(i[kFlags] & kPresentationLayerTransform) ||
+        if (!portal || !(i[kFlags] & kPresentationLayerTransform) ||
             peach_style_store::transformHasNonTranslate(slot) ||
             !std::equal(identity.begin(), identity.end(), d + kMatrix)) return false;
     }
-    if (d[kOpacity] != 1 || (d[kZoomScale] != 0 && d[kZoomScale] != 1) ||
+    return !(d[kOpacity] != 1 || (d[kZoomScale] != 0 && d[kZoomScale] != 1) ||
         d[kTranslateX] != 0 || d[kTranslateY] != 0 ||
         (depth > 0 && d[kZIndex] < 0) ||
         !peach_style_store::effectRecord(slot).filterOps.empty() ||
-        ((i[kFlags] & kPortalView) && (!portalBudget || depth > 0)) ||
+        ((i[kFlags] & kPortalView) && (!portal || depth > 0)) ||
         (i[kFlags] & (kTransformUnbounded | kHoisted | kStickyHeader | kPresentedBox |
                       kDisplayContents | kSwiftUIOpacity)) ||
         (i[kPaintBits] & (kPaintBlendLayer | kPaintMixBlend | kPaintViewMask |
-                          kPaintMaskSamplesBackdrop | kPaintMaskSeedsBackdrop)))
+                          kPaintMaskSamplesBackdrop | kPaintMaskSeedsBackdrop)));
+}
+
+static bool nodeClips(int slot) {
+    using namespace peach_paint;
+    return (ints(slot)[kFlags] & kOverflowClip) != 0 || (ints(slot)[kPaintBits] & kPaintClip) != 0 ||
+           policyText(policyStyle(slot, "overflow"), "hidden");
+}
+
+static bool nodeRounds(int slot) {
+    const double* d = doubles(slot);
+    return d[kRadii] != 0 || d[kRadii + 1] != 0 || d[kRadii + 2] != 0 || d[kRadii + 3] != 0;
+}
+
+static bool portalCoversRect(int slot, const peach_damage::Rect& rect, int depth, int& budget) {
+    using namespace peach_paint;
+    if (slot < 0 || budget == 0 || peach_paint::paintNodeSkips(slot) || nativePlacementParent(slot) >= 0)
         return false;
+    --budget;
+    if (!nodeMayCover(slot, depth, true)) return false;
     double x = 0, y = 0;
     absolutePosition(slot, true, x, y);
-    const double w = d[kWidth], h = d[kHeight];
-    constexpr double kEps = 1e-3;
+    const double* d = doubles(slot);
     const double inset = std::min({rect.left - x, rect.top - y,
-                                   x + w - rect.right, y + h - rect.bottom});
-    const bool covers = inset >= (portalBudget ? 1.0 : -kEps);
-    if (covers) {
-        SkColor4f fill;
-        if (opaqueBackground(slot, fill, portalBudget ? inset - 1 : 0)) return true;
-    }
-    const bool clips = (i[kFlags] & kOverflowClip) != 0 || (i[kPaintBits] & kPaintClip) != 0 ||
-                       policyText(policyStyle(slot, "overflow"), "hidden");
-    const bool rounded = d[kRadii] != 0 || d[kRadii + 1] != 0 || d[kRadii + 2] != 0 || d[kRadii + 3] != 0;
-    if (clips && (!covers || rounded)) return false;
-    for (int child = i[kFirstChild]; child >= 0; child = ints(child)[kNextSibling]) {
-        if (opaqueNodeCoversRect(child, rect, depth + 1, portalBudget)) return true;
-        if (portalBudget && !*portalBudget) break;
-    }
+                                   x + d[kWidth] - rect.right, y + d[kHeight] - rect.bottom});
+    const bool covers = inset >= 1;
+    SkColor4f fill;
+    if (covers && opaqueBackground(slot, fill, inset - 1)) return true;
+    if (nodeClips(slot) && (!covers || nodeRounds(slot))) return false;
+    for (int child = ints(slot)[kFirstChild]; child >= 0 && budget; child = ints(child)[kNextSibling])
+        if (portalCoversRect(child, rect, depth + 1, budget)) return true;
     return false;
 }
+
+// the opaque areas later siblings paint, collected once for a batch of damage:
+// a map moves hundreds of siblings together, and each asks about all the later ones.
+struct LaterOpaqueAreas {
+    struct Level {
+        size_t from = 0;
+        bool started = false;
+        std::vector<std::pair<size_t, peach_damage::Rect>> areas;
+    };
+    std::unordered_map<int, Level> levels;
+
+    bool cover(int parent, int child, const peach_damage::Rect& rect) {
+        const auto& order = peach_paint::paintOrder(parent);
+        const auto at = std::find(order.begin(), order.end(), child);
+        if (at == order.end()) return false;
+        const size_t after = size_t(at - order.begin()) + 1;
+        auto& level = levels[parent];
+        if (!level.started) { level.started = true; level.from = order.size(); }
+        while (level.from > after) {
+            --level.from;
+            collect(order[level.from], 0, {-INFINITY, -INFINITY, INFINITY, INFINITY, true}, level);
+        }
+        constexpr double kEps = 1e-3;
+        for (const auto& [index, area] : level.areas)
+            if (index >= after && rect.left >= area.left - kEps && rect.top >= area.top - kEps &&
+                rect.right <= area.right + kEps && rect.bottom <= area.bottom + kEps) return true;
+        return false;
+    }
+
+private:
+    static void collect(int slot, int depth, peach_damage::Rect clip, Level& level) {
+        using namespace peach_paint;
+        if (slot < 0 || depth > 5 || !nodeMayCover(slot, depth, false)) return;
+        double x = 0, y = 0;
+        absolutePosition(slot, true, x, y);
+        const double* d = doubles(slot);
+        const auto own = peach_damage::box(std::max(clip.left, x), std::max(clip.top, y),
+            std::min(clip.right, x + d[kWidth]), std::min(clip.bottom, y + d[kHeight]));
+        SkColor4f fill;
+        if (own.right > own.left && own.bottom > own.top && opaqueBackground(slot, fill, 0))
+            level.areas.emplace_back(level.from, own);
+        if (nodeClips(slot)) {
+            if (nodeRounds(slot)) return;
+            clip = own;
+        }
+        for (int child = ints(slot)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling])
+            collect(child, depth + 1, clip, level);
+    }
+};
 
 static bool untransformedAncestorChain(int slot) {
     using namespace peach_paint;
@@ -297,7 +349,7 @@ static bool untransformedAncestorChain(int slot) {
     return true;
 }
 
-static bool occludedByLaterSibling(int target, const peach_damage::Rect& rect) {
+static bool occludedByLaterSibling(int target, const peach_damage::Rect& rect, LaterOpaqueAreas& later) {
     using namespace peach_paint;
     if (target < 0 || !rect.has || !std::isfinite(rect.left) || !std::isfinite(rect.top) ||
         !std::isfinite(rect.right) || !std::isfinite(rect.bottom) ||
@@ -314,23 +366,13 @@ static bool occludedByLaterSibling(int target, const peach_damage::Rect& rect) {
             nativePlacementParent(child) >= 0)
             return false;
         if (!untransformedAncestorChain(parent)) continue;
-        const auto& order = paintOrder(parent);
-        bool after = false;
-        for (int sib : order) {
-            if (sib == child) {
-                after = true;
-                continue;
-            }
-            if (!after) continue;
-            if (opaqueNodeCoversRect(sib, rect))
-                return true;
-        }
+        if (later.cover(parent, child, rect)) return true;
     }
     return false;
 }
 
 static int damageBatch(int op, int batch, int slot, int flags, double left, double top,
-                       double right, double bottom) {
+                       double right, double bottom, LaterOpaqueAreas* shared = nullptr) {
     if (!kClientPaintWalk) return 0;
     static std::unordered_map<int, std::vector<double>> batches;
     static int last = 0;
@@ -353,12 +395,14 @@ static int damageBatch(int op, int batch, int slot, int flags, double left, doub
     } else if (op == 1) {
         const double* out = peach_paint_subtree_damage(slot, flags, int(left));
         const std::vector<double> rows(out + 1, out + 1 + int(out[0]) * 7);
+        LaterOpaqueAreas own;
+        auto& later = shared ? *shared : own;
         for (size_t at = 0; at < rows.size(); at += 7) {
             const double* row = rows.data() + at;
             const int target = int(row[0]);
             const auto rect = row[2] ? peach_damage::box(row[3], row[4], row[5], row[6])
                                      : peach_damage::fullRect();
-            if (row[2] && occludedByLaterSibling(target, rect)) continue;
+            if (row[2] && occludedByLaterSibling(target, rect, later)) continue;
             append(target, int(row[1]), rect);
         }
     } else if (op == 2) {
@@ -395,8 +439,9 @@ int peach_paint_import_damage(int batch, std::vector<int> slots) {
     std::sort(slots.begin(), slots.end());
     slots.erase(std::unique(slots.begin(), slots.end()), slots.end());
     paintStyleInput.assign(slots.begin(), slots.end());
+    LaterOpaqueAreas later;
     for (const int slot : slots)
-        batch = damageBatch(1, batch, slot, 0, slots.size(), 0, 0, 0);
+        batch = damageBatch(1, batch, slot, 0, slots.size(), 0, 0, 0, &later);
     return batch;
 }
 
@@ -437,7 +482,7 @@ bool peach_damage::presentationCovered(int id) {
     if (!plan.overApp || plan.app.size() < 2) return false;
     const int portal = plan.app[plan.app.size() - 2];
     int budget = 64;
-    return peach_portals::overAppPortal(portal) && opaqueNodeCoversRect(portal, a.source, 0, &budget);
+    return peach_portals::overAppPortal(portal) && portalCoversRect(portal, a.source, 0, budget);
 }
 
 peach_damage::Rect peach_damage::lastPaintClip(int id) {

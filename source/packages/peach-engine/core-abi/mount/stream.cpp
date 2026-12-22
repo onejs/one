@@ -68,18 +68,21 @@ bool mountScrollViewport(peach_core* core, int slot, bool projectPeers = false) 
   return css && css->userAxes;
 }
 
-// a drawn viewport holds its whole content in one texture, so a css scroller with nothing
-// to scroll, or with more content than android's default 8192px webgpu texture holds, draws
-// in its ancestor's surface
-bool drawsOwnSurface(peach_core* core, int slot) {
+bool scrollsContent(peach_core* core, int slot) {
   const auto* css = cssScrollFor(core, slot);
   if (!css) return true;
-  constexpr double kMaxTexture = 8192;
   const auto* d = core->table->doubles(slot);
+  return ((css->userAxes & 1) && css->content[0] > d[peach_scene::kWidth]) ||
+      ((css->userAxes & 2) && css->content[1] > d[peach_scene::kHeight]);
+}
+
+// a drawn viewport holds its whole content in one texture, so a css scroller with more content
+// than android's default 8192px webgpu texture holds mounts a view for each child instead
+bool fitsOneTexture(peach_core* core, int slot) {
+  constexpr double kMaxTexture = 8192;
+  const auto* css = cssScrollFor(core, slot);
   const double scale = core->active->device.scale;
-  return (((css->userAxes & 1) && css->content[0] > d[peach_scene::kWidth]) ||
-          ((css->userAxes & 2) && css->content[1] > d[peach_scene::kHeight])) &&
-      css->content[0] * scale <= kMaxTexture && css->content[1] * scale <= kMaxTexture;
+  return !css || (css->content[0] * scale <= kMaxTexture && css->content[1] * scale <= kMaxTexture);
 }
 
 constexpr int kUnplaced = std::numeric_limits<int>::min();
@@ -891,14 +894,14 @@ struct peach_core_impl::LayerStream {
     const bool previous = peer.viewport || peer.reasons;
     const bool mounted = live(core, slot);
     peer.reasons = mounted ? nativeViewReasons(core, slot) : 0;
-    peer.viewport = mounted && mountScrollViewport(core, slot, true) && drawsOwnSurface(core, slot);
+    peer.viewport = mounted && mountScrollViewport(core, slot, true) && scrollsContent(core, slot);
     if (previous != bool(peer.viewport || peer.reasons)) markPeerCount(slot);
   }
   void updatePeer(peach_core* core, int slot) {
     auto& peer = peerStates[slot];
     auto& previous = peer.mounted;
     const uint32_t reasons = peer.reasons;
-    const bool drawsContent = peer.viewport && peer.subtree == 1;
+    const bool drawsContent = peer.viewport && peer.subtree == 1 && fitsOneTexture(core, slot);
     if (!reasons && !drawsContent) {
       if (previous.node) peerChanges.push_back({previous.node, previous.parent, 0});
       previous = {};
@@ -1707,6 +1710,23 @@ bool peach_core_impl::layersDrawsContent(peach_core* core, peach_node node) {
   if (!stream || slot < 0 || size_t(slot) >= stream->peerStates.size()) return false;
   const auto& peer = stream->peerStates[slot].mounted;
   return peer.node == node && peer.draws_content;
+}
+
+int peach_core_impl::hostedCssScrollAxis(peach_core* core, int slot) {
+  if (slot < 0) return -1;
+  const auto* css = cssScrollFor(core, slot);
+  if (!css || !css->userAxes) return -1;
+  const auto* d = core->table->doubles(slot);
+  const bool x = (css->userAxes & 1) && css->content[0] > d[peach_scene::kWidth];
+  const bool y = (css->userAxes & 2) && css->content[1] > d[peach_scene::kHeight];
+  // a box with nothing to scroll yet keeps the view it gets once its content grows
+  return x && y ? 2 : x || css->userAxes == 1 ? 0 : 1;
+}
+
+double peach_core_impl::hostedCssScrollOrigin(peach_core* core, int slot) {
+  const int axis = hostedCssScrollAxis(core, slot);
+  if (axis < 0 || axis == 1 || !rightToLeft(core, slot)) return 0;
+  return std::max(0., cssScrollFor(core, slot)->content[0] - core->table->doubles(slot)[peach_scene::kWidth]);
 }
 
 bool peach_core_impl::layersDrawsNode(peach_core* core, peach_node node) {

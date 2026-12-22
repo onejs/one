@@ -16,9 +16,9 @@ import {
 import {
   androidBunCompiler,
   androidBunCompilerFiles,
-  androidBunNdk,
   restoreAndroidBunEngine,
 } from 'peach-engine/core-abi/android/prepare-bun-engine'
+import { androidBunNdk } from 'peach-engine/core-abi/android/sdk'
 import { compileBunProgram } from 'peach-engine/core-abi/closure/bun-program'
 import { withKernelLock } from '../../../../../scripts/lib/kernel-lock'
 import { writeNativeAssets } from '../../../../one-native-engine/src/nativeAssets'

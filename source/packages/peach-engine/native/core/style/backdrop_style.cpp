@@ -38,7 +38,7 @@ BackdropRecord scratch;
 uint64_t revision = 1;
 
 bool reads(const BackdropRecord& r) {
-  return (r.sigma > 0 && !r.variableMaterial) || r.matrix || r.legacy || r.plus ||
+  return r.sigma > 0 || r.variableMaterial || r.matrix || r.legacy || r.plus ||
          r.warpReadsBackdrop();
 }
 

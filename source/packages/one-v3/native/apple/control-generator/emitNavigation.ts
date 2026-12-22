@@ -281,9 +281,7 @@ private struct OneNativeNavigationStackRoot: View {
     // react content reaches the bottom edge and docks against the keyboard itself, as a
     // react native root does
     .ignoresSafeArea([.container, .keyboard], edges: .bottom)
-    .toolbar {
-      OneNativeToolbarEntries(entries: model.toolbarEntries)
-    }
+    .oneNativeToolbar(model.toolbarEntries)
   }
 }
 
@@ -427,6 +425,29 @@ struct OneNativeToolbarEntries: ToolbarContent {
     if entries.count > 8 { OneNativeToolbarEntryContent(entry: entries[8]) }
     if entries.count > 9 { OneNativeToolbarEntryContent(entry: entries[9]) }
 #endif
+  }
+}
+
+// swiftui attaches a toolbar's keyboard items only to its own text inputs, so inputs
+// inside a toolbar that has them render in swiftui instead of uikit.
+struct OneNativeKeyboardToolbar: UITraitDefinition, UITraitBridgedEnvironmentKey {
+  static let defaultValue = false
+
+  static func read(from traits: UITraitCollection) -> Bool { traits[Self.self] }
+  static func write(to traits: inout UIMutableTraits, value: Bool) { traits[Self.self] = value }
+}
+
+private extension EnvironmentValues {
+  var oneNativeKeyboardToolbar: Bool {
+    get { self[OneNativeKeyboardToolbar.self] }
+    set { self[OneNativeKeyboardToolbar.self] = newValue }
+  }
+}
+
+extension View {
+  func oneNativeToolbar(_ entries: [OneNativeToolbarEntry]) -> some View {
+    toolbar { OneNativeToolbarEntries(entries: entries) }
+      .environment(\\.oneNativeKeyboardToolbar, entries.contains { $0.placement == "keyboard" })
   }
 }
 
@@ -1109,9 +1130,7 @@ private struct NavigationSplitViewColumnContent: View {
       }
     }
     .oneNativeStyle(column.swiftStyle, emit: column.emitSDKEvent)
-    .toolbar {
-      OneNativeToolbarEntries(entries: column.toolbarEntries)
-    }
+    .oneNativeToolbar(column.toolbarEntries)
   }
 }
 

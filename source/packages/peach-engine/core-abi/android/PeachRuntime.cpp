@@ -37,6 +37,7 @@
 #include "../../native/core/style/color_parse.h"
 #include "../../native/scene_table.h"
 #include "../closure/android-text.h"
+#include "../paint/svg_images.h"
 #include "PeachGPU.h"
 #include "PeachJava.h"
 #include <android/hardware_buffer_jni.h>
@@ -326,13 +327,6 @@ struct Runtime {
   std::map<peach_node, SafeArea> safeAreas;
   std::map<peach_node, VirtualView> virtualViews;
   std::set<peach_node> keyboardControllers;
-  struct CoreScrollHold {
-    bool holdX = false;
-    bool holdY = false;
-    double x = 0;
-    double y = 0;
-  };
-  std::map<peach_node, CoreScrollHold> coreScrollHolds;
   std::map<peach_node, ScrollOptions> scrollOptions;
   struct CommitChanges {
     std::map<peach_node, ScrollOptions> scroll;
@@ -998,39 +992,6 @@ struct Runtime {
     for (const auto& info : infos)
       if (info.recognizer == handle) return info.node;
     return 0;
-  }
-
-  void pinCoreScrollHolds() {
-    if (!core || !surface || coreScrollHolds.empty()) return;
-    for (const auto& [target, hold] : coreScrollHolds) {
-      peach_element_geometry geometry{};
-      if (peach_node_read_geometry(core, target, &geometry) != PEACH_OK) continue;
-      const double nextX = hold.holdX ? hold.x : geometry.scroll_left;
-      const double nextY = hold.holdY ? hold.y : geometry.scroll_top;
-      if (nextX != geometry.scroll_left || nextY != geometry.scroll_top)
-        peach_core_scroll_to(core, target, nextX, nextY, false);
-    }
-  }
-
-  void finishCoreScrollHolds() {
-    if (!core || !surface || coreScrollHolds.empty()) {
-      coreScrollHolds.clear();
-      return;
-    }
-    const peach_core_impl::SurfaceScope scope(core, surface);
-    for (const auto& [target, hold] : coreScrollHolds) {
-      if (scope) {
-        const int slot = peach_core_impl::slotOf(core, target);
-        if (slot >= 0) core->active->input->stop_scroll(slot);
-      }
-      peach_element_geometry geometry{};
-      if (peach_node_read_geometry(core, target, &geometry) == PEACH_OK) {
-        peach_core_scroll_to(core, target,
-            hold.holdX ? hold.x : geometry.scroll_left,
-            hold.holdY ? hold.y : geometry.scroll_top, false);
-      }
-    }
-    coreScrollHolds.clear();
   }
 
   JSValueRef call(size_t count, const JSValueRef* args, JSValueRef* error);
@@ -2473,7 +2434,6 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     keyboardControllers.clear();
     for (const auto& entry : scrollOptions) publishScrollOptions(entry.first, nullptr);
     scrollOptions.clear();
-    coreScrollHolds.clear();
     pendingCommitChanges.clear();
     retiredMounts.clear();
     cameraZooms.clear();
@@ -3179,7 +3139,6 @@ host::FrameResult Runtime::mountFrame(double time) {
   }
   updateSafeAreas();
   updateVirtualViews();
-  pinCoreScrollHolds();
   const bool overlayAnimating = env->CallBooleanMethod(activity, finishDisplayFrame, time) == JNI_TRUE;
   const bool worldsAnimating = peach::world::playerFrames(time);
   double next = NAN;
@@ -3473,7 +3432,6 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverTouch
   const auto previous = peach_focus_current(runtime.core, runtime.surface, nullptr);
   peach_mount_input_pointers_in_root(runtime.core, runtime.surface, root, static_cast<peach_pointer_phase>(phase),
       points.data(), points.size(), time);
-  runtime.pinCoreScrollHolds();
   if (previous != peach_focus_current(runtime.core, runtime.surface, nullptr))
     runtime.invoke("peachCommandStateChanged", 0, nullptr);
 }
@@ -3486,65 +3444,6 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_cancelSc
   if (slot < 0) return JNI_FALSE;
   runtime.core->active->input->cancel_scroll_touches(slot, now(nullptr));
   return runtime.core->active->input->has_simultaneous_scroll_recognizer(slot) ? JNI_TRUE : JNI_FALSE;
-}
-
-extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachActivity_findCoreScroll(
-    JNIEnv*, jobject, jlong inputRoot, jlong hostNode, jint axis, jfloat x, jfloat y) {
-  const peach_core_impl::SurfaceScope scope(runtime.core, runtime.surface);
-  if (!scope || (axis != 0 && axis != 1)) return 0;
-  const auto hit = peach_mount_hit_test_in_root(
-      runtime.core, runtime.surface, static_cast<peach_node>(inputRoot), x, y);
-  const int hostSlot = hostNode ? peach_core_impl::slotOf(runtime.core, static_cast<peach_node>(hostNode)) : -1;
-  const uint8_t axisMask = static_cast<uint8_t>(1 << axis);
-  peach_node fallback = 0;
-  for (int slot = peach_core_impl::slotOf(runtime.core, hit); slot >= 0;
-       slot = runtime.core->table->integers(slot)[peach_scene::kParent]) {
-    const auto handle = runtime.core->table->handle(slot);
-    if (runtime.core->table->slot(slot).kind != PEACH_NODE_SCROLL) {
-      if (const auto* css = peach_core_impl::cssScrollFor(runtime.core, slot);
-          css && (css->userAxes & axisMask)) {
-        peach_element_geometry geometry{};
-        if (peach_node_read_geometry(runtime.core, handle, &geometry) == PEACH_OK) {
-          const double max = axis == 0
-              ? geometry.scroll_width - geometry.client_width
-              : geometry.scroll_height - geometry.client_height;
-          if (max > 1.0) return static_cast<jlong>(handle);
-          if (!fallback) fallback = handle;
-        }
-      }
-    }
-    if (hostSlot >= 0 && slot == hostSlot) break;
-  }
-  return static_cast<jlong>(fallback);
-}
-
-extern "C" JNIEXPORT jdoubleArray JNICALL Java_dev_peach_core_PeachActivity_coreScrollOffset(
-    JNIEnv* env, jobject, jlong node) {
-  peach_element_geometry geometry{};
-  if (!runtime.core || peach_node_read_geometry(runtime.core, static_cast<peach_node>(node), &geometry) != PEACH_OK)
-    return nullptr;
-  const jdouble pair[2] = {geometry.scroll_left, geometry.scroll_top};
-  auto result = env->NewDoubleArray(2);
-  if (result) env->SetDoubleArrayRegion(result, 0, 2, pair);
-  return result;
-}
-
-extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_coreScrollHold(
-    JNIEnv*, jobject, jlong node, jboolean holdX, jdouble x, jboolean holdY, jdouble y) {
-  if (!runtime.core || !runtime.surface || (!holdX && !holdY)) return;
-  const auto handle = static_cast<peach_node>(node);
-  runtime.coreScrollHolds[handle] = {holdX != JNI_FALSE, holdY != JNI_FALSE, x, y};
-  runtime.pinCoreScrollHolds();
-}
-
-extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_coreScrollRelease(
-    JNIEnv*, jobject, jlong node) {
-  runtime.coreScrollHolds.erase(static_cast<peach_node>(node));
-}
-
-extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_coreScrollFinishAll(
-    JNIEnv*, jobject) {
-  runtime.finishCoreScrollHolds();
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_dev_peach_core_PeachActivity_hitTestInput(
@@ -3589,8 +3488,16 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_reportScroll
     jdouble vx, jdouble vy, jdouble time) {
   if (!runtime.surface) return;
   const auto handle = static_cast<peach_node>(node);
+  auto source = PEACH_SCROLL_PROGRAMMATIC;
+  {
+    const peach_core_impl::SurfaceScope scope(runtime.core, runtime.surface);
+    const int slot = scope ? peach_core_impl::slotOf(runtime.core, handle) : -1;
+    x -= peach_core_impl::hostedCssScrollOrigin(runtime.core, slot);
+    // a css scroller's view reports only what the reader moved
+    if (peach_core_impl::hostedCssScrollAxis(runtime.core, slot) >= 0) source = PEACH_SCROLL_USER;
+  }
   peach_scroll_report(runtime.core, runtime.surface, handle,
-      static_cast<peach_scroll_phase>(phase), x, y, vx, vy, time, PEACH_SCROLL_PROGRAMMATIC);
+      static_cast<peach_scroll_phase>(phase), x, y, vx, vy, time, source);
   static bool publishingScroll = false;
   if (!publishingScroll && peach_core_impl::valuesObserveScroll(runtime.core, handle)) {
     publishingScroll = true;
@@ -3620,6 +3527,21 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_scrollSeekSt
     JNIEnv* env, jobject activity, jlong node) {
   if (runtime.surface && env->IsSameObject(runtime.activity, activity))
     peach_list_scroll_seek_stop(runtime.core, static_cast<peach_node>(node));
+}
+
+// where css snapping rests a scroll that would stop at `rest`
+extern "C" JNIEXPORT jdouble JNICALL Java_dev_peach_core_PeachActivity_cssScrollRest(
+    JNIEnv*, jobject, jlong node, jboolean horizontal, jdouble rest, jdouble from) {
+  const peach_core_impl::SurfaceScope scope(runtime.core, runtime.surface);
+  const auto handle = static_cast<peach_node>(node);
+  const int slot = scope ? peach_core_impl::slotOf(runtime.core, handle) : -1;
+  if (slot < 0) return rest;
+  const double origin = horizontal ? peach_core_impl::hostedCssScrollOrigin(runtime.core, slot) : 0;
+  const auto* d = runtime.core->table->doubles(slot);
+  double x = horizontal ? rest - origin : d[peach_scene::kScrollX];
+  double y = horizontal ? d[peach_scene::kScrollY] : rest;
+  peach_core_impl::cssScrollTarget(runtime.core, handle, horizontal ? 1 : 2, x, y, from - origin, from);
+  return horizontal ? x + origin : y;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_scrollJoinsEnd(
@@ -3967,9 +3889,13 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_register
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_peach_core_PeachActivity_imageReady(
-    JNIEnv* env, jobject activity, jint image, jint width, jint height, jbyteArray encoded) {
+    JNIEnv* env, jobject activity, jint image, jint width, jint height, jbyteArray encoded, jlong svg) {
+  const std::unique_ptr<std::shared_ptr<peach_paint::SvgImage>> parsed(
+      reinterpret_cast<std::shared_ptr<peach_paint::SvgImage>*>(svg));
   if (!env->IsSameObject(runtime.activity, activity)) return JNI_FALSE;
   const auto resource = static_cast<peach_resource>(image);
+  if (auto* loading = parsed ? peach_core_impl::resourceOf(runtime.core, resource) : nullptr;
+      loading && loading->state == peach_core_impl::Resource::loading) loading->svg = *parsed;
   if (encoded) {
     const auto size = env->GetArrayLength(encoded);
     const auto bytes = env->GetByteArrayElements(encoded, nullptr);

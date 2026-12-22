@@ -9,6 +9,7 @@ import {
   InsideContainer,
   assertOneNativeChildren,
   isElementOf,
+  markGreedyContainer,
 } from './containerChildren.native'
 import { dispatchSDKEvent, swiftStyleNative } from './generated/swiftStyleNative.native'
 import { assertSwiftUIValue } from './generated/swiftui'
@@ -275,3 +276,4 @@ export function NavigationStack({
     </NativeNavigationStack>
   )
 }
+markGreedyContainer(NavigationStack, 'iOS.NavigationStack')

@@ -1230,8 +1230,7 @@ void applyPayload(void* user, int slot, const Payload& payload, const uint8_t* b
 bool inputScrolls(void* user, int slot) {
   auto* core = static_cast<peach_core*>(user);
   if (core->table->slot(slot).kind == PEACH_NODE_SCROLL) return !core->active->hostScroll;
-  if (core->active->hostCssScroll && core->active->device.personality != PEACH_PERSONALITY_ANDROID)
-    return false;
+  if (core->active->hostCssScroll) return false;
   const auto* css = cssScrollFor(core, slot);
   return css && css->userAxes;
 }
@@ -3910,6 +3909,7 @@ class ClosureCssHost final : public ClosureDomHost<CssHost> {
     domListenReact(core_->domListen, slot, state.listen.capture, state.listen.bubble);
     peach::recognizers::domGestures(core_->recognizers, core_->active->recognizers,
                                     *core_->active->input, slot, state.tap, state.hold);
+    core_->active->input->set_owns_tap(slot, state.ownsTap);
     accessibilityApply(core_, slot, state.accessibility.data(), state.accessibility.size());
   }
 

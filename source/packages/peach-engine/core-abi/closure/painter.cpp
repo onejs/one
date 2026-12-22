@@ -2620,11 +2620,16 @@ peach_status painterDecoded(peach_core* core, const Resource& resource, const ui
   installPaintImage(core, resource.id, std::move(image));
   return PEACH_OK;
 }
-peach_status painterEncoded(peach_core* core, Resource& resource, const uint8_t* bytes, size_t length) {
+std::shared_ptr<peach_paint::SvgImage> decodeSvg(const uint8_t* bytes, size_t length, std::string_view url) {
   size_t first = length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf ? 3 : 0;
   while (first < length && (bytes[first] == ' ' || bytes[first] == '\t' ||
       bytes[first] == '\r' || bytes[first] == '\n')) ++first;
-  if (first == length || bytes[first] != '<') {
+  if (first == length || bytes[first] != '<') return {};
+  return ImageSvg::decode(bytes, length, url);
+}
+peach_status painterEncoded(peach_core* core, Resource& resource, const uint8_t* bytes, size_t length) {
+  if (!resource.svg) resource.svg = decodeSvg(bytes, length, resource.url);
+  if (!resource.svg) {
 #if defined(__ANDROID__)
     auto image = SkImages::DeferredFromEncodedData(SkData::MakeWithCopy(bytes, length));
     if (image) {
@@ -2636,15 +2641,9 @@ peach_status painterEncoded(peach_core* core, Resource& resource, const uint8_t*
 #endif
     return PEACH_E_INVALID;
   }
-  auto image = ImageSvg::decode(bytes, length, resource.url);
-  if (!image) return PEACH_E_INVALID;
-  const auto& size = image->intrinsic;
-  const double width = size.width.value_or(size.ratio > 0 && size.height
-      ? *size.height * size.ratio : size.ratio > 0 ? std::min(300.0, 150 * size.ratio) : 300);
-  const double height = size.height.value_or(size.ratio > 0 ? width / size.ratio : 150);
-  resource.width = std::clamp(std::ceil(width), 1.0, 4096.0);
-  resource.height = std::clamp(std::ceil(height), 1.0, 4096.0);
-  resource.svg = std::move(image);
+  const auto size = resource.svg->size();
+  resource.width = size.width();
+  resource.height = size.height();
   return PEACH_OK;
 }
 sk_sp<SkImage> painterSvgRaster(peach_core* core, peach_resource id, SkSize viewport, double scale) {

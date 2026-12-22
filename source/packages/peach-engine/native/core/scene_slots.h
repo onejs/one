@@ -26,6 +26,8 @@ void drainRemoteLiveTextures(double intervalMs);
 inline constexpr peach_surface kSceneSurface = 1;
 peach_core* sceneCore();
 Table& sceneSlots();
+// how far commits that draw nothing moved the wire clock, clocks[2]
+inline double coveredWire = 0;
 // resolves an imported node's style into its lanes as a style import does, with `opacity` in
 // place of the imported opacity when it is finite
 void resolveImportedStyle(int slot, double opacity);

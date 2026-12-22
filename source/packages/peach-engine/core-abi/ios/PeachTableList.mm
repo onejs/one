@@ -1291,7 +1291,10 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
   BOOL flushedRowHeights = NO;
   // a list off screen behind a push diffs its rows too, so the cells it keeps are
   // not all rebuilt as it returns at the start of the pop.
-  const BOOL diffKeys = _hasMountedTable && keysChanged && (_motion.flags || !_table.window);
+  // uikit counts rows lazily, so a table that never laid out its mounted keys counts
+  // the next ones and has nothing to diff from.
+  const BOOL diffKeys = _hasMountedTable && keysChanged && (_motion.flags || !_table.window) &&
+    [_table numberOfRowsInSection:0] == (NSInteger)_mountedKeys.count;
   NSMutableArray<NSIndexPath*>* inserted = diffKeys ? [NSMutableArray array] : nil;
   BOOL removedVisible = NO;
   if (!_hasMountedTable || keysChanged) {

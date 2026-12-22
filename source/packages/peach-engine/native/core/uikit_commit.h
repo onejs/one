@@ -20,9 +20,12 @@ inline bool playbackFrame = false;
 bool isPlaybackMovedNode(peach_node node);
 void forgetPlaybackMovedNode(peach_node node);
 
-// little-endian version, reserved, record count, then 8-byte aligned records
+// little-endian version, flags, record count, then 8-byte aligned records
 // with a kind, payload size and generation-checked node handle
 inline constexpr uint16_t kVersion = 1;
+// a packet holding only the changes of a re-arming timer's playback, which
+// readiness does not wait on, as a playback frame's
+inline constexpr uint16_t kPlaybackPacket = 1;
 inline constexpr uint32_t kHeaderBytes = 8;
 inline constexpr uint32_t kMaxBytes = 64 * 1024 * 1024;
 inline constexpr uint64_t kGuestNode = uint64_t{1} << 63;

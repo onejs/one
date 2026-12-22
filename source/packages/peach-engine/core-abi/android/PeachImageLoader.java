@@ -1,6 +1,7 @@
 package dev.peach.core;
 
 import android.content.Context;
+import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.ImageDecoder;
@@ -70,14 +71,18 @@ final class PeachImageLoader {
   static final class LoadedPicture {
     final Picture picture;
     final byte[] encoded;
+    // an svg android cannot decode, parsed for the core, which owns it once imageReady returns
+    final long svg;
 
-    LoadedPicture(Picture picture, byte[] encoded) {
+    LoadedPicture(Picture picture, byte[] encoded, long svg) {
       this.picture = picture;
+      this.svg = svg;
       this.encoded = picture != null && picture.bitmap == null ? null : encoded;
     }
   }
 
   private final Context context;
+  private final Resources resources;
   private final Listener listener;
   private final Handler main = new Handler(Looper.getMainLooper());
   private final ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -92,6 +97,7 @@ final class PeachImageLoader {
 
   PeachImageLoader(Context context, Listener listener) {
     this.context = context.getApplicationContext();
+    resources = context.getResources();
     this.listener = listener;
   }
 
@@ -106,13 +112,14 @@ final class PeachImageLoader {
     executor.execute(() -> {
       LoadedPicture image;
       try {
-        image = decode(source, new JSONObject(), PeachImageLoader::pictureOrBytes);
+        image = decode(source, new JSONObject(), input -> pictureOrSvg(readAll(input), source));
       } catch (IOException | IllegalArgumentException | SecurityException error) {
         image = null;
       }
       LoadedPicture result = image;
       main.post(() -> {
         if (!closed) loaded.accept(result);
+        else if (result != null && result.svg != 0) PeachVector.releaseSvg(result.svg);
       });
     });
   }
@@ -246,16 +253,23 @@ final class PeachImageLoader {
 
   private static LoadedPicture picture(byte[] encoded) throws IOException {
     ImageDecoder.Source source = ImageDecoder.createSource(ByteBuffer.wrap(encoded));
-    return new LoadedPicture(new Picture(ImageDecoder.decodeDrawable(source), source, encoded.length), encoded);
+    return new LoadedPicture(new Picture(ImageDecoder.decodeDrawable(source), source, encoded.length), encoded, 0);
   }
 
-  // what android cannot decode, such as an svg, goes to the core as its bytes
-  private static LoadedPicture pictureOrBytes(InputStream input) throws IOException {
-    byte[] encoded = readAll(input);
+  // the core parses and draws what android cannot decode, an svg
+  private LoadedPicture pictureOrSvg(byte[] encoded, String source) throws IOException {
     try {
       return picture(encoded);
     } catch (ImageDecoder.DecodeException undecodable) {
-      return new LoadedPicture(null, encoded);
+      long svg = PeachVector.decodeSvg(encoded, source);
+      if (svg == 0) return new LoadedPicture(null, encoded, 0);
+      int[] size = PeachVector.svgSize(svg);
+      float density = resources.getDisplayMetrics().density;
+      Bitmap bitmap = Bitmap.createBitmap(Math.max(1, Math.round(size[0] * density)),
+          Math.max(1, Math.round(size[1] * density)), Bitmap.Config.ARGB_8888);
+      boolean drawn = PeachVector.rasterSvg(svg, bitmap);
+      return new LoadedPicture(drawn ? new Picture(new BitmapDrawable(resources, bitmap), null, 0) : null,
+          encoded, svg);
     }
   }
 

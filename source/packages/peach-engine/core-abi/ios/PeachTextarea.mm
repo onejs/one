@@ -662,8 +662,21 @@ static void PeachRecycleTextareaView(PeachTextareaView* view) {
     return;
   }
   _focusOnAttach = NO;
-  if (_focused && !_editor.isFirstResponder) [_editor becomeFirstResponder];
+  if (_focused && !_editor.isFirstResponder) {
+    // uikit's own tap focuses the editor and places the caret, and focusing first cancels it.
+    for (UIGestureRecognizer* gesture in _editor.gestureRecognizers)
+      if (gesture.numberOfTouches) return [self focusAfterTouch];
+    [_editor becomeFirstResponder];
+  }
   if (!_focused && _editor.isFirstResponder) [_editor resignFirstResponder];
+}
+
+- (void)focusAfterTouch {
+  __weak PeachTextarea* weak = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    PeachTextarea* owner = weak;
+    if (owner && owner->_focused && !owner->_editor.isFirstResponder) [owner->_editor becomeFirstResponder];
+  });
 }
 
 - (void)applyFocusAfterAttachment {

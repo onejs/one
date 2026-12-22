@@ -283,6 +283,11 @@ bool PointerArena::simultaneous_with_scroll(int tag, int scroll_slot) const {
   }
   return false;
 }
+bool PointerArena::owns_pan(uint32_t pointer, uint8_t direction) const {
+  return has_active_drag(pointer) || std::ranges::any_of(contacts_, [&](const Contact& contact) {
+    return contact.id == pointer && !(contact.touch_action & direction);
+  });
+}
 bool PointerArena::has_simultaneous_scroll_recognizer(int slot) const {
   return std::ranges::any_of(contacts_, [&](const Contact& contact) {
     if (slot >= 0 && std::ranges::find(contact.path, slot) == contact.path.end()) return false;
@@ -359,6 +364,7 @@ void PointerArena::stop_scroll(int slot) {
 }
 
 void PointerArena::retire(int slot) {
+  set_owns_tap(slot, false);
   if (slot == advancing_timed_slot_) advancing_timed_interrupted_ = true;
   if (!pending_content_offsets_.empty()) pending_content_offsets_.erase(slot);
   if (!nested_.empty()) stop_nested(slot);
@@ -819,11 +825,13 @@ void PointerArena::publish_nested(NestedScroll& nested, double time) {
 
 std::vector<int> PointerArena::recognizers_on(const std::vector<int>& path, bool hover) const {
   std::vector<int> tags;
+  const bool own_tap = !own_taps_.empty() && !path.empty() && own_taps_.contains(path.front());
   for (const int slot : path)
     if (const auto found = attached_.find(slot); found != attached_.end())
       for (const int tag : found->second) {
         const gesture::Config* c = recognizers_.config(tag);
-        if (c && (c->kind == gesture::Kind::kHover) == hover) tags.push_back(tag);
+        if (c && (c->kind == gesture::Kind::kHover) == hover && !(own_tap && c->kind == gesture::Kind::kTap))
+          tags.push_back(tag);
       }
   return tags;
 }

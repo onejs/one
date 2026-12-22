@@ -32,183 +32,142 @@ export const glassEffectShapes = [
 export type GlassEffectShape = (typeof glassEffectShapes)[number]
 export const materials = ['ultraThin', 'thin', 'regular', 'thick', 'ultraThick'] as const
 export type Material = (typeof materials)[number]
-export const sdkAccentColorValues = [
-  'accentColor',
-  'red',
-  'orange',
-  'yellow',
-  'green',
-  'mint',
-  'teal',
-  'cyan',
-  'blue',
-  'indigo',
-  'purple',
-  'pink',
-  'brown',
-  'white',
-  'gray',
-  'black',
-  'clear',
-  'primary',
-  'secondary',
-] as const
-export type SDKAccentColor = (typeof sdkAccentColorValues)[number]
-export const sdkAccessibilityActivationPointWithUnitPointValues = [
-  'zero',
-  'center',
-  'leading',
-  'trailing',
-  'top',
-  'bottom',
-  'topLeading',
-  'topTrailing',
-  'bottomLeading',
-  'bottomTrailing',
-] as const
+export type SDKAccentColor =
+  | 'accentColor'
+  | 'red'
+  | 'orange'
+  | 'yellow'
+  | 'green'
+  | 'mint'
+  | 'teal'
+  | 'cyan'
+  | 'blue'
+  | 'indigo'
+  | 'purple'
+  | 'pink'
+  | 'brown'
+  | 'white'
+  | 'gray'
+  | 'black'
+  | 'clear'
+  | 'primary'
+  | 'secondary'
 export type SDKAccessibilityActivationPointWithUnitPoint =
-  (typeof sdkAccessibilityActivationPointWithUnitPointValues)[number]
-export const sdkAccessibilityAddTraitsValues = [
-  'isButton',
-  'isHeader',
-  'isSelected',
-  'isLink',
-  'isSearchField',
-  'isImage',
-  'playsSound',
-  'isKeyboardKey',
-  'isStaticText',
-  'isSummaryElement',
-  'updatesFrequently',
-  'startsMediaSession',
-  'allowsDirectInteraction',
-  'causesPageTurn',
-  'isModal',
-  'isToggle',
-  'isTabBar',
-] as const
-export type SDKAccessibilityAddTraits = (typeof sdkAccessibilityAddTraitsValues)[number]
-export const sdkAccessibilityAdjustableActionValues = ['increment', 'decrement'] as const
-export type SDKAccessibilityAdjustableAction =
-  (typeof sdkAccessibilityAdjustableActionValues)[number]
-export const sdkAccessibilityElementValues = ['ignore', 'contain', 'combine'] as const
-export type SDKAccessibilityElement = (typeof sdkAccessibilityElementValues)[number]
-export const sdkAccessibilityHeadingValues = [
-  'unspecified',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-] as const
-export type SDKAccessibilityHeading = (typeof sdkAccessibilityHeadingValues)[number]
-export const sdkAccessibilityRemoveTraitsValues = [
-  'isButton',
-  'isHeader',
-  'isSelected',
-  'isLink',
-  'isSearchField',
-  'isImage',
-  'playsSound',
-  'isKeyboardKey',
-  'isStaticText',
-  'isSummaryElement',
-  'updatesFrequently',
-  'startsMediaSession',
-  'allowsDirectInteraction',
-  'causesPageTurn',
-  'isModal',
-  'isToggle',
-  'isTabBar',
-] as const
+  | 'zero'
+  | 'center'
+  | 'leading'
+  | 'trailing'
+  | 'top'
+  | 'bottom'
+  | 'topLeading'
+  | 'topTrailing'
+  | 'bottomLeading'
+  | 'bottomTrailing'
+export type SDKAccessibilityAddTraits =
+  | 'isButton'
+  | 'isHeader'
+  | 'isSelected'
+  | 'isLink'
+  | 'isSearchField'
+  | 'isImage'
+  | 'playsSound'
+  | 'isKeyboardKey'
+  | 'isStaticText'
+  | 'isSummaryElement'
+  | 'updatesFrequently'
+  | 'startsMediaSession'
+  | 'allowsDirectInteraction'
+  | 'causesPageTurn'
+  | 'isModal'
+  | 'isToggle'
+  | 'isTabBar'
+export type SDKAccessibilityAdjustableAction = 'increment' | 'decrement'
+export type SDKAccessibilityElement = 'ignore' | 'contain' | 'combine'
+export type SDKAccessibilityHeading =
+  | 'unspecified'
+  | 'h1'
+  | 'h2'
+  | 'h3'
+  | 'h4'
+  | 'h5'
+  | 'h6'
 export type SDKAccessibilityRemoveTraits =
-  (typeof sdkAccessibilityRemoveTraitsValues)[number]
-export const sdkAccessibilityScrollActionValues = [
-  'top',
-  'leading',
-  'bottom',
-  'trailing',
-] as const
-export type SDKAccessibilityScrollAction =
-  (typeof sdkAccessibilityScrollActionValues)[number]
-export const sdkAccessibilityTextContentTypeValues = [
-  'plain',
-  'console',
-  'fileSystem',
-  'messaging',
-  'narrative',
-  'sourceCode',
-  'spreadsheet',
-  'wordProcessing',
-] as const
+  | 'isButton'
+  | 'isHeader'
+  | 'isSelected'
+  | 'isLink'
+  | 'isSearchField'
+  | 'isImage'
+  | 'playsSound'
+  | 'isKeyboardKey'
+  | 'isStaticText'
+  | 'isSummaryElement'
+  | 'updatesFrequently'
+  | 'startsMediaSession'
+  | 'allowsDirectInteraction'
+  | 'causesPageTurn'
+  | 'isModal'
+  | 'isToggle'
+  | 'isTabBar'
+export type SDKAccessibilityScrollAction = 'top' | 'leading' | 'bottom' | 'trailing'
 export type SDKAccessibilityTextContentType =
-  (typeof sdkAccessibilityTextContentTypeValues)[number]
-export const sdkAccessibilityWithActivationPointValues = [
-  'zero',
-  'center',
-  'leading',
-  'trailing',
-  'top',
-  'bottom',
-  'topLeading',
-  'topTrailing',
-  'bottomLeading',
-  'bottomTrailing',
-] as const
+  | 'plain'
+  | 'console'
+  | 'fileSystem'
+  | 'messaging'
+  | 'narrative'
+  | 'sourceCode'
+  | 'spreadsheet'
+  | 'wordProcessing'
 export type SDKAccessibilityWithActivationPoint =
-  (typeof sdkAccessibilityWithActivationPointValues)[number]
-export const sdkAccessibilityWithAddTraitsValues = [
-  'isButton',
-  'isHeader',
-  'isSelected',
-  'isLink',
-  'isSearchField',
-  'isImage',
-  'playsSound',
-  'isKeyboardKey',
-  'isStaticText',
-  'isSummaryElement',
-  'updatesFrequently',
-  'startsMediaSession',
-  'allowsDirectInteraction',
-  'causesPageTurn',
-  'isModal',
-  'isToggle',
-  'isTabBar',
-] as const
+  | 'zero'
+  | 'center'
+  | 'leading'
+  | 'trailing'
+  | 'top'
+  | 'bottom'
+  | 'topLeading'
+  | 'topTrailing'
+  | 'bottomLeading'
+  | 'bottomTrailing'
 export type SDKAccessibilityWithAddTraits =
-  (typeof sdkAccessibilityWithAddTraitsValues)[number]
-export const sdkAccessibilityWithRemoveTraitsValues = [
-  'isButton',
-  'isHeader',
-  'isSelected',
-  'isLink',
-  'isSearchField',
-  'isImage',
-  'playsSound',
-  'isKeyboardKey',
-  'isStaticText',
-  'isSummaryElement',
-  'updatesFrequently',
-  'startsMediaSession',
-  'allowsDirectInteraction',
-  'causesPageTurn',
-  'isModal',
-  'isToggle',
-  'isTabBar',
-] as const
+  | 'isButton'
+  | 'isHeader'
+  | 'isSelected'
+  | 'isLink'
+  | 'isSearchField'
+  | 'isImage'
+  | 'playsSound'
+  | 'isKeyboardKey'
+  | 'isStaticText'
+  | 'isSummaryElement'
+  | 'updatesFrequently'
+  | 'startsMediaSession'
+  | 'allowsDirectInteraction'
+  | 'causesPageTurn'
+  | 'isModal'
+  | 'isToggle'
+  | 'isTabBar'
 export type SDKAccessibilityWithRemoveTraits =
-  (typeof sdkAccessibilityWithRemoveTraitsValues)[number]
-export const sdkAddPassToWalletButtonStyleValues = ['black', 'blackOutline'] as const
-export type SDKAddPassToWalletButtonStyle =
-  (typeof sdkAddPassToWalletButtonStyleValues)[number]
-export const sdkAllowedDynamicRangeValues = [
-  'standard',
-  'constrainedHigh',
-  'high',
-] as const
-export type SDKAllowedDynamicRange = (typeof sdkAllowedDynamicRangeValues)[number]
+  | 'isButton'
+  | 'isHeader'
+  | 'isSelected'
+  | 'isLink'
+  | 'isSearchField'
+  | 'isImage'
+  | 'playsSound'
+  | 'isKeyboardKey'
+  | 'isStaticText'
+  | 'isSummaryElement'
+  | 'updatesFrequently'
+  | 'startsMediaSession'
+  | 'allowsDirectInteraction'
+  | 'causesPageTurn'
+  | 'isModal'
+  | 'isToggle'
+  | 'isTabBar'
+export type SDKAddPassToWalletButtonStyle = 'black' | 'blackOutline'
+export type SDKAllowedDynamicRange = 'standard' | 'constrainedHigh' | 'high'
 export const sdkAnimationValues = [
   'default',
   'interpolatingSpring',
@@ -223,1477 +182,853 @@ export const sdkAnimationValues = [
   'linear',
 ] as const
 export type SDKAnimation = (typeof sdkAnimationValues)[number]
-export const sdkAsyncImageURLSessionValues = ['shared'] as const
-export type SDKAsyncImageURLSession = (typeof sdkAsyncImageURLSessionValues)[number]
-export const sdkAutocapitalizationValues = [
-  'allCharacters',
-  'none',
-  'sentences',
-  'words',
-] as const
-export type SDKAutocapitalization = (typeof sdkAutocapitalizationValues)[number]
-export const sdkBackgroundStyleValues = [
-  'placeholder',
-  'link',
-  'selection',
-  'windowBackground',
-  'fill',
-  'regularMaterial',
-  'thickMaterial',
-  'thinMaterial',
-  'ultraThinMaterial',
-  'ultraThickMaterial',
-  'bar',
-  'primary',
-  'secondary',
-  'tertiary',
-  'quaternary',
-  'quinary',
-  'red',
-  'orange',
-  'yellow',
-  'green',
-  'mint',
-  'teal',
-  'cyan',
-  'blue',
-  'indigo',
-  'purple',
-  'pink',
-  'brown',
-  'white',
-  'gray',
-  'black',
-  'clear',
-  'separator',
-  'background',
-  'foreground',
-  'tint',
-] as const
-export type SDKBackgroundStyle = (typeof sdkBackgroundStyleValues)[number]
-export const sdkBadgeProminenceValues = ['decreased', 'standard', 'increased'] as const
-export type SDKBadgeProminence = (typeof sdkBadgeProminenceValues)[number]
-export const sdkBlendModeValues = [
-  'normal',
-  'multiply',
-  'screen',
-  'overlay',
-  'darken',
-  'lighten',
-  'colorDodge',
-  'colorBurn',
-  'softLight',
-  'hardLight',
-  'difference',
-  'exclusion',
-  'hue',
-  'saturation',
-  'color',
-  'luminosity',
-  'sourceAtop',
-  'destinationOver',
-  'destinationOut',
-  'plusDarker',
-  'plusLighter',
-] as const
-export type SDKBlendMode = (typeof sdkBlendModeValues)[number]
-export const sdkButtonBorderShapeValues = [
-  'automatic',
-  'capsule',
-  'roundedRectangle',
-  'circle',
-] as const
-export type SDKButtonBorderShape = (typeof sdkButtonBorderShapeValues)[number]
-export const sdkButtonRepeatBehaviorValues = ['automatic', 'enabled', 'disabled'] as const
-export type SDKButtonRepeatBehavior = (typeof sdkButtonRepeatBehaviorValues)[number]
-export const sdkButtonSizingValues = ['automatic', 'flexible', 'fitted'] as const
-export type SDKButtonSizing = (typeof sdkButtonSizingValues)[number]
-export const sdkButtonStyleValues = [
-  'automatic',
-  'glass',
-  'borderless',
-  'glassProminent',
-  'plain',
-  'bordered',
-  'borderedProminent',
-] as const
-export type SDKButtonStyle = (typeof sdkButtonStyleValues)[number]
-export const sdkClipShapeValues = [
-  'buttonBorder',
-  'rect',
-  'capsule',
-  'ellipse',
-  'circle',
-  'containerRelative',
-  'textInputBorder',
-] as const
-export type SDKClipShape = (typeof sdkClipShapeValues)[number]
-export const sdkColorMultiplyValues = [
-  'accentColor',
-  'red',
-  'orange',
-  'yellow',
-  'green',
-  'mint',
-  'teal',
-  'cyan',
-  'blue',
-  'indigo',
-  'purple',
-  'pink',
-  'brown',
-  'white',
-  'gray',
-  'black',
-  'clear',
-  'primary',
-  'secondary',
-] as const
-export type SDKColorMultiply = (typeof sdkColorMultiplyValues)[number]
-export const sdkColorSchemeValues = ['light', 'dark'] as const
-export type SDKColorScheme = (typeof sdkColorSchemeValues)[number]
-export const sdkContainerShapeValues = [
-  'buttonBorder',
-  'rect',
-  'capsule',
-  'ellipse',
-  'circle',
-  'containerRelative',
-  'textInputBorder',
-] as const
-export type SDKContainerShape = (typeof sdkContainerShapeValues)[number]
-export const sdkContentShapeValues = [
-  'buttonBorder',
-  'rect',
-  'capsule',
-  'ellipse',
-  'circle',
-  'containerRelative',
-  'textInputBorder',
-] as const
-export type SDKContentShape = (typeof sdkContentShapeValues)[number]
-export const sdkContentTransitionValues = [
-  'symbolEffect',
-  'identity',
-  'opacity',
-  'interpolate',
-] as const
-export type SDKContentTransition = (typeof sdkContentTransitionValues)[number]
-export const sdkControlGroupStyleValues = [
-  'palette',
-  'automatic',
-  'navigation',
-  'menu',
-  'compactMenu',
-] as const
-export type SDKControlGroupStyle = (typeof sdkControlGroupStyleValues)[number]
-export const sdkControlSizeValues = [
-  'mini',
-  'small',
-  'regular',
-  'large',
-  'extraLarge',
-] as const
-export type SDKControlSize = (typeof sdkControlSizeValues)[number]
-export const sdkDatePickerStyleValues = [
-  'wheel',
-  'automatic',
-  'graphical',
-  'compact',
-] as const
-export type SDKDatePickerStyle = (typeof sdkDatePickerStyleValues)[number]
-export const sdkDefaultAdaptableTabBarPlacementValues = [
-  'automatic',
-  'tabBar',
-  'sidebar',
-] as const
-export type SDKDefaultAdaptableTabBarPlacement =
-  (typeof sdkDefaultAdaptableTabBarPlacementValues)[number]
-export const sdkDefaultAppStorageValues = ['standard'] as const
-export type SDKDefaultAppStorage = (typeof sdkDefaultAppStorageValues)[number]
-export const sdkDefaultHoverEffectValues = ['automatic', 'highlight', 'lift'] as const
-export type SDKDefaultHoverEffect = (typeof sdkDefaultHoverEffectValues)[number]
-export const sdkDefaultScrollAnchorWithOptionalUnitPointValues = [
-  'zero',
-  'center',
-  'leading',
-  'trailing',
-  'top',
-  'bottom',
-  'topLeading',
-  'topTrailing',
-  'bottomLeading',
-  'bottomTrailing',
-] as const
+export type SDKAsyncImageURLSession = 'shared'
+export type SDKAutocapitalization = 'allCharacters' | 'none' | 'sentences' | 'words'
+export type SDKBackgroundStyle =
+  | 'placeholder'
+  | 'link'
+  | 'selection'
+  | 'windowBackground'
+  | 'fill'
+  | 'regularMaterial'
+  | 'thickMaterial'
+  | 'thinMaterial'
+  | 'ultraThinMaterial'
+  | 'ultraThickMaterial'
+  | 'bar'
+  | 'primary'
+  | 'secondary'
+  | 'tertiary'
+  | 'quaternary'
+  | 'quinary'
+  | 'red'
+  | 'orange'
+  | 'yellow'
+  | 'green'
+  | 'mint'
+  | 'teal'
+  | 'cyan'
+  | 'blue'
+  | 'indigo'
+  | 'purple'
+  | 'pink'
+  | 'brown'
+  | 'white'
+  | 'gray'
+  | 'black'
+  | 'clear'
+  | 'separator'
+  | 'background'
+  | 'foreground'
+  | 'tint'
+export type SDKBadgeProminence = 'decreased' | 'standard' | 'increased'
+export type SDKBlendMode =
+  | 'normal'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'darken'
+  | 'lighten'
+  | 'colorDodge'
+  | 'colorBurn'
+  | 'softLight'
+  | 'hardLight'
+  | 'difference'
+  | 'exclusion'
+  | 'hue'
+  | 'saturation'
+  | 'color'
+  | 'luminosity'
+  | 'sourceAtop'
+  | 'destinationOver'
+  | 'destinationOut'
+  | 'plusDarker'
+  | 'plusLighter'
+export type SDKButtonBorderShape = 'automatic' | 'capsule' | 'roundedRectangle' | 'circle'
+export type SDKButtonRepeatBehavior = 'automatic' | 'enabled' | 'disabled'
+export type SDKButtonSizing = 'automatic' | 'flexible' | 'fitted'
+export type SDKButtonStyle =
+  | 'automatic'
+  | 'glass'
+  | 'borderless'
+  | 'glassProminent'
+  | 'plain'
+  | 'bordered'
+  | 'borderedProminent'
+export type SDKClipShape =
+  | 'buttonBorder'
+  | 'rect'
+  | 'capsule'
+  | 'ellipse'
+  | 'circle'
+  | 'containerRelative'
+  | 'textInputBorder'
+export type SDKColorMultiply =
+  | 'accentColor'
+  | 'red'
+  | 'orange'
+  | 'yellow'
+  | 'green'
+  | 'mint'
+  | 'teal'
+  | 'cyan'
+  | 'blue'
+  | 'indigo'
+  | 'purple'
+  | 'pink'
+  | 'brown'
+  | 'white'
+  | 'gray'
+  | 'black'
+  | 'clear'
+  | 'primary'
+  | 'secondary'
+export type SDKColorScheme = 'light' | 'dark'
+export type SDKContainerShape =
+  | 'buttonBorder'
+  | 'rect'
+  | 'capsule'
+  | 'ellipse'
+  | 'circle'
+  | 'containerRelative'
+  | 'textInputBorder'
+export type SDKContentShape =
+  | 'buttonBorder'
+  | 'rect'
+  | 'capsule'
+  | 'ellipse'
+  | 'circle'
+  | 'containerRelative'
+  | 'textInputBorder'
+export type SDKContentTransition = 'symbolEffect' | 'identity' | 'opacity' | 'interpolate'
+export type SDKControlGroupStyle =
+  | 'palette'
+  | 'automatic'
+  | 'navigation'
+  | 'menu'
+  | 'compactMenu'
+export type SDKControlSize = 'mini' | 'small' | 'regular' | 'large' | 'extraLarge'
+export type SDKDatePickerStyle = 'wheel' | 'automatic' | 'graphical' | 'compact'
+export type SDKDefaultAdaptableTabBarPlacement = 'automatic' | 'tabBar' | 'sidebar'
+export type SDKDefaultAppStorage = 'standard'
+export type SDKDefaultHoverEffect = 'automatic' | 'highlight' | 'lift'
 export type SDKDefaultScrollAnchorWithOptionalUnitPoint =
-  (typeof sdkDefaultScrollAnchorWithOptionalUnitPointValues)[number]
-export const sdkDefaultTabBarPlacementValues = ['automatic', 'tabBar', 'sidebar'] as const
-export type SDKDefaultTabBarPlacement = (typeof sdkDefaultTabBarPlacementValues)[number]
-export const sdkDefersSystemGesturesValues = [
-  'top',
-  'leading',
-  'bottom',
-  'trailing',
-  'all',
-  'horizontal',
-  'vertical',
-] as const
-export type SDKDefersSystemGestures = (typeof sdkDefersSystemGesturesValues)[number]
-export const sdkDisclosureGroupStyleValues = ['automatic'] as const
-export type SDKDisclosureGroupStyle = (typeof sdkDisclosureGroupStyleValues)[number]
-export const sdkDropConfigurationValues = ['cancel', 'forbidden', 'copy', 'move'] as const
-export type SDKDropConfiguration = (typeof sdkDropConfigurationValues)[number]
-export const sdkDynamicTypeSizeValues = [
-  'xSmall',
-  'small',
-  'medium',
-  'large',
-  'xLarge',
-  'xxLarge',
-  'xxxLarge',
-  'accessibility1',
-  'accessibility2',
-  'accessibility3',
-  'accessibility4',
-  'accessibility5',
-] as const
-export type SDKDynamicTypeSize = (typeof sdkDynamicTypeSizeValues)[number]
-export const sdkEdgesIgnoringSafeAreaValues = [
-  'top',
-  'leading',
-  'bottom',
-  'trailing',
-  'all',
-  'horizontal',
-  'vertical',
-] as const
-export type SDKEdgesIgnoringSafeArea = (typeof sdkEdgesIgnoringSafeAreaValues)[number]
-export const sdkEnvironmentAllowedDynamicRangeValues = [
-  'standard',
-  'constrainedHigh',
-  'high',
-] as const
-export type SDKEnvironmentAllowedDynamicRange =
-  (typeof sdkEnvironmentAllowedDynamicRangeValues)[number]
-export const sdkEnvironmentBackgroundMaterialValues = [
-  'regular',
-  'thick',
-  'thin',
-  'ultraThin',
-  'ultraThick',
-  'bar',
-] as const
+  | 'zero'
+  | 'center'
+  | 'leading'
+  | 'trailing'
+  | 'top'
+  | 'bottom'
+  | 'topLeading'
+  | 'topTrailing'
+  | 'bottomLeading'
+  | 'bottomTrailing'
+export type SDKDefaultTabBarPlacement = 'automatic' | 'tabBar' | 'sidebar'
+export type SDKDefersSystemGestures =
+  | 'top'
+  | 'leading'
+  | 'bottom'
+  | 'trailing'
+  | 'all'
+  | 'horizontal'
+  | 'vertical'
+export type SDKDisclosureGroupStyle = 'automatic'
+export type SDKDropConfiguration = 'cancel' | 'forbidden' | 'copy' | 'move'
+export type SDKDynamicTypeSize =
+  | 'xSmall'
+  | 'small'
+  | 'medium'
+  | 'large'
+  | 'xLarge'
+  | 'xxLarge'
+  | 'xxxLarge'
+  | 'accessibility1'
+  | 'accessibility2'
+  | 'accessibility3'
+  | 'accessibility4'
+  | 'accessibility5'
+export type SDKEdgesIgnoringSafeArea =
+  | 'top'
+  | 'leading'
+  | 'bottom'
+  | 'trailing'
+  | 'all'
+  | 'horizontal'
+  | 'vertical'
+export type SDKEnvironmentAllowedDynamicRange = 'standard' | 'constrainedHigh' | 'high'
 export type SDKEnvironmentBackgroundMaterial =
-  (typeof sdkEnvironmentBackgroundMaterialValues)[number]
-export const sdkEnvironmentBackgroundProminenceValues = ['standard', 'increased'] as const
-export type SDKEnvironmentBackgroundProminence =
-  (typeof sdkEnvironmentBackgroundProminenceValues)[number]
-export const sdkEnvironmentBadgeProminenceValues = [
-  'decreased',
-  'standard',
-  'increased',
-] as const
-export type SDKEnvironmentBadgeProminence =
-  (typeof sdkEnvironmentBadgeProminenceValues)[number]
-export const sdkEnvironmentCalendarValues = ['autoupdatingCurrent', 'current'] as const
-export type SDKEnvironmentCalendar = (typeof sdkEnvironmentCalendarValues)[number]
-export const sdkEnvironmentColorSchemeValues = ['light', 'dark'] as const
-export type SDKEnvironmentColorScheme = (typeof sdkEnvironmentColorSchemeValues)[number]
-export const sdkEnvironmentContentTransitionValues = [
-  'symbolEffect',
-  'identity',
-  'opacity',
-  'interpolate',
-] as const
+  | 'regular'
+  | 'thick'
+  | 'thin'
+  | 'ultraThin'
+  | 'ultraThick'
+  | 'bar'
+export type SDKEnvironmentBackgroundProminence = 'standard' | 'increased'
+export type SDKEnvironmentBadgeProminence = 'decreased' | 'standard' | 'increased'
+export type SDKEnvironmentCalendar = 'autoupdatingCurrent' | 'current'
+export type SDKEnvironmentColorScheme = 'light' | 'dark'
 export type SDKEnvironmentContentTransition =
-  (typeof sdkEnvironmentContentTransitionValues)[number]
-export const sdkEnvironmentControlSizeValues = [
-  'mini',
-  'small',
-  'regular',
-  'large',
-  'extraLarge',
-] as const
-export type SDKEnvironmentControlSize = (typeof sdkEnvironmentControlSizeValues)[number]
-export const sdkEnvironmentDynamicTypeSizeValues = [
-  'xSmall',
-  'small',
-  'medium',
-  'large',
-  'xLarge',
-  'xxLarge',
-  'xxxLarge',
-  'accessibility1',
-  'accessibility2',
-  'accessibility3',
-  'accessibility4',
-  'accessibility5',
-] as const
+  | 'symbolEffect'
+  | 'identity'
+  | 'opacity'
+  | 'interpolate'
+export type SDKEnvironmentControlSize =
+  | 'mini'
+  | 'small'
+  | 'regular'
+  | 'large'
+  | 'extraLarge'
 export type SDKEnvironmentDynamicTypeSize =
-  (typeof sdkEnvironmentDynamicTypeSizeValues)[number]
-export const sdkEnvironmentFontValues = [
-  'largeTitle',
-  'title',
-  'title2',
-  'title3',
-  'headline',
-  'subheadline',
-  'body',
-  'callout',
-  'footnote',
-  'caption',
-  'caption2',
-  'default',
-] as const
-export type SDKEnvironmentFont = (typeof sdkEnvironmentFontValues)[number]
-export const sdkEnvironmentHeaderProminenceValues = ['standard', 'increased'] as const
-export type SDKEnvironmentHeaderProminence =
-  (typeof sdkEnvironmentHeaderProminenceValues)[number]
-export const sdkEnvironmentHorizontalScrollBounceBehaviorValues = [
-  'automatic',
-  'always',
-  'basedOnSize',
-] as const
+  | 'xSmall'
+  | 'small'
+  | 'medium'
+  | 'large'
+  | 'xLarge'
+  | 'xxLarge'
+  | 'xxxLarge'
+  | 'accessibility1'
+  | 'accessibility2'
+  | 'accessibility3'
+  | 'accessibility4'
+  | 'accessibility5'
+export type SDKEnvironmentFont =
+  | 'largeTitle'
+  | 'title'
+  | 'title2'
+  | 'title3'
+  | 'headline'
+  | 'subheadline'
+  | 'body'
+  | 'callout'
+  | 'footnote'
+  | 'caption'
+  | 'caption2'
+  | 'default'
+export type SDKEnvironmentHeaderProminence = 'standard' | 'increased'
 export type SDKEnvironmentHorizontalScrollBounceBehavior =
-  (typeof sdkEnvironmentHorizontalScrollBounceBehaviorValues)[number]
-export const sdkEnvironmentHorizontalScrollIndicatorVisibilityValues = [
-  'automatic',
-  'visible',
-  'hidden',
-  'never',
-] as const
+  | 'automatic'
+  | 'always'
+  | 'basedOnSize'
 export type SDKEnvironmentHorizontalScrollIndicatorVisibility =
-  (typeof sdkEnvironmentHorizontalScrollIndicatorVisibilityValues)[number]
-export const sdkEnvironmentHorizontalSizeClassValues = ['compact', 'regular'] as const
-export type SDKEnvironmentHorizontalSizeClass =
-  (typeof sdkEnvironmentHorizontalSizeClassValues)[number]
-export const sdkEnvironmentImageScaleValues = ['small', 'medium', 'large'] as const
-export type SDKEnvironmentImageScale = (typeof sdkEnvironmentImageScaleValues)[number]
-export const sdkEnvironmentLabelsVisibilityValues = [
-  'automatic',
-  'visible',
-  'hidden',
-] as const
-export type SDKEnvironmentLabelsVisibility =
-  (typeof sdkEnvironmentLabelsVisibilityValues)[number]
-export const sdkEnvironmentLayoutDirectionValues = ['leftToRight', 'rightToLeft'] as const
-export type SDKEnvironmentLayoutDirection =
-  (typeof sdkEnvironmentLayoutDirectionValues)[number]
-export const sdkEnvironmentLegibilityWeightValues = ['regular', 'bold'] as const
-export type SDKEnvironmentLegibilityWeight =
-  (typeof sdkEnvironmentLegibilityWeightValues)[number]
-export const sdkEnvironmentLineHeightValues = [
-  'variable',
-  'normal',
-  'tight',
-  'loose',
-] as const
-export type SDKEnvironmentLineHeight = (typeof sdkEnvironmentLineHeightValues)[number]
-export const sdkEnvironmentLocaleValues = ['autoupdatingCurrent', 'current'] as const
-export type SDKEnvironmentLocale = (typeof sdkEnvironmentLocaleValues)[number]
-export const sdkEnvironmentMaterialActiveAppearanceValues = [
-  'automatic',
-  'active',
-  'matchWindow',
-] as const
+  | 'automatic'
+  | 'visible'
+  | 'hidden'
+  | 'never'
+export type SDKEnvironmentHorizontalSizeClass = 'compact' | 'regular'
+export type SDKEnvironmentImageScale = 'small' | 'medium' | 'large'
+export type SDKEnvironmentLabelsVisibility = 'automatic' | 'visible' | 'hidden'
+export type SDKEnvironmentLayoutDirection = 'leftToRight' | 'rightToLeft'
+export type SDKEnvironmentLegibilityWeight = 'regular' | 'bold'
+export type SDKEnvironmentLineHeight = 'variable' | 'normal' | 'tight' | 'loose'
+export type SDKEnvironmentLocale = 'autoupdatingCurrent' | 'current'
 export type SDKEnvironmentMaterialActiveAppearance =
-  (typeof sdkEnvironmentMaterialActiveAppearanceValues)[number]
-export const sdkEnvironmentMenuIndicatorVisibilityValues = [
-  'automatic',
-  'visible',
-  'hidden',
-] as const
-export type SDKEnvironmentMenuIndicatorVisibility =
-  (typeof sdkEnvironmentMenuIndicatorVisibilityValues)[number]
-export const sdkEnvironmentMenuOrderValues = ['automatic', 'priority', 'fixed'] as const
-export type SDKEnvironmentMenuOrder = (typeof sdkEnvironmentMenuOrderValues)[number]
-export const sdkEnvironmentMultilineTextAlignmentValues = [
-  'leading',
-  'center',
-  'trailing',
-] as const
-export type SDKEnvironmentMultilineTextAlignment =
-  (typeof sdkEnvironmentMultilineTextAlignmentValues)[number]
-export const sdkEnvironmentRealityViewCameraControlsValues = [
-  'dolly',
-  'none',
-  'orbit',
-  'pan',
-  'tilt',
-] as const
+  | 'automatic'
+  | 'active'
+  | 'matchWindow'
+export type SDKEnvironmentMenuIndicatorVisibility = 'automatic' | 'visible' | 'hidden'
+export type SDKEnvironmentMenuOrder = 'automatic' | 'priority' | 'fixed'
+export type SDKEnvironmentMultilineTextAlignment = 'leading' | 'center' | 'trailing'
 export type SDKEnvironmentRealityViewCameraControls =
-  (typeof sdkEnvironmentRealityViewCameraControlsValues)[number]
-export const sdkEnvironmentRedactionReasonsValues = [
-  'placeholder',
-  'privacy',
-  'invalidated',
-] as const
-export type SDKEnvironmentRedactionReasons =
-  (typeof sdkEnvironmentRedactionReasonsValues)[number]
-export const sdkEnvironmentScenePhaseValues = [
-  'background',
-  'inactive',
-  'active',
-] as const
-export type SDKEnvironmentScenePhase = (typeof sdkEnvironmentScenePhaseValues)[number]
-export const sdkEnvironmentScrollDismissesKeyboardModeValues = [
-  'automatic',
-  'immediately',
-  'interactively',
-  'never',
-] as const
+  | 'dolly'
+  | 'none'
+  | 'orbit'
+  | 'pan'
+  | 'tilt'
+export type SDKEnvironmentRedactionReasons = 'placeholder' | 'privacy' | 'invalidated'
+export type SDKEnvironmentScenePhase = 'background' | 'inactive' | 'active'
 export type SDKEnvironmentScrollDismissesKeyboardMode =
-  (typeof sdkEnvironmentScrollDismissesKeyboardModeValues)[number]
-export const sdkEnvironmentSidebarRowSizeValues = ['small', 'medium', 'large'] as const
-export type SDKEnvironmentSidebarRowSize =
-  (typeof sdkEnvironmentSidebarRowSizeValues)[number]
-export const sdkEnvironmentSizeCategoryValues = [
-  'extraSmall',
-  'small',
-  'medium',
-  'large',
-  'extraLarge',
-  'extraExtraLarge',
-  'extraExtraExtraLarge',
-  'accessibilityMedium',
-  'accessibilityLarge',
-  'accessibilityExtraLarge',
-  'accessibilityExtraExtraLarge',
-  'accessibilityExtraExtraExtraLarge',
-] as const
-export type SDKEnvironmentSizeCategory = (typeof sdkEnvironmentSizeCategoryValues)[number]
-export const sdkEnvironmentSymbolColorRenderingModeValues = ['flat', 'gradient'] as const
-export type SDKEnvironmentSymbolColorRenderingMode =
-  (typeof sdkEnvironmentSymbolColorRenderingModeValues)[number]
-export const sdkEnvironmentSymbolRenderingModeValues = [
-  'monochrome',
-  'multicolor',
-  'hierarchical',
-  'palette',
-] as const
+  | 'automatic'
+  | 'immediately'
+  | 'interactively'
+  | 'never'
+export type SDKEnvironmentSidebarRowSize = 'small' | 'medium' | 'large'
+export type SDKEnvironmentSizeCategory =
+  | 'extraSmall'
+  | 'small'
+  | 'medium'
+  | 'large'
+  | 'extraLarge'
+  | 'extraExtraLarge'
+  | 'extraExtraExtraLarge'
+  | 'accessibilityMedium'
+  | 'accessibilityLarge'
+  | 'accessibilityExtraLarge'
+  | 'accessibilityExtraExtraLarge'
+  | 'accessibilityExtraExtraExtraLarge'
+export type SDKEnvironmentSymbolColorRenderingMode = 'flat' | 'gradient'
 export type SDKEnvironmentSymbolRenderingMode =
-  (typeof sdkEnvironmentSymbolRenderingModeValues)[number]
-export const sdkEnvironmentSymbolVariableValueModeValues = ['color', 'draw'] as const
-export type SDKEnvironmentSymbolVariableValueMode =
-  (typeof sdkEnvironmentSymbolVariableValueModeValues)[number]
-export const sdkEnvironmentSymbolVariantsValues = [
-  'none',
-  'circle',
-  'square',
-  'rectangle',
-  'fill',
-  'slash',
-] as const
+  | 'monochrome'
+  | 'multicolor'
+  | 'hierarchical'
+  | 'palette'
+export type SDKEnvironmentSymbolVariableValueMode = 'color' | 'draw'
 export type SDKEnvironmentSymbolVariants =
-  (typeof sdkEnvironmentSymbolVariantsValues)[number]
-export const sdkEnvironmentTextCaseValues = ['uppercase', 'lowercase'] as const
-export type SDKEnvironmentTextCase = (typeof sdkEnvironmentTextCaseValues)[number]
-export const sdkEnvironmentTextSelectionAffinityValues = [
-  'automatic',
-  'upstream',
-  'downstream',
-] as const
-export type SDKEnvironmentTextSelectionAffinity =
-  (typeof sdkEnvironmentTextSelectionAffinityValues)[number]
-export const sdkEnvironmentTimeZoneValues = [
-  'autoupdatingCurrent',
-  'current',
-  'gmt',
-] as const
-export type SDKEnvironmentTimeZone = (typeof sdkEnvironmentTimeZoneValues)[number]
-export const sdkEnvironmentTruncationModeValues = ['head', 'tail', 'middle'] as const
-export type SDKEnvironmentTruncationMode =
-  (typeof sdkEnvironmentTruncationModeValues)[number]
-export const sdkEnvironmentVerticalScrollBounceBehaviorValues = [
-  'automatic',
-  'always',
-  'basedOnSize',
-] as const
+  | 'none'
+  | 'circle'
+  | 'square'
+  | 'rectangle'
+  | 'fill'
+  | 'slash'
+export type SDKEnvironmentTextCase = 'uppercase' | 'lowercase'
+export type SDKEnvironmentTextSelectionAffinity = 'automatic' | 'upstream' | 'downstream'
+export type SDKEnvironmentTimeZone = 'autoupdatingCurrent' | 'current' | 'gmt'
+export type SDKEnvironmentTruncationMode = 'head' | 'tail' | 'middle'
 export type SDKEnvironmentVerticalScrollBounceBehavior =
-  (typeof sdkEnvironmentVerticalScrollBounceBehaviorValues)[number]
-export const sdkEnvironmentVerticalScrollIndicatorVisibilityValues = [
-  'automatic',
-  'visible',
-  'hidden',
-  'never',
-] as const
+  | 'automatic'
+  | 'always'
+  | 'basedOnSize'
 export type SDKEnvironmentVerticalScrollIndicatorVisibility =
-  (typeof sdkEnvironmentVerticalScrollIndicatorVisibilityValues)[number]
-export const sdkEnvironmentVerticalSizeClassValues = ['compact', 'regular'] as const
-export type SDKEnvironmentVerticalSizeClass =
-  (typeof sdkEnvironmentVerticalSizeClassValues)[number]
-export const sdkFileDialogBrowserOptionsValues = [
-  'enumeratePackages',
-  'includeHiddenFiles',
-  'displayFileExtensions',
-] as const
+  | 'automatic'
+  | 'visible'
+  | 'hidden'
+  | 'never'
+export type SDKEnvironmentVerticalSizeClass = 'compact' | 'regular'
 export type SDKFileDialogBrowserOptions =
-  (typeof sdkFileDialogBrowserOptionsValues)[number]
-export const sdkFontValues = [
-  'largeTitle',
-  'title',
-  'title2',
-  'title3',
-  'headline',
-  'subheadline',
-  'body',
-  'callout',
-  'footnote',
-  'caption',
-  'caption2',
-  'default',
-] as const
-export type SDKFont = (typeof sdkFontValues)[number]
-export const sdkFontDesignWithOptionalDesignValues = [
-  'default',
-  'serif',
-  'rounded',
-  'monospaced',
-] as const
+  | 'enumeratePackages'
+  | 'includeHiddenFiles'
+  | 'displayFileExtensions'
+export type SDKFont =
+  | 'largeTitle'
+  | 'title'
+  | 'title2'
+  | 'title3'
+  | 'headline'
+  | 'subheadline'
+  | 'body'
+  | 'callout'
+  | 'footnote'
+  | 'caption'
+  | 'caption2'
+  | 'default'
 export type SDKFontDesignWithOptionalDesign =
-  (typeof sdkFontDesignWithOptionalDesignValues)[number]
-export const sdkFontWeightWithOptionalWeightValues = [
-  'ultraLight',
-  'thin',
-  'light',
-  'regular',
-  'medium',
-  'semibold',
-  'bold',
-  'heavy',
-  'black',
-] as const
+  | 'default'
+  | 'serif'
+  | 'rounded'
+  | 'monospaced'
 export type SDKFontWeightWithOptionalWeight =
-  (typeof sdkFontWeightWithOptionalWeightValues)[number]
-export const sdkFontWidthValues = [
-  'compressed',
-  'condensed',
-  'standard',
-  'expanded',
-] as const
-export type SDKFontWidth = (typeof sdkFontWidthValues)[number]
-export const sdkForegroundColorValues = [
-  'accentColor',
-  'red',
-  'orange',
-  'yellow',
-  'green',
-  'mint',
-  'teal',
-  'cyan',
-  'blue',
-  'indigo',
-  'purple',
-  'pink',
-  'brown',
-  'white',
-  'gray',
-  'black',
-  'clear',
-  'primary',
-  'secondary',
-] as const
-export type SDKForegroundColor = (typeof sdkForegroundColorValues)[number]
-export const sdkFormStyleValues = ['columns', 'grouped', 'automatic'] as const
-export type SDKFormStyle = (typeof sdkFormStyleValues)[number]
-export const sdkGaugeStyleValues = [
-  'accessoryCircularCapacity',
-  'linearCapacity',
-  'accessoryLinear',
-  'accessoryLinearCapacity',
-  'automatic',
-  'accessoryCircular',
-] as const
-export type SDKGaugeStyle = (typeof sdkGaugeStyleValues)[number]
-export const sdkGlassEffectTransitionValues = [
-  'matchedGeometry',
-  'materialize',
-  'identity',
-] as const
-export type SDKGlassEffectTransition = (typeof sdkGlassEffectTransitionValues)[number]
-export const sdkGlassEffectWithGlassValues = ['regular', 'clear', 'identity'] as const
-export type SDKGlassEffectWithGlass = (typeof sdkGlassEffectWithGlassValues)[number]
-export const sdkGridCellAnchorValues = [
-  'zero',
-  'center',
-  'leading',
-  'trailing',
-  'top',
-  'bottom',
-  'topLeading',
-  'topTrailing',
-  'bottomLeading',
-  'bottomTrailing',
-] as const
-export type SDKGridCellAnchor = (typeof sdkGridCellAnchorValues)[number]
-export const sdkGridCellUnsizedAxesValues = ['horizontal', 'vertical'] as const
-export type SDKGridCellUnsizedAxes = (typeof sdkGridCellUnsizedAxesValues)[number]
-export const sdkGridColumnAlignmentValues = [
-  'leading',
-  'center',
-  'trailing',
-  'listRowSeparatorLeading',
-  'listRowSeparatorTrailing',
-] as const
-export type SDKGridColumnAlignment = (typeof sdkGridColumnAlignmentValues)[number]
-export const sdkGroupBoxStyleValues = ['automatic'] as const
-export type SDKGroupBoxStyle = (typeof sdkGroupBoxStyleValues)[number]
-export const sdkHandlesGameControllerEventsValues = ['gamepad'] as const
-export type SDKHandlesGameControllerEvents =
-  (typeof sdkHandlesGameControllerEventsValues)[number]
-export const sdkHeaderProminenceValues = ['standard', 'increased'] as const
-export type SDKHeaderProminence = (typeof sdkHeaderProminenceValues)[number]
-export const sdkHoverEffectWithHoverEffectValues = [
-  'automatic',
-  'highlight',
-  'lift',
-] as const
-export type SDKHoverEffectWithHoverEffect =
-  (typeof sdkHoverEffectWithHoverEffectValues)[number]
-export const sdkHoverEffectWithHoverEffectFromSwiftUICoreValues = [
-  'automatic',
-  'highlight',
-  'lift',
-] as const
+  | 'ultraLight'
+  | 'thin'
+  | 'light'
+  | 'regular'
+  | 'medium'
+  | 'semibold'
+  | 'bold'
+  | 'heavy'
+  | 'black'
+export type SDKFontWidth = 'compressed' | 'condensed' | 'standard' | 'expanded'
+export type SDKForegroundColor =
+  | 'accentColor'
+  | 'red'
+  | 'orange'
+  | 'yellow'
+  | 'green'
+  | 'mint'
+  | 'teal'
+  | 'cyan'
+  | 'blue'
+  | 'indigo'
+  | 'purple'
+  | 'pink'
+  | 'brown'
+  | 'white'
+  | 'gray'
+  | 'black'
+  | 'clear'
+  | 'primary'
+  | 'secondary'
+export type SDKFormStyle = 'columns' | 'grouped' | 'automatic'
+export type SDKGaugeStyle =
+  | 'accessoryCircularCapacity'
+  | 'linearCapacity'
+  | 'accessoryLinear'
+  | 'accessoryLinearCapacity'
+  | 'automatic'
+  | 'accessoryCircular'
+export type SDKGlassEffectTransition = 'matchedGeometry' | 'materialize' | 'identity'
+export type SDKGlassEffectWithGlass = 'regular' | 'clear' | 'identity'
+export type SDKGridCellAnchor =
+  | 'zero'
+  | 'center'
+  | 'leading'
+  | 'trailing'
+  | 'top'
+  | 'bottom'
+  | 'topLeading'
+  | 'topTrailing'
+  | 'bottomLeading'
+  | 'bottomTrailing'
+export type SDKGridCellUnsizedAxes = 'horizontal' | 'vertical'
+export type SDKGridColumnAlignment =
+  | 'leading'
+  | 'center'
+  | 'trailing'
+  | 'listRowSeparatorLeading'
+  | 'listRowSeparatorTrailing'
+export type SDKGroupBoxStyle = 'automatic'
+export type SDKHandlesGameControllerEvents = 'gamepad'
+export type SDKHeaderProminence = 'standard' | 'increased'
+export type SDKHoverEffectWithHoverEffect = 'automatic' | 'highlight' | 'lift'
 export type SDKHoverEffectWithHoverEffectFromSwiftUICore =
-  (typeof sdkHoverEffectWithHoverEffectFromSwiftUICoreValues)[number]
-export const sdkHueRotationValues = ['zero'] as const
-export type SDKHueRotation = (typeof sdkHueRotationValues)[number]
-export const sdkIgnoresSafeAreaWithSafeAreaRegionsValues = [
-  'container',
-  'keyboard',
-  'all',
-] as const
-export type SDKIgnoresSafeAreaWithSafeAreaRegions =
-  (typeof sdkIgnoresSafeAreaWithSafeAreaRegionsValues)[number]
-export const sdkImageScaleValues = ['small', 'medium', 'large'] as const
-export type SDKImageScale = (typeof sdkImageScaleValues)[number]
-export const sdkIndexViewStyleValues = ['page'] as const
-export type SDKIndexViewStyle = (typeof sdkIndexViewStyleValues)[number]
-export const sdkKeyboardShortcutWithKeyboardShortcutValues = [
-  'defaultAction',
-  'cancelAction',
-] as const
-export type SDKKeyboardShortcutWithKeyboardShortcut =
-  (typeof sdkKeyboardShortcutWithKeyboardShortcutValues)[number]
-export const sdkKeyboardShortcutWithOptionalKeyboardShortcutValues = [
-  'defaultAction',
-  'cancelAction',
-] as const
+  | 'automatic'
+  | 'highlight'
+  | 'lift'
+export type SDKHueRotation = 'zero'
+export type SDKIgnoresSafeAreaWithSafeAreaRegions = 'container' | 'keyboard' | 'all'
+export type SDKImageScale = 'small' | 'medium' | 'large'
+export type SDKIndexViewStyle = 'page'
+export type SDKKeyboardShortcutWithKeyboardShortcut = 'defaultAction' | 'cancelAction'
 export type SDKKeyboardShortcutWithOptionalKeyboardShortcut =
-  (typeof sdkKeyboardShortcutWithOptionalKeyboardShortcutValues)[number]
-export const sdkKeyboardTypeValues = [
-  'URL',
-  'alphabet',
-  'asciiCapable',
-  'asciiCapableNumberPad',
-  'decimalPad',
-  'default',
-  'emailAddress',
-  'namePhonePad',
-  'numberPad',
-  'numbersAndPunctuation',
-  'phonePad',
-  'twitter',
-  'webSearch',
-] as const
-export type SDKKeyboardType = (typeof sdkKeyboardTypeValues)[number]
-export const sdkLabeledContentStyleValues = ['automatic'] as const
-export type SDKLabeledContentStyle = (typeof sdkLabeledContentStyleValues)[number]
-export const sdkLabelStyleValues = [
-  'automatic',
-  'iconOnly',
-  'titleAndIcon',
-  'titleOnly',
-] as const
-export type SDKLabelStyle = (typeof sdkLabelStyleValues)[number]
-export const sdkLabelsVisibilityValues = ['automatic', 'visible', 'hidden'] as const
-export type SDKLabelsVisibility = (typeof sdkLabelsVisibilityValues)[number]
-export const sdkLayoutDirectionBehaviorValues = ['fixed', 'mirrors'] as const
-export type SDKLayoutDirectionBehavior = (typeof sdkLayoutDirectionBehaviorValues)[number]
-export const sdkLineHeightValues = ['variable', 'normal', 'tight', 'loose'] as const
-export type SDKLineHeight = (typeof sdkLineHeightValues)[number]
-export const sdkListItemTintWithOptionalColorValues = [
-  'accentColor',
-  'red',
-  'orange',
-  'yellow',
-  'green',
-  'mint',
-  'teal',
-  'cyan',
-  'blue',
-  'indigo',
-  'purple',
-  'pink',
-  'brown',
-  'white',
-  'gray',
-  'black',
-  'clear',
-  'primary',
-  'secondary',
-] as const
+  | 'defaultAction'
+  | 'cancelAction'
+export type SDKKeyboardType =
+  | 'URL'
+  | 'alphabet'
+  | 'asciiCapable'
+  | 'asciiCapableNumberPad'
+  | 'decimalPad'
+  | 'default'
+  | 'emailAddress'
+  | 'namePhonePad'
+  | 'numberPad'
+  | 'numbersAndPunctuation'
+  | 'phonePad'
+  | 'twitter'
+  | 'webSearch'
+export type SDKLabeledContentStyle = 'automatic'
+export type SDKLabelStyle = 'automatic' | 'iconOnly' | 'titleAndIcon' | 'titleOnly'
+export type SDKLabelsVisibility = 'automatic' | 'visible' | 'hidden'
+export type SDKLayoutDirectionBehavior = 'fixed' | 'mirrors'
+export type SDKLineHeight = 'variable' | 'normal' | 'tight' | 'loose'
 export type SDKListItemTintWithOptionalColor =
-  (typeof sdkListItemTintWithOptionalColorValues)[number]
-export const sdkListItemTintWithOptionalListItemTintValues = ['monochrome'] as const
-export type SDKListItemTintWithOptionalListItemTint =
-  (typeof sdkListItemTintWithOptionalListItemTintValues)[number]
-export const sdkListSectionIndexVisibilityValues = [
-  'automatic',
-  'visible',
-  'hidden',
-] as const
-export type SDKListSectionIndexVisibility =
-  (typeof sdkListSectionIndexVisibilityValues)[number]
-export const sdkListSectionSpacingWithListSectionSpacingValues = [
-  'default',
-  'compact',
-] as const
-export type SDKListSectionSpacingWithListSectionSpacing =
-  (typeof sdkListSectionSpacingWithListSectionSpacingValues)[number]
-export const sdkListStyleValues = [
-  'automatic',
-  'sidebar',
-  'inset',
-  'grouped',
-  'insetGrouped',
-  'plain',
-] as const
-export type SDKListStyle = (typeof sdkListStyleValues)[number]
-export const sdkMapCameraKeyframeAnimatorValues = [
-  'distance',
-  'heading',
-  'pitch',
-] as const
-export type SDKMapCameraKeyframeAnimator =
-  (typeof sdkMapCameraKeyframeAnimatorValues)[number]
-export const sdkMapControlVisibilityValues = ['automatic', 'visible', 'hidden'] as const
-export type SDKMapControlVisibility = (typeof sdkMapControlVisibilityValues)[number]
-export const sdkMapFeatureSelectionAccessoryValues = [
-  'automatic',
-  'callout',
-  'sheet',
-  'caption',
-] as const
+  | 'accentColor'
+  | 'red'
+  | 'orange'
+  | 'yellow'
+  | 'green'
+  | 'mint'
+  | 'teal'
+  | 'cyan'
+  | 'blue'
+  | 'indigo'
+  | 'purple'
+  | 'pink'
+  | 'brown'
+  | 'white'
+  | 'gray'
+  | 'black'
+  | 'clear'
+  | 'primary'
+  | 'secondary'
+export type SDKListItemTintWithOptionalListItemTint = 'monochrome'
+export type SDKListSectionIndexVisibility = 'automatic' | 'visible' | 'hidden'
+export type SDKListSectionSpacingWithListSectionSpacing = 'default' | 'compact'
+export type SDKListStyle =
+  | 'automatic'
+  | 'sidebar'
+  | 'inset'
+  | 'grouped'
+  | 'insetGrouped'
+  | 'plain'
+export type SDKMapCameraKeyframeAnimator = 'distance' | 'heading' | 'pitch'
+export type SDKMapControlVisibility = 'automatic' | 'visible' | 'hidden'
 export type SDKMapFeatureSelectionAccessory =
-  (typeof sdkMapFeatureSelectionAccessoryValues)[number]
-export const sdkMapStyleValues = ['standard', 'imagery', 'hybrid'] as const
-export type SDKMapStyle = (typeof sdkMapStyleValues)[number]
-export const sdkMaterialActiveAppearanceValues = [
-  'automatic',
-  'active',
-  'matchWindow',
-] as const
-export type SDKMaterialActiveAppearance =
-  (typeof sdkMaterialActiveAppearanceValues)[number]
-export const sdkMenuActionDismissBehaviorValues = [
-  'automatic',
-  'enabled',
-  'disabled',
-] as const
-export type SDKMenuActionDismissBehavior =
-  (typeof sdkMenuActionDismissBehaviorValues)[number]
-export const sdkMenuIndicatorValues = ['automatic', 'visible', 'hidden'] as const
-export type SDKMenuIndicator = (typeof sdkMenuIndicatorValues)[number]
-export const sdkMenuOrderValues = ['automatic', 'priority', 'fixed'] as const
-export type SDKMenuOrder = (typeof sdkMenuOrderValues)[number]
-export const sdkMenuStyleValues = ['button', 'automatic', 'borderlessButton'] as const
-export type SDKMenuStyle = (typeof sdkMenuStyleValues)[number]
-export const sdkMultilineTextAlignmentWithStrategyValues = [
-  'layoutBased',
-  'writingDirectionBased',
-  'default',
-] as const
+  | 'automatic'
+  | 'callout'
+  | 'sheet'
+  | 'caption'
+export type SDKMapStyle = 'standard' | 'imagery' | 'hybrid'
+export type SDKMaterialActiveAppearance = 'automatic' | 'active' | 'matchWindow'
+export type SDKMenuActionDismissBehavior = 'automatic' | 'enabled' | 'disabled'
+export type SDKMenuIndicator = 'automatic' | 'visible' | 'hidden'
+export type SDKMenuOrder = 'automatic' | 'priority' | 'fixed'
+export type SDKMenuStyle = 'button' | 'automatic' | 'borderlessButton'
 export type SDKMultilineTextAlignmentWithStrategy =
-  (typeof sdkMultilineTextAlignmentWithStrategyValues)[number]
-export const sdkMultilineTextAlignmentWithTextAlignmentValues = [
-  'leading',
-  'center',
-  'trailing',
-] as const
-export type SDKMultilineTextAlignmentWithTextAlignment =
-  (typeof sdkMultilineTextAlignmentWithTextAlignmentValues)[number]
-export const sdkNavigationBarTitleDisplayModeValues = [
-  'automatic',
-  'inline',
-  'large',
-] as const
-export type SDKNavigationBarTitleDisplayMode =
-  (typeof sdkNavigationBarTitleDisplayModeValues)[number]
-export const sdkNavigationLinkIndicatorVisibilityValues = [
-  'automatic',
-  'visible',
-  'hidden',
-] as const
-export type SDKNavigationLinkIndicatorVisibility =
-  (typeof sdkNavigationLinkIndicatorVisibilityValues)[number]
-export const sdkNavigationSplitViewStyleValues = [
-  'balanced',
-  'prominentDetail',
-  'automatic',
-] as const
-export type SDKNavigationSplitViewStyle =
-  (typeof sdkNavigationSplitViewStyleValues)[number]
-export const sdkNavigationTransitionValues = ['automatic', 'crossFade'] as const
-export type SDKNavigationTransition = (typeof sdkNavigationTransitionValues)[number]
-export const sdkNavigationViewStyleValues = ['columns', 'automatic', 'stack'] as const
-export type SDKNavigationViewStyle = (typeof sdkNavigationViewStyleValues)[number]
-export const sdkOnKeyPressValues = ['handled', 'ignored'] as const
-export type SDKOnKeyPress = (typeof sdkOnKeyPressValues)[number]
-export const sdkOnScrollPhaseChangeValues = [
-  'idle',
-  'tracking',
-  'interacting',
-  'decelerating',
-  'animating',
-] as const
-export type SDKOnScrollPhaseChange = (typeof sdkOnScrollPhaseChangeValues)[number]
-export const sdkPaddingWithSetValues = [
-  'top',
-  'leading',
-  'bottom',
-  'trailing',
-  'all',
-  'horizontal',
-  'vertical',
-] as const
-export type SDKPaddingWithSet = (typeof sdkPaddingWithSetValues)[number]
-export const sdkPaletteSelectionEffectValues = ['automatic', 'custom'] as const
-export type SDKPaletteSelectionEffect = (typeof sdkPaletteSelectionEffectValues)[number]
-export const sdkPayLaterViewActionValues = ['learnMore', 'calculator'] as const
-export type SDKPayLaterViewAction = (typeof sdkPayLaterViewActionValues)[number]
-export const sdkPayLaterViewDisplayStyleValues = [
-  'standard',
-  'badge',
-  'checkout',
-  'price',
-] as const
-export type SDKPayLaterViewDisplayStyle =
-  (typeof sdkPayLaterViewDisplayStyleValues)[number]
-export const sdkPayWithApplePayButtonStyleValues = [
-  'white',
-  'whiteOutline',
-  'black',
-  'automatic',
-] as const
+  | 'layoutBased'
+  | 'writingDirectionBased'
+  | 'default'
+export type SDKMultilineTextAlignmentWithTextAlignment = 'leading' | 'center' | 'trailing'
+export type SDKNavigationBarTitleDisplayMode = 'automatic' | 'inline' | 'large'
+export type SDKNavigationLinkIndicatorVisibility = 'automatic' | 'visible' | 'hidden'
+export type SDKNavigationSplitViewStyle = 'balanced' | 'prominentDetail' | 'automatic'
+export type SDKNavigationTransition = 'automatic' | 'crossFade'
+export type SDKNavigationViewStyle = 'columns' | 'automatic' | 'stack'
+export type SDKOnKeyPress = 'handled' | 'ignored'
+export type SDKOnScrollPhaseChange =
+  | 'idle'
+  | 'tracking'
+  | 'interacting'
+  | 'decelerating'
+  | 'animating'
+export type SDKPaddingWithSet =
+  | 'top'
+  | 'leading'
+  | 'bottom'
+  | 'trailing'
+  | 'all'
+  | 'horizontal'
+  | 'vertical'
+export type SDKPaletteSelectionEffect = 'automatic' | 'custom'
+export type SDKPayLaterViewAction = 'learnMore' | 'calculator'
+export type SDKPayLaterViewDisplayStyle = 'standard' | 'badge' | 'checkout' | 'price'
 export type SDKPayWithApplePayButtonStyle =
-  (typeof sdkPayWithApplePayButtonStyleValues)[number]
-export const sdkPersistentSystemOverlaysValues = [
-  'automatic',
-  'visible',
-  'hidden',
-] as const
-export type SDKPersistentSystemOverlays =
-  (typeof sdkPersistentSystemOverlaysValues)[number]
-export const sdkPhotosPickerDisabledCapabilitiesValues = [
-  'collectionNavigation',
-  'search',
-  'selectionActions',
-  'sensitivityAnalysisIntervention',
-  'stagingArea',
-] as const
+  | 'white'
+  | 'whiteOutline'
+  | 'black'
+  | 'automatic'
+export type SDKPersistentSystemOverlays = 'automatic' | 'visible' | 'hidden'
 export type SDKPhotosPickerDisabledCapabilities =
-  (typeof sdkPhotosPickerDisabledCapabilitiesValues)[number]
-export const sdkPhotosPickerMetadataOptionsValues = [
-  'removeCaptions',
-  'removeLocation',
-] as const
-export type SDKPhotosPickerMetadataOptions =
-  (typeof sdkPhotosPickerMetadataOptionsValues)[number]
-export const sdkPhotosPickerStyleValues = ['presentation', 'inline', 'compact'] as const
-export type SDKPhotosPickerStyle = (typeof sdkPhotosPickerStyleValues)[number]
-export const sdkPickerStyleValues = [
-  'wheel',
-  'inline',
-  'automatic',
-  'segmented',
-  'tabs',
-  'palette',
-  'navigationLink',
-  'menu',
-] as const
-export type SDKPickerStyle = (typeof sdkPickerStyleValues)[number]
-export const sdkPreferencePreferredColorSchemeValues = ['light', 'dark'] as const
-export type SDKPreferencePreferredColorScheme =
-  (typeof sdkPreferencePreferredColorSchemeValues)[number]
-export const sdkPreferredColorSchemeValues = ['light', 'dark'] as const
-export type SDKPreferredColorScheme = (typeof sdkPreferredColorSchemeValues)[number]
-export const sdkPresentationBackgroundValues = [
-  'placeholder',
-  'link',
-  'selection',
-  'windowBackground',
-  'fill',
-  'regularMaterial',
-  'thickMaterial',
-  'thinMaterial',
-  'ultraThinMaterial',
-  'ultraThickMaterial',
-  'bar',
-  'primary',
-  'secondary',
-  'tertiary',
-  'quaternary',
-  'quinary',
-  'red',
-  'orange',
-  'yellow',
-  'green',
-  'mint',
-  'teal',
-  'cyan',
-  'blue',
-  'indigo',
-  'purple',
-  'pink',
-  'brown',
-  'white',
-  'gray',
-  'black',
-  'clear',
-  'separator',
-  'background',
-  'foreground',
-  'tint',
-] as const
-export type SDKPresentationBackground = (typeof sdkPresentationBackgroundValues)[number]
-export const sdkPresentationBackgroundInteractionValues = [
-  'automatic',
-  'enabled',
-  'disabled',
-] as const
-export type SDKPresentationBackgroundInteraction =
-  (typeof sdkPresentationBackgroundInteractionValues)[number]
-export const sdkPresentationCompactAdaptationWithPresentationAdaptationValues = [
-  'automatic',
-  'none',
-  'popover',
-  'sheet',
-  'fullScreenCover',
-] as const
+  | 'collectionNavigation'
+  | 'search'
+  | 'selectionActions'
+  | 'sensitivityAnalysisIntervention'
+  | 'stagingArea'
+export type SDKPhotosPickerMetadataOptions = 'removeCaptions' | 'removeLocation'
+export type SDKPhotosPickerStyle = 'presentation' | 'inline' | 'compact'
+export type SDKPickerStyle =
+  | 'wheel'
+  | 'inline'
+  | 'automatic'
+  | 'segmented'
+  | 'tabs'
+  | 'palette'
+  | 'navigationLink'
+  | 'menu'
+export type SDKPreferencePreferredColorScheme = 'light' | 'dark'
+export type SDKPreferredColorScheme = 'light' | 'dark'
+export type SDKPresentationBackground =
+  | 'placeholder'
+  | 'link'
+  | 'selection'
+  | 'windowBackground'
+  | 'fill'
+  | 'regularMaterial'
+  | 'thickMaterial'
+  | 'thinMaterial'
+  | 'ultraThinMaterial'
+  | 'ultraThickMaterial'
+  | 'bar'
+  | 'primary'
+  | 'secondary'
+  | 'tertiary'
+  | 'quaternary'
+  | 'quinary'
+  | 'red'
+  | 'orange'
+  | 'yellow'
+  | 'green'
+  | 'mint'
+  | 'teal'
+  | 'cyan'
+  | 'blue'
+  | 'indigo'
+  | 'purple'
+  | 'pink'
+  | 'brown'
+  | 'white'
+  | 'gray'
+  | 'black'
+  | 'clear'
+  | 'separator'
+  | 'background'
+  | 'foreground'
+  | 'tint'
+export type SDKPresentationBackgroundInteraction = 'automatic' | 'enabled' | 'disabled'
 export type SDKPresentationCompactAdaptationWithPresentationAdaptation =
-  (typeof sdkPresentationCompactAdaptationWithPresentationAdaptationValues)[number]
-export const sdkPresentationContentInteractionValues = [
-  'automatic',
-  'resizes',
-  'scrolls',
-] as const
-export type SDKPresentationContentInteraction =
-  (typeof sdkPresentationContentInteractionValues)[number]
-export const sdkPresentationDetentsValues = ['medium', 'large'] as const
-export type SDKPresentationDetents = (typeof sdkPresentationDetentsValues)[number]
-export const sdkPresentationDragIndicatorValues = [
-  'automatic',
-  'visible',
-  'hidden',
-] as const
-export type SDKPresentationDragIndicator =
-  (typeof sdkPresentationDragIndicatorValues)[number]
-export const sdkPresentationPlacementValues = [
-  'automatic',
-  'leading',
-  'center',
-  'trailing',
-] as const
-export type SDKPresentationPlacement = (typeof sdkPresentationPlacementValues)[number]
-export const sdkPresentationSizingValues = [
-  'form',
-  'page',
-  'fitted',
-  'automatic',
-] as const
-export type SDKPresentationSizing = (typeof sdkPresentationSizingValues)[number]
-export const sdkPreviewInterfaceOrientationValues = [
-  'portrait',
-  'portraitUpsideDown',
-  'landscapeLeft',
-  'landscapeRight',
-] as const
+  | 'automatic'
+  | 'none'
+  | 'popover'
+  | 'sheet'
+  | 'fullScreenCover'
+export type SDKPresentationContentInteraction = 'automatic' | 'resizes' | 'scrolls'
+export type SDKPresentationDetents = 'medium' | 'large'
+export type SDKPresentationDragIndicator = 'automatic' | 'visible' | 'hidden'
+export type SDKPresentationPlacement = 'automatic' | 'leading' | 'center' | 'trailing'
+export type SDKPresentationSizing = 'form' | 'page' | 'fitted' | 'automatic'
 export type SDKPreviewInterfaceOrientation =
-  (typeof sdkPreviewInterfaceOrientationValues)[number]
-export const sdkPreviewLayoutValues = ['device', 'sizeThatFits'] as const
-export type SDKPreviewLayout = (typeof sdkPreviewLayoutValues)[number]
-export const sdkProductDescriptionValues = ['automatic', 'visible', 'hidden'] as const
-export type SDKProductDescription = (typeof sdkProductDescriptionValues)[number]
-export const sdkProductViewStyleValues = [
-  'automatic',
-  'regular',
-  'large',
-  'compact',
-] as const
-export type SDKProductViewStyle = (typeof sdkProductViewStyleValues)[number]
-export const sdkProgressViewStyleValues = ['linear', 'circular', 'automatic'] as const
-export type SDKProgressViewStyle = (typeof sdkProgressViewStyleValues)[number]
-export const sdkRealityViewCameraControlsValues = [
-  'dolly',
-  'none',
-  'orbit',
-  'pan',
-  'tilt',
-] as const
-export type SDKRealityViewCameraControls =
-  (typeof sdkRealityViewCameraControlsValues)[number]
-export const sdkRealityViewLayoutBehaviorValues = [
-  'flexible',
-  'centered',
-  'fixedSize',
-] as const
-export type SDKRealityViewLayoutBehavior =
-  (typeof sdkRealityViewLayoutBehaviorValues)[number]
-export const sdkRedactedValues = ['placeholder', 'privacy', 'invalidated'] as const
-export type SDKRedacted = (typeof sdkRedactedValues)[number]
-export const sdkSafeAreaPaddingWithSetValues = [
-  'top',
-  'leading',
-  'bottom',
-  'trailing',
-  'all',
-  'horizontal',
-  'vertical',
-] as const
-export type SDKSafeAreaPaddingWithSet = (typeof sdkSafeAreaPaddingWithSetValues)[number]
-export const sdkScenePaddingWithSetValues = [
-  'top',
-  'leading',
-  'bottom',
-  'trailing',
-  'all',
-  'horizontal',
-  'vertical',
-] as const
-export type SDKScenePaddingWithSet = (typeof sdkScenePaddingWithSetValues)[number]
-export const sdkScrollContentBackgroundValues = [
-  'automatic',
-  'visible',
-  'hidden',
-] as const
-export type SDKScrollContentBackground = (typeof sdkScrollContentBackgroundValues)[number]
-export const sdkScrollDismissesKeyboardValues = [
-  'automatic',
-  'immediately',
-  'interactively',
-  'never',
-] as const
-export type SDKScrollDismissesKeyboard = (typeof sdkScrollDismissesKeyboardValues)[number]
-export const sdkScrollTargetBehaviorValues = ['paging', 'viewAligned'] as const
-export type SDKScrollTargetBehavior = (typeof sdkScrollTargetBehaviorValues)[number]
-export const sdkScrollTransitionValues = ['opacity', 'scaleEffect'] as const
-export type SDKScrollTransition = (typeof sdkScrollTransitionValues)[number]
-export const sdkSearchDictationBehaviorValues = ['automatic'] as const
-export type SDKSearchDictationBehavior = (typeof sdkSearchDictationBehaviorValues)[number]
-export const sdkSearchPresentationToolbarBehaviorValues = [
-  'automatic',
-  'avoidHidingContent',
-] as const
-export type SDKSearchPresentationToolbarBehavior =
-  (typeof sdkSearchPresentationToolbarBehaviorValues)[number]
-export const sdkSearchToolbarBehaviorValues = ['automatic', 'minimize'] as const
-export type SDKSearchToolbarBehavior = (typeof sdkSearchToolbarBehaviorValues)[number]
-export const sdkShortcutsLinkStyleValues = [
-  'automatic',
-  'automaticOutline',
-  'light',
-  'lightOutline',
-  'dark',
-  'darkOutline',
-] as const
-export type SDKShortcutsLinkStyle = (typeof sdkShortcutsLinkStyleValues)[number]
-export const sdkSignInWithAppleButtonStyleValues = [
-  'black',
-  'white',
-  'whiteOutline',
-] as const
-export type SDKSignInWithAppleButtonStyle =
-  (typeof sdkSignInWithAppleButtonStyleValues)[number]
-export const sdkSiriTipViewStyleValues = ['automatic', 'light', 'dark'] as const
-export type SDKSiriTipViewStyle = (typeof sdkSiriTipViewStyleValues)[number]
-export const sdkSliderThumbVisibilityValues = ['automatic', 'visible', 'hidden'] as const
-export type SDKSliderThumbVisibility = (typeof sdkSliderThumbVisibilityValues)[number]
-export const sdkSpringLoadingBehaviorValues = [
-  'automatic',
-  'enabled',
-  'disabled',
-] as const
-export type SDKSpringLoadingBehavior = (typeof sdkSpringLoadingBehaviorValues)[number]
-export const sdkSubmitLabelValues = [
-  'done',
-  'go',
-  'send',
-  'join',
-  'route',
-  'search',
-  'return',
-  'next',
-  'continue',
-] as const
-export type SDKSubmitLabel = (typeof sdkSubmitLabelValues)[number]
-export const sdkSubscriptionOfferViewStyleValues = ['automatic', 'compact'] as const
-export type SDKSubscriptionOfferViewStyle =
-  (typeof sdkSubscriptionOfferViewStyleValues)[number]
-export const sdkSubscriptionStoreButtonLabelValues = [
-  'automatic',
-  'singleLine',
-  'multiline',
-  'action',
-  'displayName',
-  'price',
-] as const
+  | 'portrait'
+  | 'portraitUpsideDown'
+  | 'landscapeLeft'
+  | 'landscapeRight'
+export type SDKPreviewLayout = 'device' | 'sizeThatFits'
+export type SDKProductDescription = 'automatic' | 'visible' | 'hidden'
+export type SDKProductViewStyle = 'automatic' | 'regular' | 'large' | 'compact'
+export type SDKProgressViewStyle = 'linear' | 'circular' | 'automatic'
+export type SDKRealityViewCameraControls = 'dolly' | 'none' | 'orbit' | 'pan' | 'tilt'
+export type SDKRealityViewLayoutBehavior = 'flexible' | 'centered' | 'fixedSize'
+export type SDKRedacted = 'placeholder' | 'privacy' | 'invalidated'
+export type SDKSafeAreaPaddingWithSet =
+  | 'top'
+  | 'leading'
+  | 'bottom'
+  | 'trailing'
+  | 'all'
+  | 'horizontal'
+  | 'vertical'
+export type SDKScenePaddingWithSet =
+  | 'top'
+  | 'leading'
+  | 'bottom'
+  | 'trailing'
+  | 'all'
+  | 'horizontal'
+  | 'vertical'
+export type SDKScrollContentBackground = 'automatic' | 'visible' | 'hidden'
+export type SDKScrollDismissesKeyboard =
+  | 'automatic'
+  | 'immediately'
+  | 'interactively'
+  | 'never'
+export type SDKScrollTargetBehavior = 'paging' | 'viewAligned'
+export type SDKScrollTransition = 'opacity' | 'scaleEffect'
+export type SDKSearchDictationBehavior = 'automatic'
+export type SDKSearchPresentationToolbarBehavior = 'automatic' | 'avoidHidingContent'
+export type SDKSearchToolbarBehavior = 'automatic' | 'minimize'
+export type SDKShortcutsLinkStyle =
+  | 'automatic'
+  | 'automaticOutline'
+  | 'light'
+  | 'lightOutline'
+  | 'dark'
+  | 'darkOutline'
+export type SDKSignInWithAppleButtonStyle = 'black' | 'white' | 'whiteOutline'
+export type SDKSiriTipViewStyle = 'automatic' | 'light' | 'dark'
+export type SDKSliderThumbVisibility = 'automatic' | 'visible' | 'hidden'
+export type SDKSpringLoadingBehavior = 'automatic' | 'enabled' | 'disabled'
+export type SDKSubmitLabel =
+  | 'done'
+  | 'go'
+  | 'send'
+  | 'join'
+  | 'route'
+  | 'search'
+  | 'return'
+  | 'next'
+  | 'continue'
+export type SDKSubscriptionOfferViewStyle = 'automatic' | 'compact'
 export type SDKSubscriptionStoreButtonLabel =
-  (typeof sdkSubscriptionStoreButtonLabelValues)[number]
-export const sdkSubscriptionStoreControlBackgroundValues = [
-  'automatic',
-  'gradientMaterial',
-  'gradientMaterialOnScroll',
-] as const
+  | 'automatic'
+  | 'singleLine'
+  | 'multiline'
+  | 'action'
+  | 'displayName'
+  | 'price'
 export type SDKSubscriptionStoreControlBackground =
-  (typeof sdkSubscriptionStoreControlBackgroundValues)[number]
-export const sdkSubscriptionStoreControlStyleValues = [
-  'pagedProminentPicker',
-  'pagedPicker',
-  'automatic',
-  'compactPicker',
-  'prominentPicker',
-  'picker',
-  'buttons',
-] as const
+  | 'automatic'
+  | 'gradientMaterial'
+  | 'gradientMaterialOnScroll'
 export type SDKSubscriptionStoreControlStyle =
-  (typeof sdkSubscriptionStoreControlStyleValues)[number]
-export const sdkSubscriptionStoreOptionGroupStyleValues = [
-  'automatic',
-  'tabs',
-  'links',
-] as const
-export type SDKSubscriptionStoreOptionGroupStyle =
-  (typeof sdkSubscriptionStoreOptionGroupStyleValues)[number]
-export const sdkSubscriptionStorePickerItemBackgroundValues = [
-  'placeholder',
-  'link',
-  'selection',
-  'windowBackground',
-  'fill',
-  'regularMaterial',
-  'thickMaterial',
-  'thinMaterial',
-  'ultraThinMaterial',
-  'ultraThickMaterial',
-  'bar',
-  'primary',
-  'secondary',
-  'tertiary',
-  'quaternary',
-  'quinary',
-  'red',
-  'orange',
-  'yellow',
-  'green',
-  'mint',
-  'teal',
-  'cyan',
-  'blue',
-  'indigo',
-  'purple',
-  'pink',
-  'brown',
-  'white',
-  'gray',
-  'black',
-  'clear',
-  'separator',
-  'background',
-  'foreground',
-  'tint',
-] as const
+  | 'pagedProminentPicker'
+  | 'pagedPicker'
+  | 'automatic'
+  | 'compactPicker'
+  | 'prominentPicker'
+  | 'picker'
+  | 'buttons'
+export type SDKSubscriptionStoreOptionGroupStyle = 'automatic' | 'tabs' | 'links'
 export type SDKSubscriptionStorePickerItemBackground =
-  (typeof sdkSubscriptionStorePickerItemBackgroundValues)[number]
-export const sdkSubscriptionStorePolicyForegroundStyleValues = [
-  'placeholder',
-  'link',
-  'selection',
-  'windowBackground',
-  'fill',
-  'regularMaterial',
-  'thickMaterial',
-  'thinMaterial',
-  'ultraThinMaterial',
-  'ultraThickMaterial',
-  'bar',
-  'primary',
-  'secondary',
-  'tertiary',
-  'quaternary',
-  'quinary',
-  'red',
-  'orange',
-  'yellow',
-  'green',
-  'mint',
-  'teal',
-  'cyan',
-  'blue',
-  'indigo',
-  'purple',
-  'pink',
-  'brown',
-  'white',
-  'gray',
-  'black',
-  'clear',
-  'separator',
-  'background',
-  'foreground',
-  'tint',
-] as const
+  | 'placeholder'
+  | 'link'
+  | 'selection'
+  | 'windowBackground'
+  | 'fill'
+  | 'regularMaterial'
+  | 'thickMaterial'
+  | 'thinMaterial'
+  | 'ultraThinMaterial'
+  | 'ultraThickMaterial'
+  | 'bar'
+  | 'primary'
+  | 'secondary'
+  | 'tertiary'
+  | 'quaternary'
+  | 'quinary'
+  | 'red'
+  | 'orange'
+  | 'yellow'
+  | 'green'
+  | 'mint'
+  | 'teal'
+  | 'cyan'
+  | 'blue'
+  | 'indigo'
+  | 'purple'
+  | 'pink'
+  | 'brown'
+  | 'white'
+  | 'gray'
+  | 'black'
+  | 'clear'
+  | 'separator'
+  | 'background'
+  | 'foreground'
+  | 'tint'
 export type SDKSubscriptionStorePolicyForegroundStyle =
-  (typeof sdkSubscriptionStorePolicyForegroundStyleValues)[number]
-export const sdkSymbolColorRenderingModeValues = ['flat', 'gradient'] as const
-export type SDKSymbolColorRenderingMode =
-  (typeof sdkSymbolColorRenderingModeValues)[number]
-export const sdkSymbolEffectValues = [
-  'pulse',
-  'bounce',
-  'variableColor',
-  'scale',
-  'wiggle',
-  'rotate',
-  'breathe',
-] as const
-export type SDKSymbolEffect = (typeof sdkSymbolEffectValues)[number]
-export const sdkSymbolRenderingModeValues = [
-  'monochrome',
-  'multicolor',
-  'hierarchical',
-  'palette',
-] as const
-export type SDKSymbolRenderingMode = (typeof sdkSymbolRenderingModeValues)[number]
-export const sdkSymbolVariableValueModeValues = ['color', 'draw'] as const
-export type SDKSymbolVariableValueMode = (typeof sdkSymbolVariableValueModeValues)[number]
-export const sdkSymbolVariantValues = [
-  'none',
-  'circle',
-  'square',
-  'rectangle',
-  'fill',
-  'slash',
-] as const
-export type SDKSymbolVariant = (typeof sdkSymbolVariantValues)[number]
-export const sdkTabBarMinimizeBehaviorValues = [
-  'automatic',
-  'onScrollDown',
-  'onScrollUp',
-  'never',
-] as const
-export type SDKTabBarMinimizeBehavior = (typeof sdkTabBarMinimizeBehaviorValues)[number]
-export const sdkTableColumnHeadersValues = ['automatic', 'visible', 'hidden'] as const
-export type SDKTableColumnHeaders = (typeof sdkTableColumnHeadersValues)[number]
-export const sdkTableStyleValues = ['inset', 'automatic'] as const
-export type SDKTableStyle = (typeof sdkTableStyleValues)[number]
-export const sdkTabViewSearchActivationValues = [
-  'automatic',
-  'searchTabSelection',
-] as const
-export type SDKTabViewSearchActivation = (typeof sdkTabViewSearchActivationValues)[number]
-export const sdkTabViewStyleValues = [
-  'sidebarAdaptable',
-  'page',
-  'tabBarOnly',
-  'automatic',
-] as const
-export type SDKTabViewStyle = (typeof sdkTabViewStyleValues)[number]
-export const sdkTextCaseValues = ['uppercase', 'lowercase'] as const
-export type SDKTextCase = (typeof sdkTextCaseValues)[number]
-export const sdkTextContentTypeValues = [
-  'URL',
-  'addressCity',
-  'addressCityAndState',
-  'addressState',
-  'birthdate',
-  'birthdateDay',
-  'birthdateMonth',
-  'birthdateYear',
-  'cellularEID',
-  'cellularIMEI',
-  'cellularIMEI1',
-  'cellularIMEI2',
-  'cellularNAL',
-  'countryName',
-  'creditCardExpiration',
-  'creditCardExpirationMonth',
-  'creditCardExpirationYear',
-  'creditCardFamilyName',
-  'creditCardGivenName',
-  'creditCardMiddleName',
-  'creditCardName',
-  'creditCardNumber',
-  'creditCardSecurityCode',
-  'creditCardType',
-  'dateTime',
-  'emailAddress',
-  'familyName',
-  'flightNumber',
-  'fullStreetAddress',
-  'givenName',
-  'jobTitle',
-  'location',
-  'middleName',
-  'name',
-  'namePrefix',
-  'nameSuffix',
-  'newPassword',
-  'nickname',
-  'oneTimeCode',
-  'organizationName',
-  'password',
-  'postalCode',
-  'shipmentTrackingNumber',
-  'streetAddressLine1',
-  'streetAddressLine2',
-  'sublocality',
-  'telephoneNumber',
-  'username',
-] as const
-export type SDKTextContentType = (typeof sdkTextContentTypeValues)[number]
-export const sdkTextEditorStyleValues = ['automatic', 'plain'] as const
-export type SDKTextEditorStyle = (typeof sdkTextEditorStyleValues)[number]
-export const sdkTextFieldStyleValues = [
-  'automatic',
-  'roundedBorder',
-  'bordered',
-  'plain',
-] as const
-export type SDKTextFieldStyle = (typeof sdkTextFieldStyleValues)[number]
-export const sdkTextInputAutocapitalizationValues = [
-  'never',
-  'words',
-  'sentences',
-  'characters',
-] as const
+  | 'placeholder'
+  | 'link'
+  | 'selection'
+  | 'windowBackground'
+  | 'fill'
+  | 'regularMaterial'
+  | 'thickMaterial'
+  | 'thinMaterial'
+  | 'ultraThinMaterial'
+  | 'ultraThickMaterial'
+  | 'bar'
+  | 'primary'
+  | 'secondary'
+  | 'tertiary'
+  | 'quaternary'
+  | 'quinary'
+  | 'red'
+  | 'orange'
+  | 'yellow'
+  | 'green'
+  | 'mint'
+  | 'teal'
+  | 'cyan'
+  | 'blue'
+  | 'indigo'
+  | 'purple'
+  | 'pink'
+  | 'brown'
+  | 'white'
+  | 'gray'
+  | 'black'
+  | 'clear'
+  | 'separator'
+  | 'background'
+  | 'foreground'
+  | 'tint'
+export type SDKSymbolColorRenderingMode = 'flat' | 'gradient'
+export type SDKSymbolEffect =
+  | 'pulse'
+  | 'bounce'
+  | 'variableColor'
+  | 'scale'
+  | 'wiggle'
+  | 'rotate'
+  | 'breathe'
+export type SDKSymbolRenderingMode =
+  | 'monochrome'
+  | 'multicolor'
+  | 'hierarchical'
+  | 'palette'
+export type SDKSymbolVariableValueMode = 'color' | 'draw'
+export type SDKSymbolVariant =
+  | 'none'
+  | 'circle'
+  | 'square'
+  | 'rectangle'
+  | 'fill'
+  | 'slash'
+export type SDKTabBarMinimizeBehavior =
+  | 'automatic'
+  | 'onScrollDown'
+  | 'onScrollUp'
+  | 'never'
+export type SDKTableColumnHeaders = 'automatic' | 'visible' | 'hidden'
+export type SDKTableStyle = 'inset' | 'automatic'
+export type SDKTabViewSearchActivation = 'automatic' | 'searchTabSelection'
+export type SDKTabViewStyle = 'sidebarAdaptable' | 'page' | 'tabBarOnly' | 'automatic'
+export type SDKTextCase = 'uppercase' | 'lowercase'
+export type SDKTextContentType =
+  | 'URL'
+  | 'addressCity'
+  | 'addressCityAndState'
+  | 'addressState'
+  | 'birthdate'
+  | 'birthdateDay'
+  | 'birthdateMonth'
+  | 'birthdateYear'
+  | 'cellularEID'
+  | 'cellularIMEI'
+  | 'cellularIMEI1'
+  | 'cellularIMEI2'
+  | 'cellularNAL'
+  | 'countryName'
+  | 'creditCardExpiration'
+  | 'creditCardExpirationMonth'
+  | 'creditCardExpirationYear'
+  | 'creditCardFamilyName'
+  | 'creditCardGivenName'
+  | 'creditCardMiddleName'
+  | 'creditCardName'
+  | 'creditCardNumber'
+  | 'creditCardSecurityCode'
+  | 'creditCardType'
+  | 'dateTime'
+  | 'emailAddress'
+  | 'familyName'
+  | 'flightNumber'
+  | 'fullStreetAddress'
+  | 'givenName'
+  | 'jobTitle'
+  | 'location'
+  | 'middleName'
+  | 'name'
+  | 'namePrefix'
+  | 'nameSuffix'
+  | 'newPassword'
+  | 'nickname'
+  | 'oneTimeCode'
+  | 'organizationName'
+  | 'password'
+  | 'postalCode'
+  | 'shipmentTrackingNumber'
+  | 'streetAddressLine1'
+  | 'streetAddressLine2'
+  | 'sublocality'
+  | 'telephoneNumber'
+  | 'username'
+export type SDKTextEditorStyle = 'automatic' | 'plain'
+export type SDKTextFieldStyle = 'automatic' | 'roundedBorder' | 'bordered' | 'plain'
 export type SDKTextInputAutocapitalization =
-  (typeof sdkTextInputAutocapitalizationValues)[number]
-export const sdkTextInputBorderShapeValues = [
-  'automatic',
-  'capsule',
-  'roundedRectangle',
-] as const
-export type SDKTextInputBorderShape = (typeof sdkTextInputBorderShapeValues)[number]
-export const sdkTextSelectionValues = ['enabled', 'disabled'] as const
-export type SDKTextSelection = (typeof sdkTextSelectionValues)[number]
-export const sdkTextSelectionAffinityValues = [
-  'automatic',
-  'upstream',
-  'downstream',
-] as const
-export type SDKTextSelectionAffinity = (typeof sdkTextSelectionAffinityValues)[number]
-export const sdkTintWithOptionalColorValues = [
-  'accentColor',
-  'red',
-  'orange',
-  'yellow',
-  'green',
-  'mint',
-  'teal',
-  'cyan',
-  'blue',
-  'indigo',
-  'purple',
-  'pink',
-  'brown',
-  'white',
-  'gray',
-  'black',
-  'clear',
-  'primary',
-  'secondary',
-] as const
-export type SDKTintWithOptionalColor = (typeof sdkTintWithOptionalColorValues)[number]
-export const sdkToggleStyleValues = ['button', 'automatic', 'switch'] as const
-export type SDKToggleStyle = (typeof sdkToggleStyleValues)[number]
-export const sdkToolbarRoleValues = [
-  'automatic',
-  'navigationStack',
-  'browser',
-  'editor',
-] as const
-export type SDKToolbarRole = (typeof sdkToolbarRoleValues)[number]
-export const sdkToolbarTitleDisplayModeValues = [
-  'automatic',
-  'large',
-  'inlineLarge',
-  'inline',
-] as const
-export type SDKToolbarTitleDisplayMode = (typeof sdkToolbarTitleDisplayModeValues)[number]
-export const sdkToolbarWithRemovingValues = ['sidebarToggle', 'title', 'search'] as const
-export type SDKToolbarWithRemoving = (typeof sdkToolbarWithRemovingValues)[number]
-export const sdkTransformPreferencePreferredColorSchemeValues = ['light', 'dark'] as const
-export type SDKTransformPreferencePreferredColorScheme =
-  (typeof sdkTransformPreferencePreferredColorSchemeValues)[number]
-export const sdkTransitionValues = ['opacity', 'slide', 'identity', 'scale'] as const
-export type SDKTransition = (typeof sdkTransitionValues)[number]
-export const sdkTruncationModeValues = ['head', 'tail', 'middle'] as const
-export type SDKTruncationMode = (typeof sdkTruncationModeValues)[number]
-export const sdkVerifyIdentityWithWalletButtonStyleValues = [
-  'black',
-  'blackOutline',
-] as const
-export type SDKVerifyIdentityWithWalletButtonStyle =
-  (typeof sdkVerifyIdentityWithWalletButtonStyleValues)[number]
-export const sdkVisualEffectValues = ['opacity', 'scaleEffect'] as const
-export type SDKVisualEffect = (typeof sdkVisualEffectValues)[number]
-export const sdkWebViewBackForwardNavigationGesturesValues = [
-  'automatic',
-  'enabled',
-  'disabled',
-] as const
-export type SDKWebViewBackForwardNavigationGestures =
-  (typeof sdkWebViewBackForwardNavigationGesturesValues)[number]
-export const sdkWebViewContentBackgroundValues = [
-  'automatic',
-  'visible',
-  'hidden',
-] as const
-export type SDKWebViewContentBackground =
-  (typeof sdkWebViewContentBackgroundValues)[number]
-export const sdkWebViewElementFullscreenBehaviorValues = [
-  'automatic',
-  'enabled',
-  'disabled',
-] as const
-export type SDKWebViewElementFullscreenBehavior =
-  (typeof sdkWebViewElementFullscreenBehaviorValues)[number]
-export const sdkWebViewLinkPreviewsValues = ['automatic', 'enabled', 'disabled'] as const
-export type SDKWebViewLinkPreviews = (typeof sdkWebViewLinkPreviewsValues)[number]
-export const sdkWebViewMagnificationGesturesValues = [
-  'automatic',
-  'enabled',
-  'disabled',
-] as const
-export type SDKWebViewMagnificationGestures =
-  (typeof sdkWebViewMagnificationGesturesValues)[number]
-export const sdkWebViewTextSelectionValues = ['enabled', 'disabled'] as const
-export type SDKWebViewTextSelection = (typeof sdkWebViewTextSelectionValues)[number]
-export const sdkWindowToolbarFullScreenVisibilityValues = ['automatic'] as const
-export type SDKWindowToolbarFullScreenVisibility =
-  (typeof sdkWindowToolbarFullScreenVisibilityValues)[number]
-export const sdkWritingDirectionValues = [
-  'layoutBased',
-  'contentBased',
-  'default',
-] as const
-export type SDKWritingDirection = (typeof sdkWritingDirectionValues)[number]
-export const sdkWritingToolsAffordanceVisibilityValues = [
-  'automatic',
-  'visible',
-  'hidden',
-] as const
-export type SDKWritingToolsAffordanceVisibility =
-  (typeof sdkWritingToolsAffordanceVisibilityValues)[number]
-export const sdkWritingToolsBehaviorValues = [
-  'automatic',
-  'complete',
-  'limited',
-  'disabled',
-] as const
-export type SDKWritingToolsBehavior = (typeof sdkWritingToolsBehaviorValues)[number]
+  | 'never'
+  | 'words'
+  | 'sentences'
+  | 'characters'
+export type SDKTextInputBorderShape = 'automatic' | 'capsule' | 'roundedRectangle'
+export type SDKTextSelection = 'enabled' | 'disabled'
+export type SDKTextSelectionAffinity = 'automatic' | 'upstream' | 'downstream'
+export type SDKTintWithOptionalColor =
+  | 'accentColor'
+  | 'red'
+  | 'orange'
+  | 'yellow'
+  | 'green'
+  | 'mint'
+  | 'teal'
+  | 'cyan'
+  | 'blue'
+  | 'indigo'
+  | 'purple'
+  | 'pink'
+  | 'brown'
+  | 'white'
+  | 'gray'
+  | 'black'
+  | 'clear'
+  | 'primary'
+  | 'secondary'
+export type SDKToggleStyle = 'button' | 'automatic' | 'switch'
+export type SDKToolbarRole = 'automatic' | 'navigationStack' | 'browser' | 'editor'
+export type SDKToolbarTitleDisplayMode = 'automatic' | 'large' | 'inlineLarge' | 'inline'
+export type SDKToolbarWithRemoving = 'sidebarToggle' | 'title' | 'search'
+export type SDKTransformPreferencePreferredColorScheme = 'light' | 'dark'
+export type SDKTransition = 'opacity' | 'slide' | 'identity' | 'scale'
+export type SDKTruncationMode = 'head' | 'tail' | 'middle'
+export type SDKVerifyIdentityWithWalletButtonStyle = 'black' | 'blackOutline'
+export type SDKVisualEffect = 'opacity' | 'scaleEffect'
+export type SDKWebViewBackForwardNavigationGestures = 'automatic' | 'enabled' | 'disabled'
+export type SDKWebViewContentBackground = 'automatic' | 'visible' | 'hidden'
+export type SDKWebViewElementFullscreenBehavior = 'automatic' | 'enabled' | 'disabled'
+export type SDKWebViewLinkPreviews = 'automatic' | 'enabled' | 'disabled'
+export type SDKWebViewMagnificationGestures = 'automatic' | 'enabled' | 'disabled'
+export type SDKWebViewTextSelection = 'enabled' | 'disabled'
+export type SDKWindowToolbarFullScreenVisibility = 'automatic'
+export type SDKWritingDirection = 'layoutBased' | 'contentBased' | 'default'
+export type SDKWritingToolsAffordanceVisibility = 'automatic' | 'visible' | 'hidden'
+export type SDKWritingToolsBehavior = 'automatic' | 'complete' | 'limited' | 'disabled'
 export type SDKAccessibilityTraitsRecord = Readonly<{
   kind:
     | 'isButton'

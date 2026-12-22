@@ -205,9 +205,7 @@ private struct NavigationSplitViewColumnContent: View {
     // react content reaches the bottom edge and docks against the keyboard itself, as a
     // react native root does
     .ignoresSafeArea([.container, .keyboard], edges: .bottom)
-    .toolbar {
-      OneNativeToolbarEntries(entries: column.toolbarEntries)
-    }
+    .oneNativeToolbar(column.toolbarEntries)
   }
 }
 

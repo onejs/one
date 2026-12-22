@@ -6,10 +6,10 @@ import { join, resolve } from 'node:path'
 import { withKernelLock } from '../../../../scripts/lib/kernel-lock'
 import { builderArchive } from '../../scripts/builder-archive'
 import { type AndroidRuntimeTarget, androidCompilerCommand } from './runtime'
+import { androidBunNdk } from './sdk'
 
 const here = import.meta.dirname
 const revision = '39a2e9dee7c8d0f4eb087ca9c20ba9964db45fd0'
-export const androidBunNdk = '27.1.12297006'
 // the x86_64 engine builds for the baseline x86-64 instruction set that emulators expose;
 // only the arm64 compiler needs an emulator on a Linux x86_64 builder
 const engines = {

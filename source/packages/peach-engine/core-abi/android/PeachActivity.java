@@ -437,20 +437,13 @@ public class PeachActivity extends PeachActivityBase {
 
   private static final class GestureScrollTarget {
     final WeakReference<View> viewRef;
-    final long coreNode;
 
     GestureScrollTarget(View view) {
       this.viewRef = new WeakReference<>(view);
-      this.coreNode = 0;
-    }
-
-    GestureScrollTarget(long coreNode) {
-      this.viewRef = null;
-      this.coreNode = coreNode;
     }
 
     View view() {
-      return viewRef == null ? null : viewRef.get();
+      return viewRef.get();
     }
   }
 
@@ -980,10 +973,9 @@ public class PeachActivity extends PeachActivityBase {
       PeachImageLoader.Picture decoded = load == null ? null : load.picture;
       int width = decoded == null ? 0 : decoded.width;
       int height = decoded == null ? 0 : decoded.height;
-      if (!imageReady(resource, width, height, load == null ? null : load.encoded)) return;
-      // the core decodes what android cannot, an svg, and draws it for the views
-      PeachImageLoader.Picture image = decoded != null || load == null ? decoded : mount.svgPicture(resource);
-      if (image != null) host.images.put(resource, image);
+      if (!imageReady(resource, width, height, load == null ? null : load.encoded, load == null ? 0 : load.svg))
+        return;
+      if (decoded != null) host.images.put(resource, decoded);
       requestFrame();
     });
   }
@@ -1436,27 +1428,16 @@ public class PeachActivity extends PeachActivityBase {
   private int registerScrollTarget(View view) {
     for (int i = 0; i < scrollTargets.size(); i++) {
       GestureScrollTarget existing = scrollTargets.valueAt(i);
-      if (existing.coreNode == 0 && existing.view() == view) return scrollTargets.keyAt(i);
+      if (existing.view() == view) return scrollTargets.keyAt(i);
     }
     int id = ++nextScrollTargetId;
     scrollTargets.put(id, new GestureScrollTarget(view));
     return id;
   }
 
-  private int registerCoreScrollTarget(long coreNode) {
-    for (int i = 0; i < scrollTargets.size(); i++) {
-      GestureScrollTarget existing = scrollTargets.valueAt(i);
-      if (existing.coreNode == coreNode) return scrollTargets.keyAt(i);
-    }
-    int id = ++nextScrollTargetId;
-    scrollTargets.put(id, new GestureScrollTarget(coreNode));
-    return id;
-  }
-
   @SuppressWarnings("unused") // called by the native runtime
   private int gestureScrollFind(long hostNode, int axis) {
     if (!attached || root == null || (axis != 0 && axis != 1)) return 0;
-    float density = getResources().getDisplayMetrics().density;
     View hostView = hostNode == 0 ? root : mount.view(hostNode);
     ArrayList<View> path = new ArrayList<>();
     hitTestViewPath(root, dispatchingTouchX, dispatchingTouchY, path);
@@ -1464,12 +1445,6 @@ public class PeachActivity extends PeachActivityBase {
     for (int i = path.size() - 1; i >= 0; i--) {
       View view = path.get(i);
       if (hostView != null && view != hostView && !isDescendantOf(view, hostView)) continue;
-      if (view instanceof PeachDrawnSurface) {
-        long coreNode = findCoreScroll(touchRoot, hostNode, axis,
-            dispatchingTouchX / density, dispatchingTouchY / density);
-        if (coreNode != 0) return registerCoreScrollTarget(coreNode);
-        continue;
-      }
       if (axis == 1 && view instanceof ScrollView) {
         if (mount.isScrollDisabled(view)) continue;
         if (view.canScrollVertically(-1) || view.canScrollVertically(1))
@@ -1499,17 +1474,13 @@ public class PeachActivity extends PeachActivityBase {
         if (matches) return registerScrollTarget(view);
       }
     }
-    if (fallback != null) return registerScrollTarget(fallback);
-    long coreNode = findCoreScroll(touchRoot, hostNode, axis,
-        dispatchingTouchX / density, dispatchingTouchY / density);
-    return coreNode != 0 ? registerCoreScrollTarget(coreNode) : 0;
+    return fallback == null ? 0 : registerScrollTarget(fallback);
   }
 
   @SuppressWarnings("unused") // called by the native runtime
   private double[] gestureScrollOffset(int scrollId) {
     GestureScrollTarget target = scrollTargets.get(scrollId);
     if (target == null) return null;
-    if (target.coreNode != 0) return coreScrollOffset(target.coreNode);
     View view = target.view();
     if (view == null) return null;
     double density = getResources().getDisplayMetrics().density;
@@ -1566,10 +1537,6 @@ public class PeachActivity extends PeachActivityBase {
     if (!holdX && !holdY) return;
     GestureScrollTarget target = scrollTargets.get(scrollId);
     if (target == null) return;
-    if (target.coreNode != 0) {
-      coreScrollHold(target.coreNode, holdX, x, holdY, y);
-      return;
-    }
     View view = target.view();
     if (view == null) return;
     double density = getResources().getDisplayMetrics().density;
@@ -1635,10 +1602,6 @@ public class PeachActivity extends PeachActivityBase {
   private void gestureScrollRelease(int scrollId) {
     GestureScrollTarget target = scrollTargets.get(scrollId);
     if (target == null) return;
-    if (target.coreNode != 0) {
-      coreScrollRelease(target.coreNode);
-      return;
-    }
     View view = target.view();
     if (view == null) return;
     GestureScrollHold hold = scrollHolds.remove(view);
@@ -1669,7 +1632,6 @@ public class PeachActivity extends PeachActivityBase {
       scrollHolds.clear();
     }
     scrollTargets.clear();
-    if (attached) coreScrollFinishAll();
   }
 
   protected final void takeNativeTouch(View source, MotionEvent event) {
@@ -1805,6 +1767,7 @@ public class PeachActivity extends PeachActivityBase {
   native int scrollSeekFrame(long node, double end, double[] position);
   native void scrollSeekStop(long node);
   native boolean scrollJoinsEnd(long node, double rest, double travel);
+  native double cssScrollRest(long node, boolean horizontal, double rest, double from);
 
   private String initialURL() {
     Intent intent = getIntent();
@@ -2413,11 +2376,6 @@ public class PeachActivity extends PeachActivityBase {
   private native void deliverTouches(long inputRoot, int phase, int changed, float[] points, double time);
   private native boolean allowsScrollPan(long node, float dx, float dy, boolean canScroll);
   private native boolean cancelScrollTouches(long node);
-  private native long findCoreScroll(long inputRoot, long hostNode, int axis, float x, float y);
-  private native double[] coreScrollOffset(long node);
-  private native void coreScrollHold(long node, boolean holdX, double x, boolean holdY, double y);
-  private native void coreScrollRelease(long node);
-  private native void coreScrollFinishAll();
   final native boolean nativeGestureBlocked(long node);
   private native float[] selectionHandles(float density);
   private native boolean selectionDragging();
@@ -2439,5 +2397,5 @@ public class PeachActivity extends PeachActivityBase {
   private native void deliverContainer(long node, String event, String payload);
   private native void deliverImageRequest(int request, int width, int height, String error);
   native boolean registerInlineFont(String family, byte[] bytes);
-  private native boolean imageReady(int resource, int width, int height, byte[] encoded);
+  private native boolean imageReady(int resource, int width, int height, byte[] encoded, long svg);
 }

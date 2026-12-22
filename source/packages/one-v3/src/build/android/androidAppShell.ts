@@ -373,16 +373,30 @@ public final class OneIconLauncherActivity extends Activity {
     )
   }
 
+  // android stretches the splash artwork over a 288 dp square and shows a 192 dp circle of it.
+  // it draws that square smaller first, so only insets relative to it come out at their size
+  const splashArtwork = (dark: boolean, source: string, width?: number) => {
+    const name = dark ? 'one_splash_dark' : 'one_splash'
+    const artwork = image('drawable', name, source)
+    if (width === undefined || extname(source).toLowerCase() !== '.png') return artwork
+    const png = readFileSync(resolve(root, source))
+    const height = (width * png.readUInt32BE(20)) / png.readUInt32BE(16)
+    const inset = (size: number) => `${Math.max(0, (1 - size / 288) * 50)}%`
+    write(
+      join(resources, 'drawable', `${name}_sized.xml`),
+      `<inset xmlns:android="${androidNamespace}" android:drawable="${artwork}" android:insetLeft="${inset(width)}" android:insetRight="${inset(width)}" android:insetTop="${inset(height)}" android:insetBottom="${inset(height)}" />`,
+    )
+    return `@drawable/${name}_sized`
+  }
+
   const style = (
     qualifier: string,
     dark: boolean,
-    splash?: { backgroundColor: string; source?: string },
+    splash?: { backgroundColor: string; source?: string; width?: number },
   ) => {
     const base = plain ? 'android:style/Theme.Material' : 'Theme.AppCompat'
     const theme = base + (dark ? '.NoActionBar' : '.Light.NoActionBar')
-    const artwork =
-      splash?.source &&
-      image('drawable', dark ? 'one_splash_dark' : 'one_splash', splash.source)
+    const artwork = splash?.source && splashArtwork(dark, splash.source, splash.width)
     const splashItems = splash
       ? `<item name="android:windowSplashScreenBackground">${xml(splash.backgroundColor)}</item>${artwork ? `<item name="android:windowSplashScreenAnimatedIcon">${artwork}</item>` : ''}`
       : ''

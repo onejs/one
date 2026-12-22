@@ -386,6 +386,12 @@ ${styleFields
           `${key}${payloads[name].optional?.includes(key) ? '?' : ''}: ${target === 'spec' ? type : payloads[name].publicTypes?.[key] || tsScalar(type)}`,
       )
       .join('; ')} }>`
+  const runtimeStyleValueNames = new Set([
+    'glassEffects',
+    'glassEffectShapes',
+    'materials',
+    'sdkAnimationValues',
+  ])
   let types =
     header +
     `import type { ColorValue, ViewProps } from 'react-native'
@@ -396,12 +402,18 @@ ${[...new Set(controls.flatMap((control) => control.typeImports ?? []))].map((li
 
 ${publicStyleFields
   .filter((field) => field.values)
-  .map(
-    (field) => `export const ${styleValuesName(field)} = [${field
+  .map((field) => {
+    const valueName = styleValuesName(field)
+    if (runtimeStyleValueNames.has(valueName)) {
+      return `export const ${valueName} = [${field
+        .values!.map((value) => JSON.stringify(value))
+        .join(', ')}] as const
+export type ${styleAlias(field)} = (typeof ${valueName})[number]`
+    }
+    return `export type ${styleAlias(field)} = ${field
       .values!.map((value) => JSON.stringify(value))
-      .join(', ')}] as const
-export type ${styleAlias(field)} = (typeof ${styleValuesName(field)})[number]`,
-  )
+      .join(' | ')}`
+  })
   .join('\n')}
 ${valueTypesTS(collectValues(derivedModifiers))}
 
@@ -426,15 +438,7 @@ export type OneNativeViewProps = Pick<
     Object.keys(payloads)
       .map((name) => `export type ${name} = ${payloadType(name, 'public')}\n`)
       .join('')
-  let adapters =
-    header +
-    `import { Platform } from 'react-native'\nimport { useControlled } from '../controlled'\nimport { assertSwiftUIValue } from './swiftui'\nimport { swiftStyleNative${hasSDKEvents ? ', dispatchSDKEvent' : ''} } from './swiftStyleNative'\nimport type * as Types from './controlTypes'\n` +
-    [...new Set(controls.flatMap((control) => control.adapterImports ?? []))]
-      .map((line) => `${line}\n`)
-      .join('') +
-    (hasSync
-      ? "import { getSyncStateId, isSyncState, publishNativeSyncState } from '../syncStore'\nimport { syncHandleOf, useSyncValue } from '../syncNativeState'\n"
-      : '')
+  const controlBarrel: string[] = [header.trimEnd()]
   const schema = []
   // decorative controls delegate accessibility to SwiftUI; an accessible UIKit host
   // hides the content's image traits.
@@ -714,8 +718,7 @@ export default codegenNativeComponent<NativeProps>('${nativeName}'${measured ? '
     const styleProp = presentation
       ? "style={[{ position: 'absolute', width: 0, height: 0 }, style]}"
       : 'style={style}'
-    adapters += `import Native${name} from '../specs/${nativeName}NativeComponent'
-export function ${name}({ ${parameters.join(', ')} }: Types.${name}Props) {
+    const controlBody = `export function ${name}({ ${parameters.join(', ')} }: Types.${name}Props) {
 ${
   value?.sync
     ? `  const syncHandle = syncHandleOf<${publicValueType}>(${value.prop})\n  const synced${upper(value.prop)} = useSyncValue<${publicValueType}>(${value.prop})\n`
@@ -785,6 +788,30 @@ ${value ? `    onNative${name}ValueChange={({ nativeEvent }) => controlled.onNat
       .join('')}  />
 }
 `
+    const controlImports = [
+      ...(enumFields.length ? ["import { Platform } from 'react-native'"] : []),
+      ...(value || control.focus
+        ? ["import { useControlled } from '../../controlled'"]
+        : []),
+      ...(enumFields.length ? ["import { assertSwiftUIValue } from '../swiftui'"] : []),
+      `import { swiftStyleNative${hasSDKEvents ? ', dispatchSDKEvent' : ''} } from '../swiftStyleNative'`,
+      "import type * as Types from '../controlTypes'",
+      ...(control.adapterImports ?? []).map((line) =>
+        line.replaceAll("'../", "'../../").replaceAll("'./", "'../"),
+      ),
+      ...(value?.sync
+        ? [
+            "import { getSyncStateId, isSyncState, publishNativeSyncState } from '../../syncStore'",
+            "import { syncHandleOf, useSyncValue } from '../../syncNativeState'",
+          ]
+        : []),
+      `import Native${name} from '../../specs/${nativeName}NativeComponent'`,
+    ]
+    outputs.set(
+      `src/platform/generated/controls/${name}.native.tsx`,
+      header + controlImports.join('\n') + '\n\n' + controlBody,
+    )
+    controlBarrel.push(`export { ${name} } from './controls/${name}.native'`)
     const swiftFields = nativeFields
       .map(
         ([key, field]) =>
@@ -1381,6 +1408,9 @@ ${
       `export const unsupportedControls = { ${controls.map((control) => control.name).join(', ')} }\n`,
   )
   outputs.set('src/platform/generated/controlTypes.ts', types)
-  outputs.set('src/platform/generated/Controls.native.tsx', adapters)
+  outputs.set(
+    'src/platform/generated/Controls.native.tsx',
+    controlBarrel.join('\n') + '\n',
+  )
   return { schema, payloads }
 }

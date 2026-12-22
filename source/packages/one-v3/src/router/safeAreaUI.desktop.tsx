@@ -26,6 +26,8 @@ const column = {
   display: 'flex',
   flexDirection: 'column',
   flex: 1,
+  minWidth: 0,
+  minHeight: 0,
 } satisfies DivProps['style']
 const fill = [coreStyle.number('flex', 1)]
 

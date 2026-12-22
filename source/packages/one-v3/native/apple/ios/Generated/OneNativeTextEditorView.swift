@@ -64,7 +64,7 @@ import UIKit
   public override init(frame: CGRect) {
     super.init(frame: frame)
     model.owner = self
-    registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitLayoutDirection.self, OneNativeDeferredFocus.self]) {
+    registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitLayoutDirection.self, OneNativeDeferredFocus.self, OneNativeKeyboardToolbar.self]) {
       (view: OneNativeTextEditorView, _) in view.setNeedsLayout()
     }
   }
@@ -135,7 +135,7 @@ import UIKit
       controller?.hostLeftWindow(self)
       return
     }
-    if let directStyle {
+    if let directStyle, !traitCollection[OneNativeKeyboardToolbar.self] {
       if controller != nil {
         model.active = false
         controller?.detach()
