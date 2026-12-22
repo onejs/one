@@ -1,2 +1,4 @@
 node_modules
 dist
+# built from examples/tidekeep by scripts/build-demos.ts on every publish
+/public/demos/tidekeep/
