@@ -26,6 +26,7 @@ inline std::array<double, 30> selectionOptions(const double* record, const Selec
   for (int i = 0; i < 4; ++i) out[i] = record[i + 2];
   out[4] = style.height;
   out[5] = style.fontSize;
+  out[6] = record[33];
   out[7] = record[11];
   out[8] = style.field;
   out[9] = style.placeholder;
@@ -34,6 +35,7 @@ inline std::array<double, 30> selectionOptions(const double* record, const Selec
   out[12] = style.align;
   out[13] = style.rtl;
   out[14] = record[10];
+  out[15] = record[34];
   out[16] = style.readonly && record[11];
   out[17] = style.input && record[11];
   out[18] = style.hidden;

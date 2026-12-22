@@ -34,6 +34,7 @@ struct TenantAuxSurfaceConfig {
 struct TenantDrainReceipt {
   bool woke_scroll = false;
   bool woke_frame = false;
+  bool discrete = false;
 };
 
 struct TenantPointerSample {

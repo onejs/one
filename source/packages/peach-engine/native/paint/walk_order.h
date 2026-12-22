@@ -10,6 +10,7 @@
 #include <span>
 #include <unordered_map>
 #include <vector>
+#include "include/core/SkColor.h"
 #include "../layout/layout.h"
 #include "../scene_table.h"
 #include "paint_facts.h"
@@ -17,6 +18,9 @@
 // the paint walk's order and placement, which hit testing reads so a touch
 // lands on what draws on top
 namespace peach_paint {
+
+// the one solid color behind everything a node shows, or none when anything else could paint there
+std::optional<SkColor4f> solidColorBehind(int slot);
 
 #if defined(PEACH_CORE_GPU)
 struct ScrollForeground {

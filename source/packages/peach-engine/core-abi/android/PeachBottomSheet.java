@@ -6,6 +6,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import androidx.activity.OnBackPressedCallback;
 
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
@@ -19,6 +20,11 @@ final class PeachBottomSheet extends FrameLayout {
   private final BiConsumer<String, String> emit;
   private final long inputRoot;
   private BottomSheetDialog dialog;
+  private final OnBackPressedCallback guardedBack = new OnBackPressedCallback(false) {
+    @Override public void handleOnBackPressed() {
+      activity.getOnBackPressedDispatcher().onBackPressed();
+    }
+  };
   private boolean requestedOpen;
   private int revision;
   private int handleHeight;
@@ -38,7 +44,7 @@ final class PeachBottomSheet extends FrameLayout {
   }
 
   static final class Props {
-    final boolean open, modal, dragIndicator;
+    final boolean open, modal, dragIndicator, guarded;
     final int revision;
     final double fraction, contentHeight, initialDetent;
     final double[] detents;
@@ -49,6 +55,7 @@ final class PeachBottomSheet extends FrameLayout {
       revision = (int) record.number();
       modal = record.flag();
       fraction = record.number();
+      guarded = record.flag();
       if (record.flag()) {
         dragIndicator = record.flag();
         contentHeight = record.number();
@@ -71,6 +78,7 @@ final class PeachBottomSheet extends FrameLayout {
     }
     int nextRevision = props.revision;
     if (requestedOpen && revision == nextRevision) {
+      if (dialog != null) guard(props.guarded);
       if (dialog != null && props.detents != null) configureDetents(props, false);
       return;
     }
@@ -126,6 +134,8 @@ final class PeachBottomSheet extends FrameLayout {
     if (!props.modal)
       next.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
     next.setDismissWithAnimation(true);
+    next.getOnBackPressedDispatcher().addCallback(next, guardedBack);
+    guard(props.guarded);
     next.setOnDismissListener(ignored -> {
       if (dialog != next) return;
       dialog = null;
@@ -134,6 +144,11 @@ final class PeachBottomSheet extends FrameLayout {
     });
     next.show();
     if (uiSheet) emit.accept("shown", "{}");
+  }
+
+  private void guard(boolean guarded) {
+    dialog.setCancelable(!guarded);
+    guardedBack.setEnabled(guarded);
   }
 
   private void configureDetents(Props props, boolean initial) {

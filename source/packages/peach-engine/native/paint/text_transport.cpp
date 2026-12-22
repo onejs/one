@@ -1,8 +1,10 @@
 #include "text_transport.h"
 #include "decoded_resource.h"
+#include "remote_picture.h"
 #include "image_paint.h"
 #include "../core/paragraph_program.h"
 #include "../core/scene_record_types.h"
+#include "../core/scene_stream.h"
 #include "../image/image_node_lifecycle.h"
 #include "include/core/SkData.h"
 #include "include/core/SkColorSpace.h"
@@ -121,10 +123,11 @@ constexpr size_t kTypefaceBytes = 64 << 20;
 struct TypefaceKey {
     uint64_t hash;
     size_t size;
+    uint32_t base = 0;
     bool operator==(const TypefaceKey&) const = default;
 };
 struct TypefaceKeyHash {
-    size_t operator()(const TypefaceKey& key) const { return key.hash ^ key.size; }
+    size_t operator()(const TypefaceKey& key) const { return key.hash ^ key.size ^ key.base; }
 };
 sk_sp<SkTypeface> typeface(SkStream& stream, void* context) {
     static std::mutex lock;
@@ -138,7 +141,13 @@ sk_sp<SkTypeface> typeface(SkStream& stream, void* context) {
     if (!base || !SkFontDescriptor::Deserialize(&stream, &descriptor, nullptr)) return nullptr;
     const size_t end = stream.getPosition();
     if (end < start) return nullptr;
-    const TypefaceKey key{SkChecksum::Hash64(base + start, end - start), end - start};
+    // a registered alias can name different font files in two live viewers
+    sk_sp<SkTypeface> registered;
+    if (!descriptor.hasStream() && !peach_text::viewerLoadsFace(
+            descriptor.getFamilyName(), descriptor.getStyle().slant() != SkFontStyle::kUpright_Slant))
+        registered = peach_text::pictureAlias(descriptor.getFamilyName(), descriptor.getStyle());
+    const TypefaceKey key{SkChecksum::Hash64(base + start, end - start), end - start,
+                          registered ? registered->uniqueID() : 0};
     std::lock_guard guard(lock);
     if (generation != peach_image_kit_version()) {
         faces.clear();
@@ -150,7 +159,11 @@ sk_sp<SkTypeface> typeface(SkStream& stream, void* context) {
     sk_sp<SkTypeface> face;
     size_t chargeBytes = 256;
     if (!descriptor.hasStream()) {
-        if (auto collection = peach_text::fontCollection()) {
+        if (registered) {
+            face = descriptor.getVariationCoordinateCount() || descriptor.getCollectionIndex()
+                ? registered->makeClone(descriptor.getFontArguments()) : registered;
+            if (face && face->fontStyle() != descriptor.getStyle()) face.reset();
+        } else if (auto collection = peach_text::fontCollection()) {
             const SkString family(descriptor.getFamilyName());
             const auto matched = collection->findTypefaces({family}, descriptor.getStyle());
             // the collection answers an unregistered family with its default face,
@@ -240,13 +253,34 @@ sk_sp<SkTypeface> typeface(SkStream& stream, void* context) {
     return face;
 }
 }
+const std::string* pictureScope(int slot) {
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+    return peach_core_scene::remoteImageScope(slot);
+#else
+    return nullptr;
+#endif
+}
+
+namespace {
+sk_sp<SkPicture> rejectedPicture() {
+    // a null picture means a resource is pending and schedules another attempt.
+    static const auto empty = [] {
+        SkDebugf("peach: skipped an invalid or over-budget remote picture\n");
+        return SkPicture::MakePlaceholder(SkRect::MakeEmpty());
+    }();
+    return empty;
+}
+}  // namespace
+
 sk_sp<SkPicture> picture(const uint8_t* bytes, size_t length, const std::string* remoteScope,
                          int waitingSlot) {
+    if (remoteScope && length > peach_core_scene::SceneStream::kMaxBytes) return rejectedPicture();
     return peach_decoded_resource::get<SkPicture>(bytes, length, "peach scene picture", [&] {
         struct Images {
             const std::string* scope;
             int waitingSlot;
             bool missing = false;
+            bool rejected = false;
         } images{remoteScope, waitingSlot};
         SkDeserialProcs procs;
         procs.fImageCtx = &images;
@@ -263,6 +297,10 @@ sk_sp<SkPicture> picture(const uint8_t* bytes, size_t length, const std::string*
                 return nullptr;
             }
             if (auto image = peach_image_paint::rasterImage(bytes, length)) return image;
+            if (images.scope && !peach_image_paint::validPictureImageSize(bytes, length)) {
+                images.rejected = true;
+                return nullptr;
+            }
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
             bool pending = false;
             auto image = peach_image_paint::compositorPictureImage(bytes, length,
@@ -276,10 +314,13 @@ sk_sp<SkPicture> picture(const uint8_t* bytes, size_t length, const std::string*
         procs.fTypefaceCtx = &images.missing;
         procs.fTypefaceStreamProc = typeface;
         auto picture = SkPicture::MakeFromData(bytes, length, &procs);
+        if (remoteScope && (images.rejected || !picture ||
+                            (!images.missing && !RemotePicture::accepts(*picture))))
+            return rejectedPicture();
         return images.missing ? nullptr : picture;
     }, [length](const SkPicture& picture) {
         return std::max(length, picture.approximateBytesUsed());
-    });
+    }, remoteScope);
 }
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
 namespace {
@@ -656,11 +697,13 @@ bool Imported::prepare(const peach_text_record::View& program,
             paragraphCache.put(cacheKey, {paragraph, this->attributed});
         }
     }
+    const auto* scope = program.size(portable::overlay) || program.size(portable::underlay)
+        ? pictureScope(slot) : nullptr;
     overlay = peach_text_transport::picture(program.part(portable::overlay),
-            program.size(portable::overlay));
+            program.size(portable::overlay), scope, slot);
     if (program.size(portable::overlay) && !overlay) return false;
 
-    underlay = picture(program.part(portable::underlay), program.size(portable::underlay));
+    underlay = picture(program.part(portable::underlay), program.size(portable::underlay), scope, slot);
     if (program.size(portable::underlay) && !underlay) return false;
     const size_t count = program.size(portable::lineShifts) / sizeof(float);
     if (count && (!paragraph || count != paragraph->lineNumber())) return false;

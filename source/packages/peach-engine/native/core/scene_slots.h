@@ -95,6 +95,7 @@ std::vector<peach_node> controllerChildren(peach_node);
 void writeControllerOpacity(peach_node, double opacity);
 void writeControllerForegroundWhiteMix(peach_node, float amount);
 bool readPresentedBounds(peach_node node, double* rect);
+bool readRestingBounds(peach_node node, double* rect);
 bool presentedBoundsContain(peach_node node, double x, double y, bool inclusive);
 
 // what peach_core_drain_events hands the client next, oldest first

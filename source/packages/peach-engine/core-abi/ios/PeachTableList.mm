@@ -849,7 +849,7 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
 }
 
 - (void)syncControlledSelectionAnimated:(BOOL)animated {
-  if (!_table || !_selectedControlled) return;
+  if (!_table) return;
   NSIndexPath* current = _table.indexPathForSelectedRow;
   if (!_selectedKey.length) {
     if (current) [_table deselectRowAtIndexPath:current animated:animated];
@@ -1301,6 +1301,8 @@ static void PeachSetSelectionStyle(UITableViewCell* cell, BOOL selectable) {
     NSString* priorSelectedKey = nil;
     if (_selectedControlled) {
       priorSelectedKey = _selectedKey;
+    } else if (_selectionDirty) {
+      [self syncControlledSelectionAnimated:NO];
     } else if (_hasMountedTable && _table.indexPathForSelectedRow) {
       const NSInteger prevRow = _table.indexPathForSelectedRow.row;
       if (prevRow >= 0 && prevRow < (NSInteger)_mountedKeys.count) priorSelectedKey = _mountedKeys[prevRow];

@@ -1135,9 +1135,9 @@ bool exifSwapsAxes(const uint8_t* p, size_t n) {
     const auto u16 = [&](size_t at) { return little ? le16(p + at) : be16(p + at); };
     const auto u32 = [&](size_t at) { return little ? le32(p + at) : be32(p + at); };
     const size_t ifd = u32(4);
-    if (ifd + 2 > n) return false;
+    if (ifd > n - 2) return false;
     const size_t count = u16(ifd);
-    for (size_t i = 0; i < count && ifd + 2 + i * 12 + 12 <= n; ++i) {
+    for (size_t i = 0; i < count && i < (n - ifd - 2) / 12; ++i) {
         const size_t entry = ifd + 2 + i * 12;
         if (u16(entry) != 0x0112 || u16(entry + 2) != 3) continue;
         const uint32_t origin = u16(entry + 8);
@@ -1155,6 +1155,7 @@ SkISize encodedSize(const uint8_t* p, size_t n) {
     if (n >= 26 && p[0] == 'B' && p[1] == 'M') {
         if (le32(p + 14) == 12) return {int(le16(p + 18)), int(le16(p + 20))};
         const int32_t height = int32_t(le32(p + 22));
+        if (height == INT32_MIN) return {};
         return {int(int32_t(le32(p + 18))), height < 0 ? -height : height};
     }
     if (n >= 6 && !std::memcmp(p, "\0\0\1\0", 4)) {
@@ -1178,8 +1179,9 @@ SkISize encodedSize(const uint8_t* p, size_t n) {
             if (!(p[20] & 0x08)) return size;
             for (size_t at = 12; at + 8 <= n;) {
                 const size_t length = le32(p + at + 4);
+                if (length > n - at - 8) break;
                 if (!std::memcmp(p + at, "EXIF", 4)) {
-                    if (at + 8 + length <= n && exifSwapsAxes(p + at + 8, length))
+                    if (exifSwapsAxes(p + at + 8, length))
                         size = {size.height(), size.width()};
                     break;
                 }
@@ -1269,6 +1271,21 @@ sk_sp<SkImage> encodedCanvasImage(const void* bytes, size_t length, SkISize draw
         std::make_unique<EncodedOnlyGenerator>(SkImageInfo::MakeN32Premul(size), std::move(sized)));
 }
 
+bool validPictureImageSize(const void* bytes, size_t length) {
+    const auto* data = static_cast<const uint8_t*>(bytes);
+    if (length > 12 && !std::memcmp(data, kSizedMagic, 4)) {
+        const SkISize target{int(le32(data + 4)), int(le32(data + 8))};
+        if (target.isEmpty() || SkImageInfo::MakeN32Premul(target).computeMinByteSize() >
+                                    peach_core_scene::SceneStream::kMaxBytes) return false;
+        data += 12;
+        length -= 12;
+    }
+    // allow a 48 MP photo before downsampling. leave unknown formats to the decoder.
+    const auto source = encodedSize(data, length);
+    return source == SkISize::MakeEmpty() ||
+        (!source.isEmpty() && SkImageInfo::MakeN32Premul(source).computeMinByteSize() <= (256u << 20));
+}
+
 sk_sp<SkImage> encodedPictureImage(const void* bytes, size_t length) {
     const auto* sized = static_cast<const uint8_t*>(bytes);
     if (length > 12 && !std::memcmp(sized, kSizedMagic, 4)) {
@@ -1277,6 +1294,7 @@ sk_sp<SkImage> encodedPictureImage(const void* bytes, size_t length) {
             auto codec = SkCodec::MakeFromData(SkData::MakeWithCopy(sized + 12, length - 12));
             SkBitmap bitmap;
             if (!codec || size.isEmpty() ||
+                SkImageInfo::MakeN32Premul(size).computeMinByteSize() > peach_core_scene::SceneStream::kMaxBytes ||
                 codec->getInfo().computeMinByteSize() > peach_core_scene::SceneStream::kMaxBytes ||
                 !bitmap.tryAllocPixels(SkImageInfo::MakeN32Premul(size)) ||
                 !SkCodecs::DeferredImage(std::move(codec))

@@ -14,7 +14,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
+import { availableParallelism, homedir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hashTree, storedModule } from '../build/store'
@@ -537,6 +537,18 @@ const dexFiles = (directory: string) =>
 // into the store for every app, and only the app's own classes dex per build. the archives'
 // libraries change only with their versions and the host's jars with each runtime, so each set
 // dexes on its own and a new runtime redexes only the host
+// bound JVM ergonomics so D8/R8 do not default to host-wide thread pools or 25% of
+// 500 GiB builder RAM on shared machines.
+function dexJvmFlags(): string[] {
+  const granted = Number(
+    process.env.TM_EXEC_CPU_CORES || process.env.CONTRAST_HEAVY_CPU_CORES || 0,
+  )
+  const cap = Math.min(8, Math.max(1, availableParallelism()))
+  const cores =
+    Number.isInteger(granted) && granted > 0 ? Math.min(granted, cap) : Math.min(4, cap)
+  return [`-XX:ActiveProcessorCount=${cores}`, '-Xmx4g']
+}
+
 async function compileDex(
   java: string[],
   hostJars: string[],
@@ -548,8 +560,10 @@ async function compileDex(
   sdkIdentity: string,
   development: boolean,
 ) {
+  const jvmFlags = dexJvmFlags()
   const d8 = (args: string[]) =>
     run('java', [
+      ...jvmFlags,
       '-cp',
       r8,
       'com.android.tools.r8.D8',
@@ -621,6 +635,7 @@ async function compileDex(
           linkSync(file, join(directory, `classes${++index}.dex`))
       } else
         run('java', [
+          ...jvmFlags,
           '-cp',
           r8,
           'com.android.tools.r8.R8',

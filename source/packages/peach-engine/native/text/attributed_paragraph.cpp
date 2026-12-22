@@ -179,7 +179,11 @@ void AttributedParagraph::layout(double width) {
         auto align = attributes.align >= 0 ? static_cast<para::TextAlign>(attributes.align) : style_.getTextAlign();
         if (attributes.align < 0 && align != para::TextAlign::kCenter && align != para::TextAlign::kRight && align != para::TextAlign::kEnd)
           align = para::TextAlign::kLeft;
-        x += singleLineClipOffset(static_cast<int>(align), style_.getTextDirection() == para::TextDirection::kRtl, available, paragraph->getLongestLine());
+        // alignment places only a line that fits. a longer one starts at its leading edge (RAN: iOS 27, centered and
+        // right-aligned UILabels, fixtures/fundamentals/clippedlabel)
+        const bool rtl = style_.getTextDirection() == para::TextDirection::kRtl;
+        if (rtl || paragraph->getLongestLine() <= available)
+          x += singleLineClipOffset(static_cast<int>(align), rtl, available, paragraph->getLongestLine());
       }
       if (first) intrinsicWidth_ = std::max(intrinsicWidth_, x + paragraph->getMaxIntrinsicWidth());
       uint32_t fragmentEnd = planned.value_or(end);

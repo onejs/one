@@ -240,7 +240,18 @@ export async function bundleReleaseAot(aot: NativeAotGraph): Promise<string> {
           build.onLoad({ filter: /.*/, namespace: 'aot' }, (args) => {
             const mod = byId.get(args.path)
             if (!mod) throw new Error(`Missing release module: ${args.path}`)
-            return { contents: mod.contents, loader: mod.loader }
+            // the graph resolved jsx through the project's tsconfig, which Bun does not
+            // read for these modules, so each names its own import source
+            const jsx = Object.keys(mod.dependencies).find(
+              (id) => id.endsWith('/jsx-runtime') && !id.startsWith('\0'),
+            )
+            const contents =
+              jsx &&
+              jsx !== 'react/jsx-runtime' &&
+              !mod.contents.includes('@jsxImportSource')
+                ? `/** @jsxImportSource ${jsx.slice(0, -'/jsx-runtime'.length)} */ ${mod.contents}`
+                : mod.contents
+            return { contents, loader: mod.loader }
           })
         },
       },

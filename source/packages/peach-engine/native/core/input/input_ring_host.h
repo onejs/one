@@ -18,6 +18,7 @@ inline constexpr int kStatusWokeTenantScroll = 2;
 inline constexpr int kStatusNeedsShellEffects = 4;
 inline constexpr int kStatusNeedsShellScrollFrame = 8;
 inline constexpr int kStatusForwardedDiscrete = 16;
+inline constexpr int kStatusDiscreteInput = 32;
 inline constexpr int kStatusNeedsSurfaceBind = 64;
 inline constexpr int kStatusRetryOnInboxSpace = 128;
 inline constexpr int kStatusOverflowAcks = 1024;

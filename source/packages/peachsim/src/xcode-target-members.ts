@@ -224,14 +224,18 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
           const root = file.replace(/[\\/]+$/, '')
           // xcode copies the reference's spelling even when the disk lookup folded case.
           let folder: string | undefined
-          if (FOLDER_REFERENCE.test(type)) {
+          const members = filesUnder(file)
+          // xcode also reads an untyped reference to a plain directory as a folder (tuist writes these).
+          const untypedFolder =
+            !type && !BUNDLE_DIR.test(root) && members.some((inner) => inner !== root)
+          if (untypedFolder || FOLDER_REFERENCE.test(type)) {
             const name = root.split(/[\\/]/).pop()
             const declared = isDict(ref)
               ? str(ref.path)?.split(/[\\/]/).filter(Boolean).pop()
               : undefined
             folder = declared?.toLowerCase() === name?.toLowerCase() ? declared : name
           }
-          for (const inner of filesUnder(file))
+          for (const inner of members)
             visit(
               inner,
               'resource',

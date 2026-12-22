@@ -65,10 +65,6 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityManager;
 import android.view.inputmethod.BaseInputConnection;
-import android.window.BackEvent;
-import android.window.OnBackAnimationCallback;
-import android.window.OnBackInvokedCallback;
-import android.window.OnBackInvokedDispatcher;
 import android.webkit.ValueCallback;
 import android.webkit.WebView;
 import android.webkit.WebChromeClient.FileChooserParams;
@@ -77,6 +73,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -418,7 +415,6 @@ public class PeachActivity extends PeachActivityBase {
   private boolean resumed;
   private boolean inDisplayCallback;
   private volatile double displayDelay = Double.NaN;
-  private boolean interceptBack;
   private boolean reactKeyboardVisible;
   private int reactKeyboardHeight;
   private WeakReference<PeachEditText> lastKeyboardEditor = new WeakReference<>(null);
@@ -470,7 +466,13 @@ public class PeachActivity extends PeachActivityBase {
 
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
   };
-  private OnBackInvokedCallback back;
+  // on while the page decides a back press; otherwise the stacks' fragment managers take it
+  private final OnBackPressedCallback pageBack = new OnBackPressedCallback(false) {
+    @Override public void handleOnBackPressed() {
+      deliverBack();
+      requestFrame();
+    }
+  };
   private AlertDialog alert;
   private int webFileRequestCode = 0x7000;
 
@@ -1874,20 +1876,16 @@ public class PeachActivity extends PeachActivityBase {
     if (attached && url != null) deliverLink(url);
   }
 
-  private boolean predictiveBack = true;
+  private void setBackEnabled(boolean enabled) {
+    pageBack.setEnabled(enabled);
+    raisePageBack();
+  }
 
-  private void setBackEnabled(boolean enabled, boolean predictive) {
-    if (interceptBack == enabled && predictiveBack == predictive) return;
-    interceptBack = enabled;
-    predictiveBack = predictive;
-    if (!enabled || !predictive) mount.predictiveBack.clear();
-    if (Build.VERSION.SDK_INT < 33) return;
-    OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
-    if (back != null) dispatcher.unregisterOnBackInvokedCallback(back);
-    back = null;
-    if (!enabled) return;
-    back = Build.VERSION.SDK_INT >= 34 && predictive ? animatedBack() : this::commitBack;
-    dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
+  // the dispatcher asks the callback added last first, and fragments add theirs as they start
+  void raisePageBack() {
+    if (!pageBack.isEnabled()) return;
+    pageBack.remove();
+    getOnBackPressedDispatcher().addCallback(this, pageBack);
   }
 
   private void statusBar(boolean visibility, boolean enabled) {
@@ -1913,39 +1911,12 @@ public class PeachActivity extends PeachActivityBase {
     }
   }
 
-  private OnBackAnimationCallback animatedBack() {
-    return new OnBackAnimationCallback() {
-      @Override public void onBackStarted(BackEvent event) {
-        mount.startPredictiveBack();
-        deliverBack(0, event.getProgress(), event.getSwipeEdge());
-      }
-      @Override public void onBackProgressed(BackEvent event) {
-        mount.predictiveBack.progress(event.getProgress());
-        deliverBack(1, event.getProgress(), event.getSwipeEdge());
-      }
-      @Override public void onBackCancelled() {
-        mount.predictiveBack.cancel();
-        deliverBack(2, 0, -1);
-      }
-      @Override public void onBackInvoked() {
-        if (!mount.predictiveBack.commit(PeachActivity.this::commitBack)) commitBack();
-      }
-    };
-  }
-
-  private void commitBack() {
-    deliverBack(3, 1, -1);
-    requestFrame();
-  }
-
-  @Override public void onBackPressed() {
-    if (interceptBack) commitBack();
-    else super.onBackPressed();
-  }
-
   @SuppressWarnings("unused") // called by the native runtime when javascript leaves a back press to the activity
   private void defaultBack() {
-    super.onBackPressed();
+    boolean enabled = pageBack.isEnabled();
+    pageBack.setEnabled(false);
+    getOnBackPressedDispatcher().onBackPressed();
+    pageBack.setEnabled(enabled);
   }
 
   private String localAuthenticationStatus() {
@@ -2150,9 +2121,8 @@ public class PeachActivity extends PeachActivityBase {
     requestFrame();
   }
 
-  private void configureStack(long node, long current, long previous, long leaving,
-      boolean active) {
-    mount.configureStack(node, current, previous, leaving, active);
+  private void configureStack(long node, long[] screens, long[] leaving, boolean active, long[] animations) {
+    mount.configureStack(node, screens, leaving, active, animations);
   }
 
   private void configureToolbar(long node, byte[] props) { mount.configureToolbar(node, props); }
@@ -2326,7 +2296,6 @@ public class PeachActivity extends PeachActivityBase {
     audio.close();
     if (nativeSources != null) nativeSources.close();
     accessibility.removeAccessibilityStateChangeListener(accessibilityChanged);
-    setBackEnabled(false, true);
     getContentResolver().unregisterContentObserver(animatorScaleChanged);
     if (Build.VERSION.SDK_INT >= 34) uiMode.removeContrastChangeListener(contrastChanged);
     if (alert != null) alert.dismiss();
@@ -2361,7 +2330,7 @@ public class PeachActivity extends PeachActivityBase {
       double x, double y, double width, double height);
   private native void detach();
   private native void deliverLink(String url);
-  private native void deliverBack(int phase, float progress, int edge);
+  private native void deliverBack();
   private native boolean deliverCommandKey(String key, int modifiers);
   private native boolean deliverKey(int action, String key, String code, int modifiers,
       boolean repeat, boolean composing, long time);

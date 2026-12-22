@@ -91,6 +91,7 @@ StaticImageRequest held_static_image_request(int node);
 bool resolve_ready_device_frame(int node, int slot, std::string& out_uri,
                                 std::shared_ptr<const DeviceFrameSlot>& out_slot);
 void* bind_imported_live_frame(int cacheId, std::string_view uri);
+uint64_t live_frame_revision(const std::string& key);
 
 class ImageCache {
  public:

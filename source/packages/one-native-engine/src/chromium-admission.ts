@@ -60,10 +60,11 @@ export function readChromiumQueue(
   fs.mkdirSync(dir, { recursive: true })
   // one GPU chrome per two cores on hardware-GPU hosts. on Linux software
   // SwiftShader hosts, bound the shared host queue by both CPU (3 cores/browser)
-  // and the shared slice or cgroup root memory ceiling (10 GiB/browser, skipping
-  // per-job *.scope and per-runner *.service limits so every caller in the FIFO
-  // ranks against one common cap): ~32 slots on beast2 (324 GiB slice) and ~8 on
-  // beast (81 GiB slice).
+  // and the shared slice or cgroup root memory ceiling (5 GiB/browser — live
+  // beast/beast2 PSS peaks at ~1.3-2.5 GiB — skipping per-job *.scope and
+  // per-runner *.service limits so every caller in the FIFO ranks against one
+  // common cap): ~42 slots on beast2 (cpu-bound at 128/3) and ~16 on beast
+  // (81 GiB runners.slice; 10-11 under gate/remotebuild slices).
   let limit: number
   if (process.platform === 'linux') {
     const cpuCap = Math.floor(os.cpus().length / 3)
@@ -94,7 +95,7 @@ export function readChromiumQueue(
         memBytes = os.totalmem()
       }
     }
-    const memCap = Math.floor(memBytes / (10 * 1024 ** 3))
+    const memCap = Math.floor(memBytes / (5 * 1024 ** 3))
     limit = Math.max(2, Math.min(cpuCap, memCap))
   } else {
     limit = Math.max(2, Math.floor(os.cpus().length / 2))

@@ -296,7 +296,6 @@ struct Runtime {
   std::unique_ptr<host::Loop, decltype(&host::loopDestroy)> loop{nullptr, host::loopDestroy};
   bool scrolling = false;
   JSObjectRef backCallback = nullptr, linkCallback = nullptr;
-  bool predictiveBack = true;
   JSObjectRef commandKeyCallback = nullptr;
   JSObjectRef focusCallback = nullptr;
   bool focusRan = false;
@@ -2049,15 +2048,42 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     return JSObjectMakeArray(context, frame.size(), frame.data(), error);
   }
   if (op == "configureAndroidStack") {
-    if (activity) env->CallVoidMethod(activity, configureStack,
-        static_cast<jlong>(node(1)), static_cast<jlong>(node(2)), static_cast<jlong>(node(3)),
-        static_cast<jlong>(node(4)), static_cast<jboolean>(JSValueToBoolean(context, arg(5))));
-    return JSValueMakeUndefined(context);
+    if (!JSValueIsArray(context, arg(2)) || !JSValueIsArray(context, arg(3)) ||
+        !JSValueIsArray(context, arg(5))) {
+      *error = text(context, "Invalid Android stack");
+      return result;
+    }
+    if (!activity) return JSValueMakeBoolean(context, true);
+    const auto numbers = [&](int index) -> jlongArray {
+      const auto list = JSValueToObject(context, arg(index), error);
+      const auto length = JSValueToUInt64(context, get(context, list, "length"), error);
+      if (*error || length > INT32_MAX) return nullptr;
+      std::vector<jlong> values(length);
+      for (uint32_t i = 0; i < length; i++)
+        values[i] = JSValueToUInt64(context,
+            JSObjectGetPropertyAtIndex(context, list, i, error), error);
+      if (*error) return nullptr;
+      const auto array = env->NewLongArray(length);
+      if (array && length) env->SetLongArrayRegion(array, 0, length, values.data());
+      return array;
+    };
+    const auto screens = numbers(2);
+    const auto leaving = numbers(3);
+    const auto animations = numbers(5);
+    if (screens && leaving && animations &&
+        env->GetArrayLength(screens) == env->GetArrayLength(animations))
+      env->CallVoidMethod(activity, configureStack, static_cast<jlong>(node(1)), screens, leaving,
+          static_cast<jboolean>(JSValueToBoolean(context, arg(4))), animations);
+    else if (!*error)
+      *error = text(context, "Invalid Android stack screens");
+    env->DeleteLocalRef(animations);
+    env->DeleteLocalRef(screens);
+    env->DeleteLocalRef(leaving);
+    return JSValueMakeBoolean(context, true);
   }
   if (op == "setBackHandler" && replaceCallback(backCallback, arg(1), error)) {
-    predictiveBack = count < 3 || JSValueToBoolean(context, arg(2));
     if (activity) env->CallVoidMethod(activity, setBackEnabled,
-        static_cast<jboolean>(backCallback != nullptr), static_cast<jboolean>(predictiveBack));
+        static_cast<jboolean>(backCallback != nullptr));
     return result;
   }
   if (op == "initialURL" && activity) {
@@ -2784,7 +2810,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
         "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.requestNotificationPermission = env->GetMethodID(type, "requestNotificationPermission", "()Z");
     runtime.notificationsPushEnabled = env->GetMethodID(type, "notificationsPushEnabled", "()Z");
-    runtime.setBackEnabled = env->GetMethodID(type, "setBackEnabled", "(ZZ)V");
+    runtime.setBackEnabled = env->GetMethodID(type, "setBackEnabled", "(Z)V");
     runtime.defaultBack = env->GetMethodID(type, "defaultBack", "()V");
     runtime.commandRole = env->GetMethodID(type, "commandRole", "(Ljava/lang/String;Z)Z");
     runtime.setCommandKeysEnabled = env->GetMethodID(type, "setCommandKeysEnabled", "(Z)V");
@@ -2831,7 +2857,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.configureDOMPresentation = env->GetMethodID(type, "configureDOMPresentation", "(J[B)V");
     runtime.configureTooltip = env->GetMethodID(type, "configureTooltip", "(J[B)V");
     runtime.configureSwipeRow = env->GetMethodID(type, "configureSwipeRow", "(J[B)V");
-    runtime.configureStack = env->GetMethodID(type, "configureStack", "(JJJJZ)V");
+    runtime.configureStack = env->GetMethodID(type, "configureStack", "(J[J[JZ[J)V");
     runtime.configureToolbar = env->GetMethodID(type, "configureToolbar", "(J[B)V");
     runtime.configureViewFeedback = env->GetMethodID(type, "configureViewFeedback", "(JLjava/lang/String;)V");
     runtime.updateViewHotspot = env->GetMethodID(type, "updateViewHotspot", "(JDD)V");
@@ -2855,8 +2881,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     if (runtime.drawing)
       for (const auto& entry : runtime.drawing->views) runtime.mountDrawing(entry.first, true);
 #endif
-    if (runtime.backCallback) env->CallVoidMethod(activity, runtime.setBackEnabled,
-        JNI_TRUE, static_cast<jboolean>(runtime.predictiveBack));
+    if (runtime.backCallback) env->CallVoidMethod(activity, runtime.setBackEnabled, JNI_TRUE);
     if (runtime.commandKeyCallback) env->CallVoidMethod(activity, runtime.setCommandKeysEnabled, JNI_TRUE);
     if (!runtime.replayConfigurations()) {
       if (!env->ExceptionCheck())
@@ -3193,9 +3218,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverLink(
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_deliverBack(
-    JNIEnv*, jobject, jint phase, jfloat progress, jint edge) {
-  const JSValueRef args[] = {runtime.number(phase), runtime.number(progress), runtime.number(edge)};
-  runtime.invoke(runtime.backCallback, 3, args);
+    JNIEnv*, jobject) {
+  runtime.invoke(runtime.backCallback, 0, nullptr);
   host::loopRuntimeTurn(runtime.loop.get());
 }
 

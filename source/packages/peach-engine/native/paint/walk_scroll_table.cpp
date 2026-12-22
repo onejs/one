@@ -1463,6 +1463,106 @@ bool runFrameTableWalk(Walk& walk, SkCanvas* canvas, SkCanvas* target, uintptr_t
 }  // namespace peach_walk
 
 namespace peach_paint {
+namespace {
+// what a box and its children put over an area: nothing, one solid color, or anything else
+struct Cover {
+    bool paints = false;
+    std::optional<SkColor4f> solid;
+};
+
+// a box whose own paint is at most a flat fill, drawn where its layout says
+bool drawsFlat(int slot) {
+    using namespace peach_scene;
+    constexpr int ink = kPaintBlendLayer | kPaintFillBlend | kPaintMixBlend | kPaintGlass | kPaintMaterial |
+                        kPaintViewMask | kPaintMaskSamplesBackdrop | kPaintMaskSeedsBackdrop | kPaintShadow |
+                        kPaintOutline | kPaintBorder | kPaintGradient;
+    constexpr int special = kPortalView | kPortalHost | kSourceLayerProjection | kTransformStyle |
+                            kPresentedBox | kHoisted | kStickyHeader | kSwiftUIOpacity;
+    const auto* i = ints(slot);
+    const auto* d = doubles(slot);
+    const auto& facts = nodeFacts(slot);
+    const auto* m = d + kMatrix;
+    return !(i[kFlags] & special) && !(i[kPaintBits] & ink) && d[kOpacity] == 1 &&
+           (d[kZoomScale] == 0 || d[kZoomScale] == 1) && !filterRecord(slot) && !facts.gradientMask &&
+           !facts.cssClip && !facts.flatten && !facts.displaced && !hostedPortalViews(slot) &&
+           !peach_style_store::transformActive(slot) &&
+           (!(i[kFlags] & kTransform) || (m[0] == 1 && !m[1] && !m[3] && m[4] == 1 && !m[6] && !m[7] && m[8] == 1));
+}
+
+SkPoint originInParent(int slot) {
+    using namespace peach_scene;
+    const auto* d = doubles(slot);
+    const auto* parent = doubles(ints(slot)[kParent]);
+    const bool moved = ints(slot)[kFlags] & kTransform;
+    return SkPoint::Make(d[kX] - parent[kScrollX] + (moved ? d[kMatrix + 2] : 0),
+                         d[kY] - parent[kScrollY] + (moved ? d[kMatrix + 5] : 0));
+}
+
+Cover ownFill(int slot, const SkRect& area) {
+    using namespace peach_scene;
+    SkColor4f fill;
+    if (peach_walk::opaqueBackground(slot, fill))
+        return {true, SkRect::MakeWH(doubles(slot)[kWidth], doubles(slot)[kHeight]).contains(area)
+                          ? std::optional(fill) : std::nullopt};
+    return {(ints(slot)[kPaintBits] & kPaintFill) && floats(slot)[kFill + 3] > 0, std::nullopt};
+}
+
+// `area` is in the parent's coordinates
+Cover coverOf(int slot, SkRect area) {
+    using namespace peach_scene;
+    const auto* i = ints(slot);
+    const auto* d = doubles(slot);
+    if (i[kPaintKind] == kKindSkip) return {};
+    const auto ink = peach_walk::paintExtent(slot, d[kX] - doubles(i[kParent])[kScrollX],
+                                             d[kY] - doubles(i[kParent])[kScrollY], d[kWidth], d[kHeight], false, true);
+    if (ink.known && !peach_style_store::backdropSubtreeReads(slot) &&
+        !SkRect::Intersects(area, SkRect::MakeLTRB(ink.left, ink.top, ink.right, ink.bottom))) return {};
+    const bool text = i[kPaintKind] == kKindText;
+    if ((!text && i[kPaintKind] != kKindBox && i[kPaintKind] != kKindHost) || !drawsFlat(slot)) return {true, {}};
+    area.offset(-originInParent(slot));
+    if (text) {
+        const auto* record = peach_walk::textRecord(slot);
+        if (!record || (!record->paragraph && !record->attributed) || i[kFirstChild] >= 0) return {true, {}};
+        auto letters = peach_walk::measureTextInk(*record, true);
+        letters.join(SkRect::MakeWH(d[kWidth], d[kHeight]));
+        return {SkRect::Intersects(area, letters), {}};
+    }
+    if ((i[kPaintBits] & kPaintClip) &&
+        (!SkRect::MakeWH(d[kWidth], d[kHeight]).contains(area) ||
+         !std::all_of(d + kRadii, d + kRadii + 4, [](double radius) { return radius == 0; }))) return {true, {}};
+    const auto& order = paintOrder(slot);
+    for (auto child = order.rbegin(); child != order.rend(); ++child)
+        if (const auto over = coverOf(*child, area); over.paints) return over;
+    return ownFill(slot, area);
+}
+}  // namespace
+
+// the one solid color directly beneath everything `slot` shows, or none when that is
+// anything else. it goes up from the slot, through what each parent painted before it.
+std::optional<SkColor4f> solidColorBehind(int slot) {
+    using namespace peach_scene;
+    if (slot < 0) return std::nullopt;
+    auto shown = SkRect::MakeWH(doubles(slot)[kWidth], doubles(slot)[kHeight]);
+    for (int at = slot; !shown.isEmpty();) {
+        const auto* i = ints(at);
+        if ((at != slot && i[kPaintKind] != kKindBox && i[kPaintKind] != kKindHost) || !drawsFlat(at))
+            return std::nullopt;
+        if (const auto own = ownFill(at, shown); own.paints) return own.solid;
+        if ((i[kPaintBits] & kPaintClip) &&
+            !shown.intersect(SkRect::MakeWH(doubles(at)[kWidth], doubles(at)[kHeight]))) return std::nullopt;
+        const int parent = i[kParent];
+        if (parent < 0) return std::nullopt;
+        shown.offset(originInParent(at));
+        const auto& order = paintOrder(parent);
+        auto under = std::find(order.rbegin(), order.rend(), at);
+        if (under == order.rend()) return std::nullopt;
+        while (++under != order.rend())
+            if (const auto beneath = coverOf(*under, shown); beneath.paints) return beneath.solid;
+        at = parent;
+    }
+    return std::nullopt;
+}
+
 #if defined(PEACH_CORE_GPU)
 bool retainedScrollViewport(int root, int slot, int width, int height, double scale, bool paintRoot,
                             bool allowForeground, bool compositedScroll, std::span<const int32_t> excluded,

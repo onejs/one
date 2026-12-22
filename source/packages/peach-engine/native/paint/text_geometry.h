@@ -16,6 +16,7 @@ enum Flag {
     kRtl = 32, kText = 64, kClipLine = 128, kField = 256, kInputPadding = 512,
     kMultiline = 1024, kInput = 2048, kTextView = 4096, kFit = 8192,
     kCompressed = 16384, kHostClip = 32768, kOverflowLines = 65536, kSwiftPlaceholder = 131072,
+    kLabel = 262144,
 };
 enum Lane {
     kFlags, kWidth, kHeight, kLayoutWidth, kDpr, kPadLeft, kPadTop, kOffsetY,
@@ -36,6 +37,7 @@ inline void resolveTextGeometry(int slot, uintptr_t pointer, bool attributed, do
     const double longest = attributed ? rich->longestLine() : ordinary->getLongestLine();
     const double width = data[kWidth], contentHeight = data[kHeight];
     double clipOffset = 0;
+    const bool leadingClip = (flags & kClipLine) && (flags & (kField | kLabel)) && !(flags & (kCoreText | kRtl)) && longest > width;
     if (!attributed) {
         double lineWidth = data[kLayoutWidth];
         if (flags & kCoreText)
@@ -43,11 +45,13 @@ inline void resolveTextGeometry(int slot, uintptr_t pointer, bool attributed, do
                     ((flags & kText) ? data[kKern] : 0));
         else if (flags & kClipLine) lineWidth = longest;
         if (((flags & (kCoreText | kClipLine)) || lineWidth < width) &&
-                !((flags & kClipLine) && !(flags & kCoreText) &&
-                  (flags & kField) && !(flags & kRtl) && longest > width))
+                !leadingClip)
             clipOffset = peach_text::singleLineClipOffset(
                     data[kAlign], flags & kRtl, width, lineWidth);
     }
+    // a left-aligned label already starts without skparagraph's half tracking; an overflowing one starts there too
+    const int align = data[kAlign];
+    if (leadingClip && (flags & kLabel) && (align == 1 || align == 2 || align == 5)) clipOffset = -data[kKern] / 2;
     data[kClipOffset] = clipOffset;
     double x = data[kPadLeft] + ((flags & kCoreText) ? 0 : clipOffset);
     double y = data[kPadTop];

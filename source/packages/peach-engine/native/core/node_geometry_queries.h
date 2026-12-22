@@ -17,15 +17,15 @@ enum class Query {
   layout = 5, placement = 6, clip = 7, extent = 8, innerView = 9,
   safeArea = 10, pointHit = 11, hitTestable = 12,
   touchPoint = 16, touchLocalPoint = 17,
-  onscreen = 18, presentationShift = 19, scrollIndicatorFrame = 20,
+  presentationShift = 19, scrollIndicatorFrame = 20,
   absolute = 21, windowMeasurement = 22, relativeMeasurement = 23, clientRect = 24,
   keyboardScrollTarget = 25, relativeTranslation = 26, documentPosition = 27,
 };
-inline constexpr int kClientOpacity = 20;
 inline constexpr int kVisibleFrameAccessibility = 1 << 2;
 }
 
 namespace peach_visible {
+bool intersectsPaintViewport(peach_node node);
 enum TapStrategy { matchedNode, actionableAncestor, actionableDescendant, actionableAtPoint };
 struct TapResult { int target, coordinate; TapStrategy strategy; };
 TapResult resolveTapTarget(int slot, double geometry, int flags, bool includeUnreachable);

@@ -5,6 +5,7 @@ import {
   useContext,
   useState,
   useRef,
+  useSyncExternalStore,
   type ComponentType,
   type ReactNode,
 } from 'react'
@@ -58,8 +59,44 @@ export const emptyMetrics: SafeAreaMetrics = {
   frame: { x: 0, y: 0, width: 0, height: 0 },
 }
 
+export interface SafeAreaFrameStore {
+  get: () => Rect
+  subscribe: (listener: () => void) => () => void
+  set: (next: Rect) => void
+}
+
+function createSafeAreaFrameStore(initial: Rect): SafeAreaFrameStore {
+  let current = initial
+  const listeners = new Set<() => void>()
+  return {
+    get: () => current,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    set(next) {
+      if (
+        current.x === next.x &&
+        current.y === next.y &&
+        current.width === next.width &&
+        current.height === next.height
+      )
+        return
+      current = next
+      if (listeners.size === 0) return
+      for (const listener of listeners) listener()
+    },
+  }
+}
+
+const noopSubscribe = () => () => {}
+const getEmptyFrame = () => emptyMetrics.frame
+
 export const SafeAreaInsetsContext = createContext<EdgeInsets | null>(null)
 export const SafeAreaFrameContext = createContext<Rect | null>(null)
+const SafeAreaFrameStoreContext = createContext<SafeAreaFrameStore | null>(null)
 const SafeAreaCornerRadiusContext = createContext<number | null>(null)
 export const SafeAreaContext = SafeAreaInsetsContext
 export const SafeAreaConsumer = SafeAreaInsetsContext.Consumer
@@ -71,24 +108,26 @@ export type SafeAreaInitialProps = {
 
 export function SafeAreaMetricsProvider({
   metrics,
+  frameStore,
   children,
 }: {
   metrics: Metrics
+  frameStore?: SafeAreaFrameStore
   children: ReactNode
 }) {
-  return createElement(
-    SafeAreaFrameContext,
-    { value: metrics.frame },
+  const content = createElement(
+    SafeAreaInsetsContext,
+    { value: metrics.insets },
     createElement(
-      SafeAreaInsetsContext,
-      { value: metrics.insets },
-      createElement(
-        SafeAreaCornerRadiusContext,
-        { value: metrics.cornerRadius ?? 0 },
-        children,
-      ),
+      SafeAreaCornerRadiusContext,
+      { value: metrics.cornerRadius ?? 0 },
+      children,
     ),
   )
+  if (frameStore) {
+    return createElement(SafeAreaFrameStoreContext, { value: frameStore }, content)
+  }
+  return createElement(SafeAreaFrameContext, { value: metrics.frame }, content)
 }
 
 export function useSafeAreaMetrics(
@@ -96,48 +135,58 @@ export function useSafeAreaMetrics(
   defaults = emptyMetrics,
 ) {
   const insets = useContext(SafeAreaInsetsContext)
-  const frame = useContext(SafeAreaFrameContext)
+  const parentStore = useContext(SafeAreaFrameStoreContext)
+  const parentFrame = useContext(SafeAreaFrameContext)
   const parentRadius = useContext(SafeAreaCornerRadiusContext)
+  const [frameStore] = useState(() =>
+    createSafeAreaFrameStore(
+      initialMetrics?.frame ?? parentStore?.get() ?? parentFrame ?? defaults.frame,
+    ),
+  )
   const [metrics, setMetrics] = useState(() => ({
     cornerRadius:
       initialMetrics?.cornerRadius ?? parentRadius ?? defaults.cornerRadius ?? 0,
     insets: initialMetrics?.insets ?? initialSafeAreaInsets ?? insets ?? defaults.insets,
-    frame: initialMetrics?.frame ?? frame ?? defaults.frame,
+    frame: frameStore.get(),
   }))
   const latest = useRef(metrics)
-  const update = useCallback((next: Metrics) => {
-    const previous = latest.current
-    const insets = safeAreaEdges.every(
-      (edge) => previous.insets[edge] === next.insets[edge],
-    )
-      ? previous.insets
-      : next.insets
-    const frame =
-      previous.frame.x === next.frame.x &&
-      previous.frame.y === next.frame.y &&
-      previous.frame.width === next.frame.width &&
-      previous.frame.height === next.frame.height
-        ? previous.frame
-        : next.frame
-    const cornerRadius = next.cornerRadius ?? 0
-    if (
-      insets === previous.insets &&
-      frame === previous.frame &&
-      cornerRadius === previous.cornerRadius
-    )
-      return
-    latest.current = { insets, frame, cornerRadius }
-    setMetrics(latest.current)
-  }, [])
-  return { metrics, update }
+  const update = useCallback(
+    (next: Metrics) => {
+      frameStore.set(next.frame)
+      const previous = latest.current
+      const nextInsets = safeAreaEdges.every(
+        (edge) => previous.insets[edge] === next.insets[edge],
+      )
+        ? previous.insets
+        : next.insets
+      const cornerRadius = next.cornerRadius ?? 0
+      if (nextInsets === previous.insets && cornerRadius === previous.cornerRadius) return
+      latest.current = { insets: nextInsets, frame: frameStore.get(), cornerRadius }
+      setMetrics(latest.current)
+    },
+    [frameStore],
+  )
+  return { metrics, frameStore, update }
 }
 
 export function useSafeAreaInsets() {
   return useContext(SafeAreaInsetsContext) ?? emptyMetrics.insets
 }
 
-export function useSafeAreaFrame() {
-  return useContext(SafeAreaFrameContext) ?? emptyMetrics.frame
+export function useOptionalSafeAreaFrame(enabled: boolean): Rect {
+  const store = useContext(SafeAreaFrameStoreContext)
+  const fallback = useContext(SafeAreaFrameContext)
+  const synced = useSyncExternalStore(
+    enabled && store ? store.subscribe : noopSubscribe,
+    enabled && store ? store.get : getEmptyFrame,
+    enabled && store ? store.get : getEmptyFrame,
+  )
+  if (!enabled) return emptyMetrics.frame
+  return store ? synced : (fallback ?? emptyMetrics.frame)
+}
+
+export function useSafeAreaFrame(): Rect {
+  return useOptionalSafeAreaFrame(true)
 }
 
 export function useSafeAreaCornerRadius(): number {

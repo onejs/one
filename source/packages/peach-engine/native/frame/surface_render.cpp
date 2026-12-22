@@ -124,7 +124,6 @@ int peach_image_kit_version();
 void peach_paint_visibility(int root, double width, double height, int flags, double* counts);
 void peach_portal_refresh_host(peach_node handle);
 peach_node peach_scene_node_handle(int slot);
-const double* peach_text_input_overlay_state(int operation, int allowed);
 int peach_text_input_loupe_flags(int handle);
 void peach_text_input_loupe(SkCanvas*, SkSurface*, double dpr, int handle, double now);
 bool peach_paint_has_client_animations();
@@ -821,6 +820,10 @@ double surfaceRenderPass(int pass) {
     const auto ground = peach_wireframe::state().ground;
     frame.clear[0] = ground.fR; frame.clear[1] = ground.fG;
     frame.clear[2] = ground.fB; frame.clear[3] = ground.fA;
+  } else if (bits & 131072u) {
+    // the window's system background, which glass and blurs sample.
+    std::fill_n(frame.clear, 3, policyContext.dark ? 0.0f : 1.0f);
+    frame.clear[3] = 1;
   }
 
   const bool trace = (input & kInputDamage) && frame.damageId;

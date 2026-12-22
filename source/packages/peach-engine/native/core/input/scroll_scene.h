@@ -17,6 +17,8 @@ constexpr uint32_t kScrollFlashRevisionMask = 0xffff0000u;
 constexpr uint32_t kScrollReservedTitle = 1u << 15;
 // the scroll declares a soft top edge effect, which a bar observing it draws
 constexpr uint32_t kScrollSoftTopEdge = 1u << 2;
+// the scroll hides its top edge effect, so a bar over it draws none
+constexpr uint32_t kScrollHiddenTopEdge = 1u << 3;
 constexpr uint32_t kScrollIndicatorMask =
     PEACH_SCROLL_NO_HORIZONTAL_INDICATOR | PEACH_SCROLL_NO_VERTICAL_INDICATOR;
 enum KeyboardDismissMode : uint32_t {
@@ -77,6 +79,8 @@ void setNavigationInsets(peach_node node, double top, double bottom, bool reserv
 void setControllerBottomInset(peach_node node, double bottom);
 bool stageSwiftLayoutInsets(int slot, peach_swift::Insets insets);
 bool swiftLayoutInsetsChanged(const SceneController& controller);
+// the insets a scroll view's content rests inside, from the layout being placed
+peach_swift::Padding swiftContentInsets(int slot);
 enum class ScrollCommandSource { scene, uikitOffset, uikitShift, endSeek };
 bool runControllerCommand(int slot, const peach_scroll_command& command,
                           ScrollCommandSource source = ScrollCommandSource::scene,

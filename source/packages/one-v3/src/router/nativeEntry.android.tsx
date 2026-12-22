@@ -1,7 +1,4 @@
-import {
-  androidLinking as Linking,
-  setAndroidBackHandler,
-} from '@one/runtime/android/navigation'
+import { androidLinking as Linking } from '@one/runtime/android/navigation'
 import { androidSceneReady, startAndroidRoot } from '@one/runtime/android/root'
 import { NativeViews } from '@one/runtime/react-native/native-views'
 import { BackHandler, DeviceEventEmitter } from 'react-native'
@@ -14,7 +11,7 @@ import {
   type NativeRootWrapper,
   type RootProps,
 } from './routeContext'
-import { systemBack } from './systemBack'
+import { connectSystemBack } from './systemBack'
 import type {} from '../platform/updates/nativeUpdates'
 import type { Navigation } from './navigation'
 
@@ -22,6 +19,24 @@ interface Options extends Pick<RootProps, 'routes' | 'manifest' | 'routerRoot'> 
   preload?: readonly string[]
   linking?: OneLinkingConfig
   wrapper?: NativeRootWrapper
+}
+
+// react native asks the newest listener first, so the router's own is added before any of the app's.
+// it keeps one entry per handler
+const appBack = { handlers: new Set<unknown>(), changed() {}, router: () => false }
+BackHandler.addEventListener('hardwareBackPress', () => appBack.router())
+const addBackListener = BackHandler.addEventListener
+BackHandler.addEventListener = (name, handler) => {
+  const subscription = addBackListener(name, handler)
+  appBack.handlers.add(handler)
+  appBack.changed()
+  return {
+    remove() {
+      subscription.remove()
+      appBack.handlers.delete(handler)
+      appBack.changed()
+    },
+  }
 }
 
 export async function createApp({
@@ -61,26 +76,16 @@ export async function createApp({
       const href = nativeRouteHref(url, linking)
       if (href !== undefined) void navigation.push(href).catch(console.error)
     })
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      const action = systemBack(navigation)
-      action?.()
-      return action !== undefined
+    const back = connectSystemBack(navigation, {
+      listening: () => appBack.handlers.size > 0,
+      press: () => DeviceEventEmitter.emit('hardwareBackPress'),
     })
-    // every back press goes through react native's BackHandler, which returns unhandled ones to the
-    // activity; the predictive animation only plays when this router will handle it
-    const updateBack = () =>
-      setAndroidBackHandler(
-        (phase) => {
-          if (phase === 3) DeviceEventEmitter.emit('hardwareBackPress')
-        },
-        systemBack(navigation) !== undefined,
-      )
-    const unsubscribe = navigation.subscribe(updateBack)
-    updateBack()
+    appBack.router = back.press
+    appBack.changed = back.changed
     return () => {
       unsubscribeCommit()
-      unsubscribe()
-      setAndroidBackHandler(null)
+      appBack.changed = () => {}
+      appBack.router = () => false
       back.remove()
       unsubscribeLinks()
       detach()

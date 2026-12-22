@@ -863,6 +863,7 @@ const sources = [
         'paint/text_decoration.cpp',
         'paint/text_draw.cpp',
         'paint/text_input.cpp',
+        'paint/text_edit_menu.cpp',
         'paint/text_input_overlay.cpp',
         'paint/text_prepare.cpp',
         'paint/text_transport.cpp',

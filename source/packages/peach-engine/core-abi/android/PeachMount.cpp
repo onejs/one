@@ -40,7 +40,7 @@ constexpr jint kMountUnchanged = -1;
 // only nodes whose published record changed reached java
 constexpr jint kMountPartial = -2;
 using MountState = std::array<jlong, 8>;
-using MountRecord = std::array<uint64_t, 54>;
+using MountRecord = std::array<uint64_t, 55>;
 
 // what java last received for each node, so an unchanged node costs no jni call
 struct Published {
@@ -80,11 +80,12 @@ void visit(void* user, const peach_mount_node* node) {
   auto& mount = *static_cast<Mount*>(user);
   auto* env = mount.env;
   if (env->ExceptionCheck()) return;
-  const auto displayContents = [&](int slot) {
+  const auto displays = [&](int slot, auto value) {
     const auto& layout = mount.core->cold[slot].layout();
     const auto display = peach_core_style::k_display;
-    return layout.unit[display] && layout.value[display] == PEACH_ENUM_display_contents;
+    return layout.unit[display] && layout.value[display] == value;
   };
+  const auto displayContents = [&](int slot) { return displays(slot, PEACH_ENUM_display_contents); };
   const int slot = peach_core_impl::slotOf(mount.core, node->node);
   if (displayContents(slot)) return;
   auto parentHandle = node->parent;
@@ -94,6 +95,7 @@ void visit(void* user, const peach_mount_node* node) {
     parentHandle = parent < 0 || parent == mount.core->active->container
         ? PEACH_NODE_NONE : mount.core->table->handle(parent);
   }
+  const bool hidden = mount.core->cold[slot].hiddenByParent || displays(slot, PEACH_ENUM_display_none);
   const int cssAxis = node->kind == PEACH_NODE_SCROLL ? -1 : peach_core_impl::hostedCssScrollAxis(mount.core, slot);
   const auto kind = cssAxis >= 0 ? PEACH_NODE_SCROLL : node->kind;
   const bool horizontal = cssAxis >= 0 ? cssAxis == 0
@@ -168,7 +170,7 @@ void visit(void* user, const peach_mount_node* node) {
   put(scrollX); put(node->scroll_y); put(inlineRevision);
   for (int i = 0; i < 4; ++i) put(node->corner_radii[i]);
   put(outline.width); put(outline.offset); put(outlineColor); put(outline.style);
-  put(drawn); put(contentWidth); put(contentHeight); put(textRevision); put(textPaintRevision); put(vectorRevision);
+  put(drawn); put(hidden); put(contentWidth); put(contentHeight); put(textRevision); put(textPaintRevision); put(vectorRevision);
   auto& entry = nodes[handle];
   const bool changed = entry.pass == 0 || entry.record != record;
   if (changed) entry.record = record;
@@ -207,7 +209,7 @@ void visit(void* user, const peach_mount_node* node) {
       static_cast<jlong>(node->background_revision), node->scroll_shift, node->scroll_anchor_threshold,
       scrollX, node->scroll_y, inlineRevision, radii, static_cast<jfloat>(outline.width),
       static_cast<jfloat>(outline.offset), outlineColor, static_cast<jint>(outline.style),
-      static_cast<jboolean>(drawn), contentWidth, contentHeight, index);
+      static_cast<jboolean>(drawn), static_cast<jboolean>(hidden), contentWidth, contentHeight, index);
   if (transform) env->DeleteLocalRef(transform);
   if (radii) env->DeleteLocalRef(radii);
 }
@@ -263,7 +265,7 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_peach_core_PeachMount_publish(
     partial = std::equal(state.begin() + 3, state.end(), previous.begin() + 3);
   }
   const auto type = env->GetObjectClass(view);
-  const auto node = env->GetMethodID(type, "node", "(JJIZIIIDDDDFIIFIZIZZDDDD[FJDDDDJ[FFFIIZDDI)V");
+  const auto node = env->GetMethodID(type, "node", "(JJIZIIIDDDDFIIFIZIZZDDDD[FJDDDDJ[FFFIIZZDDI)V");
   const auto removed = env->GetMethodID(type, "removed", "([J)V");
   env->DeleteLocalRef(type);
   if (!node || !removed) return PEACH_E_HOST;

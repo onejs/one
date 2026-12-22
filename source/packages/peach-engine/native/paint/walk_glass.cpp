@@ -964,7 +964,8 @@ void peach_glass_content_adopt(int slot, const uint8_t* bytes, size_t length) {
     }
     auto& content = importedGlassContent[slot];
     std::memcpy(&content.paint, bytes, sizeof content.paint);
-    content.picture = peach_text_transport::picture(bytes + sizeof content.paint, content.paint.bytes);
+    content.picture = peach_text_transport::picture(bytes + sizeof content.paint, content.paint.bytes,
+                                                      peach_text_transport::pictureScope(slot), slot);
 }
 
 std::vector<double> peach_backdrop_group_pack(int slot) {

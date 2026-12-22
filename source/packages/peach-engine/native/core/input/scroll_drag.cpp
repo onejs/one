@@ -476,7 +476,7 @@ int MirrorRecords::owner_handle(std::u16string surface, double generation, doubl
 std::array<double, 2> MirrorRecords::refresh_presentation(
     const Owner& owner, int platform, double offset, double scale) {
   const auto* entry = owner.shell.get();
-  if (!entry || !entry->refresh_enabled || entry->horizontal) return {0, 0};
+  if (!entry || !entry->refresh_present || !entry->refresh_enabled || entry->horizontal) return {0, 0};
   const bool holding = owner.state[0] != 0 || entry->refreshing;
   const ScrollPersonality personality(platform == PEACH_PERSONALITY_ANDROID
       ? PEACH_PERSONALITY_ANDROID : PEACH_PERSONALITY_IOS);

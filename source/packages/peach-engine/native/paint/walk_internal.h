@@ -2234,7 +2234,8 @@ void paintParagraph(SkCanvas* canvas, const TextRecord& record, float x, float y
 void drawText(SkCanvas* canvas, const TextRecord& record, double x, double y,
               double pendingDeviceScale, int slot, double walkDpr, int flags = 0);
 void drawFieldHandles(SkCanvas* canvas, int slot, double x, double y, double dpr);
-SkRect measureTextInk(const TextRecord& record);
+// `drawn` leaves out the room the font reserves for letters this text does not have
+SkRect measureTextInk(const TextRecord& record, bool drawn = false);
 const SkRect& textInk(TextRecord& record);
 int textLayoutOrigin(int slot, double& x, double& y, bool& transformed);
 bool textCurrent(int slot, double dpr, double fontGeneration, int flags);
@@ -2251,7 +2252,7 @@ void drawImage(const Walk& walk, SkCanvas* canvas, const ImageRecord& record, do
                double y, double w, double h, const double* radii);
 #ifndef PEACH_STANDALONE_CORE
 bool paintNativeLiveImage(Walk& walk, int slot, double x, double y, double w, double h);
-void refreshReplayedLiveImage(int slot, ImageRecord& rec, double frameMs);
+void refreshReplayedLiveImage(const Walk& walk, int slot, ImageRecord& rec);
 bool importedImageLeaf(const Walk& walk, int slot);
 #endif
 const ImageRecord* opaqueImageRecord(int slot);

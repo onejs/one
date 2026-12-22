@@ -135,9 +135,11 @@ export declare class Navigation {
     get hasBlockers(): boolean;
     blockTransition(historyAction: NavigationTransition['historyAction'], nextLocation: string, proceed: () => Promise<void>): boolean;
     subscribeBeforeRemove(key: number, listener: (event: NavigationEvent) => void): () => void;
+    mayHoldRemoval(key: number): boolean;
     subscribeNativeBlocker(key: number, blocker: TransitionBlocker): () => void;
     getNativeRemovalPolicy: () => ReadonlySet<number>;
     subscribeNativeRemovalPolicy: (listener: () => void) => () => void;
+    subscribeRemovalHold(listener: () => void): () => void;
     subscribeRouteEvent(key: number, listener: RouteEventListener): () => void;
     emitRouteEvent(key: number, event: RouteEvent): void;
     subscribeOptions: (listener: () => void) => () => void;

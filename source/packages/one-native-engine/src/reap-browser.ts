@@ -78,7 +78,13 @@ export function unattendedMediaChromeArgs(
 ): string[] {
   const headless = opts.headless !== false
   const ci = Boolean(runtime.env.CI || runtime.env.GITHUB_ACTIONS)
-  return headless || ci ? [...UNATTENDED_MEDIA_CHROME_ARGS] : []
+  if (!headless && !ci) return []
+  // the fake chooser selects a monitor stream that cannot be restricted to an element.
+  const tabCapture =
+    Array.isArray(opts.args) && opts.args.includes('--auto-accept-this-tab-capture')
+  return tabCapture
+    ? [UNATTENDED_MEDIA_CHROME_ARGS[0]]
+    : [...UNATTENDED_MEDIA_CHROME_ARGS]
 }
 
 export type BrowserLaunchPolicy = {
@@ -534,22 +540,23 @@ function installReaper(): void {
     for (const tracked of reapPids.values()) killOwnedTree(tracked)
   }
   // node runs every listener for a signal in ONE synchronous pass, so a
-  // process.exit(0) in here terminates the process before any later listener
+  // process.exit in here terminates the process before any later listener
   // runs and before any awaited work in one gets a turn of the event loop. that
   // silently destroyed the evidence of every killed wave: the driver's own
-  // handler is registered after this one, so it never ran, and the run ended at
-  // exit 0 with no closeout, no verdict, and a leaked wave lock. reaping first
+  // handler is registered after this one, so it never ran, and the run ended
+  // with no closeout, no verdict, and a leaked wave lock. reaping first
   // would be just as wrong for a claimed shutdown, since closeout still needs
   // the browser for its final capture. the exit sweep below covers both cases,
   // including the driver's hard-exit fallback.
+  // a signalled run did not succeed: a crashed app thread ends its capture this way.
   if (!signalShutdownClaimed) {
     process.on('SIGTERM', () => {
       reap()
-      process.exit(0)
+      process.exit(143)
     })
     process.on('SIGINT', () => {
       reap()
-      process.exit(0)
+      process.exit(130)
     })
   }
   process.on('exit', reap)

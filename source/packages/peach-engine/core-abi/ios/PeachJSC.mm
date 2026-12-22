@@ -1074,7 +1074,9 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
     auto retained = JSGlobalContextRetain(JSContextGetGlobalContext(context));
     PeachOpenExternalURL(url, ^(BOOL opened) {
       PeachJSC* owner = weakSelf;
-      if (owner && owner->_context == retained) {
+      // a released host destroyed its runtime, so the context is gone with it
+      if (!owner) return;
+      if (owner->_context == retained) {
         JSValueRef values[] = {JSValueMakeNumber(retained, request), JSValueMakeBoolean(retained, opened)};
         [owner invoke:"peachAppleURLResult" count:2 args:values];
       }
@@ -1408,10 +1410,12 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
       JSValueProtect(context, resolve);
       __weak PeachJSC* weakSelf = self;
       auto finish = ^(JSValueRef (^makeValue)(JSGlobalContextRef)) {
+        // a released host destroyed its runtime, so there is nothing to lock or unprotect
+        PeachJSC* owner = weakSelf;
+        if (!owner) return;
         {
           peach::JscApiLock lock(retainedContext);
-          PeachJSC* owner = weakSelf;
-          if (owner && owner->_context == retainedContext) {
+          if (owner->_context == retainedContext) {
             JSValueRef result = makeValue(retainedContext);
             [owner callNativeCallback:resolve count:1 args:&result];
           }
@@ -1764,10 +1768,11 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
         rect:CGRectMake(number(3), number(4), number(5), number(6))
         maxDimension:number(7)
         done:^(IOSurfaceRef surface, id<MTLSharedEvent> event, uint64_t value, CGRect bounds) {
+          PeachJSC* owner = weakSelf;
+          if (!owner) return;
           {
             peach::JscApiLock lock(retained);
-            PeachJSC* owner = weakSelf;
-            if (owner && owner->_context == retained) {
+            if (owner->_context == retained) {
               JSValueRef shot = JSValueMakeNull(retained);
               if (surface) {
                 JSObjectRef out = JSObjectMake(retained, nullptr, nullptr);

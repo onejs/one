@@ -2,7 +2,7 @@ import * as React from 'react';
 import type { JSXEnvelope } from "./loaderJSXTypes.js";
 import type { InitialRouteData } from "../../../one-route-manifest/src/loaders.js";
 
-export type RevivedLoaderData<T> = T extends JSXEnvelope ? React.ReactNode : T extends (...args: any[]) => any ? T : T extends readonly unknown[] ? {
+export type RevivedLoaderData<T> = T extends JSXEnvelope ? React.ReactNode : T extends string | number | bigint | boolean | ((...args: any[]) => any) ? T : T extends readonly unknown[] ? {
     [K in keyof T]: RevivedLoaderData<T[K]>;
 } : T extends object ? {
     [K in keyof T]: RevivedLoaderData<T[K]>;

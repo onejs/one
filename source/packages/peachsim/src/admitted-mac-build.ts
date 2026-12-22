@@ -79,7 +79,10 @@ export function admittedCores(fallbackCap = 16): number {
   return Math.min(fallbackCap, host)
 }
 
-export function binaryenJobs(cores = admittedCores(availableParallelism())): number {
+// cap unadmitted/unsized Binaryen runs at 8 threads instead of availableParallelism()
+// (up to 128 on beast2 / 18 on Macs), where extra threads bloat arena RSS without
+// speeding up passes. explicit --cores grants and BINARYEN_CORES still apply.
+export function binaryenJobs(cores = admittedCores(8)): number {
   const requested = Number(process.env.BINARYEN_CORES)
   return Number.isInteger(requested) && requested > 0 ? Math.min(cores, requested) : cores
 }

@@ -19,6 +19,7 @@ import {
   isSameOriginDevRequest,
   nativeDevStatus,
   nativeSwiftInputsParam,
+  peachReleasePath,
   serveDeferredRoute,
   type NativeSocketData,
 } from './nativeDevRequest'
@@ -162,6 +163,7 @@ export function createNativeDevRoutes(
   const url = options.serverUrl
   // each platform generates its own entry and owns its route revisions and hot socket.
   const previews = { ios: preview('ios'), android: preview('android') }
+  const releaseFiles = new Map<string, Blob>()
   const hosted = Object.values(previews)
   const clientGroups = [clients, ...hosted.map(({ targets }) => targets)]
   function preview(platform: 'ios' | 'android') {
@@ -341,6 +343,35 @@ module.exports = url.href;`,
         openEditor(sourceFile, options.editor)
         return new Response(null, { status: 204, headers: noStore })
       }
+      if (peach && pathname === peachReleasePath) {
+        const { buildPeachHostedRelease } = await import('./peachHosted')
+        const { code, files, server, serverPaths } = await buildPeachHostedRelease({
+          root: options.root,
+          platform: peach,
+          output: join(options.cacheDir, 'peach-release', peach),
+          bun: options.bun ?? bunExecutable,
+          dependencyRoot: options.dependencyRoot,
+          origin: url,
+        })
+        for (const [path, file] of files) releaseFiles.set(path, file)
+        return Response.json(
+          {
+            code,
+            // where the release reads each file, and where this server has it now
+            files: [
+              ...[...files.keys()].map((path) => ({
+                url: url + path,
+                source: url + path,
+              })),
+              ...[...serverPaths].map((path) => ({
+                url: new URL(path, server).href,
+                source: url + path,
+              })),
+            ],
+          },
+          { headers: peachHeaders },
+        )
+      }
       if (peach && (pathname === '/native.bundle' || pathname === deferredRoutePath)) {
         const flavor = await previews[peach].ready()
         if (pathname === '/native.bundle') {
@@ -376,7 +407,10 @@ module.exports = url.href;`,
           'cache-control': 'public, max-age=31536000, immutable',
         })
       }
-      const file = previews.ios.file(pathname) ?? previews.android.file(pathname)
+      const file =
+        previews.ios.file(pathname) ??
+        previews.android.file(pathname) ??
+        releaseFiles.get(pathname)
       if (file) return nativeAssetResponse(request, file, peachHeaders)
       if (pathname !== '/native.bundle' && pathname !== '/native.map') return
       const bundle = await (await ready()).getBundle()

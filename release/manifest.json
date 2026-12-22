@@ -1,138 +1,138 @@
 {
-  "version": "3.19.1",
+  "version": "3.19.2",
   "distTag": "latest",
   "origin": "https://r2.peachsim.com",
   "pin": {
     "format": 1,
-    "sourceCommit": "75ffc3b9f0b5bc035ef20dd3a4dae14535c970c6",
+    "sourceCommit": "80c5a2a93bc11d7eb822e11ded22cfaba4e4d2ae",
     "artifacts": [
       {
         "name": "one-native-compiler-0.0.0.tgz",
-        "size": 5921260,
-        "sha256": "3361dc93ea6fa1b34de8182d21225f37af3aa5b2cabaf84f1d0c9e2235d3388b"
+        "size": 5923802,
+        "sha256": "ae38e54a35126ec239fb3a07c4ade640afc5f022d248a2d16758fee3f18c0fe3"
       },
       {
         "name": "one-runtime-iphoneos-arm64-0.0.0.tgz",
-        "size": 171249710,
-        "sha256": "c20d670a4313a2790b2dbdd499bf324c1a0fc04a49a2cce81e430a236cc584eb"
+        "size": 171259775,
+        "sha256": "fcbf83167cdfaa1b7986c37040fda775fb3e67ecfc5356b39f352a118fa99ce3"
       },
       {
         "name": "one-runtime-iphoneos-arm64-react-native-0.0.0.tgz",
-        "size": 171943440,
-        "sha256": "442f168f44782d77ad1d0d364ba22104506e96ce3c9b9ddd34b4ea0f0205dd1b"
+        "size": 171971633,
+        "sha256": "3453e0a2b42ef727cdd4945f4eb89f6109e40fb6ca4a1266345fad535aa4f063"
       },
       {
         "name": "one-runtime-iphonesimulator-arm64-0.0.0.tgz",
-        "size": 171756144,
-        "sha256": "7a263a40341103eeb4d88b57331e3cc17850f069270b062437789199f69608be"
+        "size": 171770078,
+        "sha256": "6e6c707082156f305f72753bd67f59868ba00e2f2c989b4fbacc3be9b74b5afa"
       },
       {
         "name": "one-runtime-iphonesimulator-arm64-react-native-0.0.0.tgz",
-        "size": 172464410,
-        "sha256": "77747f523b32aa55844fe93e475744eddfa3ba3bf78d18285eb15ff9293f73e6"
+        "size": 172460326,
+        "sha256": "6c24518b6a885a4ff117be150d4c1d1b7760ce275e76485b408a6b8363009cae"
       },
       {
         "name": "one-runtime-macosx-arm64-0.0.0.tgz",
-        "size": 116458602,
-        "sha256": "762b57fa8411bdd16e41fa463668789c0afbb1bad8c95fb0b6d7cd1501fa797b"
+        "size": 116526961,
+        "sha256": "06586ca45811c01fe988aee961ea86d62c3a72e1af134e507b191d6c42b949ce"
       },
       {
         "name": "one-runtime-android-arm64-0.0.0.tgz",
-        "size": 354696796,
-        "sha256": "c5072a5411921b470951a72eaf70af7d30b1292cd1280455c1bdd026f7dd6ac7"
+        "size": 354985753,
+        "sha256": "0d0c739bfaa60ef8cdb90ed82b496eda029fafc8ba8697814f49e1ac8de53405"
       },
       {
         "name": "one-runtime-android-arm64-react-native-0.0.0.tgz",
-        "size": 373359381,
-        "sha256": "fa388e2d7c56a2df0aaa05e4464c6b9e5f3129e478117ed94ca417d73b4a792e"
+        "size": 373659173,
+        "sha256": "cd198343fbfff234a48b91fa278180f9c2eebe47a1d5650466762dfcd35faf91"
       },
       {
         "name": "one-runtime-android-x86_64-0.0.0.tgz",
-        "size": 359737611,
-        "sha256": "5a2e348ec99ad6cbb7222bd6a7feecfe26519b3978ce4bc70f0fc4bb25730026"
+        "size": 360035152,
+        "sha256": "632afdf61542d1b506c820c73466caa2eaef0dc322ac4638ccefa9a1d258c4ab"
       },
       {
         "name": "one-runtime-android-x86_64-react-native-0.0.0.tgz",
-        "size": 378420503,
-        "sha256": "ff15c2d9bdc7e3e1e59e52e840ad9bab1f516838cf802982918d1f9a400a81c3"
+        "size": 378709121,
+        "sha256": "c5efc6a2f4389be78029fcaeedd60cd458e1f4c030fe88cfc8e28e9d010cf74c"
       },
       {
-        "name": "one-headless-runtime-ffa97ac367f39ac5.tgz",
-        "size": 3907600,
-        "sha256": "c5d59b84e31664701f304c39699f1e498cb180021769cc66f46049219c2b4163"
+        "name": "one-headless-runtime-4191ea6bdb12a8ba.tgz",
+        "size": 3907905,
+        "sha256": "29ef9a81c2e5150f764ce08c9f9a3c4a418528244df0563316b3b4177c2a434e"
       },
       {
-        "name": "one-stage-runtime-14da20061b138865.tgz",
-        "size": 4192848,
-        "sha256": "d6e23b44ad2bcfa07ddcec19617eefa08d8756dfee3a26161d4d9c8501309003"
+        "name": "one-stage-runtime-47a8c6bfc9c28410.tgz",
+        "size": 4193228,
+        "sha256": "0efe2e3c5c2ca1713bca55c3588a1e86dc744df71cafb17bce15d5cb85ea1467"
       }
     ],
     "runtimes": [
       {
         "sdk": "iphoneos",
-        "fingerprint": "f654bb034b2916d7e0ad280f9f210bfd6c8e61443685aff1d3e162a15218f85d",
-        "archive": "c20d670a4313a2790b2dbdd499bf324c1a0fc04a49a2cce81e430a236cc584eb"
+        "fingerprint": "9a5e3bf9f12a35ca667ceeb17e8107ee91dccc73cd8fbe74a1970b5683a64d2a",
+        "archive": "fcbf83167cdfaa1b7986c37040fda775fb3e67ecfc5356b39f352a118fa99ce3"
       },
       {
         "sdk": "iphoneos-react-native",
-        "fingerprint": "949b2eee3276a45a196bcc2cc93cd435dfb0f0346bed1b7686c42c6cf4090524",
-        "archive": "442f168f44782d77ad1d0d364ba22104506e96ce3c9b9ddd34b4ea0f0205dd1b"
+        "fingerprint": "e703d8f4ddf40d7957ad11dacbe303690c7c0accb37f448d60dd3bee361a28ce",
+        "archive": "3453e0a2b42ef727cdd4945f4eb89f6109e40fb6ca4a1266345fad535aa4f063"
       },
       {
         "sdk": "iphonesimulator",
-        "fingerprint": "5be1f3c1e2902ca1a78a8b54424b6837ece685775b7888e3c26d466cc6836899",
-        "archive": "7a263a40341103eeb4d88b57331e3cc17850f069270b062437789199f69608be"
+        "fingerprint": "49a9eccaee2921ce293f14a2a2058b008a078eb6beff2b6dcdb53d89bef7f3e0",
+        "archive": "6e6c707082156f305f72753bd67f59868ba00e2f2c989b4fbacc3be9b74b5afa"
       },
       {
         "sdk": "iphonesimulator-react-native",
-        "fingerprint": "2bc6db3791bdbb450e07656c0445eb586d57a70cae7d767ca92b281dd289410d",
-        "archive": "77747f523b32aa55844fe93e475744eddfa3ba3bf78d18285eb15ff9293f73e6"
+        "fingerprint": "02066ac2a250d455c9f8f08346c89102cf3cf9637ce6bdc517ab64dfb4ba727e",
+        "archive": "6c24518b6a885a4ff117be150d4c1d1b7760ce275e76485b408a6b8363009cae"
       },
       {
         "sdk": "macosx",
-        "fingerprint": "9dc2755b3139a598800946e864dece0d25587b51363e1326cb208dc219dd2d90",
-        "archive": "762b57fa8411bdd16e41fa463668789c0afbb1bad8c95fb0b6d7cd1501fa797b"
+        "fingerprint": "9cebe48b1376a45518814298fc638bf4e995652d4314a1da952c9c60d4772ae8",
+        "archive": "06586ca45811c01fe988aee961ea86d62c3a72e1af134e507b191d6c42b949ce"
       },
       {
         "sdk": "android",
-        "fingerprint": "f857d42cb3f496c484a5a31d5a118da3a26967183614b5917a55fe30af85d91d",
-        "archive": "c5072a5411921b470951a72eaf70af7d30b1292cd1280455c1bdd026f7dd6ac7"
+        "fingerprint": "5a32a2c5207ce98f08d70bfcd8ea8c1dd19b2fb8943309f8731b5d857f801d13",
+        "archive": "0d0c739bfaa60ef8cdb90ed82b496eda029fafc8ba8697814f49e1ac8de53405"
       },
       {
         "sdk": "android-react-native",
-        "fingerprint": "2bbd977810c4a89c0872652d3841e90cb9cc24887fb17a4f92916e559cfbd287",
-        "archive": "fa388e2d7c56a2df0aaa05e4464c6b9e5f3129e478117ed94ca417d73b4a792e"
+        "fingerprint": "a653ca3594aa9839322a7bfd6a5dff14f25c3a70fbff4c5ac090303437bc24b2",
+        "archive": "cd198343fbfff234a48b91fa278180f9c2eebe47a1d5650466762dfcd35faf91"
       },
       {
         "sdk": "android-x86_64",
-        "fingerprint": "6cf026208e457f0d8cd6467eba956acfb9926d4d5024e40fb297d4e9e46dc98f",
-        "archive": "5a2e348ec99ad6cbb7222bd6a7feecfe26519b3978ce4bc70f0fc4bb25730026"
+        "fingerprint": "4d545cab99825ec9a2b532180e9baee883bdb357d5b5f5c27bae69123d438866",
+        "archive": "632afdf61542d1b506c820c73466caa2eaef0dc322ac4638ccefa9a1d258c4ab"
       },
       {
         "sdk": "android-x86_64-react-native",
-        "fingerprint": "30770714c659d6f70c4a199f4fb50c544b3512bc4b6a979c0384eb01a0d39a1c",
-        "archive": "ff15c2d9bdc7e3e1e59e52e840ad9bab1f516838cf802982918d1f9a400a81c3"
+        "fingerprint": "53726fbb6ccc02fa1135293523a98d510d06404934a51dea794ddfab6be6dbf4",
+        "archive": "c5efc6a2f4389be78029fcaeedd60cd458e1f4c030fe88cfc8e28e9d010cf74c"
       }
     ],
     "peachControls": {
-      "sha256": "febbb80a5280c66a5a3a6ae6743af81c5693ce4ecf5544b8f1e5de4afa31a478"
+      "sha256": "24edb2f1abea0ad389c9088f970609ea27a0cc84baa04d9b71a83bf9bebf47a4"
     }
   },
   "executables": [
     {
       "name": "one-darwin-arm64",
       "size": 157146482,
-      "sha256": "a191bda47088ba74e5b12234c921e15c762174271eddde44ff550542ec97aaa5"
+      "sha256": "25aa2519e2535c00654b69e3d096b27490552ff340fa53f8838543e8be9c867d"
     },
     {
       "name": "one-linux-x64",
-      "size": 185444808,
-      "sha256": "972e2bd00ee3f8216d59009ffa6268550c414ab6b6ac566b5b10b19fafda2b4c"
+      "size": 185448904,
+      "sha256": "53c4764872d302a4c420e90c669f405dab9551586dd7213535141f8d3167e81f"
     },
     {
       "name": "one-linux-arm64",
       "size": 168947120,
-      "sha256": "28f6f09ef48aa6e313245716b4c1ad5c8aa147619635d189fcf04237de1405c2"
+      "sha256": "6f924f68b1216bd672239f1b7af30f634d81b815c6115091d6fcb3c99c1c45dc"
     }
   ]
 }

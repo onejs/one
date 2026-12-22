@@ -6,6 +6,15 @@ namespace peach_text {
 enum class ExtraFace { italic, variant, rounded, graded, compact, serif, mono, width };
 constexpr size_t kExtraFaceCount = 8;
 enum class FontLoadState { idle, loading, loaded, failed };
+// the PingFang face iOS draws Chinese with beside a system font: its weight in hundreds, or 0
+// beside any other font.
+struct SystemTextFace {
+  int weight = 0;
+  bool display = false;
+  // the set of faces a text needs travels as bits: 0 for none, 1 to 9 by weight, 10 for regular text.
+  int style() const { return !weight ? 1 : weight == 400 && !display ? 1 << 10 : 1 << (weight / 100); }
+};
+SystemTextFace pingFangFamilyFace(std::string_view family);
 class AndroidFontLoads {
  public:
   bool configureRoboto(bool registered, bool buffers) {

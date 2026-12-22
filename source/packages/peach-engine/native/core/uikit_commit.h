@@ -219,7 +219,7 @@ void setScrollArena(uint32_t base, uint32_t end);
 int32_t input(peach_node node, Input operation, uint32_t phase, std::span<std::byte> payload,
               bool permitBatch = false);
 void touch(peach_node node, uint32_t phase, double timestamp, std::span<const TouchSample> samples,
-           peach_node* hitControl = nullptr);
+           peach_node* hitControl = nullptr, bool permitBatch = true);
 bool deferTouchMoves(bool defer);
 void flushDeferredTouchMoves();
 bool flushTouchMovesBeforeHit();

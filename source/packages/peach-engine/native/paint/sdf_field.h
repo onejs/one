@@ -104,7 +104,7 @@ private:
     }
 
     static sk_sp<SkImage> generate(SkSurface* parent, int width, int height, const float* values,
-                                    float left, float top, bool kept) {
+                                    float left, float top, bool kept, float initScale = 1) {
         auto surface = target(parent, width, height, kept);
         const auto effect = sdfUnionEffect();
         if (!effect || !surface) return nullptr;
@@ -115,8 +115,9 @@ private:
         paint.setBlendMode(SkBlendMode::kSrc);
         auto canvas = surface->getCanvas();
         canvas->save();
+        if (initScale != 1) canvas->scale(1.0f / initScale, 1.0f / initScale);
         canvas->translate(-left, -top);
-        canvas->drawRect(SkRect::MakeXYWH(left, top, width, height), paint);
+        canvas->drawRect(SkRect::MakeXYWH(left, top, width * initScale, height * initScale), paint);
         canvas->restore();
         return peach_surface_snapshot::take(std::move(surface));
     }
@@ -240,13 +241,28 @@ private:
 public:
     static sk_sp<SkShader> shader(SkSurface* parent, int width, int height, const float* values,
                                    float left, float top, float radius, double unit, SkTileMode tile) {
-        auto input = generate(parent, width, height, values, left, top, radius <= 0);
+        // evaluate the analytical union field directly at the first coarse reduction
+        // scale when the gaussian is wide enough, avoiding full-res f16 generation + downsampling.
+        float scale = 1;
+        double variance = radius > 0 ? static_cast<double>(radius) * radius : 0;
+        const bool large = variance > 100;
+        if (radius > 0 && variance >= 400 && variance / 16 - 1.1025 >= (large ? 7.5 : 3.5)) {
+            scale = 4;
+            width = (width + 3) / 4;
+            height = (height + 3) / 4;
+            variance /= 16;
+        } else if (radius > 0 && variance >= 100 && variance > (large ? 56.25 : 12.25)) {
+            scale = 2;
+            width = (width + 1) / 2;
+            height = (height + 1) / 2;
+            variance /= 4;
+        }
+        auto input = generate(parent, width, height, values, left, top, radius <= 0, scale);
         if (!input) return nullptr;
         const auto sample = [&](SkTileMode mode, const SkMatrix* matrix) {
             return SkImageShader::MakeSubset(input, SkRect::MakeIWH(width, height), mode, mode,
                     SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone), matrix);
         };
-        float scale = 1;
         const auto result = [&] {
             const auto transform = SkMatrix::MakeAll(scale / unit, 0, left / unit,
                     0, scale / unit, top / unit, 0, 0, 1);
@@ -257,8 +273,6 @@ public:
         const auto effect = kernelEffect();
         if (!effect) return nullptr;
 #endif
-        double variance = static_cast<double>(radius) * radius;
-        const bool large = variance > 100;
         const auto stage = [&](const Kernel& kernel, int axis, int factor, bool kept) -> bool {
 #if !PEACH_CPU_GLASS_RASTER
             const auto child = sample(SkTileMode::kClamp, nullptr);

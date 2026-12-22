@@ -425,7 +425,6 @@ export async function stageOneAndroidServices(
         execFileSync(
           await androidServicesGradle(),
           [
-            '--no-daemon',
             '--max-workers',
             process.env.TM_EXEC_CPU_CORES ?? '8',
             '-p',

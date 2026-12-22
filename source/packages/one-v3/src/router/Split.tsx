@@ -14,7 +14,7 @@ import {
   type ScreenSet,
   type SplitControls,
 } from './routeRenderContext'
-import { SafeAreaFrameContext } from './safeArea'
+import { useOptionalSafeAreaFrame } from './safeArea'
 import { SplitPathnameContext, splitRoot, type SplitRouteBinding } from './splitScope'
 import {
   NavigatorScreenListeners,
@@ -176,10 +176,8 @@ export function LayoutSplit(
   const { Host = WebSplitHost, collapsed: hostCollapsed } = props
   const hasMediaQueries = typeof globalThis.window?.matchMedia === 'function'
   const webCollapsed = useCompactWebWindow(hostCollapsed === undefined && hasMediaQueries)
-  const width =
-    hostCollapsed !== undefined || hasMediaQueries
-      ? 0
-      : (use(SafeAreaFrameContext)?.width ?? 0)
+  const frame = useOptionalSafeAreaFrame(hostCollapsed === undefined && !hasMediaQueries)
+  const width = hostCollapsed !== undefined || hasMediaQueries ? 0 : frame.width
   const collapsed =
     hostCollapsed ??
     (hasMediaQueries ? webCollapsed : width > 0 && width < compactWindowWidth)

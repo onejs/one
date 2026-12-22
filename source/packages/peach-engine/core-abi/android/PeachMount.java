@@ -142,14 +142,14 @@ public final class PeachMount {
   }
 
   private static final class StackScreens {
-    final long current;
-    final long previous;
-    final long leaving;
+    final long[] screens;
+    final long[] leaving;
     final boolean active;
+    final long[] animations;
 
-    StackScreens(long current, long previous, long leaving, boolean active) {
-      this.current = current;
-      this.previous = previous;
+    StackScreens(long[] screens, long[] leaving, boolean active, long[] animations) {
+      this.animations = animations;
+      this.screens = screens;
       this.leaving = leaving;
       this.active = active;
     }
@@ -485,6 +485,7 @@ public final class PeachMount {
     final View view;
     float[] transform;
     boolean animationMatrix;
+    boolean hidden;
     long backgroundRevision;
     double backgroundWidth, backgroundHeight;
     PeachBackground background;
@@ -508,6 +509,7 @@ public final class PeachMount {
     PeachText.Paragraph paragraph;
     ComposeView composeParent;
     PeachPager pagerParent;
+    PeachStack stackParent;
     KotlinSourceView foreignParent;
     PeachDrawnSurface drawn;
     int cssScroll;
@@ -743,8 +745,7 @@ public final class PeachMount {
   private PeachSwipeRow activeSwipeRow;
   private final LongSparseArray<String> tooltipText = new LongSparseArray<>();
   private final LongSparseArray<StackScreens> stacks = new LongSparseArray<>();
-  final PeachPredictiveBack predictiveBack = new PeachPredictiveBack();
-  private final PeachStackTransition stackTransition;
+  private final LongSparseArray<Boolean> dirtyStacks = new LongSparseArray<>();
   private final LongSparseArray<PeachStackToolbar.Props> toolbarProps = new LongSparseArray<>();
   private final LongSparseArray<ViewFeedback> feedback = new LongSparseArray<>();
   private final LongSparseArray<Map<String, Object>> composeProps = new LongSparseArray<>();
@@ -820,8 +821,6 @@ public final class PeachMount {
       inputEvents.send(node, name, payload);
     };
     this.containerEvents = containerEvents;
-    stackTransition = new PeachStackTransition((stack, screen) ->
-        containerEvents.send(stack, "retired", "{\"screen\":" + screen + "}"));
   }
 
   public int update(long core, int surface, boolean accessibility, long[] retired, boolean drawnScopes) {
@@ -910,17 +909,11 @@ public final class PeachMount {
       if (commands != null)
         for (Consumer<PeachPager> command : commands) command.accept(pager);
     }
-    for (int i = 0; i < stacks.size(); i++) {
-      StackScreens screens = stacks.valueAt(i);
-      View current = view(screens.current);
-      View previous = view(screens.previous);
-      if (predictiveBack.owns(view(stacks.keyAt(i)), current, previous)) continue;
-      if (stackTransition.apply(stacks.keyAt(i), screens.current, screens.previous,
-          screens.leaving, current, previous, view(screens.leaving)))
-        continue;
-      if (current != null) current.setVisibility(View.VISIBLE);
-      if (previous != null) previous.setVisibility(View.INVISIBLE);
+    for (int i = 0; i < dirtyStacks.size(); i++) {
+      View stack = view(dirtyStacks.keyAt(i));
+      if (stack instanceof PeachStack) ((PeachStack) stack).sync();
     }
+    dirtyStacks.clear();
     for (int i = 0; i < dirtyTabs.size(); i++) {
       long handle = dirtyTabs.keyAt(i);
       View view = view(handle);
@@ -1005,11 +998,7 @@ public final class PeachMount {
       domPresentationProps.remove(handle);
       tooltipText.remove(handle);
       swipeRows.remove(handle);
-      if (stacks.get(handle) != null) {
-        predictiveBack.remove(node.view);
-        stackTransition.remove(handle);
-        stacks.remove(handle);
-      }
+      stacks.remove(handle);
       toolbarProps.remove(handle);
       webViewProps.remove(handle);
       composeProps.remove(handle);
@@ -1416,6 +1405,22 @@ public final class PeachMount {
               (event, payload) -> containerEvents.send(handle, event, payload));
           view.configure(camera);
           return new Node(view, null);
+        }
+        StackScreens stackSpec = stacks.get(handle);
+        if (stackSpec != null) {
+          PeachStack stack = new PeachStack(context, new PeachStack.Events() {
+            @Override public void retired(long screen) {
+              containerEvents.send(handle, "retired", "{\"screen\":" + screen + "}");
+            }
+
+            @Override public void popped(long from, long to) {
+              containerEvents.send(handle, "popped", "{\"from\":" + from + ",\"to\":" + to + "}");
+            }
+
+            @Override public void restacked() { activity.raisePageBack(); }
+          });
+          stack.configure(stackSpec.screens, stackSpec.leaving, stackSpec.active, stackSpec.animations);
+          return new Node(stack, null);
         }
         PeachPager.Props pagerSpec = pagerProps.get(handle);
         if (pagerSpec != null) {
@@ -2216,34 +2221,13 @@ public final class PeachMount {
     }
   }
 
-  void configureStack(long handle, long current, long previous, long leaving, boolean active) {
-    putViewProperties(stacks, handle, new StackScreens(current, previous, leaving, active));
-    if (!active) predictiveBack.remove(view(handle));
-  }
-
-  void startPredictiveBack() {
-    ViewGroup target = null;
-    StackScreens screens = null;
-    long handle = 0;
-    int deepest = -1;
-    for (int i = 0; i < stacks.size(); i++) {
-      StackScreens candidate = stacks.valueAt(i);
-      View stack = view(stacks.keyAt(i));
-      if (!candidate.active || candidate.previous == 0 || !(stack instanceof ViewGroup)
-          || !stack.isShown() || view(candidate.current) == null || view(candidate.previous) == null)
-        continue;
-      int depth = 0;
-      for (ViewParent parent = stack.getParent(); parent != null; parent = parent.getParent()) depth++;
-      if (depth > deepest) {
-        deepest = depth;
-        target = (ViewGroup) stack;
-        screens = candidate;
-        handle = stacks.keyAt(i);
-      }
+  void configureStack(long handle, long[] screens, long[] leaving, boolean active, long[] animations) {
+    putViewProperties(stacks, handle, new StackScreens(screens, leaving, active, animations));
+    View stack = view(handle);
+    if (stack instanceof PeachStack) {
+      ((PeachStack) stack).configure(screens, leaving, active, animations);
+      dirtyStacks.put(handle, true);
     }
-    if (screens == null) return;
-    stackTransition.end(handle);
-    predictiveBack.start(target, view(screens.current), view(screens.previous));
   }
 
   View view(long handle) {
@@ -2265,6 +2249,8 @@ public final class PeachMount {
     });
     if (node.seek != null) node.seek.stop(false);
     node.pagerParent = null;
+    if (node.stackParent != null) node.stackParent.forget(node.view);
+    node.stackParent = null;
     if (node.foreignParent != null) {
       node.foreignParent.removeChild(node.view);
       node.foreignParent = null;
@@ -2279,6 +2265,7 @@ public final class PeachMount {
   private void unmount(Node node) {
     View view = node.view;
     if (view == activeSwipeRow) activeSwipeRow = null;
+    if (view instanceof PeachStack) ((PeachStack) view).remove();
     if (view instanceof PeachBottomSheet) ((PeachBottomSheet) view).close();
     if (view instanceof PeachDOMPresentation) ((PeachDOMPresentation) view).close();
     if (view instanceof WebViewHost) ((WebViewHost) view).content.close();
@@ -2303,7 +2290,7 @@ public final class PeachMount {
                     double scrollShift, double scrollAnchorThreshold,
                     double scrollX, double scrollY, long inlineTextRevision, float[] radii,
                     float outlineWidth, float outlineOffset, int outlineColor, int outlineStyle,
-                    boolean drawn, double contentWidth, double contentHeight, int index) {
+                    boolean drawn, boolean hidden, double contentWidth, double contentHeight, int index) {
     boolean css = cssScroll != 0;
     Node parent = nodes.get(parentHandle);
     // a partial pass leaves unchanged parents at their earlier revision
@@ -2316,10 +2303,13 @@ public final class PeachMount {
         ? (ComposeView) parent.view : null;
     PeachPager pagerParent = parent != null && parent.view instanceof PeachPager
         ? (PeachPager) parent.view : null;
+    PeachStack stackParent = parent != null && parent.view instanceof PeachStack
+        ? (PeachStack) parent.view : null;
     KotlinSourceView foreignParent = parent != null && parent.view instanceof KotlinSourceView
         && ((KotlinSourceView) parent.view).placesChildren() ? (KotlinSourceView) parent.view : null;
     FrameLayout container = parent == null ? root : parent.children;
-    if (container == null && composeParent == null && pagerParent == null && foreignParent == null) {
+    if (container == null && composeParent == null && pagerParent == null && stackParent == null
+        && foreignParent == null) {
       if (partialPublish && nodes.get(handle) != null) needsFullPublish = true;
       return;
     }
@@ -2361,6 +2351,7 @@ public final class PeachMount {
       boolean newTabs = tabsProps.get(handle) != null &&
           (node == null || !(node.view instanceof PeachTabs || node.view instanceof PeachTabs.Inline));
       boolean newPager = pagerProps.get(handle) != null && (node == null || !(node.view instanceof PeachPager));
+      boolean newStack = stacks.get(handle) != null && (node == null || !(node.view instanceof PeachStack));
       boolean newMarker = scrollMarkers.get(handle) != null
           && (node == null || !(node.view instanceof ScrollMarker));
       boolean newRegions = reservedRegions.get(handle) != null
@@ -2389,7 +2380,7 @@ public final class PeachMount {
           && (drawings.get(handle) != null) != (node.view instanceof PeachDrawing);
       replace = changedDateInput || changedRangeInput || changedSelect || newGesture || newRefresh || newMenu || newSwipe
           || newProgress || newSwitch || newTabs || newMarker || newSheet || newDOMPresentation || newToolbar || newWebView
-          || newCompose || newKotlinSource || newEffect || newPager || newRegions || newCamera || newVideo || newMap
+          || newCompose || newKotlinSource || newEffect || newPager || newStack || newRegions || newCamera || newVideo || newMap
           || newGPUCanvas || changedDrawing;
     }
     PeachEditText previousInput = null;
@@ -2431,6 +2422,9 @@ public final class PeachMount {
     node.cssScroll = cssScroll;
 
     View view = node.view;
+    // stacks and tabs hide their own screens, so only a change of display touches it
+    if (node.hidden != hidden) view.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
+    node.hidden = hidden;
     if (kind != SCROLL && node.children != null)
       node.children.scrollTo(pixels(scrollX), pixels(scrollY));
     if (composeParent != null) {
@@ -2445,12 +2439,17 @@ public final class PeachMount {
       if (node.pagerParent != pagerParent) detach(node);
       pagerParent.placePage(view);
       node.pagerParent = pagerParent;
+    } else if (stackParent != null) {
+      if (node.stackParent != stackParent) detach(node);
+      stackParent.place(handle, view);
+      node.stackParent = stackParent;
     } else if (foreignParent != null) {
       if (node.foreignParent != foreignParent) detach(node);
       foreignParent.placeChild(view, index);
       node.foreignParent = foreignParent;
     } else {
-      if (node.composeParent != null || node.pagerParent != null || node.foreignParent != null) detach(node);
+      if (node.composeParent != null || node.pagerParent != null || node.stackParent != null
+          || node.foreignParent != null) detach(node);
       ViewGroup previous = (ViewGroup) view.getParent();
       if (previous != container || container.getChildAt(index) != view) {
         if (previous != null) previous.removeView(view);

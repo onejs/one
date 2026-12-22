@@ -5,7 +5,7 @@ import { AppKitNavigatorScreens, AppKitStackHost, headerItems } from './macStack
 import { MacTabsSplitContext } from './macTabsHost'
 import { useAppRuntime } from './routeContext'
 import { useRouteScope } from './routeRenderContext'
-import { SafeAreaFrameContext } from './safeArea'
+import { useOptionalSafeAreaFrame } from './safeArea'
 import { LayoutSplit, type SplitHostProps, type SplitProps } from './Split'
 import { compactWindowWidth } from './windowCompact'
 import type { MacToolbarItem } from '@one/runtime/macos/toolbar-record'
@@ -104,7 +104,8 @@ function AppKitSplitHost(props: SplitHostProps) {
 
 export function AppKitSplit(props: SplitProps) {
   const layoutWidth = useMacWindowLayoutWidth()
-  const width = layoutWidth ?? use(SafeAreaFrameContext)?.width ?? 0
+  const frame = useOptionalSafeAreaFrame(layoutWidth === undefined)
+  const width = layoutWidth ?? frame.width
   return (
     <LayoutSplit
       {...props}

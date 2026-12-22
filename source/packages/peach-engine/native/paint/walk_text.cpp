@@ -163,12 +163,12 @@ void drawFieldHandles(SkCanvas* canvas, int slot, double x, double y, double dpr
 
 // the node's own matrix under the canvas's, at its painted origin
 
-SkRect measureTextInk(const TextRecord& record) {
+SkRect measureTextInk(const TextRecord& record, bool drawn) {
     if (!record.paragraph && !record.attributed) return SkRect::MakeEmpty();
     SkRect ink = record.attributed ? record.attributed->inkBounds() : SkRect::MakeEmpty();
     if (record.paragraph) {
     std::vector<skia::textlayout::LineMetrics> lines;
-    record.paragraph->getLineMetrics(lines);
+    if (!drawn) record.paragraph->getLineMetrics(lines);
     for (const skia::textlayout::LineMetrics& line : lines) {
         const float left = static_cast<float>(line.fLeft);
         const float right = static_cast<float>(line.fLeft + line.fWidth);
@@ -223,6 +223,11 @@ const SkRect& textInk(TextRecord& record) {
 }
 
 
+bool translatedPresentationLayer(int flags, const double* values) {
+    return (flags & kPresentationLayerTransform) && (flags & kTransform) &&
+            values[kMatrix + 2] != 0;
+}
+
 int textLayoutOrigin(int slot, double& x, double& y, bool& transformed) {
     x = y = 0;
     transformed = false;
@@ -235,7 +240,7 @@ int textLayoutOrigin(int slot, double& x, double& y, bool& transformed) {
         y += d[kY];
         if (backingPath) {
             const double* m = d + kMatrix;
-            transformed |= d[kZoomScale] != 0 ||
+            transformed |= d[kZoomScale] != 0 || translatedPresentationLayer(ints(at)[kFlags], d) ||
                     ((ints(at)[kFlags] & kTransform) &&
                      (m[0] != 1 || m[1] != 0 || m[3] != 0 || m[4] != 1));
             if (ints(at)[kFlags] & kPortalView) backingPath = false;
@@ -447,8 +452,9 @@ bool textLeafTransformedBacking(int slot, bool swift) {
     int steps = 0;
     for (int at = slot; at >= 0 && steps < 512; at = ints(at)[kParent], ++steps) {
         const double* values = peach_core_scene::sceneRecordValues(at);
-        if (swift && values[peach_core_scene::kZoomScaleSet] &&
-                values[peach_core_scene::kZoomScale] != 1) return true;
+        if (swift && (translatedPresentationLayer(ints(at)[kFlags], doubles(at)) ||
+                     (values[peach_core_scene::kZoomScaleSet] &&
+                      values[peach_core_scene::kZoomScale] != 1))) return true;
         if (peach_style_store::transformSamplesTextBacking(at, swift)) return true;
         if (ints(at)[kFlags] & kPortalView) break;
     }

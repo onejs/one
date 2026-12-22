@@ -33,11 +33,8 @@ struct OneTestInput: AsyncParsableCommand {
         try await performGlobalSetup(logger: logger)
         let boot = try HIDBroker.currentBootIdentity(simulatorUDID: simulatorUDID)
         let session = try await HIDInteractor.makeSession(for: simulatorUDID, logger: logger)
-        let hid = try FBSimulatorHID(for: session.simulator, transport: .indigo)
-        defer { hid.disconnect() }
         try reply(Reply(ready: true))
 
-        let clock = ContinuousClock()
         var pendingRelease = false
         while let line = readLine() {
             do {
@@ -46,11 +43,16 @@ struct OneTestInput: AsyncParsableCommand {
                 guard try HIDBroker.currentBootIdentity(simulatorUDID: simulatorUDID) == boot else {
                     throw ValidationError("The test simulator restarted.")
                 }
-                let began = clock.now
+                // ios 27 can acknowledge a legacy indigo touch without delivering it, and a second
+                // connection competes with the broker's, so the broker plays the whole timed path
+                var timed: [FBSimulatorHIDEvent] = []
+                var last = 0.0
                 for (contact, event) in zip(contacts, events) {
-                    try await clock.sleep(until: began + .milliseconds(contact.atMs))
-                    try await event.sendAsync(on: hid)
+                    if contact.atMs > last { timed.append(.delay((contact.atMs - last) / 1000)) }
+                    timed.append(event)
+                    last = contact.atMs
                 }
+                try await HIDInteractor.performHIDEvent(.composite(timed), in: session, logger: logger)
                 pendingRelease = contacts.last?.phase == .cancel
                 try reply(Reply(ok: true))
             } catch {
@@ -87,7 +89,7 @@ struct OneTestInput: AsyncParsableCommand {
                 throw ValidationError("A cancellation must end its touch sequence.")
             }
             down = contact.phase != .up
-            // Legacy HID treats a second contact at a new position as a move.
+            // a second down at a new position is a move
             return .touch(direction: down ? .down : .up, x: contact.x, y: contact.y)
         }
     }

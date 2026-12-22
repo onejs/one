@@ -224,14 +224,16 @@ function MacRouteArea({
   view: Ref<PeachInstance>
   children: ReactNode
 }) {
-  const { metrics, update } = useSafeAreaMetrics({}, initialWindowMetrics)
+  const { metrics, frameStore, update } = useSafeAreaMetrics({}, initialWindowMetrics)
   return (
     <NativeSafeAreaProviderHost
       ref={view}
       style={routeStyle}
       onNativeInsetsChange={({ nativeEvent }) => update(safeAreaMetrics(nativeEvent))}
     >
-      <SafeAreaMetricsProvider metrics={metrics}>{children}</SafeAreaMetricsProvider>
+      <SafeAreaMetricsProvider metrics={metrics} frameStore={frameStore}>
+        {children}
+      </SafeAreaMetricsProvider>
     </NativeSafeAreaProviderHost>
   )
 }

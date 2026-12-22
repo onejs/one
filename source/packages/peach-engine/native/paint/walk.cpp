@@ -5084,6 +5084,11 @@ void retainedChanged(int slot) {
     peach_backdrop::invalidate(slot, true);
 }
 
+double subtreeExtentRevision(int slot) {
+    return slot >= 0 && static_cast<size_t>(slot) < extentParameterGenerations.size()
+        ? extentParameterGenerations[slot] : 0;
+}
+
 uint64_t retainedSubtreeRevision(int slot) {
     return slot >= 0 && static_cast<size_t>(slot) < retainedRevisions.size() ? retainedRevisions[slot] : 0;
 }

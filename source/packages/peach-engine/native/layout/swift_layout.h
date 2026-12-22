@@ -4,6 +4,7 @@
 // the leaf measures and where frames are written.
 #pragma once
 
+#include <utility>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -75,7 +76,7 @@ enum Param : uint8_t {
   kSpacing,         // a stack's uniform spacing; NaN spaces each pair as its views ask
   kSpaceKind,       // how a view spaces in a stack: 0 by its kind, 1 text, 2 a bare symbol image, 3 plain
   kStackAlignment,  // the minor axis guide as a fraction; kFirstLine centers on first lines
-  kFrameAlignX,     // where a frame puts its content, as a fraction
+  kFrameAlignX,     // where a frame puts its content, or a scroll view content shorter than it, as a fraction
   kFrameAlignY,
   kPriority,
   kMinWidth = 10,  // flexible frame; NaN unset
@@ -154,6 +155,9 @@ struct Insets {
   double bottom = 0;
   double trailing = 0;
   double keyboardBottom = 0;
+  // the part of top and bottom added by safeAreaPadding, while flush with that padding's edge
+  double paddingTop = 0;
+  double paddingBottom = 0;
   bool operator==(const Insets&) const = default;
 };
 
@@ -179,6 +183,8 @@ struct Cache {
   uint8_t guides = 0xff;
   ListMargins listMargins;
   Size container{NAN, NAN};
+  // a scroll view whose content is sized from its container
+  bool sizesFromContainer = false;
   PlacedState placed;
   void clear() { count = next = contentCount = contentNext = 0; guides = 0xff; placed.valid = false; }
 };
@@ -211,9 +217,10 @@ struct TextSpacing {
 class Tree {
  public:
   ListMargins listMargins;
-  // the size a .containerRelativeFrame divides: the nearest scroll viewport, else
-  // the window's safe region; NaN on an axis nothing has sized
+  // the size a .containerRelativeFrame divides: the nearest scroll viewport inside its
+  // content insets, else the window's safe region; NaN on an axis nothing has sized
   Size container{NAN, NAN};
+  bool containerRead = false;
   // the safe area beyond the window's content, or a hosting view's: how far a view whose edge lies
   // in it may grow to the window edge
   Insets band;
@@ -237,6 +244,8 @@ class Tree {
   virtual Cache& cache(int32_t node) = 0;
   virtual bool canSkipCleanPlacement(int32_t) { return false; }
   virtual double placementScale(int32_t) { return 0; }
+  // the bars, safe area and content margins a scroll view's content rests inside
+  virtual Padding scrollInsets(int32_t) { return {0, 0, 0, 0}; }
   virtual const GridTrack* gridTracks(int32_t node, int32_t& count) = 0;
   virtual void gridTrackCount(int32_t node, int32_t count) = 0;
   virtual void selectChild(int32_t node, int32_t index) = 0;
@@ -260,17 +269,24 @@ class ListMarginScope {
 class ContainerScope {
  public:
   // an axis the viewport leaves unsized keeps the outer container's length
-  ContainerScope(Tree& tree, Size viewport) : tree_(tree), previous_(tree.container) {
+  ContainerScope(Tree& tree, Size viewport, int32_t scroll = -1)
+      : tree_(tree), scroll_(scroll), previous_(tree.container), read_(std::exchange(tree.containerRead, false)) {
     if (std::isfinite(viewport.width)) tree.container.width = viewport.width;
     if (std::isfinite(viewport.height)) tree.container.height = viewport.height;
   }
-  ~ContainerScope() { tree_.container = previous_; }
+  ~ContainerScope() {
+    if (scroll_ >= 0 && tree_.containerRead) tree_.cache(scroll_).sizesFromContainer = true;
+    tree_.container = previous_;
+    tree_.containerRead = read_;
+  }
   ContainerScope(const ContainerScope&) = delete;
   ContainerScope& operator=(const ContainerScope&) = delete;
 
  private:
   Tree& tree_;
+  int32_t scroll_;
   Size previous_;
+  bool read_;
 };
 
 // the parameters of a node that sets none: no frame, padding or priority,

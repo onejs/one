@@ -1,7 +1,6 @@
 import { emitDeviceEvent } from '../native/device-events'
 
-export type BackPhase = 0 | 1 | 2 | 3
-type BackHandler = (phase: BackPhase, progress: number, edge: number) => void
+type BackHandler = () => void
 type AlertHandler = (action: 'dismissed' | 'buttonClicked', key?: number) => void
 interface AlertOptions {
   title?: string
@@ -41,11 +40,7 @@ declare global {
     mimeType?: string,
   ): string | null
   function __peachCall(op: 'openSettings'): boolean
-  function __peachCall(
-    op: 'setBackHandler',
-    callback: BackHandler | null,
-    predictive: boolean,
-  ): void
+  function __peachCall(op: 'setBackHandler', callback: BackHandler | null): void
   function __peachCall(
     op: 'setLinkHandler',
     callback: ((url: string) => void) | null,
@@ -128,26 +123,23 @@ __peachCall('setLinkHandler', (url) => {
   emitDeviceEvent('url', { url })
 })
 
-// predictive back animates the route away under the gesture; a handler without it only hears the commit
-export function setAndroidBackHandler(callback: BackHandler | null, predictive = true) {
+// the page takes a back press while it has a handler; without one it goes to android, where the
+// focused stack's fragment manager pops its top screen or the system leaves the app
+function setAndroidBackHandler(callback: BackHandler | null) {
   routeBack = callback
-  routePredictive = predictive
   updateBackHandler()
 }
 
 let routeBack: BackHandler | null = null
-let routePredictive = true
 let installedBack: BackHandler | null = null
 const overlayBack = new Set<() => void>()
-const dismissOverlay: BackHandler = (phase) => {
-  if (phase === 3) [...overlayBack].at(-1)?.()
-}
+const dismissOverlay = () => [...overlayBack].at(-1)?.()
 
 function updateBackHandler() {
   const callback = overlayBack.size ? dismissOverlay : routeBack
   if (callback === installedBack) return
   installedBack = callback
-  __peachCall('setBackHandler', callback, callback !== dismissOverlay && routePredictive)
+  __peachCall('setBackHandler', callback)
 }
 
 export function addAndroidBackHandler(handler: () => void) {
@@ -156,5 +148,74 @@ export function addAndroidBackHandler(handler: () => void) {
   return () => {
     overlayBack.delete(handler)
     updateBackHandler()
+  }
+}
+
+// the screens a focused stack can go back to, by key
+const stackBacks = new Set<string>()
+let router: { changed(): void; popped(from: string, to: string): boolean } | undefined
+let guarded = false
+const guardListeners = new Set<() => void>()
+
+export const androidBackGuarded = () => guarded
+export function subscribeAndroidBackGuard(listener: () => void) {
+  guardListeners.add(listener)
+  return () => guardListeners.delete(listener)
+}
+
+export function addAndroidStackBack(key: string) {
+  stackBacks.add(key)
+  router?.changed()
+  return () => {
+    stackBacks.delete(key)
+    router?.changed()
+  }
+}
+
+// whether the router followed android's own pop; undefined without a router. it refuses one that
+// a newer navigation or a blocker overtook, and the stack then goes back to the router's screens
+export const androidStackPopped = (from: string, to: string) => router?.popped(from, to)
+
+interface RouterBack {
+  from?: string
+  screen?: string
+  run(completedNatively: boolean): void
+}
+
+// the router says where back goes. android pops the focused stack by itself where that is the
+// screen under it and nothing on the page may refuse; every other press goes to `press`
+export function connectAndroidBack<Action extends RouterBack>(
+  back: () => Action | undefined,
+  mayRefuse: (action: Action | undefined) => boolean,
+  press: () => void,
+) {
+  const changed = () => {
+    const action = back()
+    const native =
+      !action || (action.screen !== undefined && stackBacks.has(action.screen))
+    const held = mayRefuse(action)
+    setAndroidBackHandler(native && !held ? null : press)
+    if (guarded !== held) {
+      guarded = held
+      for (const listener of guardListeners) listener()
+    }
+  }
+  router = {
+    changed,
+    popped(from, to) {
+      const action = back()
+      if (action?.from !== from || action.screen !== to || mayRefuse(action)) return false
+      action.run(true)
+      return true
+    },
+  }
+  changed()
+  return {
+    changed,
+    remove() {
+      router = undefined
+      guarded = false
+      setAndroidBackHandler(null)
+    },
   }
 }

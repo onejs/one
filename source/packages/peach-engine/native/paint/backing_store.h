@@ -110,6 +110,7 @@ public:
                     continue;
                 if (image->backing.bounds == bounds && image->info == info) {
                     image->recent->frameMs = frameMs;
+                    image->canvas = canvas;
                     recent_.splice(recent_.end(), recent_, image->recent);
                     return &image->backing;
                 }
@@ -135,7 +136,7 @@ public:
         contentOwner.picture = picture;
         contentOwner.revision = ++revision_;
         recent_.push_back({picture->uniqueID(), image->uniqueID(), frameMs});
-        contentOwner.images.push_back({{std::move(image), bounds, dpr, bytes}, owner, info,
+        contentOwner.images.push_back({{std::move(image), bounds, dpr, bytes}, owner, canvas, info,
                                 std::prev(recent_.end())});
         ledger_ += bytes;
         bytes_ += bytes;
@@ -177,12 +178,14 @@ public:
         ++evictRevision_;
     }
 
+    // drops what a disposed surface drew last. every graphite surface shares one recorder,
+    // so the owner alone would name the images of surfaces that still draw.
     void clearFor(SkCanvas* canvas) {
-        const void* owner = imageOwner(peach_recorded::ProgramCanvas::target(canvas));
+        canvas = peach_recorded::ProgramCanvas::target(canvas);
         for (auto content = contents_.begin(); content != contents_.end();) {
             auto& images = content->second.images;
             for (auto image = images.begin(); image != images.end();) {
-                if (image->owner == owner) image = eraseImage(content->second, image);
+                if (image->canvas == canvas) image = eraseImage(content->second, image);
                 else ++image;
             }
             if (images.empty()) content = contents_.erase(content);
@@ -212,6 +215,7 @@ private:
     struct Image {
         Backing backing;
         const void* owner;
+        const SkCanvas* canvas;
         SkImageInfo info;
         std::list<Key>::iterator recent;
     };

@@ -276,6 +276,9 @@ struct FramePhaseSample {
   double paints = 0;
   double presentedSurfaces = 0;
   std::vector<std::string> presentedSurfaceIds;
+  // the live views whose picture changed in this present
+  std::vector<std::string> viewPictures;
+  double settlePaints = 0;
   // device pixels the present could change, and its frame's; 0 when nothing was noted
   double damagedPixels = 0;
   double framePixels = 0;
@@ -301,8 +304,19 @@ struct SchedulerEvent {
   bool coalesced = false;
 };
 
+struct DrawnView {
+  uint32_t surface;
+  std::string view;
+  uint64_t revision;
+};
+
 struct FrameProfileState {
   bool active = false;
+  // views drawn by the surface being painted, then by every surface painted this tick
+  std::vector<DrawnView> drawingViews;
+  std::vector<DrawnView> paintedViews;
+  double settlePaints = 0;
+  std::unordered_map<std::string, uint64_t> presentedRevisions;
   bool presentationFrames = false;
   // damage noted since the last present
   double pendingDamagedPixels = 0;
@@ -367,6 +381,23 @@ struct FrameProfileState {
 FrameProfileState& profileState() {
   static FrameProfileState s;
   return s;
+}
+
+// a view's first picture in a recording is its baseline, so a still view counts none
+std::vector<std::string> takeViewPictures(FrameProfileState& p,
+                                          const std::vector<uint32_t>& presentedSurfaces) {
+  std::vector<std::string> changed;
+  for (auto& drawn : p.paintedViews) {
+    if (std::find(presentedSurfaces.begin(), presentedSurfaces.end(), drawn.surface) ==
+        presentedSurfaces.end())
+      continue;
+    const auto [seen, first] = p.presentedRevisions.try_emplace(drawn.view, drawn.revision);
+    if (first || seen->second == drawn.revision) continue;
+    seen->second = drawn.revision;
+    changed.push_back(std::move(drawn.view));
+  }
+  p.paintedViews.clear();
+  return changed;
 }
 
 // overlapping damage counts twice, so the sum stops at the frame
@@ -440,9 +471,15 @@ Value sampleToValue(const FramePhaseSample& s) {
     auto surfaces = Value::array();
     for (const auto& id : s.presentedSurfaceIds) surfaces.items.emplace_back(id);
     o.set("presentedSurfaceIds", std::move(surfaces));
+    if (!s.viewPictures.empty()) {
+      auto views = Value::array();
+      for (const auto& view : s.viewPictures) views.items.emplace_back(view);
+      o.set("viewPictures", std::move(views));
+    }
   }
   o.set("motionPending", s.motionPending);
   o.set("paints", s.paints);
+  if (s.settlePaints > 0) o.set("settlePaints", s.settlePaints);
   o.set("presentedSurfaces", s.presentedSurfaces);
   if (s.framePixels > 0) {
     o.set("damagedPixels", s.damagedPixels);
@@ -1413,10 +1450,32 @@ EMSCRIPTEN_KEEPALIVE double peach_rec_profile_close_frame(const uint8_t* closedP
   return static_cast<double>(seq);
 }
 
+void peach_rec_profile_note_settle() {
+  auto& p = profileState();
+  if (p.active) ++p.settlePaints;
+}
+
+void peach_rec_profile_note_live_view(const char* view, uint64_t revision) {
+  auto& p = profileState();
+  if (p.active) p.drawingViews.push_back({0, view, revision});
+}
+
+void peach_rec_profile_close_surface(uint32_t surface, bool painted) {
+  auto& p = profileState();
+  if (painted) {
+    for (auto& drawn : p.drawingViews) {
+      drawn.surface = surface;
+      p.paintedViews.push_back(std::move(drawn));
+    }
+  }
+  p.drawingViews.clear();
+}
+
 void peach_rec_profile_record_native_tick(
     uint64_t frameNumber, double intervalMs, double rafMs, double startedAtMs, double endedAtMs,
     double timeOriginMs, double presentedAtMs, double appTreeUpdates, double paints,
     double presentedSurfaces, int deferred, std::vector<std::string> presentedSurfaceIds,
+    const std::vector<uint32_t>& presentedSurfaceKeys,
     double canvaskitFlushes, double scrollSlotApplies,
     uint32_t demandBefore, uint32_t demandAfter, bool didPaint, bool motionPending, bool idleAnimationTick,
     uint32_t appProgress, const std::array<double, 15>& scrollSlotHolds, double scrollSlotY,
@@ -1508,6 +1567,8 @@ void peach_rec_profile_record_native_tick(
   sample.paints = paints;
   sample.presentedSurfaces = presentedSurfaces;
   sample.presentedSurfaceIds = std::move(presentedSurfaceIds);
+  sample.viewPictures = takeViewPictures(p, presentedSurfaceKeys);
+  sample.settlePaints = std::exchange(p.settlePaints, 0);
   if (presented) takeDamage(p, sample);
   sample.canvaskitFlushes = flushes;
   sample.canvaskitFlushMs = flushed ? workMs : 0.0;
@@ -1555,6 +1616,10 @@ EMSCRIPTEN_KEEPALIVE void peach_rec_profile_reset(double demandEpoch, double scr
   p.lastCanvaskitFlushAt.reset();
   p.openFrame.reset();
   p.captureBetweenFramesMs = 0.0;
+  p.drawingViews.clear();
+  p.paintedViews.clear();
+  p.presentedRevisions.clear();
+  p.settlePaints = 0;
   p.sequence = 0;
   p.displayTicks = 0;
   p.timerTicks = 0;

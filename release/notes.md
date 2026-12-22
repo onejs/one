@@ -2,33 +2,21 @@
 
 ### Fixes
 
-- Draw the Android splash at its width (onejs/one#1580)
-- Switch a system checkbox once per tap (onejs/one#1577)
-- Lower render resolution while frames run slow
-- Place the caret where a text field is first tapped
-- Show keyboard toolbar items above One's text fields on iOS
-- Keep every page of a web test painting on macOS (onejs/one#1579)
-- Serve docs from the one binary's MCP server
-- Give iOS radio and button inputs their accessibility role (onejs/one#1573)
-- Drop removed NSLAYOUT*_H header-guard macros from UIKit JS facade
-- Leave the presenter alone when an iOS sheet is already being dismissed
-- Rebuild Android apps kept under /tmp on a Mac
-- Name missing Android tools, locked phones and failed emulators in one dev
-- Restore WebView export in iOS one/ui barrel
-- Set minWidth and minHeight 0 on CSS SafeArea and Blur flex wrappers
+- Tell removal policy listeners only when the policy changes
+- Size and center a dialog as a browser does on Android, macOS and Linux (onejs/one#1586)
+- Keep a branded string's type in loader data
+- Hide Android text inside a display: none box (onejs/one#1587)
+- Use Android fragments for stack navigation and predictive back
+- Deliver every timed touch on iOS 27 simulators
+- Report a stopped browser run as stopped
+- Clear a list's highlighted row when the app stops naming one
+- Return to an open screen when a system link names it
+- Drop native callbacks that outlive the runtime a reload destroyed
 
 ### Performance
 
-- Strip DevMenuOverlay from production iOS bundles
-- Emit unused SDK style enums in controlTypes.ts as pure union types
-- Split Containers.native into per-container modules and break greedyContainer cycle
-- Split generated Controls.native into per-control modules
-- Spread static pages evenly across render processes
-- Reuse repeated native container records within a commit
+- Keep Gradle running between Android builds (onejs/one#1585)
+- Subscribe useSafeAreaFrame via external store to skip tree walks on resize
+- Lower Linux browser memory budget from 10 GiB to 5 GiB
 
-### Docs
-
-- Say every Android build on a Mac uses the build VM
-- Cover Android setup, emulators, phones and WSL 2 in one guide
-
-**Full changelog**: https://github.com/onejs/one/compare/v3.19.0...v3.19.1
+**Full changelog**: https://github.com/onejs/one/compare/v3.19.1...v3.19.2

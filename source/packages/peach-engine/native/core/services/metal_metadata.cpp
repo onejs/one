@@ -72,6 +72,7 @@ bool function(const Value& v) {
       (v.has("viewportDepth") && (v.get("qualifier").text != "fragment" ||
         !oneOf(v.get("viewportDepth"), {"unused", "position"}))) ||
       (v.has("pointRaster") && (v.get("qualifier").text != "vertex" || !yes(v.get("pointRaster")))) ||
+      (v.has("drawBase") && (v.get("qualifier").text != "vertex" || !yes(v.get("drawBase")))) ||
       !parameters(v.get("parameters")) ||
       (v.get("resources").defined() && !every(v.get("resources"), sampler)) ||
       !every(v.get("attributes"), attribute, 64) || (v.has("hostName") && !text(v.get("hostName"))) ||

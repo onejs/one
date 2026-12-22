@@ -196,6 +196,7 @@ export class Navigation {
   #removeListeners = new Map<number, Set<(event: NavigationEvent) => void>>()
   #routeEventListeners = new Map<number, Set<RouteEventListener>>()
   #removalPolicyListeners = new Set<() => void>()
+  #removalHoldListeners = new Set<() => void>()
   #removalPolicy: ReadonlySet<number> = new Set()
   #nativeBlockers = new Map<number, Set<TransitionBlocker>>()
   #blockers = new Set<TransitionBlocker>()
@@ -439,14 +440,24 @@ export class Navigation {
 
   subscribeBeforeRemove(key: number, listener: (event: NavigationEvent) => void) {
     let listeners = this.#removeListeners.get(key)
+    const first = !listeners
     if (!listeners) {
       listeners = new Set()
       this.#removeListeners.set(key, listeners)
     }
     listeners.add(listener)
+    if (first) this.#removalHoldChanged()
     return () => {
-      if (listeners.delete(listener) && !listeners.size) this.#removeListeners.delete(key)
+      if (listeners.delete(listener) && !listeners.size) {
+        this.#removeListeners.delete(key)
+        this.#removalHoldChanged()
+      }
     }
+  }
+
+  // whether a blocker or a beforeRemove listener may refuse to let the entry go
+  mayHoldRemoval(key: number) {
+    return this.#nativeBlockers.has(key) || this.#removeListeners.has(key)
   }
 
   subscribeNativeBlocker(key: number, blocker: TransitionBlocker) {
@@ -475,6 +486,16 @@ export class Navigation {
   #publishNativeRemovalPolicy() {
     this.#removalPolicy = new Set(this.#nativeBlockers.keys())
     for (const listener of this.#removalPolicyListeners) listener()
+    this.#removalHoldChanged()
+  }
+
+  // hears every change to what mayHoldRemoval answers
+  subscribeRemovalHold(listener: () => void) {
+    return subscribe(this.#removalHoldListeners, listener)
+  }
+
+  #removalHoldChanged() {
+    for (const listener of this.#removalHoldListeners) listener()
   }
 
   subscribeRouteEvent(key: number, listener: RouteEventListener) {

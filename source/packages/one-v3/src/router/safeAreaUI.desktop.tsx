@@ -34,7 +34,10 @@ const fill = [coreStyle.number('flex', 1)]
 export const initialWindowMetrics = windowSafeAreaMetrics()
 
 function useDesktopSafeArea(initial: SafeAreaInitialProps, ref: RefObject<unknown>) {
-  const { metrics, update } = useSafeAreaMetrics(initial, initialWindowMetrics)
+  const { metrics, frameStore, update } = useSafeAreaMetrics(
+    initial,
+    initialWindowMetrics,
+  )
   useLayoutEffect(() => {
     if (process.env.ONE_PLATFORM === 'linux' || process.env.ONE_PLATFORM === 'windows')
       return observeDeviceMetrics(({ safeArea, window }) =>
@@ -48,16 +51,18 @@ function useDesktopSafeArea(initial: SafeAreaInitialProps, ref: RefObject<unknow
       throw new Error('SafeAreaProvider requires a native One element')
     return observeSafeArea(target.node, (event) => update(safeAreaMetrics(event)))
   }, [ref, update])
-  return metrics
+  return { metrics, frameStore }
 }
 
 // the window root is a native box: a lone element root lays out as an html body
 export function SafeAreaRoot({ children }: { children: ReactNode }) {
   const ref = useRef<PeachInstance>(null)
-  const metrics = useDesktopSafeArea({}, ref)
+  const { metrics, frameStore } = useDesktopSafeArea({}, ref)
   return (
     <Box ref={ref} style={fill}>
-      <SafeAreaMetricsProvider metrics={metrics}>{children}</SafeAreaMetricsProvider>
+      <SafeAreaMetricsProvider metrics={metrics} frameStore={frameStore}>
+        {children}
+      </SafeAreaMetricsProvider>
     </Box>
   )
 }
@@ -70,10 +75,15 @@ export function SafeAreaProvider({
   ...props
 }: SafeAreaInitialProps & DivProps) {
   const ref = useRef<HTMLDivElement>(null)
-  const metrics = useDesktopSafeArea({ initialMetrics, initialSafeAreaInsets }, ref)
+  const { metrics, frameStore } = useDesktopSafeArea(
+    { initialMetrics, initialSafeAreaInsets },
+    ref,
+  )
   return (
     <div {...props} ref={ref} style={{ ...column, ...style }}>
-      <SafeAreaMetricsProvider metrics={metrics}>{children}</SafeAreaMetricsProvider>
+      <SafeAreaMetricsProvider metrics={metrics} frameStore={frameStore}>
+        {children}
+      </SafeAreaMetricsProvider>
     </div>
   )
 }

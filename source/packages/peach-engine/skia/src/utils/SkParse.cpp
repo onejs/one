@@ -10,6 +10,7 @@
 #include "include/private/SkTo.h"
 #include "include/utils/SkParse.h"
 
+#include <bit>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -178,27 +179,34 @@ const char* SkParse::FindScalar(const char str[], SkScalar* value) {
     SkASSERT(str);
     str = skip_ws(str);
 
-    // up to 15 digits, both integers are exact in double. a single division
-    // preserves the strtod rounding before the cast to scalar.
-    const char* digits = str + (*str == '-' || *str == '+');
-    const char* end = digits;
-    double mantissa = 0;
-    while (end - digits < 16 && is_digit(*end)) {
-        mantissa = mantissa * 10 + (*end++ - '0');
-    }
-    const bool point = *end == '.';
+    // up to 19 significant digits over an exact power of ten. below 2^53 the single division
+    // is strtod's double. above it the quotient is within two units of that double, which
+    // casts to the same scalar unless it sits that close to halfway between two scalars.
+    const char* end = str + (*str == '-' || *str == '+');
+    uint64_t mantissa = 0;
     double scale = 1;
-    if (point) {
-        ++end;
-        while (end - digits < 16 && is_digit(*end)) {
-            mantissa = mantissa * 10 + (*end++ - '0');
-            scale *= 10;
+    int digits = 0;
+    bool point = false, exact = true;
+    for (;; ++end) {
+        if (*end == '.' && !point) {
+            point = true;
+        } else if (is_digit(*end)) {
+            exact = exact && mantissa < 1000000000000000000 && scale < 1e22;
+            if (!exact) break;
+            mantissa = mantissa * 10 + (*end - '0');
+            if (point) scale *= 10;
+            ++digits;
+        } else {
+            break;
         }
     }
-    const auto count = end - digits - point;
-    if (count > 0 && count <= 15 && !is_digit(*end) && *end != 'e' && *end != 'E' && *end != 'x' && *end != 'X') {
-        if (value) *value = static_cast<float>((*str == '-' ? -mantissa : mantissa) / scale);
-        return end;
+    if (exact && digits > 0 && *end != 'e' && *end != 'E' && *end != 'x' && *end != 'X') {
+        const double number = static_cast<double>(mantissa) / scale;
+        const auto low = static_cast<int64_t>(std::bit_cast<uint64_t>(number) & 0x1fffffff);
+        if (mantissa < (uint64_t{1} << 53) || (std::abs(low - 0x10000000) > 4 && number > 1e-37)) {
+            if (value) *value = static_cast<float>(*str == '-' ? -number : number);
+            return end;
+        }
     }
 
     char* stop;

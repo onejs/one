@@ -1130,26 +1130,39 @@ class GlassProgram {
 
         Field made;
         made.key = key;
-        auto [input, inputView] = takeFieldTexture(fieldW, fieldH);
-        GlassGeometry ug = whole(fieldW, fieldH, fieldW, fieldH);
+        int width = fieldW, height = fieldH;
+        float scale = 1;
+        double variance = sigma > 0 ? static_cast<double>(sigma) * sigma : 0;
+        const bool large = variance > 100;
+        if (sigma > 0 && variance >= 400 && variance / 16 - 1.1025 >= (large ? 7.5 : 3.5)) {
+            scale = 4;
+            width = (fieldW + 3) / 4;
+            height = (fieldH + 3) / 4;
+            variance /= 16;
+        } else if (sigma > 0 && variance >= 100 && variance > (large ? 56.25 : 12.25)) {
+            scale = 2;
+            width = (fieldW + 1) / 2;
+            height = (fieldH + 1) / 2;
+            variance /= 4;
+        }
+        auto [input, inputView] = takeFieldTexture(width, height);
+        GlassGeometry ug = whole(width, height, width, height);
         ug.rect[0] = static_cast<float>(left);
         ug.rect[1] = static_cast<float>(top);
-        ug.rect[2] = static_cast<float>(left + fieldW);
-        ug.rect[3] = static_cast<float>(top + fieldH);
-        ug.matrix[2] = static_cast<float>(-left);
-        ug.matrix[5] = static_cast<float>(-top);
+        ug.rect[2] = static_cast<float>(left + width * scale);
+        ug.rect[3] = static_cast<float>(top + height * scale);
+        ug.matrix[0] = 1.0f / scale;
+        ug.matrix[4] = 1.0f / scale;
+        ug.matrix[2] = static_cast<float>(-left / scale);
+        ug.matrix[5] = static_cast<float>(-top / scale);
         double unionValues[18];
         for (int i = 0; i < 18; i++) unionValues[i] = static_cast<float>(generated[i]);
         draw(inputView, GlassEffect::kUnion, GlassShape::kSingle, WGPUTextureFormat_RGBA16Float, Blend::kReplace,
              ug, unionValues, 18, nullptr, nullptr, nullptr, nullptr, false);
 
         // SdfField::filter
-        int width = fieldW, height = fieldH;
-        float scale = 1;
         std::vector<WGPUTexture> stages;
         if (sigma > 0) {
-            double variance = static_cast<double>(sigma) * sigma;
-            const bool large = variance > 100;
             const auto stage = [&](const FieldKernel& kernel, int axis, int factor) {
                 const int inW = width, inH = height;
                 if (axis == 0) width = (width + factor - 1) / factor;

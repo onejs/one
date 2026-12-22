@@ -12,7 +12,8 @@ const isNative = platform !== undefined && platform !== 'web'
 
 export type RevivedLoaderData<T> = T extends JSXEnvelope
   ? React.ReactNode
-  : T extends (...args: any[]) => any
+  : // a branded string also extends object
+    T extends string | number | bigint | boolean | ((...args: any[]) => any)
     ? T
     : T extends readonly unknown[]
       ? { [K in keyof T]: RevivedLoaderData<T[K]> }

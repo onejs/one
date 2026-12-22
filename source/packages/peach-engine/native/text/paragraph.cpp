@@ -24,16 +24,19 @@ namespace {
 namespace para = skia::textlayout;
 
 #ifndef PEACH_STANDALONE_CORE
-bool regularSystemTextStyle(const para::TextStyle& style) {
+peach_text::SystemTextFace importedTextFace(const para::TextStyle& style) {
+    for (const auto& family : style.getFontFamilies())
+        if (const auto face = peach_text::pingFangFamilyFace({family.c_str(), family.size()}); face.weight) return face;
     const auto face = style.getFontStyle();
-    return style.getFontSize() < 20 && face.weight() == SkFontStyle::kNormal_Weight &&
+    const bool regular = style.getFontSize() < 20 && face.weight() == SkFontStyle::kNormal_Weight &&
         face.slant() == SkFontStyle::kUpright_Slant;
+    return {regular ? 400 : 0, false};
 }
 void demandImportedTextFonts(std::u16string_view text, const para::TextStyle& style) {
     if (!peach_text::lazyFontScope()) return;
     if (!std::any_of(text.begin(), text.end(), [](char16_t unit) { return unit >= 0x80; })) return;
     const bool android = peach::controls::device().personality == PEACH_PERSONALITY_ANDROID;
-    peach_text::demandNativeTextFonts(text, android, regularSystemTextStyle(style) ? 2 : 1);
+    peach_text::demandNativeTextFonts(text, android, importedTextFace(style).style());
 }
 #endif
 

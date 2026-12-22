@@ -505,6 +505,7 @@ std::array<double,15> geometryInputs(int slot, const ParagraphInputs& inputs, do
             (fits ? g::kFit : 0) | (isCompressed ? g::kCompressed : 0) |
             (inputs.clipToHostBounds ? g::kHostClip : 0) |
             (inputs.swiftPlaceholder ? g::kSwiftPlaceholder : 0) |
+            (style.uikitLabel ? g::kLabel : 0) |
             (inputs.numberOfLines > 0 && inputs.ellipsize == Ellipsis::clip ? g::kOverflowLines : 0);
     return {double(flags),width,height,layoutWidth,inputs.rasterScale,inputs.pad.left,inputs.pad.top,inputs.offsetY,
             inputs.letterSpacing,double(style.textAlign == 3 ? 2 : style.textAlign == 2 ? 1 : style.textAlign == 6 ? 5 : style.textAlign == 5 || style.textAlign == 0 ? 4 : 0),0,0,0,0,0};
@@ -636,8 +637,17 @@ bool Plan::prepare(int slot, double dpr, double boxWidth) {
     built = *result;
     const auto& style = inputs.style;
     const bool apple = textPlatform().appleText();
+    const auto& props = nodeProps(slot);
+    if (apple && dpr > 0 && inputs.lineHeight.hasExplicitLineHeight && inputs.lineHeight.height && style.systemFont &&
+        props.get("_isTextInput").truthy() && !props.get("multiline").truthy()) {
+        std::vector<skia::textlayout::LineMetrics> lines;
+        if (built.attributed) lines = built.attributed->lines();
+        else built.paragraph->getLineMetrics(lines);
+        if (!lines.empty())
+            inputs.offsetY = iosFieldLineBaseline(inputs.fontSize, *inputs.lineHeight.height, height, dpr) -
+                             lines.front().fBaseline;
     // ios uitextfield snaps its vertically centered line fragment to the view pixel scale
-    if (style.textAlignVertical == 3) {
+    } else if (style.textAlignVertical == 3) {
         double centered = std::max(0.0, height - paragraphHeight()) / 2;
         if (apple && dpr > 0) centered = std::round(centered * dpr) / dpr;
         inputs.offsetY += centered;

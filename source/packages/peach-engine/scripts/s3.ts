@@ -228,8 +228,9 @@ export async function uploadToR2(
   // a native image is read by every host, so an address only its builder's bridge answers is a 404
   if (key.startsWith('native/') && key.endsWith('.json') && !contentEncoding) {
     const text = body.toString()
+    // an escaped quote is text inside a value, such as a url in a header's comment.
     const local =
-      /"(?:\/__peach\/|https?:\/\/(?:[^"/]*\.)?(?:localhost|127\.0\.0\.1)[:/])[^"]*"/g
+      /(?<!\\)"(?:\/__peach\/|https?:\/\/(?:[^"/]*\.)?(?:localhost|127\.0\.0\.1)[:/])[^"]*"/g
     // ios-rn.json is a relocatable archive. its reader serves the listed assets on each host.
     const bundled = new Set<string>()
     if (key.startsWith('native/ios-rn/') && key.endsWith('/ios-rn.json')) {

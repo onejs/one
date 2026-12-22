@@ -2137,6 +2137,7 @@ class YogaSwiftTree final : public peach_swift::Tree {
   double placementScale(int32_t slot) override {
     return gBindings[slot].rules ? 0 : gBindings[slot].scale;
   }
+  peach_swift::Padding scrollInsets(int32_t slot) override { return peach::scroll::swiftContentInsets(slot); }
   bool canSkipCleanPlacement(int32_t slot) override {
     if (gSwiftTextPlacements) return false;
     auto* node = facebook::yoga::resolveRef(gNodes[slot]);
@@ -5414,6 +5415,17 @@ void observeContentInsets(int32_t slot, bool observe) {
     markDirty(slot, kDirtyStyle);
     if (holdsNode(slot)) facebook::yoga::resolveRef(gNodes[slot])->markDirtyAndPropagate();
   }
+}
+
+void swiftScrollInsetsChanged(int32_t slot) {
+#ifndef PEACH_NO_SWIFT_LAYOUT
+  if (!holdsNode(slot)) return;
+  const auto& swift = gSwift.read(slot);
+  if (swift.kind != peach_swift::kScroll ||
+      (!swift.cache.sizesFromContainer && std::isnan(swift.params[peach_swift::kFrameAlignY]))) return;
+  markDirty(slot, kDirtyStyle);
+  facebook::yoga::resolveRef(gNodes[slot])->markDirtyAndPropagate();
+#endif
 }
 
 void observeMarginBox(int32_t slot, bool observe) {

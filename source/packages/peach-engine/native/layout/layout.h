@@ -78,6 +78,8 @@ bool hasAuthoredMeasureText(int32_t slot);
 bool hasMeasureContent(int32_t slot, bool ios);
 bool hasInlineAttachments(int32_t slot);
 void invalidateFontWaiters(std::span<const uint64_t> nodes);
+// a bar changed a scroll view's insets after layout, which its content may be sized or placed from
+void swiftScrollInsetsChanged(int32_t slot);
 void invalidateTextFonts();
 bool passBinding(int slot, bool portal, double& width, double& height);
 #ifndef PEACH_GUEST

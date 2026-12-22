@@ -42,6 +42,11 @@ export declare const safeAreaSides: {
 };
 export declare function safeAreaEdgeMode(edges: SafeAreaViewOptions['edges'], edge: Edge): EdgeMode;
 export declare const emptyMetrics: SafeAreaMetrics;
+export interface SafeAreaFrameStore {
+    get: () => Rect;
+    subscribe: (listener: () => void) => () => void;
+    set: (next: Rect) => void;
+}
 export declare const SafeAreaInsetsContext: import("react").Context<{
     top: number;
     right: number;
@@ -70,10 +75,11 @@ export type SafeAreaInitialProps = {
     initialMetrics?: Metrics | null;
     initialSafeAreaInsets?: EdgeInsets | null;
 };
-export declare function SafeAreaMetricsProvider({ metrics, children, }: {
+export declare function SafeAreaMetricsProvider({ metrics, frameStore, children, }: {
     metrics: Metrics;
+    frameStore?: SafeAreaFrameStore;
     children: ReactNode;
-}): import("react").FunctionComponentElement<import("react").ProviderProps<{
+}): import("react").FunctionComponentElement<import("react").ProviderProps<SafeAreaFrameStore | null>> | import("react").FunctionComponentElement<import("react").ProviderProps<{
     x: number;
     y: number;
     width: number;
@@ -95,6 +101,7 @@ export declare function useSafeAreaMetrics({ initialMetrics, initialSafeAreaInse
             height: number;
         };
     };
+    frameStore: SafeAreaFrameStore;
     update: (next: Metrics) => void;
 };
 export declare function useSafeAreaInsets(): {
@@ -103,12 +110,8 @@ export declare function useSafeAreaInsets(): {
     bottom: number;
     left: number;
 };
-export declare function useSafeAreaFrame(): {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-};
+export declare function useOptionalSafeAreaFrame(enabled: boolean): Rect;
+export declare function useSafeAreaFrame(): Rect;
 export declare function useSafeAreaCornerRadius(): number;
 export declare const useSafeArea: typeof useSafeAreaInsets;
 export type WithSafeAreaInsetsProps = {

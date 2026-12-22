@@ -1324,35 +1324,60 @@ public:
     }
 
     // `level`'s pyramid at `factor` device pixels per texel and capture tap
-    // `tap`, current with its base through `depth` levels
+    // `tap`, current with its base through `depth` levels. when `allowFiner` is
+    // set (a morphing material transition whose capture factor changes every
+    // frame), reuse an existing finer pyramid on this level instead of evicting
+    // and rebuilding a full-surface pyramid on every frame.
     static const Shared* pyramid(Level& level, SkSurface* parent, double factor, double tap,
-                                 int depth) {
+                                 int depth, bool allowFiner = false, double radiusBound = 0) {
         const Effects& fx = effects();
         auto found = std::find_if(level.pyramids.begin(), level.pyramids.end(),
                                   [&](const Shared& entry) {
                                       return entry.factor == factor && entry.tap == tap;
                                   });
+        if (found == level.pyramids.end() && allowFiner) {
+            for (auto it = level.pyramids.begin(); it != level.pyramids.end(); ++it) {
+                if (it->factor <= factor && factor <= it->factor * 2.5 &&
+                    (found == level.pyramids.end() || it->factor > found->factor)) {
+                    found = it;
+                }
+            }
+            if (found != level.pyramids.end()) {
+                depth = std::max(depth, sampledDepthFor(radiusBound * (factor / found->factor)));
+            }
+        }
         if (found != level.pyramids.end() && found->depth < depth) {
-            level.pyramids.erase(found);
-            found = level.pyramids.end();
+            const int needUnit = 1 << (depth - 1);
+            if (depth <= kMaxLevels && (found->width & (needUnit - 1)) == 0 &&
+                (found->height & (needUnit - 1)) == 0) {
+                found->depth = depth;
+                found->dirty = SkIRect::MakeWH(level.base->width(), level.base->height());
+            } else {
+                level.pyramids.erase(found);
+                found = level.pyramids.end();
+            }
         }
         if (found == level.pyramids.end()) {
             // sizes halve exactly through six reductions, so a deeper lookup
             // later rarely rebuilds
-            const int unit = 1 << (std::max(depth, 7) - 1);
+            const int targetDepth = allowFiner ? std::max(depth, 7) : depth;
+            const int unit = 1 << (std::max(targetDepth, 7) - 1);
             Shared made;
             made.factor = factor;
             made.tap = tap;
-            made.depth = depth;
+            made.depth = targetDepth;
             made.width = (static_cast<int>(std::ceil(level.base->width() / factor)) + unit - 1) & ~(unit - 1);
             made.height = (static_cast<int>(std::ceil(level.base->height() / factor)) + unit - 1) & ~(unit - 1);
             made.dirty = SkIRect::MakeWH(level.base->width(), level.base->height());
-            if (level.pyramids.size() >= 2) level.pyramids.erase(level.pyramids.begin());
+            if (level.pyramids.size() >= 4) level.pyramids.erase(level.pyramids.begin());
             level.pyramids.push_back(std::move(made));
             found = std::prev(level.pyramids.end());
         }
         Shared& shared = *found;
         if (shared.dirty.isEmpty()) return &shared;
+        // refresh a reused finer pyramid at its own scale and tap, not the caller's.
+        factor = shared.factor;
+        tap = shared.tap;
 #if PEACH_CPU_GLASS_RASTER
         {
             Pyramid builtPyr;
@@ -1902,7 +1927,8 @@ public:
                 lastLocalReachPt_ = blurReach + dispReach + 2.0;
             }
             const LevelBackdrops::Shared* shared =
-                    level ? LevelBackdrops::pyramid(*level, parent, capture[2], capture[3], sampledDepth)
+                    level ? LevelBackdrops::pyramid(*level, parent, capture[2], capture[3],
+                                                    sampledDepth, sampledField, radiusBound)
                           : nullptr;
             if (level && !shared) return false;
             // joined members already share their sharp capture. keep its
@@ -1970,10 +1996,18 @@ public:
             materialBuf_[kMaxLevels * 4] = static_cast<double>(pyramid->depth);
             std::copy(values, values + counts[0], materialBuf_.begin() + kMaxLevels * 4 + 1);
             if (shared) {
+                const double ratio = capture[2] / shared->factor;
+                if (ratio != 1.0) {
+                    materialBuf_[off.blurRadius] *= ratio;
+                    materialBuf_[off.fill] *= ratio;
+                    materialBuf_[off.bleed + 2] *= ratio;
+                }
                 // the lod clamp of the glass's own capture, whose chain halves
                 // to a texel
                 int chain = 1;
-                for (int w = w0, h = h0; chain < kMaxLevels && (w > 1 || h > 1); chain++) {
+                for (int w = static_cast<int>(std::ceil(w0 * ratio)),
+                         h = static_cast<int>(std::ceil(h0 * ratio));
+                     chain < kMaxLevels && (w > 1 || h > 1); chain++) {
                     w = std::max(1, w / 2);
                     h = std::max(1, h / 2);
                 }
@@ -1982,14 +2016,14 @@ public:
                 // shared level0 spans the padded surface from zero
                 double* uvA = materialBuf_.data() + off.uvA;
                 double* uvB = materialBuf_.data() + off.uvB;
-                const double sx = static_cast<double>(w0) / shared->width;
-                const double sy = static_cast<double>(h0) / shared->height;
+                const double sx = static_cast<double>(w0) * ratio / shared->width;
+                const double sy = static_cast<double>(h0) * ratio / shared->height;
                 uvA[0] *= sx;
                 uvA[1] *= sy;
                 uvA[2] *= sx;
                 uvA[3] *= sy;
-                uvB[0] = uvB[0] * sx + capture[0] / (shared->width * capture[2]);
-                uvB[1] = uvB[1] * sy + capture[1] / (shared->height * capture[2]);
+                uvB[0] = uvB[0] * sx + capture[0] / (shared->width * shared->factor);
+                uvB[1] = uvB[1] * sy + capture[1] / (shared->height * shared->factor);
             }
             const SkRect materialRect = rectAt(in + kInMaterialRect);
             const SkRect layers = rectAt(in + kInLayerRect);
@@ -1998,7 +2032,7 @@ public:
                 std::fill_n(extra, 65, 0.0);
                 extra[0] = shared ? 0.0 : capture[0];
                 extra[1] = shared ? 0.0 : capture[1];
-                extra[2] = capture[2];
+                extra[2] = shared ? shared->factor : capture[2];
                 extra[3] = materialRect.left();
                 extra[4] = materialRect.top();
                 extra[5] = materialRect.right();

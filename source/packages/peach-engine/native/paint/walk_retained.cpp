@@ -1054,7 +1054,7 @@ inline bool overviewSlotImage(const Walk& walk, int slot, int tag, double recW, 
 #ifndef PEACH_STANDALONE_CORE
         if (!peach_core_scene::sceneReplayed(slot) && !peach_core_scene::sceneImported(slot))
             return false;
-        refreshReplayedLiveImage(slot, *mutableRec, walk.frameMs);
+        refreshReplayedLiveImage(walk, slot, *mutableRec);
         outActiveLive = true;
         return false;
 #else

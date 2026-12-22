@@ -326,10 +326,18 @@ void PeachUpdateRouteWindowTraits(UIViewController* owner, BOOL animated) {
     }
   }];
 }
+- (void)didReceiveMemoryWarning {
+  [super didReceiveMemoryWarning];
+  PeachDiscardDetachedRasters(self.viewIfLoaded);
+}
 - (void)viewDidDisappear:(BOOL)animated {
   [super viewDidDisappear:animated];
-  // a covered or removed route drops its rasters; the top route of a stack whose tab hides keeps them
-  if (self.navigationController.topViewController != self) PeachDiscardDetachedRasters(self.viewIfLoaded);
+  // the route one step back keeps its text rasters, as uikit keeps a label's contents, so going back
+  // never redraws them inside the transition. a removed route and the ones further back drop theirs.
+  NSArray<UIViewController*>* stack = self.navigationController.viewControllers;
+  const NSUInteger index = stack ? [stack indexOfObjectIdenticalTo:self] : NSNotFound;
+  if (index == NSNotFound || index + 2 < stack.count) PeachDiscardDetachedRasters(self.viewIfLoaded);
+  else if (index && index + 1 < stack.count) PeachDiscardDetachedRasters(stack[index - 1].viewIfLoaded);
   PeachDiagnosticRoute(PeachDiagnosticKind::TransitionOutEnd, _routeName);
   if (self.changed) self.changed(@"transitionEnd", YES);
   // custom delegates can dismiss through uikit without an adaptive presentation callback.

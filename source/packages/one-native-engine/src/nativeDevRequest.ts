@@ -2,6 +2,8 @@ import { basename } from 'node:path'
 import type { NativeBundle, Revision } from './types'
 
 export const deferredRoutePath = '/__one/route.js'
+// the hosted app compiled with every route and no dev server, for `peach build`
+export const peachReleasePath = '/native.release'
 export const deferredRouteNativeRevisionParam = 'nativeRevision'
 export const nativeSwiftInputsParam = 'swiftInputs'
 

@@ -1056,6 +1056,11 @@ void* peach_image::bind_imported_live_frame(int cacheId, std::string_view uri) {
   return found->second->held->image;
 }
 
+uint64_t peach_image::live_frame_revision(const std::string& key) {
+  const auto found = device_frames.find(key);
+  return found != device_frames.end() && found->second ? found->second->revision : 0;
+}
+
 std::string peach_image::imageRequestUri(int slot) {
   const auto& source = select_authored_image(slot, peach_core_scene::sceneDevice().scale);
   if (const auto* uri = image_source_uri(source); uri && !uri->empty()) return *uri;
@@ -1897,17 +1902,17 @@ std::string scopedLiveFrameChannel(std::string_view scope, std::string_view chan
 }
 
 void visitNativeLiveFrames(int root, void* context,
-                           void (*visit)(void*, std::string_view, SkImage*)) {
+                           void (*visit)(void*, std::string_view, SkImage*, int slot)) {
   for (const auto& [uri, frame] : device_frames) {
     if (!frame->held) continue;
-    for (const int id : cache().holders(uri)) {
-      if (!queued_node_in_root(id, root)) continue;
-      auto channel = std::string_view(uri).substr(5);
-      if (const auto split = channel.find('\0'); split != std::string_view::npos)
-        channel.remove_prefix(split + 1);
-      visit(context, channel, static_cast<SkImage*>(frame->held->image));
-      break;
-    }
+    int slot = -1, shown = 0;
+    for (const int id : cache().holders(uri))
+      if (queued_node_in_root(id, root) && !shown++) slot = cache_node_slot(id);
+    if (!shown) continue;
+    auto channel = std::string_view(uri).substr(5);
+    if (const auto split = channel.find('\0'); split != std::string_view::npos)
+      channel.remove_prefix(split + 1);
+    visit(context, channel, static_cast<SkImage*>(frame->held->image), shown == 1 ? slot : -1);
   }
 }
 

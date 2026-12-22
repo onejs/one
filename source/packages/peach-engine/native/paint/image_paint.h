@@ -157,6 +157,7 @@ sk_sp<const SkData> rasterImage(SkImage* image, bool pack = false);
 sk_sp<const SkData> tryIndexedRaster(const SkPixmap& pixmap, size_t maxBytes);
 sk_sp<SkImage> rasterImage(const void* bytes, size_t length);
 sk_sp<SkImage> remoteRasterImage(const void* bytes, size_t length);
+bool validPictureImageSize(const void* bytes, size_t length);
 sk_sp<SkImage> encodedPictureImage(const void* bytes, size_t length);
 // an undecoded image that serializes to its encoded bytes, sized from its header
 // and never larger than the device pixels it draws into

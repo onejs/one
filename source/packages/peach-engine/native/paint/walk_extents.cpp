@@ -223,7 +223,7 @@ bool svgShapesExtent(InkExtent& extent, int parent, const std::array<double, 6>&
     return true;
 }
 
-bool svgRootExtent(InkExtent& extent, int slot, double w, double h) {
+bool pictureExtent(InkExtent& extent, int slot, double w, double h) {
     using namespace peach_paint;
 #if PEACH_LOCAL_PICTURE_CONTENTS
     if (slot >= 0 && slot < static_cast<int>(localPictureContents.size()) &&
@@ -507,7 +507,9 @@ int nativePaintExtentParameters(int slot, double w, double h, bool subtree, doub
     const bool clips = extentClipsChildren(slot,w,h);
     InkExtent own;
     if (!contents) {
-        if (w > 0 && h > 0) {
+        const bool sized = w > 0 && h > 0;
+        bool needsPicture = node.pictureContents;
+        if (sized) {
             const bool plainKind = ((node.kind == paintField("view") || node.kind == paintField("portal-view")) &&
                                      !clips && !(node.flags & kNodeTextContent)) || svg;
             const bool boxEmpty = plainKind && !glass && !glow && !(pbits & (kPolicyBackdropFilter | kPolicyCoreAnimationWarp)) &&
@@ -521,19 +523,20 @@ int nativePaintExtentParameters(int slot, double w, double h, bool subtree, doub
             const int selection = paintFieldSelection(slot);
             if (!boxEmpty || selection >= 0) {
                 if (selection >= 0) {
+                    // past the 16.5pt knob, its shadow sits 2pt lower and blurs three sigmas of 8
                     output[12] = paintStyleValue(selection,"_swiftUIText").truthy() && !paintsAndroid ? 16 :
-                                 paintPersonality == 1 ? 16.5 : 10;
+                                 paintPersonality == 1 ? 16.5 + 2 + 24 : 10;
                     output[23] = selection+1;
                 }
                 output[13] = 1;
                 output[19] = svg ? 1 : 0;
             }
-            if (boxEmpty && svg) {
-                if (!svgRootExtent(own,slot,w,h)) return reads | kPaintExtentUnknown;
-            } else if (svg && nodeProps(slot).get("sfSymbolName").kind == kString &&
-                       !svgRootExtent(own,slot,w,h)) return reads | kPaintExtentUnknown;
-        } else if (!clips && svg && nodeProps(slot).get("sfSymbolName").kind == kString &&
-                   !svgRootExtent(own,slot,w,h)) return reads | kPaintExtentUnknown;
+            needsPicture |= svg && boxEmpty;
+        }
+        // a picture can paint outside its view, even when the view has no fill.
+        if ((sized || !clips) &&
+            (needsPicture || (svg && nodeProps(slot).get("sfSymbolName").kind == kString)) &&
+            !pictureExtent(own, slot, w, h)) return reads | kPaintExtentUnknown;
     }
     int flags = reads | (clips ? kPaintExtentClips : 0) |
                 ((node.flags & kNodeLiveCapture) || (sfPtr && paintStyleValue(slot,"_sourceLayerProjection").truthy()) ? kPaintExtentKeep : 0) |
@@ -548,7 +551,7 @@ int nativePaintExtentParameters(int slot, double w, double h, bool subtree, doub
     }
     if (subtree && !contents && peach_style_store::transformActive(slot))
         flags |= kPaintExtentTransform;
-    if (contents || (w > 0 && h > 0 && !svg && !(pbits & kPolicyCoreAnimationWarp) &&
+    if (contents || (w > 0 && h > 0 && !svg && !node.pictureContents && !(pbits & kPolicyCoreAnimationWarp) &&
                     (!sfPtr || !paintStyleValue(slot,"_coreAnimationShadowPath").truthy()) && !glass)) flags |= kPaintExtentSizeFree;
     output[0] = own.left; output[1] = own.top; output[2] = own.right; output[3] = own.bottom;
     if (mirror >= 0) {

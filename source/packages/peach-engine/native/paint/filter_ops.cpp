@@ -248,6 +248,7 @@ sk_sp<SkImageFilter> filter(const double* op, sk_sp<SkImageFilter> input, float 
             if (!std::isfinite(sigma) || sigma <= 0 || !std::isfinite(sx) || !std::isfinite(sy) ||
                 sx < 0 || sy < 0) return input;
             const float s = static_cast<float>(sigma);
+            if (s * sx < 0.05f && s * sy < 0.05f) return input;
             sk_sp<SkImageFilter> blurred =
                     SkImageFilters::Blur(s * sx, s * sy, SkTileMode::kDecal, std::move(input));
             if (!backdrop || !blurred) return blurred;

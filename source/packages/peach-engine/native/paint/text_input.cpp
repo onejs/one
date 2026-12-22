@@ -172,7 +172,8 @@ static void paintHighlight(SkCanvas* canvas, double x, double y,
 
 static void paintHandles(SkCanvas* canvas, double x, double y,
                                                    double r, double g, double b, double a,
-                                                   int iosInput, int tinted, double radius, const double* p) {
+                                                   int iosInput, int tinted, double radius, const double* p,
+                                                   bool field) {
   SkPaint knob = fill(r, g, b, a);
   SkPaint stem = knob;
   stem.setStyle(SkPaint::kStroke_Style);
@@ -186,7 +187,7 @@ static void paintHandles(SkCanvas* canvas, double x, double y,
   };
   if (p[0]) {
     const double hx = x + (p[5] && iosInput ? p[6] : p[1]);
-    const double inset = iosInput ? 1.0 / 3 : 0;
+    const double inset = field ? 1 : iosInput ? 1.0 / 3 : 0;
     if (tinted) {
       knob.setAlphaf(1);
       stem.setAlphaf(1);
@@ -247,6 +248,23 @@ bool holdsCaret(int slot) {
   const int owner = textFieldOwner(slot);
   return isFocused(owner) || caretPaint.contains(slot) ||
       (owner != slot && owner >= 0 && caretPaint.contains(owner));
+}
+uint64_t editingPaintKey(int slot) {
+  uint64_t key = 0;
+  const auto mix = [&key](double value) {
+    uint64_t bits;
+    std::memcpy(&bits, &value, sizeof bits);
+    key = ((key ? key : 14695981039346656037ULL) ^ bits) * 1099511628211ULL;
+  };
+  const auto& facts = peach_paint::nodeFacts(slot);
+  if (facts.flags & peach_paint::kNodeSelection) {
+    mix(facts.selectionStart);
+    mix(facts.selectionEnd);
+    mix((facts.flags & peach_paint::kNodeSelectionHidden) != 0);
+  }
+  if (const auto caret = caretPaint.find(slot); caret != caretPaint.end())
+    for (const double value : caret->second) mix(value);
+  return key;
 }
 bool isField(int slot) {
   return slot >= 0 && (peach_paint::nodeFacts(slot).flags & peach_paint::kNodeTextInput);
@@ -373,6 +391,16 @@ void prepareSelection(int slot, const double* paragraph, double* out) {
   std::copy_n(handle, 4, out + 23);
   std::copy_n(cursor, 4, out + 27);
   out[31] = pad[0]; out[32] = pad[2];
+  // a UITextField highlights its caret's height less the point above and third below the line.
+  if (ios && input && field && std::isfinite(natural) && scale > 0)
+    out[33] = std::ceil((natural + 5.0 / 3) * scale - 1e-6) / scale - 4.0 / 3;
+  // a UITextView highlights its caret's whole span, from a point above the line.
+  if (ios && input && !field && std::isfinite(natural) && scale > 0 &&
+      (props.get("multiline").truthy() ||
+       layoutStyleFlag(fieldOwner, peach_style_store::field("_textKitLeadingAbove")))) {
+    out[33] = peach_text::textViewCaretHeight(natural, scale);
+    out[34] = 1;
+  }
 }
 
 // the react native host's rn_edit_text_material.xml wraps the density-qualified
@@ -530,7 +558,7 @@ void paintTextInput(PaintStage stage, int slot, SkCanvas* canvas, double x, doub
     if (readonly != (stage == PaintStage::readonlyHighlight)) return;
     const double* rects = peach_selection_query(node, 0, start, end, 0, 0);
     paintHighlight(canvas, x, y, record[19], record[20], record[21], record[22],
-                   readonly || iosInput ? 1 : 0, rects[0], rects + 1);
+                   (readonly || iosInput) && record[33] == 0 ? 1 : 0, rects[0], rects + 1);
     return;
   }
   if ((facts.flags & peach_paint::kNodeSelectionHidden) ||
@@ -548,8 +576,15 @@ void paintTextInput(PaintStage stage, int slot, SkCanvas* canvas, double x, doub
   p[16] = iosInput && record[15];
   p[17] = number(slot, peach_scene::kWidth) - record[16] - record[17];
   p[18] = record[18];
+  if (record[33] > 0) {
+    p[18] = record[33];
+    const auto snap = [scale = record[7]](double& v) { v = std::floor(v * scale + 0.5) / scale; };
+    p[9] += p[11];
+    p[11] = 0;
+    for (int at : {6, 9, 14}) snap(p[at]);
+  }
   paintHandles(canvas, x, y, record[23], record[24], record[25], record[26],
-               iosInput, iosInput && record[13], handles[6], p);
+               iosInput, iosInput && record[13], handles[6], p, record[33] > 0);
 }
 }
 

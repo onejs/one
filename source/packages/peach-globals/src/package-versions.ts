@@ -43,6 +43,26 @@ export function readNativeBuildOptions(
   return result
 }
 
+// the packages of an install whose names stay on the machine, written by the cli
+// that read it: private ones, or every package once the person has said no.
+export const UNREPORTED_PACKAGES_KEY = '@peach/unreported-packages'
+
+/** the names of `packages` a runtime may ask the registry to build. a bundle whose
+ *  install no cli judged reports only names the registry already publishes. */
+export function reportablePackages(
+  versions: PackageVersions | null | undefined,
+  packages: Iterable<string>,
+  published: ReadonlySet<string>,
+): string[] {
+  const wire = versions?.[UNREPORTED_PACKAGES_KEY]
+  const withheld: unknown = wire === undefined ? null : JSON.parse(wire)
+  if (withheld === null) return [...packages].filter((name) => published.has(name))
+  if (!Array.isArray(withheld)) throw new Error('invalid unreported packages')
+  return withheld.includes('*')
+    ? []
+    : [...packages].filter((name) => published.has(name) || !withheld.includes(name))
+}
+
 export const PACKAGE_VERSIONS_HEADER = 'X-Peach-Package-Versions'
 
 const FOOTER = '__peachPackageVersions'

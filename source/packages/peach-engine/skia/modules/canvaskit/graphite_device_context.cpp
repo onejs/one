@@ -2226,12 +2226,6 @@ std::string peachGraphitePipelineKey(const uint8_t* bytes, size_t size) {
     return std::string(1, '\0').append(reinterpret_cast<const char*>(bytes), size);
 }
 
-std::string peachGraphiteDrawnKey(size_t index) {
-    if (!gFrameDevice || index >= gFrameDevice->capturedPipelines.size()) return {};
-    const auto& data = gFrameDevice->capturedPipelines[index];
-    return peachGraphitePipelineKey(data->bytes(), data->size());
-}
-
 extern "C" {
 
 EMSCRIPTEN_KEEPALIVE GraphiteDeviceContext* peach_ck_graphite_make_device_context(

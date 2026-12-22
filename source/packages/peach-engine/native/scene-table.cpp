@@ -427,7 +427,8 @@ static Damage overflowClipBounds(int slot, const int32_t* i, const double* d) {
 }
 
 static Damage visualBox(int slot, double left, double top, double right, double bottom,
-                        bool clip, int isolatedRoot, bool backing = false) {
+                        bool clip, int isolatedRoot, bool backing = false,
+                        bool skipSelfTransform = false) {
   bool reachedRoot = false;
   bool transformed = false;
   double l = left, t = top, r = right, b = bottom;
@@ -446,7 +447,9 @@ static Damage visualBox(int slot, double left, double top, double right, double 
       if (backing) x = y = 0;
       else absolutePosition(current, false, x, y);
     }
-    const bool hasTransform = (i[kFlags] & kTransform) != 0 && !(backing && reachedRoot);
+    const bool hasTransform =
+        (i[kFlags] & kTransform) != 0 && !(backing && reachedRoot) &&
+        !(skipSelfTransform && current == slot);
     if (!transformed && !hasTransform) {
       if (current != slot) {
         const double zoom = d[kZoomScale];
@@ -528,14 +531,14 @@ Damage visualDamage(int slot, double left, double top, double right, double bott
   return visualBox(slot, left, top, right, bottom, clip, isolatedRoot);
 }
 
-static Damage presentedBox(peach_node node, bool empty) {
+static Damage presentedBox(peach_node node, bool empty, bool skipSelfTransform = false) {
   auto& scene = peach_core_scene::sceneSlots();
   const int slot = scene.resolve(node);
   if (slot < 0) return kNoDamage;
   const double* layout = scene.doubles(slot);
   const double width = layout[kWidth], height = layout[kHeight];
   if (!empty && !(width > 0 && height > 0)) return kNoDamage;
-  return visualBox(slot, 0, 0, width, height, false, -1);
+  return visualBox(slot, 0, 0, width, height, false, -1, false, skipSelfTransform);
 }
 
 Damage clipToOverflowAncestors(int slot, Damage damage, bool clipEmpty) {
@@ -601,6 +604,16 @@ extern "C" void peach_scene_bounds(int slot, int hasExtent, double left,
 
 bool peach_core_scene::readPresentedBounds(peach_node node, double* rect) {
   const auto bounds = peach_scene::presentedBox(node, true);
+  if (bounds.none || bounds.full) return false;
+  rect[0] = bounds.left;
+  rect[1] = bounds.top;
+  rect[2] = bounds.right - bounds.left;
+  rect[3] = bounds.bottom - bounds.top;
+  return true;
+}
+
+bool peach_core_scene::readRestingBounds(peach_node node, double* rect) {
+  const auto bounds = peach_scene::presentedBox(node, true, true);
   if (bounds.none || bounds.full) return false;
   rect[0] = bounds.left;
   rect[1] = bounds.top;

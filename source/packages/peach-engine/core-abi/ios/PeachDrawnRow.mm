@@ -783,7 +783,9 @@ static void enqueueDrawnRowDraw(PeachDrawnRowView* view);
   if (UIView* previous = _row) {
     shelved = previous.superview == _shelf;
     if (shelved) [previous removeFromSuperview];
-    rowCache(previous, false).owner = nil;
+    // a row that already moved to another cell belongs to that cell's view
+    PeachDrawnRowCache* shown = rowCache(previous, false);
+    if (shown.owner == self) shown.owner = nil;
   }
   _row = row;
   _deferred = Deferred::None;

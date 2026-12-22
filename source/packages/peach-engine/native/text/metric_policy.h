@@ -224,7 +224,6 @@ enum IosBaselineFlag : unsigned {
   kUikitLabel = 1u << 0,
   kSwiftUIText = 1u << 1,
   kCoreTextLine = 1u << 2,
-  kFieldLine = 1u << 3,
   kUikitLabelCenteredShrink = 1u << 4,
   kTextKitLeadingAbove = 1u << 5,
   kExplicitLineHeight = 1u << 6,
@@ -247,9 +246,6 @@ struct IosBaselineInputs {
   double textFontScale;
   double contentHeight;
   double deviceScale;
-  double fieldLineTop;
-  double hostContentTop;
-  double hostContentHeight;
   double styleLineAscent;
   double styleLineHeight;
   double ascender;
@@ -287,19 +283,16 @@ inline double iosCompressedTextKitBaseline(const IosBaselineInputs& input) {
   return lineHeight - descent;
 }
 
-// uitextfield centers its font's natural-height line box in the host's content
-// rect and puts the whole of any lineHeight above or below that on the glyphs'
-// descender side: the first baseline sits lineHeight - |descender| below the
-// box top, ceiled to the device pixel (ios 27 oracle, iphone 16, nine size and
-// lineHeight cells including lineHeight under the natural height)
-inline double iosFieldLineBaselineOffset(const IosBaselineInputs& input) {
-  const double scale = input.fontSize / kSystemUnitsPerEm;
+// uitextfield centers its font's natural-height line box in the content rect,
+// snapped to the device pixel, and puts the whole of any lineHeight above or
+// below that over the glyphs: the first baseline from the content top (ios 27
+// oracle, iphone 16, TextFieldLineCase)
+inline double iosFieldLineBaseline(double fontSize, double lineHeight, double contentHeight,
+                                   double deviceScale) {
+  const double scale = fontSize / kSystemUnitsPerEm;
   const double natural = (kSystemAscender - kSystemDescender) * scale;
-  const double baseline = input.hostContentTop + (input.hostContentHeight - natural) / 2 +
-                          (std::isnan(input.paragraphLineHeight) ? natural : input.paragraphLineHeight) +
-                          kSystemDescender * scale;
-  return std::ceil(baseline * input.deviceScale - 1e-6) / input.deviceScale - input.fieldLineTop -
-         input.firstLineBaseline;
+  const double top = std::round((contentHeight - natural) / 2 * deviceScale);
+  return std::round(top + (lineHeight + kSystemDescender * scale) * deviceScale) / deviceScale;
 }
 
 // the ios paint offset that moves a laid-out paragraph's first baseline to
@@ -319,9 +312,6 @@ inline double iosParagraphBaselineOffset(const IosBaselineInputs& input) {
   const double lineAscent = hasFlag(input, kStyleLineAscent) ? input.styleLineAscent
                             : uikitLabel && hasMetrics ? (input.ascender * fontSize) / input.unitsPerEm
                                                        : nan;
-  if (!std::isnan(input.fieldLineTop) && hasFlag(input, kFieldLine) && !uikitLabel &&
-      std::isnan(lineAscent) && system && lines)
-    return iosFieldLineBaselineOffset(input);
   const double compressedBaseline = iosCompressedTextKitBaseline(input);
   if (!std::isnan(lineAscent) && lines) {
     // a named style's first baseline sits its font's ascender below the line
@@ -409,7 +399,7 @@ inline double iosParagraphBaselineOffset(const IosBaselineInputs& input) {
     }
   } else if (system && lines && hasFlag(input, kExplicitLineHeight) && !uikitLabel &&
            !hasFlag(input, kSwiftUIText) && !hasFlag(input, kCoreTextLine) &&
-           !hasFlag(input, kFieldLine) && !hasFlag(input, kStyleLineAscent) &&
+           !hasFlag(input, kStyleLineAscent) &&
            lineHeight > input.naturalLineHeight) {
     if (input.naturalLineHeight == iosSystemLineHeight(fontSize)) {
       return customFontBaselineOffset(kSystemAscender, kSystemDescender, kSystemUnitsPerEm,

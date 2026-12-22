@@ -337,7 +337,8 @@ export function rnDeepImportVirtualSource(
     case 'rn-libraries/AssetRegistry.ts':
       return `export { AssetRegistry as default, AssetRegistry, registerAsset, getAssetByID, bindGuestAssetRegistry, resetHostAssetRegistry } from ${b}`
     case 'rn-libraries/TextInputState.ts':
-      return `export { TextInputState as default } from ${b}`
+      // a plain object, as react native exports it: @expo/ui replaces its functions
+      return `import { TextInputState } from ${b}\nexport default { ...TextInputState }`
     case 'rn-libraries/usePressability.ts':
       return `export { usePressability as default } from ${u}`
     case 'rn-libraries/NativeEventEmitter.ts':

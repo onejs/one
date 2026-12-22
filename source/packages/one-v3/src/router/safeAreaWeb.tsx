@@ -123,10 +123,10 @@ function subscribeViewport(update: (metrics: Metrics) => void) {
 }
 
 export function SafeAreaProvider({ children, style, ...initial }: SafeAreaProviderProps) {
-  const { metrics, update } = useSafeAreaMetrics(initial)
+  const { metrics, frameStore, update } = useSafeAreaMetrics(initial)
   useEffect(() => subscribeViewport(update), [update])
   return (
-    <SafeAreaMetricsProvider metrics={metrics}>
+    <SafeAreaMetricsProvider metrics={metrics} frameStore={frameStore}>
       {style ? <div style={flattenStyle(style)}>{children}</div> : children}
     </SafeAreaMetricsProvider>
   )

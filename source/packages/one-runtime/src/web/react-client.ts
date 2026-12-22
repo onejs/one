@@ -3067,12 +3067,17 @@ function preparePresentation(instance: PeachInstance) {
   const pointerEvents = style.ordinal('pointerEvents', state.open ? 'box-none' : 'none')
   if (state.contentBox) txn.setStyle(state.contentBox.node, styleRecord([pointerEvents]))
   const entries = [pointerEvents]
-  if (registerBack) {
+  if (registerBack || (state.kind === 'dialog' && state.open))
+    entries.push(style.percent('width', 100), style.percent('height', 100))
+  // the dialog's auto margins center it in the screen
+  if (!registerBack && state.kind === 'dialog' && state.open)
     entries.push(
-      style.percent('width', 100),
-      style.percent('height', 100),
-      style.number('zIndex', 1_000_000),
+      style.ordinal('display', 'flex'),
+      style.ordinal('flexDirection', 'column'),
+      style.ordinal('alignItems', 'flex-start'),
     )
+  if (registerBack) {
+    entries.push(style.number('zIndex', 1_000_000))
     if (state.outsidePress) {
       txn.setStyle(
         state.outsidePress.node,
@@ -4285,7 +4290,7 @@ function nativeDOMProps(instance: PeachInstance, dom: DOMInstance): Props {
       tag === 'br'
         ? [LINE_BREAK]
         : instance.presentation?.kind === 'dialog' && core.configurePresentation
-          ? PRESENTATION_CONTENT
+          ? DIALOG_CONTENT
           : combinedStyle,
     children: tag === 'br' ? '\n' : undefined,
     // an attribute holds a string, so a bundler's numeric asset id loads as one
@@ -5450,6 +5455,17 @@ const PRESENTATION_CONTENT = [
   style.point('left', 0),
   style.point('top', 0),
 ]
+// placed as a browser places a dialog, except in the sheet uikit presents
+const DIALOG_CONTENT =
+  process.env.ONE_PLATFORM === 'ios'
+    ? PRESENTATION_CONTENT
+    : [
+        style.ordinal('position', 'relative'),
+        style.auto('marginTop'),
+        style.auto('marginRight'),
+        style.auto('marginBottom'),
+        style.auto('marginLeft'),
+      ]
 const TOP_LAYER_DISMISS = [
   ...PRESENTATION_CONTENT,
   style.percent('width', 100),

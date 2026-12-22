@@ -79,6 +79,7 @@ enum HostControlKind : uint8_t {
   kControlHudToast = 15,
   kControlSheetOverlay = 16,
   kControlSafeAreaProvider = 17,
+  kControlRefresh = 18,
 };
 
 // Inline value-complete wire tags inside commit records
@@ -232,6 +233,8 @@ struct AuthoredNodeState {
   // Shell surface ownership: 0 = other/shell, 1 = home, 2 = shell-overlay
   uint8_t surfaceKind = 0;
   uint8_t hostControlKind = 0;
+  // a refresh view and the scroll view it is attached to name each other
+  peach_node refreshPeer = PEACH_NODE_NONE;
   bool hasAnimatedStyle = false;
   bool hasSeparateReactProps = false;
   uint32_t styleId = 0;

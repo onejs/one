@@ -147,12 +147,14 @@ struct Paragraph {
     const auto metrics = options[0] ? lines() : std::vector<para::LineMetrics>{};
     size_t index = 0;
     auto append = [&](double left, double top, double right, double bottom) {
-      const double clamped = std::max(0.0, top);
+      const double clamped = options[15] > 0
+          ? std::round(top * options[11]) / options[11] - options[15] : std::max(0.0, top);
       while (index + 1 < metrics.size() && top >= metrics[index + 1].fBaseline - metrics[index + 1].fAscent) ++index;
       result.push_back({left,
           options[0] ? index * options[1] + (index > 0 ? options[2] : 0) : clamped,
           right - left,
-          options[0] ? options[1] + (index == 0 ? options[2] : 0) + (index + 1 == metrics.size() ? options[3] : 0) : bottom - clamped});
+          options[6] > 0 ? options[6]
+          : options[0] ? options[1] + (index == 0 ? options[2] : 0) + (index + 1 == metrics.size() ? options[3] : 0) : bottom - clamped});
     };
     if (attributed) {
       for (const auto& r : record()->rects(start, end, para::RectHeightStyle::kTight, para::RectWidthStyle::kTight))
@@ -161,6 +163,15 @@ struct Paragraph {
       for (const auto& r : ordinary()->getRectsForRange(start, end, para::RectHeightStyle::kTight, para::RectWidthStyle::kTight))
         append(r.rect.left(), r.rect.top(), r.rect.right(), r.rect.bottom());
     }
+    // a text view's spans are taller than its lines, so each line starts where the last one ended.
+    if (options[15] > 0)
+      for (size_t i = 1; i < result.size(); ++i) {
+        const double covered = result[i - 1].y + result[i - 1].height - result[i].y;
+        if (result[i].y > result[i - 1].y && covered > 0) {
+          result[i].y += covered;
+          result[i].height -= covered;
+        }
+      }
     return result;
   }
   std::vector<Rect> graphemeRects(int index, bool previous) const {
@@ -178,17 +189,19 @@ void handles(const Paragraph& paragraph, int start, int end) {
   output = {0, 0, 0, 0, 0, 0, radius};
   if (options[18] || start < 0 || end < 0 || start == end) return;
   const double offset = ios ? radius - 3 : 5;
+  // a UITextField's knobs overlap the ends of its highlight, with no further offset.
+  const bool span = options[6] > 0;
   const auto first = paragraph.graphemeRects(std::min(start, end), false);
   const auto last = paragraph.graphemeRects(std::max(start, end), true);
   if (!first.empty()) {
     const auto& r = first.front();
     output[0] = 1; output[1] = r.x + (ios ? 1 : 0);
-    output[2] = readonly || ios ? r.y - offset + (ios ? -2.0 / 3 : 0) : r.y + r.height + offset;
+    output[2] = readonly || ios ? r.y - offset + (ios && !span ? -2.0 / 3 : 0) : r.y + r.height + offset;
   }
   if (!last.empty()) {
     const auto& r = last.back();
     output[3] = 1; output[4] = r.x + r.width;
-    output[5] = r.y + r.height + offset + (ios ? 4.0 / 3 : 0);
+    output[5] = r.y + r.height + offset + (ios && !span ? 4.0 / 3 : 0);
   }
 }
 int hitHandle(double x, double y) {

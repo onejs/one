@@ -288,10 +288,11 @@ bool validRecord(const peach_scene_record& head, const Record& record) {
     }
     case PEACH_SCENE_EDIT_MENU: {
       if (!record.length) return true;
-      if (record.length != 6 * sizeof(double)) return false;
-      const auto menu = read<std::array<double, 6>>(record.bytes);
+      // anchor rect, opens below, expanded, the bar rect it expanded from, facts
+      if (record.length != 11 * sizeof(double)) return false;
+      const auto menu = read<std::array<double, 11>>(record.bytes);
       return std::all_of(menu.begin(), menu.end(), [](double value) { return std::isfinite(value); }) &&
-          menu[2] >= 0 && menu[3] >= 0 && menu[5] > 0 && menu[5] < 32;
+          menu[2] >= 0 && menu[3] >= 0 && menu[8] >= 0 && menu[9] >= 0 && menu[10] > 0 && menu[10] < 256;
     }
     case PEACH_SCENE_CENTERED: {
       if (!record.length) return true;

@@ -69,11 +69,17 @@ void peach_rec_profile_open_frame(double intervalMs, int source, double demandEp
 double peach_rec_profile_close_frame(const uint8_t* closedPayload);
 // device pixels a paint or compose can change, and the frame they sit in; the next present takes them
 void peach_rec_profile_note_damage(double damagedPixels, double framePixels);
+// a walk drew a live view's picture; it counts once the surface that drew it presents
+void peach_rec_profile_note_live_view(const char* view, uint64_t revision);
+void peach_rec_profile_close_surface(uint32_t surface, bool painted);
+// a paint redrew unchanged content at full quality after motion ended
+void peach_rec_profile_note_settle();
 void peach_rec_profile_record_native_tick(uint64_t frameNumber, double intervalMs, double rafMs,
                                           double startedAtMs, double endedAtMs, double timeOriginMs,
                                           double presentedAtMs, double appTreeUpdates,
                                           double paints, double presentedSurfaces, int deferred,
                                           std::vector<std::string> presentedSurfaceIds,
+                                          const std::vector<uint32_t>& presentedSurfaceKeys,
                                           double canvaskitFlushes, double scrollSlotApplies,
                                           uint32_t demandBefore, uint32_t demandAfter, bool didPaint,
                                           bool motionPending, bool idleAnimationTick, uint32_t appProgress,

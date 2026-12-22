@@ -36,7 +36,8 @@ std::optional<InputLayout> readEditorLayout(int slot, double x, double y, double
                                             double height, double bottom, double caret);
 enum FieldEditRef {
   kFieldFocus = 1, kFieldBlur, kFieldClear, kFieldCopy = 7, kFieldCursor, kFieldRange,
-  kFieldWord, kFieldPaste, kFieldShowEditMenu, kFieldSelectWordAtCaret, kFieldSelectAll,
+  kFieldWord, kFieldPaste, kFieldShowEditMenu, kFieldSelectWordAtCaret, kFieldSelectAll, kFieldFocusSelection,
+  kFieldEditMenuItem,
 };
 bool usesGuestDrive(peach_node node);
 bool tapGuestField(peach_node node, double x, double y, double time);

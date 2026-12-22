@@ -321,7 +321,6 @@ export async function buildAndroidKotlinSources({
         const child = spawn(
           gradle,
           [
-            '--no-daemon',
             '--max-workers',
             process.env.TM_EXEC_CPU_CORES ?? '8',
             '-p',
