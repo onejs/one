@@ -236,6 +236,8 @@ struct Runtime {
   jmethodID pagerPageOffset = nullptr;
   jmethodID configureGPU = nullptr;
   jmethodID isShaderVisible = nullptr;
+  jmethodID frameQueued = nullptr;
+  jmethodID scheduleShaders = nullptr;
   jmethodID captureSkinRipple = nullptr;
   jmethodID captureElement = nullptr;
   std::unordered_map<int, JSObjectRef> elementCaptures;
@@ -347,7 +349,9 @@ struct Runtime {
   uint64_t drawnRevision = 0;
   std::vector<peach_layer_peer> drawnChanges;
   // join the shader worker before destroying the host task queue.
-  peach::android::GPU gpu;
+  peach::android::GPU gpu{[this](peach_node node) {
+    env->CallVoidMethod(activity, frameQueued, static_cast<jlong>(node));
+  }};
   struct CameraZoom { peach_value value; double applied = NAN; };
   std::unordered_map<peach_node, CameraZoom> cameraZooms;
   // each button element and the peach_system_button its view last showed
@@ -2831,6 +2835,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.finishDisplayFrame = env->GetMethodID(type, "finishDisplayFrame", "(D)Z");
     runtime.configureGPU = env->GetMethodID(type, "configureGPU", "(J)V");
     runtime.isShaderVisible = env->GetMethodID(type, "isShaderVisible", "(J)Z");
+    runtime.frameQueued = env->GetMethodID(type, "frameQueued", "(J)V");
+    runtime.scheduleShaders = env->GetMethodID(type, "scheduleShaders", "()V");
     runtime.captureSkinRipple = env->GetMethodID(type, "captureSkinRipple", "(Ljava/lang/String;D)V");
     runtime.captureElement = env->GetMethodID(type, "captureElement", "(IJZDDDDD)V");
     runtime.embeddedAssetURL = env->GetMethodID(type, "embeddedAssetURL", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
@@ -3036,6 +3042,11 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_frame(
   if (env->IsSameObject(runtime.activity, activity)) host::loopFrame(runtime.loop.get(), time);
 }
 
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_presentShaders(
+    JNIEnv* env, jobject activity) {
+  if (env->IsSameObject(runtime.activity, activity)) runtime.gpu.presentShaders();
+}
+
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachCameraView_setFrameSource(
     JNIEnv*, jobject, jlong node, jboolean mounted) {
   runtime.gpu.cameraSource(node, mounted);
@@ -3229,6 +3240,7 @@ host::FrameResult Runtime::mountFrame(double time) {
   }, [this](peach_node shader, peach_node camera, bool shown) {
     env->CallVoidMethod(activity, showShaderEffect, jlong(shader), jlong(camera), jboolean(shown));
   }, [this] { requestFrame(host::kFramePaint); });
+  if (gpu.hasShaderFrames()) env->CallVoidMethod(activity, scheduleShaders);
   if (!pendingMeasurements.empty()) {
     if (mountedMeasurements.empty())
       env->CallVoidMethod(activity, scheduleMeasurements);
