@@ -4788,7 +4788,7 @@ function enqueueDetachedRetirement(
       const next = pending[0]
       if (!next) return
       if (!next(detachedNodesPerCommit)) pending.shift()
-    } while (pending.length && performance.now() < deadline && !scheduler.shouldYield())
+    } while (pending.length && performance.now() < deadline && !scheduler.shouldYield(false))
     if (pending.length) return drain
   }
   scheduler.schedule(drain)

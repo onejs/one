@@ -31,7 +31,7 @@ export function registerHeadlessIOS(
         cancel: scheduler.schedule(work),
       }),
       unstable_cancelCallback: (task: { cancel(): void }) => task.cancel(),
-      unstable_shouldYield: scheduler.shouldYield,
+      unstable_shouldYield: () => scheduler.shouldYield(true),
     }
     const device: PeachDevice = {
       width: options.width ?? 402,

@@ -894,7 +894,7 @@ class RuntimeRoot<I, C, H> {
         const { fiber, work } = this.#passive[this.#passiveIndex++]!
         if (typeof work === 'function') this.#invokeCommit(fiber, work)
         else this.#runEffect(fiber, work)
-        if (canYield && this.options.scheduler.shouldYield()) break
+        if (canYield && this.options.scheduler.shouldYield(true)) break
       }
     } finally {
       if (this.#passiveIndex === this.#passive.length) {
@@ -1136,11 +1136,12 @@ class RuntimeRoot<I, C, H> {
         : this.#sliceEnd
       const renderedThisTurn = pass.cursor !== null
       let visits = 0
+      let ranAppCode = false
       while (pass.cursor) {
         if (
           lane !== Urgent &&
           !timedOut &&
-          (this.#lanes & Urgent || this.options.scheduler.shouldYield())
+          (this.#lanes & Urgent || this.options.scheduler.shouldYield(ranAppCode))
         ) {
           if (pass.timing) {
             pass.timing.renderMs += performance.now() - sliceStart
@@ -1156,6 +1157,7 @@ class RuntimeRoot<I, C, H> {
           }
         }
         const cursor = pass.cursor
+        ranAppCode = false
         if (!pass.completing) {
           const previous = cursor.alternate
           if (
@@ -1179,6 +1181,7 @@ class RuntimeRoot<I, C, H> {
             pass.completing = !cursor.sibling
             continue
           }
+          ranAppCode = cursor.tag === Component || cursor.tag === Consumer
           let descend: boolean
           try {
             descend = this.#begin(pass, cursor)
@@ -1233,7 +1236,7 @@ class RuntimeRoot<I, C, H> {
         let preparedNative = false
         while (
           !(this.#lanes & Urgent) &&
-          (timedOut || !this.options.scheduler.shouldYield()) &&
+          (timedOut || !this.options.scheduler.shouldYield(false)) &&
           performance.now() < hostSliceEnd
         ) {
           const step = prepare.next()

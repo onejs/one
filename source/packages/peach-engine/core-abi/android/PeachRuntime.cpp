@@ -103,6 +103,7 @@ double now(void*) {
 
 JSValueRef startWorldRenderer(JSContextRef context, JSObjectRef, JSObjectRef, size_t count, const JSValueRef args[],
     JSValueRef* exception);
+bool nextFrame(double* nowSec, double* targetSec, double* intervalSec);
 
 void defineGlobal(JSContextRef context, const char* name, JSObjectRef value) {
   const auto key = JSStringCreateWithUTF8CString(name);
@@ -1119,6 +1120,9 @@ struct Runtime {
     host::LoopHost loopHost;
     loopHost.user = this;
     loopHost.displayNowMs = [] { return now(nullptr); };
+    // react renders in turns that end before the display's next frame, as on ios
+    loopHost.schedulerSliceMs = 2;
+    loopHost.schedulerFrameClock = nextFrame;
     loopHost.armFrame = [](void* user, double delay) {
       static_cast<Runtime*>(user)->scheduleDisplayOnUI(delay);
     };
@@ -2768,6 +2772,10 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
 
 Runtime runtime;
 
+bool nextFrame(double* nowSec, double* targetSec, double* intervalSec) {
+  return host::loopNextFrame(runtime.loop.get(), nowSec, targetSec, intervalSec);
+}
+
 // a one/game world drawn on the page's WebGPU device into its node's canvas each surface frame. no native
 // recognizer reads the canvas's touches, so the page forwards its pointer events
 JSValueRef startWorldRenderer(JSContextRef context, JSObjectRef, JSObjectRef, size_t count, const JSValueRef args[],
@@ -3050,8 +3058,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_requestDispl
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_frame(
-    JNIEnv* env, jobject activity, jdouble time) {
-  if (env->IsSameObject(runtime.activity, activity)) host::loopFrame(runtime.loop.get(), time);
+    JNIEnv* env, jobject activity, jdouble time, jdouble refresh) {
+  if (env->IsSameObject(runtime.activity, activity)) host::loopFrame(runtime.loop.get(), time, refresh);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_trimMemory(
