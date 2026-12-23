@@ -559,7 +559,7 @@ extern "C" JNIEXPORT jlongArray JNICALL Java_dev_peach_core_PeachDrawnAccessibil
         rows.insert(rows.end(), {static_cast<jlong>(node->node), static_cast<jlong>(node->parent),
             std::bit_cast<jlong>(rect.x), std::bit_cast<jlong>(rect.y),
             std::bit_cast<jlong>(rect.x + rect.width), std::bit_cast<jlong>(rect.y + rect.height),
-            node->kind == PEACH_NODE_TEXT ? 1 : 0});
+            node->named ? 2 : node->kind == PEACH_NODE_TEXT ? 1 : 0});
       }, &rows);
   if (status != PEACH_OK) return env->NewLongArray(0);
   const std::array<jlong, 3> next{static_cast<jlong>(revision.projection),
