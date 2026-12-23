@@ -13,7 +13,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
-import android.widget.ScrollView;
 
 import androidx.core.view.WindowInsetsCompat;
 
@@ -385,7 +384,7 @@ final class PeachTabs extends FrameLayout {
 
   private void select(Screen next, String origin) {
     boolean repeated = selected == next;
-    boolean scrolled = repeated && next.props.scrollToTop && scrollToTop(next.view);
+    boolean scrolled = repeated && next.props.scrollToTop && PeachScrollToTop.scroll(next.view);
     if (!repeated) {
       Screen previous = selected;
       if (previous != null) lifecycle("willDisappear", previous);
@@ -399,33 +398,6 @@ final class PeachTabs extends FrameLayout {
     provenance++;
     if (origin.equals("user")) lastUserProvenance = provenance;
     emit("tabSelected", "isRepeated", repeated, "hasTriggeredSpecialEffect", scrolled, "actionOrigin", origin);
-  }
-
-  private boolean scrollToTop(View view) {
-    ScrollView scroll = markedScrollView(view);
-    if (scroll == null) {
-      while (view instanceof FrameLayout && ((FrameLayout) view).getChildCount() > 0)
-        view = ((FrameLayout) view).getChildAt(0);
-      if (view instanceof ScrollView) scroll = (ScrollView) view;
-    }
-    if (scroll == null || scroll.getScrollY() <= 0) return false;
-    scroll.smoothScrollTo(scroll.getScrollX(), 0);
-    return true;
-  }
-
-  private ScrollView markedScrollView(View view) {
-    if (view.getVisibility() != VISIBLE || !(view instanceof ViewGroup)
-        || view instanceof PeachTabs)
-      return null;
-    ViewGroup parent = (ViewGroup) view;
-    for (int index = 0; index < parent.getChildCount(); index++) {
-      View child = parent.getChildAt(index);
-      if (view instanceof PeachMount.ScrollMarker && child instanceof ScrollView)
-        return (ScrollView) child;
-      ScrollView found = markedScrollView(child);
-      if (found != null) return found;
-    }
-    return null;
   }
 
   private void updateBar() {

@@ -155,6 +155,7 @@ export function androidHostJavaSources({
     'PeachKotlinSourceView.java',
     ...(linked.video ? ['PeachVideoPlayer.java'] : []),
     'PeachTabs.java',
+    'PeachScrollToTop.java',
     'PeachPager.java',
     'PeachSwipeRow.java',
     'PeachBottomSheet.java',
