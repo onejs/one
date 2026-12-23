@@ -411,6 +411,8 @@ void intersectionsDestroy(peach_core* core);
 bool domTextSize(peach_core* core, int slot, double width, double* out);
 peach_rect projectNodeBox(peach_core* core, int slot, peach_rect box);
 bool live(peach_core* core, int slot);
+// the element a ::before, ::after or other generated box belongs to; any other slot is its own.
+int originSlot(peach_core* core, int slot);
 // css direction inherits: the nearest ancestor that sets it decides
 bool rightToLeft(peach_core* core, int slot);
 uint64_t livenessRevision(peach_core* core);

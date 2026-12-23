@@ -257,6 +257,10 @@ peach_status stageScroll(peach_txn* txn, peach_node node, const uint8_t* data, s
 peach_status stageLayer(peach_txn* txn, peach_node node, const Layer& layer);
 peach_status stageContents(peach_txn* txn, peach_node node, peach_node source);
 std::vector<uint8_t> bitmapContentsRecord(std::string_view key, const BitmapContents& contents);
+// `holder` as the last published scene drew it. commit it no later than the change that takes
+// the content out
+std::vector<uint8_t> pageCopyRecord(peach_node holder, double scale);
+inline bool pageCopyRequested = false;
 peach_status stageEventSlot(peach_txn* txn, peach_node node, PressEvents events);
 peach_status stageLongPressSlot(peach_txn* txn, peach_node node, LongPressSlot gesture);
 peach_status stageInputTarget(peach_txn* txn, peach_node node, InputTarget target);

@@ -44,11 +44,12 @@ class SourceBacking {
     for (auto* request : requests_) request->preRemoval_.reset();
   }
   static void captureBeforeRemoval();
-  static void setRefresh(Refresh refresh, bool (*presentedCard)() = nullptr) {
+  static void setRefresh(Refresh refresh, bool (*presentedCard)(bool fullScreen) = nullptr) {
     refresh_ = refresh;
     presentedCard_ = presentedCard;
   }
-  static bool canUsePresentedCard() { return presentedCard_ && presentedCard_(); }
+  static bool hasCompositor() { return presentedCard_ != nullptr; }
+  static bool canUsePresentedCard(bool fullScreen) { return presentedCard_ && presentedCard_(fullScreen); }
   // inline: frame/surface_render.cpp calls it from builds that do not compile this paint unit
   static void retain(int root, SkSurface* surface, double dpr) {
     for (auto* request : requests_) {
@@ -65,7 +66,7 @@ class SourceBacking {
 
  private:
   inline static std::vector<SourceBacking*> requests_;
-  inline static bool (*presentedCard_)() = nullptr;
+  inline static bool (*presentedCard_)(bool fullScreen) = nullptr;
   inline static Refresh refresh_ = nullptr;
   int host_, root_ = -1;
   double dpr_ = 1;

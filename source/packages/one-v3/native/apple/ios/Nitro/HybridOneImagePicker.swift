@@ -2,9 +2,13 @@
 import AVFoundation
 import ImageIO
 import NitroModules
-import PhotosUI
-import UIKit
 import UniformTypeIdentifiers
+#if os(macOS)
+  import AppKit
+#else
+  import PhotosUI
+  import UIKit
+#endif
 
 // imperative image picker: PHPickerViewController for the library, which
 // needs no permission, UIImagePickerController for the crop UI and the
@@ -14,17 +18,21 @@ import UniformTypeIdentifiers
 // runtime failures reject. all state is touched on the main queue only.
 final class HybridOneImagePicker: HybridOneImagePickerSpec {
   private static let failed = "E_IMAGE_PICKER_FAILED"
+  #if !os(macOS)
   private let delegate = HybridOneImagePickerDelegate()
+  #endif
   private var pending: (verb: String, promise: Promise<ImagePickerNativeResult>)?
   // set on launch, read by the picker delegate; one request is in flight at a time.
   private var allowsImages = false
   private var allowsVideos = false
   private var quality = 1.0
 
+  #if !os(macOS)
   override init() {
     super.init()
     delegate.owner = self
   }
+  #endif
 
   // MARK: entry points
 
@@ -48,9 +56,33 @@ final class HybridOneImagePicker: HybridOneImagePickerSpec {
           self.rejectPending("launchLibrary", "allowsEditing only supports images")
           return
         }
+        #if os(macOS)
+        self.rejectPending("launchLibrary", "allowsEditing is unavailable on macOS")
+        #else
         self.presentLibraryEditor()
+        #endif
         return
       }
+      self.allowsImages = allowsImages
+      self.allowsVideos = allowsVideos
+      #if os(macOS)
+      PeachMacPresentPhotos(allowsImages, allowsVideos, Int(options.selectionLimit)) { result, urls in
+        if result == "failed" {
+          self.rejectPending("launchLibrary", "the photo picker could not open or copy a photo")
+          return
+        }
+        guard let urls, !urls.isEmpty else {
+          self.resolvePendingCanceled()
+          return
+        }
+        self.load(urls.compactMap(URL.init(string:)).map { url in
+          (UTType(filenameExtension: url.pathExtension)?.identifier, { done in
+            done(url, nil)
+            try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+          })
+        }, quality: self.quality)
+      }
+      #else
       guard let presenter = Self.topViewController(), presenter.presentedViewController == nil
       else {
         self.rejectPending("launchLibrary", "found no view controller to present from")
@@ -76,9 +108,8 @@ final class HybridOneImagePicker: HybridOneImagePickerSpec {
       picker.delegate = self.delegate
       picker.presentationController?.delegate = self.delegate
       picker.modalPresentationStyle = .automatic
-      self.allowsImages = allowsImages
-      self.allowsVideos = allowsVideos
       presenter.present(picker, animated: true)
+      #endif
     }
     return promise
   }
@@ -88,6 +119,10 @@ final class HybridOneImagePicker: HybridOneImagePickerSpec {
     let promise = Promise<ImagePickerNativeResult>()
     DispatchQueue.main.async {
       guard self.takePending("launchCamera", promise) else { return }
+      #if os(macOS)
+      // a simulated app has no camera, as on the ios simulator
+      self.resolvePendingCanceled()
+      #else
       // refusing and missing hardware are ordinary outcomes: both resolve
       // canceled, like backing out of the picker.
       if !UIImagePickerController.isSourceTypeAvailable(.camera) {
@@ -140,10 +175,25 @@ final class HybridOneImagePicker: HybridOneImagePickerSpec {
           wantsVideo: wantsVideo, allowsEditing: options.allowsEditing,
           videoMaxDuration: options.videoMaxDuration, videoQuality: options.videoQuality)
       }
+      #endif
     }
     return promise
   }
 
+  #if os(macOS)
+  // the simulated app's own grant, which never asks for the mac's camera
+  private var cameraGranted = false
+
+  func getCameraPermissions() throws -> Promise<CameraPermissionResponse> {
+    Promise.resolved(withResult: CameraPermissionResponse(
+      status: cameraGranted ? .granted : .undetermined, granted: cameraGranted, canAskAgain: true))
+  }
+
+  func requestCameraPermissions() throws -> Promise<CameraPermissionResponse> {
+    cameraGranted = true
+    return try getCameraPermissions()
+  }
+  #else
   func getCameraPermissions() throws -> Promise<CameraPermissionResponse> {
     // a read, never a prompt; outside the pending slot so it answers during a pick.
     return Promise.resolved(withResult: Self.cameraPermissionResponse())
@@ -370,19 +420,28 @@ final class HybridOneImagePicker: HybridOneImagePickerSpec {
         self.resolvePendingCanceled()
         return
       }
-      self.load(results, allowsImages: allowsImages, allowsVideos: allowsVideos, quality: quality)
+      self.load(results.map { result in
+        let provider = result.itemProvider
+        let chosen = Self.typeIdentifier(
+          provider, allowsImages: allowsImages, allowsVideos: allowsVideos)
+        return (chosen, { done in
+          guard let chosen else { return }
+          provider.loadFileRepresentation(forTypeIdentifier: chosen, completionHandler: done)
+        })
+      }, quality: quality)
     }
   }
+  #endif
 
   // one group entry per item; a video item leaves from its track callback.
   // the assets array is indexed, so ordered selection order survives the
   // out-of-order completions. the first failure rejects the whole call.
   private func load(
-    _ results: [PHPickerResult], allowsImages: Bool, allowsVideos: Bool, quality: Double
+    _ items: [(type: String?, file: (@escaping (URL?, Error?) -> Void) -> Void)], quality: Double
   ) {
     let lock = NSLock()
     // written from completion queues under the lock, read on notify.
-    var assets = [ImagePickerAsset?](repeating: nil, count: results.count)
+    var assets = [ImagePickerAsset?](repeating: nil, count: items.count)
     var failure: String?
     let fail = { (message: String) in
       lock.lock()
@@ -390,16 +449,13 @@ final class HybridOneImagePicker: HybridOneImagePickerSpec {
       lock.unlock()
     }
     let group = DispatchGroup()
-    for (index, result) in results.enumerated() {
-      guard
-        let chosen = Self.typeIdentifier(
-          result.itemProvider, allowsImages: allowsImages, allowsVideos: allowsVideos)
-      else {
+    for (index, item) in items.enumerated() {
+      guard let chosen = item.type else {
         fail("picked an item of an unsupported type")
         continue
       }
       group.enter()
-      result.itemProvider.loadFileRepresentation(forTypeIdentifier: chosen) { url, error in
+      item.file { url, error in
         Self.finishItem(
           url: url, error: error, chosen: chosen, quality: quality, fail: fail
         ) { asset in
@@ -423,6 +479,7 @@ final class HybridOneImagePicker: HybridOneImagePickerSpec {
     }
   }
 
+  #if !os(macOS)
   private static func typeIdentifier(
     _ provider: NSItemProvider, allowsImages: Bool, allowsVideos: Bool
   ) -> String? {
@@ -433,6 +490,7 @@ final class HybridOneImagePicker: HybridOneImagePickerSpec {
     }
     return nil
   }
+  #endif
 
   // the provider deletes its file when this callback returns, so the copy
   // happens here, synchronously.
@@ -518,8 +576,13 @@ final class HybridOneImagePicker: HybridOneImagePickerSpec {
     else {
       return nil
     }
-    let image = UIImage(cgImage: cgImage)
-    guard let data = image.jpegData(compressionQuality: quality) else { return nil }
+    #if os(macOS)
+    let encoded = NSBitmapImageRep(cgImage: cgImage)
+      .representation(using: .jpeg, properties: [.compressionFactor: quality])
+    #else
+    let encoded = UIImage(cgImage: cgImage).jpegData(compressionQuality: quality)
+    #endif
+    guard let data = encoded else { return nil }
     let destination = url.deletingPathExtension().appendingPathExtension("jpg")
     do {
       try data.write(to: destination, options: .atomic)
@@ -534,6 +597,7 @@ final class HybridOneImagePicker: HybridOneImagePickerSpec {
       fileSize: Double(data.count), duration: nil, type: .image)
   }
 
+  #if !os(macOS)
   // MARK: interactive dismiss
 
   // swiping a sheet down bypasses both picker delegates, so without this the
@@ -542,6 +606,8 @@ final class HybridOneImagePicker: HybridOneImagePickerSpec {
   fileprivate func presentationDidDismiss() {
     resolvePendingCanceled()
   }
+
+  #endif
 
   // MARK: files
 
@@ -610,6 +676,7 @@ final class HybridOneImagePicker: HybridOneImagePickerSpec {
     promise?.reject(withError: oneNativeError(Self.failed, "ImagePicker.\(verb): \(message)"))
   }
 
+  #if !os(macOS)
   private static func topViewController() -> UIViewController? {
     var top = oneNativePresentationWindow()?.rootViewController
     while let presented = top?.presentedViewController {
@@ -617,7 +684,10 @@ final class HybridOneImagePicker: HybridOneImagePickerSpec {
     }
     return top
   }
+  #endif
 }
+
+#if !os(macOS)
 
 // the picker and presentation delegate protocols need an NSObject, which a
 // hybrid object cannot subclass.
@@ -646,4 +716,5 @@ final class HybridOneImagePickerDelegate: NSObject, PHPickerViewControllerDelega
     owner?.presentationDidDismiss()
   }
 }
+#endif
 #endif

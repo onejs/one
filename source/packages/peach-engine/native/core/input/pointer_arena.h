@@ -65,6 +65,8 @@ struct Host {
   const double* (*css_hit_slop)(void* user, int slot) = nullptr;
   // a right-to-left css scroller rests at its right edge, so scrollLeft runs negative toward the start
   bool (*right_to_left)(void* user, int slot) = nullptr;
+  // the element whose children the native view at slot holds, or -1
+  int (*content_owner)(void* user, int slot) = nullptr;
 };
 
 // a container's content is its children, the way react native's scroll view

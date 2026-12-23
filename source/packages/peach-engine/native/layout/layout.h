@@ -113,6 +113,8 @@ void layoutSharedRoot(uint64_t root, const peach_device& device, int textFlags);
 #endif
 void layoutSize(int32_t slot, double* size);
 double listRowExtent(int32_t slot, bool horizontal, double placedExtent);
+// rounds a list row on css's grid, as its content is, instead of to whole pixels.
+void placeListRowExactly(int32_t slot);
 bool placeDetached(int32_t slot, double x, double y, bool restore);
 
 // the scene slot a layout node is bound to, or -1

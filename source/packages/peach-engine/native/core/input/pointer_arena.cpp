@@ -429,6 +429,9 @@ PointerArena::Hit PointerArena::hit_path(int root, int hit, double x, double y) 
       const auto p = peach_paint::cssPaintProjection(slot);
       if (p.host >= 0 && p.containing >= 0) projected = p.containing;
     }
+    // a native container mounts its content element as this view, so the element gets the touch too
+    if (const int owner = host_.content_owner ? host_.content_owner(host_.user, slot) : -1; owner >= 0)
+      out.path.push_back(owner);
     if (slot == root) break;
   }
   return out;
@@ -837,7 +840,7 @@ std::vector<int> PointerArena::recognizers_on(const std::vector<int>& path, bool
 }
 
 int PointerArena::tap_target(int hit) const {
-  for (int slot = hit; slot >= 0; slot = ints(slot)[kParent]) {
+  for (const int slot : hit_path(-1, hit, 0, 0).path) {
     const auto found = attached_.find(slot);
     if (found == attached_.end()) continue;
     for (const int tag : found->second) {

@@ -239,6 +239,8 @@ struct AuthoredNodeState {
   bool hasSeparateReactProps = false;
   uint32_t styleId = 0;
   uint64_t rootCommitRevision = 0;
+  // the commit that put this node under its parent
+  uint64_t attachedInCommit = 0;
   std::vector<uint32_t> ownedStyleIds;
 
   const CommitValue& authoredReactProps() const {

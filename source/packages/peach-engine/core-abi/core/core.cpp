@@ -660,6 +660,12 @@ void applyStyle(peach_core* core, int slot, const StyleWrite& write,
 }
 }  // namespace
 
+int peach_core_impl::originSlot(peach_core* core, int slot) {
+  while (slot >= 0 && (core->table->slot(slot).record->flags & peach_core_scene::kGeneratedRecord))
+    slot = ints(core, slot)[kParent];
+  return slot;
+}
+
 void peach_core_impl::queueCssTextPaint(peach_core* core, int slot, CssTextPaint paint) {
   auto& dirty = core->cold[slot].cssTextPaint;
   if (dirty == CssTextPaint::None) core->active->cssTextPaint.push_back(slot);
@@ -1484,10 +1490,7 @@ HitResult hitWalk(peach_core* core, int slot, double x, double y) {
 int inputHit(void* user, int root, double x, double y) {
   if (!peach::input::point_in_parent(root, x, y)) return -1;
   auto* core = static_cast<peach_core*>(user);
-  int hit = hitWalk(core, root, x, y).slot;
-  while (hit >= 0 && (core->table->slot(hit).record->flags & peach_core_scene::kGeneratedRecord))
-    hit = ints(core, hit)[kParent];
-  return hit;
+  return originSlot(core, hitWalk(core, root, x, y).slot);
 }
 // the scroll gesture measures points per millisecond
 void inputScrolled(void* user, int slot, double x, double y, double vx, double vy, double time, peach_scroll_source source) {
@@ -3365,6 +3368,9 @@ struct CoreListHost final : peach::list::Host {
     event(core, value);
   }
   void rowBindChanged(int row, bool bound, bool pinChanged) override {
+    // android draws a list on one surface, where a row moved to a whole pixel leaves a seam.
+    if (bound && core->active->device.personality == PEACH_PERSONALITY_ANDROID)
+      peach_layout::placeListRowExactly(row);
     if (std::exchange(core->cold[row].listRow, bound) != bound)
       cssProjectionSubtreeChanged(core, row);
     if (pinChanged) {

@@ -4970,6 +4970,12 @@ double listRowExtent(int32_t slot, bool horizontal, double placedExtent) {
   return measured >= 0 ? measured : placedExtent;
 }
 
+void placeListRowExactly(int32_t slot) {
+  if (!holdsNode(slot) || gBindings[slot].scale == 64) return;
+  gBindings[slot].scale = 64;
+  if (!(gFlags[slot] & kCssLayout) && !gBlock[slot]) YGNodeSetConfig(gNodes[slot], configFor(64));
+}
+
 bool placeDetached(int32_t slot, double x, double y, bool restore) {
   YGNodeRef node = gNodes[slot];
   ::writeFrame(node, x, y, YGNodeLayoutGetWidth(node), YGNodeLayoutGetHeight(node));

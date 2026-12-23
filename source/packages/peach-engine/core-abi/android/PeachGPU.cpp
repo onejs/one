@@ -155,11 +155,26 @@ class GPU::LayerRenderer {
 
   void submit(peach_node node, std::shared_ptr<ANativeWindow> window, const ShaderInput& input,
               std::function<void()> wake) {
-    enqueue(node, {std::move(window), input.program, input.uniforms, input.needsRedraw, input.presented,
-                   input.cameraFrame, std::move(wake), input.width, input.height});
+    submitted_.insert_or_assign(node, Frame{std::move(window), input.program, input.uniforms,
+        input.needsRedraw, input.presented, input.queued, input.cameraFrame, std::move(wake),
+        input.width, input.height});
   }
 
-  void remove(peach_node node) { enqueue(node, {}); }
+  bool hasSubmitted() const { return !submitted_.empty(); }
+
+  void present() {
+    {
+      const std::lock_guard lock(mutex_);
+      for (auto& [node, frame] : submitted_) pending_.insert_or_assign(node, std::move(frame));
+    }
+    submitted_.clear();
+    wake_.notify_one();
+  }
+
+  void remove(peach_node node) {
+    submitted_.insert_or_assign(node, Frame{});
+    present();
+  }
 
   void prepare(std::function<void(wgpu::Device)> ready) {
     {
@@ -184,6 +199,7 @@ class GPU::LayerRenderer {
     std::vector<uint8_t> uniforms;
     std::shared_ptr<std::atomic_bool> needsRedraw;
     std::shared_ptr<std::atomic_bool> presented;
+    std::shared_ptr<std::atomic_bool> queued;
     std::shared_ptr<CameraFrame> camera;
     std::function<void()> wake;
     uint32_t width = 0, height = 0;
@@ -195,14 +211,6 @@ class GPU::LayerRenderer {
     wgpu::YCbCrVkDescriptor conversion;
     std::shared_ptr<std::atomic_uint32_t> busy = std::make_shared<std::atomic_uint32_t>(0);
   };
-
-  void enqueue(peach_node node, Frame frame) {
-    {
-      const std::lock_guard lock(mutex_);
-      pending_.insert_or_assign(node, std::move(frame));
-    }
-    wake_.notify_one();
-  }
 
   void run() {
     pthread_setname_np(pthread_self(), "OneShader");
@@ -290,8 +298,11 @@ class GPU::LayerRenderer {
           presented = view.surface.Present() == wgpu::Status::Success;
         }
         frame.needsRedraw->store(!presented, std::memory_order_relaxed);
-        if (frame.camera && presented && !frame.presented->exchange(true, std::memory_order_release))
+        if (presented) {
+          frame.presented->store(true, std::memory_order_release);
+          frame.queued->store(true, std::memory_order_release);
           frame.wake();
+        }
       }
       batch.clear();
       for (const auto& release : releases) release();
@@ -299,6 +310,8 @@ class GPU::LayerRenderer {
     }
   }
 
+  // the host thread's, until present()
+  std::unordered_map<peach_node, Frame> submitted_;
   std::mutex mutex_;
   std::condition_variable wake_;
   bool stopping_ = false;
@@ -309,7 +322,7 @@ class GPU::LayerRenderer {
   std::thread thread_;
 };
 
-GPU::GPU() = default;
+GPU::GPU(std::function<void(peach_node)> queued) : queued_(std::move(queued)) {}
 GPU::~GPU() = default;
 
 void GPU::setCacheDirectory(const char* directory) {
@@ -406,6 +419,7 @@ void GPU::presentDrawn(peach_core* core, peach_surface surface) {
     const auto target = drawable(drawnInstance_, view, drawnDevice_, view.targetWidth, view.targetHeight, false);
     if (!target || peach_gpu_content_compose(core, surface, id, target.Get()) != PEACH_OK) continue;
     view.surface.Present();
+    queued_(node);
     view.generation = generation;
   }
 }
@@ -538,6 +552,7 @@ void GPU::present(peach_node node, const wgpu::Device& device, const wgpu::Textu
   if (available) {
     view.pending = nullptr;
     view.surface.Present();
+    queued_(node);
   } else {
     view.opaque = opaque;
     view.pending = target;
@@ -697,10 +712,12 @@ bool GPU::draw(peach_core* core, double time, const std::function<bool(peach_nod
       const auto commands = encoder.Finish();
       view.surfaceDevice.GetQueue().Submit(1, &commands);
       view.surface.Present();
+      queued_(node);
       view.clear = false;
     }
     if (!view.shader || view.shader->uniforms.empty()) continue;
     auto& shader = *view.shader;
+    if (shader.queued->exchange(false, std::memory_order_acquire)) queued_(node);
     if (!shader.program->content && shader.veiled)
       showEffect(node, std::exchange(shader.veiled, PEACH_NODE_NONE), false);
     auto set = [&](uint32_t offset, float next) {
@@ -785,6 +802,7 @@ bool GPU::draw(peach_core* core, double time, const std::function<bool(peach_nod
     shader.dirty = false;
     shader.needsRedraw->store(false, std::memory_order_relaxed);
     layerRenderer_->submit(node, view.window, shader, wake);
+    shader.queued->store(true, std::memory_order_relaxed);
   }
   std::vector<std::shared_ptr<CameraFrame>> dropped;
   {
@@ -796,6 +814,10 @@ bool GPU::draw(peach_core* core, double time, const std::function<bool(peach_nod
   }
   return animate;
 }
+
+bool GPU::hasShaderFrames() const { return layerRenderer_ && layerRenderer_->hasSubmitted(); }
+
+void GPU::presentShaders() { layerRenderer_->present(); }
 
 void GPU::releaseWindows() {
   clearRipple();

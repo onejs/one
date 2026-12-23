@@ -415,8 +415,7 @@ peach_glass::Key glassKey(const Walk& walk, int slot, double x, double y, double
 // follow the border. a folded opacity scales the shadows that fold it
 // makeLegacyContentShadowFilter or makeContentBoxShadowFilter over the
 // content shadow ops, with canvaskit's 8 bit shadow color. null without them
-sk_sp<SkImageFilter> contentShadowFilter(int slot, double& reach) {
-    reach = 0;
+sk_sp<SkImageFilter> contentShadowFilter(int slot) {
     if (slot >= static_cast<int>(shadows.size())) return nullptr;
     sk_sp<SkImageFilter> combined;
     for (const ShadowOp& op : shadows[slot]) {
@@ -425,7 +424,6 @@ sk_sp<SkImageFilter> contentShadowFilter(int slot, double& reach) {
         const float sigma = static_cast<float>(op.sigma);
         const SkColor color =
                 SkColor4f{op.color[0], op.color[1], op.color[2], op.color[3]}.toSkColor();
-        reach = std::max(reach, 3 * op.sigma + std::max(std::abs(op.offsetX), std::abs(op.offsetY)));
         if (op.kind == kShadowContentLayer)
             return SkImageFilters::DropShadow(dx, dy, sigma, sigma, color, nullptr);
         sk_sp<SkImageFilter> shadow =
@@ -436,6 +434,21 @@ sk_sp<SkImageFilter> contentShadowFilter(int slot, double& reach) {
     }
     return combined ? SkImageFilters::Blend(SkBlendMode::kSrcOver, std::move(combined), nullptr)
                     : nullptr;
+}
+
+double contentShadowReach(int slot) {
+    double reach = 0;
+    if (slot < static_cast<int>(shadows.size()))
+        for (const ShadowOp& op : shadows[slot])
+            if (op.kind >= kShadowContentLayer)
+                reach = std::max(reach, 3 * op.sigma + std::max(std::abs(op.offsetX), std::abs(op.offsetY)));
+    return reach;
+}
+
+bool castsLayerShadow(int slot) {
+    return (ints(slot)[kPaintBits] & kPaintShadow) && slot < static_cast<int>(shadows.size()) &&
+           std::any_of(shadows[slot].begin(), shadows[slot].end(),
+                       [](const ShadowOp& op) { return op.kind == kShadowContentLayer; });
 }
 
 void clipOverflowBox(SkCanvas* canvas, int slot, double x, double y, double w, double h,

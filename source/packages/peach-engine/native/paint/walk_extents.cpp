@@ -558,6 +558,12 @@ int nativePaintExtentParameters(int slot, double w, double h, bool subtree, doub
             if (filter && filter->css)
                 for (int side = 0; side < 4; ++side) output[4 + side] += filterReach(*filter, slot);
         }
+        // with no box to widen, the shadow its children cast widens theirs
+        if (!(w > 0 && h > 0) && castsLayerShadow(slot)) {
+            flags |= kPaintExtentFilter;
+            const double reach = contentShadowReach(slot);
+            for (int side = 0; side < 4; ++side) output[4 + side] += reach;
+        }
     }
     if (subtree && !contents && peach_style_store::transformActive(slot))
         flags |= kPaintExtentTransform;

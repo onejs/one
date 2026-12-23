@@ -1231,7 +1231,11 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
         if (!nativeBar)
           hit = peach_mount_hit_test_in_root(self.runtime.core, self.runtime.surface, hitRoot, x, y);
         UIView* host = [self.runtime.mount hitViewForNode:hit];
-        if (!host || (![target isDescendantOfView:host] && ![host isDescendantOfView:target])) {
+        // a ::before or ::after is hit for its element, and its view can stand beside that element's.
+        const bool related = host && ([target isDescendantOfView:host] || [host isDescendantOfView:target] ||
+            peach_core_impl::originSlot(self.runtime.core, peach_core_impl::slotOf(self.runtime.core, hitRoot)) ==
+            peach_core_impl::slotOf(self.runtime.core, hit));
+        if (!related) {
           if (!nativeBar) {
             NSString* core = hit ? (host ? PeachTapViewName(host) : @"a node with no view") : @"nothing";
             std::fprintf(stderr, "[peach] tap at %.0f,%.0f dropped: uikit hit %s, but the core hit %s, off that view's path\n",

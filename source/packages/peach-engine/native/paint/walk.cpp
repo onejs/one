@@ -929,6 +929,10 @@ void paintFill(Walk& walk, float r, float g, float b, float a, double x, double 
     const std::array<double, 9> geometry = {x, y, w, h, tl, tr, br, bl, shape};
     const bool coreAnimationRect = coreAnimationLayer && !shader && !blender && blendMode < 0 &&
         shape < 0 && tl == 0 && tr == 0 && br == 0 && bl == 0;
+    // android views fill a plain rect by pixel centers, so boxes that share an edge leave no seam.
+    if (walk.android && shape < 0 && tl == 0 && tr == 0 && br == 0 && bl == 0 &&
+        std::min(w, h) * walk.dpr >= 1 && walk.canvas->getTotalMatrix().rectStaysRect())
+        antiAlias = 0;
     const auto outer = peach_recorded::canvases.find(walk.canvas);
     if ((walk.retaining || outer != peach_recorded::canvases.end()) &&
         (coreAnimationRect || (shape == 1 && tl > 0 &&
@@ -2197,7 +2201,8 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     const auto* emptyBoxFilter = !boxInk ? filterRecord(slot) : nullptr;
     const bool cssBlendIsolation = peach_paint::nodeFacts(slot).cssBlendIsolation;
     if (!boxInk && kind != kKindMaskedView && !depth && !(flags & (kTransform | kTransformStyle)) &&
-        !cssClip && !cssBlendIsolation && !(emptyBoxFilter && emptyBoxFilter->css) && !(bits & kPaintClip)) {
+        !cssClip && !cssBlendIsolation && !castsLayerShadow(slot) && !(emptyBoxFilter && emptyBoxFilter->css) &&
+        !(bits & kPaintClip)) {
         if (bits & kPaintMixBlend) walk.flatDep = true;
         const bool fade = !distributed && (bits & kPaintLayer) && opacity < 1;
         if (fade) openOpacityLayer(x, y, w, h);
@@ -2726,8 +2731,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     // casts reaches past those bounds
     int contentLayer = 0;
     if (!wireframe && (bits & kPaintShadow)) {
-        double reach = 0;
-        if (sk_sp<SkImageFilter> filter = contentShadowFilter(slot, reach)) {
+        if (sk_sp<SkImageFilter> filter = contentShadowFilter(slot)) {
             contentLayer = canvas->getSaveCount();
             // drawNodeImpl clips a box that clips its own layer before the shadow's layer
             if (shadows[slot].front().clipped) {
@@ -2745,7 +2749,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
             SkPaint paint;
             paint.setImageFilter(std::move(filter));
             canvas->saveLayer((bounded & 1) ? &rect : nullptr, &paint);
-            const float outset = static_cast<float>(reach);
+            const float outset = static_cast<float>(contentShadowReach(slot));
             if (!(bounded & 1)) walk.unrecorded++;
             else addInk(walk, rect.makeOutset(outset, outset));
         }

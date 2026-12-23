@@ -1,7 +1,8 @@
 ## What's changed
 
-### Performance
+### Fixes
 
-- Build one window of rows when a VirtualList filter is cleared
+- Click an element through a child that sticks out of it
+- Load a One app's public pictures in the browser simulator
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.20.1...v3.20.2
+**Full changelog**: https://github.com/onejs/one/compare/v3.20.2...v3.20.3

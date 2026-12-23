@@ -3716,7 +3716,10 @@ function dispatchDOMLongPress(instance: PeachInstance, event: PeachGestureEvent)
 function dispatchDOMTap(instance: PeachInstance, event: PeachGestureEvent) {
   if (event.state !== GestureState.ended) return
   const { core, nodes, surface } = instance.container
-  const hit = core.hitTest?.(event.surfaceX, event.surfaceY, surface, instance.node)
+  const { surfaceX: x, surfaceY: y } = event
+  // the element's own walk skips a child sticking out of it that a box above it paints
+  const hit =
+    core.hitTest?.(x, y, surface, instance.node) || core.hitTest?.(x, y, surface)
   if (hit === undefined) {
     dispatchDOMClick(instance, event)
     return
@@ -4367,11 +4370,15 @@ function isHttpURL(value: string | undefined): value is string {
 
 function resolveDocumentBaseURI(): string | undefined {
   if (isHttpURL(globalThis.__oneServerURL)) return globalThis.__oneServerURL
-  if (typeof document !== 'undefined' && isHttpURL(document.baseURI))
-    return document.baseURI
   // literal `process.env.ONE_SERVER_URL` (no optional chaining) so Bun's define inlines it
   const envUrl =
     typeof process !== 'undefined' && process.env ? process.env.ONE_SERVER_URL : undefined
+  // a simulated app's document is the simulator's page, so its bundle names its server
+  const bundleURL =
+    typeof __peachCall === 'function' ? __peachCall('bundleURL') : undefined
+  if (isHttpURL(bundleURL)) return isHttpURL(envUrl) ? envUrl : bundleURL
+  if (typeof document !== 'undefined' && isHttpURL(document.baseURI))
+    return document.baseURI
   return isHttpURL(envUrl) ? envUrl : undefined
 }
 

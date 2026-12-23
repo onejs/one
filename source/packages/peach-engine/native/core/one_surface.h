@@ -57,7 +57,8 @@ bool textColor(int slot, float out[4]);
 double textFontSize(int slot);
 std::vector<peach_inline::CapturedLine> captureInlineTextLines(int slot, uint8_t& decoration);
 bool isMeasuredLeaf(int slot);
-bool hasAdoptedOwner(int slot);
+// the element whose children a native container's content view holds, or -1
+int adoptedOwner(int view);
 bool hasAdoptingView(int slot);
 int adoptingView(int slot);
 // a React owner keeps laying out the children a UIKit view adopted from it

@@ -2199,7 +2199,11 @@ sk_sp<SkShader> glassInkShader(double id, double offsetX, double offsetY);
 sk_sp<SkShader> inkShader(const Walk& walk, int slot, double w, double h);
 peach_glass::Key glassKey(const Walk& walk, int slot, double x, double y, double w, double h,
                           double pathGen);
-sk_sp<SkImageFilter> contentShadowFilter(int slot, double& reach);
+sk_sp<SkImageFilter> contentShadowFilter(int slot);
+// how far past its content a content shadow paints, 0 without one
+double contentShadowReach(int slot);
+// whether a core animation shadow falls from the content, which needs no box
+bool castsLayerShadow(int slot);
 constexpr double kLittleGlowReach = 4;
 const SkGradient& littleGlowProfile();
 // bound the overview warm list and lookups even for tiny rim masks.

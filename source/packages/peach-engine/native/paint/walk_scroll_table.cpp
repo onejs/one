@@ -403,18 +403,20 @@ bool changedOutsideBand(const Walk& walk, int scroll, const ScrollVisit& visit, 
 // origin while the nodes it drew hold and every other change beneath them
 // stays out of its band. a vertical band is kScrollStripHeight pixels and a
 // horizontal one the viewport's width, so a pager's page is one band. each
-// strip rasters kStripMargin points of content past both ends of its band,
-// which it never composites, so a backdrop reader near a band's end samples
-// the content beside it (readerHeld). a changed band rasters again alone, and
-// one that changes again within kScrollRestaleMs of its raster draws live. a
-// strip lands on the pixel grid when the origin keeps the phase it was
-// rastered at and is resampled otherwise; the surface repaints exactly once
-// the app's motion ends. a band reaching a node that cannot draw in isolation
-// (a volatile or unclassified javascript paint, a backdrop reader whose
-// backdrop is not the strip's own content) draws live each frame while the
-// other bands stay strips; one reaching a node drawn away from its band (a
-// pinned or hoisted node, a layout animation) refuses the scroll view until
-// its motion ends
+// strip rasters a margin of content past both ends of its band: kStripMargin
+// points on a horizontal one, so a backdrop reader near a band's end samples
+// the content beside it (readerHeld), and one pixel on a vertical one, so a
+// strip resampled between pixels reads content past its end. without it skia
+// trims the strip to its image and blends the trimmed edge. a changed band
+// rasters again alone, and one that changes again within kScrollRestaleMs of
+// its raster draws live. a strip lands on the pixel grid when the origin keeps
+// the phase it was rastered at and is resampled otherwise; the surface
+// repaints exactly once the app's motion ends. a band reaching a node that
+// cannot draw in isolation (a volatile or unclassified javascript paint, a
+// backdrop reader whose backdrop is not the strip's own content) draws live
+// each frame while the other bands stay strips; one reaching a node drawn away
+// from its band (a pinned or hoisted node, a layout animation) refuses the
+// scroll view until its motion ends
 constexpr int kScrollStripHeight = 512;
 constexpr double kStripMargin = 96;
 constexpr int kScrollDropLimit = 8;
@@ -569,7 +571,7 @@ bool scrollContent(Walk& walk, int slot, double childX, double childY, double tx
         backing.crossOrigin = std::floor(low - originC + backing.crossPhase) - backing.crossPhase;
         backing.breadth = static_cast<int>(std::ceil(high - originC - backing.crossOrigin));
         backing.length = vertical ? kScrollStripHeight : static_cast<int>(std::ceil(span));
-        backing.margin = vertical ? 0 : static_cast<int>(std::ceil(kStripMargin * sa));
+        backing.margin = vertical ? 1 : static_cast<int>(std::ceil(kStripMargin * sa));
     }
     const int extent = backing.length + 2 * backing.margin;
     if (backing.breadth <= 0 || backing.length <= 0 || backing.breadth > hosts.params.maxSidePx ||

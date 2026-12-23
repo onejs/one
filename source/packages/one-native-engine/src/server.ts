@@ -227,20 +227,28 @@ export function createNativeDevRoutes(
   const noStore = { 'cache-control': 'no-store' }
   const assets = new Map<string, Blob>()
   const splash = options.nativeApp?.splash
-  const splashAssets = new Map<string, string>()
-  const splashImage = (source: string | undefined) => {
-    if (!source) return undefined
+  const fonts = options.nativeApp?.fonts ?? []
+  const launchAssets = new Map<string, string>()
+  const launchAsset = (source: string, suffix = extname(source)) => {
     const file = resolve(options.root, source)
-    const key = createHash('sha256').update(file).digest('hex') + extname(file)
-    splashAssets.set(`/assets/${key}`, file)
+    const key = createHash('sha256').update(file).digest('hex') + suffix
+    launchAssets.set(`/assets/${key}`, file)
     return key
   }
-  const launchManifest = splash && {
+  const splashImage = (source: string | undefined) => source && launchAsset(source)
+  const launchManifest = (splash || fonts.length > 0) && {
     metadata: { oneNativeApp: true },
     extra: {
       expoClient: {
         userInterfaceStyle: options.nativeApp?.userInterfaceStyle,
-        splash: {
+        // the binary's embedded faces, under the file names their families fall back to
+        plugins: [
+          [
+            'expo-font',
+            { fonts: fonts.map((file) => launchAsset(file, '/' + basename(file))) },
+          ],
+        ],
+        splash: splash && {
           image: splashImage(splash.source),
           backgroundColor: splash.backgroundColor,
           backgroundImage: splashImage(splash.backgroundImage),
@@ -326,9 +334,9 @@ module.exports = url.href;`,
       }
       if (pathname === '/manifest' && launchManifest)
         return Response.json(launchManifest, { headers: peachHeaders })
-      const splashAsset = splashAssets.get(pathname)
-      if (splashAsset)
-        return nativeAssetResponse(request, Bun.file(splashAsset), peachHeaders)
+      const launchFile = launchAssets.get(pathname)
+      if (launchFile)
+        return nativeAssetResponse(request, Bun.file(launchFile), peachHeaders)
       if (options.serveDOM && pathname.startsWith('/_one/dom/')) {
         await ready()
         const file = await options.serveDOM(pathname)

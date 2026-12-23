@@ -10,6 +10,7 @@
 #include "include/gpu/graphite/Recording.h"
 #include "include/private/SkAlign.h"
 #include "include/private/SkTFitsIn.h"
+#include "src/core/SkMathPriv.h"
 #include "src/gpu/graphite/Buffer.h"
 #include "src/gpu/graphite/Caps.h"
 #include "src/gpu/graphite/CommandBuffer.h"
@@ -19,6 +20,7 @@
 namespace skgpu::graphite {
 
 static constexpr size_t kReusedBufferSize = 64 << 10;  // 64 KB
+static constexpr size_t kLargeBufferStep = 1 << 20;  // 1 MB
 
 UploadBufferManager::UploadBufferManager(ResourceProvider* resourceProvider,
                                          const Caps* caps)
@@ -48,9 +50,12 @@ std::tuple<void* /*mappedPtr*/, BindBufferInfo> UploadBufferManager::makeBindInf
     uint32_t requiredAlignment32 = std::max(SkTo<uint32_t>(requiredAlignment), fMinAlignment);
     uint32_t requiredBytes32 = SkAlignNonPow2(SkTo<uint32_t>(requiredBytes), requiredAlignment32);
     if (requiredBytes32 > kReusedBufferSize) {
-        // Create a dedicated buffer for this request.
+        // Create a dedicated buffer for this request. The cache matches buffers by exact size, so a few
+        // sizes let the next frame's upload reuse this one instead of leaving one buffer per frame.
         sk_sp<Buffer> buffer = fResourceProvider->findOrCreateNonShareableBuffer(
-                requiredBytes32,
+                requiredBytes32 < kLargeBufferStep
+                        ? SkNextPow2(requiredBytes32)
+                        : SkAlignTo(size_t(requiredBytes32), kLargeBufferStep),
                 BufferType::kXferCpuToGpu,
                 AccessPattern::kHostVisible,
                 label);
