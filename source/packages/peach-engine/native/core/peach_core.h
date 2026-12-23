@@ -94,6 +94,9 @@ typedef struct peach_host_services {
   // host with peach_web_resource (web/peach_core_web.h)
   void (*load_resource)(void* user, peach_resource resource, const char* url, size_t url_len);
   void (*log)(void* user, int level, const char* message, size_t len);
+  // where the values and the css animations stand at a time of now_ms's clock, for a host whose display shows a
+  // frame's picture sooner after it at one time than at another. null: at that time
+  double (*motion_ms)(void* user, double time_ms);
 } peach_host_services;
 
 uint32_t peach_core_abi_version(void);  // major << 16 | minor

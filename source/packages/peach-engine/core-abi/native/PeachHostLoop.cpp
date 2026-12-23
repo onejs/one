@@ -1,5 +1,6 @@
 #include "PeachHostLoop.h"
 #include "../../native/animation/animation_clock.h"
+#include "../../native/animation/motion_clock.h"
 #if !PEACH_HOST_NO_JS
 #include "embed.h"
 #include "PeachBunScheduler.h"
@@ -88,6 +89,7 @@ class Loop {
   bool turnDue = false;
   // the display link's own refresh period when the host reports one
   double displayIntervalMs = NAN;
+  peach::animation::MotionClock motion;
 #if !PEACH_HOST_NO_JS
   std::shared_ptr<BunScheduler> scheduler;
 #endif
@@ -792,12 +794,15 @@ void loopAdvance(Loop* loop, double timeMs) {
   loop->fixedNowMs = std::max(loop->fixedNowMs, timeMs - loop->timeOriginMs);
 }
 
-void loopFrame(Loop* loop, double displayTimeMs, double refreshIntervalMs) {
+double loopMotionTime(const Loop* loop, double timeMs) { return loop->motion.at(timeMs); }
+
+void loopFrame(Loop* loop, double displayTimeMs, double refreshIntervalMs, double shownMs) {
   constexpr uint32_t kAppReasons = kFrameInput | kFrameAppCallback | kFrameExternal;
   const uint32_t reasons = loop->reasons.exchange(0);
   // frame N at T in the shared record; native readers in this frame see T
   const double previous = std::exchange(loop->lastDisplayMs, displayTimeMs);
   loop->lastFrameEndMs = NAN;
+  loop->motion.frame(displayTimeMs, shownMs);
   if (std::isfinite(refreshIntervalMs) && refreshIntervalMs > 0)
     loop->displayIntervalMs = refreshIntervalMs;
   const double intervalMs = loop->displayIntervalMs > 0
@@ -843,6 +848,7 @@ void loopFrame(Loop* loop, double displayTimeMs, double refreshIntervalMs) {
   loop->arm(loop->reasons.load() ? 0 : delay);
   // a request racing the idle or deadline decision keeps its immediate frame
   if (loop->reasons.load()) loop->arm();
+  if (!loopAnimating(loop)) loop->motion.rest();
   if (loop->host.displayNowMs) loop->lastFrameEndMs = loop->host.displayNowMs();
   loop->turnDue = true;
   resumeRender(loop);

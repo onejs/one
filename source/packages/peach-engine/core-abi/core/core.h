@@ -455,6 +455,10 @@ void nestedRetire(peach_core* core, peach_node node);
 peach_status inputNestedScroll(void* user, int slot, const peach_nested_scroll_event& request,
                               peach_nested_scroll_result& result);
 peach_status advance(peach_core* core, double time);
+inline double motionTime(const peach_core* core, double time) {
+  const auto& services = core->services;
+  return services.motion_ms ? services.motion_ms(services.user, time) : time;
+}
 enum class PaintChange { Content, Transform };
 void paintChanged(peach_core* core, int slot, PaintChange change = PaintChange::Content);
 void markTextDirty(peach_core* core, int slot);

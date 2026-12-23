@@ -1164,6 +1164,9 @@ struct Runtime {
     peach_host_services services{};
     services.user = this;
     services.now_ms = now;
+    services.motion_ms = [](void* user, double time) {
+      return host::loopMotionTime(static_cast<Runtime*>(user)->loop.get(), time);
+    };
     services.request_frame = [](void* user, peach_surface) {
       auto& runtime = *static_cast<Runtime*>(user);
       runtime.requestFrame(host::kFramePaint);
@@ -3059,8 +3062,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_requestDispl
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_frame(
-    JNIEnv* env, jobject activity, jdouble time, jdouble refresh) {
-  if (env->IsSameObject(runtime.activity, activity)) host::loopFrame(runtime.loop.get(), time, refresh);
+    JNIEnv* env, jobject activity, jdouble time, jdouble refresh, jdouble shown) {
+  if (env->IsSameObject(runtime.activity, activity)) host::loopFrame(runtime.loop.get(), time, refresh, shown);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_trimMemory(
@@ -3283,7 +3286,8 @@ host::FrameResult Runtime::mountFrame(double time) {
       gpu.presentDrawn(core, surface);
   }
   if (gpuAPI) PeachWebGPUPresentLayerFrames(context);
-  const bool shaderAnimating = gpu.draw(core, time, [this](peach_node node) {
+  const double motion = host::loopMotionTime(loop.get(), time);
+  const bool shaderAnimating = gpu.draw(core, motion, [this](peach_node node) {
     return env->CallBooleanMethod(activity, isShaderVisible, static_cast<jlong>(node))
         == JNI_TRUE;
   }, [this](peach_node node, peach_node ancestor) {
@@ -3307,7 +3311,7 @@ host::FrameResult Runtime::mountFrame(double time) {
   }
   updateSafeAreas();
   updateVirtualViews();
-  const bool overlayAnimating = env->CallBooleanMethod(activity, finishDisplayFrame, time) == JNI_TRUE;
+  const bool overlayAnimating = env->CallBooleanMethod(activity, finishDisplayFrame, motion) == JNI_TRUE;
   const bool worldsAnimating = peach::world::playerFrames(time);
   double next = NAN;
   peach_mount_next_frame(core, surface, time, &next);

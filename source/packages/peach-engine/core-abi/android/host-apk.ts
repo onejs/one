@@ -122,6 +122,7 @@ export function androidHostJavaSources({
     'PeachNetwork.java',
     'PeachDevice.java',
     'PeachDisplay.java',
+    'PeachDisplayLink.java',
     'PeachShare.java',
     'PeachContacts.java',
     'PeachFileSystem.java',
