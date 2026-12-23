@@ -538,6 +538,11 @@ public class PeachActivity extends PeachActivityBase {
     if (display == null) display = new PeachDisplay(this, this::emitNativeSourceEvent);
     return display;
   }
+  private PeachWindowRate windowRate;
+  private PeachWindowRate windowRate() {
+    if (windowRate == null) windowRate = new PeachWindowRate(getWindow());
+    return windowRate;
+  }
   private PeachShare share() {
     if (share == null) share = new PeachShare(this);
     return share;
@@ -931,6 +936,8 @@ public class PeachActivity extends PeachActivityBase {
       frame(time / 1_000_000.0);
     } finally {
       inDisplayCallback = false;
+      // an ask lays the window out, and the first frame is drawn in a layout
+      if (displayDelay == 0 && !root.isInLayout()) windowRate().moved();
       postDisplay();
     }
   }
@@ -2427,6 +2434,7 @@ public class PeachActivity extends PeachActivityBase {
     if (network != null) network.close();
     if (battery != null) battery.close();
     if (display != null) display.close();
+    if (windowRate != null) windowRate.close();
     if (share != null) share.close();
     if (purchases != null) purchases.close();
     browser.close();
