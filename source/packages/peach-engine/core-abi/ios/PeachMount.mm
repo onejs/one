@@ -1052,6 +1052,7 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
     _nativeViews[key] = view;
     if (_safeAreaConsumerNodes.insert(node).second) [self bumpSafeAreaConsumerRevision];
     PeachTableListDisableSafeAreaIsolationForView(view);
+    peach_leaf_invalidate(_core, node);
   } else {
     [_nativeViews removeObjectForKey:key];
     if (_safeAreaConsumerNodes.contains(node)) [self refreshSafeAreaConsumer:node];
