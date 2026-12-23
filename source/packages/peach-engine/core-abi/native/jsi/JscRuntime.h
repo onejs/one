@@ -1,6 +1,8 @@
 #pragma once
 
+#include "one/IJavaScriptCore.hpp"
 #include <JavaScriptCore/JavaScript.h>
+#include <functional>
 #include <initializer_list>
 #include <jsi/jsi.h>
 #include <unordered_set>
@@ -8,9 +10,9 @@
 namespace peach {
 namespace jsi = facebook::jsi;
 
-class JscRuntime final : public jsi::Runtime {
+class JscRuntime final : public jsi::Runtime, public margelo::nitro::one::IJavaScriptCore {
  public:
-  explicit JscRuntime(JSGlobalContextRef context);
+  explicit JscRuntime(JSGlobalContextRef context, std::function<void()> runTasks = {});
   ~JscRuntime() override;
   jsi::Value evaluateJavaScript(const std::shared_ptr<const jsi::Buffer>&, const std::string&) override;
   std::shared_ptr<const jsi::PreparedJavaScript> prepareJavaScript(
@@ -21,6 +23,9 @@ class JscRuntime final : public jsi::Runtime {
   jsi::Object global() override;
   std::string description() override;
   bool isInspectable() override;
+  jsi::ICast* castInterface(const jsi::UUID&) override;
+  JSGlobalContextRef globalContext() override;
+  void runTasks() override;
   jsi::Value value(JSValueRef);
   JSValueRef ref(const jsi::Value&) const;
 
@@ -91,6 +96,7 @@ class JscRuntime final : public jsi::Runtime {
   struct Native;
   struct Prepared;
   std::shared_ptr<Context> context_;
+  std::function<void()> runTasks_;
   JSObjectRef states_;
   JSObjectRef weakRef_;
   JSObjectRef functionCall_;

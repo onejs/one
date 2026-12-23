@@ -235,7 +235,8 @@ struct JscRuntime::Prepared : jsi::PreparedJavaScript {
   std::string url;
 };
 
-JscRuntime::JscRuntime(JSGlobalContextRef context) : context_(std::make_shared<Context>(context)) {
+JscRuntime::JscRuntime(JSGlobalContextRef context, std::function<void()> runTasks)
+  : context_(std::make_shared<Context>(context)), runTasks_(std::move(runTasks)) {
 #ifndef __APPLE__
   if (gettid() != getpid()) throw std::logic_error("the native JSI runtime requires the main thread");
 #else
@@ -473,6 +474,12 @@ bool JscRuntime::drainMicrotasks(int) { return true; }
 jsi::Object JscRuntime::global() { return make<jsi::Object>(protect(JSContextGetGlobalObject(context_->ref))); }
 std::string JscRuntime::description() { return "Peach JavaScriptCore"; }
 bool JscRuntime::isInspectable() { return JSGlobalContextIsInspectable(context_->ref); }
+jsi::ICast* JscRuntime::castInterface(const jsi::UUID& uuid) {
+  if (uuid == IJavaScriptCore::uuid) return static_cast<IJavaScriptCore*>(this);
+  return jsi::Runtime::castInterface(uuid);
+}
+JSGlobalContextRef JscRuntime::globalContext() { return context_->ref; }
+void JscRuntime::runTasks() { if (runTasks_) runTasks_(); }
 
 #define CLONE(name) JscRuntime::PointerValue* JscRuntime::name(const PointerValue* pointer) { \
   return const_cast<Value*>(static_cast<const Value*>(pointer))->retain(); }

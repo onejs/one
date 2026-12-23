@@ -19,6 +19,7 @@ public:
   void runSync(std::function<void()>&& function) override;
   void runAsync(std::function<void()>&& function) override;
   bool drain();
+  void wake();
   void close();
 };
 }
