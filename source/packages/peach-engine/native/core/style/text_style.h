@@ -55,7 +55,7 @@ struct TextRecord {
   int textAlignVertical = 0;  // 0=auto, 1=top, 2=bottom, 3=center
   bool hasWritingDirection = false;
   int writingDirection = 0;  // 0=auto, 1=ltr, 2=rtl
-  uint8_t wordBreak = 0, overflowWrap = 0;
+  uint8_t wordBreak = 0, overflowWrap = 0, wrapStyle = 0;
   bool hasFontFamily = false;
   std::string fontFamily;
   std::string fontVariationSettings;

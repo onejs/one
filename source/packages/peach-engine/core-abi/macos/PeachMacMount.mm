@@ -1902,7 +1902,7 @@ static PeachZSpan sync3DLayerDepths(CALayer* layer) {
         glass.contentView = content;
       }
       glass.cornerRadius = spec->radius;
-      glass.effectIsInteractive = spec->interactive;
+      if (@available(macOS 27.0, *)) glass.effectIsInteractive = spec->interactive;
       break;
     }
     case kMacTabs: {

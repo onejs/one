@@ -201,7 +201,8 @@ static PeachMacWindowSplitState* windowSplitState(NSWindow* window) {
   NSViewController* detail = [NSViewController new];
   detail.view = container;
   NSSplitViewItem* contentItem = [NSSplitViewItem splitViewItemWithViewController:detail];
-  contentItem.automaticallyAdjustsSafeAreaInsets = YES;
+  // on macOS 26 this makes NSSplitView throw while it constrains the panes
+  if (@available(macOS 27.0, *)) contentItem.automaticallyAdjustsSafeAreaInsets = YES;
   contentItem.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
   [self addSplitViewItem:contentItem];
 
@@ -209,7 +210,7 @@ static PeachMacWindowSplitState* windowSplitState(NSWindow* window) {
   _sidebarHeader.view = [PeachMacView new];
   _sidebarHeader.hidden = YES;
   // a soft edge fades out across the picker, leaving scrolled row titles legible behind its icons
-  _sidebarHeader.preferredScrollEdgeEffectStyle = NSScrollEdgeEffectStyle.hardStyle;
+  if (@available(macOS 26.1, *)) _sidebarHeader.preferredScrollEdgeEffectStyle = NSScrollEdgeEffectStyle.hardStyle;
   _sidebarHeaderHeight = [_sidebarHeader.view.heightAnchor constraintEqualToConstant:0];
   _sidebarHeaderHeight.active = YES;
   // keep the picker tight under the toolbar

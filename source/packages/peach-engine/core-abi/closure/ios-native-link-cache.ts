@@ -283,12 +283,14 @@ export function coreWasmSourceKey(framework: string) {
   const core = 'packages/peach-engine/core-abi'
   const platform = /^(android|apple|ios|linux|macos|windows)\//
   const script = /\.(?:ts|tsx|mts|mjs)$/
-  const transpiler = new Bun.Transpiler({ loader: 'tsx' })
+  const ts = new Bun.Transpiler({ loader: 'ts' })
+  const tsx = new Bun.Transpiler({ loader: 'tsx' })
   const build = new Set<string>()
   const visit = (file: string) => {
     if (build.has(file)) return
     build.add(file)
-    for (const { path } of transpiler.scanImports(readFileSync(file, 'utf8'))) {
+    const scanner = file.endsWith('x') ? tsx : ts
+    for (const { path } of scanner.scanImports(readFileSync(file, 'utf8'))) {
       if (!path.startsWith('.')) continue
       const base = resolve(dirname(file), path)
       const found = [base, base + '.ts', base + '.tsx', join(base, 'index.ts')].find(

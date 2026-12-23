@@ -360,6 +360,18 @@ sk_sp<SkShader> inkShader(const Walk& walk, int slot, double w, double h) {
     return found->second.shader(nodeX - glassX + w / 2, nodeY - glassY + h / 2);
 }
 
+// a leaf links to its glass as it classifies, which its first visit does after
+// the glass has drawn
+bool unclassifiedContent(int slot) {
+    for (int child = ints(slot)[kFirstChild]; child >= 0; child = ints(child)[kNextSibling]) {
+        const int32_t* i = ints(child);
+        if (i[kTextRole] == kTextFragment || (i[kFlags] & kPortalView)) continue;
+        if (doubles(child)[kKindStamp] < 0) return true;
+        if (i[kPaintKind] != kKindSkip && unclassifiedContent(child)) return true;
+    }
+    return false;
+}
+
 // what a glass box's record holds under at this visit (glass.h): the frame's
 // surface and epoch, its generations, tag, density and paint epoch, its own
 // opacity, the pass, whether it paints in a layer, the canvas matrix and its
@@ -394,6 +406,7 @@ peach_glass::Key glassKey(const Walk& walk, int slot, double x, double y, double
     key.y = y;
     key.damaged = !walk.retaining && !(walk.flags & (kWalkRecording | kWalkPortal));
     key.appMotion = (walk.flags & kWalkAppMotion) != 0;
+    key.contentUnclassified = glassPrograms.lacksInkReader(slot, key.tag) && unclassifiedContent(slot);
     return key;
 }
 

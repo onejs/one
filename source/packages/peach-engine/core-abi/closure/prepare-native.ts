@@ -57,9 +57,13 @@ if (operation) {
   if (!keyed) throw new Error(`${operation} requires the keyed native Skia inputs`)
   loadBuilderR2Credentials()
   requireR2Config()
-  const key = sharedArchiveKey()
+  // only a Mac can name its toolchain. elsewhere, an archive of these sources from any Mac counts.
+  const anyToolchain = operation === '--check' && ios && process.platform !== 'darwin'
+  const key = anyToolchain ? archiveKeyPrefix() : sharedArchiveKey()
   if (operation === '--check') {
-    const published = await archivePublished(key)
+    const published = anyToolchain
+      ? (await listR2Objects(key, cacheBucket)).length > 0
+      : await archivePublished(key)
     console.error(`prepare-native: ${published ? 'found' : 'missing'} ${key}`)
     process.stdout.write(published ? 'true\n' : 'false\n')
   } else {
@@ -251,6 +255,10 @@ function optionalArchiveKey() {
   return sharedArchiveKey()
 }
 
+function archiveKeyPrefix() {
+  return `builder-cache/closure-native/${target}/${basename(libraries)}-`
+}
+
 // apple archives additionally identify the compiler and sdk that built them.
 function sharedArchiveKey() {
   const darwin = process.platform === 'darwin'
@@ -276,7 +284,7 @@ function sharedArchiveKey() {
           : '',
       ].join('\n')
   const digest = createHash('sha256').update(toolchain).digest('hex').slice(0, 16)
-  return `builder-cache/closure-native/${target}/${basename(libraries)}-${digest}.tar.gz`
+  return `${archiveKeyPrefix()}${digest}.tar.gz`
 }
 
 async function fetchArchive(key: string, output: string) {

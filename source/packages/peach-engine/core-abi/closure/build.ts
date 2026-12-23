@@ -2108,13 +2108,17 @@ if (react) {
     const drawingObjects = runtimeOut ? [] : objects
     const source = join(nativePackageRoot(repo, 'react-native-skia'), 'cpp')
     const includes = [...services.flags, '-I' + source]
-    compile(
-      join(dirname(here), 'apple/PeachDrawing.mm'),
-      'native-drawing',
-      ['-fobjc-arc', ...includes],
-      undefined,
-      drawingObjects,
-    )
+    for (const [name, object] of [
+      ['PeachDrawing', 'native-drawing'],
+      ['PeachDrawingAPI', 'native-drawing-api'],
+    ])
+      compile(
+        join(dirname(here), `apple/${name}.mm`),
+        object,
+        ['-fobjc-arc', ...includes],
+        undefined,
+        drawingObjects,
+      )
     for (const name of drawingBindingSources)
       compile(
         join(source, name),
@@ -2455,6 +2459,7 @@ const nativeHostExports = new Set([
   'peach_core_drain_surface_events',
   'peach_core_set_gesture_host',
   'peach_core_negotiate_responder',
+  'peach_node_set_picture',
   'peach_keyboard_notify',
   'peach_focus_set_client',
   'peach_focus_set_native_handler',

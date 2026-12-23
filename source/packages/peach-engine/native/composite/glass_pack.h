@@ -310,9 +310,12 @@ UIKitPack packUIKit(const double* v, double x, double y, double w, double h, con
     emit({a * invX, c * invY, b * invX, d * invY, (tx - X0) * invX, (ty - Y0) * invY});
     const double* shapeStart = next;
     emit({x + hx, y + hy, hx, hy, r, px});
-    // top left, top right, bottom right, bottom left
-    const bool cornered = !grouped && !v[5] && hasDistinctCorners(v);
-    for (int i = 0; cornered && i < 4; i++) emit({std::min({v[15 + i], hx, hy})});
+    // top left, top right, bottom right, bottom left; always emit for single
+    // rounded rects so uniform and four-corner glass share one shader family.
+    const bool cornered = !grouped && !v[5];
+    const bool distinctCorners = cornered && hasDistinctCorners(v);
+    for (int i = 0; cornered && i < 4; i++)
+        emit({distinctCorners ? std::min({v[15 + i], hx, hy}) : r});
     if (v[5] && !grouped) {
         const double arrow[] = {v[6] - hx, v[7] - hy, v[8], v[9], v[10], v[11], v[12], v[13]};
         append(arrow);

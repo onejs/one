@@ -599,6 +599,9 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
         current = source.prepare(source.context, slot);
     }
 #endif
+#ifndef PEACH_STANDALONE_CORE
+    if (kind == kKindPicture) peach_image::image_cache().leaf_draw(slot);
+#endif
     if (!current) {
         if (!kClientPaintWalk) return false;
         const bool prewarm = (walk.flags & kWalkPrewarm) ||
@@ -660,12 +663,14 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                     sk_sp<SkPicture> picture;
                     double rasterDpr = 0;
                     sk_sp<SkPicture> raster;
+                    peach_node node = PEACH_NODE_NONE;
                 };
                 static std::vector<DecodedLeafPicture> decodedLeafPictures;
                 static uint64_t decodedLeafEpoch = 0;
                 static int decodedLeafKitVersion = -1;
                 peach_scene_svg_picture_record header{};
                 sk_sp<SkPicture> picture;
+                uint64_t drawnRevision = saved.revision;
 #if PEACH_LOCAL_PICTURE_CONTENTS
                 if (hasLocalContent) {
                     const auto& local = localPictureContents[slot];
@@ -695,12 +700,23 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                         picture = decodedLeafPictures[slot].picture;
                     }
                     if (!picture) {
+                        if (header.flags & PEACH_SCENE_PICTURE_ENCODED_IMAGES)
+                            peach_image::image_cache().leaf_begin(slot);
                         picture = peach_text_transport::picture(saved.bytes + sizeof header, header.bytes,
                                                                 peach_text_transport::pictureScope(slot), slot);
-                        if (!picture) return deferRecording();
+                        const peach_node node = peach_core_scene::sceneSlots().handle(slot);
                         if (slot >= static_cast<int>(decodedLeafPictures.size()))
                             decodedLeafPictures.resize(slot + 1);
-                        decodedLeafPictures[slot] = {saved.revision, picture, 0, nullptr};
+                        auto& decoded = decodedLeafPictures[slot];
+                        if (picture) {
+                            decoded = {saved.revision, picture, 0, nullptr, node};
+                        } else {
+                            // a canvas keeps its last picture while the next one's images decode
+                            deferRecording();
+                            if (!decoded.picture || decoded.node != node) return false;
+                            picture = decoded.picture;
+                            drawnRevision = decoded.revision;
+                        }
                     }
                 }
                 if (contents) {
@@ -761,7 +777,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                     if (slot >= 0) {
                         pictures[slot].contentsOnly = true;
                         pictures[slot].inlineTextRaster = drawn.get() != picture.get();
-                        pictures[slot].leafRevision = hasLocalContent ? 0 : saved.revision;
+                        pictures[slot].leafRevision = hasLocalContent ? 0 : drawnRevision;
                         pictures[slot].localContent = hasLocalContent;
                     }
                 } else {
@@ -771,7 +787,7 @@ bool drawDirectSoleClipImage(Walk& walk, SkCanvas* target, double x, double y,
                         (header.flags & PEACH_SCENE_PICTURE_TEXT) ? walk.fontGeneration : -1,
                         header.drawnNodes, 0);
                     if (slot >= 0) {
-                        pictures[slot].leafRevision = hasLocalContent ? 0 : saved.revision;
+                        pictures[slot].leafRevision = hasLocalContent ? 0 : drawnRevision;
                         pictures[slot].localContent = hasLocalContent;
                     }
                 }

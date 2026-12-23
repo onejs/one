@@ -281,6 +281,9 @@ bool owns_control_pan(int slot);
 enum PopGuard : int { kPopAllowed, kPopOutsideScreen, kPopHorizontalControl, kPopHorizontalScroll };
 PopGuard content_pop_guard(Host& host, int slot, const double* tags, size_t count);
 PopGuard content_pop_guard(Host& host, int slot, int screen);
+// ios 27 reports a touch this close to the side of the screen as an edge touch,
+// and only those pop over a horizontally scrolling view.
+inline constexpr double kScreenEdge = 5;
 
 // the scroll views a scroll runtime is bound to, in the order they bound; a
 // retired slot unbinds

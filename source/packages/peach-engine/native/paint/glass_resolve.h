@@ -103,6 +103,7 @@ namespace peach_glass_resolve {
   F(VibrancyLuma, "vibrancyLuma=rec601|rec709", 1)                                    \
   F(CapturePadding, "capturePadding", 1)                                              \
   F(BlurSigma, "blurSigma", 1)                                                        \
+  F(WideBlurSigma, "wideBlurSigma", 1)                                                \
   F(ChromaticAberration, "chromaticAberration", 1)                                    \
   F(RefractionInset, "refractionInset", 1)                                            \
   F(RefractionExponent, "refractionExponent", 1)                                      \
@@ -228,7 +229,7 @@ void writeToolbarButton(double radius, double* record, peach_paint::PaintValue* 
 void writeSheet(double* record);
 void writeRegularGlass(double radius, double* record, peach_paint::PaintValue* paintOut = nullptr);
 void writeActionSheet(double radius, double* record,
-                      peach_paint::PaintValue* paintOut = nullptr, bool permission = false);
+                      peach_paint::PaintValue* paintOut = nullptr);
 void writeToolbarCapsule(double radius, bool prominent, const double* tint, double* record,
                          peach_paint::PaintValue* paintOut = nullptr, int colorScheme = 0, bool enabled = true);
 peach_paint::PaintValue writeButtonGlass(double radius, bool prominent, bool enabled, bool uiKit,

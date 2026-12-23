@@ -168,8 +168,9 @@ bool validLayoutTransition(const uint8_t* bytes, size_t length) {
   if (!length) return true;
   if (length != sizeof(peach_scene_layout_transition_record)) return false;
   const auto transition = read<peach_scene_layout_transition_record>(bytes);
-  return transition.phase >= PEACH_LAYOUT_TRANSITION_ENTER &&
-      transition.phase <= PEACH_LAYOUT_TRANSITION_SHARED && transition.configId &&
+  const uint32_t phase = transition.phase & ~uint32_t(PEACH_LAYOUT_TRANSITION_SAMPLED);
+  return phase >= PEACH_LAYOUT_TRANSITION_ENTER &&
+      phase <= PEACH_LAYOUT_TRANSITION_SHARED && transition.configId &&
       finite(transition.from, 4) && finite(transition.to, 4) && std::isfinite(transition.startMs);
 }
 

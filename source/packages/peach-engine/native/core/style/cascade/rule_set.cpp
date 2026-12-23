@@ -291,7 +291,8 @@ std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes, AtomTabl
     sheet.fonts.push_back({family, source});
     return true;
   })) return {};
-  sheet.fontData.assign(sections[FontData].begin(), sections[FontData].end());
+  if (!sheet.fonts.empty())
+    sheet.fontData = std::make_shared<const std::vector<uint8_t>>(sections[FontData].begin(), sections[FontData].end());
 
   sheet.localAtoms.push_back(0);
   for (size_t i = 1; i < strings.size(); ++i) sheet.localAtoms.push_back(atoms.intern(strings[i]));

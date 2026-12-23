@@ -227,10 +227,13 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
           // xcode copies the reference's spelling even when the disk lookup folded case.
           let folder: string | undefined
           const members = filesUnder(file)
-          // xcode also reads an untyped reference to a plain directory as a folder (tuist writes these).
-          const untypedFolder =
-            !type && !BUNDLE_DIR.test(root) && members.some((inner) => inner !== root)
-          if (untypedFolder || FOLDER_REFERENCE.test(type) || COMPILED_MODEL.test(root)) {
+          // xcode also copies a plain directory whole when its reference has no type (tuist
+          // writes these) or the bare `wrapper` it gives a directory with an unknown extension.
+          const plainFolder =
+            (!type || type === 'wrapper') &&
+            !BUNDLE_DIR.test(root) &&
+            members.some((inner) => inner !== root)
+          if (plainFolder || FOLDER_REFERENCE.test(type) || COMPILED_MODEL.test(root)) {
             const name = root.split(/[\\/]/).pop()
             const declared = isDict(ref)
               ? str(ref.path)?.split(/[\\/]/).filter(Boolean).pop()

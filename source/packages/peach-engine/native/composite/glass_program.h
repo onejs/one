@@ -185,17 +185,18 @@ class GlassProgram {
     }
 
     // what a backdrop's pyramids hold goes with it
-    void release(GlassBackdrop& backdrop) {
-        for (GlassBackdrop::Pyramid& pyramid : backdrop.pyramids) releasePyramid(pyramid);
+    void release(GlassBackdrop& backdrop, bool destroy = false) {
+        for (GlassBackdrop::Pyramid& pyramid : backdrop.pyramids) releasePyramid(pyramid, destroy);
         backdrop.pyramids.clear();
     }
 
     // releases cached SDF fields, field pool textures, and scratch copies on memory pressure or resize
-    void trim() {
+    void trim(bool destroy = false) {
         fields_.clear();
         for (PooledField& entry : fieldPool_) {
             forgetBindGroups(entry.view);
             procs_.textureViewRelease(entry.view);
+            if (destroy && entry.texture) procs_.textureDestroy(entry.texture);
             procs_.textureRelease(entry.texture);
         }
         fieldPool_.clear();
@@ -205,6 +206,7 @@ class GlassProgram {
             scratchView_ = nullptr;
         }
         if (scratch_) {
+            if (destroy) procs_.textureDestroy(scratch_);
             procs_.textureRelease(scratch_);
             scratch_ = nullptr;
         }
@@ -215,6 +217,7 @@ class GlassProgram {
             boxView_ = nullptr;
         }
         if (box_) {
+            if (destroy) procs_.textureDestroy(box_);
             procs_.textureRelease(box_);
             box_ = nullptr;
         }
@@ -226,11 +229,46 @@ class GlassProgram {
         return source(effect, shape).layout;
     }
 
+    // the pyramid's capture factor and required depth for `glass`, without encoding
+    bool backdropSpec(const GlassDraw& glass, double& factor, int& depth) {
+        using namespace peach_glass_input;
+        const double* in = glass.in;
+        if (in[kInShapeArrow] != 0) return false;
+        const int w0 = static_cast<int>(in[kInLevel0Size]);
+        const int h0 = static_cast<int>(in[kInLevel0Size + 1]);
+        if (w0 <= 0 || h0 <= 0) return false;
+        const GlassShape shape = in[kInGrouped] != 0 ? GlassShape::kGroup : GlassShape::kSingle;
+        const int expand = shape == GlassShape::kSingle && !in[kInShapeCorners] ? 4 : 0;
+        int counts[5];
+        int total = 0;
+        for (int i = 0; i < 5; i++) total += counts[i] = static_cast<int>(in[kInCounts + i]);
+        const int outerCount = static_cast<int>(in[kInOuterCount]);
+        const int glowCount = static_cast<int>(in[kInGlowCount]);
+        if (total + outerCount + (glowCount ? glowCount + 18 : 0) > kInGlowCount - kInValues) return false;
+        const UniformLayout& material = layout(GlassEffect::kMaterial, shape);
+        constexpr int kHead = kMaxLevels * 4 + 1;
+        if (counts[0] + kHead + expand != material.floats) return false;
+        const double* values = in + kInValues;
+        const int cornersOffset = expand ? material.offsetOf("cornerRadii") - kHead : -1;
+        const int radiusOffset = expand ? material.offsetOf("radius") - kHead : -1;
+        const auto parameter = [&](const char* name, int component = 0) {
+            const int idx = material.offsetOf(name) + component - kHead;
+            if (!expand) return static_cast<double>(static_cast<float>(values[idx]));
+            if (idx < cornersOffset) return static_cast<double>(static_cast<float>(values[idx]));
+            if (idx < cornersOffset + 4) return static_cast<double>(static_cast<float>(values[radiusOffset]));
+            return static_cast<double>(static_cast<float>(values[idx - 4]));
+        };
+        factor = in[kInCapture + 2];
+        depth = sampledDepthFor(materialRadiusBound(parameter));
+        return factor > 0;
+    }
+
     // encodes `glass` over what `target` (width by height, the program's target format, usable as
     // a copy source) already holds, reading `backdrop`, which it brings current first. false for
     // an input this program does not draw: a popover arrow
     bool encode(WGPUCommandEncoder encoder, WGPUTexture target, WGPUTextureView targetView,
-                uint32_t width, uint32_t height, const GlassDraw& glass, GlassBackdrop& backdrop) {
+                uint32_t width, uint32_t height, const GlassDraw& glass, GlassBackdrop& backdrop,
+                int minDepth = 0) {
         using namespace peach_glass_input;
         const double* in = glass.in;
         if (in[kInShapeArrow] != 0 || !backdrop.view) return false;
@@ -277,30 +315,10 @@ class GlassProgram {
                 field = sampledField(in, parameter);
                 if (!field) break;
             }
-            const double blurRadius = parameter("blurRadius");
-            const double d0 = parameter("blurDist", 0), d1 = parameter("blurDist", 1);
-            const double d2 = parameter("blurDist", 2), d3 = parameter("blurDist", 3);
-            double radiusBound = 0;
-            if (d0 <= d1 && d1 <= d2 && d2 <= d3) {
-                double cur = parameter("blurAlpha", 0);
-                radiusBound = std::max(0.0, cur * blurRadius);
-                const double dists[4] = {d0, d1, d2, d3};
-                for (int i = 0; i < 3; i++) {
-                    if (dists[i + 1] != dists[i]) {
-                        cur -= parameter("blurAlpha", i + 1);
-                        radiusBound = std::max(radiusBound, cur * blurRadius);
-                    }
-                }
-            } else {
-                double alphaMagnitude = 0;
-                for (int i = 0; i < 4; i++) alphaMagnitude += std::fabs(parameter("blurAlpha", i));
-                radiusBound = alphaMagnitude * std::fabs(blurRadius);
-            }
-            if (parameter("fillOn") > 0) radiusBound = std::max(radiusBound, parameter("fill"));
-            if (parameter("bleedMix", 2) != 0) radiusBound = std::max(radiusBound, parameter("bleed", 2));
+            const double radiusBound = materialRadiusBound(parameter);
             const double* capture = in + kInCapture;
-            const GlassBackdrop::Pyramid* pyramid =
-                    current(backdrop, capture[2], capture[3], sampledDepthFor(radiusBound));
+            const GlassBackdrop::Pyramid* pyramid = current(
+                    backdrop, capture[2], capture[3], std::max(sampledDepthFor(radiusBound), minDepth));
 
             // the lod clamp of the glass's own capture, whose chain halves to a texel, and its
             // uv over the shared pyramid's padded level0
@@ -524,6 +542,32 @@ class GlassProgram {
  private:
     // uniform blocks per buffer; a frame takes as many buffers as its glasses need
     static constexpr int kChunkBlocks = 48;
+
+    template <class Parameter>
+    static double materialRadiusBound(const Parameter& parameter) {
+        const double blurRadius = parameter("blurRadius");
+        const double d0 = parameter("blurDist", 0), d1 = parameter("blurDist", 1);
+        const double d2 = parameter("blurDist", 2), d3 = parameter("blurDist", 3);
+        double radiusBound = 0;
+        if (d0 <= d1 && d1 <= d2 && d2 <= d3) {
+            double cur = parameter("blurAlpha", 0);
+            radiusBound = std::max(0.0, cur * blurRadius);
+            const double dists[4] = {d0, d1, d2, d3};
+            for (int i = 0; i < 3; i++) {
+                if (dists[i + 1] != dists[i]) {
+                    cur -= parameter("blurAlpha", i + 1);
+                    radiusBound = std::max(radiusBound, cur * blurRadius);
+                }
+            }
+        } else {
+            double alphaMagnitude = 0;
+            for (int i = 0; i < 4; i++) alphaMagnitude += std::fabs(parameter("blurAlpha", i));
+            radiusBound = alphaMagnitude * std::fabs(blurRadius);
+        }
+        if (parameter("fillOn") > 0) radiusBound = std::max(radiusBound, parameter("fill"));
+        if (parameter("bleedMix", 2) != 0) radiusBound = std::max(radiusBound, parameter("bleed", 2));
+        return radiusBound;
+    }
 
     enum class Blend { kReplace, kSourceOver };
 
@@ -1075,16 +1119,25 @@ class GlassProgram {
         return &p;
     }
 
-    void releasePyramid(GlassBackdrop::Pyramid& p) {
+    void releasePyramid(GlassBackdrop::Pyramid& p, bool destroy = false) {
         forgetBindGroups(p.level0View);
         forgetBindGroups(p.atlasView);
         for (WGPUTextureView view : p.levelViews) forgetBindGroups(view);
         if (p.level0View) procs_.textureViewRelease(p.level0View);
         if (p.atlasView) procs_.textureViewRelease(p.atlasView);
         for (WGPUTextureView view : p.levelViews) procs_.textureViewRelease(view);
-        if (p.level0) procs_.textureRelease(p.level0);
-        if (p.atlas) procs_.textureRelease(p.atlas);
-        for (WGPUTexture level : p.levels) procs_.textureRelease(level);
+        if (p.level0) {
+            if (destroy) procs_.textureDestroy(p.level0);
+            procs_.textureRelease(p.level0);
+        }
+        if (p.atlas) {
+            if (destroy) procs_.textureDestroy(p.atlas);
+            procs_.textureRelease(p.atlas);
+        }
+        for (WGPUTexture level : p.levels) {
+            if (destroy) procs_.textureDestroy(level);
+            procs_.textureRelease(level);
+        }
         p.level0View = p.atlasView = nullptr;
         p.level0 = p.atlas = nullptr;
         p.levelViews.clear();

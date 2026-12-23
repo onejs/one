@@ -73,6 +73,8 @@ export function readNativeAppIconArtwork(
   }
 }
 
+export const homeIconImageName = (appIconName: string) => `${appIconName}60x60`
+
 // only target-member resources can become installed icon artwork. names belong
 // to the compiled plist, while catalog and loose-file references belong to its resources.
 export function resolveNativeAppIconArtwork(

@@ -252,10 +252,11 @@ int cached_held_entry(const peach_image::HeldImage* held, const std::string& key
   return entry && cache().entry_image(entry) == held->image ? entry : 0;
 }
 
-void clear_held_image(int id, int slot) {
+// a live channel can go quiet and resume without a paint to bind its readers again.
+void clear_held_image(int id, int slot, const std::string& waitingKey = {}) {
   if (cache().held_image(id) && slot >= 0) peach_scene_drop_leaf(slot);
   cache().set_held_image(id, nullptr);
-  cache().node_hold(id, "", false, false);
+  cache().node_hold(id, waitingKey, false, false);
 }
 
 void flush_detached_images() {
@@ -1630,10 +1631,7 @@ EMSCRIPTEN_KEEPALIVE double peach_image_live_frame(int op, const uint8_t* channe
     device_frames.erase(found);
     for (const int id : cache().holders(uri)) {
       const int holderSlot = cache_node_slot(id);
-      if (cache().node_key(id) == uri) {
-        if (holderSlot >= 0) clear_held_image(id, holderSlot);
-        else cache().set_held_image(id, nullptr);
-      }
+      if (cache().node_key(id) == uri) clear_held_image(id, holderSlot, uri);
       if (holderSlot >= 0) {
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
         peach_image_invalidate_retained(holderSlot);
@@ -1994,10 +1992,7 @@ bool publishNativeLiveImage(std::string_view channel, SkImage* image,
     }
     for (const int id : cache().holders(uri)) {
       const int slot = cache_node_slot(id);
-      if (cache().node_key(id) == uri) {
-        if (slot >= 0) clear_held_image(id, slot);
-        else cache().set_held_image(id, nullptr);
-      }
+      if (cache().node_key(id) == uri) clear_held_image(id, slot, uri);
       if (slot >= 0) {
         peach_scene_dirty(slot, 1, 0);
         if (damage) damage(context, slot);

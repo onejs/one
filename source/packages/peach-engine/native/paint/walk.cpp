@@ -1,4 +1,5 @@
 #include "walk_internal.h"
+#include "../image/image_cache.h"
 #include "src/core/SkResourceCache.h"
 
 #include <tuple>
@@ -1872,6 +1873,14 @@ bool flattenGroup(Walk& walk, int slot, double parentX, double parentY, double p
 
 
 
+// canvas chrome with a screen size rests on whole device pixels, so its lines and
+// type stay sharp. while the camera moves it follows the board exactly.
+bool restsOnPixels(const Walk& walk, const SkMatrix& total) {
+    return !cameraMotion && !walk.retaining &&
+           !(walk.flags & (kWalkAppMotion | kWalkRecording)) && total.isScaleTranslate() &&
+           total.getScaleX() > 0 && total.getScaleY() > 0;
+}
+
 [[clang::noinline]] void drawCanvasOutline(Walk& walk, SkCanvas* canvas, int slot, double x, double y, double w,
                        double h, const double* radii, double alphaScale) {
     const auto& cprops = peach_paint::canvasProps(slot);
@@ -1891,6 +1900,16 @@ bool flattenGroup(Walk& walk, int slot, double parentX, double parentY, double p
         r = radiusPx / zoom;
         if (cprops.outlineMaxRadius >= 0)
             r = std::min(r, static_cast<double>(cprops.outlineMaxRadius));
+        if (restsOnPixels(walk, total)) {
+            const double sx = total.getScaleX(), sy = total.getScaleY();
+            const double tx = total.getTranslateX(), ty = total.getTranslateY();
+            const double right = (std::round((x + w) * sx + tx) - tx) / sx;
+            const double bottom = (std::round((y + h) * sy + ty) - ty) / sy;
+            x = (std::round(x * sx + tx) - tx) / sx;
+            y = (std::round(y * sy + ty) - ty) / sy;
+            w = right - x;
+            h = bottom - y;
+        }
     }
     const double half = bw / 2;
     const double rw = std::max(0.0, w - bw);
@@ -2086,6 +2105,17 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     // a host's replay and its bookkeeping stay live every frame
     if (host) walk.unrecorded++;
     const double childPathGen = std::max(pathGen, d[kSelfGen]);
+    // glass in a fading or isolated group reads that group over what is beneath it
+    struct GroupGlass {
+        std::optional<peach_glass::GlassPrograms::GlassLayers> outer;
+        void enter(SkCanvas* canvas, bool seeded) {
+            auto left = glassPrograms.enterLayer(canvas, seeded);
+            if (!outer) outer = std::move(left);
+        }
+        ~GroupGlass() {
+            if (outer) glassPrograms.leaveLayer(std::move(*outer));
+        }
+    } groupGlass;
     const auto openOpacityLayer = [&](double x, double y, double w, double h, bool transform = false) {
         double bounds[4];
         const int bounded = layerBounds(walk, slot, x, y, w, h, transform, bounds);
@@ -2105,6 +2135,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
                 seeded ? SkCanvas::kInitWithPrevious_SaveLayerFlag |
                                         peach_uikit_glass::backdropF16Flag(canvas)
                               : 0));
+        if (seeded) groupGlass.enter(canvas, true);
     };
     double x, y, w, h;
     // an empty box can paint an outline, cast a spread shadow, or contain unclipped paint
@@ -2307,7 +2338,21 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     };
     if (backdropOpacity) openOpacityLayer(x, y, w, h, transformed);
     double matrix[9];
-    if (transformed && !projectDepth) paintMatrix(slot, x, y, matrix);
+    if (transformed && !projectDepth) {
+        paintMatrix(slot, x, y, matrix);
+        const auto& caption = peach_paint::canvasProps(slot);
+        if (caption.captionLift > 0 && caption.labelWidth < 0) {
+            const SkMatrix total = canvas->getTotalMatrix();
+            if (restsOnPixels(walk, total)) {
+                const double left = (matrix[0] * x + matrix[1] * y + matrix[2]) *
+                                            total.getScaleX() + total.getTranslateX();
+                const double top = (matrix[3] * x + matrix[4] * y + matrix[5]) *
+                                           total.getScaleY() + total.getTranslateY();
+                matrix[2] += (std::round(left) - left) / total.getScaleX();
+                matrix[5] += (std::round(top) - top) / total.getScaleY();
+            }
+        }
+    }
     const auto concatTransform = [&] {
         if (projectDepth) {
             canvas->concat(depthTransform(depthMatrix, x, y));
@@ -2415,6 +2460,10 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
                 ? SkCanvas::kF16ColorType : 0;
             canvas->saveLayer(SkCanvas::SaveLayerRec((bounded & 1) ? &rect : nullptr, &paint,
                                                      nullptr, space.get(), flags));
+            // a portal's scrim stays out of its own glass
+            if (explicitBlendLayer && !(ints(slot)[kFlags] & kPortalView) &&
+                (pureIsolation || glassPrograms.inLayer()))
+                groupGlass.enter(canvas, false);
             // a stacking context isolates blending without starting a backdrop root.
             if (parentDevice) {
                 auto* layer = SkCanvasPriv::TopDevice(canvas);
@@ -5110,7 +5159,8 @@ void walkMasked(Walk& walk, int slot, double x, double y, double w, double h, do
     const int flags = walk.flags;
     walk.flags |= ((paintBits & kPaintViewMask) ? kWalkMaskedContent : 0) |
                   (seeded ? kWalkBackdropSeeded : 0);
-    auto outerLayer = seeded ? glassPrograms.enterLayer(canvas) : nullptr;
+    auto outerLayer = seeded ? glassPrograms.enterLayer(canvas)
+                             : peach_glass::GlassPrograms::GlassLayers{};
     peach_wireframe::Scope masked(1, kClientPaintWalk);
     for (size_t index = base; index < end; index++) {
         const int child = order[index];
@@ -7026,6 +7076,9 @@ void retirePaintAdmissionBatch(bool begin) {
 }
 void retirePaintAdmission(int slot) {
     dropPaintAdmission(slot);
+#ifndef PEACH_STANDALONE_CORE
+    peach_image::image_cache().leaf_release(slot);
+#endif
     if (slot < 0 || !g_retirePaintExtras) return;
     peach_backdrop_membership(slot, true);
     peach_activity_indicator::retirePaint(slot);

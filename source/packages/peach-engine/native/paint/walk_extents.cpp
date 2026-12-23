@@ -223,6 +223,23 @@ bool svgShapesExtent(InkExtent& extent, int parent, const std::array<double, 6>&
     return true;
 }
 
+// a node drawn from its recorded picture: its box says nothing about where that draws
+bool recordedPicture(int slot) {
+#if PEACH_LOCAL_PICTURE_CONTENTS
+    if (slot >= 0 && slot < static_cast<int>(localPictureContents.size()) &&
+        localPictureContents[slot].picture) return true;
+#endif
+    const auto saved = peach_leaf_record::read(slot);
+    if (saved.type != PEACH_SCENE_SVG_PICTURE || saved.length < sizeof(peach_scene_svg_picture_record)) return false;
+    peach_scene_svg_picture_record header;
+    std::memcpy(&header, saved.bytes, sizeof header);
+#ifndef PEACH_STANDALONE_CORE
+    if (peach_core_scene::sceneController(slot) || peach_core_scene::sceneReplayed(slot) ||
+        peach_uikit::ownsNode(peach_core_scene::sceneSlots().handle(slot))) return true;
+#endif
+    return header.contentsOnly;
+}
+
 bool pictureExtent(InkExtent& extent, int slot, double w, double h) {
     using namespace peach_paint;
 #if PEACH_LOCAL_PICTURE_CONTENTS
@@ -234,26 +251,19 @@ bool pictureExtent(InkExtent& extent, int slot, double w, double h) {
         return true;
     }
 #endif
-    const auto saved = peach_leaf_record::read(slot);
-    if (saved.type == PEACH_SCENE_SVG_PICTURE && saved.length >= sizeof(peach_scene_svg_picture_record)) {
+    if (recordedPicture(slot)) {
+        const auto saved = peach_leaf_record::read(slot);
         peach_scene_svg_picture_record header;
         std::memcpy(&header, saved.bytes, sizeof header);
-        bool recorded = header.contentsOnly;
-#ifndef PEACH_STANDALONE_CORE
-        recorded |= peach_core_scene::sceneController(slot) || peach_core_scene::sceneReplayed(slot) ||
-                    peach_uikit::ownsNode(peach_core_scene::sceneSlots().handle(slot));
-#endif
-        if (recorded) {
-            if (header.bytes > saved.length - sizeof header) return false;
-            // recorded svg roots carry their drawing without the source shape nodes.
-            SkMemoryStream stream(saved.bytes + sizeof header, header.bytes);
-            SkPictInfo info;
-            if (!SkPicture_StreamIsSKP(&stream, &info) || !info.fCullRect.isFinite()) return false;
-            const auto bounds = picturePaintBounds(slot, info.fCullRect, w, h);
-            if (!bounds.isEmpty())
-                extent.join({true, bounds.left(), bounds.top(), bounds.right(), bounds.bottom()});
-            return true;
-        }
+        if (header.bytes > saved.length - sizeof header) return false;
+        // recorded svg roots carry their drawing without the source shape nodes.
+        SkMemoryStream stream(saved.bytes + sizeof header, header.bytes);
+        SkPictInfo info;
+        if (!SkPicture_StreamIsSKP(&stream, &info) || !info.fCullRect.isFinite()) return false;
+        const auto bounds = picturePaintBounds(slot, info.fCullRect, w, h);
+        if (!bounds.isEmpty())
+            extent.join({true, bounds.left(), bounds.top(), bounds.right(), bounds.bottom()});
+        return true;
     }
     const auto& props = nodeProps(slot);
     const auto viewport = svgViewport(props,w,h);
@@ -1076,6 +1086,17 @@ PaintExtent subtreePaintExtent(int slot, double version, bool android, double an
     PaintExtent extent{!(flags & (kPaintEscapes | kStickyHeader)) &&
                        !(android && (flags & kElevationShadow)), 0, 0,
                        d[kWidth], d[kHeight]};
+    if (extent.finite && recordedPicture(slot)) {
+        InkExtent ink;
+        if (!pictureExtent(ink, slot, d[kWidth], d[kHeight])) {
+            extent.finite = false;
+        } else if (ink.left <= ink.right) {
+            extent.left = jsMin(extent.left, ink.left);
+            extent.top = jsMin(extent.top, ink.top);
+            extent.right = jsMax(extent.right, ink.right);
+            extent.bottom = jsMax(extent.bottom, ink.bottom);
+        }
+    }
     if (extent.finite && !(flags & kExtentClip)) {
         const double childAncestors = std::max(ancestors, d[kSelfGen]);
         for (int child = ints(slot)[kFirstChild]; child >= 0;

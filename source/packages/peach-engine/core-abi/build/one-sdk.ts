@@ -108,6 +108,25 @@ export async function oneSdkInputs(
   }
 }
 
+// the one/ios frameworks a One release ships
+export const iosSdkFrameworks = [
+  'AppTrackingTransparency',
+  'Contacts',
+  'CoreFoundation',
+  'CoreGraphics',
+  'CoreText',
+  'DeviceCheck',
+  'Dispatch',
+  'EventKit',
+  'Foundation',
+  'LocalAuthentication',
+  'Network',
+  'PDFKit',
+  'UIKit',
+  'UniformTypeIdentifiers',
+  'WebKit',
+]
+
 export async function oneSdkControlsInputs(
   frameworks: string[],
   selection: SdkLinkSelection | undefined,

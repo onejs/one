@@ -1,5 +1,7 @@
 ## What's changed
 
-- No user-facing changes.
+### Performance
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.20.0...v3.20.1
+- Build one window of rows when a VirtualList filter is cleared
+
+**Full changelog**: https://github.com/onejs/one/compare/v3.20.1...v3.20.2

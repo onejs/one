@@ -262,41 +262,68 @@ static bool drawsDirectlyOnGpu(const Walk& walk, const RetainedPaint& record) {
            !((bits | leaf[kPaintBits]) & ~plain);
 }
 
+static void measureCullBounds(RetainedPaint& record) {
+    const int slot = record.slot;
+    const double* sd = doubles(slot);
+    record.hasCullBounds = false;
+    record.cullRevision = peach_paint::retainedSubtreeRevision(slot);
+    if (record.moved || (ints(slot)[kFlags] & (kPresentedBox | kStickyHeader | kTransform |
+                                               kTransformStyle | kHoistHost)) ||
+        subtreeHasHost(slot))
+        return;
+    const InkExtent ext = computePaintExtent(slot, record.cullX, record.cullY, sd[kWidth],
+                                             sd[kHeight], false, true, false);
+    if (!ext.known || ext.keep || ext.positionDependent || ext.left > ext.right ||
+        ext.top > ext.bottom)
+        return;
+    record.cullBounds = SkRect::MakeLTRB(
+            static_cast<float>(ext.left), static_cast<float>(ext.top),
+            static_cast<float>(ext.right), static_cast<float>(ext.bottom));
+    record.hasCullBounds = record.cullBounds.isFinite();
+}
+
+static bool cullBoundsCurrent(const Walk& walk, RetainedPaint& record) {
+    if (walk.retaining || !record.live || !record.hasProgram() || scrollRaster ||
+        (walk.flags & (kWalkPrewarm | kWalkRecording | kWalkNoViewportCull)) ||
+        ints(record.slot)[kTag] != record.key[0] ||
+        doubles(record.slot)[kBoundsGen] != record.cullBoundsGen)
+        return false;
+    if (peach_paint::retainedSubtreeRevision(record.slot) != record.cullRevision)
+        measureCullBounds(record);
+    return record.hasCullBounds;
+}
+
 void drawRetained(Walk& walk, SkCanvas* canvas, RetainedPaint& record, bool account,
                   double dx, double dy, double dtx, double dty) {
-    if (!walk.retaining && record.hasProgram() && record.hasCullBounds && !scrollRaster &&
-        !(walk.flags & (kWalkPrewarm | kWalkRecording | kWalkNoViewportCull))) {
-        const double* sd = doubles(record.slot);
-        if (ints(record.slot)[kTag] == record.key[0] && sd[kBoundsGen] == record.cullBoundsGen) {
-            const SkMatrix matrix = canvas->getTotalMatrix();
-            const SkIRect device = walk.scissored
-                                           ? SkIRect::MakeSize(canvas->getBaseLayerSize())
-                                           : canvas->getDeviceClipBounds();
-            const int margin = std::max(1, static_cast<int>(std::ceil(walk.dpr)));
-            SkRect local;
-            bool inverted = false;
-            if (matrix.isScaleTranslate() && matrix.getScaleX() > 0 && matrix.getScaleY() > 0) {
-                const float invSx = 1.0f / matrix.getScaleX();
-                const float invSy = 1.0f / matrix.getScaleY();
-                const float tx = matrix.getTranslateX();
-                const float ty = matrix.getTranslateY();
-                local = SkRect::MakeLTRB(
-                        (device.left() - margin - tx) * invSx, (device.top() - margin - ty) * invSy,
-                        (device.right() + margin - tx) * invSx, (device.bottom() + margin - ty) * invSy);
-                inverted = true;
-            } else if (SkMatrix inverse; !matrix.hasPerspective() && matrix.invert(&inverse)) {
-                local = inverse.mapRect(SkRect::Make(device.makeOutset(margin, margin)));
-                inverted = true;
-            }
-            if (inverted) {
-                const float ox = static_cast<float>(dx), oy = static_cast<float>(dy);
-                if (record.cullBounds.right() + ox <= local.left() ||
-                    record.cullBounds.left() + ox >= local.right() ||
-                    record.cullBounds.bottom() + oy <= local.top() ||
-                    record.cullBounds.top() + oy >= local.bottom()) {
-                    walk.unrecorded++;
-                    return;
-                }
+    if (cullBoundsCurrent(walk, record)) {
+        const SkMatrix matrix = canvas->getTotalMatrix();
+        const SkIRect device = walk.scissored
+                                       ? SkIRect::MakeSize(canvas->getBaseLayerSize())
+                                       : canvas->getDeviceClipBounds();
+        const int margin = std::max(1, static_cast<int>(std::ceil(walk.dpr)));
+        SkRect local;
+        bool inverted = false;
+        if (matrix.isScaleTranslate() && matrix.getScaleX() > 0 && matrix.getScaleY() > 0) {
+            const float invSx = 1.0f / matrix.getScaleX();
+            const float invSy = 1.0f / matrix.getScaleY();
+            const float tx = matrix.getTranslateX();
+            const float ty = matrix.getTranslateY();
+            local = SkRect::MakeLTRB(
+                    (device.left() - margin - tx) * invSx, (device.top() - margin - ty) * invSy,
+                    (device.right() + margin - tx) * invSx, (device.bottom() + margin - ty) * invSy);
+            inverted = true;
+        } else if (SkMatrix inverse; !matrix.hasPerspective() && matrix.invert(&inverse)) {
+            local = inverse.mapRect(SkRect::Make(device.makeOutset(margin, margin)));
+            inverted = true;
+        }
+        if (inverted) {
+            const float ox = static_cast<float>(dx), oy = static_cast<float>(dy);
+            if (record.cullBounds.right() + ox <= local.left() ||
+                record.cullBounds.left() + ox >= local.right() ||
+                record.cullBounds.bottom() + oy <= local.top() ||
+                record.cullBounds.top() + oy >= local.bottom()) {
+                walk.unrecorded++;
+                return;
             }
         }
     }
@@ -432,20 +459,16 @@ public:
         if (!retainedWalk) return false;
         Walk& walk = *retainedWalk;
         RetainedPaint& record = *fRecord;
-        if (!walk.retaining && record.hasProgram() && record.hasCullBounds && !scrollRaster &&
-            !(walk.flags & (kWalkPrewarm | kWalkRecording | kWalkNoViewportCull))) {
-            const double* sd = doubles(record.slot);
-            if (ints(record.slot)[kTag] == record.key[0] && sd[kBoundsGen] == record.cullBoundsGen) {
-                SkRect local1, localDpr;
-                if (pc.localCullBounds(target, walk.scissored, walk.dpr, local1, localDpr)) {
-                    const float ox = static_cast<float>(fDx), oy = static_cast<float>(fDy);
-                    if (record.cullBounds.right() + ox <= localDpr.left() ||
-                        record.cullBounds.left() + ox >= localDpr.right() ||
-                        record.cullBounds.bottom() + oy <= localDpr.top() ||
-                        record.cullBounds.top() + oy >= localDpr.bottom()) {
-                        walk.unrecorded++;
-                        return true;
-                    }
+        if (cullBoundsCurrent(walk, record)) {
+            SkRect local1, localDpr;
+            if (pc.localCullBounds(target, walk.scissored, walk.dpr, local1, localDpr)) {
+                const float ox = static_cast<float>(fDx), oy = static_cast<float>(fDy);
+                if (record.cullBounds.right() + ox <= localDpr.left() ||
+                    record.cullBounds.left() + ox >= localDpr.right() ||
+                    record.cullBounds.bottom() + oy <= localDpr.top() ||
+                    record.cullBounds.top() + oy >= localDpr.bottom()) {
+                    walk.unrecorded++;
+                    return true;
                 }
             }
         }
@@ -1086,6 +1109,10 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
             if (!rd->fRecord) return false;
             const RetainedPaint& rec = *rd->fRecord;
             if (rec.slot < 0 || ints(rec.slot)[kTag] != rec.key[0]) return false;
+            // fDx is the shift since the record compiled, so its parent's origin then
+            // places it on the board
+            const double originX = ox + rd->fDx + rec.key[7];
+            const double originY = oy + rd->fDy + rec.key[8];
             auto clippedOverlay = [&]() -> bool {
                 const int rFlags = ints(rec.slot)[kFlags];
                 if ((rFlags & kOverflowClip) != 0 &&
@@ -1093,12 +1120,11 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
                                 kPortalView | kSourceLayerProjection)) &&
                     !(ints(rec.slot)[kPaintBits] & kPaintShadow)) {
                     const double* rdD = doubles(rec.slot);
-                    const auto p = peach_paint::projectedPlacement(rec.slot);
                     const double bw = rdD[kWidth], bh = rdD[kHeight];
                     if (bw > 0 && bh > 0) {
                         const SkRect b = SkRect::MakeXYWH(
-                                static_cast<float>(ox + rd->fDx + p.x + rdD[kX]),
-                                static_cast<float>(oy + rd->fDy + p.y + rdD[kY]),
+                                static_cast<float>(originX + rdD[kX]),
+                                static_cast<float>(originY + rdD[kY]),
                                 static_cast<float>(bw), static_cast<float>(bh));
                         if (b.isFinite() && !b.isEmpty()) {
                             out.bounds = b;
@@ -1199,9 +1225,8 @@ bool inspectOverviewDrawable(Walk& walk, peach_recorded::WalkDrawable* drawable,
             }
             {
                 const double* rdD = doubles(rec.slot);
-                const auto p = peach_paint::projectedPlacement(rec.slot);
                 const InkExtent ext = paintExtent(
-                        rec.slot, ox + rd->fDx + p.x + rdD[kX], oy + rd->fDy + p.y + rdD[kY],
+                        rec.slot, originX + rdD[kX], originY + rdD[kY],
                         rdD[kWidth], rdD[kHeight], false, true);
                 if (ext.known && !ext.keep && std::isfinite(ext.left) && std::isfinite(ext.top) &&
                     std::isfinite(ext.right) && std::isfinite(ext.bottom)) {
@@ -2736,26 +2761,10 @@ std::shared_ptr<RetainedPaint> retainPaint(Walk& walk, int slot, double parentX,
             record->program = directCapture->finishAsDrawable();
         }
         record->bounds = SkRect::MakeLTRB(-1e6f, -1e6f, 1e6f, 1e6f);
-        const int slotFlags = ints(slot)[kFlags];
-        if (!record->moved &&
-            !(slotFlags & (kPresentedBox | kStickyHeader | kTransform | kTransformStyle | kHoistHost)) &&
-            !subtreeHasHost(slot)) {
-            const double* sd = doubles(slot);
-            const InkExtent ext = computePaintExtent(
-                    slot, parentX + sd[kX], parentY + sd[kY], sd[kWidth], sd[kHeight],
-                    false, true, false);
-            if (ext.known && !ext.keep && !ext.positionDependent &&
-                ext.left <= ext.right && ext.top <= ext.bottom) {
-                const SkRect bounds = SkRect::MakeLTRB(
-                        static_cast<float>(ext.left), static_cast<float>(ext.top),
-                        static_cast<float>(ext.right), static_cast<float>(ext.bottom));
-                if (bounds.isFinite()) {
-                    record->hasCullBounds = true;
-                    record->cullBounds = bounds;
-                    record->cullBoundsGen = sd[kBoundsGen];
-                }
-            }
-        }
+        record->cullX = parentX + doubles(slot)[kX];
+        record->cullY = parentY + doubles(slot)[kY];
+        record->cullBoundsGen = doubles(slot)[kBoundsGen];
+        measureCullBounds(*record);
     } else {
         if (!directCapture->materialized && directCapture->drawables.empty()) {
             record->bounds = SkRect::MakeEmpty();

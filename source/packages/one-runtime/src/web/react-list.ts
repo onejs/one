@@ -54,7 +54,6 @@ type Model<T> = {
   length: number
   numeric: boolean
   keys?: string[]
-  identities?: Map<string, number>
   positions?: Map<string, number>
   next: number
   props: {
@@ -216,7 +215,6 @@ function listModel<T>(
     return sameProps(previous)
   }
   const positions = new Map<string, number>(),
-    identities = previous ? new Map<string, number>() : undefined,
     ids = new Uint32Array(keys.length)
   let prevNumericSet: Set<number> | undefined
   if (previous?.numeric) {
@@ -227,24 +225,17 @@ function listModel<T>(
   let next = previous?.next ?? keys.length
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i]!
-    if (positions.has(key)) throw new Error(`duplicate list key ${key}`)
     positions.set(key, i)
-    let id = i + 1
-    if (identities) {
-      if (prevNumericSet) {
-        const num = parseCanonicalUint(key)
-        id = num >= 0 && prevNumericSet.has(num + 1) ? num + 1 : ++next
-      } else {
-        const p = previous!.identities?.get(key)
-        id =
-          p ??
-          (previous!.identities || !previous!.positions!.has(key)
-            ? ++next
-            : previous!.positions!.get(key)! + 1)
-      }
-      identities.set(key, id)
+    if (positions.size === i) throw new Error(`duplicate list key ${key}`)
+    if (!previous) {
+      ids[i] = i + 1
+    } else if (prevNumericSet) {
+      const num = parseCanonicalUint(key)
+      ids[i] = num >= 0 && prevNumericSet.has(num + 1) ? num + 1 : ++next
+    } else {
+      const at = previous.positions!.get(key)
+      ids[i] = at === undefined ? ++next : previous.props.keys[at]!
     }
-    ids[i] = id
   }
   return {
     data,
@@ -252,7 +243,6 @@ function listModel<T>(
     length: keys.length,
     numeric: false,
     keys,
-    identities,
     positions,
     next,
     props: { keys: ids, estimate, lead, followEnd },
@@ -619,18 +609,22 @@ function ListWindow<T>({
     // the core anchors on the row at the viewport's edge when the update lands, up
     // to a window from the last published one; rows inserted after a kept row
     // there, or before the first row of a reader at the start, come on screen with it.
+    // a cleared filter opens a gap after most kept rows, so fill the nearest up to a window.
     const head =
       reach === 0 && prevLen ? positions.get(mountedKeyAt(mounted, 0)!) : undefined
     if (head !== undefined)
       for (let index = Math.max(0, head - span); index < head; index++)
         remapped.add(index)
-    for (let old = reach; old + 1 < lookEnd; old++) {
-      const at = positions.get(mountedKeyAt(mounted, old)!)
-      const next = positions.get(mountedKeyAt(mounted, old + 1)!)
-      if (at === undefined || next === undefined) continue
-      for (let index = at + 1; index < Math.min(next, at + 1 + span); index++)
-        remapped.add(index)
-    }
+    const full = remapped.size + span
+    for (let away = 0; away < 2 * span && remapped.size < full; away++)
+      for (const old of [first + away, first - away - 1]) {
+        if (old < reach || old + 1 >= lookEnd) continue
+        const at = positions.get(mountedKeyAt(mounted, old)!)
+        const next = positions.get(mountedKeyAt(mounted, old + 1)!)
+        if (at === undefined || next === undefined) continue
+        for (let index = at + 1; index < next && remapped.size < full; index++)
+          remapped.add(index)
+      }
     for (const key of removed.keys()) {
       const index = positions.get(key)
       if (index !== undefined) remapped.add(index)

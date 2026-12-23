@@ -1,4 +1,5 @@
 #include "walk_internal.h"
+#include "../core/scene_producer.h"
 
 using namespace peach_walk;
 using namespace peach_scene;
@@ -2032,6 +2033,9 @@ void peach::scroll::advanceIndicators(double now, const ChromeDamage& damage,
         const bool ticked = paint.track && tickIndicator(slot, now);
         const bool indicatorMoved = ticked || paint.indicatorChanged;
         if (indicatorMoved || paint.fadingChanged) {
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST) && !defined(PEACH_STANDALONE_CORE)
+            peach_core_scene::recordPresentedStyle(slot);
+#endif
             const bool owned = indicator && indicator(slot);
             if (paint.fadingChanged) {
                 damage(slot, peach_damage::kFullDamage);

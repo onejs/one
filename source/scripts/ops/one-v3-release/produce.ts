@@ -21,6 +21,7 @@ import {
   appleRuntimeManifest,
   appleToolchain,
 } from '../../../packages/peach-engine/core-abi/apple/runtime'
+import { iosSdkFrameworks } from '../../../packages/peach-engine/core-abi/build/one-sdk'
 import {
   oneAndroidRuntimeSourceKey,
   oneLinuxRuntimeSourceKey,
@@ -74,23 +75,6 @@ function appleIndexKey(
 ) {
   return `runtimes/${name}/${appleRuntimeFingerprint(target.sdk, commit, reactNative)}.json`
 }
-export const iosSdkFrameworks = [
-  'AppTrackingTransparency',
-  'Contacts',
-  'CoreFoundation',
-  'CoreGraphics',
-  'CoreText',
-  'DeviceCheck',
-  'Dispatch',
-  'EventKit',
-  'Foundation',
-  'LocalAuthentication',
-  'Network',
-  'PDFKit',
-  'UIKit',
-  'UniformTypeIdentifiers',
-  'WebKit',
-]
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
 const artifactIndex = z.object({
   fingerprint: digest,
@@ -635,7 +619,12 @@ if (import.meta.main) {
         })),
       )
       const missing = results.filter((r) => !r.stored).map((r) => r.name)
-      const encoded = JSON.stringify(missing)
+      // each group takes one Mac runner; most slices finish faster than a runner frees.
+      const half = Math.ceil(missing.length / 2)
+      const groups = [missing.slice(0, half), missing.slice(half)]
+        .filter((group) => group.length)
+        .map((group) => group.join(' '))
+      const encoded = JSON.stringify(groups)
       if (outputFile) {
         appendFileSync(
           outputFile,

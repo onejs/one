@@ -180,8 +180,12 @@ export function createObjectCompiler({
     source: string,
     object: string,
     sourceFlags: string[],
-    sourceExtra: string[],
+    extraFlags: string[],
   ) => {
+    // -MMD leaves headers found through -isystem out of the depfile, so an edit to
+    // one would reuse an object built against its old layout.
+    const systemIncludes = [...sourceFlags, ...extraFlags].includes('-isystem')
+    const sourceExtra = systemIncludes ? [...extraFlags, '-MD'] : extraFlags
     const dependencies = object + '.d'
     const receipt = object + '.inputs'
     const normFlags = sourceFlags.map(normalizeBuildPath)
@@ -292,7 +296,7 @@ export function createObjectCompiler({
     await run(compiler, [
       ...sourceFlags,
       ...sourceExtra,
-      '-MMD',
+      ...(systemIncludes ? [] : ['-MMD']),
       '-MF',
       dependencies,
       '-c',

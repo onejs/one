@@ -88,6 +88,8 @@ uint32_t peach_node_css_color(peach_core*, peach_node, const char*, size_t, doub
 uint64_t peach_css_generation(peach_core*);
 // canvas bitmap dimensions in pixels, independent of its css box
 peach_status peach_node_canvas_size(peach_core*, peach_node, uint32_t* width, uint32_t* height);
+// draws an SkPicture, clipped to its bounds, as the node's content; null clears it
+peach_status peach_node_set_picture(peach_core*, peach_node, const void* picture);
 // one longhand's computed value as getComputedStyle serializes it, in utf8;
 // returns its length, 0 for a property the serializer does not cover
 size_t peach_node_computed_value(peach_core*, peach_node, const char* property, size_t property_size,

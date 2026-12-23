@@ -92,8 +92,13 @@ void setOneTransform(int slot, const peach_style_entry* entries, size_t count);
 void setOneTransformOrigin(int slot, const peach_style_entry& entry);
 // the transform One composed for a slot, as the scene record a receiving realm adopts
 std::vector<peach_style_entry> oneTransformRecord(int slot);
+// the slot's own transform, without the animation a presentation shows over it
+std::vector<peach_style_entry> authoredOneTransformRecord(int slot);
 bool hasAnyOneTransform();
 void adoptOneTransformRecord(int slot, const peach_style_entry* entries, size_t count);
+// an animation's transform entries drawn over the slot's own, which restoreOneTransform puts back
+void presentOneTransform(int slot, std::span<const peach_style_entry> over);
+void restoreOneTransform(int slot);
 bool oneTransformRecordValid(const peach_style_entry* entries, size_t count);
 void setResolvedTransform(int slot, const double* matrix);
 

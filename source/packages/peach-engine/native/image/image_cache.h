@@ -168,6 +168,12 @@ class ImageCache {
   void picture_replay(int host);
   void picture_release(int host);
   std::vector<int> offscreen_pictures() const;
+  // a leaf's own picture (a Canvas) draws images no node holds. each new picture
+  // begins, names its images, and is stamped by every paint that reaches the leaf
+  void leaf_begin(int slot);
+  void leaf_use(int slot, const std::string& key);
+  void leaf_draw(int slot);
+  void leaf_release(int slot);
 
   // stores. nodes an op detaches from their image are read with take_detached
   // `image` is the entry's decoded image, which the cache holds a reference to
@@ -239,6 +245,16 @@ class ImageCache {
   };
   std::vector<std::unordered_set<int>> picture_recordings_;
   std::unordered_map<int, Picture> pictures_;
+  // a Canvas cycling its frames' images names each again within this many pictures
+  static constexpr uint64_t kLeafPictures = 120;
+  struct Leaf {
+    // key id -> the last picture that named it
+    std::unordered_map<int, uint64_t> keys;
+    uint64_t picture = 0;
+    int owner = 0;
+    uint64_t serial = 0;
+  };
+  std::unordered_map<int, Leaf> leaves_;
   struct Entry {
     void* image = nullptr;
     double bytes = 0;
@@ -267,6 +283,7 @@ class ImageCache {
     Entry cache;
     Entry pending;
     std::vector<int> holders;
+    std::vector<int> leaves;
     int picture_refs = 0;
   };
   struct Node {
@@ -300,6 +317,7 @@ class ImageCache {
   void mark(Node& node, int owner);
   void clear_failure(Node& node);
   void unhold(int id, int node_id);
+  void unhold_leaf(int id, int slot);
   bool over() const;
   bool reached(Node& node);
   bool reached_holder(int id, bool with_image, uint32_t token);

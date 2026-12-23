@@ -43,17 +43,32 @@ function decodeXmlText(value: string): string {
     .replace(/&apos;/g, "'")
 }
 
-function getConfig() {
+function getConfig(bucket?: string) {
+  const useArchive =
+    bucket === BUILDER_ARCHIVE_BUCKET &&
+    Boolean(process.env.R2_ARCHIVE_ACCESS_KEY && process.env.R2_ARCHIVE_SECRET_KEY)
   return {
     endpoint: process.env.R2_ENDPOINT || '',
     bucket: process.env.R2_BUCKET || 'sootbean-files',
-    accessKey: process.env.R2_ACCESS_KEY || '',
-    secretKey: process.env.R2_SECRET_KEY || '',
+    accessKey:
+      (useArchive ? process.env.R2_ARCHIVE_ACCESS_KEY : process.env.R2_ACCESS_KEY) || '',
+    secretKey:
+      (useArchive ? process.env.R2_ARCHIVE_SECRET_KEY : process.env.R2_SECRET_KEY) || '',
+    sessionToken:
+      (useArchive
+        ? process.env.R2_ARCHIVE_SESSION_TOKEN
+        : process.env.R2_SESSION_TOKEN) || '',
     region: 'auto',
   }
 }
 
 const BUILDER_R2_KEYS = ['R2_ENDPOINT', 'R2_ACCESS_KEY', 'R2_SECRET_KEY'] as const
+const OPTIONAL_BUILDER_R2_KEYS = [
+  'R2_SESSION_TOKEN',
+  'R2_ARCHIVE_ACCESS_KEY',
+  'R2_ARCHIVE_SECRET_KEY',
+  'R2_ARCHIVE_SESSION_TOKEN',
+] as const
 // Team Machine windows and remote jobs do not pass the parent environment, so every fleet
 // builder keeps the three credentials here, beast included.
 const BUILDER_R2_ENV = join(homedir(), '.team-machine/native-capture-drainer/r2.env')
@@ -70,7 +85,12 @@ export function loadBuilderR2Credentials() {
     const match = line.match(/^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*?)\s*$/)
     if (!match) continue
     const key = match[1]
-    if (!key || !BUILDER_R2_KEYS.some((name) => name === key) || process.env[key])
+    if (
+      !key ||
+      (!BUILDER_R2_KEYS.some((name) => name === key) &&
+        !OPTIONAL_BUILDER_R2_KEYS.some((name) => name === key)) ||
+      process.env[key]
+    )
       continue
     const value = (match[2] ?? '').replace(/^(['"])(.*)\1$/, '$2')
     if (value) process.env[key] = value
@@ -78,9 +98,9 @@ export function loadBuilderR2Credentials() {
   return BUILDER_R2_KEYS.every((key) => process.env[key])
 }
 
-export function requireR2Config() {
+export function requireR2Config(bucket?: string) {
   loadBuilderR2Credentials()
-  const config = getConfig()
+  const config = getConfig(bucket)
   if (!config.endpoint || !config.accessKey || !config.secretKey) {
     throw new Error('missing R2 credentials (R2_ENDPOINT, R2_ACCESS_KEY, R2_SECRET_KEY)')
   }
@@ -94,7 +114,7 @@ function signR2Request(
   body: Buffer | string,
   extraHeaders: Record<string, string> = {},
 ): Record<string, string> {
-  const config = requireR2Config()
+  const config = requireR2Config(path.split('/')[1])
   const now = new Date()
   const date = now
     .toISOString()
@@ -108,6 +128,7 @@ function signR2Request(
     host: new URL(config.endpoint).host,
     'x-amz-content-sha256': payloadHash,
     'x-amz-date': date,
+    ...(config.sessionToken ? { 'x-amz-security-token': config.sessionToken } : {}),
   }
 
   const headerKeys = Object.keys(headers).sort()
@@ -251,7 +272,7 @@ export async function uploadToR2(
       if (!bundled.has(url.slice(1, -1)))
         throw new Error(`${key} names a file on the machine that built it: ${url}`)
   }
-  const config = requireR2Config()
+  const config = requireR2Config(bucket)
 
   const method = 'PUT'
   const path = `/${bucket ?? config.bucket}/${encodeKeyPath(key)}`
@@ -275,6 +296,7 @@ export async function uploadToR2(
     host,
     'x-amz-content-sha256': payloadHash,
     'x-amz-date': date,
+    ...(config.sessionToken ? { 'x-amz-security-token': config.sessionToken } : {}),
   }
 
   const headerKeys = Object.keys(headers).sort()
@@ -811,9 +833,9 @@ export async function listR2Prefixes(prefix: string, bucket?: string): Promise<s
   return prefixes
 }
 
-export async function deleteFromR2(key: string): Promise<void> {
-  const config = requireR2Config()
-  const path = `/${config.bucket}/${encodeKeyPath(key)}`
+export async function deleteFromR2(key: string, bucket?: string): Promise<void> {
+  const config = requireR2Config(bucket)
+  const path = `/${bucket ?? config.bucket}/${encodeKeyPath(key)}`
   const headers = signR2Request('DELETE', path, '', '')
   const response = await fetch(`${config.endpoint}${path}`, {
     method: 'DELETE',

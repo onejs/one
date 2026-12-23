@@ -21,6 +21,8 @@ namespace peach_core_scene {
 
 #if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
 void recordRemoteScenePresentation(uint32_t key, uint32_t generation, int rootSlot);
+// an animation moved this node on the compositor, which no import marks
+void recordPresentedStyle(int slot);
 void trackRepublishedSurface(uint32_t key);
 #endif
 

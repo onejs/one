@@ -443,8 +443,14 @@ RoundedMaskCache& roundedMaskCache() {
 @implementation PeachViewportMask
 @end
 
+// where the box that owns a clip starts in the clip's own coordinates.
+static CGPoint viewportOrigin(CALayer* viewport) {
+  const CGPoint origin = viewport.bounds.origin, frame = viewport.frame.origin;
+  return {origin.x - frame.x, origin.y - frame.y};
+}
+
 // keep one stretchable texel between the corners, including the fractional far-edge coverage.
-static PeachViewportMask* roundedViewportMask(CALayer* viewport, CGRect bounds, CGRect padding,
+static PeachViewportMask* roundedViewportMask(CALayer* viewport, CGPoint origin, CGRect bounds, CGRect padding,
                                               CGFloat radius, CGFloat scale) {
   const CGFloat left = ceil((CGRectGetMinX(padding) + radius) * scale) + 1;
   const CGFloat top = ceil((CGRectGetMinY(padding) + radius) * scale) + 1;
@@ -462,7 +468,7 @@ static PeachViewportMask* roundedViewportMask(CALayer* viewport, CGRect bounds, 
   const RoundedMaskKey key = RoundedMaskKey::make(pixels, scale, radius, shape);
   PeachViewportMask* mask = [viewport.mask isKindOfClass:PeachViewportMask.class]
       ? (PeachViewportMask*)viewport.mask : [PeachViewportMask layer];
-  const CGRect frame = {viewport.bounds.origin, {ceil(width) / scale, ceil(height) / scale}};
+  const CGRect frame = {origin, {ceil(width) / scale, ceil(height) / scale}};
   const CGRect contentsCenter = CGRectMake(
       stretchX ? left / pixels.width : 0, stretchY ? top / pixels.height : 0,
       stretchX ? 1 / pixels.width : 1, stretchY ? 1 / pixels.height : 1);
@@ -537,14 +543,18 @@ BOOL PeachCSSViewportContainsPoint(UIView* viewport, CGPoint point) {
   if (!mask) {
     const CGFloat radius = viewport.layer.cornerRadius;
     if (radius <= 0) return YES;
-    const CGRect inner = CGRectInset(viewport.bounds, radius, radius);
-    const CGFloat x = std::max({CGRectGetMinX(inner) - point.x, point.x - CGRectGetMaxX(inner), CGFloat(0)});
-    const CGFloat y = std::max({CGRectGetMinY(inner) - point.y, point.y - CGRectGetMaxY(inner), CGFloat(0)});
-    return hypot(x, y) <= radius;
+    const CGRect box = viewport.bounds;
+    const bool left = point.x < CGRectGetMidX(box), top = point.y < CGRectGetMidY(box);
+    const CACornerMask corner = top ? (left ? kCALayerMinXMinYCorner : kCALayerMaxXMinYCorner)
+                                    : (left ? kCALayerMinXMaxYCorner : kCALayerMaxXMaxYCorner);
+    if (!(viewport.layer.maskedCorners & corner)) return YES;
+    const CGFloat x = left ? CGRectGetMinX(box) + radius - point.x : point.x - CGRectGetMaxX(box) + radius;
+    const CGFloat y = top ? CGRectGetMinY(box) + radius - point.y : point.y - CGRectGetMaxY(box) + radius;
+    return x <= 0 || y <= 0 || hypot(x, y) <= radius;
   }
   CGPathRef path = [mask isKindOfClass:PeachViewportMask.class]
       ? ((PeachViewportMask*)mask).contour.CGPath : ((CAShapeLayer*)mask).path;
-  const CGPoint origin = viewport.bounds.origin;
+  const CGPoint origin = viewportOrigin(viewport.layer);
   return path && CGPathContainsPoint(path, nullptr, CGPointMake(point.x - origin.x, point.y - origin.y), false);
 }
 
@@ -621,10 +631,16 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
   std::array<double, 4> scrollWidths{};
   if (clipsScroll) std::copy_n(scrollBorder, 4, scrollWidths.begin());
   const BOOL scrollHasShape = clipsScroll && !CGRectIsEmpty(layer.bounds);
-  const BOOL scrollClipsToBounds = scrollHasShape && !curves &&
-      CGSizeEqualToSize(layer.bounds.size, scrollClip.bounds.size) &&
-      std::all_of(radii.begin(), radii.end(), [&](double radius) { return radius == radii[0]; }) &&
-      std::all_of(scrollWidths.begin(), scrollWidths.end(), [](double width) { return width == 0; });
+  std::optional<PeachLayerRounding> scrollRounding;
+  if (scrollHasShape && !curves) {
+    const CGSize padding = PeachPaddingBox((CGRect){CGPointZero, layer.bounds.size}, scrollWidths.data()).size;
+    std::array<CGSize, 4> inner;
+    for (int corner = 0; corner < 4; ++corner)
+      inner[corner] = CGSizeMake(std::max(0.0, radii[2 * corner] - scrollWidths[corner == 0 || corner == 3 ? 3 : 1]),
+                                 std::max(0.0, radii[2 * corner + 1] - scrollWidths[corner < 2 ? 0 : 2]));
+    if (CGSizeEqualToSize(padding, scrollClip.bounds.size)) scrollRounding = PeachCircularRounding(padding, inner);
+  }
+  const BOOL scrollClipsToBounds = scrollRounding.has_value();
   const BOOL scrollNeedsMask = scrollHasShape && !scrollClipsToBounds;
   const BOOL continuous = model.fields[kContinuous] != 0;
   const BOOL sameGeometry = state && state->radii == radii && state->curves == curves &&
@@ -635,7 +651,8 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
       (state->ancestorClip == ancestorClip ||
        (state->ancestorClip && ancestorClip && CGPathEqualToPath(state->ancestorClip.CGPath, ancestorClip.CGPath)));
   const BOOL sameScroll = !scrollClip || (state && state->scrollBorder == scrollWidths &&
-      scrollClip.masksToBounds == scrollClipsToBounds && bool(scrollClip.mask) == scrollNeedsMask);
+      scrollClip.masksToBounds == scrollClipsToBounds && bool(scrollClip.mask) == scrollNeedsMask &&
+      state->continuous == continuous);
   const BOOL samePaint = state && state->values == *model.paint;
   int rasterSlot = samePaint ? state->rasterSlot : -1;
   if (!samePaint)
@@ -691,9 +708,10 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
   if (scrollClip && (!sameGeometry || !sameScroll)) {
     // a mask layer redraws everything under it offscreen on each frame the content scrolls.
     scrollClip.masksToBounds = scrollClipsToBounds;
-    scrollClip.cornerRadius = scrollClipsToBounds
-        ? std::min(radii[0], std::min(bounds.size.width, bounds.size.height) / 2) : 0;
+    PeachSetLayerRounding(scrollClip, scrollRounding.value_or(PeachLayerRounding{}),
+        continuous && uniform ? kCACornerCurveContinuous : kCACornerCurveCircular);
     if (scrollNeedsMask) {
+      const CGPoint scrollOrigin = viewportOrigin(scrollClip);
       const double insets[] = {scrollWidths[0] / bounds.size.height, scrollWidths[1] / bounds.size.width,
         scrollWidths[2] / bounds.size.height, scrollWidths[3] / bounds.size.width};
       CGPathRef path = PeachBackgroundPath(bounds, corners, insets, backgroundPath);
@@ -704,7 +722,7 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
         const CGRect padding = CGRectInset(bounds, border, border);
         const CGFloat radius = std::min(CGFloat(radii[0] - border),
             std::min(padding.size.width, padding.size.height) / 2);
-        coverage = roundedViewportMask(scrollClip, bounds, padding, radius, scale);
+        coverage = roundedViewportMask(scrollClip, scrollOrigin, bounds, padding, radius, scale);
       }
       if (coverage) {
         coverage.contour = [UIBezierPath bezierPathWithCGPath:path];
@@ -712,7 +730,7 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
       } else {
         CAShapeLayer* mask = [scrollClip.mask isKindOfClass:CAShapeLayer.class]
             ? (CAShapeLayer*)scrollClip.mask : [CAShapeLayer layer];
-        mask.frame = scrollClip.bounds;
+        mask.frame = {scrollOrigin, bounds.size};
         mask.path = path;
         if (scrollClip.mask != mask) scrollClip.mask = mask;
       }
@@ -739,7 +757,7 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
     }
   }
   const auto gradientCoverage = [scale](CALayer* host, CGRect box, CGFloat radius) {
-    return roundedViewportMask(host, box, box, radius, scale);
+    return roundedViewportMask(host, host.bounds.origin, box, box, radius, scale);
   };
   CALayer* gradientMask = nil;
   BOOL nativeFill = NO, nativeBorder = NO, nativeShadow = NO;

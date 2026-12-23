@@ -4156,16 +4156,18 @@ bool isSwiftKeyboardRoot(int32_t slot) {
   return !owner || gSwift.read(slotOf(owner)).kind == 0;
 }
 
+bool ignoresKeyboard(int32_t slot) {
+  const auto ignored = gSwift.read(slot).params[peach_swift::kIgnoresSafeAreaRegions];
+  return std::isfinite(ignored) && (static_cast<int>(ignored) & 2);
+}
+
 double swiftKeyboardInset(int32_t slot, double height) {
   if (height <= 0 || !isSwiftKeyboardRoot(slot)) return 0;
   auto fn = peach_layout::controllerHooks().swiftKeyboardInset;
   if (!fn) return 0;
-  const auto& swift = gSwift.read(slot);
-  if (swift.kind == peach_swift::kUIKitHosting) {
+  if (gSwift.read(slot).kind == peach_swift::kUIKitHosting) {
     // a hosting controller owns its safe area even when a sibling contains the editor.
-    const auto ignored = swift.params[peach_swift::kIgnoresSafeAreaRegions];
-    if (std::isfinite(ignored) && (static_cast<int>(ignored) & 2)) return 0;
-    return fn(slot, height, nullptr);
+    return ignoresKeyboard(slot) ? 0 : fn(slot, height, nullptr);
   }
   return fn(slot, height, isSwiftKeyboardRoot);
 }
@@ -4354,9 +4356,11 @@ void placeRoots() {
       }
       YogaSwiftTree tree;
       auto rootInsets = windowRoot ? insets : swiftRootInsets(slot);
-      if (keyboardInset > 0 && !windowRoot) rootInsets.bottom = std::max(0.0, rootInsets.bottom - keyboardInset);
-      rootInsets.keyboardBottom = keyboardInset;
-      const double availableHeight = height - keyboardInset;
+      // a uikit presentation keeps its size under the keyboard; hosting views in it still see the overlap.
+      const double consumed = !windowRoot && ignoresKeyboard(slot) ? 0 : keyboardInset;
+      if (consumed > 0 && !windowRoot) rootInsets.bottom = std::max(0.0, rootInsets.bottom - consumed);
+      rootInsets.keyboardBottom = consumed;
+      const double availableHeight = height - consumed;
       const peach_swift::Proposal proposal{width, unboundedHeight ? NAN : availableHeight};
       tree.place(slot, YGNodeLayoutGetLeft(node), YGNodeLayoutGetTop(node),
                  {width, height}, {width, unboundedHeight ? NAN : height}, rootInsets);
@@ -4365,7 +4369,8 @@ void placeRoots() {
         peach_swift::placeWindowRoot(tree, window, {width, height}, rootInsets);
       } else {
         auto band = insets;
-        if (keyboardInset > 0) band.bottom = std::max(0.0, band.bottom - keyboardInset);
+        if (consumed > 0) band.bottom = std::max(0.0, band.bottom - consumed);
+        band.keyboardBottom = keyboardInset - consumed;
         peach_swift::placeChildren(tree, slot, {width, availableHeight}, proposal, rootInsets, band);
       }
       if (!gSwiftMatches.empty()) placeMatchedChildren(tree, node, slot);

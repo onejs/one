@@ -394,6 +394,15 @@ class FrameProgram {
     glass_.trim();
   }
 
+  // frees the offscreens of a surface at rest, whose encodes no longer age them. every encode
+  // that drew into them must be submitted.
+  void releaseIdleOffscreens() {
+    for (const Pooled& pooled : pool_) procs_.textureDestroy(pooled.offscreen.texture);
+    if (under_.texture) procs_.textureDestroy(under_.texture);
+    releaseOffscreens();
+    glass_.trim(true);
+  }
+
   FrameProgram(const FrameProgram&) = delete;
   FrameProgram& operator=(const FrameProgram&) = delete;
 
@@ -422,6 +431,9 @@ class FrameProgram {
     ops_.clear();
     staging_.clear();
     materialOps_.clear();
+    backdropTrackers_.clear();
+    backdropMaxDepth_.clear();
+    nextBackdropSlot_ = 0;
     inkRows_.clear();
     displacementOps_.clear();
     colorMatrixOps_.clear();
@@ -506,12 +518,14 @@ class FrameProgram {
     for (const Op& op : ops_) {
       if (op.material >= 0) {
         const MaterialOp& m = materialOps_[op.material];
-        glass_.encode(encoder, m.ordinal, m.generation, *m.material, layers[m.row].fields, m.affine, m.clip,
-                      m.under, m.underTexture, m.target, op.target, m.width, m.height, m.layered,
-                      m.material->capture ? m.reads : m.area);
+        const int minDepth =
+            m.backdropSlot < backdropMaxDepth_.size() ? backdropMaxDepth_[m.backdropSlot] : 0;
+        glass_.encode(encoder, m.ordinal, m.backdropSlot, minDepth, m.generation, *m.material,
+                      layers[m.row].fields, m.affine, m.clip, m.under, m.underTexture, m.target,
+                      op.target, m.width, m.height, m.layered, m.material->capture ? m.reads : m.area);
         if (m.ink.texture) {
           WGPUTexelCopyTextureInfo source = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-          source.texture = m.layered ? glass_.layerTexture(m.ordinal) : m.target;
+          source.texture = m.layered ? glass_.layerTexture(m.width, m.height) : m.target;
           source.origin = {m.ink.x, m.ink.y, 0};
           WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
           destination.texture = m.ink.texture;
@@ -713,6 +727,7 @@ class FrameProgram {
   };
   struct MaterialOp {
     size_t row, ordinal;
+    size_t backdropSlot = 0;
     uint64_t generation;
     const GlassMaterial* material;
     WGPUTexture target;
@@ -727,6 +742,12 @@ class FrameProgram {
     Target ink;
     // a capture's pixels of what is under it that its variable blurs sample
     int reads[4] = {0, 0, 0, 0};
+  };
+  struct BackdropTracker {
+    size_t slot = 0;
+    uint64_t generation = 0;
+    bool dirtyAll = false;
+    std::vector<std::array<int, 4>> dirty;
   };
   // a seeded group's copy of what is under it, brought over only where its readers sample it:
   // its own quad, the glass in it and the seeded groups in it (left, top, right, bottom)
@@ -1083,6 +1104,62 @@ class FrameProgram {
     }
     op.draws.push_back({stage(&u, sizeof(u)), texture, ink,
                         {op.scissor[0], op.scissor[1], op.scissor[2], op.scissor[3]}, true});
+    if (!backdropTrackers_.empty()) {
+      auto tracker = backdropTrackers_.find(target.texture);
+      if (tracker != backdropTrackers_.end() && !tracker->second.dirtyAll) {
+        const double margin = (f[kShadowSigma] > 0 || f[kShadowColor + 3] > 0)
+            ? 3.0 * f[kShadowSigma] + std::max(std::fabs(f[kShadowX]), std::fabs(f[kShadowY])) + 2.0
+            : 1.0;
+        double left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
+        bool valid = true;
+        for (int corner = 0; corner < 4; corner++) {
+          const double x = (corner & 1) * f[kWidth], y = (corner >> 1) * f[kHeight];
+          const double w = clip[3] * x + clip[7] * y + clip[15];
+          if (!(w > 1e-6)) { valid = false; break; }
+          const double px = (clip[0] * x + clip[4] * y + clip[12]) / w;
+          const double py = (clip[1] * x + clip[5] * y + clip[13]) / w;
+          const double sx = (px + 1.0) * 0.5 * target.width;
+          const double sy = (1.0 - py) * 0.5 * target.height;
+          left = std::min(left, sx);
+          right = std::max(right, sx);
+          top = std::min(top, sy);
+          bottom = std::max(bottom, sy);
+        }
+        if (!valid) {
+          tracker->second.dirtyAll = true;
+        } else {
+          const int sl = static_cast<int>(op.scissor[0]), st = static_cast<int>(op.scissor[1]);
+          const int sr = static_cast<int>(op.scissor[0] + op.scissor[2]);
+          const int sb = static_cast<int>(op.scissor[1] + op.scissor[3]);
+          const int rect[4] = {
+              std::max(sl, static_cast<int>(std::floor(left - margin))),
+              std::max(st, static_cast<int>(std::floor(top - margin))),
+              std::min(sr, static_cast<int>(std::ceil(right + margin))),
+              std::min(sb, static_cast<int>(std::ceil(bottom + margin))),
+          };
+          markTargetDirty(target.texture, rect);
+        }
+      }
+    }
+  }
+
+  void markTargetDirty(WGPUTexture texture, const int rect[4]) {
+    if (backdropTrackers_.empty() || rect[2] <= rect[0] || rect[3] <= rect[1]) return;
+    auto it = backdropTrackers_.find(texture);
+    if (it == backdropTrackers_.end() || it->second.dirtyAll) return;
+    if (it->second.dirty.size() >= 32) {
+      int merged[4] = {rect[0], rect[1], rect[2], rect[3]};
+      for (const auto& r : it->second.dirty) grow(merged, r.data());
+      it->second.dirty.assign(1, {merged[0], merged[1], merged[2], merged[3]});
+      return;
+    }
+    it->second.dirty.push_back({rect[0], rect[1], rect[2], rect[3]});
+  }
+
+  void markTargetDirtyAll(WGPUTexture texture) {
+    if (backdropTrackers_.empty()) return;
+    auto it = backdropTrackers_.find(texture);
+    if (it != backdropTrackers_.end()) it->second.dirtyAll = true;
   }
 
   // `rect` (left, top, right, bottom) grows `region` to cover it
@@ -1153,7 +1230,7 @@ class FrameProgram {
       prefixHash_ = (prefixHash_ ^ textureWord) * 1099511628211ull;
     }
     const uint64_t generation = prefixHash_;
-    MaterialOp m{row, materialOps_.size(), generation, found->second.get(), texture,
+    MaterialOp m{row, materialOps_.size(), 0, generation, found->second.get(), texture,
                  into.reads ? into.reads : root_, into.reads ? into.readsTexture : rootTexture_,
                  into.width, into.height, {}, {},
                  layer.fields[kOpacity] < 1, {}};
@@ -1171,7 +1248,41 @@ class FrameProgram {
       return;
     }
     placement(layer, scissor, m.affine, m.clip);
-    if (!glass_.area(*m.material, layer.fields, m.affine, m.clip, m.width, m.height, m.area)) return;
+    int halo = 0, depth = 0;
+    if (!glass_.area(*m.material, layer.fields, m.affine, m.clip, m.width, m.height, m.area, &halo,
+                     &depth))
+      return;
+    // share one full-screen blur pyramid across non-overlapping uikit glasses over the same
+    // underTexture whenever nothing drawn since that pyramid's capture enters this glass's support
+    if (m.material->variable.empty()) {
+      auto& tracker = backdropTrackers_[m.underTexture];
+      bool canReuse = !backdropMaxDepth_.empty() && tracker.slot < backdropMaxDepth_.size() &&
+                      tracker.generation != 0 && !tracker.dirtyAll;
+      if (canReuse) {
+        const int rl = m.area[0] - halo, rt = m.area[1] - halo;
+        const int rr = m.area[2] + halo, rb = m.area[3] + halo;
+        for (const auto& d : tracker.dirty) {
+          if (d[0] < rr && d[2] > rl && d[1] < rb && d[3] > rt) {
+            canReuse = false;
+            break;
+          }
+        }
+      }
+      if (canReuse) {
+        m.backdropSlot = tracker.slot;
+        m.generation = tracker.generation;
+      } else {
+        m.backdropSlot = nextBackdropSlot_++;
+        m.generation = generation;
+        tracker.slot = m.backdropSlot;
+        tracker.generation = m.generation;
+        tracker.dirtyAll = false;
+        tracker.dirty.clear();
+        backdropMaxDepth_.push_back(0);
+      }
+      if (depth > backdropMaxDepth_[m.backdropSlot]) backdropMaxDepth_[m.backdropSlot] = depth;
+    }
+    markTargetDirty(m.target, m.area);
     // what it samples: a variable blur its crop of its own target's reads or of its group's
     // capture, other glass the capture's whole pyramid; and the target where it draws, which its
     // layers and ink copy
@@ -1197,7 +1308,6 @@ class FrameProgram {
     Op glass{target, false, false, {scissor[0], scissor[1], scissor[2], scissor[3]}, {}};
     glass.material = static_cast<int>(m.ordinal);
     const bool layered = m.layered;
-    const size_t ordinal = m.ordinal;
     materialOps_.push_back(m);
     ops_.push_back(std::move(current));
     ops_.push_back(std::move(glass));
@@ -1213,7 +1323,7 @@ class FrameProgram {
     over.fields[kMatrix + 13] = area[1];
     over.fields[kWidth] = area[2] - area[0];
     over.fields[kHeight] = area[3] - area[1];
-    quad(current, over, glass_.layer(ordinal, m.width, m.height), into, true);
+    quad(current, over, glass_.layer(m.width, m.height), into, true);
   }
 
   // a color matrix group: what is drawn so far, the group's coverage through its shape and opacity
@@ -1221,6 +1331,7 @@ class FrameProgram {
   void colorMatrix(Op& current, size_t row, const Target& content, const Target& spare,
                    WGPUTexture texture, WGPUTextureView target, const std::array<uint32_t, 4>& scissor,
                    const std::array<uint32_t, 4>& bounds) {
+    markTargetDirtyAll(texture);
     const Layer& layer = (*layers_)[row];
     ops_.push_back(std::move(current));
     Op mask{spare.view, true, false, {bounds[0], bounds[1], bounds[2], bounds[3]}, {}};
@@ -1592,6 +1703,7 @@ class FrameProgram {
   // union field
   void displacement(Op& current, size_t row, WGPUTexture content, const Target& target,
                     const std::array<uint32_t, 4>& scissor) {
+    markTargetDirtyAll(target.texture);
     DisplacementOp d{row, content, target.width, target.height, {}, {}};
     placement((*layers_)[row], scissor, d.affine, d.clip);
     Op warp{target.view, false, false, {scissor[0], scissor[1], scissor[2], scissor[3]}, {}};
@@ -1866,6 +1978,9 @@ class FrameProgram {
   std::shared_ptr<SharedCache> cache_;
   // this encode's material rows and what they read
   std::vector<MaterialOp> materialOps_;
+  std::unordered_map<WGPUTexture, BackdropTracker> backdropTrackers_;
+  std::vector<int> backdropMaxDepth_;
+  size_t nextBackdropSlot_ = 0;
   std::unordered_map<uint32_t, size_t> inkRows_;
   std::vector<DisplacementOp> displacementOps_;
   const GlassMaterials* materials_ = nullptr;

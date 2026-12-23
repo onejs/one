@@ -177,7 +177,7 @@ struct SheetChunk {
   std::vector<Frame> frames;
   std::vector<Registration> registrations;
   std::vector<FontFace> fonts;
-  std::vector<uint8_t> fontData;
+  std::shared_ptr<const std::vector<uint8_t>> fontData;
 };
 
 // a sheet names its properties, so the style schema it was compiled against (word 2)

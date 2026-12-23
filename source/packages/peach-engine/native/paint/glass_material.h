@@ -293,9 +293,19 @@ uniform float4 kfh2;
 uniform float2 kfhFlags;
 )";
 
+constexpr const char* kScrimUniform = "uniform float4 scrim;\n";
+constexpr const char* kApplyScrim = R"(
+float4 applyScrim(float4 c) {
+  return scrim.a > 0 ? scrim + c * (1 - scrim.a) : c;
+}
+)";
+constexpr const char* kNoScrim = R"(
+float4 applyScrim(float4 c) { return c; }
+)";
+
 constexpr const char* kPyramidSampling = R"(
 float4 lvl(float i, float2 uv) {
-  if (i < 0.5) return float4(level0.eval(uv * lv[0].zw));
+  if (i < 0.5) return applyScrim(float4(level0.eval(uv * lv[0].zw)));
 )"
   // sksl refuses a computed uniform index; a loop over the levels cost a tenth of the pass
 R"(
@@ -305,7 +315,7 @@ R"(
   float2 c = uv * r.zw;
   float2 cov = normalizeEdges
       ? clamp(c + 0.5, 0, 1) * clamp(r.zw + 0.5 - c, 0, 1) : float2(1);
-  return float4(atlas.eval(clamp(c, float2(0.5), r.zw - float2(0.5)) + r.xy)) * cov.x * cov.y;
+  return applyScrim(float4(atlas.eval(clamp(c, float2(0.5), r.zw - float2(0.5)) + r.xy))) * cov.x * cov.y;
 }
 float4 mip(float2 uv, float lod) {
   lod = clamp(lod, 0, levels - 1);
@@ -562,6 +572,8 @@ uniform float3 hlBias;
 uniform float4 hlAlphaRow;
 uniform float hlAlphaBias;
 uniform float hlClampRgb;
+uniform float4 scrim;
+uniform float2 bgMax;
 )";
 
 // glassBackground fused with its tint and key-fill highlight vibrant layers.
@@ -749,7 +761,8 @@ half4 main(float2 p) {
   if (kt > 0 || kh > 0) {
     // preserve the rgba8 material layer before the fused vibrant passes.
     o = floor(clamp(o, 0, 1) * 255 + 0.5) / 255;
-    float4 bg = o.a < 1 ? float4(backdrop.eval(uv * lv[0].zw * bgMap.z + bgMap.xy)) : float4(0);
+    float2 bgCoord = clamp(uv * lv[0].zw * bgMap.z + bgMap.xy, float2(0.5), bgMax);
+    float4 bg = o.a < 1 ? applyScrim(float4(backdrop.eval(bgCoord))) : float4(0);
     float4 dst = o.a < 1 ? clamp(o + (1 - o.a) * bg, 0, 1) : o;
     if (kt > 0) {
       float4 vt = vibrantColor(dst, kt, tintM, tintBias, tintAlphaRow, tintAlphaBias, tintClampRgb);
@@ -832,6 +845,7 @@ uniform float3 tintBias;
 uniform float4 tintAlphaRow;
 uniform float tintAlphaBias;
 uniform float tintClampRgb;
+uniform float4 scrim;
 )";
 
 constexpr const char* kFlatInteriorBody = R"(
@@ -846,9 +860,9 @@ float blurAt(float dd) {
   return (blurAlpha[0] - acc) * blurRadius;
 }
 float4 fillRectSample(float4 r, float isZero, float2 uv) {
-  if (isZero > 0.5) return float4(level0.eval(uv * r.zw));
+  if (isZero > 0.5) return applyScrim(float4(level0.eval(uv * r.zw)));
   float2 c = uv * r.zw;
-  return float4(atlas.eval(clamp(c, float2(0.5), r.zw - float2(0.5)) + r.xy));
+  return applyScrim(float4(atlas.eval(clamp(c, float2(0.5), r.zw - float2(0.5)) + r.xy)));
 }
 float4 fillMip(float2 uv) {
   float4 a = fillRectSample(fillR0, fillParams.x, uv);
@@ -1020,29 +1034,36 @@ inline sk_sp<SkRuntimeEffect> compile(const std::string& sksl, bool blender) {
 inline sk_sp<SkRuntimeEffect> flatInteriorEffect() {
     static const sk_sp<SkRuntimeEffect> compiled = compile(
             std::string(kMaterialHead) + kFlatInteriorUniforms +
-                    "const bool normalizeEdges = false;\n" + kPyramidSampling + kFlatInteriorBody,
+                    "const bool normalizeEdges = false;\n" + kApplyScrim + kPyramidSampling +
+                    kFlatInteriorBody,
             false);
     return compiled;
 }
 
 inline const Effects& effects() {
     static const Effects compiled = [] {
-        const std::string shape = std::string(kShapeUniforms) + kContinuousSdf + kShapeSdf;
+        const std::string shape =
+                std::string(kShapeUniforms) + kCornerUniforms + kContinuousSdf + kCornerSdf;
         Effects fx{
                 compile(kCapture, false),
                 compile(shape + kOuterWarp, false),
                 compile(kDownsample, false),
-                compile(std::string(kMaterialHead) + kShapeUniforms + kMaterialUniforms + kContinuousSdf + kShapeSdf + "const bool normalizeEdges = false;\n" + kPyramidSampling +
-                                kMaterialBody,
+                compile(std::string(kMaterialHead) + kShapeUniforms + kCornerUniforms +
+                                kMaterialUniforms + kScrimUniform + kContinuousSdf + kCornerSdf +
+                                "const bool normalizeEdges = false;\n" + kApplyScrim +
+                                kPyramidSampling + kMaterialBody,
                         false),
                 compile(shape + kTint, false),
                 compile(shape + kHighlight, false),
                 compile(kVibrant, true),
-                compile(std::string(kMaterialHead) + kVariableBlurUniforms + "const bool normalizeEdges = true;\n" + kPyramidSampling +
-                                kVariableBlurBody, false),
+                compile(std::string(kMaterialHead) + kVariableBlurUniforms +
+                                "const bool normalizeEdges = true;\n" + kNoScrim +
+                                kPyramidSampling + kVariableBlurBody,
+                        false),
                 compile(shape + kInteractionGlow, false),
-                compile(std::string(kMaterialHead) + kShapeUniforms + kMaterialUniforms + kFusedUniforms +
-                                kContinuousSdf + kShapeSdf + "const bool normalizeEdges = false;\n" +
+                compile(std::string(kMaterialHead) + kShapeUniforms + kCornerUniforms +
+                                kMaterialUniforms + kFusedUniforms + kContinuousSdf + kCornerSdf +
+                                "const bool normalizeEdges = false;\n" + kApplyScrim +
                                 kPyramidSampling + kFusedMaterialBody,
                         false),
                 {},
@@ -1063,7 +1084,8 @@ inline const Effects& popoverEffects() {
                 compile(shape + kOuterWarp, false),
                 base.downsample,
                 compile(std::string(kMaterialHead) + kShapeUniforms + kPopoverUniforms + kMaterialUniforms +
-                                kContinuousSdf + kPopoverShapeSdf + kPopoverSdf + "const bool normalizeEdges = false;\n" +
+                                kScrimUniform + kContinuousSdf + kPopoverShapeSdf + kPopoverSdf +
+                                "const bool normalizeEdges = false;\n" + kApplyScrim +
                                 kPyramidSampling + kMaterialBody, false),
                 compile(shape + kTint, false),
                 compile(shape + kHighlight, false),
@@ -1072,8 +1094,8 @@ inline const Effects& popoverEffects() {
                 compile(shape + kInteractionGlow, false),
                 compile(std::string(kMaterialHead) + kShapeUniforms + kPopoverUniforms + kMaterialUniforms +
                                 kFusedUniforms + kContinuousSdf + kPopoverShapeSdf + kPopoverSdf +
-                                "const bool normalizeEdges = false;\n" + kPyramidSampling +
-                                kFusedMaterialBody, false),
+                                "const bool normalizeEdges = false;\n" + kApplyScrim +
+                                kPyramidSampling + kFusedMaterialBody, false),
                 {},
         };
         fx.offsets = buildMaterialOffsets(fx.material.get());
@@ -1083,26 +1105,29 @@ inline const Effects& popoverEffects() {
 }
 
 
+// retired duplicate single-shape slot family; kept distinct in uniformSize so
+// ShaderCodeDictionary preserves every subsequent known-effect slot index.
 inline const Effects& cornerEffects() {
     static const Effects compiled = [] {
         const Effects& base = effects();
-        const std::string shape = std::string(kShapeUniforms) + kCornerUniforms + kContinuousSdf + kCornerSdf;
+        const std::string shape = std::string(kShapeUniforms) + kContinuousSdf + kShapeSdf;
         Effects fx{
                 base.capture,
                 compile(shape + kOuterWarp, false),
                 base.downsample,
-                compile(std::string(kMaterialHead) + kShapeUniforms + kCornerUniforms + kMaterialUniforms +
-                                kContinuousSdf + kCornerSdf + "const bool normalizeEdges = false;\n" +
+                compile(std::string(kMaterialHead) + kShapeUniforms + kMaterialUniforms +
+                                kScrimUniform + kContinuousSdf + kShapeSdf +
+                                "const bool normalizeEdges = false;\n" + kApplyScrim +
                                 kPyramidSampling + kMaterialBody, false),
                 compile(shape + kTint, false),
                 compile(shape + kHighlight, false),
                 base.vibrant,
                 base.variableBlur,
                 compile(shape + kInteractionGlow, false),
-                compile(std::string(kMaterialHead) + kShapeUniforms + kCornerUniforms + kMaterialUniforms +
-                                kFusedUniforms + kContinuousSdf + kCornerSdf +
-                                "const bool normalizeEdges = false;\n" + kPyramidSampling +
-                                kFusedMaterialBody, false),
+                compile(std::string(kMaterialHead) + kShapeUniforms + kMaterialUniforms +
+                                kFusedUniforms + kContinuousSdf + kShapeSdf +
+                                "const bool normalizeEdges = false;\n" + kApplyScrim +
+                                kPyramidSampling + kFusedMaterialBody, false),
                 {},
         };
         fx.offsets = buildMaterialOffsets(fx.material.get());
@@ -1144,8 +1169,8 @@ inline Effects makeGroupEffects(bool sampledField) {
             sampledField ? nullptr : compile(shape + kOuterWarp, false),
             base.downsample,
             compile(std::string(kMaterialHead) + kShapeUniforms + kGroupUniforms +
-                            kMaterialUniforms + kContinuousSdf + (sampledField ? "uniform shader bodyField;\n" : "") + sampled +
-                            "const bool normalizeEdges = false;\n" + kPyramidSampling +
+                            kMaterialUniforms + kScrimUniform + kContinuousSdf + (sampledField ? "uniform shader bodyField;\n" : "") + sampled +
+                            "const bool normalizeEdges = false;\n" + kApplyScrim + kPyramidSampling +
                             owned(kMaterialBody), false),
             compile(shape + owned(kTint), false),
             compile(shape + owned(kHighlight), false),
@@ -1155,7 +1180,7 @@ inline Effects makeGroupEffects(bool sampledField) {
             compile(std::string(kMaterialHead) + kShapeUniforms + kGroupUniforms +
                             kMaterialUniforms + kFusedUniforms + kContinuousSdf +
                             (sampledField ? "uniform shader bodyField;\n" : "") + sampled +
-                            "const bool normalizeEdges = false;\n" + kPyramidSampling +
+                            "const bool normalizeEdges = false;\n" + kApplyScrim + kPyramidSampling +
                             owned(kFusedMaterialBody), false),
             {},
     };
@@ -1185,10 +1210,22 @@ inline sk_sp<SkData> floats(const double* values, int count) {
     return data;
 }
 
+inline SkColorType glassTargetColorType(SkSurface* parent) {
+#ifdef SK_GRAPHITE
+    if (parent && parent->recorder()) {
+        const SkColorType ct = parent->imageInfo().colorType();
+        if (ct == kBGRA_8888_SkColorType || ct == kRGBA_8888_SkColorType) return ct;
+    }
+#else
+    (void)parent;
+#endif
+    return kRGBA_8888_SkColorType;
+}
+
 // a sibling of the frame's surface holding `shader` across width x height
 inline sk_sp<SkImage> drawInto(SkSurface* parent, int width, int height, sk_sp<SkShader> shader) {
     if (!shader) return nullptr;
-    const SkImageInfo info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
+    const SkImageInfo info = SkImageInfo::Make(width, height, glassTargetColorType(parent),
                                                kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
     sk_sp<SkSurface> surface = parent->makeSurface(info);
     if (!surface) return nullptr;
@@ -1274,7 +1311,7 @@ inline Pyramid capturePyramid(SkSurface* parent, sk_sp<SkShader> source, const d
     int generatedAtlasW = 0;
     for (int i = 1; i < generatedDepth; i++) generatedAtlasW += static_cast<int>(rects[i * 4 + 2]);
     const SkImageInfo atlasInfo =
-            SkImageInfo::Make(std::max(1, generatedAtlasW), atlasH, kRGBA_8888_SkColorType,
+            SkImageInfo::Make(std::max(1, generatedAtlasW), atlasH, glassTargetColorType(parent),
                               kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
     sk_sp<SkSurface> atlasSurface = parent->makeSurface(atlasInfo);
     if (!atlasSurface) return {};
@@ -1344,8 +1381,8 @@ public:
         uint32_t generation = 0;
         SkColor4f scrim = {0, 0, 0, 0};
         std::vector<Shared> pyramids;
-        // refraction blurs of the whole base, by sigma and scale
-        std::vector<std::pair<std::array<double, 2>, sk_sp<SkImage>>> blurs;
+        // refraction blurs of the whole base, by sigma, wide sigma and scale
+        std::vector<std::pair<std::array<double, 3>, sk_sp<SkImage>>> blurs;
     };
 
     void frame() { active_ = -1; }
@@ -1524,7 +1561,7 @@ public:
 #endif
                               ) -> sk_sp<SkImage> {
             if (!shader) return nullptr;
-            const SkImageInfo info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
+            const SkImageInfo info = SkImageInfo::Make(width, height, glassTargetColorType(parent),
                                                        kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
 #ifdef SK_GRAPHITE
             if (persistent && parent->recorder()) {
@@ -1585,7 +1622,7 @@ public:
         );
         if (!level0) return nullptr;
 
-        const SkImageInfo atlasInfo = SkImageInfo::Make(atlasW, atlasH, kRGBA_8888_SkColorType,
+        const SkImageInfo atlasInfo = SkImageInfo::Make(atlasW, atlasH, glassTargetColorType(parent),
                                                         kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
         SkSurface* atlasRaw = nullptr;
         sk_sp<SkSurface> atlasOwned;
@@ -1857,8 +1894,7 @@ public:
         lastLocalReachPt_ = INFINITY;
         const bool sampledField = in_[kInGrouped] == 2;
         const Effects& fx = sampledField ? fieldEffects() : in_[kInGrouped] != 0 ? groupEffects()
-                            : in_[kInShapeArrow] != 0 ? popoverEffects()
-                            : in_[kInShapeCorners] != 0 ? cornerEffects() : effects();
+                            : in_[kInShapeArrow] != 0 ? popoverEffects() : effects();
         if (!fx.capture || !fx.downsample || !fx.material || !fx.tint || !fx.highlight ||
             !fx.vibrant || !parent) {
             return false;
@@ -2105,8 +2141,9 @@ public:
             const bool hasTint = in[kInTint] != 0 && counts[1] >= 1 && counts[2] == 18;
             const bool hasHl = counts[3] >= 15 && counts[4] == 18;
             const bool fuse = backdropIsDst && (hasTint || hasHl) && fx.fusedMaterial;
+            const SkPMColor4f scrim = level ? level->scrim.premul() : SkPMColor4f{0, 0, 0, 0};
             const size_t baseSize = static_cast<size_t>(kMaxLevels * 4 + 1 + counts[0]);
-            materialBuf_.resize(fuse ? baseSize + 65 : baseSize);
+            materialBuf_.resize(fuse ? baseSize + 71 : baseSize + 4);
             std::copy(rects.begin(), rects.end(), materialBuf_.begin());
             materialBuf_[kMaxLevels * 4] = static_cast<double>(pyramid->depth);
             std::copy(values, values + counts[0], materialBuf_.begin() + kMaxLevels * 4 + 1);
@@ -2144,7 +2181,7 @@ public:
             const SkRect layers = rectAt(in + kInLayerRect);
             if (fuse) {
                 double* extra = materialBuf_.data() + baseSize;
-                std::fill_n(extra, 65, 0.0);
+                std::fill_n(extra, 71, 0.0);
                 extra[0] = shared ? 0.0 : capture[0];
                 extra[1] = shared ? 0.0 : capture[1];
                 extra[2] = shared ? shared->factor : capture[2];
@@ -2166,6 +2203,17 @@ public:
                     std::copy(hlVals + counts[3] - 15, hlVals + counts[3], extra + 32);
                     std::copy(hlVals + counts[3], hlVals + counts[3] + 18, extra + 47);
                 }
+                extra[65] = scrim.fR;
+                extra[66] = scrim.fG;
+                extra[67] = scrim.fB;
+                extra[68] = scrim.fA;
+                extra[69] = static_cast<double>(level ? backdrop->width() : crop.width()) - 0.5;
+                extra[70] = static_cast<double>(level ? backdrop->height() : crop.height()) - 0.5;
+            } else {
+                materialBuf_[baseSize + 0] = scrim.fR;
+                materialBuf_[baseSize + 1] = scrim.fG;
+                materialBuf_[baseSize + 2] = scrim.fB;
+                materialBuf_[baseSize + 3] = scrim.fA;
             }
 #if PEACH_CPU_GLASS_RASTER
             {
@@ -2199,24 +2247,21 @@ public:
                 if (raster_eval::drawGlassMaterialRaster(canvas, parent, drawArgs)) return true;
             }
 #endif
-            sk_sp<SkColorFilter> scrimFilter;
-            if (level && level->scrim.fA > 0.0f) {
-                scrimFilter = SkColorFilters::Blend(level->scrim, nullptr, SkBlendMode::kSrcOver);
-            }
-            const auto withScrim = [&](sk_sp<SkShader> s) {
-                return scrimFilter && s ? s->makeWithColorFilter(scrimFilter) : std::move(s);
-            };
             SkRuntimeEffect::ChildPtr materialChildren[4];
             size_t materialChildCount = 0;
-            materialChildren[materialChildCount++] = withScrim(clampLinear(level0));
-            materialChildren[materialChildCount++] = withScrim(clampLinear(atlas));
+            materialChildren[materialChildCount++] = clampLinear(level0);
+            materialChildren[materialChildCount++] = clampLinear(atlas);
             if (sampledField) materialChildren[materialChildCount++] = bodyField;
             SkRuntimeEffect::ChildPtr shapeChildren[1];
             const size_t shapeChildCount = sampledField ? 1 : 0;
             if (sampledField) shapeChildren[0] = bodyField;
             const SkSpan<SkRuntimeEffect::ChildPtr> shapeSpan(shapeChildren, shapeChildCount);
             if (fuse) {
-                materialChildren[materialChildCount++] = withScrim(sample(SkFilterMode::kNearest));
+                // clamp to crop in sksl (bgMax) so bucketed backdrop snapshots always hit
+                // kHWImageShader instead of splitting pipelines with kImageShaderClamp.
+                materialChildren[materialChildCount++] = backdrop->makeShader(
+                        SkTileMode::kClamp, SkTileMode::kClamp,
+                        SkSamplingOptions(SkFilterMode::kNearest));
                 sk_sp<SkShader> shader = fx.fusedMaterial->makeShader(
                         floats(materialBuf_.data(), static_cast<int>(materialBuf_.size())),
                         SkSpan<SkRuntimeEffect::ChildPtr>(materialChildren, materialChildCount));
@@ -2323,7 +2368,7 @@ public:
                         if (iw >= 48.0 && ih >= 48.0 &&
                             (innerArea >= 0.35 * drawArea || innerArea >= 20000.0)) {
                             flatBuf_.clear();
-                            flatBuf_.reserve(118);
+                            flatBuf_.reserve(122);
                             for (int i = 0; i < kMaxLevels * 4 + 1; i++)
                                 flatBuf_.push_back(materialBuf_[static_cast<size_t>(i)]);
                             for (int i = 0; i < 4; i++) flatBuf_.push_back(matVal(off.uvA, i));
@@ -2360,6 +2405,10 @@ public:
                             } else {
                                 for (int i = 0; i < 18; i++) flatBuf_.push_back(0.0);
                             }
+                            flatBuf_.push_back(scrim.fR);
+                            flatBuf_.push_back(scrim.fG);
+                            flatBuf_.push_back(scrim.fB);
+                            flatBuf_.push_back(scrim.fA);
                             if (flatBuf_.size() * sizeof(float) == flatFx->uniformSize()) {
                                 sk_sp<SkShader> flatShader = flatFx->makeShader(
                                         floats(flatBuf_.data(), static_cast<int>(flatBuf_.size())),

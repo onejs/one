@@ -373,7 +373,7 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
       source.scrollPaint || source.backdropGroup || source.listRow ||
       source.caret || source.editMenu || source.glassContent || source.flexTransform ||
       source.glassGlow || source.foregroundMix || source.graphPresentation ||
-      source.layoutTransition || source.mediaIntents || source.layerShader;
+      source.layoutTransition || source.mediaIntents || source.layerShader || source.presentedStyle;
   if ((hasOptionalCallbacks || !optionalEntries_.empty()) &&
       optionalEntries_.size() < table_.capacity())
     optionalEntries_.resize(table_.capacity());
@@ -568,7 +568,8 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
       }
     }
     const int32_t laneFlags = integers[peach_scene::kFlags] & ~kRealmFlags;
-    const double laneOpacity = lanes[peach_scene::kOpacity];
+    const double ownOpacity = source.ownOpacity ? source.ownOpacity(slot) : NAN;
+    const double laneOpacity = std::isfinite(ownOpacity) ? ownOpacity : lanes[peach_scene::kOpacity];
     const double laneShadowOpacity = lanes[peach_scene::kShadowOpacity];
     const double laneZIndex = lanes[peach_scene::kZIndex];
     // a slot-bound view's offset moves through its slots, so its lanes keep
@@ -627,8 +628,16 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
     }
     const uint32_t styleId = peach_style_store::authoredStyleId(slot);
     bool styleSent = false;
-    if (create ? styleId != 0 : entry.style != styleId) {
-      const auto style = source.style(source.user, styleId);
+    const auto shown = source.presentedStyle ? source.presentedStyle(slot)
+                                             : std::vector<peach_style_entry>{};
+    const uint64_t shownHash = shown.empty() ? 0
+        : hashPresent(shown.data(), shown.size() * sizeof(peach_style_entry));
+    const bool shownChanged = checkOptional &&
+        std::exchange(optionalEntries_[slot].presentedStyle, shownHash) != shownHash;
+    if (shownHash ? create || shownChanged
+                  : create ? styleId != 0 : entry.style != styleId || shownChanged) {
+      const auto style = shownHash ? std::span<const peach_style_entry>(shown)
+                                   : source.style(source.user, styleId);
       if (!create || !style.empty()) {
         records.addHot(PEACH_SCENE_STYLE, handle, style.data(),
                        style.size() * sizeof(peach_style_entry));
@@ -982,8 +991,13 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
             records.add(PEACH_SCENE_LAYOUT_ANIMATION_CONFIG, request.root, config.data(), config.size());
             sentConfigs.push_back(transition->configId);
           }
-          records.add(PEACH_SCENE_LAYOUT_TRANSITION, handle, transition,
-                      transition ? sizeof *transition : 0);
+          peach_scene_layout_transition_record sent{};
+          if (transition) sent = *transition;
+          if (std::isfinite(source.layoutSampleMs)) {
+            sent.phase |= PEACH_LAYOUT_TRANSITION_SAMPLED;
+            sent.startMs -= source.layoutSampleMs;
+          }
+          records.add(PEACH_SCENE_LAYOUT_TRANSITION, handle, &sent, transition ? sizeof sent : 0);
         }
       } else if (opt.layoutTransition) {
         opt.layoutTransition = 0;
@@ -1143,11 +1157,14 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
         if (childSlot < 0) return fail(PEACH_E_STALE_HANDLE, "stale child in scene walk");
         Entry& listed = entries_[childSlot];
         const bool sent = listed.handle == *child && listed.owner == owner.id;
-        if (sent) listed.seen = serial;
         const auto& stamps = table_.slot(childSlot).record->values;
         if (!sent || stamps[kWireSubtreeRevision] > owner.wire ||
-            stamps[kSubtreeFrameEpoch] > owner.frame)
+            stamps[kSubtreeFrameEpoch] > owner.frame) {
           pending_.emplace_back(*child, childSlot);
+        } else {
+          // only skipped children need a visit when their placement host appears later.
+          listed.seen = serial;
+        }
       }
     }
   }

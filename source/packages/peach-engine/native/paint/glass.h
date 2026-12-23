@@ -208,6 +208,27 @@ public:
         return peach_surface_snapshot::take(std::move(target));
     }
 
+    // half `sigma` and half `wide` when there is a wide blur, else `sigma` alone
+    sk_sp<SkImage> draw(SkSurface* parent, SkImage* sharp, SkIRect crop, double sigma, double wide,
+                        double scale) {
+        sk_sp<SkImage> image = draw(parent, sharp, crop, sigma, scale);
+        if (!image || !wide) return image;
+        const double wideScale = std::min(scale, 2 / wide);
+        const sk_sp<SkImage> tail = draw(parent, sharp, crop, wide, wideScale);
+        sk_sp<SkSurface> target = scratch(parent, image->width(), image->height());
+        if (!tail || !target) return nullptr;
+        SkCanvas* canvas = target->getCanvas();
+        SkPaint paint;
+        paint.setBlendMode(SkBlendMode::kSrc);
+        canvas->drawImage(image, 0, 0, SkSamplingOptions(), &paint);
+        paint.setBlendMode(SkBlendMode::kSrcOver);
+        paint.setAlphaf(0.5f);
+        paint.setShader(glassSample(tail.get(), tail->dimensions(), SkFilterMode::kLinear));
+        canvas->scale(static_cast<float>(scale / wideScale), static_cast<float>(scale / wideScale));
+        canvas->drawPaint(paint);
+        return peach_surface_snapshot::take(std::move(target));
+    }
+
     sk_sp<SkImage> draw(SkSurface* parent, SkImage* sharp, SkIRect crop, double sigma, double scale) {
         const int blurW = std::max(1.0, std::ceil(crop.width() * scale));
         const int blurH = std::max(1.0, std::ceil(crop.height() * scale));
@@ -2865,6 +2886,8 @@ struct Key {
     // proof checks covers the crop
     bool damaged = false;
     bool appMotion = false;
+    // content that never classified may hold the glass's first ink reader
+    bool contentUnclassified = false;
 };
 
 // frame state belongs to the surface; authored glass programs own no images.

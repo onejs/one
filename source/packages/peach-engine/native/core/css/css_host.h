@@ -104,6 +104,7 @@ struct CssFontSource {
   size_t index;
   std::string_view family;
   std::span<const uint8_t> bytes;
+  std::shared_ptr<const std::vector<uint8_t>> owner;
 };
 
 enum class CssFontMetric { ZeroAdvance, XHeight, LineHeight };

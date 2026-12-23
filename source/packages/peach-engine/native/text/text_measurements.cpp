@@ -101,6 +101,8 @@ TailTruncation truncateTail(const std::u16string& text, double maximum, const Te
   const auto token = measure(u"\u2026");
   const auto parts = segment(text);
   if (parts.empty()) return {true, full, {}};
+  // swiftui clips a lone character, and any text in a box narrower than its ellipsis.
+  if (parts.size() == 1 || token > maximum) return {true, maximum, {}};
   const auto prefixOf = [&](size_t count) { return trimEnd(join(parts, count)); };
   std::map<size_t, TailTruncation> exacts;
   const auto exact = [&](size_t count) {

@@ -1496,11 +1496,14 @@ struct RetainedPaint {
     bool viewport = false;
     // whether this record or any static descendant paints text (depends on fontGeneration)
     bool hasText = false;
-    // finite paint-extent bounds for viewport-culling a live program while its
-    // subtree bounds generation stays unchanged
+    // finite paint-extent bounds for viewport-culling a live program, placed at
+    // the origin it recorded at. an edit below a live site keeps the program,
+    // so the full subtree revision measures them again
     bool hasCullBounds = false;
     SkRect cullBounds = SkRect::MakeEmpty();
+    double cullX = 0, cullY = 0;
     double cullBoundsGen = 0;
+    uint64_t cullRevision = 0;
     bool hasProgram() const { return program != nullptr || !directChildren.empty(); }
     ~RetainedPaint();
 };

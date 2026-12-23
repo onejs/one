@@ -239,6 +239,10 @@ struct Reader {
         for (uint32_t i = 0; i < lines && valid; ++i) heights.push_back(scalar());
         if (record) { record->textKitBaselineOffset = baseline; record->textKitLineHeights = heights; }
         if (lines) { style.setTextKitLineHeights(std::move(heights)); style.setTextKitBaselineOffset(baseline); }
+        std::vector<SkScalar> gaps;
+        for (uint32_t i = 0, size = count(); i < size && valid; ++i) gaps.push_back(scalar());
+        if (record) record->paragraphGaps = gaps;
+        style.setParagraphGaps(std::move(gaps));
         const auto ellipsis = text();
         style.setEllipsis(ellipsis);
         if (record) record->ellipsis = std::string(ellipsis.c_str(), ellipsis.size());

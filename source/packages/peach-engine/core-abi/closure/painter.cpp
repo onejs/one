@@ -6,6 +6,7 @@
 #include "../../native/paint/paint_facts.h"
 #include "../../native/paint/border_image.h"
 #include "../../native/paint/css_clip.h"
+#include "../../native/paint/css_font_data.h"
 #include "../../native/paint/css_view_transition.h"
 #include "../../native/paint/css_backdrop.h"
 #if defined(__APPLE__)
@@ -2726,7 +2727,7 @@ bool painterCssFonts(peach_core* core, std::span<const CssFontSource> sources) {
     const auto& id = surface.cssFontOrder[i - 1];
     const auto known = surface.cssFaces.find(id);
     auto face = known != surface.cssFaces.end() ? known->second.typeface :
-        manager->makeFromData(SkData::MakeWithCopy(source.bytes.data(), source.bytes.size()));
+        manager->makeFromData(peach_paint::cssFontData(source));
     faces.emplace(id, SurfacePaint::CssFace{SkString(source.family.data(), source.family.size()), std::move(face)});
   }
   surface.cssFaces = std::move(faces);

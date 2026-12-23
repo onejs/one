@@ -137,6 +137,9 @@ enum {
   // producer releases it then
   PEACH_LAYOUT_TRANSITION_EXIT = 3,
   PEACH_LAYOUT_TRANSITION_SHARED = 4,
+  // set beside the phase when startMs counts from the moment the record was sent, for a reader
+  // on another frame clock
+  PEACH_LAYOUT_TRANSITION_SAMPLED = 0x100,
 };
 // rects are x, y, width and height in the surface; partner names the other
 // node of a shared transition, else 0

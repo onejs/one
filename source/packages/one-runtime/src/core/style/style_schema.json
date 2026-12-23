@@ -380,6 +380,8 @@
   },
   "_lineLeading": { "kind": "number" },
   "_lineAscent": { "kind": "number" },
+  "_paragraphSpacing": { "kind": "number" },
+  "_paragraphSpacingBefore": { "kind": "number" },
   "_uikitLabel": { "kind": "boolean" },
   "_uikitLabelCenteredShrink": { "kind": "boolean" },
   "_textKitLeadingAbove": { "kind": "boolean" },

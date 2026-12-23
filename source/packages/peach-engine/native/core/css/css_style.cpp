@@ -1168,7 +1168,8 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
     for (const auto* chunk : chunks) {
       for (size_t i = 0; i < chunk->fonts.size(); ++i) {
         const auto& face = chunk->fonts[i];
-        fonts.push_back({chunk->identity, i, atoms.text(face.family), face.source.in(chunk->fontData)});
+        fonts.push_back({chunk->identity, i, atoms.text(face.family), face.source.in(*chunk->fontData),
+                         chunk->fontData});
       }
     }
     fontsChanged = host.setFonts(fonts);

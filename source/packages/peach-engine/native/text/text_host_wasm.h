@@ -23,7 +23,8 @@ struct TextMeasureEnvironment {
 struct DetachedTextRun {
   std::string_view text;
   std::vector<peach_style_entry> style;
-  double width = 0, height = 0, drop = 0;
+  double width = 0, height = 0, baselineOffset = 0;
+  double paragraphSpacing = 0, paragraphSpacingBefore = 0;
 };
 peach_status configureScratchRuns(std::span<const DetachedTextRun> runs, std::u16string& text);
 

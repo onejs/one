@@ -438,6 +438,7 @@ const hostSources = [
   ...(drawingSource
     ? [
         join(abi, 'apple/PeachDrawing.mm'),
+        join(abi, 'apple/PeachDrawingAPI.mm'),
         ...drawingBindingSources.map((name) => join(drawingSource, name)),
       ]
     : []),
@@ -533,6 +534,7 @@ await Promise.all(
           ...(source.startsWith(abi + '/')
             ? [
                 ...cppChecks(Boolean(devURL) || Boolean(sanitize)),
+                '-Werror=unguarded-availability-new',
                 ...sanitizerCompileFlags(sanitize),
               ]
             : []),

@@ -3604,7 +3604,15 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         if (!CGRectEqualToRect(priorBounds, bounds)) backing.bounds = bounds;
       }
       const CGRect viewport = {CGPointZero, frame.size};
-      if (cssClip && !CGRectEqualToRect(cssClip.frame, viewport)) cssClip.frame = viewport;
+      if (cssClip) {
+        // the clip is the padding box itself, so core animation can crop to it without a mask layer.
+        const double* border = _core->table->doubles(int((layer - 2) / 2)) + peach_scene::kBorderWidths;
+        const CGRect padding = PeachPaddingBox(viewport, border);
+        if (!CGRectEqualToRect(cssClip.bounds, padding)) {
+          cssClip.bounds = padding;
+          cssClip.center = CGPointMake(CGRectGetMidX(padding), CGRectGetMidY(padding));
+        }
+      }
       [cssScroll mountCSS:viewport values:*model.scroll offset:offset];
     }
     const auto transform = PeachAnchoredTransform(PeachLayerTransform(fields, scale), anchorOffset);

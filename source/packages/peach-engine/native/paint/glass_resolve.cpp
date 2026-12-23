@@ -717,6 +717,7 @@ int refraction(const Record& r, const Environment& env, Writer& out,
   input[39] = magnification;
   input[41] = env.backdropNumbered ? 1 : 0;
   input[42] = env.backdropKeyed || merged ? 1 : 0;
+  input[50] = r.get(Field::WideBlurSigma, 0);
   std::copy(u.data(), end, input + 64);
   out.sink().op(4, x, y, w, h);
   if (!merged) contour(out, r, x, y, w, h, corners, dark);

@@ -44,6 +44,7 @@ void PeachInstallWorldPhysics(JSContextRef);
 #import "PeachImage.h"
 #import "PeachTextInput.h"
 #import "PeachKeyboard.h"
+#import "PeachGPU.h"
 #import "PeachLaunchScreen.h"
 #import "PeachSystemBars.h"
 #import "PeachMenu.h"
@@ -1759,6 +1760,10 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   }
   else if (op == "captureElement" && count == 8) {
 #if PEACH_NATIVE_WEBGPU
+    if (!node(1)) {
+      [PeachGPU prewarmLayerCopy];
+      return result;
+    }
     JSObjectRef resolve = nullptr;
     JSObjectRef promise = JSObjectMakeDeferredPromise(context, &resolve, nullptr, exception);
     if (!promise) return JSValueMakeUndefined(context);

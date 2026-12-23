@@ -67,6 +67,8 @@ export type Painter = Pick<PeachCore, 'font'> & {
   image(resource: PeachResource, bitmap: ImageBitmap, url: string): void | Promise<void>
   imageBytes?(resource: PeachResource, bytes: Uint8Array): void
   loadImage?(resource: PeachResource, url: string): Promise<void> | undefined
+  // how to decode a url's picture when it is drawn smaller than its file
+  decodeOptions?(url: string): ImageBitmapOptions | undefined
 }
 
 export type FetchImageBlob = (url: string) => Promise<Blob>
@@ -179,7 +181,7 @@ export async function linkWasmCore<P extends Painter>(
         const bytes = new Uint8Array(await blob.arrayBuffer())
         if (!released(resource)) extension.imageBytes(resource, bytes)
       } else {
-        const bitmap = await createImageBitmap(blob)
+        const bitmap = await createImageBitmap(blob, extension.decodeOptions?.(url))
         if (released(resource)) bitmap.close()
         else await extension.image(resource, bitmap, url)
       }

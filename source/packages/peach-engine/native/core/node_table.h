@@ -115,7 +115,11 @@ class Txn {
   // nothing changed, when a command reaches another node
   bool commitDetached(Apply apply, void* user);
   void abandon();
-  PayloadStorage takePayloadStorage() { return std::move(payloads_); }
+  // the next transaction reuses it, but one stylesheet with fonts must not size it for good.
+  PayloadStorage takePayloadStorage() {
+    if (payloads_.bytes.capacity() > 256 * 1024) payloads_.bytes = std::vector<uint8_t>();
+    return std::move(payloads_);
+  }
   // the command a failed apply or commit stopped at, or the command count
   // when the batch failed as a whole
   size_t failedCommand() const { return failed_; }

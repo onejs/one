@@ -205,6 +205,16 @@ class Pin {
 #endif
     return false;
   }
+#if defined(__EMSCRIPTEN__) && !defined(PEACH_GUEST)
+  bool copyRows(uint32_t row, uint32_t rows, uint8_t* output) const {
+    const uint64_t offset = pixels_.offset + uint64_t(row) * pixels_.stride;
+    if (localData() || !binding_->copy || row + rows > pixels_.height ||
+        offset + uint64_t(rows) * pixels_.stride > UINT32_MAX) return false;
+    binding_->copy(uint32_t(reinterpret_cast<uintptr_t>(output)), uint32_t(offset),
+                   rows * pixels_.stride);
+    return true;
+  }
+#endif
   std::unique_ptr<LocalLease> retainLocalPixels() const {
     if (binding_->localTable.empty()) return nullptr;
     auto& entry = localEntry();

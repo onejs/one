@@ -38,9 +38,11 @@ export function installSkinShaderPrewarm(prewarm: ShaderPrewarm) {
 }
 
 export function prewarmSkinShaders(skin: Skin | null | undefined) {
-  if (!skin) return
   const prewarm: ShaderPrewarm | undefined = Reflect.get(globalThis, shaderPrewarm)
   if (!prewarm) return
+  const ripple = skinRippleProgram()
+  prewarm(ripple.wgsl, ripple.data.byteLength, true)
+  if (!skin) return
   const seen = new Set<string>()
   for (const role of skin.roles.values()) {
     for (const layer of [...role.underlays, ...role.overlays]) {

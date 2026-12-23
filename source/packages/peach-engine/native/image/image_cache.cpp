@@ -619,6 +619,47 @@ void ImageCache::picture_release(int host) {
   pictures_.erase(found);
 }
 
+void ImageCache::unhold_leaf(int id, int slot) {
+  std::erase(keys_[id].leaves, slot);
+  --keys_[id].picture_refs;
+  maybe_free(id);
+}
+
+void ImageCache::leaf_begin(int slot) {
+  Leaf& leaf = leaves_[slot];
+  ++leaf.picture;
+  std::erase_if(leaf.keys, [&](const auto& used) {
+    if (leaf.picture - used.second <= kLeafPictures) return false;
+    unhold_leaf(used.first, slot);
+    return true;
+  });
+  leaf_draw(slot);
+}
+
+void ImageCache::leaf_use(int slot, const std::string& key) {
+  const auto found = leaves_.find(slot);
+  if (found == leaves_.end()) return;
+  const int id = intern(key);
+  if (found->second.keys.insert_or_assign(id, found->second.picture).second) {
+    keys_[id].leaves.push_back(slot);
+    ++keys_[id].picture_refs;
+  }
+}
+
+void ImageCache::leaf_draw(int slot) {
+  const auto found = leaves_.find(slot);
+  if (found == leaves_.end() || !in_paint_ || !paint_owner_) return;
+  found->second.owner = paint_owner_;
+  found->second.serial = paint_serial_;
+}
+
+void ImageCache::leaf_release(int slot) {
+  const auto found = leaves_.find(slot);
+  if (found == leaves_.end()) return;
+  for (const auto& [id, picture] : found->second.keys) unhold_leaf(id, slot);
+  leaves_.erase(found);
+}
+
 std::vector<int> ImageCache::offscreen_pictures() const {
   std::vector<int> offscreen;
   for (const auto& [host, picture] : pictures_)
@@ -883,6 +924,11 @@ double ImageCache::distance(int id) const {
 bool ImageCache::shown_by_paint(int id) {
   const Entry& e = keys_[id].cache;
   if (reached_holder(id, true, e.token)) return true;
+  for (const int slot : keys_[id].leaves) {
+    const Leaf& leaf = leaves_.at(slot);
+    const auto full = full_serial_.find(leaf.owner);
+    if (leaf.owner && (full == full_serial_.end() || leaf.serial >= full->second)) return true;
+  }
   if (!e.stamped) return false;
   if (in_paint_ && e.paint_owner == paint_owner_ && e.paint_serial == paint_serial_) return true;
   const auto full = full_serial_.find(e.paint_owner);

@@ -50,6 +50,7 @@ constexpr peach_style_entry emptyTextStyle[] = {
   {field("includeFontPadding"), PEACH_STYLE_UNSET, {}},
   {PEACH_FIELD_wordBreak, PEACH_STYLE_UNSET, {}},
   {PEACH_FIELD_overflowWrap, PEACH_STYLE_UNSET, {}},
+  {PEACH_FIELD_textWrapStyle, PEACH_STYLE_UNSET, {}},
   {field("_minimumScaleFactor"), PEACH_STYLE_UNSET, {}},
 };
 
@@ -124,9 +125,11 @@ std::span<const std::string_view> enumMembers(uint32_t f) {
   static constexpr std::string_view direction[] = {"auto", "ltr", "rtl"};
   static constexpr std::string_view wordBreak[] = PEACH_ENUM_wordBreak_NAMES;
   static constexpr std::string_view overflowWrap[] = PEACH_ENUM_overflowWrap_NAMES;
+  static constexpr std::string_view wrapStyle[] = PEACH_ENUM_textWrapStyle_NAMES;
   switch (f) {
     case PEACH_FIELD_wordBreak: return wordBreak;
     case PEACH_FIELD_overflowWrap: return overflowWrap;
+    case PEACH_FIELD_textWrapStyle: return wrapStyle;
     case field("fontStyle"): return font;
     case field("textAlign"): return align;
     case field("textDecorationLine"): return line;
@@ -210,6 +213,7 @@ void textStyleSet(DerivedStyleRecords* styles, const peach_style_entry* entry, s
   switch (entry->field) {
     case PEACH_FIELD_wordBreak: r.wordBreak = value; return;
     case PEACH_FIELD_overflowWrap: r.overflowWrap = value; return;
+    case PEACH_FIELD_textWrapStyle: r.wrapStyle = value; return;
     case field("fontFamily"):
       r.fontFamily = present ? std::string(styleText(*entry)) : std::string{};
       r.hasFontFamily = !r.fontFamily.empty();

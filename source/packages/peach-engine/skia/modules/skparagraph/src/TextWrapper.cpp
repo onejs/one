@@ -561,6 +561,10 @@ void TextWrapper::breakTextIntoLines(ParagraphImpl* parent,
             break;
         }
 
+        const auto& gaps = parent->paragraphStyle().paragraphGaps();
+        if (fHardLineBreak && textKitParagraph <= gaps.size()) {
+            fHeight += gaps[textKitParagraph - 1];
+        }
         ++fLineNumber;
     }
 

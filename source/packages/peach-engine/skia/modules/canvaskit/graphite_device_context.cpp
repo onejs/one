@@ -2104,6 +2104,51 @@ void graphitePipelineCachingCallback(void* context,
     }
 }
 
+// a phone keeps a shared bitmap no larger than it needs to cover the longest device
+// screen (2752 px) at full sharpness, so a wallpaper far past that uploads halved.
+static int sharedPixelHalvings(const peach_pixel_surface::Pixels& pixels) {
+    if (pixels.format == peach_pixel_surface::Format::alpha8) return 0;
+    int halvings = 0;
+    while ((std::min(pixels.width, pixels.height) >> (halvings + 1)) >= 2752) ++halvings;
+    return halvings;
+}
+
+// box filters premultiplied pixels in bands, so the full bitmap is never copied.
+static bool uploadHalved(const wgpu::Queue& queue, const wgpu::Texture& texture,
+                         const peach_pixel_surface::Pin& pin, int halvings) {
+    const auto& pixels = pin.pixels();
+    const uint32_t step = 1u << halvings, width = pixels.width >> halvings;
+    const uint32_t height = pixels.height >> halvings, band = std::min(height, 32u);
+    const uint32_t shift = 2 * halvings, half = 1u << (shift - 1);
+    std::vector<uint8_t> rows(size_t(pixels.stride) * step * band), out(size_t(width) * 4 * band);
+    wgpu::TexelCopyTextureInfo destination;
+    destination.texture = texture;
+    wgpu::TexelCopyBufferLayout layout;
+    layout.bytesPerRow = width * 4;
+    for (uint32_t top = 0; top < height; top += band) {
+        const uint32_t count = std::min(band, height - top);
+        if (!pin.copyRows(top << halvings, count << halvings, rows.data())) return false;
+        for (uint32_t y = 0; y < count; ++y) {
+            const uint8_t* source = rows.data() + size_t(pixels.stride) * (y << halvings);
+            uint8_t* target = out.data() + size_t(width) * 4 * y;
+            for (uint32_t x = 0; x < width; ++x) {
+                for (uint32_t channel = 0; channel < 4; ++channel) {
+                    uint32_t sum = half;
+                    for (uint32_t dy = 0; dy < step; ++dy)
+                        for (uint32_t dx = 0; dx < step; ++dx)
+                            sum += source[size_t(dy) * pixels.stride + ((x << halvings) + dx) * 4 + channel];
+                    target[x * 4 + channel] = uint8_t(sum >> shift);
+                }
+            }
+        }
+        destination.origin = {0, top, 0};
+        layout.rowsPerImage = count;
+        const wgpu::Extent3D extent{width, count, 1};
+        queue.WriteTexture(&destination, out.data(), size_t(width) * 4 * count, &layout, &extent);
+    }
+    return true;
+}
+
 static GraphiteDeviceContext* makeGraphiteDeviceContext(
         const wgpu::Device& device,
         const wgpu::Queue& queue,
@@ -2180,8 +2225,10 @@ static GraphiteDeviceContext* makeGraphiteDeviceContext(
         // the uploaded texture is independent of the guest pin and immutable for its revision
         return gFrameDevice->imageProvider->findOrCreate({pin.reference()}, [&]() -> sk_sp<SkImage> {
             const auto& pixels = pin.pixels();
+            const int halvings = gFrameDevice->constrainedMemory ? sharedPixelHalvings(pixels) : 0;
+            const uint32_t width = pixels.width >> halvings, height = pixels.height >> halvings;
             wgpu::TextureDescriptor descriptor;
-            descriptor.size = {pixels.width, pixels.height, 1};
+            descriptor.size = {width, height, 1};
             descriptor.usage = wgpu::TextureUsage::CopyDst | wgpu::TextureUsage::TextureBinding;
             using Format = peach_pixel_surface::Format;
             switch (pixels.format) {
@@ -2191,14 +2238,16 @@ static GraphiteDeviceContext* makeGraphiteDeviceContext(
             }
             const auto texture = gFrameDevice->device.CreateTexture(&descriptor);
             if (!texture ||
-                !pin.upload(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(texture.Get())))) {
+                !(halvings ? uploadHalved(gFrameDevice->queue, texture, pin, halvings)
+                           : pin.upload(static_cast<uint32_t>(
+                                 reinterpret_cast<uintptr_t>(texture.Get()))))) {
                 if (texture) texture.Destroy();
                 return nullptr;
             }
             WGPUTexture raw = texture.Get();
             wgpuTextureAddRef(raw);
             return gFrameDevice->makeImageFromTexture(raw, int(descriptor.format),
-                pixels.width, pixels.height, (pixels.flags & peach_pixel_surface::kOpaque) != 0,
+                width, height, (pixels.flags & peach_pixel_surface::kOpaque) != 0,
                 [](void* ctx) {
                     WGPUTexture tex = static_cast<WGPUTexture>(ctx);
                     if (!tex) return;

@@ -255,6 +255,7 @@ struct IosBaselineInputs {
   double styleDescender;
   double styleUnitsPerEm;
   double naturalLineHeight;
+  double paragraphGaps;
 };
 
 inline bool hasFlag(const IosBaselineInputs& input, IosBaselineFlag flag) {
@@ -331,7 +332,8 @@ inline double iosParagraphBaselineOffset(const IosBaselineInputs& input) {
             : naturalLineHeight;
     const double naturalLabelHeight =
         std::isnan(labelLineHeight) ? nan
-                                    : labelLineHeight * input.lineCount + leading * (input.lineCount - 1);
+                                    : labelLineHeight * input.lineCount + leading * (input.lineCount - 1) +
+                                          input.paragraphGaps;
     const double clippedAscent = !std::isnan(naturalLineHeight) && !std::isnan(labelLineHeight)
                                      ? naturalLineHeight - labelLineHeight
                                      : 0;

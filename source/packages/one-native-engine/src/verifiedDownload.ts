@@ -79,6 +79,67 @@ class DownloadHttpError extends Error {
   }
 }
 
+/** the server could not be reached, or the connection broke off. */
+export class DownloadConnectionError extends Error {}
+
+function connectionFailed(url: string, signal?: AbortSignal) {
+  return (err: unknown): never => {
+    if (signal?.aborted) throw err
+    const message = err instanceof Error ? err.message : String(err)
+    const host = new URL(url).host
+    throw new DownloadConnectionError(
+      message.includes(host) ? message : `download from ${host} failed: ${message}`,
+      { cause: err },
+    )
+  }
+}
+
+const STALLED_MS = 30_000
+
+/** fetch, given up once the server sends nothing for 30 seconds. only the wait for
+ *  bytes counts, so a caller may take its time with the ones it has. */
+export async function fetchUnlessStalled(
+  url: string,
+  init: RequestInit = {},
+  stalledMs = STALLED_MS,
+): Promise<Response> {
+  const stalled = new AbortController()
+  const signal = init.signal
+    ? AbortSignal.any([init.signal, stalled.signal])
+    : stalled.signal
+  const waitForServer = async <T>(answer: Promise<T>): Promise<T> => {
+    const timer = setTimeout(
+      () =>
+        stalled.abort(
+          new DownloadConnectionError(
+            `${new URL(url).host} sent nothing for ${stalledMs / 1000} seconds`,
+          ),
+        ),
+      stalledMs,
+    )
+    try {
+      return await answer
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const response = await waitForServer(fetch(url, { ...init, signal }))
+  if (!response.body) return response
+  const reader = response.body.getReader()
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const { done, value } = await waitForServer(reader.read())
+        if (done) controller.close()
+        else controller.enqueue(value)
+      },
+      cancel: (reason) => reader.cancel(reason),
+    },
+    { highWaterMark: 0 },
+  )
+  return new Response(body, response)
+}
+
 async function waitRetryDelay(ms: number, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted()
   await new Promise<void>((resolve, reject) => {
@@ -113,7 +174,9 @@ export async function downloadToFile(
     let handle: fs.promises.FileHandle | undefined
     let completed = false
     try {
-      const res = await fetch(url, { signal, headers })
+      const res = await fetchUnlessStalled(url, { signal, headers }).catch(
+        connectionFailed(url, signal),
+      )
       if (!res.ok || !res.body) {
         throw new DownloadHttpError(res.status, res.statusText, url)
       }
@@ -122,7 +185,7 @@ export async function downloadToFile(
       let written = 0
       for (;;) {
         signal?.throwIfAborted()
-        const { done, value } = await reader.read()
+        const { done, value } = await reader.read().catch(connectionFailed(url, signal))
         if (done) break
         let offset = 0
         while (offset < value.byteLength) {
@@ -161,15 +224,7 @@ export async function downloadToFile(
         )
       const nonRetryable =
         proxyRefused || (err instanceof DownloadHttpError && !err.retryable)
-      if (signal?.aborted || nonRetryable || attempt === 4) {
-        if (!signal?.aborted && !(err instanceof DownloadHttpError)) {
-          const host = URL.canParse(url) ? new URL(url).host : ''
-          if (host && !message.includes(host)) {
-            throw new Error(`download from ${host} failed: ${message}`, { cause: err })
-          }
-        }
-        throw err
-      }
+      if (signal?.aborted || nonRetryable || attempt === 4) throw err
       await waitRetryDelay(250 * attempt, signal)
     }
   }

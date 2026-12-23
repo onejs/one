@@ -29,12 +29,14 @@ extern "C" bool peach_graphite_reuses_glass_fields(const skgpu::graphite::Record
 namespace peach_uikit_glass {
 
 inline SkCanvas::SaveLayerFlags backdropF16Flag(const SkCanvas* canvas) {
-#if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
-    if (canvas && peach_graphite_reuses_glass_fields(canvas->recorder())) return 0;
-#else
     (void)canvas;
-#endif
+#if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
+    // keep browser Graphite seeded backdrop layers at surface precision: avoids
+    // 2x RGBA16F VRAM and 30+ duplicate RGBA16F Metal/WebGPU pipeline compiles.
+    return 0;
+#else
     return SkCanvas::kF16ColorType;
+#endif
 }
 
 inline sk_sp<SkRuntimeEffect> sdfUnionEffect() {

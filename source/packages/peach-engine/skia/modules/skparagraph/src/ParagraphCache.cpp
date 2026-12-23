@@ -201,6 +201,9 @@ uint32_t ParagraphCacheKey::computeHash() const {
         hash = mix(hash, SkGoodHash()(relax(height)));
     }
     hash = mix(hash, SkGoodHash()(relax(fParagraphStyle.textKitBaselineOffset())));
+    for (auto gap : fParagraphStyle.paragraphGaps()) {
+        hash = mix(hash, SkGoodHash()(relax(gap)));
+    }
 
     auto& strutStyle = fParagraphStyle.getStrutStyle();
     if (strutStyle.getStrutEnabled()) {
@@ -276,7 +279,8 @@ bool ParagraphCacheKey::operator==(const ParagraphCacheKey& other) const {
     }
 
     if (fParagraphStyle.textKitLineHeights() != other.fParagraphStyle.textKitLineHeights() ||
-        fParagraphStyle.textKitBaselineOffset() != other.fParagraphStyle.textKitBaselineOffset()) {
+        fParagraphStyle.textKitBaselineOffset() != other.fParagraphStyle.textKitBaselineOffset() ||
+        fParagraphStyle.paragraphGaps() != other.fParagraphStyle.paragraphGaps()) {
         return false;
     }
 

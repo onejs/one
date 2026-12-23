@@ -30,7 +30,6 @@
 #include "../core/css.h"
 #include "../native/PeachHostLoop.h"
 #if PEACH_NATIVE_WEBGPU
-#import "PeachGPU.h"
 #include "../gpu/webgpu_jsc.h"
 #endif
 #import "OneV3Updates.h"
@@ -705,7 +704,6 @@ static void profileTap(UITouch* touch) {
     OneLaunchScreenAfterRelease(^{
 #if PEACH_NATIVE_WEBGPU
       PeachWebGPUPrewarmCache();
-      [PeachGPU prewarmLayerCopy];
 #endif
       dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         (void)[UIImage systemImageNamed:@"ellipsis"];
