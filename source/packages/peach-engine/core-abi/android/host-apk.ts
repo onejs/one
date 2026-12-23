@@ -189,6 +189,7 @@ export function androidHostJavaSources({
     'PeachTextureView.java',
     'PeachFrameLoop.java',
     'PeachWindowRate.java',
+    'PeachSkinRipple.java',
     'PeachWorldAccessibility.java',
     ...androidLinkedServices.flatMap((service) =>
       linked[service.name] ? service.linked : service.unlinked,
