@@ -91,6 +91,7 @@ type LinuxAddon = {
   requestFrame(id?: string): void
   headlessFrame(x?: number, y?: number, value?: string): false | Promise<boolean>
   headlessSnapshot(): unknown
+  setColorScheme(scheme: WindowAppearance): void
   desktopWindow(op: 'configure', stay: number): void
   desktopWindow(
     op: 'open',
@@ -261,6 +262,7 @@ function linuxDesktopCall(
     | [op: 'finishClose', id: string, allowed: boolean]
     | [op: 'quit']
     | [op: 'finishQuit', allowed: boolean]
+    | [op: 'colorScheme', scheme: WindowAppearance]
 ) {
   switch (request[0]) {
     case 'configure':
@@ -323,6 +325,9 @@ function linuxDesktopCall(
     case 'title':
     case 'subtitle':
       native.desktopWindow(...request)
+      return
+    case 'colorScheme':
+      native.setColorScheme(request[1])
       return
     case 'appearance':
       native.desktopWindow('appearance', request[1], request[2])

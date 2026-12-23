@@ -44,6 +44,8 @@ bool tapGuestField(peach_node node, double x, double y, double time);
 double dispatchFieldRef(peach_node node, int operation, double start, double end);
 std::optional<int> guestTextPosition(peach_node node, double x, double y, bool handle);
 std::optional<peach_rect> editMenuAnchor(peach_node node);
+// the middle, on the surface, of the line of text at a point
+std::optional<double> lineCentre(peach_node node, double x, double y);
 
 struct FocusInfo {
   double tag, current, count, secure;

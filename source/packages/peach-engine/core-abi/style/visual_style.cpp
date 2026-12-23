@@ -29,6 +29,7 @@ void peach_core_impl::visualStylesDestroy(VisualStyles* styles) { delete styles;
 
 bool peach_core_impl::visualStyleOwns(const peach_closure_style_entry& entry) {
   switch (entry.field) {
+    case PEACH_FIELD_appearance:
     case PEACH_FIELD_boxSizing:
     case PEACH_FIELD_objectFit:
     case PEACH_FIELD_pointerEvents:
@@ -48,6 +49,8 @@ bool peach_core_impl::visualStyleOwns(const peach_closure_style_entry& entry) {
 bool peach_core_impl::visualStyleValid(const peach_closure_style_entry& entry) {
   if (entry.unit == peach_core_style::kUnitUnset) return true;
   switch (entry.field) {
+    case PEACH_FIELD_appearance:
+      return entry.unit == 0 && (entry.value[0] == PEACH_ENUM_appearance_auto || entry.value[0] == PEACH_ENUM_appearance_none);
     case PEACH_FIELD_boxSizing:
       return entry.unit == 0 && entry.value[0] >= 0 && entry.value[0] < PEACH_ENUM_boxSizing_COUNT &&
              std::floor(entry.value[0]) == entry.value[0];
@@ -90,6 +93,8 @@ bool peach_core_impl::visualStyle(VisualStyles* styles, peach_core* core, int sl
   const bool unset = entry.unit == peach_core_style::kUnitUnset;
 
   switch (entry.field) {
+    // the page reads this from the computed style, to choose whether a control mounts
+    case PEACH_FIELD_appearance: break;
     case PEACH_FIELD_boxSizing:
       r.boxSizing = unset ? defaults.boxSizing : static_cast<uint32_t>(entry.value[0]);
       r.hasBoxSizing = !unset;

@@ -1,6 +1,7 @@
 import { containerListeners, sendNativeContainer } from '../../ios/container-events'
 import { ContainerKind, ContainerRecord } from '../../ios/container-record'
 import {
+  isCheckable,
   isDateInput,
   isTextInput,
   type DOMTextInputSpec,
@@ -10,8 +11,11 @@ import { clearTextInputListener, setTextInputListener } from '../native/text-inp
 import type { PeachCore, PeachNode } from '../../web/coreContract'
 
 const fields = new Map<PeachNode, DOMTextInputSpec>()
-// the native control a date or range input mounts
-const controls = new Map<PeachNode, 'androidDateInput' | 'androidRangeInput'>()
+// the native control an input with no text mounts
+const controls = new Map<
+  PeachNode,
+  'androidDateInput' | 'androidRangeInput' | 'androidCheckable'
+>()
 const selects = new Set<PeachNode>()
 const keyboardTypes: Record<string, string> = {
   numeric: 'number-pad',
@@ -23,7 +27,7 @@ const keyboardTypes: Record<string, string> = {
 }
 
 export function supportsAndroidInput(type: InputType) {
-  return isTextInput(type) || isDateInput(type) || type === 'range'
+  return isTextInput(type) || isDateInput(type) || isCheckable(type) || type === 'range'
 }
 
 export const configureAndroidSelect: NonNullable<PeachCore['configureSelect']> = (
@@ -59,6 +63,19 @@ export const configureAndroidInput: NonNullable<PeachCore['configureInput']> = (
   submit,
   paste,
 ) => {
+  if (spec.kind === 'checkbox' || spec.kind === 'radio') {
+    const kind = 'androidCheckable'
+    if (fields.has(node) || (controls.get(node) ?? kind) !== kind) clearAndroidInput(node)
+    controls.set(node, kind)
+    const record = new ContainerRecord(ContainerKind[kind])
+      .flag(true)
+      .flag(spec.kind === 'radio')
+      .flag(spec.value)
+      .flag(spec.disabled)
+      .color(spec.tint)
+    sendNativeContainer(node, kind, record.bytes())
+    return
+  }
   if (spec.kind === 'date' || spec.kind === 'range') {
     const kind = spec.kind === 'date' ? 'androidDateInput' : 'androidRangeInput'
     if (fields.has(node) || (controls.get(node) ?? kind) !== kind) clearAndroidInput(node)
@@ -91,6 +108,7 @@ export const configureAndroidInput: NonNullable<PeachCore['configureInput']> = (
         .number(spec.step)
         .string(spec.label)
         .string(spec.valueText)
+        .color(spec.tint)
     sendNativeContainer(node, kind, record.flag(spec.disabled).bytes())
     return
   }

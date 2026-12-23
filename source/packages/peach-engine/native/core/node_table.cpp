@@ -378,7 +378,7 @@ void Table::clearLanes(int slot) {
     d[kSelfGen] = 0;
     d[kSubGen] = 0;
     d[kBoundsGen] = 0;
-    d[kZoomScale] = 0;
+    d[peach_scene::kZoomScale] = 0;
     d[kStickyHidden] = 0;
     d[kPaintInputStamp] = -1;
     d[kShadowOpacity] = 1;

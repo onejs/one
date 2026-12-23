@@ -1909,6 +1909,110 @@ bool flattenGroup(Walk& walk, int slot, double parentX, double parentY, double p
     else canvas->drawRect(rect, paint);
 }
 
+// the glass views the uikit container being painted has already drawn
+std::vector<int> containedGlass;
+
+bool drawGlassBox(Walk& walk, int slot, double x, double y, double w, double h,
+                  double pathGen) {
+    SkCanvas* canvas = walk.canvas;
+    // the backdrop image belongs to the compositor, so the producer's
+    // portable program cannot bind it.
+    if (!glassPrograms.hasProgram(slot, ints(slot)[kTag]) ||
+        peach_paint::policyStyle(slot, "_liquidGlass").get("backdropSource").text == "tenant" ||
+        (!peach_core_scene::sceneReplayed(slot) &&
+         peach_paint::policyStyle(slot, "_liquidGlassSdf").truthy()))
+        peach_glass_author::author(slot);
+    const peach_glass::Key key = glassKey(walk, slot, x, y, w, h, pathGen);
+    const bool glass = glassPrograms.draw(canvas, slot, key, walk.flags & kWalkMaskedContent);
+    if (glassPrograms.lastMoved() && !glassPrograms.lastMovedDev().isEmpty()) {
+        const SkRect& r = glassPrograms.lastMovedDev();
+        canvas->save();
+        canvas->resetMatrix();
+        noteMotion(canvas, walk.damageId, walk.dpr, r.left(), r.top(), r.width(), r.height());
+        canvas->restore();
+    }
+    return glass;
+}
+
+// the glass views under `parent` in paint order, each under its own transform, clip and opacity
+template <typename Draw>
+void eachContainedGlass(Walk& walk, int parent, double originX, double originY, double pathGen,
+                        const Draw& draw) {
+    const size_t base = order.size();
+    orderChildren(parent);
+    const size_t end = order.size();
+    for (size_t index = base; index < end; ++index) {
+        const int slot = order[index];
+        const auto& effect = peach_style_store::effectRecord(slot);
+        const int32_t* i = ints(slot);
+        const double* d = doubles(slot);
+        if (effect.container || i[kTextRole] == kTextFragment || (i[kFlags] & kPortalView) ||
+            d[kOpacity] <= 0 ||
+            (peach_paint::nodeFacts(slot).flags & (peach_paint::kNodeHidden | peach_paint::kNodeDetached)) ||
+            peach_style_store::visualVisibility(slot) != PEACH_ENUM_visibility_visible)
+            continue;
+        double x = originX, y = originY, generation = pathGen;
+        entryOrigin(parent, slot, x, y, generation);
+        double w, h, parentX = x, parentY = y;
+        paintedBox(walk, slot, parentX, parentY, x, y, w, h);
+        generation = std::max(generation, d[kSelfGen]);
+        SkAutoCanvasRestore restore(walk.canvas, true);
+        if (i[kFlags] & kTransform) {
+            double matrix[9];
+            paintMatrix(slot, x, y, matrix);
+            concat(walk.canvas, matrix);
+        }
+        if (d[kOpacity] < 1) walk.canvas->saveLayerAlphaf(nullptr, static_cast<float>(d[kOpacity]));
+        if (effect.glass) {
+            draw(slot, x, y, w, h, generation);
+            // authoring a glass can move the tables
+            i = ints(slot);
+            d = doubles(slot);
+        }
+        if (i[kPaintBits] & kPaintClip) {
+            const double* r = d + kRadii;
+            SkVector corners[4];
+            for (int corner = 0; corner < 4; ++corner)
+                corners[corner].set(static_cast<float>(r[corner]), static_cast<float>(r[corner]));
+            SkRRect shape;
+            shape.setRectRadii(SkRect::MakeXYWH(x, y, w, h), corners);
+            walk.canvas->clipRRect(shape, true);
+        }
+        eachContainedGlass(walk, slot, x - d[kScrollX], y - d[kScrollY], generation, draw);
+    }
+    order.resize(base);
+}
+
+// uikit draws every glass view in a container, nested ones included, over what lies behind the
+// container and under all of their content (RAN iOS 27.0, UIGlassContainerEffect)
+void walkGlassContainer(Walk& walk, int slot, double childX, double childY, double txOffX,
+                        double txOffY, const Clip* clip, double pathGen) {
+    walk.unrecorded++;
+    const size_t base = containedGlass.size();
+    SkRect region = SkRect::MakeEmpty();
+    eachContainedGlass(walk, slot, childX, childY, pathGen,
+                       [&](int glass, double x, double y, double w, double h, double) {
+        containedGlass.push_back(glass);
+        const float pad = static_cast<float>(peach_style_store::effectRecord(glass).glassPadding + 48);
+        region.join(walk.canvas->getTotalMatrix().mapRect(
+                SkRect::MakeXYWH(x, y, w, h).makeOutset(pad, pad)));
+    });
+    auto outer = glassPrograms.holdBackdrop(region.roundOut());
+    eachContainedGlass(walk, slot, childX, childY, pathGen,
+                       [&](int glass, double x, double y, double w, double h, double generation) {
+        drawGlassBox(walk, glass, x, y, w, h, generation);
+    });
+    glassPrograms.restoreBackdrop(std::move(outer));
+    const int flags = walk.flags;
+    const bool retaining = walk.retaining;
+    walk.flags |= kWalkNoReplay | kWalkNoGlassReplay | kWalkBakedPass;
+    walk.retaining = false;
+    walkChildren(walk, slot, childX, childY, txOffX, txOffY, clip, pathGen);
+    walk.flags = flags;
+    walk.retaining = retaining;
+    containedGlass.resize(base);
+}
+
 void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, double txOffX,
               double txOffY, const Clip* clip, double pathGen, int kind) {
     SkCanvas* canvas = walk.canvas;
@@ -2108,9 +2212,12 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     // a host that holds no layer paints live, as a flattened group's own host
     // does: one without children, a source-less one in a pass that replays no
     // layer, and any in a pass no host layer holds in
+    const bool glassContainer = !prewarm && !walk.sourceShared && !drawsWireframe() &&
+            !(walk.flags & kWalkBackdropMask) && !(walk.flags & kWalkMaskedContent) &&
+            peach_style_store::effectRecord(slot).containerUiKit;
     bool liveHost =
             host && !prewarm &&
-            (i[kFirstChild] < 0 ||
+            (i[kFirstChild] < 0 || glassContainer ||
              (!hostReplays(walk, slot) &&
               ((walk.flags & kWalkLiveHosts) ||
                (!(walk.flags & kWalkJsImage) && !peach_paint::nodeFacts(slot).clientInputs))));
@@ -2780,6 +2887,9 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     } else if (glassBox && walk.sourceShared && !(walk.flags & kWalkBackdropMask)) {
         // the portal's shared material stands in for a source's own
         glass = true;
+    } else if (glassBox && std::find(containedGlass.begin(), containedGlass.end(), slot) !=
+                               containedGlass.end()) {
+        glass = true;
     } else if (glassBox && tableRaster && canvas == tableRaster->canvas) {
         // a frame table draws the glass live over the runs before it
         glass = !(walk.flags & kWalkMaskedContent);
@@ -2797,22 +2907,7 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         }
     } else if (glassBox) {
         walk.unrecorded++;
-        // the backdrop image belongs to the compositor, so the producer's
-        // portable program cannot bind it.
-        if (!glassPrograms.hasProgram(slot, ints(slot)[kTag]) ||
-            peach_paint::policyStyle(slot, "_liquidGlass").get("backdropSource").text == "tenant" ||
-            (!peach_core_scene::sceneReplayed(slot) &&
-             peach_paint::policyStyle(slot, "_liquidGlassSdf").truthy()))
-            peach_glass_author::author(slot);
-        const peach_glass::Key key = glassKey(walk, slot, x, y, w, h, childPathGen);
-        glass = glassPrograms.draw(canvas, slot, key, walk.flags & kWalkMaskedContent);
-        if (glassPrograms.lastMoved() && !glassPrograms.lastMovedDev().isEmpty()) {
-            const SkRect& r = glassPrograms.lastMovedDev();
-            canvas->save();
-            canvas->resetMatrix();
-            noteMotion(canvas, walk.damageId, walk.dpr, r.left(), r.top(), r.width(), r.height());
-            canvas->restore();
-        }
+        glass = drawGlassBox(walk, slot, x, y, w, h, childPathGen);
     }
     if (glassBox && glassMorph == 1 && glassExtent[2] > 0)
         glassAnimationDamage(walk, canvas, x + glassExtent[0], y + glassExtent[1], glassExtent[2],
@@ -3303,6 +3398,9 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
                (recordGlassMember(walk, slot, x, y, w, h, childX, childY,
                                   childTxOffX, childTxOffY, childPathGen) ||
                 (peach_core_scene::sceneReplayed(slot) && importedGlassContent.count(slot)))) {
+    } else if (glassContainer) {
+        walkGlassContainer(walk, slot, childX, childY, childTxOffX, childTxOffY, childClip,
+                           childPathGen);
     } else if (kind == kKindMaskedView) {
         walkMasked(walk, slot, x, y, w, h, childX, childY, childTxOffX, childTxOffY, childClip,
                    childPathGen, ints(slot)[kPaintBits]);
@@ -3552,6 +3650,7 @@ void paintBox(Walk& walk, int slot, double parentX, double parentY, double txOff
         filterRecord(slot) || glassEdge(slot) || peach_glass_tint::at(slot) ||
         (!importedGlassContent.empty() && importedGlassContent.count(slot)) ||
         (!peach_glass_container::frames.empty() && peach_glass_container::container(slot)) ||
+        peach_style_store::effectRecord(slot).containerUiKit ||
         androidRipple(slot) || androidSwitch(slot) ||
         peach_paint::surfaceFrameDraws(slot) ||
         (slot < static_cast<int>(inlineFragments.size()) && !inlineFragments[slot].empty()) ||
@@ -5011,6 +5110,7 @@ void walkMasked(Walk& walk, int slot, double x, double y, double w, double h, do
     const int flags = walk.flags;
     walk.flags |= ((paintBits & kPaintViewMask) ? kWalkMaskedContent : 0) |
                   (seeded ? kWalkBackdropSeeded : 0);
+    auto outerLayer = seeded ? glassPrograms.enterLayer(canvas) : nullptr;
     peach_wireframe::Scope masked(1, kClientPaintWalk);
     for (size_t index = base; index < end; index++) {
         const int child = order[index];
@@ -5024,6 +5124,7 @@ void walkMasked(Walk& walk, int slot, double x, double y, double w, double h, do
     walk.flags = flags;
 
     if (seeded) {
+        glassPrograms.leaveLayer(std::move(outerLayer));
         canvas->restore();
         canvas->restore();
         order.resize(base);
@@ -6695,6 +6796,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* peach_runtime_effect_source(SkRuntim
 
 // append factory indices; javascript retains each serialized known-effect slot
 sk_sp<SkRuntimeEffect> peach_walk::uikitGlassEffect(int index) {
+    if (index == 53) return peach_uikit_glass::flatInteriorEffect();
     if (index >= 48 && index <= 52) {
         const sk_sp<SkRuntimeEffect> fused[] = {
             peach_uikit_glass::effects().fusedMaterial,

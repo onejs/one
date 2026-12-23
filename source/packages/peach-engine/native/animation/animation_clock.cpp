@@ -743,18 +743,11 @@ peach::animation::AppKeyboard peach::animation::appKeyboard(uint32_t surface) {
                          state.local_keyboard_shown[surface - 1]));
 }
 
-bool peach_frame_keyboard_shown(uint32_t surface) {
-  return peach::animation::appKeyboard(surface).shown;
-}
-
 void peach::animation::publishAppKeyboard(uint32_t surface, AppKeyboard keyboard) {
   if (surface < 1 || surface > 2) return;
-  const auto previous = appKeyboard(surface);
-  if (std::bit_cast<uint64_t>(previous) == std::bit_cast<uint64_t>(keyboard)) return;
   auto& state = peach::animation::clockState();
   state.frStoreU64(kKeyboardShownOffset + (surface - 1) * 8, state.local_keyboard_shown[surface - 1],
                    std::bit_cast<uint64_t>(keyboard));
-  if (previous.shown != keyboard.shown) peach_frame_request(kDemandShellChrome);
 }
 
 extern "C" {

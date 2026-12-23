@@ -42,6 +42,9 @@ export type ChromiumQueue = {
 // replay launchers reserve this many builder cores per Linux browser so
 // heavy app replays never outrun the machine-wide browser queue below.
 export const LINUX_CORES_PER_BROWSER = 6
+// a recorded Telegram replay averages 2.8 cores on Apple silicon, where the GPU draws.
+export const REPLAY_CORES_PER_BROWSER =
+  process.platform === 'darwin' ? 3 : LINUX_CORES_PER_BROWSER
 
 // reads the machine's queue, pruning tickets whose process died. `verified`
 // caches each ticket's pid start-time match across reads, and `own` is never

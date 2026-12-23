@@ -72,6 +72,8 @@ struct EffectRecord {
   // a _glassContainer and the spacing its members bridge
   bool container = false;
   double containerSpacing = 0;
+  // a UIGlassContainerEffect draws all its glass under all its content
+  bool containerUiKit = false;
   bool numericText = false;
 };
 const EffectRecord& effectRecord(int slot);

@@ -29,6 +29,11 @@ std::vector<EditMenuItem> editMenuItems(uint32_t facts);
 // expand: the full menu the page button opens from the bar
 void showEditMenu(peach_node editor, bool canPaste, bool expand = false);
 void dismissEditMenu(peach_node editor);
+void tickEditMenu(double time);
+// the magnifier over the line of text at a touch; it and the menu are never open together.
+// grows: it opens from a point, as a dragged handle's does, not at full size
+void showTextLoupe(peach_node editor, double x, double y, bool grows);
+void hideTextLoupe(peach_node editor);
 peach_node editMenuEditor();
 // the hit item's EditMenuAction, -2 inside the menu but on no item, -1 outside it
 int hitEditMenu(double x, double y);

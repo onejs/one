@@ -32,7 +32,7 @@
       "@peach/compat/*": ["./packages/peach-compat/src/*"],
       "#peach-cli-contract/*": ["./packages/peach-engine/src/*"]
     },
-    "types": ["node", "react", "vite/client", "bun", "one/env"],
+    "types": ["node", "react", "bun", "one/env"],
     "lib": ["dom", "esnext"]
   },
   "include": [
@@ -42,7 +42,6 @@
     "native/contrast",
     "scripts",
     "workers",
-    "vite.config.ts",
     "one.config.ts"
   ],
   "exclude": [

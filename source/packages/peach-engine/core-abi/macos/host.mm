@@ -1092,6 +1092,13 @@ static void startTestInput() {
     PeachMacWindow* window = [self presentWindow:record];
     return window ? [self windowState:window] : nil;
   }
+  if ([request isEqualToString:@"colorScheme"]) {
+    NSString* scheme = args[1];
+    NSApp.appearance = [scheme isEqualToString:@"dark"] ? [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]
+      : [scheme isEqualToString:@"light"] ? [NSAppearance appearanceNamed:NSAppearanceNameAqua] : nil;
+    for (PeachMacWindow* window in _windows.allValues) [window wake];
+    return nil;
+  }
   if ([request isEqualToString:@"quit"]) {
     [NSApp terminate:nil];
     return nil;

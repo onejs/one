@@ -496,7 +496,8 @@ std::optional<Color> resolveColor(ValueView value, const Color& current, bool da
   if (value.size() == 1 && value.front().kind == Kind::Ident) {
     const auto name = value.front().text;
     if (cssEqual(name, "currentcolor")) return current;
-    if (platformColor && name.size() > 14 && cssEqual(name.substr(0, 14), "-apple-system-")) {
+    if (platformColor && ((name.size() > 14 && cssEqual(name.substr(0, 14), "-apple-system-")) ||
+                          (name.size() > 9 && cssEqual(name.substr(0, 9), "-android-")))) {
       const auto keyword = lowerText(name);
       Color color;
       if (platformColor(keyword.data(), keyword.size(), dark, platformColorTraits, color.data())) {

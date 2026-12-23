@@ -1044,10 +1044,15 @@ void peach_scene_archive_svg_picture(int slot, bool sampledImage) {
         return;
     }
     const auto& record = pictures[slot];
-    const auto serialized = peach_text_transport::picture(record.picture, true);
+    // a tenant canvas's photos travel encoded, for the compositor to decode off its frame
+    bool encodedImages = false;
+    const auto serialized = peach_text_transport::picture(record.picture, true,
+                                                          record.contentsOnly ? &encodedImages : nullptr);
     if (serialized.empty()) return;
+    const uint32_t flags = (record.fontGeneration >= 0 ? PEACH_SCENE_PICTURE_TEXT : 0) |
+        (encodedImages ? PEACH_SCENE_PICTURE_ENCODED_IMAGES : 0);
     const peach_scene_svg_picture_record header{record.dpr, static_cast<uint32_t>(serialized.size()),
-        static_cast<uint32_t>(record.drawnNodes), record.fontGeneration >= 0, record.contentsOnly};
+        static_cast<uint32_t>(record.drawnNodes), flags, record.contentsOnly};
     std::vector<uint8_t> bytes(sizeof header + serialized.size());
     std::memcpy(bytes.data(), &header, sizeof header);
     std::copy(serialized.begin(), serialized.end(), bytes.begin() + sizeof header);

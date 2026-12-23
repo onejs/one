@@ -1541,7 +1541,7 @@ R"glassprogram(
   half3 finalColor = bgColor;
   finalColor = mix(finalColor, darkTintRgb, half(darkTintA * iBodyOpacity * 0.5));
   finalColor = mix(finalColor, tintRgb, half(tintA * iBodyOpacity));
-  half curveLuma = dot(bgColor, LUMA);
+  half curveLuma = dot(bgColor, LUMA709);
   half curveLevel = half(iBodyCurve.x) +
     curveLuma * (half(iBodyCurve.y) + curveLuma * (half(iBodyCurve.z) + curveLuma * half(iBodyCurve.w)));
   half3 curveBody = clamp(
@@ -1550,7 +1550,7 @@ R"glassprogram(
     half3(1.0)
   );
   finalColor = mix(finalColor, curveBody, half(iBodyCurveChroma.y * iBodyOpacity));
-  half unresolvedContrast = abs(dot(sharpColor, LUMA) - curveLuma);
+  half unresolvedContrast = abs(dot(sharpColor, LUMA709) - curveLuma);
   half darkShare = max(half(1.0) - curveLuma, half(0.0));
   finalColor += half3(half(iDetailLift * lightScheme) * unresolvedContrast *
     abs(curveLuma - half(0.5)) * darkShare * sqrt(darkShare));
@@ -1561,7 +1561,7 @@ R"glassprogram(
 R"glassprogram(
   float2 rimProbePixel = pixelCoord +
     (surfaceNormal.x * iLocalToPixelX + surfaceNormal.y * iLocalToPixelY) * (6.0 * iPixelsPerPoint);
-  half rimLuma = dot(bg.eval(rimProbePixel).rgb, LUMA);
+  half rimLuma = dot(bg.eval(rimProbePixel).rgb, LUMA709);
   half rimLevel = half(iBodyCurve.x) +
     rimLuma * (half(iBodyCurve.y) + rimLuma * (half(iBodyCurve.z) + rimLuma * half(iBodyCurve.w)));
   half curveRim = half(iBodyCurveRim.x) + rimLuma * half(iBodyCurveRim.y) + rimLevel * half(iBodyCurveRim.z) +
@@ -2304,7 +2304,7 @@ R"glassprogram(
   half3 finalColor = bgColor;
   finalColor = mix(finalColor, darkTintRgb, half(darkTintA * iBodyOpacity * 0.5));
   finalColor = mix(finalColor, tintRgb, half(tintA * iBodyOpacity));
-  half curveLuma = dot(bgColor, LUMA);
+  half curveLuma = dot(bgColor, LUMA709);
   half curveLevel = half(iBodyCurve.x) +
     curveLuma * (half(iBodyCurve.y) + curveLuma * (half(iBodyCurve.z) + curveLuma * half(iBodyCurve.w)));
   half3 curveBody = clamp(
@@ -2313,7 +2313,7 @@ R"glassprogram(
     half3(1.0)
   );
   finalColor = mix(finalColor, curveBody, half(iBodyCurveChroma.y * iBodyOpacity));
-  half unresolvedContrast = abs(dot(sharpColor, LUMA) - curveLuma);
+  half unresolvedContrast = abs(dot(sharpColor, LUMA709) - curveLuma);
   half darkShare = max(half(1.0) - curveLuma, half(0.0));
   finalColor += half3(half(iDetailLift * lightScheme) * unresolvedContrast *
     abs(curveLuma - half(0.5)) * darkShare * sqrt(darkShare));
@@ -2324,7 +2324,7 @@ R"glassprogram(
 R"glassprogram(
   float2 rimProbePixel = pixelCoord +
     (surfaceNormal.x * iLocalToPixelX + surfaceNormal.y * iLocalToPixelY) * (6.0 * iPixelsPerPoint);
-  half rimLuma = dot(bg.eval(rimProbePixel).rgb, LUMA);
+  half rimLuma = dot(bg.eval(rimProbePixel).rgb, LUMA709);
   half rimLevel = half(iBodyCurve.x) +
     rimLuma * (half(iBodyCurve.y) + rimLuma * (half(iBodyCurve.z) + rimLuma * half(iBodyCurve.w)));
   half curveRim = half(iBodyCurveRim.x) + rimLuma * half(iBodyCurveRim.y) + rimLevel * half(iBodyCurveRim.z) +

@@ -227,7 +227,7 @@ peach_paint::PaintValue writeGlassEffect(bool clear, int scheme, double radius,
 void writeToolbarButton(double radius, double* record, peach_paint::PaintValue* paintOut = nullptr);
 void writeSheet(double* record);
 void writeRegularGlass(double radius, double* record, peach_paint::PaintValue* paintOut = nullptr);
-void writeActionSheet(double radius, bool darkAlert, double* record,
+void writeActionSheet(double radius, double* record,
                       peach_paint::PaintValue* paintOut = nullptr, bool permission = false);
 void writeToolbarCapsule(double radius, bool prominent, const double* tint, double* record,
                          peach_paint::PaintValue* paintOut = nullptr, int colorScheme = 0, bool enabled = true);
@@ -238,6 +238,10 @@ void drawToolbarOverlay(SkCanvas*, SkSurface*, double surfaceId, double dpr, dou
                         double x, double y, double w, double h, double radius,
                         bool dark, bool reduceTransparency, bool increaseContrast, double tintAmount,
                         SkImage* tenant, double tenantScale);
+// the clear lens of the text magnifier, bending the edge of what `surface` already shows
+// by `bend`, 0 to 1
+void drawMagnifierLens(SkCanvas*, SkSurface*, double dpr, double now, double w, double h,
+                       double radius, double bend);
 
 // the shapes a glass bridges with (glass-paint.ts LiquidGlassMerge), written to
 // out as bounds x y w h, centre x y, then per member x y w h radius earlier

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -382,9 +383,9 @@ class FrameProgram {
       }
     }
   }
-  void warmGlass(bool all = true) {
+  bool warmGlass(bool all = true, int atOnce = std::numeric_limits<int>::max()) {
     warmPipelines();
-    glass_.warm(all);
+    return glass_.warm(all, atOnce);
   }
 
   // lets go of the offscreens, bind groups and glass captures, which the next encode makes again

@@ -939,10 +939,15 @@ class Layout {
     Margin top, bottom;
     bool through = false;
     double baseline, firstBaseline = NAN;
+    const size_t waiting = pending.size();
     double content = flow(node, contentWidth, ownHeight, b.left + p.left, b.top + p.top,
                           collapseTop, collapseBottom, top, bottom, through, pending, baseline,
                           needsFirstBaseline ? &firstBaseline : nullptr, needsLastBaseline && !s.clips);
     const double height = usedHeight(s, p, b, cbHeight, ownHeight, content, ratioHeight);
+    if (s.centersContent && height > content)
+      flowCentered(node, contentWidth, ownHeight, b.left + p.left, b.top + p.top + (height - content) / 2,
+                   pending, waiting, baseline, needsFirstBaseline ? &firstBaseline : nullptr,
+                   needsLastBaseline && !s.clips);
     Laid laid{contentWidth + p.left + p.right + b.left + b.right,
               height + p.top + p.bottom + b.top + b.bottom, {}, {}, false, baseline, firstBaseline};
     // as in blink, a block that clips gives an inline-block around it the
@@ -960,6 +965,17 @@ class Layout {
     laid.through = collapseTop && !context && b.bottom == 0 && p.bottom == 0 && through &&
                    laid.height == 0 && minHeight <= 0;
     return laid;
+  }
+
+  // flows a node's content again from the top its centered place gives it
+  void flowCentered(int32_t node, double width, double height, double left, double top,
+                    std::vector<Pending>& pending, size_t waiting, double& baseline,
+                    double* firstBaseline = nullptr, bool needsLastBaseline = false) {
+    pending.resize(waiting);
+    Margin unusedTop, unusedBottom;
+    bool through;
+    flow(node, width, height, left, top, false, false, unusedTop, unusedBottom, through, pending, baseline,
+         firstBaseline, needsLastBaseline);
   }
 
   // an inline-block in a containing block (css 2 10.3.9, 10.6.6, 10.8.1): a
@@ -999,9 +1015,13 @@ class Layout {
     Margin unusedTop, unusedBottom;
     bool through;
     double baseline;
+    const size_t waiting = pending.size();
     const double content = flow(node, width, ownHeight, b.left + p.left, b.top + p.top, false,
                                 false, unusedTop, unusedBottom, through, pending, baseline, nullptr, !s.clips);
     const double height = usedHeight(s, p, b, cbHeight, ownHeight, content, ratioHeight);
+    if (s.centersContent && height > content)
+      flowCentered(node, width, ownHeight, b.left + p.left, b.top + p.top + (height - content) / 2,
+                   pending, waiting, baseline, nullptr, !s.clips);
     return {width + extra, height + p.top + p.bottom + b.top + b.bottom, {}, {}, false,
             s.clips ? NAN : baseline};
   }
@@ -1462,7 +1482,11 @@ class Layout {
         double baseline;
         const double content = flow(node, width, ownHeight, b.left + p.left, b.top + p.top, false,
                                     false, unusedTop, unusedBottom, through, inner, baseline);
-        borderHeight = usedHeight(s, p, b, cbHeight, ownHeight, content, false) + extraY;
+        const double used = usedHeight(s, p, b, cbHeight, ownHeight, content, false);
+        if (s.centersContent && used > content)
+          flowCentered(node, width, ownHeight, b.left + p.left, b.top + p.top + (used - content) / 2,
+                       inner, 0, baseline);
+        borderHeight = used + extraY;
         resolveAbsolute(node, s, borderWidth, borderHeight, inner);
       }
     }
@@ -2387,6 +2411,9 @@ double layoutContents(Tree& tree, int32_t root, double width, double height,
                                      unusedTop, unusedBottom, through, pending, baseline, firstBaseline);
   // the padding box: the content box and the padding inside the border
   const Style& s = tree.style(root);
+  if (s.centersContent && height > laid)
+    layout.flowCentered(root, width, height, inset[kLeft], inset[kTop] + (height - laid) / 2, pending, 0,
+                        baseline, firstBaseline);
   const double content = std::isnan(s.containedSize.height) ? laid : s.containedSize.height;
   if (containing) {
     containing->used = !pending.empty();

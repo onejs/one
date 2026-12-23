@@ -443,6 +443,7 @@ void effectStyleSet(int slot, const peach_style_entry* entry, size_t count) {
     case field("_glassContainer"):
       r.container = !unset;
       r.containerSpacing = unset ? 0 : entry->value[0];
+      r.containerUiKit = !unset && entry->value[1] != 0;
       return;
     case field("_numericText"): r.numericText = !unset && entry->value[0] != 0; return;
     case field("_liquidGlassEdge"): r.glassEdge = !unset && entry->value[0] != 0; return;

@@ -53,10 +53,69 @@ declare namespace NodeJS {
 
 declare var process: NodeJS.Process
 
-interface ImportMetaEnv extends Partial<OneEnvVariables> {}
+interface ImportMetaEnv extends Partial<OneEnvVariables> {
+  MODE: string
+  BASE_URL: string
+  PROD: boolean
+  DEV: boolean
+  SSR: boolean
+}
+
+interface ImportGlobOptions<
+  Eager extends boolean,
+  AsType extends string,
+> {
+  as?: AsType
+  eager?: Eager
+  import?: string
+  query?: string | Record<string, string | number | boolean | undefined>
+  exhaustive?: boolean
+  base?: string
+}
+
+interface ImportGlobFunction {
+  <T = string>(
+    glob: string | string[],
+    options: ImportGlobOptions<true, string> & {
+      eager: true
+      query: '?raw' | '?url'
+    },
+  ): Record<string, T>
+  <T = string>(
+    glob: string | string[],
+    options: ImportGlobOptions<false, string> & {
+      eager?: false
+      query: '?raw' | '?url'
+    },
+  ): Record<string, () => Promise<T>>
+  <T = unknown>(
+    glob: string | string[],
+    options: ImportGlobOptions<true, string> & { eager: true },
+  ): Record<string, T>
+  <T = unknown>(
+    glob: string | string[],
+    options?: ImportGlobOptions<boolean, string>,
+  ): Record<string, () => Promise<T>>
+}
 
 interface ImportMeta {
   readonly env: ImportMetaEnv
+  glob: ImportGlobFunction
+}
+
+declare module '*?raw' {
+  const src: string
+  export default src
+}
+
+declare module '*?url' {
+  const src: string
+  export default src
+}
+
+declare module '*?url&no-inline' {
+  const src: string
+  export default src
 }
 
 // environment guard imports, side-effect only

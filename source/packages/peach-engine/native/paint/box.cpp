@@ -2673,3 +2673,7 @@ peach_android_switch::LayoutSize peach_android_switch::layoutSize(double density
     const SkISize pixels = measure(static_cast<int>(std::lround(density * 160)));
     return {pixels.width() / density, pixels.height() / density};
 }
+
+SkPath peach_box::continuousRect(const SkRect& box, double radius) {
+    return squirclePath(box.x(), box.y(), box.width(), box.height(), {radius, radius, radius, radius}, 1);
+}

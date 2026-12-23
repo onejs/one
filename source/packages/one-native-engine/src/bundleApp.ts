@@ -206,6 +206,7 @@ export async function buildCoreAppRelease(
 // bundle a production AOT module graph into one tree-shaken, minified IIFE so
 // shipped bundles drop unused framework exports and per-module ESM interop helpers.
 export async function bundleReleaseAot(aot: NativeAotGraph): Promise<string> {
+  const oneSource = frameworkFile('packages/one-v3/src') + '/'
   const byId = new Map(aot.modules.map((module) => [module.id, module]))
   const result = await Bun.build({
     entrypoints: [aot.entry],
@@ -231,7 +232,13 @@ export async function bundleReleaseAot(aot: NativeAotGraph): Promise<string> {
                 `Unresolved release import ${JSON.stringify(args.path)} from ${args.importer}`,
               )
             }
-            return { path: target, namespace: 'aot' }
+            // bun reads no package.json for these modules, so repeat what one's says:
+            // its source modules are free to drop when nothing reads them
+            return {
+              path: target,
+              namespace: 'aot',
+              sideEffects: !(target.startsWith(oneSource) && /\.[jt]sx?$/.test(target)),
+            }
           })
           build.onLoad({ filter: /.*/, namespace: 'aot-dead' }, (args) => ({
             contents: `throw new Error(${JSON.stringify('Unresolved optional require: ' + args.path)});`,

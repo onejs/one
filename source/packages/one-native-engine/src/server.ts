@@ -24,6 +24,7 @@ import {
   type NativeSocketData,
 } from './nativeDevRequest'
 import { openEditor } from './openEditor'
+import { lazySdkFacadeGlobals } from './sdkFacadeGlobals'
 import type { NativeAppManifest } from '@one/bundler/project-options'
 
 async function readStack(request: Request) {
@@ -283,7 +284,11 @@ module.exports = url.href;`,
     (device ??= createNativeDevEngine({
       ...options,
       serverUrl: url,
-      plugins: [serveAssets, ...(options.plugins ?? [])],
+      plugins: [
+        serveAssets,
+        { name: 'one:sdk-globals', syntax: lazySdkFacadeGlobals },
+        ...(options.plugins ?? []),
+      ],
       onUpdate(update) {
         send(clients, update)
         options.onUpdate?.(update)

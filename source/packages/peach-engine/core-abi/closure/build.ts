@@ -1183,8 +1183,11 @@ const rasterHotSources = new Set([
 ])
 const iosHotSources = new Set([
   'core',
-  'cascade-computed_style',
-  'css-css_style',
+  'core-list',
+  'native-values',
+  'node-table',
+  'scene-import',
+  'scene-publish',
   'react-PeachMount',
   'react-PeachTableList',
   'react-PeachText',
@@ -1197,11 +1200,19 @@ const iosHotSources = new Set([
   'react-PeachReactViewController',
   'react-host-loop',
 ])
+// a commit restyles and lays out inside one frame; -Oz doubles yoga's time and adds a third to the cascade's
+const iosHotPrefixes = [
+  'cascade-',
+  'css-',
+  'input-',
+  'layout-',
+  'mount-',
+  'paint-style-',
+  'text-',
+  'yoga-',
+]
 const isIOSHotSource = (label: string) =>
-  iosHotSources.has(label) ||
-  label.startsWith('layout-') ||
-  label.startsWith('text-') ||
-  label.startsWith('mount-')
+  iosHotSources.has(label) || iosHotPrefixes.some((prefix) => label.startsWith(prefix))
 const compiledSources = new Set<string>()
 function compile(
   source: string,

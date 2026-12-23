@@ -311,7 +311,7 @@ UIKitPack packUIKit(const double* v, double x, double y, double w, double h, con
     const double* shapeStart = next;
     emit({x + hx, y + hy, hx, hy, r, px});
     // top left, top right, bottom right, bottom left
-    const bool cornered = !grouped && !v[5] && (v[15] != v[16] || v[16] != v[17] || v[17] != v[18]);
+    const bool cornered = !grouped && !v[5] && hasDistinctCorners(v);
     for (int i = 0; cornered && i < 4; i++) emit({std::min({v[15 + i], hx, hy})});
     if (v[5] && !grouped) {
         const double arrow[] = {v[6] - hx, v[7] - hy, v[8], v[9], v[10], v[11], v[12], v[13]};

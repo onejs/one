@@ -1,6 +1,6 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { enumMembers, isStyleKey } from '@one/runtime/core/style/schema'
 import { EVENT_CLASSES, REACT_PROPS } from '@one/runtime/web/dom-events'
 import { parseSync, Visitor } from '../../../packages/one-bundler/src/oxc'
@@ -144,6 +144,40 @@ export function generateCapabilities(check = false) {
     return [...globals]
   }
 
+  const app = 'packages/one-v3/src/app/'
+  const exported = new Map<string, Set<string>>()
+  function exportsOf(path: string): Set<string> {
+    const known = exported.get(path)
+    if (known) return known
+    const names = new Set<string>()
+    exported.set(path, names)
+    for (const { entries } of parseSync(path, read(path)).module.staticExports)
+      for (const { isType, exportName, importName, moduleRequest } of entries) {
+        if (isType) continue
+        if (exportName.name) names.add(exportName.name)
+        else if (moduleRequest?.value.startsWith('.')) {
+          const base = join(dirname(path), moduleRequest.value)
+          const file = [base, base + '.ts', base + '.tsx', base + '/index.ts'].find(
+            (candidate) =>
+              /\.tsx?$/.test(candidate) && existsSync(resolve(repo, candidate)),
+          )
+          if (!file)
+            throw new Error(`${path} exports from a missing ${importName.kind} ${base}`)
+          for (const name of exportsOf(file)) names.add(name)
+        }
+      }
+    return names
+  }
+  const targetExports = {
+    ios: exportsOf(app + 'app.platform.ios.ts'),
+    android: exportsOf(app + 'app.ui.android.ts'),
+    macos: exportsOf(app + 'app.ui.macos.ts'),
+    linux: exportsOf(app + 'app.ui.linux.ts'),
+    windows: exportsOf(app + 'app.ui.windows.ts'),
+  }
+  // the names every app can import, as env/app.d.ts types them
+  const publicExports = exportsOf('packages/one-v3/src/index.tsx')
+
   const hostLoop = read(engine + 'core-abi/native/PeachHostLoop.cpp')
   const hostAttach = /^void attach\(Loop\* loop\) \{([\s\S]+?)^\}/m.exec(hostLoop)
   if (!hostAttach?.[1]) throw new Error('no global installs in the native host loop')
@@ -281,6 +315,12 @@ export function generateCapabilities(check = false) {
     'textSizeAdjust',
   ])
   const manifest = {
+    missingExports: Object.fromEntries(
+      Object.entries(targetExports).map(([target, names]) => [
+        target,
+        sorted([...publicExports].filter((name) => !names.has(name))),
+      ]),
+    ),
     atRules: sorted(
       [...atRules.matchAll(/\bname === '([a-z-]+)'/g)].flatMap((match) =>
         match[1] ? [match[1]] : [],
@@ -318,8 +358,8 @@ export function generateCapabilities(check = false) {
       ),
     ]),
     pseudoElements: sorted(
-      [...selectorSource.matchAll(/\['([a-z-]+)', GeneratedPseudo\./g)].flatMap((match) =>
-        match[1] ? [match[1]] : [],
+      [...selectorSource.matchAll(/\['([a-z-]+)', GeneratedPseudo\./g)].flatMap(
+        (match) => (match[1] ? [match[1]] : []),
       ),
     ),
     attributes: sorted(

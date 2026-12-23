@@ -4,6 +4,8 @@ import { runTeamMachine } from './team-machine'
 export type WindowAdmission =
   | { kind: 'heavy' | 'quiet'; cores: number | null; scopes: string[] }
   | { kind: 'external'; name: string; cores: null }
+let cachedTeamMachineInstalled: boolean | undefined
+
 // a host without tm (a stranger's machine, a disposable guest, or an isolated
 // HOME without ~/.team-machine) has no window registry, so its heavy work runs
 // unadmitted.
@@ -11,8 +13,11 @@ export function teamMachineInstalled(): boolean {
   // a parent that holds the admission (the runtime release's scratch home has no team machine
   // state for tm to read) leaves nothing for tm to place.
   if (process.env.CONTRAST_HEAVY_ADMITTED === '1') return false
+  if (cachedTeamMachineInstalled !== undefined) return cachedTeamMachineInstalled
   const result = runTeamMachine(['--version'], { stdio: 'ignore' })
-  return result !== undefined && !result.error && result.status === 0
+  cachedTeamMachineInstalled =
+    result !== undefined && !result.error && result.status === 0
+  return cachedTeamMachineInstalled
 }
 
 // do not cache authority: release returns capacity while this process stays live.
@@ -66,6 +71,8 @@ export function admittedMacBuilderSlot(
 }
 
 // core count granted by the active window or agent-shell budget, capped by host parallelism.
+// unadmitted runs on shared fleet machines throttle to a safe slice (matching swiftBuildJobs)
+// so stacking local builds do not oversubscribe the host, while admitted and non-fleet runs keep full speed.
 export function admittedCores(fallbackCap = 16): number {
   const admission = windowAdmission()
   const host = Math.max(1, availableParallelism())
@@ -76,6 +83,9 @@ export function admittedCores(fallbackCap = 16): number {
   }
   const granted = Number(process.env.TM_EXEC_CPU_CORES)
   if (Number.isInteger(granted) && granted > 0) return Math.min(granted, host)
+  if (teamMachineInstalled()) {
+    return Math.min(fallbackCap, 4, Math.max(1, Math.floor(host / 4)))
+  }
   return Math.min(fallbackCap, host)
 }
 

@@ -227,14 +227,22 @@ export async function uploadToR2(
 ): Promise<string> {
   // a native image is read by every host, so an address only its builder's bridge answers is a 404
   if (key.startsWith('native/') && key.endsWith('.json') && !contentEncoding) {
-    const text = body.toString()
+    let text = body.toString()
     // an escaped quote is text inside a value, such as a url in a header's comment.
     const local =
       /(?<!\\)"(?:\/__peach\/|https?:\/\/(?:[^"/]*\.)?(?:localhost|127\.0\.0\.1)[:/])[^"]*"/g
     // ios-rn.json is a relocatable archive. its reader serves the listed assets on each host.
     const bundled = new Set<string>()
     if (key.startsWith('native/ios-rn/') && key.endsWith('/ios-rn.json')) {
-      const { assets } = JSON.parse(text)
+      const archive = JSON.parse(text)
+      const { assets } = archive
+      // expo's default Metro origin is an app setting. keep checking every file path.
+      const plist = archive.metadata?.expoSwift?.nativeAppIdentity?.infoPlist
+      const launcher = plist?.DEV_CLIENT_DEFAULT_LAUNCHER_URL
+      if (typeof launcher === 'string' && /^https?:\/\/[^/?#]+\/?$/.test(launcher)) {
+        delete plist.DEV_CLIENT_DEFAULT_LAUNCHER_URL
+        text = JSON.stringify(archive)
+      }
       if (Array.isArray(assets))
         for (const asset of assets)
           if (typeof asset?.path === 'string') bundled.add('/' + asset.path)

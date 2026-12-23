@@ -170,6 +170,7 @@ final class PeachContacts {
       case "create": {
         JSONObject input = options.getJSONObject("input");
         String given = input.getString("givenName").trim();
+        String middle = input.optString("middleName").trim();
         String family = input.getString("familyName").trim();
         if (given.isEmpty() && family.isEmpty())
           throw new Failure("E_CONTACTS_INPUT", verb, "provide a given or family name");
@@ -185,6 +186,7 @@ final class PeachContacts {
             .build());
         operations.add(insert(-1).withValue(Data.MIMETYPE, StructuredName.CONTENT_ITEM_TYPE)
             .withValue(StructuredName.GIVEN_NAME, given)
+            .withValue(StructuredName.MIDDLE_NAME, middle)
             .withValue(StructuredName.FAMILY_NAME, family).build());
         addValues(operations, -1, phones, emails, addresses, new HashMap<>());
         ContentProviderResult[] results = resolver.applyBatch(ContactsContract.AUTHORITY, operations);
@@ -193,7 +195,7 @@ final class PeachContacts {
       case "update": {
         String identifier = options.getString("identifier").trim();
         JSONObject changes = options.getJSONObject("changes");
-        boolean hasName = changes.has("givenName") || changes.has("familyName");
+        boolean hasName = changes.has("givenName") || changes.has("middleName") || changes.has("familyName");
         JSONArray phones = changes.optJSONArray("phoneNumbers");
         JSONArray emails = changes.optJSONArray("emailAddresses");
         JSONArray addresses = changes.optJSONArray("postalAddresses");
@@ -215,9 +217,13 @@ final class PeachContacts {
           String family = changes.optString("familyName", current.getString("familyName")).trim();
           if (given.isEmpty() && family.isEmpty())
             throw new Failure("E_CONTACTS_INPUT", verb, "provide a given or family name");
-          operations.add(delete(raw, StructuredName.CONTENT_ITEM_TYPE));
-          operations.add(insert(raw).withValue(Data.MIMETYPE, StructuredName.CONTENT_ITEM_TYPE)
+          String middle = changes.optString("middleName", current.getString("middleName")).trim();
+          // the row also holds a prefix, a suffix and the phonetic name, so it is edited in place
+          Long row = nameRow(raw);
+          operations.add((row == null ? insert(raw).withValue(Data.MIMETYPE, StructuredName.CONTENT_ITEM_TYPE)
+              : ContentProviderOperation.newUpdate(ContentUris.withAppendedId(Data.CONTENT_URI, row)))
               .withValue(StructuredName.GIVEN_NAME, given)
+              .withValue(StructuredName.MIDDLE_NAME, middle)
               .withValue(StructuredName.FAMILY_NAME, family).build());
         }
         if (phones != null) operations.add(delete(raw, Phone.CONTENT_ITEM_TYPE));
@@ -334,16 +340,26 @@ final class PeachContacts {
     }
   }
 
+  private Long nameRow(long raw) {
+    try (Cursor cursor = resolver.query(Data.CONTENT_URI, new String[] {Data._ID},
+        Data.RAW_CONTACT_ID + "=? AND " + Data.MIMETYPE + "=?",
+        new String[] {String.valueOf(raw), StructuredName.CONTENT_ITEM_TYPE}, Data._ID)) {
+      return cursor != null && cursor.moveToFirst() ? cursor.getLong(0) : null;
+    }
+  }
+
   private JSONObject contact(long id) throws JSONException {
     JSONObject info = new JSONObject().put("identifier", String.valueOf(id))
-        .put("givenName", "").put("familyName", "");
+        .put("givenName", "").put("middleName", "").put("familyName", "").put("displayName", "");
     JSONArray phones = new JSONArray(), emails = new JSONArray(), addresses = new JSONArray();
     try (Cursor cursor = resolver.query(Data.CONTENT_URI, null, Data.CONTACT_ID + "=?",
         new String[] {String.valueOf(id)}, Data._ID)) {
       while (cursor != null && cursor.moveToNext()) {
         String mime = text(cursor, Data.MIMETYPE);
+        info.put("displayName", text(cursor, Data.DISPLAY_NAME_PRIMARY));
         if (StructuredName.CONTENT_ITEM_TYPE.equals(mime)) {
           info.put("givenName", text(cursor, StructuredName.GIVEN_NAME))
+              .put("middleName", text(cursor, StructuredName.MIDDLE_NAME))
               .put("familyName", text(cursor, StructuredName.FAMILY_NAME));
         } else if (Phone.CONTENT_ITEM_TYPE.equals(mime)) {
           phones.put(text(cursor, Phone.NUMBER));

@@ -10,6 +10,8 @@ const attributes = new Set(manifest.attributes)
 const portableGlobals = new Set(manifest.globals)
 const iosGlobals = new Set(manifest.iosGlobals)
 const androidGlobals = new Set(manifest.androidGlobals)
+const missingExports: Partial<Record<Target | 'all', readonly string[]>> =
+  manifest.missingExports
 const browserGlobals = new Set([
   'Animation',
   'Audio',
@@ -497,6 +499,7 @@ export function checkJavaScript(
     for (const { entries } of imports)
       for (const entry of entries)
         if (!entry.isType) references.set(entry.localName.value, new Set())
+  const missingImports: { name: string; local: string; start: number }[] = []
   const styleNames = new Set<string>()
   const styleNamespaces = new Set<string>()
   const valueNames = new Set<string>()
@@ -508,6 +511,20 @@ export function checkJavaScript(
     )
       continue
     for (const entry of statement.specifiers) {
+      const imported = entry.type === 'ImportSpecifier' && nameOf(entry.imported)
+      if (
+        imported &&
+        entry.type === 'ImportSpecifier' &&
+        entry.importKind !== 'type' &&
+        statement.importKind !== 'type' &&
+        statement.source.value === 'one' &&
+        missingExports[target]?.includes(imported)
+      )
+        missingImports.push({
+          name: imported,
+          local: entry.local.name,
+          start: entry.start,
+        })
       if (entry.type === 'ImportSpecifier' && nameOf(entry.imported) === 'style')
         styleNames.add(entry.local.name)
       if (entry.type === 'ImportSpecifier' && nameOf(entry.imported) === 'Values')
@@ -854,6 +871,17 @@ export function checkJavaScript(
         `"${read.name}" is unavailable in shared code.`,
         'Use a web-only module or guard the call with process.env.ONE_PLATFORM === "web".',
       )
+
+  for (const { name, local, start } of missingImports) {
+    const usages = references?.get(local)
+    if (boundary === 'server' || (usages?.size === 1 && usages.has('server'))) continue
+    report(
+      'platform-export',
+      start,
+      `"${name}" from one is unavailable on ${target}.`,
+      'Move the import into a file for the platforms that have it.',
+    )
+  }
 
   for (const { moduleRequest, entries } of imports) {
     let scope: ImportEdge['scope'] = boundary

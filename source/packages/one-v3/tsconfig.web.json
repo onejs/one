@@ -2,7 +2,7 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "moduleSuffixes": [".web", ""],
-    "types": ["node", "vite/client", "bun", "@webgpu/types"],
+    "types": ["node", "bun", "@webgpu/types"],
     "lib": ["dom", "dom.iterable", "esnext", "webworker"],
     "allowArbitraryExtensions": true
   },

@@ -288,6 +288,11 @@ bool validRecord(const peach_scene_record& head, const Record& record) {
     }
     case PEACH_SCENE_EDIT_MENU: {
       if (!record.length) return true;
+      // the magnifier: touch x, the line's middle, whether it grows
+      if (record.length == 3 * sizeof(double)) {
+        const auto loupe = read<std::array<double, 3>>(record.bytes);
+        return std::isfinite(loupe[0]) && std::isfinite(loupe[1]) && (loupe[2] == 0 || loupe[2] == 1);
+      }
       // anchor rect, opens below, expanded, the bar rect it expanded from, facts
       if (record.length != 11 * sizeof(double)) return false;
       const auto menu = read<std::array<double, 11>>(record.bytes);
@@ -804,7 +809,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
                                         Observe observe, const int32_t* exits, size_t exitCount,
                                         ClassifyLayerMotion classifyLayerMotion, bool skipNonVisual,
                                         uint32_t fastApplyFlags, bool* freshTreeOut,
-                                        ApplyFreshBatch applyFresh) {
+                                        ApplyFreshBatch applyFresh, Reparent onReparent) {
   const auto fail = [](peach_status status, uint32_t record = kPacket,
                        uint16_t type = 0, const char* reason = nullptr) {
     return Result{status, PEACH_NODE_NONE, 0, record, {}, type, reason};
@@ -1517,6 +1522,7 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
     }
   }
   std::vector<peach_node> scrollUpdates;
+  std::vector<std::pair<int, peach_node>> reparented;
   size_t totalGuestBytes = 0;
   size_t freshPayloads = freshNodes_.size();
   if (freshTree) {
@@ -1607,6 +1613,8 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
         const bool authored = hasAdopter && (edit.has(PEACH_SCENE_NODE)
             ? edit.reactAuthored : (table_.slot(childSlot).record->flags & kImportedReactChild) != 0);
         const auto target = authored ? peach::one::reactTopologyParent(node, child, true) : node;
+        if (edit.old && table_.slot(childSlot).record->parent != target)
+          reparented.emplace_back(childSlot, child);
         auto& previous = target == node ? previousChild : previousAdoptedChild;
         const bool childVerified = table_.slot(childSlot).surface == kSceneSurface;
         const auto status = (target == node && nodeVerified && childVerified && prevChildVerified)
@@ -2023,6 +2031,9 @@ SceneImports::Result SceneImports::apply(const void* input, size_t length,
         }
       }
       observe(user, std::move(changes));
+    }
+    if (onReparent) {
+      for (const auto& [childSlot, child] : reparented) onReparent(user, childSlot, child);
     }
     const int rootSlot = root ? table_.resolve(root) : -1;
     return txn.commit(rootSlot, applyRecord, &context);

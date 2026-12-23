@@ -815,6 +815,29 @@ extern "C" EMSCRIPTEN_KEEPALIVE int peach_glass_config_resolve(double x, double 
     return peach_glass_resolve::resolve(glassConfigRecord, env, sink);
 }
 #ifndef PEACH_STANDALONE_PAINT
+namespace {
+void drawOverlayGlass(SkCanvas* canvas, SkSurface* surface, double surfaceId, double dpr, double now,
+                      const double* config, peach_glass_resolve::Environment& env) {
+    using namespace peach_glass_resolve;
+    env.softEffect = peach::pointerLane(peach_soft_glass::effect().get());
+    env.lensEffect = peach::pointerLane(peach_glass::refractionLensEffect().get());
+    env.endsEffect = peach::pointerLane(peach_glass::refractionEndsEffect().get());
+    env.adaptiveEffect = peach::pointerLane(peach_glass::adaptiveForegroundEffect().get());
+    env.backdropKeyed = true;
+    env.backdropKey = env.drawsMaterial ? 0 : -9007199254740991.0;
+    GlassProgramSink sink;
+    glassPrograms.begin(-1, 0, 0, env.w, env.h, 0, 0, false, false);
+    const int result = resolve(config, env, sink);
+    glassPrograms.end();
+    if (result == kMissingEffects) peach_fatal("native liquid glass effects were not initialized");
+    glassPrograms.frame(surface, surfaceId, dpr, now);
+    peach_glass::Key key;
+    key.slot = -1; key.tag = 0; key.w = env.w; key.h = env.h;
+    key.opacity = 1; key.dpr = dpr;
+    peach_glass::totalMatrix(canvas, key.matrix);
+    glassPrograms.draw(canvas, -1, key);
+}
+}
 void peach_glass_resolve::drawToolbarOverlay(
         SkCanvas* canvas, SkSurface* surface, double surfaceId, double dpr, double now,
         double x, double y, double w, double h, double radius,
@@ -826,34 +849,63 @@ void peach_glass_resolve::drawToolbarOverlay(
         writeToolbarButton(radius, config);
         configuredRadius = radius;
     }
-    const bool drawsMaterial = !reduceTransparency && !increaseContrast && tintAmount == 0.5;
     Environment env;
     env.x = x; env.y = y; env.w = w; env.h = h;
     env.dark = dark;
-    env.drawsMaterial = drawsMaterial;
+    env.drawsMaterial = !reduceTransparency && !increaseContrast && tintAmount == 0.5;
     env.reduceTransparency = reduceTransparency;
     env.increaseContrast = increaseContrast;
     env.tintAmount = tintAmount;
     env.tenantImage = peach::pointerLane(tenant);
     env.tenantScale = tenant ? tenantScale / dpr : 1;
     env.surface = tenant ? surfaceId : 0;
-    env.softEffect = peach::pointerLane(peach_soft_glass::effect().get());
-    env.lensEffect = peach::pointerLane(peach_glass::refractionLensEffect().get());
-    env.endsEffect = peach::pointerLane(peach_glass::refractionEndsEffect().get());
-    env.adaptiveEffect = peach::pointerLane(peach_glass::adaptiveForegroundEffect().get());
-    env.backdropKeyed = true;
-    env.backdropKey = drawsMaterial ? 0 : -9007199254740991.0;
-    GlassProgramSink sink;
-    glassPrograms.begin(-1, 0, 0, w, h, 0, 0, false, false);
-    const int result = resolve(config, env, sink);
-    glassPrograms.end();
-    if (result == kMissingEffects) peach_fatal("native liquid glass effects were not initialized");
-    glassPrograms.frame(surface, surfaceId, dpr, now);
-    peach_glass::Key key;
-    key.slot = -1; key.tag = 0; key.w = w; key.h = h;
-    key.opacity = 1; key.dpr = dpr;
-    peach_glass::totalMatrix(canvas, key.matrix);
-    glassPrograms.draw(canvas, -1, key);
+    drawOverlayGlass(canvas, surface, surfaceId, dpr, now, config, env);
+}
+void peach_glass_resolve::drawMagnifierLens(SkCanvas* canvas, SkSurface* surface, double dpr,
+                                            double now, double w, double h, double radius,
+                                            double bend) {
+    double config[kRecordLength];
+    const double side = std::min(w, h);
+    writePreset(1, radius, 1, 0, config);
+    const auto set = [&](Field field, std::initializer_list<double> values) {
+        std::copy(values.begin(), values.end(), config + fieldOffset(field));
+    };
+    set(Field::ColorScheme, {1});
+    set(Field::InteractionIntensity, {bend});
+    set(Field::Thickness, {0.85});
+    set(Field::LightIntensity, {0});
+    set(Field::AmbientStrength, {0});
+    set(Field::EdgeAmbient, {0});
+    set(Field::LensStrength, {0});
+    set(Field::Magnification, {1});
+    set(Field::RefractionInset, {2});
+    set(Field::RefractionZone, {8});
+    set(Field::RefractionSharpShare, {0});
+    set(Field::RefractionExponent, {2.4});
+    set(Field::RefractionAnisotropy, {1, 1});
+    set(Field::RefractionSampleOffset, {0, 0});
+    set(Field::FoldLimit, {41, 0.18});
+    set(Field::RimFold, {0, 0.25 * side, 0.117 * side});
+    set(Field::RimWidth, {2 / dpr});
+    set(Field::Vibrancy, {1});
+    set(Field::VibrancyDark, {NAN});
+    set(Field::ChromaticAberration, {side / 95 * bend});
+    set(Field::TintColor, {1, 1, 1, 0});
+    set(Field::DarkTintColor, {0, 0, 0, 0});
+    set(Field::BlurSigma, {0});
+    set(Field::ContinuousCorners, {1});
+    set(Field::RefractVariant, {2});
+    set(Field::LensOptics, {1, 1, 0.68, 0, 0, 1, 0});
+    set(Field::Contour, {0});
+    for (const Field rim : {Field::RimLight, Field::RimDark}) {
+        std::fill_n(config + fieldOffset(rim), 16, NAN);
+        set(rim, {0, 0, 0});
+    }
+    std::fill_n(config + fieldOffset(Field::Shadow), 9, NAN);
+    Environment env;
+    env.x = env.y = 0; env.w = w; env.h = h;
+    env.tintAmount = 0.5;
+    drawOverlayGlass(canvas, surface, peach::pointerLane(surface), dpr, now, config, env);
 }
 #endif
 extern "C" EMSCRIPTEN_KEEPALIVE int peach_glass_program_draw(

@@ -216,6 +216,13 @@ static SkSerialProcs skip_typeface_proc(const SkSerialProcs& procs) {
 // textBlobsOnly serves to indicate that we are on the first pass and skip as much work as
 // possible that is not relevant to collecting text blobs in topLevelTypeFaceSet
 // TODO(nifong): dedupe typefaces and all other shared resources in a faster and more readable way.
+namespace {
+// every set serialize() passes down starts as the top picture's
+struct TypefaceSet final : public SkRefCntSet {
+    int fTopLevelCount = 0;
+};
+}  // namespace
+
 void SkPictureData::serialize(SkWStream* stream, const SkSerialProcs& procs,
                               SkRefCntSet* topLevelTypeFaceSet, bool textBlobsOnly) const {
     // This can happen at pretty much any time, so might as well do it first.
@@ -223,8 +230,9 @@ void SkPictureData::serialize(SkWStream* stream, const SkSerialProcs& procs,
     stream->write(fOpData->bytes(), fOpData->size());
 
     // We serialize all typefaces into the typeface section of the top-level picture.
-    SkRefCntSet localTypefaceSet;
-    SkRefCntSet* typefaceSet = topLevelTypeFaceSet ? topLevelTypeFaceSet : &localTypefaceSet;
+    TypefaceSet localTypefaceSet;
+    TypefaceSet* typefaceSet = topLevelTypeFaceSet ? static_cast<TypefaceSet*>(topLevelTypeFaceSet)
+                                                   : &localTypefaceSet;
 
     // We delay serializing the bulk of our data until after we've serialized
     // factories and typefaces by first serializing to an in-memory write buffer.
@@ -253,7 +261,14 @@ void SkPictureData::serialize(SkWStream* stream, const SkSerialProcs& procs,
     // Pass the original typefaceproc (if any) now that we're ready to actually serialize the
     // typefaces. We skipped this proc before, when we were serializing paints, so that the
     // paints would just write indices into our typeface set.
-    WriteTypefaces(stream, *typefaceSet, procs);
+    // peach: a sub-picture that writes none reads the top picture's. it writes its own when a
+    // paint's nested picture named one the gathering above, which reads text blobs, had missed.
+    if (!topLevelTypeFaceSet || typefaceSet->count() != typefaceSet->fTopLevelCount) {
+        WriteTypefaces(stream, *typefaceSet, procs);
+    }
+    if (!topLevelTypeFaceSet) {
+        typefaceSet->fTopLevelCount = typefaceSet->count();
+    }
 
     // Write the buffer.
     write_tag_size(stream, SK_PICT_BUFFER_SIZE_TAG, buffer.bytesWritten());

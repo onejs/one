@@ -72,6 +72,7 @@ function commit(op: number | Uint32Array, ...args: CoreArgument[]) {
 globalThis.__peachCommit = commit
 Object.assign(globalThis, {
   __peachValue: host.value,
+  __peachDesktop: (op: string, ...args: unknown[]) => host.call(op, ...args),
   __peachCall(op: string, ...args: unknown[]) {
     if (op === 'deviceMetrics') return deviceMetrics(...host.metrics())
     if (op === 'assetURL') return 'data:application/octet-stream;base64,' + args[1]

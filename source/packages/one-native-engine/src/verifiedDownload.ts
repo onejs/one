@@ -404,12 +404,17 @@ async function runExtractor(
   const stdio: StdioOptions = [
     typeof stdin === 'function' ? 'pipe' : (stdin ?? 'ignore'),
     'inherit',
-    'inherit',
+    'pipe',
   ]
   const child = spawn(command, args, {
     cwd: input?.cwd,
     stdio,
     detached: process.platform !== 'win32',
+  })
+  let said = ''
+  child.stderr?.on('data', (chunk: Buffer) => {
+    process.stderr.write(chunk)
+    said = (said + chunk.toString()).slice(-2000)
   })
   const fed = typeof stdin === 'function' && child.stdin ? stdin(child.stdin) : undefined
   // a broken feed ends the extractor's input; its own error is reported below.
@@ -426,7 +431,7 @@ async function runExtractor(
       child.on('error', (error) => {
         failure = error
       })
-      child.on('close', (code) => {
+      child.on('close', (code, endedBy) => {
         if (signal?.aborted) {
           const reason: unknown = signal.reason
           reject(
@@ -436,7 +441,17 @@ async function runExtractor(
           )
         } else if (failure) reject(failure)
         else if (code === 0) resolve()
-        else reject(new Error(`${command} exited with code ${code}`))
+        else {
+          const ended = endedBy ? `was stopped by ${endedBy}` : `exited with code ${code}`
+          const why = said.trim().split('\n')[0]
+          reject(
+            Object.assign(new Error(`${command} ${ended}${why ? `: ${why}` : ''}`), {
+              cmd: command,
+              status: code,
+              signal: endedBy,
+            }),
+          )
+        }
       })
       signal?.addEventListener('abort', abort, { once: true })
       if (signal?.aborted) abort()

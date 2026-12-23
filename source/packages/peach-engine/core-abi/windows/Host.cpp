@@ -304,6 +304,11 @@ class Host {
   }
 
   const peach_device& metrics() const { return metrics_; }
+  void colorScheme(std::string_view scheme) {
+    metrics_.dark = scheme == "dark";
+    // the next frame hands the changed device to the surface
+    width_ = 0;
+  }
   peach_core* core() const { return core_; }
   peach_surface surface() const { return surface_; }
   double now() const { return time_; }
@@ -920,6 +925,8 @@ napi_value hostCall(napi_env env, napi_callback_info info) {
       auto status = peach_core_resource_ready(core, node, bytes.data(), bytes.size());
       if (status == PEACH_E_INVALID) status = peach_core_resource_size(core, node, 0, 0, 0);
       if (status != PEACH_E_STALE_HANDLE) check(status, "load image resource");
+    } else if (op == "colorScheme") {
+      host->colorScheme(call.string(1));
     } else if (op == "openURL") {
       const auto url = to_hstring(call.string(1));
       ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);

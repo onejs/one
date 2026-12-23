@@ -3949,6 +3949,7 @@ class ClosureCssHost final : public ClosureDomHost<CssHost> {
     return true;
   }
   void setSingleLinePlaceholder(int slot) override { peach_layout::setSingleLinePlaceholder(slot); }
+  bool setCentersContent(int slot, bool centers) override { return peach_layout::setCentersContent(slot, centers); }
   bool setOutsideMarker(int slot, bool outside) override { return peach_layout::setOutsideMarker(slot, outside); }
   void setControlIntrinsicSize(int slot, float width, float height) override {
     peach_layout::setIntrinsicSize(slot, width, height);
@@ -4340,6 +4341,13 @@ extern "C" size_t peach_node_computed_value(peach_core* core, peach_node handle,
   if (!core) return 0;
   ClosureCssHost host(core);
   return cssComputedValue(host, slotOf(core, handle), name, nameSize, out, capacity);
+}
+
+extern "C" uint32_t peach_node_system_button(peach_core* core, peach_node handle) {
+  const SurfaceScope scope(core, handle);
+  if (!core) return 0;
+  ClosureCssHost host(core);
+  return cssSystemButton(host, slotOf(core, handle));
 }
 
 namespace peach_core_impl {

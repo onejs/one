@@ -50,6 +50,7 @@ export function iosHostSources(options: IOSHostSourcesOptions) {
     'PeachTableList',
     'PeachDrawnRow',
     'PeachEffects',
+    'PeachSystemButton',
     'PeachTabs',
     'PeachScroll',
     'PeachGestures',

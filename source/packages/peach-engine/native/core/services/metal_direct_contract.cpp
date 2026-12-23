@@ -49,7 +49,7 @@ bool compiled(const Value& v, double limit) {
 }
 bool nonnegative(const Value& v) { return safe(v) && v.number >= 0; }
 bool planeColorFormat(const Value& v) {
-  return oneOf(v, {"r8unorm", "rg8unorm", "r16float", "r16uint", "r32float", "r32uint", "rg16float", "rg32float", "rgb10a2unorm", "rgba16float", "rgba32float", "rgba32uint", "rgba32sint"});
+  return oneOf(v, {"r8unorm", "rg8unorm", "r16float", "r16uint", "r32float", "r32uint", "rg16unorm", "rg16float", "rg32float", "rgb10a2unorm", "rg11b10ufloat", "rgba16float", "rgba32float", "rgba32uint", "rgba32sint"});
 }
 bool colorFormat(const Value& v) {
   return oneOf(v, {"rgba8unorm", "bgra8unorm", "rgba8unorm-srgb", "bgra8unorm-srgb"}) || planeColorFormat(v);
@@ -68,6 +68,8 @@ double bufferLength(const Value& v) {
 }
 // ios accepts texture bindings through slot 95 (its shader compiler reads slots 0 to 30), against 31 buffers.
 constexpr double kMetalTextureSlots = 96;
+// a writable texel buffer binds its backing buffer at 31 plus its texture slot.
+constexpr double kMetalBufferBindings = 31 + kMetalTextureSlots;
 bool resource(const Value& v) { return indexedBytes(v) && v.get("index").number < 31; }
 bool isTrue(const Value& value) { return value.kind == PEACH_SERVICE_BOOLEAN && value.truthy(); }
 bool validDepthLayer(const Value& v, double count = 1) {
@@ -104,7 +106,7 @@ bool texture(const Value& v, double limit, bool registration = false) {
   const bool volume = v.has("depth");
   if (volume && (!positive(v.get("depth")) || v.has("arrayLength") || v.has("cube") || v.has("generateMipmaps"))) return false;
   const bool layered = v.has("arrayLength") || v.has("cube");
-  if ((volume || layered) && (v.has("attachment") || v.has("storageWrite"))) return false;
+  if ((volume || layered) && (v.has("attachment") || (v.has("storageWrite") && (layered || !v.has("privateTexture"))))) return false;
   if (v.has("depthLayer") && !v.has("privateTexture")) return false;
   if (v.has("arrayLength") && !positive(layers)) return false;
   if (v.has("cube") && (!isTrue(v.get("cube")) || v.get("width").number != v.get("height").number)) return false;
@@ -113,11 +115,9 @@ bool texture(const Value& v, double limit, bool registration = false) {
   if (v.has("srgbView") && (!v.has("privateTexture") || !isTrue(v.get("srgbView")) ||
       v.has("storageWrite") || format.text != "rgba8unorm")) return false;
   if (v.has("privateTexture"))
-    return positive(v.get("privateTexture")) && !volume && !v.has("attachment") && privateMipRange(v) &&
-        ((!layered && colorFormat(format) && validDepthLayer(v)) ||
-          (colorFormat(format) && v.has("arrayLength") && !v.has("cube") && validDepthLayer(v, layers.number)) ||
-          (oneOf(format, {"depth16unorm", "depth32float"}) &&
-           validDepthLayer(v, (v.has("cube") ? 6 : 1) * (v.has("arrayLength") ? layers.number : 1)))) && bytes.empty();
+    return positive(v.get("privateTexture")) && (!volume || (colorFormat(format) && !v.has("mipLevelCount"))) && !v.has("attachment") && privateMipRange(v) &&
+        (colorFormat(format) || oneOf(format, {"depth16unorm", "depth32float", "depth32float-stencil8"})) &&
+        validDepthLayer(v, (v.has("cube") ? 6 : 1) * (v.has("arrayLength") ? layers.number : 1)) && bytes.empty();
   if (v.has("mipLevel") || (v.has("mipLevelCount") &&
       (v.has("attachment") || v.has("storageWrite") || !positive(levels) || levels.number > 32))) return false;
   double width = v.get("width").number, height = v.get("height").number;
@@ -145,7 +145,7 @@ bool texture(const Value& v, double limit, bool registration = false) {
     return nonnegative(v.get("attachment")) && size <= limit &&
         (bytes.empty() || bytes.size() == base64Length(size));
   if (v.has("format") && !layout.compressed() && !planeColorFormat(format) &&
-      !oneOf(format, {"a8unorm", "abgr4unorm", "rgb9e5ufloat", "bgra8unorm-srgb", "rgba8unorm-srgb"})) return false;
+      !oneOf(format, {"a8unorm", "abgr4unorm", "rgba16unorm", "rgb9e5ufloat", "bgra8unorm-srgb", "rgba8unorm-srgb"})) return false;
   return size <= limit && (v.has("attachment")
       ? !v.has("format") && nonnegative(v.get("attachment")) && bytes.empty()
       : bytes.size() == base64Length(size));
@@ -183,11 +183,11 @@ bool sampler(const Value& v) {
       (!minLod.defined() || number(minLod)) && (!maxLod.defined() || number(maxLod)) &&
       lower >= 0 && lower <= upper && upper <= std::numeric_limits<float>::max();
 }
-bool unique(const Value& v) {
-  std::bitset<static_cast<size_t>(kMetalTextureSlots)> slots;
+bool unique(const Value& v, double limit = kMetalTextureSlots) {
+  std::bitset<static_cast<size_t>(kMetalBufferBindings)> slots;
   for (const auto& item : v.items) {
     const auto& indexValue = item.get("index");
-    if (!nonnegative(indexValue) || indexValue.number >= kMetalTextureSlots) return false;
+    if (!nonnegative(indexValue) || indexValue.number >= limit) return false;
     const auto slot = static_cast<size_t>(indexValue.number);
     if (slots.test(slot)) return false;
     slots.set(slot);
@@ -204,13 +204,14 @@ bool bindings(const Value& v, double limit, size_t renderTextures = 0) {
   const auto& buffers = v.get("buffers");
   const auto& textures = v.get("textures");
   const auto& samplers = v.get("samplers");
-  if (buffers.kind != PEACH_SERVICE_ARRAY || textures.kind != PEACH_SERVICE_ARRAY || samplers.kind != PEACH_SERVICE_ARRAY || buffers.items.size() > 31 || textures.items.size() > kMetalTextureSlots || samplers.items.size() > 31) return false;
+  if (buffers.kind != PEACH_SERVICE_ARRAY || textures.kind != PEACH_SERVICE_ARRAY || samplers.kind != PEACH_SERVICE_ARRAY || buffers.items.size() > kMetalBufferBindings || textures.items.size() > kMetalTextureSlots || samplers.items.size() > 31) return false;
   for (const auto& item : buffers.items) {
     if (item.has("renderBuffer")) {
       const auto& index = item.get("index");
       const auto& id = item.get("renderBuffer");
       const auto& offset = item.get("offset");
-      if (!nonnegative(index) || index.number >= 31 || !nonnegative(id) || id.number > 65535 ||
+      if (!nonnegative(index) || index.number >= (item.has("size") ? kMetalBufferBindings : 31) ||
+          (item.has("size") && !positive(item.get("size"))) || !nonnegative(id) || id.number > 65535 ||
           !nonnegative(offset) || offset.number >= kMaxMetalResourceBytes || item.has("bytes"))
         return false;
     } else if (!resource(item) || item.get("bytes").text.empty()) return false;
@@ -220,7 +221,7 @@ bool bindings(const Value& v, double limit, size_t renderTextures = 0) {
     if (swizzled) {
       const auto& channels = item.get("swizzle");
       if (!text(channels) || channels.text.size() != 4 || channels.text.find_first_not_of("rgba01") != std::string::npos ||
-          item.has("storageWrite") || oneOf(item.get("format"), {"depth16unorm", "depth32float"})) return false;
+          item.has("storageWrite") || oneOf(item.get("format"), {"depth16unorm", "depth32float", "depth32float-stencil8"})) return false;
     }
     if (item.has("renderTexture")) {
       const auto& id = item.get("renderTexture");
@@ -230,7 +231,7 @@ bool bindings(const Value& v, double limit, size_t renderTextures = 0) {
     } else if (!texture(item, limit) || item.get("index").number >= kMetalTextureSlots) return false;
   }
   for (const auto& item : samplers.items) if (!sampler(item)) return false;
-  return unique(buffers) && unique(textures) && unique(samplers) && bytes(v) <= std::ceil(limit / 3) * 4;
+  return unique(buffers, kMetalBufferBindings) && unique(textures) && unique(samplers) && bytes(v) <= std::ceil(limit / 3) * 4;
 }
 bool dimensions(const Value& v) { return v.kind == PEACH_SERVICE_ARRAY && v.items.size() == 3 && std::all_of(v.items.begin(), v.items.end(), positive); }
 bool tuple(const Value& value, size_t size) {
@@ -485,8 +486,8 @@ double textureBytes(const Value& texture) {
       texelSize(texture.get("format").text));
 }
 bool renderTexture(const Value& v, bool transfer = false) {
-  if (v.has("mipLevel") || v.has("mipLevelCount"))
-    return transfer && privateTexture(v) && privateMipRange(v);
+  if (v.has("mipLevel") || v.has("mipLevelCount") || v.has("depthLayer"))
+    return transfer && privateTexture(v) && privateMipRange(v) && (!v.has("depthLayer") || validDepthLayer(v));
   return privateTexture(v) || (object(v) && !v.has("id") && positive(v.get("width")) &&
       positive(v.get("height")) && colorFormat(v.get("format")) && base64(v.get("bytes")) &&
       v.get("bytes").text.size() <= base64Length(kMaxMetalResourceBytes) &&
@@ -570,7 +571,8 @@ bool renderStages(const Value& v, bool sequence, double limit, size_t renderText
             !positive(size.items[1]) || !blitRegion(source, stage.get("sourceOrigin"), size)) return false;
         if (blit && (source.get("format").text != dest.get("format").text ||
             (source.has("id") && dest.has("id") && source.get("id").same(dest.get("id")) &&
-             source.get("mipLevel").number == dest.get("mipLevel").number) ||
+             source.get("mipLevel").number == dest.get("mipLevel").number &&
+             (!source.has("depthLayer") || source.get("depthLayer").items[0].same(dest.get("depthLayer").items[0]))) ||
             (source.has("attachment") && dest.has("attachment") &&
              source.get("attachment").same(dest.get("attachment"))) ||
             !blitRegion(dest, stage.get("destinationOrigin"), size))) return false;
@@ -776,8 +778,7 @@ bool operation(const Value& v) {
         boundedInteger(v.get("id"), 1, INT32_MAX);
     const auto& region = v.get("region");
     if (!privateTexture(v, true) || !privateMipRange(v)) return false;
-    if (v.has("depthLayer") && (!oneOf(v.get("format"), {"depth16unorm", "depth32float"}) ||
-        !validDepthLayer(v))) return false;
+    if (v.has("depthLayer") && !validDepthLayer(v)) return false;
     if (!scissorRect(region, mipDimension(v, "width"), mipDimension(v, "height")) ||
         !positive(region.items[2]) || !positive(region.items[3])) return false;
     const auto size = region.items[2].number * region.items[3].number * texelSize(v.get("format").text);

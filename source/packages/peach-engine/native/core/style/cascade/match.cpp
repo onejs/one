@@ -369,9 +369,10 @@ void StyleDocument::matchVirtualChild(Node parent, std::string_view tag, std::st
 }
 
 bool StyleDocument::needsGenerated(Node origin, GeneratedPseudo generated) const {
-  if (!hasGeneratedRules(generated)) return false;
   const auto* record = element(origin);
   if (!record) return false;
+  if (generated == GeneratedPseudo::Before && !buttonLabel(*record).empty()) return true;
+  if (!hasGeneratedRules(generated)) return false;
   const size_t gIdx = size_t(generated);
   const auto& bloom = generatedBloom_[gIdx];
   const auto matches = [&](Feature key) {

@@ -136,6 +136,7 @@ class CssHost : public DomTree {
   virtual bool commitGenerated(std::span<CssGeneratedEdit>) = 0;
   virtual bool setGeneratedText(int slot, std::string_view) = 0;
   virtual void setSingleLinePlaceholder(int slot) = 0;
+  virtual bool setCentersContent(int slot, bool centers) = 0;
   virtual bool setOutsideMarker(int slot, bool outside) = 0;
   virtual void setControlIntrinsicSize(int slot, float width, float height) = 0;
   virtual bool setInlineStaticPosition(int slot, bool enabled) = 0;
@@ -264,6 +265,7 @@ uint32_t cssClassTextStyle(CssHost&, int slot, std::string_view tag, std::string
                            peach_css_class_text_style*);
 uint32_t cssColor(CssHost&, int slot, const char*, size_t, double rgba[4]);
 size_t cssComputedValue(CssHost&, int slot, const char*, size_t, char*, size_t);
+uint32_t cssSystemButton(CssHost&, int slot);
 void cssSetState(CssHost&, int slot, uint32_t set, uint32_t clear);
 uint32_t cssReadState(CssHost&, int slot);
 #endif

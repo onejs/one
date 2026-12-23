@@ -422,6 +422,8 @@ static void profileTap(UITouch* touch) {
         if (!_diagnosticTouchMoved) {
           _diagnosticTouchMoved = YES;
           PeachDiagnosticTouch(PeachDiagnosticTouchPhase::FirstMove, touch.timestamp);
+        } else {
+          PeachDiagnosticMotion();
         }
         break;
       case UITouchPhaseEnded:

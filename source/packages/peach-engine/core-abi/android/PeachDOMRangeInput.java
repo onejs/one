@@ -1,6 +1,7 @@
 package dev.peach.core;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.os.Build;
 import android.widget.SeekBar;
 import java.util.function.BiConsumer;
@@ -19,6 +20,7 @@ final class PeachDOMRangeInput extends SeekBar implements SeekBar.OnSeekBarChang
     final int revision, acknowledged;
     final double value, min, max, step;
     final String label, valueText;
+    final Integer tint;
     final boolean disabled;
 
     Props(PeachContainerRecord record) {
@@ -30,6 +32,7 @@ final class PeachDOMRangeInput extends SeekBar implements SeekBar.OnSeekBarChang
       step = record.number();
       label = record.string("");
       valueText = record.string("");
+      tint = record.color();
       disabled = record.flag();
     }
   }
@@ -53,6 +56,10 @@ final class PeachDOMRangeInput extends SeekBar implements SeekBar.OnSeekBarChang
     setProgress((int) Math.round((value - min) / unit));
     setContentDescription(next.label);
     if (Build.VERSION.SDK_INT >= 30) setStateDescription(next.valueText.isEmpty() ? null : next.valueText);
+    if (next.tint != null) {
+      setProgressTintList(ColorStateList.valueOf(next.tint));
+      setThumbTintList(ColorStateList.valueOf(next.tint));
+    }
     setEnabled(!next.disabled);
   }
 

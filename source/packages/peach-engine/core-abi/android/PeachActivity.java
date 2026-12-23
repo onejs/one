@@ -420,9 +420,12 @@ public class PeachActivity extends PeachActivityBase {
   private WeakReference<PeachEditText> lastKeyboardEditor = new WeakReference<>(null);
   private MotionEvent dispatchingTouch;
   private float dispatchingTouchX;
+  private float pressX, pressY;
   private long touchRoot;
   private float dispatchingTouchY;
   private boolean nativeOwnsTouch;
+  // reports from native fields the page has not heard yet
+  private int inputReports;
   private boolean scrollClaimedCoreTouch;
   private float panX;
   private float panY;
@@ -645,12 +648,16 @@ public class PeachActivity extends PeachActivityBase {
     mount = new PeachMount(root, host.images::get, imageLoader, this::takeNativeTouch,
         this::canStartNativeInput,
         this::takeNativeTouch, this::scrollMoved,
-        (node, name, payload) -> root.post(() -> {
-          if (attached) {
-            deliverInput(node, name, payload);
-            requestFrame();
-          }
-        }),
+        (node, name, payload) -> {
+          ++inputReports;
+          root.post(() -> {
+            --inputReports;
+            if (attached) {
+              deliverInput(node, name, payload);
+              requestFrame();
+            }
+          });
+        },
         (node, name, payload) -> root.post(() -> {
           if (attached) {
             deliverContainer(node, name, payload);
@@ -1288,6 +1295,8 @@ public class PeachActivity extends PeachActivityBase {
       scrollClaimedCoreTouch = false;
       nativeSelectionTakesTouch = false;
       mount.cancelContextPress();
+      pressX = event.getRawX();
+      pressY = event.getRawY();
       panX = panY = 0;
       // child dispatch can offset the motion event in place.
       dispatchingTouchX = event.getX();
@@ -1331,7 +1340,14 @@ public class PeachActivity extends PeachActivityBase {
               menuHitPath(touchRoot, dispatchingTouchX / density, dispatchingTouchY / density), event);
         } else mount.updateContextPress(event);
       }
-      updateTouches(event);
+      if (action == MotionEvent.ACTION_UP && inputReports > 0) {
+        // the field this lift tapped reported its caret first, and the click reads it
+        MotionEvent lift = MotionEvent.obtain(event);
+        root.post(() -> {
+          if (attached) updateTouches(lift);
+          lift.recycle();
+        });
+      } else updateTouches(event);
       if (action == MotionEvent.ACTION_UP) showDocumentSelectionMenu();
     }
     if (touchEnded) finishAllHeldScrolls();
@@ -1735,6 +1751,7 @@ public class PeachActivity extends PeachActivityBase {
 
   private void configureDateInput(long node, byte[] props) { mount.configureDateInput(node, props); }
   private void configureRangeInput(long node, byte[] props) { mount.configureRangeInput(node, props); }
+  private void configureCheckable(long node, byte[] props) { mount.configureCheckable(node, props); }
 
   private void configureSelect(long node, byte[] props) { mount.configureSelect(node, props); }
 
@@ -2167,6 +2184,8 @@ public class PeachActivity extends PeachActivityBase {
   protected Drawable createViewDrawable(JSONObject props) {
     throw new UnsupportedOperationException("React Native view feedback requires the Android React host");
   }
+
+  private void showSystemButton(long node, int state) { mount.showSystemButton(node, state, pressX, pressY); }
 
   private void configureViewFeedback(long node, String props) {
     mount.configureViewFeedback(node, props);

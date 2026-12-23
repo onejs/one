@@ -2505,6 +2505,7 @@ std::unordered_map<int32_t, std::array<double, 4>> gContentInsetObservers;
 std::unordered_map<int32_t, std::array<double, 4>> gMarginBoxObservers;
 std::unordered_set<int32_t> gOutsideMarkers;
 std::unordered_set<int32_t> gSingleLinePlaceholders;
+std::unordered_set<int32_t> gCenteredContents;
 uint32_t gBlockStamp = 0;
 uint32_t gActiveBlockStyleStamp = 0;
 void releaseLargeBlockCache();
@@ -2713,6 +2714,7 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
     s.inlineStaticPosition = gFlowFlags[slot] & kInlineStaticPosition;
     s.collapseVisibility = peach_style_store::visualVisibility(slot) == PEACH_ENUM_visibility_collapse;
     s.singleLinePlaceholder = !gSingleLinePlaceholders.empty() && gSingleLinePlaceholders.contains(slot);
+    s.centersContent = !gCenteredContents.empty() && gCenteredContents.contains(slot);
     const auto role = tableRole(block);
     const bool hostLeaf = (gTextMeasures[slot].policy & (kMeasureText | peach_layout::kMeasureHost)) ==
         peach_layout::kMeasureHost;
@@ -2760,7 +2762,7 @@ class YogaBlockTree final : public peach_block::Tree, public peach_grid::Tree {
         s.table.align = activeInlineEngine()->cellAlignment(slot);
     }
     s.table.role = role;
-    s.independent = s.clips || s.formControl || block == kDisplayFlowRoot || block == kDisplayInlineBlock ||
+    s.independent = s.clips || s.formControl || s.centersContent || block == kDisplayFlowRoot || block == kDisplayInlineBlock ||
         role == peach_block::kTable || role >= peach_block::kCell;
     s.aspectRatio = YGNodeStyleGetAspectRatio(node);
     s.width = blockLength(YGNodeStyleGetWidth(node), yoga->style());
@@ -4818,6 +4820,12 @@ void setSingleLinePlaceholder(int32_t slot) {
   gSingleLinePlaceholders.insert(slot);
 }
 
+bool setCentersContent(int32_t slot, bool centers) {
+  const bool changed = centers ? gCenteredContents.insert(slot).second : gCenteredContents.erase(slot) != 0;
+  if (changed) inlineContentChanged(slot);
+  return changed;
+}
+
 InlineTransformChildren inlineTransformChildren(int32_t slot) {
   if (YGNodeStyleGetDisplay(gNodes[slot]) == YGDisplayContents)
     return InlineTransformChildren::Contents;
@@ -5650,6 +5658,7 @@ void peach_layout_node_free(int32_t slot) {
   gMarginBoxObservers.erase(slot);
   gOutsideMarkers.erase(slot);
   gSingleLinePlaceholders.erase(slot);
+  gCenteredContents.erase(slot);
   gCssLengthCalculations.erase(slot);
   gTextMetadata.erase(slot);
   if (gInlineEngine) gInlineEngine->retire(slot);
@@ -6329,6 +6338,8 @@ EMSCRIPTEN_KEEPALIVE void peach_layout_apply(int32_t slot) {
   if (changesContents && YGNodeStyleGetDisplay(node) == YGDisplayContents && gFlexTextContainers.erase(slot)) {
     if (auto* parent = blockFlowOwner(node)) gFlexTextContainers.insert(slotOf(parent));
   }
+  // the row that placed this box's text while it was contents no longer reaches it
+  if (changesContents && !contents) resetFlexTextChildren(node);
   markFlexTextContainerDirty(slot);
   if (const auto* parent = blockFlowOwner(node)) markFlexTextContainerDirty(slotOf(parent));
   if (wasHidden && !hidden) {

@@ -142,6 +142,7 @@ const controls = [
   'OneNativeSwitchView',
   'OneNativeSystemDatePickerView',
   'OneNativeSystemColorPickerView',
+  'OneNativeSystemRadioView',
   'OneNativeSystemSliderView',
   'OneNativeSyncState',
   'OneNavigationTransitions',

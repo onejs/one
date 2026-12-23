@@ -34,6 +34,7 @@ import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.accessibility.AccessibilityNodeProvider;
 import android.view.animation.DecelerateInterpolator;
+import android.widget.CompoundButton;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -46,6 +47,7 @@ import androidx.collection.MutableLongList;
 import androidx.collection.MutableLongObjectMap;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat;
+import com.google.android.material.button.MaterialButton;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -489,6 +491,8 @@ public final class PeachMount {
     long backgroundRevision;
     double backgroundWidth, backgroundHeight;
     PeachBackground background;
+    ViewFeedback systemButton;
+    int systemButtonRevision;
     int scrollShift, appliedScrollShift;
     int scrollAnchorThreshold, scrollAnchorOffset;
     boolean pendingInitialScroll;
@@ -731,6 +735,11 @@ public final class PeachMount {
   private final LongSparseArray<PeachProgressBar.Props> progressProps = new LongSparseArray<>();
   private final LongSparseArray<PeachDOMDateInput.Props> dateInputProps = new LongSparseArray<>();
   private final LongSparseArray<PeachDOMRangeInput.Props> rangeInputProps = new LongSparseArray<>();
+  private final LongSparseArray<PeachDOMCheckable.Props> checkableProps = new LongSparseArray<>();
+  private static final int SYSTEM_BUTTON_PRESSED = 2, SYSTEM_BUTTON_DISABLED = 4;
+  private final LongSparseArray<Integer> systemButtons = new LongSparseArray<>();
+  private int appearanceRevision;
+  private float pressX, pressY;
   private final LongSparseArray<PeachDOMSelect.Props> selectProps = new LongSparseArray<>();
   private final LongSparseArray<JSONObject> switchProps = new LongSparseArray<>();
   private final LongSparseArray<PeachPager.Props> pagerProps = new LongSparseArray<>();
@@ -955,7 +964,7 @@ public final class PeachMount {
 
   // java also reads these nodes from the core or places their children by call order
   private long[] forcedHandles() {
-    LongSparseArray<?>[] registries = {inputProps, selectProps, dateInputProps, rangeInputProps,
+    LongSparseArray<?>[] registries = {inputProps, selectProps, dateInputProps, rangeInputProps, checkableProps,
         pagerProps, composeProps};
     int count = touched.getSize();
     for (LongSparseArray<?> registry : registries) count += registry.size();
@@ -987,6 +996,7 @@ public final class PeachMount {
       progressProps.remove(handle);
       dateInputProps.remove(handle);
       rangeInputProps.remove(handle);
+      checkableProps.remove(handle);
       selectProps.remove(handle);
       switchProps.remove(handle);
       tabsProps.remove(handle);
@@ -1024,9 +1034,9 @@ public final class PeachMount {
     publishedAccessibilityClient = accessibilityClient;
     LongSparseArray<Boolean> handles = new LongSparseArray<>();
     LongSparseArray<?>[] registries = {inputProps, keyboardGestures, refreshProps, menuTriggers,
-        contextMenus, progressProps, dateInputProps, rangeInputProps, selectProps, switchProps, pagerProps,
+        contextMenus, progressProps, dateInputProps, rangeInputProps, checkableProps, selectProps, switchProps, pagerProps,
         tabsProps, scrollMarkers, reservedRegions, sheetProps, domPresentationProps, swipeRows,
-        tooltipText, stacks, toolbarProps, feedback, composeProps, kotlinSourceProps, cameraProps,
+        tooltipText, stacks, toolbarProps, feedback, systemButtons, composeProps, kotlinSourceProps, cameraProps,
         videoProps, mapProps, effects, webViewProps, gpuCanvases, drawings};
     for (LongSparseArray<?> registry : registries)
       for (int index = 0; index < registry.size(); index++) handles.put(registry.keyAt(index), true);
@@ -1075,6 +1085,8 @@ public final class PeachMount {
   void resetAppearanceContexts() {
     lightContext = null;
     darkContext = null;
+    appearanceRevision++;
+    for (int index = 0; index < systemButtons.size(); index++) touched.add(systemButtons.keyAt(index));
   }
 
   private Node create(long handle, int kind, boolean horizontal, int cssScroll, boolean inline, Context context) {
@@ -1315,6 +1327,8 @@ public final class PeachMount {
           view.configure(rangeInput);
           return new Node(view, null);
         }
+        PeachDOMCheckable.Props checkable = checkableProps.get(handle);
+        if (checkable != null) return new Node(PeachDOMCheckable.create(context, checkable), null);
         PeachDOMDateInput.Props dateInput = dateInputProps.get(handle);
         if (dateInput != null) {
           PeachDOMDateInput view = new PeachDOMDateInput(context,
@@ -1827,6 +1841,17 @@ public final class PeachMount {
     } else removeViewProperties(rangeInputProps, handle);
   }
 
+  void configureCheckable(long handle, byte[] bytes) {
+    PeachContainerRecord record = new PeachContainerRecord(bytes);
+    if (record.flag()) {
+      PeachDOMCheckable.Props props = new PeachDOMCheckable.Props(record);
+      putViewProperties(checkableProps, handle, props);
+      View view = view(handle);
+      if (view instanceof CompoundButton && PeachDOMCheckable.shows(view, props))
+        PeachDOMCheckable.configure((CompoundButton) view, props);
+    } else removeViewProperties(checkableProps, handle);
+  }
+
   void configureSelect(long handle, byte[] bytes) {
     PeachContainerRecord record = new PeachContainerRecord(bytes);
     View view = view(handle);
@@ -1947,6 +1972,8 @@ public final class PeachMount {
 
   void beginContextPress(long[] path, MotionEvent event) {
     for (long trigger : path) {
+      // a long press in a field selects its text
+      if (view(trigger) instanceof PeachEditText) return;
       long owner = contextMenus.get(trigger, 0L);
       if (owner == 0) continue;
       View anchor = view(trigger);
@@ -2119,6 +2146,40 @@ public final class PeachMount {
       View view = view(videoProps.keyAt(i));
       if (view instanceof VideoView) ((VideoView) view).close();
     }
+  }
+
+  // the state the core reports for a button element (peach_system_button), 0 once the page draws it
+  void showSystemButton(long handle, int state, float x, float y) {
+    if (state == 0) {
+      removeViewProperties(systemButtons, handle);
+      return;
+    }
+    putViewProperties(systemButtons, handle, state);
+    pressX = x;
+    pressY = y;
+  }
+
+  // android's button behind the element's content
+  private ViewFeedback systemButton(Node node, int state) {
+    View view = node.view;
+    if (node.systemButton == null || node.systemButtonRevision != appearanceRevision) {
+      node.systemButtonRevision = appearanceRevision;
+      // tonal: a page that sets only its text color stays readable on it
+      MaterialButton button = new MaterialButton(PeachTabs.materialContext(appearanceContext(node.interfaceStyle)), null,
+          com.google.android.material.R.attr.materialButtonTonalStyle);
+      button.setInsetTop(0);
+      button.setInsetBottom(0);
+      node.systemButton = new ViewFeedback(button.getBackground(), null);
+    }
+    boolean pressed = (state & SYSTEM_BUTTON_PRESSED) != 0;
+    if (pressed && !view.isPressed()) {
+      int[] origin = new int[2];
+      view.getLocationOnScreen(origin);
+      view.drawableHotspotChanged(pressX - origin[0], pressY - origin[1]);
+    }
+    view.setEnabled((state & SYSTEM_BUTTON_DISABLED) == 0);
+    view.setPressed(pressed);
+    return node.systemButton;
   }
 
   void configureViewFeedback(long handle, String json) {
@@ -2334,6 +2395,7 @@ public final class PeachMount {
           != (node != null && node.view instanceof PeachDOMDateInput);
       boolean changedRangeInput = (rangeInputProps.get(handle) != null)
           != (node != null && node.view instanceof PeachDOMRangeInput);
+      boolean changedCheckable = node != null && !PeachDOMCheckable.shows(node.view, checkableProps.get(handle));
       boolean changedSelect = (selectProps.get(handle) != null)
           != (node != null && node.view instanceof PeachDOMSelect);
       boolean newGesture = keyboardGestures.get(handle) != null
@@ -2378,7 +2440,7 @@ public final class PeachMount {
           && !(node.view instanceof GPUCanvasHost);
       boolean changedDrawing = node != null
           && (drawings.get(handle) != null) != (node.view instanceof PeachDrawing);
-      replace = changedDateInput || changedRangeInput || changedSelect || newGesture || newRefresh || newMenu || newSwipe
+      replace = changedDateInput || changedRangeInput || changedCheckable || changedSelect || newGesture || newRefresh || newMenu || newSwipe
           || newProgress || newSwitch || newTabs || newMarker || newSheet || newDOMPresentation || newToolbar || newWebView
           || newCompose || newKotlinSource || newEffect || newPager || newStack || newRegions || newCamera || newVideo || newMap
           || newGPUCanvas || changedDrawing;
@@ -2509,7 +2571,13 @@ public final class PeachMount {
       node.background.setOutline(outlineWidth * metrics.density, outlineOffset * metrics.density,
           outlineColor, outlineStyle);
     }
-    ViewFeedback viewFeedback = feedback.get(handle);
+    Integer button = systemButtons.get(handle);
+    if (button == null && node.systemButton != null) {
+      node.systemButton = null;
+      view.setEnabled(true);
+      view.setPressed(false);
+    }
+    ViewFeedback viewFeedback = button != null ? systemButton(node, button) : feedback.get(handle);
     if (viewFeedback != null) viewFeedback.apply(view, node.background, background);
     else if (node.background == null) {
       if (background != Color.TRANSPARENT || view.getClass() != FrameLayout.class || view.getBackground() != null)

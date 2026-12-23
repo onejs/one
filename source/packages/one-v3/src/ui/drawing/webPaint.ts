@@ -27,6 +27,8 @@ export function parseColor(input: ColorInput): Color {
       (input & 255) / 255,
       (input >>> 24) / 255,
     )
+  // a server render makes module scope paints and never draws them
+  if (typeof OffscreenCanvas === 'undefined') return Float32Array.of(0, 0, 0, 1)
   probe ??= new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })!
   const resolve = (base: string) => {
     probe!.fillStyle = base

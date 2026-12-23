@@ -11,6 +11,8 @@ import type { NativeBuildOptions } from '@peach/globals'
 // footer; boot analysis reads it before any seam loads.
 export type PackageVersions = Record<string, string>
 
+export const SKIA_PACKAGE = '@shopify/react-native-skia'
+
 // native choices travel with the install record and are applied to the engine
 // config for each evaluation. the reserved key is not a package version.
 export const NATIVE_BUILD_OPTIONS_KEY = '@peach/native-build-options'

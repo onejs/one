@@ -1,22 +1,23 @@
 ## What's changed
 
+### Features
+
+- Add the middle name and the device's full name to contacts #1591
+- Draw unstyled buttons as the platform's own button
+
 ### Fixes
 
-- Tell removal policy listeners only when the policy changes
-- Size and center a dialog as a browser does on Android, macOS and Linux (onejs/one#1586)
-- Keep a branded string's type in loader data
-- Hide Android text inside a display: none box (onejs/one#1587)
-- Use Android fragments for stack navigation and predictive back
-- Deliver every timed touch on iOS 27 simulators
-- Report a stopped browser run as stopped
-- Clear a list's highlighted row when the app stops naming one
-- Return to an open screen when a system link names it
-- Drop native callbacks that outlive the runtime a reload destroyed
+- Render pages that make drawing colours at module scope
+- Ship types only for the imports One supports
+- Keep the system button out of the simulator's controls package
+- Deliver a quick action to an iPhone app that has been opened before #1589
+- Center a button's label in its height and release text after display contents
+- Load without reading storage, and restore a saved scheme on desktop only
+- Give desktop apps the color scheme API and restore a saved choice at launch #1590
+- Keep the system button right through style, type and theme changes
+- Wait for a page's first content before one verify audits it #1588
+- Draw iPhone radios natively and size, tint and hide form controls as a browser does
+- Draw checkboxes and radios with Android's own controls, and label input buttons
+- Tell the page about taps on text fields on Android and iOS (onejs/one#1578)
 
-### Performance
-
-- Keep Gradle running between Android builds (onejs/one#1585)
-- Subscribe useSafeAreaFrame via external store to skip tree walks on resize
-- Lower Linux browser memory budget from 10 GiB to 5 GiB
-
-**Full changelog**: https://github.com/onejs/one/compare/v3.19.1...v3.19.2
+**Full changelog**: https://github.com/onejs/one/compare/v3.19.2...v3.20.0

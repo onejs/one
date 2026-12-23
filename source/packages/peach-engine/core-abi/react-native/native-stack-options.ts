@@ -10,6 +10,7 @@ import type {
   NativeStackNavigationOptions,
 } from '@react-navigation/native-stack'
 import type { ComponentProps } from 'react'
+import type { SearchBarProps } from 'react-native-screens'
 
 // react-native-screens names what a covered screen does 'none', 'pause' or 'unmount'
 const inactiveModes: Record<'none' | 'pause' | 'unmount', InactiveMode> = {
@@ -51,9 +52,12 @@ function headerItems(
   return items && ((props: NativeStackHeaderItemProps) => items(props).map(headerItem))
 }
 
-function headerSearch(search: NativeStackNavigationOptions['headerSearchBarOptions']) {
+function headerSearch(
+  search?: NativeStackNavigationOptions['headerSearchBarOptions'] & SearchBarProps,
+) {
   if (!search) return search
-  const { onChange, ...rest } = search
+  // native-stack 7 passes the screens prop through, 8 renames it to onChange.
+  const { onChangeText, onChange = onChangeText, ...rest } = search
   return {
     ...rest,
     onChange:

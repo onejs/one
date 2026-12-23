@@ -43,9 +43,10 @@ export function connectNativeDevServer(
   const revision = runtime.revision()
   const configuredURL = new URL(url, platform === 'web' ? location.href : undefined)
   const bundleURL = host.bundleURL ? new URL(host.bundleURL) : undefined
-  const socketURL = bundleURL
-    ? new URL(configuredURL.pathname + configuredURL.search, bundleURL)
-    : configuredURL
+  const socketURL =
+    bundleURL && bundleURL.protocol !== 'file:'
+      ? new URL(configuredURL.pathname + configuredURL.search, bundleURL)
+      : configuredURL
   const app = bundleURL?.searchParams.get('app')
   if (app) socketURL.searchParams.set('app', app)
   if (socketURL.protocol === 'http:') socketURL.protocol = 'ws:'

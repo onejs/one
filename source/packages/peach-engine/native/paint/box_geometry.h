@@ -5,8 +5,13 @@
 #include <cmath>
 #include <vector>
 
+class SkPath;
+struct SkRect;
+
 namespace peach_box {
 
+// a box with iOS continuous corners
+SkPath continuousRect(const SkRect& box, double radius);
 bool strokeContains(double x, double y, double w, double h, const double* radii, double squircle,
                     double width, double outset, bool ellipse);
 

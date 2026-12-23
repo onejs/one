@@ -22,6 +22,8 @@ import type { PeachInstance } from './react-client'
 
 const PLACEHOLDER_SHOWN = 1 << pseudoStates.indexOf('placeholder-shown')
 const CHECKED = 1 << pseudoStates.indexOf('checked')
+const APPEARANCE = styleField('appearance')
+const APPEARANCE_NONE = 1
 const FONT_SIZE = styleField('fontSize')
 const LINE_HEIGHT = styleField('lineHeight')
 
@@ -37,7 +39,6 @@ const textInputTypes = [
 type TextInputType = (typeof textInputTypes)[number]
 // the element paints these itself, with no native control on any platform
 const paintedInputTypes = [
-  'radio',
   'hidden',
   'submit',
   'reset',
@@ -51,6 +52,7 @@ export type InputType =
   | DateInputType
   | PaintedInputType
   | 'checkbox'
+  | 'radio'
   | 'range'
   | 'color'
 type DOMInputIdentity = {
@@ -87,7 +89,7 @@ export type DOMTextInputSpec = DOMInputIdentity & {
 }
 
 type DOMNonTextInput =
-  | { kind: 'checkbox'; value: boolean }
+  | { kind: 'checkbox' | 'radio'; value: boolean }
   | { kind: 'color'; value: string }
   | {
       kind: 'date'
@@ -183,7 +185,10 @@ function isPaintedInput(type: InputType): type is PaintedInputType {
 
 export function hasNativeDOMInput(core: PeachCore, type: InputType) {
   return (
-    !!core.configureInput && !isPaintedInput(type) && (core.supportsInput?.(type) ?? true)
+    !!core.configureInput &&
+    !isPaintedInput(type) &&
+    // a host without supportsInput has no radio button
+    (core.supportsInput?.(type) ?? type !== 'radio')
   )
 }
 
@@ -350,13 +355,6 @@ export function commitDOMInput(
   const previous = inputs.get(instance)
   if (!isTextInput(type) && previous && isTextInput(previous.type))
     writeDOMText(instance, TextCommand.clear)
-  if (type === 'radio') {
-    if (previous?.spec !== undefined) {
-      core.clearDOMControl?.(instance.node)
-      previous.spec = undefined
-    }
-    return
-  }
   if (isPaintedInput(type)) {
     if (previous && previous.type !== 'hidden') {
       core.clearDOMControl?.(instance.node)
@@ -405,11 +403,18 @@ export function commitDOMInput(
       state.value = text.value
     }
   }
-  const nativeInput =
+  const hasControl =
     !isHiddenFormProxyInput(props) &&
     ((multiline && !!core.configureTextarea) || hasNativeDOMInput(core, type))
-  const computed = nativeInput && core.computedStyle?.(instance.node)
+  const computed = hasControl && core.computedStyle?.(instance.node)
   const entries = computed ? readStyleRecord(computed) : undefined
+  // the page draws its own checkbox or radio
+  const nativeInput =
+    hasControl &&
+    !(
+      isCheckable(type) &&
+      entries?.find(({ field }) => field === APPEARANCE)?.value[0] === APPEARANCE_NONE
+    )
   const common = {
     id: props['data-testid'] ?? props.id ?? '',
     ...domControlName(instance, nativeInput),
@@ -419,10 +424,10 @@ export function commitDOMInput(
     revision: state.revision,
   }
   let spec: DOMInputSpec
-  if (type === 'checkbox') {
+  if (isCheckable(type)) {
     spec = {
       ...common,
-      kind: 'checkbox',
+      kind: type,
       // checkedness, which commitDOMChecked reconciles with a controlled `checked`
       // only once a click's listeners have run
       value:

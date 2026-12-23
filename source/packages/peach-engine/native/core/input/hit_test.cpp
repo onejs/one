@@ -213,6 +213,15 @@ bool gapTakesNoTouch(int slot, double px, double py) {
            py < record.padding[2] || py > d[kHeight] - record.padding[3]);
 }
 
+// a native box that only places a react view. that view keeps its authored children here, while
+// fabric may mount them beside it, so uikit's answer for the box says nothing about them.
+bool placesReactView(int slot) {
+  if (size_t(slot) >= peach_paint::cssStackingMembers.size()) return false;
+  const auto& members = peach_paint::cssStackingMembers[slot];
+  return std::any_of(members.begin(), members.end(),
+                     [&](int child) { return peach_paint::nativePlacementParent(child) == slot; });
+}
+
 struct Walk {
   Host& host;
   const Query& query;
@@ -330,7 +339,7 @@ bool visit(Walk& walk, int slot, double px, double py, double parentX, double pa
   const Point local =
       inverseTransform(walk.host, walk.query.presenting, slot, flags, px, py, x, y);
   // a compiled view can reject its entire subtree, even when a drawn subview covers the point.
-  if (flags & kUIKitHitTest) {
+  if ((flags & kUIKitHitTest) && !placesReactView(slot)) {
     std::array point{local.x - x, local.y - y};
     if (peach_uikit::input(peach_core_scene::sceneSlots().handle(slot), peach_uikit::Input::hitTest,
                            0, std::as_writable_bytes(std::span(point))) == 0) return false;

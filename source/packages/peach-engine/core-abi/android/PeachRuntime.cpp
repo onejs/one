@@ -252,7 +252,7 @@ struct Runtime {
   jmethodID initialURL = nullptr, handleIntent = nullptr, setBackEnabled = nullptr, defaultBack = nullptr, commandRole = nullptr;
   jmethodID setCommandKeysEnabled = nullptr;
   jmethodID copySelection = nullptr;
-  jmethodID materialColor = nullptr;
+  jmethodID materialColor = nullptr, showSystemButton = nullptr;
   jmethodID appInfo = nullptr, androidStorage = nullptr;
   jmethodID speechCapability = nullptr, motionAvailability = nullptr, serviceSync = nullptr;
   jmethodID localAuthenticationStatus = nullptr, authenticateLocally = nullptr;
@@ -267,6 +267,7 @@ struct Runtime {
   jmethodID configureInput = nullptr, commandInput = nullptr, releaseInput = nullptr;
   jmethodID configureDateInput = nullptr;
   jmethodID configureRangeInput = nullptr;
+  jmethodID configureCheckable = nullptr;
   jmethodID configureSelect = nullptr;
   jmethodID configureKeyboardGesture = nullptr;
   jmethodID configureScroll = nullptr, commandScroll = nullptr;
@@ -349,8 +350,49 @@ struct Runtime {
   peach::android::GPU gpu;
   struct CameraZoom { peach_value value; double applied = NAN; };
   std::unordered_map<peach_node, CameraZoom> cameraZooms;
+  // each button element and the peach_system_button its view last showed
+  std::unordered_map<peach_node, uint32_t> systemButtons;
+  uint64_t systemButtonGeneration = 0;
   // each one/game world's frame, drawn on the page's device and copied into its canvas
   std::unordered_map<peach_node, wgpu::Texture> worldTargets;
+
+  // the label colors of android's material button, light then dark
+  static inline std::array<std::array<uint32_t, 2>, 2> buttonText{};
+  uint32_t paletteRevision = 0;
+
+  void readMaterialText() {
+    const auto previous = buttonText;
+    constexpr const char* roles[]{"onSecondaryContainer", "onSurface"};
+    for (size_t role = 0; role < 2; ++role)
+      for (const bool dark : {false, true}) {
+        const auto name = env->NewStringUTF(roles[role]);
+        const auto color = static_cast<jstring>(env->CallObjectMethod(activity, materialColor, name,
+            jboolean(true), jboolean(dark)));
+        env->DeleteLocalRef(name);
+        if (!color) continue;
+        const char* text = env->GetStringUTFChars(color, nullptr);
+        buttonText[role][dark] = uint32_t(std::strtoul(text + 1, nullptr, 16));
+        env->ReleaseStringUTFChars(color, text);
+        env->DeleteLocalRef(color);
+      }
+    if (buttonText != previous) ++paletteRevision;
+  }
+
+  // the revision sits above the trait bits, so styles resolved from an older palette resolve again
+  void publishMaterialColors() {
+    peach_css_platform_colors(core, materialText,
+        (highContrast ? PEACH_CSS_COLOR_HIGH_CONTRAST : 0) | paletteRevision << 8);
+  }
+
+  static uint32_t materialText(const char* name, size_t size, uint32_t dark, uint32_t, double rgba[4]) {
+    const std::string_view keyword(name, size);
+    const bool disabled = keyword == "-android-disabled-text";
+    if (!disabled && keyword != "-android-button-text") return 0;
+    const uint32_t color = buttonText[disabled][dark != 0];
+    for (int i = 0; i < 3; ++i) rgba[i] = ((color >> (16 - 8 * i)) & 255) / 255.0;
+    rgba[3] = disabled ? 0.38 : 1;
+    return 1;
+  }
 
   void prepareDrawn() {
     if (preparingDrawn) return;
@@ -1117,7 +1159,7 @@ struct Runtime {
     if (peach_core_create(&services, &core) != PEACH_OK) return false;
     peach_core_impl::painterUseAndroidFonts(core);
     peach_css_set_reduced_motion(core, reducedMotion);
-    peach_css_platform_colors(core, nullptr, highContrast ? PEACH_CSS_COLOR_HIGH_CONTRAST : 0);
+    publishMaterialColors();
     const peach_gesture_host gestures{this,
       [](void* user, peach_recognizer, const peach_gesture_event* gesture, double time,
           uint32_t compatibility) {
@@ -1762,6 +1804,11 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     if (name) env->DeleteLocalRef(name);
     return result;
   }
+  if (op == "systemButton") {
+    systemButtons.try_emplace(node(1), 0);
+    systemButtonGeneration = 0;
+    return result;
+  }
   if (op == "textInputRelease") {
     if (activity) env->CallVoidMethod(activity, releaseInput, static_cast<jlong>(node(1)));
     return result;
@@ -1891,6 +1938,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
       case peach_container::kAndroidKotlinSource: method = configureKotlinSource; break;
       case peach_container::kAndroidDateInput: method = configureDateInput; break;
       case peach_container::kAndroidRangeInput: method = configureRangeInput; break;
+      case peach_container::kAndroidCheckable: method = configureCheckable; break;
       case peach_container::kAndroidSelect: method = configureSelect; break;
       case peach_container::kAndroidToolbar: method = configureToolbar; break;
       case peach_container::kAndroidCompose: method = configureCompose; break;
@@ -2439,7 +2487,12 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
   if (code == PeachCoreOp::createSurface) {
     plainSurface = JSValueToBoolean(context, arg(1));
     // a plain app's links open through the platform (native-core.ts openLink)
-    peach_css_set_dom_capabilities(core, plainSurface ? PEACH_DOM_OPENS_LINKS : 0);
+    peach_css_set_dom_capabilities(core, plainSurface ? PEACH_DOM_OPENS_LINKS | PEACH_DOM_ANDROID_CHECKABLES |
+        PEACH_DOM_ANDROID_BUTTON : 0);
+    if (plainSurface) {
+      readMaterialText();
+      publishMaterialColors();
+    }
     status = peach_surface_create(core, &device, &surface);
     if (status == PEACH_OK) status = peach_scroll_host(core, surface, PEACH_SCROLL_HOST_PLATFORM);
     if (status == PEACH_OK && keyboardOverlaysContent)
@@ -2463,6 +2516,7 @@ JSValueRef Runtime::call(size_t count, const JSValueRef* args, JSValueRef* error
     pendingCommitChanges.clear();
     retiredMounts.clear();
     cameraZooms.clear();
+    systemButtons.clear();
     markdownHost.reset();
 
 #ifdef PEACH_ANDROID_DRAWING
@@ -2799,6 +2853,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.handleIntent = env->GetMethodID(type, "handleIntent", "(ILjava/lang/String;)Z");
     runtime.openFile = env->GetMethodID(type, "openFile",
         "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+    runtime.showSystemButton = env->GetMethodID(type, "showSystemButton", "(JI)V");
     runtime.materialColor = env->GetMethodID(type, "materialColor", "(Ljava/lang/String;ZZ)Ljava/lang/String;");
     runtime.speechCapability = env->GetMethodID(type, "speechCapability", "(Z)I");
     runtime.motionAvailability = env->GetMethodID(type, "motionAvailability", "()I");
@@ -2828,6 +2883,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.configureInput = env->GetMethodID(type, "configureInput", "(JLjava/lang/String;)V");
     runtime.configureDateInput = env->GetMethodID(type, "configureDateInput", "(J[B)V");
     runtime.configureRangeInput = env->GetMethodID(type, "configureRangeInput", "(J[B)V");
+    runtime.configureCheckable = env->GetMethodID(type, "configureCheckable", "(J[B)V");
     runtime.configureSelect = env->GetMethodID(type, "configureSelect", "(J[B)V");
     runtime.commandInput = env->GetMethodID(type, "commandInput", "(JLjava/lang/String;Ljava/lang/String;)V");
     runtime.releaseInput = env->GetMethodID(type, "releaseInput", "(J)V");
@@ -2889,6 +2945,10 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
             "One could not restore an Android view configuration");
       return;
     }
+    // the new activity's views show no button yet, and a wallpaper change brings new colors
+    for (auto& [node, shown] : runtime.systemButtons) shown = 0;
+    runtime.systemButtonGeneration = 0;
+    if (runtime.plainSurface) runtime.readMaterialText();
     runtime.applyStatusBar();
   }
   const bool appearanceChanged = runtime.device.dark != dark;
@@ -2936,9 +2996,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     }
     if (runtime.surface && metricsChanged) {
       peach_css_set_reduced_motion(runtime.core, runtime.reducedMotion);
-      if (contrastChanged)
-        peach_css_platform_colors(runtime.core, nullptr,
-            runtime.highContrast ? PEACH_CSS_COLOR_HIGH_CONTRAST : 0);
+      if (contrastChanged || activityChanged) runtime.publishMaterialColors();
       runtime.publishDevice();
       if (textEnvironmentChanged) {
         peachAndroidTextInvalidate();
@@ -3110,6 +3168,22 @@ host::FrameResult Runtime::mountFrame(double time) {
   if (!surface) return {};
   const auto status = peach_mount_frame(core, surface, time);
   if (status != PEACH_OK) return {-status};
+  if (const auto generation = peach_css_generation(core); generation != systemButtonGeneration) {
+    systemButtonGeneration = generation;
+    for (auto it = systemButtons.begin(); it != systemButtons.end();) {
+      auto& [node, shown] = *it;
+      if (peach_core_impl::slotOf(core, node) < 0) {
+        if (shown) env->CallVoidMethod(activity, showSystemButton, jlong(node), jint(0));
+        it = systemButtons.erase(it);
+        continue;
+      }
+      ++it;
+      const auto state = peach_node_system_button(core, node);
+      if (state == shown) continue;
+      shown = state;
+      env->CallVoidMethod(activity, showSystemButton, jlong(node), jint(state));
+    }
+  }
   jlongArray retired = nullptr;
   if (!retiredMounts.empty()) {
     const auto count = static_cast<jsize>(retiredMounts.size());

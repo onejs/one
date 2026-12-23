@@ -5,6 +5,7 @@ export declare const { getSystemScheme, getUserScheme, onUserSchemeChange, setUs
     getSystemScheme: () => Scheme;
     getUserScheme: () => Pick<import("./schemeStore.js").UserScheme, "setting" | "value">;
     onUserSchemeChange: (listener: (setting: import("./schemeStore.js").SchemeSetting, value: Scheme) => void) => () => void;
+    readPreference: () => import("./schemeStore.js").SchemeSetting | undefined;
     setUserScheme: (setting: import("./schemeStore.js").SchemeSetting) => void;
     useSystemScheme: () => Scheme;
     useUserScheme: () => import("./schemeStore.js").UserScheme;

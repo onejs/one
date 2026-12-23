@@ -113,8 +113,8 @@ using SheetActivity = void (*)(void* context, const SheetChunk& chunk, bool acti
 
 class StyleDocument {
 public:
-  explicit StyleDocument(uint32_t schema, SheetActivity activity = nullptr, void* context = nullptr)
-    : schema_(schema), sheetActivity_(activity), sheetContext_(context) {}
+  explicit StyleDocument(SheetActivity activity = nullptr, void* context = nullptr)
+    : sheetActivity_(activity), sheetContext_(context) {}
   StyleDocument(const StyleDocument&) = delete;
   StyleDocument& operator=(const StyleDocument&) = delete;
 
@@ -135,6 +135,10 @@ public:
     return generatedMask_ & (1u << uint8_t(pseudo));
   }
   std::string_view placeholder(Node origin) const;
+  // an input button's label, which html draws from its value; empty elsewhere
+  std::string_view buttonLabel(const Element&) const;
+  bool isButton(const Element&) const;
+  bool isInputButton(const Element&) const;
   void retire(Node node);
   void retireBatch(std::span<Node> nodes);
   void children(Node parent, std::span<const Node> children, bool hasText);
@@ -374,7 +378,6 @@ private:
   bool discardDetached(std::span<const Node> nodes);
   std::vector<Node> childNodes(const Element& parent) const;
 
-  uint32_t schema_;
   SheetActivity sheetActivity_;
   void* sheetContext_;
   std::array<uint32_t, 3> rootLayers_{};
@@ -385,6 +388,7 @@ private:
   struct ClassRecipe { Atom text = 0; std::vector<Atom> names; };
   std::array<ClassRecipe, 256> classRecipes_;
   const Atom placeholderAttribute_ = atoms_.intern("placeholder");
+  const Atom valueAttribute_ = atoms_.intern("value");
   const Atom langAttribute_ = atoms_.intern("lang");
   const Atom rnTag_ = atoms_.intern("#rn");
   struct ChildScratch {

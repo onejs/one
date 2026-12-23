@@ -8,6 +8,7 @@
     "kind": "enum",
     "members": ["contain", "cover", "fill", "scale-down", "none"]
   },
+  "appearance": { "kind": "enum", "members": ["auto", "none"], "default": "auto" },
   "imageRendering": { "kind": "enum", "members": ["auto", "pixelated", "crisp-edges"] },
   "_paragraphStyle": { "kind": "object" },
   "userInterfaceStyle": { "kind": "enum", "members": ["light", "dark"] },

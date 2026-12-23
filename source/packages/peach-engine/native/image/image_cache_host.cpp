@@ -44,6 +44,7 @@
 #include "../paint/boundary_policy.h"
 #include "../paint/paint_facts.h"
 #include "../paint/paint_values.h"
+#include "../paint/walk_order.h"
 #include "texture_mips.h"
 #include "../scene_table.h"
 #include "include/core/SkColorSpace.h"
@@ -94,6 +95,23 @@ bool peach_image::own_screen_detached(int slot) {
   const auto& facts = peach_paint::nodeFacts(slot);
   return (facts.flags & (peach_paint::kNodeHidden | peach_paint::kNodeDetached)) ||
       peach_style_store::visualDisplay(slot) == peach_layout_style::kEnum_display_none;
+}
+
+bool peach_image::in_detached_screen(int slot) {
+  auto* nodes = peach_core_txn::sceneNodeTable();
+  if (!nodes) return false;
+  for (int depth = 0; slot >= 0 && depth < 1024; ++depth) {
+    if (peach_image::own_screen_detached(slot)) return true;
+    const int placed = peach_paint::nativePlacementParent(slot);
+    if (placed >= 0 && placed != slot) {
+      slot = placed;
+      continue;
+    }
+    const auto* current = nodes->record(nodes->handle(slot));
+    if (!current) break;
+    slot = nodes->resolve(current->parent);
+  }
+  return false;
 }
 
 namespace {
@@ -329,18 +347,6 @@ void abort_node_load(int id) {
 void invalidate_request(int id) {
   abort_node_load(id);
   cache().load_invalidate(id);
-}
-
-bool in_detached_screen(int slot) {
-  auto* nodes = peach_core_txn::sceneNodeTable();
-  if (!nodes) return false;
-  for (; slot >= 0; ) {
-    if (peach_image::own_screen_detached(slot)) return true;
-    const auto* current = nodes->record(nodes->handle(slot));
-    if (!current) break;
-    slot = nodes->resolve(current->parent);
-  }
-  return false;
 }
 
 #ifndef PEACH_GUEST
@@ -1164,8 +1170,24 @@ void peach_image::set_subtree_attached(peach_node root, bool attached, bool rele
       }
       record = table->record(node);
     }
-    if (record && !record->children.empty())
-      stack.insert(stack.end(), record->children.rbegin(), record->children.rend());
+    if (record && !record->children.empty()) {
+      for (auto it = record->children.rbegin(); it != record->children.rend(); ++it) {
+        const int childSlot = table->resolve(*it);
+        if (childSlot < 0) continue;
+        const int placed = peach_paint::nativePlacementParent(childSlot);
+        if (placed >= 0 && placed != slot) continue;
+        stack.push_back(*it);
+      }
+    }
+    if (static_cast<size_t>(slot) < peach_paint::cssStackingMembers.size()) {
+      const auto& members = peach_paint::cssStackingMembers[slot];
+      for (auto it = members.rbegin(); it != members.rend(); ++it) {
+        const int memberSlot = *it;
+        if (memberSlot < 0 || peach_paint::nativePlacementParent(memberSlot) != slot) continue;
+        if (table->integers(memberSlot)[peach_scene::kParent] == slot) continue;
+        if (const auto memberHandle = table->handle(memberSlot)) stack.push_back(memberHandle);
+      }
+    }
   }
   for (const auto& key : keys) {
     if (cache().key_active(key) || hasIndependentImageLifetime(key)) continue;
@@ -1393,7 +1415,7 @@ EMSCRIPTEN_KEEPALIVE double peach_image_render_dpr() { return image_render_dpr; 
 
 EMSCRIPTEN_KEEPALIVE int peach_image_node_policy(int kind, int slot) {
   if (kind == 0) return peach_image::own_screen_detached(slot);
-  if (kind == 1) return in_detached_screen(slot);
+  if (kind == 1) return peach_image::in_detached_screen(slot);
 #ifndef PEACH_GUEST
   if (kind == 5) return native_image_reveal(slot);
   if (kind == 4) return image_load_in_flight(slot);

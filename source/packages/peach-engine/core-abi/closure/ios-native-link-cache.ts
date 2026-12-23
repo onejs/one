@@ -211,6 +211,30 @@ export function oneAndroidRuntimeSourceKey(framework: string, commit?: string) {
   )
 }
 
+// the Linux runtime also carries the host script and links against its build image
+const NON_LINUX_RUNTIME_PREFIXES = [
+  'packages/peach-preview/ios/',
+  ...NON_IOS_RUNTIME_PREFIXES.filter((prefix) => !prefix.endsWith('/linux/')),
+  'packages/peach-engine/core-abi/apple/',
+  'packages/peach-engine/core-abi/ios/',
+  'packages/peach-engine/core-abi/macos/',
+]
+
+export function oneLinuxRuntimeSourceKey(framework: string) {
+  return trackedInputs(
+    framework,
+    [
+      ...frameworkInputs,
+      onePlatformRoot,
+      'packages/one-runtime/src',
+      'scripts/ops/one-v3-release/linux-host.Dockerfile',
+    ],
+    (path) =>
+      !path.endsWith('.md') &&
+      !NON_LINUX_RUNTIME_PREFIXES.some((prefix) => path.startsWith(prefix)),
+  )
+}
+
 // compute both Apple and Android runtime keys from one `git ls-tree` walk.
 export function oneRuntimeSourceKeys(framework: string, commit: string) {
   const result = spawnSync(

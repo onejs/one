@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -648,14 +649,20 @@ class GlassProgram {
     }
 
  public:
-    void warm(bool all = true) {
+    // requests what is not built yet, holding at most `atOnce` in flight. true when every one is
+    // requested.
+    bool warm(bool all = true, int atOnce = std::numeric_limits<int>::max()) {
+        bool complete = true;
+        const auto request = [&](GlassEffect effect, GlassShape shape, WGPUTextureFormat format, Blend blend) {
+            complete &= this->request(effect, shape, format, blend, atOnce);
+        };
         for (GlassEffect effect : {GlassEffect::kCapture, GlassEffect::kDownsample})
             request(effect, GlassShape::kSingle, WGPUTextureFormat_RGBA8Unorm, Blend::kReplace);
         request(GlassEffect::kVariableBlur, GlassShape::kSingle, target_, Blend::kSourceOver);
         if (!all) {
             request(GlassEffect::kMaterial, GlassShape::kSingle, target_, Blend::kSourceOver);
             request(GlassEffect::kHighlight, GlassShape::kSingle, target_, Blend::kReplace);
-            return;
+            return complete;
         }
         for (GlassShape shape : {GlassShape::kSingle, GlassShape::kGroup}) {
             request(GlassEffect::kMaterial, shape, target_, Blend::kSourceOver);
@@ -666,6 +673,7 @@ class GlassProgram {
         request(GlassEffect::kWarp, GlassShape::kSingle, target_, Blend::kSourceOver);
         for (GlassEffect effect : {GlassEffect::kUnion, GlassEffect::kKernel})
             request(effect, GlassShape::kSingle, WGPUTextureFormat_RGBA16Float, Blend::kReplace);
+        return complete;
     }
 
  private:
@@ -679,6 +687,7 @@ class GlassProgram {
         std::map<int, WGPUShaderModule> modules;
         std::map<uint64_t, WGPURenderPipeline> pipelines;
         std::unordered_set<uint64_t> requested;
+        int inFlight = 0;
 
         SharedCache(const Procs& procs, WGPUDevice device) : procs(procs), device(device) {
             procs.deviceAddRef(device);
@@ -710,11 +719,14 @@ class GlassProgram {
         Procs procs;
     };
 
-    void request(GlassEffect effect, GlassShape shape, WGPUTextureFormat format, Blend blend) {
+    bool request(GlassEffect effect, GlassShape shape, WGPUTextureFormat format, Blend blend, int atOnce) {
         const uint64_t key = pipelineKey(effect, shape, format, blend);
         {
             std::lock_guard<std::mutex> lock(cache_->mu);
-            if (cache_->pipelines.count(key) || !cache_->requested.insert(key).second) return;
+            if (cache_->pipelines.count(key) || cache_->requested.count(key)) return true;
+            if (cache_->inFlight >= atOnce) return false;
+            cache_->requested.insert(key);
+            ++cache_->inFlight;
         }
         describe(effect, shape, format, blend, [&](const WGPURenderPipelineDescriptor& desc) {
             WGPUCreateRenderPipelineAsyncCallbackInfo callback = WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
@@ -722,19 +734,21 @@ class GlassProgram {
             callback.callback = [](WGPUCreatePipelineAsyncStatus status, WGPURenderPipeline made, WGPUStringView,
                                    void* data, void*) {
                 std::unique_ptr<Pending> pending(static_cast<Pending*>(data));
-                if (status != WGPUCreatePipelineAsyncStatus_Success) return;
                 if (auto cache = pending->cache.lock()) {
                     std::lock_guard<std::mutex> lock(cache->mu);
+                    --cache->inFlight;
+                    if (status != WGPUCreatePipelineAsyncStatus_Success) return;
                     if (!cache->pipelines.count(pending->key)) {
                         cache->pipelines[pending->key] = made;
                         return;
                     }
                 }
-                pending->procs.renderPipelineRelease(made);
+                if (made) pending->procs.renderPipelineRelease(made);
             };
             callback.userdata1 = new Pending{key, cache_, procs_};
             procs_.deviceCreateRenderPipelineAsync(device_, &desc, callback);
         });
+        return true;
     }
 
  private:

@@ -124,8 +124,6 @@ int peach_image_kit_version();
 void peach_paint_visibility(int root, double width, double height, int flags, double* counts);
 void peach_portal_refresh_host(peach_node handle);
 peach_node peach_scene_node_handle(int slot);
-int peach_text_input_loupe_flags(int handle);
-void peach_text_input_loupe(SkCanvas*, SkSurface*, double dpr, int handle, double now);
 bool peach_paint_has_client_animations();
 #ifdef __EMSCRIPTEN__
 const double* peach_ck_surface_flush(SkSurface* surface, bool presentPixels);
@@ -459,7 +457,7 @@ SurfaceRendered renderSurface(const SurfaceRender& frame) {
 #endif
   result.motion = peach_walk_motion_take(damageId) != 0;
   result.continues = peach_walk_host_continues();
-  if (!frame.overlays) canvas->restoreToCount(entrySave);
+  canvas->restoreToCount(entrySave);
   return result;
 }
 
@@ -547,7 +545,6 @@ struct SurfaceRenderRecord {
   double continues;
   double invalidations;
   double imageBase;
-  double overlays;
   double clipOutcome;
   double epoch;
   double target;
@@ -558,7 +555,6 @@ struct SurfaceRenderRecord {
   double requireProgress;
   double hasClip;
   double clip[4];
-  double loupe;
   double imageOwner;
   double wireframeComposite;
   double svgWidth;
@@ -568,7 +564,7 @@ struct SurfaceRenderRecord {
   double prewarmSurface;
   double prewarmGeneration;
 };
-static_assert(sizeof(SurfaceRenderRecord) == 57 * sizeof(double));
+static_assert(sizeof(SurfaceRenderRecord) == 55 * sizeof(double));
 
 enum SurfacePass {
   kFrame = 2, kRender, kPrewarm, kIsolated, kPrepare,
@@ -666,15 +662,7 @@ double surfaceRenderPass(int pass) {
   const bool structural = peach_wireframe::state().structural;
   const bool composite = peach_wireframe::state().composite >= 0;
   if (pass == kRender || pass == kRenderCombined) peach_paint_glass_query(24, 0, 0, 0, 0, r.time);
-#if defined(PEACH_STAGE_CORE)
-  constexpr int loupeFlags = 0;
-  constexpr bool textOverlay = false;
-#else
-  const int loupeFlags = peach_text_input_loupe_flags(r.loupe);
-  const bool textOverlay = (loupeFlags & 1) != 0;
-#endif
   frame.forceFull = composite;
-  frame.overlays = textOverlay || (loupeFlags & 2);
   frame.search = prewarmSearch(input);
   frame.appMotion = input & kInputAppMotion;
   frame.census = input & kInputCensus;
@@ -701,7 +689,7 @@ double surfaceRenderPass(int pass) {
     if (reason) return reason;
     peach_portal_plan_current(2, frame.root);
     const int overlay = peach_overlay_base(frame.root, frame.damageId, surface, 0,
-        5 | (textOverlay ? 2 : 0), peach_node_clock(0, 0), r.layout, peach_node_clock(5, 0));
+        5, peach_node_clock(0, 0), r.layout, peach_node_clock(5, 0));
     if (overlay) return overlay;
     peach_paint_root_glass(frame.root, frame.frameMs, r.layout, nodeFacts(frame.root).wireSubtreeRevision, 1);
     const auto* d = doubles(frame.root);
@@ -803,7 +791,7 @@ double surfaceRenderPass(int pass) {
       !(input & (kInputPrewarm | kInputFlatBake | kInputRecording | kInputFlatAncestor | kInputSuppressText)) &&
       excluded.empty();
   peach_overlay_base(frame.root, frame.damageId, surface, windows.size(),
-      (eligible ? 1 : 0) | (textOverlay ? 2 : 0),
+      eligible ? 1 : 0,
       peach_node_clock(0, 0), r.layout, peach_node_clock(5, 0));
   if (bits & 16) peach_scene_bookkeeping_refresh();
   const auto& plan = peach_portals::framePlan(frame.root);
@@ -845,12 +833,7 @@ double surfaceRenderPass(int pass) {
     }
   }
   if (!result.painted) return 0;
-#if !defined(PEACH_STAGE_CORE)
-  if (frame.overlays && r.loupe)
-    peach_text_input_loupe(frame.canvas, surface, frame.dpr, r.loupe, r.time);
-#endif
   paintTrace = trace ? frameTrace(frame, result.clipped, reason) : Value::null();
-  r.overlays = frame.overlays;
   r.wireframeComposite = composite;
   r.clipOutcome = result.clipOutcome;
   r.flat = rendered[kOutFlatDep];
@@ -861,7 +844,7 @@ double surfaceRenderPass(int pass) {
   if (pass == kRenderCombined) {
     peach_walk_drain_painted_images(r.imageBase);
 #ifdef __EMSCRIPTEN__
-    if (!(bits & 256u) && !frame.overlays && !composite)
+    if (!(bits & 256u) && !composite)
       peach_ck_surface_flush(surface, false);
 #endif
   }
@@ -1261,10 +1244,8 @@ void peach_render::paintCaptureSurface(SkSurface& surface, int root, double scal
   paintRecord.imageOwner = paintRecord.surface;
   paintRecord.excluded = static_cast<double>(excluded.size());
   surfaceRenderPass(kPrepareContent);
-  if (surfaceRenderPass(kRender) != 0) {
-    if (paintRecord.overlays != 0) surface.getCanvas()->restore();
+  if (surfaceRenderPass(kRender) != 0)
     peach_walk_drain_painted_images(static_cast<int>(paintRecord.imageBase));
-  }
   if (pinned) peach_paint::setPinnedColorSchemeOverride(prevPinned);
   paintRecord = previous;
   paintSlots.swap(slots);

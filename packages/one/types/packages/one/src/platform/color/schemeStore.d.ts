@@ -33,6 +33,7 @@ export declare function createSchemeStore(adapter: Adapter): {
     getSystemScheme: () => Scheme;
     getUserScheme: () => Pick<UserScheme, "setting" | "value">;
     onUserSchemeChange: (listener: SchemeListener) => () => void;
+    readPreference: () => SchemeSetting | undefined;
     setUserScheme: (setting: SchemeSetting) => void;
     useSystemScheme: () => Scheme;
     useUserScheme: () => UserScheme;

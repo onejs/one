@@ -118,10 +118,9 @@ enum GroupEffect : int {
   // rows cover it (backdrop-color-matrix.ts): its r, g and b rows, three coefficients and a bias
   // each, at kRecolor, and its coverage weights at kEffectParams; alpha passes through
   kColorMatrixGroup = 3,
-  // uikit vibrancy for monochrome chrome (plus-vibrancy.ts): what is under the group plus-darker
-  // with one colour where it is lighter than the split, plus-lighter with another elsewhere, where
-  // the group's rows cover it. the darker colour, the lighter colour, then the split, at
-  // kRecolor
+  // uikit vibrancy for monochrome chrome (backdrop_style.h plusUniforms): what is under the group,
+  // where its rows cover it, plus-darker with one colour or plus-lighter with another. the darker
+  // colour, the lighter colour, then the split, at kRecolor; -1 is all darker, 2 all lighter
   kPlusVibrancyGroup = 4,
   // a masked view (canvaskit-renderer.ts drawMaskedViewChildren): its first row is a backing whose
   // alpha keeps the rest of its rows where it covers them, as a dst-in layer does

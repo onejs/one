@@ -903,6 +903,8 @@ export interface PeachCore extends Partial<PeachHtmlGeometry> {
     ...events: DOMInputEvents
   ): void
   clearDOMControl?(node: PeachNode): void
+  // a button element, whose host draws the system's button when the core asks for it
+  configureButton?(node: PeachNode): void
   queueNativeContainer?(
     txn: Pick<Commit, 'setNativeContainer'>,
     node: PeachNode,

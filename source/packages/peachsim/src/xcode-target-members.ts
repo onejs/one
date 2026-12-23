@@ -49,6 +49,8 @@ const NEVER_MEMBER =
 const DOCUMENTATION_CATALOG = /\.docc(?:\/|$)/
 // a folder reference and a scenekit asset catalog copy as one directory of that name.
 const FOLDER_REFERENCE = /^(?:folder|wrapper\.scnassets)$/
+// a compiled core ml model is a directory the app opens by name.
+const COMPILED_MODEL = /\.mlmodelc$/i
 const BUNDLE_DIR =
   /\.(xcassets|bundle|lproj|xcdatamodeld|scnassets|spriteatlas|rcproject|storyboardc|icon)$/
 
@@ -228,7 +230,7 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
           // xcode also reads an untyped reference to a plain directory as a folder (tuist writes these).
           const untypedFolder =
             !type && !BUNDLE_DIR.test(root) && members.some((inner) => inner !== root)
-          if (untypedFolder || FOLDER_REFERENCE.test(type)) {
+          if (untypedFolder || FOLDER_REFERENCE.test(type) || COMPILED_MODEL.test(root)) {
             const name = root.split(/[\\/]/).pop()
             const declared = isDict(ref)
               ? str(ref.path)?.split(/[\\/]/).filter(Boolean).pop()
@@ -306,7 +308,11 @@ export function xcodeTargetMemberVisitor(objects: PlistDict) {
           else visit(file, 'header', undefined, published.get(relative))
         } else if (/\.(m|mm|c|cc|cpp|cxx|metal)$/i.test(file)) {
           visit(file, 'source', undefined, undefined, type)
-        } else visit(file, 'resource')
+        } else {
+          const segments = relative.split('/')
+          const model = segments.findIndex((segment) => COMPILED_MODEL.test(segment))
+          visit(file, 'resource', model < 0 ? undefined : segments.slice(model).join('/'))
+        }
       }
     }
   }

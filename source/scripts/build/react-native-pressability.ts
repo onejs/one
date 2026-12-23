@@ -46,6 +46,10 @@ const performanceOutfile = resolve(packageRoot, 'dist-pressability/performance.m
 const stamp = resolve(packageRoot, 'dist-pressability/inputs.json')
 const rnRoot = dirname(require.resolve('react-native/package.json'))
 const entries = {
+  'react-native/Libraries/Components/ActivityIndicator/ActivityIndicator.js': resolve(
+    rnRoot,
+    'Libraries/Components/ActivityIndicator/ActivityIndicator.js',
+  ),
   'react-native/Libraries/Pressability/Pressability.js':
     require.resolve('react-native/Libraries/Pressability/Pressability.js'),
   'react-native/Libraries/Pressability/usePressability.js':
@@ -425,8 +429,8 @@ export { default as registerCallableModule } from ${JSON.stringify(entries['reac
       throw new Error(`Upstream compilation produced no output for ${globalName}`)
     return file.text
   }
-  const appContainerModules = {
-    'Components/View/View$': 'export default rn.View;',
+  const componentModules = {
+    '(^|/)View/View$': 'export default rn.View;',
     'StyleSheet/StyleSheet$': 'export default rn.StyleSheet;',
     RootTag$:
       'export const RootTagContext = rn.RootTagContext; export const createRootTag = (tag) => tag;',
@@ -440,6 +444,7 @@ export { default as registerCallableModule } from ${JSON.stringify(entries['reac
     devServerIife,
     appContainerProdIife,
     appContainerDevIife,
+    activityIndicatorIife,
     assetRegistryIife,
     assetSourceResolverIife,
   ] = await Promise.all([
@@ -473,13 +478,13 @@ export { default as registerCallableModule } from ${JSON.stringify(entries['reac
     compileUpstreamIife(
       entries['react-native/Libraries/ReactNative/AppContainer-prod.js'],
       'upstreamAppContainerProd',
-      appContainerModules,
+      componentModules,
     ),
     compileUpstreamIife(
       entries['react-native/Libraries/ReactNative/AppContainer-dev.js'],
       'upstreamAppContainerDev',
       {
-        ...appContainerModules,
+        ...componentModules,
         RCTDeviceEventEmitter$: 'export default rn.DeviceEventEmitter;',
         // peach does not mount react native's devtools surfaces in the guest.
         '(Inspector|ReactDevToolsOverlay|DebuggingOverlay|LogBoxNotificationContainer)$':
@@ -491,6 +496,16 @@ export { default as registerCallableModule } from ${JSON.stringify(entries['reac
         flattenStyle$: 'export default rn.StyleSheet.flatten;',
       },
       true,
+    ),
+    compileUpstreamIife(
+      entries['react-native/Libraries/Components/ActivityIndicator/ActivityIndicator.js'],
+      'upstreamActivityIndicator',
+      {
+        ...componentModules,
+        'Utilities/Platform$': 'export default rn.Platform;',
+        ActivityIndicatorViewNativeComponent$: 'export default rn.ActivityIndicator;',
+        'ProgressBarAndroid/ProgressBarAndroid$': 'export default rn.ProgressBarAndroid;',
+      },
     ),
     compileUpstreamIife(
       entries['react-native/src/private/assets/AssetRegistry.js'],
@@ -540,6 +555,10 @@ ${statusBarAndroidIife}
 export function createGetDevServer(nativeSourceCode) {
 ${devServerIife}
   return upstreamGetDevServer.default;
+}
+export function createActivityIndicator(react, rn) {
+${activityIndicatorIife}
+  return upstreamActivityIndicator.default;
 }
 export function createAppContainer(react, rn, development) {
   if (development) {

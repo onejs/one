@@ -2,20 +2,23 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <numbers>
 #include <vector>
 #include <array>
 #include "../animation/motion.h"
-#include "../core/handle_table.h"
 #include "../core/one_surface.h"
 #include "../core/scene_slots.h"
 #include <optional>
+#include "box_geometry.h"
 #include "glass_resolve.h"
 #include "text_overlay.h"
 #include "include/core/SkBlurTypes.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkMaskFilter.h"
+#include "include/core/SkMatrix.h"
 #include "include/core/SkPaint.h"
+#include "include/core/SkPath.h"
 #include "include/core/SkRRect.h"
 #include "include/core/SkSurface.h"
 #include "text_edit_menu.h"
@@ -30,15 +33,13 @@
 
 extern "C" void peach_scene_mark_paint_dirty(int slot, int, int);
 extern "C" void peach_damage_add(int id, int bucket, double left, double top, double right, double bottom);
+#ifndef PEACH_STANDALONE_PAINT
+namespace peach_walk {
+extern std::vector<int32_t> hostContinues;
+}
+#endif
 
 namespace {
-struct SurfaceLoupe {
-  double x = 0, y = 0;
-  std::array<double, peach_motion::kLoupeStateSize> motion{};
-  bool started = false;
-};
-peach::HandleTable<SurfaceLoupe> loupes;
-
 SkRect rectangle(double x, double y, double width, double height) {
   return SkRect::MakeLTRB(x, y, x + width, y + height);
 }
@@ -70,6 +71,46 @@ uint32_t menuFacts = 0;
 int adoptedMenuSlot = -1;
 int lastDrawnMenuRoot = -1;
 SkRect lastDrawnMenuBar = SkRect::MakeEmpty();
+
+// UIKit scales and fades the bar about the selection's middle, on the bar's
+// near edge. NAN waits for the next frame's clock
+constexpr double kMenuSmallest = 0.15, kMenuOpenMs = 600, kMenuCloseMs = 500;
+// the glass follows this power of its labels' opacity, opening and closing
+constexpr float kMenuGlassFade = 4.4f;
+double menuOpenedMs = 0, menuShown = 1;
+#ifdef PEACH_STANDALONE_PAINT
+constexpr bool kMenuAnimates = false;
+#else
+constexpr bool kMenuAnimates = true;
+#endif
+struct LeavingMenu {
+  std::vector<Command> commands;
+  std::vector<peach_text_input::EditMenuItem> items;
+  Rect bar;
+  double radius;
+  SkPoint origin;
+  double from, startMs;
+  int root;
+  peach_node editor;
+};
+std::optional<LeavingMenu> leavingMenu;
+
+// how far a spring still is from rest
+double springRemaining(double ms, double response, double damping) {
+  const double omega = 2 * std::numbers::pi / response, t = std::max(0.0, ms) / 1000;
+  if (damping >= 1) return (1 + omega * t) * std::exp(-omega * t);
+  const double damped = omega * std::sqrt(1 - damping * damping);
+  return std::exp(-damping * omega * t) *
+         (std::cos(damped * t) + damping * omega / damped * std::sin(damped * t));
+}
+double menuOpenProgress(double ms) {
+  return ms >= kMenuOpenMs ? 1 : 1 - springRemaining(ms, 0.28, 0.85);
+}
+double menuCloseProgress(double ms) { return springRemaining(ms, 0.30, 1); }
+SkPoint menuOrigin() {
+  const double below = bar.y >= overlay[2] ? bar.y : bar.y + bar.height;
+  return SkPoint::Make(std::clamp(overlay[1] + overlay[3] / 2, bar.x, bar.x + bar.width), below);
+}
 
 struct MenuFace { std::u16string_view label; std::string_view symbol; };
 const MenuFace& menuFace(peach_text_input::EditMenuAction action) {
@@ -246,20 +287,13 @@ void layoutMenu(bool panel, int below, const Rect& anchor, double width, double 
   hasBar = true;
 }
 
-void drawMenu(const double* input) {
-  if (!overlay[0] || !input) return;
-  auto* canvas = peach::lanePointer<SkCanvas>(input[0]);
-  auto* surface = peach::lanePointer<SkSurface>(input[1]);
-  if (!canvas || !surface) return;
-  peach_text::setFontCollection(sk_ref_sp(peach::lanePointer<skia::textlayout::FontCollection>(input[2])));
-  menuDpr = std::isfinite(input[3]) && input[3] > 0 ? input[3] : 1.0;
-  const bool dark = input[5] != 0, panel = overlay[6] != 0;
-  const double* anchor = overlay + (panel ? 7 : 1);
-  layoutMenu(panel, overlay[5], {anchor[0], anchor[1], anchor[2], anchor[3]},
-             surface->width() / menuDpr, surface->height() / menuDpr, input[4] > 0 ? input[4] : 20);
+void paintMenuGlass(SkCanvas* canvas, SkSurface* surface, const double* input) {
   peach_glass_resolve::drawToolbarOverlay(canvas, surface, input[6], menuDpr, input[7],
       bar.x, bar.y, bar.width, bar.height, radius, input[8] != 0, input[9] != 0, input[10] != 0,
       input[11], peach::lanePointer<SkImage>(input[12]), input[13]);
+}
+
+void paintMenuItems(SkCanvas* canvas, bool dark, bool panel) {
   SkPaint paint;
   paint.setAntiAlias(true);
   const float tint = dark ? 1 : 0;
@@ -281,7 +315,229 @@ void drawMenu(const double* input) {
   for (const auto& command : commands)
     if (command.kind == 3) drawMenuText(canvas, command, dark);
 }
+
+void paintMenuAt(SkCanvas* canvas, SkSurface* surface, const double* input, bool dark, bool panel,
+                 double shown, SkPoint origin) {
+  if (shown == 1) {
+    paintMenuGlass(canvas, surface, input);
+    return paintMenuItems(canvas, dark, panel);
+  }
+  const float scale = kMenuSmallest + (1 - kMenuSmallest) * shown;
+  const SkRect bounds = rectangle(bar.x, bar.y, bar.width, bar.height).makeOutset(40, 40);
+  canvas->save();
+  canvas->translate(origin.x(), origin.y());
+  canvas->scale(scale, scale);
+  canvas->translate(-origin.x(), -origin.y());
+  const float opacity = std::clamp(float(shown), 0.0f, 1.0f);
+  canvas->saveLayerAlphaf(&bounds, std::pow(opacity, kMenuGlassFade));
+  paintMenuGlass(canvas, surface, input);
+  canvas->restore();
+  canvas->saveLayerAlphaf(&bounds, opacity);
+  paintMenuItems(canvas, dark, panel);
+  canvas->restore();
+  canvas->restore();
 }
+
+void continueMenu(peach_node editor) {
+#ifndef PEACH_STANDALONE_PAINT
+  const int slot = peach_core_scene::sceneSlots().resolve(editor);
+  if (slot >= 0) peach_walk::hostContinues.push_back(slot);
+#endif
+}
+
+// the contents stay until the bar has shrunk away, out of reach of a tap
+bool retireMenu() {
+  if (kMenuAnimates && hasBar && lastDrawnMenuRoot >= 0 && !overlay[6] &&
+      (menuFacts & peach_text_input::kMenuIOS))
+    leavingMenu = LeavingMenu{commands, items, bar, radius, menuOrigin(), menuShown, NAN,
+                              lastDrawnMenuRoot, guestEditor};
+  return clearMenu();
+}
+
+void drawLeavingMenu(SkCanvas* canvas, SkSurface* surface, const double* input, double time) {
+  auto& menu = *leavingMenu;
+  if (time - menu.startMs >= kMenuCloseMs) return leavingMenu.reset();
+  const auto swapShown = [&] {
+    std::swap(commands, menu.commands);
+    std::swap(items, menu.items);
+    std::swap(bar, menu.bar);
+    std::swap(radius, menu.radius);
+  };
+  swapShown();
+  paintMenuAt(canvas, surface, input, input[5] != 0, false,
+              menu.from * menuCloseProgress(time - menu.startMs), menu.origin);
+  swapShown();
+  continueMenu(menu.editor);
+}
+
+void drawMenu(const double* input) {
+  if (!overlay[0] || !input) return;
+  auto* canvas = peach::lanePointer<SkCanvas>(input[0]);
+  auto* surface = peach::lanePointer<SkSurface>(input[1]);
+  if (!canvas || !surface) return;
+  peach_text::setFontCollection(sk_ref_sp(peach::lanePointer<skia::textlayout::FontCollection>(input[2])));
+  menuDpr = std::isfinite(input[3]) && input[3] > 0 ? input[3] : 1.0;
+  const bool dark = input[5] != 0, panel = overlay[6] != 0;
+  const double* anchor = overlay + (panel ? 7 : 1);
+  layoutMenu(panel, overlay[5], {anchor[0], anchor[1], anchor[2], anchor[3]},
+             surface->width() / menuDpr, surface->height() / menuDpr, input[4] > 0 ? input[4] : 20);
+  const double open = input[7] - menuOpenedMs;
+  const bool opening = kMenuAnimates && !panel && open < kMenuOpenMs &&
+                       (menuFacts & peach_text_input::kMenuIOS);
+  menuShown = opening ? menuOpenProgress(open) : 1;
+  paintMenuAt(canvas, surface, input, dark, panel, menuShown, menuOrigin());
+  if (opening) continueMenu(guestEditor);
+}
+}
+
+#ifndef PEACH_STANDALONE_PAINT
+namespace {
+// the magnifier rests above the line it shows, and travels out of and back into it
+constexpr double kLoupeWidth = 121.7, kLoupeHeight = 83, kLoupeRise = 76.5, kLoupeZoom = 1.25;
+constexpr double kLoupeCloseMs = 400, kLoupeShadow = 32;
+struct TextLoupe {
+  peach_node editor = PEACH_NODE_NONE;
+  double x = 0, line = 0;
+  // a dragged handle's magnifier grows from the finger; a held press opens at full size
+  bool grows = false;
+  bool closing = false;
+  int adoptedSlot = -1, root = -1;
+  double openedMs = NAN, closedMs = NAN, tickedMs = NAN;
+  // from rest, 0, to the line, 1
+  double away = 1, closedAway = 0;
+  double opacity = 0, closedOpacity = 0, zoom = kLoupeZoom;
+  double lensX = 0, lensY = 0, stretch = 0, stretchSpeed = 0;
+  std::array<double, peach_motion::kLoupeStateSize> motion{};
+};
+std::optional<TextLoupe> loupe;
+
+void retireLoupe() {
+  if (!loupe || loupe->closing) return;
+  if (loupe->root < 0) return loupe.reset();
+  loupe->closing = true;
+  loupe->adoptedSlot = -1;
+  loupe->closedAway = loupe->away;
+  loupe->closedOpacity = loupe->opacity;
+}
+
+void moveLoupe(peach_node editor, double x, double line, bool grows) {
+  if (!loupe || loupe->closing || loupe->editor != editor)
+    loupe = TextLoupe{.editor = editor, .grows = grows};
+  loupe->x = x;
+  loupe->line = line;
+}
+
+void tickLoupe(double time) {
+  if (!loupe) return;
+  if (peach_core_scene::sceneSlots().resolve(loupe->editor) < 0) return loupe.reset();
+  auto& lens = *loupe;
+  if (std::isnan(lens.openedMs)) lens.openedMs = time;
+  if (lens.closing && std::isnan(lens.closedMs)) lens.closedMs = time;
+  const double closing = lens.closing ? time - lens.closedMs : 0;
+  if (closing >= kLoupeCloseMs) return loupe.reset();
+  if (lens.closing) {
+    lens.away = 1 - (1 - lens.closedAway) * springRemaining(closing, 0.42, 1);
+    lens.zoom = kLoupeZoom * springRemaining(closing, 0.28, 1);
+    lens.opacity = lens.closedOpacity * std::max(0.0, lens.grows ? springRemaining(closing, 0.24, 0.9)
+                                                                 : springRemaining(closing, 0.44, 0.85));
+  } else {
+    lens.away = springRemaining(time - lens.openedMs, 0.40, 1);
+    lens.opacity = 1 - lens.away;
+  }
+  constexpr double edge = kLoupeWidth / 2 + 8;
+  peach_motion::stepLoupe(lens.motion.data(),
+      std::clamp(lens.x, edge, std::max(edge, double(peach_core_scene::sceneDevice().width) - edge)),
+      lens.line, time);
+  const double x = lens.motion[4], y = lens.motion[5] - kLoupeRise * (1 - lens.away);
+  // it stretches along its travel, a spring behind its speed
+  const double elapsed = std::isnan(lens.tickedMs) ? 0 : std::min(100.0, time - lens.tickedMs);
+  if (elapsed > 0) {
+    constexpr double omega = 2 * std::numbers::pi / 0.15, damping = 0.85, perSpeed = 0.8;
+    const double target = lens.closing ? 0
+        : perSpeed * (std::abs(y - lens.lensY) - std::abs(x - lens.lensX)) / elapsed;
+    const int steps = std::ceil(elapsed);
+    const double dt = elapsed / steps / 1000;
+    for (int i = 0; i < steps; ++i) {
+      lens.stretchSpeed += (omega * omega * (target - lens.stretch) - 2 * damping * omega * lens.stretchSpeed) * dt;
+      lens.stretch += lens.stretchSpeed * dt;
+    }
+  }
+  lens.tickedMs = time;
+  lens.lensX = x;
+  lens.lensY = y;
+}
+
+SkRect drawLoupe(SkCanvas* canvas, SkSurface* surface, double dpr, double time) {
+  const double size = loupe->grows ? 1 - loupe->away : 1;
+  const double width = kLoupeWidth * size * std::exp(-loupe->stretch / 2);
+  const double height = kLoupeHeight * size * std::exp(loupe->stretch / 2);
+  continueMenu(loupe->editor);
+  if (loupe->opacity <= 0 || std::min(width, height) < 4) return SkRect::MakeEmpty();
+  const SkRect lens = rectangle(-width / 2, -height / 2, width, height);
+  const double radius = std::min(kLoupeHeight * size, std::min(width, height)) / 2;
+  const double zoom = std::max(loupe->zoom, 0.1);
+
+  // the enlarged text, then the glass over it
+  const SkRect face = lens.makeOutset(4, 4);
+  const auto lensSurface = surface->makeSurface(surface->imageInfo().makeWH(
+      std::ceil(face.width() * dpr), std::ceil(face.height() * dpr)));
+  if (!lensSurface) return SkRect::MakeEmpty();
+  const SkRect source = SkRect::MakeXYWH(
+      (loupe->motion[2] + face.left() / zoom) * dpr, (loupe->motion[3] + face.top() / zoom) * dpr,
+      face.width() / zoom * dpr, face.height() / zoom * dpr);
+  SkIRect copied = source.roundOut();
+  if (!copied.intersect(SkIRect::MakeWH(surface->width(), surface->height()))) return SkRect::MakeEmpty();
+  const auto text = surface->makeImageSnapshot(copied);
+  if (!text) return SkRect::MakeEmpty();
+  auto* lensCanvas = lensSurface->getCanvas();
+  lensCanvas->clear(SK_ColorTRANSPARENT);
+  lensCanvas->save();
+  lensCanvas->scale(zoom, zoom);
+  lensCanvas->drawImage(text, copied.left() - source.left(), copied.top() - source.top(),
+                        SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear));
+  lensCanvas->restore();
+  lensCanvas->scale(dpr, dpr);
+  lensCanvas->translate(4, 4);
+  peach_glass_resolve::drawMagnifierLens(lensCanvas, lensSurface.get(), dpr, time, width, height, radius,
+                                         std::max(0.0, 2 * loupe->opacity - 1));
+
+  const SkPath edge = peach_box::continuousRect(lens, radius);
+  const SkRect bounds = lens.makeOutset(kLoupeShadow, kLoupeShadow);
+  canvas->save();
+  canvas->translate(loupe->lensX, loupe->lensY);
+  canvas->saveLayerAlphaf(&bounds, std::min(1.0, loupe->opacity));
+  SkPaint shadow;
+  shadow.setAntiAlias(true);
+  shadow.setColor4f({0, 0, 0, 0.037f});
+  shadow.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, 4, true));
+  canvas->save();
+  canvas->translate(0, 11.5);
+  canvas->drawPath(edge, shadow);
+  canvas->restore();
+  canvas->save();
+  canvas->clipPath(edge, true);
+  canvas->save();
+  // past the screen's edge there is nothing to show
+  canvas->clipRect(SkMatrix::RectToRect(source, face).mapRect(SkRect::Make(copied)));
+  canvas->drawImageRect(lensSurface->makeImageSnapshot(), face, SkSamplingOptions(SkFilterMode::kLinear));
+  canvas->restore();
+  // the inner shade falls from the top edge
+  shadow.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, 6, true));
+  shadow.setColor4f({0, 0, 0, 0.06f});
+  canvas->drawPath(edge.makeOffset(0, 4).makeFillType(SkPathFillType::kInverseWinding), shadow);
+  SkPaint rim;
+  rim.setAntiAlias(true);
+  rim.setStyle(SkPaint::kStroke_Style);
+  rim.setStrokeWidth(3.5 / dpr);
+  rim.setColor4f({0, 0, 0, 0.17f * std::clamp(float(loupe->opacity), 0.0f, 1.0f)});
+  canvas->drawPath(edge, rim);
+  canvas->restore();
+  canvas->restore();
+  canvas->restore();
+  return bounds.makeOffset(loupe->lensX, loupe->lensY);
+}
+}
+#endif
 
 namespace peach_text_input {
 namespace {
@@ -345,7 +601,7 @@ void showEditMenu(peach_node node, bool canPaste, bool expand) {
     if (clearMenu()) markEditMenuDirty(previous);
     return;
   }
-  clearMenu();
+  if (!clearMenu()) menuOpenedMs = NAN, menuShown = 0;
   populateMenuItems(facts);
   guestEditor = node;
   overlay[0] = ++menuId;
@@ -362,7 +618,34 @@ void dismissEditMenu(peach_node editor) {
   if (!guestEditor) return;
   if (editor && editor != guestEditor) return;
   const peach_node prev = guestEditor;
-  if (clearMenu()) markEditMenuDirty(prev);
+  if (retireMenu()) markEditMenuDirty(prev);
+}
+
+void showTextLoupe(peach_node editor, double x, double y, bool grows) {
+#ifndef PEACH_STANDALONE_PAINT
+  if (peach_core_scene::sceneDevice().personality != PEACH_PERSONALITY_IOS) return;
+  const auto line = lineCentre(editor, x, y);
+  if (!line) return;
+  dismissEditMenu(editor);
+  moveLoupe(editor, x, *line, grows);
+  markEditMenuDirty(editor);
+#endif
+}
+
+void hideTextLoupe(peach_node editor) {
+#ifndef PEACH_STANDALONE_PAINT
+  if (!loupe || loupe->closing || loupe->editor != editor) return;
+  retireLoupe();
+  markEditMenuDirty(editor);
+#endif
+}
+
+void tickEditMenu(double time) {
+#ifndef PEACH_STANDALONE_PAINT
+  tickLoupe(time);
+#endif
+  if (std::isnan(menuOpenedMs)) menuOpenedMs = time;
+  if (leavingMenu && std::isnan(leavingMenu->startMs)) leavingMenu->startMs = time;
 }
 
 peach_node editMenuEditor() {
@@ -389,10 +672,17 @@ int hitEditMenu(double x, double y) {
 }
 
 bool peach_text_edit_menu_any() {
+#ifndef PEACH_STANDALONE_PAINT
+  if (loupe && !loupe->closing) return true;
+#endif
   return (guestEditor != PEACH_NODE_NONE && menuFacts != 0) || adoptedMenuSlot >= 0;
 }
 
 std::vector<double> peach_text_edit_menu_pack(int slot) {
+#ifndef PEACH_STANDALONE_PAINT
+  if (loupe && !loupe->closing && peach_core_scene::sceneSlots().resolve(loupe->editor) == slot)
+    return {loupe->x, loupe->line, double(loupe->grows)};
+#endif
   const auto editor = editMenuEditor();
   if (!editor || !menuFacts) return {};
   if (adoptedMenuSlot >= 0 ? adoptedMenuSlot != slot
@@ -404,6 +694,23 @@ std::vector<double> peach_text_edit_menu_pack(int slot) {
 }
 
 void peach_text_edit_menu_adopt(int slot, const uint8_t* bytes, size_t length) {
+#ifndef PEACH_STANDALONE_PAINT
+  if (bytes && length == 3 * sizeof(double)) {
+    std::array<double, 3> at{};
+    std::memcpy(at.data(), bytes, sizeof at);
+    const auto editor = peach_core_scene::sceneSlots().handle(slot);
+    if (!editor) return;
+    if (adoptedMenuSlot == slot) retireMenu();
+    moveLoupe(editor, at[0], at[1], at[2] != 0);
+    loupe->adoptedSlot = slot;
+    peach_scene_mark_paint_dirty(slot, 0, 0);
+    return;
+  }
+  if (loupe && loupe->adoptedSlot == slot) {
+    retireLoupe();
+    peach_scene_mark_paint_dirty(slot, 0, 0);
+  }
+#endif
   if (bytes && length == 11 * sizeof(double)) {
     std::array<double, 11> packed{};
     std::memcpy(packed.data(), bytes, sizeof packed);
@@ -411,7 +718,7 @@ void peach_text_edit_menu_adopt(int slot, const uint8_t* bytes, size_t length) {
         ? static_cast<uint32_t>(packed[10]) : 0u;
     if (!facts) {
       if (adoptedMenuSlot == slot) {
-        clearMenu();
+        retireMenu();
 #ifndef PEACH_STANDALONE_PAINT
         peach_scene_mark_paint_dirty(slot, 0, 0);
 #endif
@@ -420,7 +727,7 @@ void peach_text_edit_menu_adopt(int slot, const uint8_t* bytes, size_t length) {
     }
     const auto node = peach_core_scene::sceneSlots().handle(slot);
     if (!node) return;
-    clearMenu();
+    if (!clearMenu()) menuOpenedMs = NAN, menuShown = 0;
     populateMenuItems(facts);
     adoptedMenuSlot = slot;
     guestEditor = node;
@@ -431,11 +738,22 @@ void peach_text_edit_menu_adopt(int slot, const uint8_t* bytes, size_t length) {
 #endif
   } else {
     if (adoptedMenuSlot != slot) return;
-    clearMenu();
+    retireMenu();
 #ifndef PEACH_STANDALONE_PAINT
     peach_scene_mark_paint_dirty(slot, 0, 0);
 #endif
   }
+}
+
+static bool menuIsUnder(peach_node editor, int root) {
+  auto& scene = peach_core_scene::sceneSlots();
+  for (int steps = 0; editor && steps < 512; ++steps) {
+    if (scene.resolve(editor) == root) return true;
+    const auto* rec = scene.record(editor);
+    if (!rec || rec->parent == editor) return false;
+    editor = rec->parent;
+  }
+  return false;
 }
 
 void addEditMenuDamage(int root, int damageId, double width, double height) {
@@ -443,22 +761,17 @@ void addEditMenuDamage(int root, int damageId, double width, double height) {
   SkRect bounds = SkRect::MakeEmpty();
   if (lastDrawnMenuRoot == root && !lastDrawnMenuBar.isEmpty()) bounds.join(lastDrawnMenuBar);
   const auto editor = editMenuEditor();
-  if (editor && overlay[0]) {
-    auto& scene = peach_core_scene::sceneSlots();
-    auto ancestor = editor;
-    for (int steps = 0; ancestor && scene.resolve(ancestor) != root && steps < 512; ++steps) {
-      const auto* rec = scene.record(ancestor);
-      if (!rec || rec->parent == ancestor) { ancestor = PEACH_NODE_NONE; break; }
-      ancestor = rec->parent;
+  if (overlay[0] && menuIsUnder(editor, root)) {
+    if (hasBar) {
+      bounds.join(rectangle(bar.x, bar.y, bar.width, bar.height).makeOutset(24, 24));
+    } else {
+      bounds.join(SkRect::MakeLTRB(0, std::max(0.0, overlay[2] - 88.0),
+                                   width, std::min(height, overlay[2] + overlay[4] + 88.0)));
     }
-    if (ancestor && scene.resolve(ancestor) == root) {
-      if (hasBar) {
-        bounds.join(SkRect::MakeXYWH(bar.x, bar.y, bar.width, bar.height).makeOutset(24, 24));
-      } else {
-        bounds.join(SkRect::MakeLTRB(0, std::max(0.0, overlay[2] - 88.0),
-                                     width, std::min(height, overlay[2] + overlay[4] + 88.0)));
-      }
-    }
+  }
+  if (loupe && menuIsUnder(loupe->editor, root)) {
+    // it repaints all it can cover, so the text it copies never holds its own last frame
+    bounds.join(rectangle(loupe->lensX, loupe->lensY, 0, 0).makeOutset(kLoupeWidth, kLoupeHeight + kLoupeShadow));
   }
   if (!bounds.isEmpty())
     peach_damage_add(damageId, 0, bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
@@ -467,29 +780,34 @@ void addEditMenuDamage(int root, int damageId, double width, double height) {
 
 void drawEditMenu(SkCanvas* canvas, SkSurface* surface, int root, double dpr, double time,
                   double glassSurface, bool dark) {
-  const auto editor = editMenuEditor();
-  if (!editor || !peach_text::fontCollection()) {
-    if (lastDrawnMenuRoot == root) {
-      lastDrawnMenuRoot = -1;
-      lastDrawnMenuBar = SkRect::MakeEmpty();
-    }
-    return;
+  if (lastDrawnMenuRoot == root) {
+    lastDrawnMenuRoot = -1;
+    lastDrawnMenuBar = SkRect::MakeEmpty();
   }
-  auto& scene = peach_core_scene::sceneSlots();
-  auto ancestor = editor;
-  for (int steps = 0; ancestor && scene.resolve(ancestor) != root && steps < 512; ++steps) {
-    const auto* rec = scene.record(ancestor);
-    if (!rec || rec->parent == ancestor) { ancestor = PEACH_NODE_NONE; break; }
-    ancestor = rec->parent;
-  }
-  if (!ancestor || scene.resolve(ancestor) != root) {
-    if (lastDrawnMenuRoot == root) {
-      lastDrawnMenuRoot = -1;
-      lastDrawnMenuBar = SkRect::MakeEmpty();
-    }
-    return;
-  }
+  if (!peach_text::fontCollection()) return;
   const auto& device = peach_core_scene::sceneDevice();
+  const double draw[]{peach::pointerLane(canvas), peach::pointerLane(surface),
+      peach::pointerLane(peach_text::fontCollection().get()), dpr, device.safe_top,
+      double(dark), glassSurface ? glassSurface : peach::pointerLane(surface), time, double(dark),
+      0, 0, 0.5, 0, 1};
+  const auto drew = [&](const Rect& at) {
+    if (lastDrawnMenuRoot != root) lastDrawnMenuBar = SkRect::MakeEmpty();
+    lastDrawnMenuRoot = root;
+    lastDrawnMenuBar.join(rectangle(at.x, at.y, at.width, at.height).makeOutset(24, 24));
+  };
+  if (leavingMenu && leavingMenu->root == root) {
+    drawLeavingMenu(canvas, surface, draw, time);
+    if (leavingMenu) drew(leavingMenu->bar);
+  }
+#ifndef PEACH_STANDALONE_PAINT
+  if (loupe && menuIsUnder(loupe->editor, root)) {
+    loupe->root = root;
+    const SkRect lens = drawLoupe(canvas, surface, dpr, time);
+    if (!lens.isEmpty()) drew({lens.x(), lens.y(), lens.width(), lens.height()});
+  }
+#endif
+  const auto editor = editMenuEditor();
+  if (!menuIsUnder(editor, root)) return;
   if (adoptedMenuSlot < 0) {
     const auto anchor = editMenuAnchor(editor);
     if (!anchor) return;
@@ -497,61 +815,9 @@ void drawEditMenu(SkCanvas* canvas, SkSurface* surface, int root, double dpr, do
         double(menuOpensBelow(editor, *anchor))};
     std::copy_n(fields, 5, overlay + 1);
   }
-  const double draw[]{peach::pointerLane(canvas), peach::pointerLane(surface),
-      peach::pointerLane(peach_text::fontCollection().get()), dpr, device.safe_top,
-      double(dark), glassSurface ? glassSurface : peach::pointerLane(surface), time, double(dark),
-      0, 0, 0.5, 0, 1};
   drawMenu(draw);
-  if (hasBar) {
-    lastDrawnMenuRoot = root;
-    lastDrawnMenuBar = SkRect::MakeXYWH(bar.x, bar.y, bar.width, bar.height).makeOutset(24, 24);
-  }
+  if (hasBar) drew(bar);
 }
 
 }  // namespace peach_text_input
 #endif
-
-extern "C" {
-EMSCRIPTEN_KEEPALIVE int peach_text_input_loupe_flags(int handle) {
-  const auto* loupe = loupes.get(handle);
-  return loupe ? 1 | (loupe->started ? 2 : 0) | (loupe->motion[15] ? 4 : 0) : 0;
-}
-void peach_text_input_loupe(SkCanvas* canvas, SkSurface* surface,
-    double dpr, int handle, double now) {
-  auto* loupe = loupes.get(handle);
-  if (!loupe || !canvas || !surface || !std::isfinite(dpr) || dpr <= 0 ||
-      !std::isfinite(loupe->x) || !std::isfinite(loupe->y) || !std::isfinite(now)) return;
-  constexpr double halfWidth = 57.5, halfHeight = 42.5, zoom = 1.25;
-  const double x = std::clamp(loupe->x, halfWidth + 8,
-                              std::max(halfWidth + 8, surface->width() / dpr - 16 - halfWidth));
-  peach_motion::stepLoupe(loupe->motion.data(), x, loupe->y, now);
-  loupe->started = true;
-  const double* state = loupe->motion.data();
-  const double cx = state[2], cy = state[3], lx = state[4], ly = state[5] - 75;
-  const int sx = std::max(0.0, std::floor((cx - halfWidth / zoom) * dpr));
-  const int sy = std::max(0.0, std::floor((cy - halfHeight / zoom) * dpr));
-  const int sw = std::min(static_cast<double>(surface->width()), std::ceil((cx + halfWidth / zoom) * dpr)) - sx;
-  const int sh = std::min(static_cast<double>(surface->height()), std::ceil((cy + halfHeight / zoom) * dpr)) - sy;
-  if (sw <= 0 || sh <= 0) return;
-  auto snapshot = surface->makeImageSnapshot(SkIRect::MakeXYWH(sx, sy, sw, sh));
-  if (!snapshot) return;
-  const auto capsule = SkRRect::MakeRectXY(rectangle(lx - halfWidth, ly - halfHeight, 115, 85), halfHeight, halfHeight);
-  SkPaint paint;
-  canvas->save();
-  canvas->clipRRect(capsule, SkClipOp::kIntersect, true);
-  canvas->drawImageRect(snapshot, SkRect::MakeWH(snapshot->width(), snapshot->height()),
-      rectangle(lx + (sx / dpr - cx) * zoom, ly + (sy / dpr - cy) * zoom,
-                       sw / dpr * zoom, sh / dpr * zoom), SkSamplingOptions(), &paint,
-      SkCanvas::kStrict_SrcRectConstraint);
-  canvas->restore();
-  paint.setColor4f({0.75f, 0.75f, 0.75f, 0.9f});
-  paint.setStyle(SkPaint::kStroke_Style);
-  paint.setStrokeWidth(1.5);
-  paint.setAntiAlias(true);
-  canvas->drawRRect(capsule, paint);
-  paint.setColor4f({0, 0, 0, 0.25f});
-  paint.setStrokeWidth(3);
-  paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, 4, true));
-  canvas->drawRRect(capsule, paint);
-}
-}

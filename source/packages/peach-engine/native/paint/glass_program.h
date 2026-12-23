@@ -88,6 +88,28 @@ class GlassPrograms {
         matrix.preTranslate(static_cast<float>(x), static_cast<float>(y));
         for (int i = 0; i < 9; i++) out[i] = matrix.get(i);
     }
+    // a container's glass reads what lies behind the container, not the glass drawn before it
+    struct HeldBackdrop {
+        SkIRect crop = SkIRect::MakeEmpty();
+        sk_sp<SkImage> image;
+    };
+    HeldBackdrop holdBackdrop(SkIRect crop) {
+        HeldBackdrop outer = std::exchange(held_, {});
+        if (surface_ && crop.intersect(SkIRect::MakeWH(surface_->width(), surface_->height()))) {
+            held_ = {crop, captureGlass(crop)};
+            // a repaint of any of it repaints it all, or the rest still holds the last frame's glass
+            glasses_.sample(peach_damage::box(crop.left() / dpr_, crop.top() / dpr_,
+                                              crop.right() / dpr_, crop.bottom() / dpr_));
+        }
+        return outer;
+    }
+    void restoreBackdrop(HeldBackdrop outer) { held_ = std::move(outer); }
+    // glass in a masked view reads the view's own layer, which starts from what is beneath it
+    sk_sp<SkDevice> enterLayer(SkCanvas* canvas) {
+        return std::exchange(layer_, surface_ && canvas->getSurface() == surface_
+                                             ? sk_ref_sp(SkCanvasPriv::TopDevice(canvas)) : nullptr);
+    }
+    void leaveLayer(sk_sp<SkDevice> outer) { layer_ = std::move(outer); }
     void frame(SkSurface* surface, double id, double dpr, double now) {
         surface_ = surface;
         surfaceId_ = id;
@@ -888,7 +910,29 @@ class GlassPrograms {
         double merge = 0;
         bool operator==(const SharpKey&) const = default;
     };
+    HeldBackdrop held_;
+    sk_sp<SkDevice> layer_;
+    sk_sp<SkImage> captureLayer(const SkIRect& crop) {
+        const SkIRect wanted = crop.makeOffset(-layer_->getOrigin());
+        SkIRect part = SkIRect::MakeSize(layer_->imageInfo().dimensions());
+        if (!part.intersect(wanted)) return peach_surface_snapshot::snapshot(surface_, crop);
+        const auto pixels = layer_->snapSpecial(part, true);
+        if (!pixels) return nullptr;
+        if (part == wanted) return pixels->asImage();
+        const auto joined = surface_->makeSurface(surface_->imageInfo().makeWH(crop.width(), crop.height()));
+        if (!joined) return nullptr;
+        SkPaint copy;
+        copy.setBlendMode(SkBlendMode::kSrc);
+        joined->getCanvas()->drawImage(peach_surface_snapshot::snapshot(surface_, crop), 0, 0, {}, &copy);
+        joined->getCanvas()->drawImage(pixels->asImage(), static_cast<float>(part.left() - wanted.left()),
+                                       static_cast<float>(part.top() - wanted.top()), {}, &copy);
+        return peach_surface_snapshot::snapshot(joined.get());
+    }
     sk_sp<SkImage> captureGlass(const SkIRect& crop) {
+        if (held_.image && held_.crop.contains(crop))
+            return held_.image->makeSubset(surface_->baseRecorder(),
+                                           crop.makeOffset(-held_.crop.topLeft()), {});
+        if (layer_) return captureLayer(crop);
 #if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
         // snapSpecial copies the top device into budgeted scratch storage. a
         // saveLayer can replace that device while the backdrop still reads the root.
@@ -929,7 +973,7 @@ class GlassPrograms {
     // member's backdrop, as their shared capture does
     peach_uikit_glass::LevelBackdrops::Level* levelBackdrop(const Operation& op, double merge,
                                                             bool allowScrim = false) {
-        if (op.values[21] != 0) return nullptr;
+        if (op.values[21] != 0 || layer_) return nullptr;
         auto& levels = uikit_.levels();
         if (merge) {
             for (const auto& [id, based] : merges_) {

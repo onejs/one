@@ -21,13 +21,14 @@ import UIKit
 
   public func configure(
     _ value: Bool, acknowledgedEvent: Int, revision: Int, label: String,
-    hidesLabel: Bool, disabled: Bool, hint: String
+    hidesLabel: Bool, disabled: Bool, hint: String, tint: UIColor?
   ) {
     if let next = controlled.applying(value, acknowledged: acknowledgedEvent, revision: revision) {
       controlled = next
     }
     if control.isOn != controlled.value { control.isOn = controlled.value }
     control.isEnabled = !disabled
+    if control.onTintColor != tint { control.onTintColor = tint }
     control.accessibilityLabel = label
     control.accessibilityHint = hint.isEmpty ? nil : hint
     if self.label != label || self.hidesLabel != hidesLabel {

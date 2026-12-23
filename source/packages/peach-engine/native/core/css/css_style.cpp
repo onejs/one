@@ -313,7 +313,7 @@ class PendingSlots {
 
 struct peach_core_impl::CssStyle {
   ValueResolver values;
-  StyleDocument document{PEACH_CLOSURE_SCHEMA, [](void* context, const SheetChunk& chunk, bool added) {
+  StyleDocument document{[](void* context, const SheetChunk& chunk, bool added) {
     if (!added) static_cast<CssStyle*>(context)->values.retireBlocks(chunk);
   }, this};
   static_assert(std::size(kDomAttributeNames) <= 64);
@@ -1007,6 +1007,11 @@ class CssDomElementFacts final : public DomElementFacts {
   std::array<Atom, std::size(kDomAttributeNames)> attributes_;
 };
 
+bool drawsOwnControl(const ComputedStyle* computed) {
+  const auto* appearance = computed ? computed->entry(StyleGroup::Paint, PEACH_FIELD_appearance) : nullptr;
+  return appearance && appearance->value[0] == PEACH_ENUM_appearance_none;
+}
+
 void deriveDomElement(CssHost& host, CssStyle& style, int slot) {
   const auto* element = style.document.element(styleNode(host, slot));
   if (!element || !element->html) return;
@@ -1016,6 +1021,8 @@ void deriveDomElement(CssHost& host, CssStyle& style, int slot) {
   CssDomElementFacts facts(style, *element);
   facts.tag = tag;
   facts.capabilities = host.state.domCapabilities;
+  // with no native checkbox to take its taps, the page hears them
+  if (drawsOwnControl(element->computed.get())) facts.capabilities &= ~PEACH_DOM_NATIVE_CHECKBOX;
   facts.ownListen = host.domOwnListen(slot);
   facts.checked = element->state & peach::css::Checked;
   if (const auto found = style.domFacts.find(slot); found != style.domFacts.end()) {
@@ -1226,12 +1233,23 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
         hints.intrinsicHeight = size->second;
       }
     }
+    if (element.generated == GeneratedPseudo::Before)
+      hints.buttonLabel = document.buttonLabel(*document.elementAt(element.parent));
+    // html draws an input button as a button
+    if (document.isInputButton(element)) hints.tag = "button";
+    if (hints.tag == "button" && (host.state.domCapabilities & (PEACH_DOM_UIKIT_BUTTON | PEACH_DOM_ANDROID_BUTTON)))
+      hints.systemButton = PEACH_SYSTEM_BUTTON |
+          (host.state.domCapabilities & PEACH_DOM_ANDROID_BUTTON ? PEACH_SYSTEM_BUTTON_MATERIAL : 0) | (element.state & Active ? PEACH_SYSTEM_BUTTON_PRESSED : 0) |
+          (element.state & Disabled ? PEACH_SYSTEM_BUTTON_DISABLED : 0);
     if (hints.tag == "input") {
-      constexpr std::string_view types[]{"checkbox", "range", "hidden", "password", "email", "tel",
+      constexpr std::string_view types[]{"checkbox", "radio", "range", "hidden", "password", "email", "tel",
         "url", "search", "number", "date", "time", "datetime-local", "color"};
       const auto authored = attribute(document, element, "type");
       const auto found = std::ranges::find_if(types, [authored](auto type) { return cssEqual(authored, type); });
       hints.inputType = found == std::end(types) ? "text" : *found;
+      hints.androidCheckable = (host.state.domCapabilities & PEACH_DOM_ANDROID_CHECKABLES) &&
+          (cssEqual(authored, "checkbox") || cssEqual(authored, "radio"));
+      hints.uikitSwitch = (host.state.domCapabilities & PEACH_DOM_UIKIT_SWITCH) && cssEqual(authored, "checkbox");
     }
     hints.direction = style.automaticDirectionNodes.contains(element.node.slot)
         ? containedDirection(host, document, element.node.slot) : htmlDirection(document, element);
@@ -1299,6 +1317,7 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
         return;
       }
     }
+    if (drawsOwnControl(before) != drawsOwnControl(&after)) deriveDomElement(host, *style, node.slot);
     const int beforeDisplay = displayOf(before), afterDisplay = displayOf(&after);
     const bool displayChanged = beforeDisplay != afterDisplay;
     const bool hasViewTransition = after.viewTransitionName && afterDisplay != PEACH_ENUM_display_none &&
@@ -1336,6 +1355,8 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
       }
     }
     if (node == context.root || (context.explicitDocument && node.slot == style->virtualBody)) return;
+    if (const auto tag = style->document.atoms().text(element->tag); element->html && (tag == "button" || tag == "input"))
+      context.layout |= host.setCentersContent(node.slot, tag == "button" || style->document.isInputButton(*element));
     const auto& text = after.text();
     if (text.nativeDark || (before && before->text().nativeDark))
       host.setNativeColorScheme(node.slot, text.nativeDark, text.followsColorSchemePreference());
@@ -1972,7 +1993,7 @@ peach_status peach_core_impl::cssSheetRecord(peach_css_sheet_op op, uint32_t id,
       op == PEACH_CSS_SHEET_REPLACE || op == PEACH_CSS_SHEET_APPEND;
   if (loads) {
     AtomTable atoms;
-    if (!loadRuleSet({bytes, size}, PEACH_CLOSURE_SCHEMA, atoms)) return PEACH_E_SCHEMA;
+    if (!loadRuleSet({bytes, size}, atoms)) return PEACH_E_SCHEMA;
   } else if (op != PEACH_CSS_SHEET_ADD && size) return PEACH_E_INVALID;
   const uint32_t header[]{uint32_t(op), id, std::bit_cast<uint32_t>(position)};
   record.resize(sizeof header + size);
@@ -1999,7 +2020,7 @@ size_t peach_core_impl::cssQuerySelector(CssHost& host, int slot,
   if (!host.style || !bytes || !size || query > PEACH_SELECTOR_ALL) return 0;
   if (slot < 0 || !host.live(slot)) return 0;
   auto& document = host.style->document;
-  const auto chunk = loadRuleSet({bytes, size}, PEACH_CLOSURE_SCHEMA, document.atoms());
+  const auto chunk = loadRuleSet({bytes, size}, document.atoms());
   if (!chunk) return 0;
   std::vector<Node> nodes;
   document.select(styleNode(host, slot), *chunk, static_cast<SelectorQuery>(query), nodes);
@@ -2019,7 +2040,7 @@ uint32_t peach_core_impl::cssAnimate(CssHost& host, int slot,
   const auto curve = tokens ? parseStyleTimingCurve(trimValue(*tokens)) : std::nullopt;
   if (!curve) return 0;
   auto& style = *host.style;
-  auto chunk = loadRuleSet({bytes, size}, PEACH_CLOSURE_SCHEMA, style.document.atoms());
+  auto chunk = loadRuleSet({bytes, size}, style.document.atoms());
   if (!chunk || chunk->keyframes.size() > 1 || !chunk->rules.empty()) return 0;
   StyleAnimation animation;
   animation.timing = {duration, delay, *curve};
@@ -2419,6 +2440,13 @@ std::optional<std::array<uint32_t, 2>> peach_core_impl::cssStyleCanvasSize(CssHo
   if (!element || !element->computed || document.atoms().text(element->tag) != "canvas") return {};
   const auto* size = element->computed->entry(StyleGroup::Box, PEACH_FIELD__cssReplacedSize);
   return std::array{uint32_t(size->value[0]), uint32_t(size->value[1])};
+}
+
+uint32_t peach_core_impl::cssSystemButton(CssHost& host, int slot) {
+  const auto* element = host.style ? host.style->document.element(styleNode(host, slot)) : nullptr;
+  if (!element || !element->computed) return 0;
+  const auto* visibility = element->computed->entry(StyleGroup::Inherited, PEACH_FIELD_visibility);
+  return visibility && visibility->value[0] != PEACH_ENUM_visibility_visible ? 0 : element->computed->systemButton;
 }
 
 size_t peach_core_impl::cssComputedValue(CssHost& host, int slot, const char* name, size_t nameSize,

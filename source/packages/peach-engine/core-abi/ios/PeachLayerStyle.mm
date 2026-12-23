@@ -534,7 +534,14 @@ void PeachSetIosProjectedPath(CALayer* host, CGPathRef path) {
 
 BOOL PeachCSSViewportContainsPoint(UIView* viewport, CGPoint point) {
   CALayer* mask = viewport.layer.mask;
-  if (!mask) return YES;
+  if (!mask) {
+    const CGFloat radius = viewport.layer.cornerRadius;
+    if (radius <= 0) return YES;
+    const CGRect inner = CGRectInset(viewport.bounds, radius, radius);
+    const CGFloat x = std::max({CGRectGetMinX(inner) - point.x, point.x - CGRectGetMaxX(inner), CGFloat(0)});
+    const CGFloat y = std::max({CGRectGetMinY(inner) - point.y, point.y - CGRectGetMaxY(inner), CGFloat(0)});
+    return hypot(x, y) <= radius;
+  }
   CGPathRef path = [mask isKindOfClass:PeachViewportMask.class]
       ? ((PeachViewportMask*)mask).contour.CGPath : ((CAShapeLayer*)mask).path;
   const CGPoint origin = viewport.bounds.origin;
@@ -616,7 +623,7 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
   const BOOL scrollHasShape = clipsScroll && !CGRectIsEmpty(layer.bounds);
   const BOOL scrollClipsToBounds = scrollHasShape && !curves &&
       CGSizeEqualToSize(layer.bounds.size, scrollClip.bounds.size) &&
-      std::all_of(radii.begin(), radii.end(), [](double radius) { return radius == 0; }) &&
+      std::all_of(radii.begin(), radii.end(), [&](double radius) { return radius == radii[0]; }) &&
       std::all_of(scrollWidths.begin(), scrollWidths.end(), [](double width) { return width == 0; });
   const BOOL scrollNeedsMask = scrollHasShape && !scrollClipsToBounds;
   const BOOL continuous = model.fields[kContinuous] != 0;
@@ -682,7 +689,10 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
                   : CGPathCreateCopy(cornerPath(rect, radii).CGPath);
   };
   if (scrollClip && (!sameGeometry || !sameScroll)) {
+    // a mask layer redraws everything under it offscreen on each frame the content scrolls.
     scrollClip.masksToBounds = scrollClipsToBounds;
+    scrollClip.cornerRadius = scrollClipsToBounds
+        ? std::min(radii[0], std::min(bounds.size.width, bounds.size.height) / 2) : 0;
     if (scrollNeedsMask) {
       const double insets[] = {scrollWidths[0] / bounds.size.height, scrollWidths[1] / bounds.size.width,
         scrollWidths[2] / bounds.size.height, scrollWidths[3] / bounds.size.width};

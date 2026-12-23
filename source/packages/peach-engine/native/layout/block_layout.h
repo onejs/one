@@ -114,6 +114,8 @@ struct Style {
   bool inlineStaticPosition = false;
   bool collapseVisibility = false;
   bool singleLinePlaceholder = false;
+  // a button centers its content in its height (html, button layout)
+  bool centersContent = false;
   // starts a block formatting context: overflow other than visible, display
   // flow-root, which the root element of a web page has, or inline-block
   bool independent = false;

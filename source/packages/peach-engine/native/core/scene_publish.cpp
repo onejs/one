@@ -461,6 +461,22 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
       entry.owner = owner.id;
     }
     entry.seen = entry.reached = serial;
+    if (create && static_cast<size_t>(slot) < peach_paint::cssStackingMembers.size()) {
+      for (const int32_t member : peach_paint::cssStackingMembers[slot]) {
+        if (member < 0 || peach_paint::nativePlacementParent(member) != slot) continue;
+        if (static_cast<size_t>(member) < optionalEntries_.size())
+          optionalEntries_[member].cssPaintParent = 0;
+        const peach_node memberHandle = table_.handle(member);
+        if (!memberHandle) continue;
+        table_.markWire(memberHandle, ++table_.clocks[2], false, false);
+        if (static_cast<size_t>(member) < entries_.size()) {
+          const auto& memberEntry = entries_[member];
+          if (memberEntry.handle == memberHandle && memberEntry.owner == owner.id &&
+              memberEntry.seen == serial && memberEntry.reached != serial)
+            pending_.emplace_back(memberHandle, member, false);
+        }
+      }
+    }
     const auto kind = slotMeta.kind;
     const auto& paintFacts = factsBase[slot];
     auto projection = peach_paint::cssPaintProjection(slot);
@@ -1145,6 +1161,13 @@ ScenePublisher::Result ScenePublisher::publish(const peach_scene_batch& request,
     const bool current = entry && entry->handle == node && entry->owner == owner.id;
     if ((current && entry->seen == serial) || !released.insert(node).second) continue;
     records.add(PEACH_SCENE_RELEASE, node, nullptr, 0);
+    if (slot < peach_paint::cssStackingMembers.size()) {
+      for (const int32_t member : peach_paint::cssStackingMembers[slot]) {
+        if (member < 0 || peach_paint::nativePlacementParent(member) != int32_t(slot)) continue;
+        if (static_cast<size_t>(member) < optionalEntries_.size())
+          optionalEntries_[member].cssPaintParent = 0;
+      }
+    }
     if (source.remoteScroll && source.remoteScroll->presented)
       source.remoteScroll->presented->erase(node);
     Listing removed;

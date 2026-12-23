@@ -24,7 +24,7 @@ import { One } from 'one'
 const permission = await One.Contacts.requestPermission()
 if (permission === 'authorized' || permission === 'limited') {
   const matches = await One.Contacts.search('Ada', 20)
-  console.log(matches.map((contact) => `${contact.givenName} ${contact.familyName}`))
+  console.log(matches.map((contact) => contact.displayName))
 }
 ```
 
@@ -41,8 +41,10 @@ with `E_CONTACTS_MANIFEST`. The status is `'notDetermined'`,
 writes run on a background queue.
 
 `search` takes a nonempty name and a whole-number limit from 1 to 100
-(default 100) and returns matches with an identifier, given and family
+(default 100) and returns matches with an identifier, given, middle and family
 names, phone and email string arrays, and structured postal addresses.
+`displayName` is the full name as the device shows it, in the order the
+contact's language uses.
 `create` saves a new contact and returns its identifier. `update` edits
 any combination of fields and returns the updated contact; omitted fields
 keep their values, while supplied phone, email, and address arrays replace
@@ -57,7 +59,7 @@ resolves with the chosen contact in the search shape, or `undefined` on
 cancel. It never asks for address book permission. Only one picker runs
 at a time; a second call, or a missing presentation surface, rejects with
 `E_CONTACTS_PICKER`. On web the browser picker returns the display name
-as `givenName` with an empty family name and identifier, since the
+as `givenName` and `displayName`, with empty middle and family names and identifier, since the
 browser exposes neither separate name fields nor a stable id, and phone,
 email, and address fields are requested only when supported. In browsers
 without the picker API `pickContact` rejects. On web the other calls do
@@ -122,9 +124,19 @@ and `update` reject, and `delete` resolves.
       "description": "The first name."
     },
     {
+      "name": "middleName",
+      "type": "string",
+      "description": "The middle name, empty when there is none."
+    },
+    {
       "name": "familyName",
       "type": "string",
       "description": "The last name."
+    },
+    {
+      "name": "displayName",
+      "type": "string",
+      "description": "The full name as the device shows it."
     },
     {
       "name": "phoneNumbers",
@@ -153,6 +165,11 @@ and `update` reject, and `delete` resolves.
       "required": true,
       "type": "string",
       "description": "The first name."
+    },
+    {
+      "name": "middleName",
+      "type": "string",
+      "description": "The middle name. Optional."
     },
     {
       "name": "familyName",
@@ -188,6 +205,11 @@ and `update` reject, and `delete` resolves.
       "name": "givenName",
       "type": "string",
       "description": "A new first name, or omit to keep it."
+    },
+    {
+      "name": "middleName",
+      "type": "string",
+      "description": "A new middle name, or omit to keep it."
     },
     {
       "name": "familyName",
@@ -357,7 +379,7 @@ function InviteButton({ invite }: { invite: (phone: string) => void }) {
     const contact = await One.Contacts.pickContact()
     const phone = contact?.phoneNumbers[0]
     if (!contact || !phone) return
-    setName(`${contact.givenName} ${contact.familyName}`.trim())
+    setName(contact.displayName)
     invite(phone)
   }
 

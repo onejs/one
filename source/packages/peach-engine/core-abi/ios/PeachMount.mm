@@ -2,6 +2,7 @@
 #import "PeachKeyboardViews.h"
 #endif
 #import "PeachEffects.h"
+#import "PeachSystemButton.h"
 #import "PeachMotion.h"
 #if ONE_GROUP_MEDIA
 #import "PeachCamera.h"
@@ -1606,6 +1607,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
          [container isKindOfClass:PeachContextMenu.class] ||
          [container isKindOfClass:PeachMask.class] ||
          [container isKindOfClass:PeachBlur.class] ||
+         [container isKindOfClass:PeachSystemButton.class] ||
          [container isKindOfClass:PeachEdgeFade.class] ||
          [container isKindOfClass:PeachZoomContainer.class] ||
          [container isKindOfClass:PeachToolbarEntry.class] ||
@@ -2047,10 +2049,22 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   }
   Class effect = [kind isEqualToString:@"mask"] ? PeachMask.class
     : [kind isEqualToString:@"blur"] ? PeachBlur.class
+    : [kind isEqualToString:@"systemButton"] ? PeachSystemButton.class
     : [kind isEqualToString:@"edgeFade"] ? PeachEdgeFade.class : nil;
-  if (effect && !_containers.contains(node)) _containers[node] = [effect new];
+  const BOOL domText = [kind isEqualToString:@"domText"];
   id<PeachContainer> container = PeachFindNodeObject(_containers, node);
-  BOOL existed = container != nil;
+  // an input keeps its element when its type changes, and each host reads only its own record
+  Class host = domText ? PeachTextarea.class : [kind isEqualToString:@"systemButton"] ? PeachSystemButton.class
+    : [kind isEqualToString:@"swiftUI"] ? PEACH_SWIFTUI_CLASS(PeachSwiftUI, @"PeachSwiftUI") : nil;
+  if (container && (host ? ![(id)container isKindOfClass:host]
+      : [(id)container isKindOfClass:PeachTextarea.class] || [(id)container isKindOfClass:PeachSystemButton.class])) {
+    [container detach];
+    _containers.erase(node);
+    peach_core_impl::layersSetPlatformFact(_core, node, peach_core_impl::LayerPlatformFact::placement, false);
+    container = nil;
+  }
+  if (!container && effect) _containers[node] = container = [effect new];
+  const BOOL existed = container != nil;
   if (!container && [kind isEqualToString:@"popover"]) {
     __weak PeachMount* weakSelf = self;
     _containers[node] = container = [[PeachPopover alloc] initWithDismissRequest:^BOOL(NSInteger revision) {
@@ -2065,17 +2079,10 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   if (!container && [kind isEqualToString:@"tableList"])
     _containers[node] = container = [[PeachTableList alloc] initWithCore:_core surface:surface
       node:node mount:self requestFrame:_requestFrame];
-  const BOOL domText = [kind isEqualToString:@"domText"];
   std::optional<peach_container::TextControl> textControl;
   if (domText) {
     textControl = peach_container::readTextControl({static_cast<const uint8_t*>(record.bytes), record.length});
     if (!textControl) [NSException raise:NSInvalidArgumentException format:@"invalid text control record"];
-  }
-  if (container && domText != [(id)container isKindOfClass:PeachTextarea.class]) {
-    [container detach];
-    _containers.erase(node);
-    container = nil;
-    existed = NO;
   }
   if (!container && domText) {
 #if PEACH_PLAIN_IOS
@@ -2263,7 +2270,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   }
   control.onChange = changed;
   [control configure:value acknowledgedEvent:acknowledged revision:revision label:label
-       hidesLabel:hidesLabel disabled:disabled hint:hint];
+       hidesLabel:hidesLabel disabled:disabled hint:hint tint:nil];
   if (!_measurers[@(node)]) _measurers[@(node)] = [[PEACH_SWIFTUI_CLASS(PeachLeafMeasure, @"PeachOneControls.PeachLeafMeasure") alloc] initWithView:control];
   peach_leaf_invalidate(_core, node);
   [self attachNode:node];

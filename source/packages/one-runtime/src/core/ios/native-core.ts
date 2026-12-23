@@ -548,6 +548,7 @@ export function createNativeCore(
     ...(platform === 'android' && {
       supportsInput: supportsAndroidInput,
       configureInput: configureAndroidInput,
+      configureButton: (node: PeachNode) => __peachCall('systemButton', node),
       configureSelect: configureAndroidSelect,
       configurePresentation: configureAndroidPresentation,
       presentationContentSlot: false,
@@ -636,8 +637,11 @@ export function createNativeCore(
             animateScroll: (node: PeachNode, x: number, y: number) =>
               __peachCall('scrollTo', node, x, y, 1),
             configureSelect,
+            supportsInput: () => true,
             configureInput,
             configureProgress,
+            configureButton: (node: PeachNode) =>
+              __peachCall('container', node, 'systemButton', new Uint8Array()),
             configureDisclosure,
             configurePresentation,
             clearDOMControl: clearControl,
@@ -652,8 +656,10 @@ export function createNativeCore(
           | 'fontZeroAdvance'
           | 'animateScroll'
           | 'configureSelect'
+          | 'supportsInput'
           | 'configureInput'
           | 'configureProgress'
+          | 'configureButton'
           | 'configureDisclosure'
           | 'configurePresentation'
           | 'clearDOMControl'

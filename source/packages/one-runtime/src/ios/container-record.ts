@@ -64,6 +64,7 @@ export const ContainerKind = {
   androidCompose: 0x266,
   androidMap: 0x267,
   androidRangeInput: 0x268,
+  androidCheckable: 0x269,
 } as const
 
 // container_record.h BarImage

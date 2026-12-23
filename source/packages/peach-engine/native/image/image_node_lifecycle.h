@@ -27,6 +27,7 @@ void dropRemoteSceneImages(const std::string& scope);
 void clear_node_pixels(int id, int slot);
 void release_node(int id, std::string_view replacement_key = {});
 bool own_screen_detached(int slot);
+bool in_detached_screen(int slot);
 void set_screen_attached(peach_node root, bool attached);
 void set_subtree_attached(peach_node root, bool attached, bool releasePixels);
 }

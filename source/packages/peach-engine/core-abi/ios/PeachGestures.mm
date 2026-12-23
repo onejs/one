@@ -112,6 +112,10 @@ static UIView* textInputForTouch(UITouch* touch) {
   return nil;
 }
 
+// uikit's own long press and pan thresholds
+static constexpr NSTimeInterval kFieldHold = 0.5;
+static constexpr CGFloat kFieldSlop = 10;
+
 static BOOL isTextGesture(UIGestureRecognizer* recognizer, UIView* input) {
   if (!input) return NO;
   if ([recognizer.view isDescendantOfView:input]) return YES;
@@ -240,6 +244,9 @@ struct NativeScrollStart {
 @interface PeachNativeDrag : NSObject {
 @public
   CGPoint start;
+  NSTimeInterval began;
+  // began on a field; uikit clears the touch's view when the field's own gesture takes it
+  BOOL onField;
   std::vector<NativeScrollStart> scrolls;
 }
 @property(nonatomic, weak) UIView* textInput;
@@ -1018,7 +1025,9 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
   if (contact) return contact;
   contact = [PeachNativeDrag new];
   contact->start = [touch locationInView:nil];
+  contact->began = NSProcessInfo.processInfo.systemUptime;
   contact.textInput = textInputForTouch(touch);
+  contact->onField = textInput(touch.view) != nil;
   for (UIView* view = touch.view; view; view = view.superview) {
     if (![view isKindOfClass:UIScrollView.class]) continue;
     UIScrollView* scroll = static_cast<UIScrollView*>(view);
@@ -1037,6 +1046,20 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
     if (contact && std::ranges::any_of(contact->scrolls, [&](const auto& start) {
       return recognizer == start.view.panGestureRecognizer && !start.consumes([contact translationForTouch:touch]);
     })) continue;
+    // a focused field's caret gesture begins with the touch, which is still a tap until it moves or holds
+    if (contact && contact->onField) {
+      const CGPoint moved = [contact translationForTouch:touch];
+      const NSTimeInterval left = contact->began + kFieldHold - NSProcessInfo.processInfo.systemUptime;
+      if (left > 0 && hypot(moved.x, moved.y) < kFieldSlop) {
+        if (recognizer.state == UIGestureRecognizerStateBegan)
+          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, left * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if ([self->_nativeDrags objectForKey:touch] == contact && [self->_activeTouches containsObject:touch])
+              [self dispatchPointers:PEACH_POINTER_CANCEL changed:[NSSet setWithObject:touch]
+                time:NSProcessInfo.processInfo.systemUptime];
+          });
+        continue;
+      }
+    }
     [changed addObject:touch];
   }
   [self dispatchPointers:PEACH_POINTER_CANCEL changed:changed time:NSProcessInfo.processInfo.systemUptime];
@@ -1162,6 +1185,7 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
   std::vector<peach_pointer_point> points;
   std::vector<peach_node> hits;
   std::vector<uint8_t> contentTouchDelays;
+  std::vector<peach_pointer_point> fieldPoints;
   bool hasChanged = false;
   for (NSUInteger index = 0; index < _touches.count; ++index) {
     UITouch* touch = (__bridge UITouch*)[_touches pointerAtIndex:index];
@@ -1169,6 +1193,8 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
     UIView<PeachInputRoot>* root = [_roots objectForKey:touch];
     const bool stationary = ![changed containsObject:touch];
     const bool moved = touch.view.superview != [_parents objectForKey:touch];
+    PeachNativeDrag* contact = [_nativeDrags objectForKey:touch];
+    const bool onField = contact && contact->onField;
     if (terminal && !stationary) {
       [_activeTouches removeObject:touch];
       [_textTouches removeObjectForKey:touch];
@@ -1227,17 +1253,21 @@ static bool PeachSameRecognizer(const peach_recognizer_info& a, const peach_reco
     // the view's touches and a drop cancels them; cancelling a pointer clears its touch slot
     // before touchesCancelled reaches the view.
     const bool lifted = phase == PEACH_POINTER_UP && touch.view && moved;
-    if (!stationary && (phase == PEACH_POINTER_CANCEL || lifted || !touch.view)) {
+    if (!stationary && (phase == PEACH_POINTER_CANCEL || (!onField && (lifted || !touch.view)))) {
       uint32_t beganContentGesture = 0;
       peach_mount_input_view_touches(self.runtime.core, self.runtime.surface,
         lifted ? PEACH_TOUCH_ENDED : PEACH_TOUCH_CANCELLED, &points.back(), 1, time * 1000, &beganContentGesture);
-    }
+    } else if (!stationary && onField) fieldPoints.push_back(points.back());
     hasChanged |= !stationary;
   }
   if (hasChanged)
     [self.runtime pointers:phase points:points.data() count:points.size() time:time * 1000
       hits:hits.empty() ? nullptr : hits.data()
       delaysContentTouches:contentTouchDelays.empty() ? nullptr : contentTouchDelays.data()];
+  // a field's own gestures take its touch before the view hears of it
+  if (!fieldPoints.empty())
+    [self.runtime viewTouches:phase == PEACH_POINTER_DOWN ? PEACH_TOUCH_BEGAN : phase == PEACH_POINTER_UP ? PEACH_TOUCH_ENDED : PEACH_TOUCH_MOVED
+        points:fieldPoints.data() count:fieldPoints.size() time:time * 1000];
   if (terminal) [self finishScrollHoldsForTouches:changed];
 }
 - (void)finishScrollHoldsForTouches:(NSSet<UITouch*>*)ended {

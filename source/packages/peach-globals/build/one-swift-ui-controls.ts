@@ -53,6 +53,7 @@ const containers: Readonly<Record<string, string>> = {
   OneNativeUIKitHost: 'OneNativeUIKitHostView',
   OneNativeContent: 'UIView',
   OneNativeSystemSwitch: 'OneNativeSwitchView',
+  OneNativeSystemRadio: 'OneNativeSystemRadioView',
   OneNativeSystemSlider: 'OneNativeSystemSliderView',
   OneNativeSystemDatePicker: 'OneNativeSystemDatePickerView',
   OneNativeSystemColorPicker: 'OneNativeSystemColorPickerView',

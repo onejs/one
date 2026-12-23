@@ -362,9 +362,16 @@ export function pruneUnselectedMacSdkEntries(
 
 export const lazySdkFacadeGlobals: CompilerPlugin['syntax'] = {
   filter: /\.mjs$/,
-  run(source, file, _environment, kind, syntax, edits) {
+  run(source, file, environment, kind, syntax, edits) {
     if (kind !== 'file' || !file.startsWith(sdkFacades)) return
     const { binding, parent, program } = syntax()
+    const framework = file.slice(sdkFacades.length).split(/[/.]/)[0]
+    const lazy = new Set<Node>()
+    let named = false
+    const prefix = (member: string) => {
+      named = true
+      return '$namedSDKCall(' + JSON.stringify(framework + '.' + member) + ', () => '
+    }
     for (const statement of program.body) {
       if (statement.type !== 'ExportNamedDeclaration' || statement.source) continue
       const getters: string[] = []
@@ -394,7 +401,10 @@ export const lazySdkFacadeGlobals: CompilerPlugin['syntax'] = {
         // keep the binding visible and replace its getter before returning.
         edits().overwrite(initializer.start, initializer.end, 'void 0')
         const name = JSON.stringify(exported.name)
-        const invoke = source.slice(initializer.start, initializer.end)
+        lazy.add(initializer)
+        const call = source.slice(initializer.start, initializer.end)
+        const invoke =
+          environment.mode === 'development' ? prefix(exported.name) + call + ')' : call
         getters.push(`Object.defineProperty(exports, ${name}, {
   configurable: true,
   enumerable: true,
@@ -407,5 +417,49 @@ export const lazySdkFacadeGlobals: CompilerPlugin['syntax'] = {
       }
       if (getters.length) edits().appendLeft(statement.end, '\n' + getters.join('\n'))
     }
+    // the hosted guest only knows the numbers of entries it compiled. the facade
+    // still has the source name of an unavailable call, including static members.
+    if (environment.mode !== 'development') return
+    new Visitor({
+      CallExpression(node) {
+        if (
+          lazy.has(node) ||
+          node.callee.type !== 'Identifier' ||
+          !/^\$callSDK(?:Async)?\d+$/.test(node.callee.name)
+        )
+          return
+        const parts: string[] = []
+        for (let at = parent(node); at; at = parent(at)) {
+          const key =
+            at.type === 'MethodDefinition' || at.type === 'Property'
+              ? at.key
+              : at.type === 'ClassDeclaration' ||
+                  at.type === 'FunctionDeclaration' ||
+                  at.type === 'VariableDeclarator'
+                ? at.id
+                : null
+          if (key?.type === 'Identifier') parts.unshift(key.name)
+        }
+        if (!parts.length) return
+        edits().appendLeft(node.start, prefix(parts.join('.')))
+        edits().appendLeft(node.end, ')')
+      },
+    }).visit(program)
+    if (named)
+      edits().appendLeft(
+        program.end,
+        `
+function $namedSDKCall(name, call) {
+  function fail(error) {
+    if (error instanceof Error) error.message = name + ": " + error.message;
+    throw error;
+  }
+  try {
+    const result = call();
+    return result instanceof Promise ? result.catch(fail) : result;
+  } catch (error) { fail(error); }
+}
+`,
+      )
   },
 }

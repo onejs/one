@@ -39,6 +39,14 @@ typedef enum peach_dom_capability {
   PEACH_DOM_OPENS_LINKS = 1,
   // a checkbox input draws as a native control that takes its own taps
   PEACH_DOM_NATIVE_CHECKBOX = 2,
+  // checkbox and radio inputs draw as android's 32 dp controls, and the page hears their taps
+  PEACH_DOM_ANDROID_CHECKABLES = 4,
+  // a checkbox input draws as uikit's switch, which has one size
+  PEACH_DOM_UIKIT_SWITCH = 8,
+  // a button the page gives no background or border draws as uikit's button
+  PEACH_DOM_UIKIT_BUTTON = 16,
+  // and as android's material button
+  PEACH_DOM_ANDROID_BUTTON = 32,
 } peach_dom_capability;
 void peach_css_set_dom_capabilities(peach_core*, uint32_t capabilities);
 
@@ -84,6 +92,14 @@ peach_status peach_node_canvas_size(peach_core*, peach_node, uint32_t* width, ui
 // returns its length, 0 for a property the serializer does not cover
 size_t peach_node_computed_value(peach_core*, peach_node, const char* property, size_t property_size,
     char* out, size_t capacity);
+// how the host draws a button behind its content: 0 when the page draws it
+typedef enum peach_system_button {
+  PEACH_SYSTEM_BUTTON = 1,
+  PEACH_SYSTEM_BUTTON_PRESSED = 2,
+  PEACH_SYSTEM_BUTTON_DISABLED = 4,
+  PEACH_SYSTEM_BUTTON_MATERIAL = 8,
+} peach_system_button;
+uint32_t peach_node_system_button(peach_core*, peach_node);
 typedef enum peach_selector_query {
   PEACH_SELECTOR_MATCHES, PEACH_SELECTOR_CLOSEST, PEACH_SELECTOR_FIRST, PEACH_SELECTOR_ALL,
 } peach_selector_query;

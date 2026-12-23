@@ -2774,6 +2774,28 @@ function isDOMInput(tag: string | undefined) {
   return tag === 'input' || tag === 'textarea'
 }
 
+function isDOMButton(dom: PeachInstance['dom']) {
+  if (dom?.tag !== 'input') return dom?.tag === 'button'
+  const type = inputType(dom.props.type)
+  return type === 'button' || type === 'submit' || type === 'reset'
+}
+
+// the button elements the host has been told about
+const hostButtons = new WeakSet<PeachInstance>()
+
+function configureDOMButton(instance: PeachInstance) {
+  const { core } = instance.container
+  const button = !!core.configureButton && isDOMButton(instance.dom)
+  if (button === hostButtons.has(instance)) return
+  if (button) {
+    hostButtons.add(instance)
+    core.configureButton?.(instance.node)
+  } else {
+    hostButtons.delete(instance)
+    core.clearDOMControl?.(instance.node)
+  }
+}
+
 function markDOMControl(instance: Parent | null, includeAncestors = true) {
   if (!(instance instanceof PeachInstance) || (!includeAncestors && !instance.dom)) return
   const { core, domControls } = instance.container
@@ -2786,6 +2808,7 @@ function markDOMControl(instance: Parent | null, includeAncestors = true) {
     if (node.presentation) domControls.add(node)
     if (
       (node.dom.tag === 'select' && core.configureSelect) ||
+      (node.dom.tag === 'button' && core.configureButton) ||
       (isDOMInput(node.dom.tag) &&
         (core.domText ||
           core.configureInput ||
@@ -5418,6 +5441,7 @@ function flushCoreCommit(container: Container) {
       container.domControls.add(instance)
     for (const instance of container.domControls) {
       const change = () => dispatchDOMValue(instance)
+      configureDOMButton(instance)
       if (isDOMInput(instance.dom?.tag)) {
         if (commitDOMChecked(instance)) uncheckRadioGroup(instance)
         configureDOMInput(instance)
@@ -5428,7 +5452,7 @@ function flushCoreCommit(container: Container) {
         })
       else if (instance.dom?.tag === 'details') commitDetails(instance)
       else if (instance.presentation) commitPresentation(instance)
-      else commitDOMSelect(instance, change)
+      else if (instance.dom?.tag === 'select') commitDOMSelect(instance, change)
     }
     container.domControls.clear()
     if (container.focusChanges.length)

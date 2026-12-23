@@ -740,7 +740,7 @@ bool StyleDocument::moveSheet(uint32_t id, int32_t position) {
 bool StyleDocument::addSheet(uint32_t id, int32_t position, std::span<const uint8_t> bytes,
                              CascadeOrigin origin) {
   if (sheet(id)) return bytes.empty() ? moveSheet(id, position) : false;
-  auto loaded = loadRuleSet(bytes, schema_, atoms_);
+  auto loaded = loadRuleSet(bytes, atoms_);
   if (!loaded) return false;
   loaded->identity = nextChunkIdentity_++;
   auto where = sheets_.begin();
@@ -761,7 +761,7 @@ bool StyleDocument::addSheet(uint32_t id, int32_t position, std::span<const uint
 bool StyleDocument::appendSheet(uint32_t id, std::span<const uint8_t> bytes) {
   auto* owner = sheet(id);
   if (!owner) return false;
-  auto loaded = loadRuleSet(bytes, schema_, atoms_);
+  auto loaded = loadRuleSet(bytes, atoms_);
   if (!loaded) return false;
   loaded->identity = nextChunkIdentity_++;
   const auto& chunk = *loaded;
@@ -817,7 +817,7 @@ bool StyleDocument::appendSheet(uint32_t id, std::span<const uint8_t> bytes) {
 bool StyleDocument::replaceSheet(uint32_t id, std::span<const uint8_t> bytes) {
   auto* owner = sheet(id);
   if (!owner) return false;
-  auto loaded = loadRuleSet(bytes, schema_, atoms_);
+  auto loaded = loadRuleSet(bytes, atoms_);
   if (!loaded) return false;
   loaded->identity = nextChunkIdentity_++;
   bool changesLayers = !loaded->layers.empty();

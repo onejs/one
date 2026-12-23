@@ -105,6 +105,23 @@ std::string_view StyleDocument::placeholder(Node origin) const {
       ? atoms_.text(record->attribute(placeholderAttribute_)) : std::string_view{};
 }
 
+bool StyleDocument::isButton(const Element& element) const {
+  return isInputButton(element) || (element.html && atoms_.text(element.tagKey) == "button");
+}
+
+bool StyleDocument::isInputButton(const Element& element) const {
+  if (!element.html || element.generated != GeneratedPseudo::None || atoms_.text(element.tagKey) != "input") return false;
+  const auto type = atoms_.text(element.attribute(typeAttribute_));
+  return cssEqual(type, "button") || cssEqual(type, "submit") || cssEqual(type, "reset");
+}
+
+std::string_view StyleDocument::buttonLabel(const Element& element) const {
+  if (!isInputButton(element)) return {};
+  if (const auto value = element.attribute(valueAttribute_)) return atoms_.text(value);
+  const auto type = atoms_.text(element.attribute(typeAttribute_));
+  return cssEqual(type, "submit") ? "Submit" : cssEqual(type, "reset") ? "Reset" : std::string_view{};
+}
+
 std::vector<Node> StyleDocument::takeGeneratedDirty() {
   flushSheets();
   auto result = std::exchange(generatedDirty_, {});
@@ -535,7 +552,8 @@ void StyleDocument::setState(Element& element, uint32_t state) {
   const uint32_t changed = element.state ^ state;
   hasInheritedState_ |= (state & Disabled) != 0;
   element.state = state;
-  if (changed & PlaceholderShown) mark(element.node.slot);
+  if ((changed & PlaceholderShown) || ((changed & (Active | Disabled)) && isButton(element)))
+    mark(element.node.slot);
   eachBit(changed, [&](uint32_t bit) {
     const Feature feature{SelectorOp::State, bit};
     indexFeature(elementsByFeature_, element.node.slot, feature, state & bit);
@@ -666,10 +684,11 @@ void StyleDocument::mark(Slot slot, bool rematch) {
   element.rematch |= rematch;
   const bool generatedContent = hasGeneratedRules(GeneratedPseudo::Before) ||
       hasGeneratedRules(GeneratedPseudo::After);
+  const bool labelled = rematch && isInputButton(element);
   if (rematch && element.generated == GeneratedPseudo::None &&
-      (generatedContent || (element.state & PlaceholderShown) || !generatedChildren_.empty())) {
+      (generatedContent || labelled || (element.state & PlaceholderShown) || !generatedChildren_.empty())) {
     const auto generated = generatedChildren(element.node);
-    if (!element.generatedDirty && (generatedContent || (element.state & PlaceholderShown) ||
+    if (!element.generatedDirty && (generatedContent || labelled || (element.state & PlaceholderShown) ||
         (!generated.empty() && (generated[0] || generated[1] || generated[size_t(GeneratedPseudo::Placeholder) - 1])))) {
       element.generatedDirty = true;
       generatedDirty_.push_back(element.node);

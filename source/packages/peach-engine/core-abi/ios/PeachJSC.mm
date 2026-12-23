@@ -402,7 +402,8 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
     },
   });
   peach_css_set_reduced_motion(_core, UIAccessibilityIsReduceMotionEnabled());
-  peach_css_set_dom_capabilities(_core, PEACH_DOM_OPENS_LINKS | PEACH_DOM_NATIVE_CHECKBOX);
+  peach_css_set_dom_capabilities(_core, PEACH_DOM_OPENS_LINKS | PEACH_DOM_NATIVE_CHECKBOX |
+                                       PEACH_DOM_UIKIT_SWITCH | PEACH_DOM_UIKIT_BUTTON);
   peach_core_impl::painterUseCoreText(_core);
   _images.core = _core;
   _text = [[PeachText alloc] initWithCore:_core];

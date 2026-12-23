@@ -12,7 +12,10 @@ import {
 import { basename, dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
-import { stageRuntimeArchivePrefix } from '../../../packages/one-native-engine/src/nativeRelease'
+import {
+  requireLinuxReleaseHost,
+  stageRuntimeArchivePrefix,
+} from '../../../packages/one-native-engine/src/nativeRelease'
 import { androidBunNdk } from '../../../packages/peach-engine/core-abi/android/sdk'
 import {
   appleRuntimeManifest,
@@ -20,6 +23,7 @@ import {
 } from '../../../packages/peach-engine/core-abi/apple/runtime'
 import {
   oneAndroidRuntimeSourceKey,
+  oneLinuxRuntimeSourceKey,
   oneRuntimeSourceKey,
   oneRuntimeSourceKeys,
 } from '../../../packages/peach-engine/core-abi/closure/ios-native-link-cache'
@@ -36,6 +40,7 @@ import { enterOneBun } from './host-bun'
 import {
   packAndroidRuntime,
   packAppleRuntime,
+  packLinuxRuntime,
   packNativeToolchain,
   packWindowsRuntime,
 } from './pack-native'
@@ -362,6 +367,52 @@ export async function androidRuntime(
   return { sdk: target + variant, ...runtime }
 }
 
+function linuxRuntimeFingerprint() {
+  const sources = oneLinuxRuntimeSourceKey(releaseRepo)
+  if (!sources) throw new Error('Unable to fingerprint the One Linux runtime inputs')
+  return sha256(Buffer.from(JSON.stringify([sources, 'linux-x64'])))
+}
+
+// builds inside linux-host-proof.sh's image, which has GTK's headers
+export async function linuxRuntime(source: Source, store: Store | undefined) {
+  const fingerprint = linuxRuntimeFingerprint()
+  const runtime = await cachedArtifact(
+    source,
+    'runtimes/linux-x64',
+    fingerprint,
+    store,
+    async (staging) => {
+      requireLinuxReleaseHost()
+      const slice = join(source.root, 'slices/linux-x64')
+      const work = join(builderHome, 'builders/cache/one-v3-release/producer/linux-x64')
+      await withKernelLock(work + '.lock', async () => {
+        await runAsync([
+          process.execPath,
+          '--no-env-file',
+          'packages/peach-engine/core-abi/closure/prepare-native.ts',
+          'host',
+        ])
+        await runAsync([
+          process.execPath,
+          '--no-env-file',
+          'packages/peach-engine/core-abi/linux/build.ts',
+          '--out',
+          work,
+          '--runtime-out',
+          slice,
+        ])
+      })
+      source.verifySource()
+      if (linuxRuntimeFingerprint() !== fingerprint)
+        throw new Error('Linux runtime inputs changed while it built')
+      const archive = await packLinuxRuntime(staging, slice)
+      rmSync(slice, { recursive: true, force: true })
+      return { archive, sdkFrameworks: [] }
+    },
+  )
+  return { sdk: 'linux-x64', ...runtime }
+}
+
 async function stageRuntime(source: Source, store: Store | undefined) {
   const fingerprint = stageRuntimeKey()
   return cachedArtifact(source, 'stage', fingerprint, store, async (staging) =>
@@ -445,15 +496,16 @@ export async function produceAppleToolchain(
 export async function produceRelease(
   rehearsal: Rehearsal,
   store = availableReleaseStore(releaseStorePrefix),
-  windowsSlice?: string,
+  { linux = false, windowsSlice }: { linux?: boolean; windowsSlice?: string } = {},
 ) {
-  const [android, web] = await Promise.all([
-    Promise.all(
-      androidTargets.flatMap((target) => [
+  const [linuxBuilt, web] = await Promise.all([
+    Promise.all([
+      ...androidTargets.flatMap((target) => [
         androidRuntime(rehearsal, store, target),
         androidRuntime(rehearsal, store, target, true),
       ]),
-    ),
+      ...(linux ? [linuxRuntime(rehearsal, store)] : []),
+    ]),
     packRehearsalWeb(rehearsal.root, rehearsal.revision),
   ])
   await rehearsal.addArchives([web.artifact])
@@ -474,7 +526,7 @@ export async function produceRelease(
   rehearsal.verifySource()
   const packages = [
     compiler,
-    ...[...runtimes, ...android].map(({ artifact }) => artifact),
+    ...[...runtimes, ...linuxBuilt].map(({ artifact }) => artifact),
   ]
   if (windowsSlice)
     packages.push(
@@ -482,7 +534,7 @@ export async function produceRelease(
     )
   await rehearsal.addArchives([...packages, ...companions])
   await rehearsal.setRuntimes(
-    [...runtimes, ...android].map(({ sdk, index, artifact }) => ({
+    [...runtimes, ...linuxBuilt].map(({ sdk, index, artifact }) => ({
       sdk,
       fingerprint: index.fingerprint,
       archive: index.archive,
@@ -491,9 +543,9 @@ export async function produceRelease(
   )
   await rehearsal.pass(
     2,
-    `packed the iOS device, iOS Simulator, iOS React Native device and Simulator, macOS, Android arm64 and Android x86_64 runtimes (plain and React Native), the Stage runtime and the compiler${windowsSlice ? ', plus the Windows x64 runtime' : ''}`,
+    `packed the iOS device, iOS Simulator, iOS React Native device and Simulator, macOS, Android arm64 and Android x86_64 runtimes (plain and React Native), the Stage runtime and the compiler${linux ? ', plus the Linux x64 runtime' : ''}${windowsSlice ? ', plus the Windows x64 runtime' : ''}`,
   )
-  return { web, packages, cached: [...runtimes, ...android, stage] }
+  return { web, packages, cached: [...runtimes, ...linuxBuilt, stage] }
 }
 
 // archives first, then fingerprint indexes, then the exact-pin receipt, so a reader
@@ -562,6 +614,7 @@ if (import.meta.main) {
       'plan-missing': { type: 'boolean' },
       apple: { type: 'boolean' },
       android: { type: 'boolean' },
+      linux: { type: 'boolean' },
       'warm-apple': { type: 'string' },
       'windows-slice': { type: 'string' },
     },
@@ -632,9 +685,28 @@ if (import.meta.main) {
   }
   if (positionals.length !== 1 || !output)
     throw new Error(
-      'usage: bun produce.ts <new directory outside Contrast> [--store] [--android | --warm-apple <runtime> | --windows-slice <directory>]',
+      'usage: bun produce.ts <new directory outside Contrast> [--store] [--android | --linux | --warm-apple <runtime> | --windows-slice <directory>]',
     )
   const store = values.store ? openReleaseStore(releaseStorePrefix) : undefined
+  // the Linux host's own runtime, stored for the Mac release to pack
+  if (values.linux) {
+    await enterOneBun()
+    const { index, artifact, inStore } = await linuxRuntime(
+      await beginRehearsal(output),
+      store,
+    )
+    if (store && !inStore) {
+      if ((await store.writeArchive(readFileSync(artifact))) !== index.archive)
+        throw new Error('Linux runtime archive changed before upload: ' + artifact)
+      await store.write(
+        `runtimes/linux-x64/${index.fingerprint}.json`,
+        Buffer.from(JSON.stringify(index)),
+        'application/json',
+      )
+    }
+    console.log(artifact)
+    process.exit(0)
+  }
   // the Linux half: build and store the Android runtimes the Mac release packs
   if (values.android) {
     const missing = (
@@ -723,7 +795,9 @@ if (import.meta.main) {
   }
   await enterOneBun()
   const rehearsal = await beginRehearsal(output)
-  const release = await produceRelease(rehearsal, store, values['windows-slice'])
+  const release = await produceRelease(rehearsal, store, {
+    windowsSlice: values['windows-slice'],
+  })
   rehearsal.verifySource()
   if (store) await storeRelease(rehearsal, store, release)
   console.log(rehearsal.root)

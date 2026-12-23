@@ -53,7 +53,7 @@ inline void poseMaterial(const GlassMaterial& material, const double* fields, do
 template <class Procs>
 class GlassRows {
  public:
-    void warm(bool all = true) { glass_.warm(all); }
+    bool warm(bool all = true, int atOnce = std::numeric_limits<int>::max()) { return glass_.warm(all, atOnce); }
 
     GlassRows(const Procs& procs, WGPUDevice device, WGPUTextureFormat format)
         : procs_(procs), device_(device), format_(format), glass_(procs, device, format) {

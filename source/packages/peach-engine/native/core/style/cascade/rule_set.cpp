@@ -98,10 +98,8 @@ Atom AtomTable::lower(Atom atom) {
   return result;
 }
 
-std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes,
-                                      uint32_t schema, AtomTable& atoms) {
-  if (bytes.size() < 16 || word(bytes, 0) != magic || word(bytes, 4) != version ||
-      word(bytes, 8) != schema) return {};
+std::unique_ptr<SheetChunk> loadRuleSet(std::span<const uint8_t> bytes, AtomTable& atoms) {
+  if (bytes.size() < 16 || word(bytes, 0) != magic || word(bytes, 4) != version) return {};
   const uint32_t sectionCount = word(bytes, 12);
   size_t next = 16 + sectionCount * size_t(12);
   if (sectionCount > FontData || next > bytes.size()) return {};

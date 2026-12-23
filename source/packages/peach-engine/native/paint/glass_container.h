@@ -135,6 +135,7 @@ inline const Frame* container(int slot) {
 // whether the node's paint follows a replaying container, as that container
 // or one of its members, so no record of it holds past the frame
 inline bool live(int slot) {
+    if (peach_style_store::effectRecord(slot).containerUiKit) return true;
     if (frames.empty()) return false;
     if (container(slot)) return true;
     const auto owner = owners.find(slot);
