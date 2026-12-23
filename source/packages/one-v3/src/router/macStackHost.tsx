@@ -83,6 +83,9 @@ export function AppKitNavigatorScreens({
             if (view) screenViews.current.set(screen.key, view)
             else screenViews.current.delete(screen.key)
           }}
+          // appkit hides the native view, but clicks are hit tested in the core, where kept
+          // screens overlap and a hidden one above the focused one would take the click
+          pointerEvents={hidden ? 'none' : 'auto'}
           style={keptScreenStyle}
         >
           <HostInactiveBoundary hidden={hidden} inactive={screen.options.inactive}>
