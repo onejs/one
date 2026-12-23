@@ -1581,7 +1581,8 @@ public class PeachActivity extends PeachActivityBase {
         if (mount.isScrollDisabled(view)) continue;
         if (view.canScrollHorizontally(-1) || view.canScrollHorizontally(1))
           return registerScrollTarget(view);
-        if (fallback == null) fallback = view;
+        // inside a vertical one it is there for content that may come to overflow sideways
+        if (fallback == null && !(view.getParent() instanceof ScrollView)) fallback = view;
       } else if (view instanceof RecyclerView) {
         RecyclerView.LayoutManager lm = ((RecyclerView) view).getLayoutManager();
         if (lm == null) continue;

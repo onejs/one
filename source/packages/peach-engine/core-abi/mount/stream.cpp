@@ -1731,14 +1731,8 @@ bool peach_core_impl::layersDrawsContent(peach_core* core, peach_node node) {
 }
 
 int peach_core_impl::hostedCssScrollAxis(peach_core* core, int slot) {
-  if (slot < 0) return -1;
-  const auto* css = cssScrollFor(core, slot);
-  if (!css || !css->userAxes) return -1;
-  const auto* d = core->table->doubles(slot);
-  const bool x = (css->userAxes & 1) && css->content[0] > d[peach_scene::kWidth];
-  const bool y = (css->userAxes & 2) && css->content[1] > d[peach_scene::kHeight];
-  // a box with nothing to scroll yet keeps the view it gets once its content grows
-  return x && y ? 2 : x || css->userAxes == 1 ? 0 : 1;
+  const auto* css = slot < 0 ? nullptr : cssScrollFor(core, slot);
+  return css ? css->userAxes - 1 : -1;
 }
 
 double peach_core_impl::hostedCssScrollOrigin(peach_core* core, int slot) {
