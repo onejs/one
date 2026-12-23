@@ -1,15 +1,15 @@
 {
-  "version": "3.20.0",
+  "version": "3.20.1",
   "distTag": "latest",
   "origin": "https://r2.peachsim.com",
   "pin": {
     "format": 1,
-    "sourceCommit": "2096f9d2d5dd24c1bcdadff3d341e9cbe96f6791",
+    "sourceCommit": "366d5ad84df972627d5bb9ea9e84f2664df714a3",
     "artifacts": [
       {
         "name": "one-native-compiler-0.0.0.tgz",
-        "size": 5925733,
-        "sha256": "c2f4eb8bf8c34a6c9133dc60ab871fc7fc9e769db8c6fb8d8e5e7db0914c307e"
+        "size": 5925032,
+        "sha256": "abbd7264418cbd0ae8002036530dbaa4f4e0d87c8dbc562a7ae22a13a33ff7ed"
       },
       {
         "name": "one-runtime-iphoneos-arm64-0.0.0.tgz",
@@ -58,18 +58,18 @@
       },
       {
         "name": "one-runtime-linux-x64-0.0.0.tgz",
-        "size": 83820048,
-        "sha256": "c61406349899b9cfb0683041916532e65e39471a6fefa3bf8a4dc11098ee7d7a"
+        "size": 83820049,
+        "sha256": "338e8c8a91527d2988d83670c53592795db068410069e81c85f8ea9c272bfb59"
       },
       {
-        "name": "one-headless-runtime-19d676c229546f0e.tgz",
-        "size": 3916759,
-        "sha256": "89691cd4ceee98e89d6f259312fdb2ea7a8ff721abd20250077324915b320fd8"
+        "name": "one-headless-runtime-27b2b212e5b78169.tgz",
+        "size": 3916729,
+        "sha256": "c452042581806ff58e4b2ded105fdd43817e15ed81c21a83266c85c8e2ddf5c9"
       },
       {
-        "name": "one-stage-runtime-ebc3a8cdf0e56405.tgz",
-        "size": 4202459,
-        "sha256": "dfaf9a8ad20346e9107693dedc7029bed2722e8f9beec7c8e7354e54604779a5"
+        "name": "one-stage-runtime-7f4e5926ed427a0d.tgz",
+        "size": 4202400,
+        "sha256": "ed6b3750704db01bd04ab198aeb79849b4a5d310b591cca0d21565b2013d8801"
       }
     ],
     "runtimes": [
@@ -120,8 +120,8 @@
       },
       {
         "sdk": "linux-x64",
-        "fingerprint": "08a6ee50d732bae5fa2bee0b0d03ae2aad97e1554ea5c250708ccbda76687364",
-        "archive": "c61406349899b9cfb0683041916532e65e39471a6fefa3bf8a4dc11098ee7d7a"
+        "fingerprint": "ad5a4a9ac3f40aba0102ed4698be0645276bdc578cf9bd3d9a1805e3c00c9bac",
+        "archive": "338e8c8a91527d2988d83670c53592795db068410069e81c85f8ea9c272bfb59"
       }
     ],
     "peachControls": {
@@ -132,17 +132,17 @@
     {
       "name": "one-darwin-arm64",
       "size": 157162994,
-      "sha256": "3464aeca6bc42de6b2da5feb76fe04f6ef0cb4e5a0df3cceb4e5d018f4e7b52a"
+      "sha256": "fc15d4d6f1afeb5bb4dbcb6cfb97165f3c72f59cb5df1a54490377ef794ea8ec"
     },
     {
       "name": "one-linux-x64",
       "size": 185453000,
-      "sha256": "94c8bf378e7387fb71adafd46331a714b60fd96784e6437fe48f85e0de0c078a"
+      "sha256": "5993d4b115c02a3aaa0da45c6b67ab7001f30ce96a865e812beced15ee0d7ff8"
     },
     {
       "name": "one-linux-arm64",
       "size": 168947120,
-      "sha256": "3ea81a298214521a01de8c6e0c87b1d743f7a47b88c6067072b7c90248c601d5"
+      "sha256": "c89c246b7989e468b3cf966784176627e9a92f9e69ebb90def1c4af993d8207c"
     }
   ]
 }

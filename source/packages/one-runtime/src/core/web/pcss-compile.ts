@@ -1,6 +1,5 @@
 import { definitionSyntax, generate, string, tokenize, tokenTypes, url } from 'css-tree'
 import { utf8 } from '../../web/client'
-import { styleSchemaFingerprint } from '../style/schema'
 import { decodeIdentifier } from './css-identifiers'
 import { compileCSSPropertySyntax } from './css-property-compiler'
 import { compileCSSQueryPayload } from './css-query-compiler'
@@ -129,14 +128,14 @@ const relativeCombinatorOpcode = {
   '~': SelectorOp.Following,
 }
 
-let schemaFingerprint: Promise<number> | undefined
+// Peach runtime 0.1.2429 and older refuse a sheet with any other stamp, and newer ones ignore it
+const sheetStamp = 3517657691
 
 export async function compileNativeStylesheet(
   source: string,
   options: CompileOptions = {},
 ): Promise<Uint8Array> {
-  const fingerprint = await (schemaFingerprint ??= styleSchemaFingerprint())
-  return compileStylesheetRecords(source, fingerprint, options)
+  return compileStylesheetRecords(source, sheetStamp, options)
 }
 
 export function compileDOMSelector(source: string, fingerprint: number) {
