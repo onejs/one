@@ -835,8 +835,9 @@ public final class PeachMount {
     metrics = root.getResources().getDisplayMetrics();
     float density = metrics.density;
     float fontScale = root.getResources().getConfiguration().fontScale;
+    // a service asks for what an element says and does by itself, and only gives a text another view
     boolean canDiff = publishedStateValid && this.core == core && publishedSurface == surface
-        && !accessibilityEnabled && !accessibility && scrollAnchors.size() == 0
+        && accessibilityEnabled == accessibility && scrollAnchors.size() == 0
         && publishedDensity == density && publishedFontScale == fontScale;
     boolean propertiesChanged = touched.getSize() != 0;
     long[] forced = canDiff ? forcedHandles() : null;
