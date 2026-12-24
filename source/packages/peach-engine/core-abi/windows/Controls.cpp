@@ -376,8 +376,6 @@ void Controls::remove(peach_node node) {
     if (children.IndexOf(control.slot, index)) children.RemoveAt(index);
     return;
   }
-  // an open WebView2, or one still starting, outlives its island and keeps the process running
-  if (control.kind == L"webView") control.element.as<WebView2>().Close();
   if (control.link) control.link.Close();
   if (control.island) control.island.Close();
   if (control.placement) root_.Children().Remove(control.placement);

@@ -157,6 +157,10 @@ function Measure-App($Name, $Title, $Bundle, [scriptblock]$Exercise) {
     }
   } catch {
     $failures.Add("$Name failed. $($_.Exception.Message)")
+    # a stalled app has been seen once here and never on demand, so keep every thread's stack
+    if (-not $process.HasExited) {
+      & 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe' -p $process.Id -c '~*kn 40; qd' 2>&1 | Set-Content (Join-Path $Output "$Name-stacks.log")
+    }
     if ($window -ne [IntPtr]::Zero -and -not $process.HasExited) {
       try { Save-Window $window "$Name-failure" }
       catch { $failures.Add("$Name failure capture failed. $($_.Exception.Message)") }
@@ -260,8 +264,16 @@ if ($App -eq 'installed') {
 if ($App -eq 'webview') {
   Measure-App 'webview' 'One WebView' $Bundle {
     param($process, $window)
-    Start-Sleep -Seconds 20
-    Save-Window $window 'webview'
+    Add-Type -AssemblyName System.Drawing
+    # the yellow bar is One's own, the cyan box is a WebView and the blue one a DOM component
+    Wait-For $process 'the page and its WebViews' {
+      Save-Window $window 'webview'
+      $image = [Drawing.Bitmap]::FromFile((Join-Path $Output 'webview.png'))
+      try {
+        $colors = foreach ($y in 40..($image.Height - 8)) { $image.GetPixel(650, $y).ToArgb(); $image.GetPixel(160, $y).ToArgb() }
+        -not (@(-256, -16711681, -16776961) | Where-Object { $colors -notcontains $_ })
+      } finally { $image.Dispose() }
+    } | Out-Null
   }
 }
 
