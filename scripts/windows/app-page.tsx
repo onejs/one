@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 
 export default function Home() {
   const [text, setText] = useState('')
+  const [notes, setNotes] = useState('')
   const [scrolled, setScrolled] = useState(0)
   const [width, setWidth] = useState(0)
   const [focuses, setFocuses] = useState(0)
@@ -22,7 +23,14 @@ export default function Home() {
         onFocus={() => setFocuses((count) => count + 1)}
         style={{ width: 320, height: 40, fontSize: 17 }}
       />
+      <textarea
+        aria-label="Notes"
+        value={notes}
+        onChange={(event) => setNotes(event.currentTarget.value)}
+        style={{ width: 320, height: 64, marginLeft: 16, fontSize: 14 }}
+      />
       <p>{`Entered ${text}`}</p>
+      <p>{`Notes ${JSON.stringify(notes)}`}</p>
       <p>{`Scrolled ${scrolled}`}</p>
       <p>{`Focused ${focuses}`}</p>
       <div

@@ -237,6 +237,25 @@ if ($App -eq 'installed') {
       Save-Window $window 'installed-typed'
     }
 
+    Measure-Control 'typing lines' {
+      $area = Wait-For $process 'the multi-line field' { Find-Element $window 'Notes' ([Windows.Automation.ControlType]::Edit) }
+      $bounds = $area.Current.BoundingRectangle
+      [Desktop]::Click(($bounds.X + $bounds.Width / 2), ($bounds.Y + $bounds.Height / 2))
+      Wait-For $process 'focus in the multi-line field' { $area.Current.HasKeyboardFocus } | Out-Null
+      # enter, then an edit in the middle: the cursor must stay where the person put it
+      foreach ($keys in 'one', '~', 'two', '~', 'three', '{UP}', '{END}', ' and more') {
+        [Windows.Forms.SendKeys]::SendWait($keys)
+        Start-Sleep -Milliseconds 200
+      }
+      Start-Sleep -Milliseconds 700
+      Save-Window $window 'installed-lines'
+      $expected = 'Notes "one\ntwo and more\nthree"'
+      if (-not (Find-Element $window $expected)) {
+        $all = [Windows.Automation.AutomationElement]::FromHandle($window).FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+        throw "the app holds $(@($all | ForEach-Object { $_.Current.Name } | Where-Object { $_ -like 'Notes "*' }) -join ' ')"
+      }
+    }
+
     Measure-Control 'scrolling' {
       $row = Wait-For $process 'the first row' { Find-Element $window 'Row 1' }
       $bounds = $row.Current.BoundingRectangle
