@@ -36,9 +36,7 @@ jobs:
         run: bun install --ignore-scripts
 
       - name: Pack the native compiler
-        run: bun -e 'import { packNativeToolchain } from "./scripts/ops/one-v3-release/pack-native.ts"; import { iosSdkFrameworks } from "./packages/peach-engine/core-abi/build/one-sdk.ts"; import { mkdirSync } from "node:fs"; mkdirSync(process.env.OUT, { recursive: true }); console.log(await packNativeToolchain(process.env.OUT, iosSdkFrameworks))'
-        env:
-          OUT: ${{ runner.temp }}/compiler
+        run: bun ../scripts/windows/pack-compiler.ts "$RUNNER_TEMP/compiler"
 
       - name: Keep the native compiler
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -94,7 +92,9 @@ jobs:
       - name: Create, check, develop, build and serve apps
         if: ${{ !cancelled() }}
         timeout-minutes: 8
-        run: bun scripts/ops/one-v3-release/rehearse-standalone.ts "$env:RUNNER_TEMP/standalone" "$env:RUNNER_TEMP/one-cli/3.20.5/one-windows-x64.exe"
+        run: |
+          bunx playwright install chromium --no-shell
+          bun scripts/ops/one-v3-release/rehearse-standalone.ts "$env:RUNNER_TEMP/standalone" "$env:RUNNER_TEMP/one-cli/3.20.5/one-windows-x64.exe"
 
       - name: one test
         if: ${{ !cancelled() }}
