@@ -362,8 +362,9 @@ std::optional<AnalyticBlurMask> AnalyticBlurMask::MakeRRect(Recorder* recorder,
     bool snipY = true;
     if (!snipsBothAxes) {
         const SkVector radii = SkRRectPriv::GetSimpleRadii(devRRect);
-        const float halfWidth = devOrig.width() / 2;
-        const float halfHeight = devOrig.height() / 2;
+        // equal boxes at different places round to sizes a hair apart, and share a mask
+        const float halfWidth = quantize(devOrig.width() / 2);
+        const float halfHeight = quantize(devOrig.height() / 2);
         // a snipped axis needs its flat middle to outlast the blur on both sides
         snipX = halfWidth - radii.fX > 2.0f * blurRadius + 1;
         snipY = halfHeight - radii.fY > 2.0f * blurRadius + 1;
