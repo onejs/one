@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace peach::windows_host {
@@ -28,6 +29,13 @@ using namespace Microsoft::UI::Xaml;
 using namespace Microsoft::UI::Xaml::Controls;
 namespace islandInput = Microsoft::UI::Input;
 namespace xamlInput = Microsoft::UI::Xaml::Input;
+
+// a TextBox keeps each line break as \r, and the page holds \n
+static hstring textOf(const TextBox& field) {
+  std::wstring text(field.Text());
+  std::replace(text.begin(), text.end(), L'\r', L'\n');
+  return hstring(text);
+}
 
 void Controls::attach(const Composition& compositor, const ContentIsland& island,
     const Microsoft::UI::Composition::ContainerVisual& root, const Canvas& menuLayer,
@@ -52,7 +60,7 @@ void Controls::installFocusNavigation(const ChildSiteLink& link) {
 Controls::Element Controls::create(peach_node node, Control& control) {
   if (control.kind == L"text") {
     TextBox text;
-    text.TextChanging([this, node](const TextBox& sender, const auto&) { textChanged(node, sender.Text()); });
+    text.TextChanging([this, node](const TextBox& sender, const auto&) { textChanged(node, textOf(sender)); });
     text.TextCompositionStarted([this, node](const auto&, const auto&) {
       const auto found = controls_.find(node);
       if (found == controls_.end()) return;
@@ -60,13 +68,13 @@ Controls::Element Controls::create(peach_node node, Control& control) {
       if (core_) peach_dom_text_composition(core_, node, PEACH_DOM_COMPOSITION_START, nullptr, 0);
     });
     text.TextCompositionChanged([this, node](const TextBox& sender, const auto& args) {
-      composition(node, PEACH_DOM_COMPOSITION_UPDATE, sender.Text(), args.StartIndex(), args.Length());
+      composition(node, PEACH_DOM_COMPOSITION_UPDATE, textOf(sender), args.StartIndex(), args.Length());
     });
     text.TextCompositionEnded([this, node](const TextBox& sender, const auto& args) {
       const auto found = controls_.find(node);
       if (found == controls_.end()) return;
       found->second.composing = false;
-      const auto value = sender.Text();
+      const auto value = textOf(sender);
       textChanged(node, value);
       composition(node, PEACH_DOM_COMPOSITION_END, value, args.StartIndex(), args.Length());
     });
@@ -289,7 +297,7 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
     text.PlaceholderText(props.GetNamedString(L"placeholder", L""));
     text.MaxLength(static_cast<int>(props.GetNamedNumber(L"maxLength", 0)));
     const auto value = props.GetNamedString(L"text", L"");
-    if (!control.composing && props.GetNamedNumber(L"mostRecentEventCount", 0) >= control.eventCount && text.Text() != value)
+    if (!control.composing && props.GetNamedNumber(L"mostRecentEventCount", 0) >= control.eventCount && textOf(text) != value)
       text.Text(value);
   } else if (kind == L"password") {
     const auto password = control.element.as<PasswordBox>();
@@ -474,7 +482,7 @@ void Controls::command(peach_node node, std::string_view command, const Windows:
   const auto text = control.element.try_as<TextBox>();
   if (!text || control.composing || args.GetNumberAt(0) < control.eventCount) return;
   control.updating = true;
-  if (const auto value = args.GetStringAt(1); text.Text() != value) text.Text(value);
+  if (const auto value = args.GetStringAt(1); textOf(text) != value) text.Text(value);
   const auto size = int(text.Text().size());
   const auto start = std::clamp(int(args.GetNumberAt(2)), 0, size);
   const auto end = std::clamp(int(args.GetNumberAt(3)), start, size);
