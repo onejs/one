@@ -231,7 +231,14 @@ struct Explanation {
   int slot = -1;
 };
 Explanation explain(Host& host, const Query& query, int hit, int target);
-Result local_point(Host& host, int slot, double x, double y);
+// in_parent keeps the point in the space slot is laid out in, before its own transform
+Result local_point(Host& host, int slot, double x, double y, bool in_parent = false);
+// local_point for the live touch, whose view a native container may have composed away from its
+// box in this scene: `shift` is how far, in the view's space
+void compose_touch(double shift_x, double shift_y);
+Result touch_point(Host& host, int slot, double x, double y);
+// (x, y) in the react view whose touch handler reports slot's touches, or on the window
+Result page_point(int slot, double x, double y);
 int menu_scroll_exclusion(int slot);
 
 enum GestureKind { kNoGesture = 0, kPanGesture = 1, kDeferredPan = 2, kScrollGesture = 3 };

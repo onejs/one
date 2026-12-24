@@ -128,5 +128,9 @@ export function availableReleaseStore(prefix: string) {
 }
 
 export function openBunHostStore(fork: string) {
+  // the host is ad-hoc signed, so macOS treats each new build as an unknown program.
+  console.warn(
+    'Before you pin a new macOS host: add its archive hash and CDHash (codesign -dvvv bun) to oneBunHosts and apply the Mac profiles. Until then macOS blocks it on Macs that keep ~/.cache/one on an external drive.',
+  )
   return openReleaseStore(bunHostPrefix(fork))
 }

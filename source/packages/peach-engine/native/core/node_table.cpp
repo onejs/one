@@ -1476,8 +1476,19 @@ peach_status Txn::commitStaged(int root, Apply apply, void* user, bool requireAt
     // `before` holds the previous sibling for insertAfter
     if (target == slot) return refuseState(peach_trace::kCycle);
     if (t.stages_[nodeIdx].first >= 0)
-      for (int ancestor = parentAfter(target); ancestor >= 0; ancestor = parentAfter(ancestor))
-        if (ancestor == slot) return refuseState(peach_trace::kCycle);
+      for (int ancestor = parentAfter(target); ancestor >= 0; ancestor = parentAfter(ancestor)) {
+        if (ancestor != slot) continue;
+        // a transaction applies whole, so a link one of its later commands replaces is no cycle:
+        // recycled views can trade places, the old child taking its old parent
+        const auto later = commands_.begin() + static_cast<ptrdiff_t>(failed_) + 1;
+        int moving = target;
+        while (moving != slot && std::none_of(later, commands_.end(), [&](const Command& next) {
+                 return t.resolve(next.node) == moving;
+               })) moving = parentAfter(moving);
+        if (moving == slot) return refuseState(peach_trace::kCycle);
+        t.detach(moving);
+        break;
+      }
     if (t.stages_[nodeIdx].parent >= 0) t.detach(slot);
     const bool authored = !(t.slots_[slot].record->flags & kGeneratedRecord);
     const int targetIdx = t.stageIndex(target);

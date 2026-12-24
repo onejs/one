@@ -124,6 +124,7 @@ export const VirtualList = Object.assign(NativeVirtualList, { ItemTransition })
 function ScrollVirtualList<T>({
   items,
   itemKey,
+  itemType,
   renderItem,
   estimatedRowHeight = 0,
   measurement,
@@ -442,6 +443,7 @@ function ScrollVirtualList<T>({
           <ListItems
             data={items}
             keyExtractor={itemKey}
+            itemType={itemType}
             renderItem={onSelectItem && !macTable ? renderSelectableItem : renderItem}
             nativeContainer={
               tableRecord

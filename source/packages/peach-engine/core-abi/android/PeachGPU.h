@@ -60,8 +60,10 @@ class GPU {
             const std::function<void(peach_node, peach_node, bool)>& showEffect,
             const std::function<void()>& wake);
   bool hasShaderFrames() const;
-  // hands the shader worker the frames draw() left. before the window draws, a frame it queues could
-  // replace the one that draw was to take
+  // before the window draws, ms after its vsync: lets the shader worker draw what draw() left, where the
+  // next window draw may not leave it the time after this one
+  void startShaders(double spent, double refresh);
+  // once the window has drawn: lets it show them
   void presentShaders();
   bool skinRipple(const char* source, const void* pixels, uint32_t width, uint32_t height, uint32_t stride);
   void rippleWindow(ANativeWindow* window);

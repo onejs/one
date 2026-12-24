@@ -821,6 +821,7 @@ class Layout {
         continue;
       }
       if (s.position == kAbsolute) {
+        if (s.fixed) ++fixedCount_;
         const double y = atTop && collapseTop ? 0 : cursor + margin.value();
         pending.push_back({child, rtl ? left + width : left, top + y, 0, 0, rtl});
         continue;
@@ -913,6 +914,27 @@ class Layout {
       laid.bottom.add(m.bottom);
       return laid;
     }
+    const bool canCache = estimateDepth_ == 0 && floats_.boxes.empty() && !std::isfinite(clearFloor_);
+    const BlockChildInputs cacheInputs{
+        cbWidth, cbHeight, available, tree_.rightToLeft(node), needsFirstBaseline, needsLastBaseline};
+    if (canCache) {
+      BlockChildResult cached{};
+      if (tree_.blockChildRetained(node, cacheInputs, cached)) {
+        return {cached.width, cached.height, {cached.topPositive, cached.topNegative},
+                {cached.bottomPositive, cached.bottomNegative}, cached.through,
+                cached.baseline, cached.firstBaseline};
+      }
+    }
+    const size_t pendingBefore = pending.size();
+    const size_t fixedBefore = fixedCount_;
+    const auto saveCache = [&](const Laid& laid) {
+      if (canCache && floats_.boxes.empty() && pending.size() == pendingBefore && fixedCount_ == fixedBefore) {
+        tree_.rememberBlockChild(node, cacheInputs,
+            {laid.width, laid.height, laid.top.positive, laid.top.negative,
+             laid.bottom.positive, laid.bottom.negative, laid.through,
+             laid.baseline, laid.firstBaseline});
+      }
+    };
     if (s.display == kAtomic) {
       const Edges p = padding(s, cbWidth);
       const double extra = p.left + p.right + s.border[kLeft] + s.border[kRight];
@@ -924,6 +946,7 @@ class Layout {
       Laid laid{size.width, size.height, {}, {}, false, firstBaseline, firstBaseline};
       laid.top.add(m.top);
       laid.bottom.add(m.bottom);
+      saveCache(laid);
       return laid;
     }
     const Edges p = padding(s, cbWidth);
@@ -939,14 +962,17 @@ class Layout {
     Margin top, bottom;
     bool through = false;
     double baseline, firstBaseline = NAN;
-    const size_t waiting = pending.size();
+    const bool ownAbsolutes = canCache && (s.position != kStatic || s.fixedContainingBlock);
+    std::vector<Pending> localPending;
+    auto& flowPending = ownAbsolutes ? localPending : pending;
+    const size_t waiting = flowPending.size();
     double content = flow(node, contentWidth, ownHeight, b.left + p.left, b.top + p.top,
-                          collapseTop, collapseBottom, top, bottom, through, pending, baseline,
+                          collapseTop, collapseBottom, top, bottom, through, flowPending, baseline,
                           needsFirstBaseline ? &firstBaseline : nullptr, needsLastBaseline && !s.clips);
     const double height = usedHeight(s, p, b, cbHeight, ownHeight, content, ratioHeight);
     if (s.centersContent && height > content)
       flowCentered(node, contentWidth, ownHeight, b.left + p.left, b.top + p.top + (height - content) / 2,
-                   pending, waiting, baseline, needsFirstBaseline ? &firstBaseline : nullptr,
+                   flowPending, waiting, baseline, needsFirstBaseline ? &firstBaseline : nullptr,
                    needsLastBaseline && !s.clips);
     Laid laid{contentWidth + p.left + p.right + b.left + b.right,
               height + p.top + p.bottom + b.top + b.bottom, {}, {}, false, baseline, firstBaseline};
@@ -964,6 +990,9 @@ class Layout {
     const double minHeight = orZero(resolve(s.minHeight, cbHeight));
     laid.through = collapseTop && !context && b.bottom == 0 && p.bottom == 0 && through &&
                    laid.height == 0 && minHeight <= 0;
+    if (ownAbsolutes && !localPending.empty())
+      resolveAbsolute(node, s, laid.width, laid.height, localPending);
+    saveCache(laid);
     return laid;
   }
 
@@ -1037,6 +1066,7 @@ class Layout {
       run.parents.push_back(parent);
     };
     if (s.position == kAbsolute) {
+      if (s.fixed) ++fixedCount_;
       run.absolutes.push_back(node);
       run.absoluteParents.push_back(parent);
       run.absoluteAt.push_back(run.items.size());
@@ -1405,8 +1435,11 @@ class Layout {
                                 entry.parentX, entry.parentY, rtl, entry.staticRight};
     if (tree_.absolutePlacementRetained(node, inputs)) return;
     const Style& s = tree_.style(node);
-    if (s.fixed) tree_.positionedAnchor(node, {entry.staticX - entry.parentX,
-                                              entry.staticY - entry.parentY}, entry.staticRight);
+    if (s.fixed) {
+      ++fixedCount_;
+      tree_.positionedAnchor(node, {entry.staticX - entry.parentX,
+                                    entry.staticY - entry.parentY}, entry.staticRight);
+    }
     const Edges p = padding(s, cbWidth);
     const Edges b{s.border[kTop], s.border[kRight], s.border[kBottom], s.border[kLeft]};
     const double extraX = p.left + p.right + b.left + b.right;
@@ -1685,6 +1718,7 @@ class Layout {
   std::unordered_map<int32_t, Estimate> estimates_;
   std::unordered_set<int32_t> cleared_;
   int estimateDepth_ = 0;
+  size_t fixedCount_ = 0;
 };
 
 struct Layout::TableGrid {

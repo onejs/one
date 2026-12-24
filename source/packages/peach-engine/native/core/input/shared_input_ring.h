@@ -6,10 +6,12 @@
 // the C++ wasm reader (input_ring_wasm.cpp) include this header so there is one
 // layout and codec.
 
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -64,11 +66,18 @@ enum GestureDisposition : uint8_t {
   kCancelResponder = 1, kCancelNativeTouch = 2, kPanDragging = 4,
 };
 
+// where the composed scene puts a touch: in its hit view, and in the view whose
+// touch handler reports it
+struct TouchPlace {
+  std::array<double, 2> location{}, page{};
+};
+
 struct PointerSample {
   double x = 0, y = 0, now = 0;
   double deliveryEpochMs = NAN;
   double nativeWindowRoot = NAN;
   uint64_t hitNode = 0;
+  std::optional<TouchPlace> place;
   int8_t altKey = -1;    // -1 unset, 0 false, 1 true
   int8_t shiftKey = -1;  // -1 unset, 0 false, 1 true
   // uikit's window gate state carried on this event: true while the system may still
@@ -121,14 +130,16 @@ inline void encodeSample(std::vector<double>& out, const PointerSample& sample) 
   out.push_back(sample.now);
   out.push_back(sample.deliveryEpochMs);
   out.push_back(sample.nativeWindowRoot);
-  // tri-state modifiers, system gesture gate, recognizer disposition, then the routed hit
+  // tri-state modifiers, system gesture gate, recognizer disposition, then the routed hit and place
   out.push_back(double((sample.altKey + 1) | (sample.shiftKey + 1) << 2 |
                        int(sample.systemGesturesPossible) << 4 | sample.gesture << 5 |
-                       int(sample.hitNode != 0) << 8));
+                       int(sample.hitNode != 0) << 8 | int(sample.place.has_value()) << 9));
   if (sample.hitNode) {
     out.push_back(double(uint32_t(sample.hitNode)));
     out.push_back(double(uint32_t(sample.hitNode >> 32)));
   }
+  if (const auto& place = sample.place)
+    out.insert(out.end(), {place->location[0], place->location[1], place->page[0], place->page[1]});
   encodeString(out, sample.pointerType, sample.hasPointerType);
   out.push_back(sample.hasStylus ? 1.0 : 0.0);
   if (sample.hasStylus) {
@@ -235,6 +246,12 @@ class Decoder {
       };
       if (!word(low) || !word(high)) return false;
       out.hitNode = (uint64_t(high) << 32) | uint32_t(low);
+    }
+    out.place.reset();
+    if (keys & (1 << 9)) {
+      auto& place = out.place.emplace();
+      for (auto* point : {&place.location, &place.page})
+        for (double& value : *point) value = number();
     }
     if (!string(out.pointerType, out.hasPointerType)) return false;
     out.hasStylus = number() != 0;

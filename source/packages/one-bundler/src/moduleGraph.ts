@@ -12,11 +12,9 @@ const virtualPrefix = `${virtualNamespace}:`
 
 export function createModuleGraph(options?: {
   onDependency?: (path: string, directory: boolean) => void
-  onDependencyRemoved?: (path: string, directory: boolean) => void
 }) {
   const dependencies = new Map<string, Set<string>>()
   const importers = new Map<string, Set<string>>()
-  const directories = new Set<string>()
 
   function record(importer: string, dependency: string, directory = false) {
     if (
@@ -31,7 +29,6 @@ export function createModuleGraph(options?: {
     let parents = importers.get(dependency)
     if (!parents) importers.set(dependency, (parents = new Set()))
     parents.add(importer)
-    if (directory) directories.add(dependency)
     options?.onDependency?.(dependency, directory)
   }
 
@@ -48,27 +45,14 @@ export function createModuleGraph(options?: {
       for (const dependency of dependencies.get(path) ?? []) {
         const parents = importers.get(dependency)
         parents?.delete(path)
-        if (!parents?.size) {
-          importers.delete(dependency)
-          options?.onDependencyRemoved?.(dependency, directories.delete(dependency))
-        }
+        if (!parents?.size) importers.delete(dependency)
       }
       dependencies.delete(path)
     }
     return affected
   }
 
-  function invalidateAll() {
-    const affected = new Set([...dependencies.keys(), ...importers.keys()])
-    dependencies.clear()
-    for (const path of importers.keys())
-      options?.onDependencyRemoved?.(path, directories.has(path))
-    importers.clear()
-    directories.clear()
-    return affected
-  }
-
-  return { record, invalidate, invalidateAll }
+  return { record, invalidate }
 }
 
 export function trackModuleGraph(

@@ -337,8 +337,10 @@ struct peach_core_impl::CssStyle {
   std::unordered_set<int> automaticDirectionNodes;
   struct FirstLetter { Node source, box; };
   std::unordered_map<int, FirstLetter> firstLetters;
-  std::unordered_set<int> counterReaders;
+  // counterSources: the elements that change a counter, by a counter property or as a list item
+  std::unordered_set<int> counterReaders, counterSources;
   std::unordered_set<int> inertNodes;
+  std::unordered_set<int> skipTransitions;
   // the React handlers and host focus flags each HTML element's record last carried
   struct DomFacts {
     DomReactListen listen;
@@ -729,6 +731,11 @@ bool syncCounters(CssHost& host, CssStyle& style) {
   const auto find = [&](std::string_view name) {
     return std::ranges::find(values | std::views::reverse, name, &Value::name);
   };
+  // a branch holding no reader and no source changes no counter and shows none
+  std::unordered_set<int> paths;
+  for (const auto* slots : {&style.counterReaders, &style.counterSources})
+    for (const int slot : *slots)
+      for (int at = slot; at >= 0 && paths.insert(at).second; at = host.parent(at)) {}
   bool changed = false;
   while (!scopes.empty()) {
     auto& scope = scopes.back();
@@ -739,14 +746,16 @@ bool syncCounters(CssHost& host, CssStyle& style) {
     }
     const int slot = scope.next;
     scope.next = host.nextSibling(slot);
+    if (!paths.contains(slot)) continue;
     const auto* element = style.document.elementAt(slot);
     const auto* computed = element ? element->computed.get() : nullptr;
-    if (displayOf(computed) == PEACH_ENUM_display_none) continue;
+    const int display = displayOf(computed);
+    if (display == PEACH_ENUM_display_none) continue;
     if (computed) {
       for (const auto property : {CounterProperty::Reset, CounterProperty::Increment, CounterProperty::Set}) {
         const auto changes = computed->counters ?
             std::span<const CounterChange>((*computed->counters)[size_t(property)]) : std::span<const CounterChange>{};
-        if (property == CounterProperty::Increment && displayOf(computed) == PEACH_ENUM_display_list_item &&
+        if (property == CounterProperty::Increment && display == PEACH_ENUM_display_list_item &&
             std::ranges::find(changes, "list-item", &CounterChange::name) == changes.end()) {
           const auto count = find("list-item");
           if (count == values.rend()) values.push_back({"list-item", scope.parent, 1});
@@ -843,7 +852,9 @@ void peach_core_impl::cssStyleRetire(CssHost& host, int slot) {
     if (!style->changedStyleParents.empty()) style->changedStyleParents.erase(slot);
     if (!style->automaticDirectionNodes.empty()) style->automaticDirectionNodes.erase(slot);
     if (!style->counterReaders.empty()) style->counterReaders.erase(slot);
+    if (!style->counterSources.empty()) style->counterSources.erase(slot);
     if (!style->inertNodes.empty()) style->inertNodes.erase(slot);
+    if (!style->skipTransitions.empty()) style->skipTransitions.erase(slot);
     if (!style->domFacts.empty()) style->domFacts.erase(slot);
     if (!style->viewTransitionNames.empty()) style->viewTransitionNames.erase(slot);
     if (!style->anchors.empty()) style->anchors.erase(slot);
@@ -866,6 +877,27 @@ void peach_core_impl::cssStyleExcludeRetiringBranch(CssHost& host, int slot) {
   if (host.style)
     if (auto* element = host.style->document.element(styleNode(host, slot)))
       element->retiring = true;
+}
+
+void peach_core_impl::cssStyleResetSubtree(CssHost& host, int root) {
+  auto* style = host.style;
+  if (!style || root < 0) return;
+  style->document.clearInteractionInSubtree(static_cast<Slot>(root));
+  bool layout = false, transform = false;
+  std::vector<int> stack{root};
+  while (!stack.empty()) {
+    const int slot = stack.back();
+    stack.pop_back();
+    if (style->transitions.cancel(host, slot, layout, transform)) {
+      if (const auto* element = style->document.elementAt(slot); element && element->computed)
+        applyTransformPresentation(host, slot, *element->computed, layout, transform);
+    }
+    if (const auto* el = style->document.elementAt(slot); el && el->computed)
+      style->skipTransitions.insert(slot);
+    for (int child = host.firstChild(slot); child >= 0; child = host.nextSibling(child))
+      stack.push_back(child);
+  }
+  if (layout || transform) host.finishRestyle(layout, transform);
 }
 
 void peach_core_impl::cssStyleChildren(CssHost& host, int slot) {
@@ -1038,28 +1070,33 @@ void peach_core_impl::cssDomListenChanged(CssHost& host, int slot) {
   if (host.style) deriveDomElement(host, *host.style, slot);
 }
 
-void peach_core_impl::cssStyleSheet(CssHost& host, std::span<const uint8_t> bytes) {
+void peach_core_impl::cssStyleSheet(CssHost& host, std::span<const uint8_t> bytes,
+                                    CssElementBatch* batch) {
   auto& style = ensureDocument(host);
   Input payload(bytes);
   const auto op = payload.word(), id = payload.word();
   const auto position = std::bit_cast<int32_t>(payload.word());
-  const auto chunk = payload.remainder();
+  const auto chunkIndex = payload.word();
+  auto takeChunk = [&]() -> std::unique_ptr<SheetChunk> {
+    if (batch && chunkIndex < batch->sheets.size()) return std::move(batch->sheets[chunkIndex]);
+    return {};
+  };
   bool changed = false;
   switch (op) {
-    case PEACH_CSS_SHEET_ADD: changed = style.document.addSheet(id, position, chunk); break;
+    case PEACH_CSS_SHEET_ADD: changed = style.document.addSheet(id, position, takeChunk()); break;
     case PEACH_CSS_SHEET_ADD_COMPLETE:
-      changed = style.document.addSheet(id, position, chunk, CascadeOrigin::Author, true);
+      changed = style.document.addSheet(id, position, takeChunk(), CascadeOrigin::Author, true);
       break;
     case PEACH_CSS_SHEET_REPLACE:
       changed = style.document.moveSheet(id, position);
-      changed |= style.document.replaceSheet(id, chunk);
+      changed |= style.document.replaceSheet(id, takeChunk());
       break;
     case PEACH_CSS_SHEET_REMOVE: changed = style.document.removeSheet(id); break;
     case PEACH_CSS_SHEET_ENABLE: changed = style.document.enableSheet(id, true); break;
     case PEACH_CSS_SHEET_DISABLE: changed = style.document.enableSheet(id, false); break;
     case PEACH_CSS_SHEET_APPEND:
       changed = style.document.moveSheet(id, position);
-      changed |= style.document.appendSheet(id, chunk);
+      changed |= style.document.appendSheet(id, takeChunk());
       break;
   }
   style.sheetsChanged |= changed;
@@ -1150,6 +1187,7 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
   auto* style = host.style;
   if (!style) return false;
   if (!cssStyleHasWork(host)) {
+    style->skipTransitions.clear();
     host.finishRestyle(false, false);
     if (style->transitions.active() || style->animations.active()) host.requestFrame();
     return false;
@@ -1318,6 +1356,8 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
           style->animations.update(host, node, context.now, element->computed,
                                    style->values, style->queries, context.inputs, changed, true);
         }
+        if (after.counters) style->counterSources.insert(node.slot);
+        else if (!style->counterSources.empty()) style->counterSources.erase(node.slot);
         return;
       }
     }
@@ -1340,6 +1380,8 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
       context.markers.push_back(node);
     if (!before || displayChanged || before->inheritedGroupPtr() != after.inheritedGroupPtr())
       markTextParents(*style, *element, displayChanged);
+    if (after.counters || afterDisplay == PEACH_ENUM_display_list_item) style->counterSources.insert(node.slot);
+    else if (!style->counterSources.empty()) style->counterSources.erase(node.slot);
     if (!style->counterReaders.empty())
       context.countersChanged |= displayChanged || (before ? before->counters != after.counters : bool(after.counters));
     if (element->generated != GeneratedPseudo::None && element->generated != GeneratedPseudo::Placeholder &&
@@ -1413,7 +1455,9 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
                           static_cast<uint8_t>(peach_paint::ZeroStacking::WillChangeOpacity));
     bool transformAnimation = false;
     const bool animates = after.animations || (before && before->animations);
-    const bool transitions = after.transitions || (before && before->transitions);
+    const bool skipTransition =
+        !style->skipTransitions.empty() && style->skipTransitions.contains(node.slot);
+    const bool transitions = !skipTransition && (after.transitions || (before && before->transitions));
     const auto animated = animates ? style->animations.update(host, node, context.now, element->computed,
                                                    style->values, style->queries, context.inputs, transformAnimation) : Records{};
     style->filterPresentation.clear();
@@ -1570,6 +1614,7 @@ bool peach_core_impl::cssStyleRestyle(CssHost& host) {
     }
   }
   style->textParents.clear();
+  style->skipTransitions.clear();
   host.finishRestyle(applied.layout, applied.transform);
   if (style->transitions.active() || style->animations.active())
     host.requestFrame();
@@ -1989,21 +2034,26 @@ std::string_view peach_core_impl::cssElementTag(std::span<const uint8_t> bytes) 
   return readElementIdentity(input, element) ? element.tag : std::string_view{};
 }
 
-peach_status peach_core_impl::cssSheetRecord(peach_css_sheet_op op, uint32_t id, int32_t position,
-                                            const uint8_t* bytes, size_t size, std::vector<uint8_t>& record) {
+peach_status peach_core_impl::cssStageSheet(CssHost& host, CssElementBatch& batch,
+                                            peach_css_sheet_op op, uint32_t id, int32_t position,
+                                            const uint8_t* bytes, size_t size,
+                                            std::array<uint32_t, 4>& header) {
   if (!id || op < PEACH_CSS_SHEET_ADD || op > PEACH_CSS_SHEET_ADD_COMPLETE || (!bytes && size))
     return PEACH_E_INVALID;
   const bool loads = (op == PEACH_CSS_SHEET_ADD && size > 0) ||
       op == PEACH_CSS_SHEET_REPLACE || op == PEACH_CSS_SHEET_APPEND ||
       op == PEACH_CSS_SHEET_ADD_COMPLETE;
+  uint32_t chunkIndex = UINT32_MAX;
   if (loads) {
-    AtomTable atoms;
-    if (!loadRuleSet({bytes, size}, atoms)) return PEACH_E_SCHEMA;
-  } else if (op != PEACH_CSS_SHEET_ADD && size) return PEACH_E_INVALID;
-  const uint32_t header[]{uint32_t(op), id, std::bit_cast<uint32_t>(position)};
-  record.resize(sizeof header + size);
-  std::memcpy(record.data(), header, sizeof header);
-  if (size) std::memcpy(record.data() + sizeof header, bytes, size);
+    auto& style = ensureDocument(host);
+    auto loaded = loadRuleSet({bytes, size}, style.document.atoms());
+    if (!loaded) return PEACH_E_SCHEMA;
+    chunkIndex = static_cast<uint32_t>(batch.sheets.size());
+    batch.sheets.push_back(std::move(loaded));
+  } else if (op != PEACH_CSS_SHEET_ADD && size) {
+    return PEACH_E_INVALID;
+  }
+  header = {uint32_t(op), id, std::bit_cast<uint32_t>(position), chunkIndex};
   return PEACH_OK;
 }
 

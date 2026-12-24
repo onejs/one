@@ -262,32 +262,28 @@ function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-function describe(input: unknown, child: Child, bindable: boolean) {
+function describe(
+  input: unknown,
+  child: Child,
+  isBindableText?: (value: unknown) => boolean,
+) {
   child.input = input
   child.key = null
   child.props = emptyProps
-  if (
-    bindable ||
-    typeof input === 'string' ||
-    typeof input === 'number' ||
-    typeof input === 'bigint'
-  ) {
-    child.tag = Text
-    child.type = bindable ? BoundText : null
-    if (!bindable) child.input = String(input)
-    return
-  }
-  const marker = reactType(input)
-  if (marker === ElementType && object(input) && object(input.props)) {
-    const { type, props } = input
-    const wrapper = typeof type === 'string' ? null : reactType(type)
-    child.type = type
-    child.props = props
-    child.key = typeof input.key === 'string' ? input.key : null
-    child.tag =
-      typeof type === 'string'
-        ? Host
-        : type === FragmentType || type === StrictModeType || type === ProfilerType
+  if (typeof input === 'object' && input !== null) {
+    const marker = '$$typeof' in input ? input.$$typeof : null
+    if (marker === ElementType && 'props' in input && object(input.props)) {
+      const type = 'type' in input ? input.type : undefined
+      child.type = type
+      child.props = input.props
+      child.key = 'key' in input && typeof input.key === 'string' ? input.key : null
+      if (typeof type === 'string') {
+        child.tag = Host
+        return
+      }
+      const wrapper = reactType(type)
+      child.tag =
+        type === FragmentType || type === StrictModeType || type === ProfilerType
           ? Fragment
           : type === SuspenseType
             ? Suspense
@@ -298,17 +294,34 @@ function describe(input: unknown, child: Child, bindable: boolean) {
                 : wrapper === ConsumerType
                   ? Consumer
                   : Component
-    return
+      return
+    }
+    if (isBindableText?.(input)) {
+      child.tag = Text
+      child.type = BoundText
+      return
+    }
+    if (marker === PortalType) {
+      child.tag = Portal
+      child.type = 'containerInfo' in input ? input.containerInfo : undefined
+      child.key = 'key' in input && typeof input.key === 'string' ? input.key : null
+      return
+    }
+    if (Array.isArray(input) || iterable(input)) {
+      child.tag = Fragment
+      child.type = FragmentType
+      return
+    }
+    throw new Error('Invalid React child')
   }
-  if (marker === PortalType && object(input)) {
-    child.tag = Portal
-    child.type = input.containerInfo
-    child.key = typeof input.key === 'string' ? input.key : null
-    return
-  }
-  if (Array.isArray(input) || iterable(input)) {
-    child.tag = Fragment
-    child.type = FragmentType
+  if (
+    typeof input === 'string' ||
+    typeof input === 'number' ||
+    typeof input === 'bigint'
+  ) {
+    child.tag = Text
+    child.type = null
+    child.input = typeof input === 'string' ? input : String(input)
     return
   }
   throw new Error('Invalid React child')
@@ -368,21 +381,26 @@ function settledHooks(previous: Hook[], next: Hook[]): boolean {
 
 function sameProps(previous: Props, next: Props, ignoreChildren = false): boolean {
   if (previous === next) return true
-  // equal counts with every previous key in next means the same key set.
+  const prevKeys = Object.keys(previous)
+  const nextKeys = Object.keys(next)
+  const prevLen = prevKeys.length
+  const nextLen = nextKeys.length
+  if (!ignoreChildren && prevLen !== nextLen) return false
   let count = 0
-  for (const key in previous) {
-    if (!Object.hasOwn(previous, key)) continue
+  for (let index = 0; index < prevLen; index++) {
+    const key = prevKeys[index]!
     if (ignoreChildren && key === 'children') continue
-    if (!Object.hasOwn(next, key) || !Object.is(previous[key], next[key])) return false
+    const a = previous[key]
+    const b = next[key]
+    if (
+      a === b ? a === 0 && typeof b === 'number' && 1 / a !== 1 / b : a === a || b === b
+    )
+      return false
+    if (!Object.hasOwn(next, key)) return false
     count++
   }
-  let nextCount = 0
-  for (const key in next) {
-    if (!Object.hasOwn(next, key)) continue
-    if (ignoreChildren && key === 'children') continue
-    nextCount++
-  }
-  return count === nextCount
+  if (!ignoreChildren) return true
+  return count === nextLen - (Object.hasOwn(next, 'children') ? 1 : 0)
 }
 
 function hidesHostChildren<I, C, H>(parent: Fiber<I, C, H>): boolean {
@@ -675,6 +693,8 @@ class RuntimeRoot<I, C, H> {
   readonly #changedStores?: Set<Owner>
   // readers already retried once for a stale store read
   readonly #storeRetries = new WeakSet<Owner>()
+  // the lane whose last render went stale before it could commit
+  #staleLane: Lane | 0 = 0
   #storeFramePending = false
   #hasSnapshotClasses = false
 
@@ -796,6 +816,7 @@ class RuntimeRoot<I, C, H> {
   #hookPass: Pass<I, C, H> | null = null
   #hookTree: TreeId | null = null
   #hookLocalId = 0
+  #spareHooks: Hook[] | null = null
   #readForHooks = (context: object): unknown =>
     subscribeContext(this.#hookScope, context, this.#hookFrame.owner)
   #verifyForHooks = (
@@ -894,7 +915,7 @@ class RuntimeRoot<I, C, H> {
         const { fiber, work } = this.#passive[this.#passiveIndex++]!
         if (typeof work === 'function') this.#invokeCommit(fiber, work)
         else this.#runEffect(fiber, work)
-        if (canYield && this.options.scheduler.shouldYield()) break
+        if (canYield && this.options.scheduler.shouldYield(true)) break
       }
     } finally {
       if (this.#passiveIndex === this.#passive.length) {
@@ -1065,6 +1086,10 @@ class RuntimeRoot<I, C, H> {
   #run(lane: Lane, timedOut: boolean) {
     if (this.#performing) return
     this.#performing = true
+    // a store can change on every gap between slices, so a render that went stale reruns
+    // whole and commits, as react's sync rerender does
+    const settle = lane !== Urgent && this.#staleLane === lane
+    if (settle) timedOut = true
     let pass = this.#work
     try {
       this.#drainPassive(lane !== Urgent)
@@ -1079,6 +1104,7 @@ class RuntimeRoot<I, C, H> {
       const recordPass = journal || devJournal
       const prepareInitialHosts =
         lane === Transition &&
+        !settle &&
         this.host.prepareInitialInstance &&
         (!this.#listPreparationOnly || this.host.prepareDetachedTree)
       const sliceStart =
@@ -1136,11 +1162,12 @@ class RuntimeRoot<I, C, H> {
         : this.#sliceEnd
       const renderedThisTurn = pass.cursor !== null
       let visits = 0
+      let ranAppCode = false
       while (pass.cursor) {
         if (
           lane !== Urgent &&
           !timedOut &&
-          (this.#lanes & Urgent || this.options.scheduler.shouldYield())
+          (this.#lanes & Urgent || this.options.scheduler.shouldYield(ranAppCode))
         ) {
           if (pass.timing) {
             pass.timing.renderMs += performance.now() - sliceStart
@@ -1156,6 +1183,7 @@ class RuntimeRoot<I, C, H> {
           }
         }
         const cursor = pass.cursor
+        ranAppCode = false
         if (!pass.completing) {
           const previous = cursor.alternate
           if (
@@ -1179,6 +1207,7 @@ class RuntimeRoot<I, C, H> {
             pass.completing = !cursor.sibling
             continue
           }
+          ranAppCode = cursor.tag === Component || cursor.tag === Consumer
           let descend: boolean
           try {
             descend = this.#begin(pass, cursor)
@@ -1233,7 +1262,7 @@ class RuntimeRoot<I, C, H> {
         let preparedNative = false
         while (
           !(this.#lanes & Urgent) &&
-          (timedOut || !this.options.scheduler.shouldYield()) &&
+          (timedOut || !this.options.scheduler.shouldYield(false)) &&
           performance.now() < hostSliceEnd
         ) {
           const step = prepare.next()
@@ -1269,7 +1298,7 @@ class RuntimeRoot<I, C, H> {
         return
       }
       let stale = false
-      if (pass.snapshots)
+      if (pass.snapshots && !settle)
         for (const snapshot of pass.snapshots) {
           if (!matchesExternalSnapshot(snapshot.getSnapshot, snapshot.value)) {
             stale = true
@@ -1300,7 +1329,10 @@ class RuntimeRoot<I, C, H> {
       }
       if (stale && (lane !== Urgent || retryInLane)) {
         this.#discardDetachedTrees(pass)
-        if (lane !== Urgent) this.#lanes |= lane
+        if (lane !== Urgent) {
+          this.#lanes |= lane
+          this.#staleLane = lane
+        }
         return
       }
       if (pass.hydration) {
@@ -1330,6 +1362,7 @@ class RuntimeRoot<I, C, H> {
           this.#changedStores?.delete(owner)
           this.#storeRetries.delete(owner)
         }
+      if (this.#staleLane === lane) this.#staleLane = 0
       let journaled = false
       let causes = 0
       const timing = pass.timing
@@ -1371,6 +1404,7 @@ class RuntimeRoot<I, C, H> {
       if (pass && this.#current !== pass.root) this.#discardDetachedTrees(pass)
       this.#work = null
       this.#lanes &= ~lane
+      if (this.#staleLane === lane) this.#staleLane = 0
       if (isThenable(error)) this.#retry(this.#current.owner, error, lane)
       else if (this.options.onUncaughtError) this.options.onUncaughtError(error)
       else throw error
@@ -1620,10 +1654,11 @@ class RuntimeRoot<I, C, H> {
           current &&
           !refreshing &&
           !pass.captures?.has(fiber.owner) &&
-          sameContextValues(
-            fiber.scope,
-            current.functionState?.contexts ?? emptyContexts,
-          ) &&
+          (fiber.scope === current.scope ||
+            sameContextValues(
+              fiber.scope,
+              current.functionState?.contexts ?? emptyContexts,
+            )) &&
           (current.input === fiber.input ||
             (current.props.ref === props.ref &&
               this.#compareMemo(fiber.type, current.props, props)))
@@ -1670,7 +1705,8 @@ class RuntimeRoot<I, C, H> {
           children = output
           break
         }
-        const hooks: Hook[] = []
+        const hooks = this.#spareHooks ?? []
+        this.#spareHooks = null
         const paths = pass.hydration?.paths
         const treeId = paths ? (paths.get(fiber) ?? rootTreeId) : null
         const start = pass.trace ? performance.now() : undefined
@@ -1705,6 +1741,7 @@ class RuntimeRoot<I, C, H> {
           frame.hooks = emptyHooks
           frame.contexts = null
           frame.phaseUpdates = null
+          if (!hooks.length) this.#spareHooks = hooks
         }
         if (start !== undefined) this.#recordRender(pass, fiber, component, start)
         if (
@@ -1803,8 +1840,9 @@ class RuntimeRoot<I, C, H> {
   }
 
   #reconcile(pass: Pass<I, C, H>, parent: Fiber<I, C, H>, children: unknown) {
-    const isElement = reactType(children) === ElementType
-    if (!isElement && isThenable(children)) children = readThenable(children)
+    const isArray = Array.isArray(children)
+    const isElement = !isArray && reactType(children) === ElementType
+    if (!isElement && !isArray && isThenable(children)) children = readThenable(children)
     const previousParent = parent.alternate
     const deletedCount = pass.deleted.length
     let nextOld = previousParent?.child ?? null
@@ -1824,6 +1862,7 @@ class RuntimeRoot<I, C, H> {
           : null
     const length = values?.length ?? 1
     const { description: child } = pass
+    const isBindableText = this.host.isBindableText
     const paths = pass.hydration?.paths
     const parentId = paths?.get(parent) ?? rootTreeId
     const hidden =
@@ -1839,11 +1878,7 @@ class RuntimeRoot<I, C, H> {
     for (let position = 0; position < length; position++) {
       const input: unknown = values ? values[position] : children
       if (input == null || typeof input === 'boolean' || input === '') continue
-      describe(
-        input,
-        child,
-        typeof input === 'object' && !!this.host.isBindableText?.(input),
-      )
+      describe(input, child, isBindableText)
       // only ancestors of stateful render nodes need descendant lanes.
       if (parent.owner === leafOwner && child.tag !== Host && child.tag !== Text)
         ensureHostOwner(parent)

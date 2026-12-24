@@ -94,10 +94,11 @@ export type PointerHost<Node extends DOMPathNode> = {
   rect(node: Node): PeachRect | undefined
   contains(ancestor: Node, node: Node): boolean
   parent(node: Node): Node | undefined
+  // `hears` is whether any listener would run for a leave or enter sent to one of them
   crossing(
     from: Node | undefined,
     to: Node | undefined,
-  ): { left: Node[]; entered: Node[] }
+  ): { left: Node[]; entered: Node[]; hears(node: Node, type: string): boolean }
   dispatch(event: Event, target: Node, react?: boolean): void
   // React's own enter or leave: its handlers on `nodes`, the event at `target`
   dispatchReact(event: Event, target: Node, nodes: readonly Node[]): void
@@ -505,7 +506,7 @@ export class DOMPointers<Node extends DOMPathNode> {
     timeMs: number,
   ) {
     if (from === to) return
-    const { left, entered } = this.host.crossing(from, to)
+    const { left, entered, hears } = this.host.crossing(from, to)
     const reactBoundary = () => {
       if (from && left.length) {
         const leave = make(`${kind}leave`, to)
@@ -525,13 +526,16 @@ export class DOMPointers<Node extends DOMPathNode> {
     if (from) {
       this.send(make(`${kind}out`, to), from, timeMs)
       reactBoundary()
-      for (const node of left) this.send(make(`${kind}leave`, to), node, timeMs, false)
+      for (const node of left)
+        if (hears(node, `${kind}leave`))
+          this.send(make(`${kind}leave`, to), node, timeMs, false)
     }
     if (to) {
       this.send(make(`${kind}over`, from), to, timeMs)
       if (!from) reactBoundary()
       for (const node of entered)
-        this.send(make(`${kind}enter`, from), node, timeMs, false)
+        if (hears(node, `${kind}enter`))
+          this.send(make(`${kind}enter`, from), node, timeMs, false)
     }
   }
 

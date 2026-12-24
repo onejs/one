@@ -295,14 +295,14 @@ export interface VerifiedTarball {
   installedMarker: string
   // throws unless the unpacked tree, at the staging dir it is passed, may land
   verify?(dir: string): void | Promise<void>
+  extractZip?(archive: string, dir: string): Promise<void>
   // leading path components to drop, as `tar --strip-components`
   stripComponents?: number
   // names the artifact in errors
   label: string
 }
 
-/** download a .tar.gz or .tar.zst (or, on macOS, a ditto .zip, which keeps an app bundle's
- *  signature intact), refuse it unless its digest matches, unpack it beside
+/** download a .tar.gz, .tar.zst or .zip, refuse it unless its digest matches, unpack it beside
  *  destDir, and move it into place only once its marker file is there. several
  *  processes may install the same tree at once: each unpacks into its own
  *  staging dir and lands it by rename, so the tree in place is always one
@@ -352,7 +352,8 @@ async function installVerifiedTarballLocked(
       }
     }
     const { pathname } = new URL(url)
-    if (pathname.endsWith('.zip')) await extractZip(archivePath, tmpDir, signal)
+    if (pathname.endsWith('.zip'))
+      await (tarball.extractZip ?? extractZip)(archivePath, tmpDir, signal)
     else
       await extractTarball(
         archivePath,
@@ -412,6 +413,7 @@ function extractZip(
   destDir: string,
   signal?: AbortSignal,
 ): Promise<void> {
+  // ditto preserves the app signature.
   // runner-toolchain-platform: darwin
   return runExtractor('ditto', ['-x', '-k', zipPath, destDir], signal)
 }
@@ -423,7 +425,8 @@ async function extractTarball(
   stripComponents: number,
   signal?: AbortSignal,
 ): Promise<void> {
-  const args = [zstd ? '-xf' : '-xzf', '-']
+  // tar run as root restores each file's owner, which many containers refuse
+  const args = [zstd ? '-xf' : '-xzf', '-', '--no-same-owner']
   if (stripComponents > 0) args.push(`--strip-components=${stripComponents}`)
   // not every system tar reads zstd (macOS bsdtar does not), and archives packed
   // with a long-distance window need the decoder's window raised to match.

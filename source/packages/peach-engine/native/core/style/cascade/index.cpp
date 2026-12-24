@@ -740,7 +740,12 @@ bool StyleDocument::moveSheet(uint32_t id, int32_t position) {
 bool StyleDocument::addSheet(uint32_t id, int32_t position, std::span<const uint8_t> bytes,
                              CascadeOrigin origin, bool completeRules) {
   if (sheet(id)) return bytes.empty() ? moveSheet(id, position) : false;
-  auto loaded = loadRuleSet(bytes, atoms_);
+  return addSheet(id, position, loadRuleSet(bytes, atoms_), origin, completeRules);
+}
+
+bool StyleDocument::addSheet(uint32_t id, int32_t position, std::unique_ptr<SheetChunk> loaded,
+                             CascadeOrigin origin, bool completeRules) {
+  if (sheet(id)) return !loaded ? moveSheet(id, position) : false;
   if (!loaded) return false;
   loaded->identity = nextChunkIdentity_++;
   auto where = sheets_.begin();
@@ -769,10 +774,13 @@ bool StyleDocument::addSheet(uint32_t id, int32_t position, std::span<const uint
 }
 
 bool StyleDocument::appendSheet(uint32_t id, std::span<const uint8_t> bytes) {
+  if (!sheet(id)) return false;
+  return appendSheet(id, loadRuleSet(bytes, atoms_));
+}
+
+bool StyleDocument::appendSheet(uint32_t id, std::unique_ptr<SheetChunk> loaded) {
   auto* owner = sheet(id);
-  if (!owner) return false;
-  auto loaded = loadRuleSet(bytes, atoms_);
-  if (!loaded) return false;
+  if (!owner || !loaded) return false;
   loaded->identity = nextChunkIdentity_++;
   const auto& chunk = *loaded;
   const auto index = owner->chunks.size();
@@ -832,10 +840,13 @@ void StyleDocument::retireChunk(const SheetChunk& chunk) {
 }
 
 bool StyleDocument::replaceSheet(uint32_t id, std::span<const uint8_t> bytes) {
+  if (!sheet(id)) return false;
+  return replaceSheet(id, loadRuleSet(bytes, atoms_));
+}
+
+bool StyleDocument::replaceSheet(uint32_t id, std::unique_ptr<SheetChunk> loaded) {
   auto* owner = sheet(id);
-  if (!owner) return false;
-  auto loaded = loadRuleSet(bytes, atoms_);
-  if (!loaded) return false;
+  if (!owner || !loaded) return false;
   loaded->identity = nextChunkIdentity_++;
   bool changesLayers = !loaded->layers.empty();
   for (const auto& chunk : owner->chunks) {

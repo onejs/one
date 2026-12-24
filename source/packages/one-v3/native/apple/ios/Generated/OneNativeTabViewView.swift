@@ -124,19 +124,14 @@ private final class ActionTabDelegate: NSObject, UITabBarControllerDelegate {
     return original?.tabBarController?(controller, shouldSelectTab: tab) ?? true
   }
 
-  // before iOS 18 the tab bar selects view controllers, one per tab in the flat order.
+  // swiftui can still use view controllers without UITabs on iOS 18 and later.
   func tabBarController(_ controller: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
-    if #unavailable(iOS 18.0), let model, model.active,
-      let index = controller.viewControllers?.firstIndex(of: viewController)
-    {
-      let tabs = model.groups.flatMap(\.tabs)
-      if tabs.indices.contains(index), tabs[index].kind == "action" {
-        model.press(tabs[index].id)
+    if let model, model.active, let page = model.page(viewController, in: controller) {
+      if page.kind == "action" {
+        model.press(page.id)
         return false
       }
-      if tabs.indices.contains(index), controller.selectedViewController === viewController {
-        model.press(tabs[index].id)
-      }
+      if controller.selectedViewController === viewController { model.press(page.id) }
     }
     return original?.tabBarController?(controller, shouldSelect: viewController) ?? true
   }
@@ -243,6 +238,13 @@ private final class TabViewModel: ObservableObject {
       }
     }
     return groups
+  }
+
+  func page(_ viewController: UIViewController, in controller: UITabBarController) -> OneNativeTabItem? {
+    if #available(iOS 18.0, *), !controller.tabs.isEmpty { return nil }
+    guard let index = controller.viewControllers?.firstIndex(of: viewController) else { return nil }
+    let tabs = groups.flatMap(\.tabs)
+    return tabs.indices.contains(index) ? tabs[index] : nil
   }
 
   // SwiftUI names its UITabs itself, so a tab is found by its place in the tab bar's top level.

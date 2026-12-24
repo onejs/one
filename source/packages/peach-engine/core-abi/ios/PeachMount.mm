@@ -2154,6 +2154,15 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
       }
       emit(event, payload);
     };
+  } else if ([container isKindOfClass:PeachPager.class]) {
+    __weak PeachMount* weakSelf = self;
+    __weak UIView* pager = static_cast<PeachPager*>(container).view;
+    containerEmit = ^(NSString* event, NSDictionary* payload) {
+      PeachMount* owner = weakSelf;
+      if (owner && !owner->_updating && pager.window && [event isEqualToString:@"onPageScroll"])
+        [owner refreshGlassVisibilityForLayer:pager.layer];
+      emit(event, payload);
+    };
   }
   {
     struct Configuring {

@@ -44,7 +44,7 @@ import android.util.SparseArray;
 import android.util.SparseIntArray;
 import android.util.TypedValue;
 import android.view.ActionMode;
-import android.view.Choreographer;
+import android.view.Display;
 import android.view.Surface;
 import android.view.ContextThemeWrapper;
 import android.view.InputDevice;
@@ -417,8 +417,7 @@ public class PeachActivity extends PeachActivityBase {
   private AccessibilityManager accessibility;
   private boolean attached;
   private boolean resumed;
-  private boolean inDisplayCallback;
-  private volatile double displayDelay = Double.NaN;
+  private PeachWindowRate windowRate;
   private final Runnable idleTrim = () -> { if (attached) trimMemory(false); };
   private final Runnable warmDrawn = () -> { if (attached) prepareDrawnSurface(); };
   private boolean reactKeyboardVisible;
@@ -609,8 +608,23 @@ public class PeachActivity extends PeachActivityBase {
     }
     return screenCapture;
   }
+  private PeachWindowRate windowRate() {
+    if (windowRate == null) windowRate = new PeachWindowRate(getWindow());
+    return windowRate;
+  }
   private boolean started;
-  private final Choreographer.FrameCallback render = this::renderFrame;
+  private final PeachFrameLoop frames = new PeachFrameLoop(
+      time -> { if (attached) frame(time / 1_000_000.0, displayRefreshMs()); },
+      () -> windowRate().moved());
+
+  @SuppressWarnings("deprecation")
+  private double displayRefreshMs() {
+    Display current = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        ? getDisplay()
+        : getWindowManager().getDefaultDisplay();
+    float hz = current != null ? current.getRefreshRate() : 0;
+    return hz > 0 ? 1000.0 / hz : 0;
+  }
   private int skinSwap;
   private FrameLayout skinRipple;
   private long rippleStart;
@@ -808,11 +822,13 @@ public class PeachActivity extends PeachActivityBase {
   @Override protected void onStart() {
     super.onStart();
     started = true;
+    frames.setVisible(true);
     if (screenCapture != null) screenCapture.setStarted(true);
   }
 
   @Override protected void onStop() {
     started = false;
+    frames.setVisible(false);
     if (screenCapture != null) screenCapture.setStarted(false);
     super.onStop();
   }
@@ -883,7 +899,7 @@ public class PeachActivity extends PeachActivityBase {
     boolean firstAttach = !attached;
     attached = true;
     if (firstAttach) {
-      renderFrame(System.nanoTime());
+      frames.runNow(System.nanoTime());
     } else {
       requestFrame();
     }
@@ -893,23 +909,7 @@ public class PeachActivity extends PeachActivityBase {
     if (attached) requestDisplay();
   }
 
-  private void scheduleDisplay(double delay) {
-    displayDelay = delay;
-    if (Looper.myLooper() == Looper.getMainLooper()) applyDisplaySchedule();
-    else runtimeHandler.post(this::applyDisplaySchedule);
-  }
-
-  private void applyDisplaySchedule() {
-    if (!inDisplayCallback && attached) {
-      Choreographer.getInstance().removeFrameCallback(render);
-      postDisplay();
-    }
-  }
-
-  private void postDisplay() {
-    if (attached && !Double.isNaN(displayDelay))
-      Choreographer.getInstance().postFrameCallbackDelayed(render, (long) Math.ceil(displayDelay));
-  }
+  private void scheduleDisplay(double delay) { frames.schedule(delay); }
 
   protected final boolean hasAttachedRuntime() { return attached; }
 
@@ -922,17 +922,6 @@ public class PeachActivity extends PeachActivityBase {
     if (!attached) return;
     reportAccessibilityState(event, enabled);
     requestFrame();
-  }
-
-  private void renderFrame(long time) {
-    if (!attached) return;
-    inDisplayCallback = true;
-    try {
-      frame(time / 1_000_000.0);
-    } finally {
-      inDisplayCallback = false;
-      postDisplay();
-    }
   }
 
   private boolean stepFrameScroll() {
@@ -2427,6 +2416,7 @@ public class PeachActivity extends PeachActivityBase {
     if (network != null) network.close();
     if (battery != null) battery.close();
     if (display != null) display.close();
+    if (windowRate != null) windowRate.close();
     if (share != null) share.close();
     if (purchases != null) purchases.close();
     browser.close();
@@ -2453,7 +2443,7 @@ public class PeachActivity extends PeachActivityBase {
     finishAllHeldScrolls();
     if (attached) detach();
     attached = false;
-    Choreographer.getInstance().removeFrameCallback(render);
+    frames.close();
     runtimeHandler.removeCallbacksAndMessages(null);
     mount.releasePublished();
     super.onDestroy();
@@ -2465,7 +2455,7 @@ public class PeachActivity extends PeachActivityBase {
                              boolean resumed, boolean focused, boolean reducedMotion,
                              boolean highContrast, String cacheDirectory);
   private native void requestDisplay();
-  private native void frame(double time);
+  private native void frame(double time, double refresh);
   private native void trimMemory(boolean full);
   private native void prepareDrawnSurface();
   private native void presentShaders();

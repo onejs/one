@@ -81,6 +81,7 @@ class CoreTextShapeCache {
                const std::function<bool(CoreTextPreparation&)>& next, bool independent = false,
                const std::function<void()>& ownerWork = {});
   void reuse(InlineParagraph& paragraph, uint64_t fontGeneration);
+  void clear();
 
  private:
   struct Entries;

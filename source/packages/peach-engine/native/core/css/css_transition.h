@@ -27,6 +27,7 @@ public:
     if (!filters_.empty()) filters_.erase(slot);
     if (!shadows_.empty()) shadows_.erase(slot);
   }
+  bool cancel(CssHost&, int slot, bool& layout, bool& transform);
   void times(int slot, double time, std::vector<double>&) const;
   void overlaySampled(int slot, double time, peach::css::Records&) const;
   bool active() const { return !slots_.empty() || !transforms_.empty() || !filters_.empty() || !shadows_.empty(); }

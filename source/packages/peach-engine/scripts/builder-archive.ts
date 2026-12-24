@@ -97,7 +97,10 @@ export function builderArchive(
     return bytes
   }
   const download = async () => {
-    if (fleet) return (await read())?.subarray(32)
+    if (fleet) {
+      const fromFleet = (await read())?.subarray(32)
+      if (fromFleet || !pinned) return fromFleet
+    }
     const file = join(homedir(), '.cache/one/prebuilts', pinned + '.tgz')
     mkdirSync(dirname(file), { recursive: true })
     await downloadVerifiedFile({

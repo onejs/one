@@ -2290,16 +2290,51 @@ FT_Face SkFontScanner_FreeType::openFace(SkStreamAsset* stream, int ttcIndex,
     return face;
 }
 
+static bool is_single_woff2(SkStreamAsset* stream) {
+    const auto* bytes = static_cast<const char*>(stream->getMemoryBase());
+    return bytes && stream->getLength() >= 8 &&
+           !std::memcmp(bytes, "wOF2", 4) &&
+           std::memcmp(bytes + 4, "ttcf", 4);
+}
+
+static sk_sp<SkData> extract_decoded_woff2(FT_Face face, SkStreamAsset* stream) {
+    if (!face || face->num_faces != 1 || !is_single_woff2(stream)) {
+        return nullptr;
+    }
+    FT_ULong length = 0;
+    constexpr size_t kMaxDecodedFontBytes = 8 * 1024 * 1024;
+    if (!FT_Load_Sfnt_Table(face, 0, 0, nullptr, &length) &&
+        length > 0 && length <= kMaxDecodedFontBytes) {
+        auto data = SkData::MakeUninitialized(length);
+        if (!FT_Load_Sfnt_Table(face, 0, 0,
+                                static_cast<FT_Byte*>(data->writable_data()), &length)) {
+            return data;
+        }
+    }
+    return nullptr;
+}
+
 bool SkFontScanner_FreeType::scanFile(SkStreamAsset* stream, int* numFaces) const {
+    return this->scanFile(stream, numFaces, nullptr);
+}
+
+bool SkFontScanner_FreeType::scanFile(SkStreamAsset* stream,
+                                      int* numFaces,
+                                      sk_sp<SkData>* decodedFont) const {
     SkAutoMutexExclusive libraryLock(fLibraryMutex);
 
+    const bool decodeWoff2 = decodedFont && is_single_woff2(stream);
     FT_StreamRec streamRec;
-    SkUniqueFTFace face(this->openFace(stream, -1, &streamRec));
+    // ttcIndex 0 populates the SFNT stream so WOFF2 is decompressed once across all instances.
+    SkUniqueFTFace face(this->openFace(stream, decodeWoff2 ? 0 : -1, &streamRec));
     if (!face) {
         return false;
     }
     if (numFaces) {
         *numFaces = face->num_faces;
+    }
+    if (decodeWoff2) {
+        *decodedFont = extract_decoded_woff2(face.get(), stream);
     }
     return true;
 }
@@ -2491,20 +2526,8 @@ bool SkFontScanner_FreeType::scanInstance(SkStreamAsset* stream, int faceIndex, 
     }
 
     // reuse freetype's decoded sfnt across variation faces; the public stream keeps the woff2.
-    const auto* bytes = static_cast<const char*>(stream->getMemoryBase());
-    if (decodedFont && faceIndex == 0 && instanceIndex == 0 && face->num_faces == 1 &&
-        bytes && stream->getLength() >= 8 && !std::memcmp(bytes, "wOF2", 4) &&
-        std::memcmp(bytes + 4, "ttcf", 4)) {
-        FT_ULong length = 0;
-        constexpr size_t kMaxDecodedFontBytes = 4 * 1024 * 1024;
-        if (!FT_Load_Sfnt_Table(face.get(), 0, 0, nullptr, &length) &&
-            length > 0 && length <= kMaxDecodedFontBytes) {
-            auto data = SkData::MakeUninitialized(length);
-            if (!FT_Load_Sfnt_Table(face.get(), 0, 0,
-                                    static_cast<FT_Byte*>(data->writable_data()), &length)) {
-                *decodedFont = std::move(data);
-            }
-        }
+    if (decodedFont && faceIndex == 0 && instanceIndex == 0) {
+        *decodedFont = extract_decoded_woff2(face.get(), stream);
     }
 
     return true;

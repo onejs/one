@@ -151,12 +151,17 @@ public:
   void hover(Node target);
   void active(Node target);
   void focus(Node target, bool visible);
+  void clearInteractionInSubtree(Slot root);
 
   bool addSheet(uint32_t id, int32_t position, std::span<const uint8_t> bytes,
                 CascadeOrigin origin = CascadeOrigin::Author, bool completeRules = false);
+  bool addSheet(uint32_t id, int32_t position, std::unique_ptr<SheetChunk> loaded,
+                CascadeOrigin origin = CascadeOrigin::Author, bool completeRules = false);
   bool moveSheet(uint32_t id, int32_t position);
   bool replaceSheet(uint32_t id, std::span<const uint8_t> bytes);
+  bool replaceSheet(uint32_t id, std::unique_ptr<SheetChunk> loaded);
   bool appendSheet(uint32_t id, std::span<const uint8_t> bytes);
+  bool appendSheet(uint32_t id, std::unique_ptr<SheetChunk> loaded);
   bool removeSheet(uint32_t id);
   bool enableSheet(uint32_t id, bool enabled);
   void flushSheets();

@@ -286,6 +286,20 @@ struct AbsoluteInputs {
   bool operator==(const AbsoluteInputs&) const = default;
 };
 
+struct BlockChildInputs {
+  double cbWidth, cbHeight, available;
+  bool rtl;
+  bool needsFirstBaseline, needsLastBaseline;
+};
+
+struct BlockChildResult {
+  double width, height;
+  double topPositive, topNegative;
+  double bottomPositive, bottomNegative;
+  bool through;
+  double baseline, firstBaseline;
+};
+
 class Tree {
  public:
   virtual ~Tree() = default;
@@ -319,6 +333,8 @@ class Tree {
   virtual InlineEngine* inlineEngine() = 0;
   virtual bool absolutePlacementRetained(int32_t node, const AbsoluteInputs&) = 0;
   virtual void rememberAbsolutePlacement(int32_t node, const AbsoluteInputs&) = 0;
+  virtual bool blockChildRetained(int32_t, const BlockChildInputs&, BlockChildResult&) { return false; }
+  virtual void rememberBlockChild(int32_t, const BlockChildInputs&, const BlockChildResult&) {}
   virtual void positionedAnchor(int32_t slot, InlinePoint offset, bool right) = 0;
   // an inline box's border box on each line, relative to its own origin
   virtual void fragments(int32_t node, std::vector<InlineRect> rects, uint64_t inkRevision) = 0;

@@ -529,6 +529,35 @@ void CssTransitions::times(int slot, double time, std::vector<double>& result) c
   if (const auto at = shadows_.find(slot); at != shadows_.end()) append(at->second.window);
 }
 
+bool CssTransitions::cancel(CssHost& host, int slot, bool& layout, bool& transform) {
+  Records records;
+  if (const auto it = slots_.find(slot); it != slots_.end()) {
+    for (const auto& tween : it->second)
+      records.insert(records.end(), tween.settled.begin(), tween.settled.end());
+    slots_.erase(it);
+    if (!records.empty()) host.apply(slot, records, layout, transform);
+  }
+  const bool hadTransform = !transforms_.empty() && transforms_.erase(slot) > 0;
+  if (const auto it = filters_.find(slot); it != filters_.end()) {
+    records.clear();
+    for (size_t index = 0; index < it->second.size(); ++index) {
+      const auto& group = it->second[index];
+      if (!group) continue;
+      if (group->discrete) appendFilter(records, kCssFilters[index].first, group->target);
+      else records.push_back({kCssFilters[index].first, PEACH_STYLE_NUMBER, {1.0, 1.0, 0, 0}});
+    }
+    filters_.erase(it);
+    if (!records.empty()) host.apply(slot, records, layout, transform);
+  }
+  if (const auto it = shadows_.find(slot); it != shadows_.end()) {
+    records.clear();
+    appendShadows(records, it->second.target);
+    shadows_.erase(it);
+    host.apply(slot, records, layout, transform);
+  }
+  return hadTransform;
+}
+
 bool CssTransitions::advance(CssHost& host, double time, std::vector<int>& transformSlots) {
   bool layout = false, transform = false;
   Records records;

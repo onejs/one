@@ -889,6 +889,9 @@ class Paragraphs final : public Engine {
     singleRuns_ = {};
     runFonts_.reset();
     runFontGeneration_ = 0;
+#if defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS)
+    shapes_.clear();
+#endif
   }
 
   std::string_view textRun(int32_t node) {

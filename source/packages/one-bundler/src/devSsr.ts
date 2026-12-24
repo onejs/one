@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, watch, type FSWatcher } from 'node:fs'
+import { watch, type FSWatcher } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -9,6 +9,7 @@ import { createBunPlugin } from './bun'
 import { createDevSsrBuild } from './devSsrBuild'
 import { environmentAliases } from './environmentAliases'
 import { environmentGuard } from './environmentGuard'
+import { createFileChanges, createTreeChanges } from './fileChanges'
 import { imageData } from './imageData'
 import { importMetaGlob } from './importMetaGlob'
 import { loaderClient } from './loaderClient'
@@ -113,11 +114,14 @@ export async function createDevSsr(options: {
   }
   const setup = options.oneOptions.setupFile
   const serverSetup = typeof setup === 'string' ? setup : setup?.server
+  // a file stays watched once imported. an edit to its importer takes it out of
+  // the graph until the next build, and it can be edited before then
   const watchedFiles = new Map<string, Set<string>>()
   const watchedDirectories = new Set<string>()
   // keep subscriptions through invalidation because restarting the macOS stream can drop queued events
   const watchers = new Map<string, FSWatcher>()
   let watching = false
+  const contents = createFileChanges()
   function isRoutePath(path: string) {
     const offset = relative(appDir, path)
     return offset !== '..' && !offset.startsWith(`..${sep}`) && !isAbsolute(offset)
@@ -134,20 +138,9 @@ export async function createDevSsr(options: {
       const directory = dirname(path)
       let files = watchedFiles.get(directory)
       if (!files) watchedFiles.set(directory, (files = new Set()))
+      if (!files.has(path)) contents.remember(path)
       files.add(path)
       if (watching) watchDirectory(directory)
-    },
-    onDependencyRemoved(path, isDirectory) {
-      if (isDirectory) {
-        watchedDirectories.delete(path)
-        return
-      }
-      const directory = dirname(path)
-      const files = watchedFiles.get(directory)
-      if (!files) return
-      files.delete(path)
-      if (files.size) return
-      watchedFiles.delete(directory)
     },
   })
   const discoverRoutes = createRouteDiscovery({
@@ -369,19 +362,8 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
       for (const file of files) graph.record(typedRoutesId, file)
     },
   })
-  function update(changed: readonly string[] | undefined, routeFilesChanged: boolean) {
-    let relevant = routeFilesChanged || !changed
-    const affected = new Set<string>()
-    if (changed) {
-      for (const path of changed) {
-        const invalidated = graph.invalidate(path)
-        if (invalidated.size > 1 || isRoutePath(path)) relevant = true
-        for (const id of invalidated) affected.add(id)
-      }
-    } else {
-      for (const id of graph.invalidateAll()) affected.add(id)
-    }
-    if (!relevant) return
+  function update(changed: readonly string[], routeFilesChanged: boolean) {
+    const affected = new Set(changed.flatMap((path) => [...graph.invalidate(path)]))
     if (routeFilesChanged) current = discover()
     else current.invalidate(affected)
     const refetch: string[] = []
@@ -402,59 +384,68 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
     }
     options.onUpdate?.(affected, { refetch, reload, routeFilesChanged })
   }
-  // a watched directory's dependents read the entries it lists; macOS also
-  // reports metadata-only events on it, which must not invalidate them.
-  const directoryListings = new Map<string, string>()
-  const listing = (directory: string) =>
-    existsSync(directory) ? readdirSync(directory).sort().join('\0') : ''
-  function listingChanged(directory: string) {
-    const next = listing(directory)
-    if (next === directoryListings.get(directory)) return false
-    directoryListings.set(directory, next)
-    return true
-  }
   function watchDirectory(directory: string) {
     if (watchers.has(directory)) return
-    if (watchedDirectories.has(directory))
-      directoryListings.set(directory, listing(directory))
+    if (watchedDirectories.has(directory)) contents.remember(directory)
     watchers.set(
       directory,
       watch(directory, (event, filename) => {
-        const files = watchedFiles.get(directory)
-        const changed: string[] =
-          watchedDirectories.has(directory) && listingChanged(directory)
-            ? [directory]
-            : []
-        if (!filename) return update([...changed, ...(files ?? [])], false)
-        const file = resolve(directory, filename.toString())
-        typedRoutes.changed(file, event === 'rename')
-        if (files?.has(file)) changed.push(file)
+        if (filename)
+          typedRoutes.changed(resolve(directory, filename.toString()), event === 'rename')
+        const changed = contents.in(
+          directory,
+          filename?.toString() ?? null,
+          watchedFiles.get(directory) ?? new Set(),
+        )
+        if (watchedDirectories.has(directory) && contents.changed(directory))
+          changed.push(directory)
         if (changed.length) update(changed, false)
       }),
     )
   }
+  // macOS can lose an edit's event altogether, so a request looks for itself
+  let checkedAt = 0
+  function findLostChanges() {
+    if (!watching || Date.now() - checkedAt < 1000) return
+    const changed = [
+      ...[...watchedFiles.values()].flatMap((files) => [...files]),
+      ...watchedDirectories,
+    ].filter(contents.changed)
+    checkedAt = Date.now()
+    if (changed.length) update(changed, false)
+    onRouteEvent(null)
+  }
   let routeChanges = Promise.resolve()
-  const routeWatcher =
+  const routeFileChanges =
     options.watch === false
       ? undefined
-      : watch(appDir, { recursive: true }, (event, filename) => {
-          const path = filename ? resolve(appDir, filename.toString()) : undefined
-          if (
-            path &&
-            (path === typedRoutes.output || !options.projectRoutes.watches(path))
-          )
-            return
-          routeChanges = routeChanges
-            .then(async () => {
-              if (!watching) return
-              const reloaded = await options.projectRoutes.reload(path)
-              const rediscover = reloaded || !path || event === 'rename'
-              if (rediscover) typedRoutes.schedule()
-              else if (/\.[cm]?[jt]sx?$/.test(path)) typedRoutes.schedule(path)
-              update(path ? [path] : undefined, rediscover)
-            })
-            .catch((error: unknown) => console.error('[one] route update failed', error))
-        })
+      : createTreeChanges(
+          appDir,
+          (path) => path !== typedRoutes.output && options.projectRoutes.watches(path),
+        )
+  function onRouteEvent(filename: string | null) {
+    const changes = routeFileChanges?.(filename)
+    if (!changes) return
+    const { paths, relisted } = changes
+    routeChanges = routeChanges
+      .then(async () => {
+        if (!watching) return
+        let rediscover = relisted
+        for (const path of paths)
+          if (await options.projectRoutes.reload(path)) rediscover = true
+        if (rediscover) typedRoutes.schedule()
+        else
+          for (const path of paths)
+            if (/\.[cm]?[jt]sx?$/.test(path)) typedRoutes.schedule(path)
+        update(paths, rediscover)
+      })
+      .catch((error: unknown) => console.error('[one] route update failed', error))
+  }
+  const routeWatcher = routeFileChanges
+    ? watch(appDir, { recursive: true }, (_event, filename) =>
+        onRouteEvent(filename?.toString() ?? null),
+      )
+    : undefined
   if (routeWatcher) {
     watching = true
     for (const directory of watchedFiles.keys()) watchDirectory(directory)
@@ -471,6 +462,7 @@ export const modules={pages:{${imports(renderPaths)}},api:{${imports(apiPaths)}}
     ) {
       const response = await options.request?.(request)
       if (response) return response
+      findLostChanges()
       await routeChanges
       const readHtml =
         current.hasSpaDocuments && client

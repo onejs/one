@@ -2417,12 +2417,13 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
                 canvas->clipRect(rect.makeOutset(outset, outset), SkClipOp::kIntersect, false);
                 blendClipped = true;
             }
+            const bool recording = (walk.flags & kWalkRecording) != 0;
             const bool isMatrixSlot = slot < static_cast<int>(slotBackdropMatrix.size()) &&
-                                      slotBackdropMatrix[slot] && !(walk.flags & kWalkRecording);
-            if (isMatrixSlot) {
+                                      slotBackdropMatrix[slot] && !recording;
+            if (isMatrixSlot || (!recording && peach_style_store::backdropRecord(slot).plus)) {
                 blendInked = openBackdropInkLayer(canvas, slotBlender(slot),
                                                   (bounded & 1) ? &rect : nullptr, blendInk);
-                if (!blendInked && (bounded & 1)) {
+                if (!blendInked && isMatrixSlot && (bounded & 1)) {
                     SkIRect need;
                     if (auto backdrop = glassPrograms.captureMatrixBackdrop(canvas, rect, need)) {
                         auto deviceInk = SkShaders::Blend(sk_ref_sp(slotBlender(slot)),

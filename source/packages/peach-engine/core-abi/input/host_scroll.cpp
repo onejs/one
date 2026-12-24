@@ -325,27 +325,58 @@ void includeContentChild(peach_core* core, int child, ScrollExtent& extent, bool
 
 ScrollExtent cssContentSize(peach_core* core, int slot, bool containsAbsolute,
                             double padX, double padY, bool clipped, double scrollWidth) {
+  const bool cacheable = padX == 0 && padY == 0 && scrollWidth < 0 &&
+      size_t(slot) < core->active->cssContentExtents.size();
+  const auto* slotInts = core->table->integers(slot);
+  const auto* slotDoubles = core->table->doubles(slot);
+  const uint8_t key = uint8_t((containsAbsolute ? 1u : 0u) | (clipped ? 2u : 0u) |
+      (!core->active->cssPositionNodes.empty() ? 4u : 0u));
+  if (cacheable) {
+    const auto& cached = core->active->cssContentExtents[size_t(slot)];
+    if (cached.tag == slotInts[kTag] && cached.boundsGen == slotDoubles[kBoundsGen] &&
+        cached.subGen == slotDoubles[kSubGen] && cached.key == key)
+      return {cached.left, cached.top, cached.right, cached.bottom};
+  }
   ScrollExtent extent = clipped ? emptyExtent : ScrollExtent{};
-  const int first = core->table->integers(slot)[kFirstChild];
-  size_t count = 0;
-  for (int child = first; child >= 0 && count < parallelContentChildren;
-       child = core->table->integers(child)[kNextSibling])
-    ++count;
-  if (count < parallelContentChildren) {
+  const int first = slotInts[kFirstChild];
+  const auto& extentCache = core->active->cssContentExtents;
+  size_t misses = 0;
+  for (int child = first; child >= 0 && misses < 16;
+       child = core->table->integers(child)[kNextSibling]) {
+    const auto* ci = core->table->integers(child);
+    if (ci[kFirstChild] < 0) continue;
+    const auto* cd = core->table->doubles(child);
+    if (size_t(child) >= extentCache.size() ||
+        extentCache[size_t(child)].tag != ci[kTag] ||
+        extentCache[size_t(child)].boundsGen != cd[kBoundsGen] ||
+        extentCache[size_t(child)].subGen != cd[kSubGen])
+      ++misses;
+  }
+  if (misses < 16) {
     for (int child = first; child >= 0; child = core->table->integers(child)[kNextSibling])
       includeContentChild(core, child, extent, containsAbsolute, padX, padY, clipped, scrollWidth);
-    return extent;
+  } else {
+    std::vector<int> children;
+    for (int child = first; child >= 0; child = core->table->integers(child)[kNextSibling])
+      children.push_back(child);
+    if (children.size() < parallelContentChildren) {
+      for (int child : children)
+        includeContentChild(core, child, extent, containsAbsolute, padX, padY, clipped, scrollWidth);
+    } else {
+      // min and max reduce to the same extent in any order.
+      std::vector<ScrollExtent> parts(children.size(), emptyExtent);
+      peach_jobs::parallel_for(children.size(), 16, [&](size_t begin, size_t end) {
+        for (size_t index = begin; index < end; ++index)
+          includeContentChild(core, children[index], parts[index], containsAbsolute, padX, padY, clipped, scrollWidth);
+      });
+      for (const auto& part : parts) extent.include(part.left, part.top, part.right, part.bottom);
+    }
   }
-  std::vector<int> children;
-  for (int child = first; child >= 0; child = core->table->integers(child)[kNextSibling])
-    children.push_back(child);
-  // min and max reduce to the same extent in any order.
-  std::vector<ScrollExtent> parts(children.size(), emptyExtent);
-  peach_jobs::parallel_for(children.size(), 16, [&](size_t begin, size_t end) {
-    for (size_t index = begin; index < end; ++index)
-      includeContentChild(core, children[index], parts[index], containsAbsolute, padX, padY, clipped, scrollWidth);
-  });
-  for (const auto& part : parts) extent.include(part.left, part.top, part.right, part.bottom);
+  if (cacheable) {
+    core->active->cssContentExtents[size_t(slot)] = {
+        extent.left, extent.top, extent.right, extent.bottom,
+        slotDoubles[kBoundsGen], slotDoubles[kSubGen], slotInts[kTag], key};
+  }
   return extent;
 }
 }
@@ -364,6 +395,9 @@ std::pair<double, double> scrollableOverflowEnd(peach_core* core, int slot) {
     return {scrollContentExtent(core, slot, true) - border[1],
             scrollContentExtent(core, slot, false) - border[2]};
   }
+  const size_t cap = static_cast<size_t>(core->table->capacity());
+  if (core->active->cssContentExtents.size() < cap)
+    core->active->cssContentExtents.resize(cap);
   const auto content = cssContentSize(core, slot, cssAbsoluteContainingBlock(slot, cssPosition(core, slot)));
   return {content.right, content.bottom};
 }
@@ -443,6 +477,9 @@ static void scrollLayoutChanged(peach_core* core, CssScroll& state, bool demand,
   peach_layout::cssTrailingPadding(slot, padding);
   double insets[4]{};
   peach_layout::contentInsets(slot, insets, nullptr);
+  const size_t cap = static_cast<size_t>(core->table->capacity());
+  if (core->active->cssContentExtents.size() < cap)
+    core->active->cssContentExtents.resize(cap);
   const auto content = cssContentSize(core, slot,
       cssAbsoluteContainingBlock(slot, cssPosition(core, slot)), padding[0], padding[1], false,
       std::max(0.0, d[kWidth] - insets[1] - insets[3]));

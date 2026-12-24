@@ -60,7 +60,8 @@ export type DomListen = {
   bubble: number
 }
 
-// peach_dom_route_step: a node handle, the step and a reserved word
+// peach_dom_route_step: a node handle, the step, and on a boundary step the
+// enter and leave types no listener hears at the node
 export const DOM_ROUTE_STEP_BYTES = 16
 
 export function domListenRecord(listen: DomListen) {

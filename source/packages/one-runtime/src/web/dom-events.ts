@@ -44,7 +44,10 @@ export function addListener(
   if (init.signal?.aborted) return
   const capture = !!init.capture
   let list = listeners.get(target)
-  if (!list) listeners.set(target, (list = []))
+  if (!list) {
+    hasAnyListeners = true
+    listeners.set(target, (list = []))
+  }
   if (
     list.some((l) => l.type === type && l.callback === callback && l.capture === capture)
   )
@@ -91,7 +94,10 @@ function removeListener(target: object, listener: Listener) {
   listener.changed?.()
 }
 
+let hasAnyListeners = false
+
 export function hasListener(target: object, type?: string) {
+  if (!hasAnyListeners) return false
   const own = listeners.get(target)
   return type === undefined
     ? !!own?.length
@@ -100,11 +106,13 @@ export function hasListener(target: object, type?: string) {
 
 // whether a listener for the type can prevent its default
 export function hasBlockingListener(target: object, type: string) {
+  if (!hasAnyListeners) return false
   return !!listeners.get(target)?.some((l) => l.type === type && !l.passive)
 }
 
 // whether anything on the target listens for one of the types
 export function listensFor(target: object, types: ReadonlySet<string>) {
+  if (!hasAnyListeners) return false
   return !!listeners.get(target)?.some((l) => types.has(l.type))
 }
 

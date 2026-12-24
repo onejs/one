@@ -82,7 +82,8 @@ typedef enum peach_dom_step {
 typedef struct peach_dom_route_step {
   peach_node node;
   uint32_t step;
-  uint32_t reserved;
+  // a boundary step: the enter and leave types no listener hears at the node
+  uint32_t unheard;
 } peach_dom_route_step;
 
 enum {

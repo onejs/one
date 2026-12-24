@@ -15,6 +15,7 @@
 #import "PeachNavigation.h"
 #import "PeachTableList.h"
 #include <array>
+#include <malloc/malloc.h>
 #include <os/log.h>
 #include <memory>
 #if PEACH_NATIVE_WEBGPU
@@ -2527,7 +2528,9 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
   if (_embedded) bun_embed_collect_idle();
 }
 - (void)collectRetiredHeap {
+  if (_core) peach_core_impl::painterPurgeTextCaches(_core);
   if (_embedded) bun_embed_collect_full();
+  malloc_zone_pressure_relief(nullptr, 0);
 }
 
 - (void)memoryWarning {
@@ -2536,7 +2539,6 @@ static void PeachConsoleLog(os_log_type_t type, const char* message) {
     PeachJSC* owner = weakSelf;
     if (!owner || !owner->_core) return;
     if (owner->_context) [owner invoke:"peachMemoryWarning" count:0 args:nullptr];
-    peach_core_impl::painterPurgeTextCaches(owner->_core);
     [owner collectRetiredHeap];
   });
 }

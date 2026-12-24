@@ -83,6 +83,9 @@ class Loop {
   double fixedNowMs = 0;
   double fixedStartMs = 0;
   double lastDisplayMs = NAN;
+  // NaN while a frame is under way
+  double lastFrameEndMs = NAN;
+  bool turnDue = false;
   // the display link's own refresh period when the host reports one
   double displayIntervalMs = NAN;
 #if !PEACH_HOST_NO_JS
@@ -118,6 +121,8 @@ void armIdleCallbacks(Loop*, uint32_t, double) {}
 void installClock(Loop*) {}
 void advance(Loop*, double) {}
 void appTurn(Loop*, double, bool) {}
+bool rendering(Loop*) { return false; }
+void resumeRender(Loop*) {}
 #else
 // the fixed clock.s Date.now at its start
 constexpr double kFixedEpochMs = 1768210860000.0;  // 2026-01-12T09:41:00Z
@@ -614,6 +619,11 @@ void appTurn(Loop* loop, double timeMs, bool delivered) {
   loop->appPhase = AppPhase::Idle;
   runtimeTurn(loop);
 }
+
+bool rendering(Loop* loop) { return loop->scheduler && loop->scheduler->continues(); }
+void resumeRender(Loop* loop) {
+  if (loop->scheduler) loop->scheduler->resume();
+}
 #endif
 }  // namespace
 
@@ -661,6 +671,26 @@ bool loopAnimating(Loop* loop) {
   if (loop->reasons.load() || !loop->callbacks.empty()) return true;
   const std::lock_guard lock(loop->frameScheduleMutex);
   return loop->frameDelay == 0;
+}
+
+bool loopNextFrame(Loop* loop, double* nowSec, double* targetSec, double* intervalSec) {
+  const double interval = loop->displayIntervalMs;
+  if (!(interval > 0) || !loopAnimating(loop)) return false;
+  const bool underWay = std::isnan(loop->lastFrameEndMs);
+  // however little time a page leaves, react gets one whole turn after each of its frames
+  if (!underWay && std::exchange(loop->turnDue, false)) return false;
+  const double now = loop->host.displayNowMs();
+  // the display gives the next frame at the first refresh after the last one's work
+  const double worked = underWay ? 0 : loop->lastFrameEndMs - loop->lastDisplayMs;
+  double next = loop->lastDisplayMs + std::max(1.0, std::ceil(worked / interval)) * interval;
+  // a late frame still comes within a refresh, or the display gives none
+  const bool late = next <= now && now < next + interval;
+  // new work can enter the frame under way; a render that began before it goes on once it is out
+  if (late || (underWay && rendering(loop))) next = now + 1;
+  *nowSec = now / 1000;
+  *targetSec = next / 1000;
+  *intervalSec = interval / 1000;
+  return true;
 }
 
 void loopRequestFrame(Loop* loop, uint32_t reason) {
@@ -767,6 +797,7 @@ void loopFrame(Loop* loop, double displayTimeMs, double refreshIntervalMs) {
   const uint32_t reasons = loop->reasons.exchange(0);
   // frame N at T in the shared record; native readers in this frame see T
   const double previous = std::exchange(loop->lastDisplayMs, displayTimeMs);
+  loop->lastFrameEndMs = NAN;
   if (std::isfinite(refreshIntervalMs) && refreshIntervalMs > 0)
     loop->displayIntervalMs = refreshIntervalMs;
   const double intervalMs = loop->displayIntervalMs > 0
@@ -812,6 +843,9 @@ void loopFrame(Loop* loop, double displayTimeMs, double refreshIntervalMs) {
   loop->arm(loop->reasons.load() ? 0 : delay);
   // a request racing the idle or deadline decision keeps its immediate frame
   if (loop->reasons.load()) loop->arm();
+  if (loop->host.displayNowMs) loop->lastFrameEndMs = loop->host.displayNowMs();
+  loop->turnDue = true;
+  resumeRender(loop);
 }
 
 }  // namespace peach::host

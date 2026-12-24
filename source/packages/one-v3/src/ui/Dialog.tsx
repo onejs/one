@@ -516,7 +516,12 @@ export function Root({
         const opener = document.activeElement
         openerRef.current =
           opener instanceof HTMLElement && opener !== document.body ? opener : null
+        // a frame the person is not in opens its dialog without taking focus from the
+        // page around it. showModal() focuses by itself, except into an inert dialog
+        const unfocusedFrame = window.parent !== window && !document.hasFocus()
+        if (unfocusedFrame) dialog.inert = true
         show(dialog)
+        if (unfocusedFrame) dialog.inert = false
         const popup = popupRef.current
         const first = popup ? focusTarget(popup) : undefined
         // opened by touch, a field that did not ask for focus stays unfocused, so
@@ -526,7 +531,7 @@ export function Root({
         const initial =
           latest.current.initialFocus === 'popup' || unasked ? popup : (first ?? popup)
         // focus never scrolls: a focused control below a detent would jump the scroller
-        initial?.focus({ preventScroll: true })
+        if (!unfocusedFrame) initial?.focus({ preventScroll: true })
         if (sheet && scroller && popup) {
           layoutSheet(true)
           const detent = latest.current.defaultSnapPoint
