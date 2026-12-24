@@ -34,6 +34,7 @@ extern "C" double peach_host_invoke(const char* name, const double*, int) {
 #include "../mount/stream.h"
 #include "../peach_core_layers.h"
 #include "../peach_core_mount.h"
+#include "../../native/core/accessibility/accessibility_record.h"
 #include "../../native/core/peach_core_scroll.h"
 #include "../../native/composite/layer_tree.h"
 #include "../../native/core/style/cascade/document.h"
@@ -791,6 +792,119 @@ static void contract() {
     check(!visited.contains(footer));
     check(visited.contains(purple));
     peach_core_destroy(cullCore);
+  }
+
+  // a control's name follows the labels for its id and the elements it refers to as they change, move and leave
+  {
+    namespace wire = peach::accessibility::wire;
+    peach_core* namesCore = nullptr;
+    check(peach_core_create(nullptr, &namesCore) == PEACH_OK);
+    peach_surface namesSurface;
+    check(peach_surface_create(namesCore, &device, &namesSurface) == PEACH_OK);
+    struct Element {
+      uint32_t html = 0;
+      std::string name, id, labelFor, labelledBy;
+    };
+    // as web/accessibility-record.ts writes it
+    const auto describe = [&](peach_node node, const Element& element) {
+      constexpr size_t extension = 12, ids = extension + wire::kSemanticBytes / 4;
+      std::vector<uint32_t> words(ids + (element.labelledBy.empty() ? 0 : 2));
+      std::string text;
+      const auto put = [&](size_t at, const std::string& value) {
+        words[at] = uint32_t(words.size() * 4 + text.size());
+        words[at + 1] = uint32_t(value.size());
+        text += value;
+      };
+      words[0] = wire::kExtended | wire::kSemantic;
+      for (const size_t at : {6, 8, 10, 12, 14}) put(at, "");
+      put(4, element.name);
+      put(extension + 4, element.id);
+      words[extension + 19] = element.html << wire::kHtmlLabelShift | (element.labelFor.empty() ? 0 : wire::kHasLabelFor);
+      put(extension + 20, "");
+      put(extension + 28, element.labelFor);
+      if (words.size() > ids) {
+        words[extension + wire::kRelationCounts[PEACH_ACCESSIBILITY_LABELLED_BY]] = 1;
+        put(ids, element.labelledBy);
+      }
+      std::string bytes(reinterpret_cast<const char*>(words.data()), words.size() * 4);
+      bytes += text;
+      check(peach_txn_set_accessibility(txn, node, bytes.data(), bytes.size()) == PEACH_OK);
+    };
+    const auto named = [&](peach_node node) {
+      std::string name(peach_accessibility_label(namesCore, node, nullptr, 0), '\0');
+      peach_accessibility_label(namesCore, node, name.data(), name.size());
+      return name;
+    };
+    const auto add = [&](peach_node parent, const Element& element) {
+      peach_node node;
+      check(peach_txn_create(txn, PEACH_NODE_BOX, &node) == PEACH_OK);
+      if (parent) check(peach_txn_insert(txn, parent, node, 0) == PEACH_OK);
+      describe(node, element);
+      return node;
+    };
+    const auto commit = [&](auto&& change) {
+      check(peach_txn_begin(namesCore, namesSurface, &txn) == PEACH_OK);
+      change();
+      check(peach_txn_commit(txn) == PEACH_OK);
+    };
+    constexpr uint32_t kLabel = PEACH_ACCESSIBILITY_HTML_LABEL, kField = PEACH_ACCESSIBILITY_HTML_LABELABLE;
+    peach_node page, first, last, field, related, target, sameID, around, wrapped;
+    commit([&] {
+      page = add(PEACH_NODE_NONE, {});
+      check(peach_surface_set_root(namesCore, namesSurface, page) == PEACH_OK);
+      first = add(page, {.html = kLabel, .name = "First", .labelFor = "field"});
+      last = add(page, {.html = kLabel, .name = "Last", .labelFor = "field"});
+      field = add(page, {.html = kField, .id = "field"});
+      related = add(page, {.html = kField, .labelledBy = "target"});
+      target = add(page, {.name = "Target", .id = "target"});
+      sameID = add(page, {.name = "Same", .id = "target"});
+      add(page, {.html = kLabel, .name = "Before", .labelFor = "wrapped"});
+      around = add(page, {.html = kLabel, .name = "Around"});
+      wrapped = add(around, {.html = kField, .id = "wrapped"});
+      add(page, {.html = kLabel, .name = "After", .labelFor = "wrapped"});
+    });
+    check(named(field) == "First Last" && named(related) == "Target");
+    check(named(wrapped) == "Before Around After");
+    commit([&] { describe(around, {.html = kLabel, .name = "Round"}); });
+    check(named(wrapped) == "Before Round After");
+    commit([&] { check(peach_txn_insert(txn, page, around, first) == PEACH_OK); });
+    check(named(wrapped) == "Round Before After");
+    commit([&] { check(peach_txn_insert(txn, page, wrapped, 0) == PEACH_OK); });
+    check(named(wrapped) == "Before After");
+    commit([&] { describe(first, {.html = kLabel, .name = "First", .labelFor = "another"}); });
+    check(named(field) == "Last");
+    commit([&] { describe(first, {.html = kLabel, .name = "Second", .labelFor = "field"}); });
+    check(named(field) == "Second Last");
+    commit([&] { check(peach_txn_insert(txn, page, last, first) == PEACH_OK); });
+    check(named(field) == "Last Second");
+    commit([&] { check(peach_txn_remove(txn, last) == PEACH_OK); });
+    check(named(field) == "Second");
+    peach_node other;
+    commit([&] {
+      describe(target, {.name = "Target", .id = "another"});
+      other = add(page, {.html = kField, .labelledBy = "another"});
+    });
+    check(named(related) == "Same" && named(other) == "Target");
+    commit([&] { check(peach_txn_remove(txn, sameID) == PEACH_OK); });
+    check(named(related).empty());
+    commit([&] { add(page, {.name = "New", .id = "target"}); });
+    check(named(related) == "New");
+    // more new ids at once than are looked for one by one
+    std::vector<std::pair<peach_node, std::string>> many;
+    commit([&] {
+      for (int index = 0; index < 12; ++index) {
+        const auto id = "many-" + std::to_string(index), name = "Name " + std::to_string(index);
+        add(page, {.name = name, .id = id});
+        add(page, {.html = kLabel, .name = name, .labelFor = "field-" + id});
+        many.emplace_back(add(page, {.html = kField, .labelledBy = id}), name);
+        many.emplace_back(add(page, {.html = kField, .id = "field-" + id}), name);
+      }
+    });
+    for (const auto& [control, name] : many) check(named(control) == name);
+    commit([&] { describe(target, {.name = "Target"}); });
+    for (const auto& [control, name] : many) check(named(control) == name);
+    check(named(other).empty());
+    peach_core_destroy(namesCore);
   }
 
   // mounted rows must include the focus and both tab neighbors of each kind

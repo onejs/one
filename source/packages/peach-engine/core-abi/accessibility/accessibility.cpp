@@ -33,6 +33,9 @@ class ClosureAccessibilityHost final : public ClosureDomHost<AccessibilityHost> 
     event(core_, value);
     if (core_->services.request_frame) core_->services.request_frame(core_->services.user, core_->active->surface);
   }
+  AccessibilityIndex& index() const override { return core_->active->accessibilityIndex; }
+  uint64_t topologyRevision() const override { return core_->topologyRevision; }
+  uint64_t accessibilityRevision() const override { return core_->accessibilityRevision; }
 };
 
 int resolve(peach_core* core, peach_node node) {
@@ -48,6 +51,7 @@ void peach_core_impl::accessibilityApply(peach_core* core, int slot, const uint8
   auto& rare = core->cold[slot].ensureRare();
   rare.accessibility.assign(bytes, bytes + length);
   ++rare.accessibilityRevision;
+  ++core->accessibilityRevision;
   layersChanged(core, slot);
 }
 extern "C" peach_status peach_txn_set_accessibility(peach_txn* txn, peach_node node, const void* record, size_t len) {

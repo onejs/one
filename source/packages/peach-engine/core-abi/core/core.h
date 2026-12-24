@@ -316,6 +316,7 @@ struct Surface {
   peach::recognizers::Table recognizers;
   peach::input::Responder responder;
   peach_core_impl::Focus focus;
+  peach_core_impl::AccessibilityIndex accessibilityIndex;
   bool hostScroll = false;
   bool hostCssScroll = false;
   std::function<void(peach_node, double, double)> requestScroll;
@@ -347,6 +348,8 @@ struct peach_core {
   peach_host_services services{};
   peach_app_state appState = PEACH_APP_ACTIVE;
   uint64_t topologyRevision = 0;
+  // of every node's accessibility record
+  uint64_t accessibilityRevision = 0;
   std::unique_ptr<peach_core_scene::Table> table;
   peach_core_style::LayoutPool layoutStyles;
   std::vector<peach_core_impl::Cold> cold;
