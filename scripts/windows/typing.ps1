@@ -9,11 +9,23 @@ public static class Mouse {
   [DllImport("user32.dll")] static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(IntPtr c, string t);
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, System.Text.StringBuilder l);
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, Each e, IntPtr l);
+  public static IntPtr Child(IntPtr parent) { var found = IntPtr.Zero; EnumChildWindows(parent, (h, l) => { found = h; return false; }, IntPtr.Zero); return found; }
+  public static Rect Bounds(IntPtr h) { Rect r; GetWindowRect(h, out r); return r; }
+  public static string Text(IntPtr h) { var t = new System.Text.StringBuilder(512); SendMessageW(h, 0x000D, (IntPtr)512, t); return t.ToString(); }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScanW(char c);
+  [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint c, uint t);
+  [DllImport("user32.dll")] static extern void keybd_event(byte v, byte s, uint f, UIntPtr e);
+  public static void Hold(char c, int ms) { var v = (byte)VkKeyScanW(c); var s = (byte)MapVirtualKeyW(v, 0); keybd_event(v, s, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(ms); keybd_event(v, s, 2, UIntPtr.Zero); }
   public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2,0,0,0,UIntPtr.Zero); mouse_event(4,0,0,0,UIntPtr.Zero); }
 }
 '@
 [Mouse]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null
-$line = 'Pack my box with five dozen liquor jugs then type it all again'
+$line = 'pack my box with five dozen liquor jugs then type it all again'
 
 function Find-Field($Title, $Name) {
   $deadline = [DateTime]::UtcNow.AddSeconds(20)
@@ -31,21 +43,33 @@ function Find-Field($Title, $Name) {
 }
 
 function Test-Typing($Title, $Name) {
-  $field = Find-Field $Title $Name
-  $bounds = $field.Current.BoundingRectangle
-  foreach ($pace in 0, 20, 80) {
-    [Mouse]::Click($bounds.X + $bounds.Width / 2, $bounds.Y + $bounds.Height / 2)
+  if ($Name -eq 'Plain') {
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    do { Start-Sleep -Milliseconds 200; $window = [Mouse]::FindWindowW([IntPtr]::Zero, $Title); $box = [Mouse]::Child($window) } while ($box -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
+    if ($box -eq [IntPtr]::Zero) { throw "window $window has no text box" }
+    $edges = [Mouse]::Bounds($box); $x = ($edges.Left + $edges.Right) / 2; $y = ($edges.Top + $edges.Bottom) / 2
+    $read = { [Mouse]::Text($box) }
+  } else {
+    $field = Find-Field $Title $Name
+    $bounds = $field.Current.BoundingRectangle; $x = $bounds.X + $bounds.Width / 2; $y = $bounds.Y + $bounds.Height / 2
+    $read = { $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value }
+  }
+  foreach ($way in 'burst', 'every 80 ms', 'held 40 ms') {
+    [Mouse]::Click($x, $y)
     Start-Sleep -Milliseconds 400
-    [Windows.Forms.SendKeys]::SendWait('^a')
-    Start-Sleep -Milliseconds 100
-    [Windows.Forms.SendKeys]::SendWait('{DEL}')
-    Start-Sleep -Milliseconds 300
-    if ($pace) { foreach ($key in $line.ToCharArray()) { [Windows.Forms.SendKeys]::SendWait([string]$key); Start-Sleep -Milliseconds $pace } }
-    else { [Windows.Forms.SendKeys]::SendWait($line) }
-    Start-Sleep -Milliseconds 1200
-    $shown = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
-    $verdict = if ($shown -ceq $line) { 'KEPT' } else { "LOST $($line.Length - $shown.Length)" }
-    Write-Host ("TYPING {0,-14} {1,3} ms: {2} | {3}" -f $Name, $pace, $verdict, $shown)
+    $before = & $read
+    $expected = $before + $line
+    # end, then type: nothing here depends on an earlier key arriving
+    foreach ($try in 1..3) { [Windows.Forms.SendKeys]::SendWait('{END}'); Start-Sleep -Milliseconds 40 }
+    switch ($way) {
+      'burst' { [Windows.Forms.SendKeys]::SendWait($line) }
+      'every 80 ms' { foreach ($key in $line.ToCharArray()) { [Windows.Forms.SendKeys]::SendWait([string]$key); Start-Sleep -Milliseconds 80 } }
+      'held 40 ms' { foreach ($key in $line.ToCharArray()) { [Mouse]::Hold($key, 40); Start-Sleep -Milliseconds 40 } }
+    }
+    Start-Sleep -Milliseconds 1000
+    $shown = & $read
+    $verdict = if ($shown -ceq $expected) { 'KEPT' } else { "LOST $($expected.Length - $shown.Length) of $($line.Length)" }
+    Write-Host ("TYPING {0,-13} {1,-11} {2} | {3}" -f $Name, $way, $verdict, $shown.Substring([Math]::Min($before.Length, $shown.Length)))
   }
 }
 
