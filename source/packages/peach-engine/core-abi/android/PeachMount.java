@@ -216,6 +216,17 @@ public final class PeachMount {
     }
   }
 
+  // these place their children by their margins alone, so one that keeps its size moves with no layout pass
+  private static boolean placesByMargins(FrameLayout container) {
+    return container instanceof Box || (container != null && container.getClass() == FrameLayout.class);
+  }
+
+  // what these draw follows their size alone
+  private static boolean movesWithoutLayout(View view) {
+    return view instanceof Box || view instanceof PictureView || view instanceof PeachVector
+        || view instanceof PeachText.InlineLabel || view instanceof PeachText.ParagraphLabel;
+  }
+
   static final class ScrollMarker extends FrameLayout {
     ScrollMarker(Context context) { super(context); }
   }
@@ -2574,8 +2585,7 @@ public final class PeachMount {
     } else if (frame == null || frame.width != pixelWidth || frame.height != pixelHeight
         || frame.leftMargin != left || frame.topMargin != top) {
       boolean move = frame != null && frame.width == pixelWidth && frame.height == pixelHeight
-          && view.getClass() == FrameLayout.class
-          && container != null && container.getClass() == FrameLayout.class && view.getParent() == container
+          && movesWithoutLayout(view) && placesByMargins(container) && view.getParent() == container
           && view.isLaidOut() && !view.isLayoutRequested()
           && view.getLeft() == frame.leftMargin && view.getTop() == frame.topMargin
           && view.getWidth() == frame.width && view.getHeight() == frame.height;
@@ -2585,8 +2595,10 @@ public final class PeachMount {
       frame.gravity = Gravity.TOP | Gravity.LEFT;
       frame.leftMargin = left;
       frame.topMargin = top;
-      if (move) view.layout(left, top, left + pixelWidth, top + pixelHeight);
-      else view.setLayoutParams(frame);
+      if (move) {
+        view.offsetLeftAndRight(left - view.getLeft());
+        view.offsetTopAndBottom(top - view.getTop());
+      } else view.setLayoutParams(frame);
       if (parent != null && parent.view instanceof PeachPopup)
         ((PeachPopup) parent.view).scheduleLayout();
     }
@@ -2621,7 +2633,7 @@ public final class PeachMount {
     ViewFeedback viewFeedback = button != null ? systemButton(node, button) : feedback.get(handle);
     if (viewFeedback != null) viewFeedback.apply(view, node.background, background);
     else if (node.background == null) {
-      if (background != Color.TRANSPARENT || view.getClass() != FrameLayout.class || view.getBackground() != null)
+      if (background != Color.TRANSPARENT || view.getBackground() != null)
         view.setBackgroundColor(background);
     } else if (view.getBackground() != node.background) view.setBackground(node.background);
     updateDrawnSurface(node, pixelWidth, pixelHeight, drawn);
