@@ -732,6 +732,14 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   NSMutableDictionary<NSNumber*, PeachSafeAreaScope*>* _safeAreas;
   NSMutableOrderedSet<PeachSafeAreaView*>* _pendingInsets;
   std::unordered_map<peach_node, id<PeachContainer>> _containers;
+  struct ControlChange {
+    NSString* kind;
+    NSData* record;
+    PeachContainerEmit emit;
+    bool due = false;
+  };
+  // what each form control out of sight takes as it comes near
+  std::unordered_map<peach_node, ControlChange> _controlChanges;
   NSHashTable<id<PeachBoundContainerValues>>* _boundValueContainers;
   NSHashTable<PeachSwiftUI*>* _glassControls;
   NSHashTable<PeachReservedRegions*>* _reservedRegions;
@@ -984,6 +992,7 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
     _accessibilityClientAttached = attached;
     _paragraphAccessibilityChanged = YES;
     peach_core_impl::layersSetAccessibilityClient(_core, _surface, attached);
+    [self applyControlChanges:YES];
     _requestFrame();
   }
 }
@@ -1340,6 +1349,9 @@ static inline BOOL PeachHasDictNode(NSDictionary<NSNumber*, id>* dict, peach_nod
   const CGSize proposal = CGSizeMake(
       widthMode == PEACH_MEASURE_UNDEFINED ? CGFLOAT_MAX : width,
       heightMode == PEACH_MEASURE_UNDEFINED || swiftAtMostHeight ? CGFLOAT_MAX : height);
+  // what is measured may be as wide as what it says, which it is still to be told
+  if (const auto change = _controlChanges.find(node); change != _controlChanges.end())
+    change->second.due = change->second.due || widthMode != PEACH_MEASURE_EXACTLY;
   CGSize size;
   if ([container isKindOfClass:PeachTextarea.class]) {
     size = [static_cast<PeachTextarea*>(container) sizeThatFits:proposal
@@ -1983,8 +1995,61 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
   }
 }
 
+// every control of a long form stays mounted, for the state a person leaves in it. one out of sight
+// takes the last of its changes as it comes near, so a change of the form costs what shows of it
 - (void)container:(peach_node)node surface:(peach_surface)surface
              kind:(NSString*)kind record:(NSData*)record emit:(PeachContainerEmit)emit {
+  id<PeachContainer> container = PeachFindNodeObject(_containers, node);
+  if ([container respondsToSelector:@selector(canWaitFor:record:)] && [self controlOutOfSight:node] &&
+      [container canWaitFor:kind record:record]) {
+    _controlChanges.insert_or_assign(node, ControlChange{kind, record, [emit copy]});
+    return;
+  }
+  _controlChanges.erase(node);
+  [self configureContainer:node surface:surface kind:kind record:record emit:emit];
+}
+
+// whether a control is farther outside a scroller's window than a quarter of that window
+- (BOOL)controlOutOfSight:(peach_node)node {
+  UIView* view = _mounted[node].view;
+  if (_accessibilityClientAttached || !view.window) return NO;
+  CGRect extent = view.bounds;
+  for (UIView* parent = view.superview; parent; view = parent, parent = parent.superview) {
+    // what is turned or moving may show anywhere
+    if (!CATransform3DIsIdentity(view.layer.transform) || view.layer.animationKeys.count) return NO;
+    extent = [parent convertRect:extent fromView:view];
+    if (![parent isKindOfClass:UIScrollView.class]) continue;
+    // only the page's own scrollers say when they scroll
+    if (![parent isKindOfClass:PeachScrollView.class]) return NO;
+    PeachScrollView* scroll = static_cast<PeachScrollView*>(parent);
+    if (!scroll.clipsToBounds || scroll.zoomScale != 1 || scroll.layer.animationKeys.count) return NO;
+    const CGRect window = scroll.bounds;
+    if (!CGRectIntersectsRect(extent, CGRectInset(window, -CGRectGetWidth(window) / 4, -CGRectGetHeight(window) / 4)))
+      return YES;
+  }
+  return NO;
+}
+
+- (void)applyControlChange:(peach_node)node {
+  auto change = _controlChanges.extract(node);
+  if (change.empty()) return;
+  const ControlChange& last = change.mapped();
+  [self configureContainer:node surface:_surface kind:last.kind record:last.record emit:last.emit];
+  // the record's colors are those of its commit, and the page's may have changed since
+  _cssControlsConfigured = YES;
+  _requestFrame();
+}
+
+- (void)applyControlChanges:(BOOL)all {
+  if (_updating || _controlChanges.empty()) return;
+  std::vector<peach_node> nodes;
+  for (const auto& [node, change] : _controlChanges)
+    if (all || change.due || ![self controlOutOfSight:node]) nodes.push_back(node);
+  for (const peach_node node : nodes) [self applyControlChange:node];
+}
+
+- (void)configureContainer:(peach_node)node surface:(peach_surface)surface
+                      kind:(NSString*)kind record:(NSData*)record emit:(PeachContainerEmit)emit {
   if ([kind isEqualToString:@"contextMenuInteraction"]) {
     auto interaction = peach_container::readContextMenu({static_cast<const uint8_t*>(record.bytes), record.length});
     if (!interaction || !interaction->triggerNode)
@@ -2098,7 +2163,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
         if (!owner) return;
         owner->_dirtyAttachments.insert(node);
         owner->_requestFrame();
-      }];
+      } catchUp:^{ [weakSelf applyControlChange:node]; }];
   }
 #if !PEACH_PLAIN_IOS
   if (!container && [kind isEqualToString:@"inputAccessory"])
@@ -2246,6 +2311,7 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
 }
 
 - (void)containerCommand:(peach_node)node name:(NSString*)name payload:(NSDictionary*)payload {
+  [self applyControlChange:node];
   id<PeachContainer> container = PeachFindNodeObject(_containers, node);
   if (![container respondsToSelector:@selector(command:payload:)])
     [NSException raise:NSInvalidArgumentException format:@"no native container for command %@", name];
@@ -3432,6 +3498,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
         PeachMount* mount = weakMount;
         [mount markBackdropDirtyInView:view];
         [mount materializeApproachingRowsInScroll:view];
+        [mount applyControlChanges:NO];
       };
       scroll.onInsetsChanged = self.onScrollInsetsChanged;
     }
@@ -3512,6 +3579,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     };
     cssScroll.onScrollBackdrop = ^{
       [weakMount markBackdropDirtyInView:weakCssScroll];
+      [weakMount applyControlChanges:NO];
     };
     entry.cssScroll = cssScroll;
     _viewsMutated = YES;
@@ -4060,6 +4128,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     } else {
       [container detach];
       _containers.erase(node);
+      _controlChanges.erase(node);
       peach_core_impl::layersSetPlatformFact(_core, node, peach_core_impl::LayerPlatformFact::placement, false);
       [_cssColoredControls removeObject:key];
       [_cssTextControls removeObject:key];
@@ -4545,6 +4614,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   }
   _keyboardMotion = motion;
   _nestedKeyboardMotion = nil;
+  [self applyControlChanges:NO];
   return status;
 }
 

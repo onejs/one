@@ -102,6 +102,8 @@ static BOOL hasRegisteredAppMenu;
   NSArray* explicitElements = super.accessibilityElements;
   if (explicitElements) return explicitElements;
   PeachMount* mount = self.runtime.mount;
+  // whoever reads the page's elements reads those out of sight too
+  [mount applyControlChanges:YES];
   NSArray* elements = mount.rootView == self ? [mount mountedAccessibilityElements] : nil;
   return elements ?: PeachAccessibilityChildren(self);
 }
