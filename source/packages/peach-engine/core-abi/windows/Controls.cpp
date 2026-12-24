@@ -52,6 +52,11 @@ void Controls::installFocusNavigation(const ChildSiteLink& link) {
 Controls::Element Controls::create(peach_node node, Control& control) {
   if (control.kind == L"text") {
     TextBox text;
+    text.PreviewKeyDown([](const auto&, const xamlInput::KeyRoutedEventArgs& args) { trace("field-key", unsigned(args.Key())); });
+    text.CharacterReceived([](const auto&, const xamlInput::CharacterReceivedRoutedEventArgs& args) { trace("field-char", unsigned(args.Character())); });
+    text.TextChanging([](const TextBox& sender, const auto&) { trace("field-text", unsigned(sender.Text().size())); });
+    text.GotFocus([](const auto&, const auto&) { trace("field-focus", 1); });
+    text.LostFocus([](const auto&, const auto&) { trace("field-focus", 0); });
     text.TextChanging([this, node](const TextBox& sender, const auto&) { textChanged(node, sender.Text()); });
     text.TextCompositionStarted([this, node](const auto&, const auto&) {
       const auto found = controls_.find(node);
@@ -232,6 +237,7 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
   if (const auto found = controls_.find(node); found != controls_.end() && found->second.kind != kind)
     remove(node);
   auto [it, created] = controls_.try_emplace(node);
+  trace("configure", unsigned(node));
   auto& control = it->second;
   if (created) {
     control.kind = kind;
@@ -248,7 +254,8 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
         send(node, "size", event);
       });
     }
-    if (kind == L"menu") {
+    static const bool inlineText = enabled(L"ONE_TEXT_INLINE");
+    if (kind == L"menu" || (inlineText && kind == L"text")) {
       // the menu flyout needs a window-sized xaml root.
       menuLayer_.Children().Append(control.slot);
     } else {
@@ -368,7 +375,7 @@ void Controls::remove(peach_node node) {
   if (found == controls_.end()) return;
   auto control = std::move(found->second);
   controls_.erase(found);
-  if (control.kind == L"menu") {
+  if (!control.link) {
     uint32_t index = 0;
     const auto children = menuLayer_.Children();
     if (children.IndexOf(control.slot, index)) children.RemoveAt(index);

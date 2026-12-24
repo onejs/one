@@ -90,15 +90,16 @@ try { Test-Typing 'Plain Window' 'Plain' } catch { $failed = $true; Write-Host "
 if (-not $plain.HasExited) { Stop-Process -Id $plain.Id -Force }
 
 $env:ONE_KEY_TRACE = '1'
-foreach ($filter in '', '1') {
-  $env:ONE_KEY_FILTER = $filter
-  Write-Host "TYPING with ContentPreTranslateMessage: $([bool]$filter)"
-  $log = Join-Path $Output "keys$filter.log"
+foreach ($variant in 'as shipped', 'no window listener', 'field in the main layer') {
+  $env:ONE_NO_ROOT_KEYS = if ($variant -eq 'no window listener') { '1' } else { '' }
+  $env:ONE_TEXT_INLINE = if ($variant -eq 'field in the main layer') { '1' } else { '' }
+  Write-Host "TYPING == $variant"
+  $log = Join-Path $Output "$($variant -replace ' ', '-').log"
   $app = Start-Process (Join-Path $HostDirectory 'one-windows-host.exe') -PassThru -ArgumentList '"Typing App"', '--software', '--app', "`"$Bundle`"" -RedirectStandardError $log -RedirectStandardOutput (Join-Path $Output 'stdout.log')
   foreach ($name in 'Uncontrolled', 'Controlled') { try { Test-Typing 'Typing App' $name } catch { $failed = $true; Write-Host "$name $_" } }
   if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force; $app.WaitForExit() }
   Start-Sleep -Milliseconds 300
-  Get-Content $log | Where-Object { $_ -like 'KEY *' } | ForEach-Object { $part = $_ -split ' '; "$($part[1]) $($part[2]) $($part[4..9] -join ' ')" } | Group-Object | ForEach-Object { Write-Host "TYPING keys $($_.Name): $($_.Count)" }
-  Get-Content $log | Where-Object { $_ -notlike 'KEY *' } | Select-Object -First 5
+  Get-Content $log | Where-Object { $_ -like 'EV *' } | ForEach-Object { ($_ -split ' ')[2] } | Group-Object | ForEach-Object { Write-Host "TYPING steps $($_.Name): $($_.Count)" }
+  Get-Content $log | Where-Object { $_ -notlike 'EV *' } | Select-Object -First 5
 }
 if ($failed) { throw 'a field could not be tested' }
