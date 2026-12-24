@@ -52,11 +52,6 @@ void Controls::installFocusNavigation(const ChildSiteLink& link) {
 Controls::Element Controls::create(peach_node node, Control& control) {
   if (control.kind == L"text") {
     TextBox text;
-    text.PreviewKeyDown([](const auto&, const xamlInput::KeyRoutedEventArgs& args) { trace("field-key", unsigned(args.Key())); });
-    text.CharacterReceived([](const auto&, const xamlInput::CharacterReceivedRoutedEventArgs& args) { trace("field-char", unsigned(args.Character())); });
-    text.TextChanging([](const TextBox& sender, const auto&) { trace("field-text", unsigned(sender.Text().size())); });
-    text.GotFocus([](const auto&, const auto&) { trace("field-focus", 1); });
-    text.LostFocus([](const auto&, const auto&) { trace("field-focus", 0); });
     text.TextChanging([this, node](const TextBox& sender, const auto&) { textChanged(node, sender.Text()); });
     text.TextCompositionStarted([this, node](const auto&, const auto&) {
       const auto found = controls_.find(node);
@@ -237,7 +232,6 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
   if (const auto found = controls_.find(node); found != controls_.end() && found->second.kind != kind)
     remove(node);
   auto [it, created] = controls_.try_emplace(node);
-  trace("configure", unsigned(node));
   auto& control = it->second;
   if (created) {
     control.kind = kind;
@@ -254,8 +248,7 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
         send(node, "size", event);
       });
     }
-    static const bool inlineText = enabled(L"ONE_TEXT_INLINE");
-    if (kind == L"menu" || (inlineText && kind == L"text")) {
+    if (kind == L"menu") {
       // the menu flyout needs a window-sized xaml root.
       menuLayer_.Children().Append(control.slot);
     } else {
@@ -269,10 +262,12 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
       installFocusNavigation(control.link);
     }
     control.element.GotFocus([this, node](const auto&, const auto&) {
+      if (const auto found = controls_.find(node); found != controls_.end()) found->second.focused = true;
       if (core_) peach_focus_set(core_, surface_, node, PEACH_FOCUS_ORIGIN_NATIVE, nullptr);
       send(node, "focus", {});
     });
     control.element.LostFocus([this, node](const auto&, const auto&) {
+      if (const auto found = controls_.find(node); found != controls_.end()) found->second.focused = false;
       if (core_ && peach_focus_current(core_, surface_, nullptr) == node)
         peach_focus_set(core_, surface_, PEACH_NODE_NONE, PEACH_FOCUS_ORIGIN_NATIVE, nullptr);
       send(node, "blur", {});
@@ -375,7 +370,7 @@ void Controls::remove(peach_node node) {
   if (found == controls_.end()) return;
   auto control = std::move(found->second);
   controls_.erase(found);
-  if (!control.link) {
+  if (control.kind == L"menu") {
     uint32_t index = 0;
     const auto children = menuLayer_.Children();
     if (children.IndexOf(control.slot, index)) children.RemoveAt(index);
@@ -445,12 +440,13 @@ void Controls::layout(peach_core* core, peach_surface surface, float scale) {
 
 void Controls::focus(peach_node node, bool focused) {
   const auto found = controls_.find(node);
-  if (found == controls_.end()) return;
+  // the page answers each focus report with the state it reported; moving focus for it never settles
+  if (found == controls_.end() || found->second.focused == focused) return;
   if (focused) {
     const auto link = found->second.link ? found->second.link : menuLink_;
     const auto navigation = islandInput::InputFocusNavigationHost::GetForSiteLink(link);
     navigation.NavigateFocus(islandInput::FocusNavigationRequest::Create(islandInput::FocusNavigationReason::First));
-    found->second.element.Focus(FocusState::Programmatic);
+    found->second.focused = found->second.element.Focus(FocusState::Programmatic);
   } else if (const auto control = found->second.element.try_as<Microsoft::UI::Xaml::Controls::Control>()) {
     if (control.FocusState() != FocusState::Unfocused)
       islandInput::InputFocusController::GetForIsland(island_).TrySetFocus();

@@ -69,6 +69,7 @@ function Test-Typing($Title, $Name) {
     Start-Sleep -Milliseconds 1000
     $shown = & $read
     $verdict = if ($shown -ceq $expected) { 'KEPT' } else { "LOST $($expected.Length - $shown.Length) of $($line.Length)" }
+    if ($verdict -ne 'KEPT') { $script:failed = $true }
     Write-Host ("TYPING {0,-13} {1,-11} {2} | {3}" -f $Name, $way, $verdict, $shown.Substring([Math]::Min($before.Length, $shown.Length)))
   }
 }
@@ -89,17 +90,9 @@ $plain = Start-Process (Join-Path $Output 'plain.exe') -PassThru
 try { Test-Typing 'Plain Window' 'Plain' } catch { $failed = $true; Write-Host "Plain $_" }
 if (-not $plain.HasExited) { Stop-Process -Id $plain.Id -Force }
 
-$env:ONE_KEY_TRACE = '1'
-foreach ($variant in 'as shipped', 'no window listener', 'field in the main layer') {
-  $env:ONE_NO_ROOT_KEYS = if ($variant -eq 'no window listener') { '1' } else { '' }
-  $env:ONE_TEXT_INLINE = if ($variant -eq 'field in the main layer') { '1' } else { '' }
-  Write-Host "TYPING == $variant"
-  $log = Join-Path $Output "$($variant -replace ' ', '-').log"
-  $app = Start-Process (Join-Path $HostDirectory 'one-windows-host.exe') -PassThru -ArgumentList '"Typing App"', '--software', '--app', "`"$Bundle`"" -RedirectStandardError $log -RedirectStandardOutput (Join-Path $Output 'stdout.log')
-  foreach ($name in 'Uncontrolled', 'Controlled') { try { Test-Typing 'Typing App' $name } catch { $failed = $true; Write-Host "$name $_" } }
-  if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force; $app.WaitForExit() }
-  Start-Sleep -Milliseconds 300
-  Get-Content $log | Where-Object { $_ -like 'EV *' } | ForEach-Object { ($_ -split ' ')[2] } | Group-Object | ForEach-Object { Write-Host "TYPING steps $($_.Name): $($_.Count)" }
-  Get-Content $log | Where-Object { $_ -notlike 'EV *' } | Select-Object -First 5
-}
-if ($failed) { throw 'a field could not be tested' }
+$log = Join-Path $Output 'stderr.log'
+$app = Start-Process (Join-Path $HostDirectory 'one-windows-host.exe') -PassThru -ArgumentList '"Typing App"', '--software', '--app', "`"$Bundle`"" -RedirectStandardError $log -RedirectStandardOutput (Join-Path $Output 'stdout.log')
+foreach ($name in 'Uncontrolled', 'Controlled') { try { Test-Typing 'Typing App' $name } catch { $failed = $true; Write-Host "$name $_" } }
+if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force; $app.WaitForExit() }
+Get-Content $log
+if ($failed) { throw 'a field lost typing or could not be tested' }

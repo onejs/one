@@ -4,6 +4,7 @@ export default function Home() {
   const [text, setText] = useState('')
   const [scrolled, setScrolled] = useState(0)
   const [width, setWidth] = useState(0)
+  const [focuses, setFocuses] = useState(0)
   useEffect(() => {
     const measure = () => setWidth(window.innerWidth)
     measure()
@@ -18,10 +19,12 @@ export default function Home() {
         aria-label="Message"
         value={text}
         onChange={(event) => setText(event.currentTarget.value)}
+        onFocus={() => setFocuses((count) => count + 1)}
         style={{ width: 320, height: 40, fontSize: 17 }}
       />
       <p>{`Entered ${text}`}</p>
       <p>{`Scrolled ${scrolled}`}</p>
+      <p>{`Focused ${focuses}`}</p>
       <div
         aria-label="Rows"
         onScroll={(event) => setScrolled(Math.round(event.currentTarget.scrollTop))}

@@ -79,10 +79,6 @@ void check(peach_status status, const char* operation) {
     throw std::runtime_error(std::string(operation) + " failed: " + std::to_string(status));
 }
 
-// diagnostic: every key message this thread removes from its queue, and the ones the host loop sees
-using peach::windows_host::enabled;
-using peach::windows_host::trace;
-
 // bun's ui thread uses the winrt classes declared in the addon's manifest.
 class RuntimeContext {
  public:
@@ -210,14 +206,9 @@ class Host {
       static_cast<Host*>(user)->controls_.focus(node, focused != 0);
     }, this), "install native control focus");
     installPointer();
-    if (!enabled(L"ONE_NO_ROOT_KEYS")) {
-      keyboard_ = input::InputKeyboardSource::GetForIsland(island_);
-      keyboard_.KeyDown([this](auto const&, auto const& args) { trace("root-key", unsigned(args.VirtualKey())); key(PEACH_KEY_DOWN, args); });
-      keyboard_.KeyUp([this](auto const&, auto const& args) { key(PEACH_KEY_UP, args); });
-    }
-    rootFocus_ = input::InputFocusController::GetForIsland(island_);
-    rootFocus_.GotFocus([](auto const&, auto const&) { trace("root-focus", 1); });
-    rootFocus_.LostFocus([](auto const&, auto const&) { trace("root-focus", 0); });
+    keyboard_ = input::InputKeyboardSource::GetForIsland(island_);
+    keyboard_.KeyDown([this](auto const&, auto const& args) { key(PEACH_KEY_DOWN, args); });
+    keyboard_.KeyUp([this](auto const&, auto const& args) { key(PEACH_KEY_UP, args); });
     bridgeHwnd_ = winrt::Microsoft::UI::GetWindowFromWindowId(bridge_.WindowId());
     accessibility_.attach(core_, bridgeHwnd_, island_, controls_);
     bridge_.Show();
@@ -229,8 +220,6 @@ class Host {
     MSG message;
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
       if (message.message == WM_QUIT) return false;
-      if (message.message == WM_KEYDOWN) trace("window-key", unsigned(message.wParam), message.hwnd);
-      if (message.message == WM_CHAR) trace("window-char", unsigned(message.wParam), message.hwnd);
       TranslateMessage(&message);
       DispatchMessageW(&message);
     }
@@ -472,7 +461,6 @@ class Host {
   xaml::Controls::SwapChainPanel panel_{nullptr};
   xaml::Controls::Grid pointerGrid_{nullptr};
   input::InputKeyboardSource keyboard_{nullptr};
-  input::InputFocusController rootFocus_{nullptr};
   HWND bridgeHwnd_ = nullptr;
   wgpu::Instance instance_;
   wgpu::Device device_;

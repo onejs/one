@@ -9,25 +9,12 @@
 #include "../peach_core_focus.h"
 #include "../peach_core_dom_text.h"
 
-#include <cstdio>
 #include <functional>
 #include <map>
 #include <optional>
 #include <vector>
 
 namespace peach::windows_host {
-
-// diagnostic switches and one timed line for each step of a key press
-inline bool enabled(const wchar_t* name) { return GetEnvironmentVariableW(name, nullptr, 0) != 0; }
-inline void trace(const char* step, unsigned value, const void* where = nullptr) {
-  static const bool on = enabled(L"ONE_KEY_TRACE");
-  if (!on) return;
-  LARGE_INTEGER now, rate;
-  QueryPerformanceCounter(&now);
-  QueryPerformanceFrequency(&rate);
-  std::fprintf(stderr, "EV %.1f %s %x %p\n", now.QuadPart * 1000.0 / rate.QuadPart, step, value, where);
-  std::fflush(stderr);
-}
 
 class Controls {
   using Element = winrt::Microsoft::UI::Xaml::FrameworkElement;
@@ -49,7 +36,7 @@ class Controls {
     XamlIsland island{nullptr};
     std::optional<peach_rect> frame;
     uint32_t eventCount = 0;
-    bool updating = false, composing = false;
+    bool updating = false, composing = false, focused = false;
     // a web view's latest spec, what it shows and its document-end script, applied once
     // WebView2 has its core
     JsonObject web{nullptr};

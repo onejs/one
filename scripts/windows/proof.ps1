@@ -228,6 +228,7 @@ if ($App -eq 'installed') {
       Wait-For $process 'the whole typed line in the page' { Find-Element $window "Entered $line" } | Out-Null
       $shown = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
       if ($shown -cne $line) { throw "The field holds '$shown'" }
+      if (-not (Find-Element $window 'Focused 1')) { throw 'one click focused the field more than once' }
       Start-Sleep -Milliseconds 700
       Save-Window $window 'installed-typed'
     }
