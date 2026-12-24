@@ -3,6 +3,7 @@ name: Windows
 on:
   push:
     branches: [windows]
+    paths-ignore: ['.github/workflows/published.yml', 'scripts/windows/published.ps1']
   workflow_dispatch:
 
 permissions:
