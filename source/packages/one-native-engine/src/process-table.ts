@@ -27,6 +27,27 @@ function linuxClockTicks(): number {
 
 let clockTicks: number | undefined
 
+// one line of powershell output for each windows process the filter matches
+export function windowsProcessLines(filter: string, expression: string): string[] {
+  const result = spawnSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `Get-CimInstance Win32_Process -Filter '${filter}' | ForEach-Object { ${expression} }`,
+    ],
+    { encoding: 'utf8', timeout: 10_000, windowsHide: true },
+  )
+  if (result.error || result.status !== 0)
+    throw new Error(
+      result.error?.message ||
+        result.stderr.trim() ||
+        `powershell exited ${result.status}`,
+    )
+  return result.stdout.split(/\r?\n/).filter((line) => line.trim())
+}
+
 // an unreadable table throws. only a process that exited during the scan can
 // disappear, so permissions and malformed rows never look like an empty group.
 // a named pid limits reads to that identity; groups use the full table.

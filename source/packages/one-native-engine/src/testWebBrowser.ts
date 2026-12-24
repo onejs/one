@@ -132,6 +132,8 @@ export async function launchWebBrowser(executable: string) {
           '--password-store=basic',
           '--use-mock-keychain',
           '--mute-audio',
+          // an elevated windows chrome otherwise relaunches itself and its first process exits
+          '--do-not-de-elevate',
           ...UNATTENDED_MEDIA_CHROME_ARGS,
           '--remote-debugging-address=127.0.0.1',
           '--remote-debugging-port=0',
