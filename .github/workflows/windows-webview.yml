@@ -16,8 +16,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # the host before the WebView is closed with its app, and after
-        host: ['51533273263', '51541872364']
+        # the fault showed once in nine runs, each on a fresh machine
+        machine: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     runs-on: windows-2025
     timeout-minutes: 15
     defaults:
@@ -40,7 +40,7 @@ jobs:
         run: bun install --ignore-scripts
       - name: Fetch the newest runtime and bundle the WebView page
         run: |
-          $run = '${{ matrix.host }}'
+          $run = '51533273263'
           Write-Host "CLOSE runtime from run $run"
           gh run download $run --repo $env:GITHUB_REPOSITORY --name windows-x64-runtime --dir "$env:RUNNER_TEMP/runtime"
           $archive = "$env:RUNNER_TEMP\bun-windows-x64.tgz"
