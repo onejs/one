@@ -147,7 +147,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=windows-x64-runtime&per_page=1" --jq '.artifacts[0].workflow_run.id'
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=windows-x64-runtime&per_page=20" --jq '.artifacts | sort_by(.created_at) | last.workflow_run.id'
+          Write-Host "Windows runtime from run $run"
           gh run download $run --repo $env:GITHUB_REPOSITORY --name windows-x64-runtime --dir "$env:RUNNER_TEMP/runtime"
           bun ../scripts/windows/stage-native.ts "$env:RUNNER_TEMP/native" "$env:RUNNER_TEMP/runtime" (Get-Item "$env:RUNNER_TEMP/compiler/*.tgz").FullName
           "ONE_NATIVE_ORIGIN=$(([Uri]"$env:RUNNER_TEMP\native").AbsoluteUri)" >> $env:GITHUB_ENV
