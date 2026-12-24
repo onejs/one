@@ -1,6 +1,8 @@
-# installs One the way a user does, in Windows PowerShell, then upgrades it while it runs
+# installs One the way a user does, in Windows PowerShell and from the running site, then
+# upgrades it while it runs
 param(
   [Parameter(Mandatory)][string]$Release,
+  [Parameter(Mandatory)][string]$Site,
   [Parameter(Mandatory)][string]$Old,
   [Parameter(Mandatory)][string]$New
 )
@@ -24,9 +26,8 @@ function Assert-Version($Expected) {
 }
 
 $before = (Get-Item HKCU:\Environment).GetValueKind('Path')
-$script = Get-Content -Raw (Join-Path $Release 'install.ps1')
 $env:ONE_VERSION = $Old
-$script | Invoke-Expression
+irm "$Site/install.ps1" | iex
 Remove-Item Env:ONE_VERSION
 Assert-Version $Old
 Write-Host "user PATH kind: $before, then $((Get-Item HKCU:\Environment).GetValueKind('Path'))"
@@ -39,7 +40,7 @@ New-Terminal "one upgrade --to $Old"
 Assert-Version $Old
 
 # installing again over an existing copy, and leaving PATH alone the second time
-$script | Invoke-Expression
+irm "$Site/install.ps1" | iex
 Assert-Version $New
 $entries = @([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | Where-Object { $_ -eq (Split-Path $cli) })
 if ($entries.Count -ne 1) { throw "the user PATH names One's folder $($entries.Count) times" }

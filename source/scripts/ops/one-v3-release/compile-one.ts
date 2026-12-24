@@ -8,6 +8,7 @@ import {
   releaseBun,
   standaloneTargets,
   type StandaloneTarget,
+  windowsStandaloneTarget,
 } from './host-bun'
 
 export {
@@ -56,7 +57,7 @@ export async function compileOne(
     ? `process.env.ONE_CLI_ORIGIN ??= ${JSON.stringify(options.origin + '/one-cli')}
 process.env.ONE_NATIVE_ORIGIN ??= ${JSON.stringify(options.origin + '/one-native')}`
     : ''
-  const windows = target === 'bun-windows-x64'
+  const windows = target === windowsStandaloneTarget
   const staging = await mkdtemp(join(directory, '.one-build-'))
   try {
     const tar = Bun.gunzipSync(await Bun.file(tarball).bytes())
@@ -73,12 +74,10 @@ process.env.ONE_NATIVE_ORIGIN ??= ${JSON.stringify(options.origin + '/one-native
     const types = join(framework, 'types')
     const paths = [...new Bun.Glob('**/*').scanSync({ cwd: types, dot: true })].sort()
     const entries = await Promise.all(
-      paths.map(
-        async (path): Promise<[string, Uint8Array]> => [
-          path,
-          await Bun.file(join(types, path)).bytes(),
-        ],
-      ),
+      paths.map(async (path): Promise<[string, Uint8Array]> => [
+        path,
+        await Bun.file(join(types, path)).bytes(),
+      ]),
     )
     await Bun.Archive.write(
       join(framework, 'types.tar.gz'),
@@ -161,10 +160,11 @@ if (import.meta.main) {
     },
   })
   const [output, target = 'bun-darwin-arm64'] = positionals
-  const selected = standaloneTargets.find((name) => name === target)
+  const targets = [...standaloneTargets, windowsStandaloneTarget]
+  const selected = targets.find((name) => name === target)
   if (!output || !selected)
     throw new Error(
-      `usage: bun compile-one.ts <output directory> [${standaloneTargets.join('|')}] [--version <v>] [--channel <preview|latest>] [--tarball <tgz>]`,
+      `usage: bun compile-one.ts <output directory> [${targets.join('|')}] [--version <v>] [--channel <preview|latest>] [--tarball <tgz>]`,
     )
   console.log(
     await compileOne(resolve(output), selected, {

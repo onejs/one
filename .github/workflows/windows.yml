@@ -73,36 +73,55 @@ jobs:
 
       - name: Compile two versions of One
         run: |
+          $version = (Get-Content -Raw ../release/manifest.json | ConvertFrom-Json).version
           npm pack ../packages/one --ignore-scripts --pack-destination $env:RUNNER_TEMP
-          bun ../scripts/windows/stage-cli.ts "$env:RUNNER_TEMP/one-cli" (Get-Item "$env:RUNNER_TEMP/one-*.tgz").FullName 3.20.4 3.20.5
+          bun ../scripts/windows/stage-cli.ts "$env:RUNNER_TEMP/one-cli" (Get-Item "$env:RUNNER_TEMP/one-*.tgz").FullName 0.0.1 $version
+          "RELEASE=$version" >> $env:GITHUB_ENV
+          "ONE_EXE=$env:RUNNER_TEMP/one-cli/$version/one-windows-x64.exe" >> $env:GITHUB_ENV
 
       - name: Keep the executable
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: one-windows-x64
-          path: ${{ runner.temp }}/one-cli/3.20.5/one-windows-x64.exe
+          path: ${{ env.ONE_EXE }}
           if-no-files-found: error
 
       - name: Install and upgrade One
         if: ${{ !cancelled() }}
         shell: powershell
         timeout-minutes: 4
-        run: ../scripts/windows/install.ps1 -Release "$env:RUNNER_TEMP/one-cli" -Old 3.20.4 -New 3.20.5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Push-Location ../site
+          bun install --frozen-lockfile
+          $log = "$env:RUNNER_TEMP/site.log"
+          $server = Start-Process $env:ONE_EXE -ArgumentList 'dev', '--port', '8788' -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+          Pop-Location
+          $site = 'http://127.0.0.1:8788'
+          try {
+            for ($try = 0; $try -lt 60; $try++) {
+              try { Invoke-WebRequest -UseBasicParsing "$site/install.ps1" | Out-Null; break } catch { if ($server.HasExited) { break }; Start-Sleep -Milliseconds 500 }
+            }
+            ../scripts/windows/install.ps1 -Release "$env:RUNNER_TEMP/one-cli" -Site $site -Old 0.0.1 -New $env:RELEASE
+          } finally {
+            taskkill /T /F /PID $server.Id | Out-Null
+            Get-Content $log, "$log.err" -ErrorAction SilentlyContinue | Select-Object -Last 20
+          }
 
       - name: Create, check, develop, build and serve apps
         if: ${{ !cancelled() }}
         timeout-minutes: 8
         run: |
           bunx playwright install chromium --no-shell
-          bun scripts/ops/one-v3-release/rehearse-standalone.ts "$env:RUNNER_TEMP/standalone" "$env:RUNNER_TEMP/one-cli/3.20.5/one-windows-x64.exe"
+          bun scripts/ops/one-v3-release/rehearse-standalone.ts "$env:RUNNER_TEMP/standalone" $env:ONE_EXE
 
       - name: one test
         if: ${{ !cancelled() }}
         timeout-minutes: 3
         run: |
-          & "$env:RUNNER_TEMP/one-cli/3.20.5/one-windows-x64.exe" create "$env:RUNNER_TEMP/tested"
+          & $env:ONE_EXE create "$env:RUNNER_TEMP/tested"
           Set-Location "$env:RUNNER_TEMP/tested"
-          & "$env:RUNNER_TEMP/one-cli/3.20.5/one-windows-x64.exe" test
+          & $env:ONE_EXE test
 
   # an app made, built and used with that executable and the last app host built for this branch
   app:
@@ -150,7 +169,16 @@ jobs:
           $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=windows-x64-runtime&per_page=20" --jq '.artifacts | sort_by(.created_at) | last.workflow_run.id'
           Write-Host "Windows runtime from run $run"
           gh run download $run --repo $env:GITHUB_REPOSITORY --name windows-x64-runtime --dir "$env:RUNNER_TEMP/runtime"
-          bun ../scripts/windows/stage-native.ts "$env:RUNNER_TEMP/native" "$env:RUNNER_TEMP/runtime" (Get-Item "$env:RUNNER_TEMP/compiler/*.tgz").FullName
+          # once main holds this same release, prove its published compiler and keep the files
+          git fetch --quiet --depth 1 origin main
+          $parts = 'source', 'packages/one', 'release'
+          $released = -not ($parts | Where-Object { (git rev-parse "HEAD:$_") -ne (git rev-parse "FETCH_HEAD:$_") })
+          $compiler = if (-not $released) { (Get-Item "$env:RUNNER_TEMP/compiler/*.tgz").FullName }
+          Write-Host "Same source as the release on main: $released"
+          bun ../scripts/windows/stage-native.ts "$env:RUNNER_TEMP/native" "$env:RUNNER_TEMP/runtime" @($compiler | Where-Object { $_ })
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/release" | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/one/one-windows-x64.exe", "$env:RUNNER_TEMP/native/packed/*.tgz" "$env:RUNNER_TEMP/release"
+          "RELEASED=$released" >> $env:GITHUB_ENV
           "ONE_NATIVE_ORIGIN=$(([Uri]"$env:RUNNER_TEMP\native").AbsoluteUri)" >> $env:GITHUB_ENV
 
       - name: Create and build an app
@@ -175,3 +203,13 @@ jobs:
           name: installed-app
           path: ${{ runner.temp }}/proof
           if-no-files-found: ignore
+
+      # what publish-windows.ts publishes, kept only when every step above passed
+      - name: Keep the release files
+        if: env.RELEASED == 'True'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-release
+          path: ${{ runner.temp }}/release
+          compression-level: 0
+          if-no-files-found: error

@@ -5,8 +5,8 @@ on:
     branches: [windows]
     paths:
       - scripts/windows/build.ps1
-      - source/packages/peach-engine/core-abi/windows/**
-      - source/packages/peach-engine/native/**
+      # the host names the exact source it was built from
+      - source/**
   workflow_dispatch:
 
 permissions:

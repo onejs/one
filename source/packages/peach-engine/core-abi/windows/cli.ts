@@ -35,7 +35,7 @@ export async function buildInstalledWindowsApp(toolDirectory: string, args: stri
   if (!manifest) throw new Error('This One release is missing the Windows runtime')
   const runtime = dirname(manifest)
   const abi = (await readFile(join(toolDirectory, 'core-abi-version'), 'utf8')).trim()
-  const files = await verifyWindowsRuntime(runtime, abi)
+  const { files } = await verifyWindowsRuntime(runtime, abi)
 
   process.env.NODE_ENV = 'production'
   process.env.ONE_PLATFORM = 'windows'

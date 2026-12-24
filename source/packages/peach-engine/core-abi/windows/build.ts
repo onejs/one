@@ -126,7 +126,20 @@ if (stage === 'skia') {
   ])
   if (values['runtime-out']) {
     const abi = readCoreABI(join(here, '../../native/core/peach_core.h'))
-    await writeWindowsRuntime(values['runtime-out'], host, abi)
+    const git = (...args: string[]) =>
+      execFileSync('git', args, {
+        cwd: join(here, '../../../..'),
+        encoding: 'utf8',
+      }).trim()
+    const changed = git('status', '--porcelain', '--untracked-files=no', '--', '.')
+    if (changed)
+      throw new Error('The Windows runtime needs committed source:\n' + changed)
+    await writeWindowsRuntime(
+      values['runtime-out'],
+      host,
+      abi,
+      git('rev-parse', 'HEAD:./'),
+    )
   }
 } else {
   throw new Error(

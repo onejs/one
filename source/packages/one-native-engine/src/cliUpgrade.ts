@@ -80,7 +80,10 @@ export async function runOneUpgrade(
   const current = standalone.version
   const target = options.to
     ? options.to.replace(/^v/, '')
-    : await fetchText(`${origin}/channels/${channel}`)
+    : await fetchText(
+        // a release reaches windows after the other platforms, so its channel moves later
+        `${origin}/channels/${channel}${process.platform === 'win32' ? '-windows-x64' : ''}`,
+      )
   if (!VERSION_PATTERN.test(target)) throw new Error(`invalid one version: ${target}`)
 
   if (target === current) {

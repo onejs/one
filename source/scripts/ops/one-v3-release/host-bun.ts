@@ -29,15 +29,18 @@ export const standaloneTargets = [
   'bun-darwin-arm64',
   'bun-linux-x64',
   'bun-linux-arm64',
-  'bun-windows-x64',
 ] as const
-export type StandaloneTarget = (typeof standaloneTargets)[number]
+// publish-windows.ts adds it to a version the other targets already released
+export const windowsStandaloneTarget = 'bun-windows-x64' as const
+export type StandaloneTarget =
+  | (typeof standaloneTargets)[number]
+  | typeof windowsStandaloneTarget
 export const engineBuilds = hostPins satisfies Record<
   StandaloneTarget | 'bun-darwin-x64',
   BunHostPin & { directory: string }
 >
 function bunName({ binary }: BunHostPin) {
-  return binary === engineBuilds['bun-windows-x64'].binary ? 'bun.exe' : 'bun'
+  return binary === engineBuilds[windowsStandaloneTarget].binary ? 'bun.exe' : 'bun'
 }
 
 // the pinned Bun that runs One here
@@ -53,7 +56,9 @@ function hostBunTarget() {
 
 export function hostStandaloneTarget() {
   const host = hostBunTarget()
-  const target = standaloneTargets.find((value) => value === host)
+  const target = [...standaloneTargets, windowsStandaloneTarget].find(
+    (value) => value === host,
+  )
   if (!target) throw new Error('Compiling One requires a supported host')
   return target
 }

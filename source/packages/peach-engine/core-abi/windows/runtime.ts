@@ -39,7 +39,9 @@ function isRuntimeFile(path: string) {
 }
 
 const isSha256 = jsonPattern(/^[0-9a-f]{64}$/)
-type WindowsRuntime = { abi: string; files: Record<string, string> }
+const isGitTree = jsonPattern(/^[0-9a-f]{40}$/)
+// source is the git tree of the source the runtime was built from
+type WindowsRuntime = { abi: string; source: string; files: Record<string, string> }
 
 function readRuntime(value: unknown): WindowsRuntime {
   if (
@@ -47,11 +49,12 @@ function readRuntime(value: unknown): WindowsRuntime {
     value.format !== 1 ||
     value.slice !== nativeTargetSlices.windows ||
     typeof value.abi !== 'string' ||
+    !isGitTree(value.source) ||
     !jsonRecord(value.files, isSha256) ||
     !Object.keys(value.files).every(isRuntimeFile)
   )
     throw new Error('Invalid One Windows runtime manifest')
-  return { abi: value.abi, files: value.files }
+  return { abi: value.abi, source: value.source, files: value.files }
 }
 
 async function fileHash(path: string) {
@@ -72,6 +75,7 @@ export async function writeWindowsRuntime(
   destination: string,
   host: string,
   abi: string,
+  source: string,
 ) {
   const output = resolve(destination)
   const names = Array.from(new Bun.Glob('**/*').scanSync({ cwd: host, onlyFiles: true }))
@@ -91,7 +95,13 @@ export async function writeWindowsRuntime(
     }
     await writeFile(
       join(staging, 'runtime.json'),
-      JSON.stringify({ format: 1, slice: nativeTargetSlices.windows, abi, files }),
+      JSON.stringify({
+        format: 1,
+        slice: nativeTargetSlices.windows,
+        abi,
+        source,
+        files,
+      }),
     )
     await rename(staging, output)
   } finally {
@@ -113,5 +123,5 @@ export async function verifyWindowsRuntime(directory: string, abi: string) {
     if ((await fileHash(join(directory, name))) !== manifest.files[name])
       throw new Error('One runtime file changed: ' + name)
   }
-  return files
+  return { source: manifest.source, files }
 }
