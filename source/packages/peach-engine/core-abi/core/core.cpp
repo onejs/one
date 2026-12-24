@@ -3417,17 +3417,19 @@ struct CoreListHost final : peach::list::Host {
       if ((sel.anchor.node && inSubtree(slotOf(core, sel.anchor.node))) ||
           (sel.focus.node && inSubtree(slotOf(core, sel.focus.node))))
         textSelectionSet(core, core->active->surface, {}, {});
-#if defined(__APPLE__)
       std::vector<int> stack{row};
       while (!stack.empty()) {
         const int slot = stack.back();
         stack.pop_back();
-        if (core->table->slot(slot).kind == PEACH_NODE_IMAGE)
+        if (core->table->slot(slot).kind == PEACH_NODE_IMAGE) {
+          peach::resources::recycle(*core->resources, slot);
+#if defined(__APPLE__)
           core->active->recycledImages.insert(slot);
+#endif
+        }
         for (int child = ints(core, slot)[kFirstChild]; child >= 0; child = ints(core, child)[kNextSibling])
           stack.push_back(child);
       }
-#endif
       cssStyleResetSubtree(core, row);
     }
     // android draws a list on one surface, where a row moved to a whole pixel leaves a seam.
