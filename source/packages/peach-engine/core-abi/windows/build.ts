@@ -119,6 +119,7 @@ if (stage === 'skia') {
     'build',
     join(here, 'run.ts'),
     '--compile',
+    '--windows-hide-console',
     '--no-aot',
     '--compile-executable-path=' + template,
     '--outfile=' + join(host, windowsHostExecutable),

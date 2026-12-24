@@ -59,10 +59,12 @@ jobs:
             ${{ runner.temp }}/one-windows/skia/*.lib
             ${{ runner.temp }}/one-windows/skia/gen/third_party/dawn/include
             ${{ runner.temp }}/one-windows/skia/obj/src/pathops/*.obj
-          key: one-skia-windows-x64-${{ hashFiles('source/packages/peach-engine/skia/DEPS', 'source/packages/peach-engine/skia/BUILD.gn', 'source/packages/peach-engine/core-abi/closure/nativeSkia.ts', 'source/packages/peach-engine/core-abi/windows/build.ts', 'source/packages/peach-engine/core-abi/windows/dxc.ts') }}
+          key: one-skia-windows-x64-${{ hashFiles('source/packages/peach-engine/skia/DEPS', 'source/packages/peach-engine/skia/BUILD.gn', 'source/packages/peach-engine/core-abi/closure/nativeSkia.ts', 'source/packages/peach-engine/core-abi/windows/dxc.ts') }}
+          # the same Skia, saved while build.ts was still part of the key
+          restore-keys: one-skia-windows-x64-a362790cbdfa536c0683b9f5ebd3de9a02f74fe2a915d517f22f3ab8636e8a58
 
       - name: Build Skia and Dawn
-        if: steps.skia.outputs.cache-hit != 'true'
+        if: steps.skia.outputs.cache-matched-key == ''
         run: ../scripts/windows/build.ps1 -Stage skia -Output "$env:RUNNER_TEMP/one-windows"
 
       - name: Save Skia and Dawn

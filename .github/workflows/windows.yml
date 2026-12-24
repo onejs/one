@@ -14,6 +14,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # the build support every platform installs, from this branch's source
+  compiler:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: source
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: 'package.json'
+
+      - name: Install
+        run: bun install --ignore-scripts
+
+      - name: Pack the native compiler
+        run: bun -e 'import { packNativeToolchain } from "./scripts/ops/one-v3-release/pack-native.ts"; import { iosSdkFrameworks } from "./packages/peach-engine/core-abi/build/one-sdk.ts"; import { mkdirSync } from "node:fs"; mkdirSync(process.env.OUT, { recursive: true }); console.log(await packNativeToolchain(process.env.OUT, iosSdkFrameworks))'
+        env:
+          OUT: ${{ runner.temp }}/compiler
+
+      - name: Keep the native compiler
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: one-native-compiler
+          path: ${{ runner.temp }}/compiler/*.tgz
+          if-no-files-found: error
+
   # the one executable a Windows user installs, run without node, bun or this checkout on its path
   standalone:
     runs-on: windows-2025
@@ -73,7 +106,7 @@ jobs:
 
   # an app made, built and used with that executable and the last app host built for this branch
   app:
-    needs: standalone
+    needs: [standalone, compiler]
     runs-on: windows-2025
     timeout-minutes: 20
     defaults:
@@ -104,13 +137,19 @@ jobs:
           name: one-windows-x64
           path: ${{ runner.temp }}/one
 
+      - name: Fetch the native compiler
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: one-native-compiler
+          path: ${{ runner.temp }}/compiler
+
       - name: Stage the Windows runtime
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=windows-x64-runtime&per_page=1" --jq '.artifacts[0].workflow_run.id'
           gh run download $run --repo $env:GITHUB_REPOSITORY --name windows-x64-runtime --dir "$env:RUNNER_TEMP/runtime"
-          bun ../scripts/windows/stage-native.ts "$env:RUNNER_TEMP/native" "$env:RUNNER_TEMP/runtime"
+          bun ../scripts/windows/stage-native.ts "$env:RUNNER_TEMP/native" "$env:RUNNER_TEMP/runtime" (Get-Item "$env:RUNNER_TEMP/compiler/*.tgz").FullName
           "ONE_NATIVE_ORIGIN=$(([Uri]"$env:RUNNER_TEMP\native").AbsoluteUri)" >> $env:GITHUB_ENV
 
       - name: Create and build an app
@@ -119,6 +158,7 @@ jobs:
           & $one create "$env:RUNNER_TEMP/app"
           Copy-Item ../scripts/windows/app-page.tsx "$env:RUNNER_TEMP/app/routes/index.tsx"
           Set-Location "$env:RUNNER_TEMP/app"
+          "export default { app: { name: 'Installed App' }, native: { app: {} }, web: { defaultRenderMode: 'ssg' } }" | Set-Content one.config.ts
           & $one check
           & $one build --target windows
 

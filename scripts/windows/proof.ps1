@@ -78,6 +78,20 @@ function Save-Window($Window, $Name) {
   }
 }
 
+function Save-Screen($Name) {
+  Add-Type -AssemblyName System.Windows.Forms
+  $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $bitmap = New-Object Drawing.Bitmap $bounds.Width, $bounds.Height
+  $graphics = [Drawing.Graphics]::FromImage($bitmap)
+  try {
+    $graphics.CopyFromScreen(0, 0, 0, 0, $bitmap.Size)
+    $bitmap.Save((Join-Path $Output "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
+  } finally {
+    $graphics.Dispose()
+    $bitmap.Dispose()
+  }
+}
+
 function Find-Element($Window, $Name, $Type) {
   $root = [Windows.Automation.AutomationElement]::FromHandle($Window)
   $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty, $Name)
@@ -155,6 +169,25 @@ function Assert-ControlBounds($Element, $MinimumHeight) {
 
 if ($App -eq 'installed') {
   Add-Type -AssemblyName System.Windows.Forms
+  Measure-Control 'double-click' {
+    # what Explorer does with a double-click: the shell opens the executable with no arguments
+    $opened = Start-Process (Join-Path $HostDirectory 'one-windows-host.exe') -PassThru
+    try {
+      $null = $opened.Handle
+      $window = Wait-For $opened 'the double-clicked app window' {
+        $handle = [Desktop]::FindWindowW([IntPtr]::Zero, 'Installed App')
+        if ($handle -ne [IntPtr]::Zero) { return $handle }
+      }
+      Wait-For $opened 'the double-clicked app page' { Find-Element $window 'Installed One app' } | Out-Null
+      Start-Sleep -Seconds 1
+      if (Get-Process WindowsTerminal, conhost, OpenConsole -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }) {
+        throw 'a console window is open'
+      }
+    } finally {
+      Save-Screen 'installed-screen'
+      if (-not $opened.HasExited) { $opened.CloseMainWindow() | Out-Null; if (-not $opened.WaitForExit(10000)) { $opened.Kill() } }
+    }
+  }
   Measure-App 'installed' 'One app' $Bundle {
     param($process, $window)
     Wait-For $process 'the page' { Find-Element $window 'Installed One app' } | Out-Null
