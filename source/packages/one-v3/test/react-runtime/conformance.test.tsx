@@ -1684,6 +1684,243 @@ test('One redraws a subscribed reader whose store changes while a stale transiti
   }
 })
 
+// a page of cells on a host that gives react one turn a frame, which holds a third of them
+function pageInTurns(native = true) {
+  const frames: FrameRequestCallback[] = []
+  const work: Work[] = []
+  const oldRaf = globalThis.requestAnimationFrame
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback)
+  let left = 0
+  const renderer = createRenderer(memoryHost, {
+    scheduler: {
+      schedule(task) {
+        work.push(task)
+        return () => {
+          const index = work.indexOf(task)
+          if (index !== -1) work.splice(index, 1)
+        }
+      },
+      shouldYield: () => left-- <= 0,
+    },
+  })
+  const container = memoryContainer()
+  const root = renderer.createRoot(
+    container,
+    null,
+    native ? (render) => void requestAnimationFrame(render) : 'concurrent',
+  )
+  let rendered = 0
+  const Cell = memo(function Cell({ step }: { step: number }) {
+    rendered++
+    return <i>{`${step} `}</i>
+  })
+  const commits: string[] = []
+  return {
+    commits,
+    renderer,
+    cells: (step: number, count = 12) =>
+      Array.from({ length: count }, (_, key) => <Cell key={key} step={step} />),
+    show(page: ReactElement) {
+      renderer.flushSync(() => root.render(page))
+      root.flushEffects()
+      container.notify = () => commits.push(textContent(container).trim())
+    },
+    // runs a frame, its input or its state set in it, and tells how many cells react rendered
+    frame(change?: () => void) {
+      for (const callback of frames.splice(0)) callback(0)
+      change?.()
+      left = 25
+      rendered = 0
+      const rest = work.shift()?.(false)
+      if (rest) work.unshift(rest)
+      return rendered
+    },
+    idle: () => !frames.length && !work.length,
+    [Symbol.dispose]() {
+      globalThis.requestAnimationFrame = oldRaf
+    },
+  }
+}
+
+for (const native of [false, true])
+  test(`One finishes a render that new state overtakes on a ${native ? 'native' : 'browser'} host`, () => {
+    using page = pageInTurns(native)
+    let show = (_step: number) => {}
+    const Echo = memo(function Echo() {
+      const [step, setStep] = useState(0)
+      const last = show
+      show = (next) => {
+        last(next)
+        setStep(next)
+      }
+      return page.cells(step, 1)
+    })
+    function Page() {
+      const [step, setStep] = useState(0)
+      show = setStep
+      return (
+        <section>
+          {page.cells(step)}
+          <Echo />
+        </section>
+      )
+    }
+    page.show(<Page />)
+    const setSteps = show
+    const turns: number[] = []
+    for (let step = 1; step <= 60; step++) turns.push(page.frame(() => setSteps(step)))
+    expect(page.commits.length).toBeGreaterThan(10)
+    // and no turn gets longer for it
+    expect(Math.max(...turns)).toBeLessThan(7)
+    while (!page.idle()) page.frame()
+    // the page and what follows it take each state together
+    const steps = page.commits.map((commit) => new Set(commit.split(' ')))
+    expect(steps.every((shown) => shown.size === 1)).toBe(true)
+    const shown = steps.map(([step]) => Number(step))
+    expect(shown).toEqual(shown.toSorted((a, b) => a - b))
+    expect(shown.at(-1)).toBe(60)
+  })
+
+for (const newer of ['input', 'a store'])
+  test(`One finishes a render that ${newer} overtakes at every frame`, () => {
+    using page = pageInTurns()
+    let count = 0
+    const listeners = new Set<() => void>()
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    }
+    const change = () => {
+      count++
+      for (const listener of listeners) listener()
+    }
+    const Counter = memo(function Counter() {
+      return <b>{`${useSyncExternalStore(subscribe, () => count)}: `}</b>
+    })
+    let load = (_step: number) => {}
+    function Page() {
+      const [step, setStep] = useState(0)
+      load = setStep
+      return (
+        <section>
+          <Counter />
+          {page.cells(step)}
+        </section>
+      )
+    }
+    page.show(<Page />)
+    load(1)
+    for (let frame = 1; frame <= 12; frame++)
+      page.frame(() => {
+        if (newer === 'input') page.renderer.flushSync(change)
+        else {
+          change()
+          page.renderer.flushSyncWork()
+        }
+      })
+    expect(page.commits.findIndex((commit) => commit.endsWith('1 1'))).toBeWithin(1, 6)
+    expect(page.commits.at(-1)).toStartWith('12: 1')
+  })
+
+test('One gives a dropped render no longer turns than it needs', () => {
+  using page = pageInTurns()
+  let press = (_pressed: boolean) => {}
+  let load = (_step: number) => {}
+  function Button() {
+    const [pressed, setPressed] = useState(false)
+    press = setPressed
+    return <b>{pressed ? 'down ' : 'up '}</b>
+  }
+  function Page() {
+    const [step, setStep] = useState(0)
+    load = setStep
+    return (
+      <section>
+        <Button />
+        {page.cells(step, 60)}
+      </section>
+    )
+  }
+  page.show(<Page />)
+  const twoTurns = () => Math.max(page.frame(), page.frame())
+  load(1)
+  const turn = twoTurns()
+  // a touch drops the render under way, whose next one takes turns twice as long
+  const turns = [page.frame(() => page.renderer.flushSync(() => press(true)))]
+  while (!page.idle()) turns.push(page.frame())
+  expect(Math.max(...turns)).toBeWithin(turn + 1, 2 * turn + 2)
+  expect(turns.reduce((sum, cells) => sum + cells)).toBe(60)
+  for (const step of [2, 3]) {
+    load(step)
+    expect(twoTurns()).toBe(turn)
+    while (!page.idle()) page.frame()
+  }
+})
+
+test('One keeps an update that waits for the frame a retry waits for', async () => {
+  const frames: FrameRequestCallback[] = []
+  const work: Work[] = []
+  const oldRaf = globalThis.requestAnimationFrame
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback)
+  const frame = () => {
+    for (const callback of frames.splice(0)) callback(0)
+    while (work.length) {
+      const rest = work.shift()!(false)
+      if (rest) work.unshift(rest)
+    }
+  }
+  try {
+    const renderer = createRenderer(memoryHost, {
+      scheduler: {
+        schedule(task) {
+          work.push(task)
+          return () => {
+            const index = work.indexOf(task)
+            if (index !== -1) work.splice(index, 1)
+          }
+        },
+        shouldYield: () => false,
+      },
+    })
+    const container = memoryContainer()
+    const root = renderer.createRoot(
+      container,
+      null,
+      (render) => void requestAnimationFrame(render),
+    )
+    const loaded = Promise.withResolvers<string>()
+    let load = (_value: boolean) => {}
+    let label = (_value: string) => {}
+    function Loaded() {
+      return <b>{use(loaded.promise)}</b>
+    }
+    function Page() {
+      const [loading, setLoading] = useState(false)
+      const [text, setText] = useState('first ')
+      load = setLoading
+      label = setText
+      return (
+        <section>
+          {text}
+          <Suspense fallback="waiting">{loading ? <Loaded /> : 'idle'}</Suspense>
+        </section>
+      )
+    }
+    renderer.flushSync(() => root.render(<Page />))
+    load(true)
+    frame()
+    expect(textContent(container)).toBe('first waiting')
+    loaded.resolve('ready')
+    await loaded.promise
+    await Promise.resolve()
+    label('second ')
+    frame()
+    expect(textContent(container)).toBe('second ready')
+  } finally {
+    globalThis.requestAnimationFrame = oldRaf
+  }
+})
+
 test('One commits an urgent update when a store read differs outside render', () => {
   const work: Work[] = []
   const renderer = createRenderer(memoryHost, {
