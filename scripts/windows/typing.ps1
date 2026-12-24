@@ -50,22 +50,31 @@ function Test-Typing($Title, $Name) {
 }
 
 $failed = $false
-$app = Start-Process (Join-Path $HostDirectory 'one-windows-host.exe') -PassThru -ArgumentList '"Typing App"', '--software', '--app', "`"$Bundle`"" -RedirectStandardError (Join-Path $Output 'stderr.log') -RedirectStandardOutput (Join-Path $Output 'stdout.log')
-foreach ($name in 'Controlled', 'Uncontrolled') { try { Test-Typing 'Typing App' $name } catch { $failed = $true; Write-Host "$name $_" } }
-Stop-Process -Id $app.Id -Force
-Get-Content (Join-Path $Output 'stderr.log')
+# the control: a stock Windows text box in its own process
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -OutputType WindowsApplication -OutputAssembly (Join-Path $Output 'plain.exe') -TypeDefinition @'
+using System.Windows.Forms;
+static class Program {
+  [System.STAThread] static void Main() {
+    var form = new Form { Text = "Plain Window", Width = 900, Height = 200 };
+    form.Controls.Add(new TextBox { Width = 800, Left = 20, Top = 40 });
+    Application.Run(form);
+  }
+}
+'@
+$plain = Start-Process (Join-Path $Output 'plain.exe') -PassThru
+try { Test-Typing 'Plain Window' 'Plain' } catch { $failed = $true; Write-Host "Plain $_" }
+if (-not $plain.HasExited) { Stop-Process -Id $plain.Id -Force }
 
-$script = Join-Path $Output 'plain.ps1'
-@'
-Add-Type -AssemblyName System.Windows.Forms
-$form = New-Object Windows.Forms.Form
-$form.Text = 'Plain Window'; $form.Width = 900; $form.Height = 200
-$box = New-Object Windows.Forms.TextBox
-$box.Width = 800; $box.Left = 20; $box.Top = 40
-$form.Controls.Add($box)
-[Windows.Forms.Application]::Run($form)
-'@ | Set-Content $script
-$plain = Start-Process powershell -PassThru -WindowStyle Minimized -ArgumentList '-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"" -RedirectStandardError (Join-Path $Output 'plain.log')
-try { Test-Typing 'Plain Window' 'Plain' } catch { $failed = $true; Write-Host "Plain $_"; Get-Content (Join-Path $Output 'plain.log') }
-Stop-Process -Id $plain.Id -Force
+$env:ONE_KEY_TRACE = '1'
+foreach ($filter in '', '1') {
+  $env:ONE_KEY_FILTER = $filter
+  Write-Host "TYPING with ContentPreTranslateMessage: $([bool]$filter)"
+  $log = Join-Path $Output "keys$filter.log"
+  $app = Start-Process (Join-Path $HostDirectory 'one-windows-host.exe') -PassThru -ArgumentList '"Typing App"', '--software', '--app', "`"$Bundle`"" -RedirectStandardError $log -RedirectStandardOutput (Join-Path $Output 'stdout.log')
+  foreach ($name in 'Uncontrolled', 'Controlled') { try { Test-Typing 'Typing App' $name } catch { $failed = $true; Write-Host "$name $_" } }
+  if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force; $app.WaitForExit() }
+  Start-Sleep -Milliseconds 300
+  Get-Content $log | Where-Object { $_ -like 'KEY *' } | ForEach-Object { $part = $_ -split ' '; "$($part[1]) $($part[2]) $($part[4..9] -join ' ')" } | Group-Object | ForEach-Object { Write-Host "TYPING keys $($_.Name): $($_.Count)" }
+  Get-Content $log | Where-Object { $_ -notlike 'KEY *' } | Select-Object -First 5
+}
 if ($failed) { throw 'a field could not be tested' }

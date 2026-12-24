@@ -26,6 +26,7 @@
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 #include <winrt/Microsoft.UI.Xaml.XamlTypeInfo.h>
 
+#include <Microsoft.UI.Dispatching.Interop.h>
 #include <dawn/native/D3DBackend.h>
 #include "../gpu/dawn_init.h"
 
@@ -77,6 +78,20 @@ struct XamlApplication : xaml::ApplicationT<XamlApplication, xaml::Markup::IXaml
 void check(peach_status status, const char* operation) {
   if (status != PEACH_OK)
     throw std::runtime_error(std::string(operation) + " failed: " + std::to_string(status));
+}
+
+// diagnostic: every key message this thread removes from its queue, and the ones the host loop sees
+bool enabled(const wchar_t* name) { return GetEnvironmentVariableW(name, nullptr, 0) != 0; }
+void traceKey(const char* reader, const MSG& message) {
+  if (message.message != WM_KEYDOWN && message.message != WM_CHAR) return;
+  wchar_t type[64]{};
+  GetClassNameW(message.hwnd, type, 64);
+  std::fprintf(stderr, "KEY %s %s %x %ls\n", reader, message.message == WM_CHAR ? "char" : "down", unsigned(message.wParam), type);
+  std::fflush(stderr);
+}
+LRESULT CALLBACK removedMessage(int code, WPARAM removed, LPARAM message) {
+  if (code == HC_ACTION && removed == PM_REMOVE) traceKey("thread", *reinterpret_cast<const MSG*>(message));
+  return CallNextHookEx(nullptr, code, removed, message);
 }
 
 // bun's ui thread uses the winrt classes declared in the addon's manifest.
@@ -218,8 +233,13 @@ class Host {
   bool frame(double time) {
     time_ = time;
     MSG message;
+    static const bool trace = enabled(L"ONE_KEY_TRACE"), filter = enabled(L"ONE_KEY_FILTER");
+    static const auto hook = trace ? SetWindowsHookExW(WH_GETMESSAGE, removedMessage, nullptr, GetCurrentThreadId()) : nullptr;
+    (void)hook;
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
       if (message.message == WM_QUIT) return false;
+      if (trace) traceKey("loop", message);
+      if (filter && ContentPreTranslateMessage(&message)) continue;
       TranslateMessage(&message);
       DispatchMessageW(&message);
     }

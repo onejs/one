@@ -77,9 +77,6 @@ jobs:
             ${{ runner.temp }}/one-windows/skia/obj/src/pathops/*.obj
           key: ${{ steps.skia.outputs.cache-primary-key }}
 
-      - name: Build the core
-        run: ../scripts/windows/build.ps1 -Stage core -Output "$env:RUNNER_TEMP/one-windows"
-
       - name: Build the host
         run: ../scripts/windows/build.ps1 -Stage host -Output "$env:RUNNER_TEMP/one-windows"
 

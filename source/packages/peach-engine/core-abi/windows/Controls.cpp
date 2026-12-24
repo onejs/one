@@ -279,12 +279,6 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
   const auto label = props.GetNamedString(L"label", props.GetNamedString(L"accessibilityLabel", L""));
   Automation::AutomationProperties::SetName(control.element, label);
   const auto enabled = !props.GetNamedBoolean(L"disabled", false);
-  const auto value = kind == L"text" || kind == L"password" ? props.GetNamedString(L"text", L"") : hstring();
-  // a field shows typing before it reports it; the page answers that report, so its older text waits
-  const auto takes = [&](const hstring& shown) {
-    return !control.composing && props.GetNamedNumber(L"mostRecentEventCount", 0) >= control.eventCount &&
-        shown == control.text && shown != value;
-  };
   if (kind == L"text") {
     const auto text = control.element.as<TextBox>();
     text.IsReadOnly(!props.GetNamedBoolean(L"editable", true));
@@ -292,18 +286,16 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
     text.TextWrapping(props.GetNamedBoolean(L"multiline", false) ? TextWrapping::Wrap : TextWrapping::NoWrap);
     text.PlaceholderText(props.GetNamedString(L"placeholder", L""));
     text.MaxLength(static_cast<int>(props.GetNamedNumber(L"maxLength", 0)));
-    if (takes(text.Text())) {
+    const auto value = props.GetNamedString(L"text", L"");
+    if (!control.composing && props.GetNamedNumber(L"mostRecentEventCount", 0) >= control.eventCount && text.Text() != value)
       text.Text(value);
-      control.text = text.Text();
-    }
   } else if (kind == L"password") {
     const auto password = control.element.as<PasswordBox>();
     password.IsEnabled(props.GetNamedBoolean(L"editable", true));
     password.PlaceholderText(props.GetNamedString(L"placeholder", L""));
-    if (takes(password.Password())) {
+    const auto value = props.GetNamedString(L"text", L"");
+    if (props.GetNamedNumber(L"mostRecentEventCount", 0) >= control.eventCount && password.Password() != value)
       password.Password(value);
-      control.text = password.Password();
-    }
   } else if (kind == L"button") {
     const auto button = control.element.as<Button>();
     button.Content().as<TextBlock>().Text(label);
@@ -344,8 +336,7 @@ void Controls::configure(peach_node node, const hstring& kind, const JsonObject&
 
 void Controls::textChanged(peach_node node, const hstring& value) {
   const auto found = controls_.find(node);
-  if (found == controls_.end() || found->second.updating || found->second.composing || found->second.text == value) return;
-  found->second.text = value;
+  if (found == controls_.end() || found->second.updating || found->second.composing) return;
   JsonObject event;
   event.SetNamedValue(L"text", JsonValue::CreateStringValue(value));
   event.SetNamedValue(L"eventCount", JsonValue::CreateNumberValue(++found->second.eventCount));
@@ -483,7 +474,6 @@ void Controls::command(peach_node node, std::string_view command, const Windows:
   const auto size = int(text.Text().size());
   const auto start = std::clamp(int(args.GetNumberAt(2)), 0, size);
   const auto end = std::clamp(int(args.GetNumberAt(3)), start, size);
-  control.text = text.Text();
   text.Select(start, end - start);
   control.updating = false;
 }

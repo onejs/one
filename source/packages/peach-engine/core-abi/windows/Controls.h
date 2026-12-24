@@ -36,8 +36,6 @@ class Controls {
     XamlIsland island{nullptr};
     std::optional<peach_rect> frame;
     uint32_t eventCount = 0;
-    // the text the field and the page last agreed on
-    winrt::hstring text;
     bool updating = false, composing = false;
     // a web view's latest spec, what it shows and its document-end script, applied once
     // WebView2 has its core
