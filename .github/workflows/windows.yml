@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: windows-one-${{ github.ref }}
@@ -44,6 +45,13 @@ jobs:
           npm pack ../packages/one --ignore-scripts --pack-destination $env:RUNNER_TEMP
           bun ../scripts/windows/stage-cli.ts "$env:RUNNER_TEMP/one-cli" (Get-Item "$env:RUNNER_TEMP/one-*.tgz").FullName 3.20.4 3.20.5
 
+      - name: Keep the executable
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: one-windows-x64
+          path: ${{ runner.temp }}/one-cli/3.20.5/one-windows-x64.exe
+          if-no-files-found: error
+
       - name: Install and upgrade One
         if: ${{ !cancelled() }}
         shell: powershell
@@ -54,3 +62,67 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 8
         run: bun scripts/ops/one-v3-release/rehearse-standalone.ts "$env:RUNNER_TEMP/standalone" "$env:RUNNER_TEMP/one-cli/3.20.5/one-windows-x64.exe"
+
+  # an app made, built and used with that executable and the last app host built for this branch
+  app:
+    needs: standalone
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: source
+        shell: pwsh
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.longpaths
+      GIT_CONFIG_VALUE_0: 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: 'package.json'
+
+      - name: Install
+        run: bun install --ignore-scripts
+
+      - name: Fetch One
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: one-windows-x64
+          path: ${{ runner.temp }}/one
+
+      - name: Stage the Windows runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $run = gh run list --repo $env:GITHUB_REPOSITORY --workflow windows-host.yml --branch windows --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+          gh run download $run --repo $env:GITHUB_REPOSITORY --name windows-x64-runtime --dir "$env:RUNNER_TEMP/runtime"
+          bun ../scripts/windows/stage-native.ts "$env:RUNNER_TEMP/native" "$env:RUNNER_TEMP/runtime"
+          "ONE_NATIVE_ORIGIN=$(([Uri]"$env:RUNNER_TEMP\native").AbsoluteUri)" >> $env:GITHUB_ENV
+
+      - name: Create and build an app
+        run: |
+          $one = "$env:RUNNER_TEMP/one/one-windows-x64.exe"
+          & $one create "$env:RUNNER_TEMP/app"
+          Copy-Item ../scripts/windows/app-page.tsx "$env:RUNNER_TEMP/app/routes/index.tsx"
+          Set-Location "$env:RUNNER_TEMP/app"
+          & $one check
+          & $one build --target windows
+
+      - name: Type, scroll and resize
+        shell: powershell
+        timeout-minutes: 4
+        run: ../scripts/windows/proof.ps1 -App installed -HostDirectory "$env:RUNNER_TEMP/app/.one/native/windows" -Bundle "$env:RUNNER_TEMP/app/.one/native/windows/app.js" -Output "$env:RUNNER_TEMP/proof"
+
+      - name: Keep the captures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installed-app
+          path: ${{ runner.temp }}/proof
+          if-no-files-found: ignore

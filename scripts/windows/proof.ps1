@@ -1,7 +1,7 @@
 param(
   [Parameter(Mandatory)][string]$HostDirectory,
   [Parameter(Mandatory)][string]$Output,
-  [Parameter(Mandatory)][ValidateSet('starter', 'team-machine', 'winui', 'webview')][string]$App,
+  [Parameter(Mandatory)][ValidateSet('starter', 'team-machine', 'winui', 'webview', 'installed')][string]$App,
   [Parameter(Mandatory)][string]$Bundle
 )
 $ErrorActionPreference = 'Stop'
@@ -47,6 +47,12 @@ public static class Desktop {
       return true;
     }, IntPtr.Zero);
     return windows;
+  }
+
+  public static void Wheel(int x, int y, int notches) {
+    if (!SetCursorPos(x, y)) throw new InvalidOperationException("Could not position the runner cursor");
+    mouse_event(0x0001, 1, 0, 0, UIntPtr.Zero);
+    mouse_event(0x0800, 0, 0, unchecked((uint)(notches * 120)), UIntPtr.Zero);
   }
 
   public static void Click(int x, int y) {
@@ -144,6 +150,48 @@ function Assert-ControlBounds($Element, $MinimumHeight) {
   $bounds = $Element.Current.BoundingRectangle
   if ($Element.Current.IsOffscreen -or $bounds.IsEmpty -or $bounds.Height -lt $MinimumHeight) {
     throw "The native control is clipped ($bounds)"
+  }
+}
+
+if ($App -eq 'installed') {
+  Add-Type -AssemblyName System.Windows.Forms
+  Measure-App 'installed' 'One app' $Bundle {
+    param($process, $window)
+    Wait-For $process 'the page' { Find-Element $window 'Installed One app' } | Out-Null
+    Save-Window $window 'installed'
+
+    Measure-Control 'typing' {
+      $field = Wait-For $process 'the text field' { Find-Element $window 'Message' ([Windows.Automation.ControlType]::Edit) }
+      $bounds = $field.Current.BoundingRectangle
+      [Desktop]::Click(($bounds.X + $bounds.Width / 2), ($bounds.Y + $bounds.Height / 2))
+      Wait-For $process 'focus in the text field' { $field.Current.HasKeyboardFocus } | Out-Null
+      [Windows.Forms.SendKeys]::SendWait('Hello from Windows')
+      Wait-For $process 'typed text in the page' { Find-Element $window 'Entered Hello from Windows' } | Out-Null
+      [Windows.Forms.SendKeys]::SendWait('{BACKSPACE 8}')
+      Wait-For $process 'deleted text in the page' { Find-Element $window 'Entered Hello from' } | Out-Null
+      Save-Window $window 'installed-typed'
+    }
+
+    Measure-Control 'scrolling' {
+      $row = Wait-For $process 'the first row' { Find-Element $window 'Row 1' }
+      $bounds = $row.Current.BoundingRectangle
+      $x = $bounds.X + 40; $y = $bounds.Y + $bounds.Height / 2
+      1..5 | ForEach-Object { [Desktop]::Wheel($x, $y, -1); Start-Sleep -Milliseconds 60 }
+      Wait-For $process 'the page to report scrolling' { -not (Find-Element $window 'Scrolled 0') } | Out-Null
+      Start-Sleep -Milliseconds 700
+      Save-Window $window 'installed-scrolled'
+      1..12 | ForEach-Object { [Desktop]::Wheel($x, $y, 1); Start-Sleep -Milliseconds 60 }
+      Wait-For $process 'the list back at its top' { Find-Element $window 'Scrolled 0' } | Out-Null
+    }
+
+    Measure-Control 'resizing' {
+      if (-not [Desktop]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 640, 600, 0x0006)) { throw 'Could not resize the window' }
+      $narrow = Wait-For $process 'the narrow width in the page' {
+        foreach ($width in 560..640) { $found = Find-Element $window "Window $width wide"; if ($found) { return $found } }
+      }
+      Write-Host $narrow.Current.Name
+      Save-Window $window 'installed-resized'
+    }
   }
 }
 

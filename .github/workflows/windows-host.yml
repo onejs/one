@@ -4,7 +4,7 @@ on:
   push:
     branches: [windows]
     paths:
-      - scripts/windows/**
+      - scripts/windows/build.ps1
       - source/packages/peach-engine/core-abi/windows/**
       - source/packages/peach-engine/native/**
   workflow_dispatch:
