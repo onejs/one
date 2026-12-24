@@ -220,6 +220,14 @@ if ($App -eq 'installed') {
       Wait-For $process 'typed text in the page' { Find-Element $window 'Entered Hello from Windows' } | Out-Null
       [Windows.Forms.SendKeys]::SendWait('{BACKSPACE 8}')
       Wait-For $process 'deleted text in the page' { Find-Element $window 'Entered Hello from' } | Out-Null
+      # typed as fast as the runner sends keys: a field must keep every character
+      [Windows.Forms.SendKeys]::SendWait('{BACKSPACE 10}')
+      Wait-For $process 'an empty field in the page' { Find-Element $window 'Entered ' } | Out-Null
+      $line = 'Pack my box with five dozen liquor jugs, then type it all again without losing a letter'
+      [Windows.Forms.SendKeys]::SendWait($line)
+      Wait-For $process 'the whole typed line in the page' { Find-Element $window "Entered $line" } | Out-Null
+      $shown = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+      if ($shown -cne $line) { throw "The field holds '$shown'" }
       Start-Sleep -Milliseconds 700
       Save-Window $window 'installed-typed'
     }
