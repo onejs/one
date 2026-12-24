@@ -13,6 +13,11 @@ permissions:
 
 jobs:
   close:
+    strategy:
+      fail-fast: false
+      matrix:
+        # the host before the WebView is closed with its app, and after
+        host: ['51533273263', '51541872364']
     runs-on: windows-2025
     timeout-minutes: 15
     defaults:
@@ -35,7 +40,7 @@ jobs:
         run: bun install --ignore-scripts
       - name: Fetch the newest runtime and bundle the WebView page
         run: |
-          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=windows-x64-runtime&per_page=20" --jq '.artifacts | sort_by(.created_at) | last.workflow_run.id'
+          $run = '${{ matrix.host }}'
           Write-Host "CLOSE runtime from run $run"
           gh run download $run --repo $env:GITHUB_REPOSITORY --name windows-x64-runtime --dir "$env:RUNNER_TEMP/runtime"
           $archive = "$env:RUNNER_TEMP\bun-windows-x64.tgz"
