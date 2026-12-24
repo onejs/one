@@ -186,10 +186,11 @@ function createBinding(
 type Binding = ReturnType<typeof createBinding>
 
 export type ListProjectionManager = {
-  sync(content: PeachInstance | null, policy: VirtualListMotion | undefined): void
+  sync(policy: VirtualListMotion | undefined): void
   row(key: string): RowProjection
   handle(event: PeachListProjectionEvent, node: PeachInstance, release?: () => void): void
-  prune(): void
+  // the content whose rows just committed; drops the records of rows that left it
+  commit(content: PeachInstance | null): void
   close(): void
 }
 
@@ -199,8 +200,8 @@ export function createListProjectionManager(): ListProjectionManager {
   const getPolicy = () => policy
   const byKey = new Map<string, Binding>()
   const findRow = (key: string): PeachInstance | null => {
-    if (!content) return null
-    for (const child of content.children) if (child.props.listKey === key) return child
+    for (const child of content?.children ?? [])
+      if (child.props.listKey === key) return child
     return null
   }
   const row = (key: string): Binding => {
@@ -212,8 +213,7 @@ export function createListProjectionManager(): ListProjectionManager {
     return binding
   }
   return {
-    sync(nextContent, nextPolicy) {
-      content = nextContent
+    sync(nextPolicy) {
       policy = nextPolicy
     },
     row,
@@ -226,14 +226,13 @@ export function createListProjectionManager(): ListProjectionManager {
       if (binding) binding.handle(event, release)
       else if (event.settled) release?.()
     },
-    prune() {
+    commit(next) {
+      content = next
       if (!byKey.size) return
       const active = new Set<string>()
-      if (content) {
-        for (const child of content.children) {
-          const key = child.props.listKey
-          if (key !== undefined) active.add(key)
-        }
+      for (const child of content?.children ?? []) {
+        const key = child.props.listKey
+        if (key !== undefined) active.add(key)
       }
       for (const [key, binding] of byKey) {
         if (active.has(key)) continue

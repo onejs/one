@@ -167,7 +167,7 @@ function ScrollVirtualList<T>({
   const content = useRef<PeachInstance>(null)
   const [projections] = useState(createListProjectionManager)
   useLayoutEffect(() => {
-    projections.sync(content.current, motion)
+    projections.sync(motion)
   })
   const handleChildProjection = useCallback(
     (
@@ -179,7 +179,7 @@ function ScrollVirtualList<T>({
   )
   const handleWindowCommit = useCallback(
     (indices: readonly number[]) => {
-      projections.prune()
+      projections.commit(content.current)
       onWindowCommit?.(indices)
     },
     [projections, onWindowCommit],

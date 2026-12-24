@@ -532,7 +532,7 @@ void planRows(const Lists& lists, Host& host, int slot, List& list) {
   const RowWindow window{{list.first, list.end}, {list.visibleFirst, list.visibleEnd}};
   const bool keepExtraRows = list.lead > 0;
   plan.plan.rows = plan.retention.apply(
-      window, true, false, mounted, plan.pinned, 0, keepExtraRows ? 2 : 0);
+      window, true, keepExtraRows && plan.reserve, mounted, plan.pinned, keepExtraRows ? 2 : 0);
   if (list.estimate == 0 && list.extents.hasUnknown()) {
     const auto unknown = [&](uint32_t i) { return !(list.extentAt(i) >= 0); };
     std::erase_if(plan.plan.rows.urgent, unknown);
