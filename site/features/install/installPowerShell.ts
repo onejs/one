@@ -37,7 +37,8 @@ export function renderPowerShellInstallScript({
   $web = New-Object Net.WebClient
 
   $version = $env:ONE_VERSION
-  if (-not $version -or $version -eq 'latest') { $version = $web.DownloadString("$release/channels/$channel").Trim() }
+  # a release reaches Windows after the other platforms, so Windows has a channel of its own
+  if (-not $version -or $version -eq 'latest') { $version = $web.DownloadString("$release/channels/$channel-windows-x64").Trim() }
   if ($version -notmatch '^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$') {
     throw "ONE_VERSION must be 'latest' or a semantic version (got $version)"
   }

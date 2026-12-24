@@ -115,14 +115,6 @@ jobs:
           bunx playwright install chromium --no-shell
           bun scripts/ops/one-v3-release/rehearse-standalone.ts "$env:RUNNER_TEMP/standalone" $env:ONE_EXE
 
-      - name: one test
-        if: ${{ !cancelled() }}
-        timeout-minutes: 3
-        run: |
-          & $env:ONE_EXE create "$env:RUNNER_TEMP/tested"
-          Set-Location "$env:RUNNER_TEMP/tested"
-          & $env:ONE_EXE test
-
   # an app made, built and used with that executable and the last app host built for this branch
   app:
     needs: [standalone, compiler]
@@ -180,6 +172,14 @@ jobs:
           Copy-Item "$env:RUNNER_TEMP/one/one-windows-x64.exe", "$env:RUNNER_TEMP/native/packed/*.tgz" "$env:RUNNER_TEMP/release"
           "RELEASED=$released" >> $env:GITHUB_ENV
           "ONE_NATIVE_ORIGIN=$(([Uri]"$env:RUNNER_TEMP\native").AbsoluteUri)" >> $env:GITHUB_ENV
+
+      - name: one test
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: |
+          & "$env:RUNNER_TEMP/one/one-windows-x64.exe" create "$env:RUNNER_TEMP/tested"
+          Set-Location "$env:RUNNER_TEMP/tested"
+          & "$env:RUNNER_TEMP/one/one-windows-x64.exe" test
 
       - name: Create and build an app
         run: |
