@@ -38,7 +38,9 @@
 #include "../../native/scene_table.h"
 #include "../closure/android-text.h"
 #include "../paint/svg_images.h"
+#include "../gpu/gpu_surface.h"
 #include "PeachGPU.h"
+extern "C" void peach_paint_set_constrained_memory(int constrained);
 #include "PeachJava.h"
 #include <android/hardware_buffer_jni.h>
 #include <charconv>
@@ -65,6 +67,7 @@
 #include <android/looper.h>
 #include <android/native_window_jni.h>
 #include <jni.h>
+#include <malloc.h>
 #include <time.h>
 #include <algorithm>
 #include <array>
@@ -82,6 +85,8 @@
 #include <vector>
 
 extern "C" int bun_embed_poll_fd();
+extern "C" void bun_embed_collect_idle();
+extern "C" void bun_embed_collect_full();
 
 namespace {
 namespace host = peach::host;
@@ -291,6 +296,8 @@ struct Runtime {
   jmethodID statusBar = nullptr, embeddedAssetURL = nullptr, accessibilityInfo = nullptr;
   jmethodID isFontLoaded = nullptr;
   jmethodID launchScreen = nullptr;
+  jmethodID scheduleIdleTrim = nullptr;
+  jmethodID scheduleWarmDrawn = nullptr;
   JSGlobalContextRef context = nullptr;
   void* nitro = nullptr;
 #ifdef PEACH_ANDROID_SQLITE
@@ -344,6 +351,9 @@ struct Runtime {
   // the visible stack screen's statusBarHidden, which wins over the app's own while it is set
   std::optional<bool> routeStatusBarHidden;
   bool preparingDrawn = false;
+  bool firstFramePending = true;
+  uint32_t framesSinceIdleTrim = 0;
+  uint32_t retiredSinceIdleTrim = 0;
   wgpu::Device readyDrawnDevice;
   peach_surface drawnSurface = 0;
   uint64_t drawnRevision = 0;
@@ -1161,6 +1171,7 @@ struct Runtime {
       runtime.env->DeleteLocalRef(description);
     };
     if (peach_core_create(&services, &core) != PEACH_OK) return false;
+    peach_paint_set_constrained_memory(1);
     peach_core_impl::painterUseAndroidFonts(core);
     peach_css_set_reduced_motion(core, reducedMotion);
     publishMaterialColors();
@@ -2933,6 +2944,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
     runtime.accessibilityInfo = env->GetMethodID(type, "androidAccessibilityInfo",
         "(Ljava/lang/String;DLjava/lang/String;)D");
     runtime.launchScreen = env->GetMethodID(type, "launchScreen", "(ZZ)V");
+    runtime.scheduleIdleTrim = env->GetMethodID(type, "scheduleIdleTrim", "()V");
+    runtime.scheduleWarmDrawn = env->GetMethodID(type, "scheduleWarmDrawn", "()V");
     env->DeleteLocalRef(type);
     for (const auto& [node, options] : runtime.scrollOptions)
       runtime.publishScrollOptions(node, &options);
@@ -2979,7 +2992,6 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_attach(
   runtime.highContrast = highContrast;
   runtime.appState(resumed);
   runtime.appFocus(focused);
-  runtime.prepareDrawn();
   if (!runtime.context) {
     if (!runtime.start(hasHingeSensor, hingeAngle)) {
       env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "One runtime startup failed");
@@ -3040,6 +3052,28 @@ extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_requestDispl
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_frame(
     JNIEnv* env, jobject activity, jdouble time) {
   if (env->IsSameObject(runtime.activity, activity)) host::loopFrame(runtime.loop.get(), time);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_trimMemory(
+    JNIEnv* env, jobject activity, jboolean full) {
+  if (!env->IsSameObject(runtime.activity, activity)) return;
+  const bool hide = full == JNI_TRUE;
+  if (runtime.core && runtime.surface)
+    peach_core_gpu::trim(runtime.core, runtime.surface, hide);
+  if (runtime.context) {
+    if (hide) bun_embed_collect_full();
+    else bun_embed_collect_idle();
+  }
+#ifdef M_PURGE
+  if (android_get_device_api_level() >= 28) mallopt(M_PURGE, 0);
+#endif
+  runtime.framesSinceIdleTrim = 0;
+  runtime.retiredSinceIdleTrim = 0;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_prepareDrawnSurface(
+    JNIEnv* env, jobject activity) {
+  if (env->IsSameObject(runtime.activity, activity)) runtime.prepareDrawn();
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_peach_core_PeachActivity_presentShaders(
@@ -3198,12 +3232,21 @@ host::FrameResult Runtime::mountFrame(double time) {
   jlongArray retired = nullptr;
   if (!retiredMounts.empty()) {
     const auto count = static_cast<jsize>(retiredMounts.size());
+    retiredSinceIdleTrim += static_cast<uint32_t>(count);
     retired = env->NewLongArray(count);
     if (!retired) return {-PEACH_E_NO_MEMORY};
     env->SetLongArrayRegion(retired, 0, count, retiredMounts.data());
     retiredMounts.clear();
   }
   const auto revision = projectDrawn();
+  if (!scrollOptions.empty()) {
+    prepareDrawn();
+  } else if (firstFramePending && !preparingDrawn) {
+    env->CallVoidMethod(activity, scheduleWarmDrawn);
+  }
+  firstFramePending = false;
+  if (++framesSinceIdleTrim >= 40 || retiredSinceIdleTrim >= 32)
+    env->CallVoidMethod(activity, scheduleIdleTrim);
   env->CallVoidMethod(activity, publish, reinterpret_cast<jlong>(core), surface, retired,
       static_cast<jboolean>(revision != 0));
   if (retired) env->DeleteLocalRef(retired);

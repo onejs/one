@@ -15,7 +15,8 @@ struct PaintClassification {
     int8_t clips = -1;
 };
 
-// a childless node holding its own string draws it as a text does
+// a childless node holding its own string, or a field showing its placeholder
+// in place of its children's empty text, draws it as a text does
 // (drawNodeImpl), with its box beneath; the kinds that draw something of
 // their own besides keep javascript's draw
 inline bool paintStringKind(int slot) {
@@ -25,7 +26,8 @@ inline bool paintStringKind(int slot) {
         !policyKind(slot, "portal-host");
 }
 inline bool paintHoldsString(int slot) {
-    return (nodeFacts(slot).flags & kNodeTextContent) && !policyChild(slot);
+    return (nodeFacts(slot).flags & kNodeTextContent) &&
+        (!policyChild(slot) || (nodeFacts(slot).flags & kNodePlaceholder));
 }
 
 inline bool plainPaintKey(int slot, const char* name, uint32_t flag) {

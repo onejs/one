@@ -457,9 +457,10 @@ export type ListContentProps = HostProps &
   Pick<BoxProps, 'nativeContainer'> & {
     list: ListProps
     onListRange: (event: PeachListRangeEvent) => void
+    onChildListProjection?: (event: PeachListProjectionEvent, row: PeachInstance) => void
     children?: ReactNode
   }
-export type ListRowProps = BoxProps & { listIndex: number }
+export type ListRowProps = BoxProps & { listIndex: number; listKey?: string }
 export type BoxProps = HostProps & {
   children?: ReactNode
   polyline?: PolylineProps
@@ -488,6 +489,7 @@ type Props = Omit<BoxProps, 'children'> &
   Omit<Partial<ListContentProps>, 'children'> & {
     children?: ReactNode | Value<unknown>
     listIndex?: number
+    listKey?: string
     svgRoot?: SvgRoot
     svgShape?: SvgShape
   }
@@ -4026,7 +4028,14 @@ function refreshStylesheets(container: Container) {
                 .buffer,
             )
         : content
-    transaction(container).setCssSheet(append ? 6 : previous ? 2 : 1, id, index, bytes)
+    // compiled files repeat classes, and a repeat needs no restyle.
+    const compiled = completeRules && typeof source !== 'string'
+    transaction(container).setCssSheet(
+      append ? 6 : previous ? 2 : compiled ? 7 : 1,
+      id,
+      index,
+      bytes,
+    )
     native.sheets.set(identity, { id, index, source, completeRules })
   }
   if (orderChanged) {
@@ -6760,9 +6769,14 @@ function rootHandle(
                 ),
               )
           } else if (event.type === EventType.listRange) handle(event, props.onListRange)
-          else if (event.type === EventType.listProjection)
+          else if (event.type === EventType.listProjection) {
             handle(event, props.onListProjection)
-          else if (event.type === EventType.accessibilityActionInvoked)
+            const parent = instance.parent
+            if (parent instanceof PeachInstance && parent.props.onChildListProjection)
+              handle(event, (projection) =>
+                parent.props.onChildListProjection?.(projection, instance),
+              )
+          } else if (event.type === EventType.accessibilityActionInvoked)
             // the core offers an element's activation when it takes taps
             handle(
               event,

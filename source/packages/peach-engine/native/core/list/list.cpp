@@ -97,10 +97,30 @@ struct Extents {
   size_t count = 0;
   bool dense = false;
   std::vector<std::pair<uint32_t, double>> sparse;
+  struct SparseSum {
+    double measured = 0;
+    uint32_t mCount = 0, aCount = 0;
+  };
+  mutable std::vector<SparseSum> sparsePrefix;
+  mutable bool sparsePrefixDirty = true;
   double measuredSum = 0;
   uint32_t measuredCount = 0, awaitingCount = 0;
   std::vector<double> values;
   Sums sums;
+
+  void ensureSparsePrefix() const {
+    if (!sparsePrefixDirty) return;
+    sparsePrefix.resize(sparse.size() + 1);
+    SparseSum acc;
+    sparsePrefix[0] = acc;
+    for (size_t i = 0; i < sparse.size(); ++i) {
+      const double val = sparse[i].second;
+      if (val >= 0) { acc.measured += val; ++acc.mCount; }
+      else if (val == kAwaitingRow) ++acc.aCount;
+      sparsePrefix[i + 1] = acc;
+    }
+    sparsePrefixDirty = false;
+  }
 
   double at(size_t index) const {
     if (dense) return values[index];
@@ -115,6 +135,9 @@ struct Extents {
     sums.reset(values);
     sparse.clear();
     sparse.shrink_to_fit();
+    sparsePrefix.clear();
+    sparsePrefix.shrink_to_fit();
+    sparsePrefixDirty = true;
     dense = true;
   }
   void resetEmpty(size_t n) {
@@ -124,6 +147,8 @@ struct Extents {
     values.shrink_to_fit();
     sums.clear();
     sparse.clear();
+    sparsePrefix.clear();
+    sparsePrefixDirty = true;
     measuredSum = 0;
     measuredCount = 0;
     awaitingCount = 0;
@@ -133,6 +158,9 @@ struct Extents {
     dense = true;
     sparse.clear();
     sparse.shrink_to_fit();
+    sparsePrefix.clear();
+    sparsePrefix.shrink_to_fit();
+    sparsePrefixDirty = true;
     values = std::move(next);
     sums.reset(values);
   }
@@ -157,6 +185,7 @@ struct Extents {
     values.shrink_to_fit();
     sums.clear();
     sparse = std::move(next);
+    sparsePrefixDirty = true;
     measuredSum = 0;
     measuredCount = 0;
     awaitingCount = 0;
@@ -182,9 +211,11 @@ struct Extents {
         measuredSum += value;
       }
       it->second = value;
+      sparsePrefixDirty = true;
       return;
     }
     sparse.insert(it, {uint32_t(index), value});
+    sparsePrefixDirty = true;
     ++measuredCount;
     measuredSum += value;
     if (sparse.size() > kSparseLimit) promoteToDense();
@@ -199,15 +230,13 @@ struct Extents {
   }
   double prefix(size_t end, double est, bool placed) const {
     if (dense) return sums.prefix(end, est, placed);
-    double measured = 0;
-    uint32_t mCount = 0, aCount = 0;
-    for (const auto& [idx, val] : sparse) {
-      if (idx >= end) break;
-      if (val >= 0) { measured += val; ++mCount; }
-      else if (val == kAwaitingRow) ++aCount;
-    }
-    const uint32_t unknown = uint32_t(end) - mCount;
-    return measured + (unknown - (placed ? aCount : 0)) * est;
+    if (sparse.empty()) return double(end) * est;
+    ensureSparsePrefix();
+    const size_t k = size_t(std::lower_bound(sparse.begin(), sparse.end(), uint32_t(end),
+        [](const auto& e, uint32_t v) { return e.first < v; }) - sparse.begin());
+    const auto& s = sparsePrefix[k];
+    const uint32_t unknown = uint32_t(end) - s.mCount;
+    return s.measured + (unknown - (placed ? s.aCount : 0)) * est;
   }
   size_t find(double offset, double est) const {
     if (dense) return sums.find(offset, est);
@@ -503,7 +532,7 @@ void planRows(const Lists& lists, Host& host, int slot, List& list) {
   const RowWindow window{{list.first, list.end}, {list.visibleFirst, list.visibleEnd}};
   const bool keepExtraRows = list.lead > 0;
   plan.plan.rows = plan.retention.apply(
-      window, true, keepExtraRows && plan.reserve, mounted, plan.pinned, keepExtraRows ? 2 : 0);
+      window, true, false, mounted, plan.pinned, 0, keepExtraRows ? 2 : 0);
   if (list.estimate == 0 && list.extents.hasUnknown()) {
     const auto unknown = [&](uint32_t i) { return !(list.extentAt(i) >= 0); };
     std::erase_if(plan.plan.rows.urgent, unknown);

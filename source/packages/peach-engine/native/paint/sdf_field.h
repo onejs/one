@@ -18,7 +18,8 @@
 #include <array>
 #if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
 #include <bit>
-extern "C" bool peach_graphite_reuses_glass_fields(const skgpu::graphite::Recorder*);
+extern "C" bool peach_graphite_reuses_glass_captures(const skgpu::graphite::Recorder*);
+extern "C" bool peach_graphite_rounds_glass_fields(const skgpu::graphite::Recorder*);
 #endif
 #include <cmath>
 #include <vector>
@@ -97,7 +98,7 @@ private:
 #if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
         // webkit retains retired textures across frames. reuse the large field
         // intermediates while keeping kernel taps inside the logical subset.
-        if (peach_graphite_reuses_glass_fields(parent->recorder())) {
+        if (peach_graphite_rounds_glass_fields(parent->recorder())) {
             if (width > 512 && width < 2048) width = std::bit_ceil(unsigned(width));
             if (height > 512 && height < 2048) height = std::bit_ceil(unsigned(height));
         }

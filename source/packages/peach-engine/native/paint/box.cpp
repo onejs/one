@@ -67,6 +67,10 @@
 #include <unordered_map>
 #include <vector>
 
+namespace peach_walk {
+void noteMotion(SkCanvas* canvas, int damageId, double dpr, double x, double y, double w, double h);
+}
+
 namespace peach_box {
 bool gForceAnalyticSquircle = false;
 bool gMotionClipActive = false;
@@ -76,9 +80,11 @@ double gRecordedMaxSquircleRadius = 0;
 
 #ifdef SK_GRAPHITE
 bool ClipEntry::sameSize(const ClipEntry& b) const {
-    return std::fabs(dw - b.dw) <= 0.25 && std::fabs(dh - b.dh) <= 0.25 &&
-           std::fabs(dtl - b.dtl) <= 0.25 && std::fabs(dtr - b.dtr) <= 0.25 &&
-           std::fabs(dbr - b.dbr) <= 0.25 && std::fabs(dbl - b.dbl) <= 0.25 &&
+    // a whole mask serves one exact size, so only float noise may differ
+    constexpr double tolerance = 1.0 / 256;
+    return std::fabs(dw - b.dw) <= tolerance && std::fabs(dh - b.dh) <= tolerance &&
+           std::fabs(dtl - b.dtl) <= tolerance && std::fabs(dtr - b.dtr) <= tolerance &&
+           std::fabs(dbr - b.dbr) <= tolerance && std::fabs(dbl - b.dbl) <= tolerance &&
            squircle == b.squircle;
 }
 
@@ -86,13 +92,17 @@ bool ClipEntry::stationary(const ClipEntry& b) const {
     return std::fabs(cx - b.cx) <= 0.5 && std::fabs(cy - b.cy) <= 0.5 && sameSize(b);
 }
 
-bool ClipHistory::record(const ClipEntry& entry, bool motion) {
+bool ClipHistory::record(ClipEntry entry, bool motion) {
     if (!std::isfinite(entry.cx) || !std::isfinite(entry.cy)) return motion;
     // the paint order usually holds across frames. compare in place before
     // searching for a stationary match after an insertion or a partial walk.
     const auto index = current.size();
-    current.push_back(entry);
-    if (index < previous.size() && previous[index].stationary(entry)) return false;
+    const auto keep = [&](int still) {
+        entry.still = std::min(still, kSettledFrames);
+        current.push_back(entry);
+        return entry.still < kSettledFrames;
+    };
+    if (index < previous.size() && previous[index].stationary(entry)) return keep(previous[index].still + 1);
     if (!sorted) {
         std::sort(previous.begin(), previous.end(), [](const auto& a, const auto& b) { return a.cx < b.cx; });
         sorted = true;
@@ -100,18 +110,18 @@ bool ClipHistory::record(const ClipEntry& entry, bool motion) {
     auto it = std::lower_bound(previous.begin(), previous.end(), entry.cx - 0.5,
                                [](const auto& clip, double x) { return clip.cx < x; });
     for (; it != previous.end() && it->cx <= entry.cx + 0.5; ++it)
-        if (it->stationary(entry)) return false;
-    if (motion) return true;
+        if (it->stationary(entry)) return keep(it->still + 1);
+    if (motion) return keep(0);
     for (const auto& prev : previous) {
         const bool translating = prev.sameSize(entry);
         const double reachX = translating ? entry.dw * 0.5 + 128 : std::max(prev.dw, entry.dw) * 0.5 + 64;
         const double reachY = translating ? entry.dh * 0.5 + 128 : std::max(prev.dh, entry.dh) * 0.5 + 64;
-        if (std::fabs(prev.cx - entry.cx) <= reachX && std::fabs(prev.cy - entry.cy) <= reachY) return true;
+        if (std::fabs(prev.cx - entry.cx) <= reachX && std::fabs(prev.cy - entry.cy) <= reachY) return keep(0);
     }
-    return false;
+    return keep(kSettledFrames);
 }
 
-bool clipActivelyResizing(const SkCanvas* canvas, double x, double y, double w, double h,
+bool clipActivelyResizing(SkCanvas* canvas, double x, double y, double w, double h,
                           double tl, double tr, double br, double bl, double squircle) {
     const SkMatrix& m = canvas->getTotalMatrix();
     const double sx = std::hypot(static_cast<double>(m.getScaleX()), static_cast<double>(m.getSkewY()));
@@ -120,7 +130,11 @@ bool clipActivelyResizing(const SkCanvas* canvas, double x, double y, double w, 
     const SkPoint center = m.mapPoint({static_cast<float>(x + w * 0.5), static_cast<float>(y + h * 0.5)});
     const ClipEntry entry = {center.x(), center.y(), w * sx, h * sy,
                              tl * sr, tr * sr, br * sr, bl * sr, squircle};
-    return ClipFrame::active ? ClipFrame::active->record(entry, gMotionClipActive) : gMotionClipActive;
+    const ClipFrame* frame = ClipFrame::active;
+    if (!(frame ? frame->history->record(entry, gMotionClipActive) : gMotionClipActive)) return false;
+    // repaints until the shape has settled into its exact corner
+    if (frame) peach_walk::noteMotion(canvas, frame->damageId, frame->dpr, x, y, w, h);
+    return true;
 }
 #endif
 }

@@ -44,6 +44,7 @@ constexpr int kGlassAppearanceMaterial = 1 << 1;
 constexpr int kGlassAppearanceContrast = 1 << 2;
 int setGlassAppearance(double tint, bool reduceTransparency, bool increaseContrast);
 void glassSlotsInRoot(int rootSlot, std::vector<int>& out);
+void tenantGlassSlotsInRoot(int rootSlot, std::vector<int>& out);
 void glassDamageOutsets(int slot, double w, double h, double out[4]);
 int walkPinnedColorScheme();
 bool effectiveDark();

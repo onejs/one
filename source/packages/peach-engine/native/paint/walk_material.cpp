@@ -152,7 +152,7 @@ void paintBackdropBlur(SkCanvas* canvas, int damageId, double dpr, bool seeded,
                                                    cropW, cropH);
             sk_sp<SkImage> snapshot;
 #if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
-            if (peach_graphite_reuses_glass_fields(surface->recorder()) &&
+            if (peach_graphite_reuses_glass_captures(surface->recorder()) &&
                 peach_backdrop::persistentDevice(canvas, SkCanvasPriv::TopDevice(canvas)))
                 snapshot = peach_backdrop::snapshot(canvas, crop);
 #endif
@@ -302,7 +302,7 @@ bool paintBlendedBackdropBlur(Walk& walk, int slot, double x, double y, double w
                                            cropH);
     sk_sp<SkImage> snapshot;
 #if defined(__EMSCRIPTEN__)
-    if (peach_graphite_reuses_glass_fields(surface->recorder()))
+    if (peach_graphite_reuses_glass_captures(surface->recorder()))
         snapshot = peach_backdrop::snapshot(canvas, crop);
 #endif
     if (!snapshot) snapshot = peach_surface_snapshot::snapshot(surface, crop);
@@ -1235,7 +1235,7 @@ uint32_t paintUIMaterial(SkCanvas* canvas, SkSurface* surface, int damageId, dou
         const auto pixels = SkIRect::MakeXYWH(static_cast<int>(left), static_cast<int>(top),
                                               cropWidth, cropHeight);
 #if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
-        if (rootDevice && peach_graphite_reuses_glass_fields(surface->recorder()))
+        if (rootDevice && peach_graphite_reuses_glass_captures(surface->recorder()))
             return peach_backdrop::snapshot(canvas, pixels);
 #endif
         return rootDevice ? peach_surface_snapshot::snapshot(surface, pixels)

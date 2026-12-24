@@ -4167,9 +4167,10 @@ double swiftKeyboardInset(int32_t slot, double height) {
   if (!fn) return 0;
   if (gSwift.read(slot).kind == peach_swift::kUIKitHosting) {
     // a hosting controller owns its safe area even when a sibling contains the editor.
-    return ignoresKeyboard(slot) ? 0 : fn(slot, height, nullptr);
+    const float bottom = gSwift.read(slot).padding.bottom;
+    return ignoresKeyboard(slot) ? 0 : fn(slot, height, nullptr, std::isfinite(bottom) ? bottom : 0);
   }
-  return fn(slot, height, isSwiftKeyboardRoot);
+  return fn(slot, height, isSwiftKeyboardRoot, 0);
 }
 
 peach_swift::Insets windowRootInsets(YGNodeRef node, double width, double height) {
@@ -4357,7 +4358,9 @@ void placeRoots() {
       YogaSwiftTree tree;
       auto rootInsets = windowRoot ? insets : swiftRootInsets(slot);
       // a uikit presentation keeps its size under the keyboard; hosting views in it still see the overlap.
-      const double consumed = !windowRoot && ignoresKeyboard(slot) ? 0 : keyboardInset;
+      // a hosting root takes the overlap itself, against its own safe area.
+      const bool hosting = gSwift.read(slot).kind == peach_swift::kUIKitHosting;
+      const double consumed = !windowRoot && (hosting || ignoresKeyboard(slot)) ? 0 : keyboardInset;
       if (consumed > 0 && !windowRoot) rootInsets.bottom = std::max(0.0, rootInsets.bottom - consumed);
       rootInsets.keyboardBottom = consumed;
       const double availableHeight = height - consumed;

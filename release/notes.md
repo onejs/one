@@ -2,7 +2,13 @@
 
 ### Fixes
 
-- Click an element through a child that sticks out of it
-- Load a One app's public pictures in the browser simulator
+- Keep hidden macOS tabs out of core hit test and focus #1595
+- Answer captureElement with no picture in headless iOS tests
 
-**Full changelog**: https://github.com/onejs/one/compare/v3.20.2...v3.20.3
+### Performance
+
+- Move VirtualList row projection to list level
+- Stop restyling the mounted app when a screen repeats its classes
+- Host a collapsed split view's one full-screen column directly on iOS
+
+**Full changelog**: https://github.com/onejs/one/compare/v3.20.3...v3.20.4

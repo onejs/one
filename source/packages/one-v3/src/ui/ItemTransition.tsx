@@ -1,5 +1,5 @@
-import { useContext, useInsertionEffect, useLayoutEffect, useRef } from 'react'
-import { ItemProjection } from './itemProjection'
+import { useInsertionEffect, useLayoutEffect, useRef } from 'react'
+import { useRowProjection } from './itemProjection'
 import type { ItemTransitionProps } from './virtualListTypes'
 
 const platform = process.env.VXRN_PLATFORM
@@ -17,7 +17,7 @@ export function ItemTransition({
   resize,
   children,
 }: ItemTransitionProps) {
-  const row = useContext(ItemProjection)
+  const row = useRowProjection()
   const committed = useRef(layoutKey)
   useCommit(() => {
     if (Object.is(committed.current, layoutKey)) return

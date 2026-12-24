@@ -3494,6 +3494,11 @@ peach_status peach_core_gpu::attach(peach_core* core, peach_surface surface, WGP
   surfacePaint(core).frameRevision = -1;
   return PEACH_OK;
 }
+void peach_core_gpu::trim(peach_core* core, peach_surface surface, bool full) {
+  const SurfaceScope scope(core, surface);
+  if (!scope) return;
+  if (auto& gpu = surfacePaint(core).gpu) peach_core_gpu::trim(*gpu, full);
+}
 extern "C" peach_status peach_gpu_attach(peach_core* core, peach_surface surface, WGPUDevice device,
     WGPUTextureFormat format) {
   return peach_core_gpu::attach(core, surface, device, format, nullptr, false, false);

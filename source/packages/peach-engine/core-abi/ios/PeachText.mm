@@ -601,6 +601,7 @@ struct InlineRaster {
   CGRect bounds;
   CGFloat scale;
   bool opaque;
+  bool trim;
   std::span<const peach_inline::Glyphs> glyphs;
   std::span<const peach_core_impl::InlineDecorationStroke> decorations;
   std::span<const SkRect> selectionRects;
@@ -631,7 +632,7 @@ static dispatch_queue_t textPrerasterQueue() {
 }
 
 ParagraphImage rasterParagraph(const ParagraphRaster& raster, bool trim = true);
-InlineRaster inlineRaster(const ParagraphRaster& raster, size_t index);
+InlineRaster inlineRaster(const ParagraphRaster& raster, size_t index, bool trim = true);
 sk_cfp<CGImageRef> rasterInline(const InlineRaster& raster, CGColorSpaceRef space);
 UIImage* paragraphImage(CGImageRef image, CGFloat scale);
 CGColorSpaceRef srgbColorSpace();
@@ -2659,12 +2660,58 @@ void drawInlineInk(const InlineRaster& ink, CGContextRef context) {
   drawInlineDecorations(context, ink.decorations, true);
 }
 
-InlineRaster inlineRaster(const ParagraphRaster& raster, size_t index) {
+static CGRect trimmedInlineBounds(const InlineRaster& raster) {
+  CGRect bounds = raster.bounds;
+  const CGFloat scale = raster.scale;
+  if (!(scale > 0)) return bounds;
+  const CGFloat fullW = bounds.size.width * scale;
+  const CGFloat fullH = bounds.size.height * scale;
+  if (fullW != std::floor(fullW) || fullH != std::floor(fullH) || !(fullW > 2)) return bounds;
+  double right = bounds.origin.x;
+  bool hasInk = false;
+  for (const auto& run : raster.glyphs) {
+    CTFontRef face = SkTypeface_GetCTFontRef(run.font.getTypeface());
+    const size_t n = run.ids.size();
+    if (!face || !n) continue;
+    if (n != run.positions.size()) return bounds;
+    CTFontRef font = sizedCTFont(face, run.font.getSize());
+    if (n <= 128) {
+      CGRect rects[128];
+      CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationDefault, run.ids.data(), rects, CFIndex(n));
+      for (size_t i = 0; i < n; ++i) {
+        if (CGRectIsEmpty(rects[i])) continue;
+        right = std::max(right, double(run.positions[i].x()) + CGRectGetMaxX(rects[i]));
+        hasInk = true;
+      }
+    } else {
+      const CGRect box = CTFontGetBoundingBox(font);
+      if (!std::isfinite(box.size.width)) return bounds;
+      const double edgeX = std::max<double>(0, CGRectGetMaxX(box));
+      for (const auto& pos : run.positions) right = std::max(right, double(pos.x()) + edgeX);
+      hasInk = true;
+    }
+  }
+  for (const auto& stroke : raster.decorations) {
+    right = std::max<double>(right, stroke.bounds.right());
+    hasInk = true;
+  }
+  for (const auto& sel : raster.selectionRects) {
+    right = std::max<double>(right, sel.right());
+    hasInk = true;
+  }
+  if (!hasInk) return bounds;
+  const CGFloat pxW = std::max<CGFloat>(2, std::ceil((right - bounds.origin.x) * scale) + 2);
+  if (pxW < fullW) bounds.size.width = pxW / scale;
+  return bounds;
+}
+
+InlineRaster inlineRaster(const ParagraphRaster& raster, size_t index, bool trim) {
   const auto& ink = *raster.inlineInk;
   const bool tinted = raster.tinted;
   const auto decorations = tinted ? std::span<const peach_core_impl::InlineDecorationStroke>{}
                                   : std::span<const peach_core_impl::InlineDecorationStroke>(ink.decorations);
-  return {index, raster.opaque ? raster.bounds : decoratedBounds(raster.bounds, decorations), raster.scale, bool(raster.opaque), ink.glyphs,
+  const CGRect bounds = raster.opaque ? raster.bounds : decoratedBounds(raster.bounds, decorations);
+  return {index, bounds, raster.scale, bool(raster.opaque), trim && !raster.opaque && !tinted, ink.glyphs,
     decorations,
     ink.selectionRects, (tinted ? UIColor.whiteColor : ink.color).CGColor,
     tinted ? nullptr : ink.selectionColor.CGColor, tinted ? nullptr : ink.selectionBackground.CGColor};
@@ -2895,7 +2942,8 @@ UIImage* rasterImage(CGRect bounds, CGFloat scale, BOOL opaque, void (^draw)(CGC
 }
 
 sk_cfp<CGImageRef> rasterInline(const InlineRaster& raster, CGColorSpaceRef space) {
-  return rasterBitmap(raster.bounds, raster.scale, raster.opaque, space, [&](CGContextRef context) {
+  const CGRect bounds = raster.trim ? trimmedInlineBounds(raster) : raster.bounds;
+  return rasterBitmap(bounds, raster.scale, raster.opaque, space, [&](CGContextRef context) {
     drawInlineInk(raster, context);
   });
 }
@@ -2903,7 +2951,7 @@ sk_cfp<CGImageRef> rasterInline(const InlineRaster& raster, CGColorSpaceRef spac
 ParagraphImage rasterParagraph(const ParagraphRaster& raster, bool trim) {
   if (needsParagraphTiles(raster.bounds, raster.scale)) return tiledParagraph(raster);
   if (raster.inlineInk) {
-    const auto image = rasterInline(inlineRaster(raster, 0), srgbColorSpace());
+    const auto image = rasterInline(inlineRaster(raster, 0, trim), srgbColorSpace());
     return {.bitmap = paragraphImage(image.get(), raster.scale)};
   }
   CGRect bounds = raster.bounds;

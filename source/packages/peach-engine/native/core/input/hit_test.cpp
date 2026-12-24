@@ -495,7 +495,8 @@ int menu_scroll_exclusion(int slot) {
 
 Result local_point(Host& host, int slot, double x, double y) {
   std::vector<int> chain;
-  for (int at = slot; at >= 0; at = ints(at)[kParent]) {
+  // a react view placed in a native container sits where that container puts it
+  for (int at = slot; at >= 0; at = peach_paint::nativeInputParent(at)) {
     chain.push_back(at);
     if (get(at).flags & kPortalView) break;
   }
@@ -505,6 +506,8 @@ Result local_point(Host& host, int slot, double x, double y) {
     const int at = *it;
     const double* d = doubles(at);
     const uint32_t flags = get(at).flags;
+    if (it != chain.rbegin() && peach_paint::nativePlacementParent(at) >= 0)
+      host.entryOrigin(*std::prev(it), at, box_x, box_y);
     box_x += d[kX];
     box_y += d[kY];
     if (flags & kSticky) box_y += host.stickyTranslateY(at);

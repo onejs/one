@@ -506,6 +506,12 @@ bool GPU::configureDrawable(const wgpu::Instance& instance, View& view, const wg
     configuration.width = width;
     configuration.height = height;
     configuration.presentMode = wgpu::PresentMode::Fifo;
+    for (size_t i = 0; i < caps.presentModeCount; ++i) {
+      if (caps.presentModes[i] == wgpu::PresentMode::Mailbox) {
+        configuration.presentMode = wgpu::PresentMode::Mailbox;
+        break;
+      }
+    }
     configuration.alphaMode = wgpu::CompositeAlphaMode::Auto;
     const auto alpha = opaque ? wgpu::CompositeAlphaMode::Opaque : wgpu::CompositeAlphaMode::Premultiplied;
     for (size_t i = 0; i < caps.alphaModeCount; ++i) {

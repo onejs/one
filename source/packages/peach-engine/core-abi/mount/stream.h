@@ -28,6 +28,7 @@ bool layersNodeCulled(peach_core* core, int slot);
 #endif
 void layersChanged(peach_core* core, int slot);
 void layersAppearanceChanged(peach_core* core, int slot);
+void layersHitChanged(peach_core* core, int slot);
 void layersPaintChanged(peach_core* core, int slot);
 void layersProjectedPlacementChanged(peach_core* core, int slot);
 void layersInlineTintChanged(peach_core* core, int slot);

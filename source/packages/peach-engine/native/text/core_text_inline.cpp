@@ -1326,7 +1326,7 @@ struct CoreTextShapeCache::Entries {
     ShapeKey key;
     std::unique_ptr<InlineParagraph> paragraph;
   };
-  SkLRUCache<size_t, Cached> shapes{4096};
+  SkLRUCache<size_t, Cached> shapes{1024};
   uint64_t fontGeneration = 0;
 
   void synchronize(uint64_t generation) {

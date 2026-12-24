@@ -958,7 +958,7 @@ class GlassPrograms {
 #if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
         // snapSpecial copies the top device into budgeted scratch storage. a
         // saveLayer can replace that device while the backdrop still reads the root.
-        if (peach_graphite_reuses_glass_fields(surface_->recorder())) {
+        if (peach_graphite_reuses_glass_captures(surface_->recorder())) {
             auto canvas = surface_->getCanvas();
             if (peach_backdrop::persistentDevice(canvas, SkCanvasPriv::TopDevice(canvas)))
                 return peach_backdrop::snapshot(canvas, crop);

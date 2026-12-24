@@ -397,7 +397,7 @@ double* glassMorphContentText(int slot) {
 
 namespace peach_walk {
 struct GlassPublication {
-    double flattening = 0, image = 0, scale = 0;
+    double flattening = 0;
     bool tenant = false, replayed = false;
 };
 std::unordered_map<int, GlassPublication> glassPublications;
@@ -446,15 +446,20 @@ void peach_paint::glassSlotsInRoot(int rootSlot, std::vector<int>& out) {
         if (glassPublicationInRoot(glass, rootSlot)) out.push_back(glass);
 }
 
+void peach_paint::tenantGlassSlotsInRoot(int rootSlot, std::vector<int>& out) {
+    out.clear();
+    for (const auto& [glass, publication] : glassPublications)
+        if (publication.tenant && glassPublicationInRoot(glass, rootSlot)) out.push_back(glass);
+}
+
 void peach_paint::glassDamageOutsets(int slot, double w, double h, double out[4]) {
     effectOutsets(slot, w, h, (ints(slot)[kPaintBits] & kPaintClip) != 0, true, out);
 }
 
-extern "C" void peach_glass_publish(int slot, double flattening, bool tenant,
-                                     double image, double scale) {
+extern "C" void peach_glass_publish(int slot, double flattening, bool tenant) {
     auto& before = glassPublications[slot];
     flattenedGlassCount -= before.flattening > 0;
-    before = {flattening, image, scale, tenant};
+    before = {flattening, tenant};
     flattenedGlassCount += flattening > 0;
     if (flattening > 0) glassPrograms.applyCover(slot, flattening);
     if (flattening > 0 && flattening < 1) peach_paint_glass_draw(slot, 2);
@@ -542,14 +547,6 @@ extern "C" EMSCRIPTEN_KEEPALIVE double peach_paint_glass_query(
         case 27: {
 #ifndef PEACH_CORE_ABI
             if (!kClientPaintWalk) return 0;
-#ifndef PEACH_GUEST
-            if (peach_paint_glass_query(20, slot, 0, 0, 0, 0)) {
-                double scale = 0;
-                const double image = peach_tenant_snapshot(&scale);
-                if (peach_paint_glass_query(21, slot, image, scale, 0, 0))
-                    peach_scene_client::yieldFrame();
-            }
-#endif
             if (peach_paint_glass_query(19, slot, a, 0, 0, 0))
                 peach_scene_client::yieldFrame();
 #endif
@@ -567,18 +564,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE double peach_paint_glass_query(
 #ifndef PEACH_GUEST
         case 20:
             for (const auto& [glass, publication] : glassPublications)
-                if ((a != 0 || publication.tenant) && glassPublicationInRoot(glass, slot)) return 1;
+                if (glassPublicationInRoot(glass, slot)) return 1;
             return 0;
-        case 21: {
-            bool dirty = false;
-            for (auto& [glass, publication] : glassPublications) {
-                if (!publication.tenant || !glassPublicationInRoot(glass, slot) ||
-                    (publication.image == a && publication.scale == b)) continue;
-                publication.tenant = false;
-                dirty |= peach_scene_dirty(glass, 1, 0) != 0;
-            }
-            return dirty;
-        }
 #endif
         default: return peach_glass_author::query(operation, slot, a, b, c, d);
     }
@@ -636,15 +623,14 @@ peach_paint::PaintValue paintGlassValues(int slot, int flags) {
     setNumber("border", slot);
     setArray("traits", {double(policyGlassDark(slot)), double(policyContext.reduceTransparency),
                         double(policyContext.increaseContrast), policyContext.glassTintAmount});
-    double tenantScale = 0;
 #ifndef PEACH_GUEST
     const auto& glass = flags & 1 ? value.get("_liquidGlass") : policyStyle(slot, "_liquidGlass");
     if (glass.get("backdropSource").text == "tenant") {
+        double tenantScale = 0;
         const double image = peach_tenant_snapshot(&tenantScale);
         if (image) setArray("tenant", {image, tenantScale / frame.dpr, frame.surface});
     }
 #endif
-    setNumber("tenantScale", tenantScale);
     if (frame.realize)
         setArray("prewarm", {frame.canvas, frame.surface, frame.surface, frame.dpr, frame.epoch});
     return value;

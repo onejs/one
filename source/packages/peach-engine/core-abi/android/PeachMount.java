@@ -1148,7 +1148,10 @@ public final class PeachMount {
             if (event.getActionMasked() == MotionEvent.ACTION_MOVE
                 && !activity.allowsNativeScrollPan(handle, this, true)) return false;
             boolean intercepted = super.onInterceptTouchEvent(event);
-            if (intercepted) activity.takeNativeScrollTouch(handle);
+            if (intercepted) {
+              requestUnbufferedDispatch(event);
+              activity.takeNativeScrollTouch(handle);
+            }
             return intercepted;
           }
 
@@ -1239,7 +1242,10 @@ public final class PeachMount {
             if (event.getActionMasked() == MotionEvent.ACTION_MOVE
                 && !activity.allowsNativeScrollPan(handle, this, false)) return false;
             boolean intercepted = super.onInterceptTouchEvent(event);
-            if (intercepted) activity.takeNativeScrollTouch(handle);
+            if (intercepted) {
+              requestUnbufferedDispatch(event);
+              activity.takeNativeScrollTouch(handle);
+            }
             return intercepted;
           }
 

@@ -7,8 +7,8 @@ import {
   useMemo,
   useLayoutEffect,
   useState,
+  type Context,
   type ReactNode,
-  type ComponentType,
   type Ref,
 } from 'react'
 import { style, type StyleEntry } from './client'
@@ -303,11 +303,8 @@ type ItemsProps<T> = Pick<
   windowed?: boolean
   motion?: CoreListProps['motion']
   followThreshold?: CoreListProps['followThreshold']
-  decorateRow?: ComponentType<{
-    children: ReactNode
-    getHost: () => PeachInstance | null
-  }>
-  onProjection?: (
+  rowContext?: Context<string | null>
+  onChildListProjection?: (
     event: PeachListProjectionEvent,
     host: PeachInstance,
     release?: () => void,
@@ -403,61 +400,73 @@ export function ListItems<T>(props: ItemsProps<T>) {
   return h(ListWindow<T>, { ...props, ...useListModel(props) })
 }
 
-const WindowRow = memo(function WindowRow<T>({
+const PlainWindowRow = memo(function PlainWindowRow<T>({
   item,
   index,
   pinned,
+  rowKey,
   renderItem,
   rowStyle,
-  onRowFrame,
-  decorateRow,
-  onProjection,
-  release,
+  rowContext,
 }: {
   item: T
   index: number
   pinned: boolean
+  rowKey: string
+  renderItem(item: T, index: number): ReactNode
+  rowStyle?: readonly StyleEntry[]
+  rowContext?: Context<string | null>
+}) {
+  const child = renderItem(item, index)
+  return h<ListRowProps>(
+    ListRow,
+    {
+      listIndex: index + (pinned ? 0x80000000 : 0),
+      listKey: rowKey,
+      style: rowStyle,
+    },
+    rowContext ? h(rowContext, { value: rowKey }, child) : child,
+  )
+})
+
+const WindowRow = memo(function WindowRow<T>({
+  item,
+  index,
+  pinned,
+  rowKey,
+  renderItem,
+  rowStyle,
+  rowContext,
+  onRowFrame,
+  exiting,
+}: {
+  item: T
+  index: number
+  pinned: boolean
+  rowKey: string
   // memo erases the generic; listwindow pairs each item with its renderer.
   renderItem(item: T, index: number): ReactNode
   rowStyle?: readonly StyleEntry[]
+  rowContext?: Context<string | null>
   onRowFrame?: (index: number, event: PeachFrameEvent) => void
-  decorateRow?: ItemsProps<T>['decorateRow']
-  onProjection?: ItemsProps<T>['onProjection']
-  release?: () => void
+  exiting?: boolean
 }) {
-  const [{ attach, getHost }] = useState(() => {
-    let node: PeachInstance | null = null
-    return {
-      attach(next: PeachInstance | null) {
-        node = next
-      },
-      getHost: () => node,
-    }
-  })
   const onFrame = useMemo(
     () => (onRowFrame ? (event: PeachFrameEvent) => onRowFrame(index, event) : undefined),
     [index, onRowFrame],
-  )
-  const reportProjection = useCallback(
-    (event: PeachListProjectionEvent) => {
-      const node = getHost()
-      if (node) onProjection?.(event, node, release)
-    },
-    [getHost, onProjection, release],
   )
   const child = renderItem(item, index)
   return h<ListRowProps>(
     ListRow,
     {
-      ref: decorateRow ? attach : undefined,
-      listIndex: index + (release ? 0x40000000 : pinned ? 0x80000000 : 0),
+      listIndex: index + (exiting ? 0x40000000 : pinned ? 0x80000000 : 0),
+      listKey: rowKey,
       style: rowStyle,
-      onFrame: release ? undefined : onFrame,
-      focusInert: Boolean(release),
-      accessibility: release ? { flags: AccessibilityFlag.hidden } : undefined,
-      onListProjection: onProjection ? reportProjection : undefined,
+      onFrame: exiting ? undefined : onFrame,
+      focusInert: Boolean(exiting),
+      accessibility: exiting ? { flags: AccessibilityFlag.hidden } : undefined,
     },
-    decorateRow ? h(decorateRow, { getHost, children: child }) : child,
+    rowContext ? h(rowContext, { value: rowKey }, child) : child,
   )
 })
 
@@ -481,8 +490,8 @@ function ListWindow<T>({
   windowed = true,
   motion,
   followThreshold,
-  decorateRow,
-  onProjection,
+  rowContext,
+  onChildListProjection,
   retainExits,
 }: ItemsProps<T> & ReturnType<typeof useListModel<T>>) {
   const core = useContext(CoreContext)
@@ -590,6 +599,7 @@ function ListWindow<T>({
       const index = positions.get(mountedKeyAt(mounted, previous)!)
       if (index !== undefined) remapped.add(index)
     }
+    const full = remapped.size + span
     // fill the slots the core already put on screen before native layout measures
     // this update. a large batch adds at most one visible window of new rows.
     let low = model.length
@@ -605,7 +615,8 @@ function ListWindow<T>({
       low = Math.max(low, high - (end - first))
     }
     const limit = Math.min(high, low + span)
-    for (let index = low; index < limit; index++) remapped.add(index)
+    for (let index = low; index < limit && remapped.size < full; index++)
+      remapped.add(index)
     // the core anchors on the row at the viewport's edge when the update lands, up
     // to a window from the last published one; rows inserted after a kept row
     // there, or before the first row of a reader at the start, come on screen with it.
@@ -613,9 +624,12 @@ function ListWindow<T>({
     const head =
       reach === 0 && prevLen ? positions.get(mountedKeyAt(mounted, 0)!) : undefined
     if (head !== undefined)
-      for (let index = Math.max(0, head - span); index < head; index++)
+      for (
+        let index = Math.max(0, head - span);
+        index < head && remapped.size < full;
+        index++
+      )
         remapped.add(index)
-    const full = remapped.size + span
     for (let away = 0; away < 2 * span && remapped.size < full; away++)
       for (const old of [first + away, first - away - 1]) {
         if (old < reach || old + 1 >= lookEnd) continue
@@ -639,22 +653,34 @@ function ListWindow<T>({
     indices = [...new Set([...indices, ...measureIndices])].sort((a, b) => a - b)
   const rows: ReactNode[] = []
   const count = windowed ? indices.length : model.length
+  const plainRow = !onRowFrame
   for (let row = 0; row < count; row++) {
     const index = windowed ? indices[row]! : row
     const key = keyAt(model, index)
     if (key === undefined) continue
     rows.push(
-      h(WindowRow, {
-        key,
-        item: model.data[index]!,
-        index,
-        pinned: pinned.has(index),
-        renderItem,
-        rowStyle,
-        onRowFrame,
-        decorateRow,
-        onProjection,
-      }),
+      plainRow
+        ? h(PlainWindowRow, {
+            key,
+            rowKey: key,
+            item: model.data[index]!,
+            index,
+            pinned: pinned.has(index),
+            renderItem,
+            rowStyle,
+            rowContext,
+          })
+        : h(WindowRow, {
+            key,
+            rowKey: key,
+            item: model.data[index]!,
+            index,
+            pinned: pinned.has(index),
+            renderItem,
+            rowStyle,
+            rowContext,
+            onRowFrame,
+          }),
     )
   }
   if (retainExits && removed.size) {
@@ -668,24 +694,38 @@ function ListWindow<T>({
       rows.push(
         h(WindowRow, {
           key,
+          rowKey: key,
           item: retired.item,
           index: retired.index,
           pinned: false,
           renderItem,
           rowStyle,
-          decorateRow,
-          onProjection,
-          release: () =>
-            setRemoved((current) => {
-              if (current.get(key) !== retired) return current
-              const next = new Map(current)
-              next.delete(key)
-              return next
-            }),
+          rowContext,
+          exiting: true,
         }),
       )
     }
   }
+  const handleChildProjection = useCallback(
+    (event: PeachListProjectionEvent, row: PeachInstance) => {
+      if (!onChildListProjection) return
+      const key = row.props.listKey
+      const exiting =
+        row.props.listIndex !== undefined && (row.props.listIndex & 0x40000000) !== 0
+      const release =
+        exiting && key !== undefined
+          ? () =>
+              setRemoved((current) => {
+                if (!current.has(key)) return current
+                const next = new Map(current)
+                next.delete(key)
+                return next
+              })
+          : undefined
+      onChildListProjection(event, row, release)
+    },
+    [onChildListProjection, setRemoved],
+  )
   return h(
     ListContent,
     {
@@ -695,6 +735,7 @@ function ListWindow<T>({
       style: CONTENT,
       accessibility: ACCESSIBILITY,
       onListRange,
+      onChildListProjection: onChildListProjection ? handleChildProjection : undefined,
     },
     rows,
   )

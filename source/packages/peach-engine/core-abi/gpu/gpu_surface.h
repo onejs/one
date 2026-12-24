@@ -32,6 +32,7 @@ class PipelineKeyCache;
 peach_status attach(peach_core* core, peach_surface surface, WGPUDevice device,
     WGPUTextureFormat format, PipelineKeyCache* pipelineKeys, bool contentOnly = false,
     bool compositedHostScroll = false);
+void trim(peach_core* core, peach_surface surface, bool full);
 struct SurfaceDelete {
   void operator()(Surface* surface) const;
 };
@@ -47,6 +48,7 @@ SkSurface* begin(Surface& surface, uint32_t backing, int width, int height, cons
 // the painted frame becomes the frame layer's contents in the next transaction
 void publish(Surface& surface, uint32_t backing, bool painted);
 bool submitFrame(Surface& surface);
+void trim(Surface& surface, bool full);
 void retain(Surface& surface, uint32_t backing);
 void drop(Surface& surface, uint32_t backing);
 bool commit(Surface& surface, const double* ops, size_t count);

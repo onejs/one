@@ -3,9 +3,10 @@
 using namespace peach_walk;
 using namespace peach_scene;
 
-peach_box::ClipFrame::ClipFrame(int damageId) {
-    active = damageId ? &damages.at(damageId).clips : nullptr;
-    if (active) active->begin();
+peach_box::ClipFrame::ClipFrame(int damageId, double dpr)
+    : history(damageId ? &damages.at(damageId).clips : nullptr), damageId(damageId), dpr(dpr) {
+    active = history ? this : nullptr;
+    if (history) history->begin();
 }
 
 namespace peach_walk {

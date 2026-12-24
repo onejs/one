@@ -310,7 +310,7 @@ SurfaceRendered renderSurface(const SurfaceRender& frame) {
   if (frame.clipReason) *frame.clipReason = reason;
   result.clipOutcome = clipped ? -1 : !damageId || forceFull ? -2 : reason + (grown ? 8 : 0);
   if (frame.imageOwner) peach_image::image_cache().paint_begin(frame.imageOwner, result.fullImageHistory);
-  peach_box::ClipFrame clipFrame(damageId);
+  peach_box::ClipFrame clipFrame(damageId, dpr);
   peach_glass_program_frame(frame.surface, frame.glassSurface, dpr, frame.frameMs);
   peach_glass_frame(frame.glassSurface, frame.physicalWidth, frame.physicalHeight,
                     frame.glassEpoch);

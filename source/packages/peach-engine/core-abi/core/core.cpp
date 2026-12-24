@@ -515,7 +515,7 @@ void pointerEventsChanged(peach_core* core, int slot) {
     pending.push_back(ints(core, child)[kNextSibling]);
     const auto& own = visualStyleRecord(core->visualStyles, core, child);
     if (own.hasPointerEvents && own.pointerEvents == PEACH_ENUM_pointerEvents_auto) continue;
-    layersChanged(core, child);
+    layersHitChanged(core, child);
     pending.push_back(ints(core, child)[kFirstChild]);
   }
 }

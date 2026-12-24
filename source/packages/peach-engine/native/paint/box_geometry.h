@@ -64,8 +64,13 @@ extern bool gTrackRecordedSquircle;
 extern double gRecordingBaseScale;
 extern double gRecordedMaxSquircleRadius;
 
+// a settling spring rests on one pixel size for a few frames before it reaches the next
+inline constexpr int kSettledFrames = 8;
+
 struct ClipEntry {
     double cx, cy, dw, dh, dtl, dtr, dbr, dbl, squircle;
+
+    int still = 0;
 
     bool sameSize(const ClipEntry& b) const;
     bool stationary(const ClipEntry& b) const;
@@ -81,13 +86,16 @@ struct ClipHistory {
         sorted = false;
     }
 
-    bool record(const ClipEntry& entry, bool motion);
+    bool record(ClipEntry entry, bool motion);
 };
 
 struct ClipFrame {
-    inline static thread_local ClipHistory* active = nullptr;
-    ClipHistory* saved = active;
-    explicit ClipFrame(int damageId);
+    inline static thread_local const ClipFrame* active = nullptr;
+    const ClipFrame* saved = active;
+    ClipHistory* history;
+    int damageId;
+    double dpr;
+    ClipFrame(int damageId, double dpr);
     ~ClipFrame() { active = saved; }
 };
 

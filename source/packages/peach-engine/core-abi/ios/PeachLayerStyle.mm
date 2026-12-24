@@ -558,6 +558,28 @@ BOOL PeachCSSViewportContainsPoint(UIView* viewport, CGPoint point) {
   return path && CGPathContainsPoint(path, nullptr, CGPointMake(point.x - origin.x, point.y - origin.y), false);
 }
 
+// the color of every painted side when they are solid and share one.
+static const double* solidBorderColor(const double* v) {
+  const double* color = nullptr;
+  for (int side = 0; side < 4 && v[20] == 0; ++side) {
+    if (v[side] <= 0) continue;
+    const double* own = v + 4 + side * 4;
+    if (color && !std::equal(own, own + 4, color)) return nullptr;
+    color = own;
+  }
+  return color;
+}
+
+// opaque sides around square corners, on whole pixels: plain rectangles paint them exactly.
+static bool straightBorder(const double* v, CGRect bounds, const std::array<CGSize, 4>& corners, CGFloat scale) {
+  const auto whole = [](double pixels) { return std::fabs(pixels - std::round(pixels)) < 1e-3; };
+  const double* color = solidBorderColor(v);
+  return color && color[3] == 1 && whole(bounds.size.width * scale) && whole(bounds.size.height * scale) &&
+      std::all_of(v, v + 4, whole) &&
+      v[0] + v[2] <= bounds.size.height * scale && v[1] + v[3] <= bounds.size.width * scale &&
+      std::none_of(corners.begin(), corners.end(), [](CGSize corner) { return corner.width > 0 && corner.height > 0; });
+}
+
 // a border face occupies only a strip. keep its fractional coverage on the original pixel grid.
 static CALayer* paintedBorderFace(UIBezierPath* edge, UIBezierPath* ring, CGColorRef color, CGFloat scale) {
   const CGRect box = CGPathGetPathBoundingBox(edge.CGPath);
@@ -917,6 +939,18 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
             border.fillColor = [UIColor colorWithRed:color[0] green:color[1] blue:color[2] alpha:color[3]].CGColor;
           [decorations addObject:border];
         }
+      } else if (straightBorder(v, bounds, corners, scale)) {
+        const CGFloat top = v[0] / scale, right = v[1] / scale, bottom = v[2] / scale, left = v[3] / scale;
+        const CGFloat width = bounds.size.width, height = bounds.size.height;
+        const CGRect sides[] = {{0, 0, width, top}, {width - right, top, right, height - top - bottom},
+          {0, height - bottom, width, bottom}, {0, top, left, height - top - bottom}};
+        for (int side = 0; side < 4; ++side) {
+          if (v[side] <= 0) continue;
+          CALayer* face = [CALayer layer];
+          face.frame = sides[side];
+          face.backgroundColor = [UIColor colorWithRed:v[4 + side * 4] green:v[5 + side * 4] blue:v[6 + side * 4] alpha:1].CGColor;
+          [decorations addObject:face];
+        }
       } else {
         const double widths[] = {v[0] / scale, v[1] / scale, v[2] / scale, v[3] / scale};
         const CGRect inner = UIEdgeInsetsInsetRect(bounds, UIEdgeInsetsMake(widths[0], widths[3], widths[2], widths[1]));
@@ -947,31 +981,55 @@ void PeachApplyLayerStyle(CALayer* layer, const LayerModel& model, CGFloat scale
             CGPathRelease(hole);
           } else [ring appendPath:cornerPath(inner, innerCorners)];
         }
-        const CGPoint outside[] = {{0,0}, {bounds.size.width,0}, {bounds.size.width,bounds.size.height}, {0,bounds.size.height}};
-        const CGPoint inside[] = {{inner.origin.x,inner.origin.y}, {CGRectGetMaxX(inner),inner.origin.y},
-          {CGRectGetMaxX(inner),CGRectGetMaxY(inner)}, {inner.origin.x,CGRectGetMaxY(inner)}};
-        NSUInteger offset = 0;
-        for (int side = 0; side < 4; ++side) {
-          if (widths[side] <= 0) continue;
-          CALayer* previous = old ? retained(offset++) : nil;
-          UIColor* color = [UIColor colorWithRed:v[4 + side * 4] green:v[5 + side * 4] blue:v[6 + side * 4] alpha:v[7 + side * 4]];
-          UIBezierPath* edge = [UIBezierPath bezierPath];
-          [edge moveToPoint:outside[side]]; [edge addLineToPoint:outside[(side + 1) % 4]];
-          [edge addLineToPoint:inside[(side + 1) % 4]]; [edge addLineToPoint:inside[side]]; [edge closePath];
-          if (v[20] == 0) {
-            CALayer* face = paintedBorderFace(edge, ring, color.CGColor, scale);
-            if (face) {
-              [decorations addObject:face];
-              continue;
-            }
-          }
-          CAShapeLayer* border = previous.mask ? (CAShapeLayer*)previous : [CAShapeLayer layer];
-          border.fillColor = color.CGColor;
-          border.path = edge.CGPath;
-          CAShapeLayer* mask = (CAShapeLayer*)border.mask;
-          if (!mask) { mask = [CAShapeLayer layer]; mask.fillRule = kCAFillRuleEvenOdd; border.mask = mask; }
-          mask.path = ring.CGPath;
+        // where both sides of a rounded corner are bare the ring's two curves coincide, and filling them leaves specks.
+        bool bareCurve = false;
+        for (int corner = 0; corner < 4; ++corner)
+          bareCurve |= corners[corner].width > 0 && corners[corner].height > 0 &&
+              widths[corner == 0 || corner == 3 ? 3 : 1] <= 0 && widths[corner < 2 ? 0 : 2] <= 0;
+        const double* color = bareCurve ? nullptr : solidBorderColor(v);
+        if (color) {
+          CAShapeLayer* border = [CAShapeLayer layer];
+          border.path = ring.CGPath;
+          border.fillRule = kCAFillRuleEvenOdd;
+          border.fillColor = [UIColor colorWithRed:color[0] green:color[1] blue:color[2] alpha:color[3]].CGColor;
           [decorations addObject:border];
+        } else {
+          const CGPoint outside[] = {{0,0}, {bounds.size.width,0}, {bounds.size.width,bounds.size.height}, {0,bounds.size.height}};
+          // two sides meet on the line from the outer corner through the inner one, up to where it leaves the curve's box.
+          // a side with a bare neighbor paints the whole corner.
+          CGPoint inside[4];
+          for (int corner = 0; corner < 4; ++corner) {
+            const double x = widths[corner == 0 || corner == 3 ? 3 : 1], y = widths[corner < 2 ? 0 : 2];
+            const CGSize radius = corners[corner];
+            const double reach = x > 0 && y > 0 ? std::max(1.0, std::min(radius.width / x, radius.height / y)) : 0;
+            const double dx = reach ? x * reach : x > 0 ? std::max<double>(x, radius.width) : 0;
+            const double dy = reach ? y * reach : y > 0 ? std::max<double>(y, radius.height) : 0;
+            inside[corner] = CGPointMake(corner == 0 || corner == 3 ? dx : bounds.size.width - dx,
+                corner < 2 ? dy : bounds.size.height - dy);
+          }
+          NSUInteger offset = 0;
+          for (int side = 0; side < 4; ++side) {
+            if (widths[side] <= 0) continue;
+            CALayer* previous = old ? retained(offset++) : nil;
+            UIColor* sideColor = [UIColor colorWithRed:v[4 + side * 4] green:v[5 + side * 4] blue:v[6 + side * 4] alpha:v[7 + side * 4]];
+            UIBezierPath* edge = [UIBezierPath bezierPath];
+            [edge moveToPoint:outside[side]]; [edge addLineToPoint:outside[(side + 1) % 4]];
+            [edge addLineToPoint:inside[(side + 1) % 4]]; [edge addLineToPoint:inside[side]]; [edge closePath];
+            if (v[20] == 0) {
+              CALayer* face = paintedBorderFace(edge, ring, sideColor.CGColor, scale);
+              if (face) {
+                [decorations addObject:face];
+                continue;
+              }
+            }
+            CAShapeLayer* border = previous.mask ? (CAShapeLayer*)previous : [CAShapeLayer layer];
+            border.fillColor = sideColor.CGColor;
+            border.path = edge.CGPath;
+            CAShapeLayer* mask = (CAShapeLayer*)border.mask;
+            if (!mask) { mask = [CAShapeLayer layer]; mask.fillRule = kCAFillRuleEvenOdd; border.mask = mask; }
+            mask.path = ring.CGPath;
+            [decorations addObject:border];
+          }
         }
       }
     } else if (kind == kPaintOutlineItem) {

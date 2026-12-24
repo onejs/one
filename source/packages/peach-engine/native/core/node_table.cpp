@@ -417,7 +417,7 @@ bool Table::ensureFreeSlots(size_t count) {
 // adds a quarter, stepping to half past multi-tile canvas scale to curb realloc storms
 constexpr size_t kQuarterGrowthSlots = 2048;
 constexpr size_t kHalfGrowthSlots = 8192;
-constexpr size_t kRecordPoolLimit = 8192;
+constexpr size_t kRecordPoolLimit = 512;
 
 size_t Table::grownCapacity() const {
   const size_t from = slots_.size();

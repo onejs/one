@@ -3,7 +3,6 @@ import {
   Component,
   cloneElement,
   isValidElement,
-  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -14,7 +13,7 @@ import {
   type RefCallback,
 } from 'react'
 import { startItemEffect, type ItemEffect } from './itemMotion'
-import { ItemProjection } from './itemProjection'
+import { useRowProjection } from './itemProjection'
 import { animationsFinished } from './primitives/transitions'
 
 // keeps a keyed child that leaves rendered, in its place and `hidden`, until the
@@ -61,7 +60,7 @@ function merge(
 }
 
 export function Presence({ children, outOfFlow, exit: effect }: PresenceProps) {
-  const projection = useContext(ItemProjection)
+  const projection = useRowProjection()
   const [state, setState] = useState(() => ({
     source: children,
     entries: presentChildren(children).map((child): Entry => ({ child })),

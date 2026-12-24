@@ -87,7 +87,7 @@ bool fitsOneTexture(peach_core* core, int slot) {
 
 constexpr int kUnplaced = std::numeric_limits<int>::min();
 constexpr uint8_t kChangeClean = 0, kChangeInlineTint = 1, kChangeTransform = 2, kChangeFull = 4,
-                  kChangeCullWindow = 8, kChangePaint = 16;
+                  kChangeCullWindow = 8, kChangePaint = 16, kChangeHit = 32;
 struct VisibilityWindow {
   peach_damage::Damage create{}, reclaim{};
   double x = 0, y = 0, margin = 0;
@@ -1035,6 +1035,14 @@ struct peach_core_impl::LayerStream {
       }
       return;
     }
+    if (change == kChangeHit && !reparent && entry.emitted && !entry.hiddenDetached &&
+        entry.node == core->table->handle(slot) && live(core, slot)) {
+      const uint32_t hit = hitStyle(core, slot).mount;
+      if (std::exchange(entry.hit, hit) != hit)
+        ops.insert(ops.end(), {kOpSet, double(layer(slot)), peach_composite::kWidth,
+                               entry.record->fields[peach_composite::kWidth]});
+      return;
+    }
     if (!visible(core, slot)) {
 #if defined(__APPLE__)
       if (!projectPeers && core->active->hiddenActivityRoots && retainHiddenBacking(core, slot, ops)) return;
@@ -1560,6 +1568,16 @@ void peach_core_impl::layersPaintChanged(peach_core* core, int slot) {
        core->table->slot(current).kind == PEACH_NODE_TEXT; current = core->table->integers(current)[kParent])
     stream->mark(current, kChangePaint);
 }
+// an ancestor's pointer events moved. a layer that is not emitted reads its hit mode when it is.
+void peach_core_impl::layersHitChanged(peach_core* core, int slot) {
+  auto* stream = core->active->layerStream;
+  if (!stream) return;
+  if (stream->projectPeers) return layersChanged(core, slot);
+  if (size_t(slot) >= stream->entries.size() || !stream->entries[slot].emitted) return;
+  const bool first = stream->pending.empty();
+  stream->mark(slot, kChangeHit);
+  if (first && core->services.request_frame) core->services.request_frame(core->services.user, core->active->surface);
+}
 void peach_core_impl::layersInlineTintChanged(peach_core* core, int slot) {
   auto* stream = core->active->layerStream;
   if (!stream) return;
@@ -1947,7 +1965,7 @@ extern "C" peach_status peach_layers_read(peach_core* core, peach_surface surfac
   }
   if (!stream.pending.empty()) {
     ++stream.read;
-    constexpr uint8_t kPaintOnlyMask = kChangeInlineTint | kChangePaint;
+    constexpr uint8_t kPaintOnlyMask = kChangeInlineTint | kChangePaint | kChangeHit;
     bool geometryChanged = stream.visibilityReset ||
         stream.visibilityDark != core->active->device.dark;
     for (size_t at = 0; at < stream.pending.size(); ++at) {

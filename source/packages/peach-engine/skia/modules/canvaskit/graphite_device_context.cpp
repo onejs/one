@@ -684,7 +684,8 @@ struct GraphiteDeviceContext {
     sk_sp<GraphiteImageProvider> imageProvider;
     GraphiteStatsCounters counters;
     GraphiteProfileMaxima profileMaxima;
-    bool reuseGlassFields = false;
+    bool reuseGlassCaptures = false;
+    bool roundGlassFields = false;
     bool constrainedMemory = false;
     size_t lastTotalBudgetBytes = kDefaultDeviceBudget;
     bool profileMeasurementActive = false;
@@ -2389,13 +2390,19 @@ EMSCRIPTEN_KEEPALIVE void peach_ck_graphite_set_whole_mask_resampling(GraphiteDe
 }
 
 EMSCRIPTEN_KEEPALIVE void peach_ck_graphite_set_cache_budget(GraphiteDeviceContext* context, size_t bytes,
-                                                             bool reuseGlassFields) {
-    context->reuseGlassFields = reuseGlassFields;
+                                                             bool reuseGlassCaptures,
+                                                             bool roundGlassFields) {
+    context->reuseGlassCaptures = reuseGlassCaptures;
+    context->roundGlassFields = roundGlassFields;
     context->setMaxBudgetedBytes(bytes);
 }
 
-bool peach_graphite_reuses_glass_fields(const skgpu::graphite::Recorder* recorder) {
-    return gFrameDevice && gFrameDevice->recorder.get() == recorder && gFrameDevice->reuseGlassFields;
+bool peach_graphite_reuses_glass_captures(const skgpu::graphite::Recorder* recorder) {
+    return gFrameDevice && gFrameDevice->recorder.get() == recorder && gFrameDevice->reuseGlassCaptures;
+}
+
+bool peach_graphite_rounds_glass_fields(const skgpu::graphite::Recorder* recorder) {
+    return gFrameDevice && gFrameDevice->recorder.get() == recorder && gFrameDevice->roundGlassFields;
 }
 
 EMSCRIPTEN_KEEPALIVE void peach_ck_graphite_perform_deferred_cleanup(GraphiteDeviceContext* context, int ageMs) {

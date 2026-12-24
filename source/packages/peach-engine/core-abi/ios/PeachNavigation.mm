@@ -1300,6 +1300,7 @@ void PeachSetDocumentDirection(UIWindowScene* scene, NSString* dir) {
     } else [_controller setViewControllers:controllers animated:animated];
   }
   if (!animated || !_controller.transitionCoordinator) [self showHeader:controllers.lastObject animated:NO];
+  else [self syncGestureRecognizersForRoute:controllers.lastObject navigation:_controller];
   if (initialAttach && _controller.viewIfLoaded.window) {
     // attach the initial root view into the window now so safe-area observers settle before commit.
     PeachDisableActionsScope noActions;
@@ -1615,11 +1616,16 @@ static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem*
   [self syncGestureRecognizersForRoute:route navigation:navigation];
 }
 - (void)syncGestureRecognizersForRoute:(PeachRouteController*)route navigation:(UINavigationController*)navigation {
-  PeachRouteController* popRoute = navigation == _controller ? [self interactivePopRoute] : nil;
+  [self syncGestureRecognizersForRoute:route navigation:navigation
+                              popRoute:navigation == _controller ? [self interactivePopRoute] : nil];
+}
+- (void)syncGestureRecognizersForRoute:(PeachRouteController*)route navigation:(UINavigationController*)navigation
+                              popRoute:(PeachRouteController*)popRoute {
   PeachRouteController* active = popRoute ?: route;
   BOOL fullScreen = NO;
   const BOOL custom = [self usesCustomGestureForRoute:active fullScreen:&fullScreen];
-  const BOOL edgePopEnabled = active.gestureEnabled && !custom;
+  // uikit relates every enabled recognizer above a touch, so a stack with nothing to pop keeps its two disabled.
+  const BOOL edgePopEnabled = active.gestureEnabled && !custom && (popRoute || navigation != _controller);
   if (navigation.interactivePopGestureRecognizer.enabled != edgePopEnabled)
     navigation.interactivePopGestureRecognizer.enabled = edgePopEnabled;
   if (@available(iOS 26.0, *)) {
@@ -1718,7 +1724,9 @@ static void applyHeaderAppearance(PeachRouteController* route, UINavigationItem*
     [self scheduleRetireRoutes:40];
   }
   PeachRouteController* route = static_cast<PeachRouteController*>(controller);
-  [self syncGestureRecognizersForRoute:route navigation:navigation];
+  // uikit still reports the finished transition here, so the settled stack says whether anything can pop.
+  [self syncGestureRecognizersForRoute:route navigation:navigation
+                              popRoute:navigation == _controller && navigation.viewControllers.count > 1 ? route : nil];
   [self reportNativePopTo:route retaining:nil];
   _reportedNativePop = NO;
 }

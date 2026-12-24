@@ -279,7 +279,8 @@ bool ownsString(int slot) {
   const auto& facts = peach_paint::nodeFacts(slot);
   return (facts.flags & peach_paint::kNodeTextContent) &&
          facts.kind != peach_paint::paintField("text") &&
-         integer(slot, peach_scene::kFirstChild) < 0;
+         (integer(slot, peach_scene::kFirstChild) < 0 ||
+          (facts.flags & peach_paint::kNodePlaceholder));
 }
 void prepareSelection(int slot, const double* paragraph, double* out) {
   using namespace peach_paint;
@@ -509,6 +510,8 @@ void paintTextInput(PaintStage stage, int slot, SkCanvas* canvas, double x, doub
   const auto& facts = peach_paint::nodeFacts(slot);
   const bool input = isField(owner);
   if (stage == PaintStage::caret) {
+    // over an empty child the field's own placeholder places the caret
+    if (owner != slot && input && ownsString(owner)) return;
     if (peach_core_scene::sceneReplayed(slot)) {
       if (caretPaint.empty()) return;
       const auto caret = caretPaint.find(slot);

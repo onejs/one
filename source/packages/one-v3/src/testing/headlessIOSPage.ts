@@ -184,6 +184,9 @@ export function registerHeadlessIOS(
                 return typeof args[0] === 'string' && args[0].startsWith('OneNative')
                   ? { commands: [], props: [] }
                   : null
+              // headless draws no pixels, and null is the api's answer for no picture
+              case 'captureElement':
+                return null
               case 'diagnosticsRoute': {
                 const href = args[1]
                 if (typeof href !== 'string')

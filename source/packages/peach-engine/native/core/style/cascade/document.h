@@ -153,7 +153,7 @@ public:
   void focus(Node target, bool visible);
 
   bool addSheet(uint32_t id, int32_t position, std::span<const uint8_t> bytes,
-                CascadeOrigin origin = CascadeOrigin::Author);
+                CascadeOrigin origin = CascadeOrigin::Author, bool completeRules = false);
   bool moveSheet(uint32_t id, int32_t position);
   bool replaceSheet(uint32_t id, std::span<const uint8_t> bytes);
   bool appendSheet(uint32_t id, std::span<const uint8_t> bytes);
@@ -355,6 +355,7 @@ private:
   static void indexFeature(ElementIndex& index, Slot slot, Feature feature, bool add);
   void changeFeature(Slot slot, Feature feature);
   void invalidateChunk(const SheetChunk& chunk);
+  void retireChunk(const SheetChunk& chunk);
   void invalidateBucket(Feature key);
   bool reached(Slot candidate, Slot changed, std::span<const Relation> route) const;
   bool holds(Slot slot, Feature feature) const;
@@ -382,6 +383,8 @@ private:
   void* sheetContext_;
   std::array<uint32_t, 3> rootLayers_{};
   uint64_t nextChunkIdentity_ = 1;
+  // the classes live complete-rule sheets define, each by rules that never vary
+  std::unordered_set<Atom> completeClasses_;
   uint64_t sheetRevision_ = 0;
   uint64_t fontMetricsRevision_ = 0;
   AtomTable atoms_;

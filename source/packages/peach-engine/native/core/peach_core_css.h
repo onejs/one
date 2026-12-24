@@ -13,6 +13,8 @@ typedef enum peach_css_sheet_op {
   PEACH_CSS_SHEET_ENABLE,
   PEACH_CSS_SHEET_DISABLE,
   PEACH_CSS_SHEET_APPEND,
+  // adds a sheet whose every class names one rule that is the same in each sheet that has it
+  PEACH_CSS_SHEET_ADD_COMPLETE,
 } peach_css_sheet_op;
 
 typedef uint32_t (*peach_css_platform_color_fn)(const char*, size_t, uint32_t dark,

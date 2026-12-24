@@ -104,6 +104,8 @@ export interface NativeAppIdentity {
   // ordered, resolved keychain groups from the selected signing entitlement input.
   keychainAccessGroups?: readonly string[]
   applicationGroups?: readonly string[]
+  // the entitled iCloud containers in order; SwiftData syncs with the first.
+  cloudKitContainers?: readonly string[]
   siriEntitled?: boolean
   healthKitEntitled?: boolean
   shareIntoAppGroupId?: string
@@ -140,6 +142,14 @@ export function readSigningEntitlements(
   }
   const accessGroups = read('keychain-access-groups')
   const applicationGroups = read('com.apple.security.application-groups')
+  const containers = dictionary['com.apple.developer.icloud-container-identifiers']
+  // a container a build setting leaves empty is not entitled; it never fails the build.
+  const cloudKitContainers = Array.isArray(containers)
+    ? containers.flatMap((container) => {
+        const value = typeof container === 'string' ? resolve(container) : null
+        return value && !/\$[({]/.test(value) ? [value] : []
+      })
+    : []
   // signing adds the application identifier; an entitlements file never names it
   const identifier = dictionary['application-identifier']
   if (identifier !== undefined && typeof identifier !== 'string')
@@ -161,6 +171,7 @@ export function readSigningEntitlements(
     healthKitEntitled: dictionary['com.apple.developer.healthkit'] === true,
     ...(keychainAccessGroups === undefined ? {} : { keychainAccessGroups }),
     ...(applicationGroups === undefined ? {} : { applicationGroups }),
+    ...(cloudKitContainers.length ? { cloudKitContainers } : {}),
   }
 }
 
@@ -284,7 +295,11 @@ export function isNativeAppIdentity(value: unknown): value is NativeAppIdentity 
       !value.backgroundModes.every((mode) => typeof mode === 'string'))
   )
     return false
-  for (const groups of [value.keychainAccessGroups, value.applicationGroups]) {
+  for (const groups of [
+    value.keychainAccessGroups,
+    value.applicationGroups,
+    value.cloudKitContainers,
+  ]) {
     if (
       groups !== undefined &&
       (!Array.isArray(groups) ||
@@ -483,6 +498,9 @@ export function readNativeAppIdentity(value: unknown): NativeAppIdentity | null 
     ...(value.applicationGroups === undefined
       ? {}
       : { applicationGroups: [...value.applicationGroups] }),
+    ...(value.cloudKitContainers === undefined
+      ? {}
+      : { cloudKitContainers: [...value.cloudKitContainers] }),
     ...(value.healthKitEntitled === undefined
       ? {}
       : { healthKitEntitled: value.healthKitEntitled }),

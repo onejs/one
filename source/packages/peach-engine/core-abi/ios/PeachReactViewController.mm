@@ -630,6 +630,8 @@ static void profileTap(UITouch* touch) {
   NSUInteger _framesSinceHeapSweep;
   unsigned _heapSweeps;
   BOOL _retiredHeapPending;
+  BOOL _idleCollectionPending;
+  unsigned _framesSinceCollection;
   peach_device _device;
   uint32_t _colorTraits;
   NSURLSessionDataTask* _bundleTask;
@@ -1338,6 +1340,8 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
   _heapSweepTimer = nil;
   _heapSweeps = 0;
   _retiredHeapPending = NO;
+  _idleCollectionPending = NO;
+  _framesSinceCollection = 0;
   _lastFrameAt = 0;
   _lastHeapSweepAt = 0;
   _framesSinceHeapSweep = 0;
@@ -1598,7 +1602,7 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
 }
 
 - (void)scheduleHeapSweep {
-  if (_heapSweepTimer || (!_heapSweeps && !_retiredHeapPending)) return;
+  if (_heapSweepTimer || (!_heapSweeps && !_retiredHeapPending && !_idleCollectionPending)) return;
   const double delay = std::max(0.0, _heapSweepAt - CACurrentMediaTime());
   __weak PeachReactViewController* weakSelf = self;
   _heapSweepTimer = [NSTimer timerWithTimeInterval:delay repeats:NO block:^(NSTimer*) {
@@ -1610,7 +1614,8 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
     if (owner->_heapSweepAt <= now) {
       const double sinceLastSweep = owner->_lastHeapSweepAt > 0 ? now - owner->_lastHeapSweepAt : 0;
       const double frameQuiet = owner->_retiredHeapPending ? 0.5
-          : (sinceLastSweep >= 30.0 ? 0.25 : 1.5);
+          : (owner->_idleCollectionPending ? 2.2
+          : (sinceLastSweep >= 30.0 ? 0.25 : 1.5));
       if (!PeachDiagnosticsInteraction(now).idle) {
         owner->_heapSweepAt = now + 0.25;
       } else if (now - owner->_lastFrameAt < frameQuiet) {
@@ -1619,10 +1624,12 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
       } else if ((owner->_taskTimer && owner->_taskTimer.fireDate.timeIntervalSinceNow < 0.008) ||
                  (owner->_wakeTimer && owner->_wakeTimer.fireDate.timeIntervalSinceNow < 0.008)) {
         owner->_heapSweepAt = now + 0.02;
-      } else if (owner->_retiredHeapPending) {
+      } else if (owner->_retiredHeapPending || owner->_idleCollectionPending) {
         owner->_retiredHeapPending = NO;
+        owner->_idleCollectionPending = NO;
         [owner->_runtime collectRetiredHeap];
         const double doneAt = CACurrentMediaTime();
+        owner->_framesSinceCollection = 0;
         owner->_lastHeapSweepAt = doneAt;
         owner->_framesSinceHeapSweep = 0;
         owner->_heapSweepAt = doneAt + 0.9;
@@ -1728,6 +1735,12 @@ static NSAttributedString* PeachDevErrorFrames(NSString* stack) {
       _heapSweepAt = time + 1.5;
     } else {
       [self noteHeapActivityAt:time];
+    }
+    // what a long burst replaced is garbage no full collection has run for; collect once truly idle.
+    if (++_framesSinceCollection >= 200 && !_idleCollectionPending) {
+      _idleCollectionPending = YES;
+      if (!_heapSweeps) _heapSweeps = 1;
+      if (!_retiredHeapPending) _heapSweepAt = std::max(_heapSweepAt, time + 2.2);
     }
   }
   const BOOL drawingWorlds = [_mount advanceWorldsAt:linkTarget];

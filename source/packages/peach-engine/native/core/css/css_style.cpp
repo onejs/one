@@ -1047,6 +1047,9 @@ void peach_core_impl::cssStyleSheet(CssHost& host, std::span<const uint8_t> byte
   bool changed = false;
   switch (op) {
     case PEACH_CSS_SHEET_ADD: changed = style.document.addSheet(id, position, chunk); break;
+    case PEACH_CSS_SHEET_ADD_COMPLETE:
+      changed = style.document.addSheet(id, position, chunk, CascadeOrigin::Author, true);
+      break;
     case PEACH_CSS_SHEET_REPLACE:
       changed = style.document.moveSheet(id, position);
       changed |= style.document.replaceSheet(id, chunk);
@@ -1988,10 +1991,11 @@ std::string_view peach_core_impl::cssElementTag(std::span<const uint8_t> bytes) 
 
 peach_status peach_core_impl::cssSheetRecord(peach_css_sheet_op op, uint32_t id, int32_t position,
                                             const uint8_t* bytes, size_t size, std::vector<uint8_t>& record) {
-  if (!id || op < PEACH_CSS_SHEET_ADD || op > PEACH_CSS_SHEET_APPEND || (!bytes && size))
+  if (!id || op < PEACH_CSS_SHEET_ADD || op > PEACH_CSS_SHEET_ADD_COMPLETE || (!bytes && size))
     return PEACH_E_INVALID;
   const bool loads = (op == PEACH_CSS_SHEET_ADD && size > 0) ||
-      op == PEACH_CSS_SHEET_REPLACE || op == PEACH_CSS_SHEET_APPEND;
+      op == PEACH_CSS_SHEET_REPLACE || op == PEACH_CSS_SHEET_APPEND ||
+      op == PEACH_CSS_SHEET_ADD_COMPLETE;
   if (loads) {
     AtomTable atoms;
     if (!loadRuleSet({bytes, size}, atoms)) return PEACH_E_SCHEMA;
