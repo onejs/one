@@ -44,6 +44,7 @@ typedef struct peach_layer_accessibility_node {
   peach_node node, parent;
   peach_rect bounds;
   peach_node_kind kind;
+  uint32_t named; // a box there for its test id alone, which assistive tech passes over
 } peach_layer_accessibility_node;
 typedef struct peach_layer_accessibility_revision {
   uint64_t projection, transaction;

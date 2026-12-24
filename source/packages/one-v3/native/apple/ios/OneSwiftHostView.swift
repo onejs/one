@@ -36,7 +36,7 @@ private final class SwiftHostModel: ObservableObject {
 @MainActor private func applyDocument(_ model: SwiftHostModel, _ text: String) {
   model.failure = nil
   guard let dispatch = model.dispatch else {
-    model.failure = "swift view \(model.packageName).\(model.view) is not linked into this app; rebuild it"
+    model.failure = "swift view \(model.packageName).\(model.view) is new since this app was opened or built; open the app again in a simulator, or rebuild it for a device"
     model.revision += 1
     return
   }
@@ -71,7 +71,7 @@ private struct SwiftHostContent: View {
       } else if let view = oneSwiftPackageView(model.packageName) {
         view(JSON(parsing: model.propsText))
       } else {
-        Text("swift package \(model.packageName) is not linked into this app")
+        Text("swift package \(model.packageName) is new since this app was opened or built; open the app again in a simulator, or rebuild it for a device")
           .foregroundStyle(.red)
       }
     }

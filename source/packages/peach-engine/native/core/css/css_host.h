@@ -6,6 +6,7 @@
 #include "../peach_core_closure.h"
 #include "../peach_core_css.h"
 #include "../style/cascade/query_condition.h"
+#include "../style/cascade/rule_set.h"
 #include "../../layout/authored_layout.h"
 #include <array>
 #include <initializer_list>
@@ -81,6 +82,7 @@ struct CssElementBatch {
   std::unordered_set<uint64_t> verifiedText;
   CssClassStrings classes, newClasses;
   CssClassStrings* resident = nullptr;
+  std::vector<std::unique_ptr<peach::css::SheetChunk>> sheets;
 
   const std::string* className(uint32_t id, bool retained) const {
     const auto& pending = retained ? newClasses : classes;
@@ -115,6 +117,12 @@ struct CssGeneratedEdit {
   int box = -1, text = -1;
   int parent = -1;
 };
+
+inline peach_css_motion_event cssMotionEvent(peach_css_motion_kind kind, std::string_view name, double elapsed) {
+  peach_css_motion_event event{elapsed, kind, 0, {}};
+  event.length = uint32_t(name.copy(event.name, sizeof event.name));
+  return event;
+}
 
 // a scene-table host supplies live slots, authored layout and text, style writes,
 // generated-node edits, scroll and font metrics, and surface invalidation.
@@ -178,6 +186,9 @@ class CssHost : public DomTree {
                                            bool italic, CssFontMetric) = 0;
   virtual double now() const = 0;
   virtual void animationFinished(int slot, uint32_t id, double time) = 0;
+  // whether the element or anything its events reach listens for animation and transition events
+  virtual bool hearsMotion(int slot) const = 0;
+  virtual void motionEvent(int slot, peach_css_motion_kind, std::string_view name, double elapsedSeconds) = 0;
   // the keyboard frame as x, y, width and height while content overlays it, else empty
   virtual std::array<double, 4> keyboardOverlay() const = 0;
   // the strip beside a desktop window's buttons as x, y, width and height, else empty
@@ -193,11 +204,12 @@ class CssHost : public DomTree {
 std::string_view cssElementTag(std::span<const uint8_t>);
 void cssStyleDestroy(CssHost&);
 void cssStyleRetire(CssHost&, int slot);
+void cssStyleResetSubtree(CssHost&, int slot);
 void cssStyleExcludeRetiringBranch(CssHost&, int slot);
 void cssStyleChildren(CssHost&, int slot);
 bool cssTextRequiresRestyle(CssHost&, int slot, std::string_view next);
 void cssStyleElement(CssHost&, int slot, std::span<const uint8_t>, CssElementBatch*);
-void cssStyleSheet(CssHost&, std::span<const uint8_t>);
+void cssStyleSheet(CssHost&, std::span<const uint8_t>, CssElementBatch* = nullptr);
 bool cssStyleVector(CssHost&, int slot, std::span<const uint8_t>);
 // the element's own listeners changed, so what it derives from them changes
 void cssDomListenChanged(CssHost&, int slot);
@@ -251,8 +263,8 @@ class CssInlineElementRecord {
 };
 
 peach_status cssValidateElement(CssElementBatch&, std::span<const uint8_t>, CssClassDefinition&);
-peach_status cssSheetRecord(peach_css_sheet_op, uint32_t id, int32_t position,
-                            const uint8_t*, size_t, std::vector<uint8_t>&);
+peach_status cssStageSheet(CssHost&, CssElementBatch&, peach_css_sheet_op, uint32_t id,
+                           int32_t position, const uint8_t*, size_t, std::array<uint32_t, 4>&);
 peach_status cssMediaMatch(const CssHost&, const uint8_t*, size_t, uint32_t*);
 size_t cssQuerySelector(CssHost&, int slot, peach_selector_query,
                         const uint8_t*, size_t, peach_node*, size_t);

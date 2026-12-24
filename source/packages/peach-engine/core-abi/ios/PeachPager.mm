@@ -28,6 +28,7 @@
   return self;
 }
 
+- (UIView*)view { return _view; }
 - (void)emit:(NSString*)event payload:(NSDictionary*)payload { if (_emit) _emit(event, payload); }
 
 - (void)configureRecord:(NSData*)record emit:(PeachContainerEmit)emit {

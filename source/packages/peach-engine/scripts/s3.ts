@@ -65,6 +65,7 @@ function getConfig(bucket?: string) {
 const BUILDER_R2_KEYS = ['R2_ENDPOINT', 'R2_ACCESS_KEY', 'R2_SECRET_KEY'] as const
 const OPTIONAL_BUILDER_R2_KEYS = [
   'R2_SESSION_TOKEN',
+  'R2_READ_ONLY',
   'R2_ARCHIVE_ACCESS_KEY',
   'R2_ARCHIVE_SECRET_KEY',
   'R2_ARCHIVE_SESSION_TOKEN',
@@ -96,6 +97,13 @@ export function loadBuilderR2Credentials() {
     if (value) process.env[key] = value
   }
   return BUILDER_R2_KEYS.every((key) => process.env[key])
+}
+
+// a rented builder holds a credential that only reads: it restores what the fleet
+// published and builds the rest itself, taking no lease and publishing nothing
+export function builderR2ReadOnly() {
+  loadBuilderR2Credentials()
+  return process.env.R2_READ_ONLY === '1'
 }
 
 export function requireR2Config(bucket?: string) {

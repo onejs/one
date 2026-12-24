@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gesture_arena.h"
+#include "shared_input_ring.h"
 #include "../peach_core.h"
 #include <array>
 #include <memory>
@@ -15,8 +16,10 @@ struct TouchRecord {
   gesture::Touch current, start, previous;
   peach_node target = PEACH_NODE_NONE;
   double time = 0, start_time = 0, previous_time = 0;
-  bool active = false;
-  std::array<double, 2> location{};
+  bool active = false, located = false, placed = false;
+  // location in the target, and page coordinates in its touch surface
+  using Point = std::array<double, 2>;
+  Point location{}, page{}, start_page{}, previous_page{};
 };
 
 class TouchState;
@@ -26,7 +29,7 @@ struct TouchFrame {
     int id;
     int bank_index;
     int32_t target;
-    double x, y, local_x, local_y, time;
+    double x, y, page_x, page_y, local_x, local_y, time;
   };
   std::vector<Contact> active, changed;
   double time = 0;
@@ -41,7 +44,8 @@ class TouchState : public std::enable_shared_from_this<TouchState> {
   void seam_pointer(gesture::Phase phase, int id, double x, double y, peach_node target,
                     bool mirrored, bool shift, double time, std::span<const double> group);
   void clear();
-  void locate_changed();
+  // `place` is the changed contact's, when the composed scene routed it
+  void locate_changed(const input_ring::TouchPlace* place = nullptr);
   TouchFrame frame(bool active_only = false);
   const std::vector<TouchRecord>& records() const { return records_; }
   const std::vector<int>& active() const { return active_; }

@@ -84,5 +84,6 @@ export type Work = (timedOut: boolean) => Work | void
 
 export interface RuntimeScheduler {
   schedule(work: Work): () => void
-  shouldYield(): boolean
+  // the app's code can take any time, so the clock is read after it. a renderer's own work shares a read.
+  shouldYield(ranAppCode: boolean): boolean
 }

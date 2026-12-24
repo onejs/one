@@ -61,11 +61,13 @@ function attributeValue(prop: string, value: unknown) {
 // until React writes that prop again
 const inlineWrites = new WeakMap<object, InlineStyle | null>()
 const written = new WeakMap<object, Map<string, string | undefined>>()
+let hasElementWrites = false
 
 export function elementFacts<Props extends object>(
   element: object,
   props: Props,
 ): Props & { inlineStyle?: InlineStyle | null } {
+  if (!hasElementWrites) return props
   const writes = written.get(element)
   const inlineStyle = inlineWrites.get(element)
   return writes || inlineStyle !== undefined
@@ -79,6 +81,7 @@ export function reactWroteAttributes(
   prior: Record<string, unknown>,
   next: Record<string, unknown>,
 ) {
+  if (!hasElementWrites) return
   const inlineStyle = inlineWrites.get(element)
   if (inlineStyle !== undefined && prior.style !== next.style) {
     const before = Object.entries(objectStyle(prior.style))
@@ -197,6 +200,7 @@ export abstract class ElementAttributes extends ElementGeometry {
     if (!this.dom) return
     const previous = this.getAttribute('style')
     if (style === null && previous === null) return
+    hasElementWrites = true
     inlineWrites.set(this, style)
     this.attributesWritten('style', previous)
   }
@@ -262,6 +266,7 @@ export abstract class ElementAttributes extends ElementGeometry {
       PROP_NAMES[name] ??
       name
     const writes = written.get(this) ?? new Map<string, string | undefined>()
+    hasElementWrites = true
     written.set(this, writes)
     writes.set(prop, value)
     this.attributesWritten(name, previous)

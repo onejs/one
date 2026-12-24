@@ -34,6 +34,8 @@ typedef enum peach_dom_event {
   PEACH_DOM_DBLCLICK,
   PEACH_DOM_CONTEXTMENU,
   PEACH_DOM_WHEEL,
+  // every animation and transition event: the core only asks whether one is heard
+  PEACH_DOM_MOTION,
   PEACH_DOM_EVENT_COUNT,
 } peach_dom_event;
 
@@ -82,7 +84,8 @@ typedef enum peach_dom_step {
 typedef struct peach_dom_route_step {
   peach_node node;
   uint32_t step;
-  uint32_t reserved;
+  // a boundary step: the enter and leave types no listener hears at the node
+  uint32_t unheard;
 } peach_dom_route_step;
 
 enum {

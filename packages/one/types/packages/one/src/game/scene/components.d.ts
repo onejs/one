@@ -2,7 +2,7 @@ import * as d from 'typegpu/data';
 import { AssetStore, type AssetOptions } from "../assets.js";
 import { type Bundle } from "../world.js";
 import type { Vec2Tuple, Vec3Tuple, Vec4Tuple } from "../math.js";
-import type { ParticleProgram } from "./particles.js";
+import type { BufferBinding } from "./buffers.js";
 import type { TextureBinding } from "./texture.js";
 import type { TgpuFn } from 'typegpu';
 export declare const Transform: import("../world.js").DataComponent<{
@@ -26,10 +26,10 @@ export declare const InstanceBatch: import("../world.js").DataComponent<{
     mesh: import("../world.js").AssetField;
     material: import("../world.js").AssetField;
     count: d.U32;
+    countBuffer: import("../world.js").AssetField;
+    countOffset: d.U32;
 }>;
-export declare const ParticleBatch: import("../world.js").DataComponent<{
-    mesh: import("../world.js").AssetField;
-    material: import("../world.js").AssetField;
+export declare const ParticleEmitter: import("../world.js").DataComponent<{
     maxCount: d.U32;
 }>;
 export declare const Layers: import("../world.js").DataComponent<{
@@ -266,6 +266,7 @@ type MaterialTextures = {
     normalScale?: number;
     emissiveTexture?: number;
     textures?: readonly TextureBinding[];
+    buffers?: readonly BufferBinding[];
 };
 export type MaterialOptions = MaterialTextures & {
     shading?: 'lit' | 'unlit';
@@ -325,7 +326,11 @@ export type Material = MaterialTextures & MaterialHooks & {
         source: number;
         place: TgpuFn;
     };
-    particles?: ParticleProgram;
+    particles?: {
+        source: number;
+        placement: string;
+        buffer: number;
+    };
     gltf?: {
         occlusion: number;
         strength: number;

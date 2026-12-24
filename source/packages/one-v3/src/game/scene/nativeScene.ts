@@ -1,4 +1,5 @@
-import { Parent, type World } from '../world'
+import * as d from 'typegpu/data'
+import { assetField, Parent, renderComponent, type World } from '../world'
 import {
   Accessible,
   Ambient,
@@ -25,7 +26,6 @@ import {
   NoShadowCast,
   NoShadowReceive,
   OrthographicCamera,
-  ParticleBatch,
   PerspectiveCamera,
   Pickable,
   PlanarReflection,
@@ -42,6 +42,7 @@ import {
   Volume,
   VolumetricFog,
 } from './components'
+import { Compute } from './compute'
 import { Effect } from './effects'
 import { Atmosphere, ReflectionProbe, Skybox } from './environment'
 import {
@@ -56,6 +57,14 @@ import { visibilityShader } from './visibility'
 import { prepareBrowserWorld, startBrowserScene } from './worldBrowser'
 import type { NativeWorld } from '../nativeStorage'
 import type { Renderer } from './renderer'
+
+// the frame core's schema is append-only: published bundles still drive the engine's own
+// particle simulation through this word, and bundles built now never add the component
+const retiredParticles = renderComponent(
+  { mesh: assetField, material: assetField, maxCount: d.u32 },
+  {},
+  'ParticleBatch',
+)
 
 export type Targets = ReturnType<Renderer['nativeTargets']>
 export type Resources = ReturnType<Renderer['nativeResources']>
@@ -198,7 +207,7 @@ function nativeEngineSchema(): Uint32Array {
     Effect.id,
     InstanceBatch.id,
     OrbitController.id,
-    ParticleBatch.id,
+    retiredParticles.id,
     Skybox.id,
     Atmosphere.id,
     ReflectionProbe.id,
@@ -206,6 +215,7 @@ function nativeEngineSchema(): Uint32Array {
     VolumetricFog.id,
     DepthOfField.id,
     MotionBlur.id,
+    Compute.id,
   ])
 }
 

@@ -1234,6 +1234,17 @@ uint32_t paintUIMaterial(SkCanvas* canvas, SkSurface* surface, int damageId, dou
     const auto snapshot = [&]() {
         const auto pixels = SkIRect::MakeXYWH(static_cast<int>(left), static_cast<int>(top),
                                               cropWidth, cropHeight);
+        // an offscreen group holds only its own ink, so a material in it reads the page beneath as glass does
+        if (glassPrograms.capturing()) {
+            const SkMatrix toSample = SkMatrix::Concat(
+                    SkMatrix::Translate(-pixels.x(), -pixels.y()), localToSample);
+            SkMatrix fromSample;
+            if (toSample.invert(&fromSample))
+                if (auto behind = glassPrograms.captureBackdrop(
+                            canvas, fromSample.mapRect(SkRect::MakeIWH(cropWidth, cropHeight))))
+                    return peach_uikit_glass::drawInto(surface, cropWidth, cropHeight,
+                                                       behind->makeWithLocalMatrix(toSample));
+        }
 #if defined(__EMSCRIPTEN__) && defined(SK_GRAPHITE)
         if (rootDevice && peach_graphite_reuses_glass_captures(surface->recorder()))
             return peach_backdrop::snapshot(canvas, pixels);

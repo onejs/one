@@ -147,6 +147,8 @@ export function androidHostJavaSources({
       ? ['PeachReactActivity.java', 'PeachReactProps.java', 'PeachReactViews.java']
       : []),
     'PeachMount.java',
+    'PeachContentClip.java',
+    'PeachScrollContent.java',
     'PeachJava.java',
     'PeachSubclass.java',
     'PeachEdgeFade.java',
@@ -186,6 +188,9 @@ export function androidHostJavaSources({
     'PeachDrawnAccessibility.java',
     'PeachDrawnSurface.java',
     'PeachTextureView.java',
+    'PeachFrameLoop.java',
+    'PeachSkinRipple.java',
+    'PeachWindowRate.java',
     'PeachWorldAccessibility.java',
     ...androidLinkedServices.flatMap((service) =>
       linked[service.name] ? service.linked : service.unlinked,

@@ -29,6 +29,7 @@ let clockTicks: number | undefined
 
 // one line of powershell output for each windows process the filter matches
 export function windowsProcessLines(filter: string, expression: string): string[] {
+  // runner-toolchain-platform: win32
   const result = spawnSync(
     'powershell.exe',
     [

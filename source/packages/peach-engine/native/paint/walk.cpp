@@ -2112,8 +2112,8 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
     // glass in a fading or isolated group reads that group over what is beneath it
     struct GroupGlass {
         std::optional<peach_glass::GlassPrograms::GlassLayers> outer;
-        void enter(SkCanvas* canvas, bool seeded) {
-            auto left = glassPrograms.enterLayer(canvas, seeded);
+        void enter(SkCanvas* canvas, bool seeded, SkDevice* from = nullptr) {
+            auto left = glassPrograms.enterLayer(canvas, seeded, from);
             if (!outer) outer = std::move(left);
         }
         ~GroupGlass() {
@@ -2134,12 +2134,13 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
         SkPaint paint;
         if (seeded) peach_backdrop::opacityPaint(paint, opacity);
         else paint.setAlphaf(opacity);
+        auto* from = SkCanvasPriv::TopDevice(canvas);
         canvas->saveLayer(SkCanvas::SaveLayerRec(
                 bounded ? &rect : nullptr, &paint, nullptr, SkTileMode::kClamp, nullptr,
                 seeded ? SkCanvas::kInitWithPrevious_SaveLayerFlag |
                                         peach_uikit_glass::backdropF16Flag(canvas)
                               : 0));
-        if (seeded) groupGlass.enter(canvas, true);
+        if (seeded) groupGlass.enter(canvas, true, from);
     };
     double x, y, w, h;
     // an empty box can paint an outline, cast a spread shadow, or contain unclipped paint
@@ -2417,12 +2418,13 @@ void paintBoxEffects(Walk& walk, int slot, double parentX, double parentY, doubl
                 canvas->clipRect(rect.makeOutset(outset, outset), SkClipOp::kIntersect, false);
                 blendClipped = true;
             }
+            const bool recording = (walk.flags & kWalkRecording) != 0;
             const bool isMatrixSlot = slot < static_cast<int>(slotBackdropMatrix.size()) &&
-                                      slotBackdropMatrix[slot] && !(walk.flags & kWalkRecording);
-            if (isMatrixSlot) {
+                                      slotBackdropMatrix[slot] && !recording;
+            if (isMatrixSlot || (!recording && peach_style_store::backdropRecord(slot).plus)) {
                 blendInked = openBackdropInkLayer(canvas, slotBlender(slot),
                                                   (bounded & 1) ? &rect : nullptr, blendInk);
-                if (!blendInked && (bounded & 1)) {
+                if (!blendInked && isMatrixSlot && (bounded & 1)) {
                     SkIRect need;
                     if (auto backdrop = glassPrograms.captureMatrixBackdrop(canvas, rect, need)) {
                         auto deviceInk = SkShaders::Blend(sk_ref_sp(slotBlender(slot)),

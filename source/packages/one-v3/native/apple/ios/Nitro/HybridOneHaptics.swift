@@ -4,8 +4,8 @@ import UIKit
 // fire-and-forget tactile feedback, the ios half of One.Haptics. UIFeedbackGenerator
 // is main-thread only. a call from main-thread JS fires in place: hopping to the next
 // main-queue turn played a tap's haptic only after the render that same tap started.
-// one retained generator per style; each call prepares then fires so gesture-threshold
-// rates stay responsive. soft/rigid need ios 13+ and the floor is 17, so no gating.
+// one retained generator per style, fired without prepare(): right before a tick it cannot
+// lower the latency, and it blocks the main thread while the haptic engine starts.
 final class HybridOneHaptics: HybridOneHapticsSpec {
   @MainActor private static let selectionGenerator = UISelectionFeedbackGenerator()
   @MainActor private static let lightGenerator = UIImpactFeedbackGenerator(style: .light)
@@ -35,7 +35,6 @@ final class HybridOneHaptics: HybridOneHapticsSpec {
 
   func selection() throws {
     Self.onMain {
-      Self.selectionGenerator.prepare()
       Self.selectionGenerator.selectionChanged()
       #if targetEnvironment(simulator)
       Self.recordTestHaptic("selection")
@@ -53,7 +52,6 @@ final class HybridOneHaptics: HybridOneHapticsSpec {
       case .soft: generator = Self.softGenerator
       case .rigid: generator = Self.rigidGenerator
       }
-      generator.prepare()
       generator.impactOccurred()
       #if targetEnvironment(simulator)
       Self.recordTestHaptic("impact")
@@ -73,7 +71,6 @@ final class HybridOneHaptics: HybridOneHapticsSpec {
       case .warning: feedbackType = .warning
       case .error: feedbackType = .error
       }
-      Self.notificationGenerator.prepare()
       Self.notificationGenerator.notificationOccurred(feedbackType)
       #if targetEnvironment(simulator)
       Self.recordTestHaptic("notification")

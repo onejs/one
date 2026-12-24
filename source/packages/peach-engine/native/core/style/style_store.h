@@ -187,6 +187,7 @@ struct BorderBox {
 BorderBox borderBox(int slot, bool dark);
 bool borderHasFill(int slot);
 const float* authoredBorderColor(int slot, bool dark);
+const float* authoredBackgroundColor(int slot, bool dark);
 bool borderFillVisible(int slot);
 // whether core animation draws the border itself rather than a border image
 bool borderCoreAnimationDraws(int slot, bool clips, const double radii[4], double w, double h,

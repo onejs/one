@@ -308,6 +308,17 @@ uint32_t CssAnimations::command(CssHost& host, Slot slot, uint32_t id, peach_ani
   return program.paused ? 2 : finished ? 3 : 1;
 }
 
+void CssAnimations::motions(int slot, const StyleQueries& queries, std::vector<CssMotion>& out) const {
+  const auto node = slots_.find(slot);
+  if (node == slots_.end()) return;
+  for (const auto& run : node->second.runs) {
+    const auto& [name, timing, iterations, direction, fill, paused, timeline] = run.animation;
+    if (run.program || timeline.source != AnimationTimeline::Time || !queries.animationFrames(name).chunk) continue;
+    out.push_back({name, run.start, timing.delay, timing.duration,
+                   iterations < 0 ? std::numeric_limits<double>::infinity() : iterations, run.pause});
+  }
+}
+
 void CssAnimations::retire(int slot, ValueResolver& resolver) {
   if (!active_.empty()) active_.erase(slot);
   if (!presented_.empty()) presented_.erase(slot);

@@ -678,6 +678,18 @@ void StyleDocument::focus(Node target, bool visible) {
     setState(*after, ((after->state & ~FocusVisible) | Focus) | (visible ? uint32_t(FocusVisible) : 0));
 }
 
+void StyleDocument::clearInteractionInSubtree(Slot root) {
+  const auto inSubtree = [&](Node target) {
+    if (!target || !element(target)) return false;
+    for (const auto* at = element(target); at; at = elementAt(at->parent))
+      if (at->node.slot == root) return true;
+    return false;
+  };
+  if (inSubtree(hover_)) hover({});
+  if (inSubtree(active_)) active({});
+  if (inSubtree(focus_)) focus({}, false);
+}
+
 void StyleDocument::mark(Slot slot, bool rematch) {
   if (!elementAt(slot)) return;
   auto& element = elements_[slot];

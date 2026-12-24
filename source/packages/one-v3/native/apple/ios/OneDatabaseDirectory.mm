@@ -12,7 +12,7 @@ std::string databaseDirectory() {
   @autoreleasepool {
     NSError* error = nil;
 #if TARGET_OS_OSX
-    NSURL* directory = OneMacBundleDirectory(NSApplicationSupportDirectory, NSBundle.mainBundle.bundleIdentifier ?: NSProcessInfo.processInfo.processName);
+    NSURL* directory = OneMacBundleDirectory(NSApplicationSupportDirectory, OneMacAppIdentifier() ?: NSProcessInfo.processInfo.processName);
     if (![NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:&error])
       throw std::runtime_error(error.localizedDescription.UTF8String);
     return directory.fileSystemRepresentation;

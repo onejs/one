@@ -119,7 +119,13 @@ function sameDeps(previous: Dependencies, next: Dependencies) {
   const length = previous.length
   if (length !== next.length) return false
   for (let index = 0; index < length; index++) {
-    if (index in previous && !Object.is(previous[index], next[index])) return false
+    const a = previous[index]
+    const b = next[index]
+    if (
+      a === b ? a === 0 && typeof b === 'number' && 1 / a !== 1 / b : a === a || b === b
+    ) {
+      if (a !== undefined || index in previous) return false
+    }
   }
   return true
 }

@@ -87,6 +87,10 @@ private final class OneNativeSheetController: OneNativePresentationContentContro
     }
   }
   private var reportedSize: CGSize = .zero
+  // the system's own card runs to the bottom of the screen, as on an open iPhone Duo.
+  // uikit ignores a preferred height there, so the sheet fits its content by a detent
+  private(set) var meetsBottomEdge = false
+  var onMeetsBottomEdge: (() -> Void)?
 
   override func viewDidLoad() {
     super.viewDidLoad()
@@ -102,10 +106,16 @@ private final class OneNativeSheetController: OneNativePresentationContentContro
       let sheet = sheetPresentationController, let container = sheet.containerView,
       container.traitCollection.horizontalSizeClass == .regular
     {
-      width = sheet.size(forChildContentContainer: self, withParentContainerSize: container.bounds.size).width
+      let card = sheet.size(forChildContentContainer: self, withParentContainerSize: container.bounds.size)
+      width = card.width
+      // once a width is preferred, uikit answers with the preferred size instead of its own
+      if preferredContentSize.width == 0 {
+        meetsBottomEdge = card.height >= container.bounds.height - container.safeAreaInsets.bottom
+      }
     }
     let size = CGSize(width: width, height: fittedHeight)
     if preferredContentSize != size { preferredContentSize = size }
+    if meetsBottomEdge { onMeetsBottomEdge?() }
   }
 
   func setContent(_ next: UIView?, onLayout: ((CGRect) -> Void)?) {
@@ -193,6 +203,10 @@ private final class OneNativeSheetController: OneNativePresentationContentContro
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
+  private func fitsByDetent(_ vc: OneNativeSheetController) -> Bool {
+    presentationSizing == "fitToContents" || presentationSizing == "fitted" && vc.meetsBottomEdge
+  }
+
   private var suppressesPresentationAnimation: Bool {
     guard interactiveDismissDisabled,
       presentationBackgroundInteraction == "enabled"
@@ -234,7 +248,8 @@ private final class OneNativeSheetController: OneNativePresentationContentContro
     else { return }
     measuredHeight = height
     guard let vc = presentedController else { return }
-    if presentationSizing == "fitToContents" {
+    if presentationSizing == "fitted" { vc.fittedHeight = height }
+    if fitsByDetent(vc) {
       if let sheet = vc.sheetPresentationController {
         if vc.presentingViewController != nil {
           sheet.animateChanges { sheet.invalidateDetents() }
@@ -242,8 +257,6 @@ private final class OneNativeSheetController: OneNativePresentationContentContro
           sheet.invalidateDetents()
         }
       }
-    } else if presentationSizing == "fitted" {
-      vc.fittedHeight = height
     }
   }
 
@@ -424,6 +437,10 @@ private final class OneNativeSheetController: OneNativePresentationContentContro
         return
       }
       let vc = OneNativeSheetController()
+      vc.onMeetsBottomEdge = { [weak self, weak vc] in
+        guard let self, let vc else { return }
+        self.applySheetConfiguration(to: vc, animated: false)
+      }
       self.applyPresentationStyle(to: vc)
       self.appliedDetentSignature = ""
       self.applySheetConfiguration(to: vc, animated: false)
@@ -542,15 +559,18 @@ private final class OneNativeSheetController: OneNativePresentationContentContro
 
     guard presentation != "fullScreenCover", let sheet = vc.sheetPresentationController else { return }
     sheet.delegate = self
+    // fitting can turn the detents over to the content, so it comes before they are read
+    vc.fittedHeight = presentationSizing == "fitted" ? measuredHeight : 0
 
-    let nextDetentSignature = presentationSizing == "fitToContents"
+    let fitsByDetent = self.fitsByDetent(vc)
+    let nextDetentSignature = fitsByDetent
       ? "fit"
       : detentEntries.isEmpty
         ? "large"
         : detentEntries.map(\.key).joined(separator: ",")
     let detentsChanged = appliedDetentSignature != nextDetentSignature
     let targetSelectedId: UISheetPresentationController.Detent.Identifier? =
-      presentationSizing == "fitToContents"
+      fitsByDetent
       ? Self.fitDetentIdentifier
       : detentEntries.isEmpty
         ? .large
@@ -584,15 +604,13 @@ private final class OneNativeSheetController: OneNativePresentationContentContro
       || sheet.prefersScrollingExpandsWhenScrolledToEdge != nextExpands
       || (nextPageSizing && !sheet.prefersPageSizing)
 
-    vc.fittedHeight = presentationSizing == "fitted" ? measuredHeight : 0
-
     guard needsSheetChange else { return }
 
     let apply: () -> Void = { [weak self] in
       guard let self else { return }
       if detentsChanged {
         self.appliedDetentSignature = nextDetentSignature
-        if self.presentationSizing == "fitToContents" {
+        if fitsByDetent {
           let fit = UISheetPresentationController.Detent.custom(identifier: Self.fitDetentIdentifier) {
             [weak self] context in
             let h = self?.measuredHeight ?? 0

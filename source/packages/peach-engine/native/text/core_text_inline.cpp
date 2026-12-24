@@ -1339,6 +1339,10 @@ struct CoreTextShapeCache::Entries {
 CoreTextShapeCache::CoreTextShapeCache() = default;
 CoreTextShapeCache::~CoreTextShapeCache() = default;
 
+void CoreTextShapeCache::clear() {
+  if (entries_) entries_->shapes.reset();
+}
+
 void CoreTextShapeCache::reuse(InlineParagraph& base, uint64_t fontGeneration) {
   if (!entries_) return;
   entries_->synchronize(fontGeneration);
@@ -1389,7 +1393,7 @@ void CoreTextShapeCache::prepare(size_t capacity, uint64_t fontGeneration,
   seen.reserve(capacity);
   std::deque<Work> chunks;
   peach_jobs::TaskGroup jobs;
-  constexpr size_t grain = 32;
+  const size_t grain = std::clamp<size_t>(capacity / 8, 4, 32);
   for (CoreTextPreparation entry; next(entry);) {
     auto* paragraph = static_cast<CoreTextInlineParagraph*>(entry.paragraph);
     const auto hash = paragraph->preparationHash();

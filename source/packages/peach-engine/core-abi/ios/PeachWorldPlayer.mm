@@ -422,7 +422,7 @@ JSValueRef PeachMakeWorldPlayer(JSContextRef context, peach_core* core, peach_no
   std::array<uint32_t, RenderSchema::words> ids;
   RenderResources resource;
   if (!world || !surface || !JSValueIsString(context, code) ||
-      !Object{context, layout, exception}.typed(kJSTypedArrayTypeUint32Array, ids) ||
+      !Object{context, layout, exception}.words(ids, RenderSchema::published) ||
       !std::all_of(ids.begin(), ids.end(), [](uint32_t value) { return value < 256; }) ||
       !resources(Object{context, resourceInput, exception}, resource))
     return *exception ? JSValueMakeUndefined(context) : jsc::failure(context, exception, PEACH_E_INVALID);

@@ -243,6 +243,7 @@ export class Value<T> {
     private readonly existing?: { core: PeachCore; id: bigint; read(): T },
     expr?: NumericExpr,
   ) {
+    anyValueCreated = true
     if (compute) {
       this.current = this.published = UNINITIALIZED
       this.dirty = true
@@ -1332,8 +1333,14 @@ export function requireNativeValue<T>(source: OneValue<T>): Value<T> {
   throw new Error('expected a native One value')
 }
 
+let anyValueCreated = false
+
+export function hasLiveValues(): boolean {
+  return anyValueCreated
+}
+
 export function isValue(input: unknown): input is Value<unknown> {
-  return input instanceof Value
+  return anyValueCreated && input instanceof Value
 }
 function isStyleData(input: unknown): input is StyleData {
   return (
@@ -1362,6 +1369,7 @@ function schedule(): void {
 }
 export function flushValues(): void {
   scheduled = false
+  if (!pending.size && !changed.size) return
   const records = new Map<ValueBackend, Uint8Array[]>()
   const kernelDependents = new Set<Value<unknown>>()
   if (pending.size) {

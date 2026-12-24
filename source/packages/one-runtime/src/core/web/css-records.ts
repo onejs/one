@@ -52,6 +52,10 @@ export type ElementFacts = {
   inlineStyle?: InlineStyle | null
 }
 
+function isObjectRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null
+}
+
 const authored = (name: string) =>
   name === 'className' || name === 'id' || name === 'style' || name === 'children'
 
@@ -87,41 +91,63 @@ function sameAttributes(
 // whether two inline style objects declare the same values
 function sameDeclarations(next: object | undefined, prior: object | undefined) {
   if (next === prior) return true
-  if (!next || !prior) return false
+  if (!isObjectRecord(next) || !isObjectRecord(prior)) return false
   let count = 0
   for (const name in next) {
     ++count
-    if (Reflect.get(next, name) !== Reflect.get(prior, name)) return false
+    if (next[name] !== prior[name]) return false
   }
   for (const _ in prior) --count
   return count === 0
 }
 
 type ClassTable = Map<string, { id: number; committed?: boolean }>
+type CoreCssCaps = {
+  residentV2: boolean
+  residentV1: boolean
+  sharedText: boolean
+}
 const classTables = new WeakMap<object, { surface: number; classes: ClassTable }>()
+const coreCssCaps = new WeakMap<object, CoreCssCaps>()
+
+function getCoreCssCaps(core: Pick<PeachCore, 'extension'>): CoreCssCaps {
+  let caps = coreCssCaps.get(core)
+  if (!caps) {
+    caps = {
+      residentV2: core.extension('resident-css-classes-v2') === 1,
+      residentV1: core.extension('resident-css-classes-v1') === 1,
+      sharedText: core.extension('css-commit-text-v1') === 1,
+    }
+    coreCssCaps.set(core, caps)
+  }
+  return caps
+}
 
 export class CssRecords {
-  private bytes = new Uint8Array(1024)
+  private bytes = new Uint8Array(4096)
   private view = new DataView(this.bytes.buffer)
   private offset = 0
   private readonly strings = new Map<string, { start: number; length: number }>()
   private readonly classes: ClassTable = new Map()
   private readonly resident?: ClassTable
   private readonly classLimit: number
-  private sharedText?: boolean
+  private readonly sharedText: boolean
   listen?: ReactListen
   private readonly freshElements = new Map<
     string,
     Map<string | undefined, { offset: number; length: number }>
   >()
+  private readonly listenScratch: [number, number, number] = [0, 0, 0]
 
   constructor(
     private readonly core?: Pick<PeachCore, 'extension'>,
     surface = 0,
   ) {
-    const v2 = surface > 0 && core?.extension('resident-css-classes-v2') === 1
+    const caps = core ? getCoreCssCaps(core) : undefined
+    const v2 = surface > 0 && !!caps?.residentV2
     this.classLimit = v2 ? 1024 : 128
-    if (core && (v2 || (surface && core.extension('resident-css-classes-v1') === 1))) {
+    this.sharedText = !!caps?.sharedText
+    if (core && (v2 || (surface && caps?.residentV1))) {
       const previous = classTables.get(core)
       this.resident = previous?.surface === surface ? previous.classes : new Map()
       classTables.set(core, { surface, classes: this.resident })
@@ -184,24 +210,30 @@ export class CssRecords {
   }
 
   private align() {
-    this.offset = Math.ceil(this.offset / 8) * 8
+    this.offset = (this.offset + 7) & ~7
+  }
+
+  private grow(needed: number) {
+    const next = new Uint8Array(Math.max(needed, this.bytes.length * 2))
+    next.set(this.bytes)
+    this.bytes = next
+    this.view = new DataView(next.buffer)
   }
 
   private reserve(length: number) {
     const start = this.offset
-    this.offset += length
-    if (this.offset > this.bytes.length) {
-      const next = new Uint8Array(Math.max(this.offset, this.bytes.length * 2))
-      next.set(this.bytes)
-      this.bytes = next
-      this.view = new DataView(next.buffer)
-    }
+    const next = start + length
+    if (next > this.bytes.length) this.grow(next)
+    this.offset = next
     return start
   }
 
   private word(value: number) {
-    const start = this.reserve(4)
+    const start = this.offset
+    const next = start + 4
+    if (next > this.bytes.length) this.grow(next)
     this.view.setUint32(start, value, true)
+    this.offset = next
   }
 
   private copyText({ start, length }: { start: number; length: number }) {
@@ -218,7 +250,7 @@ export class CssRecords {
     const share = value.length >= SHARED_TEXT_MIN_LENGTH
     const previous = share ? this.strings.get(value) : undefined
     if (previous) {
-      if ((this.sharedText ??= this.core?.extension('css-commit-text-v1') === 1)) {
+      if (this.sharedText) {
         this.word(TEXT_REFERENCE)
         this.word(previous.start)
         this.word(previous.length)
@@ -284,13 +316,15 @@ export class CssRecords {
   private declarations(style: object) {
     const countAt = this.reserve(4)
     let count = 0
-    for (const name in style) {
-      const value: unknown = Reflect.get(style, name)
-      if (typeof value === 'number') {
-        if (!Number.isFinite(value)) continue
-      } else if (typeof value !== 'string') continue
-      ++count
-      this.declaration(name, value)
+    if (isObjectRecord(style)) {
+      for (const name in style) {
+        const value = style[name]
+        if (typeof value === 'number') {
+          if (!Number.isFinite(value)) continue
+        } else if (typeof value !== 'string') continue
+        ++count
+        this.declaration(name, value)
+      }
     }
     this.view.setUint32(countAt, count, true)
   }
@@ -303,28 +337,30 @@ export class CssRecords {
   ) {
     const countAt = this.reserve(4)
     let count = 0
-    for (const name in facts) {
-      if (authored(name)) continue
-      const value: unknown = Reflect.get(facts, name)
-      const typed = typeof value
-      let text: string
-      if (typed === 'function') {
-        const bit = REACT_LISTEN.get(name)
-        if (bit) listen[bit[0]] |= bit[1]
-        continue
+    const record: unknown = facts
+    if (isObjectRecord(record))
+      for (const name in record) {
+        if (authored(name)) continue
+        const value = record[name]
+        const typed = typeof value
+        let text: string
+        if (typed === 'function') {
+          const bit = REACT_LISTEN.get(name)
+          if (bit) listen[bit[0]] |= bit[1]
+          continue
+        }
+        if (typed === 'string' || typed === 'number') text = String(value)
+        else if (typed === 'boolean') {
+          const reflected = name.startsWith('aria-') || name.startsWith('data-')
+          if (!value && !reflected) continue
+          text = reflected ? String(value) : ''
+        } else if (svg && name === 'strokeDasharray' && Array.isArray(value))
+          text = String(value)
+        else continue
+        ++count
+        this.text(svg ? (svgAttributes[name] ?? name) : name === 'htmlFor' ? 'for' : name)
+        this.text(text)
       }
-      if (typed === 'string' || typed === 'number') text = String(value)
-      else if (typed === 'boolean') {
-        const reflected = name.startsWith('aria-') || name.startsWith('data-')
-        if (!value && !reflected) continue
-        text = reflected ? String(value) : ''
-      } else if (svg && name === 'strokeDasharray' && Array.isArray(value))
-        text = String(value)
-      else continue
-      ++count
-      this.text(svg ? (svgAttributes[name] ?? name) : name === 'htmlFor' ? 'for' : name)
-      this.text(text)
-    }
     // a new element has no attributes or listeners to clear.
     if (fresh && !count) this.offset = countAt
     else this.view.setUint32(countAt, count, true)
@@ -343,29 +379,31 @@ export class CssRecords {
     return start
   }
 
-  freshElement(tag: string, facts: ElementFacts & { ref?: unknown }) {
-    const { className, ref } = facts
-    if (
-      facts.style === undefined &&
-      facts.inlineStyle === undefined &&
-      (className === undefined || typeof className === 'string') &&
-      typeof ref !== 'number' &&
-      typeof ref !== 'string' &&
-      ref !== true
-    ) {
-      let byClass = this.freshElements.get(tag)
-      if (!byClass) this.freshElements.set(tag, (byClass = new Map()))
-      const existing = byClass.get(className)
-      if (existing) return existing
-      this.align()
-      const offset = this.reserve(4)
-      this.text(tag)
-      const flags = TAG | (className === undefined ? 0 : this.classRecord(className))
-      this.view.setUint32(offset, flags, true)
-      const recipe = { offset, length: this.offset - offset }
-      if (!(flags & CLASS_DEFINITION) && byClass.size < 512)
-        byClass.set(className, recipe)
-      return recipe
+  freshElement(tag: string, facts: ElementFacts & { ref?: unknown }, simpleOnly = true) {
+    if (simpleOnly) {
+      const { className, ref } = facts
+      if (
+        facts.style === undefined &&
+        facts.inlineStyle === undefined &&
+        (className === undefined || typeof className === 'string') &&
+        typeof ref !== 'number' &&
+        typeof ref !== 'string' &&
+        ref !== true
+      ) {
+        let byClass = this.freshElements.get(tag)
+        if (!byClass) this.freshElements.set(tag, (byClass = new Map()))
+        const existing = byClass.get(className)
+        if (existing) return existing
+        this.align()
+        const offset = this.reserve(4)
+        this.text(tag)
+        const flags = TAG | (className === undefined ? 0 : this.classRecord(className))
+        this.view.setUint32(offset, flags, true)
+        const recipe = { offset, length: this.offset - offset }
+        if (!(flags & CLASS_DEFINITION) && byClass.size < 512)
+          byClass.set(className, recipe)
+        return recipe
+      }
     }
     const offset = this.element(tag, facts, undefined, false, undefined, true)!
     return { offset, length: this.offset - offset }
@@ -412,13 +450,18 @@ export class CssRecords {
     if (replace || next.className !== prior?.className)
       flags |= this.classRecord(next.className)
     // the core compares the full list with the attributes it holds
-    const listen: [number, number, number] = [0, 0, 0]
+    const listen = this.listenScratch
+    listen[0] = 0
+    listen[1] = 0
+    listen[2] = 0
     if (!prior || !sameAttributes(next, prior)) {
       flags |= this.attributes(next, svgReference !== undefined, listen, fresh && !prior)
     }
     if (
-      next.inlineStyle !== prior?.inlineStyle ||
-      (next.inlineStyle === undefined && !sameDeclarations(next.style, prior?.style))
+      prior
+        ? next.inlineStyle !== prior.inlineStyle ||
+          (next.inlineStyle === undefined && !sameDeclarations(next.style, prior.style))
+        : next.inlineStyle !== undefined || next.style !== undefined
     ) {
       flags |= INLINE
       if (next.inlineStyle) {

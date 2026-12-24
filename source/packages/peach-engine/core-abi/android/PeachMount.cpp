@@ -104,9 +104,8 @@ void visit(void* user, const peach_mount_node* node) {
   jint cssScroll = cssAxis >= 0;
   if (cssScroll) {
     const auto presentation = peach_core_impl::cssStyleScrollPresentation(mount.core, slot);
-    const int axis = cssAxis == 0 ? 0 : 1;
-    cssScroll |= !presentation.showsIndicators << 1 | !(presentation.bounceAxes >> axis & 1) << 2 |
-        !(presentation.chainAxes >> axis & 1) << 3 | (cssAxis == 2) << 4;
+    cssScroll |= (cssAxis == 2) << 1 | !presentation.showsIndicators << 2 |
+        (~presentation.bounceAxes & 3) << 3 | (~presentation.chainAxes & 3) << 5;
   }
   const bool drawn = mount.drawnScopes && peach_core_impl::layersDrawsContent(mount.core, node->node);
   peach_image_draw image{};
@@ -559,7 +558,7 @@ extern "C" JNIEXPORT jlongArray JNICALL Java_dev_peach_core_PeachDrawnAccessibil
         rows.insert(rows.end(), {static_cast<jlong>(node->node), static_cast<jlong>(node->parent),
             std::bit_cast<jlong>(rect.x), std::bit_cast<jlong>(rect.y),
             std::bit_cast<jlong>(rect.x + rect.width), std::bit_cast<jlong>(rect.y + rect.height),
-            node->kind == PEACH_NODE_TEXT ? 1 : 0});
+            node->named ? 2 : node->kind == PEACH_NODE_TEXT ? 1 : 0});
       }, &rows);
   if (status != PEACH_OK) return env->NewLongArray(0);
   const std::array<jlong, 3> next{static_cast<jlong>(revision.projection),

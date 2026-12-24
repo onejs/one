@@ -47,7 +47,7 @@ async function verifyWeb(
   command: 'serve' | 'dev' = 'serve',
 ) {
   if (command === 'serve') bun(dir, ['run', 'build'], cliPrefix)
-  const one = join(dir, 'node_modules', packageName, 'bin/one')
+  const one = join(dir, 'node_modules', packageName, 'bin/one.js')
   await observeRehearsedWeb(
     [one],
     dir,
@@ -294,8 +294,8 @@ export default { plugins: [one(${options})] }
   await manifest(legacy, {
     ...legacyManifest,
     scripts: {
-      build: `./node_modules/${name}/bin/one build`,
-      serve: `./node_modules/${name}/bin/one serve`,
+      build: `./node_modules/${name}/bin/one.js build`,
+      serve: `./node_modules/${name}/bin/one.js serve`,
     },
     dependencies: { ...legacyDependencies, [name]: framework },
   })

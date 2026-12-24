@@ -36,8 +36,10 @@ const contentTargets = new WeakMap<PeachCore, Set<PeachInstance>>()
 export const resizeEventType = 19
 const resizeObserveBit = 64
 
+let hasObservedTargets = false
+
 export function resizeObserve(target: PeachInstance) {
-  if (!observedTargets.has(target)) return 0
+  if (!hasObservedTargets || !observedTargets.has(target)) return 0
   return target.container.core.resizeBox ? resizeObserveBit : Observe.frame
 }
 
@@ -105,7 +107,10 @@ export class ResizeObserver {
     const observations = existing ?? new Map()
     observations.set(this, { at, width: -1, height: -1 })
     this.targets.add(target)
-    if (!existing) observedTargets.set(target, observations)
+    if (!existing) {
+      hasObservedTargets = true
+      observedTargets.set(target, observations)
+    }
     if (!existing || target.container.core.resizeBox) target.refreshObserved()
     updateContentTarget(target, observations)
     markResizeTarget(target)
@@ -156,7 +161,7 @@ function updateContentTarget(target: PeachInstance, observations: TargetObserver
 }
 
 export function markResizeTarget(target: PeachInstance) {
-  if (!observedTargets.has(target)) return
+  if (!hasObservedTargets || !observedTargets.has(target)) return
   return targetsFor(dirtyTargets, target.container.core).add(target)
 }
 

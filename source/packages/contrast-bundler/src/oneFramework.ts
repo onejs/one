@@ -30,6 +30,7 @@ export const ONE_V3_PEACH_GLOBALS_FILES = [
   'core-status.ts',
   'flatten-style.ts',
   'observe-drawing.ts',
+  'row-pool.ts',
 ] as const
 
 export const ONE_V3_PEACH_GLOBALS_DIRS = ['browser-webgpu'] as const

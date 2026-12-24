@@ -122,6 +122,7 @@ enum Param : uint8_t {
   kListSectionSafeAreaEdges,
   kSafeAreaBarCount,  // positive for bars before the content, negative for bars after it
   kSafeAreaPadding,
+  kCalendarInset,  // a calendar's leading inset beside its day grid; NaN is a multi-date picker's 0
   kParamCount,
 };
 
@@ -148,14 +149,14 @@ struct ListWindow {
 };
 
 // the safe area still ahead of a node on each side: what a view that ignores
-// the safe area grows into. a child inherits the part its edge has not moved past.
+// the safe area grows into. a child set back from the edge inherits none of it.
 struct Insets {
   double top = 0;
   double leading = 0;
   double bottom = 0;
   double trailing = 0;
   double keyboardBottom = 0;
-  // the part of top and bottom added by safeAreaPadding, while flush with that padding's edge
+  // the part of top and bottom added by safeAreaPadding or a safeAreaInset bar, while flush with its edge
   double paddingTop = 0;
   double paddingBottom = 0;
   bool operator==(const Insets&) const = default;

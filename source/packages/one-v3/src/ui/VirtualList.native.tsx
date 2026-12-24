@@ -124,6 +124,7 @@ export const VirtualList = Object.assign(NativeVirtualList, { ItemTransition })
 function ScrollVirtualList<T>({
   items,
   itemKey,
+  itemType,
   renderItem,
   estimatedRowHeight = 0,
   measurement,
@@ -166,7 +167,7 @@ function ScrollVirtualList<T>({
   const content = useRef<PeachInstance>(null)
   const [projections] = useState(createListProjectionManager)
   useLayoutEffect(() => {
-    projections.sync(content.current, motion)
+    projections.sync(motion)
   })
   const handleChildProjection = useCallback(
     (
@@ -178,7 +179,7 @@ function ScrollVirtualList<T>({
   )
   const handleWindowCommit = useCallback(
     (indices: readonly number[]) => {
-      projections.prune()
+      projections.commit(content.current)
       onWindowCommit?.(indices)
     },
     [projections, onWindowCommit],
@@ -442,6 +443,7 @@ function ScrollVirtualList<T>({
           <ListItems
             data={items}
             keyExtractor={itemKey}
+            itemType={itemType}
             renderItem={onSelectItem && !macTable ? renderSelectableItem : renderItem}
             nativeContainer={
               tableRecord

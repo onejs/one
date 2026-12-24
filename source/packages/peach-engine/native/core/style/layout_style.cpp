@@ -212,6 +212,7 @@ constexpr SwiftParam kSwiftParams[] = {
     {field("listSectionSafeAreaEdges"), peach_swift::kListSectionSafeAreaEdges},
     {field("safeAreaBarCount"), peach_swift::kSafeAreaBarCount},
     {field("safeAreaPadding"), peach_swift::kSafeAreaPadding},
+    {field("calendarInset"), peach_swift::kCalendarInset},
     {field("positionX"), peach_swift::kPositionX},
     {field("positionY"), peach_swift::kPositionY},
     {field("zStackAlignX"), peach_swift::kZStackAlignX},

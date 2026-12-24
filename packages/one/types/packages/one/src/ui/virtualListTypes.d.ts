@@ -61,6 +61,7 @@ export type VirtualListScrollEvent = ScrollEvent & {
 export type VirtualListProps<T> = Pick<ScrollProps, 'bounces' | 'contentInset' | 'directionalLockEnabled' | 'edgeEffects' | 'keyboardDismissMode' | 'onContentLayout' | 'onNativeHandle' | 'onViewportLayout' | 'refresh' | 'scrollEventThrottle' | 'scrollOffset' | 'style' | 'data-one-id' | 'data-one-ignore'> & {
     items: readonly T[];
     itemKey: (item: T, index: number) => string | number;
+    itemType?: (item: T, index: number) => string | number;
     renderItem: (item: T, index: number) => ReactNode;
     overscan?: number;
     initialRowCount?: number;

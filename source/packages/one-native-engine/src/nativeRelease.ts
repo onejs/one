@@ -4,6 +4,9 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { mkdtemp, rename, rm } from 'node:fs/promises'
@@ -134,6 +137,29 @@ export async function releaseArchives(commit: string, origin: string) {
   return pinnedArchives(await response.json(), commit)
 }
 
+const unusedReleaseMs = 30 * 24 * 60 * 60_000
+
+function markUsed(path: string) {
+  const now = new Date()
+  if (existsSync(path)) utimesSync(path, now, now)
+}
+
+// every one version pins its own archives and installs, so an upgrade would leave
+// the last one behind for good
+function removeUnusedReleases(cache: string) {
+  for (const kept of ['*.tgz', '{installed,headless,stage}/*'])
+    for (const path of new Bun.Glob(kept).scanSync({
+      cwd: cache,
+      absolute: true,
+      onlyFiles: false,
+    }))
+      if (
+        !path.endsWith('.lock') &&
+        Date.now() - statSync(path).mtimeMs > unusedReleaseMs
+      )
+        rmSync(path, { recursive: true, force: true })
+}
+
 async function downloadReleaseArchives(
   archives: readonly PinnedArchive[],
   cache: string,
@@ -161,6 +187,8 @@ async function downloadReleaseArchives(
     )
     await Promise.all(pending.map(downloadVerifiedFile))
   }
+  for (const { destPath } of files) markUsed(destPath)
+  if (pending.length) removeUnusedReleases(cache)
   return files.map(({ destPath }) => destPath)
 }
 
@@ -181,6 +209,7 @@ export async function installNativeRelease(
   const marker = (name: string) =>
     join(installRoot, 'node_modules', name, '.one-installed')
   return withRuntimeInstallLock(installRoot, async () => {
+    markUsed(installRoot)
     const missing = packages.filter((name) => !existsSync(marker(name)))
     if (!missing.length) return installRoot
     const archives = await releaseArchives(commit, origin)
@@ -222,7 +251,10 @@ export async function installWebRuntime(releaseRoot: URL, kind: 'headless' | 'st
   const { commit, cache, origin } = releaseLocation(releaseRoot)
   const runtime = join(cache, kind, commit)
   return withRuntimeInstallLock(runtime, async () => {
-    if (existsSync(runtime)) return runtime
+    if (existsSync(runtime)) {
+      markUsed(runtime)
+      return runtime
+    }
     const archive = (await releaseArchives(commit, origin)).find(({ name }) =>
       name.startsWith(prefix),
     )

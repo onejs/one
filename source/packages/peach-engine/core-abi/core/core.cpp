@@ -232,6 +232,8 @@ void hookRetire(void* user, int slot, bool wasLive) {
     core->active->inputPagers.erase(slot);
     const auto kind = core->table->slot(slot).kind;
     if (kind == PEACH_NODE_TEXT) core->active->textNodes.erase(slot);
+    if (kind == PEACH_NODE_IMAGE && !core->active->recycledImages.empty())
+      core->active->recycledImages.erase(slot);
     if (kind == PEACH_NODE_SCROLL) std::erase(core->active->nativeScrollNodes, slot);
 #ifndef PEACH_NO_CSS_CASCADE
     cssStyleRetire(core, slot);
@@ -1726,7 +1728,7 @@ void applyLayout(peach_core* core) {
     float values[peach_core_style::kRecordValues];
     uint8_t units[peach_core_style::kRecordUnits];
     uint8_t enums[peach_core_style::kRecordEnums];
-  } records[8];
+  } records[32];
 #ifndef PEACH_NO_CSS_CASCADE
   const bool hasAnchors = cssStyleHasAnchors(core);
 #endif
@@ -1834,7 +1836,10 @@ static void calculateLayout(peach_core* core, bool placedLists) {
   const bool captureAnchors = std::exchange(core->active->captureAnchorsFromFrames, false);
   std::unordered_set<int> visitedAnchors;
   bool localGeometry = captureAnchors && !placedLists;
+  int calcPasses = 0;
+  bool attachmentFrames = false;
   const auto calculate = [&] {
+    ++calcPasses;
     textLayoutBegin(core);
     peach_layout_calculate(root, core->active->device.width, core->active->device.height, 1);
     if (const char* error = peach_layout_take_error()) core->error = error;
@@ -1860,7 +1865,9 @@ static void calculateLayout(peach_core* core, bool placedLists) {
       calculate();
     }
 #endif
+    const size_t beforeAttachments = frames.size();
     textPlaceAttachments(core, frames, firstFrame);
+    if (frames.size() != beforeAttachments) attachmentFrames = true;
     // measured extents settle before any row geometry or paint is published.
     if (!listsMeasured(core)) break;
     localGeometry = false;
@@ -1868,15 +1875,24 @@ static void calculateLayout(peach_core* core, bool placedLists) {
     applyLayout(core);
     core->active->leafLayoutPending = false;
   }
-  for (const int slot : core->active->paintDirty)
-    if (live(core, slot) && core->cold[slot].paintDirty)
-      frames.push_back({slot, false, false, {}});
-  core->active->paintDirty.clear();
+  const bool singlePass = calcPasses == 1 && !attachmentFrames;
+  if (!singlePass) {
+    for (const int slot : core->active->paintDirty)
+      if (live(core, slot) && core->cold[slot].paintDirty)
+        frames.push_back({slot, false, false, {}});
+    core->active->paintDirty.clear();
+  }
   std::unordered_set<int> affectedScrolls;
   if (localGeometry && !core->active->cssScrolls.empty()) {
     for (const auto& frame : frames)
       for (int at = frame.slot; at >= 0 && affectedScrolls.insert(at).second;
            at = ints(core, at)[kParent]) {}
+    if (singlePass) {
+      for (const int slot : core->active->paintDirty)
+        if (live(core, slot) && core->cold[slot].paintDirty)
+          for (int at = slot; at >= 0 && affectedScrolls.insert(at).second;
+               at = ints(core, at)[kParent]) {}
+    }
   }
   bool containerMoved = false;
   const auto publishFrame = [&](int slot, const peach_layout::NativeFrame* firstMove, bool forced) {
@@ -1901,11 +1917,24 @@ static void calculateLayout(peach_core* core, bool placedLists) {
     }
     if (kind == PEACH_NODE_TEXT && (inlineText || !textSpan(core, slot))) {
       if (!inlineText) textInsetsSettle(core, slot);
-      if (paint) painterText(core, slot, rect);
+      if (paint) {
+        painterText(core, slot, rect);
+        if (std::exchange(core->cold[slot].cssTextPaint, CssTextPaint::None) != CssTextPaint::None &&
+            !(moved || inlineText))
+          layersChanged(core, slot);
+      }
     }
     if (paint && kind == PEACH_NODE_IMAGE) painterImage(core, slot);
     else if (paint && kind != PEACH_NODE_TEXT) painterBox(core, slot);
   };
+  if (singlePass) {
+    for (const auto& frame : frames)
+      publishFrame(frame.slot, frame.moved ? &frame : nullptr, frame.forced);
+    for (const int slot : core->active->paintDirty)
+      if (live(core, slot) && core->cold[slot].paintDirty)
+        publishFrame(slot, nullptr, false);
+    core->active->paintDirty.clear();
+  } else {
   const auto bySlot = [](const auto& a, const auto& b) { return a.slot < b.slot; };
   bool dense = false;
   if (frames.size() >= 128 && frames.size() <= UINT32_MAX) {
@@ -1958,6 +1987,7 @@ static void calculateLayout(peach_core* core, bool placedLists) {
         publishFrame(slot, firstMove, forced);
       }
     }
+  }
   }
   constexpr size_t kRetainedLayoutFrames = 4096;
   if (frames.capacity() <= kRetainedLayoutFrames && frames.capacity() > availableFrames.capacity()) {
@@ -2828,18 +2858,25 @@ extern "C" peach_node peach_mount_hit_test_in_root(peach_core* core, peach_surfa
   if (!scope || !std::isfinite(x) || !std::isfinite(y)) return 0;
   settleLayout(core);
   // a native host's subtree hit-tests on its own: sibling hosts (other tabs, stacked screens) share
-  // its coordinates in the core but are not on screen where uikit delivered the touch.
+  // its coordinates in the core but are not on screen where uikit delivered the touch. a descendant
+  // hoisted above the subtree hit-tests in its stacking host, so try the container first and keep
+  // hits inside the subtree; if a sibling covered it there, fall back to the subtree itself.
   const int root = surfaceSlot(core, subtree ? subtree : core->active->container);
   if (root < 0) return 0;
+  const int container = slotOf(core, core->active->container);
   if (!core->active->inputPagers.empty()) {
     for (int ancestor = root; ancestor >= 0; ancestor = ints(core, ancestor)[kParent]) {
       if (!inputPagerPage(core, ancestor)) continue;
-      const int container = slotOf(core, core->active->container);
       const int hit = inputHit(core, container, x, y);
       for (int at = hit; at >= 0; at = ints(core, at)[kParent])
         if (at == root) return handleOf(core, hit);
       return 0;
     }
+  }
+  if (root != container && container >= 0) {
+    const int hoisted = inputHit(core, container, x, y);
+    for (int at = hoisted; at >= 0; at = ints(core, at)[kParent])
+      if (at == root) return handleOf(core, hoisted);
   }
   const int hit = inputHit(core, root, x, y);
   return hit < 0 ? 0 : handleOf(core, hit);
@@ -3368,6 +3405,31 @@ struct CoreListHost final : peach::list::Host {
     event(core, value);
   }
   void rowBindChanged(int row, bool bound, bool pinChanged) override {
+    if (!bound && core->cold[row].listRow) {
+      auto inSubtree = [&](int slot) {
+        for (int at = slot; at >= 0 && live(core, at); at = ints(core, at)[kParent])
+          if (at == row) return true;
+        return false;
+      };
+      if (core->active->focus.slot >= 0 && inSubtree(core->active->focus.slot))
+        focusClear(core);
+      const auto& sel = core->active->selection;
+      if ((sel.anchor.node && inSubtree(slotOf(core, sel.anchor.node))) ||
+          (sel.focus.node && inSubtree(slotOf(core, sel.focus.node))))
+        textSelectionSet(core, core->active->surface, {}, {});
+#if defined(__APPLE__)
+      std::vector<int> stack{row};
+      while (!stack.empty()) {
+        const int slot = stack.back();
+        stack.pop_back();
+        if (core->table->slot(slot).kind == PEACH_NODE_IMAGE)
+          core->active->recycledImages.insert(slot);
+        for (int child = ints(core, slot)[kFirstChild]; child >= 0; child = ints(core, child)[kNextSibling])
+          stack.push_back(child);
+      }
+#endif
+      cssStyleResetSubtree(core, row);
+    }
     // android draws a list on one surface, where a row moved to a whole pixel leaves a seam.
     if (bound && core->active->device.personality == PEACH_PERSONALITY_ANDROID)
       peach_layout::placeListRowExactly(row);
@@ -3902,6 +3964,12 @@ class ClosureCssHost final : public ClosureDomHost<CssHost> {
   bool hasTextField(int slot) const override { return core_->domText.contains(slot); }
   bool hasSelection(int slot) const override { return !textSelectedRanges(core_, slot).empty(); }
   uint32_t domOwnListen(int slot) const override { return peach_core_impl::domOwnListen(core_->domListen, slot); }
+  bool hearsMotion(int slot) const override { return domHearsMotion(core_, slot); }
+  void motionEvent(int slot, peach_css_motion_kind kind, std::string_view name, double elapsed) override {
+    peach_event motion{PEACH_EVENT_CSS_MOTION, core_->active->surface, handle(slot), now()};
+    motion.data.css_motion = cssMotionEvent(kind, name, elapsed);
+    event(core_, motion);
+  }
   void animationFinished(int slot, uint32_t id, double time) override {
     peach_event finished{PEACH_EVENT_CSS_ANIMATION_FINISHED, core_->active->surface, handle(slot), time};
     finished.data.animation_id = id;
@@ -4214,11 +4282,13 @@ peach_status peach_core_impl::cssStageCommitElement(peach_txn* txn, peach_node h
 extern "C" peach_status peach_txn_css_sheet(peach_txn* txn, peach_css_sheet_op op, uint32_t id,
     int32_t position, const uint8_t* bytes, size_t size) {
   if (!txn) return PEACH_E_INVALID;
-  std::vector<uint8_t> record;
-  const auto status = cssSheetRecord(op, id, position, bytes, size, record);
-  if (status != PEACH_OK) return status;
   const SurfaceScope scope(txn->core, txn->surface);
-  return txn->txn.payload(kPayloadCssSheet, txn->core->active->container, 0, record.data(), record.size());
+  if (!scope) return PEACH_E_INVALID;
+  ClosureCssHost host(txn->core);
+  std::array<uint32_t, 4> header;
+  const auto status = cssStageSheet(host, txn->cssElements, op, id, position, bytes, size, header);
+  if (status != PEACH_OK) return status;
+  return txn->txn.payload(kPayloadCssSheet, txn->core->active->container, 0, header.data(), sizeof header);
 }
 
 extern "C" void peach_css_platform_colors(peach_core* core, peach_css_platform_color_fn resolve, uint32_t traits) {
@@ -4367,6 +4437,17 @@ void cssStyleRetire(peach_core* core, int slot) {
   cssStyleRetire(host, slot);
 }
 
+void cssStyleResetSubtree(peach_core* core, int slot) {
+  ClosureCssHost host(core);
+  cssStyleResetSubtree(host, slot);
+}
+
+bool takeImageReset(peach_core* core, peach_node node) {
+  if (!core || !core->active || core->active->recycledImages.empty()) return false;
+  const int slot = slotOf(core, node);
+  return slot >= 0 && core->active->recycledImages.erase(slot) > 0;
+}
+
 void cssStyleExcludeRetiringBranch(peach_core* core, int slot) {
   ClosureCssHost host(core);
   cssStyleExcludeRetiringBranch(host, slot);
@@ -4389,7 +4470,7 @@ void cssStyleElement(peach_core* core, int slot, std::span<const uint8_t> bytes)
 
 void cssStyleSheet(peach_core* core, std::span<const uint8_t> bytes) {
   ClosureCssHost host(core);
-  cssStyleSheet(host, bytes);
+  cssStyleSheet(host, bytes, core->active->transaction ? &core->active->transaction->cssElements : nullptr);
 }
 
 bool cssStyleVector(peach_core* core, int slot, std::span<const uint8_t> bytes) {

@@ -1,5 +1,6 @@
 import * as d from 'typegpu/data';
 import { AssetStore, type AssetOptions } from "../assets.js";
+import type { BufferBinding } from "./buffers.js";
 import type { TextureBinding } from "./texture.js";
 import type { TgpuFn } from 'typegpu';
 type EffectOptions<S extends d.AnyWgslStruct = d.AnyWgslStruct> = {
@@ -12,6 +13,7 @@ type EffectOptions<S extends d.AnyWgslStruct = d.AnyWgslStruct> = {
         value: d.InferInput<NoInfer<S>>;
     };
     textures?: readonly TextureBinding[];
+    buffers?: readonly BufferBinding[];
     fragment: TgpuFn;
 };
 export declare const effectStore: AssetStore<EffectOptions<d.AnyWgslStruct>>;

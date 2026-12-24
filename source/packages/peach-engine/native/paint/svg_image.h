@@ -5,6 +5,7 @@
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPicture.h"
+#include "include/core/SkPictureRecorder.h"
 #include "include/core/SkSurface.h"
 #include <algorithm>
 #include <cmath>
@@ -19,13 +20,9 @@ struct SvgImage {
     bool alphaMaskSource = false;
     peach_style_store::ImageIntrinsicSize intrinsic;
 
-    // the size it takes as an image, with css's defaults for what the svg leaves out
     SkSize size() const {
-        const double width = intrinsic.width.value_or(intrinsic.ratio > 0 && intrinsic.height
-            ? *intrinsic.height * intrinsic.ratio
-            : intrinsic.ratio > 0 ? std::min(300.0, 150 * intrinsic.ratio) : 300);
-        const double height = intrinsic.height.value_or(intrinsic.ratio > 0 ? width / intrinsic.ratio : 150);
-        return SkSize::Make(std::clamp(std::ceil(width), 1.0, 4096.0), std::clamp(std::ceil(height), 1.0, 4096.0));
+        const auto [width, height] = intrinsic.imageSize();
+        return SkSize::Make(width, height);
     }
 
     sk_sp<SkImage> raster(SkSize viewport, double scale) {
@@ -53,6 +50,22 @@ struct SvgImage {
     SkSize rasterViewport_{};
     SkISize rasterPixels_{};
     sk_sp<SkImage> raster_;
+};
+
+// an svg its host drew to pixels. it still sizes and places as the svg
+struct DrawnSvg final : SvgImage {
+    explicit DrawnSvg(peach_style_store::ImageIntrinsicSize size) { intrinsic = size; }
+    sk_sp<SkImage> pixels;
+
+    sk_sp<SkPicture> picture(SkSize viewport) override {
+        if (!pixels || viewport.isEmpty()) return {};
+        const auto bounds = SkRect::MakeSize(viewport);
+        SkPictureRecorder recorder;
+        recorder.beginRecording(bounds)->drawImageRect(pixels, bounds,
+            SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear));
+        return recorder.finishRecordingAsPicture();
+    }
+    sk_sp<SkPicture> maskPicture(SkSize) override { return {}; }
 };
 
 }  // namespace peach_paint

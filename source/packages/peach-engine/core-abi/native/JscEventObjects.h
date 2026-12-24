@@ -219,6 +219,15 @@ JSObjectRef eventObject(JSContextRef context, const peach_event& event, Rect rec
     case PEACH_EVENT_CSS_ANIMATION_FINISHED:
       put(eventName<"id">(), event.data.animation_id);
       break;
+    case PEACH_EVENT_CSS_MOTION: {
+      const auto& motion = event.data.css_motion;
+      put(eventName<"kind">(), motion.kind);
+      put(eventName<"elapsed">(), motion.elapsed);
+      const auto text = JSStringCreateWithUTF8CString(std::string(motion.name, motion.length).c_str());
+      setEventProperty(context, value, eventName<"name">(), JSValueMakeString(context, text));
+      JSStringRelease(text);
+      break;
+    }
     case PEACH_EVENT_RESIZE:
       break;
     case PEACH_EVENT_APP_STATE: {

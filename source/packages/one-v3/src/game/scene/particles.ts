@@ -1,15 +1,17 @@
-import tgpu from 'typegpu'
 import * as d from 'typegpu/data'
-import { materialStore, mesh as meshAsset, ParticleBatch, standard } from './components'
+import { touchAsset } from '../assets'
+import { buffer } from './buffers'
+import {
+  materialStore,
+  mesh as meshAsset,
+  ParticleEmitter,
+  InstanceBatch,
+  standard,
+} from './components'
+import { Compute, computeStore } from './compute'
 import { place, plane } from './geometry'
+import { ParticleSlot, simulatedParticles } from './particleSlots'
 import type { TgpuFn } from 'typegpu'
-
-export type ParticleProgram = {
-  source: number
-  compute: string
-  placement: string
-  layout: GPUVertexBufferLayout
-}
 
 type ParticleOptions = {
   mesh?: number
@@ -24,67 +26,33 @@ type ParticleOptions = {
 }
 
 const stateFields = { position: d.vec3f, velocity: d.vec3f, size: d.f32, color: d.vec4f }
-const layout: GPUVertexBufferLayout = {
-  arrayStride: 64,
-  stepMode: 'instance',
-  attributes: [
-    { shaderLocation: 9, offset: 0, format: 'float32x4' },
-    { shaderLocation: 10, offset: 16, format: 'float32x4' },
-  ],
-}
-const variants = /* @__PURE__ */ new WeakMap<
-  TgpuFn,
-  WeakMap<TgpuFn, Map<string, number>>
->()
 let quad: number | undefined
 
 function program(
   schema: d.AnyWgslStruct,
   spawn: TgpuFn,
   step: TgpuFn,
-  source: number,
   rate: number,
   burst: number,
   lifetime: number,
   world: boolean,
   billboard: boolean,
-): ParticleProgram {
-  const compute = tgpu.resolve({
-    externals: { Particle: schema, spawnParticle: spawn, stepParticle: step },
-    template: /* wgsl */ `
-struct ParticleSlot {
-  positionSize: vec4f,
-  color: vec4f,
-  velocity: vec3f,
-  start: f32,
-  last: f32,
-  generation: u32,
-  initialized: u32,
-}
-
-struct EmitterFrame {
-  positionTime: vec4f,
-  rotation: vec4f,
-  scale: vec3f,
-  seed: u32,
-}
-
-@group(0) @binding(0) var<storage, read_write> slots: array<ParticleSlot>;
-@group(0) @binding(1) var<uniform> emitter: EmitterFrame;
-
+) {
+  // frame is the compute entity's frame and data0 its one buffer, as ComputeGpu declares them
+  const body = /* wgsl */ `
 fn rotateParticle(v: vec3f) -> vec3f {
-  let q = emitter.rotation;
+  let q = frame.rotation;
   let t = 2.0 * cross(q.xyz, v);
   return v + q.w * t + cross(q.xyz, t);
 }
 
 @compute @workgroup_size(64)
-fn simulate(@builtin(global_invocation_id) invocation: vec3u) {
+fn run(@builtin(global_invocation_id) invocation: vec3u) {
   let index = invocation.x;
-  let count = arrayLength(&slots);
+  let count = arrayLength(&data0);
   if (index >= count) { return; }
-  var slot = slots[index];
-  let time = emitter.positionTime.w;
+  var slot = data0[index];
+  let time = frame.timeDt.x;
   if (slot.initialized == 0u) {
     slot.start = time;
     slot.last = time;
@@ -95,7 +63,7 @@ fn simulate(@builtin(global_invocation_id) invocation: vec3u) {
   let burst = ${burst}u;
   let total = u32(min(elapsed * rate, f32(0xffffff00u - burst))) + burst;
   if (index >= total) {
-    slots[index] = slot;
+    data0[index] = slot;
     return;
   }
   let generation = index + ((total - 1u - index) / count) * count + 1u;
@@ -110,14 +78,14 @@ fn simulate(@builtin(global_invocation_id) invocation: vec3u) {
     particle.size = slot.positionSize.w;
     particle.color = slot.color;
     if (generation != slot.generation) {
-      let seed = emitter.seed ^ (generation * 0x9e3779b9u);
+      let seed = frame.count.w ^ (generation * 0x9e3779b9u);
       particle = spawnParticle(index, seed);
       ${
         world
           ? `
-      particle.position = emitter.positionTime.xyz + rotateParticle(particle.position * emitter.scale);
-      particle.velocity = rotateParticle(particle.velocity * emitter.scale);
-      particle.size *= max(abs(emitter.scale.x), max(abs(emitter.scale.y), abs(emitter.scale.z)));
+      particle.position = frame.position.xyz + rotateParticle(particle.position * frame.scale.xyz);
+      particle.velocity = rotateParticle(particle.velocity * frame.scale.xyz);
+      particle.size *= max(abs(frame.scale.x), max(abs(frame.scale.y), abs(frame.scale.z)));
       `
           : ''
       }
@@ -130,13 +98,12 @@ fn simulate(@builtin(global_invocation_id) invocation: vec3u) {
     slot.velocity = particle.velocity;
   }
   slot.last = time;
-  slots[index] = slot;
+  data0[index] = slot;
 }
-`,
-  })
+`
   const placement = /* wgsl */ `
-  let size = max(in.particlePose.w, 1e-6);
-  let center = in.particlePose.xyz;
+  let size = max(particle.positionSize.w, 1e-6);
+  let center = particle.positionSize.xyz;
   ${
     world || billboard
       ? `
@@ -167,7 +134,13 @@ fn simulate(@builtin(global_invocation_id) invocation: vec3u) {
 `
   }
 `
-  return { source, compute, placement, layout }
+  return {
+    source: {
+      body,
+      externals: { Particle: schema, spawnParticle: spawn, stepParticle: step },
+    },
+    placement,
+  }
 }
 
 export const Particles = /* @__PURE__ */ Object.assign(
@@ -216,32 +189,38 @@ export const Particles = /* @__PURE__ */ Object.assign(
 
     const resolved = materialStore.resolve(material || standard)
     if (!resolved) throw new RangeError('Scene.Particles requires a material asset')
-    const billboard = mesh === undefined
-    const source = resolved.id
-    let byStep = variants.get(spawn)
-    if (!byStep) variants.set(spawn, (byStep = new WeakMap()))
-    let byOptions = byStep.get(step)
-    if (!byOptions) byStep.set(step, (byOptions = new Map()))
-    const key = [source, rate, burst, lifetime, space, billboard].join('/')
-    let variant = byOptions.get(key)
-    if (!variant || !materialStore.get(variant)) {
-      const particles = program(
-        schema,
-        spawn,
-        step,
-        source,
-        rate,
-        burst,
-        lifetime,
-        space === 'world',
-        billboard,
-      )
-      variant = materialStore.register(
-        { ...resolved.value, instances: undefined, particles },
-        { forEachDependency: (visit) => visit(source) },
-      )
-      byOptions.set(key, variant)
-    }
+    const emitter = ParticleEmitter({ maxCount })
+    if (!maxCount) return [emitter]
+    const { source, placement } = program(
+      schema,
+      spawn,
+      step,
+      rate,
+      burst,
+      lifetime,
+      space === 'world',
+      mesh === undefined,
+    )
+    // each emitter owns its particles; kernels and pipelines with the same code are shared on the GPU
+    const slots = buffer(ParticleSlot, { count: maxCount })
+    const kernel = computeStore.register(
+      { source, buffers: [{ slot: simulatedParticles, buffer: slots }] },
+      { forEachDependency: (visit) => visit(slots) },
+    )
+    touchAsset(kernel)
+    const variant = materialStore.register(
+      {
+        ...resolved.value,
+        instances: undefined,
+        particles: { source: resolved.id, placement, buffer: slots },
+      },
+      {
+        forEachDependency(visit) {
+          visit(resolved.id)
+          visit(slots)
+        },
+      },
+    )
     if (mesh === undefined) {
       quad ??= meshAsset({
         ...place(plane({}), { rotation: [Math.PI / 2, 0, 0] }),
@@ -249,7 +228,11 @@ export const Particles = /* @__PURE__ */ Object.assign(
       })
       mesh = quad
     }
-    return ParticleBatch({ mesh, material: variant, maxCount })
+    return [
+      emitter,
+      Compute({ compute: kernel, count: [maxCount, 1, 1] }),
+      InstanceBatch({ mesh, material: variant, count: maxCount }),
+    ]
   },
-  { kind: ParticleBatch.kind, id: ParticleBatch.id, fields: ParticleBatch.fields },
+  { kind: ParticleEmitter.kind, id: ParticleEmitter.id, fields: ParticleEmitter.fields },
 )

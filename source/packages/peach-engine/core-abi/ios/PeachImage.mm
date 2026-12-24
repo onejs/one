@@ -1414,6 +1414,8 @@ static void setPaintImage(CALayer* layer, CGImageRef image, CGRect crop) {
     decodeKey = [NSString stringWithFormat:@"%.0f@%g:%@", pixels, draw.image_scale, url];
     shown.decodePixels = pixels;
   }
+  const bool resourceChanged = shown.draw.resource != draw.resource;
+  const bool recycled = peach_core_impl::takeImageReset(_core, node);
   const bool tintChanged = memcmp(shown.draw.tint, draw.tint, sizeof draw.tint) != 0;
   shown.draw = draw;
   if (![decodeKey isEqualToString:shown.key]) {
@@ -1429,6 +1431,7 @@ static void setPaintImage(CALayer* layer, CGImageRef image, CGRect crop) {
         shown.key = fullKey;
       }
     }
+    if (!cached && resourceChanged && recycled) [self apply:nil to:shown host:host];
     __weak PeachImage* weakSelf = self;
     void (^present)(UIImage*) = ^(UIImage* image) {
       PeachImage* owner = weakSelf;

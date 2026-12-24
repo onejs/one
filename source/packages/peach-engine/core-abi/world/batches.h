@@ -4,7 +4,10 @@
 #include "frame_core.h"
 #include "world.h"
 
+#include <algorithm>
+#include <array>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace peach::world {
@@ -51,15 +54,21 @@ struct RenderSchema {
   uint32_t particles = 0;
   uint32_t skybox = 0, atmosphere = 0, reflectionProbe = 0;
   uint32_t areaLight = 0, volumetricFog = 0, depthOfField = 0, motionBlur = 0;
+  uint32_t compute = 0;
 
-  static constexpr size_t words = 46;
-  static RenderSchema fromIds(std::span<const uint32_t, words> ids) {
+  static constexpr size_t words = 47;
+  // published bundles keep sending the schema they were built with. words are only ever
+  // appended, and a bundle that stops short has none of the later components.
+  static constexpr size_t published = 46;
+  static RenderSchema fromIds(std::span<const uint32_t> sent) {
+    std::array<uint32_t, words> ids{};
+    std::copy_n(sent.begin(), std::min(sent.size(), words), ids.begin());
     return RenderSchema{
         ids[0], ids[1], ids[2], ids[3], ids[4], ids[5], ids[6], ids[7], ids[8], ids[9],
         ids[10], ids[11], ids[12], ids[13], ids[14], ids[15], ids[16], ids[17], ids[18], ids[19],
         ids[20], ids[21], ids[22], ids[23], ids[24], ids[25], ids[26], ids[27], ids[28], ids[29],
         ids[30], ids[31], ids[32], ids[33], ids[34], ids[35], ids[36], ids[37], ids[38],
-        ids[39], ids[40], ids[41], ids[42], ids[43], ids[44], ids[45],
+        ids[39], ids[40], ids[41], ids[42], ids[43], ids[44], ids[45], ids[46],
     };
   }
 };
@@ -88,6 +97,8 @@ struct Batch {
   uint32_t layers = 0, shadowLayers = 0;
   bool direct = false;
   uint32_t particleState = UINT32_MAX;
+  // index of the indirect arguments a GPU-counted Instances batch draws with
+  uint32_t countState = UINT32_MAX;
   uint32_t uniformOffset = 0;
 };
 

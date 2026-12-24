@@ -51,7 +51,8 @@ export function utf8(text: string): Uint8Array {
 
 export function writeUtf8(text: string, bytes: Uint8Array, offset: number): number {
   let at = offset
-  for (let index = 0; index < text.length; ++index) {
+  const len = text.length
+  for (let index = 0; index < len; ++index) {
     let point = text.charCodeAt(index)
     if (point < 0x80) {
       bytes[at++] = point

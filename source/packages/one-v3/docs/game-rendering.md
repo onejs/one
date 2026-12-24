@@ -1,6 +1,6 @@
 ---
 title: "Game rendering"
-description: "Entity-driven lights, cascades and shadow atlas, multi-camera viewports, resolution scale and quality tiers, look volumes, standard PBR material hooks, post-processing, and GPU particles."
+description: "Entity-driven lights, cascades and shadow atlas, multi-camera viewports, resolution scale and quality tiers, look volumes, standard PBR material hooks, post-processing, GPU particles, and your own GPU buffers and compute passes."
 ---
 
 `one/game` renders on the GPU: WebGPU in browsers and Metal on iOS. It has no WebGL or software fallback.
@@ -260,4 +260,84 @@ Declare the fragment with `GPU.fn([Scene.EffectInput], GPU.vec4f)`. Include the 
 
 Particles use a camera-facing quad when `mesh` is omitted. Add a `Transform` to the emitter entity. `rate` defaults to 20 particles per second, `burst` to zero, and `lifetime` to one second. Use `rate: 0` for a one-shot burst. `maxCount` limits the emitter's GPU slots, and new particles replace the oldest when the emitter reaches capacity. In `'local'` space, particles move with the emitter. In `'world'` space, the emitter transforms their starting position and velocity once at spawn.
 
-Declare a shared TypeGPU struct with `position: vec3f`, `velocity: vec3f`, `size: f32` and `color: vec4f`. `spawn(index: u32, seed: u32)` returns a particle. `step(particle, dt: f32, age: f32)` returns its updated state. `dt` is world time in seconds and `age` is the fraction of the particle's lifetime. Integrate velocity in `step` to move the particle. The GPU advances each emitter once per scene frame, then uses the same state for every camera.
+Declare a shared TypeGPU struct with `position: vec3f`, `velocity: vec3f`, `size: f32` and `color: vec4f`. `spawn(index: u32, seed: u32)` returns a particle. `step(particle, dt: f32, age: f32)` returns its updated state. `dt` is world time in seconds and `age` is the fraction of the particle's lifetime. Integrate velocity in `step` to move the particle. The GPU advances each emitter once per scene frame, then uses the same state for every camera. `Scene.Particles` spawns an emitter as a compute entity and an `Instances` batch over one particle buffer, so an emitter entity cannot also carry its own `Scene.Compute` or `Scene.Instances`.
+
+## Buffers and compute
+
+Keep your own data on the GPU, rewrite it with compute shaders each frame, and read it from materials and effects. A voxel grid, a bounding volume hierarchy or a grid of light probes is a buffer plus the compute passes that update it.
+
+```typescript
+Scene.buffer(schema: AnyWgslData, options: { count: number, data?: ArrayBufferView } & AssetOptions): number
+Scene.writeBuffer(buffer: number, data: ArrayBufferView, offset?: number): void
+Scene.readBuffer(buffer: number, offset?: number, count?: number): Promise<ArrayBuffer>
+Scene.bufferSlot(schema: AnyWgslData, access?: 'read' | 'write'): BufferSlot
+type BufferBinding = { slot: BufferSlot; buffer: number }
+
+Scene.compute({
+  kernel: TgpuFn,                       // (input: Scene.ComputeInput) => void
+  workgroup?: [number, number, number], // default [64, 1, 1]
+  buffers?: readonly BufferBinding[],
+  textures?: readonly TextureBinding[],
+  uniforms?: { schema: AnyWgslStruct, value: unknown },
+}, asset?: AssetOptions): number
+
+Scene.texture({ width, height, depth? }, { format: TextureFormat, kind?: '2d' | '3d' })
+Scene.textureSlot(kind, { access?: 'read' | 'write', format?: TextureFormat })
+type TextureFormat = 'rgba8unorm' | 'rgba16float' | 'r32float' | 'rgba32float' | 'r32uint'
+
+Scene.Compute({
+  compute: number,
+  count: Vec3,     // invocations along each axis
+  order?: number,  // ascending, default 0
+  every?: number,  // every nth scene frame, default 1; 0 runs once
+  params?: Vec4,
+})
+Scene.ComputeInput // { id: vec3u, count: vec3u, time: f32, dt: f32, params: vec4f }
+
+Scene.material({ ..., buffers?: readonly BufferBinding[] })
+Scene.effect({ ..., buffers?: readonly BufferBinding[] })
+Scene.Instances({ ..., count: number | { buffer: number, offset?: number } })
+```
+
+A buffer holds `count` elements of a TypeGPU schema and starts zeroed unless you pass `data`. `writeBuffer` and `readBuffer` take `offset` and `count` in elements. `readBuffer` resolves with a copy of the bytes the GPU held when it ran.
+
+A slot names a buffer inside a shader, as `Scene.textureSlot` does for a texture. Add `slot.data` to a shader function's `$uses` under the name the function indexes, and pair the slot with a buffer asset in `buffers`. One buffer can sit behind several slots: a `'write'` slot in the kernel that fills it and a `'read'` slot in the material that draws from it. Materials and effects only read.
+
+Declare the kernel with `GPU.fn([Scene.ComputeInput])`, adding the uniform schema as a second argument when supplying `uniforms`. It runs once for each `id` below `count`, so a kernel over a 64 by 64 grid uses `count: [64, 64, 1]` and, typically, `workgroup: [8, 8, 1]`. The three workgroup sizes multiply to at most 256. `time` is world time in seconds, `dt` the time since compute entities last ran, and `params` the entity's own four values.
+
+A texture with a `format` is one a kernel can write. Leave `data` out for an empty texture, or pass tightly packed pixels in that format. It is linear, 2D or 3D, and has no mipmaps. A `'write'` slot of the same format lets a kernel call `textureStore`. A read slot of that format, in a kernel, material or effect, reads it back: sample `rgba8unorm` and `rgba16float` as any other texture, and read `r32float`, `rgba32float` and `r32uint` with `textureLoad`, which is also how a `r32uint` texture arrives as `u32`.
+
+Compute entities run once per scene frame, before shadows and cameras, in ascending `order`. Each runs in its own pass, so a later kernel reads what an earlier one wrote. `Scene.Hidden` skips a compute entity. A material's `vertex`, `surface` and `light` hooks and an `Instances` `place` function can all read the material's buffers, which is how a kernel's output becomes geometry:
+
+Give `Instances` a `count` of `{ buffer, offset }` to let a kernel decide how many instances draw, for the visible faces of a voxel chunk or the survivors of a culling pass. The count is the `u32` at `offset`, counted in 32-bit words from the start of the buffer, as the frame's kernels left it. It reaches the draw without a round trip through JavaScript, so `FrameStats.instances` does not include it.
+
+```typescript
+const Cell = GPU.struct({ position: GPU.vec3f, height: GPU.f32 })
+const cells = Scene.buffer(Cell, { count: 64 * 64 })
+const write = Scene.bufferSlot(Cell, 'write')
+const read = Scene.bufferSlot(Cell)
+
+const wave = GPU.fn([Scene.ComputeInput])`(input: ComputeInput) {
+  let p = vec2f(input.id.xy);
+  let height = 1.5 + sin(p.x * 0.3 + input.time * 2.0) * cos(p.y * 0.3 + input.time);
+  cells[input.id.y * 64u + input.id.x] = Cell(vec3f(p.x - 32.0, 0.0, p.y - 32.0), height);
+}`.$uses({ ComputeInput: Scene.ComputeInput, Cell, cells: write.data })
+
+world.spawn(Scene.Compute({
+  compute: Scene.compute({ kernel: wave, workgroup: [8, 8, 1], buffers: [{ slot: write, buffer: cells }] }),
+  count: [64, 64, 1],
+}))
+
+const place = GPU.fn([GPU.u32], GPU.mat4x4f)`(index: u32) -> mat4x4f {
+  let cell = cells[index];
+  return mat4x4f(vec4f(0.8, 0.0, 0.0, 0.0), vec4f(0.0, cell.height, 0.0, 0.0), vec4f(0.0, 0.0, 0.8, 0.0),
+    vec4f(cell.position.x, cell.height * 0.5, cell.position.z, 1.0));
+}`.$uses({ cells: read.data })
+
+world.spawn(Scene.Transform(), Scene.Instances({
+  mesh: Scene.mesh(Scene.geometry.box({})),
+  material: Scene.material({ buffers: [{ slot: read, buffer: cells }] }),
+  count: 64 * 64,
+  place,
+}))
+```

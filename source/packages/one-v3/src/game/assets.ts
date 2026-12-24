@@ -6,6 +6,8 @@ export type AssetKind =
   | 'texture'
   | 'renderTarget'
   | 'effect'
+  | 'buffer'
+  | 'compute'
   | 'prefab'
   | 'clip'
   | 'skeleton'

@@ -251,12 +251,20 @@ struct Surface {
     bool recording = false;
   } backingWrites;
   std::set<int32_t> textNodes;
+  std::unordered_set<int32_t> recycledImages;
   std::vector<int32_t> cssTextPaint;
   std::unordered_map<int32_t, peach_core_impl::ScrollAnchor> scrollAnchors;
   std::unordered_map<int32_t, peach_core_impl::LayoutScrollAnchor> layoutScrollAnchors;
   bool captureAnchorsFromFrames = false;
   std::unordered_map<int32_t, double> scrollShifts, scrollKeyboardInsets;
   std::vector<peach_core_impl::CssScroll> cssScrolls;
+  struct CssContentExtentCache {
+    double left = 0, top = 0, right = 0, bottom = 0;
+    double boundsGen = -1, subGen = -1;
+    int32_t tag = -1;
+    uint8_t key = 0;
+  };
+  std::vector<CssContentExtentCache> cssContentExtents;
   // a native leaf changed size outside a transaction; the next frame or layout read lays out once
   bool leafLayoutPending = false;
   bool commitLayoutPending = false;
@@ -421,6 +429,7 @@ int surfaceSlot(peach_core* core, peach_node handle);
 bool surfaceOwns(const peach_core* core, int slot);
 size_t drainSurfaceEvents(peach_core* core, peach_surface id, peach_event* out, size_t cap);
 int domPointerTarget(peach_core*, int slot);
+bool domHearsMotion(peach_core*, int slot);
 class SurfaceScope {
  public:
   SurfaceScope(peach_core* core, peach_surface id);
@@ -498,6 +507,8 @@ void captureScrollAnchors(peach_core*, std::span<const peach_layout::NativeFrame
 // focus/focus.cpp
 void focusApply(peach_core* core, int slot, uint32_t flags, int32_t tabIndex);
 void focusRetire(peach_core* core, int slot);
+void focusClear(peach_core* core);
+bool takeImageReset(peach_core* core, peach_node node);
 void focusCommitted(peach_core* core);
 void focusPointers(peach_core* core, peach_pointer_phase phase, std::span<const peach_pointer_point> points,
     int hit, double time, size_t queued);

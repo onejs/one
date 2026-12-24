@@ -26,6 +26,7 @@ import {
   type AlphaMode,
   type Material,
 } from './components'
+import { firstCompute } from './compute'
 import { Atmosphere, ReflectionProbe, Skybox } from './environment'
 import { fogWGSL } from './fog'
 import { sceneHooks } from './input'
@@ -45,9 +46,14 @@ import {
 import { unrollLoops } from './unrollLoops'
 import { billboardBit, entityIndexMask } from './visibility'
 import type { ambientOcclusionGpu } from './ambientOcclusionGpu'
+import type { ComputeGpu } from './computeGpu'
 import type { EffectGpu } from './effectGpu'
 import type { EnvironmentGpu } from './environmentGpu'
-import type { MaterialMap, materialTextures } from './materialTextures'
+import type {
+  MaterialMap,
+  materialLayoutEntries,
+  materialTextures,
+} from './materialTextures'
 import type { OceanWaves } from './ocean'
 import type { RenderTargetGpu } from './renderTargetGpu'
 import type { TextureUploads } from './textureGpu'
@@ -92,7 +98,8 @@ const frameFloatCount = 196
 // split-sum environment brdf in its analytic fit (Karis, "Physically Based Shading on Mobile")
 const baseShader = (
   material: Partial<Material>,
-  particles: boolean,
+  // the element type of an emitter's particle buffer, when the material draws particles
+  particle: string | undefined,
   skin?: SkinGpu,
   environment?: string,
   areaLight?: string,
@@ -183,8 +190,8 @@ struct VertexIn {
   @location(5) uv1: vec2f,
   @location(6) oneMinusAlpha: f32,
   ${skin?.skinInputs ?? ''}
-  ${particles ? '@location(9) particlePose: vec4f, @location(10) particleColor: vec4f,' : ''}
 }
+${particle ? `var<private> particle: ${particle};` : ''}
 
 struct VertexOut {
   @builtin(position) clip: vec4f,
@@ -281,11 +288,11 @@ ${motion ? 'fn geometryVertex(in: VertexIn, instance: u32)' : '@vertex fn vertex
   var projected = world;
   if (reflectionPass) { projected.y = 2.0 * frame.skyGround.w - world.y; }
   out.clip = frame.viewProj * vec4f(projected, 1.0);
-  ${particles ? 'if (in.particlePose.w <= 0.0) { out.clip = vec4f(2.0, 2.0, 2.0, 1.0); }' : ''}
+  ${particle ? 'if (particle.positionSize.w <= 0.0) { out.clip = vec4f(2.0, 2.0, 2.0, 1.0); }' : ''}
   out.world = world;
   out.normal = vertex.normal;
   let entTint = select(vec4f(tint[e * 4u], tint[e * 4u + 1u], tint[e * 4u + 2u], tint[e * 4u + 3u]), vec4f(1.0), generatedBatch);
-  out.color = vec4f(in.color, 1.0 - in.oneMinusAlpha) * entTint * matUniform.color ${particles ? '* in.particleColor' : ''};
+  out.color = vec4f(in.color, 1.0 - in.oneMinusAlpha) * entTint * matUniform.color ${particle ? '* particle.color' : ''};
   out.emissive = select(tint[capacity * 4u + e], 0.0, generatedBatch);
   out.local = in.position;
   out.localEye = placed.localEye;
@@ -315,8 +322,8 @@ struct ShadowVertex {
 }
 
 fn shadowVertex(in: VertexIn, entity: u32, clip: vec4f) -> ShadowVertex {
-  return ShadowVertex(${particles ? 'select(clip, vec4f(2.0, 2.0, 2.0, 1.0), in.particlePose.w <= 0.0)' : 'clip'},
-    in.uv, in.uv1, (1.0 - in.oneMinusAlpha) * select(tint[entity * 4u + 3u], 1.0, generatedBatch) * matUniform.color.a ${particles ? '* in.particleColor.a' : ''});
+  return ShadowVertex(${particle ? 'select(clip, vec4f(2.0, 2.0, 2.0, 1.0), particle.positionSize.w <= 0.0)' : 'clip'},
+    in.uv, in.uv1, (1.0 - in.oneMinusAlpha) * select(tint[entity * 4u + 3u], 1.0, generatedBatch) * matUniform.color.a ${particle ? '* particle.color.a' : ''});
 }
 
 @vertex fn shadowMain(in: VertexIn, @builtin(instance_index) instance: u32) -> ShadowVertex {
@@ -1066,8 +1073,6 @@ type RendererDeviceCache = {
   pipelineLayouts: Map<string, GPUPipelineLayout>
   pipelines: Map<string, GPURenderPipeline>
   pendingPipelines: Map<string, Promise<GPURenderPipeline>>
-  particlePipelines: Map<string, GPUComputePipeline>
-  pendingParticles: Map<string, Promise<GPUComputePipeline>>
   coreBase?: Promise<CoreBasePipelines>
   coreMsaa: Map<string, Promise<CoreMsaaPipelines>>
   reflectionSky: Map<GPUTextureFormat, Promise<GPURenderPipeline>>
@@ -1210,8 +1215,6 @@ function getRendererDeviceCache(device: GPUDevice): RendererDeviceCache {
     pipelineLayouts: new Map(),
     pipelines: new Map(),
     pendingPipelines: new Map(),
-    particlePipelines: new Map(),
-    pendingParticles: new Map(),
     coreMsaa: new Map(),
     reflectionSky: new Map(),
     displayLayers: new Map(),
@@ -1241,7 +1244,12 @@ function moduleCode(
 ) {
   const ocean = Boolean(material.ocean)
   const liquid = Boolean(material.liquid) || (material.transmission ?? 0) > 0
-  const placement = material.particles?.placement
+  // materialTextures puts an emitter's particles last
+  const particles = material.particles && maps ? maps.maps.length - 1 : -1
+  const placement =
+    particles < 0
+      ? undefined
+      : `particle = data${particles}[instance];${material.particles?.placement}`
   const surface = pair?.first ?? material.surface
   const template = /* wgsl */ `
 // a uniform discard condition would disable early depth rejection even on opaque surfaces.
@@ -1250,7 +1258,7 @@ const reflectionPass: bool = ${reflect};
 const generatedBatch: bool = ${Boolean(material.instances || material.particles)};
 const vertexHook: bool = ${Boolean(material.vertex)};
 const volumeOutput: bool = ${Boolean(material.volume)};
-${baseShader(material, Boolean(placement), skin, environment, areaLight, motion)}
+${baseShader(material, particles < 0 ? undefined : `Element${particles}`, skin, environment, areaLight, motion)}
 fn placeVertex(in: VertexIn, instance: u32) -> Placed {
   ${skin ? 'let local = skinVertex(in, instance);' : ''}
   ${
@@ -1335,7 +1343,9 @@ ${reflectionBound && liquid ? (ocean ? oceanShadeWGSL : material.liquid ? liquid
     surface,
     pair?.second,
     material.light,
-    ...(maps?.maps.flatMap(({ slot }) => [slot?.texture, slot?.sampler]) ?? []),
+    ...(maps?.maps.flatMap((map): unknown[] =>
+      map.kind === 'buffer' ? [map.data.data] : [map.slot?.texture, map.slot?.sampler],
+    ) ?? []),
   ]
   const entries = resolvedModules.get(template) ?? []
   const hit = entries.find(({ keys }) => keys.every((key, i) => key === inputs[i]))
@@ -1343,6 +1353,7 @@ ${reflectionBound && liquid ? (ocean ? oceanShadeWGSL : material.liquid ? liquid
   const code = tgpu.resolve({
     config: maps?.config,
     externals: {
+      ...maps?.externals,
       Surface,
       SurfaceInput,
       LightInput,
@@ -1468,7 +1479,6 @@ type MaterialGpu = {
     shadows: GPURenderPipeline[]
     layout: GPUBindGroupLayout
   }
-  particles?: GPUComputePipeline
   alpha: AlphaMode
   liquid: boolean
   ocean: boolean
@@ -1478,6 +1488,7 @@ type MaterialGpu = {
 type TextureTools = {
   uploads: TextureUploads
   materialTextures: typeof materialTextures
+  materialLayoutEntries: typeof materialLayoutEntries
 }
 
 function needsTextures(mat: Material) {
@@ -1487,7 +1498,9 @@ function needsTextures(mat: Material) {
     mat.normalTexture ||
     mat.emissiveTexture ||
     mat.gltf?.occlusion ||
-    mat.textures?.length
+    mat.textures?.length ||
+    mat.buffers?.length ||
+    mat.particles
   )
 }
 
@@ -1516,8 +1529,6 @@ export class Renderer {
   private readonly texturedLayouts: Map<string, GPUBindGroupLayout>
   private readonly pipelines: Map<string, GPURenderPipeline>
   private readonly pendingPipelines: Map<string, Promise<GPURenderPipeline>>
-  private readonly particlePipelines: Map<string, GPUComputePipeline>
-  private readonly pendingParticles: Map<string, Promise<GPUComputePipeline>>
   private readonly pendingMaterials = new Map<string, Promise<void>>()
   private textures?: TextureTools
   private loadingTextures?: Promise<void>
@@ -1575,9 +1586,9 @@ export class Renderer {
   > = {}
   private liquidShade?: string
   private loadingLiquidShade?: Promise<void>
-  private loadingParticles?: Promise<void>
-  private particlesReady = false
   private effects?: EffectGpu
+  private computes?: ComputeGpu
+  private loadingComputes?: Promise<void>
   private loadingEffects?: Promise<void>
   private readonly loadingLens: Partial<
     Record<'depthOfField' | 'motionBlur', Promise<void>>
@@ -1701,8 +1712,6 @@ export class Renderer {
     this.texturedLayouts = cache.texturedLayouts
     this.pipelines = cache.pipelines
     this.pendingPipelines = cache.pendingPipelines
-    this.particlePipelines = cache.particlePipelines
-    this.pendingParticles = cache.pendingParticles
     this.liquidBindings = this.createLiquidBindings(false)
 
     this.frameBuffer = device.createBuffer({
@@ -1733,6 +1742,12 @@ export class Renderer {
     this.unsubEvict = onAssetEvict((rec) => {
       if (rec.kind === 'renderTarget') {
         this.outputs?.evict(rec.id)
+      } else if (rec.kind === 'compute') {
+        this.computes?.evict(rec.id)
+      } else if (rec.kind === 'buffer') {
+        void import('./bufferGpu').then(({ dropGpuBuffer }) =>
+          dropGpuBuffer(this.device, rec.id),
+        )
       } else if (rec.kind === 'effect') {
         this.effects?.evict(rec.id)
         this.effectIds.delete(rec.id)
@@ -1817,21 +1832,7 @@ export class Renderer {
         buffer: { type: 'uniform' },
       },
     ]
-    for (const [i, map] of maps.entries()) {
-      const visibility = GPUShaderStage.FRAGMENT | (map.slot ? GPUShaderStage.VERTEX : 0)
-      entries.push(
-        {
-          binding: 2 + i * 2,
-          visibility,
-          texture: { viewDimension: map.kind },
-        },
-        {
-          binding: 3 + i * 2,
-          visibility,
-          sampler: { type: 'filtering' },
-        },
-      )
-    }
+    if (maps.length) entries.push(...this.textures!.materialLayoutEntries(maps))
     if (skin)
       entries.push({
         binding: skin.skinBinding,
@@ -1845,9 +1846,13 @@ export class Renderer {
     return (this.loadingTextures ??= Promise.all([
       import('./textureGpu'),
       import('./materialTextures'),
-    ]).then(([{ TextureUploads }, { materialTextures }]) => {
+    ]).then(([{ TextureUploads }, { materialTextures, materialLayoutEntries }]) => {
       if (!this.disposed)
-        this.textures = { uploads: new TextureUploads(this.device), materialTextures }
+        this.textures = {
+          uploads: new TextureUploads(this.device),
+          materialTextures,
+          materialLayoutEntries,
+        }
     }))
   }
 
@@ -1857,14 +1862,6 @@ export class Renderer {
         this.liquidShade = liquidShadeWGSL
       },
     ))
-  }
-
-  private loadParticles() {
-    return (this.loadingParticles ??= Promise.resolve(
-      this.world.nativeWorld?.(6, 2),
-    ).then(() => {
-      this.particlesReady = true
-    }))
   }
 
   private shaderModule(code: string) {
@@ -1897,33 +1894,6 @@ export class Renderer {
           throw error
         })
       this.pendingPipelines.set(key, pending)
-    }
-    return pending
-  }
-
-  private compileParticleAsync(code: string): Promise<GPUComputePipeline> {
-    const ready = this.particlePipelines.get(code)
-    if (ready) return Promise.resolve(ready)
-    let pending = this.pendingParticles.get(code)
-    if (!pending) {
-      pending = this.device
-        .createComputePipelineAsync({
-          layout: 'auto',
-          compute: {
-            module: this.shaderModule(code),
-            entryPoint: 'simulate',
-          },
-        })
-        .then((created) => {
-          this.particlePipelines.set(code, created)
-          this.pendingParticles.delete(code)
-          return created
-        })
-        .catch((error) => {
-          this.pendingParticles.delete(code)
-          throw error
-        })
-      this.pendingParticles.set(code, pending)
     }
     return pending
   }
@@ -2113,12 +2083,10 @@ export class Renderer {
         makeClear(false),
         makeClear(true),
       ])
-        .then(
-          ([sky, clearDepth, clearColor]): CoreMsaaPipelines => ({
-            sky,
-            clear: [clearDepth, clearColor],
-          }),
-        )
+        .then(([sky, clearDepth, clearColor]): CoreMsaaPipelines => ({
+          sky,
+          clear: [clearDepth, clearColor],
+        }))
         .catch((error) => {
           cache.coreMsaa.delete(msaaKey)
           throw error
@@ -2163,10 +2131,6 @@ export class Renderer {
     const existing = prior?.features === this.materialFeatures ? prior : undefined
     if (existing?.version === resolved.version && (!skin || existing.skin))
       return existing
-    if (mat.particles && !this.particlesReady) {
-      this.load(this.loadParticles(), id)
-      return undefined
-    }
     if (mat.liquid && !mat.ocean && !this.liquidShade) {
       this.load(this.loadLiquidShade(), id)
       return skin && !existing?.skin ? undefined : existing
@@ -2192,10 +2156,6 @@ export class Renderer {
     const skinCached = skin
       ? this.materialPipelines(mat, textures, skinLayout, lookup, skin)
       : undefined
-    const particlesCached = mat.particles
-      ? (prior?.particles ?? this.particlePipelines.get(mat.particles.compute))
-      : undefined
-    if (mat.particles && !particlesCached) allCached = false
     const unwrapCached = (
       list: [
         GPURenderPipeline | undefined,
@@ -2231,7 +2191,6 @@ export class Renderer {
         layout,
         textures?.maps,
         prior?.uniform,
-        particlesCached,
       )
       if (skin && skinReady && skinLayout) {
         const [scene, reflection, motion, display, ...shadows] = skinReady
@@ -2246,9 +2205,8 @@ export class Renderer {
       skin && skinLayout
         ? Promise.all(this.materialPipelines(mat, textures, skinLayout, compile, skin))
         : undefined,
-      mat.particles ? this.compileParticleAsync(mat.particles.compute) : undefined,
     ])
-      .then(([pipelines, skinPipelines, particles]) => {
+      .then(([pipelines, skinPipelines]) => {
         if (this.disposed) return
         if (
           renderMaterial(id)?.version !== resolved.version ||
@@ -2261,7 +2219,6 @@ export class Renderer {
           layout,
           textures?.maps,
           this.materialGpus.get(id)?.uniform,
-          particles,
         )
         if (skinPipelines && skinLayout) {
           const [scene, reflection, motion, display, ...shadows] = skinPipelines
@@ -2281,30 +2238,17 @@ export class Renderer {
     await Promise.all(
       assets.map(async ({ id, asset }) => {
         if (id !== asset.id) return
-        if (asset.value.particles) await this.loadParticles()
         if (needsTextures(asset.value)) await this.loadTextures()
         if (asset.value.liquid && !asset.value.ocean) await this.loadLiquidShade()
         const textures = this.textures?.materialTextures(asset.value)
         const layout = this.materialBatchLayout(textures?.maps)
-        const [pipelines, particles] = await Promise.all([
-          Promise.all(
-            this.materialPipelines(asset.value, textures, layout, (key, descriptor) =>
-              this.compilePipelineAsync(key, descriptor),
-            ),
+        const pipelines = await Promise.all(
+          this.materialPipelines(asset.value, textures, layout, (key, descriptor) =>
+            this.compilePipelineAsync(key, descriptor),
           ),
-          asset.value.particles
-            ? this.compileParticleAsync(asset.value.particles.compute)
-            : undefined,
-        ])
+        )
         if (!this.disposed && renderMaterial(asset.id)?.version === asset.version)
-          this.installMaterialGpu(
-            asset,
-            pipelines,
-            layout,
-            textures?.maps,
-            undefined,
-            particles,
-          )
+          this.installMaterialGpu(asset, pipelines, layout, textures?.maps)
       }),
     )
   }
@@ -2313,7 +2257,9 @@ export class Renderer {
     if (!maps.length && !skin) return undefined
     const key = [
       skin ? 'skin' : '',
-      ...maps.map(({ kind, slot }) => (slot ? `${kind}+` : kind)),
+      ...maps.map((map) =>
+        map.kind !== 'buffer' && map.slot ? `${map.kind}+` : map.kind,
+      ),
     ].join('/')
     let layout = this.texturedLayouts.get(key)
     if (!layout)
@@ -2328,11 +2274,9 @@ export class Renderer {
     compile: (key: string, descriptor: () => GPURenderPipelineDescriptor) => T,
     skin?: SkinGpu,
   ): [T, T | undefined, T | undefined, T | undefined, ...T[]] {
-    const buffers = mat.particles
-      ? [...vertexBuffersLayout, skin?.skinVertexLayout ?? null, mat.particles.layout]
-      : skin
-        ? [...vertexBuffersLayout, skin.skinVertexLayout]
-        : vertexBuffersLayout
+    const buffers = skin
+      ? [...vertexBuffersLayout, skin.skinVertexLayout]
+      : vertexBuffersLayout
     const environment = this.environment?.gpu
     const makePipeline = (reflect: boolean, display = false) => {
       const liquid = !reflect && (Boolean(mat.liquid) || mat.transmission > 0)
@@ -2499,7 +2443,6 @@ export class Renderer {
       size: 112,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     }),
-    particles?: GPUComputePipeline,
   ) {
     const mat = asset.value
     this.writeMaterialUniform(uniform, mat)
@@ -2514,9 +2457,6 @@ export class Renderer {
       shadowVariants,
       layout,
       maps,
-      particles: mat.particles
-        ? (particles ?? this.materialGpus.get(asset.id)?.particles)
-        : undefined,
       alpha: mat.alpha,
       liquid: Boolean(mat.liquid) || mat.transmission > 0,
       ocean: Boolean(mat.ocean),
@@ -2647,6 +2587,15 @@ export class Renderer {
     return true
   }
 
+  private loadComputes() {
+    return (this.loadingComputes ??= Promise.all([
+      import('./computeGpu'),
+      this.world.nativeWorld?.(6, 2),
+    ]).then(([{ ComputeGpu }]) => {
+      if (!this.disposed) this.computes = new ComputeGpu(this.device)
+    }))
+  }
+
   private loadOutputs() {
     return (this.loadingOutputs ??= Promise.all([
       import('./renderTargetGpu'),
@@ -2768,6 +2717,11 @@ export class Renderer {
 
   /** exports Dawn GPU asset handles for Peach native AOT compositor */
   nativeAssets() {
+    // compute entities are not drawables, so no batch asks for their assets
+    const compute = firstCompute()
+    if (compute && !this.loadingComputes) this.load(this.loadComputes(), compute)
+    if (compute && !this.textures && this.computes?.needsTextures())
+      this.load(this.loadTextures(), compute)
     const meshes: Array<{
       id: number
       vertices: GPUBuffer
@@ -2811,8 +2765,7 @@ export class Renderer {
       skin?: MaterialGpu['skin']
       uniform: GPUBuffer
       layout?: GPUBindGroupLayout
-      maps?: { view: GPUTextureView; sampler: GPUSampler; target: number }[]
-      particles?: GPUComputePipeline
+      maps?: ReturnType<TextureUploads['bind']>[]
     }> = []
     const uploads = this.textures?.uploads
     const skin = meshes.some((mesh) => mesh.skin) ? this.skinGpu : undefined
@@ -2821,6 +2774,10 @@ export class Renderer {
       if (!gpu) continue
       const mat = asset.value
       const opaque = (gpu.alpha === 'opaque' || gpu.alpha === 'mask') && !gpu.liquid
+      const maps =
+        uploads &&
+        gpu.maps?.map((map) => uploads.bind(map, (target) => this.requestAsset(target)))
+      if (maps?.includes(undefined)) continue
       const record = {
         id,
         opaque,
@@ -2839,15 +2796,7 @@ export class Renderer {
         skin: skin && gpu.skin,
         uniform: gpu.uniform,
         layout: gpu.layout,
-        particles: gpu.particles,
-        maps:
-          uploads &&
-          gpu.maps?.map((map) => {
-            const target = recordOf(map.id)?.kind === 'renderTarget' ? map.id : 0
-            if (target) this.requestAsset(target)
-            const { view, sampler } = uploads.get(map, target !== 0)
-            return { view, sampler, target }
-          }),
+        maps,
       }
       materials.push(record)
     }
@@ -2888,6 +2837,7 @@ export class Renderer {
       luts,
       ...this.depthOverlays,
       effects,
+      computes: this.computes?.assets(uploads, (work, id) => this.load(work, id)),
       effectPost: this.effects?.postPipelines,
       displayLayer: this.displayLayer,
       reflectionSky: this.reflectionSky,

@@ -4,6 +4,7 @@ import {
   startTransition,
   useCallback,
   useContext,
+  useInsertionEffect,
   useMemo,
   useLayoutEffect,
   useState,
@@ -11,6 +12,7 @@ import {
   type ReactNode,
   type Ref,
 } from 'react'
+import { createRowPool } from '../globals/row-pool'
 import { style, type StyleEntry } from './client'
 import {
   AccessibilityFlag,
@@ -34,6 +36,7 @@ import {
 export type ListProps<T> = Omit<ScrollViewProps, 'children'> & {
   data: readonly T[]
   keyExtractor: (item: T, index: number) => string | number
+  itemType?: (item: T, index: number) => string | number
   renderItem: (item: T, index: number) => ReactNode
   estimate: number
   lead?: number
@@ -252,6 +255,7 @@ function listModel<T>(
 export function List<T>({
   data,
   keyExtractor,
+  itemType,
   renderItem,
   estimate,
   lead,
@@ -267,6 +271,7 @@ export function List<T>({
     h(ListItems<T>, {
       data,
       keyExtractor,
+      itemType,
       renderItem,
       estimate,
       lead,
@@ -282,6 +287,7 @@ type ItemsProps<T> = Pick<
   ListProps<T>,
   | 'data'
   | 'keyExtractor'
+  | 'itemType'
   | 'renderItem'
   | 'estimate'
   | 'lead'
@@ -477,6 +483,7 @@ function ListWindow<T>({
   setMounted,
   removed,
   setRemoved,
+  itemType,
   renderItem,
   rowStyle,
   onRowFrame,
@@ -531,8 +538,8 @@ function ListWindow<T>({
       if (!planOnly) onRange?.(event)
       const publish = (rows?: readonly number[]) => {
         setMounted((current) => {
-          const first = planOnly ? current.first : event.visibleFirst
-          const end = planOnly ? current.end : event.visibleEnd
+          const first = event.visibleFirst
+          const end = event.visibleEnd
           if (!rows && first === current.first && end === current.end) return current
           return {
             ids: rows ? model.props.keys : current.ids,
@@ -651,17 +658,43 @@ function ListWindow<T>({
   }, [planned, onWindowCommit])
   if (measureIndices?.length)
     indices = [...new Set([...indices, ...measureIndices])].sort((a, b) => a - b)
+  const [rowPool] = useState(createRowPool)
+  const recycledPlan =
+    itemType && !motion && !retainExits && windowed
+      ? rowPool.plan(
+          indices,
+          (index) => keyAt(model, index),
+          (index) => {
+            const raw = itemType(model.data[index]!, index)
+            return `${typeof raw}:${raw}`
+          },
+          (index) => pinned.has(index),
+        )
+      : undefined
+  const nextPool = recycledPlan?.next
+  useInsertionEffect(() => {
+    rowPool.commit(nextPool)
+  }, [rowPool, nextPool])
   const rows: ReactNode[] = []
-  const count = windowed ? indices.length : model.length
   const plainRow = !onRowFrame
-  for (let row = 0; row < count; row++) {
-    const index = windowed ? indices[row]! : row
-    const key = keyAt(model, index)
-    if (key === undefined) continue
+  const entries = recycledPlan
+    ? recycledPlan.rows
+    : (() => {
+        const list: Array<{ slot: string; key: string; index: number }> = []
+        const count = windowed ? indices.length : model.length
+        for (let row = 0; row < count; row++) {
+          const index = windowed ? indices[row]! : row
+          const key = keyAt(model, index)
+          if (key !== undefined) list.push({ slot: key, key, index })
+        }
+        return list
+      })()
+  for (let row = 0; row < entries.length; row++) {
+    const { slot, key, index } = entries[row]!
     rows.push(
       plainRow
         ? h(PlainWindowRow, {
-            key,
+            key: slot,
             rowKey: key,
             item: model.data[index]!,
             index,
@@ -671,7 +704,7 @@ function ListWindow<T>({
             rowContext,
           })
         : h(WindowRow, {
-            key,
+            key: slot,
             rowKey: key,
             item: model.data[index]!,
             index,

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../core/style/image_intrinsic_size.h"
+
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -69,6 +71,8 @@ class ImageRequests {
                                std::optional<std::array<double, 2>> raster);
   static SvgRasterSource prepare_svg(const std::string& source, double width, double height,
                                      bool intrinsic);
+  // an svg's own size, none for other bytes
+  static std::optional<peach_style_store::ImageIntrinsicSize> svg_intrinsic_size(std::string_view source);
   const DecodeSizing& sizing() const { return sizing_; }
 
   static bool retryable(const std::string& message);

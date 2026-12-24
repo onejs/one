@@ -377,6 +377,7 @@ export function rootChromePid(b: unknown): number | null {
 // children BEFORE the root so reparenting can't strand them.
 export function killTree(pid: number): void {
   if (process.platform === 'win32') {
+    // runner-toolchain-platform: win32
     spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
       stdio: 'ignore',
       windowsHide: true,

@@ -1,0 +1,1 @@
+import*as t from"typegpu/data";import{bufferSlot as o}from"./buffers.js";var e=t.struct({positionSize:t.vec4f,color:t.vec4f,velocity:t.vec3f,start:t.f32,last:t.f32,generation:t.u32,initialized:t.u32}),i=o(e,"write"),c=o(e);export{e as ParticleSlot,c as drawnParticles,i as simulatedParticles};

@@ -44,7 +44,10 @@ export function addListener(
   if (init.signal?.aborted) return
   const capture = !!init.capture
   let list = listeners.get(target)
-  if (!list) listeners.set(target, (list = []))
+  if (!list) {
+    hasAnyListeners = true
+    listeners.set(target, (list = []))
+  }
   if (
     list.some((l) => l.type === type && l.callback === callback && l.capture === capture)
   )
@@ -91,7 +94,10 @@ function removeListener(target: object, listener: Listener) {
   listener.changed?.()
 }
 
+let hasAnyListeners = false
+
 export function hasListener(target: object, type?: string) {
+  if (!hasAnyListeners) return false
   const own = listeners.get(target)
   return type === undefined
     ? !!own?.length
@@ -100,11 +106,13 @@ export function hasListener(target: object, type?: string) {
 
 // whether a listener for the type can prevent its default
 export function hasBlockingListener(target: object, type: string) {
+  if (!hasAnyListeners) return false
   return !!listeners.get(target)?.some((l) => l.type === type && !l.passive)
 }
 
 // whether anything on the target listens for one of the types
 export function listensFor(target: object, types: ReadonlySet<string>) {
+  if (!hasAnyListeners) return false
   return !!listeners.get(target)?.some((l) => types.has(l.type))
 }
 
@@ -588,6 +596,30 @@ export class ToggleEvent extends Event {
   }
 }
 
+export class AnimationEvent extends Event {
+  readonly animationName: string
+  readonly elapsedTime: number
+  readonly pseudoElement: string
+  constructor(type: string, init?: AnimationEventInit) {
+    super(type, init)
+    this.animationName = init?.animationName ?? ''
+    this.elapsedTime = init?.elapsedTime ?? 0
+    this.pseudoElement = init?.pseudoElement ?? ''
+  }
+}
+
+export class TransitionEvent extends Event {
+  readonly propertyName: string
+  readonly elapsedTime: number
+  readonly pseudoElement: string
+  constructor(type: string, init?: TransitionEventInit) {
+    super(type, init)
+    this.propertyName = init?.propertyName ?? ''
+    this.elapsedTime = init?.elapsedTime ?? 0
+    this.pseudoElement = init?.pseudoElement ?? ''
+  }
+}
+
 export const EVENT_CLASSES = {
   Event,
   CustomEvent,
@@ -606,6 +638,8 @@ export const EVENT_CLASSES = {
   KeyboardEvent,
   SubmitEvent,
   ToggleEvent,
+  AnimationEvent,
+  TransitionEvent,
 }
 
 // the window installs these as its globals, so an app's `new Event()` is the
@@ -667,7 +701,9 @@ for (const [types, target] of [
       'touchcancel:TouchCancel wheel:Wheel input:Input change:Change ' +
       'compositionstart:CompositionStart compositionupdate:CompositionUpdate compositionend:CompositionEnd ' +
       'beforeinput:BeforeInput paste:Paste select:Select submit:Submit reset:Reset invalid:Invalid ' +
-      'keydown:KeyDown keyup:KeyUp keypress:KeyPress focusin:Focus focusout:Blur',
+      'keydown:KeyDown keyup:KeyUp keypress:KeyPress focusin:Focus focusout:Blur ' +
+      'animationstart:AnimationStart animationiteration:AnimationIteration animationend:AnimationEnd ' +
+      'transitionrun:TransitionRun transitionstart:TransitionStart transitionend:TransitionEnd transitioncancel:TransitionCancel',
     false,
   ],
   [

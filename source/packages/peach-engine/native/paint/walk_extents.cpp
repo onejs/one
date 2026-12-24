@@ -524,6 +524,7 @@ int nativePaintExtentParameters(int slot, double w, double h, bool subtree, doub
                                      !clips && !(node.flags & kNodeTextContent)) || svg;
             const bool boxEmpty = plainKind && !glass && !glow && !(pbits & (kPolicyBackdropFilter | kPolicyCoreAnimationWarp)) &&
                 !(paintMode & 1) && !node.canvasOutline &&
+                !node.imageContents && !surfaceFrameDraws(slot) &&
                 (!(pbits & kPolicySkipFillEffect) || !paintStyleValue(slot,"_androidRipple").truthy()) &&
                 peach_style_store::boxPaintsAtMostFill(slot,slot,slot,slot,slot,
                     (clips ? 1 : 0) | (!paintsAndroid ? 8 : 16) | (paintMode & 2 ? 32 : 0)) &&

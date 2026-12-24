@@ -126,7 +126,7 @@ static bool PeachIsCssPlaceholder(peach_core* core, peach_node node) {
 }
 
 static bool PeachNeedsAccessibilityView(const peach_accessibility_record& record, bool passiveLeaf) {
-  // a passive leaf has no accessibility element or UIKit descendants to hide.
+  // a passive leaf or childless box has no accessibility element or UIKit descendants to hide.
   const uint32_t passiveFlags = PEACH_ACCESSIBILITY_GROUP | (passiveLeaf ? PEACH_ACCESSIBILITY_HIDDEN : 0);
   return (record.flags & ~passiveFlags) ||
     record.role || record.identifier.len || record.label.len || record.hint.len ||
@@ -483,6 +483,7 @@ struct MountedNode {
   uint64_t accessibilityRevision = 0;
   bool accessibilityView = false;
   bool accessibilityGroup = false;
+  bool accessibilityOnlyHides = false;
   bool relatedAccessibility = false;
   bool layerBackedImageEligible = false;
   bool containerAccessibility = false;
@@ -2154,6 +2155,15 @@ static BOOL PeachContainerIsSafeAreaFree(id<PeachContainer> container) {
       }
       emit(event, payload);
     };
+  } else if ([container isKindOfClass:PeachPager.class]) {
+    __weak PeachMount* weakSelf = self;
+    __weak UIView* pager = static_cast<PeachPager*>(container).view;
+    containerEmit = ^(NSString* event, NSDictionary* payload) {
+      PeachMount* owner = weakSelf;
+      if (owner && !owner->_updating && pager.window && [event isEqualToString:@"onPageScroll"])
+        [owner refreshGlassVisibilityForLayer:pager.layer];
+      emit(event, payload);
+    };
   }
   {
     struct Configuring {
@@ -3305,6 +3315,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       (!hasChildren || node->kind == PEACH_NODE_VECTOR);
     entry.accessibilityView = PeachNeedsAccessibilityView(accessibility, passiveLeaf);
     entry.accessibilityGroup = accessibility.flags & PEACH_ACCESSIBILITY_GROUP;
+    entry.accessibilityOnlyHides = !PeachNeedsAccessibilityView(accessibility, true);
     entry.relatedAccessibility = accessibility.relation_count[PEACH_ACCESSIBILITY_LABELLED_BY] ||
       accessibility.relation_count[PEACH_ACCESSIBILITY_DESCRIBED_BY] ||
       accessibility.html_label == PEACH_ACCESSIBILITY_HTML_LABELABLE ||
@@ -3462,11 +3473,8 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
       };
     }
   }
-  const BOOL needsNativeScroll = !flat && projectsScroll && (cssScroll ||
-    (uint32_t((*model.scroll)[kScrollFlags]) & kScrollEnabled) || node->scroll_x || node->scroll_y ||
-    std::any_of(_scrollCommands.begin(), _scrollCommands.end(), [&](const ScrollCommand& command) {
-      return command.node == node->node;
-    }));
+  const BOOL needsNativeScroll = !flat && projectsScroll &&
+    (cssScroll || [self scrollsNatively:slot model:model]);
   entry.clipsOwnBounds = projectsScroll && !needsNativeScroll && !hasAttachment &&
     PeachCanClipBoxInPlace(model, _core, int((layer - 2) / 2));
   if (cssClip && (flat || !projectsScroll || needsNativeScroll || entry.clipsOwnBounds)) {
@@ -4134,6 +4142,15 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   return true;
 }
 
+- (bool)scrollsNatively:(int)slot model:(const LayerModel&)model {
+  if (model.scroll->empty()) return false;
+  const auto node = _core->table->handle(slot);
+  const auto* doubles = _core->table->doubles(slot);
+  return (uint32_t((*model.scroll)[kScrollFlags]) & kScrollEnabled) ||
+      doubles[peach_scene::kScrollX] != 0 || doubles[peach_scene::kScrollY] != 0 ||
+      std::ranges::any_of(_scrollCommands, [&](const ScrollCommand& command) { return command.node == node; });
+}
+
 - (void)classifyLayer:(uint32_t)id changed:(const std::vector<PeachLayerUpdate>&)changed {
   if (id >= _classifyStamp.size()) _classifyStamp.resize(id + 1, 0);
   if (_classifyStamp[id] == _classifyPass) return;
@@ -4158,17 +4175,7 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   if (!box && !text && !passiveLeaf) return;
   LayerModel paintModel;
   if (model.kind == kGroupLayer && _tree.model(id + 1, paintModel)) model.paint = paintModel.paint;
-  if (!model.scroll->empty()) {
-    const bool userScroll = (uint32_t((*model.scroll)[kScrollFlags]) & kScrollEnabled) != 0;
-    const auto* doubles = _core->table->doubles(slot);
-    const bool scrolled = doubles[peach_scene::kScrollX] != 0 || doubles[peach_scene::kScrollY] != 0;
-    if (passiveLeaf || userScroll || scrolled) return;
-    if (box) {
-      const bool hasCommand = std::any_of(_scrollCommands.begin(), _scrollCommands.end(),
-        [&](const ScrollCommand& command) { return command.node == node; });
-      if (hasCommand) return;
-    }
-  }
+  if (!model.scroll->empty() && (passiveLeaf || [self scrollsNatively:slot model:model])) return;
   const int parent = _core->table->integers(slot)[peach_scene::kParent];
   if (parent < 0) return;
   const auto hasChildren = model.children->size() > (model.kind == kGroupLayer ? 1 : 0);
@@ -4198,13 +4205,14 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     if (!_core->textLinks.empty() && peach_text_record_read(_core, node, &record) == PEACH_OK &&
         PeachTextHasLinks(_core, record)) return;
   }
-  const bool ownsAccessibilityGroup = !box || _core->table->integers(slot)[peach_scene::kFirstChild] >= 0;
+  const bool childlessBox = box && _core->table->integers(slot)[peach_scene::kFirstChild] < 0;
+  const bool ownsAccessibilityGroup = !childlessBox;
   if (entry.accessibilityRevision != _core->cold[slot].accessibilityRevision()) {
     peach_accessibility_record accessibility{};
     peach_accessibility_read(_core, node, &accessibility);
-    if (PeachNeedsAccessibilityView(accessibility, passiveLeaf) ||
+    if (PeachNeedsAccessibilityView(accessibility, passiveLeaf || childlessBox) ||
         (ownsAccessibilityGroup && (accessibility.flags & PEACH_ACCESSIBILITY_GROUP))) return;
-  } else if (entry.accessibilityView || (ownsAccessibilityGroup && entry.accessibilityGroup)) return;
+  } else if ((entry.accessibilityView && !(childlessBox && entry.accessibilityOnlyHides)) || (ownsAccessibilityGroup && entry.accessibilityGroup)) return;
   const auto hit = peach_core_impl::hitStyle(_core, slot).mount;
   const bool paintlessBox = box && !entry.row && !entry.clipsInParent &&
       model.kind == kBackingLayer && model.paint->empty() && model.fields[kOpacity] == 1 &&
@@ -4229,10 +4237,13 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
     }
   }
   entry.flat = childrenAreFlat;
-  LayerModel parentModel;
-  const bool canHostVirtualHits = !childrenAreFlat && model.parent == peach_layers_id(parentNode) &&
-      _core->table->slot(parent).kind == PEACH_NODE_BOX && !_attachments.contains(parentNode) &&
-      _tree.model(model.parent, parentModel) && parentModel.kind == kBackingLayer && parentModel.scroll->empty();
+  // the element that paints this one holds its children and takes the touches between them.
+  LayerModel hostModel;
+  const int host = model.parent > kFrameLayer && model.parent != kDetachedParent ? int((model.parent - 2) / 2) : -1;
+  const bool canHostVirtualHits = !childrenAreFlat && host >= 0 && _tree.model(model.parent, hostModel) &&
+      _core->table->slot(host).kind == PEACH_NODE_BOX && !_attachments.contains(_core->table->handle(host)) &&
+      !_mounted.layer(model.parent).cssScroll && ![self scrollsNatively:host model:hostModel] &&
+      !peach_core_impl::transformStylePreservesDepth(_core, host);
   if (canPromote && (childrenAreFlat || canHostVirtualHits) &&
       !peach_core_impl::transformStylePreservesDepth(_core, parent)) {
     std::vector<uint32_t> children;
@@ -5133,6 +5144,16 @@ static UIImageView* PeachTransitionSnapshot(CALayer* layer, CGRect frame, CGFloa
   if (++_classifyPass == 0) {
     _classifyStamp.assign(_classifyStamp.size(), 0);
     _classifyPass = 1;
+  }
+  // a clipping box that starts to scroll moves its children into a scroller, where a wrapper needs its own view.
+  for (size_t index = 0; index < changes.nodes.size(); ++index) {
+    const uint32_t id = changes.nodes[index];
+    const auto& entry = _mounted.layer(id);
+    LayerModel model;
+    if (!entry.handle || entry.cssScroll || (!entry.cssClip && !entry.clipsOwnBounds) ||
+        !_tree.model(id, model) || ![self scrollsNatively:int((id - 2) / 2) model:model]) continue;
+    for (const auto child : *model.children)
+      if (_mounted.layer(child).promotesChildren) changes.full(child);
   }
   for (uint32_t id : changes.nodes) [self classifyLayer:id changed:_layerChanges];
   for (uint32_t id : changes.nodes) {

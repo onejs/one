@@ -110,12 +110,17 @@ class GlassPrograms {
         bool seeded;
     };
     using GlassLayers = std::vector<GlassLayer>;
-    GlassLayers enterLayer(SkCanvas* canvas, bool seeded = true) {
+    // `from` is the device a seeded layer opened in. one that glass does not read, such as a portal's
+    // scrim, seeds only itself, so the glass keeps reading what is beneath that.
+    GlassLayers enterLayer(SkCanvas* canvas, bool seeded = true, SkDevice* from = nullptr) {
         auto outer = layers_;
         if (!surface_ || canvas->getSurface() != surface_) {
             layers_.clear();
             return outer;
         }
+        if (from && !(layers_.empty() ? peach_backdrop::persistentDevice(canvas, from)
+                                      : layers_.back().device.get() == from))
+            return outer;
         auto device = sk_ref_sp(SkCanvasPriv::TopDevice(canvas));
         // a seeded layer copies the one it opened in, so it stands in for it
         if (seeded && !layers_.empty()) layers_.back().device = std::move(device);

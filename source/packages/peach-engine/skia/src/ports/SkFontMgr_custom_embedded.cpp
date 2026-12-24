@@ -5,12 +5,14 @@
  * found in the LICENSE file.
  */
 
+#include "include/core/SkData.h"
 #include "include/core/SkFontScanner.h"
 #include "include/core/SkRefCnt.h"
 #include "include/core/SkStream.h"
 #include "include/ports/SkFontMgr_data.h"
 #include "src/core/SkFontDescriptor.h"
 #include "src/ports/SkFontMgr_custom.h"
+#include "src/ports/SkFontScanner_FreeType_priv.h"
 
 struct SkEmbeddedResource { const uint8_t* data; size_t size; };
 struct SkEmbeddedResourceHeader { const SkEmbeddedResource* entries; int count; };
@@ -81,13 +83,26 @@ static void load_font_from_data(const SkFontScanner* scanner,
                                 int index,
                                 SkFontMgr_Custom::Families* families) {
     int numFaces;
-    if (!scanner->scanFile(stream.get(), &numFaces)) {
+    sk_sp<SkData> decodedFont;
+    std::unique_ptr<SkMemoryStream> decodedStream;
+    SkMemoryStream* scanStream = stream.get();
+    if (scanner->getFactoryId() == SkTypeface_FreeType::FactoryId) {
+        const auto* ftScanner = static_cast<const SkFontScanner_FreeType*>(scanner);
+        if (!ftScanner->scanFile(stream.get(), &numFaces, &decodedFont)) {
+            SkDebugf("---- failed to open <%d> as a font\n", index);
+            return;
+        }
+        if (decodedFont) {
+            decodedStream = std::make_unique<SkMemoryStream>(decodedFont);
+            scanStream = decodedStream.get();
+        }
+    } else if (!scanner->scanFile(stream.get(), &numFaces)) {
         SkDebugf("---- failed to open <%d> as a font\n", index);
         return;
     }
     for (int faceIndex = 0; faceIndex < numFaces; ++faceIndex) {
         int numInstances;
-        if (!scanner->scanFace(stream.get(), faceIndex, &numInstances)) {
+        if (!scanner->scanFace(scanStream, faceIndex, &numInstances)) {
             SkDebugf("---- failed to open <%d> <%d> as a face\n", index, faceIndex);
             continue;
         }
@@ -96,7 +111,7 @@ static void load_font_from_data(const SkFontScanner* scanner,
             bool isFixedPitch;
             SkString realname;
             SkFontStyle style = SkFontStyle();  // avoid uninitialized warning
-            if (!scanner->scanInstance(stream.get(),
+            if (!scanner->scanInstance(scanStream,
                                       faceIndex,
                                       instanceIndex,
                                       &realname,
@@ -119,7 +134,7 @@ static void load_font_from_data(const SkFontScanner* scanner,
                     stream->duplicate(), (instanceIndex << 16) + faceIndex,
                     0, nullptr, 0, nullptr, 0);
             addTo->appendTypeface(sk_make_sp<SkTypeface_FreeTypeStream>(
-                    std::move(data), realname, style, isFixedPitch));
+                    std::move(data), realname, style, isFixedPitch, decodedFont));
         }
     }
 }

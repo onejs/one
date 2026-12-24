@@ -629,6 +629,13 @@ const float* authoredBorderColor(int slot, bool dark) {
   return color.channels(peach_paint::policyContext.increaseContrast).rgba[dark];
 }
 
+const float* authoredBackgroundColor(int slot, bool dark) {
+  const auto& color = recordForRead(slot).background;
+  return color.present
+      ? color.channels(peach_paint::policyContext.increaseContrast).rgba[dark]
+      : nullptr;
+}
+
 bool borderHasFill(int slot) { return recordForRead(slot).background.present; }
 
 BorderBox borderBox(int slot, bool dark) {

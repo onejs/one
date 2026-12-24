@@ -277,8 +277,8 @@ export function iosNativeSourceKey(
   return createHash('sha256').update(frameworkFiles).update(appFiles).digest('hex')
 }
 
-// the Wasm compiles core-abi's native sources and runs only the TypeScript its build
-// scripts import or bundle; the rest of core-abi's TypeScript is runtime JavaScript
+// the Wasm compiles the engine's and core-abi's native sources and runs only the TypeScript
+// its build scripts import or bundle; the rest of their TypeScript is runtime JavaScript
 export function coreWasmSourceKey(framework: string) {
   const core = 'packages/peach-engine/core-abi'
   const platform = /^(android|apple|ios|linux|macos|windows)\//
@@ -308,9 +308,9 @@ export function coreWasmSourceKey(framework: string) {
     'ios/globals.ts',
   ])
     visit(resolve(framework, core, entry))
-  return trackedInputs(framework, [core], (path) => {
-    const local = path.slice(core.length + 1)
-    if (path.endsWith('.md') || platform.test(local)) return false
+  return trackedInputs(framework, [core, 'packages/peach-engine/native'], (path) => {
+    if (path.endsWith('.md')) return false
+    if (path.startsWith(core) && platform.test(path.slice(core.length + 1))) return false
     return !script.test(path) || build.has(resolve(framework, path))
   })
 }

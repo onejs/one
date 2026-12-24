@@ -161,18 +161,26 @@ void retire(int slot) {
 }
 bool has_any() { return !presses.empty(); }
 
-void frame(double now, std::vector<Emitted>& out) {
-  for (Press& press : presses) {
-    if (press.lifted) continue;
-    if (press.press_in_at <= now) {
-      press.press_in_at = NAN;
-      if (press.retained) press_in(press, now, out);
-    }
-    if (press.long_at <= now) {
-      press.long_at = NAN;
-      emit(press, PEACH_PRESS_LONG, now, out);
-    }
+static void advance_press(Press& press, double now, std::vector<Emitted>& out) {
+  if (press.lifted) return;
+  if (press.press_in_at <= now) {
+    press.press_in_at = NAN;
+    if (press.retained) press_in(press, now, out);
   }
+  if (press.long_at <= now) {
+    press.long_at = NAN;
+    emit(press, PEACH_PRESS_LONG, now, out);
+  }
+}
+
+void frame(double now, std::vector<Emitted>& out) {
+  for (Press& press : presses) advance_press(press, now, out);
+}
+
+void frame_contact(int owner, int surface, uint32_t pointer, double time, std::vector<Emitted>& out) {
+  auto* press = find(pointer);
+  if (press && press->route.owner == owner && press->route.surface == surface)
+    advance_press(*press, time, out);
 }
 
 double next_deadline() {

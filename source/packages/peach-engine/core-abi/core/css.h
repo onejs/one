@@ -10,6 +10,7 @@ void cssPlatformFonts(peach_core*, peach_css_platform_font_fn, uint32_t, peach::
 peach_status cssStageCommitElement(peach_txn*, peach_node, std::span<const uint8_t>, uint32_t offset, uint32_t length);
 void cssStyleDestroy(peach_core*);
 void cssStyleRetire(peach_core*, int slot);
+void cssStyleResetSubtree(peach_core*, int slot);
 void cssStyleExcludeRetiringBranch(peach_core*, int slot);
 void cssStyleChildren(peach_core*, int slot);
 bool cssTextRequiresRestyle(peach_core*, int slot, std::string_view next);
@@ -46,6 +47,7 @@ uint8_t cssStyleTouchAction(peach_core*, int slot);
 CssFieldMetrics cssStyleFieldMetrics(peach_core*, int slot);
 #else
 inline std::string_view cssElementTag(std::span<const uint8_t>) { return {}; }
+inline void cssStyleResetSubtree(peach_core*, int) {}
 inline bool cssInert(peach_core*, int) { return false; }
 inline int cssPointerTarget(peach_core*, int) { return -1; }
 inline CssScrollPresentation cssStyleScrollPresentation(peach_core*, int) { return {}; }

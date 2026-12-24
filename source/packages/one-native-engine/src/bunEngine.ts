@@ -65,9 +65,16 @@ export async function bunEngineRoot(
       throw new Error(`bun-engine ${version} archive digest ${actual}`)
     if (relink) {
       await mkdir(join(staging, 'bun-engine'))
-      execFileSync('tar', ['--zstd', '-xf', archive, '-C', join(staging, 'bun-engine')])
+      execFileSync('tar', [
+        '--zstd',
+        '-xf',
+        archive,
+        '--no-same-owner',
+        '-C',
+        join(staging, 'bun-engine'),
+      ])
     } else {
-      execFileSync('tar', ['-xzf', archive, '-C', staging])
+      execFileSync('tar', ['-xzf', archive, '--no-same-owner', '-C', staging])
     }
     await rm(archive)
     if (!ready(join(staging, 'bun-engine')))

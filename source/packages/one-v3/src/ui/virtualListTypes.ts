@@ -66,6 +66,7 @@ export type VirtualListProps<T> = Pick<
 > & {
   items: readonly T[]
   itemKey: (item: T, index: number) => string | number
+  itemType?: (item: T, index: number) => string | number
   renderItem: (item: T, index: number) => ReactNode
   overscan?: number
   initialRowCount?: number

@@ -493,7 +493,23 @@ int menu_scroll_exclusion(int slot) {
   return slot;
 }
 
-Result local_point(Host& host, int slot, double x, double y) {
+namespace {
+double touch_shift_x = 0, touch_shift_y = 0;
+}
+
+void compose_touch(double shift_x, double shift_y) {
+  touch_shift_x = shift_x;
+  touch_shift_y = shift_y;
+}
+
+Result touch_point(Host& host, int slot, double x, double y) {
+  auto point = local_point(host, slot, x, y);
+  point.x += touch_shift_x;
+  point.y += touch_shift_y;
+  return point;
+}
+
+Result local_point(Host& host, int slot, double x, double y, bool in_parent) {
   std::vector<int> chain;
   // a react view placed in a native container sits where that container puts it
   for (int at = slot; at >= 0; at = peach_paint::nativeInputParent(at)) {
@@ -511,6 +527,7 @@ Result local_point(Host& host, int slot, double x, double y) {
     box_x += d[kX];
     box_y += d[kY];
     if (flags & kSticky) box_y += host.stickyTranslateY(at);
+    if (in_parent && at == slot) return {slot, point.x - box_x + d[kX], point.y - box_y + d[kY]};
     point = inverseTransform(host, true, at, flags, point.x, point.y, box_x, box_y);
     if (at == slot) return {slot, point.x - box_x, point.y - box_y};
     box_x -= d[kScrollX];

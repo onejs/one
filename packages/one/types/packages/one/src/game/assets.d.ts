@@ -1,5 +1,5 @@
 import { type Message, type World } from "./world.js";
-export type AssetKind = 'mesh' | 'material' | 'texture' | 'renderTarget' | 'effect' | 'prefab' | 'clip' | 'skeleton' | 'audio' | 'custom';
+export type AssetKind = 'mesh' | 'material' | 'texture' | 'renderTarget' | 'effect' | 'buffer' | 'compute' | 'prefab' | 'clip' | 'skeleton' | 'audio' | 'custom';
 type AssetState = 'loading' | 'ready' | 'evicted' | 'failed' | 'released';
 export type AssetOptions = {
     pool?: number;

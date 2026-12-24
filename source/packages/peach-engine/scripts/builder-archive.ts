@@ -20,6 +20,7 @@ import { withR2SingleFlight } from './native-artifact-request.ts'
 import pins from './public-prebuilts.json' with { type: 'json' }
 import {
   BUILDER_ARCHIVE_BUCKET,
+  builderR2ReadOnly,
   listR2Objects,
   loadBuilderR2Credentials,
   readR2Object,
@@ -97,7 +98,10 @@ export function builderArchive(
     return bytes
   }
   const download = async () => {
-    if (fleet) return (await read())?.subarray(32)
+    if (fleet) {
+      const fromFleet = (await read())?.subarray(32)
+      if (fromFleet || !pinned) return fromFleet
+    }
     const file = join(homedir(), '.cache/one/prebuilts', pinned + '.tgz')
     mkdirSync(dirname(file), { recursive: true })
     await downloadVerifiedFile({
@@ -188,6 +192,7 @@ export function builderArchive(
       return true
     },
     async publish(directory: string, files: readonly string[]) {
+      if (builderR2ReadOnly()) return false
       const stage = mkdtempSync(join(dirname(directory), '.fleet-publish-'))
       try {
         const file = join(stage, 'archive.tar.gz')

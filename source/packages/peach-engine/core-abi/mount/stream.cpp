@@ -1731,14 +1731,8 @@ bool peach_core_impl::layersDrawsContent(peach_core* core, peach_node node) {
 }
 
 int peach_core_impl::hostedCssScrollAxis(peach_core* core, int slot) {
-  if (slot < 0) return -1;
-  const auto* css = cssScrollFor(core, slot);
-  if (!css || !css->userAxes) return -1;
-  const auto* d = core->table->doubles(slot);
-  const bool x = (css->userAxes & 1) && css->content[0] > d[peach_scene::kWidth];
-  const bool y = (css->userAxes & 2) && css->content[1] > d[peach_scene::kHeight];
-  // a box with nothing to scroll yet keeps the view it gets once its content grows
-  return x && y ? 2 : x || css->userAxes == 1 ? 0 : 1;
+  const auto* css = slot < 0 ? nullptr : cssScrollFor(core, slot);
+  return css ? css->userAxes - 1 : -1;
 }
 
 double peach_core_impl::hostedCssScrollOrigin(peach_core* core, int slot) {
@@ -2146,7 +2140,8 @@ extern "C" peach_status peach_layers_accessibility(peach_core* core, peach_surfa
   const auto childOf = [&](int slot) { return core->table->integers(slot)[kFirstChild]; };
   const auto nextOf = [&](int slot) { return core->table->integers(slot)[kNextSibling]; };
   // the tree follows the document, not what was painted: a clipped, culled or see-through
-  // element keeps its node, as it does in a browser's tree
+  // element keeps its node, as it does in a browser's tree. a test id gives any box one, as it
+  // names the box's view in a scroller made of views
   const auto walk = [&](auto&& self, int slot, peach_node parent) -> void {
     if (size_t(slot) >= stream.peerStates.size() || !live(core, slot)) return;
     const auto handle = core->table->handle(slot);
@@ -2163,11 +2158,11 @@ extern "C" peach_status peach_layers_accessibility(peach_core* core, peach_surfa
     const auto own = core->table->slot(slot).kind;
     const bool runs = accessibilityTextRuns(core, slot);
     const auto kind = runs ? PEACH_NODE_TEXT : own;
-    const bool exposed = !scopeRoot && !(record.flags & PEACH_ACCESSIBILITY_EXCLUDED) &&
+    const bool element = !(record.flags & PEACH_ACCESSIBILITY_EXCLUDED) &&
         (kind == PEACH_NODE_TEXT || record.container || record.role || record.label.len ||
          record.action_count || record.semantic_role.len ||
          (record.flags & (PEACH_ACCESSIBILITY_ELEMENT | PEACH_ACCESSIBILITY_GROUP)));
-    if (exposed) {
+    if (!scopeRoot && (element || record.identifier.len)) {
       const auto* geometry = core->table->doubles(slot);
       const auto* fields = core->table->integers(slot);
       const bool presented = fields[kFlags] & kPresentedBox;
@@ -2179,7 +2174,7 @@ extern "C" peach_status peach_layers_accessibility(peach_core* core, peach_surfa
               geometry[presented ? kPresentedHeight : peach_scene::kHeight]));
       if (!bounds.none) {
         const peach_layer_accessibility_node node{handle, parent,
-            {bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top}, kind};
+            {bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top}, kind, !element};
         visit(user, &node);
         parent = handle;
       }

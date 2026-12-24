@@ -239,7 +239,8 @@ export function createObjectCompiler({
     ) {
       return false
     }
-    rmSync(receipt, { force: true })
+    // rewriting a file in place waits on its old blocks, up to a second each on a busy disk.
+    for (const stale of [receipt, object, dependencies]) rmSync(stale, { force: true })
     const sourceDigest = digestFile(source)
     const legacyKey = createHash('sha256')
       .update(
