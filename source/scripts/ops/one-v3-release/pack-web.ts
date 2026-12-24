@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { cp, mkdir, realpath, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { isBuiltin } from 'node:module'
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { build } from 'esbuild'
@@ -456,7 +456,7 @@ export async function stageWebPackage(
     recursive: true,
   })
   await mkdir(join(stage, 'bin'), { recursive: true })
-  const cli = options.cli === 'bundled' ? 'bin/one.js' : 'bin/one'
+  const cli = 'bin/one.js'
   const revision = sourceCommit.slice(0, 7)
   const version = framework.version.includes(revision)
     ? framework.version
@@ -473,16 +473,7 @@ await runOne(process.argv.slice(2), {
   copyTypes: (destination) => cp(new URL('types', root), destination, { recursive: true }),
 })
 `
-      : `#!/bin/sh
-unset BUN_BE_BUN
-cli="\${ONE_CLI_PREFIX:-\$HOME/.local}/bin/one"
-if [ ! -x "$cli" ]; then
-  echo "One CLI not found at $cli. Install it with:" >&2
-  echo "  curl -fsSL https://onestack.dev/install.sh | sh" >&2
-  exit 1
-fi
-exec "$cli" "$@"
-`
+      : await readFile(join(repo, 'packages/one-v3/bin/npm.js'), 'utf8')
   await writeFile(join(stage, cli), command, { mode: 0o755 })
   await writeFile(
     join(stage, 'package.json'),
@@ -496,7 +487,7 @@ exec "$cli" "$@"
         type: 'module',
         sideEffects: ['**/*.css'],
         exports,
-        // npm 11 drops a bin written as ./bin/one when it publishes
+        // npm 11 drops a bin written as ./bin/one.js when it publishes
         bin: { one: cli },
         peerDependencies: {
           typegpu: (await readManifest(join(repo, 'node_modules/typegpu'))).version,

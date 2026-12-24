@@ -226,7 +226,7 @@
     }
   },
   "bin": {
-    "one": "bin/one"
+    "one": "bin/one.js"
   },
   "peerDependencies": {
     "typegpu": "0.12.7"

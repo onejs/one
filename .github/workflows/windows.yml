@@ -115,6 +115,19 @@ jobs:
           bunx playwright install chromium --no-shell
           bun scripts/ops/one-v3-release/rehearse-standalone.ts "$env:RUNNER_TEMP/standalone" $env:ONE_EXE
 
+      # npm, npx and bun start One through the npm package. Git's sh is taken off the path,
+      # because most Windows machines have none
+      - name: Run One from npm scripts
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          $env:Path = ($env:Path -split ';' | Where-Object { $_ -notmatch '\\Git\\|msys|mingw' }) -join ';'
+          Write-Host "sh on PATH: $([bool](Get-Command sh -ErrorAction SilentlyContinue))"
+          $env:ONE_CLI_PREFIX = "$env:USERPROFILE\.local"
+          python ../scripts/windows/npm-command.py (Get-Item "$env:RUNNER_TEMP/one-*.tgz").FullName "$env:RUNNER_TEMP/npm-command"
+
   # an app made, built and used with that executable and the last app host built for this branch
   app:
     needs: [standalone, compiler]
