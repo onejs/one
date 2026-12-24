@@ -44,11 +44,11 @@ def serving():
         return False
 
 
-def start(command):
+def start(command, shell):
     if windows:
         import ctypes
         kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-        process = subprocess.Popen(command, cwd=app, shell=True, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        process = subprocess.Popen(shell + [command], cwd=app, creationflags=subprocess.CREATE_NEW_CONSOLE)
 
         def interrupt():
             # ctrl-c reaches every process on a console, so join the app's for a moment
@@ -84,8 +84,9 @@ def start(command):
     return lambda: os.write(terminal, b'\x03'), alive
 
 
-def ctrl_c(command):
-    interrupt, alive = start(command)
+# cmd asks "Terminate batch job (Y/N)?" after ctrl-c in any npm script, so use powershell on Windows
+def ctrl_c(command, shell=('powershell', '-NoProfile', '-Command')):
+    interrupt, alive = start(command, list(shell))
     began = time.time()
     while time.time() - began < 60 and alive() and not serving():
         time.sleep(0.2)
@@ -108,7 +109,7 @@ subprocess.run([one, 'create', app, '--framework', 'file:' + tarball.replace('\\
 path = os.path.join(app, 'package.json')
 with open(path) as file:
     manifest = json.load(file)
-manifest['scripts'].update(version='one --version', bad='one nonsense', dev=f'one dev --port {port}')
+manifest['scripts'].update(version='one --version', bad='one nonsense', dev=f'one dev --port {port}', plain='node plain.js')
 with open(path, 'w') as file:
     json.dump(manifest, file)
 code, output = run('npm install --no-audit --no-fund')
@@ -125,6 +126,18 @@ for command in ('npm run bad', 'npx one nonsense', 'bun run bad'):
 code, output = run('npm run version', ONE_CLI_PREFIX=os.path.join(work, 'nothing here'))
 report(code != 0 and 'One CLI not found at' in output and ('install.ps1' if windows else 'install.sh') in output,
        'a missing One says how to install it', output)
+if windows:
+    # the control: an npm script with no One in it, in cmd
+    with open(os.path.join(app, 'plain.js'), 'w') as file:
+        file.write(f"import http from 'node:http'; http.createServer((_, r) => r.end('plain')).listen({port})")
+    interrupt, alive = start('npm run plain', ['cmd', '/c'])
+    while not serving():
+        time.sleep(0.2)
+    interrupt()
+    time.sleep(5)
+    print('NPM NOTE a plain node server in cmd: served', serving(), 'and cmd still waiting', alive(), flush=True)
+    for line in processes():
+        subprocess.run(['taskkill', '/F', '/T', '/PID', line.split()[0]])
 for command in ('npm run dev', f'npx one dev --port {port}', 'bun run dev'):
     ctrl_c(command)
 print('NPM failed:', failed)

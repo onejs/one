@@ -128,9 +128,164 @@ jobs:
           $env:ONE_CLI_PREFIX = "$env:USERPROFILE\.local"
           python ../scripts/windows/npm-command.py (Get-Item "$env:RUNNER_TEMP/one-*.tgz").FullName "$env:RUNNER_TEMP/npm-command"
 
-  # an app made, built and used with that executable and the last app host built for this branch
+  # the app host. it is named by the source it was built from, and built once for it
+  host:
+    runs-on: windows-2025
+    timeout-minutes: 240
+    outputs:
+      run: ${{ steps.built.outputs.run || github.run_id }}
+      name: ${{ steps.built.outputs.name }}
+    defaults:
+      run:
+        working-directory: source
+        shell: pwsh
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.longpaths
+      GIT_CONFIG_VALUE_0: 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Look for a host built from this source
+        id: built
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $name = "windows-x64-runtime-$(git rev-parse HEAD:source)"
+          # a fork's pull request can keep an artifact under any name, so take only this branch's
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=$name" --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "windows" and .workflow_run.head_repository_id == .workflow_run.repository_id)][0].workflow_run.id // empty'
+          "name=$name" >> $env:GITHUB_OUTPUT
+          "run=$run" >> $env:GITHUB_OUTPUT
+          # everything the core library can be compiled from; only the host itself is left out
+          $listing = (git ls-files -s . ':!packages/peach-engine/core-abi/windows') -join "`n"
+          $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($listing)))
+          "core=one-core-windows-x64-$env:ImageVersion-$digest" >> $env:GITHUB_OUTPUT
+          Write-Host "Host for this source: $(if ($run) { "already built by run $run" } else { 'to build' })"
+
+      - name: Setup Bun
+        if: steps.built.outputs.run == ''
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: 'package.json'
+
+      - name: Install
+        if: steps.built.outputs.run == ''
+        run: bun install --ignore-scripts --filter '@one-v3/framework' --filter '@one/native-engine'
+
+      - name: Fetch Skia's dependency sync
+        if: steps.built.outputs.run == ''
+        shell: bash
+        run: |
+          revision=$(bun -e 'console.log(require("./packages/peach-engine/vendor/canvaskit-revisions.json").graphite.skiaUpstreamRevision)')
+          curl -fsSL "https://skia.googlesource.com/skia/+/$revision/tools/git-sync-deps?format=TEXT" | base64 -d > "$RUNNER_TEMP/skia-git-sync-deps"
+
+      - name: Sync Skia dependencies
+        if: steps.built.outputs.run == ''
+        run: ../scripts/windows/build.ps1 -Stage deps -Output "$env:RUNNER_TEMP/one-windows"
+
+      - name: Restore Skia and Dawn
+        if: steps.built.outputs.run == ''
+        id: skia
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ${{ runner.temp }}/one-windows/skia/*.lib
+            ${{ runner.temp }}/one-windows/skia/gen/third_party/dawn/include
+            ${{ runner.temp }}/one-windows/skia/obj/src/pathops/*.obj
+          key: one-skia-windows-x64-${{ hashFiles('source/packages/peach-engine/skia/DEPS', 'source/packages/peach-engine/skia/BUILD.gn', 'source/packages/peach-engine/core-abi/closure/nativeSkia.ts', 'source/packages/peach-engine/core-abi/windows/dxc.ts') }}
+
+      - name: Build Skia and Dawn
+        if: steps.built.outputs.run == '' && steps.skia.outputs.cache-hit != 'true'
+        run: ../scripts/windows/build.ps1 -Stage skia -Output "$env:RUNNER_TEMP/one-windows"
+
+      - name: Save Skia and Dawn
+        if: steps.built.outputs.run == '' && steps.skia.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ${{ runner.temp }}/one-windows/skia/*.lib
+            ${{ runner.temp }}/one-windows/skia/gen/third_party/dawn/include
+            ${{ runner.temp }}/one-windows/skia/obj/src/pathops/*.obj
+          key: ${{ steps.skia.outputs.cache-primary-key }}
+
+      - name: Restore the core library
+        id: core
+        if: steps.built.outputs.run == ''
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/one-windows/core/native/peach-core.lib
+          key: ${{ steps.built.outputs.core }}
+
+      - name: Build the host
+        if: steps.built.outputs.run == ''
+        env:
+          PEACH_WINDOWS_CACHED_CORE: ${{ steps.core.outputs.cache-hit }}
+        run: ../scripts/windows/build.ps1 -Stage host -Output "$env:RUNNER_TEMP/one-windows"
+
+      - name: Save the core library
+        if: steps.built.outputs.run == '' && steps.core.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/one-windows/core/native/peach-core.lib
+          key: ${{ steps.core.outputs.cache-primary-key }}
+
+      - name: Fetch One's host Bun
+        if: steps.built.outputs.run == ''
+        run: |
+          $archive = "$env:RUNNER_TEMP\bun-windows-x64.tgz"
+          Invoke-WebRequest https://r2.peachsim.com/one-native/archives/52a4acaeb27a2d1bbcf7a46c66e529499e3637b3afff9844ac409ada15e7e38d.tgz -OutFile $archive
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne '52A4ACAEB27A2D1BBCF7A46C66E529499E3637B3AFFF9844AC409ADA15E7E38D') { throw 'host Bun archive digest mismatch' }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\one-bun" | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C "$env:RUNNER_TEMP\one-bun"
+          & "$env:RUNNER_TEMP\one-bun\bun.exe" --revision
+
+      - name: Bundle the starter
+        if: steps.built.outputs.run == ''
+        run: '& "$env:RUNNER_TEMP\one-bun\bun.exe" packages/peach-engine/core-abi/windows/bundle.ts --project examples/one-v3-starter --routes routes --out "$env:RUNNER_TEMP/one-windows-starter"'
+
+      - name: Run the starter and press its counter
+        if: steps.built.outputs.run == ''
+        shell: powershell
+        timeout-minutes: 3
+        run: ../scripts/windows/proof.ps1 -HostDirectory "$env:RUNNER_TEMP/one-windows/host" -Output "$env:RUNNER_TEMP/one-windows-proof" -App starter -Bundle "$env:RUNNER_TEMP/one-windows-starter/app.js"
+
+      - name: Bundle the WebView page
+        if: always() && steps.built.outputs.run == ''
+        run: |
+          Copy-Item -Recurse examples/one-v3-starter examples/webview-app
+          Copy-Item ../.github/webview-page.tsx examples/webview-app/routes/index.tsx
+          New-Item -ItemType Directory -Force examples/webview-app/components | Out-Null
+          Copy-Item ../.github/Probe.tsx examples/webview-app/components/Probe.tsx
+          & "$env:RUNNER_TEMP\one-bun\bun.exe" packages/peach-engine/core-abi/windows/bundle.ts --project examples/webview-app --routes routes --out "$env:RUNNER_TEMP/one-windows-webview"
+
+      - name: Show the WebView page
+        if: always() && steps.built.outputs.run == ''
+        shell: powershell
+        timeout-minutes: 3
+        run: ../scripts/windows/proof.ps1 -HostDirectory "$env:RUNNER_TEMP/one-windows/host" -Output "$env:RUNNER_TEMP/one-windows-proof" -App webview -Bundle "$env:RUNNER_TEMP/one-windows-webview/app.js"
+
+      - name: Keep the runtime
+        if: steps.built.outputs.run == ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.built.outputs.name }}
+          path: ${{ runner.temp }}/one-windows-runtime
+          if-no-files-found: error
+
+      - name: Keep the captures
+        if: always() && steps.built.outputs.run == ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-proof
+          path: ${{ runner.temp }}/one-windows-proof
+          if-no-files-found: ignore
+
+  # an app made, built and used with that executable and that host
   app:
-    needs: [standalone, compiler]
+    needs: [standalone, compiler, host]
     runs-on: windows-2025
     timeout-minutes: 20
     defaults:
@@ -171,9 +326,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=windows-x64-runtime&per_page=20" --jq '.artifacts | sort_by(.created_at) | last.workflow_run.id'
-          Write-Host "Windows runtime from run $run"
-          gh run download $run --repo $env:GITHUB_REPOSITORY --name windows-x64-runtime --dir "$env:RUNNER_TEMP/runtime"
+          gh run download ${{ needs.host.outputs.run }} --repo $env:GITHUB_REPOSITORY --name ${{ needs.host.outputs.name }} --dir "$env:RUNNER_TEMP/runtime"
           # once main holds this same release, prove its published compiler and keep the files
           git fetch --quiet --depth 1 origin main
           $parts = 'source', 'packages/one', 'release'
