@@ -21,7 +21,7 @@ import {
   type LoadedModule,
 } from '@one/bundler'
 import { createBunPlugin } from '@one/bundler/bun'
-import { bunExecutable, bunEnvironment } from '@one/bundler/bun-process'
+import { bunExecutable, bunEnvironment, isBunEmbedded } from '@one/bundler/bun-process'
 import { frameworkFile, frameworkModule } from '@one/bundler/framework-files'
 import {
   createModuleResolver,
@@ -1445,7 +1445,7 @@ async function createNativeEngine(
       [
         ...[...watchOwners.keys()].map((file) => dirname(file)),
         ...directoryOwners.keys(),
-      ].filter((directory) => !directory.startsWith('/$bunfs/')),
+      ].filter((directory) => !isBunEmbedded(directory)),
     )
     for (const [directory, watcher] of watchers) {
       if (!directories.has(directory)) {

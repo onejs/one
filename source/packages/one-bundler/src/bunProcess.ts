@@ -7,6 +7,11 @@ export function bunEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.Pro
   return { ...env, BUN_BE_BUN: '1' }
 }
 
+// a compiled executable serves its embedded files from B:/~BUN on Windows and /$bunfs elsewhere
+export function isBunEmbedded(path: string) {
+  return /^(?:\/\$bunfs|B:[\\/]~BUN)[\\/]/.test(path)
+}
+
 // the linker needs the same embedded framework filesystem as the dev server.
 if (process.send && process.argv[2] === 'one:dev-ssr') {
   const { linkDevSsr } = await import('./devSsrLink')

@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path'
-import { bunExecutable, bunEnvironment } from './bunProcess'
+import { bunExecutable, bunEnvironment, isBunEmbedded } from './bunProcess'
 import { frameworkModule } from './frameworkFiles'
 import type { createBunPlugin } from './bun'
 import type { Input, Result, Query, Start, Output, Cache, Done } from './devSsrLink'
@@ -28,7 +28,7 @@ export function createDevSsrBuild(host: ReturnType<typeof createBunPlugin>) {
     async build(options: Bun.BuildConfig) {
       const inputs = cache
       let outputs: Output[] | undefined
-      const embedded = Bun.main.startsWith('/$bunfs/')
+      const embedded = isBunEmbedded(Bun.main)
       const cmd = embedded
         ? [bunExecutable, 'one:dev-ssr']
         : [

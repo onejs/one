@@ -56,6 +56,7 @@ export async function compileOne(
     ? `process.env.ONE_CLI_ORIGIN ??= ${JSON.stringify(options.origin + '/one-cli')}
 process.env.ONE_NATIVE_ORIGIN ??= ${JSON.stringify(options.origin + '/one-native')}`
     : ''
+  const windows = target === 'bun-windows-x64'
   const staging = await mkdtemp(join(directory, '.one-build-'))
   try {
     const tar = Bun.gunzipSync(await Bun.file(tarball).bytes())
@@ -64,7 +65,9 @@ process.env.ONE_NATIVE_ORIGIN ??= ${JSON.stringify(options.origin + '/one-native
     const bundler = join(framework, 'dist-lib/packages/one-bundler/src')
     await Bun.write(
       join(bundler, 'frameworkFiles.js'),
-      packedFrameworkFiles(JSON.stringify('/$bunfs/root/package/dist-lib')),
+      packedFrameworkFiles(
+        JSON.stringify((windows ? 'B:/~BUN' : '/$bunfs') + '/root/package/dist-lib'),
+      ),
     )
 
     const types = join(framework, 'types')
@@ -112,7 +115,7 @@ await runOne(process.argv.slice(2), {
       worker,
       `import './package/dist-lib/packages/one-bundler/src/oxcWorker.js'\n`,
     )
-    const name = `one-${target.slice('bun-'.length)}`
+    const name = `one-${target.slice('bun-'.length)}${windows ? '.exe' : ''}`
     const compiled = join(staging, name)
     const built = Bun.spawn(
       [
