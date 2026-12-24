@@ -442,6 +442,7 @@ void Controls::focus(peach_node node, bool focused) {
   const auto found = controls_.find(node);
   // the page answers each focus report with the state it reported; moving focus for it never settles
   if (found == controls_.end() || found->second.focused == focused) return;
+  found->second.focused = focused;
   if (focused) {
     const auto link = found->second.link ? found->second.link : menuLink_;
     const auto navigation = islandInput::InputFocusNavigationHost::GetForSiteLink(link);
