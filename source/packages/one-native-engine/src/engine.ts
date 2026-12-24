@@ -10,7 +10,7 @@ import {
 } from 'node:fs'
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { builtinModules, createRequire } from 'node:module'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import {
@@ -1436,8 +1436,8 @@ async function createNativeEngine(
       if (!watchOwners.has(file)) revisions.delete(file)
     for (const file of watchOwners.keys())
       if (
-        file.startsWith(root + '/') &&
-        !file.includes('/node_modules/') &&
+        file.startsWith(root + sep) &&
+        !file.includes(`${sep}node_modules${sep}`) &&
         !revisions.has(file)
       )
         revisions.set(file, revision(file))

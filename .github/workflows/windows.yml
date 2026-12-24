@@ -13,40 +13,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # the framework package is the same on every platform
-  pack:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: source
-    steps:
-      - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          persist-credentials: false
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: 'package.json'
-
-      - name: Install
-        run: bun install --ignore-scripts
-
-      - name: Pack the framework
-        run: bun scripts/ops/one-v3-release/pack-web.ts "$RUNNER_TEMP/one-web"
-
-      - name: Keep the package
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: one-package
-          path: ${{ runner.temp }}/one-web/*.tgz
-          if-no-files-found: error
-
   # the one executable a Windows user installs, run without node, bun or this checkout on its path
   standalone:
-    needs: pack
     runs-on: windows-2025
     timeout-minutes: 20
     defaults:
@@ -71,14 +39,10 @@ jobs:
       - name: Install
         run: bun install --ignore-scripts
 
-      - name: Fetch the package
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: one-package
-          path: ${{ runner.temp }}/one-web
-
       - name: Compile One
-        run: bun scripts/ops/one-v3-release/compile-one.ts "$env:RUNNER_TEMP/one-cli" bun-windows-x64 --tarball (Get-Item "$env:RUNNER_TEMP/one-web/*.tgz").FullName
+        run: |
+          npm pack ../packages/one --ignore-scripts --pack-destination $env:RUNNER_TEMP
+          bun scripts/ops/one-v3-release/compile-one.ts "$env:RUNNER_TEMP/one-cli" bun-windows-x64 --tarball (Get-Item "$env:RUNNER_TEMP/one-*.tgz").FullName
 
       - name: Keep the executable
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
